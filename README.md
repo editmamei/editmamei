@@ -170,7 +170,6 @@ When GIMP 3.2 is detected on your machine, a `gimp_*` tool set registers next to
 | GIMP tools | ✓ | ✓ |
 | Camera Raw as a re-editable filter, and raw files developed before they open | | ✓ |
 | Folder batch | | ✓ |
-| Reproducible templates | | ✓ |
 | Warp, named-object masks, and precision placement | | ✓ |
 | Subject-instance and face-mesh targeting | | ✓ |
 | Photoshop Actions and the scripting escape hatch | | ✓ |

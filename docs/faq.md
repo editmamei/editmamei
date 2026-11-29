@@ -40,7 +40,7 @@ Any MCP-compatible client should work (per-client setup is in [clients.md](clien
 
 All three supported clients work with Editmamei. The right one for you depends on the kind of work you do.
 
-**Claude Desktop** is the easiest to set up and the most familiar if you've used Claude on the web. It's a great fit for everyday edits: a single hero shot to grade, a portrait to retouch, a quick template to apply. Most one-off and short-session work runs comfortably here.
+**Claude Desktop** is the easiest to set up and the most familiar if you've used Claude on the web. It's a great fit for everyday edits: a single hero shot to grade, a portrait to retouch. Most one-off and short-session work runs comfortably here.
 
 **Claude Code** is a terminal-based client. It takes more setup, but it is built for long sessions and manages the conversation's working memory differently from Desktop. Real-estate batches, wedding sets, multi-image template authoring, and any workflow that runs through dozens of edits in a row are the cases where it is worth trying. If you regularly notice the AI slowing down as you keep editing, switching to Code may help.
 
@@ -94,7 +94,7 @@ The current Community tool surface does not include a file-deletion tool. The AI
 
 ### Can it batch edit a whole shoot?
 
-Yes. A Pro template carries the look, photo by photo: save a look once, then have the AI reapply it to each photo, re-deriving the settings for that image rather than stamping identical values, and checking each result against the template's criteria. Pro batch (`ps_batch`) runs the crop, resize and export across the folder as one Photoshop pass. Long many-image sessions are where a client with room for a long conversation helps; see [Which AI client should I use?](#which-ai-client-should-i-use)
+Yes. Pro batch (`ps_batch`) runs the crop, resize and export across the folder as one Photoshop pass. Long many-image sessions are where a client with room for a long conversation helps; see [Which AI client should I use?](#which-ai-client-should-i-use)
 
 ### How does the AI know what the image looks like?
 

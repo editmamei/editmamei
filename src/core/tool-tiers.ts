@@ -292,15 +292,6 @@ export const TOOL_TIERS: Record<string, Tier> = {
   // grounding ENGINE stays CE-host-shipped.
   ps_resolve_placement: 'pro',
 
-  // template-tools
-  ps_template_create_evidence: 'pro',
-  ps_template_save: 'pro',
-  ps_template_list: 'pro',
-  ps_template_apply: 'pro',
-  ps_template_verify: 'pro',
-  ps_template_recall: 'pro',
-  ps_template_delete: 'pro',
-
   // text-tools — one op-discriminated tool covering both creating a text layer
   // and styling one, in a single flat op enum.
   ps_text: 'community',
@@ -356,10 +347,7 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_match_layer: 'dev',
   gimp_retouch: 'dev',
   gimp_fill: 'dev',
-  // Registered by a downloaded module, not by src/modules/gimp. Saved and built-in looks,
-  // a folder batch, and raw develop.
-  gimp_look: 'dev',
-  gimp_preset_look: 'dev',
+  // Registered by a downloaded module, not by src/modules/gimp. A folder batch and raw develop.
   gimp_batch: 'dev',
   gimp_develop_raw: 'dev',
   gimp_mark_up: 'dev',

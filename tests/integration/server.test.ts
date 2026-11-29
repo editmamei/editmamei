@@ -12,7 +12,6 @@ import {
 } from '@editmamei/core/server.ts';
 import { getPendingRawDevelop, __clearRawDevelopState } from '@editmamei/core/raw-develop-state.ts';
 import { NO_ERROR_TEXT_CLASS } from '@editmamei/utils/session-log.ts';
-import * as templateStorage from '@editmamei/utils/template-storage.ts';
 import { resolveEditorRegistration } from '@editmamei/backends/detect-editors.ts';
 import type { GimpInstall } from '@editmamei/backends/gimp/detect.ts';
 import { makeConnection } from '../fixtures/fake-connection.ts';
@@ -27,15 +26,6 @@ import type { Transport } from '@modelcontextprotocol/server';
 // constructions (several per test) never write real NDJSON into the user's
 // ~/.editmamei/sessions/.
 useSessionLogSandbox();
-
-// Wrap listTemplates (not the rest of template-storage.ts) so one test below can force
-// it to reject — every other call still runs for real against whatever templates dir the
-// test host has (listTemplates itself swallows its own disk errors and resolves [], so a
-// rejection can only be observed by forcing it here).
-vi.mock('@editmamei/utils/template-storage.ts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@editmamei/utils/template-storage.ts')>();
-  return { ...actual, listTemplates: vi.fn(actual.listTemplates) };
-});
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..', '..');
@@ -82,7 +72,6 @@ describe('EditmameiServer construction', () => {
     // Pro tools appear only after the dynamic load (dev edition sees the full set).
     // (ps_apply_camera_raw is Pro; ps_select_subject is community now, present at boot.)
     expect(names).toContain('ps_apply_camera_raw');
-    expect(names).toContain('ps_template_apply');
   });
 
   // ===========================================================================
@@ -504,7 +493,6 @@ describe('ps_ping — pingState is the sole liveness probe', () => {
         update_available: unknown;
         version?: string;
         custom_action_sets?: number;
-        user_templates?: number;
         open_documents?: string[];
         degraded?: string[];
       };
@@ -664,7 +652,6 @@ describe('ps_ping — build() failure falls back to a liveness probe instead of 
         update_available: unknown;
         version?: string;
         custom_action_sets?: number;
-        user_templates?: number;
         open_documents?: string[];
         degraded?: string[];
       };
@@ -1405,7 +1392,7 @@ describe('telemetry: ps_ping success reflects whether Photoshop was actually rea
         retry?: boolean;
       }): void;
       recordDiagnostic(diag: { tool: string; error_class: string; error_message: string }): void;
-      setInstallAssets(assets: { templates_saved: number; action_sets: number }): void;
+      setInstallAssets(assets: { action_sets: number }): void;
     };
     handleToolCall(
       name: string,
@@ -3193,7 +3180,7 @@ describe('telemetry: setInstallAssets carries only the fields this ping observed
     };
   }
 
-  it('reports both fields when the pingState round trip fully succeeds', async () => {
+  it('reports action_sets when the pingState round trip fully succeeds', async () => {
     const server = new EditmameiServer() as unknown as AssetsServer;
     server.session.connection = makeConnection({
       result: { version: '27.8.0', action_sets_count: 3, open_documents: [] },
@@ -3207,7 +3194,6 @@ describe('telemetry: setInstallAssets carries only the fields this ping observed
     expect(telemetry.setInstallAssets).toHaveBeenCalledTimes(1);
     const call = telemetry.setInstallAssets.mock.calls[0][0] as Record<string, unknown>;
     expect(call.action_sets).toBe(3);
-    expect(typeof call.templates_saved).toBe('number');
   });
 
   it('omits action_sets when the pingState snippet never ran (build failure, PS still alive)', async () => {
@@ -3226,30 +3212,6 @@ describe('telemetry: setInstallAssets carries only the fields this ping observed
     expect(telemetry.setInstallAssets).toHaveBeenCalledTimes(1);
     const call = telemetry.setInstallAssets.mock.calls[0][0] as Record<string, unknown>;
     expect('action_sets' in call).toBe(false);
-    // listTemplates() still ran (not gated on pingState) — templates_saved is observed.
-    expect(typeof call.templates_saved).toBe('number');
-  });
-
-  it('omits templates_saved when listTemplates() throws (pingState round trip still succeeded)', async () => {
-    const server = new EditmameiServer() as unknown as AssetsServer;
-    server.session.connection = makeConnection({
-      result: { version: '27.8.0', action_sets_count: 3, open_documents: [] },
-    });
-    server.snippetClient = makeSnippetClient();
-    const telemetry = spyTelemetry();
-    server.telemetry = telemetry;
-
-    vi.mocked(templateStorage.listTemplates).mockRejectedValueOnce(new Error('disk read failed'));
-
-    await server.handleToolCall('ps_ping', {});
-
-    expect(telemetry.setInstallAssets).toHaveBeenCalledTimes(1);
-    const call = telemetry.setInstallAssets.mock.calls[0][0] as Record<string, unknown>;
-    // A confirmed 0 would misreport a healthy install as having no saved templates —
-    // the field must be absent, not a stale/misleading zero.
-    expect('templates_saved' in call).toBe(false);
-    // action_sets is unaffected — its own round trip succeeded independently.
-    expect(call.action_sets).toBe(3);
   });
 });
 

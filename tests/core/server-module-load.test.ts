@@ -1531,11 +1531,11 @@ describe('EditmameiServer.loadModules — a boot without the Photoshop surface',
   const gimpOnly = () => resolveEditorRegistration({ gimp: null, timedOut: false }, 'gimp');
 
   it('loads the module, keeps its gimp_* tools and drops its ps_* ones', async () => {
-    buildHome({ names: ['ps_list_actions', 'gimp_look'], abi: 1 });
+    buildHome({ names: ['ps_list_actions', 'gimp_batch'], abi: 1 });
     const server = new EditmameiServer({ editors: gimpOnly() }) as unknown as ServerProbe;
     await server.loadModules();
 
-    expect(names(server)).toContain('gimp_look');
+    expect(names(server)).toContain('gimp_batch');
     expect(names(server)).not.toContain('ps_list_actions');
     expect(names(server)).not.toContain('ps_ping'); // no Photoshop surface at all
     expect(server.moduleSkipReason).toBeNull();
@@ -1543,11 +1543,11 @@ describe('EditmameiServer.loadModules — a boot without the Photoshop surface',
   });
 
   it('keeps both when Photoshop registers (control)', async () => {
-    buildHome({ names: ['ps_list_actions', 'gimp_look'], abi: 1 });
+    buildHome({ names: ['ps_list_actions', 'gimp_batch'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
 
-    expect(names(server)).toContain('gimp_look');
+    expect(names(server)).toContain('gimp_batch');
     expect(names(server)).toContain('ps_list_actions');
   });
 

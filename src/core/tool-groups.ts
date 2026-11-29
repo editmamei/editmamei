@@ -45,7 +45,6 @@ export type ToolGroup =
   | 'type'
   | 'perception'
   | 'face'
-  | 'templates'
   | 'automation';
 
 export interface GroupInfo {
@@ -139,11 +138,6 @@ export const GROUPS: Record<ToolGroup, GroupInfo> = {
     label: 'Face mesh',
     purpose:
       'Face-landmark perception and mesh-aimed feature selection / contour strokes. Pro in shipped builds.',
-  },
-  templates: {
-    id: 'templates',
-    label: 'Templates (Pro)',
-    purpose: 'Save, recall, apply, and verify reproducible aesthetic recipes (Pro).',
   },
   automation: {
     id: 'automation',
@@ -277,15 +271,6 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   ps_select_face_feature: 'face',
   ps_stroke_face_contour: 'face',
 
-  // templates (Pro)
-  ps_template_create_evidence: 'templates',
-  ps_template_save: 'templates',
-  ps_template_list: 'templates',
-  ps_template_apply: 'templates',
-  ps_template_verify: 'templates',
-  ps_template_recall: 'templates',
-  ps_template_delete: 'templates',
-
   // automation — ps_sequence is community; the rest are pro (see tool-tiers.ts)
   ps_sequence: 'automation',
   ps_list_actions: 'automation',
@@ -332,8 +317,6 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   gimp_match_layer: 'layers',
   gimp_retouch: 'layers',
   gimp_fill: 'layers',
-  gimp_look: 'templates',
-  gimp_preset_look: 'templates',
   gimp_batch: 'automation',
   gimp_develop_raw: 'filter',
   gimp_mark_up: 'verify',
