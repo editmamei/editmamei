@@ -126,18 +126,13 @@ export function compileToPackageDir(edition: Edition): number {
  * Pro module is a DOWNLOADED module loaded via dynamic import (server.ts) —
  * never statically linked — so a CE build (EDITION='community') skips
  * `loadModules()` entirely and these compiled files are unreferenced.
- * `templates/` (authoring-doctrine, template-lint, signature, histogram-stats
- * — the signature DSL + lint IP) is imported ONLY by template-tools-pro; it
- * would otherwise ship as orphan IP whose prose carries Pro tool names the
- * tree-wide tool-name guard misses.
- *
  * The TOOL files are deliberately NOT listed here: `pruneProFromCE` derives
  * them from disk (every `dist/tools/*-pro.js`) at prune time. The previous
  * hand-maintained list silently missed the five 2026-07-04 *-pro files and
  * the next build:ce would have shipped their implementations in the free
  * tarball. A derived set cannot drift.
  */
-export const CE_PRUNE_DIRS = ['modules/pro', 'templates'];
+export const CE_PRUNE_DIRS = ['modules/pro'];
 
 /**
  * Strip Pro code from the CE bundle after compile, so the published CE tarball
