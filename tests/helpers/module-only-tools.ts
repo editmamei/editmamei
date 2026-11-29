@@ -28,4 +28,8 @@ export const MODULE_ONLY_GIMP_TOOLS: ReadonlySet<string> = new Set([
   'gimp_batch',
   'gimp_develop_raw',
   'gimp_mark_up',
+  'gimp_plan_edit',
+  'gimp_review_edit',
+  'gimp_find_mindset',
+  'gimp_edit_set',
 ]);
