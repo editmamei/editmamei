@@ -186,3 +186,34 @@ func TestAddAdjustmentLayerLevelsCurvesMkKeepsPresetKindDefault(t *testing.T) {
 		}
 	}
 }
+
+// Photoshop's Photo Filter descriptor has no preset enum; a Fltr enum is
+// ignored and the layer takes the default warming color. Presets and the
+// no-argument default must reach Photoshop as an explicit 'Clr ' color.
+func TestAddAdjustmentLayerPhotoFilterSendsColors(t *testing.T) {
+	cases := []struct {
+		name   string
+		params map[string]any
+		want   string // "Rd  ", "Grn ", "Bl  " values as emitted
+	}{
+		{"cooling_80", map[string]any{"pf_preset": "cooling_80"}, "0|109|255"},
+		{"warming_85", map[string]any{"pf_preset": "warming_85"}, "236|138|0"},
+		{"default", map[string]any{"pf_density": 40.0}, "0|109|255"},
+		{"hex", map[string]any{"pf_color_hex": "#102030"}, "16|32|48"},
+	}
+	for _, c := range cases {
+		out, err := addAdjustmentLayer("photo_filter", false, "", false, c.params, false, false, false)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if strings.Contains(out, "'Fltr'") {
+			t.Errorf("%s: emitted the dead Fltr preset enum", c.name)
+		}
+		v := strings.Split(c.want, "|")
+		for i, key := range []string{"Rd  ", "Grn ", "Bl  "} {
+			if !strings.Contains(out, "putDouble(cTID('"+key+"'), "+v[i]+")") {
+				t.Errorf("%s: missing %s=%s in output", c.name, key, v[i])
+			}
+		}
+	}
+}
