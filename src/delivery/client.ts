@@ -34,7 +34,12 @@ export interface DeliveryResponse {
 
 export type DeliveryFetch = (
   url: string,
-  init: { method: string; headers: Record<string, string>; signal?: AbortSignal }
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    signal?: AbortSignal;
+    redirect?: 'error';
+  }
 ) => Promise<DeliveryResponse>;
 
 /** One module's manifest entry (subset of the Worker's ModuleManifestEntry). */
@@ -372,6 +377,8 @@ export class DeliveryClient {
           ...(this.activationId ? { [HEADER_ACTIVATION]: this.activationId } : {}),
         },
         signal,
+        // Never follow a redirect: it would re-send the license key header to the new host.
+        redirect: 'error',
       });
     } catch (err) {
       throw new DeliveryError(

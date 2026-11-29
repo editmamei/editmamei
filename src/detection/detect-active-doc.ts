@@ -11,6 +11,7 @@ import { readFile } from 'node:fs/promises';
 import type { PhotoshopConnection } from '../platform/connection.js';
 import { getContextInfo } from '../api/extendscript/_helpers.js';
 import { jsLit, jsNum } from '../utils/jsx.js';
+import { closeLeftoverWorkingCopiesJsx } from '../utils/temp-doc-cleanup.js';
 import { runScript } from '../utils/run-script.js';
 import { TempDir, userOwnedTempRoot } from '../utils/temp.js';
 import { decodeJpegBuffer, type DecodedImage } from './runtime.js';
@@ -107,14 +108,7 @@ export async function detectActiveDoc(
     const script = `
       ${getContextInfo}
       if (app.documents.length === 0) { throw new Error('No document is open in Photoshop'); }
-      for (var __pi = app.documents.length - 1; __pi >= 0; __pi--) {
-        try {
-          var __pd = app.documents[__pi];
-          if (String(__pd.name).indexOf('__mcp_detect__') !== -1) {
-            try { __pd.close(SaveOptions.DONOTSAVECHANGES); } catch (e0) {}
-          }
-        } catch (e1) {}
-      }
+      ${closeLeftoverWorkingCopiesJsx('__mcp_detect__')}
       var orig = app.activeDocument;
       var origW = orig.width.as('px');
       var origH = orig.height.as('px');

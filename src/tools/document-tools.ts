@@ -12,7 +12,12 @@ import {
   isScriptTimeoutMessage,
 } from '../utils/operation-timeouts.js';
 import { toolErrorResult, runSnippetTool } from '../utils/tool-helpers.js';
-import { checkOutputPath, recordOutputPath, requireLocalImagePath } from '../utils/local-path.js';
+import {
+  checkOutputPath,
+  recordOutputPath,
+  replacesUnwrittenFile,
+  requireLocalImagePath,
+} from '../utils/local-path.js';
 import { purgeSceneChannels } from '../perception/region-precompute.js';
 import { Logger } from '../utils/logger.js';
 
@@ -77,7 +82,14 @@ const closeDocumentSchema: JsonSchemaObject = {
   properties: {
     save: {
       type: 'boolean',
-      description: 'Whether to save changes before closing',
+      description:
+        'Whether to save changes before closing. Saving writes over the file the document was opened from, so it is refused when that file was not written in this session and the document has unsaved changes, unless overwrite is true.',
+      default: false,
+    },
+    overwrite: {
+      type: 'boolean',
+      description:
+        "With save: true, allow saving over the document's own file even though it was not written in this session. Pass it only if the user asked to save over their original; otherwise save a copy with ps_save_psd or ps_export to a new name first.",
       default: false,
     },
     ...documentTargetProps,
@@ -343,7 +355,7 @@ export function createDocumentTools(
       tool: {
         name: 'ps_close_document',
         description:
-          'Close a Photoshop document — the active one by default, or a specific one by name or id. Destructive if save=false and the document has unsaved changes. If two open documents share the requested name the call fails rather than guessing. Returns the closed document name plus a fresh context block (which document, if any, is active afterwards).',
+          'Close a Photoshop document — the active one by default, or a specific one by name or id. Destructive if save=false and the document has unsaved changes. save=true writes over the file the document was opened from, so it is refused when that file was not written in this session (unless overwrite=true, for when the user asked to replace their original). If two open documents share the requested name the call fails rather than guessing. Returns the closed document name plus a fresh context block (which document, if any, is active afterwards).',
         inputSchema: closeDocumentSchema,
         outputSchema: {
           type: 'object',
@@ -655,6 +667,26 @@ async function documentOp(
   }
 }
 
+/**
+ * The open document a close with these target args would act on, read from the document
+ * listing: the one with that id, the single one with that name, or the active one. Null when
+ * there is no single match, which the close itself then reports.
+ */
+async function resolveCloseTarget(
+  connection: PhotoshopConnection,
+  snippetClient: SnippetClient,
+  target: Record<string, unknown>
+): Promise<DocumentListing | null> {
+  const script = await snippetClient.build('listDocuments', {});
+  const result = (await runScript(connection, script)) as { documents?: DocumentListing[] };
+  const docs = Array.isArray(result?.documents) ? result.documents : [];
+  let matches: DocumentListing[];
+  if (typeof target.id === 'number') matches = docs.filter((d) => d.id === target.id);
+  else if (typeof target.name === 'string') matches = docs.filter((d) => d.name === target.name);
+  else matches = docs.filter((d) => d.active);
+  return matches.length === 1 ? matches[0] : null;
+}
+
 async function closeDocument(
   connection: PhotoshopConnection,
   snippetClient: SnippetClient,
@@ -667,9 +699,31 @@ async function closeDocument(
     const empty = emptySelectorError(args);
     if (empty !== null) return toolErrorResult('Error closing document', new Error(empty));
 
+    let target = documentTargetArgs(args);
+    if (save && args.overwrite !== true) {
+      // Closing with save writes over the document's own file, so it follows the same rule as
+      // ps_save_psd: no replacing a file this session did not write unless the user asked.
+      const doc = await resolveCloseTarget(connection, snippetClient, target);
+      if (doc !== null) {
+        if (doc.saved !== true && doc.path !== null && replacesUnwrittenFile(doc.path)) {
+          return toolErrorResult(
+            'Error closing document',
+            new Error(
+              `"${doc.name}" has unsaved changes, and saving would write over "${doc.path}", which was ` +
+                'not written in this session. Save a copy to a new name with ps_save_psd or ps_export ' +
+                'and then close with save: false, or pass overwrite: true only if the user asked to ' +
+                'replace their original.'
+            )
+          );
+        }
+        // Close exactly the document that was checked.
+        target = { id: doc.id };
+      }
+    }
+
     const script = await snippetClient.build('closeDocument', {
       save,
-      ...documentTargetArgs(args),
+      ...target,
     });
     const result = (await runScript(connection, script)) as {
       closed: boolean;

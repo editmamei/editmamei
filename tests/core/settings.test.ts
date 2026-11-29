@@ -175,12 +175,49 @@ describe('loadSettings — existing / malformed', () => {
     }
   );
 
-  it('degrades to defaults (no throw) on malformed JSON', async () => {
+  it('runs with every optional setting off (no throw) on malformed JSON', async () => {
+    // A damaged file must not turn back on something the user had turned off.
     await writeFile(settingsPath({ dir }), '{ not valid json', 'utf8');
-    const { settings, created } = loadSettings({ dir });
+    const { settings, created, degraded } = loadSettings({ dir });
     expect(created).toBe(false);
-    expect(settings.telemetry.usage).toBe(true);
+    expect(degraded).toBe(true);
+    expect(settings.telemetry.usage).toBe(false);
+    expect(settings.telemetry.diagnostics).toBe(false);
+    expect(settings.privacy.send_previews_to_llm).toBe(false);
+    expect(settings.automation.allow_execute_script).toBe(false);
+    expect(settings.automation.allow_adobe_generative_credits).toBe(false);
     expect(settings.telemetry.install_id).toMatch(/^[a-f0-9]{32}$/);
+  });
+
+  it.each(['false', '[]', '"on"'])(
+    'treats a file that is not an object (%s) as all off',
+    async (raw) => {
+      await writeFile(settingsPath({ dir }), raw, 'utf8');
+      const { settings } = loadSettings({ dir });
+      expect(settings.telemetry.usage).toBe(false);
+      expect(settings.privacy.send_previews_to_llm).toBe(false);
+      expect(settings.automation.allow_execute_script).toBe(false);
+      expect(settings.automation.allow_adobe_generative_credits).toBe(false);
+    }
+  );
+
+  it('reads an off switch written as a non-boolean ("false", 0) as off, and a missing one as the default', async () => {
+    await writeFile(
+      settingsPath({ dir }),
+      JSON.stringify({
+        telemetry: { usage: 'false' },
+        privacy: { send_previews_to_llm: 0 },
+        automation: { allow_execute_script: 'false' },
+      }),
+      'utf8'
+    );
+    const { settings, degraded } = loadSettings({ dir });
+    expect(degraded).toBeUndefined();
+    expect(settings.telemetry.usage).toBe(false);
+    expect(settings.privacy.send_previews_to_llm).toBe(false);
+    expect(settings.automation.allow_execute_script).toBe(false);
+    // Missing: the default stands.
+    expect(settings.automation.allow_adobe_generative_credits).toBe(true);
   });
 
   it('treats an empty file as defaults (mints an id)', async () => {
@@ -571,13 +608,13 @@ describe('automation.allow_execute_script', () => {
     expect(loadSettings({ dir }).settings.automation.allow_execute_script).toBe(false);
   });
 
-  it('coerces a non-boolean to the default', async () => {
+  it('reads a non-boolean as off, never as the on default', async () => {
     await writeFile(
       settingsPath({ dir }),
       JSON.stringify({ automation: { allow_execute_script: 'no' } }),
       'utf8'
     );
-    expect(loadSettings({ dir }).settings.automation.allow_execute_script).toBe(true);
+    expect(loadSettings({ dir }).settings.automation.allow_execute_script).toBe(false);
   });
 });
 

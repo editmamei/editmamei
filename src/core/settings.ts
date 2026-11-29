@@ -210,6 +210,31 @@ function defaults(installId: string): Settings {
 }
 
 /**
+ * The settings used when the user's choices can't be read: an unreadable or malformed
+ * settings.json. Everything the user can switch off is off (usage reporting, previews sent to
+ * the AI, scripts and Actions, Adobe generative credits), so a damaged file never turns back on
+ * something the user had turned off. Never written to disk; the file is left as it is.
+ */
+function lockedDown(installId: string): Settings {
+  const settings = defaults(installId);
+  settings.telemetry.usage = false;
+  settings.privacy.send_previews_to_llm = false;
+  settings.automation.allow_execute_script = false;
+  settings.automation.allow_adobe_generative_credits = false;
+  return settings;
+}
+
+/**
+ * A setting the user can switch off: a boolean is taken as written, a missing key takes the
+ * default, and anything else (a string "false", a number) reads as off rather than as the
+ * default, since it most likely meant off.
+ */
+function offSwitch(value: unknown, fallback: boolean): boolean {
+  if (typeof value === 'boolean') return value;
+  return value === undefined ? fallback : false;
+}
+
+/**
  * Merge a parsed-from-disk object onto the defaults so a settings file written by an
  * older version (missing newer keys) still loads with sane values, while user-set values
  * and the persisted install_id survive. Unknown top-level keys are dropped on the next
@@ -217,7 +242,7 @@ function defaults(installId: string): Settings {
  */
 function coerce(raw: unknown, installId: string): Settings {
   const base = defaults(installId);
-  if (typeof raw !== 'object' || raw === null) return base;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return lockedDown(installId);
   const r = raw as Record<string, unknown>;
   const t = (r.telemetry ?? {}) as Record<string, unknown>;
   const p = (r.privacy ?? {}) as Record<string, unknown>;
@@ -227,7 +252,7 @@ function coerce(raw: unknown, installId: string): Settings {
   const dismissals = coerceDismissals(r.consent_dismissals);
   return {
     telemetry: {
-      usage: typeof t.usage === 'boolean' ? t.usage : base.telemetry.usage,
+      usage: offSwitch(t.usage, base.telemetry.usage),
       diagnostics: typeof t.diagnostics === 'boolean' ? t.diagnostics : base.telemetry.diagnostics,
       // No fallback on purpose: a file from an older version must not gain this setting.
       ...(typeof t.features === 'boolean' ? { features: t.features } : {}),
@@ -235,20 +260,14 @@ function coerce(raw: unknown, installId: string): Settings {
       install_id: isInstallId(t.install_id) ? t.install_id : base.telemetry.install_id,
     },
     privacy: {
-      send_previews_to_llm:
-        typeof p.send_previews_to_llm === 'boolean'
-          ? p.send_previews_to_llm
-          : base.privacy.send_previews_to_llm,
+      send_previews_to_llm: offSwitch(p.send_previews_to_llm, base.privacy.send_previews_to_llm),
     },
     automation: {
-      allow_execute_script:
-        typeof a.allow_execute_script === 'boolean'
-          ? a.allow_execute_script
-          : base.automation.allow_execute_script,
-      allow_adobe_generative_credits:
-        typeof a.allow_adobe_generative_credits === 'boolean'
-          ? a.allow_adobe_generative_credits
-          : base.automation.allow_adobe_generative_credits,
+      allow_execute_script: offSwitch(a.allow_execute_script, base.automation.allow_execute_script),
+      allow_adobe_generative_credits: offSwitch(
+        a.allow_adobe_generative_credits,
+        base.automation.allow_adobe_generative_credits
+      ),
     },
     ps_path: typeof r.ps_path === 'string' ? r.ps_path : null,
     update_check: typeof r.update_check === 'boolean' ? r.update_check : base.update_check,
@@ -344,7 +363,11 @@ export function loadSettings(opts: LoadSettingsOptions = {}): LoadSettingsResult
     } catch (err) {
       // An unreachable file also reads as missing here, so this may not be a new install at all.
       logger.warn(`could not write initial settings.json: ${errMsg(err)}`);
-      return { settings: defaults(settings.telemetry.install_id), created: false, degraded: true };
+      return {
+        settings: lockedDown(settings.telemetry.install_id),
+        created: false,
+        degraded: true,
+      };
     }
   }
   try {
@@ -368,8 +391,10 @@ export function loadSettings(opts: LoadSettingsOptions = {}): LoadSettingsResult
     }
     return { settings, created: false };
   } catch (err) {
-    logger.warn(`settings.json unreadable, using defaults: ${errMsg(err)}`);
-    return { settings: defaults(mintInstallId()), created: false, degraded: true };
+    logger.warn(
+      `settings.json unreadable; running with every optional setting off until it is fixed: ${errMsg(err)}`
+    );
+    return { settings: lockedDown(mintInstallId()), created: false, degraded: true };
   }
 }
 
