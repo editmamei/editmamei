@@ -51,4 +51,38 @@ describe.skipIf(!goCoreBinaryAvailable)('spec: selection/color-range', () => {
     expect(jsx).toContain('_labF');
     expect(jsx).toContain('_rgbToLab');
   });
+
+  it('samples a pixel layer, not the active adjustment layer, and restores it', () => {
+    expect(jsx).toContain('beginPixelSampling(doc)');
+    expect(jsx.indexOf('beginPixelSampling(doc)')).toBeLessThan(
+      jsx.indexOf("executeAction(charIDToTypeID('ClrR')")
+    );
+    expect(jsx).toContain('endPixelSampling(doc, __samp)');
+  });
+
+  it('clears the existing selection before ClrR (Color Range only searches inside one)', () => {
+    const clear = jsx.indexOf('clearSelectionForRange(doc);');
+    expect(clear).toBeGreaterThan(-1);
+    expect(clear).toBeLessThan(jsx.indexOf("executeAction(charIDToTypeID('ClrR')"));
+  });
+
+  it('restores the stashed selection on failure and reports selected from the real selection', () => {
+    expect(jsx).toContain('abortRangeSelection(doc, savedCh)');
+    expect(jsx).toContain('selected: __info.has_selection');
+    expect(jsx).not.toContain('selected: true');
+  });
+
+  it('stashes the existing selection for replace too, so a failure cannot drop it', async () => {
+    expect(jsx).toContain('var savedCh = saveSelectionToTempChannel(doc);');
+    expect(jsx).not.toContain("selType === 'replace') ? null");
+  });
+
+  it('getSelectionInfo reports an empty selection as has_selection false', () => {
+    expect(jsx).toContain('empty_selection: true');
+    expect(jsx).toContain('if (anySel === 0)');
+  });
+
+  it('combineWithSavedSelection keeps the original selection when the new op matched nothing', () => {
+    expect(jsx).toContain('if (!hasActiveSelection(doc))');
+  });
 });

@@ -17,7 +17,8 @@ func init() {
     var doc = app.activeDocument;
     var selType = %s;
 
-    var savedCh = (selType === 'replace') ? null : saveSelectionToTempChannel(doc);
+    var savedCh = saveSelectionToTempChannel(doc);
+    var __samp = beginPixelSampling(doc);
     try {
       // Convert input sRGB [0-255] → CIE Lab. Photoshop's working Lab
       // is D50 (its ICC profile chromaticity), so we go:
@@ -80,22 +81,24 @@ func init() {
       clrRDesc.putObject(charIDToTypeID('Mnm '), charIDToTypeID('LbCl'), _mkLabDesc(__lab.L, __lab.a, __lab.b));
       clrRDesc.putObject(charIDToTypeID('Mxm '), charIDToTypeID('LbCl'), _mkLabDesc(__lab.L, __lab.a, __lab.b));
 
+      clearSelectionForRange(doc);
       executeAction(charIDToTypeID('ClrR'), clrRDesc, DialogModes.NO);
     } catch (eRun) {
-      if (savedCh) { try { savedCh.remove(); } catch (e) {} }
-      // Early-exit contract — see selectionTypeHelpers docstring.
-      restoreCompositeChannel(doc);
+      endPixelSampling(doc, __samp);
+      abortRangeSelection(doc, savedCh);
       throw new Error('Select Color Range failed: ' + eRun.message);
     }
+    endPixelSampling(doc, __samp);
     combineWithSavedSelection(doc, savedCh, selType);
+    var __info = getSelectionInfo();
 
     return {
-      selected: true,
+      selected: __info.has_selection,
       method: 'color_range',
       target_color: { red: %s, green: %s, blue: %s },
       fuzziness: %s,
       selection_type: selType,
-      selection_info: getSelectionInfo()
+      selection_info: __info
     };
   `,
 
@@ -114,24 +117,28 @@ func init() {
     var doc = app.activeDocument;
     var selType = %s;
 
-    var savedCh = (selType === 'replace') ? null : saveSelectionToTempChannel(doc);
+    var savedCh = saveSelectionToTempChannel(doc);
+    var __samp = beginPixelSampling(doc);
     try {
       var clrRDesc = new ActionDescriptor();
       %s
+      clearSelectionForRange(doc);
       executeAction(charIDToTypeID('ClrR'), clrRDesc, DialogModes.NO);
     } catch (eRun) {
-      if (savedCh) { try { savedCh.remove(); } catch (e) {} }
-      restoreCompositeChannel(doc);
+      endPixelSampling(doc, __samp);
+      abortRangeSelection(doc, savedCh);
       throw new Error('Select Color Preset failed: ' + eRun.message);
     }
+    endPixelSampling(doc, __samp);
     combineWithSavedSelection(doc, savedCh, selType);
+    var __info = getSelectionInfo();
 
     return {
-      selected: true,
+      selected: __info.has_selection,
       method: 'color_preset',
       preset: %s,
       selection_type: selType,
-      selection_info: getSelectionInfo()
+      selection_info: __info
     };
   `,
 
@@ -151,25 +158,29 @@ func init() {
     var doc = app.activeDocument;
     var selType = %s;
 
-    var savedCh = (selType === 'replace') ? null : saveSelectionToTempChannel(doc);
+    var savedCh = saveSelectionToTempChannel(doc);
+    var __samp = beginPixelSampling(doc);
     try {
       var clrRDesc = new ActionDescriptor();
       %s
+      clearSelectionForRange(doc);
       executeAction(charIDToTypeID('ClrR'), clrRDesc, DialogModes.NO);
     } catch (eRun) {
-      if (savedCh) { try { savedCh.remove(); } catch (e) {} }
-      restoreCompositeChannel(doc);
+      endPixelSampling(doc, __samp);
+      abortRangeSelection(doc, savedCh);
       throw new Error('Select Luminance Range failed: ' + eRun.message);
     }
+    endPixelSampling(doc, __samp);
     combineWithSavedSelection(doc, savedCh, selType);
+    var __info = getSelectionInfo();
 
     return {
-      selected: true,
+      selected: __info.has_selection,
       method: 'luminance_range',
       luminance: %s,
       %s
       selection_type: selType,
-      selection_info: getSelectionInfo()
+      selection_info: __info
     };
   `,
 
@@ -235,7 +246,8 @@ func init() {
     var doc = app.activeDocument;
     var selType = %s;
 
-    var savedCh = (selType === 'replace') ? null : saveSelectionToTempChannel(doc);
+    var savedCh = saveSelectionToTempChannel(doc);
+    var __samp = beginPixelSampling(doc);
     try {
       var setdDesc = new ActionDescriptor();
 
@@ -255,15 +267,16 @@ func init() {
 
       executeAction(charIDToTypeID('setd'), setdDesc, DialogModes.NO);
     } catch (eRun) {
-      if (savedCh) { try { savedCh.remove(); } catch (e) {} }
-      // Early-exit contract — see selectionTypeHelpers docstring.
-      restoreCompositeChannel(doc);
+      endPixelSampling(doc, __samp);
+      abortRangeSelection(doc, savedCh);
       throw new Error('Magic Wand failed: ' + eRun.message);
     }
+    endPixelSampling(doc, __samp);
     combineWithSavedSelection(doc, savedCh, selType);
+    var __info = getSelectionInfo();
 
     return {
-      selected: true,
+      selected: __info.has_selection,
       method: 'magic_wand',
       sample_point: { x: %s, y: %s },
       tolerance: %s,
@@ -271,7 +284,7 @@ func init() {
       anti_alias: %s,
       sample_all_layers: %s,
       selection_type: selType,
-      selection_info: getSelectionInfo()
+      selection_info: __info
     };
   `,
 
