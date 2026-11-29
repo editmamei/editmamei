@@ -1653,7 +1653,9 @@ async function selectColorPreset(
       content: [
         {
           type: 'text' as const,
-          text: `Selected ${label} (${selectionType})`,
+          text: noSelectionResult(result)
+            ? `${label} (${selectionType}) matched no pixels; the selection is empty.`
+            : `Selected ${label} (${selectionType})`,
         },
       ],
       structuredContent: result as Record<string, unknown>,

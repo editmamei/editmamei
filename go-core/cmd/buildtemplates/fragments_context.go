@@ -415,6 +415,7 @@ function getSelectionInfo() {
   probeRef.putProperty(app.charIDToTypeID('Prpr'), app.charIDToTypeID('fsel'));
   probeRef.putEnumerated(app.charIDToTypeID('Dcmn'), app.charIDToTypeID('Ordn'), app.charIDToTypeID('Trgt'));
   if (!app.executeActionGet(probeRef).hasKey(app.charIDToTypeID('fsel'))) {
+    restoreCompositeChannel(doc);
     return { has_selection: false };
   }
 
@@ -422,6 +423,7 @@ function getSelectionInfo() {
   // selection is empty (an op that matched nothing can leave an empty fsel).
   var b = doc.selection.bounds;
   if (b[2].as('px') - b[0].as('px') <= 0 || b[3].as('px') - b[1].as('px') <= 0) {
+    restoreCompositeChannel(doc);
     return { has_selection: false, empty_selection: true };
   }
   var L = b[0].as('px'), T = b[1].as('px'), R = b[2].as('px'), Bot = b[3].as('px');
@@ -524,9 +526,12 @@ function saveSelectionToTempChannel(doc) {
 // possible.
 function beginPixelSampling(doc) {
   var prev = null;
+  var prevVisible = true;
   try {
     prev = doc.activeLayer;
-    if (prev.typename === 'ArtLayer' && prev.kind === LayerKind.NORMAL) return null;
+    try { prevVisible = prev.visible; } catch (eVis) {}
+    var prevKind = __kindOf(prev);
+    if (prev.typename === 'ArtLayer' && (prevKind === LayerKind.NORMAL || prevKind === LayerKind.SMARTOBJECT)) return null;
     var flat = [];
     (function walk(layers) {
       for (var i = 0; i < layers.length; i++) {
@@ -543,19 +548,24 @@ function beginPixelSampling(doc) {
     var pick = null;
     for (var k = 0; k < order.length; k++) {
       var c = order[k];
-      if (c.kind === LayerKind.NORMAL && c.visible) { pick = c; break; }
+      var ck = __kindOf(c);
+      if ((ck === LayerKind.NORMAL || ck === LayerKind.SMARTOBJECT) && c.visible) { pick = c; break; }
     }
     if (!pick) return null;
     doc.activeLayer = pick;
-    return prev;
+    return { layer: prev, visible: prevVisible };
   } catch (eSamp) {
-    try { if (prev) doc.activeLayer = prev; } catch (e2) {}
+    // Selecting a hidden layer makes it visible, so put visibility back too.
+    try { if (prev) { doc.activeLayer = prev; prev.visible = prevVisible; } } catch (e2) {}
     return null;
   }
 }
 
 function endPixelSampling(doc, prev) {
-  if (prev) { try { doc.activeLayer = prev; } catch (e) {} }
+  if (prev) {
+    try { doc.activeLayer = prev.layer; } catch (e) {}
+    try { prev.layer.visible = prev.visible; } catch (e2) {}
+  }
 }
 
 // Color Range only searches INSIDE an existing selection, so clear it before

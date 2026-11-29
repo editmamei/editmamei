@@ -17,7 +17,7 @@ describe.skipIf(!goCoreBinaryAvailable)('spec: selection/magic-wand sampling', (
       sampleAllLayers: false,
       selectionType: 'add',
     });
-    expect(jsx).toContain('beginPixelSampling(doc)');
+    expect(jsx).toContain('var __samp = beginPixelSampling(doc)');
     expect(jsx).toContain('endPixelSampling(doc, __samp)');
     expect(jsx).toContain('abortRangeSelection(doc, savedCh)');
     expect(jsx).toContain('selected: __info.has_selection');

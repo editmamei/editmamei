@@ -396,6 +396,16 @@ describe('createSelectionTools', () => {
     expect(build.params.useFaces).toBe(true);
   });
 
+  it('mode=skin_tones says so when it matched no pixels', async () => {
+    const emptyConn = makeConnection({
+      result: { selected: false, selection_info: { has_selection: false } },
+    });
+    const tools = createSelectionTools(emptyConn.asConnection(), snippetClient);
+    const result = await callTool(tools, 'ps_select', { mode: 'skin_tones' });
+    expect(textOf(result)).toMatch(/selection is empty/);
+    expect(textOf(result)).not.toMatch(/^Selected/);
+  });
+
   it('mode=skin_tones defaults use_faces false (no Sensei dependency)', async () => {
     const tools = createSelectionTools(conn.asConnection(), snippetClient);
     await callTool(tools, 'ps_select', { mode: 'skin_tones' });

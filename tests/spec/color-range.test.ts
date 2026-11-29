@@ -53,8 +53,8 @@ describe.skipIf(!goCoreBinaryAvailable)('spec: selection/color-range', () => {
   });
 
   it('samples a pixel layer, not the active adjustment layer, and restores it', () => {
-    expect(jsx).toContain('beginPixelSampling(doc)');
-    expect(jsx.indexOf('beginPixelSampling(doc)')).toBeLessThan(
+    expect(jsx).toContain('var __samp = beginPixelSampling(doc)');
+    expect(jsx.indexOf('var __samp = beginPixelSampling(doc)')).toBeLessThan(
       jsx.indexOf("executeAction(charIDToTypeID('ClrR')")
     );
     expect(jsx).toContain('endPixelSampling(doc, __samp)');
