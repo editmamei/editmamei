@@ -207,8 +207,9 @@ export function runConfig(args: string[], io: ConfigIo & LoadSettingsOptions = {
     if (degraded) {
       // Saving now would replace the user's file, and every setting in it, with stand-ins.
       err(
-        `${settingsPath(io)} can't be read, so it was left as it is. Fix it (it must be valid ` +
-          'JSON) or delete it to start over, then run this again.\n'
+        `${settingsPath(io)} can't be read or saved, so it was left as it is. If it exists, fix ` +
+          'it (it must be valid JSON) or delete it to start over; if not, check that its folder ' +
+          'can be written. Then run this again.\n'
       );
       throw new Error('config set: settings file unreadable');
     }
