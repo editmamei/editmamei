@@ -69,6 +69,30 @@ export interface HostDetection {
   readonly ceModelsDir: string;
 }
 
+/** One top-level tool call as an interceptor sees it. */
+export interface InterceptedCall {
+  name: string;
+  args: Record<string, unknown>;
+}
+
+/**
+ * A call-time hook around a client's own tool calls (see `HostApi.interceptTools`).
+ */
+export interface ToolInterceptor {
+  /** Stable id, used in log lines. */
+  id: string;
+  /** Whether this interceptor wraps `toolName`. Evaluated on every top-level call. */
+  applies(toolName: string): boolean;
+  /**
+   * Wrap one call. Run code before, call `next` (optionally with changed args) to run the rest
+   * of the chain and the tool, then return its result or an augmented copy.
+   */
+  around(
+    call: InterceptedCall,
+    next: (args?: Record<string, unknown>) => Promise<ToolResult>
+  ): Promise<ToolResult>;
+}
+
 export interface HostApi {
   /** The ABI this kernel implements (≥ a module's manifest `abi`). */
   readonly abi: number;
@@ -96,6 +120,25 @@ export interface HostApi {
    * kernel bump promises it outright.
    */
   hasTool?(name: string): boolean;
+
+  /**
+   * Wrap the client's own tool calls. Additive-optional like `hasTool?` (does not raise
+   * `KERNEL_ABI`): a module checks for it and skips the feature on an older host.
+   *
+   * - Runs only for TOP-LEVEL calls, the client's tools/call. Calls made inside a tool
+   *   (`invokeTool` from any module, a sequence's steps, an interceptor's own follow-up
+   *   `invokeTool` calls) are never intercepted.
+   * - Interceptors chain in registration order: the first registered is outermost, and each
+   *   sees the result of the ones after it.
+   * - Safe by construction: an interceptor that throws before calling `next` is skipped and the
+   *   tool runs plainly; one that throws after `next` returned loses only its own changes, the
+   *   tool's result still reaches the client. Both are logged. An interceptor can't turn a
+   *   successful call into a failed one.
+   * - Budget: the tool's own time budget applies to the inner tool only. The interceptor runs
+   *   inside the same client call, but its own work and any follow-up `invokeTool` calls are
+   *   outside that deadline; each follow-up gets its own tool budget.
+   */
+  interceptTools?(interceptor: ToolInterceptor): void;
 
   /** The live Photoshop connection (Windows COM / macOS AppleScript). */
   readonly connection: PhotoshopConnection;

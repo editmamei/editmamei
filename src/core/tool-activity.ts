@@ -145,6 +145,16 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'gimp_look',
   'gimp_preset_look',
   'gimp_batch',
+  // Plan, review and find change no document. They only read and advise.
+  'ps_plan_edit',
+  'ps_review_edit',
+  'ps_find_mindset',
+  'gimp_plan_edit',
+  'gimp_review_edit',
+  'gimp_find_mindset',
+  // Edit sets run other tools through host.invokeTool, so each step is counted on its own.
+  'ps_edit_set',
+  'gimp_edit_set',
 ]);
 
 /**

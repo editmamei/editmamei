@@ -19,6 +19,7 @@ import {
   KERNEL_ABI,
   type HostApi,
   type HostDetection,
+  type ToolInterceptor,
   type EditmameiModule,
   type ModuleManifest,
 } from './host-api.js';
@@ -90,6 +91,9 @@ export class Kernel {
   private readonly invokeDepth = new AsyncLocalStorage<number>();
   private static readonly MAX_INVOKE_DEPTH = 8;
 
+  /** Interceptors modules registered via `HostApi.interceptTools`, in registration order. */
+  private readonly interceptors: ToolInterceptor[] = [];
+
   constructor(deps: KernelDeps) {
     this.registry = deps.registry;
     this.connection = deps.connection;
@@ -129,6 +133,9 @@ export class Kernel {
       registerTools: (defs) =>
         this.registry.registerAll(defs.filter((def) => this.acceptTool(def.tool.name))),
       invokeTool: (name, args) => this.invokeTool(name, args),
+      interceptTools: (interceptor) => {
+        this.interceptors.push(interceptor);
+      },
       hasTool: (name) => this.registry.get(name) !== undefined,
       connection: this.connection,
       executeScript: (innerBody, timeoutMs) => runScript(this.connection, innerBody, timeoutMs),
@@ -156,6 +163,54 @@ export class Kernel {
       );
     }
     return this.invokeDepth.run(depth + 1, () => this.registry.execute(name, args));
+  }
+
+  /**
+   * The client's own tools/call entry point. Runs the registered interceptors around the tool;
+   * with none that apply, or when called from inside another tool's dispatch, it is exactly
+   * `registry.execute`. `invokeTool` never comes through here, so nested calls and an
+   * interceptor's own follow-up calls are not intercepted.
+   */
+  async callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    if (this.isNestedCall()) return this.registry.execute(name, args);
+    const chain = this.interceptors.filter((i) => {
+      try {
+        return i.applies(name);
+      } catch (e) {
+        this.logger.warn(`interceptor '${i.id}' applies() threw for ${name}: ${e}`);
+        return false;
+      }
+    });
+    if (chain.length === 0) return this.registry.execute(name, args);
+
+    const run = (index: number, callArgs: Record<string, unknown>): Promise<ToolResult> => {
+      const interceptor = chain[index];
+      if (!interceptor) return this.registry.execute(name, callArgs);
+      // Once `next` is called the tool has run (or is running): a throw from here on must not
+      // run it a second time or lose its result.
+      let inner: Promise<ToolResult> | undefined;
+      const next = (nextArgs?: Record<string, unknown>): Promise<ToolResult> => {
+        inner ??= run(index + 1, nextArgs ?? callArgs);
+        return inner;
+      };
+      return (async () => {
+        try {
+          return await interceptor.around({ name, args: callArgs }, next);
+        } catch (e) {
+          if (!inner) {
+            this.logger.warn(
+              `interceptor '${interceptor.id}' failed before ${name} ran; running it plainly: ${e}`
+            );
+            return next();
+          }
+          this.logger.warn(
+            `interceptor '${interceptor.id}' failed after ${name} ran; returning the tool's result: ${e}`
+          );
+          return inner;
+        }
+      })();
+    };
+    return run(0, args);
   }
 
   /** Whether the code running now is inside a dispatch made through `invokeTool`. */

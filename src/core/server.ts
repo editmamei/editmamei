@@ -1196,7 +1196,7 @@ export class EditmameiServer {
    */
   private async handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     try {
-      const result = await this.toolRegistry.execute(name, args);
+      const result = await this.kernel.callTool(name, args);
       // Update session activity
       this.session.updateActivity();
       this.trackRawDevelopState(name, result);

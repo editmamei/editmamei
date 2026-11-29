@@ -7,6 +7,21 @@
  * rows and that no built-in module registers it, and its orphan check, which runs where the
  * downloaded module's sources are present, checks that the module does.
  */
+/**
+ * Tools with tier and group rows whose registering module is not in this repo yet. Exempt from
+ * the orphan check until the module lands; tool-tiers.test.ts pins their rows.
+ */
+export const MODULE_PENDING_TOOLS: ReadonlySet<string> = new Set([
+  'ps_plan_edit',
+  'ps_review_edit',
+  'ps_find_mindset',
+  'ps_edit_set',
+  'gimp_plan_edit',
+  'gimp_review_edit',
+  'gimp_find_mindset',
+  'gimp_edit_set',
+]);
+
 export const MODULE_ONLY_GIMP_TOOLS: ReadonlySet<string> = new Set([
   'gimp_look',
   'gimp_preset_look',

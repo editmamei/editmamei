@@ -363,6 +363,15 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_batch: 'dev',
   gimp_develop_raw: 'dev',
   gimp_mark_up: 'dev',
+  // Registered by a downloaded module: plan, review and find a way of working, and run a set of edits.
+  ps_plan_edit: 'dev',
+  ps_review_edit: 'dev',
+  ps_find_mindset: 'dev',
+  ps_edit_set: 'dev',
+  gimp_plan_edit: 'dev',
+  gimp_review_edit: 'dev',
+  gimp_find_mindset: 'dev',
+  gimp_edit_set: 'dev',
 };
 
 /**

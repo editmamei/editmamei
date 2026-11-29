@@ -46,7 +46,8 @@ export type ToolGroup =
   | 'perception'
   | 'face'
   | 'templates'
-  | 'automation';
+  | 'automation'
+  | 'mindsets';
 
 export interface GroupInfo {
   /** Stable id (matches the `ToolGroup` literal). */
@@ -150,6 +151,12 @@ export const GROUPS: Record<ToolGroup, GroupInfo> = {
     label: 'Automation',
     purpose:
       'Run several tool calls in one round trip (community), plus batch files, recorded Actions, and the ExtendScript escape hatch (Pro).',
+  },
+  mindsets: {
+    id: 'mindsets',
+    label: 'Mindsets',
+    purpose:
+      'Plan an edit in a chosen way of working, review the result, find the way that fits, and run a set of edits.',
   },
 };
 
@@ -337,6 +344,16 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   gimp_batch: 'automation',
   gimp_develop_raw: 'filter',
   gimp_mark_up: 'verify',
+
+  // mindsets (registered by a downloaded module; dev tier)
+  ps_plan_edit: 'mindsets',
+  ps_review_edit: 'mindsets',
+  ps_find_mindset: 'mindsets',
+  ps_edit_set: 'mindsets',
+  gimp_plan_edit: 'mindsets',
+  gimp_review_edit: 'mindsets',
+  gimp_find_mindset: 'mindsets',
+  gimp_edit_set: 'mindsets',
 };
 
 /**
