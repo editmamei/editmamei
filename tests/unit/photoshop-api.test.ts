@@ -101,8 +101,8 @@ describe('ExtendScriptPhotoshopAPI.executeScript wrapping', () => {
     expect(wrapped.trim().endsWith('})();')).toBe(true);
   });
 
-  // The outbound half of the non-ASCII round trip. The Windows cscript stdout
-  // transport is codepage-bound and flattens raw non-ASCII to '?', so a layer
+  // The outbound half of the non-ASCII round trip. A codepage-bound stdout
+  // transport flattens raw non-ASCII to '?', so a layer
   // Photoshop named itself in a non-English UI reached the caller with the
   // wrong name and could not be addressed by it. __mcpJsonEncode escapes every
   // character outside printable ASCII, which is valid JSON and survives the

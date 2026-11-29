@@ -584,8 +584,8 @@ function normName(s) {
 		// the encoding is injective — are escaped as \uXXXX in both the requested
 		// name and the list. Non-ASCII is NOT escaped here any more: the result
 		// envelope escapes it on the way out (see __mcpJsonEncode in
-		// src/api/photoshop-api.ts), so the true name survives the codepage-bound
-		// cscript transport by itself. Escaping it a second time here would hand
+		// src/api/photoshop-api.ts), so the true name survives the transport by
+		// itself. Escaping it a second time here would hand
 		// the caller an escape sequence as if it were the layer's name, and the
 		// retry built from it would miss for the same reason the first attempt
 		// did. The clip backs off to the last complete escape so a truncated name

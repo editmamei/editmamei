@@ -5,10 +5,11 @@ import { TempDir } from '../utils/temp.js';
 import { DEFAULT_SCRIPT_TIMEOUT_MS } from '../utils/operation-timeouts.js';
 import { ScriptQueue } from './script-queue.js';
 import type { PhotoshopInfo, PlatformAdapter } from './ports.js';
-import { runChildWithTimeout } from './run-child.js';
+import { runChildWithTimeout, type RunChildResult } from './run-child.js';
 import { decodeScriptResult } from './script-result.js';
 import { waitForLaunchReady } from './launch-readiness.js';
 import { windowsSystemTool } from './windows-system-tool.js';
+import { coreBlockedReason, resolveCoreBinaryPath } from './core-binary.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -29,7 +30,6 @@ const UNVERSIONED_PROG_ID = 'Photoshop.Application';
 const PROG_ID_PATTERN = /^Photoshop\.Application(\.\d+)?$/;
 
 const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
-const UTF16LE_BOM = Buffer.from([0xff, 0xfe]);
 
 /**
  * The bytes of a script file for `$.evalFile`: UTF-8 with a byte-order mark.
@@ -44,32 +44,46 @@ export function encodeScriptFile(script: string): Buffer {
 }
 
 /**
- * The bytes of the VBScript shim: UTF-16LE with a byte-order mark.
- *
- * `cscript` reads a shim without a mark in the system ANSI code page, which
- * garbles a script path containing non-ASCII characters (an account name in
- * %TEMP%), so Photoshop cannot find the script file.
+ * Why the core binary could not be started, as an error worth reading: Windows
+ * refusing it (an application-control or antivirus block), or the file missing
+ * from the install. Anything else passes through unchanged.
  */
-export function encodeShimFile(shim: string): Buffer {
-  return Buffer.concat([UTF16LE_BOM, Buffer.from(shim, 'utf16le')]);
+function spawnFailure(err: unknown, binaryPath: string): unknown {
+  const blocked = coreBlockedReason(err, binaryPath);
+  if (blocked) return new Error(blocked, { cause: err });
+  if ((err as { code?: unknown } | null)?.code === 'ENOENT') {
+    return new Error(
+      `Editmamei's helper program is missing (${binaryPath}), so it can't reach Photoshop. ` +
+        `Reinstall Editmamei, then try again.`,
+      { cause: err }
+    );
+  }
+  return err;
 }
 
 /**
  * Drives Photoshop on Windows through COM.
  *
- * There is no direct COM binding in this process. Each call writes the script
- * to a private temp directory alongside a small VBScript shim, then runs the
- * shim under `cscript`; the shim is what actually holds the COM handle and
- * calls `DoJavaScript`. Going through a child process is what makes a wedged
- * Photoshop survivable — a hung COM call is a child we can kill, rather than a
- * blocked call inside our own event loop.
+ * There is no COM binding in this process. Each call writes the script to a
+ * private temp directory and runs `editmamei-core com`, which attaches to
+ * Photoshop, calls `DoJavaScript` to evaluate the file and prints the result
+ * (or an `ERROR:` line the decoder turns back into a thrown error). Going
+ * through a child process is what makes a wedged Photoshop survivable: a hung
+ * COM call is a child we can kill, rather than a blocked call inside our own
+ * event loop.
  */
 export class WindowsScriptRunner implements PlatformAdapter {
   private readonly logger = new Logger('WindowsScriptRunner');
   private readonly queue = new ScriptQueue(this.logger);
+  private readonly coreBinaryPath: () => string;
+
+  /** `coreBinaryPath` is a test seam; production resolves the shipped binary. */
+  constructor(coreBinaryPath: () => string = resolveCoreBinaryPath) {
+    this.coreBinaryPath = coreBinaryPath;
+  }
 
   /**
-   * The COM ProgID the shim attaches through.
+   * The COM ProgID the core binary attaches through.
    *
    * Starts as the unversioned ProgID, which works on a machine with one
    * release. `useInstall` swaps in the versioned one the detector matched to
@@ -83,8 +97,8 @@ export class WindowsScriptRunner implements PlatformAdapter {
     this.progId = UNVERSIONED_PROG_ID;
     const progId = install.comProgId;
     if (!progId) return;
-    // Composed into a VBScript string literal below, so accept only the exact
-    // shape the detector produces.
+    // Accept only the exact shape the detector produces (the core binary
+    // refuses any other too).
     if (!PROG_ID_PATTERN.test(progId)) {
       throw new Error(`COM ProgID "${progId}" is not a Photoshop.Application ProgID`);
     }
@@ -99,84 +113,48 @@ export class WindowsScriptRunner implements PlatformAdapter {
   }
 
   /**
-   * Write the script and its shim into a private directory, run it, then remove
-   * the directory.
+   * Write the script into a private directory, run it, then remove the
+   * directory.
    *
-   * The temp directory carries an unguessable suffix, so the script path can be
-   * composed into the shim without worrying about another process substituting
-   * a file underneath us between write and execute.
+   * The temp directory carries an unguessable suffix, so another process cannot
+   * substitute a file underneath us between write and execute.
    */
   private async runOnce(script: string, timeoutMs: number): Promise<unknown> {
     const dir = await TempDir.create('editmamei-win-');
     try {
       const scriptPath = await dir.write('script.jsx', encodeScriptFile(script));
-      const shimPath = await dir.write('run.vbs', encodeShimFile(this.buildComShim(scriptPath)));
+      const binaryPath = this.coreBinaryPath();
 
       // Deliberately not execFileAsync: a Photoshop modal dialog blocks the COM
       // call indefinitely, and only a killable child gets us out of it. The
       // helper also lifts the output cap that truncated large script results.
-      const { stdout, stderr } = await runChildWithTimeout(
-        windowsSystemTool('cscript.exe'),
-        ['//nologo', shimPath],
-        {
-          timeout: timeoutMs,
-          diagLabel: 'cscript run.vbs',
-        }
-      );
-      if (stderr) {
-        this.logger.warn('Script execution reported a warning', stderr);
+      let result: RunChildResult;
+      try {
+        result = await runChildWithTimeout(
+          binaryPath,
+          ['com', '-prog-id', this.progId, '-script', scriptPath],
+          { timeout: timeoutMs, diagLabel: 'editmamei-core com' }
+        );
+      } catch (err) {
+        throw spawnFailure(err, binaryPath);
       }
-      return decodeScriptResult(stdout);
+      if (result.stderr) {
+        this.logger.warn('Script execution reported a warning', result.stderr);
+      }
+      // Every outcome the binary can report itself arrives on stdout. An exit
+      // with nothing there means it never got as far as Photoshop.
+      if (result.exitCode !== 0 && result.stdout.trim() === '') {
+        throw new Error(
+          `editmamei-core com failed (exit ${result.exitCode}): ` +
+            `${result.stderr.trim() || '(no output)'}`
+        );
+      }
+      return decodeScriptResult(result.stdout);
     } finally {
-      // The helper waits for the child to exit before resolving, so the shim's
-      // file handle is released and removal cannot fail with EBUSY.
+      // The helper waits for the child to exit before resolving, so the
+      // script's file handle is released and removal cannot fail with EBUSY.
       await dir.cleanup();
     }
-  }
-
-  /**
-   * Compose the VBScript shim that holds the COM handle.
-   *
-   * VBScript has no exception handling, so failures are checked through
-   * `Err.Number` after each step and reported on stdout using the same failure
-   * marker the wrapper uses, which `decodeScriptResult` then turns back into a
-   * thrown error.
-   */
-  private buildComShim(scriptPath: string): string {
-    // The path is composed into a double-quoted VBScript literal, where an
-    // apostrophe is an ordinary character — Windows account names legitimately
-    // contain one (`D'Angelo` puts it in %TEMP%), so rejecting it would break
-    // those users outright. A double quote is the only character that would
-    // terminate the literal early, and mkdtemp never produces one.
-    if (scriptPath.includes('"')) {
-      throw new Error('Refusing to compose the COM shim: script path contains a double quote');
-    }
-
-    // Backslash doubling is load-bearing, not defensive. The path is handed to
-    // DoJavaScript as ExtendScript *source*, where a lone backslash inside a
-    // string literal opens an escape sequence — `C:\Users\...` would arrive
-    // mangled. Doubling here means ExtendScript resolves it back to the
-    // original path.
-    return `
-On Error Resume Next
-Dim ps
-Set ps = CreateObject("${this.progId}")
-
-If Err.Number <> 0 Then
-    WScript.Echo "ERROR: could not attach to Photoshop over COM - " & Err.Description
-    WScript.Quit 1
-End If
-
-Dim scriptResult
-scriptResult = ps.DoJavaScript("$.evalFile(""" & Replace("${scriptPath}", "\\", "\\\\") & """);")
-
-If Err.Number <> 0 Then
-    WScript.Echo "ERROR: " & Err.Description
-    WScript.Quit 1
-Else
-    WScript.Echo scriptResult
-End If
-`.trim();
   }
 
   async isRunning(): Promise<boolean> {

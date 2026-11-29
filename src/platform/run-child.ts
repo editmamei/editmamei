@@ -7,7 +7,7 @@
  * latent failure modes:
  *
  *   1. Per-task `setTimeout(reject, N)` only rejects the promise. The
- *      `cscript` / `osascript` child keeps running, holding the COM /
+ *      `editmamei-core com` / `osascript` child keeps running, holding the COM /
  *      AppleScript transport open against Photoshop. If PS popped a
  *      modal (license expiry, missing font, GPU init, "discard mask?"),
  *      the entire script queue starved behind a dead child until the
@@ -100,7 +100,7 @@ const childOps = {
  *   - exceeds maxOutputBytes (after kill)
  *   - fails to spawn at all (e.g. missing binary, ENOENT)
  *   - exits non-zero (caller decides whether non-zero is an error,
- *     since cscript / osascript both legitimately return non-zero on
+ *     since editmamei-core com / osascript both legitimately return non-zero on
  *     a graceful Photoshop error envelope)
  *
  * NOTE on non-zero exit: this helper does NOT throw on non-zero exit.
@@ -169,7 +169,7 @@ export async function runChildWithTimeout(
       if (reason === 'timeout') timedOut = true;
       else if (reason === 'overflow') overflowed = true;
 
-      // SIGTERM first — gives cscript / osascript a chance to clean up
+      // SIGTERM first — gives editmamei-core / osascript a chance to clean up
       // and report exit normally. If it ignores SIGTERM (some Windows
       // shells do), escalate to SIGKILL after the grace window.
       try {

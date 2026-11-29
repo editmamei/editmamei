@@ -122,7 +122,7 @@ describe('build pipeline scaffolding', () => {
   it('goCoreTargets() lists the cross-compile platforms with Node-vocab filenames', () => {
     const targets = goCoreTargets();
     const names = targets.map((t) => t.out);
-    // Names must match coreBinaryName() in src/api/snippet-client.ts so the
+    // Names must match coreBinaryName() in src/platform/core-binary.ts so the
     // runtime resolver finds the bundled binary.
     expect(names).toContain('editmamei-core-win-x64.exe');
     expect(names).toContain('editmamei-core-darwin-arm64');

@@ -40,7 +40,7 @@ Claude checks the connection first, looks at the image, proposes a plan for open
 **Runs on your computer**
 
 - Node.js runs the `editmamei` package, which npm downloads on first start.
-- Photoshop is controlled through the operating system's scripting bridge: `cscript` (COM) on Windows and `osascript` on macOS. If Photoshop is closed, Editmamei can start it.
+- Photoshop is controlled through the operating system's scripting bridge: COM on Windows and `osascript` on macOS. If Photoshop is closed, Editmamei can start it.
 - GIMP runs as a background `gimp-console` process when the GIMP tools are in use.
 - Settings live in `~/.editmamei/settings.json`, and a local session log in `~/.editmamei/sessions/`. The log never leaves your machine.
 

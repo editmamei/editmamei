@@ -403,7 +403,7 @@ func init() {
   `,
 
 		// probeOpenDocument (Phase 3b timeout re-probe). Runs ONLY on the
-		// ps_open_document timeout path, after the cscript/osascript child has
+		// ps_open_document timeout path, after the script runner's child has
 		// already been killed — Photoshop is a SEPARATE process and may have kept
 		// executing the open to completion (a large RAW file's first Camera Raw
 		// engine init routinely exceeds the wrapper's budget). Walks

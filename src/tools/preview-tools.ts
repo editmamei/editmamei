@@ -945,7 +945,7 @@ async function getPreview(
         if (app.documents.length === 0) {
           throw new Error('No document is open in Photoshop');
         }
-        // Defensive cleanup: a prior killed wrapper.vbs (annotated previews
+        // Defensive cleanup: a prior killed script (annotated previews
         // timing out at 30s) leaves a stale "<orig> __mcp_preview__" doc
         // open. Close any we find before creating a new one — otherwise
         // subsequent previews succeed at the script level but PS still

@@ -100,7 +100,7 @@ Useful before your first non-trivial change:
    `go-core/cmd/buildtemplates/`.
 3. `ExtendScriptPhotoshopAPI` (`src/api/photoshop-api.ts`) wraps the snippet with a standard
    preamble and postamble, then hands it to `PhotoshopConnection`.
-4. A platform executor runs it (COM plus VBScript on Windows, AppleScript on macOS) and parses
+4. A platform executor runs it (COM through the `editmamei-core` binary on Windows, AppleScript on macOS) and parses
    the result back through MCP.
 
 All logging goes to stderr, via `src/utils/logger.ts`. stdout is the MCP JSON-RPC channel, so a

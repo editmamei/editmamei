@@ -414,7 +414,7 @@ describe('__notFoundMessage (behavioral, real emitted body)', () => {
   });
 
   // Non-ASCII names are reported VERBATIM. They used to be escaped here,
-  // because raw non-ASCII flattens to '?' on the codepage-bound cscript stdout
+  // because raw non-ASCII flattens to '?' on a codepage-bound stdout
   // transport (measured live, PS 27.2.0: 背景テスト arrived as '?????'). The
   // result envelope now escapes on the way out, so the name survives on its
   // own — and escaping it a second time here would be worse than the original

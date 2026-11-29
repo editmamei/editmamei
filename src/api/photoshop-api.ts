@@ -169,17 +169,17 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
   // on pathological inputs.
   //
   // Everything outside printable ASCII is escaped as a JSON u-escape, not
-  // just the control range. The Windows cscript stdout transport is
-  // codepage-bound and flattens raw non-ASCII to '?' (measured live,
-  // PS 27.2.0), so a layer Photoshop named itself in a non-English UI —
+  // just the control range. ASCII-only output survives any transport
+  // encoding; a codepage-bound one flattens raw non-ASCII to '?' (measured
+  // live, PS 27.2.0), so a layer Photoshop named itself in a non-English UI —
   // 'Farbfuellung 1' spelled with the u-umlaut — used to reach the caller as
   // 'Farbf?llung 1'. Naming that layer back at us then missed, because '?'
   // is not what the layer is called. The escape is valid JSON, survives the
   // transport, and JSON.parse restores the exact character, so the round trip
   // is lossless rather than merely legible. Every outcome the script itself
   // produces routes through here, errors included, so this covers messages as
-  // well as values. It does NOT cover the Windows shim's own COM failures
-  // (windows-runner.ts echoes Err.Description straight to stdout), nor raw
+  // well as values. It does NOT cover the Windows runner's own COM failures
+  // (editmamei-core com prints those straight to stdout), nor raw
   // non-ASCII in a snippet's own source text. That reaches Photoshop in the
   // script file, which Windows writes with a byte-order mark
   // (encodeScriptFile in windows-runner.ts); macOS does not yet.

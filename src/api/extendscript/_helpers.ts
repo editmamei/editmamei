@@ -73,8 +73,7 @@ function normName(s) {
  * `__nfEsc` escapes control characters and backslash — the latter so the
  * encoding stays injective. It deliberately does NOT escape non-ASCII any
  * more: the result envelope escapes on the way out (`__mcpJsonEncode` in
- * photoshop-api.ts), so the true name already survives the codepage-bound
- * cscript transport. Escaping it a second time here would hand the caller an
+ * photoshop-api.ts), so the true name already survives the transport. Escaping it a second time here would hand the caller an
  * escape sequence as though it were the layer's name, and the retry built from
  * it would miss for the same reason the first attempt did.
  */
