@@ -844,8 +844,7 @@ export class EditmameiServer {
     // A tier-'none' name is excluded from every edition; an older downloaded module may
     // still register removed tools, so they are dropped here rather than exposed.
     const acceptTool = (name: string): boolean =>
-      TOOL_TIERS[name] !== 'none' &&
-      (this.editorOpts.registerPhotoshop || !name.startsWith('ps_'));
+      TOOL_TIERS[name] !== 'none' && (this.editorOpts.registerPhotoshop || !name.startsWith('ps_'));
     this.moduleLifecycle = new ModuleLifecycle({
       toolRegistry: this.toolRegistry,
       logger: this.logger,

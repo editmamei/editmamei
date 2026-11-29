@@ -329,10 +329,7 @@ describe.skipIf(!bundlesBuilt)('Bundle parity diagnostics', () => {
     // or a Pro tool file.
     const unexpected = onlyInPro.filter((f) => {
       const norm = f.replace(/\\/g, '/');
-      return !(
-        norm.startsWith('modules/pro/') ||
-        /tools\/[a-z-]+-pro\.js$/.test(norm)
-      );
+      return !(norm.startsWith('modules/pro/') || /tools\/[a-z-]+-pro\.js$/.test(norm));
     });
     expect(unexpected, `unexpected Pro-only files (not the pruned Pro surface)`).toEqual([]);
   });

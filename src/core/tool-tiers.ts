@@ -140,11 +140,10 @@ export const TOOL_TIERS: Record<string, Tier> = {
   ps_transform_layer: 'community',
 
   // Transition rows, delete next release. The template tools and gimp_look /
-  // gimp_preset_look were removed, but the Pro module is downloaded and a
-  // previously-installed one still registers them. A missing row would make
-  // `assertToolsClassified()` throw at boot (an older module gets no per-tool
-  // degrade) and drop the user to Community. Tier 'none' keeps them out of
-  // every edition: the server's `acceptTool` drops 'none' names at module
+  // gimp_preset_look were removed, but a previously-installed downloaded
+  // module still registers them. A missing row would make
+  // `assertToolsClassified()` throw at boot and roll the module back.
+  // Tier 'none' keeps them out of every edition: the server's `acceptTool` drops 'none' names at module
   // registration, so they never reach tools/list. Delete these rows, their
   // `tool-groups.ts` counterparts and the allowance in
   // `tests/integration/tool-tiers.test.ts` together.
