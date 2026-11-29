@@ -145,7 +145,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'gimp_look',
   'gimp_preset_look',
   'gimp_batch',
-  // Plan, review and find change no document. They only read and advise.
+  // These change no document.
   'ps_plan_edit',
   'ps_review_edit',
   'ps_find_mindset',

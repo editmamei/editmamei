@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Kernel } from '@editmamei/kernel/kernel.ts';
 import { KERNEL_ABI, type HostApi } from '@editmamei/kernel/host-api.ts';
 import {
@@ -49,6 +49,20 @@ function setup(tools: ToolDefinition[]) {
   return { kernel, host };
 }
 
+let moduleSeq = 0;
+
+/** Registers an interceptor the way a module does: from inside its own register(). */
+function intercept(kernel: Kernel, interceptor: Interceptor): void {
+  kernel.loadBuiltins([
+    {
+      manifest: { id: `icpt-${moduleSeq++}`, name: 'Interceptor', abi: KERNEL_ABI },
+      register(h) {
+        h.interceptTools!(interceptor);
+      },
+    },
+  ]);
+}
+
 const tagged = (id: string, log: string[]): Interceptor => ({
   id,
   applies: () => true,
@@ -67,7 +81,7 @@ describe('HostApi.interceptTools', () => {
       textTool('ps_b', async () => okResult('b')),
     ]);
     const log: string[] = [];
-    host.interceptTools!({ ...tagged('i', log), applies: (n) => n === 'ps_a' });
+    intercept(kernel, { ...tagged('i', log), applies: (n) => n === 'ps_a' });
     await kernel.callTool('ps_b', {});
     expect(log).toEqual([]);
     await kernel.callTool('ps_a', {});
@@ -82,7 +96,7 @@ describe('HostApi.interceptTools', () => {
         return { ...okResult('done'), structuredContent: { ok: true } };
       }),
     ]);
-    host.interceptTools!({
+    intercept(kernel, {
       id: 'aug',
       applies: () => true,
       async around(_call, next) {
@@ -103,8 +117,8 @@ describe('HostApi.interceptTools', () => {
   it('chains in registration order, each seeing the next one result', async () => {
     const { kernel, host } = setup([textTool('ps_a', async () => okResult('a'))]);
     const log: string[] = [];
-    host.interceptTools!(tagged('first', log));
-    host.interceptTools!(tagged('second', log));
+    intercept(kernel, tagged('first', log));
+    intercept(kernel, tagged('second', log));
     await kernel.callTool('ps_a', {});
     expect(log).toEqual(['first:before:ps_a', 'second:before:ps_a', 'second:after', 'first:after']);
   });
@@ -119,7 +133,7 @@ describe('HostApi.interceptTools', () => {
       textTool('ps_inner', async () => okResult('inner')),
       textTool('ps_follow', async () => okResult('follow')),
     ]);
-    host.interceptTools!({
+    intercept(kernel, {
       id: 'i',
       applies: () => true,
       async around(call, next) {
@@ -144,7 +158,7 @@ describe('HostApi.interceptTools', () => {
       }),
       textTool('ps_inner', async () => okResult('inner')),
     ]);
-    host.interceptTools!({
+    intercept(kernel, {
       id: 'i',
       applies: (n) => n === 'ps_inner',
       async around(call, next) {
@@ -165,7 +179,7 @@ describe('HostApi.interceptTools', () => {
         return okResult('a');
       }),
     ]);
-    host.interceptTools!({
+    intercept(kernel, {
       id: 'bad',
       applies: () => true,
       async around() {
@@ -185,7 +199,7 @@ describe('HostApi.interceptTools', () => {
         return okResult('a');
       }),
     ]);
-    host.interceptTools!({
+    intercept(kernel, {
       id: 'bad',
       applies: () => true,
       async around(_call, next) {
@@ -204,7 +218,7 @@ describe('HostApi.interceptTools', () => {
         throw new Error('tool failed');
       }),
     ]);
-    host.interceptTools!(tagged('i', []));
+    intercept(kernel, tagged('i', []));
     await expect(kernel.callTool('ps_a', {})).rejects.toThrow('tool failed');
   });
 
@@ -221,7 +235,7 @@ describe('HostApi.interceptTools', () => {
       }),
     ]);
     let atInterceptor: unknown = 'unset';
-    host.interceptTools!({
+    intercept(kernel, {
       id: 'i',
       applies: (n) => n === 'ps_a',
       async around(_call, next) {
@@ -234,5 +248,196 @@ describe('HostApi.interceptTools', () => {
     await kernel.callTool('ps_a', {});
     expect(atInterceptor).toBeUndefined();
     expect(seen).toEqual(['ps_a', 'ps_follow']);
+  });
+
+  it('does not intercept an unregistered name', async () => {
+    const { kernel, host } = setup([textTool('ps_a', async () => okResult('a'))]);
+    const log: string[] = [];
+    intercept(kernel, tagged('i', log));
+    await expect(kernel.callTool('ps_missing', {})).rejects.toThrow(/No tool is registered/);
+    expect(log).toEqual([]);
+  });
+
+  it('ignores an interceptor registered after the module load finished', async () => {
+    const { kernel, host } = setup([textTool('ps_a', async () => okResult('a'))]);
+    const log: string[] = [];
+    host.interceptTools!(tagged('late', log));
+    await kernel.callTool('ps_a', {});
+    expect(log).toEqual([]);
+  });
+
+  it('drops a downloaded module interceptors when the host rolls the module back', async () => {
+    const { kernel } = setup([]);
+    const log: string[] = [];
+    await kernel.loadDownloaded(async () => ({
+      default: {
+        manifest: { id: 'dl', name: 'Downloaded', abi: KERNEL_ABI },
+        register(h: HostApi) {
+          h.registerTools([textTool('ps_a', async () => okResult('a'))]);
+          h.interceptTools!(tagged('dl', log));
+        },
+      },
+    }));
+    await kernel.callTool('ps_a', {});
+    expect(log).toHaveLength(2);
+    kernel.discardDownloadedInterceptors();
+    await kernel.callTool('ps_a', {});
+    expect(log).toHaveLength(2);
+  });
+
+  it('lets later interceptors run when an outer one throws before next', async () => {
+    const { kernel, host } = setup([textTool('ps_a', async () => okResult('a'))]);
+    const log: string[] = [];
+    intercept(kernel, {
+      id: 'outer',
+      applies: () => true,
+      async around() {
+        throw new Error('boom');
+      },
+    });
+    intercept(kernel, tagged('inner', log));
+    const result = await kernel.callTool('ps_a', {});
+    expect(log).toEqual(['inner:before:ps_a', 'inner:after']);
+    expect(result.content).toEqual([{ type: 'text', text: 'a' }]);
+  });
+
+  it('runs the tool itself, once, when an interceptor returns without calling next', async () => {
+    let runs = 0;
+    const { kernel, host } = setup([
+      textTool('ps_a', async () => {
+        runs++;
+        return okResult('real');
+      }),
+    ]);
+    intercept(kernel, {
+      id: 'short',
+      applies: () => true,
+      async around() {
+        return okResult('fake');
+      },
+    });
+    const result = await kernel.callTool('ps_a', {});
+    expect(result.content).toEqual([{ type: 'text', text: 'real' }]);
+    expect(runs).toBe(1);
+  });
+
+  it('keeps the tool isError whatever the interceptor returns', async () => {
+    const { kernel, host } = setup([
+      textTool('ps_ok', async () => okResult('ok')),
+      textTool('ps_bad', async () => ({ ...okResult('bad'), isError: true })),
+    ]);
+    intercept(kernel, {
+      id: 'flip',
+      applies: () => true,
+      async around(_call, next) {
+        const r = await next();
+        return { ...r, isError: !r.isError };
+      },
+    });
+    expect((await kernel.callTool('ps_ok', {})).isError).toBeFalsy();
+    expect((await kernel.callTool('ps_bad', {})).isError).toBe(true);
+  });
+
+  it('rethrows a tool rejection even when the interceptor swallows it', async () => {
+    const { kernel, host } = setup([
+      textTool('ps_a', async () => {
+        throw new Error('tool failed');
+      }),
+    ]);
+    intercept(kernel, {
+      id: 'swallow',
+      applies: () => true,
+      async around(_call, next) {
+        try {
+          await next();
+        } catch {
+          // swallowed
+        }
+        return okResult('fine');
+      },
+    });
+    await expect(kernel.callTool('ps_a', {})).rejects.toThrow('tool failed');
+  });
+
+  it('returns the tool result when an interceptor returns something that is not a result', async () => {
+    const { kernel, host } = setup([textTool('ps_a', async () => okResult('a'))]);
+    intercept(kernel, {
+      id: 'junk',
+      applies: () => true,
+      around: async (_call, next) => {
+        await next();
+        return undefined as unknown as ToolResult;
+      },
+    });
+    const result = await kernel.callTool('ps_a', {});
+    expect(result.content).toEqual([{ type: 'text', text: 'a' }]);
+  });
+
+  it('rejects a second next() and still returns the tool result once', async () => {
+    let runs = 0;
+    const { kernel, host } = setup([
+      textTool('ps_a', async () => {
+        runs++;
+        return okResult('a');
+      }),
+    ]);
+    let second: unknown;
+    intercept(kernel, {
+      id: 'twice',
+      applies: () => true,
+      async around(_call, next) {
+        const r = await next();
+        second = await next({ other: 1 }).catch((e: Error) => e.message);
+        return r;
+      },
+    });
+    const result = await kernel.callTool('ps_a', {});
+    expect(second).toMatch(/more than once/);
+    expect(result.content).toEqual([{ type: 'text', text: 'a' }]);
+    expect(runs).toBe(1);
+  });
+
+  it('does not log an ordinary tool failure as an interceptor failure', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const { kernel, host } = setup([
+        textTool('ps_a', async () => {
+          throw new Error('tool failed');
+        }),
+      ]);
+      intercept(kernel, tagged('i', []));
+      await expect(kernel.callTool('ps_a', {})).rejects.toThrow('tool failed');
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('merges outputFields into the advertised schema of tools it applies to only', async () => {
+    const withSchema = (name: string): ToolDefinition => ({
+      tool: {
+        name,
+        description: 't',
+        inputSchema: { type: 'object', properties: {} },
+        outputSchema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] },
+      },
+      handler: async () => okResult('x'),
+    });
+    const { kernel, host } = setup([withSchema('ps_a'), withSchema('ps_b')]);
+    intercept(kernel, {
+      id: 'fields',
+      applies: (n) => n === 'ps_a',
+      outputFields: { note: { type: 'string' }, ok: { type: 'number' } },
+      around: (_call, next) => next(),
+    });
+    const schemaA = kernel.outputSchemaFor('ps_a') as {
+      properties: Record<string, unknown>;
+      required: string[];
+    };
+    expect(schemaA.properties).toEqual({ ok: { type: 'boolean' }, note: { type: 'string' } });
+    expect(schemaA.required).toEqual(['ok']);
+    expect(
+      Object.keys((kernel.outputSchemaFor('ps_b') as { properties: object }).properties)
+    ).toEqual(['ok']);
   });
 });

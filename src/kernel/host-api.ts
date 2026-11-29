@@ -84,8 +84,13 @@ export interface ToolInterceptor {
   /** Whether this interceptor wraps `toolName`. Evaluated on every top-level call. */
   applies(toolName: string): boolean;
   /**
-   * Wrap one call. Run code before, call `next` (optionally with changed args) to run the rest
-   * of the chain and the tool, then return its result or an augmented copy.
+   * Extra result fields this interceptor adds, as JSON Schema per field name. They are added as
+   * optional properties to the advertised output schema of every registered tool it applies to.
+   */
+  outputFields?: Record<string, Record<string, unknown>>;
+  /**
+   * Wrap one call. Run code before, call `next` (once, optionally with changed args) to run the
+   * rest of the chain and the tool, then return its result or an augmented copy.
    */
   around(
     call: InterceptedCall,
@@ -123,20 +128,26 @@ export interface HostApi {
 
   /**
    * Wrap the client's own tool calls. Additive-optional like `hasTool?` (does not raise
-   * `KERNEL_ABI`): a module checks for it and skips the feature on an older host.
+   * `KERNEL_ABI`): a module checks for it and skips the feature on an older host. Call it from
+   * `register()`; a call after the module's load has finished is ignored, and the host drops a
+   * downloaded module's interceptors if it rolls that module back.
    *
-   * - Runs only for TOP-LEVEL calls, the client's tools/call. Calls made inside a tool
-   *   (`invokeTool` from any module, a sequence's steps, an interceptor's own follow-up
-   *   `invokeTool` calls) are never intercepted.
+   * - Runs only for TOP-LEVEL calls of registered tools, the client's tools/call. Calls made
+   *   inside a tool (`invokeTool` from any module, a sequence's steps, an interceptor's own
+   *   follow-up `invokeTool` calls) are never intercepted.
    * - Interceptors chain in registration order: the first registered is outermost, and each
    *   sees the result of the ones after it.
-   * - Safe by construction: an interceptor that throws before calling `next` is skipped and the
-   *   tool runs plainly; one that throws after `next` returned loses only its own changes, the
-   *   tool's result still reaches the client. Both are logged. An interceptor can't turn a
-   *   successful call into a failed one.
+   * - What the kernel guarantees: the tool runs exactly once; an interceptor that never calls
+   *   `next` (throws, or returns without calling it) cannot replace the result, the kernel runs
+   *   the rest of the chain itself; a tool that rejects rejects the call; the returned `isError`
+   *   is the tool's own; an interceptor that throws after `next`, or returns something that is
+   *   not a tool result, yields the tool's result unchanged. Each case is logged. A second
+   *   `next()` call rejects.
    * - Budget: the tool's own time budget applies to the inner tool only. The interceptor runs
    *   inside the same client call, but its own work and any follow-up `invokeTool` calls are
    *   outside that deadline; each follow-up gets its own tool budget.
+   * - Known limitation: when a tool asks the person for approval and the client answers on a
+   *   retry (2026-07-28 input_required), the interceptors run again on the retry.
    */
   interceptTools?(interceptor: ToolInterceptor): void;
 

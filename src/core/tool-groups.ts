@@ -155,8 +155,7 @@ export const GROUPS: Record<ToolGroup, GroupInfo> = {
   mindsets: {
     id: 'mindsets',
     label: 'Mindsets',
-    purpose:
-      'Plan an edit in a chosen way of working, review the result, find the way that fits, and run a set of edits.',
+    purpose: 'Tools a downloaded module registers. Dev tier: not part of a shipped edition.',
   },
 };
 
@@ -345,7 +344,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   gimp_develop_raw: 'filter',
   gimp_mark_up: 'verify',
 
-  // mindsets (registered by a downloaded module; dev tier)
+  // mindsets (registered by a downloaded module)
   ps_plan_edit: 'mindsets',
   ps_review_edit: 'mindsets',
   ps_find_mindset: 'mindsets',

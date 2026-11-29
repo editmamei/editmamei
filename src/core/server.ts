@@ -1113,7 +1113,7 @@ export class EditmameiServer {
     server.setRequestHandler('tools/list', async (_request, ctx) => {
       if (era === 'modern') this.noteModernClient(ctx.mcpReq.envelope);
       this.logger.debug('Reporting the registered tool surface');
-      return { tools: this.toolRegistry.list() };
+      return { tools: this.kernel.advertise(this.toolRegistry.list()) };
     });
 
     server.setRequestHandler('tools/call', async (request, ctx) => {
@@ -1137,7 +1137,7 @@ export class EditmameiServer {
       );
       if (inputRequired) return inputRequired;
       // Through the connection's protocol codec, as the SDK asks of a low-level handler.
-      const outputSchema = this.toolRegistry.get(request.params.name)?.tool.outputSchema;
+      const outputSchema = this.kernel.outputSchemaFor(request.params.name);
       return server.projectCallToolResult(
         result,
         outputSchema as Record<string, unknown> | undefined
