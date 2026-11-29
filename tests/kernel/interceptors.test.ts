@@ -397,6 +397,52 @@ describe('HostApi.interceptTools', () => {
     expect(runs).toBe(1);
   });
 
+  it('rejects a deferred next() after the kernel fell back, so the tool runs once', async () => {
+    let runs = 0;
+    const { kernel } = setup([
+      textTool('ps_a', async () => {
+        runs++;
+        return okResult('a');
+      }),
+    ]);
+    let late: (() => Promise<ToolResult>) | undefined;
+    intercept(kernel, {
+      id: 'late',
+      applies: () => true,
+      around: async (_call, next) => {
+        late = () => next();
+        return undefined as unknown as ToolResult;
+      },
+    });
+    const result = await kernel.callTool('ps_a', {});
+    expect(result.content).toEqual([{ type: 'text', text: 'a' }]);
+    await expect(late?.()).rejects.toThrow(/after the call was settled/);
+    expect(runs).toBe(1);
+  });
+
+  it('rejects a deferred next() after a refusal, so the tool never runs', async () => {
+    let runs = 0;
+    const { kernel } = setup([
+      textTool('ps_a', async () => {
+        runs++;
+        return okResult('a');
+      }),
+    ]);
+    let late: (() => Promise<ToolResult>) | undefined;
+    intercept(kernel, {
+      id: 'refuser',
+      applies: () => true,
+      around: async (call, next) => {
+        late = () => next();
+        return call.refuse('no');
+      },
+    });
+    const result = await kernel.callTool('ps_a', {});
+    expect(result.isError).toBe(true);
+    await expect(late?.()).rejects.toThrow(/after the call was settled/);
+    expect(runs).toBe(0);
+  });
+
   it('does not log an ordinary tool failure as an interceptor failure', async () => {
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     try {

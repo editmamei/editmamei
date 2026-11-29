@@ -250,12 +250,17 @@ export class Kernel {
       const interceptor = chain[index];
       if (!interceptor) return this.registry.execute(name, callArgs);
       let inner: Promise<ToolResult> | undefined;
+      let closed = false;
+      const reject = (message: string): Promise<ToolResult> => {
+        const rejected = Promise.reject(new Error(message));
+        rejected.catch(() => undefined);
+        return rejected;
+      };
       const next = (nextArgs?: Record<string, unknown>): Promise<ToolResult> => {
-        if (inner) {
-          return Promise.reject(
-            new Error(`interceptor '${interceptor.id}' called next() more than once`)
-          );
+        if (closed) {
+          return reject(`interceptor '${interceptor.id}' called next() after the call was settled`);
         }
+        if (inner) return reject(`interceptor '${interceptor.id}' called next() more than once`);
         inner = run(index + 1, nextArgs ?? callArgs);
         return inner;
       };
@@ -277,6 +282,7 @@ export class Kernel {
         threw = true;
         failure = e;
       }
+      closed = true;
       if (!inner && isRefusal(failure)) {
         this.logger.info(`interceptor '${interceptor.id}' refused ${name}: ${failure.message}`);
         const structured = { ...failure.structured, code: 'refused', message: failure.message };
