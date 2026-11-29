@@ -20,6 +20,8 @@ import {
   type HostApi,
   type HostDetection,
   type ToolInterceptor,
+  ToolCallRefusal,
+  TOOL_CALL_REFUSAL,
   type EditmameiModule,
   type ModuleManifest,
 } from './host-api.js';
@@ -261,10 +263,28 @@ export class Kernel {
       let failure: unknown;
       let threw = false;
       try {
-        out = await interceptor.around({ name, args: callArgs }, next);
+        out = await interceptor.around(
+          {
+            name,
+            args: callArgs,
+            refuse: (message, structured) => {
+              throw new ToolCallRefusal(message, structured);
+            },
+          },
+          next
+        );
       } catch (e) {
         threw = true;
         failure = e;
+      }
+      if (!inner && isRefusal(failure)) {
+        this.logger.info(`interceptor '${interceptor.id}' refused ${name}: ${failure.message}`);
+        const structured = { ...failure.structured, code: 'refused', message: failure.message };
+        return {
+          content: [{ type: 'text' as const, text: failure.message }],
+          isError: true,
+          structuredContent: structured,
+        };
       }
       if (!inner) {
         this.logger.warn(
@@ -377,6 +397,13 @@ export class Kernel {
     );
     return 'loaded';
   }
+}
+
+function isRefusal(value: unknown): value is ToolCallRefusal {
+  return (
+    value instanceof Error &&
+    (value as { [TOOL_CALL_REFUSAL]?: unknown })[TOOL_CALL_REFUSAL] === true
+  );
 }
 
 function isToolResult(value: unknown): value is ToolResult {

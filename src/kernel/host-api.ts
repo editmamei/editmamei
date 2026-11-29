@@ -73,6 +73,28 @@ export interface HostDetection {
 export interface InterceptedCall {
   name: string;
   args: Record<string, unknown>;
+  /** Refuse the call before it runs: throws a `ToolCallRefusal`. Never returns. */
+  refuse(message: string, structured?: Record<string, unknown>): never;
+}
+
+/** Marks a refusal so one thrown from a module's own copy of this class is still recognized. */
+export const TOOL_CALL_REFUSAL = Symbol.for('editmamei.toolCallRefusal');
+
+/**
+ * Thrown by an interceptor BEFORE it calls `next` to refuse the call: the kernel returns an error
+ * result carrying `message` (structuredContent `{ code: 'refused', message, ...structured }`)
+ * without running the tool or the rest of the chain. Thrown after `next`, or anywhere else, it
+ * is an ordinary failure and the tool's result stands.
+ */
+export class ToolCallRefusal extends Error {
+  readonly [TOOL_CALL_REFUSAL] = true;
+  constructor(
+    message: string,
+    readonly structured?: Record<string, unknown>
+  ) {
+    super(message);
+    this.name = 'ToolCallRefusal';
+  }
 }
 
 /**
@@ -137,7 +159,11 @@ export interface HostApi {
    *   follow-up `invokeTool` calls) are never intercepted.
    * - Interceptors chain in registration order: the first registered is outermost, and each
    *   sees the result of the ones after it.
-   * - What the kernel guarantees: the tool runs exactly once; an interceptor that never calls
+   * - A refusal: `call.refuse(message, structured?)` (or throwing a `ToolCallRefusal`) before
+   *   `next` returns an error result (isError, the message as text, structuredContent
+   *   `{ code: 'refused', message, ...structured }`) without running the tool or the rest of the
+   *   chain, and logs one info line. After `next` it is an ordinary failure.
+   * - Otherwise, what the kernel guarantees: the tool runs exactly once; an interceptor that never calls
    *   `next` (throws, or returns without calling it) cannot replace the result, the kernel runs
    *   the rest of the chain itself; a tool that rejects rejects the call; the returned `isError`
    *   is the tool's own; an interceptor that throws after `next`, or returns something that is

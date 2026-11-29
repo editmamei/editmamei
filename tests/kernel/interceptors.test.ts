@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { Kernel } from '@editmamei/kernel/kernel.ts';
-import { KERNEL_ABI, type HostApi } from '@editmamei/kernel/host-api.ts';
+import { KERNEL_ABI, ToolCallRefusal, type HostApi } from '@editmamei/kernel/host-api.ts';
 import {
   ToolRegistry,
   type ToolDefinition,
@@ -439,5 +439,83 @@ describe('HostApi.interceptTools', () => {
     expect(
       Object.keys((kernel.outputSchemaFor('ps_b') as { properties: object }).properties)
     ).toEqual(['ok']);
+  });
+});
+
+describe('refusing a call from an interceptor', () => {
+  it('returns an error result without running the tool or the rest of the chain', async () => {
+    let runs = 0;
+    const inner: string[] = [];
+    const { kernel } = setup([
+      textTool('ps_a', async () => {
+        runs++;
+        return okResult('a');
+      }),
+    ]);
+    intercept(kernel, {
+      id: 'guard',
+      applies: () => true,
+      async around(call) {
+        return call.refuse('would cut the subject', { reason: 'subject' });
+      },
+    });
+    intercept(kernel, tagged('later', inner));
+    const result = await kernel.callTool('ps_a', {});
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([{ type: 'text', text: 'would cut the subject' }]);
+    expect(result.structuredContent).toEqual({
+      reason: 'subject',
+      code: 'refused',
+      message: 'would cut the subject',
+    });
+    expect(runs).toBe(0);
+    expect(inner).toEqual([]);
+  });
+
+  it('recognizes a ToolCallRefusal thrown directly', async () => {
+    const { kernel } = setup([textTool('ps_a', async () => okResult('a'))]);
+    intercept(kernel, {
+      id: 'guard',
+      applies: () => true,
+      async around() {
+        throw new ToolCallRefusal('no');
+      },
+    });
+    expect((await kernel.callTool('ps_a', {})).isError).toBe(true);
+  });
+
+  it('ignores a refusal thrown after next: the tool result stands', async () => {
+    const { kernel } = setup([textTool('ps_a', async () => okResult('a'))]);
+    intercept(kernel, {
+      id: 'late',
+      applies: () => true,
+      async around(call, next) {
+        await next();
+        return call.refuse('too late');
+      },
+    });
+    const result = await kernel.callTool('ps_a', {});
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toEqual([{ type: 'text', text: 'a' }]);
+  });
+
+  it('leaves any other throw before next as it was: the tool still runs', async () => {
+    let runs = 0;
+    const { kernel } = setup([
+      textTool('ps_a', async () => {
+        runs++;
+        return okResult('a');
+      }),
+    ]);
+    intercept(kernel, {
+      id: 'bad',
+      applies: () => true,
+      async around() {
+        throw new Error('boom');
+      },
+    });
+    const result = await kernel.callTool('ps_a', {});
+    expect(result.isError).toBeFalsy();
+    expect(runs).toBe(1);
   });
 });

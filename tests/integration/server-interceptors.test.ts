@@ -52,7 +52,8 @@ async function connected(withInterceptor: boolean) {
         id: 'probe',
         applies: (n) => n === 'ps_probe_intercept',
         outputFields: { note: { type: 'string' } },
-        async around(_call, next) {
+        async around(call, next) {
+          if (call.args.refuse) call.refuse('refused for test');
           const r = await next();
           return {
             ...r,
@@ -80,6 +81,18 @@ describe('interceptors through a real tools/call', () => {
     const result = await client.callTool({ name: 'ps_probe_intercept', arguments: {} });
     expect(result.structuredContent).toEqual({ ok: true, note: 'added' });
     expect(result.content).toHaveLength(2);
+    await client.close();
+  });
+
+  it('a refusal reaches the client as an error result, without running the tool', async () => {
+    const client = await connected(true);
+    const result = await client.callTool({
+      name: 'ps_probe_intercept',
+      arguments: { refuse: true },
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([{ type: 'text', text: 'refused for test' }]);
+    expect(result.structuredContent).toEqual({ code: 'refused', message: 'refused for test' });
     await client.close();
   });
 
