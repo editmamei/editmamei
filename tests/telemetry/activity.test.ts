@@ -130,11 +130,11 @@ describe('READ_ONLY_TOOLS / KEPT_WORK_TOOLS', () => {
     }
   });
 
-  it('has exactly 27 entries', () => {
+  it('has exactly 35 entries', () => {
     // A size pin is deliberately brittle: it forces anyone adding an entry to
     // state why that tool does not count as an edit. gimp_mark_up only shows the
     // photo in a panel; its render goes through gimp_get_preview.
-    expect(READ_ONLY_TOOLS.size).toBe(27);
+    expect(READ_ONLY_TOOLS.size).toBe(35);
   });
 });
 
@@ -220,9 +220,11 @@ describe('classification mirror', () => {
       'gimp_get_preview',
       'gimp_get_selection_preview',
       'gimp_inspect',
+      'gimp_look',
       'gimp_mark_up',
       'gimp_overview',
       'gimp_ping',
+      'gimp_preset_look',
       'ps_batch',
       'ps_compare_regions',
       'ps_detect',
@@ -241,6 +243,12 @@ describe('classification mirror', () => {
       'ps_report_problem',
       'ps_resolve_placement',
       'ps_sequence',
+      'ps_template_create_evidence',
+      'ps_template_delete',
+      'ps_template_list',
+      'ps_template_recall',
+      'ps_template_save',
+      'ps_template_verify',
     ]);
   });
 

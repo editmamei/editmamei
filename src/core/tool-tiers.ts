@@ -139,6 +139,25 @@ export const TOOL_TIERS: Record<string, Tier> = {
   // layer-transform-tools — consolidated into one op-discriminated tool
   ps_transform_layer: 'community',
 
+  // Transition rows, delete next release. The template tools and gimp_look /
+  // gimp_preset_look were removed, but the Pro module is downloaded and a
+  // previously-installed one still registers them. A missing row would make
+  // `assertToolsClassified()` throw at boot (an older module gets no per-tool
+  // degrade) and drop the user to Community. Tier 'none' keeps them out of
+  // every edition: the server's `acceptTool` drops 'none' names at module
+  // registration, so they never reach tools/list. Delete these rows, their
+  // `tool-groups.ts` counterparts and the allowance in
+  // `tests/integration/tool-tiers.test.ts` together.
+  ps_template_create_evidence: 'none',
+  ps_template_save: 'none',
+  ps_template_list: 'none',
+  ps_template_apply: 'none',
+  ps_template_verify: 'none',
+  ps_template_recall: 'none',
+  ps_template_delete: 'none',
+  gimp_look: 'none',
+  gimp_preset_look: 'none',
+
   // transform / warp / canvas / guides — raw-AM tools. transform_layer also
   // covers op=skew / op=free (matrix Trnf), which ride the existing 'community'
   // classification above. Canvas rotate/flip + guides are foundational

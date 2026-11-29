@@ -128,9 +128,6 @@ describe.skipIf(!bundlesBuilt)('CE bundle composition', () => {
     for (const file of PRO_TOOL_FILES) {
       expect(existsSync(join(CE_DIST, file)), `${file} must be pruned from CE`).toBe(false);
     }
-    // The whole templates/ dir is Pro-only support (signature DSL, lint, doctrine)
-    // imported only by template-tools-pro — it must not ship in CE.
-    expect(existsSync(join(CE_DIST, 'templates')), 'templates/ must be pruned from CE').toBe(false);
   });
 
   // ===========================================================================
@@ -329,12 +326,11 @@ describe.skipIf(!bundlesBuilt)('Bundle parity diagnostics', () => {
     // CE adds nothing Pro lacks.
     expect(onlyInCe).toEqual([]);
     // Every file Pro has and CE doesn't is a pruned Pro path: the Pro module dir,
-    // a Pro tool file, or the Pro-only templates/ support dir.
+    // or a Pro tool file.
     const unexpected = onlyInPro.filter((f) => {
       const norm = f.replace(/\\/g, '/');
       return !(
         norm.startsWith('modules/pro/') ||
-        norm.startsWith('templates/') ||
         /tools\/[a-z-]+-pro\.js$/.test(norm)
       );
     });

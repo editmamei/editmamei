@@ -1551,6 +1551,21 @@ describe('EditmameiServer.loadModules — a boot without the Photoshop surface',
     expect(names(server)).toContain('ps_list_actions');
   });
 
+  it('an older module that still registers the removed tools loads with the rest of its tools', async () => {
+    buildHome({
+      names: ['ps_list_actions', 'ps_template_save', 'ps_template_apply', 'gimp_look', 'gimp_preset_look'],
+      abi: 1,
+    });
+    const server = new EditmameiServer() as unknown as ServerProbe;
+    await server.loadModules();
+
+    expect(names(server)).toContain('ps_list_actions');
+    for (const removed of ['ps_template_save', 'ps_template_apply', 'gimp_look', 'gimp_preset_look'])
+      expect(names(server)).not.toContain(removed);
+    expect(server.moduleSkipReason).toBeNull();
+    expect(server.computeModuleStatus()?.outcome).toBe('loaded');
+  });
+
   it('registers no ps_* stub for a lapsed license', async () => {
     const psStubs = toolsInTier('pro').filter((n) => n.startsWith('ps_'));
     expect(psStubs.length).toBeGreaterThan(0);

@@ -271,6 +271,18 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   ps_select_face_feature: 'face',
   ps_stroke_face_contour: 'face',
 
+  // Transition rows, delete next release (see tool-tiers.ts). Never registered:
+  // the tier is 'none'.
+  ps_template_create_evidence: 'automation',
+  ps_template_save: 'automation',
+  ps_template_list: 'automation',
+  ps_template_apply: 'automation',
+  ps_template_verify: 'automation',
+  ps_template_recall: 'automation',
+  ps_template_delete: 'automation',
+  gimp_look: 'automation',
+  gimp_preset_look: 'automation',
+
   // automation — ps_sequence is community; the rest are pro (see tool-tiers.ts)
   ps_sequence: 'automation',
   ps_list_actions: 'automation',

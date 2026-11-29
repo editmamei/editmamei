@@ -12,7 +12,7 @@ import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/s
 import { Logger } from '../utils/logger.js';
 import { ToolRegistry, type ToolResult } from './tool-registry.js';
 import { MCP_APPS_EXTENSION, PanelRegistry } from './panels.js';
-import { tierOf } from './tool-tiers.js';
+import { TOOL_TIERS, tierOf } from './tool-tiers.js';
 import { groupOf, GROUPS, type ToolGroup } from './tool-groups.js';
 import { CAMERA_RAW_TOOL, RAW_DEVELOP_TOOL } from './tool-activity.js';
 import { hasImageContent, withholdImages } from './preview-privacy.js';
@@ -841,8 +841,11 @@ export class EditmameiServer {
     // A boot without the Photoshop surface (pinned to 'gimp', or Linux) still loads
     // the Pro module for its gimp_* tools; its ps_* tools, and their lapsed-license
     // stubs, are dropped here because nothing on this machine could run them.
+    // A tier-'none' name is excluded from every edition; an older downloaded module may
+    // still register removed tools, so they are dropped here rather than exposed.
     const acceptTool = (name: string): boolean =>
-      this.editorOpts.registerPhotoshop || !name.startsWith('ps_');
+      TOOL_TIERS[name] !== 'none' &&
+      (this.editorOpts.registerPhotoshop || !name.startsWith('ps_'));
     this.moduleLifecycle = new ModuleLifecycle({
       toolRegistry: this.toolRegistry,
       logger: this.logger,

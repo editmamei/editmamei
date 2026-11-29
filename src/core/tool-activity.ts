@@ -115,6 +115,13 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   // touches pixels (list reads state, activate just switches the active document).
   'ps_document',
   'ps_resolve_placement',
+  // Transition rows, delete next release (see tool-tiers.ts). Never registered: tier 'none'.
+  'ps_template_list',
+  'ps_template_recall',
+  'ps_template_verify',
+  'ps_template_save',
+  'ps_template_delete',
+  'ps_template_create_evidence',
 
   // gimp_* read-only twins — mirrors the ps_* rows above one for one.
   'gimp_ping',
@@ -131,6 +138,9 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   // step is counted on its own; a wrapper that edits the document directly belongs in
   // MUTATING_TOOLS instead.
   'gimp_batch',
+  // Transition rows, delete next release (see tool-tiers.ts). Never registered: tier 'none'.
+  'gimp_look',
+  'gimp_preset_look',
 ]);
 
 /**
@@ -254,6 +264,9 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   'ps_apply_image',
   'ps_calculations',
   'ps_shape',
+
+  // Transition row, delete next release (see tool-tiers.ts). Never registered: tier 'none'.
+  'ps_template_apply',
 
   // text
   'ps_text',
