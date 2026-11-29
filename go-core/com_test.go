@@ -107,8 +107,8 @@ func TestRunComReportsFailuresWithTheDecoderMarker(t *testing.T) {
 
 func TestRunComRefusesBadArgumentsWithoutCallingCOM(t *testing.T) {
 	for _, args := range [][]string{
-		{},                         // no script
-		{"-script", `C:\a"b.jsx`},  // breaks the literal
+		{},                        // no script
+		{"-script", `C:\a"b.jsx`}, // breaks the literal
 		{"-prog-id", "Excel.Application", "-script", `C:\t\s.jsx`},
 		{"-prog-id", "Photoshop.Application.210.1", "-script", `C:\t\s.jsx`},
 		{"-prog-id", "Photoshop.Application.", "-script", `C:\t\s.jsx`},

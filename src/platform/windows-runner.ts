@@ -141,9 +141,10 @@ export class WindowsScriptRunner implements PlatformAdapter {
       if (result.stderr) {
         this.logger.warn('Script execution reported a warning', result.stderr);
       }
-      // Every outcome the binary can report itself arrives on stdout. An exit
-      // with nothing there means it never got as far as Photoshop.
-      if (result.exitCode !== 0 && result.stdout.trim() === '') {
+      // The binary exits 0 with the result, or 1 with an ERROR: line on stdout.
+      // Any other failed exit (bad arguments, a crash, a result it could not
+      // finish writing) must not decode as a value.
+      if (result.exitCode !== 0 && !result.stdout.trimStart().startsWith('ERROR:')) {
         throw new Error(
           `editmamei-core com failed (exit ${result.exitCode}): ` +
             `${result.stderr.trim() || '(no output)'}`

@@ -134,6 +134,17 @@ describe('WindowsScriptRunner — failures', () => {
     );
   });
 
+  it('refuses to read partial output from a failed exit as a result', async () => {
+    // The binary could not finish writing the result: exit 1, no ERROR: marker.
+    child.reply = {
+      stdout: '{"__em":1,"ok":true,"val',
+      stderr: 'editmamei-core com: write stdout: broken pipe\n',
+      exitCode: 1,
+      signal: null,
+    };
+    await expect(runner().run('x')).rejects.toThrow(/editmamei-core com failed \(exit 1\)/);
+  });
+
   it('says the helper program is missing when it is', async () => {
     child.error = Object.assign(new Error(`spawn ${CORE} ENOENT`), {
       code: 'ENOENT',

@@ -74,7 +74,7 @@ func TestDocumentResolutionBlockRefusesAmbiguityAndIsAsciiOnly(t *testing.T) {
 	}
 	// The emitted .jsx is written UTF-8 with no BOM and no #encoding directive,
 	// so ExtendScript decodes it by the platform codepage — a non-ASCII byte
-	// arrives as mojibake, and cscript flattens it to '?'.
+	// arrives as mojibake.
 	for i := 0; i < len(block); i++ {
 		if block[i] > 127 {
 			t.Fatalf("emitted JS must be ASCII-only; found byte %d at offset %d", block[i], i)

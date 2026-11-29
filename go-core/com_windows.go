@@ -106,10 +106,15 @@ type iDispatch struct {
 
 func failed(r uintptr) bool { return int32(uint32(r)) < 0 }
 
-// hresultError is the system's text for an HRESULT, with the code.
+// hresultError is the system's text for an HRESULT, with the code. A code the
+// system has no text for (a component's own, such as 0x800A0035) is reported
+// by its code alone.
 func hresultError(r uintptr) error {
 	hr := uint32(r)
 	msg := strings.TrimSpace(syscall.Errno(hr).Error())
+	if strings.HasPrefix(msg, "winapi error #") {
+		return fmt.Errorf("COM error (0x%08X)", hr)
+	}
 	return fmt.Errorf("%s (0x%08X)", strings.TrimSuffix(msg, "."), hr)
 }
 
