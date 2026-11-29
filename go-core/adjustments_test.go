@@ -198,7 +198,7 @@ func TestAddAdjustmentLayerPhotoFilterSendsColors(t *testing.T) {
 	}{
 		{"cooling_80", map[string]any{"pf_preset": "cooling_80"}, "0|109|255"},
 		{"warming_85", map[string]any{"pf_preset": "warming_85"}, "236|138|0"},
-		{"default", map[string]any{"pf_density": 40.0}, "0|109|255"},
+		{"default", map[string]any{"pf_density": 40.0}, "236|138|0"},
 		{"hex", map[string]any{"pf_color_hex": "#102030"}, "16|32|48"},
 	}
 	for _, c := range cases {
@@ -215,5 +215,28 @@ func TestAddAdjustmentLayerPhotoFilterSendsColors(t *testing.T) {
 				t.Errorf("%s: missing %s=%s in output", c.name, key, v[i])
 			}
 		}
+	}
+}
+
+// A bare call leaves the color to Photoshop, whose default is Warming 85; a
+// density-only call must send that same color, not a different preset.
+func TestAddAdjustmentLayerPhotoFilterBareAndDensityOnlyAgree(t *testing.T) {
+	bare, err := addAdjustmentLayer("photo_filter", false, "", false, map[string]any{}, false, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(bare, "pfColorDesc") {
+		t.Errorf("bare call should leave the color to Photoshop's default")
+	}
+	dens, err := addAdjustmentLayer("photo_filter", false, "", false, map[string]any{"pf_density": 25.0}, false, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	warming, err := addAdjustmentLayer("photo_filter", false, "", false, map[string]any{"pf_preset": "warming_85", "pf_density": 25.0}, false, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dens != warming {
+		t.Errorf("density-only call does not match warming_85")
 	}
 }

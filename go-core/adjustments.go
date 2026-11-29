@@ -14,6 +14,10 @@ import (
 // descriptor has no preset enum: the dialog's presets are plain Lab colors
 // stored under 'Clr ', and a Fltr enum is ignored (the layer silently takes
 // the default warming color). Presets are therefore sent as colors.
+//
+// Only warming_85 is verified against Photoshop (ScriptListener capture,
+// Lab 67.06/32/120). Every other color is an unverified approximation of the
+// dialog's preset and should be checked against Photoshop before relying on it.
 var photoFilterPresetColors = map[string]string{
 	"warming_85":   "#EC8A00",
 	"warming_lba":  "#FA9600",
@@ -148,7 +152,7 @@ func addAdjustmentLayer(
 	// Photo Filter.
 	pfPresetRaw := str("pf_preset", "")
 	pfPresetHex, pfHasPreset := photoFilterPresetColors[pfPresetRaw]
-	pfColorHex := str("pf_color_hex", photoFilterPresetColors["cooling_80"])
+	pfColorHex := str("pf_color_hex", photoFilterPresetColors["warming_85"])
 	pfDensity := num("pf_density", 25)
 	pfPrsL := bol("pf_preserve_luminosity", true)
 
@@ -287,7 +291,7 @@ func addAdjustmentLayer(
 				jsBool(cbPrsL))
 
 		case "photo_filter":
-			// Preset wins over pf_color_hex; with neither, cooling_80's color.
+			// Preset wins over pf_color_hex; with neither, Photoshop's default (warming_85).
 			hex := pfColorHex
 			if pfHasPreset {
 				hex = pfPresetHex
