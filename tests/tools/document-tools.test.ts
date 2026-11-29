@@ -293,6 +293,15 @@ describe('createDocumentTools', () => {
       expect(textOf(res)).toContain(original);
     });
 
+    it('refuses when documents are open but none reads as active, with no target given', async () => {
+      const sc = makeSnippetClient();
+      const tools = createDocumentTools(listing([doc({ active: false })]).asConnection(), sc);
+      const res = await callTool(tools, 'ps_close_document', { save: true });
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toContain("Couldn't tell which document is active");
+      expect(sc.allBuilds().map((b) => b.name)).toEqual(['listDocuments']);
+    });
+
     it('leaves an ambiguous name to the close, which refuses to guess', async () => {
       const sc = makeSnippetClient();
       const docs = [doc({ id: 1 }), doc({ id: 2, active: false })];

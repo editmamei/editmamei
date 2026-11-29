@@ -13,7 +13,7 @@
 import { spawn } from 'node:child_process';
 import { constants as fsConstants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
-import { delimiter, extname, isAbsolute, join } from 'node:path';
+import { extname, isAbsolute, join } from 'node:path';
 
 export interface PathLookupOptions {
   /** Defaults to process.platform. */
@@ -27,11 +27,16 @@ const WIN_SPAWNABLE_EXTS = ['.com', '.exe'];
 
 function pathDirs(env: Record<string, string | undefined>, platform: string): string[] {
   const raw = env.PATH ?? env.Path ?? '';
-  const sep = platform === 'win32' ? ';' : platform === process.platform ? delimiter : ':';
-  // Absolute entries only. An empty or relative entry means "the current folder", and the
-  // current folder is never searched: a binary dropped into the folder a command runs from
-  // must not stand in for the real one.
-  return raw.split(sep).filter((d) => d !== '' && isAbsolute(d));
+  return (
+    raw
+      .split(platform === 'win32' ? ';' : ':')
+      // Windows allows a PATH entry in double quotes, e.g. "C:\Program Files\x".
+      .map((d) => (platform === 'win32' ? d.replace(/^"(.*)"$/, '$1') : d))
+      // Absolute entries only. An empty or relative entry means "the current folder", and the
+      // current folder is never searched: a binary dropped into the folder a command runs from
+      // must not stand in for the real one.
+      .filter((d) => d !== '' && isAbsolute(d))
+  );
 }
 
 async function isRunnableFile(file: string, platform: string): Promise<boolean> {

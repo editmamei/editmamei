@@ -669,14 +669,15 @@ async function documentOp(
 
 /**
  * The open document a close with these target args would act on, read from the document
- * listing: the one with that id, the single one with that name, or the active one. Null when
- * there is no single match, which the close itself then reports.
+ * listing: the one with that id, the single one with that name, or the active one. `doc` is
+ * null when there is no single match, which the close itself then reports; `count` is how many
+ * documents are open.
  */
 async function resolveCloseTarget(
   connection: PhotoshopConnection,
   snippetClient: SnippetClient,
   target: Record<string, unknown>
-): Promise<DocumentListing | null> {
+): Promise<{ doc: DocumentListing | null; count: number }> {
   const script = await snippetClient.build('listDocuments', {});
   const result = (await runScript(connection, script)) as { documents?: DocumentListing[] };
   const docs = Array.isArray(result?.documents) ? result.documents : [];
@@ -684,7 +685,7 @@ async function resolveCloseTarget(
   if (typeof target.id === 'number') matches = docs.filter((d) => d.id === target.id);
   else if (typeof target.name === 'string') matches = docs.filter((d) => d.name === target.name);
   else matches = docs.filter((d) => d.active);
-  return matches.length === 1 ? matches[0] : null;
+  return { doc: matches.length === 1 ? matches[0] : null, count: docs.length };
 }
 
 async function closeDocument(
@@ -703,7 +704,17 @@ async function closeDocument(
     if (save && args.overwrite !== true) {
       // Closing with save writes over the document's own file, so it follows the same rule as
       // ps_save_psd: no replacing a file this session did not write unless the user asked.
-      const doc = await resolveCloseTarget(connection, snippetClient, target);
+      const { doc, count } = await resolveCloseTarget(connection, snippetClient, target);
+      if (doc === null && count > 0 && Object.keys(target).length === 0) {
+        // Documents are open but none reads as active, so the file can't be checked.
+        return toolErrorResult(
+          'Error closing document',
+          new Error(
+            "Couldn't tell which document is active, so saving was not checked. Name the document " +
+              'with name or id (ps_document op=list shows them), then close it.'
+          )
+        );
+      }
       if (doc !== null) {
         if (doc.saved !== true && doc.path !== null && replacesUnwrittenFile(doc.path)) {
           return toolErrorResult(

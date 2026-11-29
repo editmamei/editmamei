@@ -177,18 +177,8 @@ function refuseExtendScriptAmbiguity(field: string, path: string, platform: stri
       `"${field}" must not contain a percent-escape such as %20 or %5F, got "${path}". Write the characters themselves.`
     );
   }
-  if (platform === 'win32') {
-    if (path.indexOf(':', 2) !== -1) {
-      throw new PathArgumentError(
-        `"${field}" must not contain ":" after the drive letter, got "${path}".`
-      );
-    }
-    if (WIN32_DEVICE_NAME_RE.test(pathWin32.basename(path))) {
-      throw new PathArgumentError(
-        `"${field}" names a Windows device (${pathWin32.basename(path)}), not a file.`
-      );
-    }
-  }
+  const problem = windowsNameProblem(path, platform);
+  if (problem !== null) throw new PathArgumentError(`"${field}" ${problem}, got "${path}".`);
   return path;
 }
 

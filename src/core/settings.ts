@@ -211,8 +211,8 @@ function defaults(installId: string): Settings {
 
 /**
  * The settings used when the user's choices can't be read: an unreadable or malformed
- * settings.json. Everything the user can switch off is off (usage reporting, previews sent to
- * the AI, scripts and Actions, Adobe generative credits), so a damaged file never turns back on
+ * settings.json. The privacy and safety switches are off (usage reporting, previews sent to the
+ * AI, scripts and Actions, Adobe generative credits), so a damaged file never turns back on
  * something the user had turned off. Never written to disk; the file is left as it is.
  */
 function lockedDown(installId: string): Settings {
@@ -234,6 +234,28 @@ function offSwitch(value: unknown, fallback: boolean): boolean {
   return value === undefined ? fallback : false;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Stands in for a section that can't be read: each off switch is null, which reads as off. */
+const UNREADABLE_SECTION: Readonly<Record<string, unknown>> = {
+  usage: null,
+  send_previews_to_llm: null,
+  allow_execute_script: null,
+  allow_adobe_generative_credits: null,
+};
+
+/**
+ * One section of the file (`telemetry`, `privacy`, `automation`). A section that is present but
+ * not an object (`"telemetry": "off"`) can't say what the user chose, so its off switches read
+ * as off.
+ */
+function section(value: unknown): Readonly<Record<string, unknown>> {
+  if (value === undefined) return {};
+  return isPlainObject(value) ? value : UNREADABLE_SECTION;
+}
+
 /**
  * Merge a parsed-from-disk object onto the defaults so a settings file written by an
  * older version (missing newer keys) still loads with sane values, while user-set values
@@ -242,11 +264,11 @@ function offSwitch(value: unknown, fallback: boolean): boolean {
  */
 function coerce(raw: unknown, installId: string): Settings {
   const base = defaults(installId);
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return lockedDown(installId);
-  const r = raw as Record<string, unknown>;
-  const t = (r.telemetry ?? {}) as Record<string, unknown>;
-  const p = (r.privacy ?? {}) as Record<string, unknown>;
-  const a = (r.automation ?? {}) as Record<string, unknown>;
+  if (!isPlainObject(raw)) return lockedDown(installId);
+  const r = raw;
+  const t = section(r.telemetry);
+  const p = section(r.privacy);
+  const a = section(r.automation);
   const desktopToggles = coerceDesktopToggles(r.desktop_toggles);
   const consent = coerceConsent(r.consent);
   const dismissals = coerceDismissals(r.consent_dismissals);
@@ -373,6 +395,8 @@ export function loadSettings(opts: LoadSettingsOptions = {}): LoadSettingsResult
   try {
     const raw = readFileSync(path, 'utf8');
     const parsed = raw.trim().length === 0 ? {} : (JSON.parse(raw) as unknown);
+    // Valid JSON that isn't an object ("false", [], "on") is as unreadable as broken JSON.
+    if (!isPlainObject(parsed)) throw new Error('settings.json does not hold a JSON object');
     // If a file exists with no id or a malformed one (hand-created / hand-edited / older),
     // mint one and persist it so the id stays stable across boots. A malformed id would
     // otherwise be sent with every event and refused by the server.

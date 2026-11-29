@@ -60,6 +60,11 @@ describe('PATH lookup for client binaries', () => {
     expect(await isOnPath('launcher', { platform: 'win32', env })).toBe(true);
   });
 
+  it('accepts a Windows PATH entry written in double quotes', async () => {
+    const env = { PATH: `"${bin}"` };
+    expect(await resolveExecutable('tool', { platform: 'win32', env })).toBe(join(bin, 'tool.exe'));
+  });
+
   it('treats a name with a separator as not found', async () => {
     const env = { PATH: bin };
     expect(await resolveExecutable('bin/tool', { platform: 'win32', env })).toBeNull();

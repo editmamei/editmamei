@@ -189,17 +189,32 @@ describe('loadSettings — existing / malformed', () => {
     expect(settings.telemetry.install_id).toMatch(/^[a-f0-9]{32}$/);
   });
 
-  it.each(['false', '[]', '"on"'])(
-    'treats a file that is not an object (%s) as all off',
+  it.each(['false', '[]', '"on"', 'null'])(
+    'treats a file that is not an object (%s) as unreadable, and leaves it as it is',
     async (raw) => {
       await writeFile(settingsPath({ dir }), raw, 'utf8');
-      const { settings } = loadSettings({ dir });
+      const { settings, degraded } = loadSettings({ dir });
+      expect(degraded).toBe(true);
+      expect(await readFile(settingsPath({ dir }), 'utf8')).toBe(raw);
       expect(settings.telemetry.usage).toBe(false);
       expect(settings.privacy.send_previews_to_llm).toBe(false);
       expect(settings.automation.allow_execute_script).toBe(false);
       expect(settings.automation.allow_adobe_generative_credits).toBe(false);
     }
   );
+
+  it('reads the off switches in a section that is not an object as off', async () => {
+    await writeFile(
+      settingsPath({ dir }),
+      JSON.stringify({ telemetry: 'off', privacy: [], automation: 'no' }),
+      'utf8'
+    );
+    const { settings } = loadSettings({ dir });
+    expect(settings.telemetry.usage).toBe(false);
+    expect(settings.privacy.send_previews_to_llm).toBe(false);
+    expect(settings.automation.allow_execute_script).toBe(false);
+    expect(settings.automation.allow_adobe_generative_credits).toBe(false);
+  });
 
   it('reads an off switch written as a non-boolean ("false", 0) as off, and a missing one as the default', async () => {
     await writeFile(
@@ -322,6 +337,11 @@ describe('Feature details setting', () => {
     expect(settings.telemetry).not.toHaveProperty('features');
     expect(settings).not.toHaveProperty('consent');
     expect(featureDetailsEnabled(settings)).toBe(false);
+    // An unreachable file may be an existing user's, so nothing they turned off comes back on.
+    expect(settings.telemetry.usage).toBe(false);
+    expect(settings.privacy.send_previews_to_llm).toBe(false);
+    expect(settings.automation.allow_execute_script).toBe(false);
+    expect(settings.automation.allow_adobe_generative_credits).toBe(false);
   });
 
   it('honors a hand-edited setting with no record', async () => {

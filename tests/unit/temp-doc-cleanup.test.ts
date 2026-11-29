@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { closeLeftoverWorkingCopiesJsx } from '@editmamei/utils/temp-doc-cleanup.ts';
+import { createPreviewTools } from '@editmamei/tools/preview-tools.ts';
+import { detectActiveDoc } from '@editmamei/detection/detect-active-doc.ts';
+import { makeConnection } from '../fixtures/fake-connection.ts';
+import { makeSnippetClient } from '../fixtures/fake-snippet-client.ts';
+import { callTool } from '../fixtures/tool-helpers.ts';
+import { FakeDetectionClient, CANNED, EXPORT_RESULT } from '../fixtures/fake-detection-client.ts';
 
 interface FakeDoc {
   name: string;
@@ -60,5 +66,28 @@ describe('closeLeftoverWorkingCopiesJsx', () => {
     const otherLeftover = doc('a.psd __mcp_detect__', null);
     runCleanup('__mcp_preview__', [otherLeftover]);
     expect(otherLeftover.closed).toBeNull();
+  });
+});
+
+describe('the preview and detection scripts use the guarded cleanup', () => {
+  it('ps_get_preview clears leftovers only through closeLeftoverWorkingCopiesJsx', async () => {
+    const conn = makeConnection({ result: { ok: true, width_px: 10, height_px: 10 } });
+    const tools = createPreviewTools(conn.asConnection(), makeSnippetClient());
+    await callTool(tools, 'ps_get_preview', {});
+    const script = conn.executions.map((e) => e.script).join('\n');
+    expect(script).toContain(closeLeftoverWorkingCopiesJsx('__mcp_preview__'));
+    expect(script).not.toMatch(/indexOf\('__mcp_preview__'\) !== -1\) \{\s*try \{ __pd\.close/);
+  });
+
+  it('detection clears leftovers only through closeLeftoverWorkingCopiesJsx', async () => {
+    const conn = makeConnection({ result: EXPORT_RESULT });
+    await detectActiveDoc(
+      conn.asConnection(),
+      new FakeDetectionClient(CANNED),
+      { faces: true, objects: true },
+      { readFile: async () => Buffer.alloc(0), decode: () => undefined as never }
+    );
+    const script = conn.executions.map((e) => e.script).join('\n');
+    expect(script).toContain(closeLeftoverWorkingCopiesJsx('__mcp_detect__'));
   });
 });
