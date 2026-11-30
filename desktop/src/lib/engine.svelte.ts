@@ -98,7 +98,8 @@ class EngineSession {
       const info = client.getServerVersion();
       this.serverName = info?.name ?? '';
       this.serverVersion = info?.version ?? '';
-      const tools = await client.listTools();
+      // A Mark up window only reads its panel page; its engine pipe refuses tools/list.
+      const tools = isMarkupWindow ? { tools: [] } : await client.listTools();
       this.toolCount = tools.tools.length;
       this.toolNames = tools.tools.map((t) => t.name);
       this.tools = tools.tools.map((t) => {
