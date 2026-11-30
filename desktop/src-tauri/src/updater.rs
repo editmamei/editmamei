@@ -7,7 +7,9 @@
 
 use serde::Serialize;
 use std::sync::Mutex;
-use tauri::{AppHandle, State, Url};
+#[cfg(debug_assertions)]
+use tauri::Url;
+use tauri::{AppHandle, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 #[derive(Default)]
