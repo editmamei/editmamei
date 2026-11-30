@@ -264,6 +264,30 @@ describe('createSelectionTools', () => {
     expect(build.params.fuzziness).toBe(60);
   });
 
+  it('mode=color_range says so when it matched no pixels, instead of reporting a selection', async () => {
+    const emptyConn = makeConnection({
+      result: { selected: false, method: 'color_range', selection_info: { has_selection: false } },
+    });
+    const tools = createSelectionTools(emptyConn.asConnection(), snippetClient);
+    const result = await callTool(tools, 'ps_select', {
+      mode: 'color_range',
+      red: 255,
+      green: 0,
+      blue: 255,
+    });
+    expect(textOf(result)).toMatch(/matched no pixels/);
+    expect(textOf(result)).not.toMatch(/Color range selected/);
+  });
+
+  it('mode=magic_wand says so when it selected nothing', async () => {
+    const emptyConn = makeConnection({
+      result: { selected: false, method: 'magic_wand', selection_info: { has_selection: false } },
+    });
+    const tools = createSelectionTools(emptyConn.asConnection(), snippetClient);
+    const result = await callTool(tools, 'ps_select', { mode: 'magic_wand', x: 5, y: 5 });
+    expect(textOf(result)).toMatch(/selection is empty/);
+  });
+
   it('mode=luminance_range passes mode + limits to the snippet', async () => {
     const tools = createSelectionTools(conn.asConnection(), snippetClient);
     await callTool(tools, 'ps_select', {
@@ -370,6 +394,16 @@ describe('createSelectionTools', () => {
     expect(build.params.preset).toBe('skin_tones');
     expect(build.params.fuzziness).toBe(55);
     expect(build.params.useFaces).toBe(true);
+  });
+
+  it('mode=skin_tones says so when it matched no pixels', async () => {
+    const emptyConn = makeConnection({
+      result: { selected: false, selection_info: { has_selection: false } },
+    });
+    const tools = createSelectionTools(emptyConn.asConnection(), snippetClient);
+    const result = await callTool(tools, 'ps_select', { mode: 'skin_tones' });
+    expect(textOf(result)).toMatch(/selection is empty/);
+    expect(textOf(result)).not.toMatch(/^Selected/);
   });
 
   it('mode=skin_tones defaults use_faces false (no Sensei dependency)', async () => {
