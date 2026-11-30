@@ -1,0 +1,492 @@
+//! Model providers for the chat. All HTTP happens here, never in the webview.
+//!
+//! - Ollama: loopback only unless the user allows another host. Requests are rebuilt from an allowlist of
+//!   fields, the reply streams to the main window line by line as `ai://chunk` events.
+//! - Anthropic: the API key lives in the OS keychain (Windows Credential Manager). Commands set, clear and
+//!   report whether a key exists; none returns it. The endpoint is fixed in this file and the key is only
+//!   ever put in the `x-api-key` header of a request to it.
+
+use futures_util::future::{AbortHandle, Abortable};
+use futures_util::StreamExt;
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, State, Url};
+
+const KEY_SERVICE: &str = "Editmamei Desktop";
+const KEY_ACCOUNT: &str = "anthropic";
+const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
+const ANTHROPIC_VERSION: &str = "2023-06-01";
+const MAX_KEY_LEN: usize = 512;
+const MAX_LINE: usize = 4_000_000;
+const DEFAULT_MAX_TOKENS: u64 = 4096;
+const MAX_MAX_TOKENS: u64 = 16_000;
+
+/// In-flight requests by id, so `ai_cancel` can stop one.
+#[derive(Default)]
+pub struct AiState(Mutex<HashMap<String, AbortHandle>>);
+
+// ---------------------------------------------------------------------------------------------
+// Ollama
+// ---------------------------------------------------------------------------------------------
+
+/// The base URL when it is acceptable: http(s), no credentials, and loopback unless `allow_remote`.
+pub fn check_ollama_base(base: &str, allow_remote: bool) -> Result<Url, String> {
+    let url: Url = base
+        .trim()
+        .parse()
+        .map_err(|_| "The Ollama address is not a valid URL.".to_string())?;
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return Err("The Ollama address must start with http:// or https://.".into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("The Ollama address must not contain a user name or password.".into());
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err("The Ollama address must not have a query or fragment.".into());
+    }
+    let host = url.host_str().unwrap_or("");
+    let loopback = matches!(host, "127.0.0.1" | "localhost" | "[::1]" | "::1");
+    if !loopback && !allow_remote {
+        return Err(
+            "Only this computer (127.0.0.1, localhost or ::1) is allowed unless you turn on \"Allow another host\"."
+                .into(),
+        );
+    }
+    Ok(url)
+}
+
+fn ollama_endpoint(base: &Url, path: &str) -> Result<Url, String> {
+    let mut b = base.clone();
+    let p = b.path().trim_end_matches('/').to_string();
+    b.set_path(&format!("{p}/{path}"));
+    Ok(b)
+}
+
+fn client(connect_secs: u64, total_secs: Option<u64>) -> Result<reqwest::Client, String> {
+    let mut b = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(connect_secs))
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(t) = total_secs {
+        b = b.timeout(Duration::from_secs(t));
+    }
+    b.build().map_err(|e| format!("Could not set up the network client ({e})."))
+}
+
+fn pick(body: &Value, keys: &[&str]) -> Map<String, Value> {
+    let mut out = Map::new();
+    if let Some(obj) = body.as_object() {
+        for k in keys {
+            if let Some(v) = obj.get(*k) {
+                out.insert((*k).to_string(), v.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The `/api/chat` body: only known fields, `stream` forced on, `options` limited to two numbers.
+pub fn ollama_chat_body(body: &Value) -> Result<Value, String> {
+    let mut out = pick(body, &["model", "messages", "tools", "think"]);
+    if !out.get("model").map_or(false, Value::is_string) || !out.get("messages").map_or(false, Value::is_array) {
+        return Err("The chat request needs a model and messages.".into());
+    }
+    if let Some(opts) = body.get("options").and_then(Value::as_object) {
+        let mut o = Map::new();
+        for k in ["num_ctx", "temperature"] {
+            if let Some(v) = opts.get(k).filter(|v| v.is_number()) {
+                o.insert(k.to_string(), v.clone());
+            }
+        }
+        out.insert("options".into(), Value::Object(o));
+    }
+    out.insert("stream".into(), Value::Bool(true));
+    Ok(Value::Object(out))
+}
+
+#[derive(Serialize)]
+pub struct OllamaModel {
+    name: String,
+    size: u64,
+}
+
+#[tauri::command]
+pub async fn ollama_list(base_url: String, allow_remote: bool) -> Result<Vec<OllamaModel>, String> {
+    let url = ollama_endpoint(&check_ollama_base(&base_url, allow_remote)?, "api/tags")?;
+    let res = client(4, Some(15))?
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| "Ollama did not answer. Is it running?".to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("Ollama answered with status {}.", res.status().as_u16()));
+    }
+    let v: Value = res.json().await.map_err(|_| "Ollama sent an unreadable list.".to_string())?;
+    Ok(v.get("models")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| {
+                    Some(OllamaModel {
+                        name: m.get("name")?.as_str()?.to_string(),
+                        size: m.get("size").and_then(Value::as_u64).unwrap_or(0),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// The capabilities Ollama reports for a model (`completion`, `tools`, `vision`, ...).
+#[tauri::command]
+pub async fn ollama_show(base_url: String, allow_remote: bool, model: String) -> Result<Vec<String>, String> {
+    let url = ollama_endpoint(&check_ollama_base(&base_url, allow_remote)?, "api/show")?;
+    let res = client(4, Some(20))?
+        .post(url)
+        .json(&json!({ "model": model }))
+        .send()
+        .await
+        .map_err(|_| "Ollama did not answer. Is it running?".to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("Ollama answered with status {}.", res.status().as_u16()));
+    }
+    let v: Value = res.json().await.map_err(|_| "Ollama sent an unreadable answer.".to_string())?;
+    Ok(v.get("capabilities")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_string)).collect())
+        .unwrap_or_default())
+}
+
+/// Streams `/api/chat`: each complete NDJSON line is emitted as `ai://chunk` `{ id, line }`.
+/// Resolves when the stream ends; a cancelled request fails with `cancelled`.
+#[tauri::command]
+pub async fn ollama_chat(
+    app: AppHandle,
+    state: State<'_, AiState>,
+    id: String,
+    base_url: String,
+    allow_remote: bool,
+    body: Value,
+) -> Result<(), String> {
+    let url = ollama_endpoint(&check_ollama_base(&base_url, allow_remote)?, "api/chat")?;
+    let payload = ollama_chat_body(&body)?;
+    let (handle, reg) = AbortHandle::new_pair();
+    state.0.lock().map_err(|_| "busy".to_string())?.insert(id.clone(), handle);
+    let run = async {
+        let res = client(4, None)?
+            .post(url)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|_| "Ollama did not answer. Is it running?".to_string())?;
+        if !res.status().is_success() {
+            let status = res.status().as_u16();
+            let text = res.text().await.unwrap_or_default();
+            let detail = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+                .unwrap_or_default();
+            return Err(format!("Ollama answered with status {status}. {}", truncate(&detail, 300)));
+        }
+        let mut stream = res.bytes_stream();
+        let mut buf: Vec<u8> = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| "The connection to Ollama broke.".to_string())?;
+            buf.extend_from_slice(&chunk);
+            while let Some(nl) = buf.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=nl).collect();
+                let text = String::from_utf8_lossy(&line[..line.len() - 1]).trim().to_string();
+                if !text.is_empty() {
+                    let _ = app.emit_to("main", "ai://chunk", json!({ "id": id, "line": text }));
+                }
+            }
+            if buf.len() > MAX_LINE {
+                return Err("Ollama sent a line that is too long.".into());
+            }
+        }
+        let tail = String::from_utf8_lossy(&buf).trim().to_string();
+        if !tail.is_empty() {
+            let _ = app.emit_to("main", "ai://chunk", json!({ "id": id, "line": tail }));
+        }
+        Ok(())
+    };
+    let out = Abortable::new(run, reg).await;
+    if let Ok(mut m) = state.0.lock() {
+        m.remove(&id);
+    }
+    match out {
+        Ok(r) => r,
+        Err(_) => Err("cancelled".into()),
+    }
+}
+
+#[tauri::command]
+pub fn ai_cancel(state: State<'_, AiState>, id: String) {
+    if let Ok(mut m) = state.0.lock() {
+        if let Some(h) = m.remove(&id) {
+            h.abort();
+        }
+    }
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Anthropic
+// ---------------------------------------------------------------------------------------------
+
+/// A key that can be stored: trimmed, non-empty, printable ASCII without spaces, not absurdly long.
+pub fn validate_key(raw: &str) -> Result<String, String> {
+    let key = raw.trim();
+    if key.is_empty() {
+        return Err("The key is empty.".into());
+    }
+    if key.len() > MAX_KEY_LEN || !key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("That does not look like an API key.".into());
+    }
+    Ok(key.to_string())
+}
+
+fn entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEY_SERVICE, KEY_ACCOUNT).map_err(|_| "The system keychain is not available.".to_string())
+}
+
+#[tauri::command]
+pub fn anthropic_key_set(key: String) -> Result<(), String> {
+    let key = validate_key(&key)?;
+    entry()?
+        .set_password(&key)
+        .map_err(|_| "The key could not be saved to the system keychain.".to_string())
+}
+
+#[tauri::command]
+pub fn anthropic_key_clear() -> Result<(), String> {
+    match entry()?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err("The key could not be removed from the system keychain.".into()),
+    }
+}
+
+#[tauri::command]
+pub fn anthropic_key_is_set() -> bool {
+    entry().and_then(|e| e.get_password().map_err(|_| String::new())).is_ok()
+}
+
+pub struct HttpRequest {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+pub struct HttpResponse {
+    pub status: u16,
+    pub body: String,
+}
+
+/// The one seam to the network for Anthropic, so tests can stand in for it.
+trait Transport {
+    async fn send(&self, req: HttpRequest) -> Result<HttpResponse, String>;
+}
+
+struct ReqwestTransport;
+
+impl Transport for ReqwestTransport {
+    async fn send(&self, req: HttpRequest) -> Result<HttpResponse, String> {
+        let mut r = client(10, Some(300))?.post(&req.url);
+        for (k, v) in &req.headers {
+            r = r.header(k, v);
+        }
+        let res = r
+            .body(req.body)
+            .send()
+            .await
+            .map_err(|_| "The request to Anthropic could not be sent.".to_string())?;
+        let status = res.status().as_u16();
+        let body = res
+            .text()
+            .await
+            .map_err(|_| "Anthropic sent an unreadable answer.".to_string())?;
+        Ok(HttpResponse { status, body })
+    }
+}
+
+/// The Messages API request for a body from the window: known fields only, no streaming.
+pub fn build_anthropic_request(key: &str, body: &Value) -> Result<HttpRequest, String> {
+    let mut out = pick(body, &["model", "max_tokens", "system", "messages", "tools", "temperature"]);
+    if !out.get("model").map_or(false, Value::is_string) || !out.get("messages").map_or(false, Value::is_array) {
+        return Err("The chat request needs a model and messages.".into());
+    }
+    let max = out
+        .get("max_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_MAX_TOKENS)
+        .clamp(1, MAX_MAX_TOKENS);
+    out.insert("max_tokens".into(), json!(max));
+    out.insert("stream".into(), Value::Bool(false));
+    Ok(HttpRequest {
+        url: ANTHROPIC_URL.to_string(),
+        headers: vec![
+            ("x-api-key".into(), key.to_string()),
+            ("anthropic-version".into(), ANTHROPIC_VERSION.into()),
+            ("content-type".into(), "application/json".into()),
+        ],
+        body: serde_json::to_vec(&Value::Object(out)).map_err(|_| "The request could not be encoded.".to_string())?,
+    })
+}
+
+/// Sends one Messages request. Failures are one sentence with the API's own message; the key is scrubbed.
+async fn anthropic_call<T: Transport>(t: &T, key: &str, body: &Value) -> Result<Value, String> {
+    let req = build_anthropic_request(key, body)?;
+    let res = t.send(req).await.map_err(|e| e.replace(key, "***"))?;
+    if res.status != 200 {
+        let msg = serde_json::from_str::<Value>(&res.body)
+            .ok()
+            .and_then(|v| v.pointer("/error/message").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default();
+        let msg = truncate(&msg.replace(key, "***"), 300);
+        return Err(match res.status {
+            401 | 403 => "Anthropic did not accept the API key.".to_string(),
+            429 => format!("Anthropic says the rate limit was reached. {msg}"),
+            s => format!("Anthropic answered with status {s}. {msg}"),
+        });
+    }
+    serde_json::from_str(&res.body).map_err(|_| "Anthropic sent an unreadable answer.".to_string())
+}
+
+/// One Messages API call with the stored key. Returns the response JSON.
+#[tauri::command]
+pub async fn anthropic_chat(state: State<'_, AiState>, id: String, body: Value) -> Result<Value, String> {
+    let key = entry()?
+        .get_password()
+        .map_err(|_| "No Anthropic API key is saved. Add one in Settings.".to_string())?;
+    let (handle, reg) = AbortHandle::new_pair();
+    state.0.lock().map_err(|_| "busy".to_string())?.insert(id.clone(), handle);
+    let out = Abortable::new(anthropic_call(&ReqwestTransport, &key, &body), reg).await;
+    if let Ok(mut m) = state.0.lock() {
+        m.remove(&id);
+    }
+    match out {
+        Ok(r) => r,
+        Err(_) => Err("cancelled".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[test]
+    fn ollama_base_is_loopback_unless_allowed() {
+        for ok in ["http://127.0.0.1:11434", "http://localhost:11434/", "http://[::1]:11434"] {
+            assert!(check_ollama_base(ok, false).is_ok(), "{ok}");
+        }
+        for bad in ["http://192.168.1.5:11434", "https://example.com", "http://localhost.evil.com"] {
+            assert!(check_ollama_base(bad, false).is_err(), "{bad}");
+            assert!(check_ollama_base(bad, true).is_ok(), "{bad} allowed");
+        }
+        for never in [
+            "ftp://127.0.0.1",
+            "file:///etc/passwd",
+            "http://user:pw@127.0.0.1:11434",
+            "http://127.0.0.1:11434/?x=1",
+            "not a url",
+        ] {
+            assert!(check_ollama_base(never, true).is_err(), "{never}");
+        }
+    }
+
+    #[test]
+    fn ollama_endpoint_keeps_a_path_prefix() {
+        let base = check_ollama_base("http://127.0.0.1:11434/", false).unwrap();
+        assert_eq!(ollama_endpoint(&base, "api/tags").unwrap().as_str(), "http://127.0.0.1:11434/api/tags");
+        let base = check_ollama_base("http://127.0.0.1:8080/ollama", false).unwrap();
+        assert_eq!(ollama_endpoint(&base, "api/chat").unwrap().path(), "/ollama/api/chat");
+    }
+
+    #[test]
+    fn ollama_body_is_rebuilt_from_known_fields() {
+        let b = ollama_chat_body(&json!({
+            "model": "m", "messages": [], "tools": [], "stream": false,
+            "options": { "num_ctx": 4096, "temperature": 0.2, "evil": 1 }, "keep_alive": -1, "host": "x"
+        }))
+        .unwrap();
+        assert_eq!(b["stream"], true);
+        assert_eq!(b["options"], json!({ "num_ctx": 4096, "temperature": 0.2 }));
+        assert!(b.get("keep_alive").is_none() && b.get("host").is_none());
+        assert!(ollama_chat_body(&json!({ "messages": [] })).is_err());
+    }
+
+    #[test]
+    fn keys_are_checked_before_storing() {
+        assert_eq!(validate_key("  sk-ant-test-not-real \n").unwrap(), "sk-ant-test-not-real");
+        for bad in ["", "   ", "has space inside", "tab\there", "caf\u{e9}", &"k".repeat(600)] {
+            assert!(validate_key(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn anthropic_request_shape() {
+        let body = json!({
+            "model": "some-model", "max_tokens": 999999, "system": "s", "messages": [{ "role": "user", "content": "hi" }],
+            "tools": [], "stream": true, "metadata": { "user_id": "x" }, "url": "https://evil.example"
+        });
+        let r = build_anthropic_request("sk-ant-test-not-real", &body).unwrap();
+        assert_eq!(r.url, "https://api.anthropic.com/v1/messages");
+        let h: HashMap<_, _> = r.headers.iter().cloned().collect();
+        assert_eq!(h["x-api-key"], "sk-ant-test-not-real");
+        assert_eq!(h["anthropic-version"], "2023-06-01");
+        let sent: Value = serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(sent["stream"], false);
+        assert_eq!(sent["max_tokens"], 16000);
+        assert!(sent.get("metadata").is_none() && sent.get("url").is_none());
+        assert!(!String::from_utf8(r.body).unwrap().contains("sk-ant-test"), "the key never goes in the body");
+        assert!(build_anthropic_request("k", &json!({ "model": "m" })).is_err());
+    }
+
+    struct Mock {
+        status: u16,
+        body: String,
+        seen: Mutex<Vec<HttpRequest>>,
+    }
+    impl Transport for Mock {
+        async fn send(&self, req: HttpRequest) -> Result<HttpResponse, String> {
+            self.seen.lock().unwrap().push(req);
+            Ok(HttpResponse { status: self.status, body: self.body.clone() })
+        }
+    }
+    fn mock(status: u16, body: Value) -> Mock {
+        Mock { status, body: body.to_string(), seen: Mutex::new(vec![]) }
+    }
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tauri::async_runtime::block_on(f)
+    }
+    const BODY: &str = r#"{"model":"m","messages":[{"role":"user","content":"hi"}]}"#;
+
+    #[test]
+    fn anthropic_success_goes_through_the_mock_only() {
+        let t = mock(200, json!({ "content": [{ "type": "text", "text": "hello" }], "stop_reason": "end_turn" }));
+        let out = block_on(anthropic_call(&t, "sk-ant-test-not-real", &serde_json::from_str(BODY).unwrap())).unwrap();
+        assert_eq!(out["content"][0]["text"], "hello");
+        let seen = t.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].url, "https://api.anthropic.com/v1/messages");
+    }
+
+    #[test]
+    fn anthropic_errors_are_one_sentence_without_the_key() {
+        let key = "sk-ant-test-not-real";
+        let t = mock(401, json!({ "error": { "message": format!("invalid x-api-key {key}") } }));
+        let e = block_on(anthropic_call(&t, key, &serde_json::from_str(BODY).unwrap())).unwrap_err();
+        assert_eq!(e, "Anthropic did not accept the API key.");
+        let t = mock(400, json!({ "error": { "message": format!("bad request near {key}") } }));
+        let e = block_on(anthropic_call(&t, key, &serde_json::from_str(BODY).unwrap())).unwrap_err();
+        assert!(e.contains("status 400") && !e.contains(key), "{e}");
+        let t = mock(200, json!("not an object"));
+        assert!(block_on(anthropic_call(&t, key, &serde_json::from_str(BODY).unwrap())).is_ok());
+    }
+}

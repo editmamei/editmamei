@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
 mod cli;
 mod engine;
 mod handoff;
@@ -44,6 +45,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(clock)
         .manage(engine::EngineState::default())
+        .manage(ai::AiState::default())
         .manage(handoff::Companion::default())
         .on_window_event(|window, event| handoff::on_window_event(window, event))
         .setup(|app| {
@@ -74,6 +76,14 @@ fn main() {
             cli::set_extension_enabled,
             handoff::handoff_read,
             handoff::handoff_respond,
+            ai::ollama_list,
+            ai::ollama_show,
+            ai::ollama_chat,
+            ai::ai_cancel,
+            ai::anthropic_key_set,
+            ai::anthropic_key_clear,
+            ai::anthropic_key_is_set,
+            ai::anthropic_chat,
             updater::update_check,
             updater::update_install
         ])

@@ -21,6 +21,14 @@
     "allow-startup-args",
     "allow-claude-desktop-running",
     "allow-set-extension-enabled",
+    "allow-ollama-list",
+    "allow-ollama-show",
+    "allow-ollama-chat",
+    "allow-ai-cancel",
+    "allow-anthropic-key-set",
+    "allow-anthropic-key-clear",
+    "allow-anthropic-key-is-set",
+    "allow-anthropic-chat",
     "allow-update-check",
     "allow-update-install"
   ]
