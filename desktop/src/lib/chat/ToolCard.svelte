@@ -2,6 +2,7 @@
   // One tool call: name, arguments, a one-line result summary, and the full result when expanded.
   import { chat } from './chat.svelte';
   import { summarize } from './results';
+  import { pathArgLines } from './tools';
   import type { ChatMsg } from './types';
 
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
@@ -9,6 +10,7 @@
   const asking = $derived(call.approval?.state === 'asking');
   const summary = $derived(asking ? 'waiting for your answer' : call.approval?.state === 'denied' ? 'declined' : call.pending ? 'running...' : summarize({ text: call.text, images: call.images, isError: call.isError }));
   const argText = $derived(JSON.stringify(call.args));
+  const pathLines = $derived(pathArgLines(call.args));
 </script>
 
 {#if asking}
@@ -17,6 +19,11 @@
       The assistant wants to run <span class="font-mono">{call.name}</span>
       {#if call.approval?.destructive}<span class="text-terracotta-ink"> (can discard work)</span>{/if}
     </p>
+    {#if pathLines.length}
+      <ul class="mt-1 space-y-0.5 text-xs break-all" data-testid="approval-paths">
+        {#each pathLines as l (l)}<li class="font-mono">{l}</li>{/each}
+      </ul>
+    {/if}
     <pre class="mt-1 max-h-32 overflow-auto text-xs break-all whitespace-pre-wrap">{argText}</pre>
     <div class="mt-2 flex flex-wrap gap-2">
       <button
@@ -25,7 +32,7 @@
         onclick={() => chat.decide(call.callId, call.name, 'allow')}
         class="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-accent hover:bg-brand-light">Allow</button
       >
-      {#if !call.approval?.destructive}
+      {#if !call.approval?.everyTime && !call.approval?.destructive}
         <button
           type="button"
           data-testid="approval-allow-chat"

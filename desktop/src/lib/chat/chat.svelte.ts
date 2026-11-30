@@ -11,7 +11,8 @@ import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, 
 import { systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
 import { aiSettings } from './settings.svelte';
-import { approvalNeed, isChatDenied, selectTools, toToolSpecs, type ApprovalNeed, type ToolsMode } from './tools';
+import { gatePanelCall, type ToolCard } from './panel-call';
+import { approvalNeed, isChatDenied, selectTools, toToolSpecs, withoutPanelArgs, type ApprovalNeed, type ToolsMode } from './tools';
 import type { ChatMsg, Provider, ToolCall } from './types';
 
 /** Local models get shorter tool descriptions (their context is small); hosted ones get the full text. */
@@ -38,8 +39,10 @@ class ChatStore {
   panelContext = $state<{ text: string; images: { data: string; mimeType: string }[] } | null>(null);
   /** ui/message that arrived while a turn was running; it joins the conversation when the turn ends (no turn of its own). */
   private queued: ChatMsg[] = [];
+  /** Approval cards for calls a panel made (the model's own calls show their card in the conversation). */
+  panelCards = $state<ToolCard[]>([]);
   private abort: AbortController | null = null;
-  /** Tool names the user allowed for the rest of this chat (non-destructive writes only). */
+  /** Tool names the user allowed for the rest of this chat (writes that are not destructive, open-world or path-taking). */
   private allowedForChat = new Set<string>();
   private resolvers = new Map<string, (ok: boolean) => void>();
 
@@ -116,7 +119,7 @@ class ChatStore {
   needsApproval(call: ToolCall): ApprovalNeed | null {
     const tool = engine.tools.find((t) => t.name === call.name);
     const need = approvalNeed(tool);
-    if (need && !need.destructive && this.allowedForChat.has(call.name)) return null;
+    if (need && !need.everyTime && this.allowedForChat.has(call.name)) return null;
     return need;
   }
 
@@ -128,14 +131,14 @@ class ChatStore {
     });
   }
 
-  /** The user's answer on an Allow / Deny card. "allow-chat" is honored for non-destructive tools only. */
+  /** The user's answer on an Allow / Deny card. "allow-chat" is honored only where no everyTime rule applies. */
   decide(callId: string, name: string, answer: 'allow' | 'allow-chat' | 'deny'): void {
     const r = this.resolvers.get(callId);
     if (!r) return;
     this.resolvers.delete(callId);
     if (answer === 'allow-chat') {
-      const tool = engine.tools.find((t) => t.name === name);
-      if (tool?.annotations?.destructiveHint !== true && !isChatDenied(name)) this.allowedForChat.add(name);
+      const need = approvalNeed(engine.tools.find((t) => t.name === name));
+      if (need && !need.everyTime && !isChatDenied(name)) this.allowedForChat.add(name);
     }
     r(answer !== 'deny');
   }
@@ -143,8 +146,7 @@ class ChatStore {
   private async runTool(call: ToolCall, signal: AbortSignal): Promise<ToolRun> {
     if (isChatDenied(call.name)) throw new Error(`"${call.name}" is not available in the chat.`);
     // The chat renders panels itself, so the companion window and handoff collection never apply here.
-    const { companion: _companion, handoff: _handoff, ...args } = (call.args ?? {}) as Record<string, unknown>;
-    const raw = await engine.proxyCall({ name: call.name, arguments: args }, signal);
+    const raw = await engine.proxyCall({ name: call.name, arguments: withoutPanelArgs(call.args) }, signal);
     const outcome = outcomeFromResult(raw);
     const panelUri = engine.tools.find((t) => t.name === call.name)?.panelUri;
     if (!panelUri || outcome.isError) return outcome;
@@ -153,10 +155,34 @@ class ChatStore {
       panel: {
         uri: panelUri,
         toolName: call.name,
-        input: call.args,
+        input: withoutPanelArgs(call.args),
         result: { content: raw.content as unknown[], structuredContent: raw.structuredContent }
       }
     };
+  }
+
+  /** A tool call from a panel: refused when the chat denies it, asked about like a model call, then sent without panel-only arguments. */
+  async panelToolCall(params: { name: string; arguments?: Record<string, unknown> }) {
+    if (isChatDenied(params.name)) {
+      return { isError: true, content: [{ type: 'text', text: `"${params.name}" is not available in the chat.` }] };
+    }
+    const call: ToolCall = { id: crypto.randomUUID(), name: params.name, args: params.arguments ?? {} };
+    const ok = await gatePanelCall(
+      call,
+      {
+        needsApproval: (c) => this.needsApproval(c),
+        approve: (c, s) => this.approve(c, s),
+        show: (card) => {
+          this.panelCards.push(card);
+          return () => {
+            this.panelCards = this.panelCards.filter((c) => c.callId !== card.callId);
+          };
+        }
+      },
+      new AbortController().signal
+    );
+    if (!ok) return { isError: true, content: [{ type: 'text', text: 'The user declined this action.' }] };
+    return await engine.proxyCall({ name: params.name, arguments: withoutPanelArgs(params.arguments) });
   }
 
   private async runLoop(): Promise<void> {
@@ -249,6 +275,7 @@ class ChatStore {
     this.allowedForChat.clear();
     for (const r of this.resolvers.values()) r(false);
     this.resolvers.clear();
+    this.panelCards = [];
     this.messages = [];
   }
 }

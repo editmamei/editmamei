@@ -107,7 +107,7 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
           finish(card, { text: 'The user declined this action.', images: [], isError: true });
           continue;
         }
-        card.approval = { state: 'asking', destructive: need.destructive };
+        card.approval = { state: 'asking', destructive: need.destructive, everyTime: need.everyTime };
         let ok = false;
         try {
           ok = await deps.approve(call, signal);
@@ -115,7 +115,7 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
           ok = false;
         }
         if (!ok || signal.aborted) {
-          card.approval = { state: 'denied', destructive: need.destructive };
+          card.approval = { state: 'denied', destructive: need.destructive, everyTime: need.everyTime };
           finish(
             card,
             signal.aborted
@@ -124,7 +124,7 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
           );
           continue;
         }
-        card.approval = { state: 'allowed', destructive: need.destructive };
+        card.approval = { state: 'allowed', destructive: need.destructive, everyTime: need.everyTime };
       }
       try {
         finish(card, await deps.runTool(call, signal));

@@ -27,9 +27,8 @@
     if (params.name !== panel.toolName && !ALLOWED.has(params.name)) {
       return { isError: true, content: [{ type: 'text', text: `The panel may not call ${params.name}.` }] };
     }
-    // The panel cannot start a companion window or collect a handoff: those belong to an AI app's call.
-    const { companion: _c, handoff: _h, ...args } = params.arguments ?? {};
-    return await engine.proxyCall({ name: params.name, arguments: args });
+    // Same approval check as a call the model makes; the panel cannot start a companion window or collect a handoff.
+    return await chat.panelToolCall(params);
   }
 </script>
 

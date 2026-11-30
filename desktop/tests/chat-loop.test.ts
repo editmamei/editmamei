@@ -103,7 +103,7 @@ describe('runTurn', () => {
     await runTurn(
       history,
       deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }, { text: 'ok', toolCalls: [] }], seen), {
-        needsApproval: () => ({ destructive: false }),
+        needsApproval: () => ({ destructive: false, everyTime: false }),
         approve: async () => false,
         runTool: async () => {
           ran++;
@@ -120,7 +120,7 @@ describe('runTurn', () => {
   it('an approved call runs; no approver at all means no run', async () => {
     let ran = 0;
     const base = {
-      needsApproval: () => ({ destructive: true }),
+      needsApproval: () => ({ destructive: true, everyTime: true }),
       runTool: async () => {
         ran++;
         return { text: 'pong', images: [], isError: false };
@@ -142,7 +142,7 @@ describe('runTurn', () => {
     const end = await runTurn(
       history,
       deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }]), {
-        needsApproval: () => ({ destructive: false }),
+        needsApproval: () => ({ destructive: false, everyTime: false }),
         approve: async () => {
           ctl.abort();
           return true;
@@ -221,10 +221,10 @@ describe('tool selection', () => {
     expect(selectTools(all, 'all').map((t) => t.name)).not.toContain('ps_execute_script');
     expect(selectTools(all, 'all').map((t) => t.name)).not.toContain('ps_batch');
     expect(approvalNeed({ annotations: { readOnlyHint: true } })).toBeNull();
-    expect(approvalNeed({ annotations: { readOnlyHint: false } })).toEqual({ destructive: false });
-    expect(approvalNeed({ annotations: { destructiveHint: true } })).toEqual({ destructive: true });
-    expect(approvalNeed({ annotations: { readOnlyHint: true, destructiveHint: true } })).toEqual({ destructive: true });
-    expect(approvalNeed(undefined)).toEqual({ destructive: false });
+    expect(approvalNeed({ annotations: { readOnlyHint: false } })).toEqual({ destructive: false, everyTime: false });
+    expect(approvalNeed({ annotations: { destructiveHint: true } })).toEqual({ destructive: true, everyTime: true });
+    expect(approvalNeed({ annotations: { readOnlyHint: true, destructiveHint: true } })).toEqual({ destructive: true, everyTime: true });
+    expect(approvalNeed(undefined)).toEqual({ destructive: false, everyTime: false });
   });
   it('compacts a description to its first paragraph', () => {
     expect(compactDescription('One. Two.\n\nThree long.', 100)).toBe('One. Two.');

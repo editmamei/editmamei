@@ -79,15 +79,47 @@ export function selectTools(all: ToolInfo[], mode: ToolsMode): ToolInfo[] {
 }
 
 export interface ApprovalNeed {
-  /** destructiveHint is true: asked every time, no "allow for this chat". */
+  /** destructiveHint is true. */
   destructive: boolean;
+  /** Asked every time, no "allow for this chat": destructive, open-world or path-taking tools. */
+  everyTime: boolean;
 }
 
-/** null when the tool is annotated read-only; otherwise the user must approve each call. */
-export function approvalNeed(tool: Pick<ToolInfo, 'annotations'> | undefined): ApprovalNeed | null {
+/** Argument names that point at a file or folder. */
+export const PATH_ARGS = ['file_path', 'path', 'output_path', 'source', 'sources', 'out'];
+
+/** The path-like arguments a tool's input schema declares. */
+export function pathArgNames(tool: Partial<Pick<ToolInfo, 'inputSchema'>> | undefined): string[] {
+  const props = tool?.inputSchema?.properties;
+  if (!props || typeof props !== 'object') return [];
+  return PATH_ARGS.filter((n) => n in props);
+}
+
+/** The path-like values of a call, as plain text lines for an approval card. */
+export function pathArgLines(args: Record<string, unknown>): string[] {
+  return PATH_ARGS.filter((n) => args[n] !== undefined && args[n] !== null).map((n) => {
+    const v = args[n];
+    return `${n}: ${Array.isArray(v) ? v.map(String).join(', ') : typeof v === 'string' ? v : JSON.stringify(v)}`;
+  });
+}
+
+/**
+ * null when the tool is annotated read-only and reaches nowhere else; otherwise the user must approve each call.
+ * A tool that is open-world or takes a path is asked about every time, read-only or not: what the model read
+ * could steer it to a file, and the result can go to a hosted model.
+ */
+export function approvalNeed(tool: Partial<Pick<ToolInfo, 'annotations' | 'inputSchema'>> | undefined): ApprovalNeed | null {
   const a = tool?.annotations;
-  if (a?.readOnlyHint === true && a.destructiveHint !== true) return null;
-  return { destructive: a?.destructiveHint === true };
+  const destructive = a?.destructiveHint === true;
+  const reaches = a?.openWorldHint === true || pathArgNames(tool).length > 0;
+  if (a?.readOnlyHint === true && !destructive && !reaches) return null;
+  return { destructive, everyTime: destructive || reaches };
+}
+
+/** The call's arguments without `companion` and `handoff`: the chat shows panels itself, so those never apply. */
+export function withoutPanelArgs(args: Record<string, unknown> | undefined): Record<string, unknown> {
+  const { companion: _companion, handoff: _handoff, ...rest } = args ?? {};
+  return rest;
 }
 
 /** The first paragraph, cut to `max` characters at a word boundary. */

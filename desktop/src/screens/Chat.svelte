@@ -197,6 +197,9 @@
         <p class="text-center text-xs text-brand-light" data-testid="msg-notice">{m.text}</p>
       {/if}
     {/each}
+    {#each chat.panelCards as c (c.callId)}
+      <div class="max-w-[85%] space-y-2"><ToolCard call={c} /></div>
+    {/each}
   </div>
 
   <footer class="border-t border-prompt-border bg-prompt px-6 py-3">
