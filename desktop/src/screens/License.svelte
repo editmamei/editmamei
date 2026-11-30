@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { engineCli, getLicense, type LicenseReport } from '../lib/cli';
+  import { activateLicense, deactivateLicense, getLicense, type LicenseReport } from '../lib/cli';
 
   let lic = $state<LicenseReport | null>(null);
   let loadError = $state('');
@@ -25,7 +25,7 @@
     busy = true;
     message = null;
     try {
-      const out = await engineCli(['activate', k]);
+      const out = await activateLicense(k);
       message = {
         ok: out.code === 0,
         text: (out.code === 0 ? out.stdout : out.stderr || out.stdout).trim()
@@ -43,7 +43,7 @@
     busy = true;
     message = null;
     try {
-      const out = await engineCli(['deactivate']);
+      const out = await deactivateLicense();
       message = { ok: out.code === 0, text: (out.stdout + out.stderr).trim() };
     } catch (e) {
       message = { ok: false, text: e instanceof Error ? e.message : String(e) };

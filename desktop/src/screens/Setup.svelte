@@ -2,13 +2,13 @@
   import { onMount } from 'svelte';
   import {
     claudeDesktopRunning,
-    engineCli,
     entryLabels,
     getStatus,
+    installOutcome,
     isClaudeRunningError,
     launcherPath,
     setExtensionEnabled,
-    useDesktopArgs,
+    useDesktop as runUseDesktop,
     type ClientReport,
     type StatusReport
   } from '../lib/cli';
@@ -17,7 +17,7 @@
   let launcher = $state('');
   let loadError = $state('');
   let busy = $state('');
-  let result = $state<{ ok: boolean; text: string } | null>(null);
+  let result = $state<{ outcome: 'ok' | 'partial' | 'failed'; text: string } | null>(null);
   let extNote = $state('');
   let waiting = $state(false);
 
@@ -36,14 +36,13 @@
     busy = label;
     result = null;
     try {
-      const launcher = await launcherPath();
-      const out = await engineCli(useDesktopArgs(launcher, ids));
+      const out = await runUseDesktop(ids);
       result = {
-        ok: out.code === 0,
+        outcome: installOutcome(out),
         text: (out.stdout + (out.stderr ? '\n' + out.stderr : '')).trim()
       };
     } catch (e) {
-      result = { ok: false, text: e instanceof Error ? e.message : String(e) };
+      result = { outcome: 'failed', text: e instanceof Error ? e.message : String(e) };
     }
     await refresh();
     busy = '';
@@ -171,14 +170,17 @@
 
 {#if result}
   <div
-    class="mt-4 rounded-xl border p-4 text-sm {result.ok
+    data-testid="setup-result"
+    class="mt-4 rounded-xl border p-4 text-sm {result.outcome === 'ok'
       ? 'border-prompt-border bg-sage/50'
       : 'border-terracotta/40 bg-terracotta/10 text-terracotta-ink'}"
   >
     <div class="font-semibold">
-      {result.ok
+      {result.outcome === 'ok'
         ? 'Done. Restart the AI app(s) so they pick up the change.'
-        : 'Something went wrong.'}
+        : result.outcome === 'partial'
+          ? 'Some apps could not be changed. The others are set up; restart them to pick up the change.'
+          : 'Something went wrong.'}
     </div>
     <pre class="mt-2 max-h-40 overflow-auto text-xs whitespace-pre-wrap">{result.text}</pre>
   </div>

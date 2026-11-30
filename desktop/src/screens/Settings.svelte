@@ -71,7 +71,7 @@
     if (!settings) return;
     saving = t.key;
     try {
-      await setConfig(t.key, String(!t.get(settings)));
+      await setConfig(t.key, !t.get(settings));
       await load();
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -82,7 +82,7 @@
   async function setEditor(value: string) {
     saving = 'editor';
     try {
-      await setConfig('editor', value);
+      await setConfig('editor', value as SettingsFile['editor']);
       await load();
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);

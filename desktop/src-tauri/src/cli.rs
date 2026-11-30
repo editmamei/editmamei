@@ -1,5 +1,5 @@
-//! Commands the app screens use besides the engine pipe: run the engine launcher once as a CLI,
-//! report the launcher path, and toggle the Claude Desktop extension for Editmamei.
+//! Commands the app screens use besides the engine pipe: run the engine launcher once as a CLI
+//! (only fixed, typed operations), report the launcher path, and toggle the Claude Desktop extension.
 
 use serde::Serialize;
 use std::path::PathBuf;
@@ -23,13 +23,11 @@ fn no_window(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn no_window(_cmd: &mut Command) {}
 
-/// Absolute path of the launcher AI apps should run (the installed one when installed).
-#[tauri::command]
-pub fn launcher_path(app: AppHandle) -> Result<String, String> {
-    engine::find_launcher(&app).map(|p| {
+/// The launcher path as an AI app config wants it. Tauri resolves resource paths in verbatim form
+/// (a leading backslash-backslash-question-mark); configs want the plain drive path.
+fn plain_launcher(app: &AppHandle) -> Result<String, String> {
+    engine::find_launcher(app).map(|p| {
         let s = p.display().to_string();
-        // Tauri resolves resource paths in verbatim form (a leading backslash-backslash-question-mark);
-        // AI app configs want the plain drive path.
         match s.strip_prefix(r"\\?\") {
             Some(rest) => rest.to_string(),
             None => s,
@@ -37,11 +35,17 @@ pub fn launcher_path(app: AppHandle) -> Result<String, String> {
     })
 }
 
-/// Runs the launcher once with `args` and returns its output. A fresh process every time, so
-/// no engine state is shared with the MCP session the Health screen holds.
+/// Absolute path of the launcher AI apps should run (the installed one when installed).
 #[tauri::command]
-pub async fn engine_cli(app: AppHandle, args: Vec<String>) -> Result<CliOutput, String> {
-    let launcher = engine::find_launcher(&app)?;
+pub fn launcher_path(app: AppHandle) -> Result<String, String> {
+    plain_launcher(&app)
+}
+
+/// Runs the launcher once with fixed `args` and returns its output. A fresh process every time, so
+/// no engine state is shared with the MCP session the Health screen holds. Private on purpose: the
+/// webview can only reach the typed commands below, never an arbitrary argument list.
+async fn run_launcher(app: &AppHandle, args: Vec<String>) -> Result<CliOutput, String> {
+    let launcher = engine::find_launcher(app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let mut cmd = Command::new(&launcher);
         cmd.args(&args)
@@ -60,6 +64,126 @@ pub async fn engine_cli(app: AppHandle, args: Vec<String>) -> Result<CliOutput, 
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn strs(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
+
+#[tauri::command]
+pub async fn status_json(app: AppHandle) -> Result<CliOutput, String> {
+    run_launcher(&app, strs(&["status", "--json"])).await
+}
+
+#[tauri::command]
+pub async fn license_json(app: AppHandle) -> Result<CliOutput, String> {
+    run_launcher(&app, strs(&["license", "--json"])).await
+}
+
+#[tauri::command]
+pub async fn config_list(app: AppHandle) -> Result<CliOutput, String> {
+    run_launcher(&app, strs(&["config", "list"])).await
+}
+
+#[tauri::command]
+pub async fn repair(app: AppHandle) -> Result<CliOutput, String> {
+    run_launcher(&app, strs(&["repair"])).await
+}
+
+#[tauri::command]
+pub async fn deactivate(app: AppHandle) -> Result<CliOutput, String> {
+    run_launcher(&app, strs(&["deactivate"])).await
+}
+
+/// A license key as the Polar format makes it: letters, digits, dashes, underscores. Anything that
+/// could read as an option or carry whitespace is refused before it reaches the CLI.
+pub fn license_key_ok(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 200
+        && !key.starts_with('-')
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+#[tauri::command]
+pub async fn activate(app: AppHandle, key: String) -> Result<CliOutput, String> {
+    let key = key.trim().to_string();
+    if !license_key_ok(&key) {
+        return Err("That does not look like a license key.".into());
+    }
+    run_launcher(&app, vec!["activate".into(), key]).await
+}
+
+const CLIENT_IDS: [&str; 4] = ["claude_desktop", "claude_code", "cursor", "codex"];
+
+/// `install` arguments that point the allowlisted clients at `launcher`.
+pub fn use_desktop_args(launcher: &str, ids: &[String]) -> Result<Vec<String>, String> {
+    if ids.is_empty() {
+        return Err("no AI app was chosen".into());
+    }
+    let mut cli_ids: Vec<String> = vec![];
+    for id in ids {
+        if !CLIENT_IDS.contains(&id.as_str()) {
+            return Err(format!("unknown AI app: {id}"));
+        }
+        let cli = id.replace('_', "-");
+        if !cli_ids.contains(&cli) {
+            cli_ids.push(cli);
+        }
+    }
+    Ok(vec![
+        "install".into(),
+        "--entry-command".into(),
+        launcher.to_string(),
+        "--clients".into(),
+        cli_ids.join(","),
+        "--skip-skill".into(),
+    ])
+}
+
+/// Points the chosen AI apps at this app's launcher. The launcher path is computed here, not by the webview.
+#[tauri::command]
+pub async fn use_desktop(app: AppHandle, client_ids: Vec<String>) -> Result<CliOutput, String> {
+    let launcher = plain_launcher(&app)?;
+    let args = use_desktop_args(&launcher, &client_ids)?;
+    run_launcher(&app, args).await
+}
+
+const TOGGLE_KEYS: [&str; 5] = [
+    "telemetry.usage",
+    "telemetry.diagnostics",
+    "update_check",
+    "privacy.send_previews_to_llm",
+    "desktop_offer",
+];
+const EDITORS: [&str; 3] = ["auto", "photoshop", "gimp"];
+
+/// `config set` arguments for an allowlisted key: booleans for the toggles, one of three words for `editor`.
+pub fn config_set_args(key: &str, value: &serde_json::Value) -> Result<Vec<String>, String> {
+    let text = if TOGGLE_KEYS.contains(&key) {
+        match value.as_bool() {
+            Some(b) => b.to_string(),
+            None => return Err(format!("{key} takes true or false")),
+        }
+    } else if key == "editor" {
+        match value.as_str() {
+            Some(v) if EDITORS.contains(&v) => v.to_string(),
+            _ => return Err("editor must be auto, photoshop or gimp".into()),
+        }
+    } else {
+        return Err(format!("{key} is not a setting the app changes"));
+    };
+    Ok(vec!["config".into(), "set".into(), key.to_string(), text])
+}
+
+#[tauri::command]
+pub async fn config_set(
+    app: AppHandle,
+    key: String,
+    value: serde_json::Value,
+) -> Result<CliOutput, String> {
+    run_launcher(&app, config_set_args(&key, &value)?).await
 }
 
 /// Process arguments after the executable, for the `--setup` handoff on first launch.
@@ -86,6 +210,19 @@ pub async fn claude_desktop_running() -> Result<bool, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// Reads the process listing. A failed listing is an error, never "not running": the caller edits
+/// a file Claude Desktop rewrites on exit, so an unknown state must not pass as a closed app.
+pub fn claude_running_from_output(listing_ok: bool, stdout: &str) -> Result<bool, String> {
+    if !listing_ok {
+        return Err("could not check whether Claude Desktop is running".into());
+    }
+    Ok(stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .any(is_claude_desktop_path))
+}
+
 #[cfg(windows)]
 fn claude_desktop_running_sync() -> Result<bool, String> {
     let mut cmd = Command::new("powershell.exe");
@@ -93,17 +230,14 @@ fn claude_desktop_running_sync() -> Result<bool, String> {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | ForEach-Object { $_.ExecutablePath }",
+        "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" -ErrorAction Stop | ForEach-Object { $_.ExecutablePath }",
     ])
     .stdin(Stdio::null());
     no_window(&mut cmd);
-    let out = cmd.output().map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    Ok(text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .any(is_claude_desktop_path))
+    let out = cmd
+        .output()
+        .map_err(|e| format!("could not check whether Claude Desktop is running: {e}"))?;
+    claude_running_from_output(out.status.success(), &String::from_utf8_lossy(&out.stdout))
 }
 #[cfg(not(windows))]
 fn claude_desktop_running_sync() -> Result<bool, String> {
@@ -148,6 +282,11 @@ pub fn set_enabled_in_file(path: &std::path::Path, enabled: bool) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn ids(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
 
     #[test]
     fn tells_claude_code_from_the_desktop_app() {
@@ -164,6 +303,64 @@ mod tests {
         assert!(is_claude_desktop_path(
             r"C:\Program Files\WindowsApps\Claude_6.2_x64__pzs8sxrjxfjjc\app\Claude.exe"
         ));
+    }
+
+    #[test]
+    fn a_failed_process_listing_is_an_error() {
+        assert!(claude_running_from_output(false, "").is_err());
+        assert!(!claude_running_from_output(true, "").unwrap());
+        assert!(claude_running_from_output(
+            true,
+            "C:\\Users\\a\\AppData\\Local\\AnthropicClaude\\app-1\\claude.exe\r\n"
+        )
+        .unwrap());
+    }
+
+    #[test]
+    fn use_desktop_allows_only_known_clients() {
+        let args = use_desktop_args("C:/L/e.exe", &ids(&["claude_desktop", "claude_code", "claude_code"])).unwrap();
+        assert_eq!(args[2], "C:/L/e.exe");
+        assert_eq!(args[4], "claude-desktop,claude-code");
+        assert!(use_desktop_args("x", &ids(&[])).is_err());
+        assert!(use_desktop_args("x", &ids(&["cursor", "--all"])).is_err());
+        assert!(use_desktop_args("x", &ids(&["vscode"])).is_err());
+    }
+
+    #[test]
+    fn config_set_allows_only_known_keys_with_typed_values() {
+        assert_eq!(
+            config_set_args("telemetry.usage", &json!(false)).unwrap(),
+            vec!["config", "set", "telemetry.usage", "false"]
+        );
+        assert!(config_set_args("telemetry.usage", &json!("false")).is_err());
+        assert!(config_set_args("editor", &json!("gimp")).is_ok());
+        assert!(config_set_args("editor", &json!("emacs")).is_err());
+        assert!(config_set_args("editor", &json!(true)).is_err());
+        assert!(config_set_args("install_choice", &json!("engine")).is_err());
+        assert!(config_set_args("--help", &json!(true)).is_err());
+    }
+
+    #[test]
+    fn license_keys_cannot_carry_options_or_spaces() {
+        assert!(license_key_ok("EDITMAMEI-ABCD-1234_x"));
+        assert!(!license_key_ok(""));
+        assert!(!license_key_ok("--json"));
+        assert!(!license_key_ok("a b"));
+        assert!(!license_key_ok(&"a".repeat(201)));
+    }
+
+    #[test]
+    fn bad_json_is_refused_and_left_alone() {
+        let dir = std::env::temp_dir().join(format!("editmamei-ext-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("ext.json");
+        std::fs::write(&f, "{ not json").unwrap();
+        assert!(set_enabled_in_file(&f, false).is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "{ not json");
+        std::fs::write(&f, "[1,2]").unwrap();
+        assert!(set_enabled_in_file(&f, false).is_err());
+        assert!(set_enabled_in_file(&dir.join("missing.json"), true).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
-  import { engineCli, getStatus, type StatusReport } from '../lib/cli';
+  import { getStatus, repair as runRepairCli, type StatusReport } from '../lib/cli';
 
   let logOpen = $state(false);
   let status = $state<StatusReport | null>(null);
@@ -22,7 +22,7 @@
     repairing = true;
     repair = null;
     try {
-      const out = await engineCli(['repair']);
+      const out = await runRepairCli();
       repair = {
         ok: out.code === 0,
         text: (out.code === 0 ? out.stdout : out.stderr || out.stdout).trim()

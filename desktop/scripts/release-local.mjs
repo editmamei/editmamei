@@ -62,7 +62,16 @@ if (newVersion) setVersion(newVersion);
 const version = readJson(confPath).version;
 
 if (!args.includes('--skip-stage')) run('node', [join(here, 'stage-engine.mjs'), ...(opt('--engine-source', '') ? ['--engine-source', resolve(opt('--engine-source', ''))] : [])], desktop);
-run('npx', ['tauri', 'build'], desktop, {
+// Plain-http feeds exist only for local update tests: the committed config keeps the updater https-only,
+// and this build opts in through a throwaway config file.
+const tauriArgs = ['tauri', 'build'];
+if (baseUrl.startsWith('http:')) {
+  mkdirSync(out, { recursive: true });
+  const localConf = join(out, 'tauri.local-feed.conf.json');
+  writeFileSync(localConf, JSON.stringify({ plugins: { updater: { dangerousInsecureTransportProtocol: true } } }));
+  tauriArgs.push('--config', localConf);
+}
+run('npx', tauriArgs, desktop, {
   TAURI_SIGNING_PRIVATE_KEY: keyArg,
   TAURI_SIGNING_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? ''
 });

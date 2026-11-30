@@ -6,6 +6,7 @@
     formProblems,
     newForm,
     optionName,
+    chipLabel,
     saveArgs,
     toggleMany,
     type BuilderQuestion,
@@ -339,13 +340,18 @@
                     <button
                       type="button"
                       data-testid="opt-{q.key}-{o.value}"
+                      title={o.label}
                       class={chip(form.answers[q.key] === o.value)}
                       onclick={() => (form!.answers[q.key] = o.value)}
                     >
-                      {o.label}
+                      {chipLabel(o)}
                     </button>
                   {/each}
                 </div>
+                {@const chosen = (q.options ?? []).find((o) => o.value === form!.answers[q.key])}
+                {#if chosen && chosen.label !== chipLabel(chosen)}
+                  <div class="mt-2 text-xs text-brand-light" data-testid="hint-{q.key}">{chosen.label}</div>
+                {/if}
               {:else}
                 <select
                   bind:value={form.answers[q.key] as string}

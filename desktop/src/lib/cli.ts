@@ -1,4 +1,4 @@
-// Typed wrappers over the engine CLI (`editmamei-engine.exe <args>`), run once per call by Rust.
+// Typed wrappers over the app's Rust commands, each of which runs one fixed engine CLI operation.
 import { invoke } from '@tauri-apps/api/core';
 
 export interface CliOutput {
@@ -60,7 +60,6 @@ export interface SettingsFile {
   editor: 'auto' | 'photoshop' | 'gimp';
 }
 
-export const engineCli = (args: string[]) => invoke<CliOutput>('engine_cli', { args });
 export const launcherPath = () => invoke<string>('launcher_path');
 
 /** Parse the JSON a CLI command printed, or throw with what it said on stderr. */
@@ -76,29 +75,37 @@ export function parseJsonOutput<T>(out: CliOutput): T {
 }
 
 export async function getStatus(): Promise<StatusReport> {
-  return parseJsonOutput<StatusReport>(await engineCli(['status', '--json']));
+  return parseJsonOutput<StatusReport>(await invoke<CliOutput>('status_json'));
 }
 
 export async function getLicense(): Promise<LicenseReport> {
-  return parseJsonOutput<LicenseReport>(await engineCli(['license', '--json']));
+  return parseJsonOutput<LicenseReport>(await invoke<CliOutput>('license_json'));
 }
 
 export async function getSettings(): Promise<SettingsFile> {
-  return parseJsonOutput<SettingsFile>(await engineCli(['config', 'list']));
+  return parseJsonOutput<SettingsFile>(await invoke<CliOutput>('config_list'));
 }
 
-export async function setConfig(key: string, value: string): Promise<void> {
-  const out = await engineCli(['config', 'set', key, value]);
+/** Toggles are booleans and `editor` is one of three words; Rust refuses any other key or value. */
+export async function setConfig(key: string, value: boolean | SettingsFile['editor']): Promise<void> {
+  const out = await invoke<CliOutput>('config_set', { key, value });
   if (out.code !== 0) throw new Error(out.stderr.trim() || `config set ${key} failed`);
 }
 
-/** The id the `install --clients` flag uses for a status client id. */
-export const cliClientId = (id: ClientReport['id']) => id.replace('_', '-');
-
-/** `install` arguments that point the given clients at the launcher. */
-export function useDesktopArgs(launcher: string, ids: ClientReport['id'][]): string[] {
-  return ['install', '--entry-command', launcher, '--clients', ids.map(cliClientId).join(','), '--skip-skill'];
+/** Points the given AI apps at this app's launcher (Rust computes the launcher path). */
+export const useDesktop = (clientIds: ClientReport['id'][]) =>
+  invoke<CliOutput>('use_desktop', { clientIds });
+/**
+ * How an `install` run went. The CLI exits 0 when at least one client was registered, and prints one
+ * failure line (starting with a cross) per client it could not change, so a partial run is told apart here.
+ */
+export function installOutcome(out: CliOutput): 'ok' | 'partial' | 'failed' {
+  if (out.code !== 0) return 'failed';
+  return /^\s*\u2717/m.test(out.stdout + '\n' + out.stderr) ? 'partial' : 'ok';
 }
+export const repair = () => invoke<CliOutput>('repair');
+export const activateLicense = (key: string) => invoke<CliOutput>('activate', { key });
+export const deactivateLicense = () => invoke<CliOutput>('deactivate');
 
 export const entryLabels: Record<EntryState, string> = {
   none: 'Not set up',

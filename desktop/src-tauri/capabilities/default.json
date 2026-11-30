@@ -1,7 +1,27 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window permissions",
-  "windows": ["main", "markup-*"],
-  "permissions": ["core:default", "core:window:allow-close", "updater:default"]
+  "description": "Main window: the app's own commands, no plugin permissions",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "allow-record-timing",
+    "allow-engine-start",
+    "allow-engine-send",
+    "allow-engine-stop",
+    "allow-status-json",
+    "allow-license-json",
+    "allow-config-list",
+    "allow-config-set",
+    "allow-repair",
+    "allow-activate",
+    "allow-deactivate",
+    "allow-use-desktop",
+    "allow-launcher-path",
+    "allow-startup-args",
+    "allow-claude-desktop-running",
+    "allow-set-extension-enabled",
+    "allow-update-check",
+    "allow-update-install"
+  ]
 }

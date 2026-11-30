@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  cliClientId,
-  isClaudeRunningError,
-  parseJsonOutput,
-  useDesktopArgs,
-  type CliOutput
-} from '../src/lib/cli';
+import { installOutcome, isClaudeRunningError, parseJsonOutput, type CliOutput } from '../src/lib/cli';
 
 const out = (code: number, stdout = '', stderr = ''): CliOutput => ({ code, stdout, stderr });
 
@@ -21,20 +15,15 @@ describe('parseJsonOutput', () => {
   });
 });
 
-describe('install arguments', () => {
-  it('maps client ids to the CLI spelling', () => {
-    expect(cliClientId('claude_desktop')).toBe('claude-desktop');
-    expect(cliClientId('cursor')).toBe('cursor');
+describe('installOutcome', () => {
+  it('is ok when every client line is a success', () => {
+    expect(installOutcome(out(0, '  \u2713 Claude Code: registered\n'))).toBe('ok');
   });
-  it('builds the entry-command install call', () => {
-    expect(useDesktopArgs('C:\\L\\editmamei-engine.exe', ['claude_desktop', 'claude_code'])).toEqual([
-      'install',
-      '--entry-command',
-      'C:\\L\\editmamei-engine.exe',
-      '--clients',
-      'claude-desktop,claude-code',
-      '--skip-skill'
-    ]);
+  it('is partial when the CLI exits 0 but a client failed', () => {
+    expect(installOutcome(out(0, '  \u2713 Cursor: registered\n  \u2717 Codex: boom\n'))).toBe('partial');
+  });
+  it('is failed on a non-zero exit', () => {
+    expect(installOutcome(out(1, '', 'all MCP clients failed'))).toBe('failed');
   });
 });
 

@@ -5,19 +5,20 @@ use std::path::{Path, PathBuf};
 
 /// Engine folders to probe, relative to the directory of `exe`, in priority order:
 /// installed layout (`engine/` beside the exe), a `resources/` subfolder, the parent's
-/// `resources/`, and the `cargo tauri dev` layout (`target/<profile>/` under `src-tauri/`).
+/// `resources/`, and (debug builds) the `cargo tauri dev` layout (`target/<profile>/` under `src-tauri/`).
 pub fn candidates(exe: &Path) -> Vec<PathBuf> {
     let dir = match exe.parent() {
         Some(d) => d,
         None => return vec![],
     };
+    #[allow(unused_mut)]
     let mut out = vec![
         dir.join("engine"),
         dir.join("resources").join("engine"),
         dir.join("..").join("resources").join("engine"),
-        dir.join("..").join("..").join("resources").join("engine"),
     ];
-    // Dev layout: <repo>/desktop/src-tauri/target/<profile>/exe -> src-tauri/resources/engine
+    // Dev layout (debug builds only): <repo>/desktop/src-tauri/target/<profile>/exe -> src-tauri/resources/engine
+    #[cfg(debug_assertions)]
     if let Some(src_tauri) = dir.parent().and_then(|p| p.parent()) {
         out.push(src_tauri.join("resources").join("engine"));
     }

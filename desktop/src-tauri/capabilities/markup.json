@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "markup",
+  "description": "Mark up window: its own engine and the handoff files, nothing else",
+  "windows": ["markup-*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "allow-record-timing",
+    "allow-engine-start",
+    "allow-engine-send",
+    "allow-engine-stop",
+    "allow-handoff-read",
+    "allow-handoff-respond"
+  ]
+}

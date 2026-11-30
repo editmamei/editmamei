@@ -8,7 +8,8 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
@@ -16,7 +17,36 @@ pub struct EngineState(Mutex<HashMap<String, Running>>);
 
 pub struct Running {
     child: Child,
-    stdin: ChildStdin,
+    /// Shared so a write can happen without holding the map lock.
+    stdin: Arc<Mutex<ChildStdin>>,
+    /// Which start this is; a reader thread of an older child never reports into a newer session.
+    generation: u64,
+}
+
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Reads one line as bytes, so invalid UTF-8 cannot end the stream; the trailing line break (LF or CRLF) is removed.
+/// `None` at end of stream or on a read error.
+fn read_line_lossy<R: BufRead>(r: &mut R) -> Option<String> {
+    let mut buf = Vec::new();
+    match r.read_until(10u8, &mut buf) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => {
+            while matches!(buf.last(), Some(10u8) | Some(13u8)) {
+                buf.pop();
+            }
+            Some(String::from_utf8_lossy(&buf).into_owned())
+        }
+    }
+}
+
+/// True while the engine for `label` is still the start numbered `generation`.
+fn is_current(app: &AppHandle, label: &str, generation: u64) -> bool {
+    app.state::<EngineState>()
+        .0
+        .lock()
+        .map(|g| g.get(label).map(|r| r.generation) == Some(generation))
+        .unwrap_or(false)
 }
 
 #[cfg(windows)]
@@ -47,6 +77,8 @@ pub(crate) fn find_launcher(app: &AppHandle) -> Result<PathBuf, String> {
             tried.push(dir.join("resources").join(name));
         }
     }
+    // The source tree's staged copy: development builds only, never an installed app.
+    #[cfg(debug_assertions)]
     tried.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources").join(name));
     tried
         .iter()
@@ -109,28 +141,39 @@ pub fn engine_start(
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let stderr = child.stderr.take().ok_or("no stderr")?;
 
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let a = app.clone();
     let to = label.clone();
     std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            match line {
-                Ok(l) => {
-                    let _ = a.emit_to(to.as_str(), "engine://line", l);
-                }
-                Err(_) => break,
+        let mut out = BufReader::new(stdout);
+        while let Some(l) = read_line_lossy(&mut out) {
+            if is_current(&a, &to, generation) {
+                let _ = a.emit_to(to.as_str(), "engine://line", l);
             }
         }
-        let _ = a.emit_to(to.as_str(), "engine://exit", ());
+        if is_current(&a, &to, generation) {
+            let _ = a.emit_to(to.as_str(), "engine://exit", ());
+        }
     });
     let a = app.clone();
     let to = label.clone();
     std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            let _ = a.emit_to(to.as_str(), "engine://log", line);
+        let mut err = BufReader::new(stderr);
+        while let Some(l) = read_line_lossy(&mut err) {
+            if is_current(&a, &to, generation) {
+                let _ = a.emit_to(to.as_str(), "engine://log", l);
+            }
         }
     });
 
-    guard.insert(label, Running { child, stdin });
+    guard.insert(
+        label,
+        Running {
+            child,
+            stdin: Arc::new(Mutex::new(stdin)),
+            generation,
+        },
+    );
     Ok(launcher.display().to_string())
 }
 
@@ -140,16 +183,42 @@ pub fn engine_send(
     state: State<EngineState>,
     line: String,
 ) -> Result<(), String> {
-    let mut guard = state.0.lock().unwrap();
-    let r = guard.get_mut(window.label()).ok_or("engine not running")?;
-    r.stdin
-        .write_all(line.as_bytes())
-        .and_then(|_| r.stdin.write_all(b"\n"))
-        .and_then(|_| r.stdin.flush())
+    // Take the pipe out of the map first: a write can block, and must not hold up other windows.
+    let stdin = {
+        let guard = state.0.lock().unwrap();
+        guard.get(window.label()).ok_or("engine not running")?.stdin.clone()
+    };
+    let mut pipe = stdin.lock().map_err(|e| e.to_string())?;
+    pipe.write_all(line.as_bytes())
+        .and_then(|_| pipe.write_all(&[10u8]))
+        .and_then(|_| pipe.flush())
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn engine_stop(window: tauri::WebviewWindow, state: State<EngineState>) {
     kill_label(&state, window.label());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn reads_lines_with_invalid_utf8_and_crlf() {
+        let mut bytes = b"ok".to_vec();
+        bytes.extend_from_slice(&[13, 10]);
+        bytes.extend_from_slice(b"bad ");
+        bytes.extend_from_slice(&[0xff, 0xfe]);
+        bytes.extend_from_slice(b" bytes");
+        bytes.push(10);
+        bytes.extend_from_slice(b"last");
+        let mut r = Cursor::new(bytes);
+        assert_eq!(read_line_lossy(&mut r).as_deref(), Some("ok"));
+        let second = read_line_lossy(&mut r).unwrap();
+        assert!(second.starts_with("bad ") && second.ends_with(" bytes"));
+        assert_eq!(read_line_lossy(&mut r).as_deref(), Some("last"));
+        assert_eq!(read_line_lossy(&mut r), None);
+    }
 }

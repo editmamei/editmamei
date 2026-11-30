@@ -19,8 +19,10 @@ desktop/
   src-tauri/
     src/main.rs            App entry, plugins (updater, single-instance), timing log
     src/engine.rs          engine_start / engine_send / engine_stop, kill on exit
-    src/cli.rs             engine_cli (run the launcher once), launcher_path, startup_args,
-                           claude_desktop_running, set_extension_enabled
+    src/cli.rs             typed commands that run the launcher once (status_json, license_json, activate,
+                           deactivate, repair, use_desktop, config_list, config_set), launcher_path,
+                           startup_args, claude_desktop_running, set_extension_enabled
+  src-tauri/build.rs       Lists the app's commands (app manifest); capabilities/ grant them per window
     src/updater.rs         update_check / update_install over tauri-plugin-updater
     src/locate.rs          Engine-folder lookup (used by the launcher; unit tested)
     src/bin/editmamei-engine.rs   Tiny console launcher (no Tauri code)
@@ -64,7 +66,17 @@ in); the shipped app bundles the public engine and the module it downloads.
 
 ## Engine CLI used by the app
 
-The app never reads AI-app configs itself. It runs `editmamei-engine.exe <args>` once per call (`engine_cli`):
+The app never reads AI-app configs itself. The webview cannot pass arguments: each Rust command below runs one fixed
+`editmamei-engine.exe` call. `config_set` accepts only five boolean settings and `editor` (`auto|photoshop|gimp`),
+`use_desktop` only the four known client ids (the launcher path is computed in Rust), and `activate` only a key made of
+letters, digits, `-` and `_`.
+
+Security shape: `capabilities/default.json` (main window) and `capabilities/markup.json` (Mark up windows: engine pipe and
+handoff commands only) list `allow-<command>` permissions from the app manifest in `build.rs`; no plugin permissions are
+granted (the updater is reached through `update_check` / `update_install`). The CSP in `tauri.conf.json` allows
+`connect-src ipc:` only. `script-src` and `style-src` keep `'unsafe-inline'` (and Tauri's nonce injection is off for those two)
+because a panel's `srcdoc` iframe inherits the parent policy and the panel page carries inline script; the panel's own meta CSP
+and `sandbox="allow-scripts"` (opaque origin, no network) are what contain it.
 
 | Screen | Command |
 | --- | --- |
@@ -86,8 +98,9 @@ only from `install`; `tests/desktop/design-rule.test.ts` fails if the server pat
 ## Updates
 
 Settings > About calls `update_check` / `update_install`. `EDITMAMEI_DESKTOP_UPDATE_URL` replaces the configured
-endpoint at runtime (https, or http to a loopback address only). `dangerousInsecureTransportProtocol` is on in
-`tauri.conf.json` so that loopback feeds work in tests; the updater still verifies every artifact's signature.
+endpoint at runtime (https, or http to a loopback address only). `dangerousInsecureTransportProtocol` is not in
+`tauri.conf.json`: `release-local.mjs` turns it on only for a build whose `--base-url` is plain http (through a throwaway
+`--config` file), so loopback feeds work in local tests; the updater still verifies every artifact's signature.
 On Windows the installer closes the app and starts the new version.
 
 ## The launcher
@@ -144,8 +157,8 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
 - An NSIS update installs over the old folder without deleting files the new version no longer ships, so a machine that was
   updated from 0.1.0 keeps the pruned wasm variants on disk. Fresh installs are small. Cleaning stale files on update is open.
 - The engine recognizes `EDITMAMEI_INSTALL_CHANNEL=desktop` (update notices say the app updates itself).
-- `claude mcp list` rejects `--scope` on current Claude Code and takes about 8 s (it health-checks every server), so the adapter
-  lists without it and with a 45 s timeout.
+- `claude mcp list` rejects `--scope` on current Claude Code and takes about 8 s (it health-checks every server), so install and
+  uninstall list without it and with a 45 s timeout; the status check uses `claude mcp get editmamei` (one server).
 - Mark of the Web, tested 2026-11-30 against the unsigned NSIS installer:
   - A file written by Node (`fetch` then `writeFileSync`) has no `Zone.Identifier` stream (only `:$DATA`). Launching it opened the installer directly, with no prompt.
   - A browser-style download (simulated by adding `Zone.Identifier` with `ZoneId=3`) shows the "Open File - Security Warning" dialog on launch via ShellExecute: "The publisher could not be verified", Publisher: Unknown Publisher, Run / Cancel. The dialog was cancelled. The full SmartScreen "Windows protected your PC" page did not appear in this test (it is reputation-driven and shown by Explorer launches); it should be expected on real browser downloads of an unsigned installer.

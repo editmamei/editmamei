@@ -105,6 +105,19 @@ export function toggleMany(current: string[], value: string, max: number | undef
   return [...current, value];
 }
 
+/**
+ * A short chip label for a single-choice option. A long sentence label (the intensity choices) shows its
+ * value as a word ("Light"); the sentence stays available as the hint. Short labels are used as they are.
+ */
+export function chipLabel(o: BuilderOption): string {
+  if (o.label.length <= 24) return o.label;
+  if (/^[a-z][a-z_]*$/.test(o.value)) {
+    const word = o.value.replace(/_/g, ' ');
+    return word.charAt(0).toUpperCase() + word.slice(1);
+  }
+  return optionName(o);
+}
+
 /** The option's short name: the part of its label before the colon. */
 export function optionName(o: BuilderOption): string {
   const at = o.label.indexOf(':');

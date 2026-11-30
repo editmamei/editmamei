@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { castFrom, formProblems, newForm, saveArgs, toggleMany, type BuilderQuestion } from '../src/lib/mindsets';
+import { castFrom, chipLabel, formProblems, newForm, saveArgs, toggleMany, type BuilderQuestion } from '../src/lib/mindsets';
 
 const Q: BuilderQuestion[] = [
   {
@@ -91,5 +91,15 @@ describe('toggleMany', () => {
     expect(toggleMany([], 'a', 2)).toEqual(['a']);
     expect(toggleMany(['a', 'b'], 'c', 2)).toEqual(['a', 'b']);
     expect(toggleMany(['a', 'b'], 'a', 2)).toEqual(['b']);
+  });
+});
+
+describe('chipLabel', () => {
+  it('shows an intensity sentence as a short word, and keeps short labels', () => {
+    expect(
+      chipLabel({ value: 'light', label: "Strength: light. The moves stay gentle, about 0.6 of the style's usual size." })
+    ).toBe('Light');
+    expect(chipLabel({ value: 'moderate', label: 'Strength: moderate, the style as designed.' })).toBe('Moderate');
+    expect(chipLabel({ value: 'leave', label: 'Leave skin' })).toBe('Leave skin');
   });
 });
