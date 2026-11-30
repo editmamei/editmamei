@@ -204,10 +204,10 @@
     try {
       const out = await call(plan.args);
       const slug = String(out.data?.saved ?? plan.slug);
-      notice = out.data?.replaced ? `Imported "${slug}" and replaced the one you had.` : `Imported "${slug}".`;
       form = null;
       await loadList();
       await show(slug);
+      notice = out.data?.replaced ? `Imported "${slug}" and replaced the one you had.` : `Imported "${slug}".`;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
