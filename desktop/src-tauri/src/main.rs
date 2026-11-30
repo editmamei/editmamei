@@ -4,6 +4,7 @@ mod ai;
 mod cli;
 mod connect;
 mod engine;
+mod gate;
 mod handoff;
 mod mindset_file;
 mod updater;

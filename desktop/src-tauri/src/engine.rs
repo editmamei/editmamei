@@ -1,6 +1,8 @@
 //! Dumb pipe to the engine child process. No ports, no service: the app spawns its own
 //! engine via the launcher and relays newline-delimited lines in both directions.
 //!
+//! What a window may send is decided in `gate.rs` before a line reaches the pipe.
+//!
 //! One engine child per window (keyed by the window's label), so a second window (the Mark up
 //! window) runs its own MCP session and receives only its own engine's lines.
 
@@ -186,10 +188,19 @@ pub fn engine_start(
 
 #[tauri::command]
 pub fn engine_send(
+    app: AppHandle,
     window: tauri::WebviewWindow,
     state: State<EngineState>,
     line: String,
 ) -> Result<(), String> {
+    // What this window may send is decided here, not by the window: a refusal is answered to the window.
+    let checked = crate::gate::filter_line(window.label(), &line);
+    for reply in checked.replies {
+        let _ = app.emit_to(window.label(), "engine://line", reply);
+    }
+    let Some(line) = checked.forward else {
+        return Ok(());
+    };
     // Take the pipe out of the map first: a write can block, and must not hold up other windows.
     let stdin = {
         let guard = state.0.lock().unwrap();
