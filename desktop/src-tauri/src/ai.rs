@@ -308,28 +308,45 @@ fn entry() -> Result<keyring::Entry, String> {
         .map_err(|_| "The system keychain is not available.".to_string())
 }
 
-#[tauri::command]
-pub fn anthropic_key_set(key: String) -> Result<(), String> {
-    let key = validate_key(&key)?;
-    entry()?
-        .set_password(&key)
-        .map_err(|_| "The key could not be saved to the system keychain.".to_string())
+/// Keychain calls can block (a locked or slow store), so they run off the async runtime's threads.
+async fn keychain<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|_| "The system keychain did not answer.".to_string())?
 }
 
 #[tauri::command]
-pub fn anthropic_key_clear() -> Result<(), String> {
-    match entry()?.delete_credential() {
+pub async fn anthropic_key_set(key: String) -> Result<(), String> {
+    let key = validate_key(&key)?;
+    keychain(move || {
+        entry()?
+            .set_password(&key)
+            .map_err(|_| "The key could not be saved to the system keychain.".to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn anthropic_key_clear() -> Result<(), String> {
+    keychain(|| match entry()?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(_) => Err("The key could not be removed from the system keychain.".into()),
-    }
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn anthropic_key_is_set() -> bool {
+pub async fn anthropic_key_is_set() -> bool {
     // An attribute lookup: it answers whether the credential exists without handing its secret to this code.
-    entry()
-        .and_then(|e| e.inner.get_attributes().map_err(|_| String::new()))
-        .is_ok()
+    keychain(|| {
+        entry()
+            .and_then(|e| e.inner.get_attributes().map_err(|_| String::new()))
+            .map(|_| ())
+    })
+    .await
+    .is_ok()
 }
 
 pub struct HttpRequest {
@@ -437,9 +454,12 @@ pub async fn anthropic_chat(
     id: String,
     body: Value,
 ) -> Result<Value, String> {
-    let key = entry()?
-        .get_password()
-        .map_err(|_| "No Anthropic API key is saved. Add one in Settings.".to_string())?;
+    let key = keychain(|| {
+        entry()?
+            .get_password()
+            .map_err(|_| "No Anthropic API key is saved. Add one in Settings.".to_string())
+    })
+    .await?;
     let (handle, reg) = AbortHandle::new_pair();
     state
         .inflight

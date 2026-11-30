@@ -238,13 +238,17 @@ pub fn write_response_at(
         std::process::id(),
         nanos
     ));
+    restrict_dirs(&dir);
     {
         use std::io::Write;
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-            .map_err(|e| e.to_string())?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp).map_err(|e| e.to_string())?;
         f.write_all(text.as_bytes()).map_err(|e| {
             let _ = fs::remove_file(&tmp);
             e.to_string()
@@ -255,6 +259,17 @@ pub fn write_response_at(
         e.to_string()
     })
 }
+
+/// Owner-only access to a handoff folder and the folder above it (a no-op off Unix, where the profile's own rules apply).
+#[cfg(unix)]
+fn restrict_dirs(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    for d in [Some(dir), dir.parent()].into_iter().flatten() {
+        let _ = fs::set_permissions(d, fs::Permissions::from_mode(0o700));
+    }
+}
+#[cfg(not(unix))]
+fn restrict_dirs(_dir: &Path) {}
 
 fn home(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().home_dir().map_err(|e| e.to_string())

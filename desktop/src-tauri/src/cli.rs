@@ -2,6 +2,7 @@
 //! (only fixed, typed operations), report the launcher path, and toggle the Claude Desktop extension.
 
 use serde::Serialize;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use tauri::AppHandle;
@@ -45,10 +46,20 @@ pub fn launcher_path(app: AppHandle) -> Result<String, String> {
 /// no engine state is shared with the MCP session the Health screen holds. Private on purpose: the
 /// webview can only reach the typed commands below, never an arbitrary argument list.
 async fn run_launcher(app: &AppHandle, args: Vec<String>) -> Result<CliOutput, String> {
+    run_launcher_env(app, args, vec![]).await
+}
+
+/// `run_launcher` with extra environment variables for the child, for values that must stay off the command line.
+async fn run_launcher_env(
+    app: &AppHandle,
+    args: Vec<String>,
+    envs: Vec<(&'static str, String)>,
+) -> Result<CliOutput, String> {
     let launcher = engine::find_launcher(app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let mut cmd = Command::new(&launcher);
         cmd.args(&args)
+            .envs(envs)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -95,8 +106,8 @@ pub async fn deactivate(app: AppHandle) -> Result<CliOutput, String> {
     run_launcher(&app, strs(&["deactivate"])).await
 }
 
-/// A license key as the Polar format makes it: letters, digits, dashes, underscores. Anything that
-/// could read as an option or carry whitespace is refused before it reaches the CLI.
+/// A license key is letters, digits, dashes and underscores. Anything that could read as an option
+/// or carry whitespace is refused before it reaches the CLI.
 pub fn license_key_ok(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 200
@@ -112,8 +123,23 @@ pub async fn activate(app: AppHandle, key: String) -> Result<CliOutput, String> 
     if !license_key_ok(&key) {
         return Err("That does not look like a license key.".into());
     }
+    // The key travels in the environment, not on the command line, where other processes could read it.
+    let out = run_launcher_env(
+        &app,
+        vec!["activate".into()],
+        vec![(LICENSE_KEY_ENV, key.clone())],
+    )
+    .await?;
+    if out.code == 0 || !out.stderr.contains(ACTIVATE_USAGE_MARKER) {
+        return Ok(out);
+    }
+    // An engine that predates the environment variable answers with its usage line: use the argument form.
     run_launcher(&app, vec!["activate".into(), key]).await
 }
+
+const LICENSE_KEY_ENV: &str = "EDITMAMEI_LICENSE_KEY";
+/// What an engine without environment-variable support prints when `activate` gets no key argument.
+const ACTIVATE_USAGE_MARKER: &str = "Usage: editmamei activate";
 
 const CLIENT_IDS: [&str; 4] = ["claude_desktop", "claude_code", "cursor", "codex"];
 
@@ -241,7 +267,8 @@ fn claude_desktop_running_sync() -> Result<bool, String> {
 }
 #[cfg(not(windows))]
 fn claude_desktop_running_sync() -> Result<bool, String> {
-    Ok(false)
+    // Unknown is not "closed": the caller edits a file Claude Desktop rewrites on exit.
+    Err("can't check whether Claude Desktop is running on this system yet".into())
 }
 
 const EXTENSION_ID: &str = "local.mcpb.editmamei.editmamei";
@@ -275,9 +302,25 @@ pub fn set_enabled_in_file(path: &std::path::Path, enabled: bool) -> Result<(), 
         .ok_or_else(|| "extension settings are not a JSON object".to_string())?;
     obj.insert("isEnabled".into(), serde_json::Value::Bool(enabled));
     let body = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.editmamei.tmp");
-    std::fs::write(&tmp, body + "\n").map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    // Keep the original beside it, then write a new file that only this call can have created.
+    std::fs::copy(path, path.with_extension("json.bak")).map_err(|e| format!("back up: {e}"))?;
+    let tmp = path.with_extension(format!("json.editmamei.{}.tmp", std::process::id()));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(body.as_bytes())?;
+            f.write_all(b"\n")
+        });
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 #[cfg(test)]
@@ -381,6 +424,10 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
         assert_eq!(v["isEnabled"], false);
         assert_eq!(v["userConfig"]["a"], 1);
+        let bak: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(f.with_extension("json.bak")).unwrap())
+                .unwrap();
+        assert_eq!(bak["isEnabled"], true);
         set_enabled_in_file(&f, true).unwrap();
         let v: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();

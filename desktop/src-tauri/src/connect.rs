@@ -612,6 +612,11 @@ pub fn sanitize_file_name(raw: &str) -> Result<String, String> {
 fn create_new_file(dir: &Path, name: &str) -> Result<(std::fs::File, PathBuf), String> {
     std::fs::create_dir_all(dir)
         .map_err(|_| "The downloads folder could not be made.".to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
     let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
     for n in 0..200 {
         let file = if n == 0 {
@@ -620,11 +625,14 @@ fn create_new_file(dir: &Path, name: &str) -> Result<(std::fs::File, PathBuf), S
             format!("{stem}-{n}.{ext}")
         };
         let path = dir.join(&file);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
         {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&path) {
             Ok(f) => return Ok((f, path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(_) => return Err("The photo could not be saved.".into()),
@@ -1031,7 +1039,9 @@ impl ConnectState {
             Ok(c) => c,
             // The client id is kept: the probe above already catches one the server has forgotten.
             Err(CallbackFailure::Timeout) => {
-                return Err("The sign-in was not finished within 5 minutes. Try Link again.".into());
+                return Err(
+                    "The sign-in was not finished within 5 minutes. Try Link again.".into(),
+                );
             }
             Err(CallbackFailure::Cancelled) => return Err("The sign-in was cancelled.".into()),
             Err(CallbackFailure::Other(m)) => return Err(m),
