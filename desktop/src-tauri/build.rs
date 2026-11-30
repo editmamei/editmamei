@@ -23,6 +23,7 @@ const APP_COMMANDS: &[&str] = &[
     "ollama_show",
     "ollama_chat",
     "ai_cancel",
+    "ai_set_allow_remote",
     "anthropic_key_set",
     "anthropic_key_clear",
     "anthropic_key_is_set",

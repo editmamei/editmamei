@@ -142,10 +142,16 @@ export function ollamaProvider(io: OllamaIO, opts: OllamaOptions): Provider {
 }
 
 /** The real transport: Rust streams the reply as `ai://chunk` events and `ai_cancel` stops it. */
-export function tauriOllamaIO(baseUrl: string, allowRemote: boolean): OllamaIO {
+export function tauriOllamaIO(baseUrl: string): OllamaIO {
   return {
     async chat(id, body, onLine, signal) {
       let failure: unknown = null;
+      // Rust says when the last line is out; the reply is not read before that (or a short fallback wait).
+      let ended: () => void = () => {};
+      const endSeen = new Promise<void>((r) => (ended = r));
+      const unlistenEnd = await listen<{ id: string }>('ai://end', (e) => {
+        if (e.payload.id === id) ended();
+      });
       const unlisten = await listen<{ id: string; line: string }>('ai://chunk', (e) => {
         if (e.payload.id !== id || failure) return;
         try {
@@ -158,8 +164,8 @@ export function tauriOllamaIO(baseUrl: string, allowRemote: boolean): OllamaIO {
       const onAbort = () => void invoke('ai_cancel', { id });
       signal.addEventListener('abort', onAbort);
       try {
-        await invoke('ollama_chat', { id, baseUrl, allowRemote, body });
-        await new Promise((r) => setTimeout(r, 0)); // events emitted just before the reply still land
+        await invoke('ollama_chat', { id, baseUrl, body });
+        await Promise.race([endSeen, new Promise((r) => setTimeout(r, 2000))]);
       } catch (e) {
         if (failure) throw failure;
         if (String(e) === 'cancelled') throw new CancelledError();
@@ -167,14 +173,16 @@ export function tauriOllamaIO(baseUrl: string, allowRemote: boolean): OllamaIO {
       } finally {
         signal.removeEventListener('abort', onAbort);
         unlisten();
+        unlistenEnd();
       }
       if (failure) throw failure;
     }
   };
 }
 
-export const ollamaList = (baseUrl: string, allowRemote: boolean) =>
-  invoke<OllamaModelInfo[]>('ollama_list', { baseUrl, allowRemote });
+export const ollamaList = (baseUrl: string) => invoke<OllamaModelInfo[]>('ollama_list', { baseUrl });
 
-export const ollamaShow = (baseUrl: string, allowRemote: boolean, model: string) =>
-  invoke<string[]>('ollama_show', { baseUrl, allowRemote, model });
+export const ollamaShow = (baseUrl: string, model: string) => invoke<string[]>('ollama_show', { baseUrl, model });
+
+/** Tells Rust whether the Ollama address may be a host other than this computer (kept there, not sent per call). */
+export const setAllowRemote = (allow: boolean) => invoke<void>('ai_set_allow_remote', { allow });

@@ -11,6 +11,7 @@ use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State, Url};
@@ -24,9 +25,24 @@ const MAX_LINE: usize = 4_000_000;
 const DEFAULT_MAX_TOKENS: u64 = 4096;
 const MAX_MAX_TOKENS: u64 = 16_000;
 
-/// In-flight requests by id, so `ai_cancel` can stop one.
+/// In-flight requests by id (so `ai_cancel` can stop one) and the "allow another host" choice.
+/// The choice lives here, set by its own command from Settings; a chat call cannot carry its own.
 #[derive(Default)]
-pub struct AiState(Mutex<HashMap<String, AbortHandle>>);
+pub struct AiState {
+    inflight: Mutex<HashMap<String, AbortHandle>>,
+    allow_remote: AtomicBool,
+}
+
+impl AiState {
+    fn remote(&self) -> bool {
+        self.allow_remote.load(Ordering::SeqCst)
+    }
+}
+
+#[tauri::command]
+pub fn ai_set_allow_remote(state: State<'_, AiState>, allow: bool) {
+    state.allow_remote.store(allow, Ordering::SeqCst);
+}
 
 // ---------------------------------------------------------------------------------------------
 // Ollama
@@ -113,8 +129,8 @@ pub struct OllamaModel {
 }
 
 #[tauri::command]
-pub async fn ollama_list(base_url: String, allow_remote: bool) -> Result<Vec<OllamaModel>, String> {
-    let url = ollama_endpoint(&check_ollama_base(&base_url, allow_remote)?, "api/tags")?;
+pub async fn ollama_list(state: State<'_, AiState>, base_url: String) -> Result<Vec<OllamaModel>, String> {
+    let url = ollama_endpoint(&check_ollama_base(&base_url, state.remote())?, "api/tags")?;
     let res = client(4, Some(15))?
         .get(url)
         .send()
@@ -141,8 +157,8 @@ pub async fn ollama_list(base_url: String, allow_remote: bool) -> Result<Vec<Oll
 
 /// The capabilities Ollama reports for a model (`completion`, `tools`, `vision`, ...).
 #[tauri::command]
-pub async fn ollama_show(base_url: String, allow_remote: bool, model: String) -> Result<Vec<String>, String> {
-    let url = ollama_endpoint(&check_ollama_base(&base_url, allow_remote)?, "api/show")?;
+pub async fn ollama_show(state: State<'_, AiState>, base_url: String, model: String) -> Result<Vec<String>, String> {
+    let url = ollama_endpoint(&check_ollama_base(&base_url, state.remote())?, "api/show")?;
     let res = client(4, Some(20))?
         .post(url)
         .json(&json!({ "model": model }))
@@ -167,13 +183,12 @@ pub async fn ollama_chat(
     state: State<'_, AiState>,
     id: String,
     base_url: String,
-    allow_remote: bool,
     body: Value,
 ) -> Result<(), String> {
-    let url = ollama_endpoint(&check_ollama_base(&base_url, allow_remote)?, "api/chat")?;
+    let url = ollama_endpoint(&check_ollama_base(&base_url, state.remote())?, "api/chat")?;
     let payload = ollama_chat_body(&body)?;
     let (handle, reg) = AbortHandle::new_pair();
-    state.0.lock().map_err(|_| "busy".to_string())?.insert(id.clone(), handle);
+    state.inflight.lock().map_err(|_| "busy".to_string())?.insert(id.clone(), handle);
     let run = async {
         let res = client(4, None)?
             .post(url)
@@ -210,10 +225,12 @@ pub async fn ollama_chat(
         if !tail.is_empty() {
             let _ = app.emit_to("main", "ai://chunk", json!({ "id": id, "line": tail }));
         }
+        // The window waits for this: the last lines are in before it reads the reply.
+        let _ = app.emit_to("main", "ai://end", json!({ "id": id }));
         Ok(())
     };
     let out = Abortable::new(run, reg).await;
-    if let Ok(mut m) = state.0.lock() {
+    if let Ok(mut m) = state.inflight.lock() {
         m.remove(&id);
     }
     match out {
@@ -224,7 +241,7 @@ pub async fn ollama_chat(
 
 #[tauri::command]
 pub fn ai_cancel(state: State<'_, AiState>, id: String) {
-    if let Ok(mut m) = state.0.lock() {
+    if let Ok(mut m) = state.inflight.lock() {
         if let Some(h) = m.remove(&id) {
             h.abort();
         }
@@ -273,7 +290,8 @@ pub fn anthropic_key_clear() -> Result<(), String> {
 
 #[tauri::command]
 pub fn anthropic_key_is_set() -> bool {
-    entry().and_then(|e| e.get_password().map_err(|_| String::new())).is_ok()
+    // An attribute lookup: it answers whether the credential exists without handing its secret to this code.
+    entry().and_then(|e| e.get_attributes().map_err(|_| String::new())).is_ok()
 }
 
 pub struct HttpRequest {
@@ -364,9 +382,9 @@ pub async fn anthropic_chat(state: State<'_, AiState>, id: String, body: Value) 
         .get_password()
         .map_err(|_| "No Anthropic API key is saved. Add one in Settings.".to_string())?;
     let (handle, reg) = AbortHandle::new_pair();
-    state.0.lock().map_err(|_| "busy".to_string())?.insert(id.clone(), handle);
+    state.inflight.lock().map_err(|_| "busy".to_string())?.insert(id.clone(), handle);
     let out = Abortable::new(anthropic_call(&ReqwestTransport, &key, &body), reg).await;
-    if let Ok(mut m) = state.0.lock() {
+    if let Ok(mut m) = state.inflight.lock() {
         m.remove(&id);
     }
     match out {

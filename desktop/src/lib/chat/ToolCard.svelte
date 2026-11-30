@@ -1,14 +1,47 @@
 <script lang="ts">
   // One tool call: name, arguments, a one-line result summary, and the full result when expanded.
+  import { chat } from './chat.svelte';
   import { summarize } from './results';
   import type { ChatMsg } from './types';
 
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
   let { call }: { call: Tool } = $props();
-  const summary = $derived(call.pending ? 'running...' : summarize({ text: call.text, images: call.images, isError: call.isError }));
+  const asking = $derived(call.approval?.state === 'asking');
+  const summary = $derived(asking ? 'waiting for your answer' : call.approval?.state === 'denied' ? 'declined' : call.pending ? 'running...' : summarize({ text: call.text, images: call.images, isError: call.isError }));
   const argText = $derived(JSON.stringify(call.args));
 </script>
 
+{#if asking}
+  <div class="mb-2 rounded-lg border border-ochre bg-prompt p-3 text-sm" data-testid="approval-card" data-tool={call.name}>
+    <p class="font-semibold">
+      The assistant wants to run <span class="font-mono">{call.name}</span>
+      {#if call.approval?.destructive}<span class="text-terracotta-ink"> (can discard work)</span>{/if}
+    </p>
+    <pre class="mt-1 max-h-32 overflow-auto text-xs break-all whitespace-pre-wrap">{argText}</pre>
+    <div class="mt-2 flex flex-wrap gap-2">
+      <button
+        type="button"
+        data-testid="approval-allow"
+        onclick={() => chat.decide(call.callId, call.name, 'allow')}
+        class="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-accent hover:bg-brand-light">Allow</button
+      >
+      {#if !call.approval?.destructive}
+        <button
+          type="button"
+          data-testid="approval-allow-chat"
+          onclick={() => chat.decide(call.callId, call.name, 'allow-chat')}
+          class="rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage">Allow for this chat</button
+        >
+      {/if}
+      <button
+        type="button"
+        data-testid="approval-deny"
+        onclick={() => chat.decide(call.callId, call.name, 'deny')}
+        class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage">Deny</button
+      >
+    </div>
+  </div>
+{/if}
 <details class="group rounded-lg border border-prompt-border bg-cream text-xs" data-testid="tool-card" data-tool={call.name}>
   <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2">
     <span

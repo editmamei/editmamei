@@ -2,6 +2,10 @@ import { Client } from '@modelcontextprotocol/client';
 import { LineTransport } from './transport';
 import { onEngineLog, recordTiming, tauriIO } from './tauri-io';
 import { MCP_APPS_EXTENSION, hasPanel, panelHtml } from './panel-host';
+import { startupArgs } from './cli';
+
+/** A Mark up window (`?handoff=`) has its own engine; only the main window can be hidden by a handoff-only launch. */
+const isMarkupWindow = typeof location !== 'undefined' && new URLSearchParams(location.search).has('handoff');
 
 /** What the chat needs to know about one engine tool. */
 export interface ToolInfo {
@@ -10,6 +14,8 @@ export interface ToolInfo {
   inputSchema: Record<string, unknown>;
   /** `_meta.ui.resourceUri` (or the flat `ui/resourceUri`): the panel page this tool's result is drawn in. */
   panelUri?: string;
+  /** The tool's MCP annotations as the engine lists them (a missing flag is not the same as false). */
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 }
 
 export type EngineStatus = 'idle' | 'starting' | 'ready' | 'error';
@@ -45,10 +51,26 @@ class EngineSession {
   panelsAvailable = $state<boolean | null>(null);
 
   private client: Client | null = null;
+  /** Set when the app was started only to show a Mark up window: the hidden main window starts no engine until shown. */
+  private held: boolean | null = null;
   private logUnsub: (() => void) | null = null;
 
+  private started(): boolean {
+    return this.status === 'starting' || this.status === 'ready';
+  }
+
+  /** The main window was shown (a normal launch reached the running app): engine starts are allowed from now on. */
+  release(): void {
+    this.held = false;
+  }
+
   async connect(): Promise<void> {
-    if (this.status === 'starting' || this.status === 'ready') return;
+    if (this.started()) return;
+    if (!isMarkupWindow) {
+      if (this.held === null) this.held = (await startupArgs().catch(() => [] as string[])).includes('--handoff');
+      if (this.held) return;
+      if (this.started()) return;
+    }
     this.status = 'starting';
     this.error = '';
     try {
@@ -86,7 +108,11 @@ class EngineSession {
           name: t.name,
           description: t.description ?? '',
           inputSchema: (t.inputSchema ?? { type: 'object' }) as Record<string, unknown>,
-          ...(typeof uri === 'string' ? { panelUri: uri } : {})
+          ...(typeof uri === 'string' ? { panelUri: uri } : {}),
+          annotations: {
+            readOnlyHint: t.annotations?.readOnlyHint,
+            destructiveHint: t.annotations?.destructiveHint
+          }
         };
       });
       this.client = client;

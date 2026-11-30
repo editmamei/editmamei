@@ -25,6 +25,7 @@
     "allow-ollama-show",
     "allow-ollama-chat",
     "allow-ai-cancel",
+    "allow-ai-set-allow-remote",
     "allow-anthropic-key-set",
     "allow-anthropic-key-clear",
     "allow-anthropic-key-is-set",

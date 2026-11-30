@@ -12,6 +12,7 @@
   import { screens } from './lib/nav';
   import { nav, wantsSetup } from './lib/nav.svelte';
   import { startupArgs } from './lib/cli';
+  import { engine } from './lib/engine.svelte';
   import { recordTiming } from './lib/tauri-io';
 
   const active = $derived(screens.find((s) => s.id === nav.current)!);
@@ -24,6 +25,9 @@
     });
     const off = listen<string[]>('app://second-instance', (e) => {
       if (wantsSetup(e.payload)) nav.current = 'setup';
+      // A normal launch reached an app that was only showing a Mark up window: the main window is visible now.
+      engine.release();
+      void engine.connect();
     });
     return () => void off.then((f) => f());
   });

@@ -43,6 +43,8 @@
   let shown = $state<Shown | null>(null);
   let confirming = $state<string | null>(null);
   let notice = $state('');
+  /** The name of a saved mindset the form would overwrite, while the user is asked. */
+  let replacing = $state<string | null>(null);
 
   const cast = $derived(castFrom(questions));
   const castName = (id: string | null) => cast.find((c) => c.id === id)?.name ?? id ?? '';
@@ -125,10 +127,16 @@
     }
   }
 
-  async function save() {
+  async function save(confirmed = false) {
     if (!form) return;
     problems = formProblems(form, questions);
     if (problems.length) return;
+    const slug0 = form.name.trim().toLowerCase();
+    if (!confirmed && mine.some((m) => m.slug === slug0)) {
+      replacing = slug0;
+      return;
+    }
+    replacing = null;
     busy = true;
     error = '';
     try {
@@ -378,10 +386,30 @@
             </ul>
           {/if}
 
+          {#if replacing}
+            <div class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm" data-testid="builder-replace">
+              <p>You already have a mindset called "{replacing}". Saving replaces it.</p>
+              <div class="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  data-testid="builder-replace-yes"
+                  onclick={() => save(true)}
+                  class="rounded-lg bg-terracotta-ink px-3 py-1.5 text-xs font-semibold text-white">Replace it</button
+                >
+                <button
+                  type="button"
+                  data-testid="builder-replace-no"
+                  onclick={() => (replacing = null)}
+                  class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold">Keep the old one</button
+                >
+              </div>
+            </div>
+          {/if}
+
           <div class="mt-5 flex gap-3">
             <button
               type="button"
-              onclick={save}
+              onclick={() => save()}
               disabled={busy}
               data-testid="builder-save"
               class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50"

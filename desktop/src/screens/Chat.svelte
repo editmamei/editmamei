@@ -203,6 +203,15 @@
     {#if engine.status === 'error'}
       <p class="mb-2 text-xs text-terracotta-ink">The editing engine is not running: {engine.error}</p>
     {/if}
+    {#if chat.warning}
+      <p class="mb-2 text-xs text-terracotta-ink" data-testid="chat-warning">{chat.warning}</p>
+    {/if}
+    {#if chat.panelContext}
+      <p class="mb-2 text-xs text-brand-light" data-testid="panel-context-chip">
+        <span class="rounded-full bg-sage px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase">From the panel</span>
+        Will be sent with your next message.
+      </p>
+    {/if}
     {#if chat.messages.length && chat.blocker}
       <p class="mb-2 text-xs text-terracotta-ink" data-testid="chat-blocker-inline">{chat.blocker}</p>
     {/if}

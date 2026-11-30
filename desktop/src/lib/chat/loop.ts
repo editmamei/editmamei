@@ -1,6 +1,7 @@
 // One conversation turn: ask the model, run the tools it calls, repeat until it answers or the step cap.
 import { CancelledError, type ChatMsg, type PanelRef, type Provider, type ToolCall, type ToolSpec } from './types';
 import type { Outcome } from './results';
+import { isChatDenied, type ApprovalNeed } from './tools';
 
 export const DEFAULT_MAX_STEPS = 12;
 
@@ -14,6 +15,10 @@ export interface TurnDeps {
   /** The tools offered to the model; a call to any other name is refused without touching the engine. */
   tools: ToolSpec[];
   runTool: (call: ToolCall, signal: AbortSignal) => Promise<ToolRun>;
+  /** Whether a call needs the user's yes first (not read-only, not already allowed for this chat). Left out: none do. */
+  needsApproval?: (call: ToolCall) => ApprovalNeed | null;
+  /** Asks the user; resolves true to run the call. Must resolve false when the signal aborts. */
+  approve?: (call: ToolCall, signal: AbortSignal) => Promise<boolean>;
   maxSteps?: number;
 }
 
@@ -79,9 +84,38 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
         finish(card, { text: 'Not run: the user stopped the turn.', images: [], isError: true });
         continue;
       }
+      if (isChatDenied(call.name)) {
+        finish(card, { text: `"${call.name}" is not available in the chat.`, images: [], isError: true });
+        continue;
+      }
       if (!offered.has(call.name)) {
         finish(card, { text: `Unknown tool "${call.name}". Use one of the tools you were given.`, images: [], isError: true });
         continue;
+      }
+      const need = deps.needsApproval?.(call) ?? null;
+      if (need) {
+        if (!deps.approve) {
+          finish(card, { text: 'The user declined this action.', images: [], isError: true });
+          continue;
+        }
+        card.approval = { state: 'asking', destructive: need.destructive };
+        let ok = false;
+        try {
+          ok = await deps.approve(call, signal);
+        } catch {
+          ok = false;
+        }
+        if (!ok || signal.aborted) {
+          card.approval = { state: 'denied', destructive: need.destructive };
+          finish(
+            card,
+            signal.aborted
+              ? { text: 'Not run: the user stopped the turn.', images: [], isError: true }
+              : { text: 'The user declined this action.', images: [], isError: true }
+          );
+          continue;
+        }
+        card.approval = { state: 'allowed', destructive: need.destructive };
       }
       try {
         finish(card, await deps.runTool(call, signal));

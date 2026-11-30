@@ -110,12 +110,11 @@ pub fn kill(state: &EngineState) {
     }
 }
 
-/// Kills the engine that belongs to one window.
-pub fn kill_label(state: &EngineState, label: &str) {
+/// Kills the engine that belongs to one window. `taskkill` and the waits run on their own thread: this is
+/// called from window events and sync commands, which run on the UI thread.
+pub fn kill_label(state: &EngineState, label: &str) -> Option<std::thread::JoinHandle<()>> {
     let taken = state.0.lock().unwrap().remove(label);
-    if let Some(r) = taken {
-        kill_running(r);
-    }
+    taken.map(|r| std::thread::spawn(move || kill_running(r)))
 }
 
 #[tauri::command]
@@ -197,7 +196,7 @@ pub fn engine_send(
 
 #[tauri::command]
 pub fn engine_stop(window: tauri::WebviewWindow, state: State<EngineState>) {
-    kill_label(&state, window.label());
+    let _ = kill_label(&state, window.label());
 }
 
 #[cfg(test)]

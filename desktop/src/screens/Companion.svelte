@@ -42,7 +42,8 @@
       setTimeout(() => void closeWindow(), 700);
     } catch (e) {
       answered = false;
-      stop(e instanceof Error ? e.message : String(e));
+      // Rust refuses a late answer with its own sentence; the invoke error arrives as a string.
+      stop(typeof e === 'string' ? e : e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -63,7 +64,7 @@
       if (Number.isFinite(left))
         expiryTimer = setTimeout(
           () => {
-            if (!answered) stop('The wait for these marks has ended. Ask for the markup window again.');
+            if (!answered) stop('This request expired; ask again in your AI app.');
           },
           Math.max(left, 0)
         );

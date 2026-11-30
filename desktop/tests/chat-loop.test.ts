@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runTurn, type TurnDeps } from '../src/lib/chat/loop';
-import { FOCUSED_PS, compactDescription, selectTools } from '../src/lib/chat/tools';
+import { FOCUSED_PS, approvalNeed, compactDescription, isChatDenied, selectTools } from '../src/lib/chat/tools';
 import { outcomeFromResult, summarize } from '../src/lib/chat/results';
 import { CancelledError, type ChatMsg, type Provider, type ProviderReply } from '../src/lib/chat/types';
 
@@ -44,7 +44,7 @@ describe('runTurn', () => {
     const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
     await runTurn(
       history,
-      deps(scripted([{ text: '', toolCalls: [call('ps_execute_script')] }, { text: 'sorry', toolCalls: [] }]), {
+      deps(scripted([{ text: '', toolCalls: [call('ps_delete_layer')] }, { text: 'sorry', toolCalls: [] }]), {
         runTool: async () => {
           ran++;
           return { text: '', images: [], isError: false };
@@ -55,6 +55,96 @@ describe('runTurn', () => {
     expect(ran).toBe(0);
     expect(history[2]).toMatchObject({ isError: true });
     expect((history[2] as { text: string }).text).toContain('Unknown tool');
+  });
+
+  it('never runs a code-running tool, even when it was offered', async () => {
+    let ran = 0;
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const offeredAll = ['ps_execute_script', 'ps_batch', 'ps_play_action', 'ps_sequence', 'gimp_batch'].map((name) => ({ name, description: '', inputSchema: {} }));
+    await runTurn(
+      history,
+      deps(
+        scripted([
+          { text: '', toolCalls: offeredAll.map((t, i) => call(t.name, `d${i}`)) },
+          { text: 'ok', toolCalls: [] }
+        ]),
+        {
+          tools: offeredAll,
+          needsApproval: () => null,
+          runTool: async () => {
+            ran++;
+            return { text: '', images: [], isError: false };
+          }
+        }
+      ),
+      new AbortController().signal
+    );
+    expect(ran).toBe(0);
+    const results = history.filter((m) => m.role === 'tool') as { isError: boolean; text: string }[];
+    expect(results).toHaveLength(5);
+    expect(results.every((r) => r.isError && r.text.includes('not available'))).toBe(true);
+  });
+
+  it('a call that needs approval waits for it, and a Deny never reaches the engine', async () => {
+    let ran = 0;
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const seen: ChatMsg[][] = [];
+    await runTurn(
+      history,
+      deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }, { text: 'ok', toolCalls: [] }], seen), {
+        needsApproval: () => ({ destructive: false }),
+        approve: async () => false,
+        runTool: async () => {
+          ran++;
+          return { text: 'pong', images: [], isError: false };
+        }
+      }),
+      new AbortController().signal
+    );
+    expect(ran).toBe(0);
+    expect(history[2]).toMatchObject({ isError: true, text: 'The user declined this action.', approval: { state: 'denied' } });
+    expect((seen[1][seen[1].length - 1] as { text: string }).text).toBe('The user declined this action.');
+  });
+
+  it('an approved call runs; no approver at all means no run', async () => {
+    let ran = 0;
+    const base = {
+      needsApproval: () => ({ destructive: true }),
+      runTool: async () => {
+        ran++;
+        return { text: 'pong', images: [], isError: false };
+      }
+    };
+    const h1: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    await runTurn(h1, deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }, { text: 'ok', toolCalls: [] }]), { ...base, approve: async () => true }), new AbortController().signal);
+    expect(ran).toBe(1);
+    expect(h1[2]).toMatchObject({ text: 'pong', approval: { state: 'allowed', destructive: true } });
+    const h2: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    await runTurn(h2, deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }, { text: 'ok', toolCalls: [] }]), base), new AbortController().signal);
+    expect(ran).toBe(1);
+  });
+
+  it('stopping while a call waits for approval does not run it', async () => {
+    let ran = 0;
+    const ctl = new AbortController();
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const end = await runTurn(
+      history,
+      deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }]), {
+        needsApproval: () => ({ destructive: false }),
+        approve: async () => {
+          ctl.abort();
+          return true;
+        },
+        runTool: async () => {
+          ran++;
+          return { text: '', images: [], isError: false };
+        }
+      }),
+      ctl.signal
+    );
+    expect(end).toBe('stopped');
+    expect(ran).toBe(0);
   });
 
   it('stops at the step cap with a notice', async () => {
@@ -105,7 +195,7 @@ describe('tool selection', () => {
   const all = [...FOCUSED_PS, 'ps_execute_script', 'ps_batch', 'gimp_ping'].map((name) => ({ name, description: '', inputSchema: {} }));
   it('focused is the core set, all is everything', () => {
     expect(selectTools(all, 'focused').map((t) => t.name)).toEqual(FOCUSED_PS);
-    expect(selectTools(all, 'all')).toHaveLength(all.length);
+    expect(selectTools(all, 'all')).toHaveLength(all.length - 2); // minus ps_execute_script and ps_batch
     expect(FOCUSED_PS.length).toBeGreaterThanOrEqual(15);
     expect(FOCUSED_PS.length).toBeLessThanOrEqual(20);
     expect(FOCUSED_PS).not.toContain('ps_execute_script');
@@ -113,6 +203,17 @@ describe('tool selection', () => {
   it('falls back to GIMP names when there are no Photoshop tools', () => {
     const g = ['gimp_ping', 'gimp_overview', 'gimp_batch'].map((name) => ({ name, description: '', inputSchema: {} }));
     expect(selectTools(g, 'focused').map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
+  });
+  it('never offers a code-running tool in any mode, and reads annotations for approval', () => {
+    for (const n of ['ps_execute_script', 'ps_play_action', 'ps_batch', 'ps_sequence', 'gimp_batch']) expect(isChatDenied(n)).toBe(true);
+    expect(isChatDenied('ps_get_preview')).toBe(false);
+    expect(selectTools(all, 'all').map((t) => t.name)).not.toContain('ps_execute_script');
+    expect(selectTools(all, 'all').map((t) => t.name)).not.toContain('ps_batch');
+    expect(approvalNeed({ annotations: { readOnlyHint: true } })).toBeNull();
+    expect(approvalNeed({ annotations: { readOnlyHint: false } })).toEqual({ destructive: false });
+    expect(approvalNeed({ annotations: { destructiveHint: true } })).toEqual({ destructive: true });
+    expect(approvalNeed({ annotations: { readOnlyHint: true, destructiveHint: true } })).toEqual({ destructive: true });
+    expect(approvalNeed(undefined)).toEqual({ destructive: false });
   });
   it('compacts a description to its first paragraph', () => {
     expect(compactDescription('One. Two.\n\nThree long.', 100)).toBe('One. Two.');

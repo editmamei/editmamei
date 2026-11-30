@@ -2,6 +2,7 @@
   // Settings > AI models: where the chat's model comes from. Editmamei provides none.
   import { onMount } from 'svelte';
   import { chat } from './chat.svelte';
+  import { setAllowRemote } from './ollama';
   import { aiSettings, saveAiSettings } from './settings.svelte';
   import { anthropicKeyClear, anthropicKeySet, ANTHROPIC_MODEL_SUGGESTIONS } from './anthropic';
 
@@ -127,7 +128,12 @@
         />
       </label>
       <label class="flex items-center gap-2 self-end pb-1.5 text-xs font-semibold">
-        <input type="checkbox" bind:checked={aiSettings.allowRemote} data-testid="ai-ollama-remote" />
+        <input
+          type="checkbox"
+          bind:checked={aiSettings.allowRemote}
+          onchange={() => void setAllowRemote(aiSettings.allowRemote)}
+          data-testid="ai-ollama-remote"
+        />
         Allow another host
       </label>
     </div>

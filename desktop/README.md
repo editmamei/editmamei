@@ -145,7 +145,9 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
   for `~/.editmamei/handoff/<id>/request.json`. The window runs its own engine child (engines are keyed by window label), reads the panel named in the
   request, and feeds it `request.tool_result`. The panel's model context (Done) becomes `response.json` with status `done`; Cancel, or closing the
   window, writes `cancelled`. A launch that only exists for a handoff leaves the main window hidden and exits when the last Mark up window closes.
-- Rust commands `handoff_read(id)` and `handoff_respond(id, status, content)` (`src-tauri/src/handoff.rs`): the id must be a UUID, paths are built from
+- Rust commands `handoff_read(id)` and `handoff_respond(id, status, content)` (`src-tauri/src/handoff.rs`): a Mark up window may only use its own
+  handoff (the id must match the window label `markup-<id>`), a `done` answer for a request past `expires_at` is refused with "This request expired; ask again in your AI app.",
+  closing the window deletes the folder of an expired request, the id must be a UUID, paths are built from
   `~/.editmamei/handoff/<id>/` only, requests over 16 MB and answers over 8 MB are refused, only text and PNG/JPEG blocks are written, the file is written
   atomically and the first answer wins.
 - Mindsets screen: the built-in list and the user's own mindsets through `ps_my_mindset` (or `gimp_my_mindset`); a builder (from scratch, or tuning a
@@ -172,6 +174,11 @@ The Chat screen talks to a model the user brings; the app includes none. All pro
 `lib/chat/`: `loop.ts` runs a turn (model call, tool calls through the window's engine client, repeat, 12-step cap, Stop), `tools.ts`
 picks the tools ("Focused", about 20 core tools, default for local models; "All", default for Anthropic), `ollama.ts` and
 `anthropic.ts` convert the conversation for each API. A tool the model was not offered is refused without reaching the engine.
+Tools that run code or other tools (`ps_execute_script`, `ps_play_action`, `ps_batch`, `ps_sequence`, `gimp_batch`) are never offered in any
+mode and are refused if the model asks for them (`CHAT_DENIED` in `tools.ts`). A tool whose MCP annotations do not say `readOnlyHint: true`
+shows an Allow / Deny card in the conversation before it runs; Deny gives the model "The user declined this action."; "Allow for this chat"
+is offered for non-destructive tools only (`destructiveHint: true` always asks). A panel's `updateModelContext` is kept as context for the
+next message the user sends (shown as a "From the panel" chip); only a panel's `ui/message` starts a turn.
 The conversation is kept in memory only. A tool result whose tool has `_meta.ui.resourceUri` shows that panel inline (the same
 `PanelHost` the Mark up window uses); the panel's `updateModelContext` or `ui/message` is added to the conversation as a "From the
 panel" message and starts the model's next turn. The chat declares MCP Apps support to the engine, so `ps_mark_up` returns the panel.

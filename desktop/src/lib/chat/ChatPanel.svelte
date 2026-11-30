@@ -27,7 +27,9 @@
     if (params.name !== panel.toolName && !ALLOWED.has(params.name)) {
       return { isError: true, content: [{ type: 'text', text: `The panel may not call ${params.name}.` }] };
     }
-    return await engine.proxyCall(params);
+    // The panel cannot start a companion window or collect a handoff: those belong to an AI app's call.
+    const { companion: _c, handoff: _h, ...args } = params.arguments ?? {};
+    return await engine.proxyCall({ name: params.name, arguments: args });
   }
 </script>
 
@@ -42,7 +44,7 @@
       toolInput={panel.input}
       toolResult={panel.result}
       {callTool}
-      onModelContext={(c) => void chat.fromPanel(c.content, 'The user sent an update from the panel.')}
+      onModelContext={(c) => chat.panelModelContext(c.content)}
       onMessage={(m) => void chat.fromPanel(Array.isArray(m.content) ? m.content : [m.content], 'The user sent a message from the panel.')}
       onError={(m) => (error = m)}
     />

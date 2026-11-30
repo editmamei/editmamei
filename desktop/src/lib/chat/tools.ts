@@ -49,12 +49,45 @@ export const FOCUSED_GIMP = [
   'gimp_mark_up'
 ];
 
+/**
+ * Tools that run code or other tools (the "automation" group). The chat never offers them in any mode and
+ * never runs them, whatever the model asks for: text a model read in a photo or a panel could steer it to one.
+ */
+export const CHAT_DENIED = new Set([
+  'ps_execute_script',
+  'ps_play_action',
+  'ps_batch',
+  'ps_sequence',
+  'gimp_batch',
+  'gimp_execute_script',
+  'gimp_run_script',
+  'gimp_play_action'
+]);
+const DENIED_SHAPE = /^(ps|gimp)_.*(execute_script|run_script|play_action|batch|sequence)/;
+
+export function isChatDenied(name: string): boolean {
+  return CHAT_DENIED.has(name) || DENIED_SHAPE.test(name);
+}
+
 /** The tools for a mode. Names the engine does not have are skipped, so an older engine still works. */
 export function selectTools(all: ToolInfo[], mode: ToolsMode): ToolInfo[] {
-  if (mode === 'all') return all;
+  const allowed = all.filter((t) => !isChatDenied(t.name));
+  if (mode === 'all') return allowed;
   const hasPs = all.some((t) => t.name.startsWith('ps_'));
   const wanted = new Set(hasPs ? FOCUSED_PS : FOCUSED_GIMP);
-  return all.filter((t) => wanted.has(t.name));
+  return allowed.filter((t) => wanted.has(t.name));
+}
+
+export interface ApprovalNeed {
+  /** destructiveHint is true: asked every time, no "allow for this chat". */
+  destructive: boolean;
+}
+
+/** null when the tool is annotated read-only; otherwise the user must approve each call. */
+export function approvalNeed(tool: Pick<ToolInfo, 'annotations'> | undefined): ApprovalNeed | null {
+  const a = tool?.annotations;
+  if (a?.readOnlyHint === true && a.destructiveHint !== true) return null;
+  return { destructive: a?.destructiveHint === true };
 }
 
 /** The first paragraph, cut to `max` characters at a word boundary. */

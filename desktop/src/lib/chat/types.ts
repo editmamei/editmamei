@@ -40,6 +40,8 @@ export type ChatMsg =
       isError: boolean;
       /** running while the engine works on it */
       pending?: boolean;
+      /** Set when the call needed the user's yes; the loop does not run the tool until it is 'allowed'. */
+      approval?: { state: 'asking' | 'allowed' | 'denied'; destructive: boolean };
       panel?: PanelRef;
     }
   /** A line shown in the conversation that the model never sees (step cap reached, stopped). */

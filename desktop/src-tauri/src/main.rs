@@ -80,6 +80,7 @@ fn main() {
             ai::ollama_show,
             ai::ollama_chat,
             ai::ai_cancel,
+            ai::ai_set_allow_remote,
             ai::anthropic_key_set,
             ai::anthropic_key_clear,
             ai::anthropic_key_is_set,

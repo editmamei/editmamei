@@ -7,11 +7,11 @@ import {
   tauriAnthropicIO
 } from './anthropic';
 import { runTurn, type ToolRun } from './loop';
-import { ollamaList, ollamaProvider, ollamaShow, tauriOllamaIO, type OllamaModelInfo } from './ollama';
+import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
 import { systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
 import { aiSettings } from './settings.svelte';
-import { selectTools, toToolSpecs, type ToolsMode } from './tools';
+import { approvalNeed, isChatDenied, selectTools, toToolSpecs, type ApprovalNeed, type ToolsMode } from './tools';
 import type { ChatMsg, Provider, ToolCall } from './types';
 
 /** Local models get shorter tool descriptions (their context is small); hosted ones get the full text. */
@@ -29,9 +29,25 @@ class ChatStore {
   vision = $state(false);
   thinking = $state(false);
   supportsTools = $state(true);
-  /** Panel context that arrived while a turn was running; it joins the conversation when the turn ends. */
+  /**
+   * What a panel last told the model through updateModelContext. It is context for the NEXT user turn: shown as
+   * a chip and added to the conversation when the user sends, never a turn by itself. A newer update replaces it.
+   */
+  panelContext = $state<{ text: string; images: { data: string; mimeType: string }[] } | null>(null);
+  /** ui/message that arrived while a turn was running; it joins the conversation when the turn ends (no turn of its own). */
   private queued: ChatMsg[] = [];
   private abort: AbortController | null = null;
+  /** Tool names the user allowed for the rest of this chat (non-destructive writes only). */
+  private allowedForChat = new Set<string>();
+  private resolvers = new Map<string, (ok: boolean) => void>();
+
+  /** A visible warning that does not stop the chat, or ''. */
+  get warning(): string {
+    if (aiSettings.provider === 'ollama' && !this.ollamaError && aiSettings.ollamaModel && !this.supportsTools) {
+      return `${aiSettings.ollamaModel} does not support tools, so it can talk but cannot work on your photos. Choose a model that lists tools.`;
+    }
+    return '';
+  }
 
   get toolsMode(): ToolsMode {
     return this.toolsOverride ?? (aiSettings.provider === 'anthropic' ? 'all' : 'focused');
@@ -54,7 +70,8 @@ class ChatStore {
       this.keySet = false;
     }
     try {
-      this.ollamaModels = await ollamaList(aiSettings.ollamaUrl, aiSettings.allowRemote);
+      await setAllowRemote(aiSettings.allowRemote);
+      this.ollamaModels = await ollamaList(aiSettings.ollamaUrl);
       this.ollamaError = '';
       if (!this.ollamaModels.some((m) => m.name === aiSettings.ollamaModel)) {
         aiSettings.ollamaModel = this.ollamaModels[0]?.name ?? '';
@@ -73,7 +90,7 @@ class ChatStore {
     this.supportsTools = true;
     if (aiSettings.provider !== 'ollama' || !aiSettings.ollamaModel || this.ollamaError) return;
     try {
-      const caps = await ollamaShow(aiSettings.ollamaUrl, aiSettings.allowRemote, aiSettings.ollamaModel);
+      const caps = await ollamaShow(aiSettings.ollamaUrl, aiSettings.ollamaModel);
       this.vision = caps.includes('vision');
       this.thinking = caps.includes('thinking');
       this.supportsTools = caps.includes('tools');
@@ -86,7 +103,7 @@ class ChatStore {
     if (aiSettings.provider === 'anthropic') {
       return anthropicProvider(tauriAnthropicIO(), aiSettings.anthropicModel);
     }
-    return ollamaProvider(tauriOllamaIO(aiSettings.ollamaUrl, aiSettings.allowRemote), {
+    return ollamaProvider(tauriOllamaIO(aiSettings.ollamaUrl), {
       model: aiSettings.ollamaModel,
       numCtx: aiSettings.numCtx,
       vision: this.vision,
@@ -94,7 +111,35 @@ class ChatStore {
     });
   }
 
+  needsApproval(call: ToolCall): ApprovalNeed | null {
+    const tool = engine.tools.find((t) => t.name === call.name);
+    const need = approvalNeed(tool);
+    if (need && !need.destructive && this.allowedForChat.has(call.name)) return null;
+    return need;
+  }
+
+  approve(call: ToolCall, signal: AbortSignal): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.resolvers.get(call.id)?.(false);
+      this.resolvers.set(call.id, resolve);
+      signal.addEventListener('abort', () => this.decide(call.id, call.name, 'deny'), { once: true });
+    });
+  }
+
+  /** The user's answer on an Allow / Deny card. "allow-chat" is honored for non-destructive tools only. */
+  decide(callId: string, name: string, answer: 'allow' | 'allow-chat' | 'deny'): void {
+    const r = this.resolvers.get(callId);
+    if (!r) return;
+    this.resolvers.delete(callId);
+    if (answer === 'allow-chat') {
+      const tool = engine.tools.find((t) => t.name === name);
+      if (tool?.annotations?.destructiveHint !== true && !isChatDenied(name)) this.allowedForChat.add(name);
+    }
+    r(answer !== 'deny');
+  }
+
   private async runTool(call: ToolCall, signal: AbortSignal): Promise<ToolRun> {
+    if (isChatDenied(call.name)) throw new Error(`"${call.name}" is not available in the chat.`);
     const raw = await engine.proxyCall({ name: call.name, arguments: call.args }, signal);
     const outcome = outcomeFromResult(raw);
     const panelUri = engine.tools.find((t) => t.name === call.name)?.panelUri;
@@ -118,10 +163,10 @@ class ChatStore {
       await engine.ready();
       const provider = this.provider();
       const hosted = provider.id === 'anthropic';
-      const tools = toToolSpecs(
-        selectTools(engine.tools, this.toolsMode),
-        hosted ? HOSTED_DESCRIPTION_CHARS : LOCAL_DESCRIPTION_CHARS
-      );
+      // A model without tool support would answer 400 to a request that lists tools: send none.
+      const tools = this.warning
+        ? []
+        : toToolSpecs(selectTools(engine.tools, this.toolsMode), hosted ? HOSTED_DESCRIPTION_CHARS : LOCAL_DESCRIPTION_CHARS);
       await runTurn(
         this.messages,
         {
@@ -131,7 +176,9 @@ class ChatStore {
             canSeeImages: provider.sendsImages,
             editor: engine.hasTool('ps_ping') ? 'Photoshop' : 'GIMP'
           }),
-          runTool: (c, s) => this.runTool(c, s)
+          runTool: (c, s) => this.runTool(c, s),
+          needsApproval: (c) => this.needsApproval(c),
+          approve: (c, s) => this.approve(c, s)
         },
         abort.signal
       );
@@ -147,19 +194,32 @@ class ChatStore {
   async send(text: string): Promise<void> {
     const t = text.trim();
     if (!t || this.busy || this.blocker) return;
+    const ctx = this.panelContext;
+    this.panelContext = null;
+    if (ctx) this.messages.push({ role: 'user', text: ctx.text, images: ctx.images, fromPanel: true });
     this.messages.push({ role: 'user', text: t });
     await this.runLoop();
   }
 
-  /** What a panel told the model (updateModelContext, or a ui/message): shown as a chip and sent on. */
-  async fromPanel(content: unknown, fallbackText: string): Promise<void> {
+  private blocksOf(content: unknown, fallbackText: string) {
     const blocks = sanitizeBlocks(content);
     const text = blocks
       .map((b) => (b.type === 'text' ? b.text : ''))
       .filter(Boolean)
       .join('\n');
     const images = blocks.flatMap((b) => (b.type === 'image' ? [{ data: b.data, mimeType: b.mimeType }] : []));
-    const msg: ChatMsg = { role: 'user', text: text || fallbackText, images, fromPanel: true };
+    return { text: text || fallbackText, images };
+  }
+
+  /** updateModelContext: kept for the next user turn (MCP Apps semantics), not a turn by itself. */
+  panelModelContext(content: unknown): void {
+    this.panelContext = this.blocksOf(content, 'The user sent an update from the panel.');
+  }
+
+  /** ui/message: the only panel call that starts a turn (queued, without one, while another turn runs). */
+  async fromPanel(content: unknown, fallbackText: string): Promise<void> {
+    const { text, images } = this.blocksOf(content, fallbackText);
+    const msg: ChatMsg = { role: 'user', text, images, fromPanel: true };
     if (this.busy) {
       this.queued.push(msg);
       return;
@@ -179,6 +239,10 @@ class ChatStore {
   clear(): void {
     this.stop();
     this.queued = [];
+    this.panelContext = null;
+    this.allowedForChat.clear();
+    for (const r of this.resolvers.values()) r(false);
+    this.resolvers.clear();
     this.messages = [];
   }
 }
