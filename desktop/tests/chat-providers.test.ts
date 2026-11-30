@@ -40,6 +40,26 @@ describe('Ollama messages', () => {
     expect(last).toMatchObject({ role: 'user', images: [IMG.data] });
     expect(vision[vision.length - 2].role).toBe('tool'); // images come after the whole group of results
   });
+  it('sends a vision model only the newest images; older ones become a note', () => {
+    const MARKED = { data: 'bWFya2Vk', mimeType: 'image/png' };
+    const longer: ChatMsg[] = [
+      ...convo,
+      { role: 'assistant', text: 'A yellow circle.', toolCalls: [] },
+      { role: 'user', text: 'The user marked image 1.', images: [MARKED], fromPanel: true },
+      { role: 'user', text: 'What is in the box?' }
+    ];
+    const out = toOllamaMessages('SYS', longer, true);
+    const json = JSON.stringify(out);
+    expect(json).not.toContain(IMG.data);
+    expect(out.filter((m) => m.images?.length)).toEqual([expect.objectContaining({ role: 'user', images: [MARKED.data] })]);
+    expect(out.find((m) => m.role === 'tool' && m.tool_name === 'ps_get_preview')?.content).toContain('earlier image was left out');
+    expect(out.some((m) => m.content.includes('Image returned by'))).toBe(false);
+  });
+  it('turns a context overflow into words a person can act on', () => {
+    const p = new OllamaStreamParser(() => {});
+    expect(() => p.push(JSON.stringify({ error: 'request (16969 tokens) exceeds the available context size (16384 tokens), try increasing it' }))).toThrow(/Start a new chat/);
+    expect(() => new OllamaStreamParser(() => {}).push(JSON.stringify({ error: 'model not found' }))).toThrow('model not found');
+  });
   it('shapes tools as functions', () => {
     expect(toOllamaTools([{ name: 'x', description: 'd', inputSchema: { type: 'object' } }])).toEqual([
       { type: 'function', function: { name: 'x', description: 'd', parameters: { type: 'object' } } }

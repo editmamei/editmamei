@@ -39,21 +39,37 @@ type OllamaMessage = {
 };
 
 const NO_IMAGE_NOTE = '[An image was returned, but this model cannot see images. Use the numbers and text instead.]';
+const OLDER_IMAGE_NOTE = '[An earlier image was left out to save the model\'s memory. Ask for a new preview if you need to see it again.]';
 
+/** Index of the last message that carries images, or -1. Only that one keeps its images for a vision model. */
+function newestImageIndex(messages: ChatMsg[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if ((m.role === 'user' || m.role === 'tool') && m.images?.length) return i;
+  }
+  return -1;
+}
+
+/**
+ * Local models have a small context and each image costs thousands of tokens, so a vision model is sent only the
+ * images of the newest message that has any. Older images become a one-line note.
+ */
 export function toOllamaMessages(system: string, messages: ChatMsg[], vision: boolean): OllamaMessage[] {
   const out: OllamaMessage[] = [{ role: 'system', content: system }];
+  const newest = vision ? newestImageIndex(messages) : -1;
   let held: string[] = [];
   let heldBy = '';
   const flush = () => {
     if (held.length) out.push({ role: 'user', content: `Image returned by ${heldBy}.`, images: held });
     held = [];
   };
-  for (const m of messages) {
+  for (const [idx, m] of messages.entries()) {
     if (m.role !== 'tool') flush();
+    const note = !vision ? NO_IMAGE_NOTE : idx === newest ? '' : OLDER_IMAGE_NOTE;
     if (m.role === 'user') {
       const hasImages = !!m.images?.length;
-      const text = hasImages && !vision ? `${m.text}\n${NO_IMAGE_NOTE}` : m.text;
-      out.push({ role: 'user', content: text, ...(hasImages && vision ? { images: m.images!.map((i) => i.data) } : {}) });
+      const text = hasImages && note ? `${m.text}\n${note}` : m.text;
+      out.push({ role: 'user', content: text, ...(hasImages && !note ? { images: m.images!.map((i) => i.data) } : {}) });
     } else if (m.role === 'assistant') {
       if (!m.text && !m.toolCalls.length) continue;
       out.push({
@@ -64,9 +80,8 @@ export function toOllamaMessages(system: string, messages: ChatMsg[], vision: bo
           : {})
       });
     } else if (m.role === 'tool') {
-      const note = m.images.length && !vision ? `\n${NO_IMAGE_NOTE}` : '';
-      out.push({ role: 'tool', tool_name: m.name, content: m.text + note });
-      if (m.images.length && vision) {
+      out.push({ role: 'tool', tool_name: m.name, content: m.images.length && note ? `${m.text}\n${note}` : m.text });
+      if (m.images.length && !note) {
         held.push(...m.images.map((i) => i.data));
         heldBy = m.name;
       }
@@ -81,6 +96,14 @@ export function toOllamaTools(tools: ToolSpec[]) {
     type: 'function',
     function: { name: t.name, description: t.description, parameters: t.inputSchema }
   }));
+}
+
+/** Ollama's context-overflow error, in words a person can act on. Other errors pass through unchanged. */
+export function friendlyOllamaError(raw: string): string {
+  if (/exceeds the available context size|context length exceeded/i.test(raw)) {
+    return 'This conversation no longer fits in the model\'s memory. Start a new chat, or raise the context size in Settings → AI models.';
+  }
+  return raw;
 }
 
 /** Folds the streamed lines of one reply into text and tool calls. */
@@ -98,7 +121,7 @@ export class OllamaStreamParser {
     } catch {
       return;
     }
-    if (typeof v.error === 'string') throw new Error(v.error);
+    if (typeof v.error === 'string') throw new Error(friendlyOllamaError(v.error));
     const msg = v.message ?? {};
     if (typeof msg.content === 'string' && msg.content) {
       this.text += msg.content;
@@ -169,7 +192,7 @@ export function tauriOllamaIO(baseUrl: string): OllamaIO {
       } catch (e) {
         if (failure) throw failure;
         if (String(e) === 'cancelled') throw new CancelledError();
-        throw new Error(String(e));
+        throw new Error(friendlyOllamaError(String(e)));
       } finally {
         signal.removeEventListener('abort', onAbort);
         unlisten();
