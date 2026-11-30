@@ -460,6 +460,50 @@ describe('Kernel panels', () => {
   });
 });
 
+describe('Kernel clientCapabilities', () => {
+  it('hands modules the live client capabilities, and leaves the method off without a source', () => {
+    const caps: { value: { extensions?: Record<string, unknown> } | undefined } = {
+      value: undefined,
+    };
+    const registry = new ToolRegistry();
+    const kernel = new Kernel({
+      registry,
+      connection: makeConnection().asConnection(),
+      snippet: makeSnippetClient(),
+      detection: makeFakeDetection(),
+      clientCapabilities: () => caps.value,
+      sessionId: 'test-session',
+      logger: new Logger('test-kernel'),
+    });
+    let seen: HostApi | undefined;
+    kernel.loadBuiltins([
+      {
+        manifest: { id: 'm', name: 'M', abi: KERNEL_ABI },
+        register(host) {
+          seen = host;
+        },
+      },
+    ]);
+    expect(seen?.clientCapabilities?.()).toBeUndefined();
+    caps.value = { extensions: { 'io.modelcontextprotocol/ui': {} } };
+    expect(seen?.clientCapabilities?.()).toEqual({
+      extensions: { 'io.modelcontextprotocol/ui': {} },
+    });
+
+    const { kernel: bare } = makeKernel();
+    let bareHost: HostApi | undefined;
+    bare.loadBuiltins([
+      {
+        manifest: { id: 'b', name: 'B', abi: KERNEL_ABI },
+        register(host) {
+          bareHost = host;
+        },
+      },
+    ]);
+    expect(bareHost?.clientCapabilities).toBeUndefined();
+  });
+});
+
 describe('Kernel acceptTool', () => {
   it("drops the names the filter refuses from a module's registration, and hasTool agrees", async () => {
     const registry = new ToolRegistry();

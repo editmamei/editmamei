@@ -63,6 +63,8 @@ export interface KernelDeps {
   acceptTool?: (name: string) => boolean;
   /** Where modules' MCP Apps panels go. Absent: `HostApi.registerPanels` is left off. */
   panels?: PanelRegistry;
+  /** Handed to modules as `HostApi.clientCapabilities`. Omitted: the method is left off. */
+  clientCapabilities?: () => { extensions?: Record<string, unknown> } | undefined;
   sessionId: string;
   logger: Logger;
 }
@@ -76,6 +78,7 @@ export class Kernel {
   private readonly gimp?: GimpBackend;
   private readonly acceptTool: (name: string) => boolean;
   private readonly panels?: PanelRegistry;
+  private readonly clientCapabilities?: KernelDeps['clientCapabilities'];
   private readonly sessionId: string;
   private readonly logger: Logger;
 
@@ -99,6 +102,7 @@ export class Kernel {
     this.gimp = deps.gimp;
     this.acceptTool = deps.acceptTool ?? (() => true);
     this.panels = deps.panels;
+    this.clientCapabilities = deps.clientCapabilities;
     this.sessionId = deps.sessionId;
     this.logger = deps.logger;
   }
@@ -123,7 +127,9 @@ export class Kernel {
   /** The stable HostApi handed to a module's register(). */
   private hostApiFor(manifest: ModuleManifest): HostApi {
     const panels = this.panels;
+    const clientCapabilities = this.clientCapabilities;
     return {
+      ...(clientCapabilities ? { clientCapabilities: () => clientCapabilities() } : {}),
       ...(panels ? { registerPanels: (defs: PanelDefinition[]) => panels.register(defs) } : {}),
       abi: KERNEL_ABI,
       registerTools: (defs) =>

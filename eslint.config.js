@@ -37,6 +37,14 @@ export default [
     },
   },
   {
+    // Generated, synced code: control characters and emoji sequences in regexes are intentional.
+    files: ['src/modules/pro/mindsets/core/**'],
+    rules: {
+      'no-control-regex': 'off',
+      'no-misleading-character-class': 'off',
+    },
+  },
+  {
     ignores: ['dist/**', 'node_modules/**'],
   },
 ];
