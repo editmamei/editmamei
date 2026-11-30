@@ -1,5 +1,9 @@
 // Stages the engine into src-tauri/resources/engine/ and builds the launcher into
 // src-tauri/resources/editmamei-engine.exe. Run after `npm run build` in the repo root.
+//
+//   node scripts/stage-engine.mjs [--engine-source <dir>]
+//
+// --engine-source stages dist/ and the production node_modules from another built tree (default: this repo's root).
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +11,9 @@ import { spawnSync } from 'node:child_process';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktop = resolve(here, '..');
-const repo = resolve(desktop, '..');
+const argv = process.argv.slice(2);
+const sourceAt = argv.indexOf('--engine-source');
+const repo = sourceAt >= 0 && argv[sourceAt + 1] ? resolve(argv[sourceAt + 1]) : resolve(desktop, '..');
 const tauri = join(desktop, 'src-tauri');
 const resources = join(tauri, 'resources');
 const out = join(resources, 'engine');
@@ -27,11 +33,13 @@ function size(p) {
 const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
 
 if (!existsSync(join(repo, 'dist', 'index.js'))) {
-  throw new Error('engine is not built: run `npm run build` in the repo root first');
+  throw new Error(`engine is not built: run "npm run build" in ${repo} first`);
 }
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
+
+console.log(`engine source: ${repo}`);
 
 // 1. node runtime (the Node that runs this script)
 cpSync(process.execPath, join(out, 'node' + exe));

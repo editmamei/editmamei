@@ -2,9 +2,9 @@
 // Local use only: nothing is uploaded anywhere.
 //
 //   node scripts/release-local.mjs --key <private-key-path> [--out <dir>] [--notes "<text>"]
-//        [--base-url http://127.0.0.1:8123/] [--set-version 0.1.1] [--skip-stage]
+//        [--base-url http://127.0.0.1:8123/] [--set-version 0.1.1] [--skip-stage] [--engine-source <dir>]
 //
-// The engine must already be built (`npm run build` in the repo root). The private key can also
+// The engine must already be built (`npm run build` in the repo root, or in the tree --engine-source names). The private key can also
 // come from TAURI_SIGNING_PRIVATE_KEY; the prototype key has an empty password. Output:
 //   <out>/<installer>.exe       the NSIS installer
 //   <out>/latest.json           { version, notes, pub_date, platforms: { "windows-x86_64": { signature, url } } }
@@ -61,7 +61,7 @@ const newVersion = opt('--set-version', undefined);
 if (newVersion) setVersion(newVersion);
 const version = readJson(confPath).version;
 
-if (!args.includes('--skip-stage')) run('node', [join(here, 'stage-engine.mjs')], desktop);
+if (!args.includes('--skip-stage')) run('node', [join(here, 'stage-engine.mjs'), ...(opt('--engine-source', '') ? ['--engine-source', resolve(opt('--engine-source', ''))] : [])], desktop);
 run('npx', ['tauri', 'build'], desktop, {
   TAURI_SIGNING_PRIVATE_KEY: keyArg,
   TAURI_SIGNING_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? ''
