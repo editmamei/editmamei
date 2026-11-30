@@ -1,0 +1,103 @@
+import { Client } from '@modelcontextprotocol/client';
+import { LineTransport } from './transport';
+import { onEngineLog, recordTiming, tauriIO } from './tauri-io';
+
+export type EngineStatus = 'idle' | 'starting' | 'ready' | 'error';
+
+export interface PingResult {
+  isError: boolean;
+  text: string;
+  data: unknown;
+}
+
+/** Shared engine session state (Svelte 5 runes). One engine child per app. */
+class EngineSession {
+  status = $state<EngineStatus>('idle');
+  error = $state('');
+  toolCount = $state(0);
+  serverName = $state('');
+  serverVersion = $state('');
+  readyMs = $state<number | null>(null); // initialize round trip
+  startupMs = $state<number | null>(null); // ms since process start when ready
+  ping = $state<PingResult | null>(null);
+  pingMs = $state<number | null>(null);
+  logs = $state<string[]>([]);
+
+  private client: Client | null = null;
+  private logUnsub: (() => void) | null = null;
+
+  async connect(): Promise<void> {
+    if (this.status === 'starting' || this.status === 'ready') return;
+    this.status = 'starting';
+    this.error = '';
+    try {
+      this.logUnsub ??= await onEngineLog((l) => {
+        this.logs = [...this.logs.slice(-499), l];
+      });
+      const client = new Client({ name: 'editmamei-desktop', version: '0.1.0' });
+      const transport = new LineTransport(tauriIO);
+      transport.onclose = () => {
+        if (this.status === 'ready' || this.status === 'starting') {
+          this.status = 'error';
+          this.error = 'The engine process exited.';
+        }
+        this.client = null;
+      };
+      const t0 = performance.now();
+      await client.connect(transport); // starts the engine, runs initialize
+      this.readyMs = Math.round(performance.now() - t0);
+      this.startupMs = await recordTiming(`engine_ready(initialize=${this.readyMs}ms)`);
+      const info = client.getServerVersion();
+      this.serverName = info?.name ?? '';
+      this.serverVersion = info?.version ?? '';
+      const tools = await client.listTools();
+      this.toolCount = tools.tools.length;
+      this.client = client;
+      this.status = 'ready';
+    } catch (e) {
+      this.status = 'error';
+      this.error = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  async runPing(): Promise<void> {
+    if (!this.client) return;
+    const t0 = performance.now();
+    try {
+      const res = await this.client.callTool({ name: 'ps_ping', arguments: {} });
+      const content = Array.isArray(res.content) ? res.content : [];
+      const text = content
+        .map((c) => (c.type === 'text' ? c.text : ''))
+        .filter(Boolean)
+        .join('\n');
+      let data: unknown = res.structuredContent ?? null;
+      if (data == null) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = null;
+        }
+      }
+      this.ping = { isError: !!res.isError, text, data };
+    } catch (e) {
+      this.ping = { isError: true, text: e instanceof Error ? e.message : String(e), data: null };
+    }
+    this.pingMs = Math.round(performance.now() - t0);
+    void recordTiming(`ps_ping_done(${this.pingMs}ms)`);
+  }
+
+  async restart(): Promise<void> {
+    await this.stop();
+    await this.connect();
+    await this.runPing();
+  }
+
+  async stop(): Promise<void> {
+    const c = this.client;
+    this.client = null;
+    this.status = 'idle';
+    if (c) await c.close().catch(() => {});
+  }
+}
+
+export const engine = new EngineSession();

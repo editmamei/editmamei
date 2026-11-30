@@ -1,0 +1,116 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { engine } from '../lib/engine.svelte';
+
+  let logOpen = $state(false);
+
+  async function refresh() {
+    await engine.connect();
+    await engine.runPing();
+  }
+
+  onMount(() => {
+    void refresh();
+  });
+
+  const data = $derived((engine.ping?.data ?? null) as Record<string, unknown> | null);
+
+  function fmt(v: unknown): string {
+    if (v === null || v === undefined) return 'n/a';
+    if (typeof v === 'object') return JSON.stringify(v);
+    return String(v);
+  }
+  const rows = $derived(
+    data ? Object.entries(data).filter(([, v]) => typeof v !== 'object' || v === null) : []
+  );
+  const pill = $derived(
+    engine.status === 'ready'
+      ? 'bg-sage text-brand'
+      : engine.status === 'error'
+        ? 'bg-terracotta/20 text-terracotta-ink'
+        : 'bg-cream text-brand-light'
+  );
+</script>
+
+<div class="flex items-center justify-between">
+  <h1 class="text-3xl font-bold tracking-tight">Health</h1>
+  <button
+    type="button"
+    onclick={() => engine.restart()}
+    disabled={engine.status === 'starting'}
+    class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent transition-colors hover:bg-brand-light disabled:opacity-50"
+  >
+    Refresh
+  </button>
+</div>
+
+<section class="mt-6 grid gap-4 md:grid-cols-2">
+  <div class="rounded-xl border border-prompt-border bg-prompt p-5">
+    <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Engine</div>
+    <div class="mt-3 flex items-center gap-2">
+      <span class="rounded-full px-3 py-1 text-sm font-medium {pill}">{engine.status}</span>
+      {#if engine.serverName}
+        <span class="text-sm text-brand-light">{engine.serverName} {engine.serverVersion}</span>
+      {/if}
+    </div>
+    {#if engine.error}
+      <p class="mt-3 text-sm text-terracotta-ink">{engine.error}</p>
+    {/if}
+    <dl class="mt-4 grid grid-cols-2 gap-y-1 text-sm">
+      <dt class="text-brand-light">Tools</dt>
+      <dd class="font-medium">{engine.status === 'ready' ? engine.toolCount : 'n/a'}</dd>
+      <dt class="text-brand-light">Initialize round trip</dt>
+      <dd class="font-medium">{engine.readyMs !== null ? engine.readyMs + ' ms' : 'n/a'}</dd>
+      <dt class="text-brand-light">Ready since app start</dt>
+      <dd class="font-medium">{engine.startupMs !== null ? engine.startupMs + ' ms' : 'n/a'}</dd>
+    </dl>
+  </div>
+
+  <div class="rounded-xl border border-prompt-border bg-prompt p-5">
+    <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Photoshop</div>
+    {#if !engine.ping}
+      <p class="mt-3 text-sm text-brand-light">
+        {engine.status === 'starting' ? 'Starting the engine...' : 'Not checked yet.'}
+      </p>
+    {:else}
+      <div class="mt-3 flex items-center gap-2">
+        <span
+          class="rounded-full px-3 py-1 text-sm font-medium {engine.ping.isError
+            ? 'bg-terracotta/20 text-terracotta-ink'
+            : 'bg-sage text-brand'}"
+        >
+          {engine.ping.isError ? 'not connected' : 'ps_ping ok'}
+        </span>
+        {#if engine.pingMs !== null}<span class="text-xs text-brand-light">{engine.pingMs} ms</span
+          >{/if}
+      </div>
+      {#if rows.length}
+        <dl class="mt-4 grid grid-cols-2 gap-y-1 text-sm">
+          {#each rows as [k, v] (k)}
+            <dt class="text-brand-light">{k}</dt>
+            <dd class="font-medium break-words">{fmt(v)}</dd>
+          {/each}
+        </dl>
+      {:else if engine.ping.text}
+        <pre class="mt-3 max-h-48 overflow-auto text-xs whitespace-pre-wrap">{engine.ping.text}</pre>
+      {/if}
+    {/if}
+  </div>
+</section>
+
+<section class="mt-4 rounded-xl border border-prompt-border bg-cream">
+  <button
+    type="button"
+    onclick={() => (logOpen = !logOpen)}
+    class="flex w-full items-center justify-between px-5 py-3 text-left text-sm font-medium"
+  >
+    <span>Engine log ({engine.logs.length})</span>
+    <span class="text-brand-light">{logOpen ? 'Hide' : 'Show'}</span>
+  </button>
+  {#if logOpen}
+    <pre
+      class="max-h-64 overflow-auto border-t border-prompt-border px-5 py-3 text-xs whitespace-pre-wrap">{engine.logs.join(
+        '\n'
+      ) || '(no stderr output)'}</pre>
+  {/if}
+</section>

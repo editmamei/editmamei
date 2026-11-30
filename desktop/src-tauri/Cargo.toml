@@ -1,0 +1,32 @@
+[package]
+name = "editmamei-desktop"
+version = "0.1.0"
+description = "Editmamei Desktop"
+edition = "2021"
+default-run = "editmamei-desktop"
+
+[[bin]]
+name = "editmamei-desktop"
+path = "src/main.rs"
+
+# Tiny console launcher with no Tauri code in it: the stable command AI apps point at.
+[[bin]]
+name = "editmamei-engine"
+path = "src/bin/editmamei-engine.rs"
+
+[build-dependencies]
+tauri-build = { version = "=2.8.0", features = [] }
+
+[dependencies]
+tauri = { version = "=2.13.0", features = [] }
+tauri-plugin-updater = "=2.14.1"
+tauri-plugin-single-instance = "=2.5.5"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
