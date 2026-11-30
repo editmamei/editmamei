@@ -4,6 +4,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
   import { buildSrcdoc, PANEL_CSP } from './panel-host';
+  import { version } from '../../package.json';
 
   type CallParams = { name: string; arguments?: Record<string, unknown> };
   type ToolResultLike = { content?: unknown[]; structuredContent?: unknown; isError?: boolean };
@@ -64,7 +65,7 @@
     }
     const b = new AppBridge(
       null,
-      { name: 'editmamei-desktop', version: '0.2.0' },
+      { name: 'editmamei-desktop', version },
       {
         updateModelContext: { text: {}, image: {} },
         ...(onMessage ? { message: { text: {} } } : {}),

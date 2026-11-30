@@ -24,7 +24,6 @@ const opt = (name, fallback) => {
   return i >= 0 && args[i + 1] !== undefined ? args[i + 1] : fallback;
 };
 
-const confPath = join(tauri, 'tauri.conf.json');
 const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
 
 function setVersion(version) {
@@ -35,10 +34,9 @@ function setVersion(version) {
     if (!re.test(text)) throw new Error(`no version field found in ${file}`);
     writeFileSync(file, text.replace(re, replacement));
   };
-  patch(confPath, /^(\s*"version": ")[^"]*(",?)$/m, `$1${version}$2`);
   patch(join(desktop, 'package.json'), /^(\s*"version": ")[^"]*(",?)$/m, `$1${version}$2`);
   patch(join(tauri, 'Cargo.toml'), /^version = ".*"$/m, `version = "${version}"`);
-  console.log(`version set to ${version} (tauri.conf.json, package.json, Cargo.toml)`);
+  console.log(`version set to ${version} (package.json, which tauri.conf.json reads, and Cargo.toml)`);
 }
 
 function run(cmd, cmdArgs, cwd, env) {
@@ -59,7 +57,7 @@ const notes = opt('--notes', '');
 
 const newVersion = opt('--set-version', undefined);
 if (newVersion) setVersion(newVersion);
-const version = readJson(confPath).version;
+const version = readJson(join(desktop, 'package.json')).version;
 
 if (!args.includes('--skip-stage')) run('node', [join(here, 'stage-engine.mjs'), ...(opt('--engine-source', '') ? ['--engine-source', resolve(opt('--engine-source', ''))] : [])], desktop);
 // Plain-http feeds exist only for local update tests: the committed config keeps the updater https-only,
