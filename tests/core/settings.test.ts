@@ -186,7 +186,23 @@ describe('loadSettings — existing / malformed', () => {
     expect(settings.privacy.send_previews_to_llm).toBe(false);
     expect(settings.automation.allow_execute_script).toBe(false);
     expect(settings.automation.allow_adobe_generative_credits).toBe(false);
+    expect(settings.update_check).toBe(false);
     expect(settings.telemetry.install_id).toMatch(/^[a-f0-9]{32}$/);
+  });
+
+  it('reads a file that starts with a byte-order mark', async () => {
+    await writeFile(
+      settingsPath({ dir }),
+      String.fromCharCode(0xfeff) +
+        JSON.stringify({ update_check: false, telemetry: { usage: false } }),
+      'utf8'
+    );
+    const { settings, degraded } = loadSettings({ dir });
+    expect(degraded).toBeUndefined();
+    expect(settings.update_check).toBe(false);
+    expect(settings.telemetry.usage).toBe(false);
+    // Previews were not mentioned, so the default stands: the file was read, not locked down.
+    expect(settings.privacy.send_previews_to_llm).toBe(true);
   });
 
   it.each(['false', '[]', '"on"', 'null'])(
@@ -223,11 +239,13 @@ describe('loadSettings — existing / malformed', () => {
         telemetry: { usage: 'false' },
         privacy: { send_previews_to_llm: 0 },
         automation: { allow_execute_script: 'false' },
+        update_check: 'false',
       }),
       'utf8'
     );
     const { settings, degraded } = loadSettings({ dir });
     expect(degraded).toBeUndefined();
+    expect(settings.update_check).toBe(false);
     expect(settings.telemetry.usage).toBe(false);
     expect(settings.privacy.send_previews_to_llm).toBe(false);
     expect(settings.automation.allow_execute_script).toBe(false);

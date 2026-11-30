@@ -212,11 +212,12 @@ function defaults(installId: string): Settings {
 /**
  * The settings used when the user's choices can't be read: an unreadable or malformed
  * settings.json. The privacy and safety switches are off (usage reporting, previews sent to the
- * AI, scripts and Actions, Adobe generative credits), so a damaged file never turns back on
- * something the user had turned off. Never written to disk; the file is left as it is.
+ * AI, scripts and Actions, Adobe generative credits, the update check), so a damaged file never
+ * turns back on something the user had turned off. Never written to disk; the file is left as it is.
  */
 function lockedDown(installId: string): Settings {
   const settings = defaults(installId);
+  settings.update_check = false;
   settings.telemetry.usage = false;
   settings.privacy.send_previews_to_llm = false;
   settings.automation.allow_execute_script = false;
@@ -292,7 +293,7 @@ function coerce(raw: unknown, installId: string): Settings {
       ),
     },
     ps_path: typeof r.ps_path === 'string' ? r.ps_path : null,
-    update_check: typeof r.update_check === 'boolean' ? r.update_check : base.update_check,
+    update_check: offSwitch(r.update_check, base.update_check),
     editor:
       typeof r.editor === 'string' && (EDITOR_PINS as readonly string[]).includes(r.editor)
         ? (r.editor as EditorPin)
@@ -371,9 +372,9 @@ function coerceGimpPath(raw: unknown): string | null {
 
 /**
  * Load settings, creating the file with defaults (and a freshly-minted install_id) on
- * first run. Never throws into the caller: a malformed or unreadable file degrades to
- * in-memory defaults (logged) rather than blocking server boot — telemetry/settings must
- * never break a tool call.
+ * first run. Never throws into the caller: a malformed or unreadable file runs with the
+ * optional settings off (logged, `degraded`) rather than blocking server boot — telemetry/settings
+ * must never break a tool call.
  */
 export function loadSettings(opts: LoadSettingsOptions = {}): LoadSettingsResult {
   const path = settingsPath(opts);
@@ -393,7 +394,9 @@ export function loadSettings(opts: LoadSettingsOptions = {}): LoadSettingsResult
     }
   }
   try {
-    const raw = readFileSync(path, 'utf8');
+    // A byte-order mark (Windows PowerShell 5 writes one with -Encoding UTF8) is not JSON.
+    const text = readFileSync(path, 'utf8');
+    const raw = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
     const parsed = raw.trim().length === 0 ? {} : (JSON.parse(raw) as unknown);
     // Valid JSON that isn't an object ("false", [], "on") is as unreadable as broken JSON.
     if (!isPlainObject(parsed)) throw new Error('settings.json does not hold a JSON object');

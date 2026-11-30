@@ -82,8 +82,8 @@ run. These are the keys:
 or any other identifier.
 
 If `settings.json` can't be read (for example, it was damaged or is no longer valid JSON),
-Editmamei runs with usage data, previews sent to your AI assistant, scripts and Actions, and Adobe
-generative credits all off until the file is fixed, and leaves the file as it is. A value for one
+Editmamei runs with usage data, previews sent to your AI assistant, scripts and Actions, Adobe
+generative credits, and the update check all off until the file is fixed, and leaves the file as it is. A value for one
 of those settings that isn't `true` or `false` (such as `"false"` in quotes) is read as off.
 
 ---
