@@ -4,13 +4,37 @@
   import ToolCard from '../lib/chat/ToolCard.svelte';
   import ChatPanel from '../lib/chat/ChatPanel.svelte';
   import { chat } from '../lib/chat/chat.svelte';
+  import AnthropicModelPicker from '../lib/chat/AnthropicModelPicker.svelte';
+  import CopyLine from '../lib/chat/CopyLine.svelte';
   import { aiSettings, saveAiSettings } from '../lib/chat/settings.svelte';
-  import { ANTHROPIC_MODEL_SUGGESTIONS } from '../lib/chat/anthropic';
   import { engine } from '../lib/engine.svelte';
+  import { engineErrorSentence, LOCAL_MODEL_WAIT_NOTE, thinkingText } from '../lib/guidance';
   import { nav } from '../lib/nav.svelte';
+
+  /** A model that can look at photos and call tools, and worked in our tests. */
+  const RECOMMENDED_PULL = 'ollama pull qwen3-vl:4b';
+  const OLLAMA_DOWNLOAD = 'https://ollama.com/download';
 
   let draft = $state('');
   let list: HTMLDivElement;
+  /** Seconds the model has been silent since the last thing that moved. */
+  let elapsed = $state(0);
+
+  $effect(() => {
+    if (!chat.awaitingModel) {
+      elapsed = 0;
+      return;
+    }
+    const t0 = Date.now();
+    elapsed = 0;
+    const id = setInterval(() => (elapsed = Math.floor((Date.now() - t0) / 1000)), 1000);
+    return () => clearInterval(id);
+  });
+
+  async function useAnthropicInstead() {
+    const hasKey = await chat.useAnthropic();
+    if (!hasKey) nav.current = 'settings';
+  }
 
   onMount(() => {
     void engine.connect();
@@ -52,7 +76,11 @@
     await chat.refreshCapabilities();
   }
 
-  const examples = ['Is Photoshop connected?', 'Brighten my photo a little, without changing the pixels', 'Let me mark up a part of my photo'];
+  const examples = $derived([
+    `Is ${engine.editor} connected?`,
+    'Brighten my photo a little, without changing the pixels',
+    'Let me mark up a part of my photo'
+  ]);
 </script>
 
 <div class="-m-8 flex h-[calc(100%+4rem)] flex-col" data-testid="chat">
@@ -83,24 +111,25 @@
           {#if !chat.ollamaModels.length}<option value="">No models</option>{/if}
         </select>
       {:else}
-        <input
-          aria-label="Model"
-          data-testid="chat-model"
-          list="anthropic-models"
-          bind:value={aiSettings.anthropicModel}
-          onchange={saveAiSettings}
+        <AnthropicModelPicker
+          testid="chat-model"
           disabled={chat.busy}
-          class="w-48 rounded-lg border border-prompt-border bg-white px-2 py-1.5"
+          selectClass="max-w-52 rounded-lg border border-prompt-border bg-white px-2 py-1.5"
         />
-        <datalist id="anthropic-models">
-          {#each ANTHROPIC_MODEL_SUGGESTIONS as m (m)}<option value={m}></option>{/each}
-        </datalist>
       {/if}
-      <div class="flex overflow-hidden rounded-lg border border-prompt-border text-xs font-semibold" role="group" aria-label="Tools">
+      <div
+        class="flex overflow-hidden rounded-lg border border-prompt-border text-xs font-semibold"
+        role="group"
+        aria-label="Tools"
+        title="Focused: the core editing tools, best for local models. All: every tool."
+      >
         {#each ['focused', 'all'] as const as mode (mode)}
           <button
             type="button"
             data-testid={`chat-tools-${mode}`}
+            title={mode === 'focused'
+              ? 'Focused: the core editing tools, best for local models.'
+              : 'All: every tool.'}
             aria-pressed={chat.toolsMode === mode}
             disabled={chat.busy}
             onclick={() => (chat.toolsOverride = mode)}
@@ -132,20 +161,50 @@
             computer, or your own Anthropic API key. Editmamei provides neither.
           </p>
           <p class="mt-3 text-sm text-terracotta-ink" data-testid="chat-blocker">{chat.blocker}</p>
-          <div class="mt-4 flex gap-2">
+          {#if aiSettings.provider === 'ollama'}
+            <div class="mt-4 space-y-3 text-sm" data-testid="chat-ollama-help">
+              {#if chat.ollamaError}
+                <div>
+                  <div class="font-semibold">1. Get Ollama</div>
+                  <p class="text-xs text-brand-light">Ollama is a free app that runs AI models on this computer. Download it from:</p>
+                  <CopyLine text={OLLAMA_DOWNLOAD} testid="chat-ollama-link" />
+                </div>
+              {/if}
+              <div>
+                <div class="font-semibold">{chat.ollamaError ? '2. Download a model' : 'Download a model'}</div>
+                <p class="text-xs text-brand-light">
+                  Run this in a terminal. It is a small model that can look at photos and use the editing tools, and it worked in our tests.
+                </p>
+                <CopyLine text={RECOMMENDED_PULL} testid="chat-ollama-pull" />
+              </div>
+              <p class="text-xs text-brand-light">Download a model, then click Check again.</p>
+            </div>
+          {/if}
+          <div class="mt-4 flex flex-wrap gap-2">
+            <button
+              type="button"
+              data-testid="chat-check-again"
+              onclick={() => void chat.refresh()}
+              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light"
+            >
+              Check again
+            </button>
+            {#if aiSettings.provider === 'ollama'}
+              <button
+                type="button"
+                data-testid="chat-use-anthropic"
+                onclick={() => void useAnthropicInstead()}
+                class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage"
+              >
+                Use my Anthropic key instead
+              </button>
+            {/if}
             <button
               type="button"
               onclick={() => (nav.current = 'settings')}
-              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light"
-            >
-              Open AI model settings
-            </button>
-            <button
-              type="button"
-              onclick={() => void chat.refresh()}
               class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage"
             >
-              Check again
+              Open AI model settings
             </button>
           </div>
         </section>
@@ -185,8 +244,6 @@
             {#if m.text}<Markdown text={m.text} />{/if}
             {#if m.error}<p class="text-sm text-terracotta-ink" data-testid="msg-error">{m.error}</p>{/if}
           </div>
-        {:else if chat.busy && i === chat.messages.length - 1}
-          <div class="text-xs text-brand-light" data-testid="msg-thinking">Thinking...</div>
         {/if}
       {:else if m.role === 'tool'}
         <div class="max-w-[85%] space-y-2">
@@ -200,11 +257,22 @@
     {#each chat.panelCards as c (c.callId)}
       <div class="max-w-[85%] space-y-2"><ToolCard call={c} /></div>
     {/each}
+    {#if chat.awaitingModel}
+      <div class="text-xs text-brand-light" data-testid="msg-thinking" role="status">
+        <div>{thinkingText(elapsed)}</div>
+        {#if elapsed >= 10 && aiSettings.provider === 'ollama'}
+          <div class="mt-0.5" data-testid="msg-thinking-note">{LOCAL_MODEL_WAIT_NOTE}</div>
+        {/if}
+      </div>
+    {/if}
   </div>
 
   <footer class="border-t border-prompt-border bg-prompt px-6 py-3">
     {#if engine.status === 'error'}
-      <p class="mb-2 text-xs text-terracotta-ink">The editing engine is not running: {engine.error}</p>
+      <p class="mb-2 text-xs text-terracotta-ink">
+        {engineErrorSentence(engine.error)}
+        <button type="button" onclick={() => void engine.restart()} class="ml-1 font-semibold underline">Restart engine</button>
+      </p>
     {/if}
     {#if chat.warning}
       <p class="mb-2 text-xs text-terracotta-ink" data-testid="chat-warning">{chat.warning}</p>
@@ -245,7 +313,9 @@
       {/if}
     </div>
     <p class="mt-1 text-[11px] text-brand-light/80">
-      This conversation stays in memory and is gone when you close the app. Tools: {chat.toolsMode}.
+      This conversation stays in memory and is gone when you close the app. Tools: {chat.toolsMode === 'focused'
+        ? 'Focused (the core editing tools)'
+        : 'All (every tool)'}.
     </p>
   </footer>
 </div>

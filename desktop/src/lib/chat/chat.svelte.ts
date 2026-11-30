@@ -10,7 +10,8 @@ import { runTurn, type ToolRun } from './loop';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
 import { systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
-import { aiSettings } from './settings.svelte';
+import { baseName } from './describe';
+import { aiSettings, saveAiSettings } from './settings.svelte';
 import { gatePanelCall, type ToolCard } from './panel-call';
 import { approvalNeed, isChatDenied, selectTools, toToolSpecs, withoutPanelArgs, type ApprovalNeed, type ToolsMode } from './tools';
 import type { ChatMsg, Provider, ToolCall } from './types';
@@ -52,6 +53,38 @@ class ChatStore {
       return `${aiSettings.ollamaModel} does not support tools, so it can talk but cannot work on your photos. Choose a model that lists tools.`;
     }
     return '';
+  }
+
+  /** A tool call is waiting for the user's Allow or Deny. */
+  get waitingForApproval(): boolean {
+    return this.panelCards.length > 0 || this.messages.some((m) => m.role === 'tool' && m.approval?.state === 'asking');
+  }
+
+  /** The turn is running and nothing on screen is moving: the model has not answered yet (or the engine is still starting). */
+  get awaitingModel(): boolean {
+    if (!this.busy) return false;
+    const last = this.messages[this.messages.length - 1];
+    return !last || last.role === 'user' || (last.role === 'assistant' && !last.text && !last.error && !last.toolCalls.length);
+  }
+
+  /** The file name of the photo opened most recently in this chat, for plain-words cards. */
+  get lastOpenedName(): string | undefined {
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i];
+      if (m.role === 'tool' && /^(ps|gimp)_open_document$/.test(m.name) && typeof m.args.file_path === 'string') {
+        return baseName(m.args.file_path);
+      }
+    }
+    return undefined;
+  }
+
+  /** Switches the chat to the user's Anthropic key. True when a key is saved, so the chat can send right away. */
+  async useAnthropic(): Promise<boolean> {
+    aiSettings.provider = 'anthropic';
+    saveAiSettings();
+    this.toolsOverride = null;
+    await this.refresh();
+    return this.keySet;
   }
 
   get toolsMode(): ToolsMode {

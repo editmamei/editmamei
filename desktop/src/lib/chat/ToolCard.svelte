@@ -1,12 +1,17 @@
 <script lang="ts">
   // One tool call: name, arguments, a one-line result summary, and the full result when expanded.
+  import { engine } from '../engine.svelte';
   import { chat } from './chat.svelte';
+  import { describeCall } from './describe';
   import { summarize } from './results';
   import { pathArgLines } from './tools';
   import type { ChatMsg } from './types';
 
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
   let { call }: { call: Tool } = $props();
+  const plain = $derived(describeCall(call.name, call.args, { doc: chat.lastOpenedName, editor: engine.editor }));
+  /** Moves the keyboard to Allow when the card appears, so Enter answers it. */
+  const focusOnMount = (node: HTMLElement) => node.focus();
   const asking = $derived(call.approval?.state === 'asking');
   const summary = $derived(asking ? 'waiting for your answer' : call.approval?.state === 'denied' ? 'declined' : call.pending ? 'running...' : summarize({ text: call.text, images: call.images, isError: call.isError }));
   const argText = $derived(JSON.stringify(call.args));
@@ -15,19 +20,28 @@
 
 {#if asking}
   <div class="mb-2 rounded-lg border border-ochre bg-prompt p-3 text-sm" data-testid="approval-card" data-tool={call.name}>
-    <p class="font-semibold">
-      The assistant wants to run <span class="font-mono">{call.name}</span>
-      {#if call.approval?.destructive}<span class="text-terracotta-ink"> (can discard work)</span>{/if}
+    <p class="font-semibold" data-testid="approval-plain">
+      {#if plain}
+        The assistant wants to: {plain}.
+      {:else}
+        The assistant wants to run <span class="font-mono">{call.name}</span>.
+      {/if}
+      {#if call.approval?.destructive}<span class="text-terracotta-ink"> This can discard work.</span>{/if}
     </p>
     {#if pathLines.length}
       <ul class="mt-1 space-y-0.5 text-xs break-all" data-testid="approval-paths">
         {#each pathLines as l (l)}<li class="font-mono">{l}</li>{/each}
       </ul>
     {/if}
-    <pre class="mt-1 max-h-32 overflow-auto text-xs break-all whitespace-pre-wrap">{argText}</pre>
+    <details class="mt-1 text-xs" data-testid="approval-details">
+      <summary class="cursor-pointer text-brand-light">Details</summary>
+      <div class="mt-1 font-mono">{call.name}</div>
+      <pre class="mt-1 max-h-32 overflow-auto break-all whitespace-pre-wrap">{argText}</pre>
+    </details>
     <div class="mt-2 flex flex-wrap gap-2">
       <button
         type="button"
+        use:focusOnMount
         data-testid="approval-allow"
         onclick={() => chat.decide(call.callId, call.name, 'allow')}
         class="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-accent hover:bg-brand-light">Allow</button
