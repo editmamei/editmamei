@@ -47,6 +47,14 @@
       {link.linking ? 'Waiting for your browser...' : 'Link Editmamei Connect'}
     </button>
     {#if link.linking}
+      <button
+        type="button"
+        data-testid="account-cancel"
+        onclick={() => link.cancel()}
+        class="mt-2 rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage"
+      >
+        Cancel
+      </button>
       <p class="mt-2 text-xs text-brand-light">Finish signing in in the browser. This waits up to 5 minutes.</p>
     {/if}
   {/if}

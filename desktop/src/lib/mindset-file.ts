@@ -5,11 +5,21 @@ import { invoke } from '@tauri-apps/api/core';
 import { SLUG_RE } from './mindsets';
 
 /** Saves a spec the engine's `show` returned: Rust asks where, writes the file, and returns its path (null: cancelled). */
-export const exportMindsetFile = (slug: string, spec: unknown) =>
-  invoke<string | null>('mindset_export_file', { suggestedName: slug, json: JSON.stringify(spec) });
+export async function exportMindsetFile(slug: string, spec: unknown): Promise<string | null> {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+    throw new Error('The engine did not return that mindset, so there is nothing to export.');
+  }
+  return invoke<string | null>('mindset_export_file', { suggestedName: slug, json: JSON.stringify(spec) });
+}
 
 /** Asks for a file; returns the spec in it as JSON text (null: cancelled). Throws a sentence when the file is not a mindset. */
 export const importMindsetFile = () => invoke<string | null>('mindset_import_file');
+
+/** What importing a mindset does next: save it, ask first (the name is taken), or refuse (the limit is reached). */
+export function importDecision(slug: string, mine: { slug: string }[], max: number): 'save' | 'ask' | 'full' {
+  if (mine.some((m) => m.slug === slug)) return 'ask';
+  return mine.length >= max ? 'full' : 'save';
+}
 
 /** The answers a spec can carry; `ps_my_mindset op=save` takes each of them as a parameter of the same name. */
 const SAVE_KEYS = [

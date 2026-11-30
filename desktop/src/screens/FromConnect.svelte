@@ -107,6 +107,16 @@
         Account
       </button>
     </div>
+    {#if link.linking}
+      <button
+        type="button"
+        data-testid="connect-cancel"
+        onclick={() => link.cancel()}
+        class="mt-3 rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage"
+      >
+        Cancel
+      </button>
+    {/if}
     {#if link.error}
       <p class="mt-3 text-sm text-terracotta-ink">{link.error}</p>
     {/if}

@@ -124,9 +124,10 @@ describe('makeConnectFetch', () => {
 function fakeRust(log: string[]) {
   return async (_cmd: string, args: Record<string, unknown>) => {
     const method = args.method as string;
-    log.push(method);
+    log.push(`http:${method}`);
     if (method !== 'POST') return { status: 200, headers: [], body: '' };
     const msg = JSON.parse(args.body as string) as { id?: number; method: string; params?: { name?: string } };
+    log.push(`rpc:${msg.method}`);
     const reply = (result: unknown, extra: [string, string][] = []) => ({
       status: 200,
       headers: [['content-type', 'application/json'], ...extra] as [string, string][],
@@ -158,6 +159,20 @@ describe('listConnectPhotos', () => {
     const lists = await listConnectPhotos(fakeRust(log));
     expect(lists.downloads).toEqual([{ name: 'edited.jpg', url: LINK, expiresAt: '2026-12-01T00:00:00Z' }]);
     expect(log.filter((l) => l.startsWith('call:'))).toEqual(['call:my_photos']);
+  });
+  it('ends its session, and sends only what the Rust rule allows', async () => {
+    const log: string[] = [];
+    await listConnectPhotos(fakeRust(log));
+    // the verbs: POST for messages, DELETE to end the session; the optional GET stream never leaves the window
+    expect(new Set(log.filter((l) => l.startsWith('http:')))).toEqual(new Set(['http:POST', 'http:DELETE']));
+    expect(log.at(-1)).toBe('http:DELETE');
+    // Every JSON-RPC method the real SDK sent must pass the same rule as `check_request` in connect.rs
+    // (initialize, ping, tools/list, tools/call, notifications/*). An SDK upgrade that adds a method fails here.
+    const allowed = (m: string) =>
+      ['initialize', 'ping', 'tools/list', 'tools/call'].includes(m) || m.startsWith('notifications/');
+    const sent = log.filter((l) => l.startsWith('rpc:')).map((l) => l.slice(4));
+    expect(sent.length).toBeGreaterThan(2);
+    for (const m of sent) expect(allowed(m), m).toBe(true);
   });
   it('says what Connect said when the tool fails', async () => {
     const rust = async (_c: string, args: Record<string, unknown>) => {

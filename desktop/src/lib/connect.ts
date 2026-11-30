@@ -3,6 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { FetchLike } from '@modelcontextprotocol/client';
+import pkg from '../../package.json';
 
 export const CONNECT_ORIGIN = 'https://connect.editmamei.com';
 export const CONNECT_MCP_URL = `${CONNECT_ORIGIN}/mcp`;
@@ -22,6 +23,8 @@ interface HttpOut {
 export const connectStatus = () => invoke<ConnectStatus>('connect_status');
 export const connectLink = () => invoke<ConnectStatus>('connect_link');
 export const connectUnlink = () => invoke<ConnectStatus>('connect_unlink');
+/** Ends the sign-in that is waiting for the browser (the pending `connectLink` then fails with a sentence). */
+export const connectLinkCancel = () => invoke<void>('connect_link_cancel');
 /** Streams one of Connect's download links to disk (Rust checks the link) and returns the file's path. */
 export const connectDownload = (url: string) => invoke<string>('connect_download', { url });
 
@@ -141,7 +144,7 @@ export function sizeLabel(bytes: number): string {
 /** Asks Connect for the person's photos (`my_photos`: free, read-only) through a short MCP session. */
 export async function listConnectPhotos(call: Invoke = invoke as Invoke): Promise<PhotoLists> {
   const transport = new StreamableHTTPClientTransport(new URL(CONNECT_MCP_URL), { fetch: makeConnectFetch(call) });
-  const client = new Client({ name: 'editmamei-desktop', version: '0.4.0' }, { capabilities: {} });
+  const client = new Client({ name: 'editmamei-desktop', version: pkg.version }, { capabilities: {} });
   try {
     await client.connect(transport);
     const res = await client.callTool({ name: 'my_photos', arguments: {} });
@@ -154,6 +157,8 @@ export async function listConnectPhotos(call: Invoke = invoke as Invoke): Promis
     }
     return parsePhotoLists(res.structuredContent);
   } finally {
+    // Ends the server's session (a DELETE), so a refresh does not leave one behind.
+    await transport.terminateSession().catch(() => {});
     await client.close().catch(() => {});
   }
 }

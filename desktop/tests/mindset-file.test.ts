@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { importPlan } from '../src/lib/mindset-file';
+import { exportMindsetFile, importDecision, importPlan } from '../src/lib/mindset-file';
 
 describe('importPlan', () => {
   it('turns a spec into op=save arguments', () => {
@@ -33,6 +33,26 @@ describe('importPlan', () => {
   it('refuses what is not a usable spec', () => {
     for (const bad of ['not json', '[]', 'null', '5', '{}', '{"slug":5}', '{"slug":"Bad Name"}', '{"slug":"-x"}']) {
       expect('problem' in importPlan(bad), bad).toBe(true);
+    }
+  });
+});
+
+describe('importDecision', () => {
+  const mine = [{ slug: 'a' }, { slug: 'b' }];
+  it('asks before replacing a mindset with the same name, even at the limit', () => {
+    expect(importDecision('a', mine, 2)).toBe('ask');
+  });
+  it('refuses a new name at the limit, and saves one under it', () => {
+    expect(importDecision('c', mine, 2)).toBe('full');
+    expect(importDecision('c', mine, 3)).toBe('save');
+    expect(importDecision('c', [], 10)).toBe('save');
+  });
+});
+
+describe('exportMindsetFile', () => {
+  it('says so in a sentence when the engine returned no spec', async () => {
+    for (const bad of [undefined, null, 'x', []]) {
+      await expect(exportMindsetFile('a', bad)).rejects.toThrow(/did not return that mindset/);
     }
   });
 });

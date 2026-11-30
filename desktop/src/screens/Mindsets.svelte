@@ -12,7 +12,13 @@
     type BuilderQuestion,
     type Form
   } from '../lib/mindsets';
-  import { exportMindsetFile, importMindsetFile, importPlan, type ImportPlan } from '../lib/mindset-file';
+  import {
+    exportMindsetFile,
+    importDecision,
+    importMindsetFile,
+    importPlan,
+    type ImportPlan
+  } from '../lib/mindset-file';
 
   interface Mine {
     slug: string;
@@ -185,8 +191,13 @@
         return;
       }
       // A mindset is never replaced without asking.
-      if (mine.some((m) => m.slug === plan.slug)) {
+      const next = importDecision(plan.slug, mine, maxMindsets);
+      if (next === 'ask') {
         importing = plan;
+        return;
+      }
+      if (next === 'full') {
+        error = `You already have ${maxMindsets} mindsets, the most Editmamei keeps. Delete one to import another.`;
         return;
       }
       await saveImported(plan);
@@ -245,7 +256,8 @@
       <button
         type="button"
         onclick={importOne}
-        disabled={busy || loading}
+        disabled={busy || loading || mine.length >= maxMindsets}
+        title={mine.length >= maxMindsets ? `You already have ${maxMindsets} mindsets, the most Editmamei keeps.` : ''}
         data-testid="import-mindset"
         class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-50"
       >
@@ -283,6 +295,11 @@
   {#if notice}
     <p class="mt-4 text-sm font-medium" data-testid="mindsets-notice">{notice}</p>
   {/if}
+  {#if mine.length >= maxMindsets}
+    <p class="mt-4 text-sm text-brand-light" data-testid="mindsets-full">
+      You have {maxMindsets} mindsets, the most Editmamei keeps. Delete one to import or build another.
+    </p>
+  {/if}
   {#if importing}
     <div class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm" data-testid="import-replace">
       <p>You already have a mindset called "{importing.slug}". Importing replaces it.</p>
@@ -290,6 +307,7 @@
         <button
           type="button"
           data-testid="import-replace-yes"
+          disabled={busy}
           onclick={() => saveImported(importing!)}
           class="rounded-lg bg-terracotta-ink px-3 py-1.5 text-xs font-semibold text-white">Replace it</button
         >

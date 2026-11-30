@@ -1,4 +1,4 @@
-import { connectLink, connectStatus, connectUnlink, type ConnectStatus } from './connect';
+import { connectLink, connectLinkCancel, connectStatus, connectUnlink, type ConnectStatus } from './connect';
 
 const sentence = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -12,6 +12,7 @@ class ConnectLink {
   async refresh(): Promise<void> {
     try {
       this.status = await connectStatus();
+      this.error = '';
     } catch (e) {
       this.error = sentence(e);
     }
@@ -27,6 +28,11 @@ class ConnectLink {
     } finally {
       this.linking = false;
     }
+  }
+
+  /** Stops the sign-in that is waiting for the browser. */
+  async cancel(): Promise<void> {
+    await connectLinkCancel().catch(() => {});
   }
 
   async unlink(): Promise<void> {
