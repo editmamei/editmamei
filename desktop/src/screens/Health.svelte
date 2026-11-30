@@ -1,16 +1,23 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
-  import { getStatus, repair as runRepairCli, type StatusReport } from '../lib/cli';
+  import { chat } from '../lib/chat/chat.svelte';
+  import { aiSettings } from '../lib/chat/settings.svelte';
+  import { nav } from '../lib/nav.svelte';
+  import { getStatus, isCurrentClient, launcherPath, repair as runRepairCli, type StatusReport } from '../lib/cli';
+  import { engineErrorSentence, gettingStarted, type StepActionId } from '../lib/guidance';
 
   let logOpen = $state(false);
   let status = $state<StatusReport | null>(null);
+  let launcher = $state('');
   let statusError = $state('');
   let repair = $state<{ ok: boolean; text: string } | null>(null);
   let repairing = $state(false);
+  let restarting = $state(false);
 
   async function loadStatus() {
     try {
+      launcher = await launcherPath();
       status = await getStatus();
       statusError = '';
     } catch (e) {
@@ -34,15 +41,46 @@
     await loadStatus();
   }
 
-  async function refresh() {
+  async function start() {
     void loadStatus();
+    void chat.refresh();
     await engine.connect();
     await engine.runPing();
   }
 
+  async function restartEngine() {
+    restarting = true;
+    void loadStatus();
+    await engine.restart();
+    restarting = false;
+  }
+
+  async function recheck() {
+    if (engine.status !== 'ready') await engine.connect();
+    await engine.runPing();
+  }
+
   onMount(() => {
-    void refresh();
+    void start();
   });
+
+  const steps = $derived(
+    gettingStarted({
+      engine: { status: engine.status, error: engine.error },
+      editor: engine.editor,
+      ping: engine.ping,
+      clients: status?.clients ?? null,
+      clientIsCurrent: (c) => isCurrentClient(c, launcher),
+      chat: { provider: aiSettings.provider, loaded: aiSettings.provider === 'anthropic' || chat.ollamaLoaded, blocker: chat.blocker }
+    })
+  );
+
+  function act(id: StepActionId) {
+    if (id === 'restart') void restartEngine();
+    else if (id === 'recheck') void recheck();
+    else if (id === 'setup') nav.current = 'setup';
+    else nav.current = 'settings';
+  }
 
   const data = $derived((engine.ping?.data ?? null) as Record<string, unknown> | null);
 
@@ -61,150 +99,198 @@
         ? 'bg-terracotta/20 text-terracotta-ink'
         : 'bg-cream text-brand-light'
   );
+  const dot = (s: string) =>
+    s === 'done' ? 'bg-celadon' : s === 'problem' ? 'bg-terracotta' : s === 'checking' ? 'animate-pulse bg-ochre' : 'bg-prompt-border';
+  const stateWord = (s: string) => (s === 'done' ? 'Done' : s === 'problem' ? 'Needs attention' : s === 'checking' ? 'Checking' : 'Not yet');
 </script>
 
-<div class="flex items-center justify-between">
-  <h1 class="text-3xl font-bold tracking-tight">Health</h1>
-  <button
-    type="button"
-    onclick={() => engine.restart()}
-    disabled={engine.status === 'starting'}
-    class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent transition-colors hover:bg-brand-light disabled:opacity-50"
-  >
-    Refresh
-  </button>
-</div>
+<h1 class="text-3xl font-bold tracking-tight">Home</h1>
+<p class="mt-1 text-sm text-brand-light">Getting started: four things to have in place before you edit.</p>
 
-<section class="mt-6 grid gap-4 md:grid-cols-2">
-  <div class="rounded-xl border border-prompt-border bg-prompt p-5">
-    <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Engine</div>
-    <div class="mt-3 flex items-center gap-2">
-      <span class="rounded-full px-3 py-1 text-sm font-medium {pill}">{engine.status}</span>
-      {#if engine.serverName}
-        <span class="text-sm text-brand-light">{engine.serverName} {engine.serverVersion}</span>
-      {/if}
-    </div>
-    {#if engine.error}
-      <p class="mt-3 text-sm text-terracotta-ink">{engine.error}</p>
-    {/if}
-    <dl class="mt-4 grid grid-cols-2 gap-y-1 text-sm">
-      <dt class="text-brand-light">Tools</dt>
-      <dd class="font-medium">{engine.status === 'ready' ? engine.toolCount : 'n/a'}</dd>
-      <dt class="text-brand-light">Initialize round trip</dt>
-      <dd class="font-medium">{engine.readyMs !== null ? engine.readyMs + ' ms' : 'n/a'}</dd>
-      <dt class="text-brand-light">Ready since app start</dt>
-      <dd class="font-medium">{engine.startupMs !== null ? engine.startupMs + ' ms' : 'n/a'}</dd>
-      <dt class="text-brand-light">Pro tools</dt>
-      <dd class="font-medium" data-testid="pro-tools">
-        {engine.status !== 'ready'
-          ? 'n/a'
-          : engine.hasTool('ps_my_mindset') || engine.hasTool('gimp_my_mindset')
-            ? 'present (mindsets' + (engine.hasTool('ps_mark_up') ? ', mark-up' : '') + ')'
-            : 'not in this build'}
-      </dd>
-      <dt class="text-brand-light">Panels</dt>
-      <dd class="font-medium" data-testid="panels-state">
-        {engine.panelsAvailable === null
-          ? engine.status === 'ready'
-            ? 'checking...'
-            : 'n/a'
-          : engine.panelsAvailable
-            ? 'available (markup panel)'
-            : 'not available'}
-      </dd>
-    </dl>
-  </div>
-
-  <div class="rounded-xl border border-prompt-border bg-prompt p-5">
-    <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Photoshop</div>
-    {#if !engine.ping}
-      <p class="mt-3 text-sm text-brand-light">
-        {engine.status === 'starting' ? 'Starting the engine...' : 'Not checked yet.'}
-      </p>
-    {:else}
-      <div class="mt-3 flex items-center gap-2">
-        <span
-          class="rounded-full px-3 py-1 text-sm font-medium {engine.ping.isError
-            ? 'bg-terracotta/20 text-terracotta-ink'
-            : 'bg-sage text-brand'}"
-        >
-          {engine.ping.isError ? 'not connected' : 'ps_ping ok'}
-        </span>
-        {#if engine.pingMs !== null}<span class="text-xs text-brand-light">{engine.pingMs} ms</span
-          >{/if}
+<ol class="mt-6 max-w-3xl space-y-3" data-testid="getting-started">
+  {#each steps as s (s.id)}
+    <li
+      data-testid="step-{s.id}"
+      data-state={s.state}
+      class="flex items-center justify-between gap-4 rounded-xl border border-prompt-border bg-prompt p-4"
+    >
+      <div class="flex min-w-0 items-start gap-3">
+        <span class="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full {dot(s.state)}" aria-hidden="true"></span>
+        <div class="min-w-0">
+          <div class="text-sm font-semibold">
+            {s.title}
+            <span class="ml-1 text-xs font-medium {s.state === 'problem' ? 'text-terracotta-ink' : 'text-brand-light'}">{stateWord(s.state)}</span>
+          </div>
+          <p class="mt-0.5 text-sm {s.state === 'problem' ? 'text-terracotta-ink' : 'text-brand-light'}" data-testid="step-{s.id}-detail">{s.detail}</p>
+        </div>
       </div>
-      {#if rows.length}
-        <dl class="mt-4 grid grid-cols-2 gap-y-1 text-sm">
-          {#each rows as [k, v] (k)}
-            <dt class="text-brand-light">{k}</dt>
-            <dd class="font-medium break-words">{fmt(v)}</dd>
-          {/each}
-        </dl>
-      {:else if engine.ping.text}
-        <pre class="mt-3 max-h-48 overflow-auto text-xs whitespace-pre-wrap">{engine.ping.text}</pre>
-      {/if}
-    {/if}
-  </div>
-</section>
-
-<section class="mt-4 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="editors-modules">
-  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Editors and modules</div>
-  {#if statusError}
-    <p class="mt-3 text-sm text-terracotta-ink">{statusError}</p>
-  {:else if !status}
-    <p class="mt-3 text-sm text-brand-light">Checking...</p>
-  {:else}
-    <dl class="mt-3 grid grid-cols-2 gap-y-1 text-sm">
-      <dt class="text-brand-light">Photoshop</dt>
-      <dd class="font-medium">
-        {status.editors.photoshop.found ? 'found ' + (status.editors.photoshop.version ?? '') : 'not found'}
-      </dd>
-      <dt class="text-brand-light">GIMP</dt>
-      <dd class="font-medium" data-testid="gimp-state">
-        {status.editors.gimp.found ? 'found' : 'not found'}
-      </dd>
-      <dt class="text-brand-light">Modules</dt>
-      <dd class="font-medium" data-testid="module-state">
-        {status.modules.length
-          ? status.modules.map((m) => m.sku + ' v' + m.version).join(', ')
-          : 'none installed'}
-      </dd>
-      <dt class="text-brand-light">Engine channel</dt>
-      <dd class="font-medium">{status.channel}</dd>
-    </dl>
-    <div class="mt-4 flex items-center gap-3">
       <button
         type="button"
-        disabled={repairing}
-        onclick={runRepair}
-        class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-40"
+        data-testid="step-{s.id}-action"
+        disabled={(s.id === 'engine' && (restarting || engine.status === 'starting')) || (s.id === 'editor' && engine.status === 'starting')}
+        onclick={() => act(s.action.id)}
+        class="shrink-0 rounded-lg px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-50 {s.state === 'done'
+          ? 'border border-prompt-border bg-cream hover:bg-sage'
+          : 'bg-brand text-accent hover:bg-brand-light'}"
       >
-        {repairing ? 'Repairing...' : 'Repair'}
+        {s.action.label}
       </button>
-      <span class="text-xs text-brand-light">Re-downloads an installed module that stopped loading.</span>
-    </div>
-    {#if repair}
-      <pre
-        class="mt-3 max-h-32 overflow-auto text-xs whitespace-pre-wrap {repair.ok
-          ? ''
-          : 'text-terracotta-ink'}">{repair.text}</pre>
-    {/if}
-  {/if}
-</section>
+    </li>
+  {/each}
+</ol>
 
-<section class="mt-4 rounded-xl border border-prompt-border bg-cream">
-  <button
-    type="button"
-    onclick={() => (logOpen = !logOpen)}
-    class="flex w-full items-center justify-between px-5 py-3 text-left text-sm font-medium"
-  >
-    <span>Engine log ({engine.logs.length})</span>
-    <span class="text-brand-light">{logOpen ? 'Hide' : 'Show'}</span>
-  </button>
-  {#if logOpen}
-    <pre
-      class="max-h-64 overflow-auto border-t border-prompt-border px-5 py-3 text-xs whitespace-pre-wrap">{engine.logs.join(
-        '\n'
-      ) || '(no stderr output)'}</pre>
-  {/if}
-</section>
+<details class="group mt-8 max-w-3xl rounded-xl border border-prompt-border bg-cream" data-testid="home-details">
+  <summary class="cursor-pointer list-none px-5 py-3 text-sm font-medium">Details</summary>
+  <div class="space-y-4 border-t border-prompt-border p-5">
+    <section class="grid gap-4 md:grid-cols-2">
+      <div class="rounded-xl border border-prompt-border bg-prompt p-5">
+        <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Engine</div>
+        <div class="mt-3 flex items-center gap-2">
+          <span class="rounded-full px-3 py-1 text-sm font-medium {pill}" data-testid="engine-status">{engine.status}</span>
+          {#if engine.serverName}
+            <span class="text-sm text-brand-light">{engine.serverName} {engine.serverVersion}</span>
+          {/if}
+        </div>
+        {#if engine.error}
+          <p class="mt-3 text-sm text-terracotta-ink">{engineErrorSentence(engine.error)}</p>
+        {/if}
+        <dl class="mt-4 grid grid-cols-2 gap-y-1 text-sm">
+          <dt class="text-brand-light">Tools</dt>
+          <dd class="font-medium">{engine.status === 'ready' ? engine.toolCount : 'n/a'}</dd>
+          <dt class="text-brand-light">Initialize round trip</dt>
+          <dd class="font-medium">{engine.readyMs !== null ? engine.readyMs + ' ms' : 'n/a'}</dd>
+          <dt class="text-brand-light">Ready since app start</dt>
+          <dd class="font-medium">{engine.startupMs !== null ? engine.startupMs + ' ms' : 'n/a'}</dd>
+          <dt class="text-brand-light">Pro tools</dt>
+          <dd class="font-medium" data-testid="pro-tools">
+            {engine.status !== 'ready'
+              ? 'n/a'
+              : engine.hasTool('ps_my_mindset') || engine.hasTool('gimp_my_mindset')
+                ? 'present (mindsets' + (engine.hasTool('ps_mark_up') ? ', mark-up' : '') + ')'
+                : 'not in this build'}
+          </dd>
+          <dt class="text-brand-light">Panels</dt>
+          <dd class="font-medium" data-testid="panels-state">
+            {engine.panelsAvailable === null
+              ? engine.status === 'ready'
+                ? 'checking...'
+                : 'n/a'
+              : engine.panelsAvailable
+                ? 'available (markup panel)'
+                : 'not available'}
+          </dd>
+        </dl>
+        {#if engine.status === 'ready' && !(engine.hasTool('ps_my_mindset') || engine.hasTool('gimp_my_mindset'))}
+          <button
+            type="button"
+            onclick={() => (nav.current = 'license')}
+            class="mt-3 rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage"
+          >
+            Go to License
+          </button>
+        {/if}
+      </div>
+
+      <div class="rounded-xl border border-prompt-border bg-prompt p-5">
+        <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">{engine.editor}</div>
+        {#if !engine.ping}
+          <p class="mt-3 text-sm text-brand-light">
+            {engine.status === 'starting' ? 'Starting the engine...' : 'Not checked yet.'}
+          </p>
+        {:else}
+          <div class="mt-3 flex items-center gap-2">
+            <span
+              class="rounded-full px-3 py-1 text-sm font-medium {engine.ping.isError
+                ? 'bg-terracotta/20 text-terracotta-ink'
+                : 'bg-sage text-brand'}"
+              data-testid="ping-state"
+            >
+              {engine.ping.isError ? 'not connected' : 'connected'}
+            </span>
+            {#if engine.pingMs !== null}<span class="text-xs text-brand-light">{engine.pingMs} ms</span
+              >{/if}
+          </div>
+          {#if rows.length}
+            <dl class="mt-4 grid grid-cols-2 gap-y-1 text-sm">
+              {#each rows as [k, v] (k)}
+                <dt class="text-brand-light">{k}</dt>
+                <dd class="font-medium break-words">{fmt(v)}</dd>
+              {/each}
+            </dl>
+          {:else if engine.ping.text}
+            <pre class="mt-3 max-h-48 overflow-auto text-xs whitespace-pre-wrap">{engine.ping.text}</pre>
+          {/if}
+        {/if}
+      </div>
+    </section>
+
+    <section class="rounded-xl border border-prompt-border bg-prompt p-5" data-testid="editors-modules">
+      <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Editors and modules</div>
+      {#if statusError}
+        <p class="mt-3 text-sm text-terracotta-ink">Could not read the setup details: {statusError}</p>
+        <button
+          type="button"
+          onclick={() => void loadStatus()}
+          class="mt-2 rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage"
+        >
+          Try again
+        </button>
+      {:else if !status}
+        <p class="mt-3 text-sm text-brand-light">Checking...</p>
+      {:else}
+        <dl class="mt-3 grid grid-cols-2 gap-y-1 text-sm">
+          <dt class="text-brand-light">Photoshop</dt>
+          <dd class="font-medium">
+            {status.editors.photoshop.found ? 'found ' + (status.editors.photoshop.version ?? '') : 'not found'}
+          </dd>
+          <dt class="text-brand-light">GIMP</dt>
+          <dd class="font-medium" data-testid="gimp-state">
+            {status.editors.gimp.found ? 'found' : 'not found'}
+          </dd>
+          <dt class="text-brand-light">Modules</dt>
+          <dd class="font-medium" data-testid="module-state">
+            {status.modules.length
+              ? status.modules.map((m) => m.sku + ' v' + m.version).join(', ')
+              : 'none installed'}
+          </dd>
+          <dt class="text-brand-light">Engine channel</dt>
+          <dd class="font-medium">{status.channel}</dd>
+        </dl>
+        <div class="mt-4 flex items-center gap-3">
+          <button
+            type="button"
+            disabled={repairing}
+            onclick={runRepair}
+            class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-40"
+          >
+            {repairing ? 'Repairing...' : 'Repair'}
+          </button>
+          <span class="text-xs text-brand-light">Re-downloads an installed module that stopped loading.</span>
+        </div>
+        {#if repair}
+          <pre
+            class="mt-3 max-h-32 overflow-auto text-xs whitespace-pre-wrap {repair.ok
+              ? ''
+              : 'text-terracotta-ink'}">{repair.text}</pre>
+        {/if}
+      {/if}
+    </section>
+
+    <section class="rounded-xl border border-prompt-border bg-prompt">
+      <button
+        type="button"
+        onclick={() => (logOpen = !logOpen)}
+        class="flex w-full items-center justify-between px-5 py-3 text-left text-sm font-medium"
+      >
+        <span>Engine log ({engine.logs.length})</span>
+        <span class="text-brand-light">{logOpen ? 'Hide' : 'Show'}</span>
+      </button>
+      {#if logOpen}
+        <pre
+          class="max-h-64 overflow-auto border-t border-prompt-border px-5 py-3 text-xs whitespace-pre-wrap">{engine.logs.join(
+            '\n'
+          ) || '(no stderr output)'}</pre>
+      {/if}
+    </section>
+  </div>
+</details>

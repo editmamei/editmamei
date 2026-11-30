@@ -62,6 +62,10 @@ export interface SettingsFile {
 
 export const launcherPath = () => invoke<string>('launcher_path');
 
+/** Already pointing at this app's launcher (a launcher entry at another path is stale). */
+export const isCurrentClient = (c: ClientReport, launcher: string): boolean =>
+  c.entry === 'desktop-launcher' && (c.command ?? '').trim().toLowerCase() === launcher.trim().toLowerCase();
+
 /** Parse the JSON a CLI command printed, or throw with what it said on stderr. */
 export function parseJsonOutput<T>(out: CliOutput): T {
   if (out.code !== 0) {
@@ -109,10 +113,10 @@ export const deactivateLicense = () => invoke<CliOutput>('deactivate');
 
 export const entryLabels: Record<EntryState, string> = {
   none: 'Not set up',
-  npx: 'Engine via npx',
-  'node-path': 'Engine via node',
+  npx: 'Set up directly, updates separately',
+  'node-path': 'Set up directly, updates separately',
   'desktop-launcher': 'Using Editmamei Desktop',
-  other: 'Custom setup'
+  other: 'Set up by hand'
 };
 
 export const EXTENSION_RUNNING = 'claude_running';

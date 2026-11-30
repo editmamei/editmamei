@@ -131,6 +131,11 @@ class EngineSession {
     return this.toolNames.includes(name);
   }
 
+  /** The editor the engine drives: GIMP only when it has GIMP tools and no Photoshop ones. */
+  get editor(): 'Photoshop' | 'GIMP' {
+    return !this.hasTool('ps_ping') && this.hasTool('gimp_ping') ? 'GIMP' : 'Photoshop';
+  }
+
   /** Asks the engine which panels it serves (resources/list); a build without panels has none. */
   async checkPanels(): Promise<void> {
     if (!this.client) return;
@@ -180,7 +185,7 @@ class EngineSession {
     if (!this.client) return;
     const t0 = performance.now();
     try {
-      const res = await this.client.callTool({ name: 'ps_ping', arguments: {} });
+      const res = await this.client.callTool({ name: this.editor === 'GIMP' ? 'gimp_ping' : 'ps_ping', arguments: {} });
       const content = Array.isArray(res.content) ? res.content : [];
       const text = content
         .map((c) => (c.type === 'text' ? c.text : ''))

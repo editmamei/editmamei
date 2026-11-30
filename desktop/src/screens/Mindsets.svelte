@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
+  import { nav } from '../lib/nav.svelte';
+  import { engineErrorSentence, SPEC_LABELS } from '../lib/guidance';
   import {
     castFrom,
     formProblems,
@@ -55,6 +57,30 @@
   /** An imported mindset whose name is taken, while the user is asked. */
   let importing = $state<Extract<ImportPlan, { slug: string }> | null>(null);
 
+  /** The form as it was when it opened, to tell whether the person changed anything. */
+  let formStart = '';
+  /** What the person asked for while a form with changes was open: it runs if they agree to discard. */
+  let pendingDiscard = $state<(() => void) | null>(null);
+  const dirty = $derived(form !== null && JSON.stringify($state.snapshot(form)) !== formStart);
+
+  function openForm(next: Form) {
+    form = next;
+    formStart = JSON.stringify($state.snapshot(next));
+  }
+
+  /** Runs `action`, after asking first when it would throw away an unsaved form. */
+  function unlessDirty(action: () => void) {
+    if (dirty) pendingDiscard = action;
+    else action();
+  }
+
+  function discardNow() {
+    const action = pendingDiscard;
+    pendingDiscard = null;
+    form = null;
+    action?.();
+  }
+
   const cast = $derived(castFrom(questions));
   const castName = (id: string | null) => cast.find((c) => c.id === id)?.name ?? id ?? '';
 
@@ -74,8 +100,9 @@
     loading = true;
     error = '';
     try {
-      await engine.connect();
-      if (engine.status !== 'ready') throw new Error(engine.error || 'The engine did not start.');
+      await engine.ready().catch(() => {
+        throw new Error(engineErrorSentence(engine.error));
+      });
       if (!tool) return;
       const q = await call({ op: 'questions' });
       questions = (q.data?.questions ?? []) as BuilderQuestion[];
@@ -95,7 +122,7 @@
     notice = '';
     problems = [];
     base = undefined;
-    form = newForm(questions, null);
+    openForm(newForm(questions, null));
   }
 
   async function tune(id: string) {
@@ -106,7 +133,7 @@
     try {
       const out = await call({ op: 'questions', from: id });
       base = (out.data?.answers ?? {}) as Record<string, unknown>;
-      form = newForm(questions, id, base);
+      openForm(newForm(questions, id, base));
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -127,7 +154,7 @@
         method: ((out.data?.method ?? []) as string[]).map(String),
         words: ['creed', 'looks_for', 'never', 'finished_when', 'voice']
           .filter((k) => typeof spec[k] === 'string')
-          .map((k) => `${k}: ${spec[k]}`)
+          .map((k) => `${SPEC_LABELS[k] ?? k}: ${spec[k]}`)
       };
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -284,13 +311,34 @@
   <p class="mt-6 text-sm text-brand-light" data-testid="mindsets-loading">Loading...</p>
 {:else if !tool}
   <div class="mt-6 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="mindsets-need-pro">
-    <p class="text-sm">
-      {error || 'Mindsets need the Pro build of Editmamei. This engine does not include them.'}
-    </p>
+    {#if error}
+      <p class="text-sm text-terracotta-ink" data-testid="mindsets-error">{error}</p>
+      <button
+        type="button"
+        data-testid="mindsets-retry"
+        onclick={() => void load()}
+        class="mt-3 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light"
+      >
+        Try again
+      </button>
+    {:else}
+      <p class="text-sm">Mindsets are part of Editmamei Pro. Add your license, and they appear here.</p>
+      <button
+        type="button"
+        data-testid="mindsets-go-license"
+        onclick={() => (nav.current = 'license')}
+        class="mt-3 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light"
+      >
+        Go to License
+      </button>
+    {/if}
   </div>
 {:else}
   {#if error}
-    <p class="mt-4 text-sm text-terracotta-ink" data-testid="mindsets-error">{error}</p>
+    <p class="mt-4 text-sm text-terracotta-ink" data-testid="mindsets-error">
+      {error}
+      <button type="button" data-testid="mindsets-retry" onclick={() => void load()} class="ml-2 font-semibold underline">Try again</button>
+    </p>
   {/if}
   {#if notice}
     <p class="mt-4 text-sm font-medium" data-testid="mindsets-notice">{notice}</p>
@@ -333,7 +381,7 @@
           {#each mine as m (m.slug)}
             <li class="rounded-xl border border-prompt-border bg-prompt p-3" data-testid="mine-{m.slug}">
               <div class="flex items-center justify-between gap-2">
-                <button type="button" class="text-left text-sm font-semibold hover:underline" onclick={() => show(m.slug)}>
+                <button type="button" class="text-left text-sm font-semibold hover:underline" onclick={() => unlessDirty(() => void show(m.slug))}>
                   {m.slug}
                 </button>
                 {#if m.is_default}<span class="rounded-full bg-sage px-2 py-0.5 text-[10px] font-medium">default</span>{/if}
@@ -348,9 +396,10 @@
                     type="button"
                     class="rounded bg-terracotta-ink px-2 py-1 font-semibold text-white"
                     data-testid="confirm-delete-{m.slug}"
+                    disabled={busy}
                     onclick={() => remove(m.slug)}>Delete</button
                   >
-                  <button type="button" class="rounded border border-prompt-border px-2 py-1" onclick={() => (confirming = null)}
+                  <button type="button" class="rounded border border-prompt-border px-2 py-1" disabled={busy} onclick={() => (confirming = null)}
                     >Keep</button
                   >
                 </div>
@@ -391,7 +440,7 @@
                 disabled={busy || mine.length >= maxMindsets}
                 data-testid="tune-{c.id}"
                 class="mt-2 rounded-lg border border-prompt-border bg-cream px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-50"
-                onclick={() => tune(c.id)}>Tune it</button
+                onclick={() => unlessDirty(() => void tune(c.id))}>Tune it</button
               >
             </li>
           {/each}
@@ -447,6 +496,7 @@
                       type="button"
                       title={o.label}
                       data-testid="opt-{q.key}-{o.value}"
+                      aria-pressed={picked.includes(o.value)}
                       class={chip(picked.includes(o.value))}
                       onclick={() => (form!.answers[q.key] = toggleMany(picked, o.value, q.max))}
                     >
@@ -460,6 +510,7 @@
                     <button
                       type="button"
                       data-testid="opt-{q.key}-keep"
+                      aria-pressed={form.answers[q.key] === ''}
                       class={chip(form.answers[q.key] === '')}
                       onclick={() => (form!.answers[q.key] = '')}>Keep as is</button
                     >
@@ -469,6 +520,7 @@
                       type="button"
                       data-testid="opt-{q.key}-{o.value}"
                       title={o.label}
+                      aria-pressed={form.answers[q.key] === o.value}
                       class={chip(form.answers[q.key] === o.value)}
                       onclick={() => (form!.answers[q.key] = o.value)}
                     >
@@ -513,6 +565,7 @@
                 <button
                   type="button"
                   data-testid="builder-replace-yes"
+                  disabled={busy}
                   onclick={() => save(true)}
                   class="rounded-lg bg-terracotta-ink px-3 py-1.5 text-xs font-semibold text-white">Replace it</button
                 >
@@ -538,11 +591,31 @@
             </button>
             <button
               type="button"
-              onclick={() => (form = null)}
+              data-testid="builder-cancel"
+              onclick={() => unlessDirty(() => (form = null))}
               class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage"
               >Cancel</button
             >
           </div>
+          {#if pendingDiscard}
+            <div class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm" data-testid="builder-discard">
+              <p>Discard this mindset? What you entered has not been saved.</p>
+              <div class="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  data-testid="builder-discard-yes"
+                  onclick={discardNow}
+                  class="rounded-lg bg-terracotta-ink px-3 py-1.5 text-xs font-semibold text-white">Discard it</button
+                >
+                <button
+                  type="button"
+                  data-testid="builder-discard-no"
+                  onclick={() => (pendingDiscard = null)}
+                  class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold">Keep editing</button
+                >
+              </div>
+            </div>
+          {/if}
         </section>
       {:else if shown}
         <section class="rounded-xl border border-prompt-border bg-prompt p-5" data-testid="method">
