@@ -94,6 +94,24 @@
       <dd class="font-medium">{engine.readyMs !== null ? engine.readyMs + ' ms' : 'n/a'}</dd>
       <dt class="text-brand-light">Ready since app start</dt>
       <dd class="font-medium">{engine.startupMs !== null ? engine.startupMs + ' ms' : 'n/a'}</dd>
+      <dt class="text-brand-light">Pro tools</dt>
+      <dd class="font-medium" data-testid="pro-tools">
+        {engine.status !== 'ready'
+          ? 'n/a'
+          : engine.hasTool('ps_my_mindset') || engine.hasTool('gimp_my_mindset')
+            ? 'present (mindsets' + (engine.hasTool('ps_mark_up') ? ', mark-up' : '') + ')'
+            : 'not in this build'}
+      </dd>
+      <dt class="text-brand-light">Panels</dt>
+      <dd class="font-medium" data-testid="panels-state">
+        {engine.panelsAvailable === null
+          ? engine.status === 'ready'
+            ? 'checking...'
+            : 'n/a'
+          : engine.panelsAvailable
+            ? 'available (markup panel)'
+            : 'not available'}
+      </dd>
     </dl>
   </div>
 

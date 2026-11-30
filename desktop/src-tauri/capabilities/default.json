@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Main window permissions",
-  "windows": ["main"],
-  "permissions": ["core:default", "updater:default"]
+  "windows": ["main", "markup-*"],
+  "permissions": ["core:default", "core:window:allow-close", "updater:default"]
 }

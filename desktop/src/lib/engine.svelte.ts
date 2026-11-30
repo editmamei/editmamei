@@ -1,8 +1,16 @@
 import { Client } from '@modelcontextprotocol/client';
 import { LineTransport } from './transport';
 import { onEngineLog, recordTiming, tauriIO } from './tauri-io';
+import { MCP_APPS_EXTENSION, hasPanel, panelHtml } from './panel-host';
 
 export type EngineStatus = 'idle' | 'starting' | 'ready' | 'error';
+
+/** A tool call's result, flattened for the screens. */
+export interface ToolOutcome {
+  isError: boolean;
+  text: string;
+  data: Record<string, unknown> | null;
+}
 
 export interface PingResult {
   isError: boolean;
@@ -22,6 +30,9 @@ class EngineSession {
   ping = $state<PingResult | null>(null);
   pingMs = $state<number | null>(null);
   logs = $state<string[]>([]);
+  toolNames = $state<string[]>([]);
+  /** null until resources/list has been asked; then whether the markup panel is among them. */
+  panelsAvailable = $state<boolean | null>(null);
 
   private client: Client | null = null;
   private logUnsub: (() => void) | null = null;
@@ -34,7 +45,11 @@ class EngineSession {
       this.logUnsub ??= await onEngineLog((l) => {
         this.logs = [...this.logs.slice(-499), l];
       });
-      const client = new Client({ name: 'editmamei-desktop', version: '0.1.0' });
+      // The app hosts MCP Apps panels itself, so it says so (capabilities.extensions).
+      const client = new Client(
+        { name: 'editmamei-desktop', version: '0.2.0' },
+        { capabilities: { extensions: { [MCP_APPS_EXTENSION]: {} } } }
+      );
       const transport = new LineTransport(tauriIO);
       transport.onclose = () => {
         if (this.status === 'ready' || this.status === 'starting') {
@@ -52,12 +67,55 @@ class EngineSession {
       this.serverVersion = info?.version ?? '';
       const tools = await client.listTools();
       this.toolCount = tools.tools.length;
+      this.toolNames = tools.tools.map((t) => t.name);
       this.client = client;
       this.status = 'ready';
+      void this.checkPanels();
     } catch (e) {
       this.status = 'error';
       this.error = e instanceof Error ? e.message : String(e);
     }
+  }
+
+  hasTool(name: string): boolean {
+    return this.toolNames.includes(name);
+  }
+
+  /** Asks the engine which panels it serves (resources/list); a build without panels has none. */
+  async checkPanels(): Promise<void> {
+    if (!this.client) return;
+    try {
+      this.panelsAvailable = hasPanel(await this.client.listResources(), 'ui://editmamei/markup');
+    } catch {
+      this.panelsAvailable = false;
+    }
+  }
+
+  /** The HTML of a ui:// panel page (resources/read). Throws a sentence when there is none. */
+  async readPanel(uri: string): Promise<string> {
+    if (!this.client) throw new Error('The engine is not running.');
+    const html = panelHtml(await this.client.readResource({ uri }));
+    if (html === null) throw new Error('The engine served no page for this panel.');
+    return html;
+  }
+
+  /** Calls a tool and flattens the result (structured data when there is some). */
+  async callTool(name: string, args: Record<string, unknown> = {}): Promise<ToolOutcome> {
+    if (!this.client) throw new Error('The engine is not running.');
+    const res = await this.client.callTool({ name, arguments: args });
+    const content = Array.isArray(res.content) ? res.content : [];
+    const text = content
+      .map((c) => (c.type === 'text' ? c.text : ''))
+      .filter(Boolean)
+      .join('\n');
+    const data = (res.structuredContent ?? null) as Record<string, unknown> | null;
+    return { isError: !!res.isError, text, data };
+  }
+
+  /** A raw tools/call, for a panel's proxied request. */
+  async proxyCall(params: { name: string; arguments?: Record<string, unknown> }) {
+    if (!this.client) throw new Error('The engine is not running.');
+    return this.client.callTool(params);
   }
 
   async runPing(): Promise<void> {

@@ -2,6 +2,7 @@
 
 mod cli;
 mod engine;
+mod handoff;
 mod updater;
 
 use std::io::Write;
@@ -31,17 +32,28 @@ fn main() {
     let clock = AppClock(Instant::now());
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            // The frontend routes argv (e.g. `--setup`) from the event below.
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
+            // `--handoff <id>` opens the Mark up window and leaves the main window alone.
+            if handoff::handle_args(app, &argv, false) {
+                return;
             }
+            // The frontend routes argv (e.g. `--setup`) from the event below.
+            handoff::show_main(app);
             use tauri::Emitter;
             let _ = app.emit("app://second-instance", argv);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(clock)
         .manage(engine::EngineState::default())
+        .manage(handoff::Companion::default())
+        .on_window_event(|window, event| handoff::on_window_event(window, event))
+        .setup(|app| {
+            // The main window starts hidden (tauri.conf.json): a launch for a handoff keeps it that way.
+            let argv: Vec<String> = std::env::args().skip(1).collect();
+            if !handoff::handle_args(app.handle(), &argv, true) {
+                handoff::show_main(app.handle());
+            }
+            Ok(())
+        })
         .manage(updater::PendingUpdate::default())
         .invoke_handler(tauri::generate_handler![
             record_timing,
@@ -53,6 +65,8 @@ fn main() {
             cli::startup_args,
             cli::claude_desktop_running,
             cli::set_extension_enabled,
+            handoff::handoff_read,
+            handoff::handoff_respond,
             updater::update_check,
             updater::update_install
         ])

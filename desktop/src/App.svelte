@@ -5,6 +5,7 @@
   import Setup from './screens/Setup.svelte';
   import License from './screens/License.svelte';
   import Settings from './screens/Settings.svelte';
+  import Mindsets from './screens/Mindsets.svelte';
   import Placeholder from './screens/Placeholder.svelte';
   import { listen } from '@tauri-apps/api/event';
   import { screens } from './lib/nav';
@@ -38,6 +39,8 @@
       <License />
     {:else if nav.current === 'settings'}
       <Settings />
+    {:else if nav.current === 'mindsets'}
+      <Mindsets />
     {:else}
       <Placeholder title={active.label} blurb={active.blurb} />
     {/if}

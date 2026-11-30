@@ -1,6 +1,6 @@
 {
   "name": "editmamei-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Editmamei Desktop: Tauri 2 + Svelte 5 shell around the bundled Editmamei engine",
@@ -17,8 +17,10 @@
   },
   "dependencies": {
     "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/ext-apps": "2.1.0",
     "@tauri-apps/api": "2.13.0",
-    "@tauri-apps/plugin-updater": "2.14.1"
+    "@tauri-apps/plugin-updater": "2.14.1",
+    "zod": "4.2.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.2",

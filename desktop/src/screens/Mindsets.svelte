@@ -1,0 +1,418 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { engine } from '../lib/engine.svelte';
+  import {
+    castFrom,
+    formProblems,
+    newForm,
+    optionName,
+    saveArgs,
+    toggleMany,
+    type BuilderQuestion,
+    type Form
+  } from '../lib/mindsets';
+
+  interface Mine {
+    slug: string;
+    from: string | null;
+    created_at: string;
+    is_default: boolean;
+  }
+  interface Shown {
+    name: string;
+    guidance: string;
+    method: string[];
+    words: string[];
+  }
+
+  const tool = $derived(
+    engine.hasTool('ps_my_mindset') ? 'ps_my_mindset' : engine.hasTool('gimp_my_mindset') ? 'gimp_my_mindset' : null
+  );
+
+  let loading = $state(true);
+  let error = $state('');
+  let questions = $state<BuilderQuestion[]>([]);
+  let maxMindsets = $state(10);
+  let mine = $state<Mine[]>([]);
+  let unreadable = $state<string[]>([]);
+  let form = $state<Form | null>(null);
+  let base = $state<Record<string, unknown> | undefined>(undefined);
+  let problems = $state<string[]>([]);
+  let busy = $state(false);
+  let shown = $state<Shown | null>(null);
+  let confirming = $state<string | null>(null);
+  let notice = $state('');
+
+  const cast = $derived(castFrom(questions));
+  const castName = (id: string | null) => cast.find((c) => c.id === id)?.name ?? id ?? '';
+
+  async function call(args: Record<string, unknown>) {
+    const out = await engine.callTool(tool!, args);
+    if (out.isError) throw new Error(out.text || 'The engine refused that.');
+    return out;
+  }
+
+  async function loadList() {
+    const out = await call({ op: 'list' });
+    mine = (out.data?.mindsets ?? []) as Mine[];
+    unreadable = (out.data?.unreadable ?? []) as string[];
+  }
+
+  async function load() {
+    loading = true;
+    error = '';
+    try {
+      await engine.connect();
+      if (engine.status !== 'ready') throw new Error(engine.error || 'The engine did not start.');
+      if (!tool) return;
+      const q = await call({ op: 'questions' });
+      questions = (q.data?.questions ?? []) as BuilderQuestion[];
+      maxMindsets = Number(q.data?.max_mindsets ?? 10);
+      await loadList();
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      loading = false;
+    }
+  }
+
+  onMount(() => void load());
+
+  function startScratch() {
+    shown = null;
+    notice = '';
+    problems = [];
+    base = undefined;
+    form = newForm(questions, null);
+  }
+
+  async function tune(id: string) {
+    shown = null;
+    notice = '';
+    problems = [];
+    busy = true;
+    try {
+      const out = await call({ op: 'questions', from: id });
+      base = (out.data?.answers ?? {}) as Record<string, unknown>;
+      form = newForm(questions, id, base);
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function show(slug: string) {
+    form = null;
+    notice = '';
+    busy = true;
+    try {
+      const out = await call({ op: 'show', name: slug });
+      const spec = (out.data?.spec ?? {}) as Record<string, unknown>;
+      shown = {
+        name: slug,
+        guidance: String(out.data?.guidance ?? out.text),
+        method: ((out.data?.method ?? []) as string[]).map(String),
+        words: ['creed', 'looks_for', 'never', 'finished_when', 'voice']
+          .filter((k) => typeof spec[k] === 'string')
+          .map((k) => `${k}: ${spec[k]}`)
+      };
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function save() {
+    if (!form) return;
+    problems = formProblems(form, questions);
+    if (problems.length) return;
+    busy = true;
+    error = '';
+    try {
+      const out = await call(saveArgs(form, questions, base));
+      const slug = String(out.data?.saved ?? form.name.trim().toLowerCase());
+      notice = out.data?.replaced ? `Replaced "${slug}".` : `Saved "${slug}".`;
+      form = null;
+      await loadList();
+      await show(slug);
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function remove(slug: string) {
+    busy = true;
+    error = '';
+    try {
+      await call({ op: 'delete', name: slug });
+      confirming = null;
+      if (shown?.name === slug) shown = null;
+      notice = `Deleted "${slug}".`;
+      await loadList();
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  const chip = (on: boolean) =>
+    'rounded-lg border px-3 py-1.5 text-left text-sm transition-colors ' +
+    (on
+      ? 'border-brand bg-brand text-accent'
+      : 'border-prompt-border bg-cream hover:bg-sage');
+</script>
+
+<div class="flex items-center justify-between">
+  <h1 class="text-3xl font-bold tracking-tight">Mindsets</h1>
+  {#if tool && !form}
+    <button
+      type="button"
+      onclick={startScratch}
+      disabled={busy || loading || mine.length >= maxMindsets}
+      data-testid="start-scratch"
+      class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
+    >
+      Build from scratch
+    </button>
+  {/if}
+</div>
+<p class="mt-1 text-sm text-brand-light">
+  An editing style that is yours: pick how it looks, crops and finishes, or tune one of the built-in mindsets.
+  It stays on this computer.
+</p>
+
+{#if loading}
+  <p class="mt-6 text-sm text-brand-light" data-testid="mindsets-loading">Loading...</p>
+{:else if !tool}
+  <div class="mt-6 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="mindsets-need-pro">
+    <p class="text-sm">
+      {error || 'Mindsets need the Pro build of Editmamei. This engine does not include them.'}
+    </p>
+  </div>
+{:else}
+  {#if error}
+    <p class="mt-4 text-sm text-terracotta-ink" data-testid="mindsets-error">{error}</p>
+  {/if}
+  {#if notice}
+    <p class="mt-4 text-sm font-medium" data-testid="mindsets-notice">{notice}</p>
+  {/if}
+
+  <div class="mt-6 grid gap-6 lg:grid-cols-[18rem_1fr]">
+    <div class="space-y-6">
+      <section>
+        <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Yours</div>
+        {#if mine.length === 0}
+          <p class="mt-2 text-sm text-brand-light" data-testid="mine-empty">None yet.</p>
+        {/if}
+        <ul class="mt-2 space-y-2">
+          {#each mine as m (m.slug)}
+            <li class="rounded-xl border border-prompt-border bg-prompt p-3" data-testid="mine-{m.slug}">
+              <div class="flex items-center justify-between gap-2">
+                <button type="button" class="text-left text-sm font-semibold hover:underline" onclick={() => show(m.slug)}>
+                  {m.slug}
+                </button>
+                {#if m.is_default}<span class="rounded-full bg-sage px-2 py-0.5 text-[10px] font-medium">default</span>{/if}
+              </div>
+              <div class="text-xs text-brand-light">
+                {m.from ? 'tuned from ' + castName(m.from) : 'from scratch'} · {m.created_at.slice(0, 10)}
+              </div>
+              {#if confirming === m.slug}
+                <div class="mt-2 flex items-center gap-2 text-xs">
+                  <span>Delete it?</span>
+                  <button
+                    type="button"
+                    class="rounded bg-terracotta-ink px-2 py-1 font-semibold text-white"
+                    data-testid="confirm-delete-{m.slug}"
+                    onclick={() => remove(m.slug)}>Delete</button
+                  >
+                  <button type="button" class="rounded border border-prompt-border px-2 py-1" onclick={() => (confirming = null)}
+                    >Keep</button
+                  >
+                </div>
+              {:else}
+                <button
+                  type="button"
+                  class="mt-2 text-xs text-terracotta-ink hover:underline"
+                  data-testid="delete-{m.slug}"
+                  onclick={() => (confirming = m.slug)}>Delete</button
+                >
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        {#if unreadable.length}
+          <p class="mt-2 text-xs text-terracotta-ink">Not usable: {unreadable.join(', ')}</p>
+        {/if}
+      </section>
+
+      <section>
+        <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Built in</div>
+        <ul class="mt-2 space-y-2" data-testid="cast-list">
+          {#each cast as c (c.id)}
+            <li class="rounded-xl border border-prompt-border bg-prompt p-3">
+              <div class="text-sm font-semibold">{c.name}</div>
+              <div class="text-xs text-brand-light">{c.line}</div>
+              <button
+                type="button"
+                disabled={busy || mine.length >= maxMindsets}
+                data-testid="tune-{c.id}"
+                class="mt-2 rounded-lg border border-prompt-border bg-cream px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-50"
+                onclick={() => tune(c.id)}>Tune it</button
+              >
+            </li>
+          {/each}
+        </ul>
+      </section>
+    </div>
+
+    <div>
+      {#if form}
+        <section class="rounded-xl border border-prompt-border bg-prompt p-5" data-testid="builder">
+          <h2 class="text-lg font-bold">
+            {form.from ? 'Tune ' + castName(form.from) : 'Build your own'}
+          </h2>
+          {#if form.from}
+            <p class="mt-1 text-xs text-brand-light">
+              Anything you leave as it is stays as {castName(form.from)} has it.
+            </p>
+          {/if}
+
+          <label class="mt-4 block text-sm font-medium" for="mindset-name">Name</label>
+          <input
+            id="mindset-name"
+            data-testid="builder-name"
+            bind:value={form.name}
+            placeholder="street-light"
+            maxlength="40"
+            class="mt-1 w-full rounded-lg border border-prompt-border bg-white px-3 py-2 text-sm"
+          />
+
+          {#each questions as q (q.key)}
+            <div class="mt-5" data-testid="q-{q.key}">
+              <div class="text-sm font-medium">
+                {q.ask}{#if q.optional}<span class="ml-1 text-xs text-brand-light">(optional)</span>{/if}
+              </div>
+              {#if q.kind === 'words'}
+                <textarea
+                  rows="2"
+                  maxlength={q.max}
+                  bind:value={form.answers[q.key] as string}
+                  class="mt-1 w-full rounded-lg border border-prompt-border bg-white px-3 py-2 text-sm"
+                ></textarea>
+                <div class="text-right text-xs text-brand-light">
+                  {String(form.answers[q.key] ?? '').length} / {q.max}
+                </div>
+              {:else if q.kind === 'many'}
+                {@const picked = (form.answers[q.key] ?? []) as string[]}
+                <div class="mt-1 text-xs text-brand-light">
+                  Up to {q.max}; the first is where it starts. Picked {picked.length}.
+                </div>
+                <div class="mt-2 flex max-h-56 flex-wrap gap-2 overflow-y-auto">
+                  {#each q.options ?? [] as o (o.value)}
+                    <button
+                      type="button"
+                      title={o.label}
+                      data-testid="opt-{q.key}-{o.value}"
+                      class={chip(picked.includes(o.value))}
+                      onclick={() => (form!.answers[q.key] = toggleMany(picked, o.value, q.max))}
+                    >
+                      {optionName(o)}
+                    </button>
+                  {/each}
+                </div>
+              {:else if (q.options ?? []).length <= 4}
+                <div class="mt-2 flex flex-wrap gap-2">
+                  {#if form.from}
+                    <button
+                      type="button"
+                      data-testid="opt-{q.key}-keep"
+                      class={chip(form.answers[q.key] === '')}
+                      onclick={() => (form!.answers[q.key] = '')}>Keep as is</button
+                    >
+                  {/if}
+                  {#each q.options ?? [] as o (o.value)}
+                    <button
+                      type="button"
+                      data-testid="opt-{q.key}-{o.value}"
+                      class={chip(form.answers[q.key] === o.value)}
+                      onclick={() => (form!.answers[q.key] = o.value)}
+                    >
+                      {o.label}
+                    </button>
+                  {/each}
+                </div>
+              {:else}
+                <select
+                  bind:value={form.answers[q.key] as string}
+                  data-testid="sel-{q.key}"
+                  class="mt-1 w-full rounded-lg border border-prompt-border bg-white px-3 py-2 text-sm"
+                >
+                  <option value="">{form.from ? 'Keep as is' : 'Choose...'}</option>
+                  {#each q.options ?? [] as o (o.value)}
+                    <option value={o.value}>{o.label}</option>
+                  {/each}
+                </select>
+              {/if}
+            </div>
+          {/each}
+
+          <label class="mt-5 flex items-center gap-2 text-sm">
+            <input type="checkbox" bind:checked={form.isDefault} data-testid="builder-default" />
+            Use it for an open-ended request (my default)
+          </label>
+
+          {#if problems.length}
+            <ul class="mt-4 list-disc pl-5 text-sm text-terracotta-ink" data-testid="builder-problems">
+              {#each problems as p (p)}<li>{p}</li>{/each}
+            </ul>
+          {/if}
+
+          <div class="mt-5 flex gap-3">
+            <button
+              type="button"
+              onclick={save}
+              disabled={busy}
+              data-testid="builder-save"
+              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
+            >
+              {busy ? 'Saving...' : 'Save'}
+            </button>
+            <button
+              type="button"
+              onclick={() => (form = null)}
+              class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage"
+              >Cancel</button
+            >
+          </div>
+        </section>
+      {:else if shown}
+        <section class="rounded-xl border border-prompt-border bg-prompt p-5" data-testid="method">
+          <h2 class="text-lg font-bold">{shown.name}</h2>
+          <pre class="mt-3 text-sm whitespace-pre-wrap" data-testid="method-text">{shown.guidance}</pre>
+          {#if shown.method.length}
+            <div class="mt-4 text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Its method</div>
+            <ol class="mt-2 flex flex-wrap gap-2" data-testid="method-steps">
+              {#each shown.method as step, i (i)}
+                <li class="rounded-full bg-sage px-3 py-1 text-xs font-medium">{i + 1}. {step}</li>
+              {/each}
+            </ol>
+          {/if}
+          {#if shown.words.length}
+            <ul class="mt-4 space-y-1 text-sm">
+              {#each shown.words as w (w)}<li>{w}</li>{/each}
+            </ul>
+          {/if}
+        </section>
+      {:else}
+        <p class="text-sm text-brand-light">
+          Pick one of yours to see its method, tune a built-in mindset, or build one from scratch.
+        </p>
+      {/if}
+    </div>
+  </div>
+{/if}

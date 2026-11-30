@@ -58,6 +58,10 @@ It stages the engine, runs `tauri build` with the signing key, copies the NSIS i
 `<dir>/latest.json` (`version`, `notes`, `pub_date`, `platforms.windows-x86_64.{signature,url}`). Nothing is uploaded.
 Serve `<dir>` with any static server bound to 127.0.0.1 to test installs and updates locally.
 
+`stage-engine.mjs` and `release-local.mjs` take `--engine-source <dir>` (default: this repo's root) to stage `dist/` and the production
+`node_modules` from another built tree. This is a local prototype shortcut (for example an engine built with a downloaded module compiled
+in); the shipped app bundles the public engine and the module it downloads.
+
 ## Engine CLI used by the app
 
 The app never reads AI-app configs itself. It runs `editmamei-engine.exe <args>` once per call (`engine_cli`):
@@ -114,6 +118,23 @@ Timings are appended to `%LOCALAPPDATA%\com.editmamei.desktop\timings.log` (`lab
 | Tools listed | 97 |
 
 Direct launcher test: piping `initialize` + `tools/list` into the installed `editmamei-engine.exe` returned valid responses and exit code 0 when stdin closed.
+
+## Panels, the Mark up window and mindsets (D2b)
+
+- `lib/PanelHost.svelte` hosts one MCP Apps panel (a `ui://` page from `resources/read`) in an iframe with `sandbox="allow-scripts"` (opaque origin) and a
+  tight CSP (`lib/panel-host.ts`: no network, frames or forms). It speaks the host side of the protocol with `@modelcontextprotocol/ext-apps` (`AppBridge`,
+  pinned to 2.1.0), delivers the tool input and result, proxies the panel's `tools/call` to a callback, and reports `updateModelContext` / `ui/message`
+  through callbacks. It is generic: the Mark up window uses it, and so will the chat.
+- Mark up window: `editmamei-desktop.exe --handoff <id>` (at startup, or forwarded to the running instance) opens a separate window (`index.html?handoff=<id>`)
+  for `~/.editmamei/handoff/<id>/request.json`. The window runs its own engine child (engines are keyed by window label), reads the panel named in the
+  request, and feeds it `request.tool_result`. The panel's model context (Done) becomes `response.json` with status `done`; Cancel, or closing the
+  window, writes `cancelled`. A launch that only exists for a handoff leaves the main window hidden and exits when the last Mark up window closes.
+- Rust commands `handoff_read(id)` and `handoff_respond(id, status, content)` (`src-tauri/src/handoff.rs`): the id must be a UUID, paths are built from
+  `~/.editmamei/handoff/<id>/` only, requests over 16 MB and answers over 8 MB are refused, only text and PNG/JPEG blocks are written, the file is written
+  atomically and the first answer wins.
+- Mindsets screen: the built-in list and the user's own mindsets through `ps_my_mindset` (or `gimp_my_mindset`); a builder (from scratch, or tuning a
+  built-in) rendered from the engine's `questions` payload. An engine without those tools shows that mindsets need the Pro build. Home shows whether panels
+  are available (`resources/list` names the markup panel).
 
 ## Notes
 
