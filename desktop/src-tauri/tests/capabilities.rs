@@ -62,6 +62,13 @@ fn markup_windows_cannot_reach_the_main_windows_commands() {
         "allow-repair",
         "allow-set-extension-enabled",
         "allow-update-install",
+        "allow-connect-status",
+        "allow-connect-link",
+        "allow-connect-unlink",
+        "allow-connect-http",
+        "allow-connect-download",
+        "allow-mindset-export-file",
+        "allow-mindset-import-file",
     ] {
         assert!(
             !granted.contains(forbidden),
@@ -77,4 +84,33 @@ fn the_main_window_has_no_handoff_commands() {
     let granted = permissions(&main);
     assert!(!granted.contains("allow-handoff-read") && !granted.contains("allow-handoff-respond"));
     assert!(granted.contains("allow-ai-set-allow-remote"));
+}
+
+/// Dialogs, the browser opener, files and raw network access are used from Rust only: no window is granted
+/// a plugin permission for them (the app's own commands are the whole surface).
+#[test]
+fn no_window_is_granted_dialog_opener_file_or_network_plugins() {
+    for name in ["default.json", "markup.json"] {
+        for p in permissions(&load(name)) {
+            for prefix in ["dialog:", "opener:", "fs:", "shell:", "http:", "process:", "os:"] {
+                assert!(!p.starts_with(prefix), "{name} grants {p}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_main_window_has_the_connect_and_mindset_file_commands_and_nothing_generic() {
+    let granted = permissions(&load("default.json"));
+    for p in [
+        "allow-connect-status",
+        "allow-connect-link",
+        "allow-connect-unlink",
+        "allow-connect-http",
+        "allow-connect-download",
+        "allow-mindset-export-file",
+        "allow-mindset-import-file",
+    ] {
+        assert!(granted.contains(p), "main window lacks {p}");
+    }
 }

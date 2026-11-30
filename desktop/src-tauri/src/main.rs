@@ -2,8 +2,10 @@
 
 mod ai;
 mod cli;
+mod connect;
 mod engine;
 mod handoff;
+mod mindset_file;
 mod updater;
 
 use std::io::Write;
@@ -46,6 +48,7 @@ fn main() {
         .manage(clock)
         .manage(engine::EngineState::default())
         .manage(ai::AiState::default())
+        .manage(connect::ConnectState::default())
         .manage(handoff::Companion::default())
         .on_window_event(handoff::on_window_event)
         .setup(|app| {
@@ -85,6 +88,13 @@ fn main() {
             ai::anthropic_key_clear,
             ai::anthropic_key_is_set,
             ai::anthropic_chat,
+            connect::connect_status,
+            connect::connect_link,
+            connect::connect_unlink,
+            connect::connect_http,
+            connect::connect_download,
+            mindset_file::mindset_export_file,
+            mindset_file::mindset_import_file,
             updater::update_check,
             updater::update_install
         ])

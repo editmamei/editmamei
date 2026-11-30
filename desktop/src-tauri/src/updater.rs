@@ -22,10 +22,7 @@ pub struct UpdateInfo {
 }
 
 fn is_loopback(url: &Url) -> bool {
-    match url.host_str() {
-        Some("localhost") | Some("127.0.0.1") | Some("[::1]") | Some("::1") => true,
-        _ => false,
-    }
+    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]" | "::1"))
 }
 
 /// The runtime endpoint override, validated. `Ok(None)` when the variable is unset or empty.

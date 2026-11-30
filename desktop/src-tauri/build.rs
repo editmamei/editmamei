@@ -28,6 +28,13 @@ const APP_COMMANDS: &[&str] = &[
     "anthropic_key_clear",
     "anthropic_key_is_set",
     "anthropic_chat",
+    "connect_status",
+    "connect_link",
+    "connect_unlink",
+    "connect_http",
+    "connect_download",
+    "mindset_export_file",
+    "mindset_import_file",
     "update_check",
     "update_install",
 ];

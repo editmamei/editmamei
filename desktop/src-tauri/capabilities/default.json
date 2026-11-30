@@ -30,6 +30,13 @@
     "allow-anthropic-key-clear",
     "allow-anthropic-key-is-set",
     "allow-anthropic-chat",
+    "allow-connect-status",
+    "allow-connect-link",
+    "allow-connect-unlink",
+    "allow-connect-http",
+    "allow-connect-download",
+    "allow-mindset-export-file",
+    "allow-mindset-import-file",
     "allow-update-check",
     "allow-update-install"
   ]
