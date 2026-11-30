@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { FetchLike } from '@modelcontextprotocol/client';
-import pkg from '../../package.json';
+import { version } from '../../package.json';
 
 export const CONNECT_ORIGIN = 'https://connect.editmamei.com';
 export const CONNECT_MCP_URL = `${CONNECT_ORIGIN}/mcp`;
@@ -144,7 +144,7 @@ export function sizeLabel(bytes: number): string {
 /** Asks Connect for the person's photos (`my_photos`: free, read-only) through a short MCP session. */
 export async function listConnectPhotos(call: Invoke = invoke as Invoke): Promise<PhotoLists> {
   const transport = new StreamableHTTPClientTransport(new URL(CONNECT_MCP_URL), { fetch: makeConnectFetch(call) });
-  const client = new Client({ name: 'editmamei-desktop', version: pkg.version }, { capabilities: {} });
+  const client = new Client({ name: 'editmamei-desktop', version }, { capabilities: {} });
   try {
     await client.connect(transport);
     const res = await client.callTool({ name: 'my_photos', arguments: {} });

@@ -48,7 +48,8 @@ const FORWARD_REQUEST_HEADERS: &[&str] = &[
     "last-event-id",
 ];
 /// Response headers handed back to the window.
-const RETURN_RESPONSE_HEADERS: &[&str] = &["content-type", "mcp-session-id", "mcp-protocol-version"];
+const RETURN_RESPONSE_HEADERS: &[&str] =
+    &["content-type", "mcp-session-id", "mcp-protocol-version"];
 
 const MAX_REQUEST_BODY: usize = 1_000_000;
 const MAX_RESPONSE_BODY: usize = 16_000_000;
@@ -62,7 +63,8 @@ const DOWNLOAD_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tif
 
 const SIGNED_OUT: &str =
     "Your Editmamei Connect sign-in has ended. Link your account again on the Account screen.";
-const NOT_LINKED: &str = "Editmamei Connect is not linked. Link your account on the Account screen.";
+const NOT_LINKED: &str =
+    "Editmamei Connect is not linked. Link your account on the Account screen.";
 
 // ---------------------------------------------------------------------------------------------
 // Where the server is
@@ -78,9 +80,10 @@ impl Endpoints {
     pub fn live() -> Self {
         #[cfg(debug_assertions)]
         if let Ok(v) = std::env::var("EDITMAMEI_CONNECT_URL")
-            && let Ok(e) = Self::new(&v) {
-                return e;
-            }
+            && let Ok(e) = Self::new(&v)
+        {
+            return e;
+        }
         Self::new(LIVE_BASE).expect("the live address is valid")
     }
 
@@ -167,7 +170,10 @@ impl KeyringStore {
         let account = if endpoints.is_live() {
             KEY_ACCOUNT.to_string()
         } else {
-            format!("{KEY_ACCOUNT}@{}", endpoints.base.origin().ascii_serialization())
+            format!(
+                "{KEY_ACCOUNT}@{}",
+                endpoints.base.origin().ascii_serialization()
+            )
         };
         Self { account }
     }
@@ -213,7 +219,8 @@ fn now_secs() -> u64 {
 
 fn random_b64(bytes: usize) -> Result<String, String> {
     let mut buf = vec![0u8; bytes];
-    getrandom::fill(&mut buf).map_err(|_| "The system could not make a random value.".to_string())?;
+    getrandom::fill(&mut buf)
+        .map_err(|_| "The system could not make a random value.".to_string())?;
     Ok(URL_SAFE_NO_PAD.encode(buf))
 }
 
@@ -277,9 +284,10 @@ pub fn parse_request_head(head: &str) -> Option<CallbackRequest> {
     let mut host = None;
     for l in lines {
         if let Some((k, v)) = l.split_once(':')
-            && k.eq_ignore_ascii_case("host") {
-                host = Some(v.trim().to_string());
-            }
+            && k.eq_ignore_ascii_case("host")
+        {
+            host = Some(v.trim().to_string());
+        }
     }
     Some(CallbackRequest {
         method,
@@ -313,9 +321,10 @@ pub fn judge_callback(req: &CallbackRequest, port: u16, state: &str) -> Callback
     }
     // A page on the web cannot make the browser send this Host for another name (DNS rebinding).
     if let Some(h) = &req.host
-        && h != &format!("127.0.0.1:{port}") {
-            return CallbackVerdict::Ignore(400);
-        }
+        && h != &format!("127.0.0.1:{port}")
+    {
+        return CallbackVerdict::Ignore(400);
+    }
     match req.query.get("state") {
         Some(s) if same_secret(s, state) => {}
         _ => return CallbackVerdict::BadState,
@@ -422,7 +431,11 @@ async fn wait_for_callback(
             CallbackVerdict::BadState => respond(&mut stream, 400, PAGE_BAD).await,
             CallbackVerdict::Denied(why) => {
                 respond(&mut stream, 200, PAGE_DENIED).await;
-                let why = if why.is_empty() { "access_denied".to_string() } else { why };
+                let why = if why.is_empty() {
+                    "access_denied".to_string()
+                } else {
+                    why
+                };
                 return Err(CallbackFailure::Other(format!(
                     "Editmamei Connect ended the sign-in ({why})."
                 )));
@@ -465,7 +478,11 @@ fn check_message(v: &Value) -> Result<(), String> {
         },
         Some(_) => Err("That request is not a valid MCP message.".into()),
         // A reply to something the server asked.
-        None if obj.contains_key("id") && (obj.contains_key("result") || obj.contains_key("error")) => Ok(()),
+        None if obj.contains_key("id")
+            && (obj.contains_key("result") || obj.contains_key("error")) =>
+        {
+            Ok(())
+        }
         None => Err("That request is not a valid MCP message.".into()),
     }
 }
@@ -493,7 +510,8 @@ pub fn check_request(mcp: &Url, method: &str, url: &str, body: Option<&str>) -> 
     if body.len() > MAX_REQUEST_BODY {
         return Err("That request is too large.".into());
     }
-    let v: Value = serde_json::from_str(body).map_err(|_| "The request body is not JSON.".to_string())?;
+    let v: Value =
+        serde_json::from_str(body).map_err(|_| "The request body is not JSON.".to_string())?;
     match &v {
         Value::Array(items) if !items.is_empty() && items.len() <= 100 => {
             items.iter().try_for_each(check_message)
@@ -515,23 +533,34 @@ pub fn check_download_url(endpoints: &Endpoints, raw: &str) -> Result<Url, Strin
         return Err(bad());
     }
     let mut segs = url.path().split('/');
-    let (Some(""), Some("files"), Some(token), Some(name), None) =
-        (segs.next(), segs.next(), segs.next(), segs.next(), segs.next())
-    else {
+    let (Some(""), Some("files"), Some(token), Some(name), None) = (
+        segs.next(),
+        segs.next(),
+        segs.next(),
+        segs.next(),
+        segs.next(),
+    ) else {
         return Err(bad());
     };
-    let hex_ok = token.len() == 32 && token.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let hex_ok = token.len() == 32
+        && token
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     let name_ok = (1..=91).contains(&name.len())
         && name.as_bytes()[0].is_ascii_alphanumeric()
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-    if hex_ok && name_ok { Ok(url) } else { Err(bad()) }
+    if hex_ok && name_ok {
+        Ok(url)
+    } else {
+        Err(bad())
+    }
 }
 
 const RESERVED_NAMES: &[&str] = &[
-    "con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    "con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
+    "com8", "com9", "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
 /// A safe local file name from a name the server gave: plain characters only, no leading dot, no
@@ -540,9 +569,18 @@ pub fn sanitize_file_name(raw: &str) -> Result<String, String> {
     let last = raw.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = last
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
-    let cleaned = cleaned.trim_start_matches('.').trim_end_matches(['.', ' ']).to_string();
+    let cleaned = cleaned
+        .trim_start_matches('.')
+        .trim_end_matches(['.', ' '])
+        .to_string();
     let (stem, ext) = match cleaned.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() => (s.to_string(), e.to_ascii_lowercase()),
         _ => return Err("That photo has no usable file type.".into()),
@@ -550,7 +588,10 @@ pub fn sanitize_file_name(raw: &str) -> Result<String, String> {
     if !DOWNLOAD_EXTENSIONS.contains(&ext.as_str()) {
         return Err("That file type is not one Editmamei Connect exports.".into());
     }
-    let stem: String = stem.chars().take(100usize.saturating_sub(ext.len() + 1)).collect();
+    let stem: String = stem
+        .chars()
+        .take(100usize.saturating_sub(ext.len() + 1))
+        .collect();
     // Windows treats `CON.anything` as the device: the part before the first dot is what counts.
     let (first, rest) = match stem.split_once('.') {
         Some((f, r)) => (f.to_string(), Some(r.to_string())),
@@ -569,12 +610,21 @@ pub fn sanitize_file_name(raw: &str) -> Result<String, String> {
 
 /// Creates the file under `dir` without ever replacing one: `name.ext`, then `name-1.ext`, `name-2.ext`...
 fn create_new_file(dir: &Path, name: &str) -> Result<(std::fs::File, PathBuf), String> {
-    std::fs::create_dir_all(dir).map_err(|_| "The downloads folder could not be made.".to_string())?;
+    std::fs::create_dir_all(dir)
+        .map_err(|_| "The downloads folder could not be made.".to_string())?;
     let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
     for n in 0..200 {
-        let file = if n == 0 { name.to_string() } else { format!("{stem}-{n}.{ext}") };
+        let file = if n == 0 {
+            name.to_string()
+        } else {
+            format!("{stem}-{n}.{ext}")
+        };
         let path = dir.join(&file);
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
             Ok(f) => return Ok((f, path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(_) => return Err("The photo could not be saved.".into()),
@@ -651,9 +701,18 @@ impl Default for ConnectState {
 
 fn status_of(store: &dyn Store, notice: Option<String>) -> Status {
     match store.load() {
-        Ok(Some(s)) if s.has_tokens() => Status { linked: true, message: None },
-        Ok(_) => Status { linked: false, message: notice },
-        Err(e) => Status { linked: false, message: Some(e) },
+        Ok(Some(s)) if s.has_tokens() => Status {
+            linked: true,
+            message: None,
+        },
+        Ok(_) => Status {
+            linked: false,
+            message: notice,
+        },
+        Err(e) => Status {
+            linked: false,
+            message: Some(e),
+        },
     }
 }
 
@@ -700,6 +759,15 @@ impl ConnectState {
         }
     }
 
+    /// Keeps a newly registered client id as soon as the server has accepted it, so a sign-in that is cancelled or
+    /// abandoned still reuses it next time instead of registering yet another client. Existing tokens are untouched.
+    async fn keep_client_id(&self, client_id: &str) {
+        let _turn = self.refresh_lock.lock().await;
+        let mut s = self.store.load().ok().flatten().unwrap_or_default();
+        s.client_id = Some(client_id.to_string());
+        let _ = self.store.save(&s);
+    }
+
     /// Whether the server takes the authorization request (a client it does not know is answered 400).
     async fn authorize_accepted(&self, url: &Url) -> Result<bool, String> {
         let res = self
@@ -735,26 +803,45 @@ impl ConnectState {
         let bad = || "Editmamei Connect's sign-in details are not as expected.".to_string();
         let mcp = self.endpoints.mcp();
         let resource = self
-            .get_json(&self.endpoints.at("/.well-known/oauth-protected-resource/mcp"))
+            .get_json(
+                &self
+                    .endpoints
+                    .at("/.well-known/oauth-protected-resource/mcp"),
+            )
             .await?;
-        if resource.get("resource").and_then(Value::as_str).and_then(|r| r.parse::<Url>().ok()).as_ref() != Some(&mcp) {
+        if resource
+            .get("resource")
+            .and_then(Value::as_str)
+            .and_then(|r| r.parse::<Url>().ok())
+            .as_ref()
+            != Some(&mcp)
+        {
             return Err(bad());
         }
         // The server must name an authorization server on its own origin: tokens go nowhere else.
         let issuer: Url = resource
             .get("authorization_servers")
             .and_then(Value::as_array)
-            .and_then(|a| a.iter().filter_map(Value::as_str).filter_map(|s| s.parse::<Url>().ok()).find(|u| self.endpoints.same_origin(u)))
+            .and_then(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(|s| s.parse::<Url>().ok())
+                    .find(|u| self.endpoints.same_origin(u))
+            })
             .ok_or_else(bad)?;
         let issuer_path = issuer.path().trim_end_matches('/');
         let meta = self
-            .get_json(&self.endpoints.at(&format!("/.well-known/oauth-authorization-server{issuer_path}")))
+            .get_json(&self.endpoints.at(&format!(
+                "/.well-known/oauth-authorization-server{issuer_path}"
+            )))
             .await?;
         let endpoint = |key: &str| -> Option<Url> {
             meta.get(key)
                 .and_then(Value::as_str)
                 .and_then(|s| s.parse::<Url>().ok())
-                .filter(|u| self.endpoints.same_origin(u) && u.query().is_none() && u.fragment().is_none())
+                .filter(|u| {
+                    self.endpoints.same_origin(u) && u.query().is_none() && u.fragment().is_none()
+                })
         };
         let lists = |key: &str, want: &str| -> bool {
             meta.get(key)
@@ -802,7 +889,11 @@ impl ConnectState {
     }
 
     /// One token request. A refusal (4xx) and a failure to get an answer are different outcomes.
-    async fn token_request(&self, d: &Discovery, pairs: &[(&str, &str)]) -> Result<TokenReply, RefreshFailure> {
+    async fn token_request(
+        &self,
+        d: &Discovery,
+        pairs: &[(&str, &str)],
+    ) -> Result<TokenReply, RefreshFailure> {
         let res = self
             .http
             .post(d.token_endpoint.clone())
@@ -818,7 +909,11 @@ impl ConnectState {
             let invalid_client = match read_capped(res, MAX_JSON).await {
                 Ok(b) => serde_json::from_slice::<Value>(&b)
                     .ok()
-                    .and_then(|v| v.get("error").and_then(Value::as_str).map(|e| e == "invalid_client"))
+                    .and_then(|v| {
+                        v.get("error")
+                            .and_then(Value::as_str)
+                            .map(|e| e == "invalid_client")
+                    })
                     .unwrap_or(false),
                 Err(_) => false,
             };
@@ -827,17 +922,33 @@ impl ConnectState {
         if status != 200 {
             return Err(RefreshFailure::Unreachable);
         }
-        let bytes = read_capped(res, MAX_JSON).await.map_err(|_| RefreshFailure::Unreachable)?;
+        let bytes = read_capped(res, MAX_JSON)
+            .await
+            .map_err(|_| RefreshFailure::Unreachable)?;
         let v: Value = serde_json::from_slice(&bytes).map_err(|_| RefreshFailure::Unreachable)?;
-        let access = v.get("access_token").and_then(Value::as_str).filter(|s| !s.is_empty());
-        let bearer = v.get("token_type").and_then(Value::as_str).is_none_or(|t| t.eq_ignore_ascii_case("bearer"));
+        let access = v
+            .get("access_token")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let bearer = v
+            .get("token_type")
+            .and_then(Value::as_str)
+            .is_none_or(|t| t.eq_ignore_ascii_case("bearer"));
         let Some(access) = access.filter(|_| bearer) else {
             return Err(RefreshFailure::Unreachable);
         };
         Ok(TokenReply {
             access_token: access.to_string(),
-            refresh_token: v.get("refresh_token").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string),
-            expires_in: v.get("expires_in").and_then(Value::as_u64).unwrap_or(3600).clamp(60, 7 * 24 * 3600),
+            refresh_token: v
+                .get("refresh_token")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            expires_in: v
+                .get("expires_in")
+                .and_then(Value::as_u64)
+                .unwrap_or(3600)
+                .clamp(60, 7 * 24 * 3600),
         })
     }
 
@@ -854,17 +965,23 @@ impl ConnectState {
         F: FnOnce(&str) -> Result<(), String>,
     {
         if self.linking.swap(true, Ordering::SeqCst) {
-            return Err("A sign-in is already open. Finish it in your browser, or wait a few minutes.".into());
+            return Err(
+                "A sign-in is already open. Finish it in your browser, or wait a few minutes."
+                    .into(),
+            );
         }
         let _guard = Linking(&self.linking);
         let d = self.discover().await?;
         let listener = TcpListener::bind(("127.0.0.1", 0))
             .await
             .map_err(|_| "The sign-in could not listen on this computer.".to_string())?;
-        let port = listener.local_addr().map_err(|_| "The sign-in listener failed.".to_string())?.port();
+        let port = listener
+            .local_addr()
+            .map_err(|_| "The sign-in listener failed.".to_string())?
+            .port();
         let redirect = format!("http://127.0.0.1:{port}/callback");
 
-        let mut reused = self.store.load().ok().flatten().and_then(|s| s.client_id);
+        let reused = self.store.load().ok().flatten().and_then(|s| s.client_id);
         let mut client_id = match &reused {
             Some(id) => id.clone(),
             None => self.register(&d, &redirect).await?,
@@ -881,7 +998,8 @@ impl ConnectState {
                 &self.endpoints.mcp(),
             )
         };
-        let refused = || "Editmamei Connect did not accept the sign-in request. Try Link again.".to_string();
+        let refused =
+            || "Editmamei Connect did not accept the sign-in request. Try Link again.".to_string();
         let mut url = build(&client_id);
         if !self.authorize_accepted(&url).await? {
             // The stored client is one the server has forgotten (the app was disconnected on its Account
@@ -890,12 +1008,14 @@ impl ConnectState {
                 return Err(refused());
             }
             self.drop_client_id().await;
-            reused = None;
             client_id = self.register(&d, &redirect).await?;
             url = build(&client_id);
             if !self.authorize_accepted(&url).await? {
                 return Err(refused());
             }
+            self.keep_client_id(&client_id).await;
+        } else if reused.is_none() {
+            self.keep_client_id(&client_id).await;
         }
 
         let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel();
@@ -909,10 +1029,8 @@ impl ConnectState {
         self.cancel.lock().unwrap().take();
         let code = match waited {
             Ok(c) => c,
+            // The client id is kept: the probe above already catches one the server has forgotten.
             Err(CallbackFailure::Timeout) => {
-                if reused.is_some() {
-                    self.drop_client_id().await;
-                }
                 return Err("The sign-in was not finished within 5 minutes. Try Link again.".into());
             }
             Err(CallbackFailure::Cancelled) => return Err("The sign-in was cancelled.".into()),
@@ -933,8 +1051,12 @@ impl ConnectState {
             )
             .await
             .map_err(|f| match f {
-                RefreshFailure::Refused { .. } => "Editmamei Connect did not accept the sign-in. Try Link again.".to_string(),
-                RefreshFailure::Unreachable => "Editmamei Connect could not be reached to finish the sign-in.".to_string(),
+                RefreshFailure::Refused { .. } => {
+                    "Editmamei Connect did not accept the sign-in. Try Link again.".to_string()
+                }
+                RefreshFailure::Unreachable => {
+                    "Editmamei Connect could not be reached to finish the sign-in.".to_string()
+                }
             })?;
         {
             // Not while a refresh or an unlink is in flight: neither may write over a fresh sign-in, or the reverse.
@@ -960,7 +1082,10 @@ impl ConnectState {
             let _ = tokio::time::timeout(Duration::from_secs(12), self.revoke(s)).await;
         }
         match stored.and_then(|s| s.client_id) {
-            Some(cid) => self.store.save(&Stored { client_id: Some(cid), ..Stored::default() })?,
+            Some(cid) => self.store.save(&Stored {
+                client_id: Some(cid),
+                ..Stored::default()
+            })?,
             None => self.store.delete()?,
         }
         self.set_notice(None);
@@ -968,17 +1093,28 @@ impl ConnectState {
     }
 
     async fn revoke(&self, s: &Stored) {
-        let Some(client_id) = &s.client_id else { return };
+        let Some(client_id) = &s.client_id else {
+            return;
+        };
         let Ok(d) = self.discover().await else { return };
-        let Some(endpoint) = d.revocation_endpoint else { return };
-        for (token, hint) in [(&s.refresh_token, "refresh_token"), (&s.access_token, "access_token")] {
+        let Some(endpoint) = d.revocation_endpoint else {
+            return;
+        };
+        for (token, hint) in [
+            (&s.refresh_token, "refresh_token"),
+            (&s.access_token, "access_token"),
+        ] {
             let Some(token) = token else { continue };
             let _ = self
                 .http
                 .post(endpoint.clone())
                 .timeout(Duration::from_secs(8))
                 .header("content-type", "application/x-www-form-urlencoded")
-                .body(form_body(&[("token", token), ("token_type_hint", hint), ("client_id", client_id)]))
+                .body(form_body(&[
+                    ("token", token),
+                    ("token_type_hint", hint),
+                    ("client_id", client_id),
+                ]))
                 .send()
                 .await;
         }
@@ -987,7 +1123,12 @@ impl ConnectState {
     fn stored(&self) -> Result<Stored, String> {
         match self.store.load()? {
             Some(s) if s.has_tokens() => Ok(s),
-            _ => Err(self.notice.lock().unwrap().clone().unwrap_or_else(|| NOT_LINKED.to_string())),
+            _ => Err(self
+                .notice
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| NOT_LINKED.to_string())),
         }
     }
 
@@ -995,9 +1136,10 @@ impl ConnectState {
     async fn access_token(&self) -> Result<String, String> {
         let s = self.stored()?;
         if let (Some(at), Some(exp)) = (&s.access_token, s.expires_at)
-            && exp > now_secs() + EXPIRY_SLACK {
-                return Ok(at.clone());
-            }
+            && exp > now_secs() + EXPIRY_SLACK
+        {
+            return Ok(at.clone());
+        }
         self.refresh(None).await
     }
 
@@ -1017,10 +1159,9 @@ impl ConnectState {
         let (Some(rt), Some(cid)) = (s.refresh_token.clone(), s.client_id.clone()) else {
             return Err(self.sign_out(&s, false));
         };
-        let d = self
-            .discover()
-            .await
-            .map_err(|_| "Editmamei Connect could not be reached to renew the sign-in. Try again.".to_string())?;
+        let d = self.discover().await.map_err(|_| {
+            "Editmamei Connect could not be reached to renew the sign-in. Try again.".to_string()
+        })?;
         match self
             .token_request(
                 &d,
@@ -1042,18 +1183,27 @@ impl ConnectState {
                 })?;
                 Ok(reply.access_token)
             }
-            Err(RefreshFailure::Refused { invalid_client }) => Err(self.sign_out(&s, invalid_client)),
-            Err(RefreshFailure::Unreachable) => {
-                Err("Editmamei Connect could not be reached to renew the sign-in. Try again.".into())
+            Err(RefreshFailure::Refused { invalid_client }) => {
+                Err(self.sign_out(&s, invalid_client))
             }
+            Err(RefreshFailure::Unreachable) => Err(
+                "Editmamei Connect could not be reached to renew the sign-in. Try again.".into(),
+            ),
         }
     }
 
     /// The server refused the refresh token: drop the tokens and say so. The client id is kept unless the
     /// server answered `invalid_client` (it has deleted that registration).
     fn sign_out(&self, s: &Stored, drop_client: bool) -> String {
-        let client_id = if drop_client { None } else { s.client_id.clone() };
-        let _ = self.store.save(&Stored { client_id, ..Stored::default() });
+        let client_id = if drop_client {
+            None
+        } else {
+            s.client_id.clone()
+        };
+        let _ = self.store.save(&Stored {
+            client_id,
+            ..Stored::default()
+        });
         self.set_notice(Some(SIGNED_OUT));
         SIGNED_OUT.to_string()
     }
@@ -1075,13 +1225,20 @@ impl ConnectState {
             let mut req = self
                 .http
                 .request(
-                    reqwest::Method::from_bytes(method_up.as_bytes()).map_err(|_| "Bad method.".to_string())?,
+                    reqwest::Method::from_bytes(method_up.as_bytes())
+                        .map_err(|_| "Bad method.".to_string())?,
                     mcp.clone(),
                 )
-                .timeout(Duration::from_secs(if method_up == "GET" { 15 } else { 120 }))
+                .timeout(Duration::from_secs(if method_up == "POST" {
+                    120
+                } else {
+                    15
+                }))
                 .bearer_auth(&token);
             for (k, v) in headers {
-                if FORWARD_REQUEST_HEADERS.contains(&k.to_ascii_lowercase().as_str()) && v.len() <= 1000 {
+                if FORWARD_REQUEST_HEADERS.contains(&k.to_ascii_lowercase().as_str())
+                    && v.len() <= 1000
+                {
                     req = req.header(k.as_str(), v.as_str());
                 }
             }
@@ -1108,7 +1265,11 @@ impl ConnectState {
                 })
                 .collect();
             let bytes = read_capped(res, MAX_RESPONSE_BODY).await?;
-            return Ok(HttpOut { status, headers, body: String::from_utf8_lossy(&bytes).into_owned() });
+            return Ok(HttpOut {
+                status,
+                headers,
+                body: String::from_utf8_lossy(&bytes).into_owned(),
+            });
         }
     }
 
@@ -1125,7 +1286,12 @@ impl ConnectState {
             .map_err(|_| "Editmamei Connect could not be reached.".to_string())?;
         match res.status().as_u16() {
             200 => {}
-            404 | 410 => return Err("That download has expired. Export the photo again on Editmamei Connect.".into()),
+            404 | 410 => {
+                return Err(
+                    "That download has expired. Export the photo again on Editmamei Connect."
+                        .into(),
+                );
+            }
             _ => return Err("Editmamei Connect did not send the photo.".into()),
         }
         if res.content_length().is_some_and(|l| l > max) {
@@ -1141,9 +1307,11 @@ impl ConnectState {
                 if size > max {
                     return Err("That photo is larger than this app will download.".to_string());
                 }
-                file.write_all(&chunk).map_err(|_| "The photo could not be saved.".to_string())?;
+                file.write_all(&chunk)
+                    .map_err(|_| "The photo could not be saved.".to_string())?;
             }
-            file.flush().map_err(|_| "The photo could not be saved.".to_string())
+            file.flush()
+                .map_err(|_| "The photo could not be saved.".to_string())
         }
         .await;
         drop(file);

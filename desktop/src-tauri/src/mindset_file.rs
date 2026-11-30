@@ -19,8 +19,8 @@ pub fn wrap_spec(spec_json: &str) -> Result<String, String> {
     if spec_json.len() as u64 > MAX_BYTES {
         return Err("That mindset is too large to save.".into());
     }
-    let spec: Value =
-        serde_json::from_str(spec_json).map_err(|_| "That mindset is not valid JSON.".to_string())?;
+    let spec: Value = serde_json::from_str(spec_json)
+        .map_err(|_| "That mindset is not valid JSON.".to_string())?;
     if !spec.get("slug").is_some_and(Value::is_string) {
         return Err("That mindset has no name.".into());
     }
@@ -59,7 +59,8 @@ pub fn parse_wrapper(text: &str) -> Result<String, String> {
 
 /// Reads a file, refusing one longer than `MAX_BYTES` (checked while reading, not only from its size).
 pub fn read_limited(path: &Path) -> Result<String, String> {
-    let file = std::fs::File::open(path).map_err(|_| "That file could not be opened.".to_string())?;
+    let file =
+        std::fs::File::open(path).map_err(|_| "That file could not be opened.".to_string())?;
     let mut buf = Vec::new();
     file.take(MAX_BYTES + 1)
         .read_to_end(&mut buf)
@@ -67,7 +68,8 @@ pub fn read_limited(path: &Path) -> Result<String, String> {
     if buf.len() as u64 > MAX_BYTES {
         return Err("That file is too large to be a mindset (the limit is 64 KB).".into());
     }
-    String::from_utf8(buf).map_err(|_| "That file is not a mindset file (it is not text).".to_string())
+    String::from_utf8(buf)
+        .map_err(|_| "That file is not a mindset file (it is not text).".to_string())
 }
 
 /// The file name offered in the Save dialog: plain characters and the `.editmamei-mindset.json` ending.
@@ -80,7 +82,10 @@ pub fn export_name(suggested: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .take(40)
         .collect();
-    format!("{}{SUFFIX}", if stem.is_empty() { "mindset" } else { &stem })
+    format!(
+        "{}{SUFFIX}",
+        if stem.is_empty() { "mindset" } else { &stem }
+    )
 }
 
 /// Writes the wrapped spec to the path the person picked (the dialog has already asked about replacing).
@@ -150,7 +155,10 @@ mod tests {
         assert_eq!(v["editmamei_mindset"], 1);
         assert_eq!(v["spec"], serde_json::from_str::<Value>(SPEC).unwrap());
         let back = parse_wrapper(&text).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&back).unwrap(), serde_json::from_str::<Value>(SPEC).unwrap());
+        assert_eq!(
+            serde_json::from_str::<Value>(&back).unwrap(),
+            serde_json::from_str::<Value>(SPEC).unwrap()
+        );
     }
 
     #[test]
@@ -165,21 +173,52 @@ mod tests {
 
     #[test]
     fn wrapper_problems_are_said_in_words() {
-        assert!(parse_wrapper("not json").unwrap_err().contains("not valid JSON"));
-        assert!(parse_wrapper("[1]").unwrap_err().contains("not a mindset file"));
-        assert!(parse_wrapper(r#"{"spec":{"slug":"a"}}"#).unwrap_err().contains("not an Editmamei mindset"));
+        assert!(
+            parse_wrapper("not json")
+                .unwrap_err()
+                .contains("not valid JSON")
+        );
+        assert!(
+            parse_wrapper("[1]")
+                .unwrap_err()
+                .contains("not a mindset file")
+        );
+        assert!(
+            parse_wrapper(r#"{"spec":{"slug":"a"}}"#)
+                .unwrap_err()
+                .contains("not an Editmamei mindset")
+        );
         let v2 = r#"{"editmamei_mindset":2,"spec":{"slug":"a"}}"#;
         assert!(parse_wrapper(v2).unwrap_err().contains("different version"));
         let v_text = r#"{"editmamei_mindset":"1","spec":{"slug":"a"}}"#;
-        assert!(parse_wrapper(v_text).unwrap_err().contains("different version"));
-        assert!(parse_wrapper(r#"{"editmamei_mindset":1}"#).unwrap_err().contains("no mindset"));
-        assert!(parse_wrapper(r#"{"editmamei_mindset":1,"spec":"x"}"#).unwrap_err().contains("no mindset"));
-        assert!(parse_wrapper(r#"{"editmamei_mindset":1,"spec":{}}"#).unwrap_err().contains("no name"));
+        assert!(
+            parse_wrapper(v_text)
+                .unwrap_err()
+                .contains("different version")
+        );
+        assert!(
+            parse_wrapper(r#"{"editmamei_mindset":1}"#)
+                .unwrap_err()
+                .contains("no mindset")
+        );
+        assert!(
+            parse_wrapper(r#"{"editmamei_mindset":1,"spec":"x"}"#)
+                .unwrap_err()
+                .contains("no mindset")
+        );
+        assert!(
+            parse_wrapper(r#"{"editmamei_mindset":1,"spec":{}}"#)
+                .unwrap_err()
+                .contains("no name")
+        );
         assert!(parse_wrapper(r#"{"editmamei_mindset":1,"spec":{"slug":"a"}}"#).is_ok());
     }
 
     fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("editmamei-mindset-file-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!(
+            "editmamei-mindset-file-{name}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -191,7 +230,10 @@ mod tests {
         let p = d.join(export_name("street-light"));
         write_export(&p, SPEC).unwrap();
         let back = read_import(&p).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&back).unwrap(), serde_json::from_str::<Value>(SPEC).unwrap());
+        assert_eq!(
+            serde_json::from_str::<Value>(&back).unwrap(),
+            serde_json::from_str::<Value>(SPEC).unwrap()
+        );
         // a path without an extension gets .json
         write_export(&d.join("plain"), SPEC).unwrap();
         assert!(d.join("plain.json").is_file());
@@ -214,8 +256,14 @@ mod tests {
 
     #[test]
     fn the_suggested_name_is_plain() {
-        assert_eq!(export_name("street-light"), "street-light.editmamei-mindset.json");
-        assert_eq!(export_name("street-light.editmamei-mindset.json"), "street-light.editmamei-mindset.json");
+        assert_eq!(
+            export_name("street-light"),
+            "street-light.editmamei-mindset.json"
+        );
+        assert_eq!(
+            export_name("street-light.editmamei-mindset.json"),
+            "street-light.editmamei-mindset.json"
+        );
         assert_eq!(export_name("..\\evil/x:y"), "evilxy.editmamei-mindset.json");
         assert_eq!(export_name(""), "mindset.editmamei-mindset.json");
         assert_eq!(export_name(&"a".repeat(80)).len(), 40 + SUFFIX.len());

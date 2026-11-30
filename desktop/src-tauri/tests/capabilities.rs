@@ -93,7 +93,9 @@ fn the_main_window_has_no_handoff_commands() {
 fn no_window_is_granted_dialog_opener_file_or_network_plugins() {
     for name in ["default.json", "markup.json"] {
         for p in permissions(&load(name)) {
-            for prefix in ["dialog:", "opener:", "fs:", "shell:", "http:", "process:", "os:"] {
+            for prefix in [
+                "dialog:", "opener:", "fs:", "shell:", "http:", "process:", "os:",
+            ] {
                 assert!(!p.starts_with(prefix), "{name} grants {p}");
             }
         }
