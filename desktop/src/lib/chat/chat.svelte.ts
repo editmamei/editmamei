@@ -140,7 +140,9 @@ class ChatStore {
 
   private async runTool(call: ToolCall, signal: AbortSignal): Promise<ToolRun> {
     if (isChatDenied(call.name)) throw new Error(`"${call.name}" is not available in the chat.`);
-    const raw = await engine.proxyCall({ name: call.name, arguments: call.args }, signal);
+    // The chat renders panels itself, so the companion window and handoff collection never apply here.
+    const { companion: _companion, handoff: _handoff, ...args } = (call.args ?? {}) as Record<string, unknown>;
+    const raw = await engine.proxyCall({ name: call.name, arguments: args }, signal);
     const outcome = outcomeFromResult(raw);
     const panelUri = engine.tools.find((t) => t.name === call.name)?.panelUri;
     if (!panelUri || outcome.isError) return outcome;
