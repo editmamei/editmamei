@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runTurn, type TurnDeps } from '../src/lib/chat/loop';
-import { FOCUSED_PS, approvalNeed, compactDescription, isChatDenied, selectTools } from '../src/lib/chat/tools';
+import { FOCUSED_PS, approvalNeed, compactDescription, compactSchema, isChatDenied, selectTools, toToolSpecs } from '../src/lib/chat/tools';
 import { outcomeFromResult, summarize } from '../src/lib/chat/results';
 import { CancelledError, type ChatMsg, type Provider, type ProviderReply } from '../src/lib/chat/types';
 
@@ -229,6 +229,28 @@ describe('tool selection', () => {
   it('compacts a description to its first paragraph', () => {
     expect(compactDescription('One. Two.\n\nThree long.', 100)).toBe('One. Two.');
     expect(compactDescription('word '.repeat(100), 50).length).toBeLessThanOrEqual(53);
+  });
+  it('shortens field descriptions in a schema without changing its shape', () => {
+    const long = 'word '.repeat(60);
+    const schema = {
+      type: 'object',
+      required: ['type'],
+      properties: {
+        type: { type: 'string', enum: ['curves', 'levels'], description: long },
+        stops: { type: 'array', items: { type: 'object', properties: { at: { type: 'number', minimum: 0, description: long } } } }
+      }
+    };
+    const out = compactSchema(schema, 40);
+    expect(out.properties.type.description.length).toBeLessThanOrEqual(43);
+    expect(out.properties.stops.items.properties.at.description.length).toBeLessThanOrEqual(43);
+    expect(out.properties.type.enum).toEqual(['curves', 'levels']);
+    expect(out.required).toEqual(['type']);
+    expect(out.properties.stops.items.properties.at.minimum).toBe(0);
+    expect(schema.properties.type.description).toBe(long); // the engine's copy is left alone
+    const [local] = toToolSpecs([{ name: 't', description: 'd', inputSchema: schema }], 100, 40);
+    const [hosted] = toToolSpecs([{ name: 't', description: 'd', inputSchema: schema }], 100);
+    expect(JSON.stringify(local.inputSchema).length).toBeLessThan(JSON.stringify(hosted.inputSchema).length);
+    expect(hosted.inputSchema).toBe(schema);
   });
 });
 

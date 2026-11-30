@@ -98,10 +98,28 @@ export function compactDescription(text: string, max: number): string {
   return cut.slice(0, Math.max(cut.lastIndexOf(' '), max - 20)).trimEnd() + '...';
 }
 
-export function toToolSpecs(tools: ToolInfo[], maxDescription: number): ToolSpec[] {
+/**
+ * A copy of a JSON Schema with every nested `description` cut to `max` characters. The schema's shape (types, enums,
+ * required, bounds) is untouched, so calls stay valid; only the prose shrinks.
+ */
+export function compactSchema<T>(schema: T, max: number): T {
+  if (Array.isArray(schema)) return schema.map((s) => compactSchema(s, max)) as T;
+  if (!schema || typeof schema !== 'object') return schema;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
+    out[k] = k === 'description' && typeof v === 'string' ? compactDescription(v, max) : compactSchema(v, max);
+  }
+  return out as T;
+}
+
+/**
+ * `maxFieldDescription`, when given, also shortens the descriptions inside each tool's input schema. Local models
+ * need it: the full schemas of the focused set are about 13K tokens, most of a 16K context.
+ */
+export function toToolSpecs(tools: ToolInfo[], maxDescription: number, maxFieldDescription?: number): ToolSpec[] {
   return tools.map((t) => ({
     name: t.name,
     description: compactDescription(t.description, maxDescription),
-    inputSchema: t.inputSchema
+    inputSchema: maxFieldDescription ? compactSchema(t.inputSchema, maxFieldDescription) : t.inputSchema
   }));
 }

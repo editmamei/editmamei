@@ -17,6 +17,8 @@ import type { ChatMsg, Provider, ToolCall } from './types';
 /** Local models get shorter tool descriptions (their context is small); hosted ones get the full text. */
 const LOCAL_DESCRIPTION_CHARS = 360;
 const HOSTED_DESCRIPTION_CHARS = 1200;
+/** Each field description inside a local model's tool schemas (hosted models get them whole). */
+const LOCAL_FIELD_CHARS = 80;
 
 class ChatStore {
   messages = $state<ChatMsg[]>([]);
@@ -168,7 +170,9 @@ class ChatStore {
       // A model without tool support would answer 400 to a request that lists tools: send none.
       const tools = this.warning
         ? []
-        : toToolSpecs(selectTools(engine.tools, this.toolsMode), hosted ? HOSTED_DESCRIPTION_CHARS : LOCAL_DESCRIPTION_CHARS);
+        : hosted
+          ? toToolSpecs(selectTools(engine.tools, this.toolsMode), HOSTED_DESCRIPTION_CHARS)
+          : toToolSpecs(selectTools(engine.tools, this.toolsMode), LOCAL_DESCRIPTION_CHARS, LOCAL_FIELD_CHARS);
       await runTurn(
         this.messages,
         {
