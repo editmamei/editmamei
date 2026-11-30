@@ -1,7 +1,6 @@
 // The app's own commands are listed here so each window's capability grants only the ones it needs
 // (permission `allow-<command with dashes>`); a command missing from a window's capability is refused.
 const APP_COMMANDS: &[&str] = &[
-    "record_timing",
     "engine_start",
     "engine_send",
     "engine_stop",

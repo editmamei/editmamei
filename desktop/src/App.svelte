@@ -9,18 +9,12 @@
   import Chat from './screens/Chat.svelte';
   import FromConnect from './screens/FromConnect.svelte';
   import Account from './screens/Account.svelte';
-  import Placeholder from './screens/Placeholder.svelte';
   import { listen } from '@tauri-apps/api/event';
-  import { screens } from './lib/nav';
   import { nav, wantsSetup } from './lib/nav.svelte';
   import { startupArgs } from './lib/cli';
   import { engine } from './lib/engine.svelte';
-  import { recordTiming } from './lib/tauri-io';
-
-  const active = $derived(screens.find((s) => s.id === nav.current)!);
 
   onMount(() => {
-    void recordTiming('window_mounted').catch(() => {});
     // `--setup` on this launch, or forwarded from a second launch by single-instance.
     void startupArgs().then((argv) => {
       if (wantsSetup(argv)) nav.current = 'setup';
@@ -54,8 +48,6 @@
       <FromConnect />
     {:else if nav.current === 'account'}
       <Account />
-    {:else}
-      <Placeholder title={active.label} blurb={active.blurb} />
     {/if}
   </main>
 </div>

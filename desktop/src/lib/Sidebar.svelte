@@ -26,9 +26,6 @@
             : 'text-paper/85'}"
         >
           <span>{s.label}</span>
-          {#if s.placeholder}
-            <span class="text-[10px] tracking-wide text-paper/40 uppercase">soon</span>
-          {/if}
         </button>
       </li>
     {/each}

@@ -6,7 +6,6 @@
   "permissions": [
     "core:default",
     "core:window:allow-close",
-    "allow-record-timing",
     "allow-engine-start",
     "allow-engine-send",
     "allow-engine-stop",

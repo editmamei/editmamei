@@ -24,7 +24,3 @@ export const tauriIO: LineIO = {
 export function onEngineLog(cb: (line: string) => void): Promise<() => void> {
   return listen<string>('engine://log', (e) => cb(e.payload));
 }
-
-export function recordTiming(label: string): Promise<number> {
-  return invoke<number>('record_timing', { label });
-}

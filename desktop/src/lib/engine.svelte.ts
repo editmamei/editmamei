@@ -1,8 +1,9 @@
 import { Client } from '@modelcontextprotocol/client';
 import { LineTransport } from './transport';
-import { onEngineLog, recordTiming, tauriIO } from './tauri-io';
+import { onEngineLog, tauriIO } from './tauri-io';
 import { MCP_APPS_EXTENSION, hasPanel, panelHtml } from './panel-host';
 import { startupArgs } from './cli';
+import { version } from '../../package.json';
 
 /** A Mark up window (`?handoff=`) has its own engine; only the main window can be hidden by a handoff-only launch. */
 const isMarkupWindow = typeof location !== 'undefined' && new URLSearchParams(location.search).has('handoff');
@@ -15,7 +16,7 @@ export interface ToolInfo {
   /** `_meta.ui.resourceUri` (or the flat `ui/resourceUri`): the panel page this tool's result is drawn in. */
   panelUri?: string;
   /** The tool's MCP annotations as the engine lists them (a missing flag is not the same as false). */
-  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint?: boolean };
 }
 
 export type EngineStatus = 'idle' | 'starting' | 'ready' | 'error';
@@ -41,7 +42,7 @@ class EngineSession {
   serverName = $state('');
   serverVersion = $state('');
   readyMs = $state<number | null>(null); // initialize round trip
-  startupMs = $state<number | null>(null); // ms since process start when ready
+  startupMs = $state<number | null>(null); // ms since the window loaded, when ready
   ping = $state<PingResult | null>(null);
   pingMs = $state<number | null>(null);
   logs = $state<string[]>([]);
@@ -79,7 +80,7 @@ class EngineSession {
       });
       // The app hosts MCP Apps panels itself, so it says so (capabilities.extensions).
       const client = new Client(
-        { name: 'editmamei-desktop', version: '0.2.0' },
+        { name: 'editmamei-desktop', version },
         { capabilities: { extensions: { [MCP_APPS_EXTENSION]: {} } } }
       );
       const transport = new LineTransport(tauriIO);
@@ -93,7 +94,7 @@ class EngineSession {
       const t0 = performance.now();
       await client.connect(transport); // starts the engine, runs initialize
       this.readyMs = Math.round(performance.now() - t0);
-      this.startupMs = await recordTiming(`engine_ready(initialize=${this.readyMs}ms)`);
+      this.startupMs = Math.round(performance.now());
       const info = client.getServerVersion();
       this.serverName = info?.name ?? '';
       this.serverVersion = info?.version ?? '';
@@ -111,7 +112,8 @@ class EngineSession {
           ...(typeof uri === 'string' ? { panelUri: uri } : {}),
           annotations: {
             readOnlyHint: t.annotations?.readOnlyHint,
-            destructiveHint: t.annotations?.destructiveHint
+            destructiveHint: t.annotations?.destructiveHint,
+            openWorldHint: t.annotations?.openWorldHint
           }
         };
       });
@@ -196,7 +198,6 @@ class EngineSession {
       this.ping = { isError: true, text: e instanceof Error ? e.message : String(e), data: null };
     }
     this.pingMs = Math.round(performance.now() - t0);
-    void recordTiming(`ps_ping_done(${this.pingMs}ms)`);
   }
 
   async restart(): Promise<void> {
