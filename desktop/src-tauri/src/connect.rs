@@ -1043,7 +1043,7 @@ impl ConnectState {
                     "The sign-in was not finished within 5 minutes. Try Link again.".into(),
                 );
             }
-            Err(CallbackFailure::Cancelled) => return Err("The sign-in was cancelled.".into()),
+            Err(CallbackFailure::Cancelled) => return Err("The sign-in was canceled.".into()),
             Err(CallbackFailure::Other(m)) => return Err(m),
         };
 

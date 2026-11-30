@@ -1249,7 +1249,7 @@ async fn cancelling_a_sign_in_ends_it_and_frees_the_guard() {
     tokio::time::sleep(Duration::from_millis(400)).await;
     app.cancel_link();
     let e = waiting.await.unwrap().unwrap_err();
-    assert!(e.contains("cancelled"));
+    assert!(e.contains("canceled"));
     // the listener is gone and a new sign-in can start
     let st = app.link(browser(false)).await.unwrap();
     assert!(st.linked);

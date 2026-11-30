@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { getVersion } from '@tauri-apps/api/app';
   import AiModelsSettings from '../lib/chat/AiModelsSettings.svelte';
+  import { chat } from '../lib/chat/chat.svelte';
   import {
     getSettings,
     setConfig,
@@ -50,7 +51,7 @@
     },
     {
       key: 'update_check',
-      label: 'Check for new versions',
+      label: 'Tell AI apps about new engine versions',
       hint: 'One anonymous request to the public npm registry at startup.',
       get: (s) => s.update_check
     },
@@ -59,12 +60,6 @@
       label: 'Let the AI see previews',
       hint: 'Allows tools to return image previews to your AI app.',
       get: (s) => s.privacy.send_previews_to_llm
-    },
-    {
-      key: 'desktop_offer',
-      label: 'Mention Editmamei Desktop in update notes',
-      hint: 'Shown at most twice, and never once Desktop is installed.',
-      get: (s) => s.desktop_offer !== false
     }
   ];
 
@@ -104,7 +99,16 @@
     checking = false;
   }
 
+  /** Asked before an install that would close a chat with messages in it (the chat is not saved). */
+  let confirmingInstall = $state(false);
+
+  function askInstall() {
+    if (chat.messages.length || chat.busy) confirmingInstall = true;
+    else void install();
+  }
+
   async function install() {
+    confirmingInstall = false;
     installing = true;
     updateNote = 'Downloading and installing. The app will restart.';
     try {
@@ -192,13 +196,32 @@
       <button
         type="button"
         disabled={installing}
-        onclick={install}
+        onclick={askInstall}
+        data-testid="update-install"
         class="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-brand hover:brightness-95 disabled:opacity-40"
       >
         Install version {update.version} and restart
       </button>
     {/if}
   </div>
+  {#if confirmingInstall}
+    <div class="mt-3 rounded-lg border border-ochre bg-cream p-3 text-sm" data-testid="update-confirm">
+      <p>This closes your chat. The conversation is not saved. Install and restart anyway?</p>
+      <div class="mt-2 flex gap-2">
+        <button
+          type="button"
+          data-testid="update-confirm-yes"
+          onclick={install}
+          class="rounded-lg bg-terracotta-ink px-3 py-1.5 text-xs font-semibold text-white">Install and restart</button
+        >
+        <button
+          type="button"
+          onclick={() => (confirmingInstall = false)}
+          class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold">Not now</button
+        >
+      </div>
+    </div>
+  {/if}
   {#if update}
     <p class="mt-3 text-sm" data-testid="update-available">
       Version {update.version} is available (you have {update.current}).

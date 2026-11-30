@@ -37,21 +37,23 @@
   }
 
   onMount(() => {
+    void engine.connect();
     void link.refresh().then(() => {
       if (link.status?.linked) void load();
     });
   });
 
-  async function openInPhotoshop(d: DownloadItem) {
+  async function openInEditor(d: DownloadItem) {
     opening = d.url;
     error = '';
     notice = '';
     try {
       const path = await connectDownload(d.url);
       await engine.ready();
-      const out = await engine.callTool('ps_open_document', { file_path: path });
-      if (out.isError) throw new Error(out.text || 'Photoshop could not open the photo.');
-      notice = `Opened ${d.name} in Photoshop. It is saved at ${path}.`;
+      const editor = engine.editor;
+      const out = await engine.callTool(editor === 'GIMP' ? 'gimp_open_document' : 'ps_open_document', { file_path: path });
+      if (out.isError) throw new Error(out.text || `${editor} could not open the photo. Make sure it is open, then try again.`);
+      notice = `Opened ${d.name} in ${editor}. It is saved at ${path}.`;
     } catch (e) {
       error = sentence(e);
     } finally {
@@ -79,10 +81,24 @@
     </button>
   {/if}
 </div>
-<p class="mt-1 text-sm text-brand-light">Your edited photos on Editmamei Connect, ready to open in Photoshop.</p>
+<p class="mt-1 text-sm text-brand-light">Your edited photos on Editmamei Connect, ready to open in {engine.editor}.</p>
 
 {#if link.status === null}
-  <p class="mt-6 text-sm text-brand-light">Checking...</p>
+  {#if link.error}
+    <div class="mt-6 max-w-xl" data-testid="connect-check-error">
+      <p class="text-sm text-terracotta-ink">Could not check your Editmamei Connect link: {link.error}</p>
+      <button
+        type="button"
+        data-testid="connect-retry"
+        onclick={() => void link.refresh().then(() => (link.status?.linked ? load() : undefined))}
+        class="mt-3 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light"
+      >
+        Try again
+      </button>
+    </div>
+  {:else}
+    <p class="mt-6 text-sm text-brand-light">Checking...</p>
+  {/if}
 {:else if !link.status.linked}
   <div class="mt-6 max-w-xl rounded-xl border border-prompt-border bg-prompt p-5" data-testid="connect-link-prompt">
     <p class="text-sm font-medium">Link your Editmamei Connect account to see your photos here.</p>
@@ -148,10 +164,10 @@
               type="button"
               disabled={opening !== null}
               data-testid="open-in-photoshop"
-              onclick={() => openInPhotoshop(d)}
+              onclick={() => openInEditor(d)}
               class="shrink-0 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
             >
-              {opening === d.url ? 'Opening...' : 'Open in Photoshop'}
+              {opening === d.url ? 'Opening...' : `Open in ${engine.editor}`}
             </button>
           </li>
         {/each}

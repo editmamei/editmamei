@@ -8,6 +8,8 @@ class ConnectLink {
   /** A sign-in is open in the browser. */
   linking = $state(false);
   error = $state('');
+  /** An unlink is in progress. */
+  unlinking = $state(false);
 
   async refresh(): Promise<void> {
     try {
@@ -37,10 +39,13 @@ class ConnectLink {
 
   async unlink(): Promise<void> {
     this.error = '';
+    this.unlinking = true;
     try {
       this.status = await connectUnlink();
     } catch (e) {
       this.error = sentence(e);
+    } finally {
+      this.unlinking = false;
     }
   }
 

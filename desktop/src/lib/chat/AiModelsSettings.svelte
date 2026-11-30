@@ -4,7 +4,9 @@
   import { chat } from './chat.svelte';
   import { setAllowRemote } from './ollama';
   import { aiSettings, saveAiSettings } from './settings.svelte';
-  import { anthropicKeyClear, anthropicKeySet, ANTHROPIC_MODEL_SUGGESTIONS } from './anthropic';
+  import { anthropicKeyClear, anthropicKeySet } from './anthropic';
+  import AnthropicModelPicker from './AnthropicModelPicker.svelte';
+  import { keychainName } from '../guidance';
 
   let keyInput = $state('');
   let keyNote = $state('');
@@ -117,21 +119,29 @@
         </select>
       </label>
       <label class="text-xs font-semibold">
-        Context size (num_ctx)
+        Memory for the conversation (context size)
         <input
           type="number"
           min="2048"
           step="1024"
           bind:value={ctxText}
           data-testid="ai-ollama-ctx"
+          aria-describedby="ctx-hint"
           class="mt-1 w-full rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm font-normal"
         />
+        <span id="ctx-hint" class="mt-1 block text-xs font-normal text-brand-light">
+          How much of the conversation the model can keep in mind. A bigger number remembers more but uses more memory and
+          is slower.
+        </span>
       </label>
       <label class="flex items-center gap-2 self-end pb-1.5 text-xs font-semibold">
         <input
           type="checkbox"
           bind:checked={aiSettings.allowRemote}
-          onchange={() => void setAllowRemote(aiSettings.allowRemote)}
+          onchange={() => {
+            saveAiSettings();
+            void setAllowRemote(aiSettings.allowRemote);
+          }}
           data-testid="ai-ollama-remote"
         />
         Allow another host
@@ -161,7 +171,7 @@
   <div class="px-5 py-4">
     <div class="text-sm font-semibold">Anthropic</div>
     <div class="text-xs text-brand-light">
-      Your own API key, stored in Windows Credential Manager. This app never shows it again, and chats with Anthropic go
+      Your own API key, stored in {keychainName()}. This app never shows it again, and chats with Anthropic go
       from this computer to Anthropic, billed to your account.
     </div>
     <div class="mt-3 flex flex-wrap items-center gap-2">
@@ -194,19 +204,14 @@
       {#if keyNote}<span class="text-brand-light"> {keyNote}</span>{/if}
       {#if keyError}<span class="text-terracotta-ink"> {keyError}</span>{/if}
     </p>
-    <label class="mt-3 block text-xs font-semibold">
-      Model
-      <input
-        type="text"
-        list="settings-anthropic-models"
-        bind:value={aiSettings.anthropicModel}
-        onchange={saveAiSettings}
-        data-testid="ai-anthropic-model"
-        class="mt-1 w-full max-w-sm rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm font-normal"
-      />
-      <datalist id="settings-anthropic-models">
-        {#each ANTHROPIC_MODEL_SUGGESTIONS as m (m)}<option value={m}></option>{/each}
-      </datalist>
-    </label>
+    <div class="mt-3 text-xs font-semibold">
+      <div>Model</div>
+      <div class="mt-1 flex flex-wrap items-center gap-2">
+        <AnthropicModelPicker
+          testid="ai-anthropic-model"
+          selectClass="w-full max-w-sm rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm font-normal"
+        />
+      </div>
+    </div>
   </div>
 </section>
