@@ -1,8 +1,8 @@
 [package]
 name = "editmamei-desktop"
-version = "0.3.3"
+version = "0.3.5"
 description = "Editmamei Desktop"
-edition = "2021"
+edition = "2024"
 default-run = "editmamei-desktop"
 
 [[bin]]
@@ -25,7 +25,7 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 reqwest = { version = "=0.13.5", default-features = false, features = ["json", "stream", "rustls"] }
 futures-util = "=0.3.34"
-keyring = { version = "3", features = ["windows-native"] }
+keyring = "=4.2.0"
 
 [profile.release]
 opt-level = "s"

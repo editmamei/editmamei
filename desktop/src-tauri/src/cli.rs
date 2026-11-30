@@ -205,7 +205,7 @@ pub fn is_claude_desktop_path(path: &str) -> bool {
 /// claude.exe, so processes are told apart by their install path.
 #[tauri::command]
 pub async fn claude_desktop_running() -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(|| claude_desktop_running_sync())
+    tauri::async_runtime::spawn_blocking(claude_desktop_running_sync)
         .await
         .map_err(|e| e.to_string())?
 }
@@ -266,7 +266,8 @@ pub async fn set_extension_enabled(enabled: bool) -> Result<(), String> {
 }
 
 pub fn set_enabled_in_file(path: &std::path::Path, enabled: bool) -> Result<(), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let mut value: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
     let obj = value
@@ -309,16 +310,22 @@ mod tests {
     fn a_failed_process_listing_is_an_error() {
         assert!(claude_running_from_output(false, "").is_err());
         assert!(!claude_running_from_output(true, "").unwrap());
-        assert!(claude_running_from_output(
-            true,
-            "C:\\Users\\a\\AppData\\Local\\AnthropicClaude\\app-1\\claude.exe\r\n"
-        )
-        .unwrap());
+        assert!(
+            claude_running_from_output(
+                true,
+                "C:\\Users\\a\\AppData\\Local\\AnthropicClaude\\app-1\\claude.exe\r\n"
+            )
+            .unwrap()
+        );
     }
 
     #[test]
     fn use_desktop_allows_only_known_clients() {
-        let args = use_desktop_args("C:/L/e.exe", &ids(&["claude_desktop", "claude_code", "claude_code"])).unwrap();
+        let args = use_desktop_args(
+            "C:/L/e.exe",
+            &ids(&["claude_desktop", "claude_code", "claude_code"]),
+        )
+        .unwrap();
         assert_eq!(args[2], "C:/L/e.exe");
         assert_eq!(args[4], "claude-desktop,claude-code");
         assert!(use_desktop_args("x", &ids(&[])).is_err());
@@ -370,11 +377,13 @@ mod tests {
         let f = dir.join("ext.json");
         std::fs::write(&f, r#"{"isEnabled": true, "userConfig": {"a": 1}}"#).unwrap();
         set_enabled_in_file(&f, false).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
         assert_eq!(v["isEnabled"], false);
         assert_eq!(v["userConfig"]["a"], 1);
         set_enabled_in_file(&f, true).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
         assert_eq!(v["isEnabled"], true);
         let _ = std::fs::remove_dir_all(&dir);
     }

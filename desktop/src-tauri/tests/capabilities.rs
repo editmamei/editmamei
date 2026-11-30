@@ -6,12 +6,19 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 fn load(name: &str) -> Value {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("capabilities").join(name);
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("capabilities")
+        .join(name);
     serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap()
 }
 
 fn permissions(v: &Value) -> HashSet<String> {
-    v["permissions"].as_array().unwrap().iter().map(|p| p.as_str().unwrap().to_string()).collect()
+    v["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p.as_str().unwrap().to_string())
+        .collect()
 }
 
 #[test]
@@ -32,7 +39,10 @@ fn markup_windows_cannot_reach_the_main_windows_commands() {
     .into_iter()
     .collect();
     for p in &granted {
-        assert!(allowed.contains(p.as_str()), "markup window has an unexpected permission: {p}");
+        assert!(
+            allowed.contains(p.as_str()),
+            "markup window has an unexpected permission: {p}"
+        );
     }
     for forbidden in [
         "allow-anthropic-key-set",
@@ -53,7 +63,10 @@ fn markup_windows_cannot_reach_the_main_windows_commands() {
         "allow-set-extension-enabled",
         "allow-update-install",
     ] {
-        assert!(!granted.contains(forbidden), "markup window must not have {forbidden}");
+        assert!(
+            !granted.contains(forbidden),
+            "markup window must not have {forbidden}"
+        );
     }
 }
 

@@ -47,7 +47,7 @@ fn main() {
         .manage(engine::EngineState::default())
         .manage(ai::AiState::default())
         .manage(handoff::Companion::default())
-        .on_window_event(|window, event| handoff::on_window_event(window, event))
+        .on_window_event(handoff::on_window_event)
         .setup(|app| {
             // The main window starts hidden (tauri.conf.json): a launch for a handoff keeps it that way.
             let argv: Vec<String> = std::env::args().skip(1).collect();

@@ -6,13 +6,13 @@
 //!   report whether a key exists; none returns it. The endpoint is fixed in this file and the key is only
 //!   ever put in the `x-api-key` header of a request to it.
 
-use futures_util::future::{AbortHandle, Abortable};
 use futures_util::StreamExt;
+use futures_util::future::{AbortHandle, Abortable};
 use serde::Serialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State, Url};
 
@@ -88,7 +88,8 @@ fn client(connect_secs: u64, total_secs: Option<u64>) -> Result<reqwest::Client,
     if let Some(t) = total_secs {
         b = b.timeout(Duration::from_secs(t));
     }
-    b.build().map_err(|e| format!("Could not set up the network client ({e})."))
+    b.build()
+        .map_err(|e| format!("Could not set up the network client ({e})."))
 }
 
 fn pick(body: &Value, keys: &[&str]) -> Map<String, Value> {
@@ -106,7 +107,9 @@ fn pick(body: &Value, keys: &[&str]) -> Map<String, Value> {
 /// The `/api/chat` body: only known fields, `stream` forced on, `options` limited to two numbers.
 pub fn ollama_chat_body(body: &Value) -> Result<Value, String> {
     let mut out = pick(body, &["model", "messages", "tools", "think"]);
-    if !out.get("model").map_or(false, Value::is_string) || !out.get("messages").map_or(false, Value::is_array) {
+    if !out.get("model").is_some_and(Value::is_string)
+        || !out.get("messages").is_some_and(Value::is_array)
+    {
         return Err("The chat request needs a model and messages.".into());
     }
     if let Some(opts) = body.get("options").and_then(Value::as_object) {
@@ -129,7 +132,10 @@ pub struct OllamaModel {
 }
 
 #[tauri::command]
-pub async fn ollama_list(state: State<'_, AiState>, base_url: String) -> Result<Vec<OllamaModel>, String> {
+pub async fn ollama_list(
+    state: State<'_, AiState>,
+    base_url: String,
+) -> Result<Vec<OllamaModel>, String> {
     let url = ollama_endpoint(&check_ollama_base(&base_url, state.remote())?, "api/tags")?;
     let res = client(4, Some(15))?
         .get(url)
@@ -137,9 +143,15 @@ pub async fn ollama_list(state: State<'_, AiState>, base_url: String) -> Result<
         .await
         .map_err(|_| "Ollama did not answer. Is it running?".to_string())?;
     if !res.status().is_success() {
-        return Err(format!("Ollama answered with status {}.", res.status().as_u16()));
+        return Err(format!(
+            "Ollama answered with status {}.",
+            res.status().as_u16()
+        ));
     }
-    let v: Value = res.json().await.map_err(|_| "Ollama sent an unreadable list.".to_string())?;
+    let v: Value = res
+        .json()
+        .await
+        .map_err(|_| "Ollama sent an unreadable list.".to_string())?;
     Ok(v.get("models")
         .and_then(Value::as_array)
         .map(|a| {
@@ -157,7 +169,11 @@ pub async fn ollama_list(state: State<'_, AiState>, base_url: String) -> Result<
 
 /// The capabilities Ollama reports for a model (`completion`, `tools`, `vision`, ...).
 #[tauri::command]
-pub async fn ollama_show(state: State<'_, AiState>, base_url: String, model: String) -> Result<Vec<String>, String> {
+pub async fn ollama_show(
+    state: State<'_, AiState>,
+    base_url: String,
+    model: String,
+) -> Result<Vec<String>, String> {
     let url = ollama_endpoint(&check_ollama_base(&base_url, state.remote())?, "api/show")?;
     let res = client(4, Some(20))?
         .post(url)
@@ -166,12 +182,22 @@ pub async fn ollama_show(state: State<'_, AiState>, base_url: String, model: Str
         .await
         .map_err(|_| "Ollama did not answer. Is it running?".to_string())?;
     if !res.status().is_success() {
-        return Err(format!("Ollama answered with status {}.", res.status().as_u16()));
+        return Err(format!(
+            "Ollama answered with status {}.",
+            res.status().as_u16()
+        ));
     }
-    let v: Value = res.json().await.map_err(|_| "Ollama sent an unreadable answer.".to_string())?;
+    let v: Value = res
+        .json()
+        .await
+        .map_err(|_| "Ollama sent an unreadable answer.".to_string())?;
     Ok(v.get("capabilities")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| c.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default())
 }
 
@@ -188,7 +214,11 @@ pub async fn ollama_chat(
     let url = ollama_endpoint(&check_ollama_base(&base_url, state.remote())?, "api/chat")?;
     let payload = ollama_chat_body(&body)?;
     let (handle, reg) = AbortHandle::new_pair();
-    state.inflight.lock().map_err(|_| "busy".to_string())?.insert(id.clone(), handle);
+    state
+        .inflight
+        .lock()
+        .map_err(|_| "busy".to_string())?
+        .insert(id.clone(), handle);
     let run = async {
         let res = client(4, None)?
             .post(url)
@@ -203,7 +233,10 @@ pub async fn ollama_chat(
                 .ok()
                 .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
                 .unwrap_or_default();
-            return Err(format!("Ollama answered with status {status}. {}", truncate(&detail, 300)));
+            return Err(format!(
+                "Ollama answered with status {status}. {}",
+                truncate(&detail, 300)
+            ));
         }
         let mut stream = res.bytes_stream();
         let mut buf: Vec<u8> = Vec::new();
@@ -212,7 +245,9 @@ pub async fn ollama_chat(
             buf.extend_from_slice(&chunk);
             while let Some(nl) = buf.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = buf.drain(..=nl).collect();
-                let text = String::from_utf8_lossy(&line[..line.len() - 1]).trim().to_string();
+                let text = String::from_utf8_lossy(&line[..line.len() - 1])
+                    .trim()
+                    .to_string();
                 if !text.is_empty() {
                     let _ = app.emit_to("main", "ai://chunk", json!({ "id": id, "line": text }));
                 }
@@ -241,10 +276,10 @@ pub async fn ollama_chat(
 
 #[tauri::command]
 pub fn ai_cancel(state: State<'_, AiState>, id: String) {
-    if let Ok(mut m) = state.inflight.lock() {
-        if let Some(h) = m.remove(&id) {
-            h.abort();
-        }
+    if let Ok(mut m) = state.inflight.lock()
+        && let Some(h) = m.remove(&id)
+    {
+        h.abort();
     }
 }
 
@@ -269,7 +304,8 @@ pub fn validate_key(raw: &str) -> Result<String, String> {
 }
 
 fn entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEY_SERVICE, KEY_ACCOUNT).map_err(|_| "The system keychain is not available.".to_string())
+    keyring::Entry::new(KEY_SERVICE, KEY_ACCOUNT)
+        .map_err(|_| "The system keychain is not available.".to_string())
 }
 
 #[tauri::command]
@@ -291,7 +327,9 @@ pub fn anthropic_key_clear() -> Result<(), String> {
 #[tauri::command]
 pub fn anthropic_key_is_set() -> bool {
     // An attribute lookup: it answers whether the credential exists without handing its secret to this code.
-    entry().and_then(|e| e.get_attributes().map_err(|_| String::new())).is_ok()
+    entry()
+        .and_then(|e| e.inner.get_attributes().map_err(|_| String::new()))
+        .is_ok()
 }
 
 pub struct HttpRequest {
@@ -334,8 +372,20 @@ impl Transport for ReqwestTransport {
 
 /// The Messages API request for a body from the window: known fields only, no streaming.
 pub fn build_anthropic_request(key: &str, body: &Value) -> Result<HttpRequest, String> {
-    let mut out = pick(body, &["model", "max_tokens", "system", "messages", "tools", "temperature"]);
-    if !out.get("model").map_or(false, Value::is_string) || !out.get("messages").map_or(false, Value::is_array) {
+    let mut out = pick(
+        body,
+        &[
+            "model",
+            "max_tokens",
+            "system",
+            "messages",
+            "tools",
+            "temperature",
+        ],
+    );
+    if !out.get("model").is_some_and(Value::is_string)
+        || !out.get("messages").is_some_and(Value::is_array)
+    {
         return Err("The chat request needs a model and messages.".into());
     }
     let max = out
@@ -352,7 +402,8 @@ pub fn build_anthropic_request(key: &str, body: &Value) -> Result<HttpRequest, S
             ("anthropic-version".into(), ANTHROPIC_VERSION.into()),
             ("content-type".into(), "application/json".into()),
         ],
-        body: serde_json::to_vec(&Value::Object(out)).map_err(|_| "The request could not be encoded.".to_string())?,
+        body: serde_json::to_vec(&Value::Object(out))
+            .map_err(|_| "The request could not be encoded.".to_string())?,
     })
 }
 
@@ -363,7 +414,11 @@ async fn anthropic_call<T: Transport>(t: &T, key: &str, body: &Value) -> Result<
     if res.status != 200 {
         let msg = serde_json::from_str::<Value>(&res.body)
             .ok()
-            .and_then(|v| v.pointer("/error/message").and_then(Value::as_str).map(str::to_string))
+            .and_then(|v| {
+                v.pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
             .unwrap_or_default();
         let msg = truncate(&msg.replace(key, "***"), 300);
         return Err(match res.status {
@@ -377,12 +432,20 @@ async fn anthropic_call<T: Transport>(t: &T, key: &str, body: &Value) -> Result<
 
 /// One Messages API call with the stored key. Returns the response JSON.
 #[tauri::command]
-pub async fn anthropic_chat(state: State<'_, AiState>, id: String, body: Value) -> Result<Value, String> {
+pub async fn anthropic_chat(
+    state: State<'_, AiState>,
+    id: String,
+    body: Value,
+) -> Result<Value, String> {
     let key = entry()?
         .get_password()
         .map_err(|_| "No Anthropic API key is saved. Add one in Settings.".to_string())?;
     let (handle, reg) = AbortHandle::new_pair();
-    state.inflight.lock().map_err(|_| "busy".to_string())?.insert(id.clone(), handle);
+    state
+        .inflight
+        .lock()
+        .map_err(|_| "busy".to_string())?
+        .insert(id.clone(), handle);
     let out = Abortable::new(anthropic_call(&ReqwestTransport, &key, &body), reg).await;
     if let Ok(mut m) = state.inflight.lock() {
         m.remove(&id);
@@ -400,10 +463,18 @@ mod tests {
 
     #[test]
     fn ollama_base_is_loopback_unless_allowed() {
-        for ok in ["http://127.0.0.1:11434", "http://localhost:11434/", "http://[::1]:11434"] {
+        for ok in [
+            "http://127.0.0.1:11434",
+            "http://localhost:11434/",
+            "http://[::1]:11434",
+        ] {
             assert!(check_ollama_base(ok, false).is_ok(), "{ok}");
         }
-        for bad in ["http://192.168.1.5:11434", "https://example.com", "http://localhost.evil.com"] {
+        for bad in [
+            "http://192.168.1.5:11434",
+            "https://example.com",
+            "http://localhost.evil.com",
+        ] {
             assert!(check_ollama_base(bad, false).is_err(), "{bad}");
             assert!(check_ollama_base(bad, true).is_ok(), "{bad} allowed");
         }
@@ -421,9 +492,15 @@ mod tests {
     #[test]
     fn ollama_endpoint_keeps_a_path_prefix() {
         let base = check_ollama_base("http://127.0.0.1:11434/", false).unwrap();
-        assert_eq!(ollama_endpoint(&base, "api/tags").unwrap().as_str(), "http://127.0.0.1:11434/api/tags");
+        assert_eq!(
+            ollama_endpoint(&base, "api/tags").unwrap().as_str(),
+            "http://127.0.0.1:11434/api/tags"
+        );
         let base = check_ollama_base("http://127.0.0.1:8080/ollama", false).unwrap();
-        assert_eq!(ollama_endpoint(&base, "api/chat").unwrap().path(), "/ollama/api/chat");
+        assert_eq!(
+            ollama_endpoint(&base, "api/chat").unwrap().path(),
+            "/ollama/api/chat"
+        );
     }
 
     #[test]
@@ -441,8 +518,18 @@ mod tests {
 
     #[test]
     fn keys_are_checked_before_storing() {
-        assert_eq!(validate_key("  sk-ant-test-not-real \n").unwrap(), "sk-ant-test-not-real");
-        for bad in ["", "   ", "has space inside", "tab\there", "caf\u{e9}", &"k".repeat(600)] {
+        assert_eq!(
+            validate_key("  sk-ant-test-not-real \n").unwrap(),
+            "sk-ant-test-not-real"
+        );
+        for bad in [
+            "",
+            "   ",
+            "has space inside",
+            "tab\there",
+            "caf\u{e9}",
+            &"k".repeat(600),
+        ] {
             assert!(validate_key(bad).is_err(), "{bad:?}");
         }
     }
@@ -462,7 +549,10 @@ mod tests {
         assert_eq!(sent["stream"], false);
         assert_eq!(sent["max_tokens"], 16000);
         assert!(sent.get("metadata").is_none() && sent.get("url").is_none());
-        assert!(!String::from_utf8(r.body).unwrap().contains("sk-ant-test"), "the key never goes in the body");
+        assert!(
+            !String::from_utf8(r.body).unwrap().contains("sk-ant-test"),
+            "the key never goes in the body"
+        );
         assert!(build_anthropic_request("k", &json!({ "model": "m" })).is_err());
     }
 
@@ -474,11 +564,18 @@ mod tests {
     impl Transport for Mock {
         async fn send(&self, req: HttpRequest) -> Result<HttpResponse, String> {
             self.seen.lock().unwrap().push(req);
-            Ok(HttpResponse { status: self.status, body: self.body.clone() })
+            Ok(HttpResponse {
+                status: self.status,
+                body: self.body.clone(),
+            })
         }
     }
     fn mock(status: u16, body: Value) -> Mock {
-        Mock { status, body: body.to_string(), seen: Mutex::new(vec![]) }
+        Mock {
+            status,
+            body: body.to_string(),
+            seen: Mutex::new(vec![]),
+        }
     }
     fn block_on<F: std::future::Future>(f: F) -> F::Output {
         tauri::async_runtime::block_on(f)
@@ -487,8 +584,16 @@ mod tests {
 
     #[test]
     fn anthropic_success_goes_through_the_mock_only() {
-        let t = mock(200, json!({ "content": [{ "type": "text", "text": "hello" }], "stop_reason": "end_turn" }));
-        let out = block_on(anthropic_call(&t, "sk-ant-test-not-real", &serde_json::from_str(BODY).unwrap())).unwrap();
+        let t = mock(
+            200,
+            json!({ "content": [{ "type": "text", "text": "hello" }], "stop_reason": "end_turn" }),
+        );
+        let out = block_on(anthropic_call(
+            &t,
+            "sk-ant-test-not-real",
+            &serde_json::from_str(BODY).unwrap(),
+        ))
+        .unwrap();
         assert_eq!(out["content"][0]["text"], "hello");
         let seen = t.seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
@@ -498,13 +603,36 @@ mod tests {
     #[test]
     fn anthropic_errors_are_one_sentence_without_the_key() {
         let key = "sk-ant-test-not-real";
-        let t = mock(401, json!({ "error": { "message": format!("invalid x-api-key {key}") } }));
-        let e = block_on(anthropic_call(&t, key, &serde_json::from_str(BODY).unwrap())).unwrap_err();
+        let t = mock(
+            401,
+            json!({ "error": { "message": format!("invalid x-api-key {key}") } }),
+        );
+        let e = block_on(anthropic_call(
+            &t,
+            key,
+            &serde_json::from_str(BODY).unwrap(),
+        ))
+        .unwrap_err();
         assert_eq!(e, "Anthropic did not accept the API key.");
-        let t = mock(400, json!({ "error": { "message": format!("bad request near {key}") } }));
-        let e = block_on(anthropic_call(&t, key, &serde_json::from_str(BODY).unwrap())).unwrap_err();
+        let t = mock(
+            400,
+            json!({ "error": { "message": format!("bad request near {key}") } }),
+        );
+        let e = block_on(anthropic_call(
+            &t,
+            key,
+            &serde_json::from_str(BODY).unwrap(),
+        ))
+        .unwrap_err();
         assert!(e.contains("status 400") && !e.contains(key), "{e}");
         let t = mock(200, json!("not an object"));
-        assert!(block_on(anthropic_call(&t, key, &serde_json::from_str(BODY).unwrap())).is_ok());
+        assert!(
+            block_on(anthropic_call(
+                &t,
+                key,
+                &serde_json::from_str(BODY).unwrap()
+            ))
+            .is_ok()
+        );
     }
 }

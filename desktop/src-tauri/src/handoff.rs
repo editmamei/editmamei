@@ -5,7 +5,7 @@
 //! writes `response.json` next to the request (atomically, first answer wins). Everything here is strict: the
 //! id must be a UUID, every path is built from the handoff root and that id only, and sizes are capped.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,7 +44,10 @@ fn handoff_root(home: &Path) -> PathBuf {
 pub const EXPIRED: &str = "This request expired; ask again in your AI app.";
 
 fn now_secs() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
@@ -62,11 +65,25 @@ fn parse_utc(s: &str) -> Option<i64> {
     let s = s.strip_suffix('Z')?;
     let (date, time) = s.split_once('T')?;
     let mut d = date.split('-');
-    let (y, m, day) = (d.next()?.parse::<i64>().ok()?, d.next()?.parse::<i64>().ok()?, d.next()?.parse::<i64>().ok()?);
+    let (y, m, day) = (
+        d.next()?.parse::<i64>().ok()?,
+        d.next()?.parse::<i64>().ok()?,
+        d.next()?.parse::<i64>().ok()?,
+    );
     let time = time.split('.').next()?;
     let mut t = time.split(':');
-    let (hh, mm, ss) = (t.next()?.parse::<i64>().ok()?, t.next()?.parse::<i64>().ok()?, t.next()?.parse::<i64>().ok()?);
-    if d.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&day) || hh > 23 || mm > 59 || ss > 60 {
+    let (hh, mm, ss) = (
+        t.next()?.parse::<i64>().ok()?,
+        t.next()?.parse::<i64>().ok()?,
+        t.next()?.parse::<i64>().ok()?,
+    );
+    if d.next().is_some()
+        || !(1..=12).contains(&m)
+        || !(1..=31).contains(&day)
+        || hh > 23
+        || mm > 59
+        || ss > 60
+    {
         return None;
     }
     Some(days_from_civil(y, m, day) * 86_400 + hh * 3600 + mm * 60 + ss)
@@ -76,14 +93,20 @@ fn parse_utc(s: &str) -> Option<i64> {
 fn request_expired(request_text: &str, now: i64) -> bool {
     serde_json::from_str::<Value>(request_text)
         .ok()
-        .and_then(|v| v.get("expires_at").and_then(Value::as_str).and_then(parse_utc))
+        .and_then(|v| {
+            v.get("expires_at")
+                .and_then(Value::as_str)
+                .and_then(parse_utc)
+        })
         .map(|at| now >= at)
         .unwrap_or(false)
 }
 
 /// The handoff folder when it is a real directory (not a link someone planted in its place).
 fn plain_dir(dir: &Path) -> bool {
-    fs::symlink_metadata(dir).map(|m| m.file_type().is_dir()).unwrap_or(false)
+    fs::symlink_metadata(dir)
+        .map(|m| m.file_type().is_dir())
+        .unwrap_or(false)
 }
 
 /// The id a window may use: its own, taken from its label (`markup-<id>`).
@@ -125,22 +148,32 @@ pub fn read_request_in(home: &Path, id: &str) -> Result<String, String> {
 
 /// Writes `response.json` for a handoff: only `done` (with text and PNG/JPEG blocks) or `cancelled`. An existing
 /// response is left alone (the first answer is the one the engine reads).
-pub fn write_response_in(home: &Path, id: &str, status: &str, content: &Value) -> Result<(), String> {
+pub fn write_response_in(
+    home: &Path,
+    id: &str,
+    status: &str,
+    content: &Value,
+) -> Result<(), String> {
     write_response_at(home, id, status, content, now_secs())
 }
 
 /// `write_response_in` with the clock passed in. A `done` answer for a request past its `expires_at` is refused.
-pub fn write_response_at(home: &Path, id: &str, status: &str, content: &Value, now: i64) -> Result<(), String> {
+pub fn write_response_at(
+    home: &Path,
+    id: &str,
+    status: &str,
+    content: &Value,
+    now: i64,
+) -> Result<(), String> {
     let dir = folder(home, id)?;
     if !plain_dir(&dir) {
         return Err("This markup request is gone (it was answered, or it expired).".into());
     }
-    if status == "done" {
-        if let Ok(req) = fs::read_to_string(dir.join("request.json")) {
-            if request_expired(&req, now) {
-                return Err(EXPIRED.into());
-            }
-        }
+    if status == "done"
+        && let Ok(req) = fs::read_to_string(dir.join("request.json"))
+        && request_expired(&req, now)
+    {
+        return Err(EXPIRED.into());
     }
     if status != "done" && status != "cancelled" {
         return Err("status must be done or cancelled".into());
@@ -157,12 +190,18 @@ pub fn write_response_at(home: &Path, id: &str, status: &str, content: &Value, n
     for b in &blocks {
         match b.get("type").and_then(Value::as_str) {
             Some("text") => {
-                let t = b.get("text").and_then(Value::as_str).ok_or("a text block has no text")?;
+                let t = b
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or("a text block has no text")?;
                 kept.push(json!({"type": "text", "text": t}));
             }
             Some("image") => {
                 let mime = b.get("mimeType").and_then(Value::as_str).unwrap_or("");
-                let data = b.get("data").and_then(Value::as_str).ok_or("an image block has no data")?;
+                let data = b
+                    .get("data")
+                    .and_then(Value::as_str)
+                    .ok_or("an image block has no data")?;
                 if mime != "image/png" && mime != "image/jpeg" {
                     return Err("an image block must be a PNG or JPEG".into());
                 }
@@ -190,11 +229,22 @@ pub fn write_response_at(home: &Path, id: &str, status: &str, content: &Value, n
         return Ok(());
     }
     // A name no one can guess ahead of time, created new (never through an existing file or link).
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let tmp = dir.join(format!("response.json.{}-{}.tmp", std::process::id(), nanos));
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = dir.join(format!(
+        "response.json.{}-{}.tmp",
+        std::process::id(),
+        nanos
+    ));
     {
         use std::io::Write;
-        let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| e.to_string())?;
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|e| e.to_string())?;
         f.write_all(text.as_bytes()).map_err(|e| {
             let _ = fs::remove_file(&tmp);
             e.to_string()
@@ -212,7 +262,11 @@ fn home(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// Both commands answer for the calling window's own handoff only (its label is `markup-<id>`).
 #[tauri::command]
-pub fn handoff_read(app: AppHandle, window: tauri::WebviewWindow, id: String) -> Result<String, String> {
+pub fn handoff_read(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+) -> Result<String, String> {
     let id = own_id(window.label(), &id)?;
     read_request_in(&home(&app)?, &id)
 }
@@ -231,11 +285,15 @@ pub fn handoff_respond(
 
 /// Deletes the folder of an expired request (the engine has stopped waiting; nothing reads it any more).
 fn remove_if_expired(home: &Path, id: &str, now: i64) -> bool {
-    let Ok(dir) = folder(home, id) else { return false };
+    let Ok(dir) = folder(home, id) else {
+        return false;
+    };
     if !plain_dir(&dir) {
         return false;
     }
-    let expired = fs::read_to_string(dir.join("request.json")).map(|t| request_expired(&t, now)).unwrap_or(false);
+    let expired = fs::read_to_string(dir.join("request.json"))
+        .map(|t| request_expired(&t, now))
+        .unwrap_or(false);
     expired && fs::remove_dir_all(&dir).is_ok()
 }
 
@@ -280,7 +338,9 @@ pub fn handle_args(app: &AppHandle, argv: &[String], first_launch: bool) -> bool
         if let Some(main) = app.get_webview_window("main") {
             let _ = main.hide();
         }
-        app.state::<Companion>().main_hidden.store(true, Ordering::SeqCst);
+        app.state::<Companion>()
+            .main_hidden
+            .store(true, Ordering::SeqCst);
     }
     if let Err(e) = open_window(app, &id) {
         eprintln!("handoff window: {e}");
@@ -290,7 +350,9 @@ pub fn handle_args(app: &AppHandle, argv: &[String], first_launch: bool) -> bool
 
 /// Shows the main window again (a normal launch, or one forwarded after a handoff-only start).
 pub fn show_main(app: &AppHandle) {
-    app.state::<Companion>().main_hidden.store(false, Ordering::SeqCst);
+    app.state::<Companion>()
+        .main_hidden
+        .store(false, Ordering::SeqCst);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -322,7 +384,8 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
             }
         }
         WindowEvent::Destroyed => {
-            let killing = crate::engine::kill_label(&app.state::<crate::engine::EngineState>(), &label);
+            let killing =
+                crate::engine::kill_label(&app.state::<crate::engine::EngineState>(), &label);
             let hidden = app.state::<Companion>().main_hidden.load(Ordering::SeqCst);
             if hidden && markup_windows_left(app, &label) == 0 {
                 // The process is about to end: let the kill finish first.
@@ -343,7 +406,11 @@ mod tests {
     const ID: &str = "11111111-2222-4333-8444-555555555555";
 
     fn home_with(id: &str, request: Option<&str>) -> PathBuf {
-        let home = std::env::temp_dir().join(format!("editmamei-handoff-test-{}-{}", std::process::id(), rand_tag()));
+        let home = std::env::temp_dir().join(format!(
+            "editmamei-handoff-test-{}-{}",
+            std::process::id(),
+            rand_tag()
+        ));
         let dir = handoff_root(&home).join(id);
         fs::create_dir_all(&dir).unwrap();
         if let Some(r) = request {
@@ -363,7 +430,14 @@ mod tests {
     fn only_uuids_are_handoff_ids() {
         assert!(is_uuid(ID));
         assert!(is_uuid("AAAAAAAA-2222-4333-8444-555555555555"));
-        for bad in ["", "abc", "../..", "11111111-2222-4333-8444-55555555555", "11111111-2222-4333-8444-55555555555g", "11111111/2222/4333/8444/555555555555"] {
+        for bad in [
+            "",
+            "abc",
+            "../..",
+            "11111111-2222-4333-8444-55555555555",
+            "11111111-2222-4333-8444-55555555555g",
+            "11111111/2222/4333/8444/555555555555",
+        ] {
             assert!(!is_uuid(bad), "{bad}");
         }
         assert!(folder(Path::new("/h"), "..\\..\\x").is_err());
@@ -373,7 +447,11 @@ mod tests {
     fn reads_the_request_and_says_so_when_it_is_gone() {
         let home = home_with(ID, Some("{\"v\":1}"));
         assert_eq!(read_request_in(&home, ID).unwrap(), "{\"v\":1}");
-        assert!(read_request_in(&home, "22222222-2222-4333-8444-555555555555").unwrap_err().contains("gone"));
+        assert!(
+            read_request_in(&home, "22222222-2222-4333-8444-555555555555")
+                .unwrap_err()
+                .contains("gone")
+        );
         assert!(read_request_in(&home, "../x").is_err());
         fs::remove_dir_all(&home).ok();
     }
@@ -403,7 +481,12 @@ mod tests {
         assert_eq!(v["status"], "done");
         assert_eq!(v["content"].as_array().unwrap().len(), 2);
         assert!(v["content"][0].get("annotations").is_none());
-        assert!(!handoff_root(&home).join(ID).join("response.json.tmp").exists());
+        assert!(
+            !handoff_root(&home)
+                .join(ID)
+                .join("response.json.tmp")
+                .exists()
+        );
         // The first answer stays.
         write_response_in(&home, ID, "cancelled", &Value::Null).unwrap();
         let again: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -416,12 +499,33 @@ mod tests {
         let home = home_with(ID, Some("{}"));
         assert!(write_response_in(&home, ID, "maybe", &Value::Null).is_err());
         assert!(write_response_in(&home, ID, "done", &json!([])).is_err());
-        assert!(write_response_in(&home, ID, "done", &json!([{"type": "image", "data": "AA", "mimeType": "image/gif"}])).is_err());
-        let many: Vec<Value> = (0..9).map(|_| json!({"type": "text", "text": "x"})).collect();
+        assert!(
+            write_response_in(
+                &home,
+                ID,
+                "done",
+                &json!([{"type": "image", "data": "AA", "mimeType": "image/gif"}])
+            )
+            .is_err()
+        );
+        let many: Vec<Value> = (0..9)
+            .map(|_| json!({"type": "text", "text": "x"}))
+            .collect();
         assert!(write_response_in(&home, ID, "done", &Value::Array(many)).is_err());
         let big = "x".repeat(MAX_RESPONSE_BYTES);
-        assert!(write_response_in(&home, ID, "done", &json!([{"type": "text", "text": big}])).is_err());
-        assert!(write_response_in(&home, "33333333-2222-4333-8444-555555555555", "cancelled", &Value::Null).unwrap_err().contains("gone"));
+        assert!(
+            write_response_in(&home, ID, "done", &json!([{"type": "text", "text": big}])).is_err()
+        );
+        assert!(
+            write_response_in(
+                &home,
+                "33333333-2222-4333-8444-555555555555",
+                "cancelled",
+                &Value::Null
+            )
+            .unwrap_err()
+            .contains("gone")
+        );
         assert!(!handoff_root(&home).join(ID).join("response.json").exists());
         fs::remove_dir_all(&home).ok();
     }
@@ -430,7 +534,10 @@ mod tests {
     fn a_cancel_needs_no_content() {
         let home = home_with(ID, Some("{}"));
         write_response_in(&home, ID, "cancelled", &Value::Null).unwrap();
-        let v: Value = serde_json::from_str(&fs::read_to_string(handoff_root(&home).join(ID).join("response.json")).unwrap()).unwrap();
+        let v: Value = serde_json::from_str(
+            &fs::read_to_string(handoff_root(&home).join(ID).join("response.json")).unwrap(),
+        )
+        .unwrap();
         assert_eq!(v["status"], "cancelled");
         assert_eq!(v["content"], json!([]));
         fs::remove_dir_all(&home).ok();

@@ -4,7 +4,7 @@
 #[path = "../locate.rs"]
 mod locate;
 
-use std::process::{exit, Command};
+use std::process::{Command, exit};
 
 fn main() {
     let exe = match std::env::current_exe() {

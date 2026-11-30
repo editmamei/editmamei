@@ -56,7 +56,8 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("editmamei-locate-{}-{}", name, std::process::id()));
+        let p =
+            std::env::temp_dir().join(format!("editmamei-locate-{}-{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p

@@ -71,15 +71,19 @@ pub(crate) fn find_launcher(app: &AppHandle) -> Result<PathBuf, String> {
     if let Ok(res) = app.path().resource_dir() {
         tried.push(res.join(name));
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            tried.push(dir.join(name));
-            tried.push(dir.join("resources").join(name));
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        tried.push(dir.join(name));
+        tried.push(dir.join("resources").join(name));
     }
     // The source tree's staged copy: development builds only, never an installed app.
     #[cfg(debug_assertions)]
-    tried.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources").join(name));
+    tried.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join(name),
+    );
     tried
         .iter()
         .find(|p| p.is_file())
@@ -133,9 +137,13 @@ pub fn engine_start(
     }
     let launcher = find_launcher(&app)?;
     let mut cmd = Command::new(&launcher);
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     no_window(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| format!("spawn {}: {e}", launcher.display()))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("spawn {}: {e}", launcher.display()))?;
     let stdin = child.stdin.take().ok_or("no stdin")?;
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let stderr = child.stderr.take().ok_or("no stderr")?;
@@ -185,7 +193,11 @@ pub fn engine_send(
     // Take the pipe out of the map first: a write can block, and must not hold up other windows.
     let stdin = {
         let guard = state.0.lock().unwrap();
-        guard.get(window.label()).ok_or("engine not running")?.stdin.clone()
+        guard
+            .get(window.label())
+            .ok_or("engine not running")?
+            .stdin
+            .clone()
     };
     let mut pipe = stdin.lock().map_err(|e| e.to_string())?;
     pipe.write_all(line.as_bytes())

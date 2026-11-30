@@ -88,8 +88,16 @@ mod tests {
     fn override_accepts_https_and_loopback_http_only() {
         assert!(endpoint_override(None).unwrap().is_none());
         assert!(endpoint_override(Some("  ".into())).unwrap().is_none());
-        assert!(endpoint_override(Some("https://example.com/l.json".into())).unwrap().is_some());
-        assert!(endpoint_override(Some("http://127.0.0.1:8123/latest.json".into())).unwrap().is_some());
+        assert!(
+            endpoint_override(Some("https://example.com/l.json".into()))
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            endpoint_override(Some("http://127.0.0.1:8123/latest.json".into()))
+                .unwrap()
+                .is_some()
+        );
         assert!(endpoint_override(Some("http://example.com/l.json".into())).is_err());
         assert!(endpoint_override(Some("ftp://127.0.0.1/l.json".into())).is_err());
         assert!(endpoint_override(Some("not a url".into())).is_err());
