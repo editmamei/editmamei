@@ -1,5 +1,10 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { getVersion } from '@tauri-apps/api/app';
   import { screens, type ScreenId } from './nav';
+
+  let version = $state('');
+  onMount(() => void getVersion().then((v) => (version = v)));
 
   let { current, onselect }: { current: ScreenId; onselect: (id: ScreenId) => void } = $props();
 </script>
@@ -28,5 +33,5 @@
       </li>
     {/each}
   </ul>
-  <div class="mt-auto px-3 text-xs text-paper/40">v0.1.0 prototype</div>
+  <div class="mt-auto px-3 text-xs text-paper/40">v{version} prototype</div>
 </nav>

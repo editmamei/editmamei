@@ -1,0 +1,232 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import {
+    claudeDesktopRunning,
+    engineCli,
+    entryLabels,
+    getStatus,
+    isClaudeRunningError,
+    launcherPath,
+    setExtensionEnabled,
+    useDesktopArgs,
+    type ClientReport,
+    type StatusReport
+  } from '../lib/cli';
+
+  let status = $state<StatusReport | null>(null);
+  let launcher = $state('');
+  let loadError = $state('');
+  let busy = $state('');
+  let result = $state<{ ok: boolean; text: string } | null>(null);
+  let extNote = $state('');
+  let waiting = $state(false);
+
+  async function refresh() {
+    loadError = '';
+    try {
+      launcher = await launcherPath();
+      status = await getStatus();
+    } catch (e) {
+      loadError = e instanceof Error ? e.message : String(e);
+    }
+  }
+  onMount(() => void refresh());
+
+  async function useDesktop(ids: ClientReport['id'][], label: string) {
+    busy = label;
+    result = null;
+    try {
+      const launcher = await launcherPath();
+      const out = await engineCli(useDesktopArgs(launcher, ids));
+      result = {
+        ok: out.code === 0,
+        text: (out.stdout + (out.stderr ? '\n' + out.stderr : '')).trim()
+      };
+    } catch (e) {
+      result = { ok: false, text: e instanceof Error ? e.message : String(e) };
+    }
+    await refresh();
+    busy = '';
+  }
+
+  /** Already pointing at this app's launcher (a launcher entry at another path is stale). */
+  const isCurrent = (c: ClientReport) =>
+    c.entry === 'desktop-launcher' &&
+    (c.command ?? '').trim().toLowerCase() === launcher.trim().toLowerCase();
+
+  const switchable = $derived((status?.clients ?? []).filter((c) => c.detected && !isCurrent(c)));
+
+  const ext = $derived(status?.claude_desktop_extension);
+
+  async function toggleExtension(enabled: boolean) {
+    extNote = '';
+    busy = 'extension';
+    try {
+      await setExtensionEnabled(enabled);
+      extNote = enabled
+        ? 'The Editmamei extension is on again. Restart Claude Desktop to apply.'
+        : 'The Editmamei extension is off. Restart Claude Desktop to apply.';
+    } catch (e) {
+      extNote = isClaudeRunningError(e)
+        ? 'Claude Desktop is running. Close it, then try again, or wait here and this will finish when it closes.'
+        : 'Could not change the extension: ' + (e instanceof Error ? e.message : String(e));
+    }
+    await refresh();
+    busy = '';
+  }
+
+  /** Poll until Claude Desktop closes (up to a minute), then apply the change. */
+  async function waitThenToggle(enabled: boolean) {
+    waiting = true;
+    extNote = 'Waiting for Claude Desktop to close...';
+    for (let i = 0; i < 30 && waiting; i++) {
+      if (!(await claudeDesktopRunning())) {
+        waiting = false;
+        await toggleExtension(enabled);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    if (waiting) extNote = 'Claude Desktop is still running. Close it and try again.';
+    waiting = false;
+  }
+
+  const pillFor = (c: ClientReport) =>
+    isCurrent(c)
+      ? 'bg-sage text-brand'
+      : c.entry === 'none'
+        ? 'bg-cream text-brand-light'
+        : 'bg-ochre/25 text-brand';
+</script>
+
+<div class="flex items-center justify-between">
+  <h1 class="text-3xl font-bold tracking-tight">Setup</h1>
+  <button
+    type="button"
+    onclick={() => void refresh()}
+    class="rounded-lg border border-prompt-border bg-prompt px-4 py-2 text-sm font-semibold hover:bg-cream"
+  >
+    Refresh
+  </button>
+</div>
+<p class="mt-2 text-brand-light">
+  Point your AI apps at Editmamei Desktop, so the app keeps the engine up to date for all of them.
+</p>
+
+{#if loadError}
+  <p class="mt-4 text-sm text-terracotta-ink">{loadError}</p>
+{/if}
+
+<section class="mt-6 flex flex-col gap-3">
+  {#each status?.clients ?? [] as c (c.id)}
+    <div
+      data-testid="client-{c.id}"
+      class="flex items-center justify-between gap-4 rounded-xl border border-prompt-border bg-prompt p-4"
+    >
+      <div class="min-w-0">
+        <div class="font-semibold">{c.name}</div>
+        <div class="mt-1 flex items-center gap-2">
+          <span class="rounded-full px-2.5 py-0.5 text-xs font-medium {pillFor(c)}">
+            {!c.detected
+              ? 'Not found on this computer'
+              : c.error
+                ? 'Could not check'
+                : c.entry === 'desktop-launcher' && !isCurrent(c)
+                  ? 'Desktop launcher at another path'
+                  : entryLabels[c.entry]}
+          </span>
+        </div>
+        {#if c.configPath}
+          <div class="mt-1 truncate text-xs text-brand-light">{c.configPath}</div>
+        {/if}
+      </div>
+      <button
+        type="button"
+        disabled={!c.detected || isCurrent(c) || busy !== ''}
+        onclick={() => useDesktop([c.id], c.name)}
+        class="shrink-0 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent transition-colors hover:bg-brand-light disabled:opacity-40"
+      >
+        {busy === c.name ? 'Working...' : 'Use Editmamei Desktop'}
+      </button>
+    </div>
+  {/each}
+</section>
+
+{#if status}
+  <div class="mt-4">
+    <button
+      type="button"
+      disabled={switchable.length === 0 || busy !== ''}
+      onclick={() =>
+        useDesktop(
+          switchable.map((c) => c.id),
+          'all'
+        )}
+      class="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-brand transition-colors hover:brightness-95 disabled:opacity-40"
+    >
+      {busy === 'all' ? 'Working...' : 'Use Editmamei Desktop for all apps'}
+    </button>
+  </div>
+{/if}
+
+{#if result}
+  <div
+    class="mt-4 rounded-xl border p-4 text-sm {result.ok
+      ? 'border-prompt-border bg-sage/50'
+      : 'border-terracotta/40 bg-terracotta/10 text-terracotta-ink'}"
+  >
+    <div class="font-semibold">
+      {result.ok
+        ? 'Done. Restart the AI app(s) so they pick up the change.'
+        : 'Something went wrong.'}
+    </div>
+    <pre class="mt-2 max-h-40 overflow-auto text-xs whitespace-pre-wrap">{result.text}</pre>
+  </div>
+{/if}
+
+{#if ext?.present}
+  <section class="mt-8 rounded-xl border border-prompt-border bg-cream p-5" data-testid="extension">
+    <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">
+      Claude Desktop extension
+    </div>
+    <p class="mt-2 text-sm">
+      {ext.enabled
+        ? 'The Editmamei extension is installed and on in Claude Desktop. With the app set up above, Claude Desktop would run two copies of Editmamei.'
+        : 'The Editmamei extension is installed in Claude Desktop but turned off.'}
+    </p>
+    <div class="mt-3 flex flex-wrap items-center gap-2">
+      {#if ext.enabled}
+        <button
+          type="button"
+          disabled={busy !== '' || waiting}
+          onclick={() => toggleExtension(false)}
+          class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-40"
+        >
+          Turn off the Editmamei extension in Claude Desktop
+        </button>
+      {:else}
+        <button
+          type="button"
+          disabled={busy !== '' || waiting}
+          onclick={() => toggleExtension(true)}
+          class="rounded-lg border border-prompt-border bg-prompt px-4 py-2 text-sm font-semibold hover:bg-cream disabled:opacity-40"
+        >
+          Turn it back on
+        </button>
+      {/if}
+      {#if extNote.includes('is running')}
+        <button
+          type="button"
+          disabled={waiting}
+          onclick={() => waitThenToggle(!ext.enabled)}
+          class="rounded-lg border border-prompt-border bg-prompt px-4 py-2 text-sm font-semibold hover:bg-cream disabled:opacity-40"
+        >
+          Wait for Claude Desktop to close
+        </button>
+      {/if}
+    </div>
+    {#if extNote}
+      <p class="mt-3 text-sm text-brand-light" data-testid="extension-note">{extNote}</p>
+    {/if}
+  </section>
+{/if}

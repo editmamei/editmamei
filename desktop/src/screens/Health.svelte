@@ -1,10 +1,41 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
+  import { engineCli, getStatus, type StatusReport } from '../lib/cli';
 
   let logOpen = $state(false);
+  let status = $state<StatusReport | null>(null);
+  let statusError = $state('');
+  let repair = $state<{ ok: boolean; text: string } | null>(null);
+  let repairing = $state(false);
+
+  async function loadStatus() {
+    try {
+      status = await getStatus();
+      statusError = '';
+    } catch (e) {
+      statusError = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  async function runRepair() {
+    repairing = true;
+    repair = null;
+    try {
+      const out = await engineCli(['repair']);
+      repair = {
+        ok: out.code === 0,
+        text: (out.code === 0 ? out.stdout : out.stderr || out.stdout).trim()
+      };
+    } catch (e) {
+      repair = { ok: false, text: e instanceof Error ? e.message : String(e) };
+    }
+    repairing = false;
+    await loadStatus();
+  }
 
   async function refresh() {
+    void loadStatus();
     await engine.connect();
     await engine.runPing();
   }
@@ -96,6 +127,51 @@
       {/if}
     {/if}
   </div>
+</section>
+
+<section class="mt-4 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="editors-modules">
+  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Editors and modules</div>
+  {#if statusError}
+    <p class="mt-3 text-sm text-terracotta-ink">{statusError}</p>
+  {:else if !status}
+    <p class="mt-3 text-sm text-brand-light">Checking...</p>
+  {:else}
+    <dl class="mt-3 grid grid-cols-2 gap-y-1 text-sm">
+      <dt class="text-brand-light">Photoshop</dt>
+      <dd class="font-medium">
+        {status.editors.photoshop.found ? 'found ' + (status.editors.photoshop.version ?? '') : 'not found'}
+      </dd>
+      <dt class="text-brand-light">GIMP</dt>
+      <dd class="font-medium" data-testid="gimp-state">
+        {status.editors.gimp.found ? 'found' : 'not found'}
+      </dd>
+      <dt class="text-brand-light">Modules</dt>
+      <dd class="font-medium" data-testid="module-state">
+        {status.modules.length
+          ? status.modules.map((m) => m.sku + ' v' + m.version).join(', ')
+          : 'none installed'}
+      </dd>
+      <dt class="text-brand-light">Engine channel</dt>
+      <dd class="font-medium">{status.channel}</dd>
+    </dl>
+    <div class="mt-4 flex items-center gap-3">
+      <button
+        type="button"
+        disabled={repairing}
+        onclick={runRepair}
+        class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-40"
+      >
+        {repairing ? 'Repairing...' : 'Repair'}
+      </button>
+      <span class="text-xs text-brand-light">Re-downloads an installed module that stopped loading.</span>
+    </div>
+    {#if repair}
+      <pre
+        class="mt-3 max-h-32 overflow-auto text-xs whitespace-pre-wrap {repair.ok
+          ? ''
+          : 'text-terracotta-ink'}">{repair.text}</pre>
+    {/if}
+  {/if}
 </section>
 
 <section class="mt-4 rounded-xl border border-prompt-border bg-cream">

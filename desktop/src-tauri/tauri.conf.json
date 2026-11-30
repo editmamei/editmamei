@@ -44,6 +44,7 @@
   },
   "plugins": {
     "updater": {
+      "dangerousInsecureTransportProtocol": true,
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE4MzkxNEU3N0ZGNzdCODMKUldTRGUvZC81eFE1cUNEMmpHR3h0QWx1bWJkU3gwRm1vWmYrdUhsZWpkWUlxQjNsQ1ZHQ0R6YzEK",
       "endpoints": ["https://updates.example.invalid/desktop/{{target}}/{{arch}}/{{current_version}}"]
     }

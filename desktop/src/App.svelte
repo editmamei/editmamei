@@ -2,23 +2,42 @@
   import { onMount } from 'svelte';
   import Sidebar from './lib/Sidebar.svelte';
   import Health from './screens/Health.svelte';
+  import Setup from './screens/Setup.svelte';
+  import License from './screens/License.svelte';
+  import Settings from './screens/Settings.svelte';
   import Placeholder from './screens/Placeholder.svelte';
-  import { screens, type ScreenId } from './lib/nav';
+  import { listen } from '@tauri-apps/api/event';
+  import { screens } from './lib/nav';
+  import { nav, wantsSetup } from './lib/nav.svelte';
+  import { startupArgs } from './lib/cli';
   import { recordTiming } from './lib/tauri-io';
 
-  let current = $state<ScreenId>('home');
-  const active = $derived(screens.find((s) => s.id === current)!);
+  const active = $derived(screens.find((s) => s.id === nav.current)!);
 
   onMount(() => {
     void recordTiming('window_mounted').catch(() => {});
+    // `--setup` on this launch, or forwarded from a second launch by single-instance.
+    void startupArgs().then((argv) => {
+      if (wantsSetup(argv)) nav.current = 'setup';
+    });
+    const off = listen<string[]>('app://second-instance', (e) => {
+      if (wantsSetup(e.payload)) nav.current = 'setup';
+    });
+    return () => void off.then((f) => f());
   });
 </script>
 
 <div class="flex h-full">
-  <Sidebar {current} onselect={(id) => (current = id)} />
+  <Sidebar current={nav.current} onselect={(id) => (nav.current = id)} />
   <main class="flex-1 overflow-y-auto bg-paper p-8">
-    {#if current === 'home'}
+    {#if nav.current === 'home'}
       <Health />
+    {:else if nav.current === 'setup'}
+      <Setup />
+    {:else if nav.current === 'license'}
+      <License />
+    {:else if nav.current === 'settings'}
+      <Settings />
     {:else}
       <Placeholder title={active.label} blurb={active.blurb} />
     {/if}

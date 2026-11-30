@@ -42,6 +42,20 @@ cpSync(join(repo, 'package-lock.json'), join(out, 'package-lock.json'));
 run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], out);
 rmSync(join(out, 'package-lock.json'));
 
+// 2b. onnxruntime-web ships four wasm variants; src/detection/runtime.ts loads the plain
+// `ort-wasm-simd-threaded` pair under Node (the jsep/asyncify/jspi builds are for browser
+// GPU/JSPI backends). Verified by removing them and creating a session, and by removing the
+// plain pair, which fails. Source maps are dead weight in a shipped app.
+const ortDist = join(out, 'node_modules', 'onnxruntime-web', 'dist');
+if (existsSync(ortDist)) {
+  const before = size(ortDist);
+  for (const f of readdirSync(ortDist)) {
+    const unusedVariant = /^ort-wasm-simd-threaded\.(jsep|asyncify|jspi)\.(wasm|mjs)$/.test(f);
+    if (unusedVariant || f.endsWith('.map')) rmSync(join(ortDist, f));
+  }
+  console.log(`pruned onnxruntime-web dist: ${mb(before)} -> ${mb(size(ortDist))}`);
+}
+
 // 3. built engine (skip type declarations and source maps)
 cpSync(join(repo, 'dist'), join(out, 'dist'), {
   recursive: true,

@@ -31,7 +31,7 @@ fn launcher_name() -> &'static str {
     }
 }
 
-fn find_launcher(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn find_launcher(app: &AppHandle) -> Result<PathBuf, String> {
     let name = launcher_name();
     let mut tried = vec![];
     if let Ok(res) = app.path().resource_dir() {

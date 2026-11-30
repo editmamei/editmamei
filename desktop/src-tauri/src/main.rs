@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cli;
 mod engine;
+mod updater;
 
 use std::io::Write;
 use std::time::Instant;
@@ -29,7 +31,7 @@ fn main() {
     let clock = AppClock(Instant::now());
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            // D2 will route argv (e.g. deep links / file opens) from here.
+            // The frontend routes argv (e.g. `--setup`) from the event below.
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
@@ -40,11 +42,19 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(clock)
         .manage(engine::EngineState::default())
+        .manage(updater::PendingUpdate::default())
         .invoke_handler(tauri::generate_handler![
             record_timing,
             engine::engine_start,
             engine::engine_send,
-            engine::engine_stop
+            engine::engine_stop,
+            cli::engine_cli,
+            cli::launcher_path,
+            cli::startup_args,
+            cli::claude_desktop_running,
+            cli::set_extension_enabled,
+            updater::update_check,
+            updater::update_install
         ])
         .build(tauri::generate_context!())
         .expect("error while building Editmamei Desktop");

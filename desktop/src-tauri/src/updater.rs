@@ -1,0 +1,97 @@
+//! In-app update check and install on top of tauri-plugin-updater.
+//!
+//! The endpoint comes from `plugins.updater.endpoints` in tauri.conf.json. Setting
+//! `EDITMAMEI_DESKTOP_UPDATE_URL` overrides it at runtime (used to test against a local feed);
+//! a plain-http override is accepted only for a loopback address. Every update is verified
+//! against the pinned public key before it is installed, whatever the transport.
+
+use serde::Serialize;
+use std::sync::Mutex;
+use tauri::{AppHandle, State, Url};
+use tauri_plugin_updater::{Update, UpdaterExt};
+
+#[derive(Default)]
+pub struct PendingUpdate(Mutex<Option<Update>>);
+
+#[derive(Serialize)]
+pub struct UpdateInfo {
+    pub current: String,
+    pub version: String,
+    pub notes: Option<String>,
+    pub date: Option<String>,
+}
+
+fn is_loopback(url: &Url) -> bool {
+    match url.host_str() {
+        Some("localhost") | Some("127.0.0.1") | Some("[::1]") | Some("::1") => true,
+        _ => false,
+    }
+}
+
+/// The runtime endpoint override, validated. `Ok(None)` when the variable is unset or empty.
+pub fn endpoint_override(raw: Option<String>) -> Result<Option<Url>, String> {
+    let Some(raw) = raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let url: Url = raw
+        .parse()
+        .map_err(|e| format!("EDITMAMEI_DESKTOP_UPDATE_URL is not a URL: {e}"))?;
+    match url.scheme() {
+        "https" => Ok(Some(url)),
+        "http" if is_loopback(&url) => Ok(Some(url)),
+        _ => Err("EDITMAMEI_DESKTOP_UPDATE_URL must be https (or http to this machine)".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn update_check(
+    app: AppHandle,
+    pending: State<'_, PendingUpdate>,
+) -> Result<Option<UpdateInfo>, String> {
+    let mut builder = app.updater_builder();
+    if let Some(url) = endpoint_override(std::env::var("EDITMAMEI_DESKTOP_UPDATE_URL").ok())? {
+        builder = builder.endpoints(vec![url]).map_err(|e| e.to_string())?;
+    }
+    let updater = builder.build().map_err(|e| e.to_string())?;
+    let found = updater.check().await.map_err(|e| e.to_string())?;
+    let info = found.as_ref().map(|u| UpdateInfo {
+        current: u.current_version.clone(),
+        version: u.version.clone(),
+        notes: u.body.clone(),
+        date: u.date.map(|d| d.to_string()),
+    });
+    *pending.0.lock().unwrap() = found;
+    Ok(info)
+}
+
+/// Downloads, verifies and installs the update found by `update_check`. On Windows the
+/// installer closes the app and starts the new version.
+#[tauri::command]
+pub async fn update_install(pending: State<'_, PendingUpdate>) -> Result<(), String> {
+    let update = pending
+        .0
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or("no update has been found; check for updates first")?;
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn override_accepts_https_and_loopback_http_only() {
+        assert!(endpoint_override(None).unwrap().is_none());
+        assert!(endpoint_override(Some("  ".into())).unwrap().is_none());
+        assert!(endpoint_override(Some("https://example.com/l.json".into())).unwrap().is_some());
+        assert!(endpoint_override(Some("http://127.0.0.1:8123/latest.json".into())).unwrap().is_some());
+        assert!(endpoint_override(Some("http://example.com/l.json".into())).is_err());
+        assert!(endpoint_override(Some("ftp://127.0.0.1/l.json".into())).is_err());
+        assert!(endpoint_override(Some("not a url".into())).is_err());
+    }
+}

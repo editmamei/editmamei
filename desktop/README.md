@@ -1,4 +1,4 @@
-# Editmamei Desktop (prototype, phase D0)
+# Editmamei Desktop (prototype, phases D0 and D1)
 
 A Tauri 2 + Svelte 5 desktop shell around the bundled Editmamei MCP engine. The app starts its own engine child over stdio. Nothing listens on a port and no background service is installed.
 
@@ -10,14 +10,23 @@ desktop/
     lib/transport.ts       MCP Transport: newline-delimited JSON-RPC over a LineIO (unit tested)
     lib/tauri-io.ts        LineIO over Tauri commands/events
     lib/engine.svelte.ts   Shared engine session: connect, initialize, tools/list, ps_ping
-    screens/Health.svelte  D0 proof screen
+    lib/cli.ts             Typed wrappers over the engine CLI (status/license/config/install/updater commands)
+    lib/nav.svelte.ts      Current-screen rune; the `--setup` argv handoff switches it
+    screens/Health.svelte  Engine + Photoshop card, editors and modules, Repair
+    screens/Setup.svelte   Per-AI-app state and "Use Editmamei Desktop", Claude Desktop extension toggle
+    screens/License.svelte Status, activate, deactivate (behind a confirm)
+    screens/Settings.svelte Setting toggles, editor select, About and updates
   src-tauri/
     src/main.rs            App entry, plugins (updater, single-instance), timing log
     src/engine.rs          engine_start / engine_send / engine_stop, kill on exit
+    src/cli.rs             engine_cli (run the launcher once), launcher_path, startup_args,
+                           claude_desktop_running, set_extension_enabled
+    src/updater.rs         update_check / update_install over tauri-plugin-updater
     src/locate.rs          Engine-folder lookup (used by the launcher; unit tested)
     src/bin/editmamei-engine.rs   Tiny console launcher (no Tauri code)
     resources/             Staged output, gitignored
-  scripts/stage-engine.mjs Stages node.exe + production node_modules + dist + launcher
+  scripts/stage-engine.mjs Stages node.exe + production node_modules + dist + launcher (prunes unused wasm)
+  scripts/release-local.mjs Builds a signed installer and writes latest.json
   tests/                   vitest (transport framing)
 ```
 
@@ -36,6 +45,46 @@ npm --prefix desktop run tauri:build   # stage + NSIS installer
 For a signed updater artifact set `TAURI_SIGNING_PRIVATE_KEY` (path or contents) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` first. The updater endpoint in `tauri.conf.json` is a placeholder; only the public key is committed. The prototype keypair has an empty password and its private key lives outside the repo.
 
 Checks: `npm --prefix desktop run check`, `npm --prefix desktop test`, `cargo +stable-x86_64-pc-windows-msvc test --manifest-path desktop/src-tauri/Cargo.toml` (run cargo from `src-tauri/` and the toolchain file applies automatically).
+
+## Release script (local)
+
+```
+npm run build                          # repo root first
+node scripts/release-local.mjs --key <private-key-path> --out <dir> \
+     [--set-version 0.1.1] [--notes "..."] [--base-url http://127.0.0.1:8123/] [--skip-stage]
+```
+
+It stages the engine, runs `tauri build` with the signing key, copies the NSIS installer to `<dir>` and writes
+`<dir>/latest.json` (`version`, `notes`, `pub_date`, `platforms.windows-x86_64.{signature,url}`). Nothing is uploaded.
+Serve `<dir>` with any static server bound to 127.0.0.1 to test installs and updates locally.
+
+## Engine CLI used by the app
+
+The app never reads AI-app configs itself. It runs `editmamei-engine.exe <args>` once per call (`engine_cli`):
+
+| Screen | Command |
+| --- | --- |
+| Setup, Health | `status --json` (per-client entry state `none / npx / node-path / desktop-launcher / other`, Claude Desktop extension present/enabled, license summary, module metadata without the content key, Photoshop and GIMP detection) |
+| Setup | `install --entry-command <launcher> --clients <ids> --skip-skill` |
+| License | `license --json`, `activate <key>`, `deactivate` |
+| Health | `repair` |
+| Settings | `config list`, `config set <key> <value>` |
+
+The Claude Desktop `.mcpb` extension is turned off and on by editing `isEnabled` in
+`%APPDATA%\Claude\Claude Extensions Settings\local.mcpb.editmamei.editmamei.json` (`set_extension_enabled`). It refuses
+with `claude_running` while the Claude Desktop app is open (Claude Code's own `claude.exe` is told apart by path).
+
+`install` from a terminal: `--desktop` downloads the feed in `EDITMAMEI_DESKTOP_FEED` (Tauri `latest.json` shape),
+verifies the minisign signature against the public key pinned in `src/desktop/installer.ts` (same key as
+`tauri.conf.json`), runs the installer silently and starts the app with `--setup`. The installer module is loaded
+only from `install`; `tests/desktop/design-rule.test.ts` fails if the server path can reach it.
+
+## Updates
+
+Settings > About calls `update_check` / `update_install`. `EDITMAMEI_DESKTOP_UPDATE_URL` replaces the configured
+endpoint at runtime (https, or http to a loopback address only). `dangerousInsecureTransportProtocol` is on in
+`tauri.conf.json` so that loopback feeds work in tests; the updater still verifies every artifact's signature.
+On Windows the installer closes the app and starts the new version.
 
 ## The launcher
 
@@ -68,8 +117,14 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
 
 ## Notes
 
-- Size: onnxruntime-web ships four wasm variants (about 90 MB); only one is used by Node. Pruning is a later optimization.
-- `EDITMAMEI_INSTALL_CHANNEL=desktop` is set but the engine does not yet recognize that value (it resolves a channel from other signals).
+- Size: onnxruntime-web ships four wasm variants; Node loads only `ort-wasm-simd-threaded.{mjs,wasm}`. Staging now deletes the
+  jsep/asyncify/jspi variants and source maps (140.6 MB to 46.8 MB; staged engine 270.5 MB to 176.7 MB, installer 53.3 to 40.8 MiB).
+  Detection was verified on the pruned engine (`ps_detect` on an open document), and removing the plain pair makes session creation fail.
+- An NSIS update installs over the old folder without deleting files the new version no longer ships, so a machine that was
+  updated from 0.1.0 keeps the pruned wasm variants on disk. Fresh installs are small. Cleaning stale files on update is open.
+- The engine recognizes `EDITMAMEI_INSTALL_CHANNEL=desktop` (update notices say the app updates itself).
+- `claude mcp list` rejects `--scope` on current Claude Code and takes about 8 s (it health-checks every server), so the adapter
+  lists without it and with a 45 s timeout.
 - Mark of the Web, tested 2026-11-30 against the unsigned NSIS installer:
   - A file written by Node (`fetch` then `writeFileSync`) has no `Zone.Identifier` stream (only `:$DATA`). Launching it opened the installer directly, with no prompt.
   - A browser-style download (simulated by adding `Zone.Identifier` with `ZoneId=3`) shows the "Open File - Security Warning" dialog on launch via ShellExecute: "The publisher could not be verified", Publisher: Unknown Publisher, Run / Cancel. The dialog was cancelled. The full SmartScreen "Windows protected your PC" page did not appear in this test (it is reputation-driven and shown by Explorer launches); it should be expected on real browser downloads of an unsigned installer.

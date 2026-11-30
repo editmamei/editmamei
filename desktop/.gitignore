@@ -5,3 +5,4 @@ src-tauri/resources/engine/
 src-tauri/gen/
 src-tauri/resources/editmamei-engine.exe
 src-tauri/resources/editmamei-engine
+release-out/
