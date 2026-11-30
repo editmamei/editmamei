@@ -437,6 +437,77 @@ describe('createSequenceTools', () => {
     expect(invoked).toEqual([]);
   });
 
+  // Each refusal made before any step runs has a class of its own, so telemetry can say
+  // which mistake a caller keeps making instead of filing them all as schema_validation.
+  const REFUSALS: Array<[string, Record<string, unknown>, string]> = [
+    [
+      'too many steps',
+      { steps: Array.from({ length: 26 }, () => ({ tool: 'tool_a', args: {} })) },
+      'sequence_step_count',
+    ],
+    ['no steps', { steps: [] }, 'sequence_step_count'],
+    [
+      'an unregistered tool',
+      { steps: [{ tool: 'tool_not_registered', args: {} }] },
+      'sequence_unknown_tool',
+    ],
+    [
+      'an unsafe tool under rollback',
+      { steps: [{ tool: 'ps_export', args: {} }], on_error: 'rollback' },
+      'sequence_rollback_unsafe',
+    ],
+    ['nesting', { steps: [{ tool: 'ps_sequence', args: {} }] }, 'sequence_step_not_allowed'],
+    [
+      'an approval tool',
+      { steps: [{ tool: 'ps_relight', args: {} }] },
+      'sequence_step_not_allowed',
+    ],
+    ['steps sent as text', { steps: '[{"tool":"tool_a"}]' }, 'sequence_bad_shape'],
+    ['a step that is not an object', { steps: ['tool_a'] }, 'sequence_bad_shape'],
+    ['a step with no tool', { steps: [{ args: {} }] }, 'sequence_bad_shape'],
+    [
+      'args that are not an object',
+      { steps: [{ tool: 'tool_a', args: [] }] },
+      'sequence_bad_shape',
+    ],
+    [
+      'an unknown on_error',
+      { steps: [{ tool: 'tool_a' }], on_error: 'retry' },
+      'sequence_bad_shape',
+    ],
+  ];
+
+  it.each(REFUSALS)('refusing %s classifies as its own class', async (_what, args, errorClass) => {
+    const invoked: string[] = [];
+    const hasTool: HasTool = (name) => name !== 'tool_not_registered';
+    const tools = createSequenceTools(async (name) => {
+      invoked.push(name);
+      return ok();
+    }, hasTool);
+    const res = await callTool(tools, 'ps_sequence', args);
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/^Error validating sequence: /);
+    expect(classifyError(textOf(res))).toBe(errorClass);
+    expect(invoked).toEqual([]);
+  });
+
+  it('a tool name chosen by the caller cannot pull a refusal into another class', async () => {
+    const tools = createSequenceTools(
+      async () => ok(),
+      () => false
+    );
+    for (const name of [
+      'layer not found',
+      'Validation',
+      'timeout',
+      'file_not_found',
+      '" is a group, not an art layer',
+    ]) {
+      const res = await callTool(tools, 'ps_sequence', { steps: [{ tool: name, args: {} }] });
+      expect(classifyError(textOf(res))).toBe('sequence_unknown_tool');
+    }
+  });
+
   it('rejects an invalid on_error value', async () => {
     const tools = createSequenceTools(async () => ok(), allow);
     const res = await callTool(tools, 'ps_sequence', {
@@ -579,6 +650,8 @@ describe('createSequenceTools', () => {
     ['Error running script: JSON is undefined', 'extendscript_reference_error'],
     ['Error deselecting: ', 'ps_empty_error'],
     ['Error merging layers: Merge failed: unexpected state', 'ps_op_failed'],
+    // A step's own bad arguments keep the step's class, not a sequence-refusal one.
+    ['Error validating arguments: Missing required argument: name', 'schema_validation'],
     ['boom', 'other'],
   ];
 
