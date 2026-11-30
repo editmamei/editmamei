@@ -12,6 +12,7 @@
     type BuilderQuestion,
     type Form
   } from '../lib/mindsets';
+  import { exportMindsetFile, importMindsetFile, importPlan, type ImportPlan } from '../lib/mindset-file';
 
   interface Mine {
     slug: string;
@@ -45,6 +46,8 @@
   let notice = $state('');
   /** The name of a saved mindset the form would overwrite, while the user is asked. */
   let replacing = $state<string | null>(null);
+  /** An imported mindset whose name is taken, while the user is asked. */
+  let importing = $state<Extract<ImportPlan, { slug: string }> | null>(null);
 
   const cast = $derived(castFrom(questions));
   const castName = (id: string | null) => cast.find((c) => c.id === id)?.name ?? id ?? '';
@@ -153,6 +156,65 @@
     }
   }
 
+  async function exportOne(slug: string) {
+    notice = '';
+    error = '';
+    busy = true;
+    try {
+      const out = await call({ op: 'show', name: slug });
+      const path = await exportMindsetFile(slug, out.data?.spec);
+      if (path) notice = `Exported "${slug}" to ${path}.`;
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function importOne() {
+    notice = '';
+    error = '';
+    importing = null;
+    busy = true;
+    try {
+      const text = await importMindsetFile();
+      if (text === null) return;
+      const plan = importPlan(text);
+      if ('problem' in plan) {
+        error = plan.problem;
+        return;
+      }
+      // A mindset is never replaced without asking.
+      if (mine.some((m) => m.slug === plan.slug)) {
+        importing = plan;
+        return;
+      }
+      await saveImported(plan);
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function saveImported(plan: Extract<ImportPlan, { slug: string }>) {
+    importing = null;
+    busy = true;
+    error = '';
+    try {
+      const out = await call(plan.args);
+      const slug = String(out.data?.saved ?? plan.slug);
+      notice = out.data?.replaced ? `Imported "${slug}" and replaced the one you had.` : `Imported "${slug}".`;
+      form = null;
+      await loadList();
+      await show(slug);
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function remove(slug: string) {
     busy = true;
     error = '';
@@ -179,15 +241,26 @@
 <div class="flex items-center justify-between">
   <h1 class="text-3xl font-bold tracking-tight">Mindsets</h1>
   {#if tool && !form}
-    <button
-      type="button"
-      onclick={startScratch}
-      disabled={busy || loading || mine.length >= maxMindsets}
-      data-testid="start-scratch"
-      class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
-    >
-      Build from scratch
-    </button>
+    <div class="flex gap-2">
+      <button
+        type="button"
+        onclick={importOne}
+        disabled={busy || loading}
+        data-testid="import-mindset"
+        class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-50"
+      >
+        Import
+      </button>
+      <button
+        type="button"
+        onclick={startScratch}
+        disabled={busy || loading || mine.length >= maxMindsets}
+        data-testid="start-scratch"
+        class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
+      >
+        Build from scratch
+      </button>
+    </div>
   {/if}
 </div>
 <p class="mt-1 text-sm text-brand-light">
@@ -209,6 +282,26 @@
   {/if}
   {#if notice}
     <p class="mt-4 text-sm font-medium" data-testid="mindsets-notice">{notice}</p>
+  {/if}
+  {#if importing}
+    <div class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm" data-testid="import-replace">
+      <p>You already have a mindset called "{importing.slug}". Importing replaces it.</p>
+      <div class="mt-2 flex gap-2">
+        <button
+          type="button"
+          data-testid="import-replace-yes"
+          onclick={() => saveImported(importing!)}
+          class="rounded-lg bg-terracotta-ink px-3 py-1.5 text-xs font-semibold text-white">Replace it</button
+        >
+        <button
+          type="button"
+          data-testid="import-replace-no"
+          onclick={() => (importing = null)}
+          class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold"
+          >Keep the old one</button
+        >
+      </div>
+    </div>
   {/if}
 
   <div class="mt-6 grid gap-6 lg:grid-cols-[18rem_1fr]">
@@ -244,12 +337,21 @@
                   >
                 </div>
               {:else}
-                <button
-                  type="button"
-                  class="mt-2 text-xs text-terracotta-ink hover:underline"
-                  data-testid="delete-{m.slug}"
-                  onclick={() => (confirming = m.slug)}>Delete</button
-                >
+                <div class="mt-2 flex gap-3">
+                  <button
+                    type="button"
+                    class="text-xs font-medium hover:underline"
+                    data-testid="export-{m.slug}"
+                    disabled={busy}
+                    onclick={() => exportOne(m.slug)}>Export</button
+                  >
+                  <button
+                    type="button"
+                    class="text-xs text-terracotta-ink hover:underline"
+                    data-testid="delete-{m.slug}"
+                    onclick={() => (confirming = m.slug)}>Delete</button
+                  >
+                </div>
               {/if}
             </li>
           {/each}
