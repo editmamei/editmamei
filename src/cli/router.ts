@@ -62,7 +62,7 @@ export async function routeCli(argv: string[], opts: RouteOptions = {}): Promise
         await runUninstall();
         return { handled: true, exitCode: 0 };
       case 'status':
-        await runStatus();
+        await runStatus({ json: argv.slice(1).includes('--json') });
         return { handled: true, exitCode: 0 };
       case 'config':
         // Prints results to stdout, errors to stderr; throws on bad usage → exit 1.
@@ -81,7 +81,7 @@ export async function routeCli(argv: string[], opts: RouteOptions = {}): Promise
         await runRepair({ stderr: err });
         return { handled: true, exitCode: 0 };
       case 'license':
-        await runLicenseStatus();
+        await runLicenseStatus({ json: argv.slice(1).includes('--json') });
         return { handled: true, exitCode: 0 };
       case 'report':
         // `report [--note "<text>"]` — write an anonymized diagnostic bundle to Downloads.
@@ -155,6 +155,28 @@ function parseInstallOpts(args: string[], err: (s: string) => void): InstallOpti
         return null;
       }
       opts.photoshopPath = value;
+    } else if (a === '--entry-command' || a.startsWith('--entry-command=')) {
+      const value = a === '--entry-command' ? args[i + 1] : a.slice('--entry-command='.length);
+      if (!value || value.startsWith('--')) {
+        err(`--entry-command requires an absolute path argument.\n\n`);
+        printHelp(err);
+        return null;
+      }
+      opts.entryCommand = value;
+      if (a === '--entry-command') i++;
+    } else if (a === '--clients' || a.startsWith('--clients=')) {
+      const value = a === '--clients' ? args[i + 1] : a.slice('--clients='.length);
+      if (!value || value.startsWith('--')) {
+        err(`--clients requires a comma-separated list.\n\n`);
+        printHelp(err);
+        return null;
+      }
+      opts.clients = value.split(',');
+      if (a === '--clients') i++;
+    } else if (a === '--desktop') {
+      opts.desktop = true;
+    } else if (a === '--engine-only') {
+      opts.engineOnly = true;
     } else if (a === '--skip-skill') {
       // Headless / CI installs that don't need the claude.ai-side skill
       // upload bundled into ~/Downloads.

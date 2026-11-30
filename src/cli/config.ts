@@ -130,6 +130,13 @@ const KEYS: Record<string, KeySpec> = {
     },
     coerce: coerceBool,
   },
+  desktop_offer: {
+    get: (s) => s.desktop_offer ?? true,
+    set: (s, v) => {
+      s.desktop_offer = v as boolean;
+    },
+    coerce: coerceBool,
+  },
   editor: {
     get: (s) => s.editor,
     set: (s, v) => {

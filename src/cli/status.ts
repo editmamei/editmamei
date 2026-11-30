@@ -7,9 +7,12 @@ import { statusClaudeDesktop } from './clients/claude-desktop.js';
 import { statusCursor } from './clients/cursor.js';
 import { statusClaudeCode } from './clients/claude-code.js';
 import { statusCodex } from './clients/codex.js';
+import { buildStatusReport } from './status-json.js';
 import type { ClientOptions, InstallClientOptions, StatusResult } from './clients/types.js';
 
 export interface StatusOptions {
+  /** Print the machine-readable report (read by Editmamei Desktop) instead of text. */
+  json?: boolean;
   stdout?: (s: string) => void;
   claudeDesktopConfigPath?: string;
   cursorConfigPath?: string;
@@ -22,6 +25,12 @@ export interface StatusOptions {
 
 export async function runStatus(opts: StatusOptions = {}): Promise<void> {
   const out = opts.stdout ?? ((s) => process.stdout.write(s));
+
+  if (opts.json) {
+    const report = await buildStatusReport(opts);
+    out(JSON.stringify(report, null, 2) + '\n');
+    return;
+  }
 
   out(`Editmamei installation status\n\n`);
 

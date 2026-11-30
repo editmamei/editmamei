@@ -75,6 +75,15 @@ export interface ConsentRecord {
   reported?: boolean;
 }
 
+/** Which way `editmamei install` set Editmamei up on this machine. Absent until the choice is made. */
+export type InstallChoice = 'desktop' | 'engine';
+
+export interface InstallSettings {
+  choice?: InstallChoice;
+  /** How many times the update notice has carried the Editmamei Desktop line (see `desktop_offer`). */
+  desktop_offer_shown?: number;
+}
+
 /** Which editor(s) `detectEditors()` + boot registration should honor. `'auto'` (default) is the detection-driven matrix. */
 export type EditorPin = 'auto' | 'photoshop' | 'gimp';
 
@@ -91,6 +100,10 @@ export interface Settings {
    * `src/update/check.ts`.
    */
   update_check: boolean;
+  /** Whether the update notice may mention Editmamei Desktop (at most twice in total). Absent reads as on. */
+  desktop_offer?: boolean;
+  /** The install choice and the Desktop-line counter. Absent until `editmamei install` records one. */
+  install?: InstallSettings;
   /**
    * Pin which editor(s) register at boot instead of trusting `detectEditors()`'s matrix.
    * `EDITMAMEI_EDITOR` wins over this for the current process; the file value stands on the
@@ -224,6 +237,7 @@ function coerce(raw: unknown, installId: string): Settings {
   const a = (r.automation ?? {}) as Record<string, unknown>;
   const desktopToggles = coerceDesktopToggles(r.desktop_toggles);
   const consent = coerceConsent(r.consent);
+  const install = coerceInstall(r.install);
   const dismissals = coerceDismissals(r.consent_dismissals);
   return {
     telemetry: {
@@ -252,6 +266,8 @@ function coerce(raw: unknown, installId: string): Settings {
     },
     ps_path: typeof r.ps_path === 'string' ? r.ps_path : null,
     update_check: typeof r.update_check === 'boolean' ? r.update_check : base.update_check,
+    ...(typeof r.desktop_offer === 'boolean' ? { desktop_offer: r.desktop_offer } : {}),
+    ...(install ? { install } : {}),
     editor:
       typeof r.editor === 'string' && (EDITOR_PINS as readonly string[]).includes(r.editor)
         ? (r.editor as EditorPin)
@@ -261,6 +277,17 @@ function coerce(raw: unknown, installId: string): Settings {
     ...(consent ? { consent } : {}),
     ...(dismissals ? { consent_dismissals: dismissals } : {}),
   };
+}
+
+function coerceInstall(raw: unknown): InstallSettings | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: InstallSettings = {};
+  if (r.choice === 'desktop' || r.choice === 'engine') out.choice = r.choice;
+  if (Number.isInteger(r.desktop_offer_shown) && (r.desktop_offer_shown as number) >= 0) {
+    out.desktop_offer_shown = r.desktop_offer_shown as number;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function coerceDismissals(raw: unknown): Settings['consent_dismissals'] {

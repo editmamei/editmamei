@@ -1,0 +1,334 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { runInstall, buildEntry, parseClientIds } from '@editmamei/cli/install.ts';
+import { routeCli } from '@editmamei/cli/router.ts';
+import { runStatus } from '@editmamei/cli/status.ts';
+import {
+  buildStatusReport,
+  classifyEntryCommand,
+  readExtensionState,
+  MCPB_EXTENSION_ID,
+} from '@editmamei/cli/status-json.ts';
+import { runLicenseStatus } from '@editmamei/cli/license.ts';
+import { runConfig } from '@editmamei/cli/config.ts';
+import { loadSettings, saveSettings } from '@editmamei/core/settings.ts';
+import { resolveInstallChannel } from '@editmamei/install-channel.ts';
+import { updateMessage } from '@editmamei/update/check.ts';
+import { takeDesktopOffer, DESKTOP_OFFER_LINE } from '@editmamei/desktop/offer.ts';
+import { desktopLauncherPath } from '@editmamei/desktop/state.ts';
+
+const onlyDesktopClient = { skipCursor: true, skipClaudeCode: true, skipCodex: true };
+
+let dir: string;
+let cfg: string;
+let home: string;
+let out: string;
+const stdout = (s: string) => {
+  out += s;
+};
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'editmamei-desktop-cli-'));
+  cfg = join(dir, 'claude_desktop_config.json');
+  home = join(dir, 'home');
+  mkdirSync(home);
+  out = '';
+});
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe('classifyEntryCommand', () => {
+  it.each([
+    ['', 'none'],
+    ['npx -y editmamei', 'npx'],
+    ['npx.cmd -y editmamei', 'npx'],
+    ['node C:/x/dist/index.js', 'node-path'],
+    ['C:\\Users\\a\\AppData\\Local\\Editmamei Desktop\\editmamei-engine.exe', 'desktop-launcher'],
+    [
+      '"C:\\Program Files\\Editmamei Desktop\\editmamei-engine.exe" - Connected',
+      'desktop-launcher',
+    ],
+    ['editmamei-engine.exe', 'desktop-launcher'],
+    ['uvx something', 'other'],
+  ])('%s -> %s', (cmd, expected) => {
+    expect(classifyEntryCommand(cmd)).toBe(expected);
+  });
+});
+
+describe('install --entry-command / --clients', () => {
+  it('writes { command, args: [] } and keeps hand-added env', async () => {
+    writeFileSync(
+      cfg,
+      JSON.stringify({
+        mcpServers: {
+          editmamei: { command: 'npx', args: ['-y', 'editmamei'], env: { LOG_LEVEL: '0' } },
+        },
+      })
+    );
+    const launcher = join(dir, 'editmamei-engine.exe');
+    await runInstall({
+      claudeDesktopConfigPath: cfg,
+      entryCommand: launcher,
+      skipSkill: true,
+      stdout,
+      settingsDir: home,
+      ...onlyDesktopClient,
+    });
+    const entry = JSON.parse(readFileSync(cfg, 'utf8')).mcpServers.editmamei;
+    expect(entry).toEqual({ command: launcher, args: [], env: { LOG_LEVEL: '0' } });
+    expect(readFileSync(`${cfg}.bak`, 'utf8')).toContain('npx');
+    expect(out).not.toContain('Editmamei Desktop is also available');
+  });
+
+  it('rejects a relative entry command and unknown client ids', () => {
+    expect(() => buildEntry({ entryCommand: 'editmamei-engine.exe' })).toThrow(/absolute/);
+    expect(() => parseClientIds(['nope'])).toThrow(/unknown client/);
+    expect([...parseClientIds(['claude_desktop', 'Codex'])]).toEqual(['claude-desktop', 'codex']);
+  });
+
+  it('--clients limits the run', async () => {
+    await runInstall({
+      claudeDesktopConfigPath: cfg,
+      clients: ['cursor'],
+      skipSkill: true,
+      stdout,
+      settingsDir: home,
+      cursorConfigPath: join(dir, 'cursor.json'),
+      skipClaudeCode: true,
+      skipCodex: true,
+    });
+    expect(out).toContain('Cursor');
+    expect(out).not.toContain('Claude Desktop');
+  });
+});
+
+describe('install fork', () => {
+  const base = () => ({
+    claudeDesktopConfigPath: cfg,
+    skipSkill: true,
+    stdout,
+    settingsDir: home,
+    ...onlyDesktopClient,
+  });
+
+  it('no TTY and no flag: engine only plus one line naming --desktop', async () => {
+    const installDesktop = vi.fn();
+    await runInstall({ ...base(), interactive: false, installDesktop });
+    expect(installDesktop).not.toHaveBeenCalled();
+    expect(out.match(/--desktop/g)).toHaveLength(1);
+    expect(JSON.parse(readFileSync(cfg, 'utf8')).mcpServers.editmamei.command).toBe('npx');
+    // Nothing is remembered for an unanswered, non-interactive run.
+    expect(loadSettings({ dir: home }).settings.install?.choice).toBeUndefined();
+  });
+
+  it('--desktop runs the Desktop route and records the choice', async () => {
+    const installDesktop = vi.fn(async () => undefined);
+    await runInstall({ ...base(), desktop: true, installDesktop });
+    expect(installDesktop).toHaveBeenCalledOnce();
+    expect(loadSettings({ dir: home }).settings.install?.choice).toBe('desktop');
+  });
+
+  it('--engine-only registers the engine and records the choice', async () => {
+    await runInstall({ ...base(), engineOnly: true });
+    expect(loadSettings({ dir: home }).settings.install?.choice).toBe('engine');
+    expect(out).not.toContain('--desktop');
+  });
+
+  it('refuses --desktop with --engine-only', async () => {
+    await expect(runInstall({ ...base(), desktop: true, engineOnly: true })).rejects.toThrow();
+  });
+
+  it('TTY asks once, defaults to Desktop on a clean machine, and remembers the answer', async () => {
+    const prompt = vi.fn(async (d: 'desktop' | 'engine') => d);
+    const installDesktop = vi.fn(async () => undefined);
+    await runInstall({ ...base(), interactive: true, prompt, installDesktop });
+    expect(prompt).toHaveBeenCalledWith('desktop');
+    expect(installDesktop).toHaveBeenCalledOnce();
+    expect(loadSettings({ dir: home }).settings.install?.choice).toBe('desktop');
+  });
+
+  it('TTY with an existing engine entry defaults to Engine only, then does not ask again', async () => {
+    writeFileSync(
+      cfg,
+      JSON.stringify({ mcpServers: { editmamei: { command: 'npx', args: ['-y', 'editmamei'] } } })
+    );
+    const prompt = vi.fn(async (d: 'desktop' | 'engine') => d);
+    const installDesktop = vi.fn();
+    await runInstall({ ...base(), interactive: true, prompt, installDesktop });
+    expect(prompt).toHaveBeenCalledWith('engine');
+    expect(installDesktop).not.toHaveBeenCalled();
+    expect(loadSettings({ dir: home }).settings.install?.choice).toBe('engine');
+
+    await runInstall({ ...base(), interactive: true, prompt, installDesktop });
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('router flags', () => {
+  it('parses the new install options and rejects bad ones', async () => {
+    const errs: string[] = [];
+    const e = (s: string) => errs.push(s);
+    expect((await routeCli(['install', '--entry-command'], { stderr: e })).exitCode).toBe(1);
+    expect((await routeCli(['install', '--clients'], { stderr: e })).exitCode).toBe(1);
+    expect(
+      (await routeCli(['install', '--desktop', '--engine-only'], { stderr: e })).exitCode
+    ).toBe(1);
+  });
+});
+
+describe('status --json', () => {
+  it('reports entry state, extension, license (no secrets), modules and no content key', async () => {
+    writeFileSync(
+      cfg,
+      JSON.stringify({
+        mcpServers: { editmamei: { command: 'C:\\x\\editmamei-engine.exe', args: [] } },
+      })
+    );
+    const claudeDir = join(dir, 'claude');
+    mkdirSync(join(claudeDir, 'Claude Extensions Settings'), { recursive: true });
+    writeFileSync(
+      join(claudeDir, 'extensions-installations.json'),
+      JSON.stringify({ extensions: { [MCPB_EXTENSION_ID]: { id: MCPB_EXTENSION_ID } } })
+    );
+    writeFileSync(
+      join(claudeDir, 'Claude Extensions Settings', `${MCPB_EXTENSION_ID}.json`),
+      JSON.stringify({ isEnabled: true, userConfig: { license_key: 'secret' } })
+    );
+    mkdirSync(join(home, 'modules', 'pro'), { recursive: true });
+    writeFileSync(
+      join(home, 'modules', 'pro', 'installed.json'),
+      JSON.stringify({ sku: 'pro', version: '0.17.0', content_key: 'TOPSECRET', installed_at: 't' })
+    );
+    writeFileSync(
+      join(home, 'license.json'),
+      JSON.stringify({
+        key: 'SECRET-KEY',
+        organization_id: 'o',
+        status: 'granted',
+        expires_at: null,
+        activation_id: 'act',
+        device_hash: 'h',
+        display_key: '****-B221A0',
+        last_validated_at: new Date().toISOString(),
+      })
+    );
+
+    const report = await buildStatusReport({
+      claudeDesktopConfigPath: cfg,
+      claudeDataDir: claudeDir,
+      dir: home,
+      skipCursor: true,
+      skipClaudeCode: true,
+      skipCodex: true,
+      skipEditors: true,
+    });
+    expect(report.clients).toHaveLength(1);
+    expect(report.clients[0]).toMatchObject({
+      id: 'claude_desktop',
+      registered: true,
+      entry: 'desktop-launcher',
+      configPath: cfg,
+    });
+    expect(report.claude_desktop_extension).toMatchObject({ present: true, enabled: true });
+    expect(report.license).toMatchObject({
+      activated: true,
+      display_key: '****-B221A0',
+      entitled: true,
+    });
+    expect(report.modules).toEqual([{ sku: 'pro', version: '0.17.0', installed_at: 't' }]);
+    const text = JSON.stringify(report);
+    expect(text).not.toContain('TOPSECRET');
+    expect(text).not.toContain('SECRET-KEY');
+    expect(text).not.toContain('secret');
+  });
+
+  it('runStatus({ json }) prints parseable JSON; a missing extension reads as absent', async () => {
+    const lines: string[] = [];
+    await runStatus({
+      json: true,
+      stdout: (s) => lines.push(s),
+      claudeDesktopConfigPath: cfg,
+      skipCursor: true,
+      skipClaudeCode: true,
+      skipCodex: true,
+    });
+    const parsed = JSON.parse(lines.join(''));
+    expect(parsed.clients[0].entry).toBe('none');
+    expect(readExtensionState(join(dir, 'missing')).present).toBe(false);
+  });
+
+  it('license --json never includes the key', async () => {
+    const lines: string[] = [];
+    await runLicenseStatus({ json: true, dir: home, stdout: (s) => lines.push(s) });
+    expect(JSON.parse(lines.join(''))).toMatchObject({ activated: false, entitled: false });
+  });
+});
+
+describe('settings: install choice and desktop_offer', () => {
+  it('round-trips through save/load and config', () => {
+    const { settings } = loadSettings({ dir: home });
+    settings.install = { choice: 'desktop', desktop_offer_shown: 1 };
+    saveSettings(settings, { dir: home });
+    expect(loadSettings({ dir: home }).settings.install).toEqual({
+      choice: 'desktop',
+      desktop_offer_shown: 1,
+    });
+    const o: string[] = [];
+    runConfig(['get', 'desktop_offer'], { dir: home, out: (s) => o.push(s) });
+    expect(o.join('')).toBe('true\n');
+    runConfig(['set', 'desktop_offer', 'false'], { dir: home, out: () => undefined });
+    expect(loadSettings({ dir: home }).settings.desktop_offer).toBe(false);
+  });
+});
+
+describe('desktop channel and update messages', () => {
+  it('resolves the desktop channel from the launcher env (non-dev edition)', () => {
+    expect(resolveInstallChannel({ EDITMAMEI_INSTALL_CHANNEL: 'desktop' }, 'community')).toBe(
+      'desktop'
+    );
+  });
+
+  it('the desktop message says the app updates itself', () => {
+    expect(updateMessage('desktop', '2.0.0')).toContain('Editmamei Desktop updates itself');
+  });
+
+  it('npm_global with Desktop installed says Desktop manages Editmamei', () => {
+    expect(updateMessage('npm_global', '2.0.0', true)).toContain('Desktop now manages Editmamei');
+    expect(updateMessage('npm_global', '2.0.0', false)).toContain('npm install -g');
+  });
+
+  it('computes the launcher path under LOCALAPPDATA on Windows only', () => {
+    expect(desktopLauncherPath({ LOCALAPPDATA: 'C:\\L' }, 'win32')).toBe(
+      join('C:\\L', 'Editmamei Desktop', 'editmamei-engine.exe')
+    );
+    expect(desktopLauncherPath({}, 'linux')).toBeNull();
+  });
+});
+
+describe('takeDesktopOffer', () => {
+  const env = {};
+  it('offers at most twice in total, then stops', () => {
+    const o = { channel: 'npx', dir: home, env, desktopInstalled: false };
+    expect(takeDesktopOffer(o)).toBe(DESKTOP_OFFER_LINE);
+    expect(takeDesktopOffer(o)).toBe(DESKTOP_OFFER_LINE);
+    expect(takeDesktopOffer(o)).toBe('');
+    expect(loadSettings({ dir: home }).settings.install?.desktop_offer_shown).toBe(2);
+  });
+
+  it('never on the desktop channel, when Desktop is installed, or when turned off', () => {
+    expect(takeDesktopOffer({ channel: 'desktop', dir: home, env, desktopInstalled: false })).toBe(
+      ''
+    );
+    expect(takeDesktopOffer({ channel: 'npx', dir: home, env, desktopInstalled: true })).toBe('');
+    runConfig(['set', 'desktop_offer', 'false'], { dir: home, out: () => undefined });
+    expect(takeDesktopOffer({ channel: 'npx', dir: home, env, desktopInstalled: false })).toBe('');
+    expect(loadSettings({ dir: home }).settings.install?.desktop_offer_shown).toBeUndefined();
+  });
+
+  it('is inert under the test runner', () => {
+    expect(takeDesktopOffer({ channel: 'npx', dir: home, desktopInstalled: false })).toBe('');
+  });
+});
