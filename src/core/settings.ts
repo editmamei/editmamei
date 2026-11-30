@@ -210,6 +210,54 @@ function defaults(installId: string): Settings {
 }
 
 /**
+ * The settings used when the user's choices can't be read: an unreadable or malformed
+ * settings.json. The privacy and safety switches are off (usage reporting, previews sent to the
+ * AI, scripts and Actions, Adobe generative credits, the update check), so a damaged file never
+ * turns back on something the user had turned off. Never written to disk; the file is left as it is.
+ */
+function lockedDown(installId: string): Settings {
+  const settings = defaults(installId);
+  settings.update_check = false;
+  settings.telemetry.usage = false;
+  settings.privacy.send_previews_to_llm = false;
+  settings.automation.allow_execute_script = false;
+  settings.automation.allow_adobe_generative_credits = false;
+  return settings;
+}
+
+/**
+ * A setting the user can switch off: a boolean is taken as written, a missing key takes the
+ * default, and anything else (a string "false", a number) reads as off rather than as the
+ * default, since it most likely meant off.
+ */
+function offSwitch(value: unknown, fallback: boolean): boolean {
+  if (typeof value === 'boolean') return value;
+  return value === undefined ? fallback : false;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Stands in for a section that can't be read: each off switch is null, which reads as off. */
+const UNREADABLE_SECTION: Readonly<Record<string, unknown>> = {
+  usage: null,
+  send_previews_to_llm: null,
+  allow_execute_script: null,
+  allow_adobe_generative_credits: null,
+};
+
+/**
+ * One section of the file (`telemetry`, `privacy`, `automation`). A section that is present but
+ * not an object (`"telemetry": "off"`) can't say what the user chose, so its off switches read
+ * as off.
+ */
+function section(value: unknown): Readonly<Record<string, unknown>> {
+  if (value === undefined) return {};
+  return isPlainObject(value) ? value : UNREADABLE_SECTION;
+}
+
+/**
  * Merge a parsed-from-disk object onto the defaults so a settings file written by an
  * older version (missing newer keys) still loads with sane values, while user-set values
  * and the persisted install_id survive. Unknown top-level keys are dropped on the next
@@ -217,17 +265,17 @@ function defaults(installId: string): Settings {
  */
 function coerce(raw: unknown, installId: string): Settings {
   const base = defaults(installId);
-  if (typeof raw !== 'object' || raw === null) return base;
-  const r = raw as Record<string, unknown>;
-  const t = (r.telemetry ?? {}) as Record<string, unknown>;
-  const p = (r.privacy ?? {}) as Record<string, unknown>;
-  const a = (r.automation ?? {}) as Record<string, unknown>;
+  if (!isPlainObject(raw)) return lockedDown(installId);
+  const r = raw;
+  const t = section(r.telemetry);
+  const p = section(r.privacy);
+  const a = section(r.automation);
   const desktopToggles = coerceDesktopToggles(r.desktop_toggles);
   const consent = coerceConsent(r.consent);
   const dismissals = coerceDismissals(r.consent_dismissals);
   return {
     telemetry: {
-      usage: typeof t.usage === 'boolean' ? t.usage : base.telemetry.usage,
+      usage: offSwitch(t.usage, base.telemetry.usage),
       diagnostics: typeof t.diagnostics === 'boolean' ? t.diagnostics : base.telemetry.diagnostics,
       // No fallback on purpose: a file from an older version must not gain this setting.
       ...(typeof t.features === 'boolean' ? { features: t.features } : {}),
@@ -235,23 +283,17 @@ function coerce(raw: unknown, installId: string): Settings {
       install_id: isInstallId(t.install_id) ? t.install_id : base.telemetry.install_id,
     },
     privacy: {
-      send_previews_to_llm:
-        typeof p.send_previews_to_llm === 'boolean'
-          ? p.send_previews_to_llm
-          : base.privacy.send_previews_to_llm,
+      send_previews_to_llm: offSwitch(p.send_previews_to_llm, base.privacy.send_previews_to_llm),
     },
     automation: {
-      allow_execute_script:
-        typeof a.allow_execute_script === 'boolean'
-          ? a.allow_execute_script
-          : base.automation.allow_execute_script,
-      allow_adobe_generative_credits:
-        typeof a.allow_adobe_generative_credits === 'boolean'
-          ? a.allow_adobe_generative_credits
-          : base.automation.allow_adobe_generative_credits,
+      allow_execute_script: offSwitch(a.allow_execute_script, base.automation.allow_execute_script),
+      allow_adobe_generative_credits: offSwitch(
+        a.allow_adobe_generative_credits,
+        base.automation.allow_adobe_generative_credits
+      ),
     },
     ps_path: typeof r.ps_path === 'string' ? r.ps_path : null,
-    update_check: typeof r.update_check === 'boolean' ? r.update_check : base.update_check,
+    update_check: offSwitch(r.update_check, base.update_check),
     editor:
       typeof r.editor === 'string' && (EDITOR_PINS as readonly string[]).includes(r.editor)
         ? (r.editor as EditorPin)
@@ -330,9 +372,9 @@ function coerceGimpPath(raw: unknown): string | null {
 
 /**
  * Load settings, creating the file with defaults (and a freshly-minted install_id) on
- * first run. Never throws into the caller: a malformed or unreadable file degrades to
- * in-memory defaults (logged) rather than blocking server boot — telemetry/settings must
- * never break a tool call.
+ * first run. Never throws into the caller: a malformed or unreadable file runs with the
+ * optional settings off (logged, `degraded`) rather than blocking server boot — telemetry/settings
+ * must never break a tool call.
  */
 export function loadSettings(opts: LoadSettingsOptions = {}): LoadSettingsResult {
   const path = settingsPath(opts);
@@ -344,12 +386,20 @@ export function loadSettings(opts: LoadSettingsOptions = {}): LoadSettingsResult
     } catch (err) {
       // An unreachable file also reads as missing here, so this may not be a new install at all.
       logger.warn(`could not write initial settings.json: ${errMsg(err)}`);
-      return { settings: defaults(settings.telemetry.install_id), created: false, degraded: true };
+      return {
+        settings: lockedDown(settings.telemetry.install_id),
+        created: false,
+        degraded: true,
+      };
     }
   }
   try {
-    const raw = readFileSync(path, 'utf8');
+    // A byte-order mark (Windows PowerShell 5 writes one with -Encoding UTF8) is not JSON.
+    const text = readFileSync(path, 'utf8');
+    const raw = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
     const parsed = raw.trim().length === 0 ? {} : (JSON.parse(raw) as unknown);
+    // Valid JSON that isn't an object ("false", [], "on") is as unreadable as broken JSON.
+    if (!isPlainObject(parsed)) throw new Error('settings.json does not hold a JSON object');
     // If a file exists with no id or a malformed one (hand-created / hand-edited / older),
     // mint one and persist it so the id stays stable across boots. A malformed id would
     // otherwise be sent with every event and refused by the server.
@@ -368,8 +418,10 @@ export function loadSettings(opts: LoadSettingsOptions = {}): LoadSettingsResult
     }
     return { settings, created: false };
   } catch (err) {
-    logger.warn(`settings.json unreadable, using defaults: ${errMsg(err)}`);
-    return { settings: defaults(mintInstallId()), created: false, degraded: true };
+    logger.warn(
+      `settings.json unreadable; running with every optional setting off until it is fixed: ${errMsg(err)}`
+    );
+    return { settings: lockedDown(mintInstallId()), created: false, degraded: true };
   }
 }
 

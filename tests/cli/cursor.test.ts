@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   mkdtempSync,
   mkdirSync,
@@ -34,6 +34,7 @@ describe('installCursor', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -97,6 +98,8 @@ describe('installCursor', () => {
   });
 
   it('skips when Cursor is not detected (no .cursor dir, no binary)', async () => {
+    // No binary either, whatever this machine has installed.
+    vi.stubEnv('PATH', '');
     // Point at a config path whose parent dir does not exist.
     const undetectablePath = join(dir, 'totally-not-cursor', 'mcp.json');
     const r = await installCursor(npxEntry, { configPath: undetectablePath });
@@ -140,6 +143,7 @@ describe('uninstallCursor', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -171,6 +175,8 @@ describe('uninstallCursor', () => {
   });
 
   it('skips when Cursor not detected', async () => {
+    // No binary either, whatever this machine has installed.
+    vi.stubEnv('PATH', '');
     const undetectable = join(dir, 'no-cursor-here', 'mcp.json');
     const r = await uninstallCursor({ configPath: undetectable });
     expect(r.status).toBe('skipped');
@@ -188,10 +194,13 @@ describe('statusCursor', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
   });
 
   it('reports not-detected when no .cursor and no binary', async () => {
+    // No binary either, whatever this machine has installed.
+    vi.stubEnv('PATH', '');
     const undetectable = join(dir, 'no-cursor-here', 'mcp.json');
     const r = await statusCursor({ configPath: undetectable });
     expect(r.status).toBe('not-detected');
