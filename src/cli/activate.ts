@@ -1,5 +1,5 @@
 /**
- * `editmamei activate <license-key>` — register this device with Polar and
+ * `editmamei activate [<license-key>]` — register this device with Polar and
  * unlock Pro. Tokenless: no Polar secret ships in the client.
  */
 
@@ -9,6 +9,8 @@ import { provisionModules, type ProvisionOptions } from '../delivery/provision.j
 
 export interface ActivateOptions extends LicenseOps {
   key?: string;
+  /** Where `EDITMAMEI_LICENSE_KEY` is read when there is no key argument (defaults to `process.env`). */
+  env?: Record<string, string | undefined>;
   stdout?: (s: string) => void;
   stderr?: (s: string) => void;
   /** Override the delivery config/fetch (tests / localhost wrangler dev). */
@@ -18,9 +20,10 @@ export interface ActivateOptions extends LicenseOps {
 export async function runActivate(opts: ActivateOptions = {}): Promise<void> {
   const out = opts.stdout ?? ((s) => process.stdout.write(s));
   const err = opts.stderr ?? ((s) => process.stderr.write(s));
-  const key = (opts.key ?? '').trim();
+  // The key may come from the environment so a calling app can keep it off the command line.
+  const key = (opts.key || (opts.env ?? process.env).EDITMAMEI_LICENSE_KEY || '').trim();
   if (!key) {
-    err('Usage: editmamei activate <license-key>\n');
+    err('Usage: editmamei activate <license-key>  (or set EDITMAMEI_LICENSE_KEY)\n');
     throw new Error('missing license key');
   }
   try {

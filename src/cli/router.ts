@@ -69,7 +69,7 @@ export async function routeCli(argv: string[], opts: RouteOptions = {}): Promise
         runConfig(argv.slice(1));
         return { handled: true, exitCode: 0 };
       case 'activate':
-        // `activate <license-key>` — throws on missing key → exit 1.
+        // `activate [<license-key>]` (or EDITMAMEI_LICENSE_KEY) — throws on missing key → exit 1.
         await runActivate({ key: argv[1], stderr: err });
         return { handled: true, exitCode: 0 };
       case 'deactivate':
