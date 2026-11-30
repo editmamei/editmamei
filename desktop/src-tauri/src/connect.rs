@@ -105,6 +105,10 @@ impl Endpoints {
         Ok(Self { base: url })
     }
 
+    fn is_live(&self) -> bool {
+        self.base.as_str().trim_end_matches('/') == LIVE_BASE
+    }
+
     fn at(&self, path: &str) -> Url {
         let mut u = self.base.clone();
         u.set_path(path);
@@ -152,18 +156,31 @@ pub trait Store: Send + Sync {
     fn delete(&self) -> Result<(), String>;
 }
 
-pub struct KeyringStore;
+/// The keychain entry for one server: the live server uses `editmamei-connect`; any other address (a debug
+/// build pointed at a fake) gets its own entry, so live tokens are never read for or sent to another host.
+pub struct KeyringStore {
+    account: String,
+}
 
 impl KeyringStore {
-    fn entry() -> Result<keyring::Entry, String> {
-        keyring::Entry::new(KEY_SERVICE, KEY_ACCOUNT)
+    pub fn for_endpoints(endpoints: &Endpoints) -> Self {
+        let account = if endpoints.is_live() {
+            KEY_ACCOUNT.to_string()
+        } else {
+            format!("{KEY_ACCOUNT}@{}", endpoints.base.origin().ascii_serialization())
+        };
+        Self { account }
+    }
+
+    fn entry(&self) -> Result<keyring::Entry, String> {
+        keyring::Entry::new(KEY_SERVICE, &self.account)
             .map_err(|_| "The system keychain is not available.".to_string())
     }
 }
 
 impl Store for KeyringStore {
     fn load(&self) -> Result<Option<Stored>, String> {
-        match Self::entry()?.get_password() {
+        match self.entry()?.get_password() {
             Ok(json) => Ok(serde_json::from_str(&json).ok()),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err("The system keychain could not be read.".into()),
@@ -171,12 +188,12 @@ impl Store for KeyringStore {
     }
     fn save(&self, value: &Stored) -> Result<(), String> {
         let json = serde_json::to_string(value).map_err(|_| "Could not encode the sign-in.")?;
-        Self::entry()?
+        self.entry()?
             .set_password(&json)
             .map_err(|_| "The sign-in could not be saved to the system keychain.".to_string())
     }
     fn delete(&self) -> Result<(), String> {
-        match Self::entry()?.delete_credential() {
+        match self.entry()?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err("The sign-in could not be removed from the system keychain.".into()),
         }
@@ -363,6 +380,7 @@ async fn read_head(stream: &mut TcpStream) -> Option<String> {
 
 enum CallbackFailure {
     Timeout,
+    Cancelled,
     Other(String),
 }
 
@@ -371,6 +389,7 @@ async fn wait_for_callback(
     listener: TcpListener,
     state: &str,
     timeout: Duration,
+    cancel: &mut tokio::sync::oneshot::Receiver<()>,
 ) -> Result<String, CallbackFailure> {
     let port = listener
         .local_addr()
@@ -378,9 +397,16 @@ async fn wait_for_callback(
         .port();
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
-        let (mut stream, _) = match tokio::time::timeout_at(deadline, listener.accept()).await {
+        let accepted = tokio::select! {
+            a = tokio::time::timeout_at(deadline, listener.accept()) => a,
+            _ = &mut *cancel => return Err(CallbackFailure::Cancelled),
+        };
+        let (mut stream, _) = match accepted {
             Err(_) => return Err(CallbackFailure::Timeout),
-            Ok(Err(_)) => continue,
+            Ok(Err(_)) => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
             Ok(Ok(c)) => c,
         };
         let Some(head) = read_head(&mut stream).await else {
@@ -504,8 +530,8 @@ pub fn check_download_url(endpoints: &Endpoints, raw: &str) -> Result<Url, Strin
 }
 
 const RESERVED_NAMES: &[&str] = &[
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    "con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
 /// A safe local file name from a name the server gave: plain characters only, no leading dot, no
@@ -524,11 +550,21 @@ pub fn sanitize_file_name(raw: &str) -> Result<String, String> {
     if !DOWNLOAD_EXTENSIONS.contains(&ext.as_str()) {
         return Err("That file type is not one Editmamei Connect exports.".into());
     }
-    let mut stem: String = stem.chars().take(100usize.saturating_sub(ext.len() + 1)).collect();
-    if RESERVED_NAMES.contains(&stem.to_ascii_lowercase().as_str()) {
-        stem.push('_');
-    }
-    Ok(format!("{stem}.{ext}"))
+    let stem: String = stem.chars().take(100usize.saturating_sub(ext.len() + 1)).collect();
+    // Windows treats `CON.anything` as the device: the part before the first dot is what counts.
+    let (first, rest) = match stem.split_once('.') {
+        Some((f, r)) => (f.to_string(), Some(r.to_string())),
+        None => (stem.clone(), None),
+    };
+    let first = if RESERVED_NAMES.contains(&first.to_ascii_lowercase().as_str()) {
+        format!("{first}_")
+    } else {
+        first
+    };
+    Ok(match rest {
+        Some(r) => format!("{first}.{r}.{ext}"),
+        None => format!("{first}.{ext}"),
+    })
 }
 
 /// Creates the file under `dir` without ever replacing one: `name.ext`, then `name-1.ext`, `name-2.ext`...
@@ -580,8 +616,8 @@ struct TokenReply {
 }
 
 enum RefreshFailure {
-    /// The server refused it: the sign-in is over.
-    Refused,
+    /// The server refused it: the sign-in is over. `invalid_client`: it no longer knows this app's client id.
+    Refused { invalid_client: bool },
     /// The network or the server failed: nothing is changed.
     Unreachable,
 }
@@ -601,11 +637,23 @@ pub struct ConnectState {
     linking: AtomicBool,
     notice: Mutex<Option<String>>,
     discovery: Mutex<Option<Discovery>>,
+    /// Ends the open sign-in (`connect_link_cancel`).
+    cancel: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
 impl Default for ConnectState {
     fn default() -> Self {
-        Self::new(Endpoints::live(), Arc::new(KeyringStore))
+        let endpoints = Endpoints::live();
+        let store = Arc::new(KeyringStore::for_endpoints(&endpoints));
+        Self::new(endpoints, store)
+    }
+}
+
+fn status_of(store: &dyn Store, notice: Option<String>) -> Status {
+    match store.load() {
+        Ok(Some(s)) if s.has_tokens() => Status { linked: true, message: None },
+        Ok(_) => Status { linked: false, message: notice },
+        Err(e) => Status { linked: false, message: Some(e) },
     }
 }
 
@@ -624,6 +672,7 @@ impl ConnectState {
             linking: AtomicBool::new(false),
             notice: Mutex::new(None),
             discovery: Mutex::new(None),
+            cancel: Mutex::new(None),
         }
     }
 
@@ -632,11 +681,35 @@ impl ConnectState {
     }
 
     pub fn status(&self) -> Status {
-        match self.store.load() {
-            Ok(Some(s)) if s.has_tokens() => Status { linked: true, message: None },
-            Ok(_) => Status { linked: false, message: self.notice.lock().unwrap().clone() },
-            Err(e) => Status { linked: false, message: Some(e) },
+        status_of(&*self.store, self.notice.lock().unwrap().clone())
+    }
+
+    /// Ends the sign-in that is waiting for the browser, if there is one.
+    pub fn cancel_link(&self) {
+        if let Some(tx) = self.cancel.lock().unwrap().take() {
+            let _ = tx.send(());
         }
+    }
+
+    /// Forgets the stored client id (the server no longer knows it); the tokens stay as they are.
+    async fn drop_client_id(&self) {
+        let _turn = self.refresh_lock.lock().await;
+        if let Ok(Some(mut s)) = self.store.load() {
+            s.client_id = None;
+            let _ = self.store.save(&s);
+        }
+    }
+
+    /// Whether the server takes the authorization request (a client it does not know is answered 400).
+    async fn authorize_accepted(&self, url: &Url) -> Result<bool, String> {
+        let res = self
+            .http
+            .get(url.clone())
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|_| "Editmamei Connect could not be reached.".to_string())?;
+        Ok(res.status().as_u16() != 400)
     }
 
     async fn get_json(&self, url: &Url) -> Result<Value, String> {
@@ -742,7 +815,14 @@ impl ConnectState {
             .map_err(|_| RefreshFailure::Unreachable)?;
         let status = res.status().as_u16();
         if (400..500).contains(&status) && status != 429 {
-            return Err(RefreshFailure::Refused);
+            let invalid_client = match read_capped(res, MAX_JSON).await {
+                Ok(b) => serde_json::from_slice::<Value>(&b)
+                    .ok()
+                    .and_then(|v| v.get("error").and_then(Value::as_str).map(|e| e == "invalid_client"))
+                    .unwrap_or(false),
+                Err(_) => false,
+            };
+            return Err(RefreshFailure::Refused { invalid_client });
         }
         if status != 200 {
             return Err(RefreshFailure::Unreachable);
@@ -784,35 +864,58 @@ impl ConnectState {
         let port = listener.local_addr().map_err(|_| "The sign-in listener failed.".to_string())?.port();
         let redirect = format!("http://127.0.0.1:{port}/callback");
 
-        let reused = self.store.load().ok().flatten().and_then(|s| s.client_id);
-        let client_id = match &reused {
+        let mut reused = self.store.load().ok().flatten().and_then(|s| s.client_id);
+        let mut client_id = match &reused {
             Some(id) => id.clone(),
             None => self.register(&d, &redirect).await?,
         };
         let verifier = random_b64(32)?;
         let state = random_b64(32)?;
-        let url = authorize_url(
-            &d.authorization_endpoint,
-            &client_id,
-            &redirect,
-            &pkce_challenge(&verifier),
-            &state,
-            &self.endpoints.mcp(),
-        );
-        open(url.as_str())?;
+        let build = |cid: &str| {
+            authorize_url(
+                &d.authorization_endpoint,
+                cid,
+                &redirect,
+                &pkce_challenge(&verifier),
+                &state,
+                &self.endpoints.mcp(),
+            )
+        };
+        let refused = || "Editmamei Connect did not accept the sign-in request. Try Link again.".to_string();
+        let mut url = build(&client_id);
+        if !self.authorize_accepted(&url).await? {
+            // The stored client is one the server has forgotten (the app was disconnected on its Account
+            // page): register a new one instead of waiting for a page that never calls back.
+            if reused.is_none() {
+                return Err(refused());
+            }
+            self.drop_client_id().await;
+            reused = None;
+            client_id = self.register(&d, &redirect).await?;
+            url = build(&client_id);
+            if !self.authorize_accepted(&url).await? {
+                return Err(refused());
+            }
+        }
 
-        let code = match wait_for_callback(listener, &state, timeout).await {
+        let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel();
+        *self.cancel.lock().unwrap() = Some(cancel_tx);
+        let opened = open(url.as_str());
+        if opened.is_err() {
+            self.cancel.lock().unwrap().take();
+        }
+        opened?;
+        let waited = wait_for_callback(listener, &state, timeout, &mut cancel_rx).await;
+        self.cancel.lock().unwrap().take();
+        let code = match waited {
             Ok(c) => c,
             Err(CallbackFailure::Timeout) => {
-                // A stored client the server has forgotten shows an error page and never calls back:
-                // register again next time.
-                if reused.is_some()
-                    && let Ok(Some(mut s)) = self.store.load() {
-                        s.client_id = None;
-                        let _ = self.store.save(&s);
-                    }
+                if reused.is_some() {
+                    self.drop_client_id().await;
+                }
                 return Err("The sign-in was not finished within 5 minutes. Try Link again.".into());
             }
+            Err(CallbackFailure::Cancelled) => return Err("The sign-in was cancelled.".into()),
             Err(CallbackFailure::Other(m)) => return Err(m),
         };
 
@@ -830,26 +933,36 @@ impl ConnectState {
             )
             .await
             .map_err(|f| match f {
-                RefreshFailure::Refused => "Editmamei Connect did not accept the sign-in. Try Link again.".to_string(),
+                RefreshFailure::Refused { .. } => "Editmamei Connect did not accept the sign-in. Try Link again.".to_string(),
                 RefreshFailure::Unreachable => "Editmamei Connect could not be reached to finish the sign-in.".to_string(),
             })?;
-        self.store.save(&Stored {
-            client_id: Some(client_id),
-            access_token: Some(reply.access_token),
-            refresh_token: reply.refresh_token,
-            expires_at: Some(now_secs() + reply.expires_in),
-        })?;
+        {
+            // Not while a refresh or an unlink is in flight: neither may write over a fresh sign-in, or the reverse.
+            let _turn = self.refresh_lock.lock().await;
+            self.store.save(&Stored {
+                client_id: Some(client_id),
+                access_token: Some(reply.access_token),
+                refresh_token: reply.refresh_token,
+                expires_at: Some(now_secs() + reply.expires_in),
+            })?;
+        }
         self.set_notice(None);
         Ok(self.status())
     }
 
-    /// Revokes what the server holds (best effort, short timeouts), then deletes the keychain entry.
-    /// The entry is deleted even when the server cannot be reached.
+    /// Revokes what the server holds (best effort, short timeouts) and deletes the tokens from the keychain,
+    /// even when the server cannot be reached. The client id stays, so linking again reuses the same
+    /// registration. Waits for a refresh in flight, so it cannot write tokens back afterwards.
     pub async fn unlink(&self) -> Result<Status, String> {
-        if let Ok(Some(s)) = self.store.load() {
-            let _ = tokio::time::timeout(Duration::from_secs(12), self.revoke(&s)).await;
+        let _turn = self.refresh_lock.lock().await;
+        let stored = self.store.load().ok().flatten();
+        if let Some(s) = &stored {
+            let _ = tokio::time::timeout(Duration::from_secs(12), self.revoke(s)).await;
         }
-        self.store.delete()?;
+        match stored.and_then(|s| s.client_id) {
+            Some(cid) => self.store.save(&Stored { client_id: Some(cid), ..Stored::default() })?,
+            None => self.store.delete()?,
+        }
         self.set_notice(None);
         Ok(self.status())
     }
@@ -902,7 +1015,7 @@ impl ConnectState {
             }
         }
         let (Some(rt), Some(cid)) = (s.refresh_token.clone(), s.client_id.clone()) else {
-            return Err(self.sign_out(&s));
+            return Err(self.sign_out(&s, false));
         };
         let d = self
             .discover()
@@ -929,16 +1042,18 @@ impl ConnectState {
                 })?;
                 Ok(reply.access_token)
             }
-            Err(RefreshFailure::Refused) => Err(self.sign_out(&s)),
+            Err(RefreshFailure::Refused { invalid_client }) => Err(self.sign_out(&s, invalid_client)),
             Err(RefreshFailure::Unreachable) => {
                 Err("Editmamei Connect could not be reached to renew the sign-in. Try again.".into())
             }
         }
     }
 
-    /// The server refused the refresh token: drop the tokens (keep the client id) and say so.
-    fn sign_out(&self, s: &Stored) -> String {
-        let _ = self.store.save(&Stored { client_id: s.client_id.clone(), ..Stored::default() });
+    /// The server refused the refresh token: drop the tokens and say so. The client id is kept unless the
+    /// server answered `invalid_client` (it has deleted that registration).
+    fn sign_out(&self, s: &Stored, drop_client: bool) -> String {
+        let client_id = if drop_client { None } else { s.client_id.clone() };
+        let _ = self.store.save(&Stored { client_id, ..Stored::default() });
         self.set_notice(Some(SIGNED_OUT));
         SIGNED_OUT.to_string()
     }
@@ -1063,8 +1178,18 @@ async fn read_capped(res: reqwest::Response, max: usize) -> Result<Vec<u8>, Stri
 // ---------------------------------------------------------------------------------------------
 
 #[tauri::command]
-pub fn connect_status(state: State<'_, ConnectState>) -> Status {
-    state.status()
+pub async fn connect_status(state: State<'_, ConnectState>) -> Result<Status, String> {
+    // The keychain read happens off the async runtime's threads.
+    let store = state.store.clone();
+    let notice = state.notice.lock().unwrap().clone();
+    tokio::task::spawn_blocking(move || status_of(&*store, notice))
+        .await
+        .map_err(|_| "The sign-in state could not be read.".to_string())
+}
+
+#[tauri::command]
+pub fn connect_link_cancel(state: State<'_, ConnectState>) {
+    state.cancel_link();
 }
 
 #[tauri::command]

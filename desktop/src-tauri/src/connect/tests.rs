@@ -193,6 +193,11 @@ fn file_names_are_made_plain_and_safe() {
     assert_eq!(sanitize_file_name(".hidden.jpg").unwrap(), "hidden.jpg");
     assert_eq!(sanitize_file_name("CON.jpg").unwrap(), "CON_.jpg");
     assert_eq!(sanitize_file_name("nul.png").unwrap(), "nul_.png");
+    assert_eq!(sanitize_file_name("con.tar.jpg").unwrap(), "con_.tar.jpg");
+    assert_eq!(sanitize_file_name("COM0.jpg").unwrap(), "COM0_.jpg");
+    assert_eq!(sanitize_file_name("lpt0.final.png").unwrap(), "lpt0_.final.png");
+    assert_eq!(sanitize_file_name("COM\u{b9}.jpg").unwrap(), "COM_.jpg");
+    assert_eq!(sanitize_file_name("console.jpg").unwrap(), "console.jpg");
     assert_eq!(sanitize_file_name(&format!("{}.psd", "x".repeat(300))).unwrap().len(), 100);
     for bad in ["", "noext", "run.exe", "x.jsx", "x.jpg.exe", ".jpg", "trailing.", "file.jpg "] {
         assert!(sanitize_file_name(bad).is_err(), "{bad:?}");
@@ -269,6 +274,9 @@ struct FakeState {
     file_size: usize,
     file_auth: Vec<bool>,
     evil_meta: bool,
+    invalid_client: bool,
+    token_delay_ms: u64,
+    redirect_to: Option<String>,
 }
 
 struct Fake {
@@ -342,7 +350,7 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
         }
         ("POST", "/token") => {
             let f = query_of(&r.body);
-            if f.get("client_id").map(String::as_str) != Some("fake-client") {
+            if s.invalid_client || f.get("client_id").map(String::as_str) != Some("fake-client") {
                 return json_resp(400, serde_json::json!({"error":"invalid_client"}));
             }
             match f.get("grant_type").map(String::as_str) {
@@ -373,6 +381,9 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
         ("POST", "/mcp") => {
             let auth = r.headers.get("authorization").cloned().unwrap_or_default();
             s.mcp_auth.push(auth.clone());
+            if let Some(to) = &s.redirect_to {
+                return Resp { status: 302, headers: vec![("location".into(), format!("{to}/mcp"))], body: vec![] };
+            }
             if auth != format!("Bearer {}", s.access) {
                 return Resp {
                     status: 401,
@@ -394,17 +405,24 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
                 Some("tools/call") => {
                     let name = v["params"]["name"].as_str().unwrap_or("").to_string();
                     s.tool_calls.push(name);
-                    json_resp(
+                    let mut resp = json_resp(
                         200,
                         serde_json::json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":"1 photo"}],
                             "structuredContent":{"uploads":[],"downloads":[{"name":"edited.jpg","url":format!("{base}/files/{TOKEN}/edited.jpg"),"expires_at":"2026-12-01T00:00:00Z"}]}}}),
-                    )
+                    );
+                    resp.headers.push(("set-cookie".into(), "sid=1".into()));
+                    resp.headers.push(("www-authenticate".into(), "Bearer realm=x".into()));
+                    resp.headers.push(("mcp-protocol-version".into(), "2025-06-18".into()));
+                    resp
                 }
                 _ => Resp { status: 202, headers: vec![], body: vec![] },
             }
         }
         ("GET", p) if p == format!("/files/{TOKEN}/edited.jpg") => {
             s.file_auth.push(r.headers.contains_key("authorization"));
+            if let Some(to) = &s.redirect_to {
+                return Resp { status: 302, headers: vec![("location".into(), format!("{to}/files/{TOKEN}/edited.jpg"))], body: vec![] };
+            }
             Resp { status: 200, headers: vec![("content-type".into(), "image/jpeg".into())], body: vec![7u8; s.file_size] }
         }
         _ => Resp { status: 404, headers: vec![], body: b"no".to_vec() },
@@ -446,6 +464,10 @@ async fn serve(mut sock: TcpStream, base: String, st: Arc<Mutex<FakeState>>) {
         .filter_map(|l| l.split_once(':').map(|(k, v)| (k.to_ascii_lowercase(), v.trim().to_string())))
         .collect();
     let body = String::from_utf8_lossy(&buf[head_end..head_end + len]).into_owned();
+    let delay = if target.starts_with("/token") { st.lock().unwrap().token_delay_ms } else { 0 };
+    if delay > 0 {
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
     let resp = handle(&base, &st, Req { method, target, headers, body });
     let mut out = format!("HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n", resp.status, resp.body.len());
     for (k, v) in &resp.headers {
@@ -618,8 +640,10 @@ async fn my_photos_goes_through_with_the_bearer_token_and_the_session_header() {
     let out = app.proxy("POST", mcp.as_str(), &h, Some(&init)).await.unwrap();
     assert_eq!(out.status, 200);
     assert!(out.headers.iter().any(|(k, v)| k == "mcp-session-id" && v == "sess-1"));
-    assert!(out.headers.iter().all(|(k, _)| k != "set-cookie"));
+    assert!(out.headers.iter().all(|(k, _)| k != "set-cookie" && k != "www-authenticate"));
     let out = app.proxy("POST", mcp.as_str(), &h, Some(&call("my_photos"))).await.unwrap();
+    assert!(out.headers.iter().all(|(k, _)| k != "set-cookie" && k != "www-authenticate"));
+    assert!(out.headers.iter().any(|(k, _)| k == "mcp-protocol-version"));
     let v: serde_json::Value = serde_json::from_str(&out.body).unwrap();
     assert_eq!(v["result"]["structuredContent"]["downloads"][0]["name"], "edited.jpg");
     let s = f.state.lock().unwrap();
@@ -726,7 +750,10 @@ async fn unlinking_revokes_both_tokens_and_deletes_the_entry() {
     let (app, store) = linked(&f).await;
     let st = app.unlink().await.unwrap();
     assert!(!st.linked);
-    assert!(store.0.lock().unwrap().is_none());
+    // only the tokens go; the registration stays for the next link
+    let kept = store.0.lock().unwrap().clone().unwrap();
+    assert!(!kept.has_tokens());
+    assert_eq!(kept.client_id.as_deref(), Some("fake-client"));
     let mut revoked = f.state.lock().unwrap().revoked.clone();
     revoked.sort();
     assert_eq!(revoked, vec!["at1", "rt1"]);
@@ -740,7 +767,7 @@ async fn unlinking_works_offline() {
     drop(f);
     let st = app.unlink().await.unwrap();
     assert!(!st.linked);
-    assert!(store.0.lock().unwrap().is_none());
+    assert!(!store.0.lock().unwrap().clone().unwrap().has_tokens());
 }
 
 #[tokio::test]
@@ -810,4 +837,112 @@ async fn a_download_over_the_cap_is_refused_and_leaves_nothing() {
         assert!(app.download(&bad, &dir, MAX_DOWNLOAD).await.is_err());
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_client_the_server_forgot_is_replaced_without_waiting() {
+    let f = fake().await;
+    let (app, store) = app(&f);
+    *store.0.lock().unwrap() = Some(Stored { client_id: Some("dead".into()), ..Stored::default() });
+    let t0 = std::time::Instant::now();
+    let st = app.link(browser(false)).await.unwrap();
+    assert!(st.linked);
+    assert!(t0.elapsed() < Duration::from_secs(20));
+    assert_eq!(f.state.lock().unwrap().registers, 1);
+    assert_eq!(store.0.lock().unwrap().clone().unwrap().client_id.as_deref(), Some("fake-client"));
+}
+
+#[tokio::test]
+async fn invalid_client_on_refresh_drops_the_client_id_and_the_next_link_registers_again() {
+    let f = fake().await;
+    let (app, store) = linked(&f).await;
+    store.0.lock().unwrap().as_mut().unwrap().expires_at = Some(0);
+    f.state.lock().unwrap().invalid_client = true;
+    let mcp = app.endpoints.mcp();
+    let e = app.proxy("POST", mcp.as_str(), &[], Some(&call("my_photos"))).await.unwrap_err();
+    assert!(e.contains("sign-in has ended"));
+    let s = store.0.lock().unwrap().clone().unwrap();
+    assert!(!s.has_tokens());
+    assert_eq!(s.client_id, None);
+    f.state.lock().unwrap().invalid_client = false;
+    app.link(browser(false)).await.unwrap();
+    assert_eq!(f.state.lock().unwrap().registers, 2);
+    assert!(app.status().linked);
+}
+
+#[tokio::test]
+async fn other_refusals_keep_the_client_id() {
+    let f = fake().await;
+    let (app, store) = linked(&f).await;
+    store.0.lock().unwrap().as_mut().unwrap().expires_at = Some(0);
+    f.state.lock().unwrap().reject_refresh = true;
+    let mcp = app.endpoints.mcp();
+    assert!(app.proxy("POST", mcp.as_str(), &[], Some(&call("my_photos"))).await.is_err());
+    assert_eq!(store.0.lock().unwrap().clone().unwrap().client_id.as_deref(), Some("fake-client"));
+}
+
+#[tokio::test]
+async fn unlinking_during_a_refresh_stays_unlinked() {
+    let f = fake().await;
+    let (app, store) = linked(&f).await;
+    let app = Arc::new(app);
+    store.0.lock().unwrap().as_mut().unwrap().expires_at = Some(0);
+    f.state.lock().unwrap().token_delay_ms = 400;
+    let mcp = app.endpoints.mcp();
+    let body = call("my_photos");
+    let a = app.clone();
+    let refreshing = tokio::spawn(async move { a.proxy("POST", mcp.as_str(), &[], Some(&body)).await.map(|o| o.status) });
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let st = app.unlink().await.unwrap();
+    assert!(!st.linked);
+    let _ = refreshing.await.unwrap();
+    // the refresh finished first and unlink then revoked what it had written
+    assert!(!app.status().linked);
+    assert!(!store.0.lock().unwrap().clone().unwrap().has_tokens());
+    let revoked = f.state.lock().unwrap().revoked.clone();
+    assert!(revoked.contains(&"at2".to_string()) && revoked.contains(&"rt2".to_string()));
+}
+
+#[tokio::test]
+async fn cancelling_a_sign_in_ends_it_and_frees_the_guard() {
+    let f = fake().await;
+    let (app, _) = app(&f);
+    let app = Arc::new(app);
+    let a = app.clone();
+    let waiting = tokio::spawn(async move { a.link_with(|_| Ok(()), Duration::from_secs(60)).await });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    app.cancel_link();
+    let e = waiting.await.unwrap().unwrap_err();
+    assert!(e.contains("cancelled"));
+    // the listener is gone and a new sign-in can start
+    let st = app.link(browser(false)).await.unwrap();
+    assert!(st.linked);
+}
+
+#[tokio::test]
+async fn a_redirect_from_the_server_is_not_followed() {
+    let f = fake().await;
+    let other = fake().await;
+    let (app, _) = linked(&f).await;
+    f.state.lock().unwrap().redirect_to = Some(other.base.clone());
+    let mcp = app.endpoints.mcp();
+    let out = app.proxy("POST", mcp.as_str(), &[], Some(&call("my_photos"))).await.unwrap();
+    assert_eq!(out.status, 302);
+    assert!(out.headers.iter().all(|(k, _)| k != "location"));
+    let dir = temp("redir");
+    let url = format!("{}/files/{TOKEN}/edited.jpg", f.base);
+    assert!(app.download(&url, &dir, MAX_DOWNLOAD).await.is_err());
+    assert!(std::fs::read_dir(&dir).map(|d| d.count() == 0).unwrap_or(true));
+    let o = other.state.lock().unwrap();
+    assert!(o.mcp_auth.is_empty());
+    assert!(o.file_auth.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn another_server_gets_its_own_keychain_entry() {
+    let live = KeyringStore::for_endpoints(&Endpoints::new("https://connect.editmamei.com").unwrap());
+    let fake = KeyringStore::for_endpoints(&Endpoints::new("http://127.0.0.1:9").unwrap());
+    assert_eq!(live.account, KEY_ACCOUNT);
+    assert_eq!(fake.account, "editmamei-connect@http://127.0.0.1:9");
 }

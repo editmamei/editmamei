@@ -30,6 +30,7 @@ const APP_COMMANDS: &[&str] = &[
     "anthropic_chat",
     "connect_status",
     "connect_link",
+    "connect_link_cancel",
     "connect_unlink",
     "connect_http",
     "connect_download",

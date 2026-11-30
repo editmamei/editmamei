@@ -64,6 +64,7 @@ fn markup_windows_cannot_reach_the_main_windows_commands() {
         "allow-update-install",
         "allow-connect-status",
         "allow-connect-link",
+        "allow-connect-link-cancel",
         "allow-connect-unlink",
         "allow-connect-http",
         "allow-connect-download",
@@ -105,6 +106,7 @@ fn the_main_window_has_the_connect_and_mindset_file_commands_and_nothing_generic
     for p in [
         "allow-connect-status",
         "allow-connect-link",
+        "allow-connect-link-cancel",
         "allow-connect-unlink",
         "allow-connect-http",
         "allow-connect-download",

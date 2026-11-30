@@ -90,6 +90,7 @@ fn main() {
             ai::anthropic_chat,
             connect::connect_status,
             connect::connect_link,
+            connect::connect_link_cancel,
             connect::connect_unlink,
             connect::connect_http,
             connect::connect_download,

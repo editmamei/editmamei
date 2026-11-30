@@ -32,6 +32,7 @@
     "allow-anthropic-chat",
     "allow-connect-status",
     "allow-connect-link",
+    "allow-connect-link-cancel",
     "allow-connect-unlink",
     "allow-connect-http",
     "allow-connect-download",
