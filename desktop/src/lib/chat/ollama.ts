@@ -111,6 +111,7 @@ export class OllamaStreamParser {
   text = '';
   toolCalls: ToolCall[] = [];
   done = false;
+  stopReason: 'length' | undefined = undefined;
 
   constructor(private onText: (delta: string) => void) {}
 
@@ -141,7 +142,10 @@ export class OllamaStreamParser {
       if (typeof args !== 'object' || args === null || Array.isArray(args)) args = {};
       this.toolCalls.push({ id: `call_${this.toolCalls.length + 1}`, name, args });
     }
-    if (v.done === true) this.done = true;
+    if (v.done === true) {
+      this.done = true;
+      if (v.done_reason === 'length') this.stopReason = 'length';
+    }
   }
 }
 
@@ -159,7 +163,7 @@ export function ollamaProvider(io: OllamaIO, opts: OllamaOptions): Provider {
         ...(opts.thinking ? { think: false } : {})
       };
       await io.chat(crypto.randomUUID(), body, (l) => parser.push(l), req.signal);
-      return { text: parser.text, toolCalls: parser.toolCalls };
+      return { text: parser.text, toolCalls: parser.toolCalls, ...(parser.stopReason ? { stopReason: parser.stopReason } : {}) };
     }
   };
 }

@@ -66,6 +66,8 @@ export interface ProviderRequest {
 export interface ProviderReply {
   text: string;
   toolCalls: ToolCall[];
+  /** 'length' when the model hit its token limit (often after long hidden thinking); left out otherwise. */
+  stopReason?: 'length';
 }
 
 export interface Provider {

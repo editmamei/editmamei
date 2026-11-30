@@ -66,7 +66,16 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
     }
     msg.text = reply.text;
     msg.toolCalls = reply.toolCalls;
-    if (!reply.toolCalls.length) return 'done';
+    if (!reply.toolCalls.length) {
+      // A reply with nothing in it would otherwise render as nothing at all: say why instead.
+      if (!reply.text.trim()) {
+        msg.error =
+          reply.stopReason === 'length'
+            ? 'The model ran out of room before it answered (its hidden thinking can use a lot of it). Start a new chat, or raise the context size in Settings → AI models.'
+            : 'The model finished without an answer. Try asking again, or in other words.';
+      }
+      return 'done';
+    }
 
     for (const call of reply.toolCalls) {
       history.push({

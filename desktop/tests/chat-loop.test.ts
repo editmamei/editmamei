@@ -39,6 +39,17 @@ describe('runTurn', () => {
     expect((history[3] as { text: string }).text).toBe('Connected.');
   });
 
+  it('says why when the model answers with nothing', async () => {
+    const ran = async (reply: ProviderReply) => {
+      const history: ChatMsg[] = [{ role: 'user', text: 'what is in the box?' }];
+      expect(await runTurn(history, deps(scripted([reply])), new AbortController().signal)).toBe('done');
+      return history[1] as { text: string; error?: string };
+    };
+    expect((await ran({ text: '', toolCalls: [], stopReason: 'length' })).error).toMatch(/ran out of room/);
+    expect((await ran({ text: '  ', toolCalls: [] })).error).toMatch(/finished without an answer/);
+    expect((await ran({ text: 'A green rectangle.', toolCalls: [] })).error).toBeUndefined();
+  });
+
   it('refuses a tool that was not offered, without running it', async () => {
     let ran = 0;
     const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
