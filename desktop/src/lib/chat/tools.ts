@@ -113,13 +113,62 @@ export function compactSchema<T>(schema: T, max: number): T {
 }
 
 /**
- * `maxFieldDescription`, when given, also shortens the descriptions inside each tool's input schema. Local models
- * need it: the full schemas of the focused set are about 13K tokens, most of a 16K context.
+ * What a local model is shown of a few large tools: the common part only. The call still goes to the full tool, and
+ * every field and value shown here is one the full tool takes, so a call made from the light view is always valid.
+ */
+interface LightView {
+  /** Fields left out of the schema (exact names, or a prefix ending in `_`). */
+  drop?: string[];
+  /** Enum values kept, by field; the rest are left out. */
+  keep?: Record<string, string[]>;
+}
+
+export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
+  // The everyday adjustments; channel mixer, selective color, gradient map, LUTs, posterize, threshold, grain and
+  // black-and-white mixing stay with hosted models and the full tool list.
+  ps_add_adjustment_layer: {
+    keep: {
+      type: ['curves', 'levels', 'hue_saturation', 'brightness_contrast', 'color_balance', 'photo_filter', 'vibrance', 'exposure', 'clarity_dehaze']
+    },
+    drop: ['bw_', 'cm_', 'sc_', 'gm_', 'cl_', 'pos_', 'thr_', 'grain_', 'into_active_group']
+  },
+  // Drawing annotations on a preview is rarely needed in a chat and is the bulk of the schema.
+  ps_get_preview: { drop: ['annotations'] },
+  // The chat reads the user's mindsets; building one happens on the Mindsets screen.
+  ps_my_mindset: {
+    keep: { op: ['list', 'show'] },
+    drop: ['from', 'eye', 'frame', 'light', 'styles', 'removal', 'skin', 'finish', 'intensity', 'creed', 'looks_for', 'never', 'finished_when', 'voice', 'default']
+  }
+};
+
+const dropped = (field: string, drop: string[]) => drop.some((d) => (d.endsWith('_') ? field.startsWith(d) : field === d));
+
+export function lightSchema(schema: Record<string, unknown>, view: LightView): Record<string, unknown> {
+  const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [k, v] of Object.entries(props)) {
+    if (dropped(k, view.drop ?? [])) continue;
+    const keep = view.keep?.[k];
+    out[k] = keep && Array.isArray(v.enum) ? { ...v, enum: (v.enum as unknown[]).filter((e) => keep.includes(String(e))) } : v;
+  }
+  const required = Array.isArray(schema.required) ? (schema.required as string[]).filter((r) => r in out) : undefined;
+  return { ...schema, properties: out, ...(required ? { required } : {}) };
+}
+
+/**
+ * `maxFieldDescription`, when given (local models), shortens the descriptions inside each tool's input schema and
+ * shows the light view of the largest tools. The full schemas of the focused set are about 13K tokens, most of a 16K
+ * context.
  */
 export function toToolSpecs(tools: ToolInfo[], maxDescription: number, maxFieldDescription?: number): ToolSpec[] {
-  return tools.map((t) => ({
-    name: t.name,
-    description: compactDescription(t.description, maxDescription),
-    inputSchema: maxFieldDescription ? compactSchema(t.inputSchema, maxFieldDescription) : t.inputSchema
-  }));
+  return tools.map((t) => {
+    if (!maxFieldDescription) return { name: t.name, description: compactDescription(t.description, maxDescription), inputSchema: t.inputSchema };
+    const view = LOCAL_LIGHT_VIEWS[t.name];
+    const schema = view ? lightSchema(t.inputSchema, view) : t.inputSchema;
+    return {
+      name: t.name,
+      description: compactDescription(t.description, maxDescription),
+      inputSchema: compactSchema(schema, maxFieldDescription)
+    };
+  });
 }

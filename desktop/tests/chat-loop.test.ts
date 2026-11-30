@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runTurn, type TurnDeps } from '../src/lib/chat/loop';
-import { FOCUSED_PS, approvalNeed, compactDescription, compactSchema, isChatDenied, selectTools, toToolSpecs } from '../src/lib/chat/tools';
+import { FOCUSED_PS, approvalNeed, compactDescription, compactSchema, isChatDenied, lightSchema, selectTools, toToolSpecs } from '../src/lib/chat/tools';
 import { outcomeFromResult, summarize } from '../src/lib/chat/results';
 import { CancelledError, type ChatMsg, type Provider, type ProviderReply } from '../src/lib/chat/types';
 
@@ -251,6 +251,34 @@ describe('tool selection', () => {
     const [hosted] = toToolSpecs([{ name: 't', description: 'd', inputSchema: schema }], 100);
     expect(JSON.stringify(local.inputSchema).length).toBeLessThan(JSON.stringify(hosted.inputSchema).length);
     expect(hosted.inputSchema).toBe(schema);
+  });
+  it('shows local models a light view of the big tools that only takes valid calls', () => {
+    const full = {
+      type: 'object',
+      required: ['type'],
+      properties: {
+        type: { type: 'string', enum: ['curves', 'exposure', 'channel_mixer', 'gradient_map'] },
+        exp_exposure: { type: 'number' },
+        cm_r_from_r: { type: 'number' },
+        gm_stops: { type: 'array' },
+        into_active_group: { type: 'boolean' },
+        name: { type: 'string' }
+      }
+    };
+    const [local] = toToolSpecs([{ name: 'ps_add_adjustment_layer', description: 'd', inputSchema: full }], 100, 80);
+    const props = local.inputSchema.properties as Record<string, { enum?: string[] }>;
+    expect(Object.keys(props).sort()).toEqual(['exp_exposure', 'name', 'type']);
+    expect(props.type.enum).toEqual(['curves', 'exposure']);
+    expect(local.inputSchema.required).toEqual(['type']);
+    // every field and value left is one the full tool takes
+    for (const [k, v] of Object.entries(props)) {
+      expect(full.properties).toHaveProperty(k);
+      for (const e of v.enum ?? []) expect((full.properties as Record<string, { enum?: string[] }>)[k].enum).toContain(e);
+    }
+    // hosted models and other tools are untouched
+    const [hosted] = toToolSpecs([{ name: 'ps_add_adjustment_layer', description: 'd', inputSchema: full }], 100);
+    expect(hosted.inputSchema).toBe(full);
+    expect(lightSchema(full, {})).toEqual(full);
   });
 });
 
