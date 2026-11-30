@@ -111,7 +111,49 @@ describe('install fork', () => {
     skipSkill: true,
     stdout,
     settingsDir: home,
+    desktopFeedConfigured: true,
     ...onlyDesktopClient,
+  });
+
+  it('no TTY, no flag and no real feed yet: engine only and no mention of Desktop', async () => {
+    await runInstall({ ...base(), interactive: false, desktopFeedConfigured: false });
+    expect(out).not.toContain('--desktop');
+    expect(JSON.parse(readFileSync(cfg, 'utf8')).mcpServers.editmamei.command).toBe('npx');
+  });
+
+  it('TTY with no real feed yet: skips the question, says so, registers the engine', async () => {
+    const prompt = vi.fn(async (d: 'desktop' | 'engine') => d);
+    const installDesktop = vi.fn();
+    await runInstall({ ...base(), interactive: true, desktopFeedConfigured: false, prompt, installDesktop });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(installDesktop).not.toHaveBeenCalled();
+    expect(out).toContain('not available yet');
+    expect(JSON.parse(readFileSync(cfg, 'utf8')).mcpServers.editmamei.command).toBe('npx');
+  });
+
+  it('no TTY refuses --desktop unless --yes is given', async () => {
+    const installDesktop = vi.fn(async () => undefined);
+    await expect(
+      runInstall({ ...base(), interactive: false, desktop: true, installDesktop })
+    ).rejects.toThrow(/--yes/);
+    expect(installDesktop).not.toHaveBeenCalled();
+    await runInstall({ ...base(), interactive: false, desktop: true, yes: true, installDesktop });
+    expect(installDesktop).toHaveBeenCalledOnce();
+  });
+
+  it('a failed Desktop install leaves no saved choice (flag and prompt routes)', async () => {
+    const installDesktop = vi.fn(async () => {
+      throw new Error('signature does not match');
+    });
+    await expect(
+      runInstall({ ...base(), interactive: true, desktop: true, installDesktop })
+    ).rejects.toThrow(/signature/);
+    expect(loadSettings({ dir: home }).settings.install?.choice).toBeUndefined();
+    const prompt = vi.fn(async (d: 'desktop' | 'engine') => d);
+    await expect(
+      runInstall({ ...base(), interactive: true, prompt, installDesktop })
+    ).rejects.toThrow(/signature/);
+    expect(loadSettings({ dir: home }).settings.install?.choice).toBeUndefined();
   });
 
   it('no TTY and no flag: engine only plus one line naming --desktop', async () => {
@@ -126,7 +168,7 @@ describe('install fork', () => {
 
   it('--desktop runs the Desktop route and records the choice', async () => {
     const installDesktop = vi.fn(async () => undefined);
-    await runInstall({ ...base(), desktop: true, installDesktop });
+    await runInstall({ ...base(), interactive: true, desktop: true, installDesktop });
     expect(installDesktop).toHaveBeenCalledOnce();
     expect(loadSettings({ dir: home }).settings.install?.choice).toBe('desktop');
   });
@@ -295,8 +337,10 @@ describe('desktop channel and update messages', () => {
     expect(updateMessage('desktop', '2.0.0')).toContain('Editmamei Desktop updates itself');
   });
 
-  it('npm_global with Desktop installed says Desktop manages Editmamei', () => {
-    expect(updateMessage('npm_global', '2.0.0', true)).toContain('Desktop now manages Editmamei');
+  it('npm_global with Desktop installed keeps the npm command and names the Setup screen', () => {
+    const withDesktop = updateMessage('npm_global', '2.0.0', true);
+    expect(withDesktop).toContain('npm install -g');
+    expect(withDesktop).toContain('Setup screen');
     expect(updateMessage('npm_global', '2.0.0', false)).toContain('npm install -g');
   });
 
@@ -311,7 +355,7 @@ describe('desktop channel and update messages', () => {
 describe('takeDesktopOffer', () => {
   const env = {};
   it('offers at most twice in total, then stops', () => {
-    const o = { channel: 'npx', dir: home, env, desktopInstalled: false };
+    const o = { channel: 'npx', dir: home, env, desktopInstalled: false, feedConfigured: true };
     expect(takeDesktopOffer(o)).toBe(DESKTOP_OFFER_LINE);
     expect(takeDesktopOffer(o)).toBe(DESKTOP_OFFER_LINE);
     expect(takeDesktopOffer(o)).toBe('');
@@ -319,13 +363,30 @@ describe('takeDesktopOffer', () => {
   });
 
   it('never on the desktop channel, when Desktop is installed, or when turned off', () => {
-    expect(takeDesktopOffer({ channel: 'desktop', dir: home, env, desktopInstalled: false })).toBe(
-      ''
-    );
-    expect(takeDesktopOffer({ channel: 'npx', dir: home, env, desktopInstalled: true })).toBe('');
+    const f = { feedConfigured: true };
+    expect(
+      takeDesktopOffer({ channel: 'desktop', dir: home, env, desktopInstalled: false, ...f })
+    ).toBe('');
+    expect(
+      takeDesktopOffer({ channel: 'npx', dir: home, env, desktopInstalled: true, ...f })
+    ).toBe('');
     runConfig(['set', 'desktop_offer', 'false'], { dir: home, out: () => undefined });
-    expect(takeDesktopOffer({ channel: 'npx', dir: home, env, desktopInstalled: false })).toBe('');
+    expect(
+      takeDesktopOffer({ channel: 'npx', dir: home, env, desktopInstalled: false, ...f })
+    ).toBe('');
     expect(loadSettings({ dir: home }).settings.install?.desktop_offer_shown).toBeUndefined();
+  });
+
+  it('stays silent while there is no real installer feed', () => {
+    expect(
+      takeDesktopOffer({ channel: 'npx', dir: home, env, desktopInstalled: false, feedConfigured: false })
+    ).toBe('');
+    expect(loadSettings({ dir: home }).settings.install?.desktop_offer_shown).toBeUndefined();
+  });
+
+  it('is worded for the user to hear, not for the AI to run', () => {
+    expect(DESKTOP_OFFER_LINE).toMatch(/^For the user:/);
+    expect(DESKTOP_OFFER_LINE).toContain('themselves');
   });
 
   it('is inert under the test runner', () => {

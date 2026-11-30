@@ -225,7 +225,7 @@ export function updateMessage(
 ): string {
   // A global npm install next to an installed Editmamei Desktop: the app manages Editmamei now.
   if (channel === 'npm_global' && desktopInstalled) {
-    return `Editmamei Desktop now manages Editmamei on this machine. Open Editmamei Desktop and check for updates (v${latest}).`;
+    return `Run: npm install -g editmamei@latest (then restart your MCP client), or switch this app to Editmamei Desktop in its Setup screen.`;
   }
   switch (channel) {
     case 'mcpb':

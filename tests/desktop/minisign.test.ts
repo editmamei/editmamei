@@ -39,6 +39,43 @@ describe('verifyMinisign', () => {
     expect(verifyMinisign(data, forged, k.publicKey)).toBe(false);
   });
 
+  it('rejects structurally broken signatures without throwing', () => {
+    const k = makeMinisignKey();
+    const text = Buffer.from(k.signFile(data), 'base64').toString('utf8');
+    const ls = text.split('\n');
+    const wrap = (lines: string[]) => Buffer.from(lines.join('\n')).toString('base64');
+    // Missing trusted-comment and global signature lines.
+    expect(verifyMinisign(data, wrap(ls.slice(0, 2)), k.publicKey)).toBe(false);
+    // The comment line is not a trusted comment.
+    expect(verifyMinisign(data, wrap([ls[0], ls[1], 'other: x', ls[3]]), k.publicKey)).toBe(false);
+    // A signature line of the wrong length.
+    expect(verifyMinisign(data, wrap([ls[0], ls[1].slice(0, -8), ls[2], ls[3]]), k.publicKey)).toBe(
+      false
+    );
+    // A global signature of the wrong length.
+    expect(verifyMinisign(data, wrap([ls[0], ls[1], ls[2], ls[3].slice(0, -8)]), k.publicKey)).toBe(
+      false
+    );
+    // An unknown algorithm tag.
+    const raw = Buffer.from(ls[1], 'base64');
+    raw.write('Xx', 0, 'latin1');
+    expect(verifyMinisign(data, wrap([ls[0], raw.toString('base64'), ls[2], ls[3]]), k.publicKey)).toBe(
+      false
+    );
+    // A key id that does not belong to the pinned key.
+    const other = Buffer.from(ls[1], 'base64');
+    other[2] ^= 0xff;
+    expect(verifyMinisign(data, wrap([ls[0], other.toString('base64'), ls[2], ls[3]]), k.publicKey)).toBe(
+      false
+    );
+    // A flipped bit in the signature itself.
+    const flipped = Buffer.from(ls[1], 'base64');
+    flipped[40] ^= 0x01;
+    expect(verifyMinisign(data, wrap([ls[0], flipped.toString('base64'), ls[2], ls[3]]), k.publicKey)).toBe(
+      false
+    );
+  });
+
   it('rejects malformed input without throwing', () => {
     const k = makeMinisignKey();
     expect(verifyMinisign(data, 'not base64 at all', k.publicKey)).toBe(false);

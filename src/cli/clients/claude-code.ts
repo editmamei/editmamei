@@ -6,7 +6,7 @@
  *
  *   - install:   `claude mcp add --scope user editmamei -- npx -y editmamei`
  *   - uninstall: `claude mcp remove editmamei --scope user`
- *   - status:    `claude mcp list` then string-match
+ *   - status:    `claude mcp get editmamei` (one server; `list` health-checks all)
  *
  * Detection: a `claude` binary on PATH. If absent, skip with a clear
  * "install Claude Code or use Manual configuration" hint.
@@ -82,6 +82,26 @@ export function parseListForEntry(stdout: string): string | null {
   if (!m) return null;
   // Current versions append a health marker (` - ✔ Connected`, ` - ✘ Failed ...`).
   return m[1].replace(/\s+-\s+[✔✘!⏸].*$/u, '');
+}
+
+/**
+ * Parse `claude mcp get editmamei`:
+ *
+ *   editmamei:
+ *     Scope: User config (available in all your projects)
+ *     Status: ✔ Connected
+ *     Type: stdio
+ *     Command: npx
+ *     Args: -y editmamei
+ *
+ * Returns the command with its arguments, or `null` when the output is not an editmamei entry.
+ */
+export function parseGetForEntry(stdout: string): string | null {
+  if (!new RegExp(`^\\s*${SERVER_NAME}\\s*:\\s*$`, 'm').test(stdout)) return null;
+  const command = stdout.match(/^\s*Command:[ \t]*(.+?)\s*$/m)?.[1];
+  if (!command) return null;
+  const args = stdout.match(/^\s*Args:[ \t]*(.*?)\s*$/m)?.[1] ?? '';
+  return `${command} ${args}`.trim();
 }
 
 export async function installClaudeCode(
@@ -163,17 +183,22 @@ export async function statusClaudeCode(_opts: ClientOptions = {}): Promise<Statu
     return { client: CLIENT_NAME, status: 'not-detected' };
   }
 
-  const listing = await runCapture(CLAUDE_BIN, listArgs(), LIST_TIMEOUT_MS);
-  if (listing.exitCode !== 0) {
+  // `get` checks only this server; `list` health-checks every configured one and takes far longer.
+  const got = await runCapture(CLAUDE_BIN, ['mcp', 'get', SERVER_NAME], LIST_TIMEOUT_MS);
+  const text = `${got.stdout}\n${got.stderr}`;
+  if (got.exitCode !== 0) {
+    if (/No MCP server (named|found)/i.test(text)) {
+      return { client: CLIENT_NAME, status: 'not-registered' };
+    }
     return {
       client: CLIENT_NAME,
       status: 'error',
-      error: (listing.stderr || `exit code ${listing.exitCode}`).trim(),
-      detail: 'claude mcp list failed.',
+      error: (got.stderr || got.stdout || `exit code ${got.exitCode}`).trim(),
+      detail: 'claude mcp get failed.',
     };
   }
 
-  const current = parseListForEntry(listing.stdout);
+  const current = parseGetForEntry(got.stdout);
   if (current === null) {
     return { client: CLIENT_NAME, status: 'not-registered' };
   }

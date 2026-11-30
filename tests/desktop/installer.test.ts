@@ -97,6 +97,52 @@ describe('installDesktop', () => {
   });
 });
 
+describe('download guards', () => {
+  const run = (fetchImpl: typeof fetch) => {
+    const k = makeMinisignKey();
+    const runInstaller = vi.fn(async () => undefined);
+    return {
+      runInstaller,
+      p: installDesktop({
+        env: { EDITMAMEI_DESKTOP_FEED: FEED },
+        out: () => undefined,
+        fetchImpl,
+        publicKey: k.publicKey,
+        platformKey: 'windows-x86_64',
+        runInstaller,
+        launchApp: vi.fn(),
+      }),
+    };
+  };
+
+  it('refuses a redirect that lands on a non-https address', async () => {
+    const downgraded = (async () => {
+      const res = new Response('{}');
+      Object.defineProperty(res, 'url', { value: 'http://evil.example/latest.json' });
+      return res;
+    }) as unknown as typeof fetch;
+    const { p, runInstaller } = run(downgraded);
+    await expect(p).rejects.toThrow(/redirected/);
+    expect(runInstaller).not.toHaveBeenCalled();
+  });
+
+  it('stops reading a body that outruns the cap even when it declares no length', async () => {
+    const big = new Uint8Array(512 * 1024);
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(big);
+        sent += big.byteLength;
+      },
+    });
+    const fetchImpl = (async () => new Response(endless)) as unknown as typeof fetch;
+    const { p } = run(fetchImpl);
+    await expect(p).rejects.toThrow(/larger than allowed/);
+    // The feed cap is 1 MiB: the reader stopped soon after it, not at the end of the stream.
+    expect(sent).toBeLessThan(8 * 1024 * 1024);
+  });
+});
+
 describe('feed helpers', () => {
   it('defaults to the placeholder feed and honors the override', () => {
     expect(resolveDesktopFeedUrl({})).toBe(DESKTOP_FEED_URL);

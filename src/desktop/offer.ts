@@ -8,19 +8,23 @@
  */
 
 import { loadSettings, saveSettings, type LoadSettingsOptions } from '../core/settings.js';
+import { desktopFeedConfigured } from './feed.js';
 import { isDesktopInstalled } from './state.js';
 
 export const DESKTOP_OFFER_MAX = 2;
 
+/** A sentence to pass on to the user. It is not an instruction to run anything. */
 export const DESKTOP_OFFER_LINE =
-  'Editmamei Desktop is also available, an app that sets up and updates Editmamei for your AI apps: ' +
-  'run `npx -y editmamei install --desktop` to try it.';
+  'For the user: Editmamei Desktop is also available, an app that sets up and updates Editmamei for AI apps. ' +
+  'They can try it by running `npx -y editmamei install --desktop` themselves in a terminal.';
 
 export interface TakeDesktopOfferOptions extends LoadSettingsOptions {
   channel: string;
   env?: Record<string, string | undefined>;
   /** Overrides the installed-Desktop check (tests). */
   desktopInstalled?: boolean;
+  /** Overrides the check for a real installer feed (tests). */
+  feedConfigured?: boolean;
 }
 
 /** The offer line (and counts it) when one is due, else an empty string. Never throws. */
@@ -30,6 +34,8 @@ export function takeDesktopOffer(opts: TakeDesktopOfferOptions): string {
     if (env.VITEST !== undefined || env.NODE_ENV === 'test') return '';
     if (opts.channel === 'desktop') return '';
     if (opts.desktopInstalled ?? isDesktopInstalled(env)) return '';
+    // Nothing to offer until there is a feed to install from.
+    if (!(opts.feedConfigured ?? desktopFeedConfigured(env))) return '';
     const { settings, degraded } = loadSettings({ dir: opts.dir });
     if (degraded || settings.desktop_offer === false) return '';
     const shown = settings.install?.desktop_offer_shown ?? 0;

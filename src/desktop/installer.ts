@@ -13,12 +13,12 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DESKTOP_FEED_URL, resolveDesktopFeedUrl } from './feed.js';
 import { isSecureEndpoint } from '../utils/secure-endpoint.js';
 import { parsePublicKey, verifyMinisign, type MinisignPublicKey } from './minisign.js';
 import { desktopAppPath, desktopLauncherPath } from './state.js';
 
-/** Placeholder feed location; override with EDITMAMEI_DESKTOP_FEED. */
-export const DESKTOP_FEED_URL = 'https://updates.example.invalid/desktop/latest.json';
+export { DESKTOP_FEED_URL, resolveDesktopFeedUrl };
 
 /** Same key as `plugins.updater.pubkey` in desktop/src-tauri/tauri.conf.json. */
 export const DESKTOP_UPDATER_PUBKEY =
@@ -28,13 +28,6 @@ const FEED_TIMEOUT_MS = 15_000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const MAX_INSTALLER_BYTES = 400 * 1024 * 1024;
 const MAX_FEED_BYTES = 1024 * 1024;
-
-export function resolveDesktopFeedUrl(
-  env: Record<string, string | undefined> = process.env
-): string {
-  const override = env.EDITMAMEI_DESKTOP_FEED?.trim();
-  return override ? override : DESKTOP_FEED_URL;
-}
 
 /** The feed's platform key for this machine, or null when no Desktop build exists for it. */
 export function desktopPlatformKey(
@@ -76,11 +69,32 @@ async function fetchBytes(
 ): Promise<Buffer> {
   const res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`download failed (HTTP ${res.status})`);
+  // fetch follows redirects; one that ended on a non-https address is a downgrade.
+  if (res.url && !isSecureEndpoint(res.url)) {
+    throw new Error('download was redirected to a non-https address');
+  }
   const declared = Number(res.headers.get('content-length') ?? 0);
   if (declared > maxBytes) throw new Error('download is larger than allowed');
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > maxBytes) throw new Error('download is larger than allowed');
-  return buf;
+  if (!res.body) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > maxBytes) throw new Error('download is larger than allowed');
+    return buf;
+  }
+  // Count while reading, so a body that outruns its declared length stops at the cap.
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error('download is larger than allowed');
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks, total);
 }
 
 function runSilently(path: string): Promise<void> {

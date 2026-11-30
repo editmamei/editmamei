@@ -26,6 +26,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { Logger } from '../utils/logger.js';
 import { loadSettings, saveSettings, type InstallChoice } from '../core/settings.js';
+import { desktopFeedConfigured } from '../desktop/feed.js';
 import { isDesktopInstalled } from '../desktop/state.js';
 import { statusClaudeDesktop } from './clients/claude-desktop.js';
 import { statusCursor } from './clients/cursor.js';
@@ -61,6 +62,10 @@ export interface InstallOptions {
   desktop?: boolean;
   /** Register the engine only, without offering Editmamei Desktop. */
   engineOnly?: boolean;
+  /** Confirms a non-interactive `--desktop` run (it downloads and runs an installer). */
+  yes?: boolean;
+  /** Whether a real Desktop installer feed exists. Test seam; defaults to the environment. */
+  desktopFeedConfigured?: boolean;
   /** Whether stdin/stdout are a terminal. Test seam; defaults to the real TTY state. */
   interactive?: boolean;
   /** Asks the install question. Test seam; defaults to a readline prompt. */
@@ -181,8 +186,14 @@ async function resolveRoute(
   if (opts.desktop && opts.engineOnly) {
     throw new Error('--desktop and --engine-only cannot be combined');
   }
+  const interactive = opts.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
   if (opts.desktop) {
-    recordChoice('desktop', opts);
+    // Downloading and running an installer needs a person: a terminal, or an explicit --yes.
+    if (!interactive && !opts.yes) {
+      throw new Error(
+        'Installing Editmamei Desktop downloads and runs an installer. Run this in a terminal, or add --yes to confirm.'
+      );
+    }
     return 'desktop';
   }
   if (opts.engineOnly) {
@@ -192,12 +203,18 @@ async function resolveRoute(
   // Explicit engine-shaped requests (the desktop app's own calls, local dev builds) skip the fork.
   if (opts.entryCommand !== undefined || opts.dev) return 'engine';
 
-  const interactive = opts.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const feedReady = opts.desktopFeedConfigured ?? desktopFeedConfigured();
   if (!interactive) {
-    out(
-      `Editmamei Desktop is also available: re-run with --desktop to install it ` +
-        `(or --engine-only to skip this note).\n\n`
-    );
+    if (feedReady) {
+      out(
+        `Editmamei Desktop is also available. To install it, the user can run ` +
+          `\`npx -y editmamei install --desktop\` in a terminal (or --engine-only to skip this note).\n\n`
+      );
+    }
+    return 'engine';
+  }
+  if (!feedReady) {
+    out(`Editmamei Desktop is not available yet; registering the engine.\n\n`);
     return 'engine';
   }
 
@@ -218,7 +235,8 @@ async function resolveRoute(
     ? 'engine'
     : 'desktop';
   const choice = await (opts.prompt ?? askInstallChoice)(defaultChoice);
-  recordChoice(choice, opts);
+  // The Desktop choice is saved only once its install has worked (see runInstall).
+  if (choice === 'engine') recordChoice(choice, opts);
   return choice;
 }
 
@@ -250,6 +268,7 @@ export async function runInstall(opts: InstallOptions = {}): Promise<void> {
   if (route === 'handled') return;
   if (route === 'desktop') {
     await runDesktopRoute(opts);
+    recordChoice('desktop', opts);
     return;
   }
 

@@ -177,6 +177,8 @@ function parseInstallOpts(args: string[], err: (s: string) => void): InstallOpti
       opts.desktop = true;
     } else if (a === '--engine-only') {
       opts.engineOnly = true;
+    } else if (a === '--yes' || a === '-y') {
+      opts.yes = true;
     } else if (a === '--skip-skill') {
       // Headless / CI installs that don't need the claude.ai-side skill
       // upload bundled into ~/Downloads.
