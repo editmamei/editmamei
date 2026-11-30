@@ -1,8 +1,8 @@
 //! In-app update check and install on top of tauri-plugin-updater.
 //!
-//! The endpoint comes from `plugins.updater.endpoints` in tauri.conf.json. Setting
-//! `EDITMAMEI_DESKTOP_UPDATE_URL` overrides it at runtime (used to test against a local feed);
-//! a plain-http override is accepted only for a loopback address. Every update is verified
+//! The endpoint comes from `plugins.updater.endpoints` in tauri.conf.json. In debug builds only,
+//! setting `EDITMAMEI_DESKTOP_UPDATE_URL` overrides it at runtime (used to test against a local
+//! feed); a plain-http override is accepted only for a loopback address. Every update is verified
 //! against the pinned public key before it is installed, whatever the transport.
 
 use serde::Serialize;
@@ -21,6 +21,7 @@ pub struct UpdateInfo {
     pub date: Option<String>,
 }
 
+#[cfg(debug_assertions)]
 fn is_loopback(url: &Url) -> bool {
     matches!(
         url.host_str(),
@@ -29,6 +30,7 @@ fn is_loopback(url: &Url) -> bool {
 }
 
 /// The runtime endpoint override, validated. `Ok(None)` when the variable is unset or empty.
+#[cfg(debug_assertions)]
 pub fn endpoint_override(raw: Option<String>) -> Result<Option<Url>, String> {
     let Some(raw) = raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
         return Ok(None);
@@ -48,7 +50,9 @@ pub async fn update_check(
     app: AppHandle,
     pending: State<'_, PendingUpdate>,
 ) -> Result<Option<UpdateInfo>, String> {
+    #[allow(unused_mut)]
     let mut builder = app.updater_builder();
+    #[cfg(debug_assertions)]
     if let Some(url) = endpoint_override(std::env::var("EDITMAMEI_DESKTOP_UPDATE_URL").ok())? {
         builder = builder.endpoints(vec![url]).map_err(|e| e.to_string())?;
     }
@@ -80,7 +84,7 @@ pub async fn update_install(pending: State<'_, PendingUpdate>) -> Result<(), Str
         .map_err(|e| e.to_string())
 }
 
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
 
