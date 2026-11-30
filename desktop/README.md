@@ -1,4 +1,4 @@
-# Editmamei Desktop (prototype, phases D0 and D1)
+# Editmamei Desktop (prototype, phases D0 to D3)
 
 A Tauri 2 + Svelte 5 desktop shell around the bundled Editmamei MCP engine. The app starts its own engine child over stdio. Nothing listens on a port and no background service is installed.
 
@@ -15,7 +15,9 @@ desktop/
     screens/Health.svelte  Engine + Photoshop card, editors and modules, Repair
     screens/Setup.svelte   Per-AI-app state and "Use Editmamei Desktop", Claude Desktop extension toggle
     screens/License.svelte Status, activate, deactivate (behind a confirm)
-    screens/Settings.svelte Setting toggles, editor select, About and updates
+    screens/Settings.svelte Setting toggles, editor select, AI models, About and updates
+    screens/Chat.svelte    The chat: bring-your-own model (Ollama or Anthropic), engine tools, inline panels
+    lib/chat/              Chat loop, providers, tool selection, safe markdown, settings (unit tested)
   src-tauri/
     src/main.rs            App entry, plugins (updater, single-instance), timing log
     src/engine.rs          engine_start / engine_send / engine_stop, kill on exit
@@ -23,6 +25,7 @@ desktop/
                            deactivate, repair, use_desktop, config_list, config_set), launcher_path,
                            startup_args, claude_desktop_running, set_extension_enabled
   src-tauri/build.rs       Lists the app's commands (app manifest); capabilities/ grant them per window
+    src/ai.rs              Model providers: Ollama (loopback by default) and Anthropic (key in the OS keychain)
     src/updater.rs         update_check / update_install over tauri-plugin-updater
     src/locate.rs          Engine-folder lookup (used by the launcher; unit tested)
     src/bin/editmamei-engine.rs   Tiny console launcher (no Tauri code)
@@ -148,6 +151,32 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
 - Mindsets screen: the built-in list and the user's own mindsets through `ps_my_mindset` (or `gimp_my_mindset`); a builder (from scratch, or tuning a
   built-in) rendered from the engine's `questions` payload. An engine without those tools shows that mindsets need the Pro build. Home shows whether panels
   are available (`resources/list` names the markup panel).
+
+## Chat and model providers (D3)
+
+The Chat screen talks to a model the user brings; the app includes none. All provider HTTP happens in Rust
+(`src-tauri/src/ai.rs`); the webview never sees an API key and never fetches a provider, so `connect-src` stays `ipc:` only.
+
+- **Ollama**: base URL setting, loopback only (`127.0.0.1`, `localhost`, `::1`) unless "Allow another host" is on. Commands:
+  `ollama_list` (`/api/tags`), `ollama_show` (`/api/show` capabilities: `vision`, `tools`, `thinking`), `ollama_chat` (streams
+  `/api/chat`, each NDJSON line is emitted as an `ai://chunk` event), `ai_cancel`. The request body is rebuilt from known fields
+  (`model`, `messages`, `tools`, `think`, `options.num_ctx|temperature`). Images from tool results go to the model only when it
+  reports `vision`; otherwise the tool message carries a short note.
+- **Anthropic**: the key lives in Windows Credential Manager (service `Editmamei Desktop`, account `anthropic`) through the
+  `keyring` crate. Commands only set, clear and report "is set"; none returns the key. `anthropic_chat` posts to the fixed
+  Messages API URL with the key in `x-api-key`, builds the body from known fields, and scrubs the key from any error text.
+  Unit tests run against a mock transport; nothing in the test suite or the live tests calls api.anthropic.com. The Anthropic
+  reply is not streamed (one response per step).
+- These commands are in the main window's capability manifest only; the Mark up windows cannot call them.
+
+`lib/chat/`: `loop.ts` runs a turn (model call, tool calls through the window's engine client, repeat, 12-step cap, Stop), `tools.ts`
+picks the tools ("Focused", about 20 core tools, default for local models; "All", default for Anthropic), `ollama.ts` and
+`anthropic.ts` convert the conversation for each API. A tool the model was not offered is refused without reaching the engine.
+The conversation is kept in memory only. A tool result whose tool has `_meta.ui.resourceUri` shows that panel inline (the same
+`PanelHost` the Mark up window uses); the panel's `updateModelContext` or `ui/message` is added to the conversation as a "From the
+panel" message and starts the model's next turn. The chat declares MCP Apps support to the engine, so `ps_mark_up` returns the panel.
+Model text is rendered through a small markdown tree (`markdown.ts`) with Svelte text bindings; there is no `{@html}` anywhere, and
+`tests/chat-render.test.ts` renders hostile replies to prove they stay inert.
 
 ## Notes
 

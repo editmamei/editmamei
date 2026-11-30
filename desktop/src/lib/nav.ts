@@ -6,5 +6,5 @@ export const screens: { id: ScreenId; label: string; placeholder: boolean; blurb
   { id: 'license', label: 'License', placeholder: false, blurb: 'Your edition and license.' },
   { id: 'settings', label: 'Settings', placeholder: false, blurb: 'App preferences and updates.' },
   { id: 'mindsets', label: 'Mindsets', placeholder: false, blurb: 'Editing styles that follow you.' },
-  { id: 'chat', label: 'Chat', placeholder: true, blurb: 'Talk to your photos.' }
+  { id: 'chat', label: 'Chat', placeholder: false, blurb: 'Talk to your photos.' }
 ];

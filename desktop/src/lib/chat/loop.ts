@@ -1,0 +1,111 @@
+// One conversation turn: ask the model, run the tools it calls, repeat until it answers or the step cap.
+import { CancelledError, type ChatMsg, type PanelRef, type Provider, type ToolCall, type ToolSpec } from './types';
+import type { Outcome } from './results';
+
+export const DEFAULT_MAX_STEPS = 12;
+
+export interface ToolRun extends Outcome {
+  panel?: PanelRef;
+}
+
+export interface TurnDeps {
+  provider: Provider;
+  system: string;
+  /** The tools offered to the model; a call to any other name is refused without touching the engine. */
+  tools: ToolSpec[];
+  runTool: (call: ToolCall, signal: AbortSignal) => Promise<ToolRun>;
+  maxSteps?: number;
+}
+
+export type TurnEnd = 'done' | 'capped' | 'stopped' | 'error';
+
+type Assistant = Extract<ChatMsg, { role: 'assistant' }>;
+type Tool = Extract<ChatMsg, { role: 'tool' }>;
+
+/** What the model sees: the conversation without the notices. */
+export const modelView = (history: ChatMsg[]): ChatMsg[] => history.filter((m) => m.role !== 'notice');
+
+const isAbort = (e: unknown, signal: AbortSignal) =>
+  e instanceof CancelledError || signal.aborted || (e instanceof Error && e.name === 'AbortError');
+
+/**
+ * Appends to `history` in place (the caller's reactive array), so a screen renders the turn as it happens.
+ * The user's message must already be the last entry.
+ */
+export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortSignal): Promise<TurnEnd> {
+  const maxSteps = deps.maxSteps ?? DEFAULT_MAX_STEPS;
+  const offered = new Set(deps.tools.map((t) => t.name));
+
+  for (let step = 0; step < maxSteps; step++) {
+    history.push({ role: 'assistant', text: '', toolCalls: [] });
+    const msg = history[history.length - 1] as Assistant; // the reactive proxy, so streamed text shows up
+    let reply;
+    try {
+      reply = await deps.provider.complete({
+        system: deps.system,
+        messages: modelView(history.slice(0, -1)),
+        tools: deps.tools,
+        signal,
+        onText: (d) => {
+          msg.text += d;
+        }
+      });
+    } catch (e) {
+      if (isAbort(e, signal)) {
+        if (!msg.text) history.pop();
+        history.push({ role: 'notice', text: 'Stopped.' });
+        return 'stopped';
+      }
+      msg.error = e instanceof Error ? e.message : String(e);
+      return 'error';
+    }
+    msg.text = reply.text;
+    msg.toolCalls = reply.toolCalls;
+    if (!reply.toolCalls.length) return 'done';
+
+    for (const call of reply.toolCalls) {
+      history.push({
+        role: 'tool',
+        callId: call.id,
+        name: call.name,
+        args: call.args,
+        text: '',
+        images: [],
+        isError: false,
+        pending: true
+      });
+      const card = history[history.length - 1] as Tool;
+      if (signal.aborted) {
+        finish(card, { text: 'Not run: the user stopped the turn.', images: [], isError: true });
+        continue;
+      }
+      if (!offered.has(call.name)) {
+        finish(card, { text: `Unknown tool "${call.name}". Use one of the tools you were given.`, images: [], isError: true });
+        continue;
+      }
+      try {
+        finish(card, await deps.runTool(call, signal));
+      } catch (e) {
+        const text = isAbort(e, signal) ? 'Stopped by the user.' : e instanceof Error ? e.message : String(e);
+        finish(card, { text, images: [], isError: true });
+      }
+    }
+    if (signal.aborted) {
+      history.push({ role: 'notice', text: 'Stopped.' });
+      return 'stopped';
+    }
+  }
+  history.push({
+    role: 'notice',
+    text: `Paused after ${maxSteps} steps. Say "continue" to let the assistant carry on.`
+  });
+  return 'capped';
+}
+
+function finish(card: Tool, run: ToolRun) {
+  card.text = run.text;
+  card.images = run.images;
+  card.isError = run.isError;
+  if (run.panel) card.panel = run.panel;
+  card.pending = false;
+}

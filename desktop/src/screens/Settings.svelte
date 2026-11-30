@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { getVersion } from '@tauri-apps/api/app';
+  import AiModelsSettings from '../lib/chat/AiModelsSettings.svelte';
   import {
     getSettings,
     setConfig,
@@ -169,6 +170,8 @@
     <p class="px-5 py-4 text-sm text-brand-light">Loading...</p>
   {/if}
 </section>
+
+<AiModelsSettings />
 
 <h2 class="mt-10 text-xl font-bold tracking-tight">About and updates</h2>
 <section class="mt-4 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="about">

@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest';
+import { runTurn, type TurnDeps } from '../src/lib/chat/loop';
+import { FOCUSED_PS, compactDescription, selectTools } from '../src/lib/chat/tools';
+import { outcomeFromResult, summarize } from '../src/lib/chat/results';
+import { CancelledError, type ChatMsg, type Provider, type ProviderReply } from '../src/lib/chat/types';
+
+const tools = [{ name: 'ps_ping', description: 'd', inputSchema: { type: 'object' } }];
+
+function scripted(replies: (ProviderReply | Error)[], seen: ChatMsg[][] = []): Provider {
+  let i = 0;
+  return {
+    id: 'ollama',
+    sendsImages: false,
+    async complete(req) {
+      seen.push(req.messages);
+      const r = replies[Math.min(i++, replies.length - 1)];
+      if (r instanceof Error) throw r;
+      if (r.text) req.onText(r.text);
+      return r;
+    }
+  };
+}
+const call = (name: string, id = 'c') => ({ id, name, args: {} });
+const deps = (provider: Provider, extra: Partial<TurnDeps> = {}): TurnDeps => ({
+  provider,
+  system: 's',
+  tools,
+  runTool: async () => ({ text: 'pong', images: [], isError: false }),
+  ...extra
+});
+
+describe('runTurn', () => {
+  it('runs a tool call and then takes the answer', async () => {
+    const history: ChatMsg[] = [{ role: 'user', text: 'ping?' }];
+    const end = await runTurn(history, deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }, { text: 'Connected.', toolCalls: [] }])), new AbortController().signal);
+    expect(end).toBe('done');
+    expect(history.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
+    expect(history[2]).toMatchObject({ name: 'ps_ping', text: 'pong', pending: false });
+    expect((history[3] as { text: string }).text).toBe('Connected.');
+  });
+
+  it('refuses a tool that was not offered, without running it', async () => {
+    let ran = 0;
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    await runTurn(
+      history,
+      deps(scripted([{ text: '', toolCalls: [call('ps_execute_script')] }, { text: 'sorry', toolCalls: [] }]), {
+        runTool: async () => {
+          ran++;
+          return { text: '', images: [], isError: false };
+        }
+      }),
+      new AbortController().signal
+    );
+    expect(ran).toBe(0);
+    expect(history[2]).toMatchObject({ isError: true });
+    expect((history[2] as { text: string }).text).toContain('Unknown tool');
+  });
+
+  it('stops at the step cap with a notice', async () => {
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const end = await runTurn(history, deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }]), { maxSteps: 3 }), new AbortController().signal);
+    expect(end).toBe('capped');
+    expect(history.filter((m) => m.role === 'tool')).toHaveLength(3);
+    expect(history[history.length - 1]).toMatchObject({ role: 'notice' });
+  });
+
+  it('stop leaves every tool call answered', async () => {
+    const ctl = new AbortController();
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const end = await runTurn(
+      history,
+      deps(scripted([{ text: '', toolCalls: [call('ps_ping', 'a'), call('ps_ping', 'b')] }]), {
+        runTool: async () => {
+          ctl.abort();
+          throw new Error('aborted');
+        }
+      }),
+      ctl.signal
+    );
+    expect(end).toBe('stopped');
+    const results = history.filter((m) => m.role === 'tool') as { pending?: boolean }[];
+    expect(results).toHaveLength(2);
+    expect(results.every((r) => r.pending === false)).toBe(true);
+  });
+
+  it('a cancelled model call is a stop, other failures are shown on the reply', async () => {
+    const h1: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    expect(await runTurn(h1, deps(scripted([new CancelledError()])), new AbortController().signal)).toBe('stopped');
+    expect(h1.map((m) => m.role)).toEqual(['user', 'notice']);
+    const h2: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    expect(await runTurn(h2, deps(scripted([new Error('Ollama did not answer.')])), new AbortController().signal)).toBe('error');
+    expect(h2[1]).toMatchObject({ role: 'assistant', error: 'Ollama did not answer.' });
+  });
+
+  it('keeps notices away from the model', async () => {
+    const seen: ChatMsg[][] = [];
+    const history: ChatMsg[] = [{ role: 'user', text: 'a' }, { role: 'notice', text: 'Paused' }, { role: 'user', text: 'continue' }];
+    await runTurn(history, deps(scripted([{ text: 'ok', toolCalls: [] }], seen)), new AbortController().signal);
+    expect(seen[0].map((m) => m.role)).toEqual(['user', 'user']);
+  });
+});
+
+describe('tool selection', () => {
+  const all = [...FOCUSED_PS, 'ps_execute_script', 'ps_batch', 'gimp_ping'].map((name) => ({ name, description: '', inputSchema: {} }));
+  it('focused is the core set, all is everything', () => {
+    expect(selectTools(all, 'focused').map((t) => t.name)).toEqual(FOCUSED_PS);
+    expect(selectTools(all, 'all')).toHaveLength(all.length);
+    expect(FOCUSED_PS.length).toBeGreaterThanOrEqual(15);
+    expect(FOCUSED_PS.length).toBeLessThanOrEqual(20);
+    expect(FOCUSED_PS).not.toContain('ps_execute_script');
+  });
+  it('falls back to GIMP names when there are no Photoshop tools', () => {
+    const g = ['gimp_ping', 'gimp_overview', 'gimp_batch'].map((name) => ({ name, description: '', inputSchema: {} }));
+    expect(selectTools(g, 'focused').map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
+  });
+  it('compacts a description to its first paragraph', () => {
+    expect(compactDescription('One. Two.\n\nThree long.', 100)).toBe('One. Two.');
+    expect(compactDescription('word '.repeat(100), 50).length).toBeLessThanOrEqual(53);
+  });
+});
+
+describe('results', () => {
+  it('takes text and PNG/JPEG images, falls back to structured content, and truncates', () => {
+    const o = outcomeFromResult({
+      content: [
+        { type: 'text', text: 'hi' },
+        { type: 'image', mimeType: 'image/png', data: 'aGk=' },
+        { type: 'image', mimeType: 'image/svg+xml', data: 'aGk=' },
+        { type: 'image', mimeType: 'image/png', data: 'not base64!' }
+      ]
+    });
+    expect(o).toEqual({ text: 'hi', images: [{ data: 'aGk=', mimeType: 'image/png' }], isError: false });
+    expect(outcomeFromResult({ content: [], structuredContent: { a: 1 } }).text).toBe('{"a":1}');
+    expect(outcomeFromResult({ content: [{ type: 'text', text: 'x'.repeat(9000) }] }).text.length).toBeLessThan(8100);
+    expect(summarize(o)).toBe('hi · 1 image');
+  });
+});

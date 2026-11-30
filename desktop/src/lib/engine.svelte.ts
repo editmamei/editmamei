@@ -3,6 +3,15 @@ import { LineTransport } from './transport';
 import { onEngineLog, recordTiming, tauriIO } from './tauri-io';
 import { MCP_APPS_EXTENSION, hasPanel, panelHtml } from './panel-host';
 
+/** What the chat needs to know about one engine tool. */
+export interface ToolInfo {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  /** `_meta.ui.resourceUri` (or the flat `ui/resourceUri`): the panel page this tool's result is drawn in. */
+  panelUri?: string;
+}
+
 export type EngineStatus = 'idle' | 'starting' | 'ready' | 'error';
 
 /** A tool call's result, flattened for the screens. */
@@ -31,6 +40,7 @@ class EngineSession {
   pingMs = $state<number | null>(null);
   logs = $state<string[]>([]);
   toolNames = $state<string[]>([]);
+  tools = $state.raw<ToolInfo[]>([]);
   /** null until resources/list has been asked; then whether the markup panel is among them. */
   panelsAvailable = $state<boolean | null>(null);
 
@@ -68,6 +78,17 @@ class EngineSession {
       const tools = await client.listTools();
       this.toolCount = tools.tools.length;
       this.toolNames = tools.tools.map((t) => t.name);
+      this.tools = tools.tools.map((t) => {
+        const meta = (t._meta ?? {}) as Record<string, unknown>;
+        const ui = meta.ui as { resourceUri?: unknown } | undefined;
+        const uri = typeof ui?.resourceUri === 'string' ? ui.resourceUri : meta['ui/resourceUri'];
+        return {
+          name: t.name,
+          description: t.description ?? '',
+          inputSchema: (t.inputSchema ?? { type: 'object' }) as Record<string, unknown>,
+          ...(typeof uri === 'string' ? { panelUri: uri } : {})
+        };
+      });
       this.client = client;
       this.status = 'ready';
       void this.checkPanels();
@@ -112,10 +133,18 @@ class EngineSession {
     return { isError: !!res.isError, text, data };
   }
 
-  /** A raw tools/call, for a panel's proxied request. */
-  async proxyCall(params: { name: string; arguments?: Record<string, unknown> }) {
+  /** A raw tools/call (a panel's proxied request, or the chat's), with a long timeout and optional cancel. */
+  async proxyCall(params: { name: string; arguments?: Record<string, unknown> }, signal?: AbortSignal) {
     if (!this.client) throw new Error('The engine is not running.');
-    return this.client.callTool(params);
+    return this.client.callTool(params, { timeout: 180_000, ...(signal ? { signal } : {}) });
+  }
+
+  /** Waits for a connect that is already under way (the Home screen starts it) and starts one if there is none. */
+  async ready(timeoutMs = 30_000): Promise<void> {
+    if (this.status === 'idle' || this.status === 'error') await this.connect();
+    const t0 = Date.now();
+    while (this.status === 'starting' && Date.now() - t0 < timeoutMs) await new Promise((r) => setTimeout(r, 150));
+    if (this.status !== 'ready') throw new Error(this.error || 'The engine is not running.');
   }
 
   async runPing(): Promise<void> {
