@@ -27,6 +27,13 @@ another: bar baz
     expect(parseListForEntry(out)).toBe('node /path/to/dist/index.js');
   });
 
+  it('drops the health marker current Claude Code appends', () => {
+    expect(parseListForEntry('editmamei: node /x/index.js - ✔ Connected')).toBe('node /x/index.js');
+    expect(parseListForEntry('editmamei: npx -y editmamei - ✘ Failed to connect')).toBe(
+      'npx -y editmamei'
+    );
+  });
+
   it('returns null when editmamei is absent', () => {
     expect(parseListForEntry('other: stuff\nanother: thing')).toBeNull();
   });

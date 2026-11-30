@@ -6,7 +6,7 @@
  *
  *   - install:   `claude mcp add --scope user editmamei -- npx -y editmamei`
  *   - uninstall: `claude mcp remove editmamei --scope user`
- *   - status:    `claude mcp list --scope user` then string-match
+ *   - status:    `claude mcp list` then string-match
  *
  * Detection: a `claude` binary on PATH. If absent, skip with a clear
  * "install Claude Code or use Manual configuration" hint.
@@ -55,9 +55,13 @@ function removeArgs(): string[] {
   return ['mcp', 'remove', SERVER_NAME, '--scope', SCOPE];
 }
 
+// Current Claude Code rejects `--scope` on `list`, so this lists every scope. It health-checks
+// each configured server, which can take longer than runCapture's default timeout.
 function listArgs(): string[] {
-  return ['mcp', 'list', '--scope', SCOPE];
+  return ['mcp', 'list'];
 }
+
+const LIST_TIMEOUT_MS = 45_000;
 
 /**
  * Parse `claude mcp list` output looking for an editmamei row. Format
@@ -75,7 +79,9 @@ export function parseListForEntry(stdout: string): string | null {
   // Claude Code versions. Match conservatively.
   const re = new RegExp(`^\\s*${SERVER_NAME}\\s*:\\s*(.+?)\\s*$`, 'm');
   const m = stdout.match(re);
-  return m ? m[1] : null;
+  if (!m) return null;
+  // Current versions append a health marker (` - ✔ Connected`, ` - ✘ Failed ...`).
+  return m[1].replace(/\s+-\s+[✔✘!⏸].*$/u, '');
 }
 
 export async function installClaudeCode(
@@ -95,7 +101,7 @@ export async function installClaudeCode(
   const desired = `${entry.command} ${(entry.args ?? []).join(' ')}`.trim();
 
   // Check current state. If `list` returns the same command, no-op.
-  const listing = await runCapture(CLAUDE_BIN, listArgs());
+  const listing = await runCapture(CLAUDE_BIN, listArgs(), LIST_TIMEOUT_MS);
   if (listing.exitCode === 0) {
     const current = parseListForEntry(listing.stdout);
     if (current === desired) {
@@ -133,7 +139,7 @@ export async function uninstallClaudeCode(_opts: ClientOptions = {}): Promise<Un
 
   // Check first so we can report a meaningful 'absent' rather than a
   // possibly-noisy CLI error.
-  const listing = await runCapture(CLAUDE_BIN, listArgs());
+  const listing = await runCapture(CLAUDE_BIN, listArgs(), LIST_TIMEOUT_MS);
   if (listing.exitCode === 0 && parseListForEntry(listing.stdout) === null) {
     return { client: CLIENT_NAME, status: 'absent' };
   }
@@ -157,7 +163,7 @@ export async function statusClaudeCode(_opts: ClientOptions = {}): Promise<Statu
     return { client: CLIENT_NAME, status: 'not-detected' };
   }
 
-  const listing = await runCapture(CLAUDE_BIN, listArgs());
+  const listing = await runCapture(CLAUDE_BIN, listArgs(), LIST_TIMEOUT_MS);
   if (listing.exitCode !== 0) {
     return {
       client: CLIENT_NAME,

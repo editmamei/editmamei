@@ -55,6 +55,8 @@ export interface ClientReport {
   command?: string;
   configPath?: string;
   detail?: string;
+  /** The client's state could not be read (its CLI failed or timed out). */
+  error?: boolean;
 }
 
 export interface ExtensionReport {
@@ -114,6 +116,7 @@ function toClientReport(id: ClientReport['id'], r: StatusResult): ClientReport {
     ...(r.command ? { command: r.command } : {}),
     ...(r.configPath ? { configPath: r.configPath } : {}),
     ...(r.detail || r.error ? { detail: r.detail ?? r.error } : {}),
+    ...(r.status === 'error' ? { error: true } : {}),
   };
 }
 
