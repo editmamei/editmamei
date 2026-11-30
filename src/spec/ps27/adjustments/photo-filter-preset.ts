@@ -14,13 +14,9 @@
  * preset (warming-85 ≈ Lab 67.06/+32/+120). There is **no `Fltr`
  * enum** in the ground truth at all.
  *
- * The current snippet still emits the legacy `putEnumerated(cTID('Fltr'),
- * cTID('Fltr'), sTID(presetId))` form (e.g. `sTID('warmingFilter85')`).
- * PS 2026 still accepts this — the preset enum resolves to the same Lab
- * triple internally — but the trajectory is toward the LbCl form being
- * the only accepted shape.
- *
- * Audit recommended deferring the migration: legacy enum still works.
+ * The legacy `putEnumerated(cTID('Fltr'), cTID('Fltr'), sTID(presetId))` form
+ * is ignored by Photoshop (the layer keeps its default warming color), so the
+ * snippet sends each preset as its color under `Clr ` instead.
  */
 
 import type { AmEventSpec } from '../../types.js';
@@ -32,7 +28,7 @@ export const photoFilterPresetSpec: AmEventSpec = {
   category: 'adjustments',
   emittedBy: ['ps_add_adjustment_layer'],
   snippetRef:
-    'go-core/cmd/buildtemplates/fragments_adjustments_types.go (vault.AdjPFPset — preset path emits Fltr enum)',
+    'go-core/adjustments.go (photoFilterPresetColors — presets are sent through the custom-color path, vault.AdjPFClr)',
   groundTruth: {
     capturedAt: '2026-06-03',
     psVersion: '27.7.0',
@@ -42,8 +38,7 @@ export const photoFilterPresetSpec: AmEventSpec = {
   },
   knownGotchas: [
     'GROUND TRUTH on PS 2026: PS emits `Clr → LbCl{Lmnc, A, B}` Lab color object for built-in presets. There is NO `Fltr` enum key in the captured descriptor. Each preset has an internal Lab triple — Warming 85 ≈ (67.06, 32.0, 120.0).',
-    "LEGACY (still accepted): snippet emits `putEnumerated(cTID('Fltr'), cTID('Fltr'), sTID(presetId))` where presetId is e.g. `warmingFilter85`, `warmingFilter81`, `coolingFilter82`, `coolingFilter80`. PS 2026 still resolves these to the right Lab — audit MEDIUM finding, deferred fix.",
-    'Snippet preset-name casing matters when going the legacy enum route: `warmingFilter85` (camelCase) — `warmingfilter85` or `WarmingFilter85` will be silently rejected by sTID.',
+    "The Fltr enum (`putEnumerated(cTID('Fltr'), cTID('Fltr'), sTID('coolingFilter80'))`) is NOT honored: PS ignores it and keeps the default warming color. The emitter therefore sends each preset as its RGB color under `Clr `.",
     '`Dnst` (Density) is a plain putInteger, range 0..100. Default 25 (varies with preset). Distinct from Saturation/Strt.',
     '`PrsL` (Preserve Luminosity) is a boolean, default true. Same canonical key family as Color Balance.',
   ],
@@ -121,7 +116,7 @@ export const photoFilterPresetSpec: AmEventSpec = {
                           ],
                         },
                         description:
-                          "GROUND TRUTH shape. The legacy `Fltr` enum (sTID('warmingFilter85') etc.) is an alternative the snippet currently uses; both work but LbCl is the canonical PS 27 emission.",
+                          "GROUND TRUTH shape. The legacy `Fltr` enum (sTID('warmingFilter85') etc.) is ignored by Photoshop; the snippet sends presets as RGB colors.",
                       },
                       {
                         name: 'Density',

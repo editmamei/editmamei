@@ -10,28 +10,35 @@ import (
 
 // adjustments family.
 
-// Photo-filter preset name → PS internal stringID.
-var photoFilterPresetMap = map[string]string{
-	"warming_85":   "warmingFilter85",
-	"warming_lba":  "warmingFilterLBA",
-	"warming_81":   "warmingFilter81",
-	"cooling_80":   "coolingFilter80",
-	"cooling_lbb":  "coolingFilterLBB",
-	"cooling_82":   "coolingFilter82",
-	"red":          "red",
-	"orange":       "orange",
-	"yellow":       "yellow",
-	"green":        "green",
-	"cyan":         "cyan",
-	"blue":         "blue",
-	"violet":       "violet",
-	"magenta":      "magenta",
-	"sepia":        "sepia",
-	"deep_red":     "deepRed",
-	"deep_blue":    "deepBlue",
-	"deep_emerald": "deepEmerald",
-	"deep_yellow":  "deepYellow",
-	"underwater":   "underwater",
+// Photo-filter preset name -> the preset's color. Photoshop's Photo Filter
+// descriptor has no preset enum: the dialog's presets are plain Lab colors
+// stored under 'Clr ', and a Fltr enum is ignored (the layer silently takes
+// the default warming color). Presets are therefore sent as colors.
+//
+// Only warming_85 is verified against Photoshop (ScriptListener capture,
+// Lab 67.06/32/120). Every other color is an unverified approximation of the
+// dialog's preset and should be checked against Photoshop before relying on it.
+var photoFilterPresetColors = map[string]string{
+	"warming_85":   "#EC8A00",
+	"warming_lba":  "#FA9600",
+	"warming_81":   "#EBB113",
+	"cooling_80":   "#006DFF",
+	"cooling_lbb":  "#005DFF",
+	"cooling_82":   "#00B5FF",
+	"red":          "#EA1A1A",
+	"orange":       "#F98B2C",
+	"yellow":       "#F9E32C",
+	"green":        "#19C919",
+	"cyan":         "#1DD5E5",
+	"blue":         "#1D35EA",
+	"violet":       "#9B1DEA",
+	"magenta":      "#E31DE3",
+	"sepia":        "#AC7A33",
+	"deep_red":     "#EB0000",
+	"deep_blue":    "#0022CD",
+	"deep_emerald": "#008A00",
+	"deep_yellow":  "#FFD500",
+	"underwater":   "#00C2B1",
 }
 
 // clampRound clamps v to [lo, hi] and rounds it, for sliders Photoshop stores
@@ -144,8 +151,8 @@ func addAdjustmentLayer(
 
 	// Photo Filter.
 	pfPresetRaw := str("pf_preset", "")
-	pfPresetId, _ := photoFilterPresetMap[pfPresetRaw]
-	pfColorHex := str("pf_color_hex", "#EC8A00")
+	pfPresetHex, pfHasPreset := photoFilterPresetColors[pfPresetRaw]
+	pfColorHex := str("pf_color_hex", photoFilterPresetColors["warming_85"])
 	pfDensity := num("pf_density", 25)
 	pfPrsL := bol("pf_preserve_luminosity", true)
 
@@ -213,7 +220,7 @@ func addAdjustmentLayer(
 
 	bwChanged := bwReds != 40 || bwYellows != 60 || bwGreens != 40 || bwCyans != 60 || bwBlues != 20 || bwMagentas != 80 || bwTint
 	cbChanged := cbShdCR != 0 || cbShdMG != 0 || cbShdYB != 0 || cbMdtCR != 0 || cbMdtMG != 0 || cbMdtYB != 0 || cbHghCR != 0 || cbHghMG != 0 || cbHghYB != 0
-	pfChanged := pfPresetId != "" || has("pf_color_hex") || has("pf_density") || has("pf_preserve_luminosity")
+	pfChanged := pfHasPreset || has("pf_color_hex") || has("pf_density") || has("pf_preserve_luminosity")
 	vibChanged := vibV != 0 || vibS != 0
 	cmChanged := cmMono || cmRR != 100 || cmGfG != 100 || cmBB != 100 || cmRG != 0 || cmRB != 0 || cmGfR != 0 || cmGfB != 0 || cmBR != 0 || cmBG != 0 || cmRK != 0 || cmGfK != 0 || cmBK != 0
 	scChanged := len(scColorsObj) > 0
@@ -284,15 +291,13 @@ func addAdjustmentLayer(
 				jsBool(cbPrsL))
 
 		case "photo_filter":
-			var pfTypeLine string
-			if pfPresetId != "" {
-				pfTypeLine = fmt.Sprintf(tpl[vault.AdjPFPset], jsLit(pfPresetId))
-			} else if has("pf_color_hex") {
-				r, g, b := hexToRGBf(pfColorHex)
-				pfTypeLine = fmt.Sprintf(tpl[vault.AdjPFClr], jsNum(r), jsNum(g), jsNum(b))
-			} else {
-				pfTypeLine = fmt.Sprintf(tpl[vault.AdjPFFb], jsLit("coolingFilter80"))
+			// Preset wins over pf_color_hex; with neither, Photoshop's default (warming_85).
+			hex := pfColorHex
+			if pfHasPreset {
+				hex = pfPresetHex
 			}
+			r, g, b := hexToRGBf(hex)
+			pfTypeLine := fmt.Sprintf(tpl[vault.AdjPFClr], jsNum(r), jsNum(g), jsNum(b))
 			typeDescBlock = fmt.Sprintf(tpl[vault.AdjPFTd], pfTypeLine, jsNum(pfDensity), jsBool(pfPrsL))
 
 		case "vibrance":
