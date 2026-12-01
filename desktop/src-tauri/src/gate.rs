@@ -17,10 +17,12 @@ pub struct Filtered {
     pub replies: Vec<String>,
 }
 
-/// The same set and shape as `CHAT_DENIED` / `DENIED_SHAPE` in `src/lib/chat/tools.ts`.
-const DENIED_NAMES: [&str; 8] = [
+/// The same set and shape as `CHAT_DENIED` / `DENIED_SHAPE` in `src/lib/chat/tools.ts`: the engine's automation
+/// group (`src/core/tool-groups.ts`) plus a few GIMP names the group does not list.
+const DENIED_NAMES: [&str; 9] = [
     "ps_execute_script",
     "ps_play_action",
+    "ps_list_actions",
     "ps_batch",
     "ps_sequence",
     "gimp_batch",
@@ -209,6 +211,20 @@ mod tests {
             "execute_script",
         ] {
             assert!(!is_denied_tool(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn every_automation_group_tool_is_denied() {
+        for n in [
+            "ps_sequence",
+            "ps_list_actions",
+            "ps_play_action",
+            "ps_execute_script",
+            "ps_batch",
+            "gimp_batch",
+        ] {
+            assert!(is_denied_tool(n), "{n}");
         }
     }
 

@@ -24,6 +24,7 @@
     importDecision,
     importMindsetFile,
     importPlan,
+    saveKeysFromSchema,
     type ImportPlan
   } from '../lib/mindset-file';
 
@@ -252,7 +253,7 @@
     try {
       const text = await importMindsetFile();
       if (text === null) return;
-      const plan = importPlan(text);
+      const plan = importPlan(text, saveKeysFromSchema(engine.tools.find((t) => t.name === tool)?.inputSchema));
       if ('problem' in plan) {
         error = plan.problem;
         return;

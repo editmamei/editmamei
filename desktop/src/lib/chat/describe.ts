@@ -13,6 +13,22 @@ const ADJUSTMENTS: Record<string, string> = {
   clarity_dehaze: 'Clarity/Dehaze'
 };
 
+/** The arguments each plain-words line reads, by tool name without its editor prefix; a test checks them against the engine. */
+export const DESCRIBED_ARGS: Record<string, string[]> = {
+  document: ['op', 'name'],
+  open_document: ['file_path'],
+  close_document: ['save'],
+  export: ['format', 'output_path'],
+  undo: ['steps'],
+  redo: ['steps'],
+  add_adjustment_layer: ['type'],
+  add_adjustment: ['type'],
+  set_layer: ['property', 'opacity', 'visible', 'name'],
+  layer_mask: ['op'],
+  my_mindset: ['op', 'name'],
+  transform_canvas: ['op', 'degrees', 'orientation']
+};
+
 const words = (s: string) => {
   const t = s.replace(/_/g, ' ');
   return t.charAt(0).toUpperCase() + t.slice(1);

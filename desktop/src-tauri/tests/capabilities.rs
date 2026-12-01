@@ -26,10 +26,9 @@ fn markup_windows_cannot_reach_the_main_windows_commands() {
     let markup = load("markup.json");
     assert_eq!(markup["windows"], serde_json::json!(["markup-*"]));
     let granted = permissions(&markup);
-    let allowed: HashSet<&str> = [
+    let expected: HashSet<&str> = [
         "core:default",
         "core:window:allow-close",
-        "allow-record-timing",
         "allow-engine-start",
         "allow-engine-send",
         "allow-engine-stop",
@@ -38,12 +37,8 @@ fn markup_windows_cannot_reach_the_main_windows_commands() {
     ]
     .into_iter()
     .collect();
-    for p in &granted {
-        assert!(
-            allowed.contains(p.as_str()),
-            "markup window has an unexpected permission: {p}"
-        );
-    }
+    let got: HashSet<&str> = granted.iter().map(String::as_str).collect();
+    assert_eq!(got, expected, "the Mark up window's permissions changed");
     for forbidden in [
         "allow-anthropic-key-set",
         "allow-anthropic-key-clear",
@@ -116,5 +111,55 @@ fn the_main_window_has_the_connect_and_mindset_file_commands_and_nothing_generic
         "allow-mindset-import-file",
     ] {
         assert!(granted.contains(p), "main window lacks {p}");
+    }
+}
+
+/// The command names in `build.rs`'s APP_COMMANDS list.
+fn app_commands() -> HashSet<String> {
+    let src = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("build.rs"))
+        .unwrap();
+    let list = src
+        .split("APP_COMMANDS: &[&str] = &[")
+        .nth(1)
+        .and_then(|rest| rest.split("];").next())
+        .expect("APP_COMMANDS in build.rs");
+    list.split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Every `allow-*` in a capability names a real app command, so a rename or removal cannot leave a stale grant.
+#[test]
+fn every_granted_app_permission_is_an_app_command() {
+    let commands = app_commands();
+    assert!(commands.len() > 20);
+    for name in ["default.json", "markup.json"] {
+        for p in permissions(&load(name)) {
+            if let Some(rest) = p.strip_prefix("allow-") {
+                if p.starts_with("core:") {
+                    continue;
+                }
+                let command = rest.replace('-', "_");
+                assert!(
+                    commands.contains(&command),
+                    "{name} grants {p}, which is not in APP_COMMANDS"
+                );
+            }
+        }
+    }
+}
+
+/// A command no window is granted would be refused at runtime, so each one is granted to at least one window.
+#[test]
+fn every_app_command_is_granted_to_some_window() {
+    let mut granted: HashSet<String> = HashSet::new();
+    for name in ["default.json", "markup.json"] {
+        granted.extend(permissions(&load(name)));
+    }
+    for c in app_commands() {
+        let perm = format!("allow-{}", c.replace('_', "-"));
+        assert!(granted.contains(&perm), "no window is granted {c}");
     }
 }

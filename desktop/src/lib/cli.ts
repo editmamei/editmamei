@@ -7,19 +7,9 @@ export interface CliOutput {
   stderr: string;
 }
 
-export type EntryState = 'none' | 'npx' | 'node-path' | 'desktop-launcher' | 'other';
-
-export interface ClientReport {
-  id: 'claude_desktop' | 'claude_code' | 'cursor' | 'codex';
-  name: string;
-  detected: boolean;
-  registered: boolean;
-  entry: EntryState;
-  command?: string;
-  configPath?: string;
-  detail?: string;
-  error?: boolean;
-}
+// The report shapes are the engine's own, so a change there is a type error here.
+import type { ClientReport, EntryState, StatusReport } from '../../../src/cli/status-json';
+export type { ClientReport, EntryState, StatusReport };
 
 export interface LicenseReport {
   activated: boolean;
@@ -30,26 +20,6 @@ export interface LicenseReport {
   entitled: boolean;
   reason: string;
   offline?: boolean;
-}
-
-export interface StatusReport {
-  version: string;
-  channel: string;
-  settings: { install_choice: string | null; desktop_offer: boolean };
-  desktop: { installed: boolean; launcher_path: string | null };
-  clients: ClientReport[];
-  claude_desktop_extension: {
-    id: string;
-    present: boolean;
-    enabled: boolean;
-    settingsPath: string | null;
-  };
-  license: LicenseReport;
-  modules: { sku: string; version: string; installed_at?: string }[];
-  editors: {
-    photoshop: { found: boolean; version?: string; path?: string };
-    gimp: { found: boolean; path?: string };
-  };
 }
 
 export interface SettingsFile {

@@ -1,6 +1,7 @@
 // Which engine tools the model is offered, and in what shape.
 import type { ToolInfo } from '../engine.svelte';
 import type { ToolSpec } from './types';
+import { TOOL_GROUPS } from '../../../../src/core/tool-groups';
 
 export type ToolsMode = 'focused' | 'all';
 
@@ -56,11 +57,11 @@ export const FOCUSED_GIMP = [
  * never runs them, whatever the model asks for: text a model read in a photo or a panel could steer it to one.
  */
 export const CHAT_DENIED = new Set([
-  'ps_execute_script',
-  'ps_play_action',
-  'ps_batch',
-  'ps_sequence',
-  'gimp_batch',
+  // the engine's own automation group
+  ...Object.entries(TOOL_GROUPS)
+    .filter(([, group]) => group === 'automation')
+    .map(([name]) => name),
+  // names the group does not list yet, kept as a precaution
   'gimp_execute_script',
   'gimp_run_script',
   'gimp_play_action'
@@ -156,6 +157,8 @@ export function compactSchema<T>(schema: T, max: number): T {
 interface LightView {
   /** Fields left out of the schema (exact names, or a prefix ending in `_`). */
   drop?: string[];
+  /** When set, only these fields are shown, whatever else the tool takes (so a new field never leaks into the light view). */
+  only?: string[];
   /** Enum values kept, by field; the rest are left out. */
   keep?: Record<string, string[]>;
 }
@@ -174,7 +177,7 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
   // The chat reads the user's mindsets; building one happens on the Mindsets screen.
   ps_my_mindset: {
     keep: { op: ['list', 'show'] },
-    drop: ['from', 'eye', 'frame', 'light', 'styles', 'removal', 'skin', 'finish', 'intensity', 'creed', 'looks_for', 'never', 'finished_when', 'voice', 'default']
+    only: ['op', 'name']
   }
 };
 
@@ -184,6 +187,7 @@ export function lightSchema(schema: Record<string, unknown>, view: LightView): R
   const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
   const out: Record<string, Record<string, unknown>> = {};
   for (const [k, v] of Object.entries(props)) {
+    if (view.only && !view.only.includes(k)) continue;
     if (dropped(k, view.drop ?? [])) continue;
     const keep = view.keep?.[k];
     out[k] = keep && Array.isArray(v.enum) ? { ...v, enum: (v.enum as unknown[]).filter((e) => keep.includes(String(e))) } : v;

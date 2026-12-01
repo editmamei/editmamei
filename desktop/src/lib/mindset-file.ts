@@ -21,8 +21,11 @@ export function importDecision(slug: string, mine: { slug: string }[], max: numb
   return mine.length >= max ? 'full' : 'save';
 }
 
-/** The answers a spec can carry; `ps_my_mindset op=save` takes each of them as a parameter of the same name. */
-const SAVE_KEYS = [
+/**
+ * The answers a spec can carry; `ps_my_mindset op=save` takes each of them as a parameter of the same name. This is the
+ * fallback list; the running engine's own schema is preferred (`saveKeysFromSchema`).
+ */
+export const SAVE_KEYS = [
   'eye',
   'frame',
   'light',
@@ -38,6 +41,12 @@ const SAVE_KEYS = [
   'voice'
 ] as const;
 
+/** The parameters of `ps_my_mindset` that are answers, read from the engine's input schema. */
+export function saveKeysFromSchema(schema: { properties?: Record<string, unknown> } | undefined): readonly string[] {
+  const keys = Object.keys(schema?.properties ?? {}).filter((k) => !['op', 'name', 'from', 'default'].includes(k));
+  return keys.length ? keys : SAVE_KEYS;
+}
+
 export type ImportPlan = { slug: string; args: Record<string, unknown> } | { problem: string };
 
 /**
@@ -45,7 +54,7 @@ export type ImportPlan = { slug: string; args: Record<string, unknown> } | { pro
  * engine's own check decides whether they are valid. The file's "default" mark is not carried over: an
  * import never changes which mindset is the person's default.
  */
-export function importPlan(specJson: string): ImportPlan {
+export function importPlan(specJson: string, keys: readonly string[] = SAVE_KEYS): ImportPlan {
   let spec: unknown;
   try {
     spec = JSON.parse(specJson);
@@ -59,6 +68,6 @@ export function importPlan(specJson: string): ImportPlan {
   }
   const args: Record<string, unknown> = { op: 'save', name: s.slug };
   if (typeof s.from === 'string') args.from = s.from;
-  for (const k of SAVE_KEYS) if (s[k] !== undefined && s[k] !== null) args[k] = s[k];
+  for (const k of keys) if (s[k] !== undefined && s[k] !== null) args[k] = s[k];
   return { slug: s.slug, args };
 }
