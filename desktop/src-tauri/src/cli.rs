@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::engine;
 use crate::error::AppError;
@@ -182,6 +182,28 @@ pub async fn use_desktop(app: AppHandle, client_ids: Vec<String>) -> Result<CliO
     run_launcher(&app, args).await.map_err(AppError::from)
 }
 
+/// `restore` arguments: give every AI app that runs `launcher` back the setup it had before.
+pub fn restore_args(launcher: &str) -> Vec<String> {
+    vec![
+        "restore".into(),
+        "--entry-command".into(),
+        launcher.to_string(),
+    ]
+}
+
+/// Stops using this app in every AI app (the uninstaller runs the same `restore`). Refused while Claude Desktop is
+/// open, like the extension switch, because Claude Desktop rewrites its files when it closes.
+#[tauri::command]
+pub async fn stop_using_desktop(app: AppHandle) -> Result<CliOutput, AppError> {
+    if claude_desktop_running().await? {
+        return Err(AppError::claude_running());
+    }
+    let launcher = plain_launcher(&app)?;
+    run_launcher(&app, restore_args(&launcher))
+        .await
+        .map_err(AppError::from)
+}
+
 const TOGGLE_KEYS: [&str; 5] = [
     "telemetry.usage",
     "telemetry.diagnostics",
@@ -340,12 +362,33 @@ fn extension_settings_path() -> Result<PathBuf, String> {
 /// Sets `isEnabled` in the Claude Desktop settings file of the Editmamei extension. Refuses
 /// with the code `claude_running` while Claude Desktop is open (it rewrites the file on exit).
 #[tauri::command]
-pub async fn set_extension_enabled(enabled: bool) -> Result<(), AppError> {
+pub async fn set_extension_enabled(app: AppHandle, enabled: bool) -> Result<(), AppError> {
     if claude_desktop_running().await? {
         return Err(AppError::claude_running());
     }
     let path = extension_settings_path()?;
-    Ok(set_enabled_in_file(&path, enabled)?)
+    set_enabled_in_file(&path, enabled)?;
+    // The marker tells `restore` (run by the uninstaller) that this app turned the extension off, so it turns it back on.
+    if let Ok(home) = app.path().home_dir() {
+        let _ = set_extension_marker(&home.join(".editmamei"), !enabled);
+    }
+    Ok(())
+}
+
+/// The engine's `desktop-extension-off` marker (see `src/cli/desktop-restore.ts`).
+const EXTENSION_OFF_MARKER: &str = "desktop-extension-off";
+
+pub fn set_extension_marker(editmamei_dir: &std::path::Path, off: bool) -> std::io::Result<()> {
+    let marker = editmamei_dir.join(EXTENSION_OFF_MARKER);
+    if off {
+        std::fs::create_dir_all(editmamei_dir)?;
+        std::fs::write(marker, b"")
+    } else {
+        match std::fs::remove_file(marker) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
 }
 
 pub fn set_enabled_in_file(path: &std::path::Path, enabled: bool) -> Result<(), String> {
@@ -442,6 +485,28 @@ mod tests {
         assert!(claude_running_from_pgrep(Some(2)).is_err());
         assert!(claude_running_from_pgrep(Some(3)).is_err());
         assert!(claude_running_from_pgrep(None).is_err());
+    }
+
+    #[test]
+    fn restore_names_only_the_launcher() {
+        assert_eq!(
+            restore_args("C:/L/e.exe"),
+            vec!["restore", "--entry-command", "C:/L/e.exe"]
+        );
+    }
+
+    #[test]
+    fn the_extension_marker_follows_the_switch() {
+        let dir = std::env::temp_dir().join(format!("editmamei-marker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let marker = dir.join("desktop-extension-off");
+        set_extension_marker(&dir, true).unwrap();
+        assert!(marker.is_file());
+        set_extension_marker(&dir, false).unwrap();
+        assert!(!marker.exists());
+        // Turning on with no marker is fine.
+        set_extension_marker(&dir, false).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -70,6 +70,8 @@ export async function setConfig(key: string, value: boolean | SettingsFile['edit
 /** Points the given AI apps at this app's launcher (Rust computes the launcher path). */
 export const useDesktop = (clientIds: ClientReport['id'][]) =>
   invoke<CliOutput>('use_desktop', { clientIds });
+/** Gives every AI app that uses this app back its earlier setup (the engine's `restore`); Rust names the launcher. */
+export const stopUsingDesktop = () => invoke<CliOutput>('stop_using_desktop');
 /**
  * How an `install` run went. The CLI exits 0 when at least one client was registered, and prints one
  * failure line (starting with a cross) per client it could not change, so a partial run is told apart here.

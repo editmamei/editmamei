@@ -40,6 +40,11 @@
     "resources": {
       "resources/engine": "engine",
       "resources/teasers": "teasers"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
     }
   },
   "plugins": {

@@ -51,6 +51,7 @@ fn main() {
             cli::activate,
             cli::deactivate,
             cli::use_desktop,
+            cli::stop_using_desktop,
             cli::launcher_path,
             cli::startup_args,
             cli::claude_desktop_running,

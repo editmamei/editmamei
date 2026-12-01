@@ -12,6 +12,7 @@ const APP_COMMANDS: &[&str] = &[
     "activate",
     "deactivate",
     "use_desktop",
+    "stop_using_desktop",
     "launcher_path",
     "startup_args",
     "claude_desktop_running",
