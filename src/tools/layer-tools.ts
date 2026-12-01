@@ -381,13 +381,25 @@ async function createLayer(
   });
 }
 
+const DELETE_NAME_KEYS = ['name', 'layer_name', 'layerName'];
+
 /**
- * The layer a delete names. Callers often send `layer_name` (the other layer tools' spelling); an unrecognised key used to be
- * dropped and the active layer deleted instead, so the aliases count as the name.
+ * The layer a delete names: `name`, or the other layer tools' spellings `layer_name` / `layerName`. No name deletes the active
+ * layer. Any other key, or a name that is not a non-empty string, is refused before anything is deleted.
  */
 function deleteTargetName(args: Record<string, unknown>): string | undefined {
-  for (const key of ['name', 'layer_name', 'layerName']) {
-    if (typeof args[key] === 'string') return args[key] as string;
+  const other = Object.keys(args).filter((k) => !DELETE_NAME_KEYS.includes(k));
+  if (other.length > 0) {
+    throw new Error(
+      `unknown parameter ${other.map((k) => `"${k}"`).join(', ')}. Name the layer with \`name\`, or leave it out to delete the active layer. Nothing was deleted.`
+    );
+  }
+  for (const key of DELETE_NAME_KEYS) {
+    if (args[key] === undefined) continue;
+    if (typeof args[key] !== 'string' || (args[key] as string).trim() === '') {
+      throw new Error(`\`${key}\` must be a layer's name. Nothing was deleted.`);
+    }
+    return args[key] as string;
   }
   return undefined;
 }
