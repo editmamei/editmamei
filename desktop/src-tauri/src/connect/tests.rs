@@ -359,6 +359,8 @@ struct FakeState {
     evil_meta: bool,
     invalid_client: bool,
     token_delay_ms: u64,
+    /// Signalled when a token request arrives, so a test can act while it is in flight.
+    token_started: Arc<tokio::sync::Notify>,
     redirect_to: Option<String>,
 }
 
@@ -582,7 +584,9 @@ async fn serve(mut sock: TcpStream, base: String, st: Arc<Mutex<FakeState>>) {
         .collect();
     let body = String::from_utf8_lossy(&buf[head_end..head_end + len]).into_owned();
     let delay = if target.starts_with("/token") {
-        st.lock().unwrap().token_delay_ms
+        let s = st.lock().unwrap();
+        s.token_started.notify_one();
+        s.token_delay_ms
     } else {
         0
     };
@@ -796,9 +800,16 @@ async fn a_sign_in_that_never_finishes_times_out_and_keeps_the_client() {
     assert_eq!(s.client_id, kept);
     assert!(s.access_token.is_some());
     // and a second sign-in at the same time is refused while one is open
-    let a = app.link_with(|_| Ok(()), Duration::from_millis(400));
+    let (opened_tx, opened_rx) = tokio::sync::oneshot::channel::<()>();
+    let a = app.link_with(
+        move |_| {
+            let _ = opened_tx.send(());
+            Ok(())
+        },
+        Duration::from_millis(400),
+    );
     let b = async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        opened_rx.await.unwrap();
         app.link(|_| Ok(())).await
     };
     let (_, second) = tokio::join!(a, b);
@@ -1219,6 +1230,9 @@ async fn unlinking_during_a_refresh_stays_unlinked() {
     let app = Arc::new(app);
     store.0.lock().unwrap().as_mut().unwrap().expires_at = Some(0);
     f.state.lock().unwrap().token_delay_ms = 400;
+    // The sign-in that made this app also asked for a token; start from a fresh signal.
+    let token_started = Arc::new(tokio::sync::Notify::new());
+    f.state.lock().unwrap().token_started = token_started.clone();
     let mcp = app.endpoints.mcp();
     let body = call("my_photos");
     let a = app.clone();
@@ -1227,7 +1241,7 @@ async fn unlinking_during_a_refresh_stays_unlinked() {
             .await
             .map(|o| o.status)
     });
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    token_started.notified().await;
     let st = app.unlink().await.unwrap();
     assert!(!st.linked);
     let _ = refreshing.await.unwrap();
@@ -1244,9 +1258,18 @@ async fn cancelling_a_sign_in_ends_it_and_frees_the_guard() {
     let (app, _) = app(&f);
     let app = Arc::new(app);
     let a = app.clone();
-    let waiting =
-        tokio::spawn(async move { a.link_with(|_| Ok(()), Duration::from_secs(60)).await });
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    let (opened_tx, opened_rx) = tokio::sync::oneshot::channel::<()>();
+    let waiting = tokio::spawn(async move {
+        a.link_with(
+            move |_| {
+                let _ = opened_tx.send(());
+                Ok(())
+            },
+            Duration::from_secs(60),
+        )
+        .await
+    });
+    opened_rx.await.unwrap();
     app.cancel_link();
     let e = waiting.await.unwrap().unwrap_err();
     assert!(e.contains("canceled"));

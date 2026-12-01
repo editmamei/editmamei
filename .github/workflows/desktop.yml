@@ -1,0 +1,95 @@
+# Editmamei Desktop: the app's own checks (type check, the web tests and the Rust tests).
+#
+# Runs only when the app or the engine files its tests read change. The web tests read the engine's tool
+# definitions at the repo root (src/), so the root dependencies are installed too, without running the build.
+
+name: Desktop
+
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - 'desktop/**'
+      - 'src/core/tool-groups.ts'
+      - 'src/core/tool-tiers.ts'
+      - 'src/cli/status-json.ts'
+      - 'src/tools/**'
+      - 'src/modules/ce/**'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'src/core/tool-groups.ts'
+      - 'src/core/tool-tiers.ts'
+      - 'src/cli/status-json.ts'
+      - 'src/tools/**'
+      - 'src/modules/ce/**'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: desktop
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - name: install engine dependencies
+        run: npm ci --ignore-scripts
+
+      - name: install app dependencies
+        run: npm ci --prefix desktop
+
+      - name: type check
+        run: npm run check --prefix desktop
+
+      - name: web tests
+        run: npm test --prefix desktop
+
+      - name: Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component clippy --component rustfmt
+          rustup default stable-x86_64-pc-windows-msvc
+
+      # The build reads the files listed under bundle.resources, which a release build stages from the engine.
+      # Tests do not run the engine, so empty stand-ins are enough here.
+      - name: stand-ins for the staged engine
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force desktop/src-tauri/resources/engine | Out-Null
+          New-Item -ItemType File -Force desktop/src-tauri/resources/engine/placeholder.txt | Out-Null
+          New-Item -ItemType File -Force desktop/src-tauri/resources/editmamei-engine.exe | Out-Null
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/src-tauri/target
+          key: desktop-cargo-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
+
+      - name: rustfmt
+        run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check
+
+      - name: clippy
+        run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
