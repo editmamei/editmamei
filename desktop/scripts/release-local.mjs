@@ -2,7 +2,7 @@
 // Local use only: nothing is uploaded anywhere.
 //
 //   node scripts/release-local.mjs --key <private-key-path> [--out <dir>] [--notes "<text>"]
-//        [--base-url http://127.0.0.1:8123/] [--set-version 0.1.1] [--skip-stage] [--engine-source <dir>]
+//        --base-url <where latest.json and the installer will be served> [--set-version 0.1.1] [--skip-stage] [--engine-source <dir>]
 //
 // The engine must already be built (`npm run build` in the repo root, or in the tree --engine-source names). The private key can also
 // come from TAURI_SIGNING_PRIVATE_KEY; the prototype key has an empty password. Output:
@@ -52,7 +52,8 @@ function run(cmd, cmdArgs, cwd, env) {
 const keyArg = opt('--key', process.env.TAURI_SIGNING_PRIVATE_KEY);
 if (!keyArg) throw new Error('pass --key <private-key-path> or set TAURI_SIGNING_PRIVATE_KEY');
 const out = resolve(opt('--out', join(desktop, 'release-out')));
-const baseUrl = opt('--base-url', 'http://127.0.0.1:8123/');
+const baseUrl = opt('--base-url', undefined);
+if (!baseUrl) throw new Error('pass --base-url <address of the update feed>, for example https://updates.example.com/desktop/ (or http://127.0.0.1:8123/ for a local test)');
 const notes = opt('--notes', '');
 
 const newVersion = opt('--set-version', undefined);

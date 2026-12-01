@@ -77,6 +77,21 @@ if (!existsSync(join(repo, 'dist', 'index.js'))) {
   throw new Error(`engine is not built: run "npm run build" in ${repo} first`);
 }
 
+/** The newest modification time under a folder, ignoring node_modules. */
+function newest(dir) {
+  let t = 0;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === 'node_modules') continue;
+    const p = join(dir, e.name);
+    t = Math.max(t, e.isDirectory() ? newest(p) : statSync(p).mtimeMs);
+  }
+  return t;
+}
+const sourceDir = join(repo, 'src');
+if (existsSync(sourceDir) && newest(sourceDir) > statSync(join(repo, 'dist', 'index.js')).mtimeMs) {
+  console.warn(`warning: ${join(repo, 'dist')} is older than the engine source in ${sourceDir}. Run "npm run build" in ${repo} first, or this installer will carry a stale engine.`);
+}
+
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
