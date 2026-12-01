@@ -4,13 +4,11 @@
  */
 export const MODULE_PENDING_TOOLS: ReadonlySet<string> = new Set([
   'ps_plan_edit',
-  'ps_review_edit',
-  'ps_find_mindset',
-  'ps_edit_set',
+  'ps_edit_photo_set',
+  'ps_my_mindset',
   'gimp_plan_edit',
-  'gimp_review_edit',
-  'gimp_find_mindset',
-  'gimp_edit_set',
+  'gimp_edit_photo_set',
+  'gimp_my_mindset',
 ]);
 
 /**
@@ -27,7 +25,6 @@ export const MODULE_ONLY_GIMP_TOOLS: ReadonlySet<string> = new Set([
   'gimp_develop_raw',
   'gimp_mark_up',
   'gimp_plan_edit',
-  'gimp_review_edit',
-  'gimp_find_mindset',
-  'gimp_edit_set',
+  'gimp_edit_photo_set',
+  'gimp_my_mindset',
 ]);

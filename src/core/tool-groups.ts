@@ -341,13 +341,11 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
 
   // mindsets (registered by a downloaded module)
   ps_plan_edit: 'mindsets',
-  ps_review_edit: 'mindsets',
-  ps_find_mindset: 'mindsets',
-  ps_edit_set: 'mindsets',
+  ps_edit_photo_set: 'mindsets',
+  ps_my_mindset: 'mindsets',
   gimp_plan_edit: 'mindsets',
-  gimp_review_edit: 'mindsets',
-  gimp_find_mindset: 'mindsets',
-  gimp_edit_set: 'mindsets',
+  gimp_edit_photo_set: 'mindsets',
+  gimp_my_mindset: 'mindsets',
 };
 
 /**
