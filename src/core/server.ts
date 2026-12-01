@@ -211,8 +211,6 @@ export class EditmameiServer {
    * taken from the first request's `_meta` on a 2026-07-28 one (see buildServer).
    */
   private clientInfo: () => Implementation | undefined = () => undefined;
-  /** The connected client's capabilities (`HostApi.clientCapabilities`); undefined until it has stated them. */
-  private clientCaps: () => ClientCapabilities | undefined = () => undefined;
   /** client_connected is a once-per-session event, whichever revision the client speaks. */
   private clientConnectedSent = false;
   /** The settings the consent prompt reads and writes, set in the constructor. */
@@ -876,7 +874,6 @@ export class EditmameiServer {
       gimp: this.gimpBackend,
       acceptTool,
       panels: this.panels,
-      clientCapabilities: () => this.clientCaps(),
       // A module that declares its own go-core snippets (the Pro module) is
       // built by its OWN binary; the kernel composes that with the host binary
       // for the community snippets its handlers also build. The Pro binary
@@ -1091,7 +1088,6 @@ export class EditmameiServer {
 
     if (era === 'legacy') {
       this.clientInfo = () => server.getClientVersion();
-      this.clientCaps = () => server.getClientCapabilities();
       // client_connected (Category A telemetry) on a 2025 connection: `oninitialized` fires
       // from the `notifications/initialized` handler the SDK's Server constructor wires up for
       // itself, so it is in place before any message can arrive. If the client never completes
@@ -1165,7 +1161,6 @@ export class EditmameiServer {
     const caps = envelope[CLIENT_CAPABILITIES_META_KEY] as ClientCapabilities | undefined;
     if (info === undefined && caps === undefined) return;
     this.clientInfo = () => info;
-    this.clientCaps = () => caps;
     this.recordClientConnected(info, caps);
   }
 

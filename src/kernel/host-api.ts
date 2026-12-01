@@ -222,14 +222,6 @@ export interface HostApi {
    * leaves out the panel and any tool that needs one.
    */
   registerPanels?(panels: PanelDefinition[]): void;
-
-  /**
-   * The connected client's declared capabilities, as far as a module needs them:
-   * `extensions` carries e.g. the MCP Apps UI extension (`io.modelcontextprotocol/ui`), which
-   * tells a tool whether the client can draw a panel. Undefined until the client has stated
-   * them. Additive-optional like `hasTool?` (does not raise `KERNEL_ABI`).
-   */
-  clientCapabilities?(): { extensions?: Record<string, unknown> } | undefined;
 }
 
 /** A module's self-description. */
