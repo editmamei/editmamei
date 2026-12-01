@@ -11,7 +11,8 @@ const setTextFontSchema: JsonSchemaObject = {
   properties: {
     font_name: {
       type: 'string',
-      description: 'Font family name (e.g., "Arial", "Helvetica").',
+      description:
+        'The PostScript name of an installed font (e.g. "ArialMT", "Arial-BoldMT") or its exact family name for the regular style. Look one up with ps_inspect what="fonts" and a filter rather than guessing.',
     },
     font_size: {
       type: 'number',

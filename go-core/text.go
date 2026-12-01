@@ -62,3 +62,14 @@ func setTextAlignment(alignment string) (string, error) {
 func updateTextContent(newText string) string {
 	return fmt.Sprintf(tpl[vault.UpdateText], jsLit(newText))
 }
+
+// listFontsCap is how many fonts a filtered listFonts returns at most, so a broad filter
+// ("pro", "a") can't flood the reply with thousands of styles.
+const listFontsCap = 200
+
+// listFonts lists Photoshop's installed fonts. With no filter it returns the family names
+// only (one DOM read per font); with one it returns each matching style with the PostScript
+// name to pass to setTextFont, up to listFontsCap. Needs no open document.
+func listFonts(filter string) string {
+	return fmt.Sprintf(tpl[vault.ListFonts], jsLit(filter), jsNum(listFontsCap))
+}

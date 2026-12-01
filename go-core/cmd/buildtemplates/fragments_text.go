@@ -139,7 +139,8 @@ func init() {
         if (score > 0) scored.push({ score: score, family: fam, label: fam + ' = ' + psName });
       }
       scored.sort(function (a, b) {
-        return b.score - a.score || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0);
+        // Bracketed: ExtendScript misreads an unbracketed chained ?: and returns 1 for every tie.
+        return b.score - a.score || (a.label < b.label ? -1 : (a.label > b.label ? 1 : 0));
       });
       // At most 3 styles per family, so one family with twenty weights can't
       // crowd out its siblings (Helvetica LT Std hiding Helvetica Neue).
@@ -165,6 +166,7 @@ func init() {
         }
         msg += '.';
       }
+      msg += ' To search every installed font, call ps_inspect with what="fonts" and a filter.';
       throw new Error(msg);
     }
 
@@ -248,6 +250,62 @@ func init() {
 
     return {
       text: layer.textItem.contents
+    };
+  `,
+
+		// listFonts. Slots: 1=filter(jsLit, '' = none), 2=cap on fonts returned (jsNum).
+		// Reads app.fonts only, so it needs no open document. Unfiltered, it reads
+		// one property per font and returns family names; filtered, it reads three
+		// and returns each matching style with the PostScript name setTextFont
+		// takes. Matching ignores case, spaces, hyphens, underscores, dots and
+		// commas, so "extra bold" finds "Montserrat-ExtraBold"; other characters
+		// (CJK family names) are kept. Nothing is sorted here: the host sorts,
+		// because ExtendScript misreads an unbracketed chained ?: comparator
+		// (measured on PS 28, ExtendScript 4.5.12) and leaves the array as it was.
+		vault.ListFonts: `
+    var __fold = function (s) {
+      return String(s).toLowerCase().replace(/[\s\-_.,]/g, '');
+    };
+    var filter = __fold(%s);
+    var cap = %s;
+    var fontList = app.fonts;
+    var total = fontList.length;
+    var seen = {};
+    var families = [];
+    var fonts = [];
+    var matched = 0;
+    for (var i = 0; i < total; i++) {
+      var fnt = fontList[i];
+      var fam = fnt.family;
+      if (filter === '') {
+        if (!seen['~' + fam]) {
+          seen['~' + fam] = true;
+          families.push(fam);
+        }
+        continue;
+      }
+      var style = fnt.style;
+      var psName = fnt.postScriptName;
+      if (__fold(fam + style + psName).indexOf(filter) < 0) continue;
+      matched++;
+      if (!seen['~' + fam]) {
+        seen['~' + fam] = true;
+        families.push(fam);
+      }
+      if (fonts.length < cap) {
+        fonts.push({ family: fam, style: style, postscript_name: psName });
+      }
+    }
+    if (filter === '') {
+      return { total_fonts: total, family_count: families.length, families: families };
+    }
+    return {
+      total_fonts: total,
+      matched: matched,
+      family_count: families.length,
+      families: families,
+      fonts: fonts,
+      truncated: matched > fonts.length
     };
   `,
 	})
