@@ -1,7 +1,7 @@
 // Local build base for a tree that needs this branch plus other unmerged branches.
 //
 // (Re)creates a DETACHED worktree at this branch's HEAD, merges each --with ref (default:
-// origin/feat/tool-interceptors and feat/client-capabilities) into it, then applies integ-tier-rows.patch (tier rows written against the merged tree).
+// feat/client-visible-tools) into it, then applies integ-tier-rows.patch (tier rows written against the merged tree).
 // No branch is created and nothing is pushed. Any conflict stops the script with a non-zero exit.
 //
 //   node desktop/scripts/integ-base.mjs [--dir <path>] [--with <ref>]... (repeatable)
@@ -26,7 +26,7 @@ const TIER_ROW_FILES = [
   'tests/telemetry/activity.test.ts',
 ];
 const refs = args.flatMap((a, i) => (a === '--with' && args[i + 1] ? [args[i + 1]] : []));
-if (refs.length === 0) refs.push('origin/feat/tool-interceptors', 'feat/client-capabilities');
+if (refs.length === 0) refs.push('feat/client-visible-tools');
 
 function git(cwd, ...a) {
   return execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();

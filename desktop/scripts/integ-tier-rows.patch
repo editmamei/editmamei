@@ -50,7 +50,7 @@ index 294a05e..a9c163e 100644
  
  /**
 diff --git a/tests/telemetry/activity.test.ts b/tests/telemetry/activity.test.ts
-index c731142..2a1a694 100644
+index 990c53c..2a1a694 100644
 --- a/tests/telemetry/activity.test.ts
 +++ b/tests/telemetry/activity.test.ts
 @@ -130,11 +130,11 @@ describe('READ_ONLY_TOOLS / KEPT_WORK_TOOLS', () => {
@@ -67,15 +67,7 @@ index c731142..2a1a694 100644
    });
  });
  
-@@ -228,7 +228,6 @@ describe('classification mirror', () => {
-       'gimp_ping',
-       'gimp_plan_edit',
-       'gimp_preset_look',
--      'gimp_review_edit',
-       'ps_batch',
-       'ps_compare_regions',
-       'ps_detect',
-@@ -242,6 +241,7 @@ describe('classification mirror', () => {
+@@ -241,6 +241,7 @@ describe('classification mirror', () => {
        'ps_inspect',
        'ps_list_actions',
        'ps_list_capabilities',
@@ -83,11 +75,3 @@ index c731142..2a1a694 100644
        'ps_my_mindset',
        'ps_overview',
        'ps_ping',
-@@ -249,7 +249,6 @@ describe('classification mirror', () => {
-       'ps_read_scene',
-       'ps_report_problem',
-       'ps_resolve_placement',
--      'ps_review_edit',
-       'ps_sequence',
-       'ps_template_create_evidence',
-       'ps_template_delete',
