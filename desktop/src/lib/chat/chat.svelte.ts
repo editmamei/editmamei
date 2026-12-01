@@ -1,6 +1,7 @@
 // The chat's state: one in-memory conversation (never written to disk), the provider status and the turn runner.
 import { errorText } from '../errors';
 import { engine } from '../engine.svelte';
+import { RECOMMENDED_MODEL } from '../guidance';
 import { sanitizeBlocks } from '../panel-host';
 import {
   anthropicKeyIsSet,
@@ -131,7 +132,8 @@ class ChatStore {
     this.ollamaModels = models;
     this.ollamaError = error;
     if (!error && !models.some((m) => m.name === aiSettings.ollamaModel)) {
-      aiSettings.ollamaModel = models[0]?.name ?? '';
+      // No choice yet, or the chosen model is gone: the recommended model when it is installed, else the first one.
+      aiSettings.ollamaModel = models.find((m) => m.name === RECOMMENDED_MODEL)?.name ?? models[0]?.name ?? '';
     }
     this.ollamaLoaded = true;
     await this.refreshCapabilities();
