@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ClientReport } from '../src/lib/cli';
 import { describeCall, baseName } from '../src/lib/chat/describe';
 import {
+  editorConnected,
   engineErrorSentence,
   formatDate,
   gettingStarted,
@@ -62,6 +63,15 @@ describe('gettingStarted', () => {
     expect(steps[0].state).toBe('problem');
     expect(steps[0].detail).toContain('Restart engine');
     expect(steps[1].state).toBe('todo');
+  });
+  it('reads connected:false from a ping that did not fail (the editor closed or not installed)', () => {
+    const closed = gettingStarted(base({ ping: { isError: false, data: { connected: false } } }))[1];
+    expect(closed.state).toBe('problem');
+    expect(closed.detail).toContain('not open');
+    expect(gettingStarted(base({ ping: { isError: false, data: { connected: true, version: '28.0.0' } } }))[1].state).toBe('done');
+    expect(editorConnected({ isError: false, data: { connected: false } })).toBe(false);
+    expect(editorConnected({ isError: false, data: null })).toBe(true);
+    expect(editorConnected({ isError: true, data: { connected: true } })).toBe(false);
   });
   it('says the editor is not open when the ping fails, with the editor named', () => {
     const ps = gettingStarted(base({ ping: { isError: true } }))[1];
