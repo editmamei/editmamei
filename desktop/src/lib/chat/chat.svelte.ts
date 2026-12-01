@@ -101,22 +101,31 @@ class ChatStore {
     return '';
   }
 
+  /** Counts refreshes, so a slow earlier one (an address that does not answer) cannot overwrite a later result. */
+  private refreshSeq = 0;
+
   async refresh(): Promise<void> {
+    const seq = ++this.refreshSeq;
+    let keySet = false;
     try {
-      this.keySet = await anthropicKeyIsSet();
+      keySet = await anthropicKeyIsSet();
     } catch {
-      this.keySet = false;
+      keySet = false;
     }
+    let models: OllamaModelInfo[] = [];
+    let error = '';
     try {
       await setAllowRemote(aiSettings.allowRemote);
-      this.ollamaModels = await ollamaList(aiSettings.ollamaUrl);
-      this.ollamaError = '';
-      if (!this.ollamaModels.some((m) => m.name === aiSettings.ollamaModel)) {
-        aiSettings.ollamaModel = this.ollamaModels[0]?.name ?? '';
-      }
+      models = await ollamaList(aiSettings.ollamaUrl);
     } catch (e) {
-      this.ollamaModels = [];
-      this.ollamaError = e instanceof Error ? e.message : String(e);
+      error = e instanceof Error ? e.message : String(e);
+    }
+    if (seq !== this.refreshSeq) return;
+    this.keySet = keySet;
+    this.ollamaModels = models;
+    this.ollamaError = error;
+    if (!error && !models.some((m) => m.name === aiSettings.ollamaModel)) {
+      aiSettings.ollamaModel = models[0]?.name ?? '';
     }
     this.ollamaLoaded = true;
     await this.refreshCapabilities();
