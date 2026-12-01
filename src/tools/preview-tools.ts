@@ -1016,6 +1016,10 @@ async function getPreview(
         try {
           ${annotationsScript}
 
+          // Flatten at full size before cropping or resizing, as the export does.
+          // Resizing a layered copy that holds a live Clarity/Dehaze layer draws
+          // a ghost of the image; a flattened copy resizes clean.
+          try { dup.flatten(); } catch (eFl) {}
           ${regionScript}
 
           var w = dup.width.as('px');

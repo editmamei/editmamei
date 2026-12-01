@@ -54,3 +54,13 @@ describe('ps_get_preview region', () => {
     expect(conn.executions).toHaveLength(0);
   });
 });
+
+describe('ps_get_preview layered copy', () => {
+  it('flattens the copy before it is cropped or resized, as the export does', async () => {
+    const script = await previewScript({ region: { left: 0, top: 0, right: 10, bottom: 10 } });
+    const flatten = script.indexOf('dup.flatten()');
+    expect(flatten).toBeGreaterThan(-1);
+    expect(flatten).toBeLessThan(script.indexOf('dup.crop('));
+    expect(flatten).toBeLessThan(script.indexOf('dup.resizeImage('));
+  });
+});
