@@ -2,16 +2,21 @@
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
   import { nav } from '../lib/nav.svelte';
-  import { engineErrorSentence, SPEC_LABELS } from '../lib/guidance';
+  import { engineErrorSentence } from '../lib/guidance';
+  import MindsetCard from '../lib/MindsetCard.svelte';
   import {
     castFrom,
+    facetRows,
     formProblems,
     newForm,
     optionName,
     chipLabel,
     saveArgs,
     toggleMany,
+    withBaseAnswers,
+    wordRows,
     type BuilderQuestion,
+    type CardRow,
     type Form
   } from '../lib/mindsets';
   import {
@@ -30,9 +35,14 @@
   }
   interface Shown {
     name: string;
-    guidance: string;
+    kind: string;
+    line: string;
+    isDefault: boolean;
+    rows: CardRow[];
+    words: { key: string; title: string; text: string }[];
     method: string[];
-    words: string[];
+    /** Set for a built-in mindset: the card offers Tune it. */
+    builtIn?: string;
   }
 
   const tool = $derived(
@@ -148,13 +158,43 @@
     try {
       const out = await call({ op: 'show', name: slug });
       const spec = (out.data?.spec ?? {}) as Record<string, unknown>;
+      let base: Record<string, unknown> | undefined;
+      if (typeof spec.from === 'string') {
+        base = ((await call({ op: 'questions', from: spec.from })).data?.answers ?? {}) as Record<string, unknown>;
+      }
       shown = {
         name: slug,
-        guidance: String(out.data?.guidance ?? out.text),
-        method: ((out.data?.method ?? []) as string[]).map(String),
-        words: ['creed', 'looks_for', 'never', 'finished_when', 'voice']
-          .filter((k) => typeof spec[k] === 'string')
-          .map((k) => `${SPEC_LABELS[k] ?? k}: ${spec[k]}`)
+        kind: typeof spec.from === 'string' ? 'Tuned from ' + castName(spec.from) : 'From scratch',
+        line: '',
+        isDefault: spec.is_default === true,
+        rows: facetRows(questions, withBaseAnswers(spec, base)),
+        words: wordRows(spec),
+        method: ((out.data?.method ?? []) as string[]).map(String)
+      };
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** A built-in mindset opened to read: its answers come from the engine's own builder questions. */
+  async function viewBuiltIn(id: string) {
+    form = null;
+    notice = '';
+    busy = true;
+    try {
+      const out = await call({ op: 'questions', from: id });
+      const c = cast.find((x) => x.id === id);
+      shown = {
+        name: c?.name ?? id,
+        kind: 'Built in',
+        line: c?.line ?? '',
+        isDefault: false,
+        rows: facetRows(questions, (out.data?.answers ?? {}) as Record<string, unknown>),
+        words: [],
+        method: [],
+        builtIn: id
       };
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -433,7 +473,12 @@
         <ul class="mt-2 space-y-2" data-testid="cast-list">
           {#each cast as c (c.id)}
             <li class="rounded-xl border border-prompt-border bg-prompt p-3">
-              <div class="text-sm font-semibold">{c.name}</div>
+              <button
+                type="button"
+                class="text-left text-sm font-semibold hover:underline"
+                data-testid="view-{c.id}"
+                onclick={() => unlessDirty(() => void viewBuiltIn(c.id))}>{c.name}</button
+              >
               <div class="text-xs text-brand-light">{c.line}</div>
               <button
                 type="button"
@@ -618,26 +663,27 @@
           {/if}
         </section>
       {:else if shown}
-        <section class="rounded-xl border border-prompt-border bg-prompt p-5" data-testid="method">
-          <h2 class="text-lg font-bold">{shown.name}</h2>
-          <pre class="mt-3 text-sm whitespace-pre-wrap" data-testid="method-text">{shown.guidance}</pre>
-          {#if shown.method.length}
-            <div class="mt-4 text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Its method</div>
-            <ol class="mt-2 flex flex-wrap gap-2" data-testid="method-steps">
-              {#each shown.method as step, i (i)}
-                <li class="rounded-full bg-sage px-3 py-1 text-xs font-medium">{i + 1}. {step}</li>
-              {/each}
-            </ol>
-          {/if}
-          {#if shown.words.length}
-            <ul class="mt-4 space-y-1 text-sm">
-              {#each shown.words as w (w)}<li>{w}</li>{/each}
-            </ul>
-          {/if}
-        </section>
+        <MindsetCard
+          name={shown.name}
+          kind={shown.kind}
+          line={shown.line}
+          isDefault={shown.isDefault}
+          rows={shown.rows}
+          words={shown.words}
+          method={shown.method}
+        />
+        {#if shown.builtIn}
+          <button
+            type="button"
+            disabled={busy || mine.length >= maxMindsets}
+            data-testid="card-tune"
+            class="mt-3 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
+            onclick={() => void tune(shown!.builtIn!)}>Tune it</button
+          >
+        {/if}
       {:else}
         <p class="text-sm text-brand-light">
-          Pick one of yours to see its method, tune a built-in mindset, or build one from scratch.
+          Open any mindset to read it, tune a built-in one, or build one from scratch.
         </p>
       {/if}
     </div>

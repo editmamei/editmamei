@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { castFrom, chipLabel, formProblems, newForm, saveArgs, toggleMany, type BuilderQuestion } from '../src/lib/mindsets';
+import { castFrom, chipLabel, facetRows, formProblems, newForm, saveArgs, toggleMany, withBaseAnswers, wordRows, type BuilderQuestion } from '../src/lib/mindsets';
 
 const Q: BuilderQuestion[] = [
   {
@@ -101,5 +101,28 @@ describe('chipLabel', () => {
     ).toBe('Light');
     expect(chipLabel({ value: 'moderate', label: 'Strength: moderate, the style as designed.' })).toBe('Moderate');
     expect(chipLabel({ value: 'leave', label: 'Leave skin' })).toBe('Leave skin');
+  });
+});
+
+describe('mindset card rows', () => {
+  it('names each answer and says what it means', () => {
+    const rows = facetRows(Q, { eye: 'retoucher', styles: ['a', 'zzz'], intensity: 'light', frame: '' });
+    expect(rows.map((r) => r.key)).toEqual(['eye', 'styles', 'intensity']);
+    expect(rows[0]).toMatchObject({ title: 'Eye', value: 'The Retoucher', note: 'The skin' });
+    expect(rows[1].value).toBe('A (X), zzz');
+  });
+
+  it('keeps own-words answers in order and skips blanks', () => {
+    expect(wordRows({ voice: 'warm', creed: ' a photo is a moment ', never: '  ' })).toEqual([
+      { key: 'creed', title: 'Belief', text: 'a photo is a moment' },
+      { key: 'voice', title: 'Voice', text: 'warm' }
+    ]);
+  });
+
+  it('fills what a tuned mindset left out from its built-in', () => {
+    expect(withBaseAnswers({ eye: 'retoucher', frame: undefined }, { eye: 'documentarian', frame: 'documentarian' })).toMatchObject({
+      eye: 'retoucher',
+      frame: 'documentarian'
+    });
   });
 });

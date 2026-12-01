@@ -123,3 +123,74 @@ export function optionName(o: BuilderOption): string {
   const at = o.label.indexOf(':');
   return at > 0 ? o.label.slice(0, at) : o.label;
 }
+
+/** The answers of a mindset card, in the order they are shown, with the heading each one gets. */
+export const FACET_TITLES: readonly [string, string][] = [
+  ['eye', 'Eye'],
+  ['frame', 'Frame'],
+  ['light', 'Light'],
+  ['styles', 'Looks'],
+  ['removal', 'Removal'],
+  ['skin', 'Skin'],
+  ['finish', 'Finish'],
+  ['intensity', 'Hand']
+];
+
+/** The own-words answers, in the order they are shown. */
+export const WORD_TITLES: readonly [string, string][] = [
+  ['creed', 'Belief'],
+  ['looks_for', 'Looks for'],
+  ['never', 'Never'],
+  ['finished_when', 'Done when'],
+  ['voice', 'Voice']
+];
+
+export interface CardRow {
+  key: string;
+  title: string;
+  value: string;
+  note: string;
+}
+
+const sentence = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
+/** One labeled row per answered facet: the option's short name and, under it, what the option means. */
+export function facetRows(questions: BuilderQuestion[], answers: Record<string, unknown>): CardRow[] {
+  const rows: CardRow[] = [];
+  for (const [key, title] of FACET_TITLES) {
+    const raw = answers[key];
+    if (raw === undefined || raw === null || raw === '' || (Array.isArray(raw) && raw.length === 0)) continue;
+    const q = questions.find((x) => x.key === key);
+    const option = (v: string) => q?.options?.find((o) => o.value === v);
+    if (Array.isArray(raw)) {
+      rows.push({ key, title, value: raw.map((v) => (option(String(v)) ? optionName(option(String(v))!) : String(v))).join(', '), note: '' });
+      continue;
+    }
+    const o = option(String(raw));
+    if (!o) {
+      rows.push({ key, title, value: String(raw), note: '' });
+      continue;
+    }
+    const name = o.label.indexOf(':') > 0 ? optionName(o) : chipLabel(o);
+    const at = o.label.indexOf(':');
+    const note = at > 0 ? o.label.slice(at + 1).trim() : o.label !== name ? o.label : '';
+    rows.push({ key, title, value: name, note: sentence(note) });
+  }
+  return rows;
+}
+
+/** The answers a person wrote in their own words. */
+export function wordRows(spec: Record<string, unknown>): { key: string; title: string; text: string }[] {
+  return WORD_TITLES.filter(([k]) => typeof spec[k] === 'string' && (spec[k] as string).trim()).map(([k, title]) => ({
+    key: k,
+    title,
+    text: String(spec[k]).trim()
+  }));
+}
+
+/** A tuned mindset keeps only what it changed; the rest is the built-in's. This fills the gaps from the built-in's answers. */
+export function withBaseAnswers(spec: Record<string, unknown>, base: Record<string, unknown> | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...(base ?? {}) };
+  for (const [k, v] of Object.entries(spec)) if (v !== undefined && v !== null) out[k] = v;
+  return out;
+}
