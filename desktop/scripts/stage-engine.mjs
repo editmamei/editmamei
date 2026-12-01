@@ -1,15 +1,18 @@
 // Stages the engine into src-tauri/resources/engine/ and builds the launcher into
 // src-tauri/resources/editmamei-engine.exe. Run after `npm run build` in the repo root.
 //
-//   node scripts/stage-engine.mjs [--engine-source <dir>]
+//   node scripts/stage-engine.mjs [--engine-source <dir>] [--target win-x64|darwin-arm64|darwin-x64]
 //
 // --engine-source stages dist/ and the production node_modules from another built tree (default: this repo's root).
+// --target picks the platform whose Node runtime is staged (default: this machine). It must match this machine, because
+// the launcher and the production dependencies are built here.
 // --node-version overrides the pinned Node release below.
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktop = resolve(here, '..');
@@ -19,7 +22,22 @@ const repo = sourceAt >= 0 && argv[sourceAt + 1] ? resolve(argv[sourceAt + 1]) :
 const tauri = join(desktop, 'src-tauri');
 const resources = join(tauri, 'resources');
 const out = join(resources, 'engine');
-const win = process.platform === 'win32';
+
+const TARGETS = {
+  'win-x64': { platform: 'win32', arch: 'x64' },
+  'darwin-arm64': { platform: 'darwin', arch: 'arm64' },
+  'darwin-x64': { platform: 'darwin', arch: 'x64' }
+};
+const hostTarget = Object.keys(TARGETS).find((k) => TARGETS[k].platform === process.platform && TARGETS[k].arch === process.arch);
+const targetAt = argv.indexOf('--target');
+const target = targetAt >= 0 ? argv[targetAt + 1] : hostTarget;
+if (!target || !TARGETS[target]) {
+  throw new Error(`unsupported target ${target ?? `${process.platform}-${process.arch}`}; choose one of ${Object.keys(TARGETS).join(', ')}`);
+}
+if (target !== hostTarget) {
+  throw new Error(`target ${target} does not match this machine (${hostTarget ?? `${process.platform}-${process.arch}`}); stage on a matching machine`);
+}
+const win = target === 'win-x64';
 const exe = win ? '.exe' : '';
 
 function run(cmd, args, cwd) {
@@ -37,31 +55,51 @@ const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
 /** The Node release the app ships: the newest Active LTS line when this was last checked (2026-11-30). */
 const NODE_VERSION = (argv.indexOf('--node-version') >= 0 && argv[argv.indexOf('--node-version') + 1]) || '26.13.1';
 
-async function stageNode(dest) {
-  if (!win) {
-    // macOS packaging isn't set up yet; until it is, ship the build machine's Node there.
-    console.warn(`warning: pinned Node download is Windows-only so far; copying ${process.version} from this machine`);
-    cpSync(process.execPath, dest);
-    return;
+/** Downloads a file from nodejs.org and returns its bytes. */
+async function download(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url} answered ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/** Pulls only `<archive root>/bin/node` out of a Node tarball, by its exact member name (nothing else is extracted). */
+function extractNodeBinary(tarball, member, dest) {
+  const dir = mkdtempSync(join(tmpdir(), 'editmamei-node-'));
+  try {
+    const r = spawnSync('tar', ['-xzf', tarball, '-C', dir, member], { stdio: 'inherit' });
+    if (r.status !== 0) throw new Error(`could not extract ${member} from ${tarball}`);
+    cpSync(join(dir, member), dest);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
+}
+
+async function stageNode(dest) {
   const base = `https://nodejs.org/dist/v${NODE_VERSION}`;
-  const cache = join(tauri, 'target', 'node-cache', `v${NODE_VERSION}`);
-  const cached = join(cache, 'node.exe');
+  // Windows ships the bare executable; macOS ships a tarball that holds bin/node.
+  const archive = win ? 'win-x64/node.exe' : `node-v${NODE_VERSION}-${target}.tar.gz`;
+  const cache = join(tauri, 'target', 'node-cache', `v${NODE_VERSION}`, target);
+  const cached = join(cache, win ? 'node.exe' : 'node');
   if (!existsSync(cached)) {
     mkdirSync(cache, { recursive: true });
     const sums = await fetch(`${base}/SHASUMS256.txt`).then((r) => {
       if (!r.ok) throw new Error(`Node ${NODE_VERSION}: SHASUMS256.txt answered ${r.status}`);
       return r.text();
     });
-    const line = sums.split('\n').find((l) => l.trim().endsWith(' win-x64/node.exe'));
-    if (!line) throw new Error(`Node ${NODE_VERSION}: no win-x64/node.exe in SHASUMS256.txt`);
+    const line = sums.split(/\r?\n/).find((l) => l.trim().endsWith(` ${archive}`));
+    if (!line) throw new Error(`Node ${NODE_VERSION}: no ${archive} in SHASUMS256.txt`);
     const want = line.trim().split(/\s+/)[0];
-    const res = await fetch(`${base}/win-x64/node.exe`);
-    if (!res.ok) throw new Error(`Node ${NODE_VERSION}: node.exe answered ${res.status}`);
-    const buf = Buffer.from(await res.arrayBuffer());
+    const buf = await download(`${base}/${archive}`);
     const got = createHash('sha256').update(buf).digest('hex');
-    if (got !== want) throw new Error(`Node ${NODE_VERSION}: node.exe checksum mismatch (got ${got}, want ${want})`);
-    writeFileSync(cached, buf);
+    if (got !== want) throw new Error(`Node ${NODE_VERSION}: ${archive} checksum mismatch (got ${got}, want ${want})`);
+    if (win) {
+      writeFileSync(cached, buf);
+    } else {
+      const tarball = join(cache, 'node.tar.gz');
+      writeFileSync(tarball, buf);
+      extractNodeBinary(tarball, `node-v${NODE_VERSION}-${target}/bin/node`, cached);
+      rmSync(tarball);
+    }
     console.log(`downloaded Node ${NODE_VERSION} (sha256 ${want.slice(0, 16)}... verified)`);
   }
   // re-check the cached copy too, so a damaged cache can't slip into a build
@@ -70,7 +108,8 @@ async function stageNode(dest) {
   if (existsSync(sumFile) && readFileSync(sumFile, 'utf8').trim() !== have) throw new Error(`cached Node ${NODE_VERSION} changed; delete ${cache}`);
   writeFileSync(sumFile, have);
   cpSync(cached, dest);
-  console.log(`node runtime: v${NODE_VERSION} (win-x64)`);
+  if (!win) chmodSync(dest, 0o755);
+  console.log(`node runtime: v${NODE_VERSION} (${target})`);
 }
 
 if (!existsSync(join(repo, 'dist', 'index.js'))) {
