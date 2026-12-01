@@ -18,7 +18,7 @@
  */
 
 import { Logger } from '../../utils/logger.js';
-import { isOnPath, runCapture } from './shell.js';
+import { resolveExecutable, runCapture } from './shell.js';
 import type { McpServerEntry } from './types.js';
 import type { ClientOptions, InstallResult, StatusResult, UninstallResult } from './types.js';
 import { SERVER_NAME } from './json-config.js';
@@ -108,7 +108,8 @@ export async function installClaudeCode(
   entry: McpServerEntry,
   _opts: ClientOptions = {}
 ): Promise<InstallResult> {
-  if (!(await isOnPath(CLAUDE_BIN))) {
+  const claude = await resolveExecutable(CLAUDE_BIN);
+  if (claude === null) {
     return {
       client: CLIENT_NAME,
       status: 'skipped',
@@ -121,7 +122,7 @@ export async function installClaudeCode(
   const desired = `${entry.command} ${(entry.args ?? []).join(' ')}`.trim();
 
   // Check current state. If `list` returns the same command, no-op.
-  const listing = await runCapture(CLAUDE_BIN, listArgs(), LIST_TIMEOUT_MS);
+  const listing = await runCapture(claude, listArgs(), LIST_TIMEOUT_MS);
   if (listing.exitCode === 0) {
     const current = parseListForEntry(listing.stdout);
     if (current === desired) {
@@ -130,11 +131,11 @@ export async function installClaudeCode(
     if (current !== null) {
       // Existing entry differs — remove it first so `add` lands cleanly.
       // The remove CLI returns 0 even if absent, so this is safe to run.
-      await runCapture(CLAUDE_BIN, removeArgs());
+      await runCapture(claude, removeArgs());
     }
   }
 
-  const add = await runCapture(CLAUDE_BIN, addArgs(entry));
+  const add = await runCapture(claude, addArgs(entry));
   if (add.exitCode !== 0) {
     return {
       client: CLIENT_NAME,
@@ -153,18 +154,19 @@ export async function installClaudeCode(
 }
 
 export async function uninstallClaudeCode(_opts: ClientOptions = {}): Promise<UninstallResult> {
-  if (!(await isOnPath(CLAUDE_BIN))) {
+  const claude = await resolveExecutable(CLAUDE_BIN);
+  if (claude === null) {
     return { client: CLIENT_NAME, status: 'skipped' };
   }
 
   // Check first so we can report a meaningful 'absent' rather than a
   // possibly-noisy CLI error.
-  const listing = await runCapture(CLAUDE_BIN, listArgs(), LIST_TIMEOUT_MS);
+  const listing = await runCapture(claude, listArgs(), LIST_TIMEOUT_MS);
   if (listing.exitCode === 0 && parseListForEntry(listing.stdout) === null) {
     return { client: CLIENT_NAME, status: 'absent' };
   }
 
-  const remove = await runCapture(CLAUDE_BIN, removeArgs());
+  const remove = await runCapture(claude, removeArgs());
   if (remove.exitCode !== 0) {
     return {
       client: CLIENT_NAME,
@@ -179,12 +181,13 @@ export async function uninstallClaudeCode(_opts: ClientOptions = {}): Promise<Un
 }
 
 export async function statusClaudeCode(_opts: ClientOptions = {}): Promise<StatusResult> {
-  if (!(await isOnPath(CLAUDE_BIN))) {
+  const claude = await resolveExecutable(CLAUDE_BIN);
+  if (claude === null) {
     return { client: CLIENT_NAME, status: 'not-detected' };
   }
 
   // `get` checks only this server; `list` health-checks every configured one and takes far longer.
-  const got = await runCapture(CLAUDE_BIN, ['mcp', 'get', SERVER_NAME], LIST_TIMEOUT_MS);
+  const got = await runCapture(claude, ['mcp', 'get', SERVER_NAME], LIST_TIMEOUT_MS);
   const text = `${got.stdout}\n${got.stderr}`;
   if (got.exitCode !== 0) {
     if (/No MCP server (named|found)/i.test(text)) {

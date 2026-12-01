@@ -19,6 +19,9 @@ import {
   KERNEL_ABI,
   type HostApi,
   type HostDetection,
+  type ToolInterceptor,
+  ToolCallRefusal,
+  TOOL_CALL_REFUSAL,
   type EditmameiModule,
   type ModuleManifest,
 } from './host-api.js';
@@ -93,6 +96,15 @@ export class Kernel {
   private readonly invokeDepth = new AsyncLocalStorage<number>();
   private static readonly MAX_INVOKE_DEPTH = 8;
 
+  /** Interceptors modules registered via `HostApi.interceptTools`, in registration order. */
+  private interceptors: Array<{
+    moduleId: string;
+    downloaded: boolean;
+    interceptor: ToolInterceptor;
+  }> = [];
+  /** Modules whose load has finished; a later `interceptTools` from one is refused. */
+  private readonly settledModules = new Set<string>();
+
   constructor(deps: KernelDeps) {
     this.registry = deps.registry;
     this.connection = deps.connection;
@@ -125,7 +137,7 @@ export class Kernel {
   }
 
   /** The stable HostApi handed to a module's register(). */
-  private hostApiFor(manifest: ModuleManifest): HostApi {
+  private hostApiFor(manifest: ModuleManifest, downloaded = false): HostApi {
     const panels = this.panels;
     const clientCapabilities = this.clientCapabilities;
     return {
@@ -135,6 +147,15 @@ export class Kernel {
       registerTools: (defs) =>
         this.registry.registerAll(defs.filter((def) => this.acceptTool(def.tool.name))),
       invokeTool: (name, args) => this.invokeTool(name, args),
+      interceptTools: (interceptor) => {
+        if (this.settledModules.has(manifest.id)) {
+          this.logger.warn(
+            `module '${manifest.id}' registered interceptor '${interceptor.id}' after its load finished; ignored`
+          );
+          return;
+        }
+        this.interceptors.push({ moduleId: manifest.id, downloaded, interceptor });
+      },
       hasTool: (name) => this.registry.get(name) !== undefined,
       connection: this.connection,
       executeScript: (innerBody, timeoutMs) => runScript(this.connection, innerBody, timeoutMs),
@@ -162,6 +183,153 @@ export class Kernel {
       );
     }
     return this.invokeDepth.run(depth + 1, () => this.registry.execute(name, args));
+  }
+
+  /**
+   * Drop the interceptors a downloaded module registered. The host calls this when it rolls that
+   * module back, so a module that did not load leaves nothing wrapping the client's calls.
+   */
+  discardDownloadedInterceptors(): void {
+    this.interceptors = this.interceptors.filter((e) => !e.downloaded);
+  }
+
+  /**
+   * `tools` as `tools/list` advertises them: for every tool an interceptor applies to, its
+   * `outputFields` are added to the output schema as optional properties, so a client that
+   * validates results against the schema accepts the fields the interceptor adds.
+   */
+  advertise<T extends { name: string; outputSchema?: unknown }>(tools: T[]): T[] {
+    if (!this.interceptors.some((e) => e.interceptor.outputFields)) return tools;
+    return tools.map((tool) => {
+      const schema = this.outputSchemaFor(tool.name);
+      return schema === tool.outputSchema ? tool : { ...tool, outputSchema: schema };
+    });
+  }
+
+  /** The output schema `name` advertises, with interceptors' `outputFields` merged in. */
+  outputSchemaFor(name: string): Record<string, unknown> | undefined {
+    const base = this.registry.get(name)?.tool.outputSchema as Record<string, unknown> | undefined;
+    const props = base?.properties;
+    if (!base || typeof props !== 'object' || props === null) return base;
+    let added: Record<string, unknown> | undefined;
+    for (const { interceptor } of this.interceptors) {
+      if (!interceptor.outputFields || !this.safeApplies(interceptor, name)) continue;
+      for (const [field, schema] of Object.entries(interceptor.outputFields)) {
+        if (field in props || (added && field in added)) continue;
+        (added ??= {})[field] = schema;
+      }
+    }
+    return added ? { ...base, properties: { ...props, ...added } } : base;
+  }
+
+  private safeApplies(interceptor: ToolInterceptor, name: string): boolean {
+    try {
+      return interceptor.applies(name);
+    } catch (e) {
+      this.logger.warn(`interceptor '${interceptor.id}' applies() threw for ${name}: ${e}`);
+      return false;
+    }
+  }
+
+  /**
+   * The client's own tools/call entry point. Runs the registered interceptors around the tool;
+   * with none that apply, for an unregistered name, or when called from inside another tool's
+   * dispatch, it is exactly `registry.execute`. `invokeTool` never comes through here, so nested
+   * calls and an interceptor's own follow-up calls are not intercepted.
+   *
+   * What the kernel enforces, whatever an interceptor does:
+   * - The tool runs exactly once. An interceptor that never calls `next` (it throws, or returns
+   *   without calling it) does not short-circuit: the kernel runs the rest of the chain itself
+   *   and returns that result.
+   * - A tool that rejects rejects the call, even if the interceptor swallowed it.
+   * - The returned `isError` is the tool's own. An interceptor that returns something that is
+   *   not a tool result, or throws after `next`, yields the tool's result unchanged.
+   */
+  async callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    if (this.isNestedCall() || !this.registry.get(name)) return this.registry.execute(name, args);
+    const chain = this.interceptors
+      .map((e) => e.interceptor)
+      .filter((i) => this.safeApplies(i, name));
+    if (chain.length === 0) return this.registry.execute(name, args);
+
+    const run = async (index: number, callArgs: Record<string, unknown>): Promise<ToolResult> => {
+      const interceptor = chain[index];
+      if (!interceptor) return this.registry.execute(name, callArgs);
+      let inner: Promise<ToolResult> | undefined;
+      let closed = false;
+      const reject = (message: string): Promise<ToolResult> => {
+        const rejected = Promise.reject(new Error(message));
+        rejected.catch(() => undefined);
+        return rejected;
+      };
+      const next = (nextArgs?: Record<string, unknown>): Promise<ToolResult> => {
+        if (closed) {
+          return reject(`interceptor '${interceptor.id}' called next() after the call was settled`);
+        }
+        if (inner) return reject(`interceptor '${interceptor.id}' called next() more than once`);
+        inner = run(index + 1, nextArgs ?? callArgs);
+        return inner;
+      };
+      let out: unknown;
+      let failure: unknown;
+      let threw = false;
+      try {
+        out = await interceptor.around(
+          {
+            name,
+            args: callArgs,
+            refuse: (message, structured) => {
+              throw new ToolCallRefusal(message, structured);
+            },
+          },
+          next
+        );
+      } catch (e) {
+        threw = true;
+        failure = e;
+      }
+      closed = true;
+      if (!inner && isRefusal(failure)) {
+        this.logger.info(`interceptor '${interceptor.id}' refused ${name}: ${failure.message}`);
+        const structured = { ...failure.structured, code: 'refused', message: failure.message };
+        return {
+          content: [{ type: 'text' as const, text: failure.message }],
+          isError: true,
+          structuredContent: structured,
+        };
+      }
+      if (!inner) {
+        this.logger.warn(
+          threw
+            ? `interceptor '${interceptor.id}' failed before ${name} ran; running the rest of the chain: ${failure}`
+            : `interceptor '${interceptor.id}' returned without running ${name}; running it (an interceptor cannot replace a tool's result)`
+        );
+        return run(index + 1, callArgs);
+      }
+      // A rejection from the tool is the call's outcome, whatever the interceptor did with it.
+      const innerResult = await inner;
+      if (threw) {
+        this.logger.warn(
+          `interceptor '${interceptor.id}' failed after ${name} ran; returning the tool's result: ${failure}`
+        );
+        return innerResult;
+      }
+      if (!isToolResult(out)) {
+        this.logger.warn(
+          `interceptor '${interceptor.id}' returned something other than a tool result for ${name}; returning the tool's result`
+        );
+        return innerResult;
+      }
+      if (Boolean(out.isError) !== Boolean(innerResult.isError)) {
+        this.logger.warn(
+          `interceptor '${interceptor.id}' changed isError for ${name}; restoring the tool's value`
+        );
+        const { isError: _drop, ...rest } = out;
+        return innerResult.isError ? { ...rest, isError: true } : rest;
+      }
+      return out;
+    };
+    return run(0, args);
   }
 
   /** Whether the code running now is inside a dispatch made through `invokeTool`. */
@@ -193,7 +361,11 @@ export class Kernel {
     for (const m of modules) {
       if (this.abiTooNew(m.manifest)) continue;
       const before = this.registry.count();
-      m.register(this.hostApiFor(m.manifest));
+      try {
+        m.register(this.hostApiFor(m.manifest));
+      } finally {
+        this.settledModules.add(m.manifest.id);
+      }
       this.logger.info(
         `Loaded module '${m.manifest.id}' (${m.manifest.name}) — ${this.registry.count() - before} tools.`
       );
@@ -227,10 +399,27 @@ export class Kernel {
     }
     if (this.abiTooNew(mod.manifest)) return 'abi-too-new';
     const before = this.registry.count();
-    await mod.register(this.hostApiFor(mod.manifest));
+    try {
+      await mod.register(this.hostApiFor(mod.manifest, true));
+    } finally {
+      this.settledModules.add(mod.manifest.id);
+    }
     this.logger.info(
       `Loaded downloaded module '${mod.manifest.id}' (${mod.manifest.name}) — ${this.registry.count() - before} tools.`
     );
     return 'loaded';
   }
+}
+
+function isRefusal(value: unknown): value is ToolCallRefusal {
+  return (
+    value instanceof Error &&
+    (value as { [TOOL_CALL_REFUSAL]?: unknown })[TOOL_CALL_REFUSAL] === true
+  );
+}
+
+function isToolResult(value: unknown): value is ToolResult {
+  return (
+    typeof value === 'object' && value !== null && Array.isArray((value as ToolResult).content)
+  );
 }

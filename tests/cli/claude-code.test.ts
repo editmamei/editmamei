@@ -67,7 +67,8 @@ describe('Claude Code adapter (mocked shell)', () => {
     runCaptureHandler = async () => ({ exitCode: 0, stdout: '', stderr: '' });
 
     vi.doMock('@editmamei/cli/clients/shell.ts', () => ({
-      isOnPath: (cmd: string) => onPathHandler(cmd),
+      resolveExecutable: async (cmd: string) =>
+        (await onPathHandler(cmd)) ? `/opt/claude/bin/${cmd}` : null,
       runCapture: (cmd: string, args: string[]) => runCaptureHandler(cmd, args),
     }));
   });
@@ -103,6 +104,8 @@ describe('Claude Code adapter (mocked shell)', () => {
     // Only the `list` call should have been made — no `add`.
     expect(calls.length).toBe(1);
     expect(calls[0].args[1]).toBe('list');
+    // The resolved absolute path is spawned, never the bare name.
+    expect(calls[0].cmd).toBe('/opt/claude/bin/claude');
   });
 
   it('install: removes-then-adds when an existing different entry is registered', async () => {

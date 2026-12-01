@@ -69,6 +69,57 @@ export interface HostDetection {
   readonly ceModelsDir: string;
 }
 
+/** One top-level tool call as an interceptor sees it. */
+export interface InterceptedCall {
+  name: string;
+  args: Record<string, unknown>;
+  /** Refuse the call before it runs: throws a `ToolCallRefusal`. Never returns. */
+  refuse(message: string, structured?: Record<string, unknown>): never;
+}
+
+/** Marks a refusal so one thrown from a module's own copy of this class is still recognized. */
+export const TOOL_CALL_REFUSAL = Symbol.for('editmamei.toolCallRefusal');
+
+/**
+ * Thrown by an interceptor BEFORE it calls `next` to refuse the call: the kernel returns an error
+ * result carrying `message` (structuredContent `{ code: 'refused', message, ...structured }`)
+ * without running the tool or the rest of the chain. Thrown after `next`, or anywhere else, it
+ * is an ordinary failure and the tool's result stands.
+ */
+export class ToolCallRefusal extends Error {
+  readonly [TOOL_CALL_REFUSAL] = true;
+  constructor(
+    message: string,
+    readonly structured?: Record<string, unknown>
+  ) {
+    super(message);
+    this.name = 'ToolCallRefusal';
+  }
+}
+
+/**
+ * A call-time hook around a client's own tool calls (see `HostApi.interceptTools`).
+ */
+export interface ToolInterceptor {
+  /** Stable id, used in log lines. */
+  id: string;
+  /** Whether this interceptor wraps `toolName`. Evaluated on every top-level call. */
+  applies(toolName: string): boolean;
+  /**
+   * Extra result fields this interceptor adds, as JSON Schema per field name. They are added as
+   * optional properties to the advertised output schema of every registered tool it applies to.
+   */
+  outputFields?: Record<string, Record<string, unknown>>;
+  /**
+   * Wrap one call. Run code before, call `next` (once, optionally with changed args) to run the
+   * rest of the chain and the tool, then return its result or an augmented copy.
+   */
+  around(
+    call: InterceptedCall,
+    next: (args?: Record<string, unknown>) => Promise<ToolResult>
+  ): Promise<ToolResult>;
+}
+
 export interface HostApi {
   /** The ABI this kernel implements (≥ a module's manifest `abi`). */
   readonly abi: number;
@@ -96,6 +147,35 @@ export interface HostApi {
    * kernel bump promises it outright.
    */
   hasTool?(name: string): boolean;
+
+  /**
+   * Wrap the client's own tool calls. Additive-optional like `hasTool?` (does not raise
+   * `KERNEL_ABI`): a module checks for it and skips the feature on an older host. Call it from
+   * `register()`; a call after the module's load has finished is ignored, and the host drops a
+   * downloaded module's interceptors if it rolls that module back.
+   *
+   * - Runs only for TOP-LEVEL calls of registered tools, the client's tools/call. Calls made
+   *   inside a tool (`invokeTool` from any module, a sequence's steps, an interceptor's own
+   *   follow-up `invokeTool` calls) are never intercepted.
+   * - Interceptors chain in registration order: the first registered is outermost, and each
+   *   sees the result of the ones after it.
+   * - A refusal: `call.refuse(message, structured?)` (or throwing a `ToolCallRefusal`) before
+   *   `next` returns an error result (isError, the message as text, structuredContent
+   *   `{ code: 'refused', message, ...structured }`) without running the tool or the rest of the
+   *   chain, and logs one info line. After `next` it is an ordinary failure.
+   * - Otherwise, what the kernel guarantees: the tool runs exactly once; an interceptor that never calls
+   *   `next` (throws, or returns without calling it) cannot replace the result, the kernel runs
+   *   the rest of the chain itself; a tool that rejects rejects the call; the returned `isError`
+   *   is the tool's own; an interceptor that throws after `next`, or returns something that is
+   *   not a tool result, yields the tool's result unchanged. Each case is logged. A second
+   *   `next()` call rejects.
+   * - Budget: the tool's own time budget applies to the inner tool only. The interceptor runs
+   *   inside the same client call, but its own work and any follow-up `invokeTool` calls are
+   *   outside that deadline; each follow-up gets its own tool budget.
+   * - Known limitation: when a tool asks the person for approval and the client answers on a
+   *   retry (2026-07-28 input_required), the interceptors run again on the retry.
+   */
+  interceptTools?(interceptor: ToolInterceptor): void;
 
   /** The live Photoshop connection (Windows COM / macOS AppleScript). */
   readonly connection: PhotoshopConnection;

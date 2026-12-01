@@ -10,13 +10,44 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [1.11.6] — 2026-11-30
+
+### Changed
+
+- **Closing a Photoshop document with save no longer writes over your original by accident.** A
+  save on close is refused when the file it would replace was not written in this session and the
+  document has unsaved changes, unless the user asked to replace the original.
+  - `ps_close_document` takes `overwrite: true` for that case; the refusal names the other ways
+    out (save a copy or export first, or close without saving).
+
 ### Fixed
 
+- **Color Range adds to, subtracts from and intersects the selection, and the Magic Wand and Color Range work with
+  an adjustment layer selected.** Both sample the nearest visible pixel layer instead, and a
+  failed or empty run keeps the selection you had.
+  - `ps_select` reports an empty selection as empty.
+- **Photo Filter presets apply their own color.** Every preset used to apply the default warming
+  color; each one now sends its color, and a call without a color uses Warming (85).
 - **GIMP exports, flattens and exact histograms of photos without masked edits are back to their
   earlier speed.** 1.11.5's one-at-a-time render now runs only when a filter is masked, where it is
   faster; otherwise GIMP renders the photo itself, as before 1.11.5.
   - Five unmasked adjustments on a 12 MP photo render in 2.4 s instead of 3.2 s on one CPU core.
   - Region previews still render one filter at a time.
+- **A `settings.json` that starts with a byte-order mark loads normally.** Some Windows editors and
+  PowerShell 5 add one when saving as UTF-8.
+
+### Security
+
+- **A damaged `settings.json` keeps your off switches off.** If the file can't be read, usage
+  data, previews sent to the AI, scripts and Actions, Adobe generative credits and the update check
+  all stay off until it is fixed, and the file is left as it is.
+  - A value that isn't `true` or `false` (such as `"false"` in quotes) reads as off.
+- **Tighter checks on files and programs Editmamei runs.**
+  - Client programs for `editmamei install` are found only through `PATH`, never the current
+    folder.
+  - Temporary working copies are the only documents closed during cleanup.
+  - GIMP paths refuse Windows stream and device names.
+  - License and module requests no longer follow redirects.
 
 ## [1.11.5] — 2026-11-26
 

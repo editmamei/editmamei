@@ -128,9 +128,6 @@ describe.skipIf(!bundlesBuilt)('CE bundle composition', () => {
     for (const file of PRO_TOOL_FILES) {
       expect(existsSync(join(CE_DIST, file)), `${file} must be pruned from CE`).toBe(false);
     }
-    // The whole templates/ dir is Pro-only support (signature DSL, lint, doctrine)
-    // imported only by template-tools-pro — it must not ship in CE.
-    expect(existsSync(join(CE_DIST, 'templates')), 'templates/ must be pruned from CE').toBe(false);
   });
 
   // ===========================================================================
@@ -274,8 +271,7 @@ describe.skipIf(!bundlesBuilt)('Pro bundle composition', () => {
   });
 
   it('Pro tool names appear in their respective Pro implementation files', () => {
-    // The whole template surface is Pro, so
-    // template-tools-pro.js carries all 7 template tools. layer-transform and
+    // layer-transform and
     // retouch became community-tier — their files are no longer *-pro.js and
     // ship in both editions, so they're not asserted here.
     const expectedInFile: Record<string, string[]> = {
@@ -283,15 +279,6 @@ describe.skipIf(!bundlesBuilt)('Pro bundle composition', () => {
       // moved to community selection-tools.ts); camera-raw-tools-pro.js now ships as a
       // Pro file (apply_camera_raw promoted to pro).
       'tools/camera-raw-tools-pro.js': ['ps_apply_camera_raw'],
-      'tools/template-tools-pro.js': [
-        'ps_template_create_evidence',
-        'ps_template_save',
-        'ps_template_delete',
-        'ps_template_list',
-        'ps_template_apply',
-        'ps_template_verify',
-        'ps_template_recall',
-      ],
       'tools/action-tools-pro.js': ['ps_list_actions', 'ps_play_action', 'ps_execute_script'],
     };
     for (const [file, names] of Object.entries(expectedInFile)) {
@@ -339,14 +326,10 @@ describe.skipIf(!bundlesBuilt)('Bundle parity diagnostics', () => {
     // CE adds nothing Pro lacks.
     expect(onlyInCe).toEqual([]);
     // Every file Pro has and CE doesn't is a pruned Pro path: the Pro module dir,
-    // a Pro tool file, or the Pro-only templates/ support dir.
+    // or a Pro tool file.
     const unexpected = onlyInPro.filter((f) => {
       const norm = f.replace(/\\/g, '/');
-      return !(
-        norm.startsWith('modules/pro/') ||
-        norm.startsWith('templates/') ||
-        /tools\/[a-z-]+-pro\.js$/.test(norm)
-      );
+      return !(norm.startsWith('modules/pro/') || /tools\/[a-z-]+-pro\.js$/.test(norm));
     });
     expect(unexpected, `unexpected Pro-only files (not the pruned Pro surface)`).toEqual([]);
   });

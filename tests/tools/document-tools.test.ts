@@ -6,7 +6,11 @@ import { createDocumentTools } from '@editmamei/tools/document-tools.ts';
 import { makeConnection, FakePhotoshopConnection } from '../fixtures/fake-connection.ts';
 import { assertToolShape, callTool, indexTools, textOf } from '../fixtures/tool-helpers.ts';
 import { makeSnippetClient, FakeSnippetClient } from '../fixtures/fake-snippet-client.ts';
-import { resetOutputPathsForTests, setPathPlatformForTests } from '@editmamei/utils/local-path.ts';
+import {
+  recordOutputPath,
+  resetOutputPathsForTests,
+  setPathPlatformForTests,
+} from '@editmamei/utils/local-path.ts';
 import { getToolTimeoutMs } from '@editmamei/utils/operation-timeouts.ts';
 
 // Written with Windows paths: apply Windows path rules on every runner.
@@ -205,6 +209,109 @@ describe('createDocumentTools', () => {
 
     await callTool(tools, 'ps_close_document', { save: false });
     expect(snippetClient.lastBuild().params.save).toBe(false);
+  });
+
+  describe('close_document save=true and the no-overwrite rule', () => {
+    let dir: string;
+    let original: string;
+
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'em-close-'));
+      original = join(dir, 'original.jpg');
+      writeFileSync(original, 'the user original');
+    });
+    afterEach(() => {
+      resetOutputPathsForTests();
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    function listing(docs: Array<Record<string, unknown>>) {
+      return makeConnection({
+        resultFor: (script: string) =>
+          script.includes('"__snippet":"listDocuments"')
+            ? { count: docs.length, documents: docs }
+            : { closed: true, closedName: 'x' },
+      });
+    }
+    const doc = (over: Record<string, unknown>) => ({
+      index: 0,
+      id: 7,
+      name: 'original.jpg',
+      path: original,
+      saved: false,
+      active: true,
+      width_px: 10,
+      height_px: 10,
+      ...over,
+    });
+
+    it('refuses to save over a file this session did not write when there are unsaved changes', async () => {
+      const sc = makeSnippetClient();
+      const tools = createDocumentTools(listing([doc({})]).asConnection(), sc);
+      const res = await callTool(tools, 'ps_close_document', { save: true });
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toContain('was not written in this session');
+      expect(sc.allBuilds().map((b) => b.name)).toEqual(['listDocuments']);
+    });
+
+    it('closes the checked document by id once the file was written this session', async () => {
+      recordOutputPath(original);
+      const sc = makeSnippetClient();
+      const tools = createDocumentTools(listing([doc({})]).asConnection(), sc);
+      const res = await callTool(tools, 'ps_close_document', { save: true });
+      expect(res.isError).toBeFalsy();
+      expect(sc.lastBuild()).toEqual({ name: 'closeDocument', params: { save: true, id: 7 } });
+    });
+
+    it('allows it with overwrite: true, without reading the listing', async () => {
+      const sc = makeSnippetClient();
+      const tools = createDocumentTools(listing([doc({})]).asConnection(), sc);
+      const res = await callTool(tools, 'ps_close_document', { save: true, overwrite: true });
+      expect(res.isError).toBeFalsy();
+      expect(sc.allBuilds().map((b) => b.name)).toEqual(['closeDocument']);
+    });
+
+    it('allows it when nothing would be written over (no changes, or no file yet)', async () => {
+      for (const d of [doc({ saved: true }), doc({ path: null })]) {
+        const sc = makeSnippetClient();
+        const tools = createDocumentTools(listing([d]).asConnection(), sc);
+        const res = await callTool(tools, 'ps_close_document', { save: true });
+        expect(res.isError).toBeFalsy();
+        expect(sc.lastBuild().name).toBe('closeDocument');
+      }
+    });
+
+    it('checks the named document, not the active one', async () => {
+      const sc = makeSnippetClient();
+      const docs = [
+        doc({ id: 1, name: 'scratch.psd', path: null, active: true }),
+        doc({ id: 2, active: false }),
+      ];
+      const tools = createDocumentTools(listing(docs).asConnection(), sc);
+      const res = await callTool(tools, 'ps_close_document', { save: true, name: 'original.jpg' });
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toContain(original);
+    });
+
+    it('refuses when documents are open but none reads as active, with no target given', async () => {
+      const sc = makeSnippetClient();
+      const tools = createDocumentTools(listing([doc({ active: false })]).asConnection(), sc);
+      const res = await callTool(tools, 'ps_close_document', { save: true });
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toContain("Couldn't tell which document is active");
+      expect(sc.allBuilds().map((b) => b.name)).toEqual(['listDocuments']);
+    });
+
+    it('leaves an ambiguous name to the close, which refuses to guess', async () => {
+      const sc = makeSnippetClient();
+      const docs = [doc({ id: 1 }), doc({ id: 2, active: false })];
+      const tools = createDocumentTools(listing(docs).asConnection(), sc);
+      await callTool(tools, 'ps_close_document', { save: true, name: 'original.jpg' });
+      expect(sc.lastBuild()).toEqual({
+        name: 'closeDocument',
+        params: { save: true, name: 'original.jpg' },
+      });
+    });
   });
 
   it('returns an error result when the connection throws', async () => {

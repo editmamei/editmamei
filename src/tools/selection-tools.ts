@@ -1319,6 +1319,13 @@ async function layerMask(
 
 // ---------- Helpers ----------
 
+// True when a selection snippet's own selection_info says the selection is
+// empty (the op ran but matched nothing).
+function noSelectionResult(result: unknown): boolean {
+  const info = (result as { selection_info?: { has_selection?: unknown } } | null)?.selection_info;
+  return info?.has_selection === false;
+}
+
 export function normalizeSelectionType(raw: unknown): 'replace' | 'add' | 'subtract' | 'intersect' {
   const v = raw === undefined ? 'replace' : String(raw);
   return (SELECTION_TYPE_ENUM as readonly string[]).includes(v)
@@ -1646,7 +1653,9 @@ async function selectColorPreset(
       content: [
         {
           type: 'text' as const,
-          text: `Selected ${label} (${selectionType})`,
+          text: noSelectionResult(result)
+            ? `${label} (${selectionType}) matched no pixels; the selection is empty.`
+            : `Selected ${label} (${selectionType})`,
         },
       ],
       structuredContent: result as Record<string, unknown>,
@@ -1744,10 +1753,13 @@ async function selectLuminanceRange(
       if (args.upper_limit !== undefined) params.upperLimit = args.upper_limit as number;
       return params;
     },
-    successText: (_result, args) => {
+    successText: (result, args) => {
       const luminance = args.luminance as string;
       const fuzziness = (args.fuzziness as number) ?? 40;
       const selectionType = normalizeSelectionType(args.selection_type);
+      if (noSelectionResult(result)) {
+        return `Luminance range ${luminance} ±${fuzziness} (${selectionType}) matched no pixels; the selection is empty.`;
+      }
       return `Luminance range selected: ${luminance} ±${fuzziness} (${selectionType})`;
     },
   });
@@ -1802,12 +1814,15 @@ async function selectColorRange(
       fuzziness: (args.fuzziness as number) ?? 40,
       selectionType: normalizeSelectionType(args.selection_type),
     }),
-    successText: (_result, args) => {
+    successText: (result, args) => {
       const red = args.red as number;
       const green = args.green as number;
       const blue = args.blue as number;
       const fuzziness = (args.fuzziness as number) ?? 40;
       const selectionType = normalizeSelectionType(args.selection_type);
+      if (noSelectionResult(result)) {
+        return `Color range RGB(${red},${green},${blue}) ±${fuzziness} (${selectionType}) matched no pixels; the selection is empty.`;
+      }
       return `Color range selected: RGB(${red},${green},${blue}) ±${fuzziness} (${selectionType})`;
     },
   });
@@ -1844,7 +1859,7 @@ async function magicWand(
       content: [
         {
           type: 'text' as const,
-          text: `Magic wand @ (${x},${y}) tol=${tolerance} (${selectionType})${pt.note}`,
+          text: `Magic wand @ (${x},${y}) tol=${tolerance} (${selectionType})${pt.note}${noSelectionResult(result) ? ' — selected nothing; the selection is empty.' : ''}`,
         },
       ],
       structuredContent: result,

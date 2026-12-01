@@ -14,7 +14,13 @@ import { isLicenseKeyFormat, LICENSE_KEY_EXAMPLE } from './key-format.js';
 
 export type FetchLike = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body: string;
+    signal?: AbortSignal;
+    redirect?: 'error';
+  }
 ) => Promise<{
   ok: boolean;
   status: number;
@@ -298,6 +304,8 @@ export class PolarLicenseClient {
         headers: { 'content-type': 'application/json', 'user-agent': USER_AGENT },
         body: JSON.stringify(body),
         signal,
+        // Never follow a redirect: it would re-send the license key in the body to the new host.
+        redirect: 'error',
       });
     } catch (err) {
       throw new PolarLicenseError(

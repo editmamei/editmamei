@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runConfig } from '@editmamei/cli/config.ts';
@@ -95,6 +95,14 @@ describe('telemetry.features', () => {
 });
 
 describe('config set', () => {
+  it('refuses to save over a settings file it cannot read, and leaves the file as it is', async () => {
+    const damaged = '{ "telemetry": { "usage": false, } }';
+    await writeFile(settingsPath({ dir }), damaged, 'utf8');
+    expect(() => runConfig(['set', 'update_check', 'false'], io())).toThrow(/unreadable/);
+    expect(err.join('')).toContain("can't be read");
+    expect(await readFile(settingsPath({ dir }), 'utf8')).toBe(damaged);
+  });
+
   it('flips a boolean and persists it', () => {
     runConfig(['set', 'telemetry.usage', 'false'], io());
     expect(loadSettings({ dir }).settings.telemetry.usage).toBe(false);

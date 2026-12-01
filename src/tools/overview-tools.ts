@@ -159,13 +159,6 @@ schemas in this session, consult \`tools/list\`.
   add_layer / set_blend_mode).
 - **Verification** — see below; this is the most underused part of
   the surface.
-- **Templates** — when template tools are present in \`tools/list\`,
-  they apply reproducible aesthetic recipes. A template binds
-  OUTCOMES, not steps: assess the target photo first, re-derive every
-  value and geometry from THIS image, skip steps whose objective the
-  source already meets, and re-check the recipe's exit criteria before
-  declaring done. Read the inventory for the apply / list tool names;
-  authoring is a separate workflow with its own tools.
 
 ## The verification primitives — use these, not your spatial intuition
 

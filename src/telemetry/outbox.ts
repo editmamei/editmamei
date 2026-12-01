@@ -139,7 +139,6 @@ export interface PersistedSessionState {
   result_bytes?: number;
   recipe_calls?: number;
   module_update?: 'none' | 'updated' | 'failed';
-  templates_saved?: number;
   action_sets?: number;
 }
 

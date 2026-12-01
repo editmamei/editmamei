@@ -415,11 +415,17 @@ function getSelectionInfo() {
   probeRef.putProperty(app.charIDToTypeID('Prpr'), app.charIDToTypeID('fsel'));
   probeRef.putEnumerated(app.charIDToTypeID('Dcmn'), app.charIDToTypeID('Ordn'), app.charIDToTypeID('Trgt'));
   if (!app.executeActionGet(probeRef).hasKey(app.charIDToTypeID('fsel'))) {
+    restoreCompositeChannel(doc);
     return { has_selection: false };
   }
 
-  // Safe now — selection exists, bounds won't throw.
+  // Safe now — selection exists, bounds won't throw. Zero-area bounds mean the
+  // selection is empty (an op that matched nothing can leave an empty fsel).
   var b = doc.selection.bounds;
+  if (b[2].as('px') - b[0].as('px') <= 0 || b[3].as('px') - b[1].as('px') <= 0) {
+    restoreCompositeChannel(doc);
+    return { has_selection: false, empty_selection: true };
+  }
   var L = b[0].as('px'), T = b[1].as('px'), R = b[2].as('px'), Bot = b[3].as('px');
   var canvasW = doc.width.as('px');
   var canvasH = doc.height.as('px');
@@ -442,6 +448,9 @@ function getSelectionInfo() {
       else if (i >= 1) partialSel += c;
       if (i > 0) anySel += c;
       weightedSum += c * (i / 255);
+    }
+    if (anySel === 0) {
+      return { has_selection: false, empty_selection: true };
     }
     var pixelCount = Math.round(weightedSum);
     var canvasArea = canvasW * canvasH;
@@ -509,11 +518,86 @@ function saveSelectionToTempChannel(doc) {
   return ch;
 }
 
+// Pixel samplers (color range, magic wand) read the ACTIVE layer. An
+// adjustment / fill / text layer has no pixels of its own, so the wand floods
+// the canvas and color range matches nothing. Switch to the nearest visible
+// pixel layer (below the active one first, then from the top) for the run and
+// hand back the layer to restore. Returns null when no switch is needed or
+// possible.
+function beginPixelSampling(doc) {
+  var prev = null;
+  var prevVisible = true;
+  try {
+    prev = doc.activeLayer;
+    try { prevVisible = prev.visible; } catch (eVis) {}
+    var prevKind = __kindOf(prev);
+    if (prev.typename === 'ArtLayer' && (prevKind === LayerKind.NORMAL || prevKind === LayerKind.SMARTOBJECT)) return null;
+    var flat = [];
+    (function walk(layers) {
+      for (var i = 0; i < layers.length; i++) {
+        var l = layers[i];
+        if (l.typename === 'LayerSet') { walk(l.layers); }
+        else { flat.push(l); }
+      }
+    })(doc.layers);
+    var from = 0;
+    for (var j = 0; j < flat.length; j++) {
+      if (flat[j].id === prev.id) { from = j + 1; break; }
+    }
+    var order = flat.slice(from).concat(flat.slice(0, from));
+    var pick = null;
+    for (var k = 0; k < order.length; k++) {
+      var c = order[k];
+      var ck = __kindOf(c);
+      if ((ck === LayerKind.NORMAL || ck === LayerKind.SMARTOBJECT) && c.visible) { pick = c; break; }
+    }
+    if (!pick) return null;
+    doc.activeLayer = pick;
+    return { layer: prev, visible: prevVisible };
+  } catch (eSamp) {
+    // Selecting a hidden layer makes it visible, so put visibility back too.
+    try { if (prev) { doc.activeLayer = prev; prev.visible = prevVisible; } } catch (e2) {}
+    return null;
+  }
+}
+
+function endPixelSampling(doc, prev) {
+  if (prev) {
+    try { doc.activeLayer = prev.layer; } catch (e) {}
+    try { prev.layer.visible = prev.visible; } catch (e2) {}
+  }
+}
+
+// Color Range only searches INSIDE an existing selection, so clear it before
+// running (the original was stashed by saveSelectionToTempChannel).
+function clearSelectionForRange(doc) {
+  try { doc.selection.deselect(); } catch (e) {}
+}
+
+// Failure path of a range/wand op: put the stashed selection back instead of
+// dropping it, then clean up.
+function abortRangeSelection(doc, stash) {
+  if (stash) {
+    try { doc.selection.load(stash, SelectionType.REPLACE); } catch (e) {}
+    try { stash.remove(); } catch (e) {}
+  }
+  restoreCompositeChannel(doc);
+}
+
 function combineWithSavedSelection(doc, savedChannel, selection_type) {
   // savedChannel is the channel storing the original selection (or null).
   // The "current" PS selection is the newly-made one we want to combine with it.
   if (selection_type === 'replace' || !savedChannel) {
     if (savedChannel) { try { savedChannel.remove(); } catch (e) {} }
+    return;
+  }
+  // The new op matched nothing: there is no selection to stash. Keep the
+  // original for add/subtract; intersect with nothing is empty.
+  if (!hasActiveSelection(doc)) {
+    if (selection_type !== 'intersect') {
+      try { doc.selection.load(savedChannel, SelectionType.REPLACE); } catch (e) {}
+    }
+    try { savedChannel.remove(); } catch (e) {}
     return;
   }
   // Stash the new (current) selection so we can restore the original first.

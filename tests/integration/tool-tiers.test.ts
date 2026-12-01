@@ -7,7 +7,7 @@ import { TOOL_TIERS, isToolAllowedInEdition, tierOf } from '@editmamei/core/tool
 import { TOOL_GROUPS } from '@editmamei/core/tool-groups.ts';
 import type { GimpInstall } from '@editmamei/backends/gimp/detect.ts';
 import { useSessionLogSandbox } from '../fixtures/session-log-sandbox.ts';
-import { MODULE_ONLY_GIMP_TOOLS } from '../helpers/module-only-tools.ts';
+import { MODULE_ONLY_GIMP_TOOLS, MODULE_PENDING_TOOLS } from '../helpers/module-only-tools.ts';
 
 /**
  * Registers BOTH the ps_* and gimp_* surfaces for the universe-enumeration
@@ -70,6 +70,16 @@ const TRANSITION_ORPHANS = new Set([
   'ps_warp_layer_along',
   'ps_warp_layer_region',
   'ps_warp_layer_to',
+  // Removed tools, kept as tier-'none' rows for one release.
+  'ps_template_create_evidence',
+  'ps_template_save',
+  'ps_template_list',
+  'ps_template_apply',
+  'ps_template_verify',
+  'ps_template_recall',
+  'ps_template_delete',
+  'gimp_look',
+  'gimp_preset_look',
 ]);
 
 /**
@@ -117,7 +127,10 @@ describe('TOOL_TIERS classification table', () => {
         await server.loadModules();
         const registered = new Set(server.toolRegistry.list().map((t) => t.name));
         const orphans = Object.keys(saved).filter(
-          (name) => !registered.has(name) && !TRANSITION_ORPHANS.has(name)
+          (name) =>
+            !registered.has(name) &&
+            !TRANSITION_ORPHANS.has(name) &&
+            !MODULE_PENDING_TOOLS.has(name)
         );
         expect(orphans, `Orphan TOOL_TIERS entries: ${orphans.join(', ')}`).toEqual([]);
       } finally {
@@ -166,6 +179,13 @@ describe('TOOL_TIERS classification table', () => {
     } finally {
       for (const name of Object.keys(TOOL_TIERS)) delete TOOL_TIERS[name];
       Object.assign(TOOL_TIERS, saved);
+    }
+  });
+
+  it('every pending-module tool has dev-tier and group rows', () => {
+    for (const name of MODULE_PENDING_TOOLS) {
+      expect(TOOL_TIERS[name], `${name} tier`).toBe('dev');
+      expect(TOOL_GROUPS[name], `${name} group`).toBe('mindsets');
     }
   });
 

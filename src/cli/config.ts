@@ -14,6 +14,7 @@ import {
   loadSettings,
   saveSettings,
   setFeatureDetails,
+  settingsPath,
   type Settings,
   type LoadSettingsOptions,
 } from '../core/settings.js';
@@ -209,7 +210,16 @@ export function runConfig(args: string[], io: ConfigIo & LoadSettingsOptions = {
       err(`Invalid value for ${key}: ${e instanceof Error ? e.message : String(e)}\n`);
       throw new Error('config set: bad value', { cause: e });
     }
-    const { settings } = loadSettings(io);
+    const { settings, degraded } = loadSettings(io);
+    if (degraded) {
+      // Saving now would replace the user's file, and every setting in it, with stand-ins.
+      err(
+        `${settingsPath(io)} can't be read or saved, so it was left as it is. If it exists, fix ` +
+          'it (it must be valid JSON) or delete it to start over; if not, check that its folder ' +
+          'can be written. Then run this again.\n'
+      );
+      throw new Error('config set: settings file unreadable');
+    }
     spec.set(settings, coerced);
     saveSettings(settings, io);
     out(`${key} = ${String(coerced ?? 'null')}\n`);

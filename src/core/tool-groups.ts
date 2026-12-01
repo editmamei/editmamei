@@ -45,8 +45,8 @@ export type ToolGroup =
   | 'type'
   | 'perception'
   | 'face'
-  | 'templates'
-  | 'automation';
+  | 'automation'
+  | 'mindsets';
 
 export interface GroupInfo {
   /** Stable id (matches the `ToolGroup` literal). */
@@ -140,16 +140,16 @@ export const GROUPS: Record<ToolGroup, GroupInfo> = {
     purpose:
       'Face-landmark perception and mesh-aimed feature selection / contour strokes. Pro in shipped builds.',
   },
-  templates: {
-    id: 'templates',
-    label: 'Templates (Pro)',
-    purpose: 'Save, recall, apply, and verify reproducible aesthetic recipes (Pro).',
-  },
   automation: {
     id: 'automation',
     label: 'Automation',
     purpose:
       'Run several tool calls in one round trip (community), plus batch files, recorded Actions, and the ExtendScript escape hatch (Pro).',
+  },
+  mindsets: {
+    id: 'mindsets',
+    label: 'Mindsets',
+    purpose: 'Tools a downloaded module registers. Dev tier: not part of a shipped edition.',
   },
 };
 
@@ -277,14 +277,17 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   ps_select_face_feature: 'face',
   ps_stroke_face_contour: 'face',
 
-  // templates (Pro)
-  ps_template_create_evidence: 'templates',
-  ps_template_save: 'templates',
-  ps_template_list: 'templates',
-  ps_template_apply: 'templates',
-  ps_template_verify: 'templates',
-  ps_template_recall: 'templates',
-  ps_template_delete: 'templates',
+  // Transition rows, delete next release (see tool-tiers.ts). Never registered:
+  // the tier is 'none'.
+  ps_template_create_evidence: 'automation',
+  ps_template_save: 'automation',
+  ps_template_list: 'automation',
+  ps_template_apply: 'automation',
+  ps_template_verify: 'automation',
+  ps_template_recall: 'automation',
+  ps_template_delete: 'automation',
+  gimp_look: 'automation',
+  gimp_preset_look: 'automation',
 
   // automation — ps_sequence is community; the rest are pro (see tool-tiers.ts)
   ps_sequence: 'automation',
@@ -332,11 +335,17 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   gimp_match_layer: 'layers',
   gimp_retouch: 'layers',
   gimp_fill: 'layers',
-  gimp_look: 'templates',
-  gimp_preset_look: 'templates',
   gimp_batch: 'automation',
   gimp_develop_raw: 'filter',
   gimp_mark_up: 'verify',
+
+  // mindsets (registered by a downloaded module)
+  ps_plan_edit: 'mindsets',
+  ps_edit_photo_set: 'mindsets',
+  ps_my_mindset: 'mindsets',
+  gimp_plan_edit: 'mindsets',
+  gimp_edit_photo_set: 'mindsets',
+  gimp_my_mindset: 'mindsets',
 };
 
 /**
