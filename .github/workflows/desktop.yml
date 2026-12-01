@@ -88,7 +88,7 @@ jobs:
       matrix:
         include:
           - name: macos-arm64
-            os: macos-14
+            os: macos-15
             target: darwin-arm64
             installer: desktop/src-tauri/target/release/bundle/dmg/*.dmg
           - name: macos-x64

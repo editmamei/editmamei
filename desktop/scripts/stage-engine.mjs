@@ -8,7 +8,7 @@
 // the launcher and the production dependencies are built here.
 // --node-version overrides the pinned Node release below.
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -178,6 +178,42 @@ cpSync(
   join(tauri, 'target', 'release', 'editmamei-engine' + exe),
   join(resources, 'editmamei-engine' + exe)
 );
+
+// 5. macOS: the app's own signature fails while any program nested in the bundle is unsigned, so every Mach-O file
+// that is not already validly signed (Node's official binary is) gets an ad-hoc signature here.
+const MACHO_MAGIC = new Set([0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe, 0xcafebabe, 0xbebafeca]);
+function isMachO(p) {
+  let fd;
+  try {
+    fd = openSync(p, 'r');
+    const head = Buffer.alloc(4);
+    return readSync(fd, head, 0, 4, 0) === 4 && MACHO_MAGIC.has(head.readUInt32BE(0));
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+function machOFiles(dir, found = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, entry.name);
+    if (entry.isSymbolicLink()) continue;
+    if (entry.isDirectory()) machOFiles(p, found);
+    else if (entry.isFile() && isMachO(p)) found.push(p);
+  }
+  return found;
+}
+if (TARGETS[target].platform === 'darwin' && process.platform === 'darwin') {
+  const files = [join(resources, 'editmamei-engine'), ...machOFiles(out)];
+  let signed = 0;
+  for (const f of files) {
+    const verified = spawnSync('codesign', ['--verify', '--strict', f], { stdio: 'ignore' }).status === 0;
+    if (verified) continue;
+    run('codesign', ['--force', '--sign', '-', f], resources);
+    signed++;
+  }
+  console.log(`ad-hoc signed ${signed} of ${files.length} Mach-O files in the bundle's resources`);
+}
 
 console.log('\nstaged engine size breakdown:');
 for (const [name, p] of [
