@@ -37,6 +37,7 @@ import { installCursor } from './clients/cursor.js';
 import { installClaudeCode } from './clients/claude-code.js';
 import { installCodex } from './clients/codex.js';
 import { detectDownloadsDir } from './downloads-dir.js';
+import { clientDeps, recordPreviousEntries, type RestoreClient } from './desktop-restore.js';
 import type {
   ClientOptions,
   InstallClientOptions,
@@ -273,6 +274,31 @@ export async function runInstall(opts: InstallOptions = {}): Promise<void> {
   }
 
   const entry = buildEntry(opts);
+
+  // Pointing apps at Editmamei Desktop's launcher: save what they had, so `restore` can put it back.
+  if (opts.entryCommand !== undefined) {
+    const chosen: RestoreClient[] = [];
+    if (!opts.skipClaudeDesktop) chosen.push('claude-desktop');
+    if (!opts.skipCursor) chosen.push('cursor');
+    if (!opts.skipClaudeCode) chosen.push('claude-code');
+    if (!opts.skipCodex) chosen.push('codex');
+    try {
+      await recordPreviousEntries(
+        chosen,
+        entry.command,
+        clientDeps({
+          claudeDesktopConfigPath: opts.claudeDesktopConfigPath,
+          cursorConfigPath: opts.cursorConfigPath,
+          codexConfigPath: opts.codexConfigPath,
+        }),
+        opts.settingsDir
+      );
+    } catch (err) {
+      logger.warn(
+        `could not save the earlier setup: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
 
   out(`Installing Editmamei MCP server\n`);
   out(`  Command form: ${entry.command} ${(entry.args ?? []).join(' ')}\n`);

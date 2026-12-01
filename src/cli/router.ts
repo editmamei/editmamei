@@ -17,8 +17,10 @@
  * outside the test surface.
  */
 
+import { isAbsolute } from 'node:path';
 import { runInstall, type InstallOptions } from './install.js';
 import { runUninstall } from './uninstall.js';
+import { runRestore } from './desktop-restore.js';
 import { runStatus } from './status.js';
 import { runConfig } from './config.js';
 import { runActivate } from './activate.js';
@@ -61,6 +63,17 @@ export async function routeCli(argv: string[], opts: RouteOptions = {}): Promise
       case 'uninstall':
         await runUninstall();
         return { handled: true, exitCode: 0 };
+      case 'restore': {
+        // `restore --entry-command <launcher>`: Editmamei Desktop's uninstaller undoing its own setup.
+        const launcher = restoreLauncher(argv.slice(1));
+        if (launcher === null) {
+          err(`Usage: editmamei restore --entry-command <absolute path of the launcher>
+`);
+          return { handled: true, exitCode: 1 };
+        }
+        await runRestore({ launcher });
+        return { handled: true, exitCode: 0 };
+      }
       case 'status':
         await runStatus({ json: argv.slice(1).includes('--json') });
         return { handled: true, exitCode: 0 };
@@ -190,4 +203,15 @@ function parseInstallOpts(args: string[], err: (s: string) => void): InstallOpti
     }
   }
   return opts;
+}
+
+/** The launcher `restore` undoes: `--entry-command <path>` (or `=<path>`), an absolute path, and nothing else. */
+export function restoreLauncher(args: string[]): string | null {
+  let value: string | undefined;
+  if (args.length === 2 && args[0] === '--entry-command') value = args[1];
+  else if (args.length === 1 && args[0]!.startsWith('--entry-command=')) {
+    value = args[0]!.slice('--entry-command='.length);
+  }
+  if (!value || value.startsWith('--') || !isAbsolute(value)) return null;
+  return value;
 }

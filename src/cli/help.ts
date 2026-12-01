@@ -18,6 +18,8 @@ Usage:
   editmamei install          Register Editmamei with Claude Desktop, and with Claude Code,
                              Cursor, and the ChatGPT desktop app and Codex when they're installed
   editmamei uninstall        Remove Editmamei from those apps' configs
+  editmamei restore --entry-command <launcher>
+                             Undo Editmamei Desktop's setup: give each app back what it had
   editmamei status           Show where Editmamei is currently registered (--json for a
                              machine-readable report)
   editmamei config           Get/set settings (telemetry, privacy) in ~/.editmamei/settings.json

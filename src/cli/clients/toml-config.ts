@@ -465,6 +465,17 @@ export function removeEntry(doc: TomlDoc): { doc: TomlDoc; removed: boolean } {
   return { doc: { ...doc, lines }, removed: spans.length > 0 };
 }
 
+/** The registered command and arguments, or null when there is no readable entry. The env table is not read. */
+export function readEntry(doc: TomlDoc): McpServerEntry | null {
+  const { main } = ourSpans(doc.lines);
+  if (!main) return null;
+  const command = findKey(doc.lines, main, 'command');
+  const cmd = command ? parseCommand(command.value) : null;
+  if (!cmd) return null;
+  const args = findKey(doc.lines, main, 'args');
+  return { command: cmd, args: (args ? parseArgs(args.value) : null) ?? [] };
+}
+
 /** The registered command line, for `editmamei status`. */
 export function describeEntry(doc: TomlDoc): string | null {
   const { main } = ourSpans(doc.lines);

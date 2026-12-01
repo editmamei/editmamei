@@ -165,6 +165,18 @@ export async function uninstallCursor(opts: InstallClientOptions = {}): Promise<
   return { client: CLIENT_NAME, status: 'removed', configPath, backup };
 }
 
+/** The registered entry as it is written, null when there is none, undefined when the config cannot be read. */
+export async function readCursorEntry(
+  opts: InstallClientOptions = {}
+): Promise<McpServerEntry | null | undefined> {
+  try {
+    const read = await readJsonMcpConfig(resolveConfigPath(opts));
+    return read.config.mcpServers?.[SERVER_NAME] ?? null;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function statusCursor(opts: InstallClientOptions = {}): Promise<StatusResult> {
   const configPath = resolveConfigPath(opts);
 
