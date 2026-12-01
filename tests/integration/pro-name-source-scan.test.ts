@@ -80,7 +80,7 @@ describe('Pro-name scan helpers', () => {
 
   it('exempts nothing else: a planted Pro name in an ordinary CE file is a leak', () => {
     expect(isProNameAllowed('core/server.js', 'ps_detect_landmarks')).toBe(false);
-    expect(isProNameAllowed('core/server.js', 'ps_warp_layer_to')).toBe(false);
+    expect(isProNameAllowed('core/server.js', 'ps_warp_layer')).toBe(false);
     expect(isProNameAllowed('telemetry/activity.js', pro)).toBe(false);
     expect(isProNameAllowed('tools/gimp-adjustment-tools.js', pro)).toBe(false);
   });

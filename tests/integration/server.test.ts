@@ -57,7 +57,7 @@ describe('EditmameiServer construction', () => {
     expect(names, 'ps_ping should be registered').toContain('ps_ping');
     // A Pro tool must NOT be present until the downloaded module loads.
     // (ps_select_subject and ps_apply_camera_raw are community tier, so they are built-ins.)
-    expect(names).not.toContain('ps_warp_layer_to');
+    expect(names).not.toContain('ps_warp_layer');
     expect(names).toContain('ps_apply_camera_raw');
     expect(names).toContain('ps_develop_raw');
   });
@@ -67,12 +67,12 @@ describe('EditmameiServer construction', () => {
       toolRegistry: { list(): Array<{ name: string }> };
       loadModules(): Promise<void>;
     };
-    expect(server.toolRegistry.list().map((t) => t.name)).not.toContain('ps_warp_layer_to');
+    expect(server.toolRegistry.list().map((t) => t.name)).not.toContain('ps_warp_layer');
     await server.loadModules();
     const names = server.toolRegistry.list().map((t) => t.name);
     // Pro tools appear only after the dynamic load (dev edition sees the full set).
     // (ps_select_subject and ps_apply_camera_raw are community tier, present at boot.)
-    expect(names).toContain('ps_warp_layer_to');
+    expect(names).toContain('ps_warp_layer');
   });
 
   // ===========================================================================
@@ -197,7 +197,7 @@ describe('EditmameiServer construction', () => {
       };
       await server.loadModules();
       const names = server.toolRegistry.list().map((t) => t.name);
-      expect(names).not.toContain('ps_warp_layer_to'); // a Pro ps_* tool never appears
+      expect(names).not.toContain('ps_warp_layer'); // a Pro ps_* tool never appears
     });
 
     it('every gimp_* tool is grouped and tiered (boot assertion passes — construction itself is the proof)', () => {
