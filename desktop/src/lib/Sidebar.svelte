@@ -3,11 +3,20 @@
   import { getVersion } from '@tauri-apps/api/app';
   import { screens, type ScreenId } from './nav';
   import { chat } from './chat/chat.svelte';
+  import { edition } from './edition.svelte';
+  import { planBadge } from './gating';
+  import { openSettings } from './nav.svelte';
+  import ProBadge from './ProBadge.svelte';
 
   let version = $state('');
   onMount(() => void getVersion().then((v) => (version = v)));
 
   let { current, onselect }: { current: ScreenId; onselect: (id: ScreenId) => void } = $props();
+
+  const badge = $derived(planBadge(edition.value, edition.checking));
+  const item = (active: boolean) =>
+    'flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors hover:bg-brand-light ' +
+    (active ? 'bg-brand-deep text-accent' : 'text-paper/85');
 </script>
 
 <nav class="flex w-56 shrink-0 flex-col bg-brand px-3 py-5 text-paper">
@@ -20,12 +29,10 @@
       <li>
         <button
           type="button"
+          data-testid="nav-{s.id}"
           onclick={() => onselect(s.id)}
           aria-current={current === s.id ? 'page' : undefined}
-          class="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors hover:bg-brand-light {current ===
-          s.id
-            ? 'bg-brand-deep text-accent'
-            : 'text-paper/85'}"
+          class={item(current === s.id)}
         >
           <span>{s.label}</span>
           {#if s.id === 'chat' && (chat.waitingForApproval || chat.busy)}
@@ -39,9 +46,40 @@
               {chat.waitingForApproval ? 'Needs you' : 'Working'}
             </span>
           {/if}
+          {#if s.id === 'mindsets' && edition.isFree}<ProBadge />{/if}
         </button>
       </li>
     {/each}
   </ul>
-  <div class="mt-auto px-3 text-xs text-paper/40">v{version} prototype</div>
+  <div class="mt-auto">
+    <button
+      type="button"
+      data-testid="nav-settings"
+      onclick={() => onselect('settings')}
+      aria-current={current === 'settings' ? 'page' : undefined}
+      class={item(current === 'settings')}
+    >
+      <span>Settings</span>
+    </button>
+    {#if badge.upgrade}
+      <button
+        type="button"
+        data-testid="plan-badge"
+        data-plan="free"
+        onclick={() => openSettings('plan')}
+        class="mt-2 flex w-full items-center justify-between rounded-lg bg-brand-deep px-3 py-2 text-left text-sm font-semibold text-paper hover:bg-brand-light"
+      >
+        <span>Free &middot; <span class="text-accent">Upgrade</span></span>
+      </button>
+    {:else}
+      <div
+        class="mt-2 rounded-lg bg-brand-deep px-3 py-2 text-sm font-semibold {badge.text === 'Pro' ? 'text-accent' : 'text-paper/70'}"
+        data-testid="plan-badge"
+        data-plan={edition.checking ? 'checking' : edition.value}
+      >
+        {badge.text}
+      </div>
+    {/if}
+    <div class="mt-3 px-3 text-xs text-paper/40">v{version} prototype</div>
+  </div>
 </nav>

@@ -9,7 +9,11 @@
   import { aiSettings, saveAiSettings } from '../lib/chat/settings.svelte';
   import { engine } from '../lib/engine.svelte';
   import { engineErrorSentence, LOCAL_MODEL_WAIT_NOTE, RECOMMENDED_MODEL, THINKING_MODEL_HINT, thinkingText } from '../lib/guidance';
-  import { nav } from '../lib/nav.svelte';
+  import { openSettings } from '../lib/nav.svelte';
+  import { edition } from '../lib/edition.svelte';
+  import { chatSuggestions, suggestionAction, type Suggestion } from '../lib/gating';
+  import ProBadge from '../lib/ProBadge.svelte';
+  import UpgradeCard from '../lib/UpgradeCard.svelte';
 
   /** A model that can look at photos and call tools, and worked in our tests. */
   const RECOMMENDED_PULL = `ollama pull ${RECOMMENDED_MODEL}`;
@@ -33,7 +37,7 @@
 
   async function useAnthropicInstead() {
     const hasKey = await chat.useAnthropic();
-    if (!hasKey) nav.current = 'settings';
+    if (!hasKey) openSettings('models');
   }
 
   onMount(() => {
@@ -76,11 +80,18 @@
     await chat.refreshCapabilities();
   }
 
-  const examples = $derived([
-    `Is ${engine.editor} connected?`,
-    'Brighten my photo a little, without changing the pixels',
-    'Let me mark up a part of my photo'
-  ]);
+  const examples = $derived(chatSuggestions(engine.editor));
+  /** The Pro suggestion a Free user clicked: the upgrade card shows instead of sending anything. */
+  let lockedSuggestion = $state<string | null>(null);
+
+  function pick(s: Suggestion) {
+    if (suggestionAction(s, edition.value) === 'upgrade') {
+      lockedSuggestion = s.text;
+    } else {
+      lockedSuggestion = null;
+      draft = s.text;
+    }
+  }
 </script>
 
 <div class="-m-8 flex h-[calc(100%+4rem)] flex-col" data-testid="chat">
@@ -204,7 +215,7 @@
             {/if}
             <button
               type="button"
-              onclick={() => (nav.current = 'settings')}
+              onclick={() => openSettings('models')}
               class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage"
             >
               Open AI model settings
@@ -216,14 +227,22 @@
           <h2 class="text-lg font-bold tracking-tight">Talk to your photos</h2>
           <p class="mt-1 text-sm text-brand-light">The assistant works in your editor with the Editmamei tools.</p>
           <div class="mt-4 flex flex-wrap justify-center gap-2">
-            {#each examples as ex (ex)}
+            {#each examples as ex (ex.text)}
               <button
                 type="button"
-                onclick={() => (draft = ex)}
-                class="rounded-full border border-prompt-border bg-cream px-3 py-1.5 text-xs hover:bg-sage">{ex}</button
+                data-testid="chat-suggestion"
+                data-pro={ex.pro && edition.isFree ? 'true' : 'false'}
+                onclick={() => pick(ex)}
+                class="flex items-center gap-1.5 rounded-full border border-prompt-border bg-cream px-3 py-1.5 text-xs hover:bg-sage"
+                >{ex.text}{#if ex.pro && edition.isFree}<ProBadge />{/if}</button
               >
             {/each}
           </div>
+          {#if lockedSuggestion}
+            <div class="mt-4 text-left" data-testid="chat-upgrade">
+              <UpgradeCard text={`"${lockedSuggestion}" is part of Editmamei Pro. Free keeps the chat and the core editing tools.`} />
+            </div>
+          {/if}
         </section>
       {/if}
     {/if}

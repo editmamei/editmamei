@@ -4,7 +4,8 @@
   import { engine } from '../lib/engine.svelte';
   import { chat } from '../lib/chat/chat.svelte';
   import { aiSettings } from '../lib/chat/settings.svelte';
-  import { nav } from '../lib/nav.svelte';
+  import { openSettings } from '../lib/nav.svelte';
+  import { edition } from '../lib/edition.svelte';
   import { getStatus, isCurrentClient, launcherPath, repair as runRepairCli, type StatusReport } from '../lib/cli';
   import { engineErrorSentence, gettingStarted, type StepActionId } from '../lib/guidance';
 
@@ -82,8 +83,8 @@
   function act(id: StepActionId) {
     if (id === 'restart') void restartEngine();
     else if (id === 'recheck') void recheck();
-    else if (id === 'setup') nav.current = 'setup';
-    else nav.current = 'settings';
+    else if (id === 'setup') openSettings('apps');
+    else openSettings('models');
   }
 
   const data = $derived((engine.ping?.data ?? null) as Record<string, unknown> | null);
@@ -184,13 +185,13 @@
                 : 'not available'}
           </dd>
         </dl>
-        {#if engine.status === 'ready' && !(engine.hasTool('ps_my_mindset') || engine.hasTool('gimp_my_mindset'))}
+        {#if engine.status === 'ready' && edition.isFree}
           <button
             type="button"
-            onclick={() => (nav.current = 'license')}
+            onclick={() => openSettings('plan')}
             class="mt-3 rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage"
           >
-            Go to License
+            Go to Plan and license
           </button>
         {/if}
       </div>

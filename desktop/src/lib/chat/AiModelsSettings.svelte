@@ -65,7 +65,7 @@
   }
 </script>
 
-<h2 class="mt-10 text-xl font-bold tracking-tight">AI models</h2>
+<h2 class="text-xl font-bold tracking-tight">AI models</h2>
 <p class="mt-1 text-sm text-brand-light">
   The Chat screen uses a model you bring. Editmamei Desktop includes none and sends your conversation only to the one
   you choose here.

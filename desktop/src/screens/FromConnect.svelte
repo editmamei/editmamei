@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorText } from '../lib/errors';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { engine } from '../lib/engine.svelte';
   import {
     connectDownload,
@@ -11,7 +11,7 @@
     type PhotoLists
   } from '../lib/connect';
   import { connectLinkState as link } from '../lib/connect-state.svelte';
-  import { nav } from '../lib/nav.svelte';
+  import ConnectAccount from '../lib/ConnectAccount.svelte';
 
   let loading = $state(false);
   let error = $state('');
@@ -39,9 +39,21 @@
 
   onMount(() => {
     void engine.connect();
-    void link.refresh().then(() => {
-      if (link.status?.linked) void load();
-    });
+    void link.refresh();
+  });
+
+  // The photos load once the account is linked (at start, or when it is linked just now) and clear when it is unlinked.
+  let loadedFor = false;
+  $effect(() => {
+    const linked = !!link.status?.linked;
+    if (linked && !loadedFor) {
+      loadedFor = true;
+      void untrack(load);
+    } else if (!linked && link.status !== null) {
+      loadedFor = false;
+      photos = null;
+      notice = '';
+    }
   });
 
   async function openInEditor(d: DownloadItem) {
@@ -61,15 +73,10 @@
       opening = null;
     }
   }
-
-  async function linkNow() {
-    await link.link();
-    if (link.status?.linked) await load();
-  }
 </script>
 
 <div class="flex items-center justify-between">
-  <h1 class="text-3xl font-bold tracking-tight">From Editmamei Connect</h1>
+  <h1 class="text-3xl font-bold tracking-tight">Editmamei Connect</h1>
   {#if link.status?.linked}
     <button
       type="button"
@@ -84,61 +91,9 @@
 </div>
 <p class="mt-1 text-sm text-brand-light">Your edited photos on Editmamei Connect, ready to open in {engine.editor}.</p>
 
-{#if link.status === null}
-  {#if link.error}
-    <div class="mt-6 max-w-xl" data-testid="connect-check-error">
-      <p class="text-sm text-terracotta-ink">Could not check your Editmamei Connect link: {link.error}</p>
-      <button
-        type="button"
-        data-testid="connect-retry"
-        onclick={() => void link.refresh().then(() => (link.status?.linked ? load() : undefined))}
-        class="mt-3 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light"
-      >
-        Try again
-      </button>
-    </div>
-  {:else}
-    <p class="mt-6 text-sm text-brand-light">Checking...</p>
-  {/if}
-{:else if !link.status.linked}
-  <div class="mt-6 max-w-xl rounded-xl border border-prompt-border bg-prompt p-5" data-testid="connect-link-prompt">
-    <p class="text-sm font-medium">Link your Editmamei Connect account to see your photos here.</p>
-    {#if link.status.message}
-      <p class="mt-1 text-sm text-terracotta-ink" data-testid="connect-message">{link.status.message}</p>
-    {/if}
-    <div class="mt-4 flex gap-3">
-      <button
-        type="button"
-        data-testid="connect-link"
-        disabled={link.linking}
-        onclick={linkNow}
-        class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
-      >
-        {link.linking ? 'Waiting for your browser...' : 'Link Editmamei Connect'}
-      </button>
-      <button
-        type="button"
-        onclick={() => (nav.current = 'account')}
-        class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage"
-      >
-        Account
-      </button>
-    </div>
-    {#if link.linking}
-      <button
-        type="button"
-        data-testid="connect-cancel"
-        onclick={() => link.cancel()}
-        class="mt-3 rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage"
-      >
-        Cancel
-      </button>
-    {/if}
-    {#if link.error}
-      <p class="mt-3 text-sm text-terracotta-ink">{link.error}</p>
-    {/if}
-  </div>
-{:else}
+<div class="mt-6"><ConnectAccount /></div>
+
+{#if link.status?.linked}
   {#if error}
     <p class="mt-4 text-sm text-terracotta-ink" data-testid="connect-error">{error}</p>
   {/if}

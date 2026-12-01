@@ -2,7 +2,10 @@
   import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
-  import { nav } from '../lib/nav.svelte';
+  import { openSettings } from '../lib/nav.svelte';
+  import { edition } from '../lib/edition.svelte';
+  import ProBadge from '../lib/ProBadge.svelte';
+  import MindsetPreview from '../lib/MindsetPreview.svelte';
   import { engineErrorSentence } from '../lib/guidance';
   import MindsetCard from '../lib/MindsetCard.svelte';
   import {
@@ -273,8 +276,8 @@
 </script>
 
 <div class="flex items-center justify-between">
-  <h1 class="text-3xl font-bold tracking-tight">Mindsets</h1>
-  {#if tool && !form}
+  <h1 class="flex items-center gap-3 text-3xl font-bold tracking-tight">Mindsets{#if edition.isFree}<ProBadge />{/if}</h1>
+  {#if tool && !form && !edition.isFree}
     <div class="flex gap-2">
       <button
         type="button"
@@ -297,17 +300,23 @@
   {/if}
 </div>
 <p class="mt-1 text-sm text-brand-light">
-  An editing style that is yours: pick how it looks, crops and finishes, or tune one of the built-in mindsets.
-  It stays on this computer.
+  {#if edition.isFree}
+    A mindset is a way of editing a photo. Look through the built-in ones here; building and using them is part of Editmamei Pro.
+  {:else}
+    An editing style that is yours: pick how it looks, crops and finishes, or tune one of the built-in mindsets.
+    It stays on this computer.
+  {/if}
 </p>
-{#if tool}
+{#if tool && !edition.isFree}
   <p class="mt-1 text-xs text-brand-light" data-testid="mindsets-folder-line">
     Mindsets are <code>.mindset</code> files in {folder}. Copy a file in to import it, or out to share it, then
     <button type="button" class="font-semibold underline" data-testid="refresh-mindsets" disabled={busy || loading} onclick={refresh}>refresh</button>.
   </p>
 {/if}
 
-{#if loading}
+{#if edition.isFree && engine.status === 'ready'}
+  <MindsetPreview />
+{:else if loading || edition.checking}
   <p class="mt-6 text-sm text-brand-light" data-testid="mindsets-loading">Loading...</p>
 {:else if !tool}
   <div class="mt-6 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="mindsets-need-pro">
@@ -326,10 +335,10 @@
       <button
         type="button"
         data-testid="mindsets-go-license"
-        onclick={() => (nav.current = 'license')}
+        onclick={() => openSettings('plan')}
         class="mt-3 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light"
       >
-        Go to License
+        Go to Plan and license
       </button>
     {/if}
   </div>

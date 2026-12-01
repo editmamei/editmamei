@@ -1,19 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { connectLinkState as link } from '../lib/connect-state.svelte';
-  import { engine } from '../lib/engine.svelte';
-  import { keychainName } from '../lib/guidance';
+  import { connectLinkState as link } from './connect-state.svelte';
+  import { engine } from './engine.svelte';
+  import { keychainName } from './guidance';
 
   onMount(() => void link.refresh());
   let confirmingUnlink = $state(false);
 </script>
 
-<h1 class="text-3xl font-bold tracking-tight">Account</h1>
-<p class="mt-1 text-sm text-brand-light">
-  Link Editmamei Desktop to your Editmamei Connect account to see the photos you have there.
-</p>
-
-<section class="mt-6 max-w-xl rounded-xl border border-prompt-border bg-prompt p-5" data-testid="account-connect">
+<section class="max-w-xl rounded-xl border border-prompt-border bg-prompt p-5" data-testid="account-connect">
   <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Editmamei Connect</div>
   {#if link.status === null}
     {#if link.error}

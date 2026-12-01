@@ -87,7 +87,7 @@
 </script>
 
 <div class="flex items-center justify-between">
-  <h1 class="text-3xl font-bold tracking-tight">Setup</h1>
+  <h2 class="text-xl font-bold tracking-tight">AI apps</h2>
   <button
     type="button"
     onclick={() => void refresh()}
@@ -96,7 +96,7 @@
     Refresh
   </button>
 </div>
-<p class="mt-2 text-brand-light">
+<p class="mt-2 text-sm text-brand-light">
   Point your AI apps at Editmamei Desktop, so the app keeps the engine up to date for all of them.
 </p>
 

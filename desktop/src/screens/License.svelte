@@ -1,7 +1,9 @@
 <script lang="ts">
   import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
-  import { activateLicense, deactivateLicense, getLicense, type LicenseReport } from '../lib/cli';
+  import { activateLicense, deactivateLicense, getLicense, openUpgradePage, type LicenseReport } from '../lib/cli';
+  import { edition } from '../lib/edition.svelte';
+  import { PRO_ADDS } from '../lib/gating';
   import { chat } from '../lib/chat/chat.svelte';
   import { engine } from '../lib/engine.svelte';
   import { formatDate, licenseReasonSentence, proUnlocked } from '../lib/guidance';
@@ -14,12 +16,24 @@
   let message = $state<{ ok: boolean; text: string; detail?: string } | null>(null);
   let confirming = $state(false);
 
+  let upgradeError = $state('');
+
   async function refresh() {
     loadError = '';
     try {
       lic = await getLicense();
     } catch (e) {
       loadError = errorText(e);
+    }
+    await edition.refresh();
+  }
+
+  async function upgrade() {
+    upgradeError = '';
+    try {
+      await openUpgradePage();
+    } catch (e) {
+      upgradeError = errorText(e);
     }
   }
   onMount(() => void refresh());
@@ -86,11 +100,32 @@
   }
 </script>
 
-<h1 class="text-3xl font-bold tracking-tight">License</h1>
-<p class="mt-2 text-brand-light">Your license on this computer.</p>
-<p class="mt-1 text-sm text-brand-light" data-testid="license-pro-line">
-  Editmamei Pro adds mindsets (your own editing styles) and mark-up (draw on a photo to point at what to change).
+<h2 class="text-xl font-bold tracking-tight">Plan and license</h2>
+<p class="mt-2 text-sm font-medium" data-testid="plan-line">
+  {edition.checking ? 'Checking your plan...' : edition.isPro ? 'You are on Editmamei Pro.' : 'You are on the Free plan.'}
 </p>
+
+<section class="mt-4 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="pro-adds">
+  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">What Pro adds</div>
+  <ul class="mt-3 space-y-2 text-sm">
+    {#each PRO_ADDS as f (f.id)}
+      <li><span class="font-semibold">{f.title}.</span> <span class="text-brand-light">{f.text}</span></li>
+    {/each}
+  </ul>
+  <p class="mt-3 text-xs text-brand-light">Linking Editmamei Connect, opening its photos and the chat stay free.</p>
+  {#if !edition.isPro}
+    <div class="mt-4 flex flex-wrap items-center gap-3">
+      <button
+        type="button"
+        data-testid="upgrade-button"
+        onclick={upgrade}
+        class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light">Upgrade to Pro</button
+      >
+      <span class="text-xs text-brand-light">Opens editmamei.com in your browser. Paste your license key below when you have it.</span>
+    </div>
+    {#if upgradeError}<p class="mt-2 text-sm text-terracotta-ink" data-testid="upgrade-error">{upgradeError}</p>{/if}
+  {/if}
+</section>
 
 {#if loadError}
   <p class="mt-4 text-sm text-terracotta-ink">
@@ -99,7 +134,7 @@
   </p>
 {/if}
 
-<section class="mt-6 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="license-status">
+<section class="mt-4 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="license-status">
   <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Status</div>
   {#if !lic}
     <p class="mt-3 text-sm text-brand-light">Checking...</p>
