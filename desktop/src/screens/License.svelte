@@ -2,6 +2,7 @@
   import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
   import { activateLicense, deactivateLicense, getLicense, type LicenseReport } from '../lib/cli';
+  import { chat } from '../lib/chat/chat.svelte';
   import { engine } from '../lib/engine.svelte';
   import { formatDate, licenseReasonSentence, proUnlocked } from '../lib/guidance';
 
@@ -34,11 +35,21 @@
       const out = await activateLicense(k);
       if (out.code === 0) {
         key = '';
-        message = { ok: true, text: 'Activated. Pro tools are loading.' };
+        message = {
+          ok: true,
+          text: chat.busy
+            ? 'Activated. The engine is restarting to load the Pro tools, so the chat turn that is running will stop.'
+            : 'Activated. Pro tools are loading.'
+        };
         await refresh();
         // The engine only loads Pro tools when it starts, so start it again and say what showed up.
-        await engine.restart();
-        message = { ok: true, text: 'Activated. ' + proUnlocked((t) => engine.hasTool(t)) };
+        try {
+          await engine.restart();
+          if (engine.status !== 'ready') throw new Error('The engine did not start.');
+          message = { ok: true, text: 'Activated. ' + proUnlocked((t) => engine.hasTool(t)) };
+        } catch {
+          message = { ok: true, text: "Activated, but the engine didn't restart. Click Restart engine on Home." };
+        }
       } else {
         message = {
           ok: false,

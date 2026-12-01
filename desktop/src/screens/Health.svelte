@@ -52,8 +52,11 @@
   async function restartEngine() {
     restarting = true;
     void loadStatus();
-    await engine.restart();
-    restarting = false;
+    try {
+      await engine.restart();
+    } finally {
+      restarting = false;
+    }
   }
 
   async function recheck() {

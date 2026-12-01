@@ -9,6 +9,8 @@
 
   let { panel }: { panel: PanelRef } = $props();
 
+  /** Tells this panel's questions apart from another panel's. */
+  const panelId = crypto.randomUUID();
   let html = $state('');
   let error = $state('');
 
@@ -29,7 +31,7 @@
       return { isError: true, content: [{ type: 'text', text: `The panel may not call ${params.name}.` }] };
     }
     // Same approval check as a call the model makes; the panel cannot start a companion window or collect a handoff.
-    return await chat.panelToolCall(params);
+    return await chat.panelToolCall(params, panelId);
   }
 </script>
 

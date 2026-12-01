@@ -32,27 +32,38 @@ function firstParagraph(text: string): string {
   return first.length > KEEP_ASSISTANT_CHARS ? first.slice(0, KEEP_ASSISTANT_CHARS - 3).trimEnd() + '...' : first;
 }
 
+/** A turn with more tool steps than this also has its older tool results shortened. */
+export const LONG_TURN_STEPS = 6;
+/** In a long turn, this many of the newest tool results stay word for word. */
+const KEEP_RECENT_RESULTS = 2;
+
+function shortTool(m: Extract<ChatMsg, { role: 'tool' }>): ChatMsg {
+  const text = summarize(m);
+  return text === m.text && !m.images.length ? m : { ...m, text, images: [], panel: undefined };
+}
+
 /**
  * A shorter copy of the conversation: older tool results become their one-line summary and older long assistant text
- * keeps its first paragraph. The last two user turns and everything after them stay word for word.
+ * keeps its first paragraph. The last two user turns and everything after them stay word for word, except that a turn
+ * with more than `LONG_TURN_STEPS` tool steps keeps only its last two tool results in full.
  */
 export function compactMessages(messages: ChatMsg[]): { messages: ChatMsg[]; changed: boolean } {
   const turns: number[] = [];
   messages.forEach((m, i) => {
     if (m.role === 'user' && !m.fromPanel) turns.push(i);
   });
-  if (turns.length < 2) return { messages, changed: false };
-  const cutoff = turns[turns.length - 2];
+  const cutoff = turns.length >= 2 ? turns[turns.length - 2] : 0;
+  const lastStart = turns.length ? turns[turns.length - 1] : 0;
+  const inTurn = messages.map((m, i) => (i >= lastStart && m.role === 'tool' && !m.pending ? i : -1)).filter((i) => i >= 0);
+  const shortened = new Set(inTurn.length > LONG_TURN_STEPS ? inTurn.slice(0, -KEEP_RECENT_RESULTS) : []);
   let changed = false;
   const out = messages.map((m, i) => {
-    if (i >= cutoff) return m;
-    if (m.role === 'tool' && !m.pending) {
-      const text = summarize(m);
-      if (text === m.text && !m.images.length) return m;
-      changed = true;
-      return { ...m, text, images: [], panel: undefined };
+    if (m.role === 'tool' && !m.pending && (i < cutoff || shortened.has(i))) {
+      const next = shortTool(m);
+      if (next !== m) changed = true;
+      return next;
     }
-    if (m.role === 'assistant' && m.text.length > KEEP_ASSISTANT_CHARS) {
+    if (i < cutoff && m.role === 'assistant' && m.text.length > KEEP_ASSISTANT_CHARS) {
       const text = firstParagraph(m.text);
       if (text === m.text) return m;
       changed = true;

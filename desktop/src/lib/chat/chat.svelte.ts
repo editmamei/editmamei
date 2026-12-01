@@ -46,6 +46,8 @@ class ChatStore {
   /** Approval cards for calls a panel made (the model's own calls show their card in the conversation). */
   panelCards = $state<ToolCard[]>([]);
   private abort: AbortController | null = null;
+  /** The open approval question of each panel; Stop answers them all no. */
+  private panelPending = new Map<string, AbortController>();
   /** Prompt size and shortening state of this chat (local models only). */
   private budget: ContextBudget | null = null;
   /** Which calls ask the user, and what "Allow for this chat" covers. */
@@ -197,12 +199,20 @@ class ChatStore {
   }
 
   /** A tool call from a panel: refused when the chat denies it, asked about like a model call, then sent without panel-only arguments. */
-  async panelToolCall(params: { name: string; arguments?: Record<string, unknown> }) {
+  async panelToolCall(params: { name: string; arguments?: Record<string, unknown> }, panelId = 'panel') {
     if (isChatDenied(params.name)) {
       return { isError: true, content: [{ type: 'text', text: `"${params.name}" is not available in the chat.` }] };
     }
+    // One open question per panel: a second request while one waits is refused, not stacked.
+    if (this.panelPending.has(panelId)) {
+      return { isError: true, content: [{ type: 'text', text: 'The panel already has a question waiting. Answer it first.' }] };
+    }
     const call: ToolCall = { id: crypto.randomUUID(), name: params.name, args: params.arguments ?? {} };
-    const ok = await gatePanelCall(
+    const asking = new AbortController();
+    this.panelPending.set(panelId, asking);
+    let ok: boolean;
+    try {
+      ok = await gatePanelCall(
       call,
       {
         needsApproval: (c) => this.needsApproval(c),
@@ -214,8 +224,11 @@ class ChatStore {
           };
         }
       },
-      new AbortController().signal
-    );
+      asking.signal
+      );
+    } finally {
+      this.panelPending.delete(panelId);
+    }
     if (!ok) return { isError: true, content: [{ type: 'text', text: 'The user declined this action.' }] };
     return await engine.proxyCall({ name: params.name, arguments: withoutPanelArgs(params.arguments) });
   }
@@ -302,6 +315,7 @@ class ChatStore {
 
   stop(): void {
     this.abort?.abort();
+    for (const a of this.panelPending.values()) a.abort();
   }
 
   clear(): void {

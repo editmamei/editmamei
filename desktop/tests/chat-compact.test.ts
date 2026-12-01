@@ -124,3 +124,19 @@ describe('Ollama wiring', () => {
     expect(req.messages).toEqual(history());
   });
 });
+
+describe('a long turn', () => {
+  const steps = (n: number): ChatMsg[] => [user('go'), ...Array.from({ length: n }, (_, i) => tool(`result ${i}\n` + 'z'.repeat(800)))];
+
+  it('shortens the older results and keeps the newest two in full', () => {
+    const src = steps(9);
+    const { messages, changed } = compactMessages(src);
+    expect(changed).toBe(true);
+    for (let i = 1; i <= 7; i++) expect(messages[i].role === 'tool' && messages[i].text.length).toBeLessThan(200);
+    expect(messages.slice(8)).toEqual(src.slice(8));
+  });
+
+  it('leaves a turn with six steps or fewer alone', () => {
+    expect(compactMessages(steps(6)).changed).toBe(false);
+  });
+});
