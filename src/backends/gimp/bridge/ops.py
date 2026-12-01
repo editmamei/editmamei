@@ -3077,7 +3077,7 @@ def _strip_metadata(cfg, fmt):
         cfg.set_property(name, False)
 
 
-def _export_stripped(dup, path, options=None, color_profile='srgb'):
+def _export_stripped(dup, path, options=None, color_profile='srgb', embed_srgb=False):
     """The ONE place any flattened raster copy leaves the bridge -- `export`'s own flat branch,
     every `preview` (whole-image or region), and `compare`'s before/after outputs all go through
     this, so there is exactly one spot that decides how metadata is handled and what formats are
@@ -3106,7 +3106,9 @@ def _export_stripped(dup, path, options=None, color_profile='srgb'):
     manage. The profile is then written unless it is the built-in sRGB. Every export procedure's
     `include-color-profile` defaults to False when run non-interactively (verified live, GIMP
     3.2.6), so it is always set explicitly: left alone, a Display P3 photo is written untagged and
-    its colors read as sRGB, visibly duller. Returns the written profile, as results report it."""
+    its colors read as sRGB, visibly duller. `embed_srgb` writes the sRGB profile even though it is
+    the built-in one (an export that asked for `color_profile` 'srgb' by name gets a tagged file).
+    Returns the written profile, as results report it."""
     options = options or {}
     ext = os.path.splitext(path)[1].lower()
     fmt = lib.EXPORT_FORMATS.get(ext)
@@ -3147,7 +3149,10 @@ def _export_stripped(dup, path, options=None, color_profile='srgb'):
     cfg.set_property('image', dup)
     cfg.set_property('file', Gio.File.new_for_path(path))
     _strip_metadata(cfg, fmt)
-    embedded = not _has_builtin_profile(dup)
+    embedded = embed_srgb or not _has_builtin_profile(dup)
+    if embed_srgb and _has_builtin_profile(dup):
+        # The built-in sRGB is the image's profile only by default; attach it so the exporter has one to write.
+        dup.set_color_profile(_builtin_profile_for(dup))
     cfg.set_property('include-color-profile', embedded)
     _run_export(proc, cfg, path)
     return _written_profile(dup, embedded, converted_from)
@@ -3273,7 +3278,7 @@ def _export_layered(img, path, options):
         # file-psd-export writes the profile whatever include-color-profile says (verified live,
         # GIMP 3.2.6), so the built-in sRGB is taken out of the written file instead: an untagged
         # file reads as sRGB anyway.
-        embedded = not _has_builtin_profile(dup)
+        embedded = options.get('color_profile') == 'srgb' or not _has_builtin_profile(dup)
         if not embedded:
             _drop_psd_resource(path, lib.PSD_ICC_RESOURCE)
 
@@ -3338,7 +3343,7 @@ def op_export(args):
         try:
             if not keep_alpha:
                 clipping = _clipped_pixels(_flat)
-            written = _export_stripped(dup, path, args, color_profile)
+            written = _export_stripped(dup, path, args, color_profile, color_profile == 'srgb')
         finally:
             dup.delete()
         out = {'path': path, 'bytes': os.path.getsize(path), 'color_profile': written}
