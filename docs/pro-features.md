@@ -47,14 +47,9 @@ The Community edition covers the core editing surface most photographers need da
 - **Channel compositing:** `ps_apply_image` and `ps_calculations` for luminosity blends and channel-math masks, plus save / load / duplicate / delete of selection channels
 - **Canvas and guides:** rotate and flip the canvas, add guides and guide layouts, and skew / free-transform layers
 - **One-step diagnostics:** `ps_report_problem` writes an anonymized, content-free bug-report bundle to your Downloads
+- **Camera Raw and raw files:** `ps_apply_camera_raw` (Camera Raw as a re-editable Smart Filter) and `ps_develop_raw` (a raw file developed through Camera Raw before it opens), described below
 
 This is enough to drive a full landscape or product editing workflow in conversation with your AI.
-
----
-
-## What Pro adds to Editmamei
-
-Pro adds Camera Raw as a re-editable filter, raw files developed before they open, folder batch, precise placement and warp, named-object and face selections, subject-instance targeting, detection-driven object edits and text placement, and Photoshop Actions and scripting.
 
 ### Camera Raw develop, re-editable
 
@@ -75,6 +70,14 @@ It applies your own saved Camera Raw presets. Ask for one by name and its look c
 How it works is deliberately unglamorous: it writes Camera Raw's settings file next to the raw, the same file Bridge and Lightroom have always used to carry settings between applications. Your existing develop is merged rather than replaced, the previous settings are backed up first, and masks you made by hand in Camera Raw are carried through untouched.
 
 Scope note, honestly: HEIC is not included. Photoshop opens HEIC by a route that never reads that settings file, so asking for it is refused rather than writing something that would quietly do nothing.
+
+Developing many raw files at once, as a folder batch, stays in Pro.
+
+---
+
+## What Pro adds to Editmamei
+
+Pro adds folder batch (including many raw files at once), precise placement and warp, named-object and face selections, subject-instance targeting, detection-driven object edits and text placement, and Photoshop Actions and scripting.
 
 ### Precision placement
 

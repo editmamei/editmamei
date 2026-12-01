@@ -56,9 +56,10 @@ describe('EditmameiServer construction', () => {
     const names = server.toolRegistry.list().map((t) => t.name);
     expect(names, 'ps_ping should be registered').toContain('ps_ping');
     // A Pro tool must NOT be present until the downloaded module loads.
-    // (ps_select_subject is community tier, so it's a built-in now —
-    // ps_apply_camera_raw stays Pro, so it's the not-yet-loaded probe.)
-    expect(names).not.toContain('ps_apply_camera_raw');
+    // (ps_select_subject and ps_apply_camera_raw are community tier, so they are built-ins.)
+    expect(names).not.toContain('ps_warp_layer_to');
+    expect(names).toContain('ps_apply_camera_raw');
+    expect(names).toContain('ps_develop_raw');
   });
 
   proIt('loadModules() registers the Pro surface via dynamic import', async () => {
@@ -66,12 +67,12 @@ describe('EditmameiServer construction', () => {
       toolRegistry: { list(): Array<{ name: string }> };
       loadModules(): Promise<void>;
     };
-    expect(server.toolRegistry.list().map((t) => t.name)).not.toContain('ps_apply_camera_raw');
+    expect(server.toolRegistry.list().map((t) => t.name)).not.toContain('ps_warp_layer_to');
     await server.loadModules();
     const names = server.toolRegistry.list().map((t) => t.name);
     // Pro tools appear only after the dynamic load (dev edition sees the full set).
-    // (ps_apply_camera_raw is Pro; ps_select_subject is community now, present at boot.)
-    expect(names).toContain('ps_apply_camera_raw');
+    // (ps_select_subject and ps_apply_camera_raw are community tier, present at boot.)
+    expect(names).toContain('ps_warp_layer_to');
   });
 
   // ===========================================================================
@@ -196,7 +197,7 @@ describe('EditmameiServer construction', () => {
       };
       await server.loadModules();
       const names = server.toolRegistry.list().map((t) => t.name);
-      expect(names).not.toContain('ps_apply_camera_raw'); // a Pro ps_* tool never appears
+      expect(names).not.toContain('ps_warp_layer_to'); // a Pro ps_* tool never appears
     });
 
     it('every gimp_* tool is grouped and tiered (boot assertion passes — construction itself is the proof)', () => {
@@ -2832,6 +2833,7 @@ describe('raw develop pending flag (dispatch-level)', () => {
           handler: () => Promise<unknown>;
         }
       ): void;
+      unregister(name: string): void;
     };
     handleToolCall(name: string, args: Record<string, unknown>): Promise<unknown>;
   }
@@ -2870,7 +2872,8 @@ describe('raw develop pending flag (dispatch-level)', () => {
 
   it('a raw open WITHOUT a camera-raw tool registered does not set the flag', async () => {
     const server = new EditmameiServer() as unknown as FlagServer;
-    // CE surface: ps_apply_camera_raw is deliberately absent.
+    // A boot with no camera-raw tool registered (e.g. one without the Photoshop surface).
+    server.toolRegistry.unregister('ps_apply_camera_raw');
     server.toolRegistry.register(
       'ps_open_document',
       stub('ps_open_document', { is_raw_source: true, document_name: 'a.dng' })

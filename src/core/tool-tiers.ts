@@ -188,14 +188,12 @@ export const TOOL_TIERS: Record<string, Tier> = {
   // pin/lift path: name a target point, the far end reaches it (lift computed
   // in TS).
   ps_warp_layer_to: 'pro',
-  // Camera Raw Filter as a re-editable Smart Filter. Pro-gated go-core emitter
-  // (//go:build pro).
-  ps_apply_camera_raw: 'pro',
+  // Camera Raw Filter as a re-editable Smart Filter.
+  ps_apply_camera_raw: 'community',
   // Raw-FILE develop, via a Camera Raw XMP sidecar. Distinct from the Filter
   // above, which operates on already-rasterised pixels and so cannot reach
-  // geometry, crop or lens correction at all. Implemented in the Pro module;
-  // this table is CE-owned, which is why the entry lives here.
-  ps_develop_raw: 'pro',
+  // geometry, crop or lens correction at all.
+  ps_develop_raw: 'community',
   ps_transform_canvas: 'community',
   ps_guides: 'community',
 
