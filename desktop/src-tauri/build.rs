@@ -16,8 +16,6 @@ const APP_COMMANDS: &[&str] = &[
     "startup_args",
     "claude_desktop_running",
     "set_extension_enabled",
-    "handoff_read",
-    "handoff_respond",
     "ollama_list",
     "ollama_show",
     "ollama_chat",

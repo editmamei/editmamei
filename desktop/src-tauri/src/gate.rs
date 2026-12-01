@@ -1,10 +1,9 @@
 //! What each window may send down its engine pipe. The chat's own rules live in TypeScript; this is the
 //! backstop that holds even if script in a window misbehaves.
 //!
-//! - A `markup-*` window (or any window that is not `main`) may send only `initialize`, `ping`,
-//!   `notifications/*`, `resources/read`, `resources/list` and JSON-RPC responses.
-//! - The `main` window may not call a tool that runs code or other tools (the chat's deny shape), and
-//!   its `tools/call` arguments never carry `companion` or `handoff`.
+//! - Any window that is not `main` may send only `initialize`, `ping`, `notifications/*`, `resources/read`,
+//!   `resources/list` and JSON-RPC responses.
+//! - The `main` window may not call a tool that runs code or other tools (the chat's deny shape).
 //!
 //! Every line is parsed and written out again, so the engine receives exactly what was checked.
 
@@ -123,17 +122,7 @@ fn check_message(restricted: bool, msg: &Value) -> Result<Value, &'static str> {
         Some(_) => return Err("That tool is not available in the app."),
         None => return Err("A tool call needs a tool name."),
     }
-    let mut out = obj.clone();
-    if let Some(args) = out
-        .get_mut("params")
-        .and_then(Value::as_object_mut)
-        .and_then(|p| p.get_mut("arguments"))
-        .and_then(Value::as_object_mut)
-    {
-        args.remove("companion");
-        args.remove("handoff");
-    }
-    Ok(Value::Object(out))
+    Ok(msg.clone())
 }
 
 /// Applies the window's rules to one line (a message or a batch).
@@ -278,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn a_markup_window_may_send_only_the_handshake_and_panel_reads() {
+    fn a_secondary_window_may_send_only_the_handshake_and_panel_reads() {
         for m in [
             "initialize",
             "ping",
@@ -288,7 +277,7 @@ mod tests {
             "notifications/cancelled",
         ] {
             assert!(
-                filter_line("markup-abc", &request(m)).forward.is_some(),
+                filter_line("secondary-abc", &request(m)).forward.is_some(),
                 "{m}"
             );
         }
@@ -301,29 +290,29 @@ mod tests {
             "Tools/Call",
             "PING",
         ] {
-            let f = filter_line("markup-abc", &request(m));
+            let f = filter_line("secondary-abc", &request(m));
             assert!(f.forward.is_none(), "{m}");
             assert_eq!(f.replies.len(), 1, "{m}");
         }
     }
 
     #[test]
-    fn a_markup_window_may_answer_the_engine() {
+    fn a_secondary_window_may_answer_the_engine() {
         let ok = json!({"jsonrpc":"2.0","id":3,"result":{}}).to_string();
-        assert!(filter_line("markup-abc", &ok).forward.is_some());
+        assert!(filter_line("secondary-abc", &ok).forward.is_some());
         let err = json!({"jsonrpc":"2.0","id":3,"error":{"code":-1,"message":"x"}}).to_string();
-        assert!(filter_line("markup-abc", &err).forward.is_some());
+        assert!(filter_line("secondary-abc", &err).forward.is_some());
     }
 
     #[test]
     fn a_refused_request_is_answered() {
-        let f = filter_line("markup-abc", &call("ps_ping", json!({})));
+        let f = filter_line("secondary-abc", &call("ps_ping", json!({})));
         assert!(f.forward.is_none());
         let r: Value = serde_json::from_str(&f.replies[0]).unwrap();
         assert_eq!(r["id"], 7);
         assert_eq!(r["result"]["isError"], true);
         let f = filter_line(
-            "markup-abc",
+            "secondary-abc",
             &json!({"jsonrpc":"2.0","id":"a","method":"tools/list"}).to_string(),
         );
         let r: Value = serde_json::from_str(&f.replies[0]).unwrap();
@@ -335,7 +324,7 @@ mod tests {
     fn a_refused_notification_has_nobody_to_answer() {
         let line = json!({"jsonrpc":"2.0","method":"tools/call","params":{"name":"ps_ping"}});
         assert_eq!(
-            filter_line("markup-abc", &line.to_string()),
+            filter_line("secondary-abc", &line.to_string()),
             Filtered::default()
         );
     }
@@ -369,18 +358,6 @@ mod tests {
     }
 
     #[test]
-    fn the_main_window_loses_companion_and_handoff_arguments() {
-        let f = filter_line(
-            "main",
-            &call(
-                "ps_mark_up",
-                json!({"companion": true, "handoff": "x", "keep": 1}),
-            ),
-        );
-        assert_eq!(forwarded(&f)["params"]["arguments"], json!({"keep": 1}));
-    }
-
-    #[test]
     fn a_tool_call_without_a_name_is_refused() {
         let line = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":5}});
         assert!(filter_line("main", &line.to_string()).forward.is_none());
@@ -396,7 +373,7 @@ mod tests {
         let batch = json!([
             {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ps_ping"}},
             {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"PS_Batch"}},
-            {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ps_mark_up","arguments":{"companion":true}}}
+            {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ps_mark_up","arguments":{}}}
         ]);
         let f = filter_line("main", &batch.to_string());
         let kept = forwarded(&f);
@@ -410,7 +387,7 @@ mod tests {
             {"jsonrpc":"2.0","id":1,"method":"ps_x"},
             {"jsonrpc":"2.0","id":2,"method":"tools/call"}
         ]);
-        let f = filter_line("markup-q", &all_bad.to_string());
+        let f = filter_line("secondary-q", &all_bad.to_string());
         assert!(f.forward.is_none());
         assert_eq!(f.replies.len(), 2);
     }

@@ -17,7 +17,7 @@ import { baseName } from './describe';
 import { aiSettings, saveAiSettings } from './settings.svelte';
 import { gatePanelCall, type ToolCard } from './panel-call';
 import { ApprovalPolicy, type Answer } from './approvals';
-import { isChatDenied, selectTools, toToolSpecs, withoutPanelArgs, type ApprovalNeed, type ToolsMode } from './tools';
+import { isChatDenied, selectTools, toToolSpecs, type ApprovalNeed, type ToolsMode } from './tools';
 import type { ChatMsg, Provider, ToolCall } from './types';
 
 /** Local models get shorter tool descriptions (their context is small); hosted ones get the full text. */
@@ -184,8 +184,7 @@ class ChatStore {
 
   private async runTool(call: ToolCall, signal: AbortSignal): Promise<ToolRun> {
     if (isChatDenied(call.name)) throw new Error(`"${call.name}" is not available in the chat.`);
-    // The chat renders panels itself, so the companion window and handoff collection never apply here.
-    const raw = await engine.proxyCall({ name: call.name, arguments: withoutPanelArgs(call.args) }, signal);
+    const raw = await engine.proxyCall({ name: call.name, arguments: call.args }, signal);
     const outcome = outcomeFromResult(raw);
     const panelUri = engine.tools.find((t) => t.name === call.name)?.panelUri;
     if (!panelUri || outcome.isError) return outcome;
@@ -194,13 +193,13 @@ class ChatStore {
       panel: {
         uri: panelUri,
         toolName: call.name,
-        input: withoutPanelArgs(call.args),
+        input: call.args,
         result: { content: raw.content as unknown[], structuredContent: raw.structuredContent }
       }
     };
   }
 
-  /** A tool call from a panel: refused when the chat denies it, asked about like a model call, then sent without panel-only arguments. */
+  /** A tool call from a panel: refused when the chat denies it, asked about like a model call, then sent. */
   async panelToolCall(params: { name: string; arguments?: Record<string, unknown> }, panelId = 'panel') {
     if (isChatDenied(params.name)) {
       return { isError: true, content: [{ type: 'text', text: `"${params.name}" is not available in the chat.` }] };
@@ -232,7 +231,7 @@ class ChatStore {
       this.panelPending.delete(panelId);
     }
     if (!ok) return { isError: true, content: [{ type: 'text', text: 'The user declined this action.' }] };
-    return await engine.proxyCall({ name: params.name, arguments: withoutPanelArgs(params.arguments) });
+    return await engine.proxyCall({ name: params.name, arguments: params.arguments });
   }
 
   private async runLoop(): Promise<void> {

@@ -4,14 +4,14 @@ import { describe, expect, it, vi } from 'vitest';
 
 const listen = vi.fn(async () => () => {});
 vi.mock('@tauri-apps/api/event', () => ({ listen }));
-vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: () => ({ label: 'markup-abc' }) }));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: () => ({ label: 'main' }) }));
 
 describe('listenHere', () => {
   it('listens for events sent to this window only', async () => {
     const { listenHere } = await import('../src/lib/window-events');
     const cb = () => {};
     await listenHere('engine://line', cb);
-    expect(listen).toHaveBeenCalledWith('engine://line', cb, { target: { kind: 'WebviewWindow', label: 'markup-abc' } });
+    expect(listen).toHaveBeenCalledWith('engine://line', cb, { target: { kind: 'WebviewWindow', label: 'main' } });
   });
 });
 

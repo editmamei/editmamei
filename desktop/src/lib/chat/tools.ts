@@ -130,12 +130,6 @@ export function approvalNeed(
   return { destructive, everyTime: destructive || reaches };
 }
 
-/** The call's arguments without `companion` and `handoff`: the chat shows panels itself, so those never apply. */
-export function withoutPanelArgs(args: Record<string, unknown> | undefined): Record<string, unknown> {
-  const { companion: _companion, handoff: _handoff, ...rest } = args ?? {};
-  return rest;
-}
-
 /** The first paragraph, cut to `max` characters at a word boundary. */
 export function compactDescription(text: string, max: number): string {
   const first = text.trim().split(/\n\s*\n/)[0].replace(/\s+/g, ' ');

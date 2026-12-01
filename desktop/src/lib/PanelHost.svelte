@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errorText } from './errors';
   // Hosts one MCP Apps panel (a ui:// page) in a sandboxed iframe, with the host side of the protocol
-  // (@modelcontextprotocol/ext-apps AppBridge). Generic: the markup window and the chat both use it.
+  // (@modelcontextprotocol/ext-apps AppBridge). Generic: the chat uses it.
   import { onDestroy, onMount } from 'svelte';
   import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
   import { buildSrcdoc, PANEL_CSP } from './panel-host';

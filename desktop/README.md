@@ -74,8 +74,7 @@ The app never reads AI-app configs itself. The webview cannot pass arguments: ea
 `use_desktop` only the four known client ids (the launcher path is computed in Rust), and `activate` only a key made of
 letters, digits, `-` and `_`.
 
-Security shape: `capabilities/default.json` (main window) and `capabilities/markup.json` (Mark up windows: engine pipe and
-handoff commands only) list `allow-<command>` permissions from the app manifest in `build.rs`; no plugin permissions are
+Security shape: `capabilities/default.json` (main window) lists `allow-<command>` permissions from the app manifest in `build.rs`; no plugin permissions are
 granted (the updater is reached through `update_check` / `update_install`). The CSP in `tauri.conf.json` allows
 `connect-src ipc:` only. `script-src` and `style-src` keep `'unsafe-inline'` (and Tauri's nonce injection is off for those two)
 because a panel's `srcdoc` iframe inherits the parent policy and the panel page carries inline script; the panel's own meta CSP
@@ -135,21 +134,12 @@ Timings are appended to `%LOCALAPPDATA%\com.editmamei.desktop\timings.log` (`lab
 
 Direct launcher test: piping `initialize` + `tools/list` into the installed `editmamei-engine.exe` returned valid responses and exit code 0 when stdin closed.
 
-## Panels, the Mark up window and mindsets (D2b)
+## Panels and mindsets (D2b)
 
 - `lib/PanelHost.svelte` hosts one MCP Apps panel (a `ui://` page from `resources/read`) in an iframe with `sandbox="allow-scripts"` (opaque origin) and a
   tight CSP (`lib/panel-host.ts`: no network, frames or forms). It speaks the host side of the protocol with `@modelcontextprotocol/ext-apps` (`AppBridge`,
   pinned to 2.1.0), delivers the tool input and result, proxies the panel's `tools/call` to a callback, and reports `updateModelContext` / `ui/message`
-  through callbacks. It is generic: the Mark up window uses it, and so will the chat.
-- Mark up window: `editmamei-desktop.exe --handoff <id>` (at startup, or forwarded to the running instance) opens a separate window (`index.html?handoff=<id>`)
-  for `~/.editmamei/handoff/<id>/request.json`. The window runs its own engine child (engines are keyed by window label), reads the panel named in the
-  request, and feeds it `request.tool_result`. The panel's model context (Done) becomes `response.json` with status `done`; Cancel, or closing the
-  window, writes `cancelled`. A launch that only exists for a handoff leaves the main window hidden and exits when the last Mark up window closes.
-- Rust commands `handoff_read(id)` and `handoff_respond(id, status, content)` (`src-tauri/src/handoff.rs`): a Mark up window may only use its own
-  handoff (the id must match the window label `markup-<id>`), a `done` answer for a request past `expires_at` is refused with "This request expired; ask again in your AI app.",
-  closing the window deletes the folder of an expired request, the id must be a UUID, paths are built from
-  `~/.editmamei/handoff/<id>/` only, requests over 16 MB and answers over 8 MB are refused, only text and PNG/JPEG blocks are written, the file is written
-  atomically and the first answer wins.
+  through callbacks. The chat uses it to show a tool's panel inline.
 - Mindsets screen: the built-in list and the user's own mindsets through `ps_my_mindset` (or `gimp_my_mindset`); a builder (from scratch, or tuning a
   built-in) rendered from the engine's `questions` payload. Mindsets are `.mindset` files in `~/.editmamei/mindsets`; "Open folder" shows that folder
   (importing or sharing is copying a file in or out). An engine without those tools shows that mindsets need the Pro build. Home shows whether panels
@@ -170,7 +160,7 @@ The Chat screen talks to a model the user brings; the app includes none. All pro
   Messages API URL with the key in `x-api-key`, builds the body from known fields, and scrubs the key from any error text.
   Unit tests run against a mock transport; nothing in the test suite or the live tests calls api.anthropic.com. The Anthropic
   reply is not streamed (one response per step).
-- These commands are in the main window's capability manifest only; the Mark up windows cannot call them.
+- These commands are in the main window's capability manifest.
 
 `lib/chat/`: `loop.ts` runs a turn (model call, tool calls through the window's engine client, repeat, 12-step cap, Stop), `tools.ts`
 picks the tools ("Focused", about 20 core tools, default for local models; "All", default for Anthropic), `ollama.ts` and
@@ -181,7 +171,7 @@ shows an Allow / Deny card in the conversation before it runs; Deny gives the mo
 is offered for non-destructive tools only (`destructiveHint: true` always asks). A panel's `updateModelContext` is kept as context for the
 next message the user sends (shown as a "From the panel" chip); only a panel's `ui/message` starts a turn.
 The conversation is kept in memory only. A tool result whose tool has `_meta.ui.resourceUri` shows that panel inline (the same
-`PanelHost` the Mark up window uses); the panel's `updateModelContext` or `ui/message` is added to the conversation as a "From the
+`PanelHost`); the panel's `updateModelContext` or `ui/message` is added to the conversation as a "From the
 panel" message and starts the model's next turn. The chat declares MCP Apps support to the engine, so `ps_mark_up` returns the panel.
 Model text is rendered through a small markdown tree (`markdown.ts`) with Svelte text bindings; there is no `{@html}` anywhere, and
 `tests/chat-render.test.ts` renders hostile replies to prove they stay inert.

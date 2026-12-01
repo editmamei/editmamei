@@ -3,8 +3,7 @@
 //!
 //! What a window may send is decided in `gate.rs` before a line reaches the pipe.
 //!
-//! One engine child per window (keyed by the window's label), so a second window (the Mark up
-//! window) runs its own MCP session and receives only its own engine's lines.
+//! One engine child per window (keyed by the window's label); a window receives only its own engine's lines.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
