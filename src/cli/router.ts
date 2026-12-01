@@ -71,8 +71,7 @@ export async function routeCli(argv: string[], opts: RouteOptions = {}): Promise
 `);
           return { handled: true, exitCode: 1 };
         }
-        await runRestore({ launcher });
-        return { handled: true, exitCode: 0 };
+        return { handled: true, exitCode: await runRestore({ launcher }) };
       }
       case 'status':
         await runStatus({ json: argv.slice(1).includes('--json') });
