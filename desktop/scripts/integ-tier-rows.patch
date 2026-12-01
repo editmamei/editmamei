@@ -1,5 +1,5 @@
 diff --git a/src/core/tool-activity.ts b/src/core/tool-activity.ts
-index 0257e63..44599f8 100644
+index 0257e63..cc48a8d 100644
 --- a/src/core/tool-activity.ts
 +++ b/src/core/tool-activity.ts
 @@ -138,6 +138,8 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
@@ -21,25 +21,36 @@ index 0257e63..44599f8 100644
    // Edit sets run other tools through host.invokeTool, so each step is counted on its own.
    'ps_edit_set',
    'gimp_edit_set',
+@@ -285,6 +290,9 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
+   // text
+   'ps_text',
+ 
++  // builds a new document from a page of HTML (previews change nothing)
++  'ps_compose',
++
+   // gimp_* — every gimp_* tool not in READ_ONLY_TOOLS or KEPT_WORK_TOOLS
+   // above changes the open image's pixels/layers/filters/canvas.
+   // gimp_filter is classed mutating by the same name-shaped bias precedent
 diff --git a/src/core/tool-groups.ts b/src/core/tool-groups.ts
-index f67473a..a991515 100644
+index f67473a..62e6706 100644
 --- a/src/core/tool-groups.ts
 +++ b/src/core/tool-groups.ts
-@@ -353,6 +353,9 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
+@@ -353,6 +353,10 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
    gimp_review_edit: 'mindsets',
    gimp_find_mindset: 'mindsets',
    gimp_edit_set: 'mindsets',
 +  ps_my_mindset: 'mindsets',
 +  gimp_my_mindset: 'mindsets',
 +  ps_mark_up: 'verify',
++  ps_compose: 'layers',
  };
  
  /**
 diff --git a/src/core/tool-tiers.ts b/src/core/tool-tiers.ts
-index 4540fd0..1e6af79 100644
+index 4540fd0..0c83fcb 100644
 --- a/src/core/tool-tiers.ts
 +++ b/src/core/tool-tiers.ts
-@@ -372,6 +372,10 @@ export const TOOL_TIERS: Record<string, Tier> = {
+@@ -372,6 +372,12 @@ export const TOOL_TIERS: Record<string, Tier> = {
    gimp_review_edit: 'dev',
    gimp_find_mindset: 'dev',
    gimp_edit_set: 'dev',
@@ -47,6 +58,8 @@ index 4540fd0..1e6af79 100644
 +  gimp_my_mindset: 'dev',
 +  // The Photoshop twin of gimp_mark_up (registered by the downloaded module).
 +  ps_mark_up: 'dev',
++  // Lays out a page (HTML) and builds it as a new Photoshop document (registered by the downloaded module).
++  ps_compose: 'dev',
  };
  
  /**
