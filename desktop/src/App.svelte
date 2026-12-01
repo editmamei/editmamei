@@ -26,6 +26,14 @@
     return () => void off.then((f) => f());
   });
 
+  // A new tab or Settings section starts at the top.
+  let main: HTMLElement | undefined = $state();
+  $effect(() => {
+    void nav.current;
+    void nav.section;
+    main?.scrollTo(0, 0);
+  });
+
   // The plan comes from the engine's tools and the license, so it is read once the engine is up.
   $effect(() => {
     if (engine.status === 'ready') void edition.refresh();
@@ -34,7 +42,7 @@
 
 <div class="flex h-full">
   <Sidebar current={nav.current} onselect={(id) => (nav.current = id)} />
-  <main class="flex-1 overflow-y-auto bg-paper p-8">
+  <main bind:this={main} class="flex-1 overflow-y-auto bg-paper p-8">
     {#if nav.current === 'home'}
       <Health />
     {:else if nav.current === 'settings'}
