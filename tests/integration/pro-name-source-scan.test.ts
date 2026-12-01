@@ -87,7 +87,6 @@ describe('Pro-name scan helpers', () => {
 
   it('treats exactly what the CE build prunes as out of scope', () => {
     expect(isPrunedFromCE('modules/pro/index.ts')).toBe(true);
-    expect(isPrunedFromCE('templates/lint.ts')).toBe(true);
     expect(isPrunedFromCE('tools/warp-tools-pro.ts')).toBe(true);
     expect(isPrunedFromCE('tools/warp-tools.ts')).toBe(false);
     expect(isPrunedFromCE('tools/nested/x-pro.ts')).toBe(false);

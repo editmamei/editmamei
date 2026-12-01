@@ -70,10 +70,6 @@ Once the basics work, try one of these:
 
 *(Sensei-backed `ps_select_subject` does the same thing in one call and is included free in Community.)*
 
-**Reproduce an aesthetic later (Pro):**
-
-> "Save this current edit as a template called 'warm coastal'. Then later, apply 'warm coastal' to every image in `C:\Photos\new-shoot\`."
-
 More workflow examples are on the [Desktop page](https://editmamei.com/desktop).
 
 ---
@@ -89,7 +85,7 @@ Two things help, in order:
 1. **Start a fresh conversation when you switch projects.** Closing a session and starting a new one resets the working memory. If you've been on one image for an hour and want to move to the next, a new chat is faster than continuing the old one.
 2. **Use Claude Code for sustained work.** Claude Code has a much larger working memory, which means it stays fast across hundreds of edits in one session. Setup is a one-time terminal install; once it's running, it works the same way Desktop does: you type, the AI edits, Photoshop carries it out.
 
-If you frequently work in long batches (real-estate sets, wedding selects, template authoring), Code is the recommended client. The [installation guide](installation.md#register-with-your-mcp-clients) covers the setup, and the [FAQ](faq.md#which-ai-client-should-i-use) compares the three supported clients side by side.
+If you frequently work in long batches (real-estate sets, wedding selects), Code is the recommended client. The [installation guide](installation.md#register-with-your-mcp-clients) covers the setup, and the [FAQ](faq.md#which-ai-client-should-i-use) compares the three supported clients side by side.
 
 ---
 
@@ -97,8 +93,7 @@ If you frequently work in long batches (real-estate sets, wedding selects, templ
 
 Editmamei writes per-user data to `~/.editmamei/`:
 
-- `~/.editmamei/sessions/<session-id>.ndjson`: one line per tool call, used for debugging and by the Templates system
-- `~/.editmamei/templates/<slug>/`: saved editing recipes (Pro only)
+- `~/.editmamei/sessions/<session-id>.ndjson`: one line per tool call, used for debugging
 
 These survive uninstall and upgrade. Delete them manually with `rm -rf ~/.editmamei/` if you want a clean slate.
 

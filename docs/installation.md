@@ -225,7 +225,7 @@ when that field is blank, so a missing key doesn't show up until days later.
 **Check what you're running.** Ask your assistant to run `ps_ping`. It reports the Editmamei
 version alongside the Photoshop connection.
 
-Your templates, session logs and license at `~/.editmamei/` are preserved across every upgrade path.
+Your session logs, license and any older saved template files at `~/.editmamei/` are preserved across every upgrade path.
 Problems after an upgrade are covered in [troubleshooting.md](troubleshooting.md).
 
 ---
@@ -236,7 +236,7 @@ Problems after an upgrade are covered in [troubleshooting.md](troubleshooting.md
 npx -y editmamei uninstall
 ```
 
-The `uninstall` subcommand removes Editmamei from your MCP client configs. If you also installed the package globally, `npm uninstall -g editmamei` removes it. Your per-user data at `~/.editmamei/` (templates, session logs) is left in place; delete it manually if you don't want it.
+The `uninstall` subcommand removes Editmamei from your MCP client configs. If you also installed the package globally, `npm uninstall -g editmamei` removes it. Your per-user data at `~/.editmamei/` (session logs, license, any older saved template files) is left in place; delete it manually if you don't want it.
 
 ---
 

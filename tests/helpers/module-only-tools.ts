@@ -8,8 +8,6 @@
  * downloaded module's sources are present, checks that the module does.
  */
 export const MODULE_ONLY_GIMP_TOOLS: ReadonlySet<string> = new Set([
-  'gimp_look',
-  'gimp_preset_look',
   'gimp_batch',
   'gimp_develop_raw',
   'gimp_mark_up',

@@ -337,7 +337,6 @@ No image content, no paths, no tool arguments, just an enum outcome plus the mod
   "result_bytes": 1048576,
   "recipe_calls": 1,
   "module_update": "none",
-  "templates_saved": 6,
   "action_sets": 2
 }
 ```
@@ -358,9 +357,9 @@ many tool calls happened, how many distinct tools, whether anything failed. No p
 | `dropped_unsafe` | Events this client refused to send because one of their own fields failed its content check. Should always be `0`; anything else is a bug worth reporting. |
 | `usage_calls_sent` | How many tool calls the client believes it successfully sent. A count, nothing about which calls they were — it exists so we can tell "you did less" apart from "we lost some of it", which we previously could not. |
 | `result_bytes` | The total **size** of the responses returned to your AI client this session, in bytes — never their content. |
-| `recipe_calls` | How many successful calls used a template, batch, sequence, or Photoshop Action. A count only, never which one. |
+| `recipe_calls` | How many successful calls used a batch, sequence, or Photoshop Action. A count only, never which one. |
 | `module_update` | Whether the background Pro-module refresh installed something (`updated`), failed (`failed`), or did neither (`none`). Sent only for installs with a Pro license on file — a Community install never sends this field. |
-| `templates_saved` / `action_sets` | How many templates you've saved and how many Photoshop Action Sets you have loaded, as counts only — never their names or content. `templates_saved` is read from your own disk and is omitted if that read fails; `action_sets` is omitted until a connection to Photoshop has reported it. |
+| `action_sets` | How many Photoshop Action Sets you have loaded, as a count only — never their names or content. It is omitted until a connection to Photoshop has reported it. |
 
 `dropped_events`, `dropped_outbox`, `dropped_unsafe`, and `usage_calls_sent` cover **this run
 of the program**, not strictly this session: undelivered events are retried at the next
@@ -369,7 +368,7 @@ That also means a run which made no tool calls at all can still send a summary, 
 `tool_call_count: 0`, if it had events to report as dropped. It carries no more about you
 than any other summary.
 
-`duration_s`, `ended_after_failure`, `behind_latest`, `module_update`, `templates_saved`, and
+`duration_s`, `ended_after_failure`, `behind_latest`, `module_update`, and
 `action_sets` are each omitted (never sent as a false zero) when this session never learned
 them. `retry_count`, `edits_ok`, `kept_work`, `dropped_events`, `dropped_outbox`, `dropped_unsafe`,
 `usage_calls_sent`, `result_bytes`, and `recipe_calls` are present on any summary this version writes normally: `0` is a real
@@ -560,8 +559,7 @@ public data `npm` itself reads.
 ## Local session logs
 
 Separately from telemetry, Editmamei keeps a richer local log of each session at
-`~/.editmamei/sessions/<session-id>.ndjson`. This is used for debugging and by the Templates
-system to reconstruct an edit. It **stays on your disk**; it is not transmitted, and telemetry
+`~/.editmamei/sessions/<session-id>.ndjson`. This is used for debugging. It **stays on your disk**; it is not transmitted, and telemetry
 is only the small subset described above (content-free, plus opt-in diagnostics), never this
 file. There's no automatic
 cleanup; delete the files whenever you like.

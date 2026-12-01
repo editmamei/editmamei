@@ -290,7 +290,6 @@ describe('buildSessionSummary', () => {
       'behind_latest',
       'dropped_events',
       'module_update',
-      'templates_saved',
       'action_sets',
     ]) {
       expect(key in e).toBe(false);
@@ -312,7 +311,6 @@ describe('buildSessionSummary', () => {
         behind_latest: true,
         dropped_events: 4,
         module_update: 'updated',
-        templates_saved: 6,
         action_sets: 2,
       },
       '2026-06-13',
@@ -326,7 +324,6 @@ describe('buildSessionSummary', () => {
     expect(e.behind_latest).toBe(true);
     expect(e.dropped_events).toBe(4);
     expect(e.module_update).toBe('updated');
-    expect(e.templates_saved).toBe(6);
     expect(e.action_sets).toBe(2);
   });
 

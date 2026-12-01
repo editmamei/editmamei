@@ -70,6 +70,16 @@ const TRANSITION_ORPHANS = new Set([
   'ps_warp_layer_along',
   'ps_warp_layer_region',
   'ps_warp_layer_to',
+  // Removed tools, kept as tier-'none' rows for one release.
+  'ps_template_create_evidence',
+  'ps_template_save',
+  'ps_template_list',
+  'ps_template_apply',
+  'ps_template_verify',
+  'ps_template_recall',
+  'ps_template_delete',
+  'gimp_look',
+  'gimp_preset_look',
 ]);
 
 /**
