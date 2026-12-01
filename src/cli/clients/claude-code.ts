@@ -180,6 +180,30 @@ export async function uninstallClaudeCode(_opts: ClientOptions = {}): Promise<Un
   return { client: CLIENT_NAME, status: 'removed' };
 }
 
+/**
+ * The registered command and arguments, read from `claude mcp get`: null when there is none, undefined when Claude Code is
+ * missing or the answer cannot be read. Arguments are split on spaces, as the command prints them.
+ */
+export async function readClaudeCodeEntry(): Promise<McpServerEntry | null | undefined> {
+  const claude = await resolveExecutable(CLAUDE_BIN);
+  if (claude === null) return undefined;
+  const got = await runCapture(claude, ['mcp', 'get', SERVER_NAME], LIST_TIMEOUT_MS);
+  if (got.exitCode !== 0) {
+    const text = `${got.stdout}\n${got.stderr}`;
+    return /No MCP server (named|found)/i.test(text) ? null : undefined;
+  }
+  return parseGetEntry(got.stdout);
+}
+
+/** `claude mcp get` output as an entry, or undefined when it is not an editmamei entry. */
+export function parseGetEntry(stdout: string): McpServerEntry | undefined {
+  if (parseGetForEntry(stdout) === null) return undefined;
+  const command = stdout.match(/^\s*Command:[ \t]*(.+?)\s*$/m)?.[1];
+  if (!command) return undefined;
+  const args = stdout.match(/^\s*Args:[ \t]*(.*?)\s*$/m)?.[1] ?? '';
+  return { command, args: args.split(/\s+/).filter(Boolean) };
+}
+
 export async function statusClaudeCode(_opts: ClientOptions = {}): Promise<StatusResult> {
   const claude = await resolveExecutable(CLAUDE_BIN);
   if (claude === null) {
