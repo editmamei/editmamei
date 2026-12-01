@@ -15,7 +15,8 @@ import { outcomeFromResult } from './results';
 import { baseName } from './describe';
 import { aiSettings, saveAiSettings } from './settings.svelte';
 import { gatePanelCall, type ToolCard } from './panel-call';
-import { approvalNeed, isChatDenied, selectTools, toToolSpecs, withoutPanelArgs, type ApprovalNeed, type ToolsMode } from './tools';
+import { ApprovalPolicy, type Answer } from './approvals';
+import { isChatDenied, selectTools, toToolSpecs, withoutPanelArgs, type ApprovalNeed, type ToolsMode } from './tools';
 import type { ChatMsg, Provider, ToolCall } from './types';
 
 /** Local models get shorter tool descriptions (their context is small); hosted ones get the full text. */
@@ -47,9 +48,8 @@ class ChatStore {
   private abort: AbortController | null = null;
   /** Prompt size and shortening state of this chat (local models only). */
   private budget: ContextBudget | null = null;
-  /** Tool names the user allowed for the rest of this chat (writes that are not destructive, open-world or path-taking). */
-  private allowedForChat = new Set<string>();
-  private resolvers = new Map<string, (ok: boolean) => void>();
+  /** Which calls ask the user, and what "Allow for this chat" covers. */
+  private policy = new ApprovalPolicy((name) => engine.tools.find((t) => t.name === name));
 
   /** A visible warning that does not stop the chat, or ''. */
   get warning(): string {
@@ -166,30 +166,16 @@ class ChatStore {
   }
 
   needsApproval(call: ToolCall): ApprovalNeed | null {
-    const tool = engine.tools.find((t) => t.name === call.name);
-    const need = approvalNeed(tool);
-    if (need && !need.everyTime && this.allowedForChat.has(call.name)) return null;
-    return need;
+    return this.policy.needs(call);
   }
 
   approve(call: ToolCall, signal: AbortSignal): Promise<boolean> {
-    return new Promise((resolve) => {
-      this.resolvers.get(call.id)?.(false);
-      this.resolvers.set(call.id, resolve);
-      signal.addEventListener('abort', () => this.decide(call.id, call.name, 'deny'), { once: true });
-    });
+    return this.policy.ask(call, signal);
   }
 
-  /** The user's answer on an Allow / Deny card. "allow-chat" is honored only where no everyTime rule applies. */
-  decide(callId: string, name: string, answer: 'allow' | 'allow-chat' | 'deny'): void {
-    const r = this.resolvers.get(callId);
-    if (!r) return;
-    this.resolvers.delete(callId);
-    if (answer === 'allow-chat') {
-      const need = approvalNeed(engine.tools.find((t) => t.name === name));
-      if (need && !need.everyTime && !isChatDenied(name)) this.allowedForChat.add(name);
-    }
-    r(answer !== 'deny');
+  /** The user's answer on an Allow / Deny card. */
+  decide(callId: string, name: string, answer: Answer): void {
+    this.policy.decide(callId, name, answer);
   }
 
   private async runTool(call: ToolCall, signal: AbortSignal): Promise<ToolRun> {
@@ -322,10 +308,8 @@ class ChatStore {
     this.stop();
     this.queued = [];
     this.panelContext = null;
-    this.allowedForChat.clear();
+    this.policy.clear();
     this.budget = null;
-    for (const r of this.resolvers.values()) r(false);
-    this.resolvers.clear();
     this.panelCards = [];
     this.messages = [];
   }
