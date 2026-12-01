@@ -150,6 +150,8 @@ export interface CardRow {
   title: string;
   value: string;
   note: string;
+  /** A many-choice answer, one entry per choice (value is the same list joined). */
+  items?: string[];
 }
 
 const sentence = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
@@ -163,7 +165,8 @@ export function facetRows(questions: BuilderQuestion[], answers: Record<string, 
     const q = questions.find((x) => x.key === key);
     const option = (v: string) => q?.options?.find((o) => o.value === v);
     if (Array.isArray(raw)) {
-      rows.push({ key, title, value: raw.map((v) => (option(String(v)) ? optionName(option(String(v))!) : String(v))).join(', '), note: '' });
+      const items = raw.map((v) => (option(String(v)) ? optionName(option(String(v))!) : String(v)));
+      rows.push({ key, title, value: items.join(', '), note: '', items });
       continue;
     }
     const o = option(String(raw));

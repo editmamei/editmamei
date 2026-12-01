@@ -27,7 +27,13 @@
       {#each rows as r (r.key)}
         <div class="rounded-lg border border-prompt-border bg-cream p-3" data-testid="facet-{r.key}">
           <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">{r.title}</div>
-          <div class="mt-0.5 text-sm font-semibold">{r.value}</div>
+          {#if r.items}
+            <ul class="mt-1 space-y-0.5 text-sm font-semibold">
+              {#each r.items as item, i (i)}<li>{item}</li>{/each}
+            </ul>
+          {:else}
+            <div class="mt-0.5 text-sm font-semibold">{r.value}</div>
+          {/if}
           {#if r.note}<div class="mt-0.5 text-xs text-brand-light">{r.note}</div>{/if}
         </div>
       {/each}
