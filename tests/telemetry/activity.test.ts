@@ -130,11 +130,11 @@ describe('READ_ONLY_TOOLS / KEPT_WORK_TOOLS', () => {
     }
   });
 
-  it('has exactly 43 entries', () => {
+  it('has exactly 41 entries', () => {
     // A size pin is deliberately brittle: it forces anyone adding an entry to
     // state why that tool does not count as an edit. gimp_mark_up only shows the
     // photo in a panel; its render goes through gimp_get_preview.
-    expect(READ_ONLY_TOOLS.size).toBe(43);
+    expect(READ_ONLY_TOOLS.size).toBe(41);
   });
 });
 
@@ -216,26 +216,24 @@ describe('classification mirror', () => {
     expect([...READ_ONLY_TOOLS].sort()).toEqual([
       'gimp_batch',
       'gimp_compare',
-      'gimp_edit_set',
-      'gimp_find_mindset',
+      'gimp_edit_photo_set',
       'gimp_get_histogram',
       'gimp_get_preview',
       'gimp_get_selection_preview',
       'gimp_inspect',
       'gimp_look',
       'gimp_mark_up',
+      'gimp_my_mindset',
       'gimp_overview',
       'gimp_ping',
       'gimp_plan_edit',
       'gimp_preset_look',
-      'gimp_review_edit',
       'ps_batch',
       'ps_compare_regions',
       'ps_detect',
       'ps_detect_landmarks',
       'ps_document',
-      'ps_edit_set',
-      'ps_find_mindset',
+      'ps_edit_photo_set',
       'ps_get_histogram',
       'ps_get_layer_bounds_diff',
       'ps_get_preview',
@@ -243,13 +241,13 @@ describe('classification mirror', () => {
       'ps_inspect',
       'ps_list_actions',
       'ps_list_capabilities',
+      'ps_my_mindset',
       'ps_overview',
       'ps_ping',
       'ps_plan_edit',
       'ps_read_scene',
       'ps_report_problem',
       'ps_resolve_placement',
-      'ps_review_edit',
       'ps_sequence',
       'ps_template_create_evidence',
       'ps_template_delete',

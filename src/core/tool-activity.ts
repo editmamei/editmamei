@@ -143,14 +143,13 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'gimp_preset_look',
   // These change no document.
   'ps_plan_edit',
-  'ps_review_edit',
-  'ps_find_mindset',
   'gimp_plan_edit',
-  'gimp_review_edit',
-  'gimp_find_mindset',
+  // The user's own mindsets: small files in ~/.editmamei/mindsets, no document.
+  'ps_my_mindset',
+  'gimp_my_mindset',
   // Edit sets run other tools through host.invokeTool, so each step is counted on its own.
-  'ps_edit_set',
-  'gimp_edit_set',
+  'ps_edit_photo_set',
+  'gimp_edit_photo_set',
 ]);
 
 /**
