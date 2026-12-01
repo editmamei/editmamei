@@ -27,6 +27,7 @@ import {
 } from './host-api.js';
 import type { GimpBackend } from '../backends/gimp/backend.js';
 import type { PanelDefinition, PanelRegistry } from '../core/panels.js';
+import { currentClientCapabilities } from '../core/client-capabilities.js';
 
 /**
  * Resolves a module's OWN go-core snippet client — the binary that emits the
@@ -151,6 +152,7 @@ export class Kernel {
         this.interceptors.push({ moduleId: manifest.id, downloaded, interceptor });
       },
       hasTool: (name) => this.registry.get(name) !== undefined,
+      clientCapabilities: () => currentClientCapabilities(),
       connection: this.connection,
       executeScript: (innerBody, timeoutMs) => runScript(this.connection, innerBody, timeoutMs),
       snippet: this.snippetFor(manifest),

@@ -10,6 +10,7 @@
  */
 
 import type * as ort from 'onnxruntime-web';
+import type { ClientCapabilities } from '@modelcontextprotocol/server';
 import type { PhotoshopConnection } from '../platform/connection.js';
 import type { SnippetClient } from '../api/snippet-client.js';
 import type { ToolDefinition, ToolResult } from '../core/tool-registry.js';
@@ -147,6 +148,15 @@ export interface HostApi {
    * kernel bump promises it outright.
    */
   hasTool?(name: string): boolean;
+
+  /**
+   * What the client making the current tool call announced: its `initialize` capabilities on a
+   * 2025 connection, the request's `_meta` capabilities on a 2026-07-28 one. Read it inside a
+   * handler; it is per call, so it is never another client's. Undefined outside a call or when the
+   * client announced nothing. Pair with `clientTakesPanels` (src/core/client-capabilities.ts).
+   * Additive-optional like `hasTool?` (does not raise `KERNEL_ABI`): a module checks for it.
+   */
+  clientCapabilities?(): ClientCapabilities | undefined;
 
   /**
    * Wrap the client's own tool calls. Additive-optional like `hasTool?` (does not raise
