@@ -169,6 +169,17 @@ export async function resolvePreset(preset: string): Promise<PresetEntry> {
   const wanted = preset.trim().toLowerCase();
   let hits = all.filter((p) => p.name.toLowerCase() === wanted);
   if (hits.length === 0) hits = all.filter((p) => p.file.toLowerCase() === wanted);
+  // "Group/Name" picks one of several presets that share a name.
+  const slash = wanted.lastIndexOf('/');
+  if (hits.length === 0 && slash > 0) {
+    const group = wanted.slice(0, slash).trim();
+    const name = wanted.slice(slash + 1).trim();
+    hits = all.filter(
+      (p) =>
+        (p.group ?? '').toLowerCase() === group &&
+        (p.name.toLowerCase() === name || p.file.toLowerCase() === name)
+    );
+  }
 
   if (hits.length === 0) {
     const known = all.length
@@ -177,9 +188,14 @@ export async function resolvePreset(preset: string): Promise<PresetEntry> {
     throw new Error(`No Camera Raw preset named '${preset}'.${known}`);
   }
   if (hits.length > 1) {
+    // Group/Name only helps when each match sits in a group of its own.
+    const groups = new Set(hits.map((p) => (p.group ?? '').toLowerCase()));
+    const byGroup =
+      groups.size === hits.length && !groups.has('')
+        ? `Name it with its group instead: ${hits.map((p) => `'${p.group}/${p.name}'`).join(', ')}.`
+        : 'Pass the path of its .xmp file instead (mode=list_presets lists them).';
     throw new Error(
-      `'${preset}' matches ${hits.length} presets (${hits.map((p) => p.group ?? '(no group)').join(', ')}). ` +
-        `Pass the full path instead: ${hits.map((p) => p.path).join(' | ')}`
+      `'${preset}' matches ${hits.length} presets (${hits.map((p) => p.group ?? '(no group)').join(', ')}). ${byGroup}`
     );
   }
   return hits[0];
@@ -258,7 +274,7 @@ const DEVELOP_SCHEMA: JsonSchemaObject = {
     preset: {
       type: 'string',
       description:
-        "A Camera Raw preset to apply as the base, by display name (from mode=list_presets) or absolute .xmp path. Explicit settings you also pass layer OVER it. The preset's tone settings and its Look are applied; a preset containing local/AI-mask adjustments cannot have those honoured, and the result names them under settings_skipped rather than dropping them quietly.",
+        "A Camera Raw preset to apply as the base, by display name (from mode=list_presets), as 'Group/Name' when two share a name, or by absolute .xmp path. Explicit settings you also pass layer OVER it. The preset's tone settings and its Look are applied; a preset containing local/AI-mask adjustments cannot have those honoured, and the result names them under settings_skipped rather than dropping them quietly.",
     },
     open_after: {
       type: 'boolean',

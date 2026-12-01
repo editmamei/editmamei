@@ -33,6 +33,8 @@ earlier versions are preserved in the archived wiki repository's
 
 - **Camera Raw and raw-file develop are now free.** `ps_apply_camera_raw` and `ps_develop_raw`
   move to Community. Developing many raw files at once, as a folder batch, stays in Pro.
+  - Two presets with the same name can be told apart as `Group/Name`, and the refusal no
+    longer lists file paths.
 
 ### Removed
 

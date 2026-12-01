@@ -451,7 +451,36 @@ describe('ps_develop_raw — Camera Raw presets', () => {
     });
     expect(r.isError).toBe(true);
     expect(textOf(r)).toContain('matches 2 presets');
-    expect(textOf(r)).toContain('Pass the full path');
+    // Same name in the same group: only the file tells them apart, and the refusal names no path.
+    expect(textOf(r)).toContain('mode=list_presets');
+    expect(textOf(r)).not.toContain(presetDir);
+  });
+
+  it('picks one of two same-named presets in different groups by "Group/Name"', async () => {
+    installPreset('portra.xmp', 'a');
+    const film = join(presetDir, 'b');
+    mkdirSync(film, { recursive: true });
+    writeFileSync(
+      join(film, 'portra.xmp'),
+      readFileSync(FIXTURE_PRESET, 'utf8').replaceAll('User Presets', 'Film')
+    );
+    const ambiguous = await callTool(tools(), 'ps_develop_raw', {
+      file_path: raw,
+      preset: 'Kodak Portra Warm',
+    });
+    expect(textOf(ambiguous)).toContain("'Film/Kodak Portra Warm'");
+    expect(textOf(ambiguous)).not.toContain(presetDir);
+
+    const r = await callTool(tools(), 'ps_develop_raw', {
+      file_path: raw,
+      preset: 'Film/Kodak Portra Warm',
+    });
+    expect(r.isError).toBeFalsy();
+    const preset = (r.structuredContent as Record<string, unknown>).preset as Record<
+      string,
+      unknown
+    >;
+    expect(preset.group).toBe('Film');
   });
 
   it('reports a preset part it could not honour instead of implying a clean apply', async () => {
