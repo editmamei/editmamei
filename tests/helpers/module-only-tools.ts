@@ -1,6 +1,7 @@
 /**
- * Tools with tier and group rows whose registering module is not in this repo yet. Exempt from
- * the orphan check until the module lands; tool-tiers.test.ts pins their rows.
+ * Dev-tier tools with tier and group rows whose downloaded module does not always register them
+ * yet (`gimp_mark_up` needs its panel page, which ships with the desktop app). Exempt from the
+ * orphan check; tool-tiers.test.ts pins their rows.
  */
 export const MODULE_PENDING_TOOLS: ReadonlySet<string> = new Set(['gimp_mark_up']);
 

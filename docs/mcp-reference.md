@@ -59,7 +59,7 @@ MCP client ──stdio, JSON-RPC──▶ editmamei (Node.js MCP server)
 - **Only verified tools ship.** A new tool is registered at a `dev` tier and stays out of the tool list until it has passed live sessions against real Photoshop or GIMP ([`src/core/tool-tiers.ts`](../src/core/tool-tiers.ts)).
 - **Listed in the [MCP Registry](https://registry.modelcontextprotocol.io)** as `io.github.editmamei/editmamei-photoshop-mcp` ([server.json](../server.json)).
 
-**Tool counts and client caps.** Community registers 64 Photoshop tools (76 with Pro) and 29 GIMP tools, so a client can see up to 105. Some clients cap the list. If yours does, set `EDITMAMEI_EDITOR` to register one editor's tools only. The known caps are in [clients.md](clients.md#known-limits-across-clients).
+**Tool counts and client caps.** Community registers 64 Photoshop tools (79 with Pro) and 29 GIMP tools (32 with Pro), so a client can see up to 111. Some clients cap the list. If yours does, set `EDITMAMEI_EDITOR` to register one editor's tools only. The known caps are in [clients.md](clients.md#known-limits-across-clients).
 
 **Long calls.** AI selection and large scene reads can take more than a minute. If your client's tool timeout is shorter, raise it. [clients.md](clients.md#known-limits-across-clients) lists the known defaults.
 

@@ -20,7 +20,7 @@ import (
 
 // acrDoubleKeys are the two ACR keys captured as putDouble (not putInteger):
 // exposure (Ex12) and sharpening radius (ShpR). Everything else is an integer;
-// WBal is an enumerated. Ground truth: docs/product/camera-raw-spike.md.
+// WBal is an enumerated. Ground truth: src/spec/ps27/filters/camera-raw.ts.
 var acrDoubleKeys = map[string]bool{"Ex12": true, "ShpR": true}
 
 func applyCameraRaw(mode string, keys map[string]any) string {

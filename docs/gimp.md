@@ -229,7 +229,8 @@ GIMP process can be left running until the next session's cleanup, or until you 
 Reinstall GIMP with Python support enabled (`python-fu-eval` must be available). Every official GIMP
 3.2 build includes this; it's only missing on a custom build with it explicitly stripped out.
 
-### Pro doesn't add anything here
+### What Pro adds here
 
-Pro's extra tools (precision placement, named-object masks, face-mesh, warp,
-Actions and scripting) are Photoshop-only. See [pro-features.md](pro-features.md).
+In GIMP, Pro adds mindsets only: `gimp_plan_edit`, `gimp_edit_photo_set` and `gimp_my_mindset`.
+Pro's other tools (precision placement, named-object masks, face-mesh, warp, Actions and
+scripting) are Photoshop-only. See [pro-features.md](pro-features.md).

@@ -60,15 +60,10 @@ func TestCameraRawAdjustEmitsSetdReeditWrapper(t *testing.T) {
 			t.Errorf("adjust JSX missing %q", want)
 		}
 	}
-	// adjust must NOT re-emit the handshake (it re-uses the read-back descriptor)
-	if strings.Contains(jsx, "acr.putString(charIDToTypeID('CrVe')") {
-		// The handshake lines live in the fragment's fresh-descriptor branch,
-		// guarded by `if (mode === 'adjust_existing') {...} else {...}` — they
-		// are present in the fragment text but only run in apply mode. This
-		// assertion is intentionally omitted: the branch is runtime-gated, not
-		// text-gated. Left as a note for the reader.
-		_ = jsx
-	}
+	// No assertion that adjust omits the handshake: the handshake lines sit in the
+	// fragment's fresh-descriptor branch, guarded by
+	// `if (mode === 'adjust_existing') {...} else {...}`, so they are in the text
+	// and only run in apply mode.
 }
 
 func TestCameraRawReadMode(t *testing.T) {
