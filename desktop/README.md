@@ -56,7 +56,7 @@ Checks: `npm --prefix desktop run check`, `npm --prefix desktop test`, `cargo +s
 ```
 npm run build                          # repo root first
 node scripts/release-local.mjs --key <private-key-path> --out <dir> \
-     [--set-version 0.1.1] [--notes "..."] [--base-url http://127.0.0.1:8123/] [--skip-stage]
+     [--set-version 0.1.1] [--notes "..."] --base-url <feed address> [--skip-stage]
 ```
 
 It stages the engine, runs `tauri build` with the signing key, copies the NSIS installer to `<dir>` and writes
