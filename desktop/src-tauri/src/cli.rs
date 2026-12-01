@@ -315,32 +315,40 @@ pub fn set_enabled_in_file(path: &std::path::Path, enabled: bool) -> Result<(), 
     obj.insert("isEnabled".into(), serde_json::Value::Bool(enabled));
     let body = serde_json::to_string_pretty(&value)
         .map_err(|_| "The extension settings could not be encoded.".to_string())?;
-    // Keep the original beside it, then write a new file that only this call can have created.
-    std::fs::copy(path, path.with_extension("json.bak")).map_err(|_| {
-        "The extension settings could not be backed up, so nothing was changed.".to_string()
-    })?;
+    // The .bak is the file as Claude Desktop last wrote it: made once, and never overwritten by a later change.
+    let backup = path.with_extension("json.bak");
+    if !backup.exists() {
+        std::fs::copy(path, &backup).map_err(|_| {
+            "The extension settings could not be backed up, so nothing was changed.".to_string()
+        })?;
+    }
+    const NOT_SAVED: &str =
+        "The extension settings could not be saved. Close Claude Desktop, then try again.";
+    // Write a new file that only this call can have created (create_new), so it is the only file removed on failure.
     let tmp = path.with_extension(format!("json.editmamei.{}.tmp", std::process::id()));
-    let written = std::fs::OpenOptions::new()
+    let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&tmp)
-        .and_then(|mut f| {
-            f.write_all(body.as_bytes())?;
-            f.write_all(b"\n")
-        });
-    if let Err(e) = written {
+        .map_err(|_| NOT_SAVED.to_string())?;
+    if file
+        .write_all(body.as_bytes())
+        .and_then(|_| {
+            file.write_all(
+                b"
+",
+            )
+        })
+        .is_err()
+    {
+        drop(file);
         let _ = std::fs::remove_file(&tmp);
-        let _ = e;
-        return Err(
-            "The extension settings could not be saved. Close Claude Desktop, then try again."
-                .into(),
-        );
+        return Err(NOT_SAVED.into());
     }
-    std::fs::rename(&tmp, path).map_err(|e| {
+    drop(file);
+    std::fs::rename(&tmp, path).map_err(|_| {
         let _ = std::fs::remove_file(&tmp);
-        let _ = e;
-        "The extension settings could not be saved. Close Claude Desktop, then try again."
-            .to_string()
+        NOT_SAVED.to_string()
     })
 }
 
@@ -453,6 +461,18 @@ mod tests {
         let v: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
         assert_eq!(v["isEnabled"], true);
+        // the .bak stays the original, not the state before the latest change
+        let bak: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(f.with_extension("json.bak")).unwrap())
+                .unwrap();
+        assert_eq!(bak["isEnabled"], true);
+        assert!(
+            !std::fs::read_dir(&dir).unwrap().any(|e| e
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp"))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

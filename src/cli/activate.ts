@@ -21,7 +21,10 @@ export async function runActivate(opts: ActivateOptions = {}): Promise<void> {
   const out = opts.stdout ?? ((s) => process.stdout.write(s));
   const err = opts.stderr ?? ((s) => process.stderr.write(s));
   // The key may come from the environment so a calling app can keep it off the command line.
-  const key = (opts.key || (opts.env ?? process.env).EDITMAMEI_LICENSE_KEY || '').trim();
+  const env = opts.env ?? process.env;
+  const key = (opts.key || env.EDITMAMEI_LICENSE_KEY || '').trim();
+  // Not kept for anything this process starts later.
+  delete env.EDITMAMEI_LICENSE_KEY;
   if (!key) {
     err('Usage: editmamei activate <license-key>  (or set EDITMAMEI_LICENSE_KEY)\n');
     throw new Error('missing license key');

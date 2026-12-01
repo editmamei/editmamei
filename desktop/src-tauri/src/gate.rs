@@ -59,6 +59,9 @@ fn is_tools_call(method: &str) -> bool {
     method.eq_ignore_ascii_case("tools/call")
 }
 
+/// The largest line a window may send down its pipe (a tool call carrying an image can be a few MB).
+const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
+
 const NOT_JSON_RPC: &str = "The engine pipe takes JSON-RPC messages only.";
 
 /// A JSON-RPC error answer, or a tool error result for a refused `tools/call` (so the client's call resolves with
@@ -134,6 +137,9 @@ pub fn filter_line(label: &str, line: &str) -> Filtered {
                 .to_string(),
         ],
     };
+    if line.len() > MAX_LINE_BYTES {
+        return invalid("That message is too large for the engine pipe.");
+    }
     let Ok(value) = serde_json::from_str::<Value>(line) else {
         return invalid(NOT_JSON_RPC);
     };
@@ -211,6 +217,40 @@ mod tests {
             "execute_script",
         ] {
             assert!(!is_denied_tool(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn a_line_over_the_cap_is_refused() {
+        let big = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"ping","params":{{"x":"{}"}}}}"#,
+            "a".repeat(MAX_LINE_BYTES)
+        );
+        let f = filter_line("main", &big);
+        assert!(f.forward.is_none());
+        assert_eq!(f.replies.len(), 1);
+        assert!(filter_line("main", &request("ping")).forward.is_some());
+    }
+
+    /// The engine's own list: every `name: 'automation'` row of `src/core/tool-groups.ts` is refused by the gate.
+    #[test]
+    fn every_automation_tool_in_the_engine_source_is_denied() {
+        let src = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../src/core/tool-groups.ts"
+        ));
+        let names: Vec<&str> = src
+            .lines()
+            .filter_map(|l| {
+                let (name, group) = l.trim().split_once(':')?;
+                (group.trim().trim_end_matches(',') == "'automation'"
+                    && (name.starts_with("ps_") || name.starts_with("gimp_")))
+                .then_some(name.trim())
+            })
+            .collect();
+        assert!(names.len() > 4, "found only {names:?}");
+        for n in names {
+            assert!(is_denied_tool(n), "{n}");
         }
     }
 
