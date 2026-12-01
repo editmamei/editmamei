@@ -1,8 +1,8 @@
 diff --git a/src/core/tool-activity.ts b/src/core/tool-activity.ts
-index 0257e63..cc48a8d 100644
+index f0f54c9..dccd1c4 100644
 --- a/src/core/tool-activity.ts
 +++ b/src/core/tool-activity.ts
-@@ -138,6 +138,8 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+@@ -133,6 +133,8 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
    'gimp_get_selection_preview',
    // Shows the open photo in a panel; renders it through gimp_get_preview via host.invokeTool.
    'gimp_mark_up',
@@ -11,17 +11,7 @@ index 0257e63..cc48a8d 100644
    // Orchestration wrappers, neutral for the same reason as ps_sequence / ps_batch above. This
    // holds only while they make every document change through host.invokeTool, so that each
    // step is counted on its own; a wrapper that edits the document directly belongs in
-@@ -152,6 +154,9 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
-   'gimp_plan_edit',
-   'gimp_review_edit',
-   'gimp_find_mindset',
-+  // The user's own mindsets: small files in ~/.editmamei/mindsets, no document.
-+  'ps_my_mindset',
-+  'gimp_my_mindset',
-   // Edit sets run other tools through host.invokeTool, so each step is counted on its own.
-   'ps_edit_set',
-   'gimp_edit_set',
-@@ -285,6 +290,9 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
+@@ -279,6 +281,9 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
    // text
    'ps_text',
  
@@ -32,30 +22,26 @@ index 0257e63..cc48a8d 100644
    // above changes the open image's pixels/layers/filters/canvas.
    // gimp_filter is classed mutating by the same name-shaped bias precedent
 diff --git a/src/core/tool-groups.ts b/src/core/tool-groups.ts
-index f67473a..62e6706 100644
+index db380a9..3ff602b 100644
 --- a/src/core/tool-groups.ts
 +++ b/src/core/tool-groups.ts
-@@ -353,6 +353,10 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
-   gimp_review_edit: 'mindsets',
-   gimp_find_mindset: 'mindsets',
-   gimp_edit_set: 'mindsets',
-+  ps_my_mindset: 'mindsets',
-+  gimp_my_mindset: 'mindsets',
+@@ -346,6 +346,8 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
+   gimp_plan_edit: 'mindsets',
+   gimp_edit_photo_set: 'mindsets',
+   gimp_my_mindset: 'mindsets',
 +  ps_mark_up: 'verify',
 +  ps_compose: 'layers',
  };
  
  /**
 diff --git a/src/core/tool-tiers.ts b/src/core/tool-tiers.ts
-index 4540fd0..0c83fcb 100644
+index 294a05e..a9c163e 100644
 --- a/src/core/tool-tiers.ts
 +++ b/src/core/tool-tiers.ts
-@@ -372,6 +372,12 @@ export const TOOL_TIERS: Record<string, Tier> = {
-   gimp_review_edit: 'dev',
-   gimp_find_mindset: 'dev',
-   gimp_edit_set: 'dev',
-+  ps_my_mindset: 'dev',
-+  gimp_my_mindset: 'dev',
+@@ -376,6 +376,10 @@ export const TOOL_TIERS: Record<string, Tier> = {
+   gimp_plan_edit: 'dev',
+   gimp_edit_photo_set: 'dev',
+   gimp_my_mindset: 'dev',
 +  // The Photoshop twin of gimp_mark_up (registered by the downloaded module).
 +  ps_mark_up: 'dev',
 +  // Lays out a page (HTML) and builds it as a new Photoshop document (registered by the downloaded module).
@@ -64,37 +50,28 @@ index 4540fd0..0c83fcb 100644
  
  /**
 diff --git a/tests/telemetry/activity.test.ts b/tests/telemetry/activity.test.ts
-index d26c4cc..00f899b 100644
+index c731142..6c372bd 100644
 --- a/tests/telemetry/activity.test.ts
 +++ b/tests/telemetry/activity.test.ts
-@@ -139,11 +139,11 @@ describe('READ_ONLY_TOOLS / KEPT_WORK_TOOLS', () => {
+@@ -130,11 +130,11 @@ describe('READ_ONLY_TOOLS / KEPT_WORK_TOOLS', () => {
      }
    });
  
--  it('is exactly the original sixteen, six template/document additions, five orchestration wrappers, seven gimp_* read-only twins, gimp_mark_up, and eight mindset tools (43 total)', () => {
-+  it('is exactly the original sixteen, six template/document additions, five orchestration wrappers, seven gimp_* read-only twins, gimp_mark_up and its ps_mark_up twin, and ten mindset tools (46 total)', () => {
+-  it('has exactly 41 entries', () => {
++  it('has exactly 42 entries', () => {
      // A size pin is deliberately brittle: it forces anyone adding an entry to
      // state why that tool does not count as an edit. gimp_mark_up only shows the
      // photo in a panel; its render goes through gimp_get_preview.
--    expect(READ_ONLY_TOOLS.size).toBe(43);
-+    expect(READ_ONLY_TOOLS.size).toBe(46);
+-    expect(READ_ONLY_TOOLS.size).toBe(41);
++    expect(READ_ONLY_TOOLS.size).toBe(42);
    });
  });
  
-@@ -238,6 +238,7 @@ describe('classification mirror', () => {
-       'gimp_inspect',
-       'gimp_look',
-       'gimp_mark_up',
-+      'gimp_my_mindset',
-       'gimp_overview',
-       'gimp_ping',
-       'gimp_plan_edit',
-@@ -257,6 +258,8 @@ describe('classification mirror', () => {
+@@ -242,6 +242,7 @@ describe('classification mirror', () => {
        'ps_inspect',
        'ps_list_actions',
        'ps_list_capabilities',
 +      'ps_mark_up',
-+      'ps_my_mindset',
+       'ps_my_mindset',
        'ps_overview',
        'ps_ping',
-       'ps_plan_edit',
