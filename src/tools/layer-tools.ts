@@ -381,6 +381,17 @@ async function createLayer(
   });
 }
 
+/**
+ * The layer a delete names. Callers often send `layer_name` (the other layer tools' spelling); an unrecognised key used to be
+ * dropped and the active layer deleted instead, so the aliases count as the name.
+ */
+function deleteTargetName(args: Record<string, unknown>): string | undefined {
+  for (const key of ['name', 'layer_name', 'layerName']) {
+    if (typeof args[key] === 'string') return args[key] as string;
+  }
+  return undefined;
+}
+
 async function deleteLayer(
   connection: PhotoshopConnection,
   snippetClient: SnippetClient,
@@ -394,13 +405,13 @@ async function deleteLayer(
     snippet: 'deleteLayer',
     errorPrefix: 'Error deleting layer',
     params: (args) => {
-      const name = args.name as string | undefined;
+      const name = deleteTargetName(args);
       const params: Record<string, unknown> = {};
       if (name !== undefined) params.name = name;
       return params;
     },
     successText: (_result, args) => {
-      const name = args.name as string | undefined;
+      const name = deleteTargetName(args);
       return name ? `Layer "${name}" deleted` : 'Active layer deleted';
     },
   });

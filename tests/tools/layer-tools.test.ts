@@ -163,6 +163,14 @@ describe('createLayerTools', () => {
     expect(build.params.name).toBeUndefined();
   });
 
+  it('delete_layer takes layer_name and layerName as the name, never the active layer', async () => {
+    const tools = createLayerTools(conn.asConnection(), snippetClient);
+    await callTool(tools, 'ps_delete_layer', { layer_name: 'Dead Curves 1' });
+    expect(snippetClient.lastBuild().params.name).toBe('Dead Curves 1');
+    await callTool(tools, 'ps_delete_layer', { layerName: 'Dead Curves 2' });
+    expect(snippetClient.lastBuild().params.name).toBe('Dead Curves 2');
+  });
+
   it('delete_layer with a name passes the name param', async () => {
     const tools = createLayerTools(conn.asConnection(), snippetClient);
     await callTool(tools, 'ps_delete_layer', { name: 'Dead Curves 1' });
