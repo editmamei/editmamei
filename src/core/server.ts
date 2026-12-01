@@ -29,6 +29,7 @@ import { loadSettings, applyDesktopToggles, type Settings } from './settings.js'
 import { itemsFromResult } from '../telemetry/activity.js';
 import { clientSupportsForm, runConsentPrompt } from './consent.js';
 import { approvalChannelFor, runWithCallApproval } from './call-approval.js';
+import { runWithClientCapabilities } from './client-capabilities.js';
 import { TelemetryClient } from '../telemetry/client.js';
 import type { ModuleStatusInfo } from '../telemetry/events.js';
 import { callFeatures } from '../telemetry/script-operations.js';
@@ -1130,10 +1131,19 @@ export class EditmameiServer {
         requestId: ctx.mcpReq.id,
         signal: ctx.mcpReq.signal,
       });
+      const callerCaps =
+        era === 'legacy'
+          ? server.getClientCapabilities()
+          : ((ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.[
+              CLIENT_CAPABILITIES_META_KEY
+            ] as ClientCapabilities | undefined);
       const { result, inputRequired } = await runWithCallApproval(
         channel,
         request.params.name,
-        () => this.handleToolCall(request.params.name, args)
+        () =>
+          runWithClientCapabilities(callerCaps, () =>
+            this.handleToolCall(request.params.name, args)
+          )
       );
       if (inputRequired) return inputRequired;
       // Through the connection's protocol codec, as the SDK asks of a low-level handler.
