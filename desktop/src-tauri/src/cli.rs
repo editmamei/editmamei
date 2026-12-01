@@ -228,6 +228,7 @@ pub fn startup_args() -> Vec<String> {
 
 /// True when an executable path is the Claude Desktop app (MSIX package or per-user install).
 /// Claude Code binaries are also called claude.exe, so they are told apart by location.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub fn is_claude_desktop_path(path: &str) -> bool {
     let p = path.to_ascii_lowercase().replace('/', "\\");
     p.contains(r"\windowsapps\claude_")
@@ -250,6 +251,7 @@ pub async fn claude_desktop_running() -> Result<bool, AppError> {
 
 /// Reads the process listing. A failed listing is an error, never "not running": the caller edits
 /// a file Claude Desktop rewrites on exit, so an unknown state must not pass as a closed app.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub fn claude_running_from_output(listing_ok: bool, stdout: &str) -> Result<bool, String> {
     if !listing_ok {
         return Err("could not check whether Claude Desktop is running".into());
@@ -277,18 +279,60 @@ fn claude_desktop_running_sync() -> Result<bool, String> {
         .map_err(|_| "Could not check whether Claude Desktop is open. Try again.".to_string())?;
     claude_running_from_output(out.status.success(), &String::from_utf8_lossy(&out.stdout))
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn claude_desktop_running_sync() -> Result<bool, String> {
+    // `-x` matches the whole process name, so the app ("Claude") is found and its helper processes
+    // ("Claude Helper ...") and Claude Code's lowercase `claude` are not.
+    let out = Command::new("pgrep")
+        .args(["-x", "Claude"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|_| "Could not check whether Claude Desktop is open. Try again.".to_string())?;
+    claude_running_from_pgrep(out.status.code())
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 fn claude_desktop_running_sync() -> Result<bool, String> {
     // Unknown is not "closed": the caller edits a file Claude Desktop rewrites on exit.
     Err("This app cannot yet tell whether Claude Desktop is open on this system.".into())
 }
 
+/// `pgrep` answers 0 when a process matched, 1 when none did, and 2 or more (or no code at all) when it
+/// could not look. Only 0 and 1 are answers; anything else is an error, never "not running".
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub fn claude_running_from_pgrep(code: Option<i32>) -> Result<bool, String> {
+    match code {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err("could not check whether Claude Desktop is running".into()),
+    }
+}
+
 const EXTENSION_ID: &str = "local.mcpb.editmamei.editmamei";
 
+/// The folder Claude Desktop keeps its files in (the same folder the engine writes
+/// `claude_desktop_config.json` into; see `src/cli/paths.ts`).
+fn claude_config_dir() -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        let appdata = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
+        Ok(PathBuf::from(appdata).join("Claude"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+        Ok(PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("Claude"))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        Err("Claude Desktop is not supported on this system.".to_string())
+    }
+}
+
 fn extension_settings_path() -> Result<PathBuf, String> {
-    let appdata = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
-    Ok(PathBuf::from(appdata)
-        .join("Claude")
+    Ok(claude_config_dir()?
         .join("Claude Extensions Settings")
         .join(format!("{EXTENSION_ID}.json")))
 }
@@ -389,6 +433,15 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    #[test]
+    fn pgrep_codes_are_answers_only_for_match_and_no_match() {
+        assert!(claude_running_from_pgrep(Some(0)).unwrap());
+        assert!(!claude_running_from_pgrep(Some(1)).unwrap());
+        assert!(claude_running_from_pgrep(Some(2)).is_err());
+        assert!(claude_running_from_pgrep(Some(3)).is_err());
+        assert!(claude_running_from_pgrep(None).is_err());
     }
 
     #[test]

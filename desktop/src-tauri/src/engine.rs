@@ -91,7 +91,8 @@ pub(crate) fn find_launcher(app: &AppHandle) -> Result<PathBuf, String> {
         .ok_or_else(|| "The editing engine was not found. Reinstall Editmamei Desktop.".to_string())
 }
 
-/// Kills the child and its descendants (launcher -> node -> engine core).
+/// Kills the child and its descendants (launcher -> node -> engine core). On Unix the launcher
+/// replaces itself with Node and the child leads its own process group, so one group kill reaches all.
 fn kill_running(mut r: Running) {
     let pid = r.child.id();
     #[cfg(windows)]
@@ -100,6 +101,14 @@ fn kill_running(mut r: Running) {
         cmd.args(["/T", "/F", "/PID", &pid.to_string()]);
         no_window(&mut cmd);
         let _ = cmd.status();
+    }
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{pid}")])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
     let _ = r.child.kill();
     let _ = r.child.wait();
@@ -145,6 +154,12 @@ pub fn engine_start(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     no_window(&mut cmd);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Its own process group, so stopping the engine can stop everything it started.
+        cmd.process_group(0);
+    }
     let mut child = cmd.spawn().map_err(|_| {
         "The editing engine could not start. Restart the app, or reinstall Editmamei Desktop."
             .to_string()

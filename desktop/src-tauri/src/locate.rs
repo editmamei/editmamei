@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 
 /// Engine folders to probe, relative to the directory of `exe`, in priority order:
-/// installed layout (`engine/` beside the exe), a `resources/` subfolder, and (debug builds) the `cargo tauri dev` layout (`target/<profile>/` under `src-tauri/`).
+/// installed layout (`engine/` beside the exe), a `resources/` subfolder, the macOS app bundle
+/// (`Contents/MacOS/<exe>` with the engine in `Contents/Resources/engine`), and (debug builds) the
+/// `cargo tauri dev` layout (`target/<profile>/` under `src-tauri/`).
 pub fn candidates(exe: &Path) -> Vec<PathBuf> {
     let dir = match exe.parent() {
         Some(d) => d,
@@ -12,6 +14,9 @@ pub fn candidates(exe: &Path) -> Vec<PathBuf> {
     };
     #[allow(unused_mut)]
     let mut out = vec![dir.join("engine"), dir.join("resources").join("engine")];
+    if let Some(contents) = dir.parent() {
+        out.push(contents.join("Resources").join("engine"));
+    }
     // Dev layout (debug builds only): <repo>/desktop/src-tauri/target/<profile>/exe -> src-tauri/resources/engine
     #[cfg(debug_assertions)]
     if let Some(src_tauri) = dir.parent().and_then(|p| p.parent()) {
@@ -45,8 +50,12 @@ mod tests {
     use std::fs;
 
     fn make_engine(dir: &Path) {
+        make_engine_with(dir, "node.exe");
+    }
+
+    fn make_engine_with(dir: &Path, node: &str) {
         fs::create_dir_all(dir.join("dist")).unwrap();
-        fs::write(dir.join("node.exe"), b"").unwrap();
+        fs::write(dir.join(node), b"").unwrap();
         fs::write(dir.join("dist").join("index.js"), b"").unwrap();
     }
 
@@ -73,6 +82,18 @@ mod tests {
         let exe = root.join("editmamei-engine.exe");
         let found = find_engine(&exe).unwrap();
         assert!(found.ends_with(Path::new("resources").join("engine")));
+    }
+
+    #[test]
+    fn macos_bundle_layout_from_contents_macos() {
+        let root = scratch("bundle");
+        let contents = root.join("Editmamei Desktop.app").join("Contents");
+        let engine = contents.join("Resources").join("engine");
+        make_engine_with(&engine, "node");
+        fs::create_dir_all(contents.join("MacOS")).unwrap();
+        let exe = contents.join("MacOS").join("editmamei-desktop");
+        assert_eq!(find_engine(&exe), Some(engine.clone()));
+        assert_eq!(node_path(&engine), engine.join("node"));
     }
 
     #[test]
