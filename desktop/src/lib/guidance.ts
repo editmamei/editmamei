@@ -72,7 +72,7 @@ export function gettingStarted(i: StartInput): Step[] {
     editor.detail = `${i.editor} is open and connected.`;
   }
 
-  const apps: Step = { id: 'apps', title: 'AI apps set up', state: 'todo', detail: '', action: { id: 'setup', label: 'Go to Setup' } };
+  const apps: Step = { id: 'apps', title: 'AI apps set up', state: 'todo', detail: '', action: { id: 'setup', label: 'Go to AI apps' } };
   if (!i.clients) {
     apps.state = 'checking';
     apps.detail = 'Checking your AI apps...';
@@ -82,13 +82,13 @@ export function gettingStarted(i: StartInput): Step[] {
       apps.state = 'done';
       apps.detail = `${list(current.map((c) => c.name))} ${current.length === 1 ? 'uses' : 'use'} Editmamei Desktop.`;
     } else if (i.clients.some((c) => c.detected)) {
-      apps.detail = 'No AI app uses Editmamei Desktop yet. Go to Setup to switch one over.';
+      apps.detail = 'No AI app uses Editmamei Desktop yet. Open Settings, then AI apps, to switch one over.';
     } else {
-      apps.detail = 'No supported AI app was found on this computer. Go to Setup to see which ones Editmamei Desktop works with.';
+      apps.detail = 'No supported AI app was found on this computer. Open Settings, then AI apps, to see which ones Editmamei Desktop works with.';
     }
   }
 
-  const chat: Step = { id: 'chat', title: 'Chat model ready', state: 'todo', detail: '', action: { id: 'models', label: 'Go to Settings' } };
+  const chat: Step = { id: 'chat', title: 'Chat model ready', state: 'todo', detail: '', action: { id: 'models', label: 'Go to AI models' } };
   if (i.chat.provider === 'ollama' && !i.chat.loaded) {
     chat.state = 'checking';
     chat.detail = 'Looking for Ollama...';

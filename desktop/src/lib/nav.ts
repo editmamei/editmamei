@@ -1,12 +1,22 @@
-export type ScreenId = 'home' | 'setup' | 'license' | 'settings' | 'mindsets' | 'chat' | 'connect' | 'account';
+export type ScreenId = 'home' | 'chat' | 'mindsets' | 'connect' | 'settings';
 
-export const screens: { id: ScreenId; label: string }[] = [
+/** The sidebar's tabs. Settings is not among them: it sits at the foot of the sidebar with the plan badge. */
+export const screens: { id: Exclude<ScreenId, 'settings'>; label: string }[] = [
   { id: 'home', label: 'Home' },
-  { id: 'setup', label: 'Setup' },
-  { id: 'license', label: 'License' },
-  { id: 'settings', label: 'Settings' },
-  { id: 'mindsets', label: 'Mindsets' },
   { id: 'chat', label: 'Chat' },
-  { id: 'connect', label: 'From Editmamei Connect' },
-  { id: 'account', label: 'Account' }
+  { id: 'mindsets', label: 'Mindsets' },
+  { id: 'connect', label: 'Editmamei Connect' }
 ];
+
+export type SettingsSection = 'apps' | 'plan' | 'models' | 'general' | 'about';
+
+/** The sections of Settings, in the order of its in-page menu. */
+export const settingsSections: { id: SettingsSection; label: string }[] = [
+  { id: 'apps', label: 'AI apps' },
+  { id: 'plan', label: 'Plan and license' },
+  { id: 'models', label: 'AI models' },
+  { id: 'general', label: 'General' },
+  { id: 'about', label: 'Updates and about' }
+];
+
+export const isSettingsSection = (s: string): s is SettingsSection => settingsSections.some((x) => x.id === s);

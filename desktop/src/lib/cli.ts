@@ -98,6 +98,8 @@ export function isClaudeRunningError(e: unknown): boolean {
 export const setExtensionEnabled = (enabled: boolean) =>
   invoke<void>('set_extension_enabled', { enabled });
 export const claudeDesktopRunning = () => invoke<boolean>('claude_desktop_running');
+/** Opens the pricing page in the browser. Rust holds the address; the window sends none. */
+export const openUpgradePage = () => invoke<void>('open_upgrade_page');
 export const startupArgs = () => invoke<string[]>('startup_args');
 
 export interface UpdateInfo {
