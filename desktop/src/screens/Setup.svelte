@@ -88,10 +88,12 @@
     stopNote = '';
     try {
       const out = await stopUsingDesktop();
+      // The engine prints one line per app either way; a non-zero code means at least one app still needs it.
+      const lines = out.stdout.trim() || out.stderr.trim();
       stopNote =
         out.code === 0
-          ? `${out.stdout.trim()}\nRestart the AI app(s) so they pick up the change.`
-          : out.stderr.trim() || 'That did not work. Try again.';
+          ? `${lines}\nRestart the AI app(s) so they pick up the change.`
+          : `${lines || 'That did not work.'}\nSome apps were not changed. Try again.`;
     } catch (e) {
       stopNote = isClaudeRunningError(e) ? 'Claude Desktop is running. Close it, then try again.' : errorText(e);
     }

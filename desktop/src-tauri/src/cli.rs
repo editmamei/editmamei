@@ -367,12 +367,35 @@ pub async fn set_extension_enabled(app: AppHandle, enabled: bool) -> Result<(), 
         return Err(AppError::claude_running());
     }
     let path = extension_settings_path()?;
+    let was_enabled = enabled_in_file(&path);
     set_enabled_in_file(&path, enabled)?;
     // The marker tells `restore` (run by the uninstaller) that this app turned the extension off, so it turns it back on.
-    if let Ok(home) = app.path().home_dir() {
-        let _ = set_extension_marker(&home.join(".editmamei"), !enabled);
+    // It is left only when this call actually turned an enabled extension off; one the person had off stays off.
+    if let Some(off) = marker_change(was_enabled, enabled)
+        && let Ok(home) = app.path().home_dir()
+        && let Err(e) = set_extension_marker(&home.join(".editmamei"), off)
+    {
+        eprintln!("could not update the extension marker: {e}");
     }
     Ok(())
+}
+
+/// The `isEnabled` value in the extension settings file; None when it can't be read.
+fn enabled_in_file(path: &std::path::Path) -> Option<bool> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value.get("isEnabled")?.as_bool()
+}
+
+/// What to do with the marker after a switch: Some(true) leave it, Some(false) drop it, None leave it as it is.
+pub fn marker_change(was_enabled: Option<bool>, enabled: bool) -> Option<bool> {
+    if enabled {
+        Some(false)
+    } else if was_enabled == Some(true) {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 /// The engine's `desktop-extension-off` marker (see `src/cli/desktop-restore.ts`).
@@ -507,6 +530,15 @@ mod tests {
         // Turning on with no marker is fine.
         set_extension_marker(&dir, false).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_marker_is_left_only_when_this_app_turned_an_enabled_extension_off() {
+        assert_eq!(marker_change(Some(true), false), Some(true));
+        assert_eq!(marker_change(Some(false), false), None);
+        assert_eq!(marker_change(None, false), None);
+        assert_eq!(marker_change(Some(false), true), Some(false));
+        assert_eq!(marker_change(None, true), Some(false));
     }
 
     #[test]
