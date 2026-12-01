@@ -400,12 +400,15 @@ describe('createLayerPropertiesTools', () => {
       const result = await callTool(tools, 'ps_set_layer', {
         property: 'visibility',
         visible: false,
-        layer_name: 'Critic: brightness',
+        layer_name: 'Shadow lift',
       });
       expect(result.isError).toBeFalsy();
       expect(c.executions).toHaveLength(3);
-      expect(c.executions[0].script).toContain('Critic: brightness');
-      expect(c.executions[0].script).toContain('doc.activeLayer = target');
+      expect(c.executions[0].script).toContain('Shadow lift');
+      // Selected by id without making it visible: doc.activeLayer would turn a hidden layer on.
+      expect(c.executions[0].script).not.toContain('doc.activeLayer = target');
+      expect(c.executions[0].script).toContain("putIdentifier(charIDToTypeID('Lyr '), target.id)");
+      expect(c.executions[0].script).toContain("putBoolean(charIDToTypeID('MkVs'), false)");
       expect(sc.lastBuild().name).toBe('setLayerVisibility');
       expect(sc.lastBuild().params).toEqual({ visible: false });
       expect(c.executions[2].script).toContain("putIdentifier(charIDToTypeID('Lyr '), 7)");

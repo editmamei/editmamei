@@ -619,7 +619,13 @@ function selectTargetScript(name: string): string {
     if (!target) throw new Error(__notFoundMessage('Layer', ${jsLit(name)}, false) + ' Nothing was changed.');
     var previousId = null;
     try { previousId = doc.activeLayer.id; } catch (eP) {}
-    doc.activeLayer = target;
+    // Selected by id with MkVs false: selecting through doc.activeLayer would make a hidden layer visible.
+    var sref = new ActionReference();
+    sref.putIdentifier(charIDToTypeID('Lyr '), target.id);
+    var sdesc = new ActionDescriptor();
+    sdesc.putReference(charIDToTypeID('null'), sref);
+    sdesc.putBoolean(charIDToTypeID('MkVs'), false);
+    executeAction(charIDToTypeID('slct'), sdesc, DialogModes.NO);
     return { selected: true, name: target.name, previous_id: previousId };
   `;
 }
