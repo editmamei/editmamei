@@ -103,6 +103,17 @@ export function describeCall(
         : op === 'show' && str(args.name)
           ? `Show your mindset ${str(args.name)}`
           : 'Look at your mindsets';
+    case 'transform_canvas': {
+      if (op === 'flip') {
+        const o = str(args.orientation);
+        return o === 'vertical' || o === 'horizontal' ? `Flip the image ${o}ly` : 'Flip the image';
+      }
+      if (typeof args.degrees === 'number' && args.degrees !== 0) {
+        const d = Math.abs(args.degrees);
+        return `Rotate the image ${d}° ${args.degrees > 0 ? 'clockwise' : 'counterclockwise'}`;
+      }
+      return 'Rotate or flip the whole image';
+    }
     case 'mark_up':
       return `Open the mark-up panel so you can point at part of ${doc}`;
     default:

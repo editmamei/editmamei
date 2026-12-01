@@ -95,3 +95,11 @@ describe('gatePanelCall', () => {
     expect(g.hidden()).toBe(1);
   });
 });
+
+describe('canvas transform', () => {
+  it('asks every time, never "allow for this chat"', () => {
+    for (const name of ['ps_transform_canvas', 'gimp_transform_canvas']) {
+      expect(approvalNeed({ name, annotations: {}, inputSchema: schema("op", "degrees") })).toEqual({ destructive: false, everyTime: true });
+    }
+  });
+});

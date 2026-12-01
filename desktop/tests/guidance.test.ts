@@ -152,3 +152,12 @@ describe('describeCall', () => {
     expect(baseName('/home/x/y.jpg')).toBe('y.jpg');
   });
 });
+
+describe('canvas transform wording', () => {
+  it('describes a rotate and a flip in plain words', () => {
+    expect(describeCall('ps_transform_canvas', { op: 'rotate', degrees: 5 })).toBe('Rotate the image 5° clockwise');
+    expect(describeCall('ps_transform_canvas', { op: 'rotate', degrees: -2.5 })).toBe('Rotate the image 2.5° counterclockwise');
+    expect(describeCall('gimp_transform_canvas', { op: 'flip', orientation: 'horizontal' })).toBe('Flip the image horizontally');
+    expect(describeCall('ps_transform_canvas', { op: 'flip', orientation: 'vertical' })).toBe('Flip the image vertically');
+  });
+});

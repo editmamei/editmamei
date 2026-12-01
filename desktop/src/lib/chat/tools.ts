@@ -25,7 +25,8 @@ export const FOCUSED_PS = [
   'ps_find_mindset',
   'ps_review_edit',
   'ps_my_mindset',
-  'ps_mark_up'
+  'ps_mark_up',
+  'ps_transform_canvas'
 ];
 
 /** The same idea for GIMP, used only when the engine has no Photoshop tools. */
@@ -46,7 +47,8 @@ export const FOCUSED_GIMP = [
   'gimp_find_mindset',
   'gimp_review_edit',
   'gimp_my_mindset',
-  'gimp_mark_up'
+  'gimp_mark_up',
+  'gimp_transform_canvas'
 ];
 
 /**
@@ -88,6 +90,9 @@ export interface ApprovalNeed {
 /** Argument names that point at a file or folder. */
 export const PATH_ARGS = ['file_path', 'path', 'output_path', 'source', 'sources', 'out'];
 
+/** Tools that change every pixel of the photo: asked about on every call, never "allow for this chat". */
+export const ASK_EVERY_TIME = new Set(['ps_transform_canvas', 'gimp_transform_canvas']);
+
 /** The path-like arguments a tool's input schema declares. */
 export function pathArgNames(tool: Partial<Pick<ToolInfo, 'inputSchema'>> | undefined): string[] {
   const props = tool?.inputSchema?.properties;
@@ -108,10 +113,10 @@ export function pathArgLines(args: Record<string, unknown>): string[] {
  * A tool that is open-world or takes a path is asked about every time, read-only or not: what the model read
  * could steer it to a file, and the result can go to a hosted model.
  */
-export function approvalNeed(tool: Partial<Pick<ToolInfo, 'annotations' | 'inputSchema'>> | undefined): ApprovalNeed | null {
+export function approvalNeed(tool: Partial<Pick<ToolInfo, 'name' | 'annotations' | 'inputSchema'>> | undefined): ApprovalNeed | null {
   const a = tool?.annotations;
   const destructive = a?.destructiveHint === true;
-  const reaches = a?.openWorldHint === true || pathArgNames(tool).length > 0;
+  const reaches = a?.openWorldHint === true || pathArgNames(tool).length > 0 || (!!tool?.name && ASK_EVERY_TIME.has(tool.name));
   if (a?.readOnlyHint === true && !destructive && !reaches) return null;
   return { destructive, everyTime: destructive || reaches };
 }

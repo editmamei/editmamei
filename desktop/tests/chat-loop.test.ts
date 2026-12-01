@@ -208,7 +208,7 @@ describe('tool selection', () => {
     expect(selectTools(all, 'focused').map((t) => t.name)).toEqual(FOCUSED_PS);
     expect(selectTools(all, 'all')).toHaveLength(all.length - 2); // minus ps_execute_script and ps_batch
     expect(FOCUSED_PS.length).toBeGreaterThanOrEqual(15);
-    expect(FOCUSED_PS.length).toBeLessThanOrEqual(20);
+    expect(FOCUSED_PS.length).toBeLessThanOrEqual(22);
     expect(FOCUSED_PS).not.toContain('ps_execute_script');
   });
   it('falls back to GIMP names when there are no Photoshop tools', () => {

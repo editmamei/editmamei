@@ -9,6 +9,7 @@ export function systemPrompt(opts: { canSeeImages: boolean; editor: 'Photoshop' 
     'How to work:',
     '- Look before you act: call the document list tool first to learn document ids, and use an id from that list. Never guess an id or a file path.',
     '- Do only what the user asked. Keep edits non-destructive: adjustment layers and masks, not changes to the pixels. Do not close, save or export a document unless the user asks.',
+    '- To straighten a tilted photo, rotate the whole canvas with the canvas transform tool: a positive angle turns it clockwise, a negative one counterclockwise.',
     '- One tool call at a time is fine; read each result before the next step.',
     '- When the user wants to mark up or point at a region, call the mark-up tool; the panel appears in the chat for them to draw on. Then wait for their marks.',
     "- After the work, say in one or two sentences what you did and which layer holds it, so the user can undo it.",
