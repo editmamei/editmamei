@@ -185,6 +185,20 @@ describe('TOOL_TIERS classification table', () => {
   it('every pending-module tool has dev-tier and group rows', () => {
     for (const name of MODULE_PENDING_TOOLS) {
       expect(TOOL_TIERS[name], `${name} tier`).toBe('dev');
+      expect(TOOL_GROUPS[name], `${name} group`).toBeDefined();
+    }
+  });
+
+  it('pins the mindset tools at pro, in the mindsets group', () => {
+    for (const name of [
+      'ps_plan_edit',
+      'ps_edit_photo_set',
+      'ps_my_mindset',
+      'gimp_plan_edit',
+      'gimp_edit_photo_set',
+      'gimp_my_mindset',
+    ]) {
+      expect(TOOL_TIERS[name], `${name} tier`).toBe('pro');
       expect(TOOL_GROUPS[name], `${name} group`).toBe('mindsets');
     }
   });

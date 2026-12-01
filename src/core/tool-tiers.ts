@@ -368,12 +368,12 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_develop_raw: 'dev',
   gimp_mark_up: 'dev',
   // Registered by a downloaded module.
-  ps_plan_edit: 'dev',
-  ps_edit_photo_set: 'dev',
-  ps_my_mindset: 'dev',
-  gimp_plan_edit: 'dev',
-  gimp_edit_photo_set: 'dev',
-  gimp_my_mindset: 'dev',
+  ps_plan_edit: 'pro',
+  ps_edit_photo_set: 'pro',
+  ps_my_mindset: 'pro',
+  gimp_plan_edit: 'pro',
+  gimp_edit_photo_set: 'pro',
+  gimp_my_mindset: 'pro',
 };
 
 /**
