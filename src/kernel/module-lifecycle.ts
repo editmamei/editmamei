@@ -485,6 +485,7 @@ export class ModuleLifecycle {
         if (!prior || this.deps.toolRegistry.get(tool.name) !== prior) changed++;
       }
       this.deps.toolRegistry.restore(snapshot);
+      this.kernel.discardDownloadedInterceptors();
       this.deps.logger.warn(
         `Pro module could not be loaded on this host — booting Community and rolling back ` +
           `${changed} module tool change(s); will re-provision in the background: ` +
