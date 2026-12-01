@@ -1,15 +1,25 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runInstall } from '@editmamei/cli/install.ts';
 import { restoreLauncher } from '@editmamei/cli/router.ts';
 import {
+  claudeOpenFromListing,
   clientDeps,
   EXTENSION_OFF_MARKER,
   loadPreviousEntries,
   PREVIOUS_ENTRIES_FILE,
   recordPreviousEntries,
+  RESTORE_CLAUDE_OPEN_EXIT,
   restoreEntries,
   restoreExtension,
   runRestore,
@@ -17,7 +27,7 @@ import {
   type RestoreClient,
   type RestoreDeps,
 } from '@editmamei/cli/desktop-restore.ts';
-import { parseGetEntry } from '@editmamei/cli/clients/claude-code.ts';
+import { claudeJsonEntry } from '@editmamei/cli/clients/claude-code.ts';
 import { parseDoc, readEntry } from '@editmamei/cli/clients/toml-config.ts';
 import { MCPB_EXTENSION_ID } from '@editmamei/cli/status-json.ts';
 import type { McpServerEntry } from '@editmamei/cli/clients/types.ts';
@@ -68,7 +78,7 @@ async function switchOver(f: ReturnType<typeof fakeApps>, clients: RestoreClient
 describe('restore', () => {
   it('gives each app back exactly what it had, or removes the entry when it had none', async () => {
     const hand = { command: 'node', args: ['C:/src/dist/index.js'], env: { LOG_LEVEL: '0' } };
-    const f = fakeApps({ 'claude-desktop': NPX, cursor: null, codex: hand });
+    const f = fakeApps({ 'claude-desktop': hand, cursor: null, codex: NPX });
     await switchOver(f, ['claude-desktop', 'cursor', 'codex']);
     const lines = await restoreEntries(LAUNCHER, f.deps, home);
     expect(lines).toEqual([
@@ -76,9 +86,9 @@ describe('restore', () => {
       { client: 'cursor', outcome: 'removed' },
       { client: 'codex', outcome: 'restored' },
     ]);
-    expect(f.apps.get('claude-desktop')).toEqual(NPX);
+    expect(f.apps.get('claude-desktop')).toEqual(hand);
     expect(f.apps.get('cursor')).toBeNull();
-    expect(f.apps.get('codex')).toEqual(hand);
+    expect(f.apps.get('codex')).toEqual(NPX);
     expect(existsSync(join(home, PREVIOUS_ENTRIES_FILE))).toBe(false);
   });
 
@@ -101,7 +111,7 @@ describe('restore', () => {
     expect(loadPreviousEntries(home).clients).toEqual({});
   });
 
-  it('removes a launcher entry nothing was saved for (set up before saving existed)', async () => {
+  it('removes a launcher entry when nothing was saved for that app', async () => {
     const f = fakeApps({ 'claude-code': ours() });
     expect(await restoreEntries(LAUNCHER, f.deps, home)).toEqual([
       { client: 'claude-code', outcome: 'removed' },
@@ -142,11 +152,90 @@ describe('restore', () => {
     expect(runsLauncher(null, LAUNCHER)).toBe(false);
   });
 
-  it('prints one line per app', async () => {
-    const f = fakeApps({ 'claude-desktop': ours() });
+  it('prints one line per app and exits 0, or 1 when an app could not be changed', async () => {
+    const f = fakeApps({ 'claude-desktop': ours(), cursor: ours() });
+    f.failing.add('cursor');
     let out = '';
-    await runRestore({ launcher: LAUNCHER, deps: f.deps, dir: home, out: (s) => (out += s) });
+    const code = await runRestore({
+      launcher: LAUNCHER,
+      deps: f.deps,
+      dir: home,
+      out: (s) => (out += s),
+      claudeDesktopOpen: async () => false,
+    });
     expect(out).toContain('Claude Desktop: no longer set up');
+    expect(out).toContain('Cursor: could not be changed');
+    expect(code).toBe(1);
+  });
+
+  it('leaves Claude Desktop and its extension for later while it is open, keeping what was saved', async () => {
+    const f = fakeApps({ 'claude-desktop': NPX, cursor: NPX });
+    await switchOver(f, ['claude-desktop', 'cursor']);
+    writeFileSync(join(home, EXTENSION_OFF_MARKER), '');
+    let out = '';
+    const run = (open: boolean) =>
+      runRestore({
+        launcher: LAUNCHER,
+        deps: f.deps,
+        dir: home,
+        claudeDataDir: join(dir, 'no-claude'),
+        out: (s) => (out += s),
+        claudeDesktopOpen: async () => open,
+      });
+    expect(await run(true)).toBe(RESTORE_CLAUDE_OPEN_EXIT);
+    expect(f.apps.get('claude-desktop')).toEqual(ours());
+    expect(f.apps.get('cursor')).toEqual(NPX);
+    expect(loadPreviousEntries(home).clients['claude-desktop']).toEqual({ entry: NPX });
+    expect(existsSync(join(home, EXTENSION_OFF_MARKER))).toBe(true);
+    expect(out).toContain('Close Claude Desktop');
+    // Once it is closed, the next run finishes the job.
+    expect(await run(false)).toBe(0);
+    expect(f.apps.get('claude-desktop')).toEqual(NPX);
+    expect(existsSync(join(home, EXTENSION_OFF_MARKER))).toBe(false);
+  });
+
+  it('carries on past an app whose read throws', async () => {
+    const f = fakeApps({ cursor: ours() });
+    const deps: RestoreDeps = {
+      ...f.deps,
+      read: (c) => (c === 'claude-desktop' ? Promise.reject(new Error('boom')) : f.deps.read(c)),
+    };
+    expect(await restoreEntries(LAUNCHER, deps, home)).toEqual([
+      { client: 'cursor', outcome: 'removed' },
+    ]);
+  });
+
+  it('ignores a saved entry that is not a well-formed entry', () => {
+    writeFileSync(
+      join(home, PREVIOUS_ENTRIES_FILE),
+      JSON.stringify({
+        v: 1,
+        clients: {
+          cursor: { entry: { command: 42 } },
+          codex: { entry: { command: 'npx', args: 'oops' } },
+          'claude-code': { entry: NPX },
+        },
+      })
+    );
+    expect(loadPreviousEntries(home).clients).toEqual({ 'claude-code': { entry: NPX } });
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps the saved record private to this user',
+    async () => {
+      const f = fakeApps({ cursor: NPX });
+      await recordPreviousEntries(['cursor'], LAUNCHER, f.deps, home);
+      expect(statSync(join(home, PREVIOUS_ENTRIES_FILE)).mode & 0o077).toBe(0);
+    }
+  );
+
+  it('tells Claude Desktop from Claude Code in a process listing; a failed listing counts as open', () => {
+    const desktop = 'C:\\Users\\a\\AppData\\Local\\AnthropicClaude\\app-1.2\\claude.exe';
+    const code = 'C:\\Users\\a\\.local\\bin\\claude.exe';
+    expect(claudeOpenFromListing(0, `${code}\r\n${desktop}\r\n`)).toBe(true);
+    expect(claudeOpenFromListing(0, `${code}\r\n`)).toBe(false);
+    expect(claudeOpenFromListing(0, '')).toBe(false);
+    expect(claudeOpenFromListing(1, '')).toBe(true);
   });
 });
 
@@ -216,17 +305,28 @@ describe('through install, on a real config file', () => {
 });
 
 describe('readers', () => {
-  it('reads command and arguments from claude mcp get', () => {
-    const text = [
-      'editmamei:',
-      '  Scope: User config (available in all your projects)',
-      '  Status: ✔ Connected',
-      '  Type: stdio',
-      '  Command: npx',
-      '  Args: -y editmamei',
-    ].join('\n');
-    expect(parseGetEntry(text)).toEqual(NPX);
-    expect(parseGetEntry('something else')).toBeUndefined();
+  it("reads Claude Code's user entry exactly, arguments with spaces and env included", () => {
+    const spaced = 'C:\\Users\\John Smith\\editmamei\\dist\\index.js';
+    expect(
+      claudeJsonEntry({
+        mcpServers: {
+          editmamei: {
+            type: 'stdio',
+            command: 'node',
+            args: [spaced],
+            env: { PHOTOSHOP_PATH: 'P' },
+          },
+        },
+      })
+    ).toEqual({ command: 'node', args: [spaced], env: { PHOTOSHOP_PATH: 'P' } });
+    expect(claudeJsonEntry({ mcpServers: { other: { command: 'x' } } })).toBeNull();
+    expect(claudeJsonEntry({})).toBeNull();
+    expect(
+      claudeJsonEntry({ mcpServers: { editmamei: { type: 'http', url: 'u' } } })
+    ).toBeUndefined();
+    expect(
+      claudeJsonEntry({ mcpServers: { editmamei: { command: 'n', args: [1] } } })
+    ).toBeUndefined();
   });
 
   it('reads command and arguments from the Codex TOML', () => {
