@@ -12,7 +12,7 @@ const KEY = 'EDIT-77777777-7777-4777-8777-777777777777';
 
 interface Call {
   url: string;
-  init: { method: string; headers: Record<string, string>; body: string };
+  init: { method: string; headers: Record<string, string>; body: string; redirect?: 'error' };
 }
 
 function fake(status: number, body: unknown): { fetchImpl: FetchLike; calls: Call[] } {
@@ -84,6 +84,16 @@ describe('PolarLicenseClient', () => {
     // tokenless: no Authorization header, but a UA is set (Cloudflare 1010 lesson)
     expect(calls[0].init.headers.authorization).toBeUndefined();
     expect(calls[0].init.headers['user-agent']).toBeTruthy();
+  });
+
+  it('refuses redirects, so the license key is never re-sent to another host', async () => {
+    const { fetchImpl, calls } = fake(200, VALIDATED);
+    const client = new PolarLicenseClient(cfg, fetchImpl);
+    // Only the request matters here; a body shaped for validate may not parse for the others.
+    await client.validate(KEY).catch(() => undefined);
+    await client.activate(KEY, 'devhash').catch(() => undefined);
+    await client.deactivate(KEY, 'act_1').catch(() => undefined);
+    expect(calls.map((c) => c.init.redirect)).toEqual(['error', 'error', 'error']);
   });
 
   it('activate includes the device label', async () => {

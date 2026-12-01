@@ -87,6 +87,20 @@ describe('DeliveryClient', () => {
     expect(seen[0].url).not.toContain('LICENSE-KEY-123');
   });
 
+  it('refuses redirects, so the license key header is never re-sent to another host', async () => {
+    const seen: Array<string | undefined> = [];
+    const fetchImpl: DeliveryFetch = async (_url, init) => {
+      seen.push(init.redirect);
+      return jsonRes(200, {
+        generated_at: 't',
+        modules: {},
+        license: { status: 'granted', expires_at: null },
+      });
+    };
+    await new DeliveryClient({ config: cfg, fetchImpl }).fetchManifest('LICENSE-KEY-123');
+    expect(seen).toEqual(['error']);
+  });
+
   it('sends this device activation id when it has one, and no header when it does not', async () => {
     const seen: Record<string, string>[] = [];
     const fetchImpl: DeliveryFetch = async (_url, init) => {

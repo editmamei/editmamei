@@ -1,6 +1,6 @@
 # Tools
 
-**112 tools total.** The Photoshop surface is **83 tools across 16 capability groups** (62 Community, 21 Pro), covering the work in groups rather than one tool per Photoshop feature. Every one is namespaced `ps_*` and discoverable at runtime via `tools/list`. Community tools ship in both editions; Pro tools unlock with a license. Alongside it, a second, independent editor surface drives headless GIMP: **29 `gimp_*` tools, Community**, see [GIMP](#gimp) below. Pro's additions are Photoshop-only; GIMP has no Pro tier.
+**105 tools total.** The Photoshop surface is **76 tools across 15 capability groups** (62 Community, 14 Pro), covering the work in groups rather than one tool per Photoshop feature. Every one is namespaced `ps_*` and discoverable at runtime via `tools/list`. Community tools ship in both editions; Pro tools unlock with a license. Alongside it, a second, independent editor surface drives headless GIMP: **29 `gimp_*` tools, Community**, see [GIMP](#gimp) below. Pro's additions are Photoshop-only; GIMP has no Pro tier.
 
 The [pro-features page](pro-features.md) explains what each edition includes.
 
@@ -27,7 +27,6 @@ The [pro-features page](pro-features.md) explains what each edition includes.
 | **Layers (warp)** | Pro | `warp_layer` |
 | **Perception** | Pro | `edit_object` · `add_text_to_object` · `resolve_placement` |
 | **Face mesh** | Pro | `detect_landmarks` · `select_face_feature` |
-| **Templates** | Pro | `template_create_evidence` · `template_save` · `template_list` · `template_apply` · `template_verify` · `template_recall` · `template_delete` |
 | **Automation** | Pro | `list_actions` · `play_action` · `execute_script` · `batch` |
 
 ## GIMP

@@ -11,6 +11,7 @@ import {
   notFoundMessageHelper,
 } from '../api/extendscript/_helpers.js';
 import { jsLit, jsNum } from '../utils/jsx.js';
+import { closeLeftoverWorkingCopiesJsx } from '../utils/temp-doc-cleanup.js';
 import { runScript } from '../utils/run-script.js';
 import { TempDir, userOwnedTempRoot } from '../utils/temp.js';
 import { validateArgs, type JsonSchemaObject } from '../utils/validate.js';
@@ -951,15 +952,9 @@ async function getPreview(
         // subsequent previews succeed at the script level but PS still
         // shows the orphan doc and later get_preview calls compound the
         // mess. Match by name substring, not exact name, because PS
-        // appends " copy" / " copy 2" when names collide.
-        for (var __pi = app.documents.length - 1; __pi >= 0; __pi--) {
-          try {
-            var __pd = app.documents[__pi];
-            if (String(__pd.name).indexOf('__mcp_preview__') !== -1) {
-              try { __pd.close(SaveOptions.DONOTSAVECHANGES); } catch (__pcErr) {}
-            }
-          } catch (__plErr) {}
-        }
+        // appends " copy" / " copy 2" when names collide; a document with
+        // a file on disk is never one of ours and is left alone.
+        ${closeLeftoverWorkingCopiesJsx('__mcp_preview__')}
         var orig = app.activeDocument;
         var dup = orig.duplicate(orig.name + ' __mcp_preview__');
         try {

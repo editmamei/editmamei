@@ -56,7 +56,7 @@ Every telemetry field, the retention periods, and your rights over the data are 
 
 ## Editions
 
-The Community edition is free and is what this plugin installs. An optional Pro license adds more tools, including reusable edit templates, Camera Raw develop, named-object selection, batch editing, and a tool that runs a Photoshop script Claude writes, which you approve like any other tool call. See [Pro features](https://github.com/editmamei/editmamei/blob/main/docs/pro-features.md).
+The Community edition is free and is what this plugin installs. An optional Pro license adds more tools, including Camera Raw develop, named-object selection, batch editing, and a tool that runs a Photoshop script Claude writes, which you approve like any other tool call. See [Pro features](https://github.com/editmamei/editmamei/blob/main/docs/pro-features.md).
 
 ## Help
 

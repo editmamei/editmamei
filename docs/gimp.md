@@ -232,4 +232,4 @@ Reinstall GIMP with Python support enabled (`python-fu-eval` must be available).
 ### Pro doesn't add anything here
 
 Pro's extra tools (Camera Raw develop, precision placement, named-object masks, face-mesh, warp,
-templates, Actions and scripting) are Photoshop-only. See [pro-features.md](pro-features.md).
+Actions and scripting) are Photoshop-only. See [pro-features.md](pro-features.md).

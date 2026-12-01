@@ -177,19 +177,23 @@ function refuseExtendScriptAmbiguity(field: string, path: string, platform: stri
       `"${field}" must not contain a percent-escape such as %20 or %5F, got "${path}". Write the characters themselves.`
     );
   }
-  if (platform === 'win32') {
-    if (path.indexOf(':', 2) !== -1) {
-      throw new PathArgumentError(
-        `"${field}" must not contain ":" after the drive letter, got "${path}".`
-      );
-    }
-    if (WIN32_DEVICE_NAME_RE.test(pathWin32.basename(path))) {
-      throw new PathArgumentError(
-        `"${field}" names a Windows device (${pathWin32.basename(path)}), not a file.`
-      );
-    }
-  }
+  const problem = windowsNameProblem(path, platform);
+  if (problem !== null) throw new PathArgumentError(`"${field}" ${problem}, got "${path}".`);
   return path;
+}
+
+/**
+ * On Windows, why a local path is not a plain file name: a `:` past the drive (an NTFS
+ * alternate data stream) or a device name as the base name. Null when it is fine, and always
+ * on other platforms. Worded to follow the field name.
+ */
+export function windowsNameProblem(path: string, platform: string): string | null {
+  if (platform !== 'win32') return null;
+  if (path.indexOf(':', 2) !== -1) return 'must not contain ":" after the drive letter';
+  if (WIN32_DEVICE_NAME_RE.test(pathWin32.basename(path))) {
+    return `names a Windows device (${pathWin32.basename(path)}), not a file`;
+  }
+  return null;
 }
 
 /** Whether a name-or-path argument (e.g. a LUT preset name) is written as a path. */
@@ -234,14 +238,27 @@ export function checkOutputPath(field: string, value: unknown, opts: OutputPathO
     );
   }
   // A check, not a lock: a local process could create the file between this and the write.
-  const exists = opts.exists ?? existsSync;
-  if (opts.overwrite !== true && exists(path) && !written.has(outputKey(path, platform))) {
+  if (opts.overwrite !== true && replacesUnwrittenFile(path, { platform, exists: opts.exists })) {
     throw new PathArgumentError(
       `"${field}": a file already exists at "${path}" and was not written in this session. Choose a new ` +
         'name, or pass overwrite: true only if the user asked to replace that file.'
     );
   }
   return path;
+}
+
+/**
+ * Whether writing to `path` would replace a file this process did not write: the test behind
+ * checkOutputPath's no-overwrite rule, for callers that write to a path they did not choose
+ * (closing a document with save writes to the file it was opened from).
+ */
+export function replacesUnwrittenFile(
+  path: string,
+  opts: { platform?: string; exists?: (path: string) => boolean } = {}
+): boolean {
+  const platform = opts.platform ?? platformOverride ?? process.platform;
+  const exists = opts.exists ?? existsSync;
+  return exists(path) && !written.has(outputKey(path, platform));
 }
 
 /** Note a file this process wrote, so a later save to the same path may replace it. */

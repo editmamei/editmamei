@@ -286,6 +286,19 @@ describe('requireAbsoluteGimpPath', () => {
     );
   });
 
+  it.each([
+    ['an alternate data stream', 'C:/out/photo.jpg:hidden.png', '":" after the drive letter'],
+    ['a device name', 'C:/out/CON.png', 'names a Windows device'],
+    ['a device name with a superscript digit', 'C:/out/com¹.png', 'names a Windows device'],
+  ])('rejects %s on win32, as the Photoshop paths do', (_what, path, message) => {
+    expect(() => requireAbsoluteGimpPath('file_path', path, 'win32')).toThrow(message);
+  });
+
+  it('leaves ":" and device-like names alone on POSIX, where they are ordinary names', () => {
+    expect(requireAbsoluteGimpPath('file_path', '/out/a:b.png', 'darwin')).toBe('/out/a:b.png');
+    expect(requireAbsoluteGimpPath('file_path', '/out/CON.png', 'linux')).toBe('/out/CON.png');
+  });
+
   it('accepts an ordinary POSIX absolute path on darwin — no drive letter required', () => {
     expect(requireAbsoluteGimpPath('file_path', '/Users/alex/photo.jpg', 'darwin')).toBe(
       '/Users/alex/photo.jpg'

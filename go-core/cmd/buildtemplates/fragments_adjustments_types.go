@@ -95,9 +95,6 @@ func init() {
       typeDesc.putInteger(cTID('Dnst'), %s);
       typeDesc.putBoolean(cTID('PrsL'), %s);`,
 
-		// photo_filter preset line. Slot: pfPresetId (stringID literal).
-		vault.AdjPFPset: `      typeDesc.putEnumerated(cTID('Fltr'), cTID('Fltr'), sTID(%s));`,
-
 		// photo_filter custom-color block. Slots: r, g, b (3 numeric).
 		vault.AdjPFClr: `
       var pfColorDesc = new ActionDescriptor();
@@ -105,9 +102,6 @@ func init() {
       pfColorDesc.putDouble(cTID('Grn '), %s);
       pfColorDesc.putDouble(cTID('Bl  '), %s);
       typeDesc.putObject(cTID('Clr '), sTID('RGBColor'), pfColorDesc);`,
-
-		// photo_filter fallback preset line. Slot: pfFallbackPreset (stringID literal).
-		vault.AdjPFFb: `      typeDesc.putEnumerated(cTID('Fltr'), cTID('Fltr'), sTID(%s));`,
 
 		// vibrance. Slots: vibVibrance, vibSaturation (2 numeric).
 		vault.AdjVibTd: `

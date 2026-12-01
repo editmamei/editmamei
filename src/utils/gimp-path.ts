@@ -7,7 +7,7 @@
 
 import { win32 as pathWin32, posix as pathPosix } from 'node:path';
 import { GimpError } from '../backends/gimp/errors.js';
-import { localPathProblem } from './local-path.js';
+import { localPathProblem, windowsNameProblem } from './local-path.js';
 
 /**
  * Every `file_path` / region-export / mask path a `gimp_*` tool accepts is
@@ -41,6 +41,10 @@ import { localPathProblem } from './local-path.js';
  *  5. A path whose `resolve()`-normalized form lands under a DIFFERENT root
  *     than the one it was written with — the final sanity check that "what
  *     the caller wrote" and "where it actually resolves" agree.
+ *  6. On win32 only: a `:` past the drive (an NTFS alternate data stream, which
+ *     would let an export write into a hidden stream of an existing file) or a
+ *     device name such as `CON.png` as the file name — the same refusals the
+ *     Photoshop paths make.
  */
 export function requireAbsoluteGimpPath(
   field: string,
@@ -48,8 +52,13 @@ export function requireAbsoluteGimpPath(
   platform: string = process.platform
 ): string {
   switch (localPathProblem(value, platform)) {
-    case undefined:
+    case undefined: {
+      const problem = windowsNameProblem(value as string, platform);
+      if (problem !== null) {
+        throw new GimpError('invalid_argument', `"${field}" ${problem}, got "${value as string}".`);
+      }
       return value as string;
+    }
     case 'not_string':
       throw new GimpError(
         'invalid_argument',

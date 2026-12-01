@@ -152,7 +152,7 @@ Your AI app decides each step and calls Editmamei's tools. Editmamei carries the
 - **On-device vision.** In Photoshop, face, object, and scene detection run locally on bundled ONNX models, so your AI can target "the person on the left" without a cloud vision call.
 - **Only verified tools ship.** A new tool stays out of the tool list until it has passed live sessions against real Photoshop or GIMP.
 
-**112 tools:** 83 for Photoshop (62 Community, 21 Pro) and 29 for GIMP (all Community). The full list is in [docs/tools.md](docs/tools.md).
+**105 tools:** 76 for Photoshop (62 Community, 14 Pro) and 29 for GIMP (all Community). The full list is in [docs/tools.md](docs/tools.md).
 
 ### GIMP
 
@@ -170,7 +170,6 @@ When GIMP 3.2 is detected on your machine, a `gimp_*` tool set registers next to
 | GIMP tools | ✓ | ✓ |
 | Camera Raw as a re-editable filter, and raw files developed before they open | | ✓ |
 | Folder batch | | ✓ |
-| Reproducible templates | | ✓ |
 | Warp, named-object masks, and precision placement | | ✓ |
 | Subject-instance and face-mesh targeting | | ✓ |
 | Photoshop Actions and the scripting escape hatch | | ✓ |
