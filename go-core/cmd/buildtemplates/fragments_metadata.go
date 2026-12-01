@@ -235,6 +235,24 @@ func init() {
     var bins = null;
     var resolvedChannel = chName;
 
+    // doc.histogram and channel.histogram read the ACTIVE LAYER's pixels, not the
+    // composite: on a layered document they miss every adjustment, mask and layer
+    // above it. A document with more than its lone Background layer is therefore read
+    // from a merged-visible copy, which is what the viewer and the export see; the
+    // copy is closed and the document re-activated before anything returns.
+    var __origDoc = doc;
+    var __mergedCopy = null;
+    var readFrom = 'document';
+    var __lone = false;
+    try {
+      __lone = (doc.layers.length === 1 && doc.layers[0].isBackgroundLayer === true);
+    } catch (eLone) { __lone = false; }
+    if (!__lone) {
+      __mergedCopy = __origDoc.duplicate(__origDoc.name + ' __mcp_histogram__', true);
+      doc = __mergedCopy;
+      readFrom = 'merged_copy';
+    }
+
     // Collect doc.channels into a lowercased name→object map. Used by
     // the luminosity dispatch and the composite fallback.
     function collectNamedChannels(d) {
@@ -376,6 +394,7 @@ func init() {
       throw new Error('Composite histogram unavailable and no fallback channels available (mode: ' + modeStr + ')');
     }
 
+    try {
     if (chName === 'composite' || chName === '') {
       var compRes = readCompositeBins();
       bins = compRes.bins;
@@ -458,6 +477,13 @@ func init() {
         throw new Error('Channel histogram unavailable for ' + chName + ': ' + e.message);
       }
     }
+    } finally {
+      if (__mergedCopy) {
+        try { __mergedCopy.close(SaveOptions.DONOTSAVECHANGES); } catch (eClose) {}
+        try { app.activeDocument = __origDoc; } catch (eAct) {}
+        doc = __origDoc;
+      }
+    }
 
     if (!bins || bins.length === 0) {
       throw new Error('Histogram returned no data');
@@ -492,6 +518,7 @@ func init() {
 
     return {
       channel: resolvedChannel,
+      read_from: readFrom,
       bins: bins,
       bin_count: bins.length,
       total_pixels: total,

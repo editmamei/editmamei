@@ -337,12 +337,13 @@ export function createPreviewTools(
       tool: {
         name: 'ps_get_histogram',
         description:
-          "Whole-image (or per-channel) histogram — the quantitative answer to questions get_preview can't reliably answer by eye. Returns 256 bin counts plus mean / stdev / median. Cheap (~50ms), read-only. **Reach for this when**: (a) clipping detection — bins 0 and 255 carry the count of crushed shadows / blown highlights; you can't see clipping reliably in a downsampled JPEG preview; (b) exposure verification after a levels/curves/exposure adjustment — confirm the histogram actually shifted; (c) \"is this image neutral-gray?\" — compare R / G / B channel means; (d) confirming a destructive op did anything (two identical histograms = no-op regardless of the tool's success message). Composite reads the visible flattened image (any color mode). Per-channel reads require the document have that channel.",
+          'Whole-image (or per-channel) histogram — the quantitative answer to questions get_preview can\'t reliably answer by eye. Returns 256 bin counts plus mean / stdev / median. Read-only; ~50ms on a flat document, a layered one adds a merged copy (about the cost of a preview render). **Reach for this when**: (a) clipping detection — bins 0 and 255 carry the count of crushed shadows / blown highlights; you can\'t see clipping reliably in a downsampled JPEG preview; (b) exposure verification after a levels/curves/exposure adjustment — confirm the histogram actually shifted; (c) "is this image neutral-gray?" — compare R / G / B channel means; (d) confirming a destructive op did anything (two identical histograms = no-op regardless of the tool\'s success message). Composite reads the visible flattened image (any color mode): on a layered document the read is taken from a merged-visible copy (every adjustment, mask and visible layer counted, as in the viewer and the export; the active layer does not matter, and a selection is ignored there), reported as `read_from: "merged_copy"`; a document with only its Background layer is read directly. Per-channel reads require the document have that channel.',
         inputSchema: histogramSchema,
         outputSchema: {
           type: 'object',
           properties: {
             channel: { type: 'string' },
+            read_from: { type: 'string', enum: ['document', 'merged_copy'] },
             bins: {
               type: 'array',
               items: { type: 'number' },
