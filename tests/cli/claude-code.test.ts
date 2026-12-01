@@ -27,6 +27,13 @@ another: bar baz
     expect(parseListForEntry(out)).toBe('node /path/to/dist/index.js');
   });
 
+  it('drops the health marker current Claude Code appends', () => {
+    expect(parseListForEntry('editmamei: node /x/index.js - ✔ Connected')).toBe('node /x/index.js');
+    expect(parseListForEntry('editmamei: npx -y editmamei - ✘ Failed to connect')).toBe(
+      'npx -y editmamei'
+    );
+  });
+
   it('returns null when editmamei is absent', () => {
     expect(parseListForEntry('other: stuff\nanother: thing')).toBeNull();
   });
@@ -248,18 +255,46 @@ describe('Claude Code adapter (mocked shell)', () => {
   });
 
   it('status: registered with the parsed command on success', async () => {
-    runCaptureHandler = async () => ({
-      exitCode: 0,
-      stdout: 'editmamei: npx -y editmamei',
-      stderr: '',
-    });
+    const calls: string[][] = [];
+    runCaptureHandler = async (_cmd, args) => {
+      calls.push(args);
+      return {
+        exitCode: 0,
+        stdout:
+          'editmamei:\n  Scope: User config\n  Status: \u2714 Connected\n  Type: stdio\n  Command: npx\n  Args: -y editmamei\n  Environment:\n',
+        stderr: '',
+      };
+    };
     const { statusClaudeCode } = await import('@editmamei/cli/clients/claude-code.ts');
     const r = await statusClaudeCode();
     expect(r.status).toBe('registered');
     expect(r.command).toBe('npx -y editmamei');
+    // One server asked about, not the health-checked list of all of them.
+    expect(calls).toEqual([['mcp', 'get', 'editmamei']]);
   });
 
-  it('status: error when claude mcp list fails', async () => {
+  it('status: a launcher entry with no arguments reads as just the command', async () => {
+    runCaptureHandler = async () => ({
+      exitCode: 0,
+      stdout: 'editmamei:\n  Command: C:\\L\\editmamei-engine.exe\n  Args:\n  Environment:\n',
+      stderr: '',
+    });
+    const { statusClaudeCode } = await import('@editmamei/cli/clients/claude-code.ts');
+    const r = await statusClaudeCode();
+    expect(r.command).toBe('C:\\L\\editmamei-engine.exe');
+  });
+
+  it('status: not-registered when claude has no such server', async () => {
+    runCaptureHandler = async () => ({
+      exitCode: 1,
+      stdout: '',
+      stderr: 'No MCP server named "editmamei". Configured servers: a, b',
+    });
+    const { statusClaudeCode } = await import('@editmamei/cli/clients/claude-code.ts');
+    expect((await statusClaudeCode()).status).toBe('not-registered');
+  });
+
+  it('status: error when claude mcp get fails', async () => {
     runCaptureHandler = async () => ({
       exitCode: 1,
       stdout: '',

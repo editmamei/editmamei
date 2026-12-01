@@ -107,7 +107,7 @@ export interface RunResult {
 
 /**
  * Spawn a command, capture stdout/stderr, return the exit code. No shell
- * interpolation — args are passed as an array. 10s timeout; on timeout
+ * interpolation — args are passed as an array. 10s default timeout; on timeout
  * the child is killed and we return exitCode = -1 with whatever output
  * we captured so far.
  *
@@ -116,7 +116,11 @@ export interface RunResult {
  * were previously reported as `exitCode = -1` and the install adapter
  * surfaced the same generic failure for both.
  */
-export async function runCapture(cmd: string, args: string[]): Promise<RunResult> {
+export async function runCapture(
+  cmd: string,
+  args: string[],
+  timeoutMs = 10000
+): Promise<RunResult> {
   return new Promise<RunResult>((resolve) => {
     const child = spawn(cmd, args, { windowsHide: true });
     let stdout = '';
@@ -136,7 +140,7 @@ export async function runCapture(cmd: string, args: string[]): Promise<RunResult
       } catch {
         // already gone
       }
-    }, 10000);
+    }, timeoutMs);
     child.on('error', (err) => {
       clearTimeout(timer);
       spawnFailed = true;
