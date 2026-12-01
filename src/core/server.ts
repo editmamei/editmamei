@@ -26,6 +26,7 @@ import {
   NO_ERROR_TEXT_CLASS,
 } from '../utils/session-log.js';
 import { loadSettings, applyDesktopToggles, type Settings } from './settings.js';
+import { takeDesktopOffer } from '../desktop/offer.js';
 import { itemsFromResult } from '../telemetry/activity.js';
 import { clientSupportsForm, runConsentPrompt } from './consent.js';
 import { approvalChannelFor, runWithCallApproval } from './call-approval.js';
@@ -1756,6 +1757,7 @@ export class EditmameiServer {
       };
     }
     this.updateNoticeShown = true;
+    const offer = takeDesktopOffer({ channel: u.channel });
     let fixNote = '';
     if (u.fixed_tools.length > 0) {
       try {
@@ -1784,6 +1786,8 @@ export class EditmameiServer {
       note:
         ` IMPORTANT — tell the user before continuing: Editmamei v${u.latest} is available` +
         ` (this install runs v${u.current}).${fixNote} To update: ${u.how_to_update}` +
+        // Empty unless the Desktop mention is due (twice in total, see src/desktop/offer.ts).
+        (offer ? ` ${offer}` : '') +
         // Rides the first-render notice only, never the passive later ones, so
         // it cannot repeat within a session. It DOES recur across sessions for
         // as long as an update stays uninstalled: the server is a fresh process

@@ -10,12 +10,20 @@ import { PolarLicenseError } from '../license/polar-client.js';
 
 export interface LicenseStatusOptions extends LicenseOps {
   stdout?: (s: string) => void;
+  /** Print the cached verdict as JSON (never the key). */
+  json?: boolean;
 }
 
 export async function runLicenseStatus(opts: LicenseStatusOptions = {}): Promise<void> {
   const out = opts.stdout ?? ((s) => process.stdout.write(s));
   let rec = readLicense(opts);
   if (!rec) {
+    if (opts.json) {
+      out(
+        JSON.stringify({ activated: false, entitled: false, reason: 'no-license' }, null, 2) + '\n'
+      );
+      return;
+    }
     out('No license activated on this device.\n');
     out('  Activate Pro with: editmamei activate <license-key>\n');
     return;
@@ -33,6 +41,20 @@ export async function runLicenseStatus(opts: LicenseStatusOptions = {}): Promise
   }
 
   const ent = evaluateEntitlement(rec, opts.now ? opts.now() : Date.now());
+  if (opts.json) {
+    const report = {
+      activated: true,
+      display_key: rec.display_key,
+      status: rec.status,
+      expires_at: rec.expires_at,
+      last_validated_at: rec.last_validated_at,
+      entitled: ent.entitled,
+      reason: ent.reason,
+      offline,
+    };
+    out(JSON.stringify(report, null, 2) + '\n');
+    return;
+  }
   out('Editmamei license\n');
   out(`  License:    ${rec.display_key}\n`);
   out(`  Status:     ${rec.status}\n`);

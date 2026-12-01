@@ -18,13 +18,14 @@ Usage:
   editmamei install          Register Editmamei with Claude Desktop, and with Claude Code,
                              Cursor, and the ChatGPT desktop app and Codex when they're installed
   editmamei uninstall        Remove Editmamei from those apps' configs
-  editmamei status           Show where Editmamei is currently registered
+  editmamei status           Show where Editmamei is currently registered (--json for a
+                             machine-readable report)
   editmamei config           Get/set settings (telemetry, privacy) in ~/.editmamei/settings.json
   editmamei activate <key>   Activate a Pro license on this device
   editmamei deactivate       Free this device's seat (before moving Pro to another machine)
   editmamei repair           Re-download the Pro module if it wedged after a host update
                              (fixes it without deleting ~/.editmamei — keeps templates + license)
-  editmamei license          Show the current license + whether Pro is unlocked
+  editmamei license          Show the current license + whether Pro is unlocked (--json for JSON)
   editmamei report           Write an anonymized diagnostic bundle to Downloads for a bug report
   editmamei help, --help     Print this help
 
@@ -43,6 +44,16 @@ Install options:
                              instructions for uploading it to claude.ai (Settings > Skills).
                              Pass this flag for headless / CI installs where the skill
                              upload step doesn't apply.
+
+  --desktop                  Install Editmamei Desktop (downloads, verifies and installs the app,
+                             then opens its setup screen) instead of registering the engine.
+  --engine-only              Register the engine only; skip the Desktop question.
+                             With neither flag, a terminal asks once and remembers the answer.
+
+  --entry-command <path>     Register this absolute path as the engine command instead of
+                             "npx -y editmamei" (what Editmamei Desktop uses).
+  --clients <list>           Limit the run to these clients: claude-desktop, claude-code,
+                             cursor, codex (comma-separated).
 
 Config examples:
   editmamei config list                          Show all settings

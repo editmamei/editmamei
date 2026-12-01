@@ -20,6 +20,7 @@ import { VERSION } from '../version.js';
 import { resolveInstallChannel, type InstallChannel } from '../install-channel.js';
 import { isSecureEndpoint } from '../utils/secure-endpoint.js';
 import { Logger } from '../utils/logger.js';
+import { isDesktopInstalled } from '../desktop/state.js';
 
 const logger = new Logger('UpdateCheck');
 
@@ -217,7 +218,15 @@ export function fixedToolsSince(
 
 /** Channel-specific remediation. The ping text states the version delta; this is the
  * "what to do about it." */
-export function updateMessage(channel: InstallChannel, latest: string): string {
+export function updateMessage(
+  channel: InstallChannel,
+  latest: string,
+  desktopInstalled = false
+): string {
+  // A global npm install next to an installed Editmamei Desktop: the app manages Editmamei now.
+  if (channel === 'npm_global' && desktopInstalled) {
+    return `Run: npm install -g editmamei@latest (then restart your MCP client), or switch this app to Editmamei Desktop in its Setup screen.`;
+  }
   switch (channel) {
     case 'mcpb':
       // The release asset uses a STABLE, versionless filename so the website's
@@ -227,6 +236,9 @@ export function updateMessage(channel: InstallChannel, latest: string): string {
     case 'plugin':
       // The plugin pins an exact npx version, so a restart alone reruns the old one.
       return `Editmamei v${latest} is available. Update the Editmamei plugin in Claude, then restart.`;
+    case 'desktop':
+      // The app bundles its own engine and replaces it when the app updates.
+      return `Editmamei Desktop updates itself. Open Editmamei Desktop, go to Settings > About, and choose Check for updates (v${latest}).`;
     case 'dev':
       return `You're on a local dev build — pull the latest source and rebuild.`;
     case 'npx':
@@ -265,6 +277,8 @@ export interface CheckOptions {
   /** Override the network fetch (tests). Defaults to the real npm-registry GET. */
   fetchLatest?: FetchLatestManifest;
   timeoutMs?: number;
+  /** Override the installed-Desktop check (tests). Defaults to a filesystem check. */
+  desktopInstalled?: boolean;
 }
 
 /**
@@ -304,7 +318,11 @@ export async function checkForUpdateWithStatus(
         current,
         latest,
         channel,
-        how_to_update: updateMessage(channel, latest),
+        how_to_update: updateMessage(
+          channel,
+          latest,
+          opts.desktopInstalled ?? isDesktopInstalled(env)
+        ),
         fixed_tools: fixedToolsSince(manifest.fixesByVersion, current, latest),
       },
     };
