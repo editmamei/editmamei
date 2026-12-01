@@ -58,7 +58,7 @@ const INSPECT_INPUT_SCHEMA: JsonSchemaObject = {
     filter: {
       type: 'string',
       description:
-        'what=fonts only: part of a font name to search for, ignoring case, spaces and punctuation (e.g. "montserrat", "extra bold", "Helvetica Neue"). Returns at most 200 styles.',
+        'what=fonts only: part of a font name to search for, ignoring case, spaces, hyphens, underscores, dots and commas (e.g. "montserrat", "extra bold", "Helvetica Neue"). Returns at most 200 styles.',
     },
     // metadata-only param; ignored for the other targets.
     ...getMetadataSchema.properties,
@@ -120,7 +120,17 @@ export function createInspectTools(
             matched: { type: 'number' },
             family_count: { type: 'number' },
             families: { type: 'array', items: { type: 'string' } },
-            fonts: { type: 'array' },
+            fonts: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  family: { type: 'string' },
+                  style: { type: 'string' },
+                  postscript_name: { type: 'string' },
+                },
+              },
+            },
             truncated: { type: 'boolean' },
             families_truncated: { type: 'boolean' },
           },

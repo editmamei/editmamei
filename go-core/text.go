@@ -71,5 +71,5 @@ const listFontsCap = 200
 // only (one DOM read per font); with one it returns each matching style with the PostScript
 // name to pass to setTextFont, up to listFontsCap. Needs no open document.
 func listFonts(filter string) string {
-	return fmt.Sprintf(tpl[vault.ListFonts], jsLit(filter), jsNum(listFontsCap))
+	return fmt.Sprintf(tpl[vault.ListFonts], jsLit(filter), jsInt(listFontsCap))
 }
