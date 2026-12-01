@@ -64,6 +64,9 @@ fn markup_windows_cannot_reach_the_main_windows_commands() {
         "allow-connect-http",
         "allow-connect-download",
         "allow-mindsets-open-folder",
+        "allow-mindset-teasers",
+        "allow-mindset-teaser-image",
+        "allow-open-upgrade-page",
     ] {
         assert!(
             !granted.contains(forbidden),
@@ -107,6 +110,9 @@ fn the_main_window_has_the_connect_and_mindsets_folder_commands_and_nothing_gene
         "allow-connect-http",
         "allow-connect-download",
         "allow-mindsets-open-folder",
+        "allow-mindset-teasers",
+        "allow-mindset-teaser-image",
+        "allow-open-upgrade-page",
     ] {
         assert!(granted.contains(p), "main window lacks {p}");
     }

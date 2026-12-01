@@ -34,11 +34,16 @@ const APP_COMMANDS: &[&str] = &[
     "connect_http",
     "connect_download",
     "mindsets_open_folder",
+    "mindset_teasers",
+    "mindset_teaser_image",
+    "open_upgrade_page",
     "update_check",
     "update_install",
 ];
 
 fn main() {
+    // The teaser catalog is made at build time and kept out of the source tree; the bundle needs the folder even when it is empty.
+    let _ = std::fs::create_dir_all("resources/teasers");
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(APP_COMMANDS)),

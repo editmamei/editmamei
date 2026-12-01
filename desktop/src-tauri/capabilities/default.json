@@ -36,6 +36,9 @@
     "allow-connect-http",
     "allow-connect-download",
     "allow-mindsets-open-folder",
+    "allow-mindset-teasers",
+    "allow-mindset-teaser-image",
+    "allow-open-upgrade-page",
     "allow-update-check",
     "allow-update-install"
   ]

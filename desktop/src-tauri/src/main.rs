@@ -9,6 +9,7 @@ mod gate;
 mod handoff;
 mod mindsets;
 mod updater;
+mod upgrade;
 mod util;
 
 use tauri::{Manager, RunEvent};
@@ -74,6 +75,9 @@ fn main() {
             connect::connect_http,
             connect::connect_download,
             mindsets::mindsets_open_folder,
+            mindsets::mindset_teasers,
+            mindsets::mindset_teaser_image,
+            upgrade::open_upgrade_page,
             updater::update_check,
             updater::update_install
         ])

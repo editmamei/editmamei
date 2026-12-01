@@ -40,7 +40,8 @@
     ],
     "resources": {
       "resources/engine": "engine",
-      "resources/editmamei-engine.exe": "editmamei-engine.exe"
+      "resources/editmamei-engine.exe": "editmamei-engine.exe",
+      "resources/teasers": "teasers"
     },
     "windows": {
       "nsis": { "installMode": "currentUser" }
