@@ -8,6 +8,8 @@
   import MindsetPreview from '../lib/MindsetPreview.svelte';
   import { engineErrorSentence } from '../lib/guidance';
   import MindsetCard from '../lib/MindsetCard.svelte';
+  import MindsetImages from '../lib/MindsetImages.svelte';
+  import { loadTeasers, EMPTY_CATALOG, type TeaserCatalog } from '../lib/teasers';
   import {
     castFrom,
     facetRows,
@@ -124,7 +126,18 @@
     }
   }
 
-  onMount(() => void load());
+  onMount(() => {
+    void load();
+    void loadTeasers().then((c) => (catalog = c));
+  });
+
+  /** The bundled before/after examples, shown above a built-in mindset's card for every edition. */
+  let catalog = $state<TeaserCatalog>(EMPTY_CATALOG);
+  const shownExample = $derived.by(() => {
+    const id = shown?.builtIn;
+    const t = id ? catalog.mindsets.find((m) => m.id === id) : undefined;
+    return t?.before && t?.after ? t : undefined;
+  });
 
   function startScratch() {
     shown = null;
@@ -605,6 +618,11 @@
           {/if}
         </section>
       {:else if shown}
+        {#if shownExample}
+          {#key shownExample.id}
+            <div class="mb-3" data-testid="card-example"><MindsetImages teaser={shownExample} /></div>
+          {/key}
+        {/if}
         <MindsetCard
           name={shown.name}
           kind={shown.kind}
