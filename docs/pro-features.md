@@ -6,7 +6,7 @@ Both editions follow the same rule: your photo is edited, not regenerated. Photo
 
 This page describes the line between Community and Pro as it stands today. The split may evolve; see [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing) for the current state.
 
-Everything on this page is Photoshop-only. Editmamei's GIMP support (see [docs/gimp.md](gimp.md)) is Community and has no Pro tier.
+Everything on this page is Photoshop-only except mindsets, which work in GIMP too. The rest of Editmamei's GIMP support (see [docs/gimp.md](gimp.md)) is Community.
 
 ---
 
@@ -77,7 +77,17 @@ Developing many raw files at once, as a folder batch, stays in Pro.
 
 ## What Pro adds to Editmamei
 
-Pro adds folder batch (including many raw files at once), precise placement and warp, named-object and face selections, subject-instance targeting, detection-driven object edits and text placement, and Photoshop Actions and scripting.
+Pro adds mindsets, folder batch (including many raw files at once), precise placement and warp, named-object and face selections, subject-instance targeting, detection-driven object edits and text placement, and Photoshop Actions and scripting.
+
+### Mindsets
+
+Ask for something open, like "make it better," and your AI edits the way a particular kind of photographer would: how they would crop the photo, light it and color it. Twelve mindsets are built in, from the Family Photographer and the Darkroom Printer to the Street Photographer and the Retoucher. Your AI picks the one that fits the photo, or you name one, and it tells you which it chose and what it plans to change before it starts.
+
+- `ps_plan_edit`: find the mindset that fits the photo or your words, plan the edit, and review the result against the plan.
+- `ps_edit_photo_set`: edit 2 to 20 photos as one set, such as a trip or an event. Your AI edits a hero photo with the mindset, then fits the rest to match it.
+- `ps_my_mindset`: make a mindset of your own by answering a few questions, in a panel when your AI app shows one. Each is kept as a `.mindset` file in `~/.editmamei/mindsets`; copy the file to share it, or copy one in to use it.
+
+`gimp_plan_edit`, `gimp_edit_photo_set` and `gimp_my_mindset` do the same in GIMP.
 
 ### Precision placement
 
