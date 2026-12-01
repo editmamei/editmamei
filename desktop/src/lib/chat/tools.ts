@@ -5,7 +5,7 @@ import { TOOL_GROUPS } from '../../../../src/core/tool-groups';
 
 export type ToolsMode = 'focused' | 'all';
 
-/** Core Photoshop tools: look, open, adjust non-destructively, select, plan, review, mark up, export, undo. */
+/** Core Photoshop tools: look, open, adjust non-destructively, select, plan and review (ps_plan_edit ops), mark up, export, undo. */
 export const FOCUSED_PS = [
   'ps_ping',
   'ps_document',
@@ -23,8 +23,6 @@ export const FOCUSED_PS = [
   'ps_select_subject',
   'ps_layer_mask',
   'ps_plan_edit',
-  'ps_find_mindset',
-  'ps_review_edit',
   'ps_my_mindset',
   'ps_mark_up',
   'ps_transform_canvas'
@@ -45,8 +43,6 @@ export const FOCUSED_GIMP = [
   'gimp_select',
   'gimp_layer_mask',
   'gimp_plan_edit',
-  'gimp_find_mindset',
-  'gimp_review_edit',
   'gimp_my_mindset',
   'gimp_mark_up',
   'gimp_transform_canvas'

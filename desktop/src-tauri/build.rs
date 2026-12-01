@@ -33,8 +33,7 @@ const APP_COMMANDS: &[&str] = &[
     "connect_unlink",
     "connect_http",
     "connect_download",
-    "mindset_export_file",
-    "mindset_import_file",
+    "mindsets_open_folder",
     "update_check",
     "update_install",
 ];

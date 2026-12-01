@@ -197,3 +197,23 @@ export function withBaseAnswers(spec: Record<string, unknown>, base: Record<stri
   for (const [k, v] of Object.entries(spec)) if (v !== undefined && v !== null) out[k] = v;
   return out;
 }
+
+/** The answers a mindset can carry: the parameters of `ps_my_mindset op=save` besides the name, `from` and `default`. A test checks the list against the engine. */
+export const SAVE_KEYS = [
+  'eye',
+  'frame',
+  'light',
+  'styles',
+  'removal',
+  'skin',
+  'finish',
+  'intensity',
+  'creed',
+  'looks_for',
+  'never',
+  'finished_when',
+  'voice'
+] as const;
+
+/** The mindsets folder: where the engine keeps `.mindset` files, and what the window shows when it has no path from the app. */
+export const MINDSETS_FOLDER = '~/.editmamei/mindsets';

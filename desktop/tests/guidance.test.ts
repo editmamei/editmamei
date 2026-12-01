@@ -132,6 +132,13 @@ describe('describeCall', () => {
     expect(describeCall('ps_add_adjustment_layer', { type: 'brightness_contrast' }, { doc: 'markup-test.png' })).toBe(
       'Add a Brightness/Contrast adjustment layer to markup-test.png'
     );
+    expect(describeCall('ps_plan_edit', { op: 'find', request: 'moody' })).toBe('Look for a mindset that fits your request');
+    expect(describeCall('ps_plan_edit', { op: 'review' }, { doc: 'a.jpg' })).toBe('Review the edit on a.jpg');
+    expect(describeCall('ps_plan_edit', { op: 'review', ids: [1, 2] })).toBe('Compare the edits on 2 photos side by side');
+    expect(describeCall('ps_plan_edit', { mindset: 'documentarian' }, { doc: 'a.jpg' })).toBe('Plan an edit for a.jpg with the documentarian mindset');
+    expect(describeCall('ps_plan_edit', { op: 'plan', my_mindset: 'street-light' }, { doc: 'a.jpg' })).toBe(
+      'Plan an edit for a.jpg with your mindset street-light'
+    );
     expect(describeCall('ps_document', { op: 'list' })).toBe('List the open documents');
     expect(describeCall('ps_open_document', { file_path: 'C:\\photos\\a.jpg' })).toBe('Open C:\\photos\\a.jpg');
     expect(describeCall('ps_undo', {})).toBe('Undo the last step');

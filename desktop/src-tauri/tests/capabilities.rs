@@ -63,8 +63,7 @@ fn markup_windows_cannot_reach_the_main_windows_commands() {
         "allow-connect-unlink",
         "allow-connect-http",
         "allow-connect-download",
-        "allow-mindset-export-file",
-        "allow-mindset-import-file",
+        "allow-mindsets-open-folder",
     ] {
         assert!(
             !granted.contains(forbidden),
@@ -98,7 +97,7 @@ fn no_window_is_granted_dialog_opener_file_or_network_plugins() {
 }
 
 #[test]
-fn the_main_window_has_the_connect_and_mindset_file_commands_and_nothing_generic() {
+fn the_main_window_has_the_connect_and_mindsets_folder_commands_and_nothing_generic() {
     let granted = permissions(&load("default.json"));
     for p in [
         "allow-connect-status",
@@ -107,8 +106,7 @@ fn the_main_window_has_the_connect_and_mindset_file_commands_and_nothing_generic
         "allow-connect-unlink",
         "allow-connect-http",
         "allow-connect-download",
-        "allow-mindset-export-file",
-        "allow-mindset-import-file",
+        "allow-mindsets-open-folder",
     ] {
         assert!(granted.contains(p), "main window lacks {p}");
     }

@@ -13,6 +13,7 @@
     optionName,
     chipLabel,
     saveArgs,
+    MINDSETS_FOLDER,
     toggleMany,
     withBaseAnswers,
     wordRows,
@@ -20,14 +21,7 @@
     type CardRow,
     type Form
   } from '../lib/mindsets';
-  import {
-    exportMindsetFile,
-    importDecision,
-    importMindsetFile,
-    importPlan,
-    saveKeysFromSchema,
-    type ImportPlan
-  } from '../lib/mindset-file';
+  import { openMindsetsFolder } from '../lib/mindsets-folder';
 
   interface Mine {
     slug: string;
@@ -56,7 +50,8 @@
   let questions = $state<BuilderQuestion[]>([]);
   let maxMindsets = $state(10);
   let mine = $state<Mine[]>([]);
-  let unreadable = $state<string[]>([]);
+  let skipped = $state<{ file: string; problem: string }[]>([]);
+  let folder = $state(MINDSETS_FOLDER);
   let form = $state<Form | null>(null);
   let base = $state<Record<string, unknown> | undefined>(undefined);
   let problems = $state<string[]>([]);
@@ -66,8 +61,6 @@
   let notice = $state('');
   /** The name of a saved mindset the form would overwrite, while the user is asked. */
   let replacing = $state<string | null>(null);
-  /** An imported mindset whose name is taken, while the user is asked. */
-  let importing = $state<Extract<ImportPlan, { slug: string }> | null>(null);
 
   /** The form as it was when it opened, to tell whether the person changed anything. */
   let formStart = '';
@@ -105,7 +98,8 @@
   async function loadList() {
     const out = await call({ op: 'list' });
     mine = (out.data?.mindsets ?? []) as Mine[];
-    unreadable = (out.data?.unreadable ?? []) as string[];
+    skipped = (out.data?.skipped ?? []) as { file: string; problem: string }[];
+    if (typeof out.data?.folder === 'string') folder = out.data.folder;
   }
 
   async function load() {
@@ -231,63 +225,23 @@
     }
   }
 
-  async function exportOne(slug: string) {
+  /** Opens the folder of `.mindset` files in the file manager; copying a file in or out is how mindsets are imported and shared. */
+  async function openFolder() {
+    notice = '';
+    error = '';
+    try {
+      folder = await openMindsetsFolder();
+    } catch (e) {
+      error = errorText(e);
+    }
+  }
+
+  async function refresh() {
     notice = '';
     error = '';
     busy = true;
     try {
-      const out = await call({ op: 'show', name: slug });
-      const path = await exportMindsetFile(slug, out.data?.spec);
-      if (path) notice = `Exported "${slug}" to ${path}.`;
-    } catch (e) {
-      error = errorText(e);
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function importOne() {
-    notice = '';
-    error = '';
-    importing = null;
-    busy = true;
-    try {
-      const text = await importMindsetFile();
-      if (text === null) return;
-      const plan = importPlan(text, saveKeysFromSchema(engine.tools.find((t) => t.name === tool)?.inputSchema));
-      if ('problem' in plan) {
-        error = plan.problem;
-        return;
-      }
-      // A mindset is never replaced without asking.
-      const next = importDecision(plan.slug, mine, maxMindsets);
-      if (next === 'ask') {
-        importing = plan;
-        return;
-      }
-      if (next === 'full') {
-        error = `You already have ${maxMindsets} mindsets, the most Editmamei keeps. Delete one to import another.`;
-        return;
-      }
-      await saveImported(plan);
-    } catch (e) {
-      error = errorText(e);
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function saveImported(plan: Extract<ImportPlan, { slug: string }>) {
-    importing = null;
-    busy = true;
-    error = '';
-    try {
-      const out = await call(plan.args);
-      const slug = String(out.data?.saved ?? plan.slug);
-      form = null;
       await loadList();
-      await show(slug);
-      notice = out.data?.replaced ? `Imported "${slug}" and replaced the one you had.` : `Imported "${slug}".`;
     } catch (e) {
       error = errorText(e);
     } finally {
@@ -324,13 +278,11 @@
     <div class="flex gap-2">
       <button
         type="button"
-        onclick={importOne}
-        disabled={busy || loading || mine.length >= maxMindsets}
-        title={mine.length >= maxMindsets ? `You already have ${maxMindsets} mindsets, the most Editmamei keeps.` : ''}
-        data-testid="import-mindset"
-        class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-50"
+        onclick={openFolder}
+        data-testid="open-mindsets-folder"
+        class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage"
       >
-        Import
+        Open folder
       </button>
       <button
         type="button"
@@ -348,6 +300,12 @@
   An editing style that is yours: pick how it looks, crops and finishes, or tune one of the built-in mindsets.
   It stays on this computer.
 </p>
+{#if tool}
+  <p class="mt-1 text-xs text-brand-light" data-testid="mindsets-folder-line">
+    Mindsets are <code>.mindset</code> files in {folder}. Copy a file in to import it, or out to share it, then
+    <button type="button" class="font-semibold underline" data-testid="refresh-mindsets" disabled={busy || loading} onclick={refresh}>refresh</button>.
+  </p>
+{/if}
 
 {#if loading}
   <p class="mt-6 text-sm text-brand-light" data-testid="mindsets-loading">Loading...</p>
@@ -387,31 +345,9 @@
   {/if}
   {#if mine.length >= maxMindsets}
     <p class="mt-4 text-sm text-brand-light" data-testid="mindsets-full">
-      You have {maxMindsets} mindsets, the most Editmamei keeps. Delete one to import or build another.
+      You have {maxMindsets} mindsets, the most Editmamei keeps. Delete one to build another.
     </p>
   {/if}
-  {#if importing}
-    <div class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm" data-testid="import-replace">
-      <p>You already have a mindset called "{importing.slug}". Importing replaces it.</p>
-      <div class="mt-2 flex gap-2">
-        <button
-          type="button"
-          data-testid="import-replace-yes"
-          disabled={busy}
-          onclick={() => saveImported(importing!)}
-          class="rounded-lg bg-terracotta-ink px-3 py-1.5 text-xs font-semibold text-white">Replace it</button
-        >
-        <button
-          type="button"
-          data-testid="import-replace-no"
-          onclick={() => (importing = null)}
-          class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold"
-          >Keep the old one</button
-        >
-      </div>
-    </div>
-  {/if}
-
   <div class="mt-6 grid gap-6 lg:grid-cols-[18rem_1fr]">
     <div class="space-y-6">
       <section>
@@ -449,13 +385,6 @@
                 <div class="mt-2 flex gap-3">
                   <button
                     type="button"
-                    class="text-xs font-medium hover:underline"
-                    data-testid="export-{m.slug}"
-                    disabled={busy}
-                    onclick={() => exportOne(m.slug)}>Export</button
-                  >
-                  <button
-                    type="button"
                     class="text-xs text-terracotta-ink hover:underline"
                     data-testid="delete-{m.slug}"
                     onclick={() => (confirming = m.slug)}>Delete</button
@@ -465,8 +394,10 @@
             </li>
           {/each}
         </ul>
-        {#if unreadable.length}
-          <p class="mt-2 text-xs text-terracotta-ink">Not usable: {unreadable.join(', ')}</p>
+        {#if skipped.length}
+          <p class="mt-2 text-xs text-terracotta-ink" data-testid="mindsets-skipped">
+            Not used: {skipped.map((u) => `${u.file} (${u.problem})`).join(', ')}
+          </p>
         {/if}
       </section>
 

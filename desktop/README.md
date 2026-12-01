@@ -151,7 +151,8 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
   `~/.editmamei/handoff/<id>/` only, requests over 16 MB and answers over 8 MB are refused, only text and PNG/JPEG blocks are written, the file is written
   atomically and the first answer wins.
 - Mindsets screen: the built-in list and the user's own mindsets through `ps_my_mindset` (or `gimp_my_mindset`); a builder (from scratch, or tuning a
-  built-in) rendered from the engine's `questions` payload. An engine without those tools shows that mindsets need the Pro build. Home shows whether panels
+  built-in) rendered from the engine's `questions` payload. Mindsets are `.mindset` files in `~/.editmamei/mindsets`; "Open folder" shows that folder
+  (importing or sharing is copying a file in or out). An engine without those tools shows that mindsets need the Pro build. Home shows whether panels
   are available (`resources/list` names the markup panel).
 
 ## Chat and model providers (D3)

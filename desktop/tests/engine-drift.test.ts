@@ -4,28 +4,17 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DESCRIBED_ARGS } from '../src/lib/chat/describe';
 import { FOCUSED_GIMP, FOCUSED_PS, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, PATH_ARGS } from '../src/lib/chat/tools';
-import { SAVE_KEYS, saveKeysFromSchema } from '../src/lib/mindset-file';
-import { FACET_TITLES, WORD_TITLES } from '../src/lib/mindsets';
+import { FACET_TITLES, SAVE_KEYS, WORD_TITLES } from '../src/lib/mindsets';
 import { TOOL_GROUPS } from '../../src/core/tool-groups';
 import { TOOL_TIERS } from '../../src/core/tool-tiers';
 
 const root = resolve(__dirname, '../..');
 /** The Pro module source, when it sits next to this checkout or EDITMAMEI_PRO_SRC points at it. The Pro tools are defined only there. */
-const proRoot = process.env.EDITMAMEI_PRO_SRC ?? resolve(root, '../desktop-pro');
+const proRoot = process.env.EDITMAMEI_PRO_SRC ?? resolve(root, '../desktop-pro-v2');
 const hasPro = existsSync(resolve(proRoot, 'src/core/tool-tiers.ts'));
 
 /** Tools the engine offers only with Pro; the public source has no definition of them. */
-const PRO_ONLY = new Set([
-  'ps_plan_edit',
-  'ps_find_mindset',
-  'ps_review_edit',
-  'ps_my_mindset',
-  'ps_mark_up',
-  'gimp_plan_edit',
-  'gimp_find_mindset',
-  'gimp_review_edit',
-  'gimp_my_mindset'
-]);
+const PRO_ONLY = new Set(['ps_plan_edit', 'ps_my_mindset', 'ps_mark_up', 'gimp_plan_edit', 'gimp_my_mindset']);
 
 type Schema = { properties?: Record<string, unknown> };
 async function ceSchemas(): Promise<Map<string, Schema>> {
@@ -98,6 +87,22 @@ describe('the chat deny-list', () => {
   });
 });
 
+describe('ps_plan_edit', () => {
+  it.skipIf(!hasPro)('has the ops and the parameters the chat reads and the card describes', async () => {
+    const mod = (await import(/* @vite-ignore */ resolve(proRoot, 'src/tools/mindset-tools-pro.ts'))) as {
+      createMindsetTools: (deps: unknown) => { tool: { inputSchema: Schema & { properties: Record<string, { enum?: string[] }> } } }[];
+    };
+    const [def] = mod.createMindsetTools({
+      tools: { plan: 'ps_plan_edit', mine: 'ps_my_mindset', set: 'ps_edit_photo_set', open: 'ps_open_document', addressing: 'document' },
+      answers: { compareLine: () => '' },
+      own: {}
+    });
+    const props = def.tool.inputSchema.properties;
+    expect(props.op.enum).toEqual(['find', 'plan', 'review']);
+    for (const a of DESCRIBED_ARGS.plan_edit) expect(Object.keys(props), `ps_plan_edit has no "${a}"`).toContain(a);
+  });
+});
+
 describe('the mindset answer keys', () => {
   it('the labels cover exactly the answer keys the fallback list has', () => {
     const labelled = [...FACET_TITLES, ...WORD_TITLES].map(([k]) => k).sort();
@@ -108,9 +113,10 @@ describe('the mindset answer keys', () => {
     const mod = (await import(/* @vite-ignore */ resolve(proRoot, 'src/tools/my-mindset-tools-pro.ts'))) as {
       createMyMindsetTool: (deps: unknown) => { tool: { inputSchema: Schema } };
     };
-    const def = mod.createMyMindsetTool({ tools: { mine: 'ps_my_mindset', plan: 'ps_plan_edit', set: 'ps_edit_set', addressing: 'document' }, own: {} });
+    const def = mod.createMyMindsetTool({ tools: { mine: 'ps_my_mindset', plan: 'ps_plan_edit', set: 'ps_edit_photo_set', addressing: 'document' }, own: {} });
     const schema = def.tool.inputSchema;
-    expect([...saveKeysFromSchema(schema)].sort()).toEqual([...SAVE_KEYS].sort());
+    const answerKeys = Object.keys(schema.properties ?? {}).filter((k) => !['op', 'name', 'from', 'default', 'panel'].includes(k));
+    expect(answerKeys.sort()).toEqual([...SAVE_KEYS].sort());
     const light = lightSchema(schema as Record<string, unknown>, LOCAL_LIGHT_VIEWS.ps_my_mindset);
     expect(Object.keys((light as Schema).properties ?? {}).sort()).toEqual(['name', 'op']);
   });

@@ -7,7 +7,7 @@ mod engine;
 mod error;
 mod gate;
 mod handoff;
-mod mindset_file;
+mod mindsets;
 mod updater;
 mod util;
 
@@ -73,8 +73,7 @@ fn main() {
             connect::connect_unlink,
             connect::connect_http,
             connect::connect_download,
-            mindset_file::mindset_export_file,
-            mindset_file::mindset_import_file,
+            mindsets::mindsets_open_folder,
             updater::update_check,
             updater::update_install
         ])

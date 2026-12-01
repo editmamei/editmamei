@@ -25,6 +25,7 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   add_adjustment: ['type'],
   set_layer: ['property', 'opacity', 'visible', 'name'],
   layer_mask: ['op'],
+  plan_edit: ['op', 'mindset', 'my_mindset', 'ids'],
   my_mindset: ['op', 'name'],
   transform_canvas: ['op', 'degrees', 'orientation']
 };
@@ -107,12 +108,19 @@ export function describeCall(
           : op === 'gradient'
             ? 'Fade the layer mask with a gradient'
             : 'Add a layer mask';
-    case 'plan_edit':
-      return `Plan an edit for ${doc}`;
-    case 'find_mindset':
-      return 'Look for a mindset that fits your request';
-    case 'review_edit':
-      return `Review the edit on ${doc}`;
+    case 'plan_edit': {
+      if (op === 'find') return 'Look for a mindset that fits your request';
+      if (op === 'review') {
+        return Array.isArray(args.ids) && args.ids.length > 1
+          ? `Compare the edits on ${args.ids.length} photos side by side`
+          : `Review the edit on ${doc}`;
+      }
+      const mine = str(args.my_mindset);
+      const built = str(args.mindset);
+      if (mine) return `Plan an edit for ${doc} with your mindset ${mine}`;
+      if (built) return `Plan an edit for ${doc} with the ${words(built).toLowerCase()} mindset`;
+      return `Look at the mindsets that could edit ${doc}`;
+    }
     case 'my_mindset':
       return op === 'list'
         ? 'List your mindsets'

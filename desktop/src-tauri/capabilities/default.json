@@ -35,8 +35,7 @@
     "allow-connect-unlink",
     "allow-connect-http",
     "allow-connect-download",
-    "allow-mindset-export-file",
-    "allow-mindset-import-file",
+    "allow-mindsets-open-folder",
     "allow-update-check",
     "allow-update-install"
   ]

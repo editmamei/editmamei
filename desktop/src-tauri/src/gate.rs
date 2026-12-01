@@ -19,12 +19,21 @@ pub struct Filtered {
 
 /// The same set and shape as `CHAT_DENIED` / `DENIED_SHAPE` in `src/lib/chat/tools.ts`: the engine's automation
 /// group (`src/core/tool-groups.ts`) plus a few GIMP names the group does not list.
-const DENIED_NAMES: [&str; 9] = [
+const DENIED_NAMES: [&str; 18] = [
     "ps_execute_script",
     "ps_play_action",
     "ps_list_actions",
     "ps_batch",
     "ps_sequence",
+    "ps_template_create_evidence",
+    "ps_template_save",
+    "ps_template_list",
+    "ps_template_apply",
+    "ps_template_verify",
+    "ps_template_recall",
+    "ps_template_delete",
+    "gimp_look",
+    "gimp_preset_look",
     "gimp_batch",
     "gimp_execute_script",
     "gimp_run_script",
