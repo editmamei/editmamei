@@ -177,6 +177,18 @@ const previewSchema: JsonSchemaObject = {
       maximum: 12,
       default: 6,
     },
+    region: {
+      type: 'object',
+      description:
+        'Optional pixel box (document coordinates: left, top, right, bottom) to render instead of the whole document, for a close look at one part (a 100% check). The box is clamped to the canvas and never upscaled: a region whose long edge is within `max_dimension` renders at 100%, a larger one is reduced to fit. When `region` is set and `max_dimension` is not, the cap is 2048 so a region up to that size comes back at 100%. Annotations use full-document coordinates, as without a region.',
+      properties: {
+        left: { type: 'number', description: 'Left edge in document pixels.' },
+        top: { type: 'number', description: 'Top edge in document pixels.' },
+        right: { type: 'number', description: 'Right edge in document pixels.' },
+        bottom: { type: 'number', description: 'Bottom edge in document pixels.' },
+      },
+      required: ['left', 'top', 'right', 'bottom'],
+    },
     annotations: {
       type: 'array',
       description:
@@ -280,6 +292,7 @@ export function createPreviewTools(
             dimensions: { type: 'string' },
             bytes: { type: 'number' },
             annotation_count: { type: 'number' },
+            region: { type: 'object' },
             context: { type: 'object' },
           },
         },
@@ -895,17 +908,60 @@ function buildCacheCalls(annotations: PreviewAnnotation[]): string {
   return names.map((n) => `cacheLayerBounds(${jsLit(n)});`).join('\n          ');
 }
 
+const REGION_DEFAULT_MAX_DIMENSION = 2048;
+
+interface PreviewRegion {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Returns the region as whole pixels, or throws when it is not a usable box. */
+function parseRegion(raw: unknown): PreviewRegion | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const r = raw as Record<string, unknown>;
+  const edges = ['left', 'top', 'right', 'bottom'] as const;
+  for (const k of edges) {
+    if (typeof r[k] !== 'number' || !Number.isFinite(r[k] as number)) {
+      throw new Error(`region.${k} must be a number (document pixels)`);
+    }
+  }
+  const left = Math.floor(r.left as number);
+  const top = Math.floor(r.top as number);
+  const right = Math.ceil(r.right as number);
+  const bottom = Math.ceil(r.bottom as number);
+  if (right <= left || bottom <= top) {
+    throw new Error('region must have right > left and bottom > top');
+  }
+  return { left, top, right, bottom };
+}
+
 async function getPreview(
   connection: PhotoshopConnection,
   rawArgs: Record<string, unknown>
 ): Promise<ToolResult> {
   try {
     const args = validateArgs(previewSchema, rawArgs);
-    const maxDimension = args.max_dimension as number;
+    const region = parseRegion(args.region);
+    const maxDimension =
+      region && rawArgs.max_dimension === undefined
+        ? REGION_DEFAULT_MAX_DIMENSION
+        : (args.max_dimension as number);
     const quality = args.quality as number;
     const annotations = (args.annotations as PreviewAnnotation[] | undefined) ?? [];
 
     const annotationsScript = buildAnnotationsScript(annotations);
+    const regionScript = region
+      ? `var rgL = Math.max(0, ${jsNum(region.left, 0)});
+          var rgT = Math.max(0, ${jsNum(region.top, 0)});
+          var rgR = Math.min(dup.width.as('px'), ${jsNum(region.right, 1)});
+          var rgB = Math.min(dup.height.as('px'), ${jsNum(region.bottom, 1)});
+          if (rgR <= rgL || rgB <= rgT) {
+            throw new Error('region lies outside the document (' + dup.width.as('px') + 'x' + dup.height.as('px') + ' px)');
+          }
+          dup.crop([UnitValue(rgL, 'px'), UnitValue(rgT, 'px'), UnitValue(rgR, 'px'), UnitValue(rgB, 'px')]);`
+      : '';
 
     // 2026-06-08: on macOS, `tmpdir()` can return `/tmp` and Photoshop's
     // saveAs to `/tmp` paths silently fails — saveAs returns success but
@@ -959,6 +1015,8 @@ async function getPreview(
         var dup = orig.duplicate(orig.name + ' __mcp_preview__');
         try {
           ${annotationsScript}
+
+          ${regionScript}
 
           var w = dup.width.as('px');
           var h = dup.height.as('px');
@@ -1032,6 +1090,9 @@ async function getPreview(
           ? `${result.width_px}x${result.height_px}`
           : 'unknown';
       const annotationCount = annotations.length;
+      const regionNote = region
+        ? `, region ${region.left},${region.top} to ${region.right},${region.bottom}`
+        : '';
       const annNote = annotationCount > 0 ? `, ${annotationCount} annotation(s) overlaid` : '';
 
       return {
@@ -1039,7 +1100,7 @@ async function getPreview(
           { type: 'image' as const, data: base64, mimeType: 'image/jpeg' },
           {
             type: 'text' as const,
-            text: `Preview rendered (JPEG, ${dims}, ${formatBytes(bytes.length)}${annNote}). This is the current flattened state of the active document.`,
+            text: `Preview rendered (JPEG, ${dims}, ${formatBytes(bytes.length)}${regionNote}${annNote}). This is the current flattened state of ${region ? 'the requested region of ' : ''}the active document.`,
           },
         ],
         structuredContent: {
@@ -1048,6 +1109,7 @@ async function getPreview(
           dimensions: dims,
           bytes: bytes.length,
           annotation_count: annotationCount,
+          ...(region ? { region } : {}),
           context: result?.context,
         },
       };
