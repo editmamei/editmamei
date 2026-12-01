@@ -3,16 +3,16 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DESCRIBED_ARGS } from '../src/lib/chat/describe';
-import { FOCUSED_GIMP, FOCUSED_PS, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema } from '../src/lib/chat/tools';
+import { FOCUSED_GIMP, FOCUSED_PS, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, PATH_ARGS } from '../src/lib/chat/tools';
 import { SAVE_KEYS, saveKeysFromSchema } from '../src/lib/mindset-file';
 import { FACET_TITLES, WORD_TITLES } from '../src/lib/mindsets';
 import { TOOL_GROUPS } from '../../src/core/tool-groups';
 import { TOOL_TIERS } from '../../src/core/tool-tiers';
 
 const root = resolve(__dirname, '../..');
-/** The private clone, when this checkout sits next to it. The Pro tools are defined only there. */
+/** The Pro module source, when it sits next to this checkout or EDITMAMEI_PRO_SRC points at it. The Pro tools are defined only there. */
 const proRoot = process.env.EDITMAMEI_PRO_SRC ?? resolve(root, '../desktop-pro');
-const hasPro = existsSync(resolve(proRoot, 'src/tools/my-mindset-tools-pro.ts'));
+const hasPro = existsSync(resolve(proRoot, 'src/core/tool-tiers.ts'));
 
 /** Tools the engine offers only with Pro; the public source has no definition of them. */
 const PRO_ONLY = new Set([
@@ -40,14 +40,23 @@ async function ceSchemas(): Promise<Map<string, Schema>> {
   return out;
 }
 
+function sourceFiles(dir: string, pattern: RegExp, skip?: RegExp): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = resolve(dir, e.name);
+    if (e.isDirectory()) out.push(...sourceFiles(p, pattern, skip));
+    else if (pattern.test(e.name) && !(skip && skip.test(e.name))) out.push(p);
+  }
+  return out;
+}
+
 describe('the focused tool lists', () => {
   const known = (n: string) => n in TOOL_TIERS || PRO_ONLY.has(n);
   it.each([...FOCUSED_PS, ...FOCUSED_GIMP])('%s is a tool the engine has', (name) => {
     expect(known(name)).toBe(true);
   });
 
-  it('the Pro-only names the app relies on are in the private tier table', () => {
-    if (!hasPro) return;
+  it.skipIf(!hasPro)('the Pro-only names the app relies on are in the Pro tier table', () => {
     const src = readFileSync(resolve(proRoot, 'src/core/tool-tiers.ts'), 'utf8');
     for (const n of [...FOCUSED_PS, ...FOCUSED_GIMP].filter((x) => PRO_ONLY.has(x))) {
       if (n.startsWith('ps_')) expect(src).toContain(`${n}:`);
@@ -70,7 +79,7 @@ describe('plain-words card arguments', () => {
     let checked = 0;
     for (const [base, args] of described) {
       const schema = schemas.get(`ps_${base}`);
-      if (!schema) continue; // a Pro tool or a GIMP-only name: checked below or by the GIMP bridge
+      if (!schema) continue; // a Pro tool or a GIMP-only name
       checked++;
       for (const a of args) expect(Object.keys(schema.properties ?? {}), `ps_${base} has no "${a}"`).toContain(a);
     }
@@ -87,7 +96,6 @@ describe('the chat deny-list', () => {
     expect(automation.length).toBeGreaterThan(4);
     for (const n of automation) expect(isChatDenied(n), `${n} is not denied`).toBe(true);
   });
-
 });
 
 describe('the mindset answer keys', () => {
@@ -96,8 +104,7 @@ describe('the mindset answer keys', () => {
     expect([...SAVE_KEYS].sort()).toEqual(labelled);
   });
 
-  it('match the answers ps_my_mindset takes', async () => {
-    if (!hasPro) return;
+  it.skipIf(!hasPro)('match the answers ps_my_mindset takes', async () => {
     const mod = (await import(/* @vite-ignore */ resolve(proRoot, 'src/tools/my-mindset-tools-pro.ts'))) as {
       createMyMindsetTool: (deps: unknown) => { tool: { inputSchema: Schema } };
     };
@@ -116,17 +123,24 @@ describe('the app command list', () => {
     expect(m, 'APP_COMMANDS not found').not.toBeNull();
     const allowed = new Set([...m![1].matchAll(/"(\w+)"/g)].map((x) => x[1]));
     const used = new Set<string>();
-    const walk = (dir: string) => {
-      for (const e of readdirSync(dir, { withFileTypes: true })) {
-        const p = resolve(dir, e.name);
-        if (e.isDirectory()) walk(p);
-        else if (/\.(ts|svelte)$/.test(e.name)) {
-          for (const x of readFileSync(p, 'utf8').matchAll(/invoke(?:<[^>]*>)?\(\s*['"](\w+)['"]/g)) used.add(x[1]);
-        }
-      }
-    };
-    walk(resolve(__dirname, '../src'));
+    // `invoke(...)` directly, and `call(...)` where a function takes invoke as a parameter (connect.ts).
+    const call = /\b(?:invoke|call)(?:<[^>]*>)?\(\s*['"]([a-z]+(?:_[a-z]+)+)['"]/g;
+    for (const f of sourceFiles(resolve(__dirname, '../src'), /\.(ts|svelte)$/)) {
+      for (const x of readFileSync(f, 'utf8').matchAll(call)) used.add(x[1]);
+    }
     expect(used.size).toBeGreaterThan(10);
     for (const n of used) expect(allowed.has(n), `invoke('${n}') is not in APP_COMMANDS`).toBe(true);
+  });
+});
+
+describe('file path arguments', () => {
+  it('every field the engine checks as a local path is one the chat treats as a path', () => {
+    const fields = new Set<string>();
+    const check = /(?:requireLocal(?:Image)?Path|checkOutputPath|localPathProblem)\(\s*['"](\w+)['"]/g;
+    for (const f of sourceFiles(resolve(root, 'src'), /\.ts$/, /\.test\.ts$/)) {
+      for (const m of readFileSync(f, 'utf8').matchAll(check)) fields.add(m[1]);
+    }
+    expect(fields.size).toBeGreaterThan(3);
+    for (const f of fields) expect(PATH_ARGS, `the engine checks "${f}" as a local path`).toContain(f);
   });
 });

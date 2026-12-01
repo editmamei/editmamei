@@ -88,8 +88,15 @@ export interface ApprovalNeed {
   everyTime: boolean;
 }
 
-/** Argument names that point at a file or folder. */
-export const PATH_ARGS = ['file_path', 'path', 'output_path', 'source', 'sources', 'out'];
+/**
+ * Argument names that point at a file or folder, in any call. A call that carries one asks every time. Includes the
+ * optional ones (a LUT file, a displacement map, a sky image) that tools such as the adjustment, filter and sky tools
+ * take beside everyday arguments; a test checks this list against the engine's own path checks.
+ */
+export const PATH_ARGS = ['file_path', 'path', 'output_path', 'source', 'sources', 'out', 'cl_lut_name', 'map_path', 'sky_file'];
+
+/** The names a tool takes only to point at a file (its whole job): a tool whose schema has one always asks. */
+const SCHEMA_PATH_ARGS = ['file_path', 'path', 'output_path', 'source', 'sources', 'out'];
 
 /** Tools that change every pixel of the photo: asked about on every call, never "allow for this chat". */
 export const ASK_EVERY_TIME = new Set(['ps_transform_canvas', 'gimp_transform_canvas']);
@@ -98,12 +105,12 @@ export const ASK_EVERY_TIME = new Set(['ps_transform_canvas', 'gimp_transform_ca
 export function pathArgNames(tool: Partial<Pick<ToolInfo, 'inputSchema'>> | undefined): string[] {
   const props = tool?.inputSchema?.properties;
   if (!props || typeof props !== 'object') return [];
-  return PATH_ARGS.filter((n) => n in props);
+  return SCHEMA_PATH_ARGS.filter((n) => n in props);
 }
 
 /** The path-like values of a call, as plain text lines for an approval card. */
 export function pathArgLines(args: Record<string, unknown>): string[] {
-  return PATH_ARGS.filter((n) => args[n] !== undefined && args[n] !== null).map((n) => {
+  return PATH_ARGS.filter((n) => args[n] !== undefined && args[n] !== null && args[n] !== '').map((n) => {
     const v = args[n];
     return `${n}: ${Array.isArray(v) ? v.map(String).join(', ') : typeof v === 'string' ? v : JSON.stringify(v)}`;
   });
@@ -111,13 +118,18 @@ export function pathArgLines(args: Record<string, unknown>): string[] {
 
 /**
  * null when the tool is annotated read-only and reaches nowhere else; otherwise the user must approve each call.
+ * With the call's arguments, a call that carries a file or folder is asked about every time, whatever the tool: a tool that
+ * only sometimes takes a path (a LUT, a map, a sky image) stays allowable for the chat until a call actually has one.
  * A tool that is open-world or takes a path is asked about every time, read-only or not: what the model read
  * could steer it to a file, and the result can go to a hosted model.
  */
-export function approvalNeed(tool: Partial<Pick<ToolInfo, 'name' | 'annotations' | 'inputSchema'>> | undefined): ApprovalNeed | null {
+export function approvalNeed(
+  tool: Partial<Pick<ToolInfo, 'name' | 'annotations' | 'inputSchema'>> | undefined,
+  args?: Record<string, unknown>
+): ApprovalNeed | null {
   const a = tool?.annotations;
   const destructive = a?.destructiveHint === true;
-  const reaches = a?.openWorldHint === true || pathArgNames(tool).length > 0 || (!!tool?.name && ASK_EVERY_TIME.has(tool.name));
+  const reaches = a?.openWorldHint === true || pathArgNames(tool).length > 0 || (!!args && pathArgLines(args).length > 0) || (!!tool?.name && ASK_EVERY_TIME.has(tool.name));
   if (a?.readOnlyHint === true && !destructive && !reaches) return null;
   return { destructive, everyTime: destructive || reaches };
 }

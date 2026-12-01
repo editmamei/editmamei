@@ -1,7 +1,7 @@
 // Ollama provider: message conversion, stream parsing, and the Tauri-backed transport.
 import { invoke } from '@tauri-apps/api/core';
 import { errorCode, errorText } from '../errors';
-import { listen } from '@tauri-apps/api/event';
+import { listenHere } from '../window-events';
 import type { ContextBudget } from './compact';
 import {
   CancelledError,
@@ -192,10 +192,10 @@ export function tauriOllamaIO(baseUrl: string): OllamaIO {
       // Rust says when the last line is out; the reply is not read before that (or a short fallback wait).
       let ended: () => void = () => {};
       const endSeen = new Promise<void>((r) => (ended = r));
-      const unlistenEnd = await listen<{ id: string }>('ai://end', (e) => {
+      const unlistenEnd = await listenHere<{ id: string }>('ai://end', (e) => {
         if (e.payload.id === id) ended();
       });
-      const unlisten = await listen<{ id: string; line: string }>('ai://chunk', (e) => {
+      const unlisten = await listenHere<{ id: string; line: string }>('ai://chunk', (e) => {
         if (e.payload.id !== id || failure) return;
         try {
           onLine(e.payload.line);

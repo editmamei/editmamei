@@ -9,7 +9,7 @@
   import Chat from './screens/Chat.svelte';
   import FromConnect from './screens/FromConnect.svelte';
   import Account from './screens/Account.svelte';
-  import { listen } from '@tauri-apps/api/event';
+  import { listenHere } from './lib/window-events';
   import { nav, wantsSetup } from './lib/nav.svelte';
   import { startupArgs } from './lib/cli';
   import { engine } from './lib/engine.svelte';
@@ -19,7 +19,7 @@
     void startupArgs().then((argv) => {
       if (wantsSetup(argv)) nav.current = 'setup';
     });
-    const off = listen<string[]>('app://second-instance', (e) => {
+    const off = listenHere<string[]>('app://second-instance', (e) => {
       if (wantsSetup(e.payload)) nav.current = 'setup';
       // A normal launch reached an app that was only showing a Mark up window: the main window is visible now.
       engine.release();

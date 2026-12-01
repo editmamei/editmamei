@@ -10,7 +10,10 @@
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
   let { call }: { call: Tool } = $props();
   const plain = $derived(describeCall(call.name, call.args, { doc: chat.lastOpenedName, editor: engine.editor }));
-  /** Moves the keyboard to Allow when the card appears, so Enter answers it. */
+  /**
+   * Moves the keyboard to the card when it appears, not to a button, so a stray Enter or Space cannot approve a call.
+   * Tab then reaches Details, Allow, Allow for this chat (when offered) and Deny, in that order.
+   */
   const focusOnMount = (node: HTMLElement) => node.focus();
   const asking = $derived(call.approval?.state === 'asking');
   const summary = $derived(asking ? 'waiting for your answer' : call.approval?.state === 'denied' ? 'declined' : call.pending ? 'running...' : summarize({ text: call.text, images: call.images, isError: call.isError }));
@@ -19,8 +22,16 @@
 </script>
 
 {#if asking}
-  <div class="mb-2 rounded-lg border border-ochre bg-prompt p-3 text-sm" data-testid="approval-card" data-tool={call.name}>
-    <p class="font-semibold" data-testid="approval-plain">
+  <div
+    class="mb-2 rounded-lg border border-ochre bg-prompt p-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ochre"
+    role="alertdialog"
+    tabindex="-1"
+    aria-labelledby="approval-title-{call.callId}"
+    use:focusOnMount
+    data-testid="approval-card"
+    data-tool={call.name}
+  >
+    <p class="font-semibold" id="approval-title-{call.callId}" data-testid="approval-plain">
       {#if plain}
         The assistant wants to: {plain}.
       {:else}
@@ -41,7 +52,6 @@
     <div class="mt-2 flex flex-wrap gap-2">
       <button
         type="button"
-        use:focusOnMount
         data-testid="approval-allow"
         onclick={() => chat.decide(call.callId, call.name, 'allow')}
         class="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-accent hover:bg-brand-light">Allow</button

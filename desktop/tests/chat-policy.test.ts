@@ -111,3 +111,30 @@ describe('ApprovalPolicy', () => {
     expect(await second).toBe(true);
   });
 });
+
+describe('a call that carries a file path', () => {
+  const adjust = { name: 'ps_add_adjustment_layer', annotations: { readOnlyHint: false }, inputSchema: { type: 'object', properties: { type: {}, cl_lut_name: {} } } };
+  const p = () => new ApprovalPolicy(() => adjust as never);
+  const plain = { id: 'a1', name: 'ps_add_adjustment_layer', args: { type: 'brightness_contrast' } };
+  const lut = { id: 'a2', name: 'ps_add_adjustment_layer', args: { type: 'color_lookup', cl_lut_name: 'C:/luts/x.cube' } };
+
+  it('everyday adjustments can still be allowed for the chat', async () => {
+    const policy = p();
+    const a = policy.ask(plain, live());
+    policy.decide(plain.id, plain.name, 'allow-chat');
+    await a;
+    expect(policy.needs({ ...plain, id: 'a3' })).toBeNull();
+  });
+
+  it('a call with a LUT path always asks, even after allow for this chat', async () => {
+    const policy = p();
+    const a = policy.ask(plain, live());
+    policy.decide(plain.id, plain.name, 'allow-chat');
+    await a;
+    expect(policy.needs(lut)?.everyTime).toBe(true);
+    const b = policy.ask(lut, live());
+    policy.decide(lut.id, lut.name, 'allow-chat');
+    await b;
+    expect(policy.needs({ ...lut, id: 'a4' })?.everyTime).toBe(true);
+  });
+});
