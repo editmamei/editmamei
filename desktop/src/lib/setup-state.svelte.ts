@@ -1,3 +1,4 @@
+import { errorText } from './errors';
 import { installOutcome, useDesktop, type ClientReport } from './cli';
 
 /** The "Use Editmamei Desktop" run, kept outside the Setup screen so it carries on (and its result stays) when you leave and come back. */
@@ -17,7 +18,7 @@ class SetupRun {
         text: (out.stdout + (out.stderr ? '\n' + out.stderr : '')).trim()
       };
     } catch (e) {
-      this.result = { outcome: 'failed', text: e instanceof Error ? e.message : String(e) };
+      this.result = { outcome: 'failed', text: errorText(e) };
     } finally {
       this.busy = '';
     }

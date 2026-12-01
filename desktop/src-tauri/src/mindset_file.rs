@@ -10,6 +10,8 @@ use std::io::Read;
 use std::path::Path;
 use tauri::WebviewWindow;
 
+use crate::error::AppError;
+
 pub const MAX_BYTES: u64 = 64 * 1024;
 const VERSION: u64 = 1;
 const SUFFIX: &str = ".editmamei-mindset.json";
@@ -108,7 +110,7 @@ pub async fn mindset_export_file(
     window: WebviewWindow,
     suggested_name: String,
     json: String,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, AppError> {
     // Refuse a bad spec before asking the person where to put it.
     wrap_spec(&json)?;
     let Some(file) = rfd::AsyncFileDialog::new()
@@ -128,7 +130,7 @@ pub async fn mindset_export_file(
 
 /// Opens the Open dialog and returns the spec in the file as JSON text. `None` when the person cancelled.
 #[tauri::command]
-pub async fn mindset_import_file(window: WebviewWindow) -> Result<Option<String>, String> {
+pub async fn mindset_import_file(window: WebviewWindow) -> Result<Option<String>, AppError> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_parent(&window)
         .set_title("Import mindset")
@@ -138,7 +140,7 @@ pub async fn mindset_import_file(window: WebviewWindow) -> Result<Option<String>
     else {
         return Ok(None);
     };
-    read_import(file.path()).map(Some)
+    read_import(file.path()).map(Some).map_err(AppError::from)
 }
 
 #[cfg(test)]

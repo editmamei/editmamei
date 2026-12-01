@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
   import { nav } from '../lib/nav.svelte';
@@ -120,7 +121,7 @@
       maxMindsets = Number(q.data?.max_mindsets ?? 10);
       await loadList();
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       loading = false;
     }
@@ -146,7 +147,7 @@
       base = (out.data?.answers ?? {}) as Record<string, unknown>;
       openForm(newForm(questions, id, base));
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = false;
     }
@@ -173,7 +174,7 @@
         method: ((out.data?.method ?? []) as string[]).map(String)
       };
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = false;
     }
@@ -198,7 +199,7 @@
         builtIn: id
       };
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = false;
     }
@@ -224,7 +225,7 @@
       await loadList();
       await show(slug);
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = false;
     }
@@ -239,7 +240,7 @@
       const path = await exportMindsetFile(slug, out.data?.spec);
       if (path) notice = `Exported "${slug}" to ${path}.`;
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = false;
     }
@@ -270,7 +271,7 @@
       }
       await saveImported(plan);
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = false;
     }
@@ -288,7 +289,7 @@
       await show(slug);
       notice = out.data?.replaced ? `Imported "${slug}" and replaced the one you had.` : `Imported "${slug}".`;
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = false;
     }
@@ -304,7 +305,7 @@
       notice = `Deleted "${slug}".`;
       await loadList();
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       busy = false;
     }

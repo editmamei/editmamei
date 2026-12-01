@@ -9,6 +9,8 @@ use serde::Serialize;
 use std::sync::Mutex;
 #[cfg(debug_assertions)]
 use tauri::Url;
+
+use crate::error::AppError;
 use tauri::{AppHandle, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -25,10 +27,7 @@ pub struct UpdateInfo {
 
 #[cfg(debug_assertions)]
 fn is_loopback(url: &Url) -> bool {
-    matches!(
-        url.host_str(),
-        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-    )
+    crate::util::is_loopback_host(url.host_str())
 }
 
 /// The runtime endpoint override, validated. `Ok(None)` when the variable is unset or empty.
@@ -51,15 +50,21 @@ pub fn endpoint_override(raw: Option<String>) -> Result<Option<Url>, String> {
 pub async fn update_check(
     app: AppHandle,
     pending: State<'_, PendingUpdate>,
-) -> Result<Option<UpdateInfo>, String> {
+) -> Result<Option<UpdateInfo>, AppError> {
     #[allow(unused_mut)]
     let mut builder = app.updater_builder();
     #[cfg(debug_assertions)]
     if let Some(url) = endpoint_override(std::env::var("EDITMAMEI_DESKTOP_UPDATE_URL").ok())? {
-        builder = builder.endpoints(vec![url]).map_err(|e| e.to_string())?;
+        builder = builder
+            .endpoints(vec![url])
+            .map_err(|_| AppError::from("The update address is not usable."))?;
     }
-    let updater = builder.build().map_err(|e| e.to_string())?;
-    let found = updater.check().await.map_err(|e| e.to_string())?;
+    let updater = builder.build().map_err(|_| {
+        AppError::from("The updater could not start. Restart the app, then try again.")
+    })?;
+    let found = updater.check().await.map_err(|_| {
+        AppError::from("Editmamei could not reach the update server. Check your internet connection, then try again.")
+    })?;
     let info = found.as_ref().map(|u| UpdateInfo {
         current: u.current_version.clone(),
         version: u.version.clone(),
@@ -73,17 +78,21 @@ pub async fn update_check(
 /// Downloads, verifies and installs the update found by `update_check`. On Windows the
 /// installer closes the app and starts the new version.
 #[tauri::command]
-pub async fn update_install(pending: State<'_, PendingUpdate>) -> Result<(), String> {
+pub async fn update_install(pending: State<'_, PendingUpdate>) -> Result<(), AppError> {
     let update = pending
         .0
         .lock()
         .unwrap()
         .take()
-        .ok_or("no update has been found; check for updates first")?;
+        .ok_or("No update has been found. Check for updates first.")?;
     update
         .download_and_install(|_, _| {}, || {})
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|_| {
+            AppError::from(
+                "The update could not be installed. Try again, or download the newest installer.",
+            )
+        })
 }
 
 #[cfg(all(test, debug_assertions))]

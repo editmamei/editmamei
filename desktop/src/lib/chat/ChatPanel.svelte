@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorText } from '../errors';
   // A tool result that comes with a panel (an MCP Apps page): reads the page from the engine and hosts it inline.
   import { onMount } from 'svelte';
   import PanelHost from '../PanelHost.svelte';
@@ -19,7 +20,7 @@
       await engine.ready();
       html = await engine.readPanel(panel.uri);
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     }
   });
 

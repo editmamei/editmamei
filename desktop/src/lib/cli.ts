@@ -1,4 +1,5 @@
 // Typed wrappers over the app's Rust commands, each of which runs one fixed engine CLI operation.
+import { errorCode } from './errors';
 import { invoke } from '@tauri-apps/api/core';
 
 export interface CliOutput {
@@ -89,11 +90,9 @@ export const entryLabels: Record<EntryState, string> = {
   other: 'Set up by hand'
 };
 
-export const EXTENSION_RUNNING = 'claude_running';
-
-/** Rust refuses with this exact message while Claude Desktop is open. */
+/** Rust refuses with the code `claude_running` while Claude Desktop is open. */
 export function isClaudeRunningError(e: unknown): boolean {
-  return String(e instanceof Error ? e.message : e) === EXTENSION_RUNNING;
+  return errorCode(e) === 'claude_running';
 }
 
 export const setExtensionEnabled = (enabled: boolean) =>

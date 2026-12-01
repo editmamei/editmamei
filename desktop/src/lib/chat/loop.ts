@@ -1,4 +1,5 @@
 // One conversation turn: ask the model, run the tools it calls, repeat until it answers or the step cap.
+import { errorText } from '../errors';
 import { CancelledError, type ChatMsg, type PanelRef, type Provider, type ToolCall, type ToolSpec } from './types';
 import type { Outcome } from './results';
 import { isChatDenied, type ApprovalNeed } from './tools';
@@ -64,7 +65,7 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
         history.push({ role: 'notice', text: 'Stopped.' });
         return 'stopped';
       }
-      msg.error = e instanceof Error ? e.message : String(e);
+      msg.error = errorText(e);
       return 'error';
     }
     msg.text = reply.text;
@@ -132,7 +133,7 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
       try {
         finish(card, await deps.runTool(call, signal));
       } catch (e) {
-        const text = isAbort(e, signal) ? 'Stopped by the user.' : e instanceof Error ? e.message : String(e);
+        const text = isAbort(e, signal) ? 'Stopped by the user.' : errorText(e);
         finish(card, { text, images: [], isError: true });
       }
     }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorText } from '../errors';
   // Settings > AI models: where the chat's model comes from. Editmamei provides none.
   import { onMount } from 'svelte';
   import { chat } from './chat.svelte';
@@ -27,7 +28,7 @@
       keyNote = 'Key saved.';
       await chat.refresh();
     } catch (e) {
-      keyError = String(e instanceof Error ? e.message : e);
+      keyError = errorText(e);
     }
     busy = false;
   }
@@ -41,7 +42,7 @@
       keyNote = 'Key removed.';
       await chat.refresh();
     } catch (e) {
-      keyError = String(e instanceof Error ? e.message : e);
+      keyError = errorText(e);
     }
     busy = false;
   }

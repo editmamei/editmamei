@@ -28,9 +28,10 @@ describe('installOutcome', () => {
 });
 
 describe('isClaudeRunningError', () => {
-  it('matches the refusal Rust sends, as a string or an Error', () => {
-    expect(isClaudeRunningError('claude_running')).toBe(true);
-    expect(isClaudeRunningError(new Error('claude_running'))).toBe(true);
-    expect(isClaudeRunningError('other')).toBe(false);
+  it('matches the refusal Rust sends, by its code', () => {
+    expect(isClaudeRunningError({ code: 'claude_running', message: 'Claude Desktop is open. Close it, then try again.' })).toBe(true);
+    expect(isClaudeRunningError({ code: 'error', message: 'claude_running' })).toBe(false);
+    expect(isClaudeRunningError('claude_running')).toBe(false);
+    expect(isClaudeRunningError(new Error('other'))).toBe(false);
   });
 });

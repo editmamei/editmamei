@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
   import {
     claudeDesktopRunning,
@@ -28,7 +29,7 @@
       launcher = await launcherPath();
       status = await getStatus();
     } catch (e) {
-      loadError = e instanceof Error ? e.message : String(e);
+      loadError = errorText(e);
     }
   }
   onMount(() => void refresh());
@@ -55,7 +56,7 @@
     } catch (e) {
       extNote = isClaudeRunningError(e)
         ? 'Claude Desktop is running. Close it, then try again, or wait here and this will finish when it closes.'
-        : 'Could not change the extension: ' + (e instanceof Error ? e.message : String(e));
+        : errorText(e);
     }
     await refresh();
     extBusy = false;

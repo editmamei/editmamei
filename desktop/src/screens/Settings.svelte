@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
   import { getVersion } from '@tauri-apps/api/app';
   import AiModelsSettings from '../lib/chat/AiModelsSettings.svelte';
@@ -27,7 +28,7 @@
       settings = await getSettings();
       error = '';
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     }
   }
   onMount(() => {
@@ -70,7 +71,7 @@
       await setConfig(t.key, !t.get(settings));
       await load();
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     }
     saving = '';
   }
@@ -81,7 +82,7 @@
       await setConfig('editor', value as SettingsFile['editor']);
       await load();
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     }
     saving = '';
   }
@@ -94,7 +95,7 @@
       update = await updateCheck();
       if (!update) updateNote = 'You are on the latest version.';
     } catch (e) {
-      updateNote = 'Could not check for updates: ' + (e instanceof Error ? e.message : String(e));
+      updateNote = errorText(e);
     }
     checking = false;
   }
@@ -114,7 +115,7 @@
     try {
       await updateInstall();
     } catch (e) {
-      updateNote = 'Update failed: ' + (e instanceof Error ? e.message : String(e));
+      updateNote = errorText(e);
       installing = false;
     }
   }

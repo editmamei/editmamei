@@ -14,6 +14,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::error::AppError;
+use crate::util::no_window;
+
+const NO_PIPE: &str = "The editing engine could not start. Restart the app.";
+const PIPE_BROKEN: &str = "The editing engine stopped answering. Click Restart engine.";
+
 #[derive(Default)]
 pub struct EngineState(Mutex<HashMap<String, Running>>);
 
@@ -51,14 +57,6 @@ fn is_current(app: &AppHandle, label: &str, generation: u64) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(windows)]
-fn no_window(cmd: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-}
-#[cfg(not(windows))]
-fn no_window(_cmd: &mut Command) {}
-
 fn launcher_name() -> &'static str {
     if cfg!(windows) {
         "editmamei-engine.exe"
@@ -90,7 +88,7 @@ pub(crate) fn find_launcher(app: &AppHandle) -> Result<PathBuf, String> {
         .iter()
         .find(|p| p.is_file())
         .cloned()
-        .ok_or_else(|| format!("engine launcher not found; tried {tried:?}"))
+        .ok_or_else(|| "The editing engine was not found. Reinstall Editmamei Desktop.".to_string())
 }
 
 /// Kills the child and its descendants (launcher -> node -> engine core).
@@ -128,11 +126,15 @@ pub fn engine_start(
     app: AppHandle,
     window: tauri::WebviewWindow,
     state: State<EngineState>,
-) -> Result<String, String> {
+) -> Result<String, AppError> {
     let label = window.label().to_string();
     let mut guard = state.0.lock().unwrap();
     if let Some(r) = guard.get_mut(&label) {
-        if r.child.try_wait().map_err(|e| e.to_string())?.is_none() {
+        if r.child
+            .try_wait()
+            .map_err(|_| "The editing engine could not be checked. Restart the app.".to_string())?
+            .is_none()
+        {
             return Ok("already running".into());
         }
         guard.remove(&label);
@@ -143,12 +145,13 @@ pub fn engine_start(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     no_window(&mut cmd);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("spawn {}: {e}", launcher.display()))?;
-    let stdin = child.stdin.take().ok_or("no stdin")?;
-    let stdout = child.stdout.take().ok_or("no stdout")?;
-    let stderr = child.stderr.take().ok_or("no stderr")?;
+    let mut child = cmd.spawn().map_err(|_| {
+        "The editing engine could not start. Restart the app, or reinstall Editmamei Desktop."
+            .to_string()
+    })?;
+    let stdin = child.stdin.take().ok_or(NO_PIPE)?;
+    let stdout = child.stdout.take().ok_or(NO_PIPE)?;
+    let stderr = child.stderr.take().ok_or(NO_PIPE)?;
 
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let a = app.clone();
@@ -192,7 +195,7 @@ pub fn engine_send(
     window: tauri::WebviewWindow,
     state: State<EngineState>,
     line: String,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     // What this window may send is decided here, not by the window: a refusal is answered to the window.
     let checked = crate::gate::filter_line(window.label(), &line);
     for reply in checked.replies {
@@ -210,11 +213,11 @@ pub fn engine_send(
             .stdin
             .clone()
     };
-    let mut pipe = stdin.lock().map_err(|e| e.to_string())?;
+    let mut pipe = stdin.lock().map_err(|_| PIPE_BROKEN.to_string())?;
     pipe.write_all(line.as_bytes())
         .and_then(|_| pipe.write_all(&[10u8]))
         .and_then(|_| pipe.flush())
-        .map_err(|e| e.to_string())
+        .map_err(|_| PIPE_BROKEN.into())
 }
 
 #[tauri::command]

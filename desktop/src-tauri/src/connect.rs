@@ -26,12 +26,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tauri::{AppHandle, Manager, State, Url};
+
+use crate::error::AppError;
+use crate::util::{KEY_SERVICE, is_loopback_host, now_secs};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-pub const KEY_SERVICE: &str = "Editmamei Desktop";
 pub const KEY_ACCOUNT: &str = "editmamei-connect";
 const LIVE_BASE: &str = "https://connect.editmamei.com";
 const CLIENT_NAME: &str = "Editmamei Desktop";
@@ -94,7 +96,7 @@ impl Endpoints {
             .trim_end_matches('/')
             .parse()
             .map_err(|_| "The Editmamei Connect address is not a valid URL.".to_string())?;
-        let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+        let loopback = is_loopback_host(url.host_str());
         let ok_scheme = url.scheme() == "https" || (url.scheme() == "http" && loopback);
         if !ok_scheme
             || !url.username().is_empty()
@@ -209,13 +211,6 @@ impl Store for KeyringStore {
 // ---------------------------------------------------------------------------------------------
 // Pure helpers
 // ---------------------------------------------------------------------------------------------
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
 
 fn random_b64(bytes: usize) -> Result<String, String> {
     let mut buf = vec![0u8; bytes];
@@ -1356,13 +1351,13 @@ async fn read_capped(res: reqwest::Response, max: usize) -> Result<Vec<u8>, Stri
 // ---------------------------------------------------------------------------------------------
 
 #[tauri::command]
-pub async fn connect_status(state: State<'_, ConnectState>) -> Result<Status, String> {
+pub async fn connect_status(state: State<'_, ConnectState>) -> Result<Status, AppError> {
     // The keychain read happens off the async runtime's threads.
     let store = state.store.clone();
     let notice = state.notice.lock().unwrap().clone();
     tokio::task::spawn_blocking(move || status_of(&*store, notice))
         .await
-        .map_err(|_| "The sign-in state could not be read.".to_string())
+        .map_err(|_| AppError::from("The sign-in state could not be read."))
 }
 
 #[tauri::command]
@@ -1371,7 +1366,7 @@ pub fn connect_link_cancel(state: State<'_, ConnectState>) {
 }
 
 #[tauri::command]
-pub async fn connect_link(state: State<'_, ConnectState>) -> Result<Status, String> {
+pub async fn connect_link(state: State<'_, ConnectState>) -> Result<Status, AppError> {
     state
         .link(|url| {
             let ok = url.starts_with("https://") || url.starts_with("http://127.0.0.1");
@@ -1382,11 +1377,12 @@ pub async fn connect_link(state: State<'_, ConnectState>) -> Result<Status, Stri
                 .map_err(|_| "The browser could not be opened.".to_string())
         })
         .await
+        .map_err(AppError::from)
 }
 
 #[tauri::command]
-pub async fn connect_unlink(state: State<'_, ConnectState>) -> Result<Status, String> {
-    state.unlink().await
+pub async fn connect_unlink(state: State<'_, ConnectState>) -> Result<Status, AppError> {
+    state.unlink().await.map_err(AppError::from)
 }
 
 #[tauri::command]
@@ -1396,8 +1392,11 @@ pub async fn connect_http(
     url: String,
     headers: Vec<(String, String)>,
     body: Option<String>,
-) -> Result<HttpOut, String> {
-    state.proxy(&method, &url, &headers, body.as_deref()).await
+) -> Result<HttpOut, AppError> {
+    state
+        .proxy(&method, &url, &headers, body.as_deref())
+        .await
+        .map_err(AppError::from)
 }
 
 #[tauri::command]
@@ -1405,8 +1404,11 @@ pub async fn connect_download(
     app: AppHandle,
     state: State<'_, ConnectState>,
     url: String,
-) -> Result<String, String> {
-    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+) -> Result<String, AppError> {
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|_| "Your home folder could not be found.".to_string())?;
     let dir = home.join(".editmamei").join("connect");
     let path = state.download(&url, &dir, MAX_DOWNLOAD).await?;
     Ok(path.to_string_lossy().into_owned())

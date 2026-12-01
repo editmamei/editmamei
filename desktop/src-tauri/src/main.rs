@@ -4,10 +4,12 @@ mod ai;
 mod cli;
 mod connect;
 mod engine;
+mod error;
 mod gate;
 mod handoff;
 mod mindset_file;
 mod updater;
+mod util;
 
 use tauri::{Manager, RunEvent};
 

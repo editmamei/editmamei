@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
   import { activateLicense, deactivateLicense, getLicense, type LicenseReport } from '../lib/cli';
   import { engine } from '../lib/engine.svelte';
@@ -17,7 +18,7 @@
     try {
       lic = await getLicense();
     } catch (e) {
-      loadError = e instanceof Error ? e.message : String(e);
+      loadError = errorText(e);
     }
   }
   onMount(() => void refresh());
@@ -49,7 +50,7 @@
       message = {
         ok: false,
         text: 'Activation did not finish. Check your internet connection, then try again.',
-        detail: err instanceof Error ? err.message : String(err)
+        detail: errorText(err)
       };
     }
     activating = false;
@@ -67,7 +68,7 @@
         ? { ok: true, text: 'This computer is deactivated. You can activate it again, or use your key on another computer.' }
         : { ok: false, text: 'This computer could not be deactivated. Try again in a moment.', detail: (out.stdout + out.stderr).trim() };
     } catch (e) {
-      message = { ok: false, text: 'This computer could not be deactivated. Try again in a moment.', detail: e instanceof Error ? e.message : String(e) };
+      message = { ok: false, text: 'This computer could not be deactivated. Try again in a moment.', detail: errorText(e) };
     }
     busy = false;
     await refresh();

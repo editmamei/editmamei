@@ -1,3 +1,4 @@
+import { errorText } from './errors';
 import { Client } from '@modelcontextprotocol/client';
 import { LineTransport } from './transport';
 import { onEngineLog, tauriIO } from './tauri-io';
@@ -123,7 +124,7 @@ class EngineSession {
       void this.checkPanels();
     } catch (e) {
       this.status = 'error';
-      this.error = e instanceof Error ? e.message : String(e);
+      this.error = errorText(e);
     }
   }
 
@@ -201,7 +202,7 @@ class EngineSession {
       }
       this.ping = { isError: !!res.isError, text, data };
     } catch (e) {
-      this.ping = { isError: true, text: e instanceof Error ? e.message : String(e), data: null };
+      this.ping = { isError: true, text: errorText(e), data: null };
     }
     this.pingMs = Math.round(performance.now() - t0);
   }

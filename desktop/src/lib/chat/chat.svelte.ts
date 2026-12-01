@@ -1,4 +1,5 @@
 // The chat's state: one in-memory conversation (never written to disk), the provider status and the turn runner.
+import { errorText } from '../errors';
 import { engine } from '../engine.svelte';
 import { sanitizeBlocks } from '../panel-host';
 import {
@@ -121,7 +122,7 @@ class ChatStore {
       await setAllowRemote(aiSettings.allowRemote);
       models = await ollamaList(aiSettings.ollamaUrl);
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     }
     if (seq !== this.refreshSeq) return;
     this.keySet = keySet;
@@ -264,7 +265,7 @@ class ChatStore {
         abort.signal
       );
     } catch (e) {
-      this.messages.push({ role: 'notice', text: e instanceof Error ? e.message : String(e) });
+      this.messages.push({ role: 'notice', text: errorText(e) });
     } finally {
       this.abort = null;
       this.busy = false;

@@ -16,7 +16,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State, Url};
 
-const KEY_SERVICE: &str = "Editmamei Desktop";
+use crate::error::AppError;
+use crate::util::{KEY_SERVICE, is_loopback_host};
+
 const KEY_ACCOUNT: &str = "anthropic";
 const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -63,8 +65,7 @@ pub fn check_ollama_base(base: &str, allow_remote: bool) -> Result<Url, String> 
     if url.query().is_some() || url.fragment().is_some() {
         return Err("The Ollama address must not have a query or fragment.".into());
     }
-    let host = url.host_str().unwrap_or("");
-    let loopback = matches!(host, "127.0.0.1" | "localhost" | "[::1]" | "::1");
+    let loopback = is_loopback_host(url.host_str());
     if !loopback && !allow_remote {
         return Err(
             "Only this computer (127.0.0.1, localhost or ::1) is allowed unless you turn on \"Allow another host\"."
@@ -135,7 +136,7 @@ pub struct OllamaModel {
 pub async fn ollama_list(
     state: State<'_, AiState>,
     base_url: String,
-) -> Result<Vec<OllamaModel>, String> {
+) -> Result<Vec<OllamaModel>, AppError> {
     let url = ollama_endpoint(&check_ollama_base(&base_url, state.remote())?, "api/tags")?;
     let res = client(4, Some(15))?
         .get(url)
@@ -143,10 +144,7 @@ pub async fn ollama_list(
         .await
         .map_err(|_| "Ollama did not answer. Is it running?".to_string())?;
     if !res.status().is_success() {
-        return Err(format!(
-            "Ollama answered with status {}.",
-            res.status().as_u16()
-        ));
+        return Err(format!("Ollama answered with status {}.", res.status().as_u16()).into());
     }
     let v: Value = res
         .json()
@@ -173,7 +171,7 @@ pub async fn ollama_show(
     state: State<'_, AiState>,
     base_url: String,
     model: String,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, AppError> {
     let url = ollama_endpoint(&check_ollama_base(&base_url, state.remote())?, "api/show")?;
     let res = client(4, Some(20))?
         .post(url)
@@ -182,10 +180,7 @@ pub async fn ollama_show(
         .await
         .map_err(|_| "Ollama did not answer. Is it running?".to_string())?;
     if !res.status().is_success() {
-        return Err(format!(
-            "Ollama answered with status {}.",
-            res.status().as_u16()
-        ));
+        return Err(format!("Ollama answered with status {}.", res.status().as_u16()).into());
     }
     let v: Value = res
         .json()
@@ -202,7 +197,7 @@ pub async fn ollama_show(
 }
 
 /// Streams `/api/chat`: each complete NDJSON line is emitted as `ai://chunk` `{ id, line }`.
-/// Resolves when the stream ends; a cancelled request fails with `cancelled`.
+/// Resolves when the stream ends; a cancelled request fails with the code `cancelled`.
 #[tauri::command]
 pub async fn ollama_chat(
     app: AppHandle,
@@ -210,14 +205,14 @@ pub async fn ollama_chat(
     id: String,
     base_url: String,
     body: Value,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     let url = ollama_endpoint(&check_ollama_base(&base_url, state.remote())?, "api/chat")?;
     let payload = ollama_chat_body(&body)?;
     let (handle, reg) = AbortHandle::new_pair();
     state
         .inflight
         .lock()
-        .map_err(|_| "busy".to_string())?
+        .map_err(|_| "The chat is busy. Try again in a moment.".to_string())?
         .insert(id.clone(), handle);
     let run = async {
         let res = client(4, None)?
@@ -269,8 +264,8 @@ pub async fn ollama_chat(
         m.remove(&id);
     }
     match out {
-        Ok(r) => r,
-        Err(_) => Err("cancelled".into()),
+        Ok(r) => r.map_err(AppError::from),
+        Err(_) => Err(AppError::cancelled()),
     }
 }
 
@@ -318,7 +313,7 @@ async fn keychain<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub async fn anthropic_key_set(key: String) -> Result<(), String> {
+pub async fn anthropic_key_set(key: String) -> Result<(), AppError> {
     let key = validate_key(&key)?;
     keychain(move || {
         entry()?
@@ -326,15 +321,17 @@ pub async fn anthropic_key_set(key: String) -> Result<(), String> {
             .map_err(|_| "The key could not be saved to the system keychain.".to_string())
     })
     .await
+    .map_err(AppError::from)
 }
 
 #[tauri::command]
-pub async fn anthropic_key_clear() -> Result<(), String> {
+pub async fn anthropic_key_clear() -> Result<(), AppError> {
     keychain(|| match entry()?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(_) => Err("The key could not be removed from the system keychain.".into()),
     })
     .await
+    .map_err(AppError::from)
 }
 
 #[tauri::command]
@@ -453,7 +450,7 @@ pub async fn anthropic_chat(
     state: State<'_, AiState>,
     id: String,
     body: Value,
-) -> Result<Value, String> {
+) -> Result<Value, AppError> {
     let key = keychain(|| {
         entry()?
             .get_password()
@@ -464,15 +461,15 @@ pub async fn anthropic_chat(
     state
         .inflight
         .lock()
-        .map_err(|_| "busy".to_string())?
+        .map_err(|_| "The chat is busy. Try again in a moment.".to_string())?
         .insert(id.clone(), handle);
     let out = Abortable::new(anthropic_call(&ReqwestTransport, &key, &body), reg).await;
     if let Ok(mut m) = state.inflight.lock() {
         m.remove(&id);
     }
     match out {
-        Ok(r) => r,
-        Err(_) => Err("cancelled".into()),
+        Ok(r) => r.map_err(AppError::from),
+        Err(_) => Err(AppError::cancelled()),
     }
 }
 

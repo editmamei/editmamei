@@ -1,4 +1,5 @@
 // Anthropic provider (Messages API through the Rust command; the key never reaches this code).
+import { errorCode, errorText } from '../errors';
 import { invoke } from '@tauri-apps/api/core';
 import {
   CancelledError,
@@ -109,8 +110,8 @@ export function tauriAnthropicIO(): AnthropicIO {
       try {
         return await invoke('anthropic_chat', { id, body });
       } catch (e) {
-        if (String(e) === 'cancelled') throw new CancelledError();
-        throw new Error(String(e));
+        if (errorCode(e) === 'cancelled') throw new CancelledError();
+        throw new Error(errorText(e));
       } finally {
         signal.removeEventListener('abort', onAbort);
       }

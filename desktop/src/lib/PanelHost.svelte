@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorText } from './errors';
   // Hosts one MCP Apps panel (a ui:// page) in a sandboxed iframe, with the host side of the protocol
   // (@modelcontextprotocol/ext-apps AppBridge). Generic: the markup window and the chat both use it.
   import { onDestroy, onMount } from 'svelte';
@@ -53,7 +54,7 @@
       await bridge.sendToolInput({ arguments: $state.snapshot(toolInput) });
       if (toolResult) await bridge.sendToolResult($state.snapshot(toolResult) as never);
     } catch (e) {
-      onError?.(e instanceof Error ? e.message : String(e));
+      onError?.(errorText(e));
     }
   }
 

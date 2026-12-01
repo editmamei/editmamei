@@ -8,6 +8,8 @@ use std::process::{Command, Stdio};
 use tauri::AppHandle;
 
 use crate::engine;
+use crate::error::AppError;
+use crate::util::no_window;
 
 #[derive(Serialize)]
 pub struct CliOutput {
@@ -15,14 +17,6 @@ pub struct CliOutput {
     pub stdout: String,
     pub stderr: String,
 }
-
-#[cfg(windows)]
-fn no_window(cmd: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-}
-#[cfg(not(windows))]
-fn no_window(_cmd: &mut Command) {}
 
 /// The launcher path as an AI app config wants it. Tauri resolves resource paths in verbatim form
 /// (a leading backslash-backslash-question-mark); configs want the plain drive path.
@@ -38,8 +32,8 @@ fn plain_launcher(app: &AppHandle) -> Result<String, String> {
 
 /// Absolute path of the launcher AI apps should run (the installed one when installed).
 #[tauri::command]
-pub fn launcher_path(app: AppHandle) -> Result<String, String> {
-    plain_launcher(&app)
+pub fn launcher_path(app: AppHandle) -> Result<String, AppError> {
+    Ok(plain_launcher(&app)?)
 }
 
 /// Runs the launcher once with fixed `args` and returns its output. A fresh process every time, so
@@ -64,9 +58,9 @@ async fn run_launcher_env(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         no_window(&mut cmd);
-        let out = cmd
-            .output()
-            .map_err(|e| format!("run {}: {e}", launcher.display()))?;
+        let out = cmd.output().map_err(|_| {
+            "The editing engine could not be run. Reinstall Editmamei Desktop.".to_string()
+        })?;
         Ok(CliOutput {
             code: out.status.code().unwrap_or(-1),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -74,7 +68,7 @@ async fn run_launcher_env(
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|_| "The editing engine did not finish. Try again.".to_string())?
 }
 
 fn strs(a: &[&str]) -> Vec<String> {
@@ -82,28 +76,38 @@ fn strs(a: &[&str]) -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn status_json(app: AppHandle) -> Result<CliOutput, String> {
-    run_launcher(&app, strs(&["status", "--json"])).await
+pub async fn status_json(app: AppHandle) -> Result<CliOutput, AppError> {
+    run_launcher(&app, strs(&["status", "--json"]))
+        .await
+        .map_err(AppError::from)
 }
 
 #[tauri::command]
-pub async fn license_json(app: AppHandle) -> Result<CliOutput, String> {
-    run_launcher(&app, strs(&["license", "--json"])).await
+pub async fn license_json(app: AppHandle) -> Result<CliOutput, AppError> {
+    run_launcher(&app, strs(&["license", "--json"]))
+        .await
+        .map_err(AppError::from)
 }
 
 #[tauri::command]
-pub async fn config_list(app: AppHandle) -> Result<CliOutput, String> {
-    run_launcher(&app, strs(&["config", "list"])).await
+pub async fn config_list(app: AppHandle) -> Result<CliOutput, AppError> {
+    run_launcher(&app, strs(&["config", "list"]))
+        .await
+        .map_err(AppError::from)
 }
 
 #[tauri::command]
-pub async fn repair(app: AppHandle) -> Result<CliOutput, String> {
-    run_launcher(&app, strs(&["repair"])).await
+pub async fn repair(app: AppHandle) -> Result<CliOutput, AppError> {
+    run_launcher(&app, strs(&["repair"]))
+        .await
+        .map_err(AppError::from)
 }
 
 #[tauri::command]
-pub async fn deactivate(app: AppHandle) -> Result<CliOutput, String> {
-    run_launcher(&app, strs(&["deactivate"])).await
+pub async fn deactivate(app: AppHandle) -> Result<CliOutput, AppError> {
+    run_launcher(&app, strs(&["deactivate"]))
+        .await
+        .map_err(AppError::from)
 }
 
 /// A license key is letters, digits, dashes and underscores. Anything that could read as an option
@@ -118,7 +122,7 @@ pub fn license_key_ok(key: &str) -> bool {
 }
 
 #[tauri::command]
-pub async fn activate(app: AppHandle, key: String) -> Result<CliOutput, String> {
+pub async fn activate(app: AppHandle, key: String) -> Result<CliOutput, AppError> {
     let key = key.trim().to_string();
     if !license_key_ok(&key) {
         return Err("That does not look like a license key.".into());
@@ -134,7 +138,9 @@ pub async fn activate(app: AppHandle, key: String) -> Result<CliOutput, String> 
         return Ok(out);
     }
     // An engine that predates the environment variable answers with its usage line: use the argument form.
-    run_launcher(&app, vec!["activate".into(), key]).await
+    run_launcher(&app, vec!["activate".into(), key])
+        .await
+        .map_err(AppError::from)
 }
 
 const LICENSE_KEY_ENV: &str = "EDITMAMEI_LICENSE_KEY";
@@ -170,10 +176,10 @@ pub fn use_desktop_args(launcher: &str, ids: &[String]) -> Result<Vec<String>, S
 
 /// Points the chosen AI apps at this app's launcher. The launcher path is computed here, not by the webview.
 #[tauri::command]
-pub async fn use_desktop(app: AppHandle, client_ids: Vec<String>) -> Result<CliOutput, String> {
+pub async fn use_desktop(app: AppHandle, client_ids: Vec<String>) -> Result<CliOutput, AppError> {
     let launcher = plain_launcher(&app)?;
     let args = use_desktop_args(&launcher, &client_ids)?;
-    run_launcher(&app, args).await
+    run_launcher(&app, args).await.map_err(AppError::from)
 }
 
 const TOGGLE_KEYS: [&str; 5] = [
@@ -208,8 +214,10 @@ pub async fn config_set(
     app: AppHandle,
     key: String,
     value: serde_json::Value,
-) -> Result<CliOutput, String> {
-    run_launcher(&app, config_set_args(&key, &value)?).await
+) -> Result<CliOutput, AppError> {
+    run_launcher(&app, config_set_args(&key, &value)?)
+        .await
+        .map_err(AppError::from)
 }
 
 /// Process arguments after the executable, for the `--setup` handoff on first launch.
@@ -230,10 +238,14 @@ pub fn is_claude_desktop_path(path: &str) -> bool {
 /// True while the Claude Desktop app is running. Claude Code's native binary is also called
 /// claude.exe, so processes are told apart by their install path.
 #[tauri::command]
-pub async fn claude_desktop_running() -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(claude_desktop_running_sync)
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn claude_desktop_running() -> Result<bool, AppError> {
+    Ok(
+        tauri::async_runtime::spawn_blocking(claude_desktop_running_sync)
+            .await
+            .map_err(|_| {
+                "Could not check whether Claude Desktop is open. Try again.".to_string()
+            })??,
+    )
 }
 
 /// Reads the process listing. A failed listing is an error, never "not running": the caller edits
@@ -262,13 +274,13 @@ fn claude_desktop_running_sync() -> Result<bool, String> {
     no_window(&mut cmd);
     let out = cmd
         .output()
-        .map_err(|e| format!("could not check whether Claude Desktop is running: {e}"))?;
+        .map_err(|_| "Could not check whether Claude Desktop is open. Try again.".to_string())?;
     claude_running_from_output(out.status.success(), &String::from_utf8_lossy(&out.stdout))
 }
 #[cfg(not(windows))]
 fn claude_desktop_running_sync() -> Result<bool, String> {
     // Unknown is not "closed": the caller edits a file Claude Desktop rewrites on exit.
-    Err("can't check whether Claude Desktop is running on this system yet".into())
+    Err("This app cannot yet tell whether Claude Desktop is open on this system.".into())
 }
 
 const EXTENSION_ID: &str = "local.mcpb.editmamei.editmamei";
@@ -282,28 +294,31 @@ fn extension_settings_path() -> Result<PathBuf, String> {
 }
 
 /// Sets `isEnabled` in the Claude Desktop settings file of the Editmamei extension. Refuses
-/// with the message `claude_running` while Claude Desktop is open (it rewrites the file on exit).
+/// with the code `claude_running` while Claude Desktop is open (it rewrites the file on exit).
 #[tauri::command]
-pub async fn set_extension_enabled(enabled: bool) -> Result<(), String> {
+pub async fn set_extension_enabled(enabled: bool) -> Result<(), AppError> {
     if claude_desktop_running().await? {
-        return Err("claude_running".into());
+        return Err(AppError::claude_running());
     }
     let path = extension_settings_path()?;
-    set_enabled_in_file(&path, enabled)
+    Ok(set_enabled_in_file(&path, enabled)?)
 }
 
 pub fn set_enabled_in_file(path: &std::path::Path, enabled: bool) -> Result<(), String> {
     let text =
-        std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        std::fs::read_to_string(path).map_err(|_| "The Claude Desktop extension settings could not be read. Open Claude Desktop once, then try again.".to_string())?;
     let mut value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))?;
+        serde_json::from_str(&text).map_err(|_| "The Claude Desktop extension settings are not readable. Reinstall the extension, then try again.".to_string())?;
     let obj = value
         .as_object_mut()
-        .ok_or_else(|| "extension settings are not a JSON object".to_string())?;
+        .ok_or_else(|| "The Claude Desktop extension settings are not readable. Reinstall the extension, then try again.".to_string())?;
     obj.insert("isEnabled".into(), serde_json::Value::Bool(enabled));
-    let body = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+    let body = serde_json::to_string_pretty(&value)
+        .map_err(|_| "The extension settings could not be encoded.".to_string())?;
     // Keep the original beside it, then write a new file that only this call can have created.
-    std::fs::copy(path, path.with_extension("json.bak")).map_err(|e| format!("back up: {e}"))?;
+    std::fs::copy(path, path.with_extension("json.bak")).map_err(|_| {
+        "The extension settings could not be backed up, so nothing was changed.".to_string()
+    })?;
     let tmp = path.with_extension(format!("json.editmamei.{}.tmp", std::process::id()));
     let written = std::fs::OpenOptions::new()
         .write(true)
@@ -315,11 +330,17 @@ pub fn set_enabled_in_file(path: &std::path::Path, enabled: bool) -> Result<(), 
         });
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
-        return Err(e.to_string());
+        let _ = e;
+        return Err(
+            "The extension settings could not be saved. Close Claude Desktop, then try again."
+                .into(),
+        );
     }
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        e.to_string()
+        let _ = e;
+        "The extension settings could not be saved. Close Claude Desktop, then try again."
+            .to_string()
     })
 }
 

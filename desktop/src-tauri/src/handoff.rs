@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
+use crate::error::AppError;
+
 /// The most a request file may weigh (it carries one preview picture as base64).
 const MAX_REQUEST_BYTES: u64 = 16_000_000;
 /// The most a response file may weigh; the engine refuses anything larger.
@@ -40,14 +42,15 @@ fn handoff_root(home: &Path) -> PathBuf {
     home.join(".editmamei").join("handoff")
 }
 
+/// The sentence for an answer that could not be written.
+const SAVE_FAILED: &str =
+    "Your answer could not be saved. Close this window and ask again in your AI app.";
+
 /// The sentence a window shows when its request ran out of time.
 pub const EXPIRED: &str = "This request expired; ask again in your AI app.";
 
 fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    crate::util::now_secs() as i64
 }
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
@@ -143,7 +146,9 @@ pub fn read_request_in(home: &Path, id: &str) -> Result<String, String> {
     if meta.len() > MAX_REQUEST_BYTES {
         return Err("The markup request is larger than allowed.".into());
     }
-    fs::read_to_string(&path).map_err(|e| format!("The markup request could not be read ({e})."))
+    fs::read_to_string(&path).map_err(|_| {
+        "The markup request could not be read. Ask for it again in your AI app.".to_string()
+    })
 }
 
 /// Writes `response.json` for a handoff: only `done` (with text and PNG/JPEG blocks) or `cancelled`. An existing
@@ -220,7 +225,7 @@ pub fn write_response_at(
         "status": status,
         "content": kept,
     }))
-    .map_err(|e| e.to_string())?;
+    .map_err(|_| "The answer could not be encoded.".to_string())?;
     if text.len() > MAX_RESPONSE_BYTES {
         return Err("the answer is larger than allowed".into());
     }
@@ -248,15 +253,15 @@ pub fn write_response_at(
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        let mut f = opts.open(&tmp).map_err(|e| e.to_string())?;
-        f.write_all(text.as_bytes()).map_err(|e| {
+        let mut f = opts.open(&tmp).map_err(|_| SAVE_FAILED.to_string())?;
+        f.write_all(text.as_bytes()).map_err(|_| {
             let _ = fs::remove_file(&tmp);
-            e.to_string()
+            SAVE_FAILED.to_string()
         })?;
     }
-    fs::rename(&tmp, &target).map_err(|e| {
+    fs::rename(&tmp, &target).map_err(|_| {
         let _ = fs::remove_file(&tmp);
-        e.to_string()
+        SAVE_FAILED.to_string()
     })
 }
 
@@ -272,7 +277,9 @@ fn restrict_dirs(dir: &Path) {
 fn restrict_dirs(_dir: &Path) {}
 
 fn home(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path().home_dir().map_err(|e| e.to_string())
+    app.path()
+        .home_dir()
+        .map_err(|_| "Your home folder could not be found.".to_string())
 }
 
 /// Both commands answer for the calling window's own handoff only (its label is `markup-<id>`).
@@ -281,9 +288,9 @@ pub fn handoff_read(
     app: AppHandle,
     window: tauri::WebviewWindow,
     id: String,
-) -> Result<String, String> {
+) -> Result<String, AppError> {
     let id = own_id(window.label(), &id)?;
-    read_request_in(&home(&app)?, &id)
+    Ok(read_request_in(&home(&app)?, &id)?)
 }
 
 #[tauri::command]
@@ -293,9 +300,9 @@ pub fn handoff_respond(
     id: String,
     status: String,
     content: Value,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     let id = own_id(window.label(), &id)?;
-    write_response_in(&home(&app)?, &id, &status, &content)
+    Ok(write_response_in(&home(&app)?, &id, &status, &content)?)
 }
 
 /// Deletes the folder of an expired request (the engine has stopped waiting; nothing reads it any more).
@@ -339,7 +346,7 @@ pub fn open_window(app: &AppHandle, id: &str) -> Result<(), String> {
     .inner_size(1040.0, 780.0)
     .min_inner_size(640.0, 480.0)
     .build()
-    .map_err(|e| e.to_string())?;
+    .map_err(|_| "The Mark up window could not be opened. Try again.".to_string())?;
     let _ = w.set_focus();
     Ok(())
 }

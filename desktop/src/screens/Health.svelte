@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
   import { chat } from '../lib/chat/chat.svelte';
@@ -21,7 +22,7 @@
       status = await getStatus();
       statusError = '';
     } catch (e) {
-      statusError = e instanceof Error ? e.message : String(e);
+      statusError = errorText(e);
     }
   }
 
@@ -35,7 +36,7 @@
         text: (out.code === 0 ? out.stdout : out.stderr || out.stdout).trim()
       };
     } catch (e) {
-      repair = { ok: false, text: e instanceof Error ? e.message : String(e) };
+      repair = { ok: false, text: errorText(e) };
     }
     repairing = false;
     await loadStatus();

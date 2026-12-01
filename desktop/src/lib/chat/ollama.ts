@@ -1,5 +1,6 @@
 // Ollama provider: message conversion, stream parsing, and the Tauri-backed transport.
 import { invoke } from '@tauri-apps/api/core';
+import { errorCode, errorText } from '../errors';
 import { listen } from '@tauri-apps/api/event';
 import type { ContextBudget } from './compact';
 import {
@@ -210,8 +211,8 @@ export function tauriOllamaIO(baseUrl: string): OllamaIO {
         await Promise.race([endSeen, new Promise((r) => setTimeout(r, 2000))]);
       } catch (e) {
         if (failure) throw failure;
-        if (String(e) === 'cancelled') throw new CancelledError();
-        throw new Error(friendlyOllamaError(String(e)));
+        if (errorCode(e) === 'cancelled') throw new CancelledError();
+        throw new Error(friendlyOllamaError(errorText(e)));
       } finally {
         signal.removeEventListener('abort', onAbort);
         unlisten();

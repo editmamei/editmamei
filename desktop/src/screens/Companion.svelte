@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorText } from '../lib/errors';
   // The "Mark up" window: shows the panel a handoff names, feeds it the request's tool result, and
   // answers the engine through response.json when the user sends (Done) or cancels.
   import { onDestroy, onMount } from 'svelte';
@@ -43,7 +44,7 @@
     } catch (e) {
       answered = false;
       // Rust refuses a late answer with its own sentence; the invoke error arrives as a string.
-      stop(typeof e === 'string' ? e : e instanceof Error ? e.message : String(e));
+      stop(errorText(e));
     }
   }
 
@@ -73,7 +74,7 @@
       html = await engine.readPanel(parsed.request.panel_uri);
       view = 'panel';
     } catch (e) {
-      const text = e instanceof Error ? e.message : String(e);
+      const text = errorText(e);
       stop(typeof e === 'string' ? e : text);
     }
   });

@@ -1,6 +1,7 @@
+import { errorText } from './errors';
 import { connectLink, connectLinkCancel, connectStatus, connectUnlink, type ConnectStatus } from './connect';
 
-const sentence = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const sentence = errorText;
 
 /** The Editmamei Connect link, shared by the Account and "From Editmamei Connect" screens. Holds no secret. */
 class ConnectLink {

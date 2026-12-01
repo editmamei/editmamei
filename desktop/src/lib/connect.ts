@@ -1,5 +1,6 @@
 // Editmamei Connect from the window. Everything with a token or a network address is a Rust command:
 // the window only calls them, and gives the MCP client a `fetch` that routes through `connect_http`.
+import { errorText } from './errors';
 import { invoke } from '@tauri-apps/api/core';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { FetchLike } from '@modelcontextprotocol/client';
@@ -33,7 +34,7 @@ type Invoke = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
 const BODYLESS = new Set([101, 204, 205, 304]);
 
 /** What Tauri rejects with: a string, or an Error. */
-const sentence = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const sentence = errorText;
 
 /**
  * The MCP client's `fetch`, carried by the one Rust command. The window never sets Authorization (Rust adds

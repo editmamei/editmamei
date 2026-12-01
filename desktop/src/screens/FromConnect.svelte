@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
   import {
@@ -19,7 +20,7 @@
   let opening = $state<string | null>(null);
   let notice = $state('');
 
-  const sentence = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+  const sentence = errorText;
 
   async function load() {
     loading = true;
