@@ -29,13 +29,27 @@ export interface Step {
 export interface StartInput {
   engine: { status: 'idle' | 'starting' | 'ready' | 'error'; error: string };
   editor: 'Photoshop' | 'GIMP';
-  /** null: not checked yet. */
-  ping: { isError: boolean } | null;
+  /** null: not checked yet. `data` is the ping tool's structured result; its `connected` says whether the editor answered. */
+  ping: { isError: boolean; data?: unknown } | null;
   /** null: the status has not loaded. */
   clients: ClientReport[] | null;
   /** True when a client entry points at this app's launcher. */
   clientIsCurrent: (c: ClientReport) => boolean;
   chat: { provider: 'ollama' | 'anthropic'; loaded: boolean; blocker: string };
+}
+
+/**
+ * Whether the editor answered the ping. The ping tool reports a closed or missing editor as a normal result with
+ * `connected: false`, not as an error, so the flag decides; an error, or a result without the flag, counts as not
+ * connected only when it is an error.
+ */
+export function editorConnected(ping: { isError: boolean; data?: unknown }): boolean {
+  if (ping.isError) return false;
+  const d = ping.data;
+  if (d && typeof d === 'object' && typeof (d as { connected?: unknown }).connected === 'boolean') {
+    return (d as { connected: boolean }).connected;
+  }
+  return true;
 }
 
 /** The four rows of the Home screen's "Getting started" list. */
@@ -64,7 +78,7 @@ export function gettingStarted(i: StartInput): Step[] {
   } else if (!i.ping) {
     editor.state = 'checking';
     editor.detail = `Checking whether ${i.editor} is open...`;
-  } else if (i.ping.isError) {
+  } else if (!editorConnected(i.ping)) {
     editor.state = 'problem';
     editor.detail = `${i.editor} is not open or is not answering. Open ${i.editor}, then click Check again.`;
   } else {

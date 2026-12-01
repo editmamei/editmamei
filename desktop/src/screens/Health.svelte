@@ -7,7 +7,7 @@
   import { openSettings } from '../lib/nav.svelte';
   import { edition } from '../lib/edition.svelte';
   import { getStatus, isCurrentClient, launcherPath, repair as runRepairCli, type StatusReport } from '../lib/cli';
-  import { engineErrorSentence, gettingStarted, type StepActionId } from '../lib/guidance';
+  import { editorConnected, engineErrorSentence, gettingStarted, type StepActionId } from '../lib/guidance';
 
   let logOpen = $state(false);
   let status = $state<StatusReport | null>(null);
@@ -205,12 +205,12 @@
         {:else}
           <div class="mt-3 flex items-center gap-2">
             <span
-              class="rounded-full px-3 py-1 text-sm font-medium {engine.ping.isError
-                ? 'bg-terracotta/20 text-terracotta-ink'
-                : 'bg-sage text-brand'}"
+              class="rounded-full px-3 py-1 text-sm font-medium {editorConnected(engine.ping)
+                ? 'bg-sage text-brand'
+                : 'bg-terracotta/20 text-terracotta-ink'}"
               data-testid="ping-state"
             >
-              {engine.ping.isError ? 'not connected' : 'connected'}
+              {editorConnected(engine.ping) ? 'connected' : 'not connected'}
             </span>
             {#if engine.pingMs !== null}<span class="text-xs text-brand-light">{engine.pingMs} ms</span
               >{/if}
