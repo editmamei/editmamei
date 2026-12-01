@@ -1,6 +1,6 @@
 [package]
 name = "editmamei-desktop"
-version = "0.8.1"
+version = "0.8.2"
 description = "Editmamei Desktop"
 edition = "2024"
 default-run = "editmamei-desktop"
