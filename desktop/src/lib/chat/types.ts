@@ -1,0 +1,84 @@
+// Shared shapes for the chat: the conversation, tools and the provider seam.
+
+export interface ImagePart {
+  /** base64, no data: prefix */
+  data: string;
+  mimeType: string;
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
+/** A panel (MCP Apps page) the chat shows under a tool result. */
+export interface PanelRef {
+  uri: string;
+  toolName: string;
+  input: Record<string, unknown>;
+  result: { content?: unknown[]; structuredContent?: unknown; isError?: boolean };
+}
+
+export type ChatMsg =
+  | {
+      role: 'user';
+      text: string;
+      images?: ImagePart[];
+      /** Came from a panel (updateModelContext or ui/message), not typed by the user. */
+      fromPanel?: boolean;
+    }
+  | { role: 'assistant'; text: string; toolCalls: ToolCall[]; error?: string }
+  | {
+      role: 'tool';
+      callId: string;
+      name: string;
+      args: Record<string, unknown>;
+      /** The text the model is given. */
+      text: string;
+      images: ImagePart[];
+      isError: boolean;
+      /** running while the engine works on it */
+      pending?: boolean;
+      /** Set when the call needed the user's yes; the loop does not run the tool until it is 'allowed'. */
+      approval?: { state: 'asking' | 'allowed' | 'denied'; destructive: boolean; everyTime?: boolean };
+      panel?: PanelRef;
+    }
+  /** A line shown in the conversation that the model never sees (step cap reached, stopped). */
+  | { role: 'notice'; text: string };
+
+export interface ToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface ProviderRequest {
+  system: string;
+  /** Conversation so far; notices are already removed. */
+  messages: ChatMsg[];
+  tools: ToolSpec[];
+  signal: AbortSignal;
+  /** Streamed text, as it arrives (one call with everything for providers that do not stream). */
+  onText: (delta: string) => void;
+}
+
+export interface ProviderReply {
+  text: string;
+  toolCalls: ToolCall[];
+  /** 'length' when the model hit its token limit (often after long hidden thinking); left out otherwise. */
+  stopReason?: 'length';
+}
+
+export interface Provider {
+  id: 'ollama' | 'anthropic';
+  /** Whether images in tool results can be sent to the model. */
+  sendsImages: boolean;
+  complete(req: ProviderRequest): Promise<ProviderReply>;
+}
+
+export class CancelledError extends Error {
+  constructor() {
+    super('cancelled');
+  }
+}

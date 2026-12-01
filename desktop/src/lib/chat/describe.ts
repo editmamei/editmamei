@@ -1,0 +1,146 @@
+// One plain-words line for a tool call, for approval cards. Unknown tools get none (the card still shows the details).
+
+const ADJUSTMENTS: Record<string, string> = {
+  brightness_contrast: 'Brightness/Contrast',
+  hue_saturation: 'Hue/Saturation',
+  black_and_white: 'Black and White',
+  color_balance: 'Color Balance',
+  photo_filter: 'Photo Filter',
+  channel_mixer: 'Channel Mixer',
+  selective_color: 'Selective Color',
+  gradient_map: 'Gradient Map',
+  color_lookup: 'Color Lookup',
+  clarity_dehaze: 'Clarity/Dehaze'
+};
+
+/** The arguments each plain-words line reads, by tool name without its editor prefix; a test checks them against the engine. */
+export const DESCRIBED_ARGS: Record<string, string[]> = {
+  document: ['op', 'name'],
+  open_document: ['file_path'],
+  close_document: ['save'],
+  export: ['format', 'output_path'],
+  undo: ['steps'],
+  redo: ['steps'],
+  add_adjustment_layer: ['type'],
+  add_adjustment: ['type'],
+  set_layer: ['property', 'opacity', 'visible', 'name'],
+  layer_mask: ['op'],
+  plan_edit: ['op', 'mindset', 'my_mindset', 'ids'],
+  my_mindset: ['op', 'name'],
+  transform_canvas: ['op', 'degrees', 'orientation']
+};
+
+const words = (s: string) => {
+  const t = s.replace(/_/g, ' ');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+
+/** The file name at the end of a path. */
+export function baseName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+/**
+ * `doc` is the photo the call acts on when it is known (the last one opened in this chat); `editor` is the
+ * editor's name for the wording.
+ */
+export function describeCall(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: { doc?: string; editor?: 'Photoshop' | 'GIMP' } = {}
+): string | null {
+  const base = name.replace(/^(ps|gimp)_/, '');
+  const editor = ctx.editor ?? 'Photoshop';
+  const doc = ctx.doc ?? 'the open photo';
+  const op = str(args.op);
+  switch (base) {
+    case 'ping':
+      return `Check that ${editor} is connected`;
+    case 'document':
+      if (op === 'list') return 'List the open documents';
+      if (op === 'activate') return `Switch to ${str(args.name) ?? 'another open document'}`;
+      return 'Look at the open documents';
+    case 'overview':
+      return `Look at what is open in ${editor}`;
+    case 'open_document': {
+      const p = str(args.file_path);
+      return p ? `Open ${p}` : 'Open a file';
+    }
+    case 'close_document':
+      return args.save === true ? 'Close the document and save it first' : 'Close the document without saving it';
+    case 'get_preview':
+      return `Take a look at ${doc}`;
+    case 'inspect':
+      return `Read the details of ${doc}`;
+    case 'get_histogram':
+      return `Read the brightness histogram of ${doc}`;
+    case 'export': {
+      const fmt = str(args.format)?.toUpperCase();
+      const out = str(args.output_path);
+      return `Export ${doc}${fmt ? ' as ' + fmt : ''}${out ? ' to ' + out : ''}`;
+    }
+    case 'undo':
+    case 'redo': {
+      const n = typeof args.steps === 'number' && args.steps > 1 ? `${args.steps} steps` : 'step';
+      return `${base === 'undo' ? 'Undo' : 'Redo'} the last ${n}`;
+    }
+    case 'add_adjustment_layer':
+    case 'add_adjustment': {
+      const t = str(args.type);
+      return `Add ${t ? 'a ' + (ADJUSTMENTS[t] ?? words(t)) : 'an'} adjustment layer to ${doc}`;
+    }
+    case 'set_layer': {
+      const p = str(args.property);
+      if (p === 'opacity' && typeof args.opacity === 'number') return `Set the layer's opacity to ${args.opacity}%`;
+      if (p === 'visibility' && typeof args.visible === 'boolean') return `${args.visible ? 'Show' : 'Hide'} the layer`;
+      if (p === 'name' && str(args.name)) return `Rename the layer to ${str(args.name)}`;
+      return p ? `Change the layer's ${p.replace(/_/g, ' ')}` : 'Change a layer setting';
+    }
+    case 'select_subject':
+      return `Select the main subject of ${doc}`;
+    case 'layer_mask':
+      return op === 'delete'
+        ? 'Remove the layer mask'
+        : op === 'apply'
+          ? 'Bake the layer mask into the pixels (this discards the hidden part)'
+          : op === 'gradient'
+            ? 'Fade the layer mask with a gradient'
+            : 'Add a layer mask';
+    case 'plan_edit': {
+      if (op === 'find') return 'Look for a mindset that fits your request';
+      if (op === 'review') {
+        return Array.isArray(args.ids) && args.ids.length > 1
+          ? `Compare the edits on ${args.ids.length} photos side by side`
+          : `Review the edit on ${doc}`;
+      }
+      const mine = str(args.my_mindset);
+      const built = str(args.mindset);
+      if (mine) return `Plan an edit for ${doc} with your mindset ${mine}`;
+      if (built) return `Plan an edit for ${doc} with the ${words(built).toLowerCase()} mindset`;
+      return `Look at the mindsets that could edit ${doc}`;
+    }
+    case 'my_mindset':
+      return op === 'list'
+        ? 'List your mindsets'
+        : op === 'show' && str(args.name)
+          ? `Show your mindset ${str(args.name)}`
+          : 'Look at your mindsets';
+    case 'transform_canvas': {
+      if (op === 'flip') {
+        const o = str(args.orientation);
+        return o === 'vertical' || o === 'horizontal' ? `Flip the image ${o}ly` : 'Flip the image';
+      }
+      if (typeof args.degrees === 'number' && args.degrees !== 0) {
+        const d = Math.abs(args.degrees);
+        return `Rotate the image ${d}° ${args.degrees > 0 ? 'clockwise' : 'counterclockwise'}`;
+      }
+      return 'Rotate or flip the whole image';
+    }
+    case 'mark_up':
+      return `Open the mark-up panel so you can point at part of ${doc}`;
+    default:
+      return null;
+  }
+}

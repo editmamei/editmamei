@@ -1,0 +1,223 @@
+// Which engine tools the model is offered, and in what shape.
+import type { ToolInfo } from '../engine.svelte';
+import type { ToolSpec } from './types';
+import { TOOL_GROUPS } from '../../../../src/core/tool-groups';
+
+export type ToolsMode = 'focused' | 'all';
+
+/** Core Photoshop tools: look, open, adjust non-destructively, select, plan and review (ps_plan_edit ops), mark up, export, undo. */
+export const FOCUSED_PS = [
+  'ps_ping',
+  'ps_document',
+  'ps_overview',
+  'ps_open_document',
+  'ps_close_document',
+  'ps_get_preview',
+  'ps_inspect',
+  'ps_get_histogram',
+  'ps_export',
+  'ps_undo',
+  'ps_redo',
+  'ps_add_adjustment_layer',
+  'ps_set_layer',
+  'ps_select_subject',
+  'ps_layer_mask',
+  'ps_plan_edit',
+  'ps_my_mindset',
+  'ps_mark_up',
+  'ps_transform_canvas'
+];
+
+/** The same idea for GIMP, used only when the engine has no Photoshop tools. */
+export const FOCUSED_GIMP = [
+  'gimp_ping',
+  'gimp_overview',
+  'gimp_open_document',
+  'gimp_close_document',
+  'gimp_get_preview',
+  'gimp_inspect',
+  'gimp_get_histogram',
+  'gimp_export',
+  'gimp_add_adjustment',
+  'gimp_layer',
+  'gimp_select',
+  'gimp_layer_mask',
+  'gimp_plan_edit',
+  'gimp_my_mindset',
+  'gimp_mark_up',
+  'gimp_transform_canvas'
+];
+
+/**
+ * Tools that run code or other tools (the "automation" group). The chat never offers them in any mode and
+ * never runs them, whatever the model asks for: text a model read in a photo or a panel could steer it to one.
+ */
+export const CHAT_DENIED = new Set([
+  // the engine's own automation group
+  ...Object.entries(TOOL_GROUPS)
+    .filter(([, group]) => group === 'automation')
+    .map(([name]) => name),
+  // names the group does not list yet, kept as a precaution
+  'gimp_execute_script',
+  'gimp_run_script',
+  'gimp_play_action'
+]);
+const DENIED_SHAPE = /^(ps|gimp)_.*(execute_script|run_script|play_action|batch|sequence)/;
+
+export function isChatDenied(name: string): boolean {
+  return CHAT_DENIED.has(name) || DENIED_SHAPE.test(name);
+}
+
+/** The tools for a mode. Names the engine does not have are skipped, so an older engine still works. */
+export function selectTools(all: ToolInfo[], mode: ToolsMode): ToolInfo[] {
+  const allowed = all.filter((t) => !isChatDenied(t.name));
+  if (mode === 'all') return allowed;
+  const hasPs = all.some((t) => t.name.startsWith('ps_'));
+  const wanted = new Set(hasPs ? FOCUSED_PS : FOCUSED_GIMP);
+  return allowed.filter((t) => wanted.has(t.name));
+}
+
+export interface ApprovalNeed {
+  /** destructiveHint is true. */
+  destructive: boolean;
+  /** Asked every time, no "allow for this chat": destructive, open-world or path-taking tools. */
+  everyTime: boolean;
+}
+
+/**
+ * Argument names that point at a file or folder, in any call. A call that carries one asks every time. Includes the
+ * optional ones (a LUT file, a displacement map, a sky image) that tools such as the adjustment, filter and sky tools
+ * take beside everyday arguments; a test checks this list against the engine's own path checks.
+ */
+export const PATH_ARGS = ['file_path', 'path', 'output_path', 'source', 'sources', 'out', 'cl_lut_name', 'map_path', 'sky_file'];
+
+/** The names a tool takes only to point at a file (its whole job): a tool whose schema has one always asks. */
+const SCHEMA_PATH_ARGS = ['file_path', 'path', 'output_path', 'source', 'sources', 'out'];
+
+/** Tools that change every pixel of the photo: asked about on every call, never "allow for this chat". */
+export const ASK_EVERY_TIME = new Set(['ps_transform_canvas', 'gimp_transform_canvas']);
+
+/** The path-like arguments a tool's input schema declares. */
+export function pathArgNames(tool: Partial<Pick<ToolInfo, 'inputSchema'>> | undefined): string[] {
+  const props = tool?.inputSchema?.properties;
+  if (!props || typeof props !== 'object') return [];
+  return SCHEMA_PATH_ARGS.filter((n) => n in props);
+}
+
+/** The path-like values of a call, as plain text lines for an approval card. */
+export function pathArgLines(args: Record<string, unknown>): string[] {
+  return PATH_ARGS.filter((n) => args[n] !== undefined && args[n] !== null && args[n] !== '').map((n) => {
+    const v = args[n];
+    return `${n}: ${Array.isArray(v) ? v.map(String).join(', ') : typeof v === 'string' ? v : JSON.stringify(v)}`;
+  });
+}
+
+/**
+ * null when the tool is annotated read-only and reaches nowhere else; otherwise the user must approve each call.
+ * With the call's arguments, a call that carries a file or folder is asked about every time, whatever the tool: a tool that
+ * only sometimes takes a path (a LUT, a map, a sky image) stays allowable for the chat until a call actually has one.
+ * A tool that is open-world or takes a path is asked about every time, read-only or not: what the model read
+ * could steer it to a file, and the result can go to a hosted model.
+ */
+export function approvalNeed(
+  tool: Partial<Pick<ToolInfo, 'name' | 'annotations' | 'inputSchema'>> | undefined,
+  args?: Record<string, unknown>
+): ApprovalNeed | null {
+  const a = tool?.annotations;
+  const destructive = a?.destructiveHint === true;
+  const reaches = a?.openWorldHint === true || pathArgNames(tool).length > 0 || (!!args && pathArgLines(args).length > 0) || (!!tool?.name && ASK_EVERY_TIME.has(tool.name));
+  if (a?.readOnlyHint === true && !destructive && !reaches) return null;
+  return { destructive, everyTime: destructive || reaches };
+}
+
+/** The call's arguments without `companion` and `handoff`: the chat shows panels itself, so those never apply. */
+export function withoutPanelArgs(args: Record<string, unknown> | undefined): Record<string, unknown> {
+  const { companion: _companion, handoff: _handoff, ...rest } = args ?? {};
+  return rest;
+}
+
+/** The first paragraph, cut to `max` characters at a word boundary. */
+export function compactDescription(text: string, max: number): string {
+  const first = text.trim().split(/\n\s*\n/)[0].replace(/\s+/g, ' ');
+  if (first.length <= max) return first;
+  const cut = first.slice(0, max);
+  return cut.slice(0, Math.max(cut.lastIndexOf(' '), max - 20)).trimEnd() + '...';
+}
+
+/**
+ * A copy of a JSON Schema with every nested `description` cut to `max` characters. The schema's shape (types, enums,
+ * required, bounds) is untouched, so calls stay valid; only the prose shrinks.
+ */
+export function compactSchema<T>(schema: T, max: number): T {
+  if (Array.isArray(schema)) return schema.map((s) => compactSchema(s, max)) as T;
+  if (!schema || typeof schema !== 'object') return schema;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
+    out[k] = k === 'description' && typeof v === 'string' ? compactDescription(v, max) : compactSchema(v, max);
+  }
+  return out as T;
+}
+
+/**
+ * What a local model is shown of a few large tools: the common part only. The call still goes to the full tool, and
+ * every field and value shown here is one the full tool takes, so a call made from the light view is always valid.
+ */
+interface LightView {
+  /** Fields left out of the schema (exact names, or a prefix ending in `_`). */
+  drop?: string[];
+  /** When set, only these fields are shown, whatever else the tool takes (so a new field never leaks into the light view). */
+  only?: string[];
+  /** Enum values kept, by field; the rest are left out. */
+  keep?: Record<string, string[]>;
+}
+
+export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
+  // The everyday adjustments; channel mixer, selective color, gradient map, LUTs, posterize, threshold, grain and
+  // black-and-white mixing stay with hosted models and the full tool list.
+  ps_add_adjustment_layer: {
+    keep: {
+      type: ['curves', 'levels', 'hue_saturation', 'brightness_contrast', 'color_balance', 'photo_filter', 'vibrance', 'exposure', 'clarity_dehaze']
+    },
+    drop: ['bw_', 'cm_', 'sc_', 'gm_', 'cl_', 'pos_', 'thr_', 'grain_', 'into_active_group']
+  },
+  // Drawing annotations on a preview is rarely needed in a chat and is the bulk of the schema.
+  ps_get_preview: { drop: ['annotations'] },
+  // The chat reads the user's mindsets; building one happens on the Mindsets screen.
+  ps_my_mindset: {
+    keep: { op: ['list', 'show'] },
+    only: ['op', 'name']
+  }
+};
+
+const dropped = (field: string, drop: string[]) => drop.some((d) => (d.endsWith('_') ? field.startsWith(d) : field === d));
+
+export function lightSchema(schema: Record<string, unknown>, view: LightView): Record<string, unknown> {
+  const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [k, v] of Object.entries(props)) {
+    if (view.only && !view.only.includes(k)) continue;
+    if (dropped(k, view.drop ?? [])) continue;
+    const keep = view.keep?.[k];
+    out[k] = keep && Array.isArray(v.enum) ? { ...v, enum: (v.enum as unknown[]).filter((e) => keep.includes(String(e))) } : v;
+  }
+  const required = Array.isArray(schema.required) ? (schema.required as string[]).filter((r) => r in out) : undefined;
+  return { ...schema, properties: out, ...(required ? { required } : {}) };
+}
+
+/**
+ * `maxFieldDescription`, when given (local models), shortens the descriptions inside each tool's input schema and
+ * shows the light view of the largest tools. The full schemas of the focused set are about 13K tokens, most of a 16K
+ * context.
+ */
+export function toToolSpecs(tools: ToolInfo[], maxDescription: number, maxFieldDescription?: number): ToolSpec[] {
+  return tools.map((t) => {
+    if (!maxFieldDescription) return { name: t.name, description: compactDescription(t.description, maxDescription), inputSchema: t.inputSchema };
+    const view = LOCAL_LIGHT_VIEWS[t.name];
+    const schema = view ? lightSchema(t.inputSchema, view) : t.inputSchema;
+    return {
+      name: t.name,
+      description: compactDescription(t.description, maxDescription),
+      inputSchema: compactSchema(schema, maxFieldDescription)
+    };
+  });
+}

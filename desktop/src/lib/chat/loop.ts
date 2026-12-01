@@ -1,0 +1,158 @@
+// One conversation turn: ask the model, run the tools it calls, repeat until it answers or the step cap.
+import { errorText } from '../errors';
+import { CancelledError, type ChatMsg, type PanelRef, type Provider, type ToolCall, type ToolSpec } from './types';
+import type { Outcome } from './results';
+import { isChatDenied, type ApprovalNeed } from './tools';
+import { lengthStopSentence } from '../guidance';
+
+export const DEFAULT_MAX_STEPS = 12;
+
+export interface ToolRun extends Outcome {
+  panel?: PanelRef;
+}
+
+export interface TurnDeps {
+  provider: Provider;
+  system: string;
+  /** The tools offered to the model; a call to any other name is refused without touching the engine. */
+  tools: ToolSpec[];
+  runTool: (call: ToolCall, signal: AbortSignal) => Promise<ToolRun>;
+  /** Whether a call needs the user's yes first (not read-only, not already allowed for this chat). Left out: none do. */
+  needsApproval?: (call: ToolCall) => ApprovalNeed | null;
+  /** Asks the user; resolves true to run the call. Must resolve false when the signal aborts. */
+  approve?: (call: ToolCall, signal: AbortSignal) => Promise<boolean>;
+  maxSteps?: number;
+  /** The model thinks before it answers (names a faster alternative when a reply runs out of room). */
+  thinkingModel?: boolean;
+}
+
+export type TurnEnd = 'done' | 'capped' | 'stopped' | 'error';
+
+type Assistant = Extract<ChatMsg, { role: 'assistant' }>;
+type Tool = Extract<ChatMsg, { role: 'tool' }>;
+
+/** What the model sees: the conversation without the notices. */
+export const modelView = (history: ChatMsg[]): ChatMsg[] => history.filter((m) => m.role !== 'notice');
+
+const isAbort = (e: unknown, signal: AbortSignal) =>
+  e instanceof CancelledError || signal.aborted || (e instanceof Error && e.name === 'AbortError');
+
+/**
+ * Appends to `history` in place (the caller's reactive array), so a screen renders the turn as it happens.
+ * The user's message must already be the last entry.
+ */
+export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortSignal): Promise<TurnEnd> {
+  const maxSteps = deps.maxSteps ?? DEFAULT_MAX_STEPS;
+  const offered = new Set(deps.tools.map((t) => t.name));
+
+  for (let step = 0; step < maxSteps; step++) {
+    history.push({ role: 'assistant', text: '', toolCalls: [] });
+    const msg = history[history.length - 1] as Assistant; // the reactive proxy, so streamed text shows up
+    let reply;
+    try {
+      reply = await deps.provider.complete({
+        system: deps.system,
+        messages: modelView(history.slice(0, -1)),
+        tools: deps.tools,
+        signal,
+        onText: (d) => {
+          msg.text += d;
+        }
+      });
+    } catch (e) {
+      if (isAbort(e, signal)) {
+        if (!msg.text) history.pop();
+        history.push({ role: 'notice', text: 'Stopped.' });
+        return 'stopped';
+      }
+      msg.error = errorText(e);
+      return 'error';
+    }
+    msg.text = reply.text;
+    msg.toolCalls = reply.toolCalls;
+    if (!reply.toolCalls.length) {
+      // A reply with nothing in it would otherwise render as nothing at all: say why instead.
+      if (!reply.text.trim()) {
+        msg.error =
+          reply.stopReason === 'length'
+            ? lengthStopSentence(deps.thinkingModel === true)
+            : 'The model finished without an answer. Try asking again, or in other words.';
+      }
+      return 'done';
+    }
+
+    for (const call of reply.toolCalls) {
+      history.push({
+        role: 'tool',
+        callId: call.id,
+        name: call.name,
+        args: call.args,
+        text: '',
+        images: [],
+        isError: false,
+        pending: true
+      });
+      const card = history[history.length - 1] as Tool;
+      if (signal.aborted) {
+        finish(card, { text: 'Not run: the user stopped the turn.', images: [], isError: true });
+        continue;
+      }
+      if (isChatDenied(call.name)) {
+        finish(card, { text: `"${call.name}" is not available in the chat.`, images: [], isError: true });
+        continue;
+      }
+      if (!offered.has(call.name)) {
+        finish(card, { text: `Unknown tool "${call.name}". Use one of the tools you were given.`, images: [], isError: true });
+        continue;
+      }
+      const need = deps.needsApproval?.(call) ?? null;
+      if (need) {
+        if (!deps.approve) {
+          finish(card, { text: 'The user declined this action.', images: [], isError: true });
+          continue;
+        }
+        card.approval = { state: 'asking', destructive: need.destructive, everyTime: need.everyTime };
+        let ok = false;
+        try {
+          ok = await deps.approve(call, signal);
+        } catch {
+          ok = false;
+        }
+        if (!ok || signal.aborted) {
+          card.approval = { state: 'denied', destructive: need.destructive, everyTime: need.everyTime };
+          finish(
+            card,
+            signal.aborted
+              ? { text: 'Not run: the user stopped the turn.', images: [], isError: true }
+              : { text: 'The user declined this action.', images: [], isError: true }
+          );
+          continue;
+        }
+        card.approval = { state: 'allowed', destructive: need.destructive, everyTime: need.everyTime };
+      }
+      try {
+        finish(card, await deps.runTool(call, signal));
+      } catch (e) {
+        const text = isAbort(e, signal) ? 'Stopped by the user.' : errorText(e);
+        finish(card, { text, images: [], isError: true });
+      }
+    }
+    if (signal.aborted) {
+      history.push({ role: 'notice', text: 'Stopped.' });
+      return 'stopped';
+    }
+  }
+  history.push({
+    role: 'notice',
+    text: `Paused after ${maxSteps} steps. Say "continue" to let the assistant carry on.`
+  });
+  return 'capped';
+}
+
+function finish(card: Tool, run: ToolRun) {
+  card.text = run.text;
+  card.images = run.images;
+  card.isError = run.isError;
+  if (run.panel) card.panel = run.panel;
+  card.pending = false;
+}

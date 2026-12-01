@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vitest';
+import { ApprovalPolicy } from '../src/lib/chat/approvals';
+
+const tools: Record<string, { name: string; annotations?: Record<string, boolean>; inputSchema?: unknown }> = {
+  ps_get_preview: { name: 'ps_get_preview', annotations: { readOnlyHint: true } },
+  ps_set_layer: { name: 'ps_set_layer', annotations: { readOnlyHint: false } },
+  ps_delete_layer: { name: 'ps_delete_layer', annotations: { destructiveHint: true } },
+  ps_open_document: { name: 'ps_open_document', annotations: {}, inputSchema: { type: 'object', properties: { file_path: { type: 'string' } } } },
+  ps_transform_canvas: { name: 'ps_transform_canvas', annotations: {} }
+};
+const policy = () => new ApprovalPolicy((n) => tools[n] as never);
+const call = (name: string, id = name + '-1') => ({ id, name, args: {} });
+const live = () => new AbortController().signal;
+
+describe('ApprovalPolicy', () => {
+  it('lets a read-only tool run and asks for a write', () => {
+    const p = policy();
+    expect(p.needs(call('ps_get_preview'))).toBeNull();
+    expect(p.needs(call('ps_set_layer'))).toEqual({ destructive: false, everyTime: false });
+  });
+
+  it('allow for this chat covers a plain write from then on', async () => {
+    const p = policy();
+    const c = call('ps_set_layer');
+    const answer = p.ask(c, live());
+    p.decide(c.id, c.name, 'allow-chat');
+    expect(await answer).toBe(true);
+    expect(p.needs(call('ps_set_layer', 'again'))).toBeNull();
+  });
+
+  it('plain allow answers yes without remembering it', async () => {
+    const p = policy();
+    const c = call('ps_set_layer');
+    const answer = p.ask(c, live());
+    p.decide(c.id, c.name, 'allow');
+    expect(await answer).toBe(true);
+    expect(p.needs(call('ps_set_layer', 'again'))).not.toBeNull();
+  });
+
+  it.each(['ps_delete_layer', 'ps_open_document', 'ps_transform_canvas'])('%s is asked every time, even after allow for this chat', async (name) => {
+    const p = policy();
+    const c = call(name);
+    const answer = p.ask(c, live());
+    p.decide(c.id, c.name, 'allow-chat');
+    expect(await answer).toBe(true);
+    expect(p.needs(call(name, 'again'))?.everyTime).toBe(true);
+  });
+
+  it('a denied tool is never allowed for the chat and always asks', async () => {
+    const p = policy();
+    expect(p.needs(call('ps_execute_script'))).not.toBeNull();
+    const c = call('ps_execute_script');
+    const answer = p.ask(c, live());
+    p.decide(c.id, c.name, 'allow-chat');
+    await answer;
+    expect(p.needs(call('ps_execute_script', 'again'))?.everyTime).toBe(true);
+  });
+
+  it('deny answers no', async () => {
+    const p = policy();
+    const c = call('ps_set_layer');
+    const answer = p.ask(c, live());
+    p.decide(c.id, c.name, 'deny');
+    expect(await answer).toBe(false);
+  });
+
+  it('stopping the turn denies the open question', async () => {
+    const p = policy();
+    const abort = new AbortController();
+    const answer = p.ask(call('ps_set_layer'), abort.signal);
+    abort.abort();
+    expect(await answer).toBe(false);
+  });
+
+  it('a question asked after the turn was stopped is answered no at once', async () => {
+    const p = policy();
+    const abort = new AbortController();
+    abort.abort();
+    expect(await p.ask(call('ps_set_layer'), abort.signal)).toBe(false);
+  });
+
+  it('clear answers everything pending no and forgets the allowed tools', async () => {
+    const p = policy();
+    const first = call('ps_set_layer');
+    const a = p.ask(first, live());
+    p.decide(first.id, first.name, 'allow-chat');
+    await a;
+    const second = call('ps_set_layer', 'second');
+    const b = p.ask(second, live());
+    const third = call('ps_open_document', 'third');
+    const c = p.ask(third, live());
+    p.clear();
+    expect(await b).toBe(false);
+    expect(await c).toBe(false);
+    expect(p.needs(call('ps_set_layer', 'fresh'))).not.toBeNull();
+  });
+
+  it('an answer for a call nobody asked about does nothing', () => {
+    const p = policy();
+    p.decide('nope', 'ps_set_layer', 'allow-chat');
+    expect(p.needs(call('ps_set_layer'))).not.toBeNull();
+  });
+
+  it('asking again for the same call id answers the first one no', async () => {
+    const p = policy();
+    const c = call('ps_set_layer');
+    const first = p.ask(c, live());
+    const second = p.ask(c, live());
+    expect(await first).toBe(false);
+    p.decide(c.id, c.name, 'allow');
+    expect(await second).toBe(true);
+  });
+});
+
+describe('a call that carries a file path', () => {
+  const adjust = { name: 'ps_add_adjustment_layer', annotations: { readOnlyHint: false }, inputSchema: { type: 'object', properties: { type: {}, cl_lut_name: {} } } };
+  const p = () => new ApprovalPolicy(() => adjust as never);
+  const plain = { id: 'a1', name: 'ps_add_adjustment_layer', args: { type: 'brightness_contrast' } };
+  const lut = { id: 'a2', name: 'ps_add_adjustment_layer', args: { type: 'color_lookup', cl_lut_name: 'C:/luts/x.cube' } };
+
+  it('everyday adjustments can still be allowed for the chat', async () => {
+    const policy = p();
+    const a = policy.ask(plain, live());
+    policy.decide(plain.id, plain.name, 'allow-chat');
+    await a;
+    expect(policy.needs({ ...plain, id: 'a3' })).toBeNull();
+  });
+
+  it('a call with a LUT path always asks, even after allow for this chat', async () => {
+    const policy = p();
+    const a = policy.ask(plain, live());
+    policy.decide(plain.id, plain.name, 'allow-chat');
+    await a;
+    expect(policy.needs(lut)?.everyTime).toBe(true);
+    const b = policy.ask(lut, live());
+    policy.decide(lut.id, lut.name, 'allow-chat');
+    await b;
+    expect(policy.needs({ ...lut, id: 'a4' })?.everyTime).toBe(true);
+  });
+});

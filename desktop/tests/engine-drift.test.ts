@@ -1,0 +1,114 @@
+// Checks the app's hand-kept lists against the engine's own source: tool names, argument names, the automation group.
+import { readFileSync, readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { DESCRIBED_ARGS } from '../src/lib/chat/describe';
+import { FOCUSED_GIMP, FOCUSED_PS, isChatDenied, PATH_ARGS } from '../src/lib/chat/tools';
+import { FACET_TITLES, SAVE_KEYS, WORD_TITLES } from '../src/lib/mindsets';
+import { TOOL_GROUPS } from '../../src/core/tool-groups';
+import { TOOL_TIERS } from '../../src/core/tool-tiers';
+
+const root = resolve(__dirname, '../..');
+/** Tools an optional engine module provides; the public source has no definition of them. */
+const PRO_ONLY = new Set(['ps_plan_edit', 'ps_my_mindset', 'ps_mark_up', 'gimp_plan_edit', 'gimp_my_mindset']);
+
+type Schema = { properties?: Record<string, unknown> };
+async function ceSchemas(): Promise<Map<string, Schema>> {
+  // A computed path keeps the type checker out of the engine's tool sources.
+  const { ceFactories } = (await import(/* @vite-ignore */ resolve(root, 'src/modules/ce/index.ts'))) as {
+    ceFactories: ((c: never, s: never) => { tool: { name: string; inputSchema: unknown } }[])[];
+  };
+  const out = new Map<string, Schema>();
+  for (const f of ceFactories) {
+    for (const d of f({} as never, {} as never)) out.set(d.tool.name, d.tool.inputSchema as Schema);
+  }
+  return out;
+}
+
+function sourceFiles(dir: string, pattern: RegExp, skip?: RegExp): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = resolve(dir, e.name);
+    if (e.isDirectory()) out.push(...sourceFiles(p, pattern, skip));
+    else if (pattern.test(e.name) && !(skip && skip.test(e.name))) out.push(p);
+  }
+  return out;
+}
+
+describe('the focused tool lists', () => {
+  const known = (n: string) => n in TOOL_TIERS || PRO_ONLY.has(n);
+  it.each([...FOCUSED_PS, ...FOCUSED_GIMP])('%s is a tool the engine has', (name) => {
+    expect(known(name)).toBe(true);
+  });
+
+});
+
+describe('plain-words card arguments', () => {
+  const described = Object.entries(DESCRIBED_ARGS);
+
+  it('lists every argument describe.ts reads', () => {
+    const src = readFileSync(resolve(__dirname, '../src/lib/chat/describe.ts'), 'utf8');
+    const read = new Set([...src.matchAll(/args\.(\w+)/g)].map((m) => m[1]));
+    const listed = new Set(described.flatMap(([, a]) => a));
+    for (const a of read) expect(listed.has(a), `argument "${a}" is read but not listed`).toBe(true);
+  });
+
+  it('every listed argument is one the engine tool takes', async () => {
+    const schemas = await ceSchemas();
+    let checked = 0;
+    for (const [base, args] of described) {
+      const schema = schemas.get(`ps_${base}`);
+      if (!schema) continue; // a tool from an optional module, or a GIMP-only name
+      checked++;
+      for (const a of args) expect(Object.keys(schema.properties ?? {}), `ps_${base} has no "${a}"`).toContain(a);
+    }
+    expect(checked).toBeGreaterThan(8);
+  });
+});
+
+describe('the chat deny-list', () => {
+  const automation = Object.entries(TOOL_GROUPS)
+    .filter(([, g]) => g === 'automation')
+    .map(([n]) => n);
+
+  it('denies every tool in the engine automation group', () => {
+    expect(automation.length).toBeGreaterThan(4);
+    for (const n of automation) expect(isChatDenied(n), `${n} is not denied`).toBe(true);
+  });
+});
+
+describe('the mindset answer keys', () => {
+  it('the labels cover exactly the answer keys the fallback list has', () => {
+    const labelled = [...FACET_TITLES, ...WORD_TITLES].map(([k]) => k).sort();
+    expect([...SAVE_KEYS].sort()).toEqual(labelled);
+  });
+});
+
+describe('the app command list', () => {
+  it('every command the windows invoke is in APP_COMMANDS', () => {
+    const rust = readFileSync(resolve(__dirname, '../src-tauri/build.rs'), 'utf8');
+    const m = rust.match(/APP_COMMANDS[^=]*=\s*&\[([\s\S]*?)\];/);
+    expect(m, 'APP_COMMANDS not found').not.toBeNull();
+    const allowed = new Set([...m![1].matchAll(/"(\w+)"/g)].map((x) => x[1]));
+    const used = new Set<string>();
+    // `invoke(...)` directly, and `call(...)` where a function takes invoke as a parameter (connect.ts).
+    const call = /\b(?:invoke|call)(?:<[^>]*>)?\(\s*['"]([a-z]+(?:_[a-z]+)+)['"]/g;
+    for (const f of sourceFiles(resolve(__dirname, '../src'), /\.(ts|svelte)$/)) {
+      for (const x of readFileSync(f, 'utf8').matchAll(call)) used.add(x[1]);
+    }
+    expect(used.size).toBeGreaterThan(10);
+    for (const n of used) expect(allowed.has(n), `invoke('${n}') is not in APP_COMMANDS`).toBe(true);
+  });
+});
+
+describe('file path arguments', () => {
+  it('every field the engine checks as a local path is one the chat treats as a path', () => {
+    const fields = new Set<string>();
+    const check = /(?:requireLocal(?:Image)?Path|checkOutputPath|localPathProblem)\(\s*['"](\w+)['"]/g;
+    for (const f of sourceFiles(resolve(root, 'src'), /\.ts$/, /\.test\.ts$/)) {
+      for (const m of readFileSync(f, 'utf8').matchAll(check)) fields.add(m[1]);
+    }
+    expect(fields.size).toBeGreaterThan(3);
+    for (const f of fields) expect(PATH_ARGS, `the engine checks "${f}" as a local path`).toContain(f);
+  });
+});
