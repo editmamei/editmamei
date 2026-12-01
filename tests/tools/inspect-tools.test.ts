@@ -87,6 +87,141 @@ describe('createInspectTools', () => {
     expect(structured.is_smart_object).toBeDefined();
   });
 
+  // ---- what: fonts ----
+
+  it("what='fonts' with no filter dispatches listFonts and lists the families", async () => {
+    conn = makeConnection({
+      result: { total_fonts: 3, family_count: 2, families: ['Arial', 'Montserrat'] },
+    });
+    snippetClient = makeSnippetClient();
+    const tools = createInspectTools(conn.asConnection(), snippetClient);
+    const result = await callTool(tools, 'ps_inspect', { what: 'fonts' });
+    expect(snippetClient.lastBuild()).toMatchObject({ name: 'listFonts', params: { filter: '' } });
+    const text = (result.content[0] as { text: string }).text;
+    expect(text).toContain('2 font families installed (3 fonts): Arial, Montserrat');
+    expect(result.isError).toBeFalsy();
+  });
+
+  it("what='fonts' with a filter passes it trimmed and names each match's PostScript name", async () => {
+    conn = makeConnection({
+      result: {
+        total_fonts: 900,
+        matched: 1,
+        family_count: 1,
+        families: ['Montserrat'],
+        fonts: [
+          { family: 'Montserrat', style: 'ExtraBold', postscript_name: 'Montserrat-ExtraBold' },
+        ],
+        truncated: false,
+      },
+    });
+    snippetClient = makeSnippetClient();
+    const tools = createInspectTools(conn.asConnection(), snippetClient);
+    const result = await callTool(tools, 'ps_inspect', { what: 'fonts', filter: '  extra bold ' });
+    expect(snippetClient.lastBuild()).toMatchObject({
+      name: 'listFonts',
+      params: { filter: 'extra bold' },
+    });
+    const text = (result.content[0] as { text: string }).text;
+    expect(text).toContain('Montserrat ExtraBold = Montserrat-ExtraBold');
+    const structured = (result as { structuredContent: Record<string, unknown> }).structuredContent;
+    expect(structured.filter).toBe('extra bold');
+    expect(structured.fonts).toHaveLength(1);
+  });
+
+  it("what='fonts' says when nothing matches, and when the list is cut short", async () => {
+    conn = makeConnection({
+      result: {
+        total_fonts: 900,
+        matched: 0,
+        family_count: 0,
+        families: [],
+        fonts: [],
+        truncated: false,
+      },
+    });
+    snippetClient = makeSnippetClient();
+    let tools = createInspectTools(conn.asConnection(), snippetClient);
+    let text = (
+      (await callTool(tools, 'ps_inspect', { what: 'fonts', filter: 'Helvetica' })).content[0] as {
+        text: string;
+      }
+    ).text;
+    expect(text).toContain('No installed font matches "Helvetica"');
+
+    conn = makeConnection({
+      result: {
+        total_fonts: 900,
+        matched: 250,
+        family_count: 40,
+        families: ['Acumin Pro'],
+        fonts: [{ family: 'Acumin Pro', style: 'Bold', postscript_name: 'AcuminPro-Bold' }],
+        truncated: true,
+      },
+    });
+    tools = createInspectTools(conn.asConnection(), snippetClient);
+    text = (
+      (await callTool(tools, 'ps_inspect', { what: 'fonts', filter: 'pro' })).content[0] as {
+        text: string;
+      }
+    ).text;
+    expect(text).toContain('250 installed font(s) match "pro"');
+    expect(text).toContain('narrow the filter');
+  });
+
+  it("what='fonts' sorts families and styles by name, ignoring case (the snippet returns them unsorted)", async () => {
+    conn = makeConnection({
+      result: {
+        total_fonts: 4,
+        matched: 3,
+        family_count: 2,
+        families: ['bodoni', 'AWConqueror', 'Arial'],
+        fonts: [
+          { family: 'Arial', style: 'Narrow', postscript_name: 'ArialNarrow' },
+          { family: 'AWConqueror', style: 'Carved', postscript_name: 'AWConquerorStd-Carved' },
+          { family: 'Arial', style: 'Black', postscript_name: 'Arial-Black' },
+        ],
+        truncated: false,
+      },
+    });
+    snippetClient = makeSnippetClient();
+    const tools = createInspectTools(conn.asConnection(), snippetClient);
+    const result = await callTool(tools, 'ps_inspect', { what: 'fonts', filter: 'a' });
+    const structured = (result as { structuredContent: Record<string, unknown> }).structuredContent;
+    expect(structured.families).toEqual(['Arial', 'AWConqueror', 'bodoni']);
+    expect(
+      (structured.fonts as Array<{ postscript_name: string }>).map((f) => f.postscript_name)
+    ).toEqual(['Arial-Black', 'ArialNarrow', 'AWConquerorStd-Carved']);
+  });
+
+  it("what='fonts' treats a filter of only spaces and punctuation as no filter", async () => {
+    conn = makeConnection({ result: { total_fonts: 1, family_count: 1, families: ['Arial'] } });
+    snippetClient = makeSnippetClient();
+    const tools = createInspectTools(conn.asConnection(), snippetClient);
+    const result = await callTool(tools, 'ps_inspect', { what: 'fonts', filter: ' -- ' });
+    expect(snippetClient.lastBuild()).toMatchObject({ name: 'listFonts', params: { filter: '' } });
+    expect((result.content[0] as { text: string }).text).toContain('1 font families installed');
+  });
+
+  it("what='fonts' lists at most 400 families and says so", async () => {
+    const families = Array.from({ length: 450 }, (_, i) => `Family ${String(i).padStart(3, '0')}`);
+    conn = makeConnection({ result: { total_fonts: 900, family_count: 450, families } });
+    snippetClient = makeSnippetClient();
+    const tools = createInspectTools(conn.asConnection(), snippetClient);
+    const result = await callTool(tools, 'ps_inspect', { what: 'fonts' });
+    const structured = (result as { structuredContent: Record<string, unknown> }).structuredContent;
+    expect(structured.families).toHaveLength(400);
+    expect(structured.families_truncated).toBe(true);
+    expect(structured.family_count).toBe(450);
+    expect((result.content[0] as { text: string }).text).toContain('Showing the first 400');
+  });
+
+  it("what='fonts' rejects a filter that is not a string", async () => {
+    const tools = createInspectTools(conn.asConnection(), snippetClient);
+    const result = await callTool(tools, 'ps_inspect', { what: 'fonts', filter: 7 });
+    expect(result.isError).toBe(true);
+  });
+
   // ---- what: metadata (former get_metadata coverage) ----
 
   it("what='metadata' default (no sections) dispatches getMetadata with document+iptc", async () => {

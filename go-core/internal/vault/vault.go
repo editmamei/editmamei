@@ -100,6 +100,7 @@ const (
 	SetTextClr  = "tx3" // setTextColor
 	SetTextAlgn = "tx4" // setTextAlignment
 	UpdateText  = "tx5" // updateTextContent
+	ListFonts   = "tx6" // listFonts
 
 	// selection family
 	SelRect    = "s1"  // selectRectangle
