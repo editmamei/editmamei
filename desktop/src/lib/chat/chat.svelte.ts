@@ -6,6 +6,7 @@ import {
   anthropicProvider,
   tauriAnthropicIO
 } from './anthropic';
+import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { runTurn, type ToolRun } from './loop';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
 import { systemPrompt } from './prompt';
@@ -43,6 +44,8 @@ class ChatStore {
   /** Approval cards for calls a panel made (the model's own calls show their card in the conversation). */
   panelCards = $state<ToolCard[]>([]);
   private abort: AbortController | null = null;
+  /** Prompt size and shortening state of this chat (local models only). */
+  private budget: ContextBudget | null = null;
   /** Tool names the user allowed for the rest of this chat (writes that are not destructive, open-world or path-taking). */
   private allowedForChat = new Set<string>();
   private resolvers = new Map<string, (ok: boolean) => void>();
@@ -150,11 +153,14 @@ class ChatStore {
     if (aiSettings.provider === 'anthropic') {
       return anthropicProvider(tauriAnthropicIO(), aiSettings.anthropicModel);
     }
+    if (!this.budget || this.budget.numCtx !== aiSettings.numCtx) this.budget = new ContextBudget(aiSettings.numCtx);
     return ollamaProvider(tauriOllamaIO(aiSettings.ollamaUrl), {
       model: aiSettings.ollamaModel,
       numCtx: aiSettings.numCtx,
       vision: this.vision,
-      thinking: this.thinking
+      thinking: this.thinking,
+      budget: this.budget,
+      onCompacted: () => this.messages.splice(Math.max(this.messages.length - 1, 0), 0, { role: 'notice', text: COMPACT_NOTICE })
     });
   }
 
@@ -250,6 +256,7 @@ class ChatStore {
             canSeeImages: provider.sendsImages,
             editor: engine.hasTool('ps_ping') ? 'Photoshop' : 'GIMP'
           }),
+          thinkingModel: !hosted && this.thinking,
           runTool: (c, s) => this.runTool(c, s),
           needsApproval: (c) => this.needsApproval(c),
           approve: (c, s) => this.approve(c, s)
@@ -315,6 +322,7 @@ class ChatStore {
     this.queued = [];
     this.panelContext = null;
     this.allowedForChat.clear();
+    this.budget = null;
     for (const r of this.resolvers.values()) r(false);
     this.resolvers.clear();
     this.panelCards = [];

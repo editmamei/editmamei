@@ -8,11 +8,11 @@
   import CopyLine from '../lib/chat/CopyLine.svelte';
   import { aiSettings, saveAiSettings } from '../lib/chat/settings.svelte';
   import { engine } from '../lib/engine.svelte';
-  import { engineErrorSentence, LOCAL_MODEL_WAIT_NOTE, thinkingText } from '../lib/guidance';
+  import { engineErrorSentence, LOCAL_MODEL_WAIT_NOTE, RECOMMENDED_MODEL, THINKING_MODEL_HINT, thinkingText } from '../lib/guidance';
   import { nav } from '../lib/nav.svelte';
 
   /** A model that can look at photos and call tools, and worked in our tests. */
-  const RECOMMENDED_PULL = 'ollama pull qwen3-vl:4b';
+  const RECOMMENDED_PULL = `ollama pull ${RECOMMENDED_MODEL}`;
   const OLLAMA_DOWNLOAD = 'https://ollama.com/download';
 
   let draft = $state('');
@@ -150,6 +150,9 @@
       </button>
     </div>
   </header>
+  {#if aiSettings.provider === 'ollama' && chat.thinking && !chat.ollamaError}
+    <p class="border-b border-prompt-border bg-sage px-6 py-2 text-xs text-brand" data-testid="chat-thinking-hint">{THINKING_MODEL_HINT}</p>
+  {/if}
 
   <div bind:this={list} class="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4" data-testid="chat-messages">
     {#if !chat.messages.length}

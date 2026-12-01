@@ -2,6 +2,7 @@
 import { CancelledError, type ChatMsg, type PanelRef, type Provider, type ToolCall, type ToolSpec } from './types';
 import type { Outcome } from './results';
 import { isChatDenied, type ApprovalNeed } from './tools';
+import { lengthStopSentence } from '../guidance';
 
 export const DEFAULT_MAX_STEPS = 12;
 
@@ -20,6 +21,8 @@ export interface TurnDeps {
   /** Asks the user; resolves true to run the call. Must resolve false when the signal aborts. */
   approve?: (call: ToolCall, signal: AbortSignal) => Promise<boolean>;
   maxSteps?: number;
+  /** The model thinks before it answers (names a faster alternative when a reply runs out of room). */
+  thinkingModel?: boolean;
 }
 
 export type TurnEnd = 'done' | 'capped' | 'stopped' | 'error';
@@ -71,7 +74,7 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
       if (!reply.text.trim()) {
         msg.error =
           reply.stopReason === 'length'
-            ? 'The model ran out of room before it answered (its hidden thinking can use a lot of it). Start a new chat, or raise the context size in Settings → AI models.'
+            ? lengthStopSentence(deps.thinkingModel === true)
             : 'The model finished without an answer. Try asking again, or in other words.';
       }
       return 'done';

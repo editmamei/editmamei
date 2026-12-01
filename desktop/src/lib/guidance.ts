@@ -153,6 +153,19 @@ export function thinkingText(seconds: number): string {
 
 export const LOCAL_MODEL_WAIT_NOTE = 'Local models can take a few minutes, especially the first reply.';
 
+/** The model Ollama is suggested to pull: vision and tools, no thinking. */
+export const RECOMMENDED_MODEL = 'qwen3-vl:4b-instruct';
+
+/** Shown in the chat header when the selected Ollama model thinks before it answers. */
+export const THINKING_MODEL_HINT = `This model thinks before it answers, which is slow on most computers and can use up its memory. A model without thinking, such as ${RECOMMENDED_MODEL}, answers faster.`;
+
+/** The error for a reply that stopped at the model's limit. A thinking model also gets the alternative named. */
+export function lengthStopSentence(thinkingModel: boolean): string {
+  const base =
+    'The model ran out of room before it answered (its hidden thinking can use a lot of it). Start a new chat, or raise the context size in Settings → AI models.';
+  return thinkingModel ? `${base} A model without thinking, such as ${RECOMMENDED_MODEL}, answers faster.` : base;
+}
+
 /** Where the app keeps secrets, in the person's own platform's words. */
 export function keychainName(userAgent: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): string {
   return /windows/i.test(userAgent) ? 'Windows Credential Manager' : 'your system keychain';

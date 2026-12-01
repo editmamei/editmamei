@@ -1,6 +1,7 @@
 // Ollama provider: message conversion, stream parsing, and the Tauri-backed transport.
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import type { ContextBudget } from './compact';
 import {
   CancelledError,
   type ChatMsg,
@@ -28,6 +29,10 @@ export interface OllamaOptions {
   vision: boolean;
   /** The model reports `thinking`: it is asked not to (faster, and the thoughts are not shown). */
   thinking: boolean;
+  /** Shortens what is sent when the prompt nears the context size; kept for the whole chat. */
+  budget?: ContextBudget;
+  /** Called once, when the budget first shortens the conversation. */
+  onCompacted?: () => void;
 }
 
 type OllamaMessage = {
@@ -112,6 +117,8 @@ export class OllamaStreamParser {
   toolCalls: ToolCall[] = [];
   done = false;
   stopReason: 'length' | undefined = undefined;
+  /** The size of the prompt Ollama read, from the final line. */
+  promptTokens: number | undefined = undefined;
 
   constructor(private onText: (delta: string) => void) {}
 
@@ -140,10 +147,11 @@ export class OllamaStreamParser {
         }
       }
       if (typeof args !== 'object' || args === null || Array.isArray(args)) args = {};
-      this.toolCalls.push({ id: `call_${this.toolCalls.length + 1}`, name, args });
+      this.toolCalls.push({ id: crypto.randomUUID(), name, args });
     }
     if (v.done === true) {
       this.done = true;
+      if (typeof v.prompt_eval_count === 'number') this.promptTokens = v.prompt_eval_count;
       if (v.done_reason === 'length') this.stopReason = 'length';
     }
   }
@@ -155,14 +163,21 @@ export function ollamaProvider(io: OllamaIO, opts: OllamaOptions): Provider {
     sendsImages: opts.vision,
     async complete(req: ProviderRequest): Promise<ProviderReply> {
       const parser = new OllamaStreamParser(req.onText);
+      let sent = req.messages;
+      if (opts.budget) {
+        const prepared = opts.budget.prepare(req.system, req.messages, JSON.stringify(req.tools).length);
+        sent = prepared.messages;
+        if (prepared.started) opts.onCompacted?.();
+      }
       const body = {
         model: opts.model,
-        messages: toOllamaMessages(req.system, req.messages, opts.vision),
+        messages: toOllamaMessages(req.system, sent, opts.vision),
         ...(req.tools.length ? { tools: toOllamaTools(req.tools) } : {}),
         options: { num_ctx: opts.numCtx },
         ...(opts.thinking ? { think: false } : {})
       };
       await io.chat(crypto.randomUUID(), body, (l) => parser.push(l), req.signal);
+      opts.budget?.record(parser.promptTokens);
       return { text: parser.text, toolCalls: parser.toolCalls, ...(parser.stopReason ? { stopReason: parser.stopReason } : {}) };
     }
   };
