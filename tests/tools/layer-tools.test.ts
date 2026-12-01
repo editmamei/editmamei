@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createLayerTools } from '@editmamei/tools/layer-tools.ts';
 import { makeConnection, FakePhotoshopConnection } from '../fixtures/fake-connection.ts';
-import { assertToolShape, callTool } from '../fixtures/tool-helpers.ts';
+import { assertToolShape, callTool, textOf } from '../fixtures/tool-helpers.ts';
 import { makeSnippetClient, FakeSnippetClient } from '../fixtures/fake-snippet-client.ts';
 
 describe('createLayerTools', () => {
@@ -161,6 +161,32 @@ describe('createLayerTools', () => {
     const build = snippetClient.lastBuild();
     expect(build.name).toBe('deleteLayer');
     expect(build.params.name).toBeUndefined();
+  });
+
+  it('delete_layer takes layer_name and layerName as the name, never the active layer', async () => {
+    const tools = createLayerTools(conn.asConnection(), snippetClient);
+    await callTool(tools, 'ps_delete_layer', { layer_name: 'Dead Curves 1' });
+    expect(snippetClient.lastBuild().params.name).toBe('Dead Curves 1');
+    await callTool(tools, 'ps_delete_layer', { layerName: 'Dead Curves 2' });
+    expect(snippetClient.lastBuild().params.name).toBe('Dead Curves 2');
+  });
+
+  it('delete_layer refuses any other key or an empty name, and builds nothing', async () => {
+    const tools = createLayerTools(conn.asConnection(), snippetClient);
+    snippetClient.reset();
+    for (const args of [
+      { layer: 'Curves 1' },
+      { layer_id: 12 },
+      { target: 'Curves 1' },
+      { layer_name: 12 },
+      { name: '' },
+      { layerName: '  ' },
+    ]) {
+      const result = await callTool(tools, 'ps_delete_layer', args);
+      expect(result.isError, JSON.stringify(args)).toBe(true);
+      expect(textOf(result)).toMatch(/Nothing was deleted|must be/);
+    }
+    expect(snippetClient.allBuilds()).toEqual([]);
   });
 
   it('delete_layer with a name passes the name param', async () => {
