@@ -661,23 +661,29 @@ describe('gimp_export schema matches the bridge export options exactly', () => {
 
   it('previews, compare images and mask renders are written as sRGB: only op_export passes a color_profile', () => {
     expect(OPS_PY).toMatch(
-      /def _export_stripped\(dup, path, options=None, color_profile='srgb'\):/
+      /def _export_stripped\(dup, path, options=None, color_profile='srgb', embed_srgb=False\):/
     );
     const calls = [...OPS_PY.matchAll(/(?<!def )_export_stripped\(([^)]*)\)/g)].map((m) => m[1]);
     expect(calls.length).toBeGreaterThan(5);
     const withProfile = calls.filter((a) => a.split(',').length > 2);
-    expect(withProfile).toEqual(['dup, path, args, color_profile']);
+    expect(withProfile).toEqual(["dup, path, args, color_profile, color_profile == 'srgb'"]);
   });
 
   it('flat exports set include-color-profile explicitly (GIMP defaults it to False)', () => {
     expect(OPS_PY).toMatch(
-      /embedded = not _has_builtin_profile\(dup\)\n\s+cfg\.set_property\('include-color-profile', embedded\)/
+      /embedded = embed_srgb or not _has_builtin_profile\(dup\)\n[\s\S]*?cfg\.set_property\('include-color-profile', embedded\)/
     );
   });
 
-  it('a layered PSD drops its ICC resource only when the image is in the built-in sRGB', () => {
+  it("an export that names color_profile 'srgb' attaches and embeds the sRGB profile", () => {
     expect(OPS_PY).toMatch(
-      /embedded = not _has_builtin_profile\(dup\)\n\s+if not embedded:\n\s+_drop_psd_resource\(path, lib\.PSD_ICC_RESOURCE\)/
+      /if embed_srgb and _has_builtin_profile\(dup\):\n[^\n]*\n\s+dup\.set_color_profile\(_builtin_profile_for\(dup\)\)/
+    );
+  });
+
+  it('a layered PSD drops its ICC resource only when the image is in the built-in sRGB and sRGB was not named', () => {
+    expect(OPS_PY).toMatch(
+      /embedded = options\.get\('color_profile'\) == 'srgb' or not _has_builtin_profile\(dup\)\n\s+if not embedded:\n\s+_drop_psd_resource\(path, lib\.PSD_ICC_RESOURCE\)/
     );
   });
 

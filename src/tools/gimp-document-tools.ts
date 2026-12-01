@@ -238,8 +238,9 @@ const exportSchema: JsonSchemaObject = {
       description:
         "'keep' writes the image in its own color space with that profile embedded, so a " +
         "phone's Display P3 photo keeps its full color. 'srgb' converts to sRGB first, the " +
-        "safest choice for viewers that ignore profiles; 'adobe-rgb' converts to Adobe RGB " +
-        '(RGB images only). Plain sRGB is written with no profile, which viewers assume.',
+        'safest choice for viewers that ignore profiles, and the file carries an sRGB profile; ' +
+        "'adobe-rgb' converts to Adobe RGB (RGB images only). With 'keep', plain sRGB is " +
+        'written with no profile, which viewers assume.',
     },
   },
   required: ['image', 'file_path'],
