@@ -140,6 +140,9 @@ export interface PersistedSessionState {
   recipe_calls?: number;
   module_update?: 'none' | 'updated' | 'failed';
   action_sets?: number;
+  /** Plain strings here: read back off disk, they are checked before they are sent. */
+  client?: string;
+  channel?: string;
 }
 
 function baseDir(opts: OutboxOptions): string {
