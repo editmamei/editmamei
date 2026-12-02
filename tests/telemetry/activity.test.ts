@@ -283,6 +283,11 @@ describe('mapClientName', () => {
     expect(mapClientName('claudecode')).toBe('claude_code');
   });
 
+  it("maps the Editmamei Desktop app's own chat", () => {
+    expect(mapClientName('editmamei-desktop')).toBe('editmamei_desktop');
+    expect(mapClientName('Editmamei_Desktop')).toBe('editmamei_desktop');
+  });
+
   it('falls back generic claude names to claude_desktop', () => {
     expect(mapClientName('Claude Desktop')).toBe('claude_desktop');
     expect(mapClientName('CLAUDE')).toBe('claude_desktop');
@@ -414,6 +419,7 @@ describe('mapClientName', () => {
       'jan',
       'lobehub',
       'chatgpt',
+      'editmamei_desktop',
       'other',
     ]);
   });

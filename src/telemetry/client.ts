@@ -32,10 +32,13 @@ import {
   READ_ONLY_TOOLS,
   KEPT_WORK_TOOLS,
   RECIPE_TOOLS,
+  CLIENTS,
+  mapClientName,
   nodeMajor,
   archToken,
   osMajor,
   boundMajor,
+  type ClientToken,
 } from './activity.js';
 import type { FeatureName } from './feature-details.js';
 import {
@@ -127,7 +130,7 @@ export interface TelemetryClientOptions {
    * passes the real value so telemetry reflects the loaded module, not the build.
    */
   edition?: string;
-  /** Install channel ('npx' | 'npm_global' | 'npm_local' | 'mcpb' | 'plugin' | 'source' | 'dev'). Defaults to
+  /** Install channel (an `InstallChannel` from install-channel.ts). Defaults to
    *  `resolveInstallChannel()`. */
   channel?: string;
   /**
@@ -184,6 +187,8 @@ export class TelemetryClient {
    * pure-CE install), since `null` is itself a valid resolved value.
    */
   private resolvedModuleStatus: { value: ModuleStatusInfo | null } | null = null;
+  /** The client this session runs in, once its handshake completed (mapped, never the raw name). */
+  private sessionClient: ClientToken | null = null;
 
   private queue: TelemetryEvent[] = [];
   /** Feature counts since the last flush, rolled up into events only when one is sent. */
@@ -339,6 +344,7 @@ export class TelemetryClient {
     capRoots: boolean;
   }): void {
     if (!this.active || !this.settings.telemetry.usage) return;
+    this.sessionClient = mapClientName(info.clientName);
     this.enqueue(buildClientConnected(this.dims, info, this.now()));
   }
 
@@ -515,6 +521,8 @@ export class TelemetryClient {
     recipe_calls: number;
     module_update?: 'none' | 'updated' | 'failed';
     action_sets?: number;
+    client?: ClientToken;
+    channel: string;
   } {
     const duration = this.durationS();
     // module_update is sent ONLY for installs with a license record — a pure-CE install has
@@ -541,6 +549,8 @@ export class TelemetryClient {
       ...(this.installAssets.action_sets !== undefined
         ? { action_sets: this.installAssets.action_sets }
         : {}),
+      ...(this.sessionClient !== null ? { client: this.sessionClient } : {}),
+      channel: this.dims.channel,
     };
   }
 
@@ -918,7 +928,19 @@ function summaryFromState(s: PersistedSessionState): SessionSummaryEvent {
     ...(recipeCalls !== null ? { recipe_calls: recipeCalls } : {}),
     ...(s.module_update !== undefined ? { module_update: s.module_update } : {}),
     ...(actionSets !== null ? { action_sets: actionSets } : {}),
+    // Off disk, so checked like the counts above: a value the server would reject is omitted.
+    ...(isClientToken(s.client) ? { client: s.client } : {}),
+    ...(typeof s.channel === 'string' && CHANNEL_TOKEN.test(s.channel)
+      ? { channel: s.channel }
+      : {}),
   };
+}
+
+/** The telemetry server's channel shape. Keep the two identical. */
+const CHANNEL_TOKEN = /^[a-z0-9_-]{1,32}$/;
+
+function isClientToken(value: unknown): value is ClientToken {
+  return typeof value === 'string' && (CLIENTS as readonly string[]).includes(value);
 }
 
 function errMsg(err: unknown): string {

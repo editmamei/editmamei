@@ -1,7 +1,8 @@
 /**
  * Feature details: the names of the options a tool call used, read from values its own schema
- * declares. A value is recorded only when it exactly matches the schema's `enum`, so nothing a
- * user or assistant typed can get through, however the argument is spelled.
+ * declares. A value is recorded only when it exactly matches the schema's `enum`, or as a fixed
+ * stand-in (OWN_VALUE_STAND_INS) that replaces the typed value, so nothing a user or assistant
+ * typed can get through, however the argument is spelled.
  */
 
 import type { FeatureKind } from './events.js';
@@ -28,7 +29,19 @@ export function toFeatureToken(raw: string): string | null {
   return FEATURE_TOKEN_PATTERN.test(token) ? token : null;
 }
 
-/** The top-level string arguments whose value the tool's schema lists in an `enum`. */
+/**
+ * Arguments whose value is the person's own text, so it is never sent. Using one is recorded
+ * as a fixed stand-in instead: a mindset the person made counts as `mindset=custom`, beside the
+ * built-in mindsets the `mindset` enum already records by id.
+ */
+const OWN_VALUE_STAND_INS: Readonly<Record<string, { name: string; value: string }>> = {
+  my_mindset: { name: 'mindset', value: 'custom' },
+};
+
+/**
+ * The top-level string arguments whose value the tool's schema lists in an `enum`, plus a fixed
+ * stand-in for each argument in OWN_VALUE_STAND_INS the call used.
+ */
 export function optionValues(
   tool: string,
   inputSchema: unknown,
@@ -40,6 +53,13 @@ export function optionValues(
   for (const [name, spec] of Object.entries(properties as Record<string, unknown>)) {
     const value = args[name];
     if (typeof value !== 'string') continue;
+    const standIn = Object.hasOwn(OWN_VALUE_STAND_INS, name)
+      ? OWN_VALUE_STAND_INS[name]
+      : undefined;
+    if (standIn) {
+      if (value.trim() !== '') found.push({ kind: 'option', tool, ...standIn });
+      continue;
+    }
     const allowed = (spec as { enum?: unknown } | null | undefined)?.enum;
     if (!Array.isArray(allowed) || !allowed.includes(value)) continue;
     const nameToken = toFeatureToken(name);

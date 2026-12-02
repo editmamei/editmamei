@@ -526,6 +526,85 @@ describe('session_summary day attribution', () => {
   });
 });
 
+describe('session_summary client and channel', () => {
+  const connect = (c: TelemetryClient, clientName: string | undefined) =>
+    c.recordClientConnected({
+      clientName,
+      clientVersion: '1.0.0',
+      capSampling: false,
+      capElicitation: false,
+      capRoots: false,
+    });
+  const call: RecordedCall = {
+    tool: 'ps_crop_document',
+    success: true,
+    duration_ms: 1,
+    error_class: null,
+  };
+
+  it('carries the mapped client and the install channel', async () => {
+    const rec = recorder();
+    const { client: c, dir } = makeClientD(makeSettings(), rec, { channel: 'desktop' });
+    connect(c, 'editmamei-desktop');
+    c.recordCall(call);
+    await c.shutdown();
+    const summary = readOutbox({ dir }).find((e) => e.type === 'session_summary') as
+      { client?: string; channel?: string } | undefined;
+    expect(summary).toMatchObject({ client: 'editmamei_desktop', channel: 'desktop' });
+  });
+
+  it('omits client when no handshake completed, but still sends the channel', async () => {
+    const rec = recorder();
+    const { client: c, dir } = makeClientD(makeSettings(), rec, { channel: 'npx' });
+    c.recordCall(call);
+    await c.shutdown();
+    const summary = readOutbox({ dir }).find((e) => e.type === 'session_summary') as
+      Record<string, unknown> | undefined;
+    expect(summary).not.toHaveProperty('client');
+    expect(summary?.channel).toBe('npx');
+  });
+
+  it('a hard-killed session reconstructs the same client and channel', async () => {
+    const rec = recorder();
+    const { client: c, dir } = makeClientD(makeSettings(), rec, { channel: 'desktop' });
+    connect(c, 'claude-code');
+    c.recordCall(call);
+    // no shutdown: hard-killed
+    const rec2 = recorder();
+    const c2 = makeClient(makeSettings(), rec2, { outboxDir: dir });
+    await c2.flushOutboxOnStartup();
+    const summary = rec2.batches.flat().find((e) => e.type === 'session_summary') as
+      { client?: string; channel?: string } | undefined;
+    expect(summary).toMatchObject({ client: 'claude_code', channel: 'desktop' });
+  });
+
+  it('drops a client or channel from disk that the server would reject', async () => {
+    const dir = freshOutboxDir();
+    const state: PersistedSessionState = {
+      install_id: 'a'.repeat(32),
+      ts_bucket: '2026-06-15',
+      editmamei_version: '1.3.0',
+      edition: 'community',
+      platform: 'win32',
+      ps_version: 'unknown',
+      tool_call_count: 1,
+      distinct_tools: 1,
+      any_failures: false,
+      client: 'my-own-app',
+      channel: 'Not A Channel',
+    };
+    writeSessionStateSync(state, { dir });
+    const rec = recorder();
+    const c = makeClient(makeSettings(), rec, { outboxDir: dir });
+    await c.flushOutboxOnStartup();
+    const summary = rec.batches.flat().find((e) => e.type === 'session_summary') as
+      Record<string, unknown> | undefined;
+    expect(summary).toBeDefined();
+    expect(summary).not.toHaveProperty('client');
+    expect(summary).not.toHaveProperty('channel');
+  });
+});
+
 describe('session_summary accumulators', () => {
   it('computes duration_s from the first call to the last, floored to whole seconds', async () => {
     let cur = new Date('2026-06-15T12:00:00.000Z');
