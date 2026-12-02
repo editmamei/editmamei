@@ -64,7 +64,10 @@ class ChatStore {
   /** Prompt size and shortening state of this chat (local models only). */
   private budget: ContextBudget | null = null;
   /** Which calls ask the user, and what "Allow for this chat" covers. */
-  private policy = new ApprovalPolicy((name) => engine.tools.find((t) => t.name === name));
+  private policy = new ApprovalPolicy(
+    (name) => engine.tools.find((t) => t.name === name),
+    () => aiSettings.approvals
+  );
 
   /** A visible warning that does not stop the chat, or ''. */
   get warning(): string {
@@ -265,6 +268,13 @@ class ChatStore {
   /** The user's answer on an Allow / Deny card. */
   decide(callId: string, name: string, answer: Answer): void {
     this.policy.decide(callId, name, answer);
+  }
+
+  /** "Allow all from now on": tools stop asking (Settings > AI models can turn asking back on) and open questions are answered yes. */
+  allowAllTools(): void {
+    aiSettings.approvals = 'all';
+    saveAiSettings();
+    this.policy.allowAllPending();
   }
 
   private async runTool(call: ToolCall, signal: AbortSignal): Promise<ToolRun> {

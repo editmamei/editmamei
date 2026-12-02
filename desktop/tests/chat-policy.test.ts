@@ -138,3 +138,34 @@ describe('a call that carries a file path', () => {
     expect(policy.needs({ ...lut, id: 'a4' })?.everyTime).toBe(true);
   });
 });
+
+describe('allow all tools', () => {
+  it("runs every offered tool without asking in 'all' mode, and never a tool the chat isn't offered", () => {
+    const p = new ApprovalPolicy((n) => tools[n] as never, () => 'all');
+    for (const name of ['ps_set_layer', 'ps_delete_layer', 'ps_open_document', 'ps_transform_canvas']) {
+      expect(p.needs(call(name))).toBeNull();
+    }
+    expect(p.needs(call('ps_execute_script'))).toEqual({ destructive: true, everyTime: true });
+    expect(p.needs(call('ps_batch'))).toEqual({ destructive: true, everyTime: true });
+  });
+
+  it('switches with the setting and answers open questions yes', async () => {
+    let mode: 'all' | 'risky' = 'risky';
+    const p = new ApprovalPolicy((n) => tools[n] as never, () => mode);
+    expect(p.needs(call('ps_delete_layer'))).not.toBeNull();
+    const waiting = [p.ask(call('ps_delete_layer'), live()), p.ask(call('ps_set_layer'), live())];
+    mode = 'all';
+    p.allowAllPending();
+    expect(await Promise.all(waiting)).toEqual([true, true]);
+    expect(p.needs(call('ps_delete_layer'))).toBeNull();
+  });
+});
+
+describe('the approvals setting', () => {
+  it("defaults to 'all' and reads only the two known values", async () => {
+    const { parseSettings, DEFAULT_SETTINGS } = await import('../src/lib/chat/settings.svelte');
+    expect(DEFAULT_SETTINGS.approvals).toBe('all');
+    expect(parseSettings(JSON.stringify({ approvals: 'risky' })).approvals).toBe('risky');
+    expect(parseSettings(JSON.stringify({ approvals: 'never' })).approvals).toBe('all');
+  });
+});

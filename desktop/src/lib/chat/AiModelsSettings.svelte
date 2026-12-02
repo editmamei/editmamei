@@ -298,3 +298,40 @@
     {/if}
   </div>
 </section>
+
+<section class="mt-6 rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="ai-approvals">
+  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Tool calls in the chat</div>
+  <fieldset class="mt-3 flex flex-col gap-2 text-sm">
+    <legend class="sr-only">When the chat asks before running a tool</legend>
+    <label class="flex items-start gap-2">
+      <input
+        type="radio"
+        name="approvals"
+        value="all"
+        data-testid="ai-approvals-all"
+        bind:group={aiSettings.approvals}
+        onchange={() => saveAiSettings()}
+      />
+      <span><span class="font-semibold">Run every tool without asking</span> (the default)</span>
+    </label>
+    <label class="flex items-start gap-2">
+      <input
+        type="radio"
+        name="approvals"
+        value="risky"
+        data-testid="ai-approvals-risky"
+        bind:group={aiSettings.approvals}
+        onchange={() => saveAiSettings()}
+      />
+      <span>
+        <span class="font-semibold">Ask before tools that can discard work, reach the web or use a file</span>
+        <span class="block text-xs text-brand-light">
+          Useful if the chat reads text you don't trust, such as a web page or another person's file.
+        </span>
+      </span>
+    </label>
+  </fieldset>
+  <p class="mt-3 text-xs text-brand-light">
+    Scripts, recorded actions and batches are never available to the chat, whichever you choose.
+  </p>
+</section>

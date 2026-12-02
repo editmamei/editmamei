@@ -6,6 +6,8 @@ import type { ToolCall } from './types';
 
 export type Answer = 'allow' | 'allow-chat' | 'deny';
 type ToolLike = Partial<Pick<ToolInfo, 'name' | 'annotations' | 'inputSchema'>>;
+/** 'all': nothing asks. 'risky': calls that can discard work, reach the web or name a file ask. */
+export type ApprovalMode = 'all' | 'risky';
 
 export class ApprovalPolicy {
   /** Tool names the person allowed for the rest of this chat. */
@@ -14,11 +16,18 @@ export class ApprovalPolicy {
   /** The arguments of each open question, so "allow for this chat" is judged on the call that was asked about. */
   private asked = new Map<string, Record<string, unknown>>();
 
-  constructor(private lookup: (name: string) => ToolLike | undefined) {}
+  constructor(
+    private lookup: (name: string) => ToolLike | undefined,
+    private mode: () => ApprovalMode = () => 'risky'
+  ) {}
 
-  /** null: runs without asking. Otherwise the person is asked, unless they allowed this tool for the chat. */
+  /**
+   * null: runs without asking. Tools the chat is never offered are refused whatever the mode; in 'all' mode
+   * everything else runs, otherwise the person is asked unless they allowed this tool for the chat.
+   */
   needs(call: ToolCall): ApprovalNeed | null {
     if (isChatDenied(call.name)) return { destructive: true, everyTime: true };
+    if (this.mode() === 'all') return null;
     const need = approvalNeed(this.lookup(call.name), call.args);
     if (need && !need.everyTime && this.allowed.has(call.name)) return null;
     return need;
@@ -51,6 +60,13 @@ export class ApprovalPolicy {
       if (need && !need.everyTime && !isChatDenied(name)) this.allowed.add(name);
     }
     resolve(answer !== 'deny');
+  }
+
+  /** Answers every open question yes (after the person chose to allow all tools). */
+  allowAllPending(): void {
+    for (const resolve of this.pending.values()) resolve(true);
+    this.pending.clear();
+    this.asked.clear();
   }
 
   /** Forgets every "allow for this chat" and answers every open question no. */
