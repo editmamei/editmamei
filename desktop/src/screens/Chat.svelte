@@ -105,17 +105,17 @@
       <select
         aria-label="Provider"
         data-testid="chat-provider"
-        value={chat.choice}
-        disabled={chat.busy}
+        value={chat.choiceValid ? chat.choice : ''}
+        disabled={chat.busy || !chat.entries.length}
         onchange={(e) => void pickProvider(e.currentTarget.value)}
         class="rounded-lg border border-prompt-border bg-white px-2 py-1.5"
       >
-        <option value="ollama">Ollama (this computer)</option>
-        <option value="anthropic">Anthropic</option>
-        {#each chat.providers as p (p.id)}<option value={`saved:${p.id}`}>{p.name}</option>{/each}
-        {#if aiSettings.provider === 'openai-compatible' && !chat.saved}<option value={chat.choice}>No provider saved</option>{/if}
+        {#if !chat.choiceValid}<option value="" disabled>{chat.entries.length ? 'Choose a model' : 'No AI model'}</option>{/if}
+        {#each chat.entries as e (e.value)}<option value={e.value}>{e.name}</option>{/each}
       </select>
-      {#if aiSettings.provider === 'ollama'}
+      {#if !chat.choiceValid}
+        <button type="button" onclick={() => openSettings('models')} data-testid="chat-add-model" class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage">Add an AI model</button>
+      {:else if aiSettings.provider === 'ollama'}
         <select
           aria-label="Model"
           data-testid="chat-model"
@@ -211,7 +211,7 @@
           <p class="mt-2 text-xs text-brand-light" data-testid="chat-subscription-hint">
             Have a Claude subscription? Use Claude Desktop or Claude Code with Editmamei: Settings → AI apps.
           </p>
-          {#if aiSettings.provider === 'ollama'}
+          {#if aiSettings.provider === 'ollama' && aiSettings.ollamaAdded}
             <div class="mt-4 space-y-3 text-sm" data-testid="chat-ollama-help">
               {#if chat.ollamaError}
                 <div>
@@ -239,7 +239,7 @@
             >
               Check again
             </button>
-            {#if aiSettings.provider === 'ollama'}
+            {#if aiSettings.provider === 'ollama' && aiSettings.ollamaAdded}
               <button
                 type="button"
                 data-testid="chat-use-anthropic"
