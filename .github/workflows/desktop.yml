@@ -103,6 +103,9 @@ jobs:
       # Intel Macs' linker doesn't sign by default (Apple Silicon's does). The bundle's nested launcher must be signed
       # before the app is, so ad-hoc sign every binary at link time. Only affects the x86_64 macOS target.
       CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS: -C link-arg=-Wl,-adhoc_codesign
+      # Tauri skips the Finder step that lays out the dmg window (background, icon positions) when CI is set.
+      # GitHub's macOS runners have a Finder session, so run it.
+      TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -135,6 +138,12 @@ jobs:
       # production dependencies and builds the launcher.
       - name: stage the engine
         run: npm run stage --prefix desktop -- --target ${{ matrix.target }}
+
+      # One TIFF holding the 1x and 2x backgrounds, so the dmg window is sharp on Retina screens.
+      - name: dmg background for Retina
+        if: runner.os == 'macOS'
+        working-directory: desktop/src-tauri/dmg
+        run: tiffutil -cathidpicheck background.png background@2x.png -out background.tiff
 
       - name: build the app
         working-directory: desktop

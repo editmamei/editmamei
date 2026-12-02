@@ -41,6 +41,14 @@
       "resources/engine": "engine",
       "resources/teasers": "teasers"
     },
+    "macOS": {
+      "dmg": {
+        "background": "dmg/background.png",
+        "windowSize": { "width": 660, "height": 400 },
+        "appPosition": { "x": 170, "y": 200 },
+        "applicationFolderPosition": { "x": 490, "y": 200 }
+      }
+    },
     "windows": {
       "nsis": {
         "installerHooks": "windows/hooks.nsh"
