@@ -1,5 +1,5 @@
 diff --git a/src/core/tool-activity.ts b/src/core/tool-activity.ts
-index f0f54c9..dccd1c4 100644
+index 250f526..b02d54f 100644
 --- a/src/core/tool-activity.ts
 +++ b/src/core/tool-activity.ts
 @@ -133,6 +133,8 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
@@ -35,13 +35,13 @@ index db380a9..3ff602b 100644
  
  /**
 diff --git a/src/core/tool-tiers.ts b/src/core/tool-tiers.ts
-index 294a05e..a9c163e 100644
+index db3571f..17e9fa7 100644
 --- a/src/core/tool-tiers.ts
 +++ b/src/core/tool-tiers.ts
-@@ -376,6 +376,10 @@ export const TOOL_TIERS: Record<string, Tier> = {
-   gimp_plan_edit: 'dev',
-   gimp_edit_photo_set: 'dev',
-   gimp_my_mindset: 'dev',
+@@ -374,6 +374,10 @@ export const TOOL_TIERS: Record<string, Tier> = {
+   gimp_plan_edit: 'pro',
+   gimp_edit_photo_set: 'pro',
+   gimp_my_mindset: 'pro',
 +  // The Photoshop twin of gimp_mark_up (registered by the downloaded module).
 +  ps_mark_up: 'dev',
 +  // Lays out a page (HTML) and builds it as a new Photoshop document (registered by the downloaded module).
