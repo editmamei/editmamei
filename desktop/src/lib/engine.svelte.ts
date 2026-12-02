@@ -3,11 +3,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { LineTransport } from './transport';
 import { onEngineLog, tauriIO } from './tauri-io';
 import { MCP_APPS_EXTENSION, hasPanel, panelHtml } from './panel-host';
-import { startupArgs } from './cli';
 import { version } from '../../package.json';
-
-/** A Mark up window (`?handoff=`) has its own engine; only the main window can be hidden by a handoff-only launch. */
-const isMarkupWindow = typeof location !== 'undefined' && new URLSearchParams(location.search).has('handoff');
 
 /** What the chat needs to know about one engine tool. */
 export interface ToolInfo {
@@ -53,26 +49,14 @@ class EngineSession {
   panelsAvailable = $state<boolean | null>(null);
 
   private client: Client | null = null;
-  /** Set when the app was started only to show a Mark up window: the hidden main window starts no engine until shown. */
-  private held: boolean | null = null;
   private logUnsub: (() => void) | null = null;
 
   private started(): boolean {
     return this.status === 'starting' || this.status === 'ready';
   }
 
-  /** The main window was shown (a normal launch reached the running app): engine starts are allowed from now on. */
-  release(): void {
-    this.held = false;
-  }
-
   async connect(): Promise<void> {
     if (this.started()) return;
-    if (!isMarkupWindow) {
-      if (this.held === null) this.held = (await startupArgs().catch(() => [] as string[])).includes('--handoff');
-      if (this.held) return;
-      if (this.started()) return;
-    }
     this.status = 'starting';
     this.error = '';
     try {
@@ -99,8 +83,7 @@ class EngineSession {
       const info = client.getServerVersion();
       this.serverName = info?.name ?? '';
       this.serverVersion = info?.version ?? '';
-      // A Mark up window only reads its panel page; its engine pipe refuses tools/list.
-      const tools = isMarkupWindow ? { tools: [] } : await client.listTools();
+      const tools = await client.listTools();
       this.toolCount = tools.tools.length;
       this.toolNames = tools.tools.map((t) => t.name);
       this.tools = tools.tools.map((t) => {

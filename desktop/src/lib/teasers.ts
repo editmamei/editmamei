@@ -1,5 +1,5 @@
-// The Mindsets preview. Its catalog is bundled with the app as a resource and is not in the source tree;
-// a build without it shows an empty preview.
+// The Free user's Mindsets preview. The catalog is made at build time from a Pro engine and bundled with the app;
+// it is not in the source tree (scripts/mindset-teasers.mjs). A build without it shows an empty preview.
 import { invoke } from '@tauri-apps/api/core';
 
 export interface TeaserAnswer {

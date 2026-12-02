@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { gatePanelCall, type ToolCard } from '../src/lib/chat/panel-call';
-import { approvalNeed, pathArgLines, pathArgNames, withoutPanelArgs } from '../src/lib/chat/tools';
+import { approvalNeed, pathArgLines, pathArgNames } from '../src/lib/chat/tools';
 
 const schema = (...names: string[]) => ({ type: 'object', properties: Object.fromEntries(names.map((n) => [n, { type: 'string' }])) });
 const tool = (annotations: Record<string, boolean>, ...paths: string[]) => ({ annotations, inputSchema: schema(...paths, 'other') });
@@ -42,11 +42,6 @@ describe('path arguments', () => {
   it('prints them as plain text lines', () => {
     expect(pathArgLines({ file_path: 'C:/a/b.jpg', sources: ['x', 'y'], other: 1 })).toEqual(['file_path: C:/a/b.jpg', 'sources: x, y']);
     expect(pathArgLines({ other: 1 })).toEqual([]);
-  });
-
-  it('removes companion and handoff from arguments', () => {
-    expect(withoutPanelArgs({ companion: true, handoff: 'x', keep: 1 })).toEqual({ keep: 1 });
-    expect(withoutPanelArgs(undefined)).toEqual({});
   });
 });
 

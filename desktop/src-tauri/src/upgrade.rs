@@ -1,10 +1,10 @@
-//! The Upgrade button. The window asks for nothing but "open the upgrade page": the address is fixed here, so no
+//! The Upgrade button. The window asks for nothing but "open the pricing page": the address is fixed here, so no
 //! URL ever comes from the webview and the window gets no opener permission.
 
 /// Where every Upgrade button leads.
 pub const UPGRADE_URL: &str = "https://editmamei.com/pricing";
 
-/// Opens the upgrade page in the default browser.
+/// Opens the pricing page in the default browser.
 #[tauri::command]
 pub fn open_upgrade_page() -> Result<(), String> {
     tauri_plugin_opener::open_url(UPGRADE_URL, None::<&str>).map_err(|_| {
@@ -17,7 +17,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_address_is_the_upgrade_page_over_https() {
+    fn the_address_is_the_pricing_page_over_https() {
         assert_eq!(UPGRADE_URL, "https://editmamei.com/pricing");
     }
 

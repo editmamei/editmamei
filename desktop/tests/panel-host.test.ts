@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { PANEL_CSP, buildSrcdoc, hasPanel, panelHtml, sanitizeBlocks } from '../src/lib/panel-host';
-import { handoffIdFromSearch, parseRequest } from '../src/lib/handoff';
 
 describe('buildSrcdoc', () => {
   it('puts the CSP first in an existing head', () => {
@@ -49,43 +48,5 @@ describe('panel resources', () => {
     expect(hasPanel(list, 'ui://editmamei/markup')).toBe(true);
     expect(hasPanel({ resources: [] }, 'ui://editmamei/markup')).toBe(false);
     expect(hasPanel(null, 'ui://editmamei/markup')).toBe(false);
-  });
-});
-
-describe('handoff request', () => {
-  const ID = '11111111-2222-4333-8444-555555555555';
-  const request = (over: Record<string, unknown> = {}) =>
-    JSON.stringify({
-      v: 1,
-      id: ID,
-      kind: 'markup',
-      tool: 'ps_mark_up',
-      panel_uri: 'ui://editmamei/markup-panel.html',
-      created_at: '2026-11-30T12:00:00.000Z',
-      expires_at: '2026-11-30T12:10:00.000Z',
-      tool_result: { content: [] },
-      ...over
-    });
-  const during = Date.parse('2026-11-30T12:05:00.000Z');
-
-  it('reads the id off the window url, only when it is a UUID', () => {
-    expect(handoffIdFromSearch(`?handoff=${ID}`)).toBe(ID);
-    expect(handoffIdFromSearch('?handoff=../x')).toBeNull();
-    expect(handoffIdFromSearch('')).toBeNull();
-  });
-  it('accepts a live request', () => {
-    expect(parseRequest(request(), ID, during).ok).toBe(true);
-  });
-  it('says what is wrong with the rest', () => {
-    const bad = (text: string, now = during) => {
-      const r = parseRequest(text, ID, now);
-      return r.ok ? '' : r.message;
-    };
-    expect(bad(request(), Date.parse('2026-11-30T12:11:00.000Z'))).toContain('expired');
-    expect(bad(request({ v: 2 }))).toContain('newer version');
-    expect(bad(request({ kind: 'other' }))).toContain('not supported');
-    expect(bad(request({ id: 'x' }))).toContain('different');
-    expect(bad(request({ panel_uri: 'https://x' }))).toContain('no panel');
-    expect(bad('{nope')).toContain('not valid');
   });
 });

@@ -57,7 +57,7 @@ function newestImageIndex(messages: ChatMsg[]): number {
 }
 
 /**
- * Local models have a small context and each image takes thousands of tokens, so a vision model is sent only the
+ * Local models have a small context and each image costs thousands of tokens, so a vision model is sent only the
  * images of the newest message that has any. Older images become a one-line note.
  */
 export function toOllamaMessages(system: string, messages: ChatMsg[], vision: boolean): OllamaMessage[] {

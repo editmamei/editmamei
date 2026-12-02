@@ -1,0 +1,22 @@
+; Editmamei Desktop installer hooks (tauri.conf.json: bundle.windows.nsis.installerHooks).
+
+!macro NSIS_HOOK_PREUNINSTALL
+  ; A real uninstall gives every AI app back the setup it had before Editmamei Desktop changed it, and turns the
+  ; Claude Desktop extension back on if Desktop turned it off. The engine is still in place at this point.
+  ;
+  ; Only a real uninstall: an uninstall started from Windows runs from a copy in the temp folder, while the installer's
+  ; "uninstall before installing" step (a manual upgrade or downgrade) runs it in place with _?=, so $EXEDIR is $INSTDIR.
+  ; The updater passes /UPDATE. Both keep the AI apps on Desktop.
+  ${If} $UpdateMode <> 1
+  ${AndIf} $EXEDIR != $INSTDIR
+  ${AndIf} ${FileExists} "$INSTDIR\editmamei-engine.exe"
+    editmamei_restore:
+      nsExec::Exec '"$INSTDIR\editmamei-engine.exe" restore --entry-command "$INSTDIR\editmamei-engine.exe"'
+      Pop $0
+      ; 3: Claude Desktop is open, so its part was left for later (it rewrites its files when it closes).
+      ${If} $0 == 3
+      ${AndIfNot} ${Silent}
+        MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "Close Claude Desktop so Editmamei Desktop can give it back its earlier setup, then click Retry. Cancel leaves Claude Desktop as it is." IDRETRY editmamei_restore
+      ${EndIf}
+  ${EndIf}
+!macroend

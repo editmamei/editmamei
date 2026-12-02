@@ -12,12 +12,11 @@ const APP_COMMANDS: &[&str] = &[
     "activate",
     "deactivate",
     "use_desktop",
+    "stop_using_desktop",
     "launcher_path",
     "startup_args",
     "claude_desktop_running",
     "set_extension_enabled",
-    "handoff_read",
-    "handoff_respond",
     "ollama_list",
     "ollama_show",
     "ollama_chat",
@@ -42,7 +41,7 @@ const APP_COMMANDS: &[&str] = &[
 ];
 
 fn main() {
-    // The preview catalog is kept out of the source tree; the bundle needs the folder even when it is empty.
+    // The teaser catalog is made at build time and kept out of the source tree; the bundle needs the folder even when it is empty.
     let _ = std::fs::create_dir_all("resources/teasers");
     tauri_build::try_build(
         tauri_build::Attributes::new()

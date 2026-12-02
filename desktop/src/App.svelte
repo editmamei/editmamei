@@ -19,9 +19,6 @@
     });
     const off = listenHere<string[]>('app://second-instance', (e) => {
       if (wantsSetup(e.payload)) openSettings('apps');
-      // A normal launch reached an app that was only showing a Mark up window: the main window is visible now.
-      engine.release();
-      void engine.connect();
     });
     return () => void off.then((f) => f());
   });

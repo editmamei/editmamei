@@ -16,6 +16,7 @@
     "allow-activate",
     "allow-deactivate",
     "allow-use-desktop",
+    "allow-stop-using-desktop",
     "allow-launcher-path",
     "allow-startup-args",
     "allow-claude-desktop-running",

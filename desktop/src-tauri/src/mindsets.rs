@@ -29,8 +29,8 @@ pub fn mindsets_open_folder(app: AppHandle) -> Result<String, AppError> {
     Ok(dir.to_string_lossy().into_owned())
 }
 
-/// The preview catalog and its pictures are bundled as resources and are not in the source tree.
-/// The Mindsets preview reads them; a build without them shows an empty preview.
+/// The teaser catalog and its pictures are made at build time (`scripts/mindset-teasers.mjs`) and bundled as resources;
+/// they are not in the source tree. A Free user's Mindsets preview reads them; a build without them shows an empty preview.
 const TEASERS_DIR: &str = "teasers";
 const CATALOG_FILE: &str = "mindsets.json";
 const MAX_CATALOG_BYTES: u64 = 1024 * 1024;

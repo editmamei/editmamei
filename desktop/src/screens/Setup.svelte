@@ -9,6 +9,7 @@
     isCurrentClient,
     launcherPath,
     setExtensionEnabled,
+    stopUsingDesktop,
     type ClientReport,
     type StatusReport
   } from '../lib/cli';
@@ -76,6 +77,29 @@
     }
     if (waiting) extNote = 'Claude Desktop is still running. Close it and try again.';
     waiting = false;
+  }
+
+  let stopConfirm = $state(false);
+  let stopBusy = $state(false);
+  let stopNote = $state('');
+
+  async function stopUsing() {
+    stopBusy = true;
+    stopNote = '';
+    try {
+      const out = await stopUsingDesktop();
+      // The engine prints one line per app either way; a non-zero code means at least one app still needs it.
+      const lines = out.stdout.trim() || out.stderr.trim();
+      stopNote =
+        out.code === 0
+          ? `${lines}\nRestart the AI app(s) so they pick up the change.`
+          : `${lines || 'That did not work.'}\nSome apps were not changed. Try again.`;
+    } catch (e) {
+      stopNote = isClaudeRunningError(e) ? 'Claude Desktop is running. Close it, then try again.' : errorText(e);
+    }
+    stopConfirm = false;
+    stopBusy = false;
+    await refresh();
   }
 
   const pillFor = (c: ClientReport) =>
@@ -232,4 +256,48 @@
     </div>
     <pre class="mt-2 max-h-40 overflow-auto text-xs whitespace-pre-wrap">{result.text}</pre>
   </div>
+{/if}
+
+{#if (status?.clients ?? []).some(isCurrent)}
+  <section class="mt-8 rounded-xl border border-prompt-border bg-cream p-5" data-testid="stop-using">
+    <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Stop using Editmamei Desktop</div>
+    <p class="mt-2 text-sm">
+      Gives each AI app back the setup it had before it used Editmamei Desktop, and turns the Claude Desktop extension
+      back on if this app turned it off. Uninstalling Editmamei Desktop on Windows does this for you. On a Mac, do it
+      here before you delete the app.
+    </p>
+    <div class="mt-3 flex flex-wrap items-center gap-2">
+      {#if !stopConfirm}
+        <button
+          type="button"
+          disabled={busy !== '' || stopBusy}
+          onclick={() => (stopConfirm = true)}
+          class="rounded-lg border border-prompt-border bg-prompt px-4 py-2 text-sm font-semibold hover:bg-cream disabled:opacity-40"
+        >
+          Stop using it in my AI apps
+        </button>
+      {:else}
+        <button
+          type="button"
+          disabled={stopBusy}
+          onclick={() => void stopUsing()}
+          data-testid="stop-using-confirm"
+          class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-40"
+        >
+          {stopBusy ? 'Working...' : 'Yes, put my AI apps back'}
+        </button>
+        <button
+          type="button"
+          disabled={stopBusy}
+          onclick={() => (stopConfirm = false)}
+          class="rounded-lg border border-prompt-border bg-prompt px-4 py-2 text-sm font-semibold hover:bg-cream disabled:opacity-40"
+        >
+          Cancel
+        </button>
+      {/if}
+    </div>
+    {#if stopNote}
+      <pre class="mt-3 text-xs whitespace-pre-wrap text-brand-light" data-testid="stop-using-note">{stopNote}</pre>
+    {/if}
+  </section>
 {/if}

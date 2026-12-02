@@ -80,6 +80,6 @@
         {badge.text}
       </div>
     {/if}
-    <div class="mt-3 px-3 text-xs text-paper/40">v{version}</div>
+    <div class="mt-3 px-3 text-xs text-paper/40">v{version} prototype</div>
   </div>
 </nav>

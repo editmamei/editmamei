@@ -30,7 +30,7 @@
     if (params.name !== panel.toolName && !ALLOWED.has(params.name)) {
       return { isError: true, content: [{ type: 'text', text: `The panel may not call ${params.name}.` }] };
     }
-    // Same approval check as a call the model makes; the panel cannot start a companion window or collect a handoff.
+    // Same approval check as a call the model makes.
     return await chat.panelToolCall(params, panelId);
   }
 </script>

@@ -86,10 +86,21 @@ export interface ApprovalNeed {
 
 /**
  * Argument names that point at a file or folder, in any call. A call that carries one asks every time. Includes the
- * optional ones (a LUT file, a displacement map, a sky image) that tools such as the adjustment, filter and sky tools
- * take beside everyday arguments; a test checks this list against the engine's own path checks.
+ * optional ones (a LUT file, a displacement map, a sky image, a Camera Raw preset) that tools such as the adjustment,
+ * filter, sky and raw tools take beside everyday arguments; a test checks this list against the engine's own path checks.
  */
-export const PATH_ARGS = ['file_path', 'path', 'output_path', 'source', 'sources', 'out', 'cl_lut_name', 'map_path', 'sky_file'];
+export const PATH_ARGS = [
+  'file_path',
+  'path',
+  'output_path',
+  'source',
+  'sources',
+  'out',
+  'cl_lut_name',
+  'map_path',
+  'sky_file',
+  'preset'
+];
 
 /** The names a tool takes only to point at a file (its whole job): a tool whose schema has one always asks. */
 const SCHEMA_PATH_ARGS = ['file_path', 'path', 'output_path', 'source', 'sources', 'out'];
@@ -128,12 +139,6 @@ export function approvalNeed(
   const reaches = a?.openWorldHint === true || pathArgNames(tool).length > 0 || (!!args && pathArgLines(args).length > 0) || (!!tool?.name && ASK_EVERY_TIME.has(tool.name));
   if (a?.readOnlyHint === true && !destructive && !reaches) return null;
   return { destructive, everyTime: destructive || reaches };
-}
-
-/** The call's arguments without `companion` and `handoff`: the chat shows panels itself, so those never apply. */
-export function withoutPanelArgs(args: Record<string, unknown> | undefined): Record<string, unknown> {
-  const { companion: _companion, handoff: _handoff, ...rest } = args ?? {};
-  return rest;
 }
 
 /** The first paragraph, cut to `max` characters at a word boundary. */
