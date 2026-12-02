@@ -1,9 +1,13 @@
-// AI model settings. Nothing secret lives here (the Anthropic key is in the OS keychain, behind Rust);
+// AI model settings. Nothing secret lives here (keys are in the OS keychain, behind Rust; the saved provider list is a file Rust owns);
 // these are preferences kept in the webview's local storage.
 import { DEFAULT_ANTHROPIC_MODEL } from './anthropic';
 
+export type ProviderKind = 'ollama' | 'anthropic' | 'openai-compatible';
+
 export interface AiSettings {
-  provider: 'ollama' | 'anthropic';
+  provider: ProviderKind;
+  /** The saved OpenAI-compatible provider the chat uses when `provider` is 'openai-compatible'. */
+  providerId: string;
   ollamaUrl: string;
   ollamaModel: string;
   numCtx: number;
@@ -14,6 +18,7 @@ export interface AiSettings {
 
 export const DEFAULT_SETTINGS: AiSettings = {
   provider: 'ollama',
+  providerId: '',
   ollamaUrl: 'http://127.0.0.1:11434',
   ollamaModel: '',
   numCtx: 16384,
@@ -29,7 +34,8 @@ export function parseSettings(raw: string | null): AiSettings {
   if (!raw) return out;
   try {
     const v = JSON.parse(raw) as Record<string, unknown>;
-    if (v.provider === 'ollama' || v.provider === 'anthropic') out.provider = v.provider;
+    if (v.provider === 'ollama' || v.provider === 'anthropic' || v.provider === 'openai-compatible') out.provider = v.provider;
+    if (typeof v.providerId === 'string' && /^[0-9a-f]{16}$/.test(v.providerId)) out.providerId = v.providerId;
     if (typeof v.ollamaUrl === 'string' && v.ollamaUrl.length < 300) out.ollamaUrl = v.ollamaUrl;
     if (typeof v.ollamaModel === 'string' && v.ollamaModel.length < 200) out.ollamaModel = v.ollamaModel;
     if (typeof v.numCtx === 'number' && v.numCtx >= 2048 && v.numCtx <= 262144) out.numCtx = Math.round(v.numCtx);

@@ -68,10 +68,7 @@
   }
 
   async function pickProvider(value: string) {
-    aiSettings.provider = value === 'anthropic' ? 'anthropic' : 'ollama';
-    saveAiSettings();
-    chat.toolsOverride = null;
-    await chat.refresh();
+    await chat.choose(value);
   }
 
   async function pickModel(value: string) {
@@ -101,13 +98,15 @@
       <select
         aria-label="Provider"
         data-testid="chat-provider"
-        value={aiSettings.provider}
+        value={chat.choice}
         disabled={chat.busy}
         onchange={(e) => void pickProvider(e.currentTarget.value)}
         class="rounded-lg border border-prompt-border bg-white px-2 py-1.5"
       >
         <option value="ollama">Ollama (this computer)</option>
         <option value="anthropic">Anthropic</option>
+        {#each chat.providers as p (p.id)}<option value={`saved:${p.id}`}>{p.name}</option>{/each}
+        {#if aiSettings.provider === 'openai-compatible' && !chat.saved}<option value={chat.choice}>No provider saved</option>{/if}
       </select>
       {#if aiSettings.provider === 'ollama'}
         <select
@@ -121,6 +120,10 @@
           {#each chat.ollamaModels as m (m.name)}<option value={m.name}>{m.name}</option>{/each}
           {#if !chat.ollamaModels.length}<option value="">No models</option>{/if}
         </select>
+      {:else if aiSettings.provider === 'openai-compatible'}
+        <span class="max-w-52 truncate rounded-lg border border-prompt-border bg-white px-2 py-1.5" data-testid="chat-model" title="Change the model in Settings, AI models.">
+          {chat.saved?.model || 'No model chosen'}
+        </span>
       {:else}
         <AnthropicModelPicker
           testid="chat-model"
@@ -142,7 +145,7 @@
               ? 'Focused: the core editing tools, best for local models.'
               : 'All: every tool.'}
             aria-pressed={chat.toolsMode === mode}
-            disabled={chat.busy}
+            disabled={chat.busy || (aiSettings.provider === 'openai-compatible' && mode === 'all')}
             onclick={() => (chat.toolsOverride = mode)}
             class="px-3 py-1.5 capitalize {chat.toolsMode === mode ? 'bg-brand text-accent' : 'bg-white hover:bg-sage'}"
           >
@@ -167,14 +170,18 @@
 
   <div bind:this={list} class="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4" data-testid="chat-messages">
     {#if !chat.messages.length}
-      {#if chat.blocker && (aiSettings.provider === 'anthropic' || chat.ollamaLoaded)}
+      {#if chat.blocker && (aiSettings.provider !== 'ollama' || chat.ollamaLoaded)}
         <section class="mx-auto mt-6 max-w-xl rounded-xl border border-prompt-border bg-prompt p-6" data-testid="chat-empty">
           <h2 class="text-lg font-bold tracking-tight">Bring your own model</h2>
           <p class="mt-2 text-sm text-brand-light">
             Editmamei Desktop does not include an AI model. This chat talks to one you choose: Ollama running on this
-            computer, or your own Anthropic API key. Editmamei provides neither.
+            computer, or your own API key from Anthropic, OpenAI, Google Gemini, OpenRouter or another provider that
+            speaks the OpenAI API. Editmamei provides none of them.
           </p>
           <p class="mt-3 text-sm text-terracotta-ink" data-testid="chat-blocker">{chat.blocker}</p>
+          <p class="mt-2 text-xs text-brand-light" data-testid="chat-subscription-hint">
+            Have a Claude subscription? Use Claude Desktop or Claude Code with Editmamei: Settings → AI apps.
+          </p>
           {#if aiSettings.provider === 'ollama'}
             <div class="mt-4 space-y-3 text-sm" data-testid="chat-ollama-help">
               {#if chat.ollamaError}

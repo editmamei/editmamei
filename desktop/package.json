@@ -1,6 +1,6 @@
 {
   "name": "editmamei-desktop",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "type": "module",
   "description": "Editmamei Desktop: Tauri 2 + Svelte 5 shell around the bundled Editmamei engine",

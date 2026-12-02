@@ -8,6 +8,15 @@ import {
   anthropicProvider,
   tauriAnthropicIO
 } from './anthropic';
+import {
+  capTools,
+  isLocalBase,
+  openaiProvider,
+  providerKeyIsSet,
+  providersList,
+  tauriOpenAIIO,
+  type SavedProvider
+} from './openai';
 import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { runTurn, type ToolRun } from './loop';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
@@ -34,6 +43,9 @@ class ChatStore {
   ollamaError = $state('');
   ollamaLoaded = $state(false);
   keySet = $state(false);
+  /** The saved OpenAI-compatible providers, and which of them have a key. */
+  providers = $state.raw<SavedProvider[]>([]);
+  providerKeys = $state.raw<Record<string, boolean>>({});
   vision = $state(false);
   thinking = $state(false);
   supportsTools = $state(true);
@@ -94,13 +106,50 @@ class ChatStore {
     return this.keySet;
   }
 
+  /** The saved provider the chat is set to, when it is set to one. */
+  get saved(): SavedProvider | undefined {
+    return this.providers.find((p) => p.id === aiSettings.providerId);
+  }
+
+  /** Switches the chat to a saved provider. */
+  async useSaved(id: string): Promise<void> {
+    aiSettings.provider = 'openai-compatible';
+    aiSettings.providerId = id;
+    saveAiSettings();
+    this.toolsOverride = null;
+    await this.refresh();
+  }
+
+  /** The value a provider picker holds for the current choice: `ollama`, `anthropic` or `saved:<id>`. */
+  get choice(): string {
+    return aiSettings.provider === 'openai-compatible' ? `saved:${aiSettings.providerId}` : aiSettings.provider;
+  }
+
+  /** Applies a provider picker's value. */
+  async choose(value: string): Promise<void> {
+    if (value.startsWith('saved:')) return this.useSaved(value.slice(6));
+    aiSettings.provider = value === 'anthropic' ? 'anthropic' : 'ollama';
+    saveAiSettings();
+    this.toolsOverride = null;
+    await this.refresh();
+  }
+
+  /** Saved providers always get the focused set; the full list is too long for most of them. */
   get toolsMode(): ToolsMode {
+    if (aiSettings.provider === 'openai-compatible') return 'focused';
     return this.toolsOverride ?? (aiSettings.provider === 'anthropic' ? 'all' : 'focused');
   }
 
   /** Why the chat cannot send yet, or '' when it can. */
   get blocker(): string {
     if (aiSettings.provider === 'anthropic') return this.keySet ? '' : 'Add your Anthropic API key in Settings.';
+    if (aiSettings.provider === 'openai-compatible') {
+      const p = this.saved;
+      if (!p) return 'Add a provider in Settings → AI models.';
+      if (!this.providerKeys[p.id] && !isLocalBase(p.base_url)) return `Add your ${p.name} key in Settings → AI models.`;
+      if (!p.model) return `Choose a ${p.name} model in Settings → AI models.`;
+      return '';
+    }
     if (this.ollamaError) return this.ollamaError;
     if (!this.ollamaLoaded) return 'Looking for Ollama...';
     if (!this.ollamaModels.length) return 'Ollama has no models yet. Pull one, then refresh.';
@@ -119,6 +168,18 @@ class ChatStore {
     } catch {
       keySet = false;
     }
+    let providers: SavedProvider[] = [];
+    const providerKeys: Record<string, boolean> = {};
+    try {
+      providers = await providersList();
+      await Promise.all(
+        providers.map(async (p) => {
+          providerKeys[p.id] = await providerKeyIsSet(p.id).catch(() => false);
+        })
+      );
+    } catch {
+      providers = [];
+    }
     let models: OllamaModelInfo[] = [];
     let error = '';
     try {
@@ -129,6 +190,12 @@ class ChatStore {
     }
     if (seq !== this.refreshSeq) return;
     this.keySet = keySet;
+    this.providers = providers;
+    this.providerKeys = providerKeys;
+    if (aiSettings.provider === 'openai-compatible' && !providers.some((p) => p.id === aiSettings.providerId)) {
+      aiSettings.providerId = providers[0]?.id ?? '';
+      saveAiSettings();
+    }
     this.ollamaModels = models;
     this.ollamaError = error;
     if (!error && !models.some((m) => m.name === aiSettings.ollamaModel)) {
@@ -155,6 +222,11 @@ class ChatStore {
   }
 
   private provider(): Provider {
+    if (aiSettings.provider === 'openai-compatible') {
+      const p = this.saved;
+      if (!p) throw new Error('Add a provider in Settings → AI models.');
+      return openaiProvider(tauriOpenAIIO(), { providerId: p.id, model: p.model, sendsImages: p.sends_images });
+    }
     if (aiSettings.provider === 'anthropic') {
       return anthropicProvider(tauriAnthropicIO(), aiSettings.anthropicModel);
     }
@@ -241,12 +313,12 @@ class ChatStore {
     try {
       await engine.ready();
       const provider = this.provider();
-      const hosted = provider.id === 'anthropic';
+      const hosted = provider.id !== 'ollama';
       // A model without tool support would answer 400 to a request that lists tools: send none.
       const tools = this.warning
         ? []
         : hosted
-          ? toToolSpecs(selectTools(engine.tools, this.toolsMode), HOSTED_DESCRIPTION_CHARS)
+          ? toToolSpecs(capTools(selectTools(engine.tools, this.toolsMode)), HOSTED_DESCRIPTION_CHARS)
           : toToolSpecs(selectTools(engine.tools, this.toolsMode), LOCAL_DESCRIPTION_CHARS, LOCAL_FIELD_CHARS);
       await runTurn(
         this.messages,

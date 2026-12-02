@@ -10,6 +10,8 @@ export interface ToolCall {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  /** Set when the provider sent arguments that are not a JSON object; the loop reports it to the model instead of running the call. */
+  invalid?: string;
 }
 
 /** A panel (MCP Apps page) the chat shows under a tool result. */
@@ -71,7 +73,7 @@ export interface ProviderReply {
 }
 
 export interface Provider {
-  id: 'ollama' | 'anthropic';
+  id: 'ollama' | 'anthropic' | 'openai-compatible';
   /** Whether images in tool results can be sent to the model. */
   sendsImages: boolean;
   complete(req: ProviderRequest): Promise<ProviderReply>;

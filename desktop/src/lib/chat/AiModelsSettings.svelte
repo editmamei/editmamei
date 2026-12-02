@@ -8,6 +8,8 @@
   import { anthropicKeyClear, anthropicKeySet } from './anthropic';
   import AnthropicModelPicker from './AnthropicModelPicker.svelte';
   import { keychainName } from '../guidance';
+  import ProviderEditor from './ProviderEditor.svelte';
+  import { PROVIDER_PRESETS, providerRemove } from './openai';
 
   let keyInput = $state('');
   let keyNote = $state('');
@@ -58,10 +60,39 @@
   }
 
   function setProvider(v: string) {
-    aiSettings.provider = v === 'anthropic' ? 'anthropic' : 'ollama';
-    chat.toolsOverride = null;
-    saveAiSettings();
-    void chat.refreshCapabilities();
+    void chat.choose(v);
+  }
+
+  let editing = $state<{ id?: string; name: string; base_url: string; model: string; sends_images: boolean } | null>(null);
+  let editorKey = $state(0);
+  let removeError = $state('');
+
+  function openEditor(d: NonNullable<typeof editing>) {
+    editing = d;
+    editorKey++;
+  }
+
+  function addProvider(value: string) {
+    if (value === 'anthropic') {
+      document.querySelector('[data-testid="ai-anthropic"]')?.scrollIntoView({ block: 'center' });
+      void chat.choose('anthropic');
+    } else if (value === 'other') {
+      openEditor({ name: '', base_url: '', model: '', sends_images: true });
+    } else {
+      const p = PROVIDER_PRESETS.find((x) => x.id === value);
+      if (p) openEditor({ name: p.name, base_url: p.baseUrl, model: '', sends_images: true });
+    }
+  }
+
+  async function removeProvider(id: string) {
+    removeError = '';
+    try {
+      await providerRemove(id);
+      if (editing?.id === id) editing = null;
+      await chat.refresh();
+    } catch (e) {
+      removeError = errorText(e);
+    }
   }
 </script>
 
@@ -80,12 +111,13 @@
     <select
       aria-label="Default provider"
       data-testid="ai-provider"
-      value={aiSettings.provider}
+      value={chat.choice}
       onchange={(e) => setProvider(e.currentTarget.value)}
       class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm"
     >
       <option value="ollama">Ollama (this computer)</option>
       <option value="anthropic">Anthropic</option>
+      {#each chat.providers as p (p.id)}<option value={`saved:${p.id}`}>{p.name}</option>{/each}
     </select>
   </div>
 
@@ -169,7 +201,7 @@
     </div>
   </div>
 
-  <div class="px-5 py-4">
+  <div class="border-b border-prompt-border px-5 py-4" data-testid="ai-anthropic">
     <div class="text-sm font-semibold">Anthropic</div>
     <div class="text-xs text-brand-light">
       Your own API key, stored in {keychainName()}. This app never shows it again, and chats with Anthropic go
@@ -214,5 +246,55 @@
         />
       </div>
     </div>
+  </div>
+
+  <div class="px-5 py-4" data-testid="ai-providers">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div class="text-sm font-semibold">Other providers</div>
+        <div class="text-xs text-brand-light">
+          OpenAI, Google Gemini, OpenRouter, or any service that speaks the OpenAI API. Your own key, billed to your
+          account.
+        </div>
+      </div>
+      <select
+        aria-label="Add provider"
+        data-testid="ai-add-provider"
+        value=""
+        onchange={(e) => {
+          addProvider(e.currentTarget.value);
+          e.currentTarget.value = '';
+        }}
+        class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm"
+      >
+        <option value="" disabled>Add provider...</option>
+        <option value="anthropic">Anthropic</option>
+        <option value="openai">OpenAI</option>
+        <option value="gemini">Google Gemini</option>
+        <option value="openrouter">OpenRouter</option>
+        <option value="other">Other provider</option>
+      </select>
+    </div>
+    {#if chat.providers.length}
+      <ul class="mt-3 divide-y divide-prompt-border rounded-lg border border-prompt-border bg-white text-sm">
+        {#each chat.providers as p (p.id)}
+          <li class="flex flex-wrap items-center gap-3 px-3 py-2" data-testid="ai-provider-row">
+            <div class="min-w-0 flex-1">
+              <div class="font-semibold">{p.name}</div>
+              <div class="truncate text-xs text-brand-light">
+                {p.model || 'No model chosen'} · {chat.providerKeys[p.id] ? 'Key saved' : 'No key'}
+              </div>
+            </div>
+            <button type="button" onclick={() => void chat.useSaved(p.id)} disabled={chat.choice === `saved:${p.id}`} data-testid="ai-provider-use" class="rounded-lg border border-prompt-border bg-cream px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-40">{chat.choice === `saved:${p.id}` ? 'In use' : 'Use in chat'}</button>
+            <button type="button" onclick={() => openEditor({ id: p.id, name: p.name, base_url: p.base_url, model: p.model, sends_images: p.sends_images })} data-testid="ai-provider-edit" class="rounded-lg border border-prompt-border bg-cream px-3 py-1 text-xs font-semibold hover:bg-sage">Edit</button>
+            <button type="button" onclick={() => void removeProvider(p.id)} data-testid="ai-provider-remove" class="rounded-lg border border-prompt-border bg-cream px-3 py-1 text-xs font-semibold hover:bg-sage">Remove</button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if removeError}<p class="mt-2 text-xs text-terracotta-ink">{removeError}</p>{/if}
+    {#if editing}
+      {#key editorKey}<ProviderEditor initial={editing} onclose={() => (editing = null)} />{/key}
+    {/if}
   </div>
 </section>

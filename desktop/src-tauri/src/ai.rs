@@ -39,6 +39,25 @@ impl AiState {
     fn remote(&self) -> bool {
         self.allow_remote.load(Ordering::SeqCst)
     }
+
+    /// Registers a cancellable request under `id`; `ai_cancel` aborts it.
+    pub(crate) fn register(
+        &self,
+        id: &str,
+    ) -> Result<futures_util::future::AbortRegistration, String> {
+        let (handle, reg) = AbortHandle::new_pair();
+        self.inflight
+            .lock()
+            .map_err(|_| "The chat is busy. Try again in a moment.".to_string())?
+            .insert(id.to_string(), handle);
+        Ok(reg)
+    }
+
+    pub(crate) fn unregister(&self, id: &str) {
+        if let Ok(mut m) = self.inflight.lock() {
+            m.remove(id);
+        }
+    }
 }
 
 #[tauri::command]
@@ -82,7 +101,10 @@ fn ollama_endpoint(base: &Url, path: &str) -> Result<Url, String> {
     Ok(b)
 }
 
-fn client(connect_secs: u64, total_secs: Option<u64>) -> Result<reqwest::Client, String> {
+pub(crate) fn client(
+    connect_secs: u64,
+    total_secs: Option<u64>,
+) -> Result<reqwest::Client, String> {
     let mut b = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(connect_secs))
         .redirect(reqwest::redirect::Policy::none());
@@ -93,7 +115,7 @@ fn client(connect_secs: u64, total_secs: Option<u64>) -> Result<reqwest::Client,
         .map_err(|e| format!("Could not set up the network client ({e})."))
 }
 
-fn pick(body: &Value, keys: &[&str]) -> Map<String, Value> {
+pub(crate) fn pick(body: &Value, keys: &[&str]) -> Map<String, Value> {
     let mut out = Map::new();
     if let Some(obj) = body.as_object() {
         for k in keys {
@@ -278,7 +300,7 @@ pub fn ai_cancel(state: State<'_, AiState>, id: String) {
     }
 }
 
-fn truncate(s: &str, max: usize) -> String {
+pub(crate) fn truncate(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
@@ -304,7 +326,7 @@ fn entry() -> Result<keyring::Entry, String> {
 }
 
 /// Keychain calls can block (a locked or slow store), so they run off the async runtime's threads.
-async fn keychain<T: Send + 'static>(
+pub(crate) async fn keychain<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f)
