@@ -8,7 +8,14 @@
   import CopyLine from '../lib/chat/CopyLine.svelte';
   import { aiSettings, saveAiSettings } from '../lib/chat/settings.svelte';
   import { engine } from '../lib/engine.svelte';
-  import { engineErrorSentence, LOCAL_MODEL_WAIT_NOTE, RECOMMENDED_MODEL, THINKING_MODEL_HINT, thinkingText } from '../lib/guidance';
+  import {
+    engineErrorSentence,
+    LOCAL_MODEL_WAIT_NOTE,
+    panelSummary,
+    RECOMMENDED_MODEL,
+    THINKING_MODEL_HINT,
+    thinkingText
+  } from '../lib/guidance';
   import { openSettings } from '../lib/nav.svelte';
   import { edition } from '../lib/edition.svelte';
   import { chatSuggestions, suggestionAction, type Suggestion } from '../lib/gating';
@@ -284,7 +291,18 @@
               >From the panel</span
             >
           {/if}
-          <div class="max-w-[80%] rounded-2xl bg-brand px-4 py-2 text-sm whitespace-pre-wrap text-paper">{m.text}</div>
+          {#if m.fromPanel && panelSummary(m.text).rest}
+            <!-- A panel's message is written for the model; the person sees its first line, the rest on request. -->
+            <div class="max-w-[80%] rounded-2xl bg-brand px-4 py-2 text-sm text-paper" data-testid="panel-message">
+              <div class="whitespace-pre-wrap">{panelSummary(m.text).first}</div>
+              <details class="mt-1 text-xs opacity-80">
+                <summary class="cursor-pointer">Details</summary>
+                <div class="mt-1 whitespace-pre-wrap">{panelSummary(m.text).rest}</div>
+              </details>
+            </div>
+          {:else}
+            <div class="max-w-[80%] rounded-2xl bg-brand px-4 py-2 text-sm whitespace-pre-wrap text-paper">{m.text}</div>
+          {/if}
           {#if m.images?.length}
             <img src={`data:${m.images[0].mimeType};base64,${m.images[0].data}`} alt="From the panel" class="max-h-40 rounded-lg border border-prompt-border" />
           {/if}

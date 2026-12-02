@@ -178,3 +178,14 @@ describe('canvas transform wording', () => {
     expect(describeCall('ps_transform_canvas', { op: 'flip', orientation: 'vertical' })).toBe('Flip the image vertically');
   });
 });
+
+describe('panelSummary', () => {
+  it('shows the first line and keeps the rest for Details', async () => {
+    const { panelSummary } = await import('../src/lib/guidance');
+    expect(panelSummary('Saved your mindset "x".\nIt looks first at: light.\nNever call it a persona.')).toEqual({
+      first: 'Saved your mindset "x".',
+      rest: 'It looks first at: light.\nNever call it a persona.'
+    });
+    expect(panelSummary('One line only')).toEqual({ first: 'One line only', rest: '' });
+  });
+});
