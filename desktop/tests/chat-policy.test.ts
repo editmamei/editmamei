@@ -169,3 +169,31 @@ describe('the approvals setting', () => {
     expect(parseSettings(JSON.stringify({ approvals: 'never' })).approvals).toBe('all');
   });
 });
+
+describe('plan mode', () => {
+  it('offers only tools that cannot change anything', async () => {
+    const { isLookOnly } = await import('../src/lib/chat/tools');
+    expect(isLookOnly(tools.ps_get_preview as never)).toBe(true);
+    expect(isLookOnly(tools.ps_set_layer as never)).toBe(false);
+    expect(isLookOnly(tools.ps_delete_layer as never)).toBe(false);
+    expect(isLookOnly({ annotations: { readOnlyHint: true, destructiveHint: true } } as never)).toBe(false);
+    expect(isLookOnly(undefined)).toBe(false);
+  });
+
+  it('tells the assistant to look and propose, and only in plan mode', async () => {
+    const { systemPrompt } = await import('../src/lib/chat/prompt');
+    const plan = systemPrompt({ canSeeImages: true, editor: 'Photoshop', mode: 'plan' });
+    expect(plan).toContain('Plan mode is on');
+    expect(plan).toContain('Go ahead');
+    expect(systemPrompt({ canSeeImages: true, editor: 'Photoshop', mode: 'edit' })).not.toContain('Plan mode');
+  });
+});
+
+describe('plan mode tool list', () => {
+  it('includes listing documents and the mindset planner, never a tool that can save or delete', async () => {
+    const { isLookOnly } = await import('../src/lib/chat/tools');
+    expect(isLookOnly({ name: 'ps_document', annotations: { idempotentHint: true } } as never)).toBe(true);
+    expect(isLookOnly({ name: 'ps_plan_edit', annotations: { readOnlyHint: false, destructiveHint: false } } as never)).toBe(true);
+    expect(isLookOnly({ name: 'ps_my_mindset', annotations: { readOnlyHint: false, destructiveHint: true } } as never)).toBe(false);
+  });
+});

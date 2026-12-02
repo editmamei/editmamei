@@ -68,6 +68,22 @@ export function isChatDenied(name: string): boolean {
   return CHAT_DENIED.has(name) || DENIED_SHAPE.test(name);
 }
 
+/** Plan: the assistant only looks and proposes. Edit: it may change the photo. */
+export type WorkMode = 'plan' | 'edit';
+
+/**
+ * Tools plan mode needs that aren't marked read-only: listing (or switching) the open documents, and the mindset
+ * planner. Neither changes a photo.
+ */
+const PLAN_TOOLS = new Set(['ps_document', 'ps_plan_edit', 'gimp_plan_edit']);
+
+/** A tool that can't change the photo: marked read-only and not destructive, or one of PLAN_TOOLS. Plan mode offers only these. */
+export function isLookOnly(tool: Partial<Pick<ToolInfo, 'name' | 'annotations'>> | undefined): boolean {
+  const a = tool?.annotations;
+  if (a?.destructiveHint === true) return false;
+  return a?.readOnlyHint === true || (!!tool?.name && PLAN_TOOLS.has(tool.name));
+}
+
 /** The tools for a mode. Names the engine does not have are skipped, so an older engine still works. */
 export function selectTools(all: ToolInfo[], mode: ToolsMode): ToolInfo[] {
   const allowed = all.filter((t) => !isChatDenied(t.name));
