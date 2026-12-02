@@ -383,6 +383,106 @@ describe('createLayerPropertiesTools', () => {
     expect(text).not.toContain('Requested Name');
   });
 
+  // ---------- ps_set_layer: a named target ----------
+
+  describe('with a named layer', () => {
+    function targeted() {
+      const c = makeConnection({
+        resultFor: (script: string) =>
+          script.includes('previous_id') ? { selected: true, previous_id: 7 } : { visible: false },
+      });
+      const sc = makeSnippetClient();
+      return { c, sc, tools: createLayerPropertiesTools(c.asConnection(), sc) };
+    }
+
+    it('selects the layer, sets the property, then puts the active layer back', async () => {
+      const { c, sc, tools } = targeted();
+      const result = await callTool(tools, 'ps_set_layer', {
+        property: 'visibility',
+        visible: false,
+        layer_name: 'Shadow lift',
+      });
+      expect(result.isError).toBeFalsy();
+      expect(c.executions).toHaveLength(3);
+      expect(c.executions[0].script).toContain('Shadow lift');
+      // Selected by id without making it visible: doc.activeLayer would turn a hidden layer on.
+      expect(c.executions[0].script).not.toContain('doc.activeLayer = target');
+      expect(c.executions[0].script).toContain("putIdentifier(charIDToTypeID('Lyr '), target.id)");
+      expect(c.executions[0].script).toContain("putBoolean(charIDToTypeID('MkVs'), false)");
+      expect(sc.lastBuild().name).toBe('setLayerVisibility');
+      expect(sc.lastBuild().params).toEqual({ visible: false });
+      expect(c.executions[2].script).toContain("putIdentifier(charIDToTypeID('Lyr '), 7)");
+    });
+
+    it.each(['layer_name', 'layerName'])('reads %s as the name', async (key) => {
+      const { c, tools } = targeted();
+      await callTool(tools, 'ps_set_layer', { property: 'locked', locked: true, [key]: 'Sky' });
+      expect(c.executions[0].script).toContain('"Sky"');
+    });
+
+    it('reads `name` as the target for every property but name', async () => {
+      const { c, sc, tools } = targeted();
+      await callTool(tools, 'ps_set_layer', { property: 'opacity', opacity: 40, name: 'Copy' });
+      expect(c.executions[0].script).toContain('"Copy"');
+      expect(sc.lastBuild().params).toEqual({ opacity: 40 });
+    });
+
+    it('keeps `name` as the new name for property=name and targets with layer_name', async () => {
+      const { c, sc, tools } = targeted();
+      await callTool(tools, 'ps_set_layer', {
+        property: 'name',
+        name: 'Final',
+        layer_name: 'Draft',
+      });
+      expect(c.executions[0].script).toContain('"Draft"');
+      expect(sc.lastBuild().name).toBe('renameLayer');
+      expect(sc.lastBuild().params).toEqual({ newName: 'Final' });
+    });
+
+    it('property=name without a target renames the active layer, no selection scripts', async () => {
+      const { c, tools } = targeted();
+      await callTool(tools, 'ps_set_layer', { property: 'name', name: 'Final' });
+      expect(c.executions).toHaveLength(1);
+    });
+
+    it('puts the active layer back when the property call fails', async () => {
+      const { c, tools } = targeted();
+      const result = await callTool(tools, 'ps_set_layer', {
+        property: 'visibility',
+        layer_name: 'Sky',
+      });
+      expect(result.isError).toBe(true);
+      expect(c.executions.at(-1)!.script).toContain("executeAction(charIDToTypeID('slct')");
+    });
+
+    it.each([
+      [{ property: 'locked', locked: true, layer: 'Sky' }, /unknown parameter "layer"/],
+      [{ property: 'locked', locked: true, layer_name: '  ' }, /must be a layer's name/],
+      [{ property: 'locked', locked: true, layer_name: 5 }, /must be a layer's name/],
+      [{ property: 'locked', locked: true, layer_name: 'A', name: 'B' }, /named twice/],
+    ])('refuses %j before touching Photoshop', async (args, message) => {
+      const { c, tools } = targeted();
+      const result = await callTool(tools, 'ps_set_layer', args as Record<string, unknown>);
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toMatch(message);
+      expect(textOf(result)).toContain('Nothing was changed');
+      expect(c.executions).toHaveLength(0);
+    });
+
+    it('an unknown layer name stops before the property is set', async () => {
+      const c = makeConnection({ throwOnExecute: new Error('Layer not found: "Nope"') });
+      const sc = makeSnippetClient();
+      const tools = createLayerPropertiesTools(c.asConnection(), sc);
+      const result = await callTool(tools, 'ps_set_layer', {
+        property: 'locked',
+        locked: true,
+        layer_name: 'Nope',
+      });
+      expect(result.isError).toBe(true);
+      expect(sc.allBuilds()).toHaveLength(0);
+    });
+  });
+
   // ---------- ps_merge ----------
 
   it('the mode field enumerates the four merge modes', () => {

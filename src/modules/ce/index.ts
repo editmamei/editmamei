@@ -42,6 +42,8 @@ import { createChannelComposeTools } from '../../tools/channel-compose-tools.js'
 import { createShapeTools } from '../../tools/shape-tools.js';
 import { createSkyTools } from '../../tools/sky-tools.js';
 import { createRelightTools } from '../../tools/relight-tools.js';
+import { createCameraRawTools } from '../../tools/camera-raw-tools.js';
+import { createRawDevelopTools } from '../../tools/raw-develop-tools.js';
 import { createSequenceTools } from '../../tools/sequence-tools.js';
 
 // CE-tier factories; each takes (connection, snippetClient). Exported so the
@@ -104,6 +106,8 @@ export const ceFactories = [
   // Relight — ps_relight (Photoshop 28's Relight layer, a cloud render that spends
   // the person's Adobe Firefly credits; asks for approval through elicitation).
   createRelightTools,
+  // Camera Raw Filter — ps_apply_camera_raw (apply, re-tune or read a re-editable Smart Filter).
+  createCameraRawTools,
   // Smart filters (2026-08-08) — reading and managing the re-editable filter
   // stack on a Smart Object merged into ps_filter
   // (op=list/set_visibility/set_blend/remove, 2026-08-09) rather than
@@ -132,6 +136,9 @@ export const ceModule: EditmameiModule = {
       // so subject can refine through the Pro select_subject_instance (Sensei)
       // when entitled, else CE fallback.
       ...createSceneTools(connection, snippet, { invokeTool: host.invokeTool }),
+      // ps_develop_raw — develops a raw FILE through its Camera Raw sidecar, then opens it
+      // through host.invokeTool.
+      ...createRawDevelopTools(host.invokeTool),
       // ps_sequence — runs an ordered list of already-registered tool calls
       // through host.invokeTool (the cross-module broker) and validates each
       // one against host.hasTool (the live registry), so it needs a shape the

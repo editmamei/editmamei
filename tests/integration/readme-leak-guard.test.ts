@@ -523,6 +523,7 @@ import { ceFactories } from '@editmamei/modules/ce/index.ts';
 import { gimpFactories } from '@editmamei/modules/gimp/index.ts';
 import { createSceneTools } from '@editmamei/tools/scene-tools.ts';
 import { createSequenceTools } from '@editmamei/tools/sequence-tools.ts';
+import { createRawDevelopTools } from '@editmamei/tools/raw-develop-tools.ts';
 import { makeConnection } from '../fixtures/fake-connection.ts';
 import { makeSnippetClient } from '../fixtures/fake-snippet-client.ts';
 import { makeGimpBackend } from '../fixtures/fake-gimp-session.ts';
@@ -830,6 +831,8 @@ describe('CE tool surface leak guard', () => {
   // hasTool answers yes — the description this scans must be the one a fully
   // populated registry produces, not a degraded variant.
   const sequenceCandidates = createSequenceTools(sceneInvokeTool, () => true);
+  // ps_develop_raw takes the same broker, so it is registered on its own line in register().
+  const rawDevelopCandidates = createRawDevelopTools(sceneInvokeTool);
   // gimp_* — all `gimpFactories` (src/modules/gimp/index.ts), scanned the same
   // way as ceFactories. The edition filter below keeps only the gimp_* tools
   // whose tier the edition allows (tiers are set per the standing promote
@@ -854,6 +857,7 @@ describe('CE tool surface leak guard', () => {
     ...ceCandidates,
     ...sceneCandidates,
     ...sequenceCandidates,
+    ...rawDevelopCandidates,
     ...gimpCandidates,
   ].filter((def) => isToolAllowedInEdition(def.tool.name, 'community'));
 

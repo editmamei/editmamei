@@ -60,7 +60,7 @@ Not with Photoshop. Editmamei drives Photoshop through Windows COM automation or
 
 ### Does Editmamei work with GIMP?
 
-Yes. Editmamei can drive GIMP headless as a second editor, on Windows, macOS, or Linux, with GIMP 3.2. Use it when you ask for GIMP, or when Photoshop isn't available. It covers a smaller slice of editing than the Photoshop side today: documents, layers and composites, 13 non-destructive adjustment types and nine effects, geometric masks, crop/resize/rotate/flip, checkpoints, and the same kind of preview/histogram verification. See [docs/gimp.md](gimp.md) for requirements, detection, and what it can't do yet. It's Community only; Pro's tools are Photoshop-only.
+Yes. Editmamei can drive GIMP headless as a second editor, on Windows, macOS, or Linux, with GIMP 3.2. Use it when you ask for GIMP, or when Photoshop isn't available. It covers a smaller slice of editing than the Photoshop side today: documents, layers and composites, 13 non-destructive adjustment types and nine effects, geometric masks, crop/resize/rotate/flip, checkpoints, and the same kind of preview/histogram verification. See [docs/gimp.md](gimp.md) for requirements, detection, and what it can't do yet. In GIMP, Pro adds mindsets only; everything else Pro adds is Photoshop-only.
 
 ### Does it need an internet connection?
 
@@ -127,11 +127,11 @@ This is a property of the AI client, not of Editmamei or Photoshop. Two things h
 
 ### What's the difference between Community and Pro?
 
-See the full breakdown in [pro-features.md](pro-features.md). Short version: Community covers the full working-photographer editing surface: documents, layers, layer transforms and straightening, non-destructive adjustment layers, filters, content-aware retouch, layer styles, masks, selections (including Photoshop's Select Subject and Select Sky), shape layers and pen paths, channel compositing, on-device scene awareness, per-channel histograms and visual verification, history, text, and image placement. Pro adds the develop-grade and precision toolkit: **Camera Raw** as a re-editable Smart Filter, **raw files developed before they open**, **folder batch**, **precision placement** (name a location, get verified geometry), **named-object masks**, **face-mesh perception**, **subject-instance targeting**, **warp**, and **Photoshop Actions + ExtendScript scripting**. The [main README](../README.md#free-and-pro) carries the same split at a glance; [pro-features.md](pro-features.md) is the canonical version.
+See the full breakdown in [pro-features.md](pro-features.md). Short version: Community covers the full working-photographer editing surface: documents, layers, layer transforms and straightening, non-destructive adjustment layers, filters, content-aware retouch, layer styles, masks, selections (including Photoshop's Select Subject and Select Sky), shape layers and pen paths, channel compositing, on-device scene awareness, per-channel histograms and visual verification, history, text, and image placement. Camera Raw as a re-editable Smart Filter and raw files developed before they open are free too. Pro adds **mindsets** (edits planned the way a kind of photographer would work, in Photoshop and GIMP), **photo sets** edited as one, and the precision toolkit: **folder batch**, **precision placement** (name a location, get verified geometry), **named-object masks**, **face-mesh perception**, **subject-instance targeting**, **warp**, and **Photoshop Actions + ExtendScript scripting**. The [main README](../README.md#free-and-pro) carries the same split at a glance; [pro-features.md](pro-features.md) is the canonical version.
 
 ### Can it drive Camera Raw?
 
-Pro can, two ways. The Camera Raw Filter applies to a Smart Object layer as a re-editable Smart Filter, so the develop settings stay live and individually adjustable later. Raw-file develop (`ps_develop_raw`) writes Camera Raw's settings file, so Upright, lens and crop corrections apply before the file opens. Camera Raw's local masks are outside what Photoshop exposes to scripting here.
+Yes, in Community, two ways. The Camera Raw Filter applies to a Smart Object layer as a re-editable Smart Filter, so the develop settings stay live and individually adjustable later. Raw-file develop (`ps_develop_raw`) writes Camera Raw's settings file, so Upright, lens and crop corrections apply before the file opens. Camera Raw's local masks are outside what Photoshop exposes to scripting here.
 
 ### What does "precision placement" actually do?
 

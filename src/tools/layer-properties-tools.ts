@@ -2,6 +2,8 @@ import { ToolDefinition, ToolResult } from '../core/tool-registry.js';
 import { PhotoshopConnection } from '../platform/connection.js';
 import type { SnippetClient } from '../api/snippet-client.js';
 import { runScript } from '../utils/run-script.js';
+import { jsLit } from '../utils/jsx.js';
+import { normNameHelper, notFoundMessageHelper } from '../api/extendscript/_helpers.js';
 import { LAYER_BLEND_MODES } from '../utils/blend-modes.js';
 import { validateArgs, type JsonSchemaObject } from '../utils/validate.js';
 import { toolErrorResult, runSnippetTool } from '../utils/tool-helpers.js';
@@ -196,6 +198,10 @@ const addLayerStyleSchema: JsonSchemaObject = {
 
 const SET_LAYER_PROPERTIES = ['opacity', 'blend_mode', 'visibility', 'locked', 'name'] as const;
 
+// Spellings that name the TARGET layer. `name` is also the rename value for property=name, so there
+// the target is `layer_name` / `layerName` only; for every other property `name` names the target too.
+const SET_LAYER_TARGET_KEYS = ['layer_name', 'layerName'] as const;
+
 // ps_set_layer merges the five idempotent property setters. No
 // field-name collisions across them; the per-property handler re-validates.
 const SET_LAYER_INPUT_SCHEMA: JsonSchemaObject = {
@@ -205,7 +211,7 @@ const SET_LAYER_INPUT_SCHEMA: JsonSchemaObject = {
       type: 'string',
       enum: [...SET_LAYER_PROPERTIES],
       description:
-        'Which property to set on the active layer (idempotent absolute setters; do not change which layer is active). ' +
+        'Which property to set on the active layer, or on the layer named by `layer_name` (idempotent absolute setters; the active layer is left as it was). ' +
         'opacity: opacity (whole layer incl. styles) and/or fill_percent (pixels only — the Fill slider). ' +
         'blend_mode: how the layer composites. visibility: visible (show/hide). locked: locked (allLocked). name: rename.',
     },
@@ -214,6 +220,11 @@ const SET_LAYER_INPUT_SCHEMA: JsonSchemaObject = {
     ...setLayerVisibilitySchema.properties,
     ...setLayerLockedSchema.properties,
     ...renameLayerSchema.properties,
+    layer_name: {
+      type: 'string',
+      description:
+        'Optional: the layer to set the property on, by name (nested layers are found too; the same name rules as ps_select_layer). Leave it out to use the active layer. `name` also names the target for every property except `name`, where it is the new name. The active layer is the same afterwards.',
+    },
   },
   required: ['property'],
 };
@@ -297,7 +308,7 @@ export function createLayerPropertiesTools(
       tool: {
         name: 'ps_set_layer',
         description:
-          'Set a property of the active layer — chosen via `property`. Idempotent absolute setters; do not change which layer is active. `opacity`: pass opacity (whole layer incl. styles) and/or fill_percent (pixels only — Photoshop\'s separate "Fill" slider, for Hard Mix / stroke-only effects). `blend_mode`: how the layer composites below (NORMAL to reset). `visibility`: show/hide via `visible`. `locked`: allLocked via `locked`. `name`: rename via `name`. Returns context so the LLM keeps state awareness.',
+          'Set a property of a layer — the active one, or the one named by `layer_name` — chosen via `property`. Idempotent absolute setters; the active layer is left as it was. `opacity`: pass opacity (whole layer incl. styles) and/or fill_percent (pixels only — Photoshop\'s separate "Fill" slider, for Hard Mix / stroke-only effects). `blend_mode`: how the layer composites below (NORMAL to reset). `visibility`: show/hide via `visible`. `locked`: allLocked via `locked`. `name`: rename via `name`. Returns context so the LLM keeps state awareness.',
         inputSchema: SET_LAYER_INPUT_SCHEMA,
         outputSchema: {
           type: 'object',
@@ -488,29 +499,148 @@ async function setLayer(
   rawArgs: Record<string, unknown>
 ): Promise<ToolResult> {
   const property = rawArgs.property;
-  const { property: _omit, ...rest } = rawArgs;
-  switch (property) {
-    case 'opacity':
-      return setLayerOpacity(connection, snippetClient, rest);
-    case 'blend_mode':
-      return setLayerBlendMode(connection, snippetClient, rest);
-    case 'visibility':
-      return setLayerVisibility(connection, snippetClient, rest);
-    case 'locked':
-      return setLayerLocked(connection, snippetClient, rest);
-    case 'name':
-      return renameLayer(connection, snippetClient, rest);
-    default:
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: `Error: unknown layer property "${String(property)}". Allowed: ${SET_LAYER_PROPERTIES.join(', ')}.`,
-          },
-        ],
-        isError: true,
-      };
+  const { property: _omit, ...withTarget } = rawArgs;
+  if (!(SET_LAYER_PROPERTIES as readonly string[]).includes(String(property))) {
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: `Error: unknown layer property "${String(property)}". Allowed: ${SET_LAYER_PROPERTIES.join(', ')}.`,
+        },
+      ],
+      isError: true,
+    };
   }
+
+  let target: string | undefined;
+  try {
+    target = setLayerTargetName(property as string, withTarget);
+  } catch (error) {
+    return toolErrorResult('Error setting layer property', error);
+  }
+  const rest: Record<string, unknown> = { ...withTarget };
+  for (const k of SET_LAYER_TARGET_KEYS) delete rest[k];
+  if (property !== 'name') delete rest.name;
+
+  const run = () => {
+    switch (property) {
+      case 'opacity':
+        return setLayerOpacity(connection, snippetClient, rest);
+      case 'blend_mode':
+        return setLayerBlendMode(connection, snippetClient, rest);
+      case 'visibility':
+        return setLayerVisibility(connection, snippetClient, rest);
+      case 'locked':
+        return setLayerLocked(connection, snippetClient, rest);
+      default:
+        return renameLayer(connection, snippetClient, rest);
+    }
+  };
+  if (target === undefined) return run();
+
+  let previousId: number | undefined;
+  try {
+    const picked = (await runScript(connection, selectTargetScript(target))) as {
+      previous_id?: number;
+    };
+    previousId = picked?.previous_id;
+  } catch (error) {
+    return toolErrorResult('Error setting layer property', error);
+  }
+  try {
+    return await run();
+  } finally {
+    if (typeof previousId === 'number') {
+      try {
+        await runScript(connection, restoreActiveScript(previousId));
+      } catch {
+        // The property is already set; the caller's own next call names its layer.
+      }
+    }
+  }
+}
+
+/**
+ * The layer a set names: `layer_name` / `layerName`, or `name` for any property but `name`. No name
+ * sets the active layer. Any key the tool does not take, or a name that is not a non-empty string, is
+ * refused before anything changes.
+ */
+function setLayerTargetName(property: string, args: Record<string, unknown>): string | undefined {
+  const schemaKeys = Object.keys(SET_LAYER_INPUT_SCHEMA.properties ?? {});
+  const known = new Set<string>([...schemaKeys, ...SET_LAYER_TARGET_KEYS]);
+  const other = Object.keys(args).filter((k) => !known.has(k));
+  if (other.length > 0) {
+    throw new Error(
+      `unknown parameter ${other.map((k) => `"${k}"`).join(', ')}. Name the layer with \`layer_name\`, or leave it out to set the active layer. Nothing was changed.`
+    );
+  }
+  const keys: string[] = [...SET_LAYER_TARGET_KEYS];
+  if (property !== 'name') keys.push('name');
+  const names: string[] = [];
+  for (const key of keys) {
+    if (args[key] === undefined) continue;
+    if (typeof args[key] !== 'string' || (args[key] as string).trim() === '') {
+      throw new Error(`\`${key}\` must be a layer's name. Nothing was changed.`);
+    }
+    names.push(args[key] as string);
+  }
+  if (names.some((n) => n !== names[0])) {
+    throw new Error('the layer is named twice with different names. Nothing was changed.');
+  }
+  return names[0];
+}
+
+/** Makes the named layer active and reports the one that was, so the call can put it back. */
+function selectTargetScript(name: string): string {
+  return `
+    ${normNameHelper}
+    ${notFoundMessageHelper}
+    if (app.documents.length === 0) throw new Error('No document is open in Photoshop');
+    var doc = app.activeDocument;
+    var targetNorm = normName(${jsLit(name)});
+    function findLayerByName(layers, depth) {
+      if (depth === undefined) depth = 0;
+      if (depth > 32) return null;
+      for (var i = 0; i < layers.length; i++) {
+        var layer = layers[i];
+        if (normName(layer.name) === targetNorm) return layer;
+        var isGroup = false;
+        try { isGroup = (layer instanceof LayerSet); } catch (eG) {}
+        if (isGroup) {
+          try {
+            var found = findLayerByName(layer.layers, depth + 1);
+            if (found) return found;
+          } catch (eF) {}
+        }
+      }
+      return null;
+    }
+    var target = findLayerByName(doc.layers);
+    if (!target) throw new Error(__notFoundMessage('Layer', ${jsLit(name)}, false) + ' Nothing was changed.');
+    var previousId = null;
+    try { previousId = doc.activeLayer.id; } catch (eP) {}
+    // Selected by id with MkVs false: selecting through doc.activeLayer would make a hidden layer visible.
+    var sref = new ActionReference();
+    sref.putIdentifier(charIDToTypeID('Lyr '), target.id);
+    var sdesc = new ActionDescriptor();
+    sdesc.putReference(charIDToTypeID('null'), sref);
+    sdesc.putBoolean(charIDToTypeID('MkVs'), false);
+    executeAction(charIDToTypeID('slct'), sdesc, DialogModes.NO);
+    return { selected: true, name: target.name, previous_id: previousId };
+  `;
+}
+
+/** Puts the layer with this id back as the active one. */
+function restoreActiveScript(id: number): string {
+  return `
+    var ref = new ActionReference();
+    ref.putIdentifier(charIDToTypeID('Lyr '), ${Math.trunc(id)});
+    var desc = new ActionDescriptor();
+    desc.putReference(charIDToTypeID('null'), ref);
+    desc.putBoolean(charIDToTypeID('MkVs'), false);
+    executeAction(charIDToTypeID('slct'), desc, DialogModes.NO);
+    return { restored: true };
+  `;
 }
 
 // ps_merge → per-mode merge handler (all param-free).

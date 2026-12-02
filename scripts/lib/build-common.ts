@@ -143,9 +143,9 @@ export const CE_PRUNE_DIRS = ['modules/pro'];
  * Returns the count of paths removed.
  *
  * The pruned set = CE_PRUNE_DIRS + every `tools/*-pro.js` found in the compiled
- * output. This deliberately includes DEV-tier *-pro files (camera-raw,
- * select-object, the warp trio, the detection orchestrations): they're
- * registered only by the (pruned) Pro module and reference Pro/dev tool names
+ * output. This deliberately includes DEV-tier *-pro files (select-object, the warp trio,
+ * the detection orchestrations): they're registered only by the (pruned) Pro module and
+ * reference Pro/dev tool names
  * as string literals, so they'd be orphan leaks in CE regardless of tier.
  * Counterpart test derivation: tests/integration/build-output.test.ts globs
  * `src/tools/*-pro.ts` (the source side of the same set).
