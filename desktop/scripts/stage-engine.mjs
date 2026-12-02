@@ -4,6 +4,8 @@
 //   node scripts/stage-engine.mjs [--engine-source <dir>] [--target win-x64|darwin-arm64|darwin-x64]
 //
 // --engine-source stages dist/ and the production node_modules from another built tree (default: this repo's root).
+// It may be an edition package (`packages/ce` from `npm run build:ce`, what npm users get): that has its production
+// node_modules already installed and no lockfile, so they are copied as they are, and only this target's Go core is kept.
 // --target picks the platform whose Node runtime is staged (default: this machine). It must match this machine, because
 // the launcher and the production dependencies are built here.
 // --node-version overrides the pinned Node release below.
@@ -140,11 +142,17 @@ console.log(`engine source: ${repo}`);
 // so the shipped runtime never depends on whatever Node happens to be on the build machine.
 await stageNode(join(out, 'node' + exe));
 
-// 2. package manifest + lockfile, then production dependencies only
+// 2. package manifest, then production dependencies only: an edition package brings them installed; a source tree
+// installs them from its lockfile.
 cpSync(join(repo, 'package.json'), join(out, 'package.json'));
-cpSync(join(repo, 'package-lock.json'), join(out, 'package-lock.json'));
-run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], out);
-rmSync(join(out, 'package-lock.json'));
+const editionPackage = !existsSync(join(repo, 'package-lock.json')) && existsSync(join(repo, 'node_modules'));
+if (editionPackage) {
+  cpSync(join(repo, 'node_modules'), join(out, 'node_modules'), { recursive: true });
+} else {
+  cpSync(join(repo, 'package-lock.json'), join(out, 'package-lock.json'));
+  run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], out);
+  rmSync(join(out, 'package-lock.json'));
+}
 
 // 2b. onnxruntime-web ships four wasm variants; src/detection/runtime.ts loads the plain
 // `ort-wasm-simd-threaded` pair under Node (the jsep/asyncify/jspi builds are for browser
@@ -165,6 +173,15 @@ cpSync(join(repo, 'dist'), join(out, 'dist'), {
   recursive: true,
   filter: (src) => !/\.(d\.ts|d\.ts\.map|js\.map)$/.test(src)
 });
+// An edition package carries the Go core for every platform; the app needs only this target's.
+const coreDir = join(out, 'dist', 'bin');
+if (existsSync(coreDir)) {
+  const keep = `editmamei-core-${target}${exe}`;
+  if (!existsSync(join(coreDir, keep))) throw new Error(`the engine has no Go core for ${target} (${keep})`);
+  for (const f of readdirSync(coreDir)) if (f.startsWith('editmamei-core-') && f !== keep) rmSync(join(coreDir, f));
+}
+const edition = /EDITION\s*=\s*'(\w+)'/.exec(readFileSync(join(out, 'dist', 'edition.js'), 'utf8'))?.[1] ?? 'unknown';
+console.log(`engine edition: ${edition}`);
 
 // 4. launcher. tauri-build (build.rs) insists the bundle.resources paths exist, so drop a
 // placeholder first; it is overwritten with the real binary below.

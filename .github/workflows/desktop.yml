@@ -126,10 +126,12 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
 
+      # The community edition, built the way the npm package is: Pro stripped, telemetry on, only shipped tool tiers.
+      # (`npm run build` makes the dev edition, which shows unfinished tools and never sends telemetry.)
       - name: build the engine
         run: |
           npm ci
-          npm run build
+          npm run build:ce
 
       - name: install app dependencies
         run: npm ci --prefix desktop
@@ -137,7 +139,11 @@ jobs:
       # Downloads the pinned Node for this platform (checked against nodejs.org's checksums), installs the engine's
       # production dependencies and builds the launcher.
       - name: stage the engine
-        run: npm run stage --prefix desktop -- --target ${{ matrix.target }}
+        run: npm run stage --prefix desktop -- --target ${{ matrix.target }} --engine-source "${{ github.workspace }}/packages/ce"
+
+      - name: the staged engine is the community edition
+        shell: bash
+        run: grep -q "EDITION = 'community'" desktop/src-tauri/resources/engine/dist/edition.js
 
       # One TIFF holding the 1x and 2x backgrounds, so the dmg window is sharp on Retina screens.
       - name: dmg background for Retina
