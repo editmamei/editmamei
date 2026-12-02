@@ -103,8 +103,9 @@ fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|_| "The app's settings folder could not be found.".to_string())
 }
 
-/// The saved providers; a missing, oversized or unreadable file is an empty list. Entries that no longer
-/// validate are dropped, so a hand-edited file cannot point a request anywhere unchecked.
+/// The saved providers; a missing, oversized or unreadable file is an empty list. Each entry is checked on its
+/// own and one that no longer validates is dropped, so a hand-edited file cannot point a request anywhere
+/// unchecked, and one bad entry does not hide the others.
 fn read_store(path: &Path) -> Vec<Provider> {
     let Ok(meta) = std::fs::metadata(path) else {
         return vec![];
@@ -115,12 +116,15 @@ fn read_store(path: &Path) -> Vec<Provider> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return vec![];
     };
-    let list: Vec<Provider> = serde_json::from_str(&text).unwrap_or_default();
-    list.into_iter()
+    let raw: Vec<Value> = serde_json::from_str(&text).unwrap_or_default();
+    raw.into_iter()
+        .filter_map(|v| serde_json::from_value::<Provider>(v).ok())
         .filter(|p| {
             p.kind == KIND
                 && is_valid_id(&p.id)
                 && normalize_base(&p.base_url).is_ok_and(|b| b == p.base_url)
+                && validate_text("name", &p.name, MAX_NAME, true).is_ok_and(|n| n == p.name)
+                && validate_text("model", &p.model, MAX_MODEL, false).is_ok_and(|m| m == p.model)
         })
         .take(MAX_PROVIDERS)
         .collect()
@@ -146,12 +150,13 @@ fn new_id() -> Result<String, String> {
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Applies a save to the list. Returns the stored provider and whether the address changed (the key must then go).
+/// Applies a save to the list. Returns the stored provider and, when the address changed, the old address (its key
+/// entry is then unreachable and only left to clean up).
 fn apply_save(
     list: &mut Vec<Provider>,
     input: ProviderInput,
     make_id: impl FnOnce() -> Result<String, String>,
-) -> Result<(Provider, bool), String> {
+) -> Result<(Provider, Option<String>), String> {
     let name = validate_text("The name", &input.name, MAX_NAME, true)?;
     let model = validate_text("The model", &input.model, MAX_MODEL, false)?;
     let base_url = normalize_base(&input.base_url)?;
@@ -161,7 +166,7 @@ fn apply_save(
                 .iter_mut()
                 .find(|p| p.id == id)
                 .ok_or("That provider no longer exists.")?;
-            let moved = p.base_url != base_url;
+            let moved = (p.base_url != base_url).then(|| p.base_url.clone());
             p.name = name;
             p.model = model;
             p.base_url = base_url;
@@ -181,7 +186,7 @@ fn apply_save(
                 sends_images: input.sends_images,
             };
             list.push(p.clone());
-            Ok((p, false))
+            Ok((p, None))
         }
     }
 }
@@ -195,15 +200,22 @@ fn find(app: &AppHandle, id: &str) -> Result<Provider, String> {
 
 // --- keys -----------------------------------------------------------------------------------
 
-fn entry(id: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEY_SERVICE, &format!("provider:{id}"))
+/// The keychain account for a provider's key. It names the address the key was entered for, so a key is only
+/// ever found, and sent, for that address: after the address changes the old key is unreachable, whatever the
+/// order of concurrent calls or a failed clean-up.
+pub fn key_account(id: &str, base_url: &str) -> String {
+    format!("provider:{id}:{base_url}")
+}
+
+fn entry(id: &str, base_url: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEY_SERVICE, &key_account(id, base_url))
         .map_err(|_| "The system keychain is not available.".to_string())
 }
 
-/// The saved key, or `None` when there is none.
-async fn read_key(id: &str) -> Result<Option<String>, String> {
-    let id = id.to_string();
-    keychain(move || match entry(&id)?.get_password() {
+/// The saved key for this provider at its current address, or `None` when there is none.
+async fn read_key(p: &Provider) -> Result<Option<String>, String> {
+    let (id, base) = (p.id.clone(), p.base_url.clone());
+    keychain(move || match entry(&id, &base)?.get_password() {
         Ok(k) => Ok(Some(k)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(_) => Err("The key could not be read from the system keychain.".to_string()),
@@ -211,9 +223,9 @@ async fn read_key(id: &str) -> Result<Option<String>, String> {
     .await
 }
 
-async fn delete_key(id: &str) -> Result<(), String> {
-    let id = id.to_string();
-    keychain(move || match entry(&id)?.delete_credential() {
+async fn delete_key(id: &str, base_url: &str) -> Result<(), String> {
+    let (id, base) = (id.to_string(), base_url.to_string());
+    keychain(move || match entry(&id, &base)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(_) => Err("The key could not be removed from the system keychain.".into()),
     })
@@ -256,11 +268,26 @@ where
     Ok(out)
 }
 
+/// The client for one request. A provider on this computer bypasses any system or environment proxy, so a key
+/// sent over plain http never leaves the machine.
+fn http_client(url: &str) -> Result<reqwest::Client, String> {
+    if !is_loopback_host(Url::parse(url).ok().as_ref().and_then(Url::host_str)) {
+        return client(10, Some(300));
+    }
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(300))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .map_err(|e| format!("Could not set up the network client ({e})."))
+}
+
 struct ReqwestHttp;
 
 impl Http for ReqwestHttp {
     async fn send(&self, req: Req) -> Result<Res, String> {
-        let c = client(10, Some(300))?;
+        let c = http_client(&req.url)?;
         let mut r = if req.post {
             c.post(&req.url).body(req.body)
         } else {
@@ -415,6 +442,8 @@ async fn models_call<T: Http>(
         .map(|a| {
             a.iter()
                 .filter_map(|m| m.get("id").and_then(Value::as_str))
+                // Gemini lists `models/<id>`; its chat endpoint takes the bare id.
+                .map(|id| id.strip_prefix("models/").unwrap_or(id))
                 .filter(|id| !id.is_empty() && id.chars().count() <= MAX_MODEL)
                 .map(str::to_string)
                 .collect()
@@ -428,7 +457,7 @@ async fn models_call<T: Http>(
 
 /// The key to send. A provider on this computer may need none; any other host must have one.
 async fn key_for(p: &Provider) -> Result<Option<String>, String> {
-    let key = read_key(&p.id).await?;
+    let key = read_key(p).await?;
     if key.is_none()
         && !is_loopback_host(
             Url::parse(&p.base_url)
@@ -452,12 +481,12 @@ pub fn providers_list(app: AppHandle) -> Result<Vec<Provider>, AppError> {
     Ok(read_store(&store_path(&app)?))
 }
 
-/// Adds a provider (no `id`) or changes one. Changing the address removes its saved key, so a key never
-/// follows a provider to a host the user did not enter it for.
+/// Adds a provider (no `id`) or changes one. A key is stored per address (`key_account`), so after an address
+/// change the old key can't be sent anywhere; its entry is then only removed as clean-up.
 #[tauri::command]
 pub async fn provider_save(app: AppHandle, input: ProviderInput) -> Result<Provider, AppError> {
     let path = store_path(&app)?;
-    let (p, moved) = {
+    let (p, old_base) = {
         let _g = STORE_LOCK
             .lock()
             .map_err(|_| "The provider list is busy.".to_string())?;
@@ -466,8 +495,10 @@ pub async fn provider_save(app: AppHandle, input: ProviderInput) -> Result<Provi
         write_store(&path, &list)?;
         out
     };
-    if moved {
-        delete_key(&p.id).await?;
+    if let Some(old) = old_base
+        && let Err(e) = delete_key(&p.id, &old).await
+    {
+        eprintln!("provider {}: {e}", p.id);
     }
     Ok(p)
 }
@@ -475,26 +506,29 @@ pub async fn provider_save(app: AppHandle, input: ProviderInput) -> Result<Provi
 #[tauri::command]
 pub async fn provider_remove(app: AppHandle, id: String) -> Result<(), AppError> {
     let path = store_path(&app)?;
-    {
+    let removed = {
         let _g = STORE_LOCK
             .lock()
             .map_err(|_| "The provider list is busy.".to_string())?;
         let mut list = read_store(&path);
-        list.retain(|p| p.id != id);
+        let Some(pos) = list.iter().position(|p| p.id == id) else {
+            return Ok(());
+        };
+        let removed = list.remove(pos);
         write_store(&path, &list)?;
-    }
-    if is_valid_id(&id) {
-        delete_key(&id).await?;
-    }
-    Ok(())
+        removed
+    };
+    delete_key(&removed.id, &removed.base_url)
+        .await
+        .map_err(AppError::from)
 }
 
 #[tauri::command]
 pub async fn provider_key_set(app: AppHandle, id: String, key: String) -> Result<(), AppError> {
     let key = validate_key(&key)?;
-    find(&app, &id)?;
+    let p = find(&app, &id)?;
     keychain(move || {
-        entry(&id)?
+        entry(&p.id, &p.base_url)?
             .set_password(&key)
             .map_err(|_| "The key could not be saved to the system keychain.".to_string())
     })
@@ -504,18 +538,18 @@ pub async fn provider_key_set(app: AppHandle, id: String, key: String) -> Result
 
 #[tauri::command]
 pub async fn provider_key_clear(app: AppHandle, id: String) -> Result<(), AppError> {
-    find(&app, &id)?;
-    delete_key(&id).await.map_err(AppError::from)
+    let p = find(&app, &id)?;
+    delete_key(&p.id, &p.base_url).await.map_err(AppError::from)
 }
 
 #[tauri::command]
 pub async fn provider_key_is_set(app: AppHandle, id: String) -> bool {
-    if find(&app, &id).is_err() {
+    let Ok(p) = find(&app, &id) else {
         return false;
-    }
+    };
     // An attribute lookup: it answers whether the credential exists without handing its secret to this code.
     keychain(move || {
-        entry(&id)
+        entry(&p.id, &p.base_url)
             .and_then(|e| e.inner.get_attributes().map_err(|_| String::new()))
             .map(|_| ())
     })
@@ -543,9 +577,13 @@ pub async fn openai_chat(
     body: Value,
 ) -> Result<Value, AppError> {
     let p = find(&app, &provider_id)?;
-    let key = key_for(&p).await?;
+    // Registered before the keychain read, so Stop works from the first moment.
     let reg = state.register(&id)?;
-    let out = Abortable::new(chat_call(&ReqwestHttp, &p, key.as_deref(), &body), reg).await;
+    let call = async {
+        let key = key_for(&p).await?;
+        chat_call(&ReqwestHttp, &p, key.as_deref(), &body).await
+    };
+    let out = Abortable::new(call, reg).await;
     state.unregister(&id);
     match out {
         Ok(r) => r.map_err(AppError::from),
@@ -630,7 +668,7 @@ mod tests {
             Ok("0123456789abcdef".into())
         })
         .unwrap();
-        assert!(!moved);
+        assert_eq!(moved, None);
         assert_eq!(
             (p.name.as_str(), p.base_url.as_str()),
             ("Acme", "https://a.example/v1")
@@ -641,14 +679,18 @@ mod tests {
             || unreachable!(),
         )
         .unwrap();
-        assert!(!moved);
+        assert_eq!(moved, None);
         let (_, moved) = apply_save(
             &mut list,
             input(Some(&p.id), "https://b.example/v1"),
             || unreachable!(),
         )
         .unwrap();
-        assert!(moved, "a new host drops the saved key");
+        assert_eq!(
+            moved.as_deref(),
+            Some("https://a.example/v1"),
+            "the old address is reported so its key entry can be cleaned up"
+        );
         assert!(
             apply_save(
                 &mut list,
@@ -680,9 +722,35 @@ mod tests {
         http_remote.id = "aaaaaaaaaaaaaaaa".into();
         let mut bad_id = prov("https://example.com/v1");
         bad_id.id = "../../etc".into();
-        write_store(&path, &[good.clone(), http_remote, bad_id]).unwrap();
+        let mut bad_name = prov("https://example.com/v1");
+        bad_name.id = "bbbbbbbbbbbbbbbb".into();
+        bad_name.name = "two
+lines"
+            .into();
+        write_store(&path, &[good.clone(), http_remote, bad_id, bad_name]).unwrap();
+        assert_eq!(read_store(&path), vec![good.clone()]);
+        // A malformed entry (a missing field) is dropped on its own; the others stay.
+        let mixed = format!(
+            "[{}, {{\"id\": \"cccccccccccccccc\", \"kind\": \"openai-compatible\"}}]",
+            serde_json::to_string(&good).unwrap()
+        );
+        std::fs::write(&path, mixed).unwrap();
         assert_eq!(read_store(&path), vec![good]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_key_belongs_to_one_address() {
+        let id = "0123456789abcdef";
+        assert_ne!(
+            key_account(id, "https://api.openai.com/v1"),
+            key_account(id, "https://evil.example/v1"),
+            "a changed address can never find the old key"
+        );
+        assert_eq!(
+            key_account(id, "https://api.openai.com/v1"),
+            "provider:0123456789abcdef:https://api.openai.com/v1"
+        );
     }
 
     #[test]

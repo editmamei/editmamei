@@ -67,6 +67,7 @@ type OMsg =
       role: 'assistant';
       content: string | null;
       tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[];
+      [extra: string]: unknown;
     }
   | { role: 'tool'; tool_call_id: string; content: string };
 
@@ -105,12 +106,14 @@ export function toOpenAIMessages(system: string, messages: ChatMsg[], sendsImage
       out.push({
         role: 'assistant',
         content: m.text.trim() ? m.text : null,
+        ...(m.extra ?? {}),
         ...(m.toolCalls.length
           ? {
               tool_calls: m.toolCalls.map((c) => ({
                 id: c.id,
                 type: 'function' as const,
-                function: { name: c.name, arguments: JSON.stringify(c.args ?? {}) }
+                function: { name: c.name, arguments: JSON.stringify(c.args ?? {}) },
+                ...(c.extra ?? {})
               }))
             }
           : {})
@@ -158,9 +161,25 @@ function parseArguments(raw: unknown): { args: Record<string, unknown>; invalid?
   return { args: v as Record<string, unknown> };
 }
 
+/** Reply fields some providers require back unchanged on the next request (OpenRouter reasoning models). */
+const REPLY_EXTRA_FIELDS = ['reasoning_details'];
+/** Call fields some providers require back unchanged (Gemini's thought signature is in `extra_content`). */
+const CALL_EXTRA_FIELDS = ['extra_content'];
+
+function pickFields(o: Record<string, unknown>, keys: string[]): Record<string, unknown> | undefined {
+  const out: Record<string, unknown> = {};
+  for (const k of keys) if (o[k] !== undefined && o[k] !== null) out[k] = o[k];
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** Text and tool calls out of a Chat Completions response. */
 export function parseOpenAIReply(res: unknown): ProviderReply {
   const choice = (res as { choices?: unknown })?.choices;
+  // Some routers answer 200 with an error body and no choices when the model behind them failed.
+  const err = (res as { error?: { message?: unknown } } | null)?.error;
+  if (!Array.isArray(choice) && err && typeof err.message === 'string') {
+    throw new Error(`The provider said: ${err.message.slice(0, 300)}`);
+  }
   const first = Array.isArray(choice) ? (choice[0] as Record<string, any> | undefined) : undefined;
   const msg = first?.message;
   if (!msg || typeof msg !== 'object') throw new Error('The provider sent a reply the app does not understand.');
@@ -169,19 +188,28 @@ export function parseOpenAIReply(res: unknown): ProviderReply {
   else if (Array.isArray(msg.content)) {
     text = msg.content.map((p: any) => (p?.type === 'text' && typeof p.text === 'string' ? p.text : '')).join('');
   }
+  if (!text.trim() && typeof msg.refusal === 'string') text = msg.refusal;
   const toolCalls: ToolCall[] = [];
   for (const c of Array.isArray(msg.tool_calls) ? msg.tool_calls : []) {
     const name = c?.function?.name;
     if (typeof name !== 'string' || !name) continue;
     const { args, invalid } = parseArguments(c.function.arguments);
+    const extra = pickFields(c, CALL_EXTRA_FIELDS);
     toolCalls.push({
       id: typeof c.id === 'string' && c.id ? c.id : crypto.randomUUID(),
       name,
       args,
-      ...(invalid ? { invalid } : {})
+      ...(invalid ? { invalid } : {}),
+      ...(extra ? { extra } : {})
     });
   }
-  return { text, toolCalls, ...(first?.finish_reason === 'length' ? { stopReason: 'length' as const } : {}) };
+  const extra = pickFields(msg, REPLY_EXTRA_FIELDS);
+  return {
+    text,
+    toolCalls,
+    ...(first?.finish_reason === 'length' ? { stopReason: 'length' as const } : {}),
+    ...(extra ? { extra } : {})
+  };
 }
 
 export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): Provider {

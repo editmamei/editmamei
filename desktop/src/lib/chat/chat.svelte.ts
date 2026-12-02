@@ -145,7 +145,11 @@ class ChatStore {
     if (aiSettings.provider === 'anthropic') return this.keySet ? '' : 'Add your Anthropic API key in Settings.';
     if (aiSettings.provider === 'openai-compatible') {
       const p = this.saved;
-      if (!p) return 'Add a provider in Settings → AI models.';
+      if (!p) {
+        return this.providers.length
+          ? 'Choose a provider in Settings → AI models.'
+          : 'Add a provider in Settings → AI models.';
+      }
       if (!this.providerKeys[p.id] && !isLocalBase(p.base_url)) return `Add your ${p.name} key in Settings → AI models.`;
       if (!p.model) return `Choose a ${p.name} model in Settings → AI models.`;
       return '';
@@ -169,9 +173,11 @@ class ChatStore {
       keySet = false;
     }
     let providers: SavedProvider[] = [];
+    let providersLoaded = false;
     const providerKeys: Record<string, boolean> = {};
     try {
       providers = await providersList();
+      providersLoaded = true;
       await Promise.all(
         providers.map(async (p) => {
           providerKeys[p.id] = await providerKeyIsSet(p.id).catch(() => false);
@@ -192,8 +198,15 @@ class ChatStore {
     this.keySet = keySet;
     this.providers = providers;
     this.providerKeys = providerKeys;
-    if (aiSettings.provider === 'openai-compatible' && !providers.some((p) => p.id === aiSettings.providerId)) {
-      aiSettings.providerId = providers[0]?.id ?? '';
+    // A provider that was removed is un-chosen, never swapped for another one the person didn't pick (that could
+    // send the conversation to a different host). A list that failed to load changes nothing.
+    if (
+      providersLoaded &&
+      aiSettings.provider === 'openai-compatible' &&
+      aiSettings.providerId &&
+      !providers.some((p) => p.id === aiSettings.providerId)
+    ) {
+      aiSettings.providerId = '';
       saveAiSettings();
     }
     this.ollamaModels = models;
@@ -317,8 +330,10 @@ class ChatStore {
       // A model without tool support would answer 400 to a request that lists tools: send none.
       const tools = this.warning
         ? []
-        : hosted
+        : provider.id === 'openai-compatible'
           ? toToolSpecs(capTools(selectTools(engine.tools, this.toolsMode)), HOSTED_DESCRIPTION_CHARS)
+          : hosted
+          ? toToolSpecs(selectTools(engine.tools, this.toolsMode), HOSTED_DESCRIPTION_CHARS)
           : toToolSpecs(selectTools(engine.tools, this.toolsMode), LOCAL_DESCRIPTION_CHARS, LOCAL_FIELD_CHARS);
       await runTurn(
         this.messages,

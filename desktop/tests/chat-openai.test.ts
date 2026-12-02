@@ -196,3 +196,46 @@ describe('settings with saved providers', () => {
     expect(parseSettings(JSON.stringify({ provider: 'nope' })).provider).toBe('ollama');
   });
 });
+
+describe('provider fields that must go back unchanged', () => {
+  it("keeps Gemini's thought signature on a tool call and sends it with the next request", () => {
+    const sig = { google: { thought_signature: 'c2ln' } };
+    const reply = parseOpenAIReply({
+      choices: [
+        {
+          message: {
+            content: null,
+            tool_calls: [
+              { id: 'call_1', type: 'function', function: { name: 'ps_ping', arguments: '{}' }, extra_content: sig }
+            ],
+            reasoning_details: [{ type: 'reasoning.encrypted', data: 'xyz' }]
+          }
+        }
+      ]
+    });
+    expect(reply.toolCalls[0].extra).toEqual({ extra_content: sig });
+    expect(reply.extra).toEqual({ reasoning_details: [{ type: 'reasoning.encrypted', data: 'xyz' }] });
+    const msgs = toOpenAIMessages(
+      'sys',
+      [
+        { role: 'user', text: 'ping' },
+        { role: 'assistant', text: '', toolCalls: reply.toolCalls, extra: reply.extra },
+        { role: 'tool', callId: 'call_1', name: 'ps_ping', args: {}, text: 'ok', images: [], isError: false }
+      ],
+      true
+    ) as any[];
+    const assistant = msgs.find((m) => m.role === 'assistant');
+    expect(assistant.tool_calls[0].extra_content).toEqual(sig);
+    expect(assistant.tool_calls[0].function).toEqual({ name: 'ps_ping', arguments: '{}' });
+    expect(assistant.reasoning_details).toEqual([{ type: 'reasoning.encrypted', data: 'xyz' }]);
+  });
+
+  it('shows a refusal and an error body in words', () => {
+    expect(parseOpenAIReply({ choices: [{ message: { content: null, refusal: 'I cannot help with that.' } }] }).text).toBe(
+      'I cannot help with that.'
+    );
+    expect(() => parseOpenAIReply({ error: { message: 'Upstream model is overloaded' } })).toThrow(
+      'The provider said: Upstream model is overloaded'
+    );
+  });
+});
