@@ -5,7 +5,13 @@ import type { Outcome } from './results';
 import { isChatDenied, type ApprovalNeed } from './tools';
 import { lengthStopSentence } from '../guidance';
 
-export const DEFAULT_MAX_STEPS = 12;
+/**
+ * A backstop against a runaway loop, not a working limit: long jobs (a whole set of photos) take many steps, and the
+ * real guard is `STUCK_REPEATS` below. The person can always press Stop.
+ */
+export const DEFAULT_MAX_STEPS = 500;
+/** The same tool calls this many steps in a row mean the model is stuck: pause instead of running them again. */
+export const STUCK_REPEATS = 3;
 
 export interface ToolRun extends Outcome {
   panel?: PanelRef;
@@ -44,6 +50,8 @@ const isAbort = (e: unknown, signal: AbortSignal) =>
 export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortSignal): Promise<TurnEnd> {
   const maxSteps = deps.maxSteps ?? DEFAULT_MAX_STEPS;
   const offered = new Set(deps.tools.map((t) => t.name));
+  let lastCalls = '';
+  let repeats = 0;
 
   for (let step = 0; step < maxSteps; step++) {
     history.push({ role: 'assistant', text: '', toolCalls: [] });
@@ -83,6 +91,19 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
             : 'The model finished without an answer. Try asking again, or in other words.';
       }
       return 'done';
+    }
+
+    const calls = JSON.stringify(reply.toolCalls.map((c) => [c.name, c.args]));
+    repeats = calls === lastCalls ? repeats + 1 : 1;
+    lastCalls = calls;
+    if (repeats >= STUCK_REPEATS) {
+      if (msg.text.trim()) msg.toolCalls = [];
+      else history.pop();
+      history.push({
+        role: 'notice',
+        text: `The assistant asked for the same step ${STUCK_REPEATS} times in a row, so it paused. Say "continue" to let it try again, or tell it what to do differently.`
+      });
+      return 'capped';
     }
 
     for (const call of reply.toolCalls) {

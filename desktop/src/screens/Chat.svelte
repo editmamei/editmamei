@@ -134,6 +134,28 @@
       <div
         class="flex overflow-hidden rounded-lg border border-prompt-border text-xs font-semibold"
         role="group"
+        aria-label="Plan or edit"
+        title="Plan: the assistant only looks and proposes. Edit: it makes the changes."
+      >
+        {#each ['plan', 'edit'] as const as mode (mode)}
+          <button
+            type="button"
+            data-testid={`chat-mode-${mode}`}
+            title={mode === 'plan'
+              ? 'Plan: the assistant only looks and proposes; nothing in the photo changes.'
+              : 'Edit: the assistant makes the changes.'}
+            aria-pressed={chat.workMode === mode}
+            disabled={chat.busy}
+            onclick={() => (chat.workMode = mode)}
+            class="px-3 py-1.5 capitalize {chat.workMode === mode ? 'bg-brand text-accent' : 'bg-white hover:bg-sage'}"
+          >
+            {mode}
+          </button>
+        {/each}
+      </div>
+      <div
+        class="flex overflow-hidden rounded-lg border border-prompt-border text-xs font-semibold"
+        role="group"
         aria-label="Tools"
         title="Focused: the core editing tools, best for local models. All: every tool."
       >
@@ -312,6 +334,17 @@
         Will be sent with your next message.
       </p>
     {/if}
+    {#if chat.workMode === 'plan' && !chat.busy && chat.messages.at(-1)?.role === 'assistant' && !chat.blocker}
+      <div class="mb-2">
+        <button
+          type="button"
+          onclick={() => void chat.goAhead()}
+          data-testid="chat-go-ahead"
+          class="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-brand hover:brightness-95"
+          >Go ahead: switch to Edit and carry out the plan</button
+        >
+      </div>
+    {/if}
     {#if chat.messages.length && chat.blocker}
       <p class="mb-2 text-xs text-terracotta-ink" data-testid="chat-blocker-inline">{chat.blocker}</p>
     {/if}
@@ -342,7 +375,11 @@
       {/if}
     </div>
     <p class="mt-1 text-[11px] text-brand-light/80">
-      This conversation stays in memory and is gone when you close the app. Tools: {chat.toolsMode === 'focused'
+      This conversation stays in memory and is gone when you close the app. {chat.workMode === 'plan'
+        ? 'Plan mode: looks and proposes only.'
+        : aiSettings.approvals === 'all'
+          ? 'Edit mode: tools run without asking.'
+          : 'Edit mode: asks before tools that can discard work or use a file.'} Tools: {chat.toolsMode === 'focused'
         ? 'Focused (the core editing tools)'
         : 'All (every tool)'}.
     </p>

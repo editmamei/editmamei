@@ -26,7 +26,15 @@ import { baseName } from './describe';
 import { aiSettings, saveAiSettings } from './settings.svelte';
 import { gatePanelCall, type ToolCard } from './panel-call';
 import { ApprovalPolicy, type Answer } from './approvals';
-import { isChatDenied, selectTools, toToolSpecs, type ApprovalNeed, type ToolsMode } from './tools';
+import {
+  isChatDenied,
+  isLookOnly,
+  selectTools,
+  toToolSpecs,
+  type ApprovalNeed,
+  type ToolsMode,
+  type WorkMode
+} from './tools';
 import type { ChatMsg, Provider, ToolCall } from './types';
 
 /** Local models get shorter tool descriptions (their context is small); hosted ones get the full text. */
@@ -39,6 +47,8 @@ class ChatStore {
   messages = $state<ChatMsg[]>([]);
   busy = $state(false);
   toolsOverride = $state<ToolsMode | null>(null);
+  /** Plan: the assistant only looks and proposes (read-only tools). Edit: every offered tool. */
+  workMode = $state<WorkMode>('edit');
   ollamaModels = $state.raw<OllamaModelInfo[]>([]);
   ollamaError = $state('');
   ollamaLoaded = $state(false);
@@ -279,6 +289,11 @@ class ChatStore {
 
   private async runTool(call: ToolCall, signal: AbortSignal): Promise<ToolRun> {
     if (isChatDenied(call.name)) throw new Error(`"${call.name}" is not available in the chat.`);
+    if (this.workMode === 'plan' && !isLookOnly(engine.tools.find((t) => t.name === call.name))) {
+      throw new Error(
+        `Plan mode is on, so "${call.name}" was not run: it can change the photo. Describe this step in the plan instead; the user switches to Edit to carry it out.`
+      );
+    }
     const raw = await engine.proxyCall({ name: call.name, arguments: call.args }, signal);
     const outcome = outcomeFromResult(raw);
     const panelUri = engine.tools.find((t) => t.name === call.name)?.panelUri;
@@ -338,13 +353,15 @@ class ChatStore {
       const provider = this.provider();
       const hosted = provider.id !== 'ollama';
       // A model without tool support would answer 400 to a request that lists tools: send none.
-      const tools = this.warning
-        ? []
-        : provider.id === 'openai-compatible'
-          ? toToolSpecs(capTools(selectTools(engine.tools, this.toolsMode)), HOSTED_DESCRIPTION_CHARS)
-          : hosted
-          ? toToolSpecs(selectTools(engine.tools, this.toolsMode), HOSTED_DESCRIPTION_CHARS)
-          : toToolSpecs(selectTools(engine.tools, this.toolsMode), LOCAL_DESCRIPTION_CHARS, LOCAL_FIELD_CHARS);
+      // Plan mode offers only tools that can't change anything.
+      const offered = selectTools(engine.tools, this.toolsMode).filter(
+        (t) => this.workMode === 'edit' || isLookOnly(t)
+      );
+      let tools: ReturnType<typeof toToolSpecs> = [];
+      if (this.warning) tools = [];
+      else if (provider.id === 'openai-compatible') tools = toToolSpecs(capTools(offered), HOSTED_DESCRIPTION_CHARS);
+      else if (hosted) tools = toToolSpecs(offered, HOSTED_DESCRIPTION_CHARS);
+      else tools = toToolSpecs(offered, LOCAL_DESCRIPTION_CHARS, LOCAL_FIELD_CHARS);
       await runTurn(
         this.messages,
         {
@@ -352,7 +369,8 @@ class ChatStore {
           tools,
           system: systemPrompt({
             canSeeImages: provider.sendsImages,
-            editor: engine.hasTool('ps_ping') ? 'Photoshop' : 'GIMP'
+            editor: engine.hasTool('ps_ping') ? 'Photoshop' : 'GIMP',
+            mode: this.workMode
           }),
           thinkingModel: !hosted && this.thinking,
           runTool: (c, s) => this.runTool(c, s),
@@ -368,6 +386,13 @@ class ChatStore {
       this.busy = false;
       for (const m of this.queued.splice(0)) this.messages.push(m);
     }
+  }
+
+  /** After a plan: switch to Edit and ask the assistant to carry the plan out. */
+  async goAhead(): Promise<void> {
+    if (this.busy) return;
+    this.workMode = 'edit';
+    await this.send('Go ahead with that plan.');
   }
 
   async send(text: string): Promise<void> {
