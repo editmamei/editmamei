@@ -105,6 +105,10 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
         finish(card, { text: `Unknown tool "${call.name}". Use one of the tools you were given.`, images: [], isError: true });
         continue;
       }
+      if (call.invalid) {
+        finish(card, { text: call.invalid, images: [], isError: true });
+        continue;
+      }
       const need = deps.needsApproval?.(call) ?? null;
       if (need) {
         if (!deps.approve) {

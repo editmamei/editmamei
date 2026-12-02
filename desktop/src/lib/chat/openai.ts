@@ -1,0 +1,235 @@
+// OpenAI-compatible provider (Chat Completions through the Rust command; the key and the address stay in Rust).
+import { errorCode, errorText } from '../errors';
+import { invoke } from '@tauri-apps/api/core';
+import { NO_IMAGE_NOTE, OLDER_IMAGE_NOTE, newestImageIndex } from './ollama';
+import {
+  CancelledError,
+  type ChatMsg,
+  type Provider,
+  type ProviderReply,
+  type ProviderRequest,
+  type ToolCall,
+  type ToolSpec
+} from './types';
+
+/** The most tools a request lists; several providers refuse more. */
+export const MAX_OPENAI_TOOLS = 128;
+
+/** A provider the user saved. The list is kept by Rust; the key is never part of it. */
+export interface SavedProvider {
+  id: string;
+  kind: 'openai-compatible';
+  name: string;
+  base_url: string;
+  model: string;
+  sends_images: boolean;
+}
+
+export interface ProviderPreset {
+  id: string;
+  name: string;
+  baseUrl: string;
+}
+
+export const PROVIDER_PRESETS: ProviderPreset[] = [
+  { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1' },
+  { id: 'gemini', name: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+  { id: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1' }
+];
+
+/** Whether the address is this computer (a provider there may need no key). Rust enforces the real rule. */
+export function isLocalBase(baseUrl: string): boolean {
+  try {
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(baseUrl).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export interface OpenAIIO {
+  /** One Chat Completions request to the saved provider; resolves with the response JSON. */
+  chat(id: string, providerId: string, body: unknown, signal: AbortSignal): Promise<unknown>;
+}
+
+export interface OpenAIOptions {
+  providerId: string;
+  model: string;
+  /** Images are sent to the model (off for a text-only model). */
+  sendsImages: boolean;
+}
+
+type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+
+type OMsg =
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string | Part[] }
+  | {
+      role: 'assistant';
+      content: string | null;
+      tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[];
+    }
+  | { role: 'tool'; tool_call_id: string; content: string };
+
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+
+const imagePart = (i: { data: string; mimeType: string }): Part => ({
+  type: 'image_url',
+  image_url: { url: `data:${i.mimeType};base64,${i.data}` }
+});
+
+/**
+ * System message first, then the conversation. Tool messages carry text only, so images from tool results follow
+ * the group of results as one user message. Only the newest message with images keeps them; older ones become a note.
+ */
+export function toOpenAIMessages(system: string, messages: ChatMsg[], sendsImages: boolean): OMsg[] {
+  const out: OMsg[] = [{ role: 'system', content: system }];
+  const newest = sendsImages ? newestImageIndex(messages) : -1;
+  let held: Part[] = [];
+  let heldBy = '';
+  const flush = () => {
+    if (held.length) out.push({ role: 'user', content: [{ type: 'text', text: `Image returned by ${heldBy}.` }, ...held] });
+    held = [];
+  };
+  for (const [idx, m] of messages.entries()) {
+    if (m.role !== 'tool') flush();
+    const note = !sendsImages ? NO_IMAGE_NOTE : idx === newest ? '' : OLDER_IMAGE_NOTE;
+    if (m.role === 'user') {
+      const images = (m.images ?? []).filter((i) => IMAGE_TYPES.has(i.mimeType));
+      if (!images.length || note) {
+        out.push({ role: 'user', content: m.images?.length && note ? `${m.text}\n${note}` : m.text });
+      } else {
+        out.push({ role: 'user', content: [{ type: 'text', text: m.text }, ...images.map(imagePart)] });
+      }
+    } else if (m.role === 'assistant') {
+      if (!m.text.trim() && !m.toolCalls.length) continue;
+      out.push({
+        role: 'assistant',
+        content: m.text.trim() ? m.text : null,
+        ...(m.toolCalls.length
+          ? {
+              tool_calls: m.toolCalls.map((c) => ({
+                id: c.id,
+                type: 'function' as const,
+                function: { name: c.name, arguments: JSON.stringify(c.args ?? {}) }
+              }))
+            }
+          : {})
+      });
+    } else if (m.role === 'tool') {
+      out.push({
+        role: 'tool',
+        tool_call_id: m.callId,
+        content: (m.text || '(no output)') + (m.images.length && note ? `\n${note}` : '')
+      });
+      const images = m.images.filter((i) => IMAGE_TYPES.has(i.mimeType));
+      if (images.length && !note) {
+        held.push(...images.map(imagePart));
+        heldBy = m.name;
+      }
+    }
+  }
+  flush();
+  return out;
+}
+
+export function toOpenAITools(tools: ToolSpec[]) {
+  return capTools(tools).map((t) => ({
+    type: 'function',
+    function: { name: t.name, description: t.description, parameters: t.inputSchema }
+  }));
+}
+
+export const capTools = <T>(tools: T[]): T[] => tools.slice(0, MAX_OPENAI_TOOLS);
+
+/** `arguments` is a JSON string; anything that is not an object is reported back to the model, not run. */
+function parseArguments(raw: unknown): { args: Record<string, unknown>; invalid?: string } {
+  if (raw === undefined || raw === null || raw === '') return { args: {} };
+  let v: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      v = JSON.parse(raw);
+    } catch {
+      return { args: {}, invalid: 'The arguments of this call were not valid JSON, so it was not run. Call the tool again with a JSON object of arguments.' };
+    }
+  }
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) {
+    return { args: {}, invalid: 'The arguments of this call were not a JSON object, so it was not run. Call the tool again with a JSON object of arguments.' };
+  }
+  return { args: v as Record<string, unknown> };
+}
+
+/** Text and tool calls out of a Chat Completions response. */
+export function parseOpenAIReply(res: unknown): ProviderReply {
+  const choice = (res as { choices?: unknown })?.choices;
+  const first = Array.isArray(choice) ? (choice[0] as Record<string, any> | undefined) : undefined;
+  const msg = first?.message;
+  if (!msg || typeof msg !== 'object') throw new Error('The provider sent a reply the app does not understand.');
+  let text = '';
+  if (typeof msg.content === 'string') text = msg.content;
+  else if (Array.isArray(msg.content)) {
+    text = msg.content.map((p: any) => (p?.type === 'text' && typeof p.text === 'string' ? p.text : '')).join('');
+  }
+  const toolCalls: ToolCall[] = [];
+  for (const c of Array.isArray(msg.tool_calls) ? msg.tool_calls : []) {
+    const name = c?.function?.name;
+    if (typeof name !== 'string' || !name) continue;
+    const { args, invalid } = parseArguments(c.function.arguments);
+    toolCalls.push({
+      id: typeof c.id === 'string' && c.id ? c.id : crypto.randomUUID(),
+      name,
+      args,
+      ...(invalid ? { invalid } : {})
+    });
+  }
+  return { text, toolCalls, ...(first?.finish_reason === 'length' ? { stopReason: 'length' as const } : {}) };
+}
+
+export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): Provider {
+  return {
+    id: 'openai-compatible',
+    sendsImages: opts.sendsImages,
+    async complete(req: ProviderRequest): Promise<ProviderReply> {
+      const body = {
+        model: opts.model,
+        messages: toOpenAIMessages(req.system, req.messages, opts.sendsImages),
+        ...(req.tools.length ? { tools: toOpenAITools(req.tools) } : {})
+      };
+      const reply = parseOpenAIReply(await io.chat(crypto.randomUUID(), opts.providerId, body, req.signal));
+      if (reply.text) req.onText(reply.text);
+      return reply;
+    }
+  };
+}
+
+export function tauriOpenAIIO(): OpenAIIO {
+  return {
+    async chat(id, providerId, body, signal) {
+      const onAbort = () => void invoke('ai_cancel', { id });
+      signal.addEventListener('abort', onAbort);
+      try {
+        return await invoke('openai_chat', { id, providerId, body });
+      } catch (e) {
+        if (errorCode(e) === 'cancelled') throw new CancelledError();
+        throw new Error(errorText(e));
+      } finally {
+        signal.removeEventListener('abort', onAbort);
+      }
+    }
+  };
+}
+
+export interface ProviderDraft {
+  id?: string;
+  name: string;
+  base_url: string;
+  model: string;
+  sends_images: boolean;
+}
+
+export const providersList = () => invoke<SavedProvider[]>('providers_list');
+export const providerSave = (input: ProviderDraft) => invoke<SavedProvider>('provider_save', { input });
+export const providerRemove = (id: string) => invoke<void>('provider_remove', { id });
+export const providerKeySet = (id: string, key: string) => invoke<void>('provider_key_set', { id, key });
+export const providerKeyClear = (id: string) => invoke<void>('provider_key_clear', { id });
+export const providerKeyIsSet = (id: string) => invoke<boolean>('provider_key_is_set', { id });
+export const providerModels = (id: string) => invoke<string[]>('provider_models', { id });

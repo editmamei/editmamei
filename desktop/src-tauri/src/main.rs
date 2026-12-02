@@ -7,6 +7,7 @@ mod engine;
 mod error;
 mod gate;
 mod mindsets;
+mod providers;
 mod updater;
 mod upgrade;
 mod util;
@@ -65,6 +66,14 @@ fn main() {
             ai::anthropic_key_clear,
             ai::anthropic_key_is_set,
             ai::anthropic_chat,
+            providers::providers_list,
+            providers::provider_save,
+            providers::provider_remove,
+            providers::provider_key_set,
+            providers::provider_key_clear,
+            providers::provider_key_is_set,
+            providers::provider_models,
+            providers::openai_chat,
             connect::connect_status,
             connect::connect_link,
             connect::connect_link_cancel,

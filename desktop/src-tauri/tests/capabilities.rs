@@ -62,6 +62,23 @@ fn the_main_window_has_the_connect_and_mindsets_folder_commands_and_nothing_gene
     }
 }
 
+#[test]
+fn the_main_window_has_the_provider_commands() {
+    let granted = permissions(&load("default.json"));
+    for p in [
+        "allow-providers-list",
+        "allow-provider-save",
+        "allow-provider-remove",
+        "allow-provider-key-set",
+        "allow-provider-key-clear",
+        "allow-provider-key-is-set",
+        "allow-provider-models",
+        "allow-openai-chat",
+    ] {
+        assert!(granted.contains(p), "main window lacks {p}");
+    }
+}
+
 /// The command names in `build.rs`'s APP_COMMANDS list.
 fn app_commands() -> HashSet<String> {
     let src = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("build.rs"))

@@ -76,7 +76,7 @@
       ping: engine.ping,
       clients: status?.clients ?? null,
       clientIsCurrent: (c) => isCurrentClient(c, launcher),
-      chat: { provider: aiSettings.provider, loaded: aiSettings.provider === 'anthropic' || chat.ollamaLoaded, blocker: chat.blocker }
+      chat: { provider: aiSettings.provider, loaded: aiSettings.provider !== 'ollama' || chat.ollamaLoaded, blocker: chat.blocker }
     })
   );
 
