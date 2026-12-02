@@ -8,6 +8,16 @@ import "fmt"
 // dispatch behavior is unchanged. handled=false means "not my family".
 func buildFilters(name string, params map[string]any) (string, bool, error) {
 	switch name {
+	case "applyCameraRaw":
+		mode := strParam(params, "mode", "apply")
+		if mode != "apply" && mode != "adjust_existing" && mode != "read" {
+			return "", true, fmt.Errorf("applyCameraRaw: unknown mode %q (use apply/adjust_existing/read)", mode)
+		}
+		var keys map[string]any
+		if raw, ok := params["keys"].(map[string]any); ok {
+			keys = raw
+		}
+		return applyCameraRaw(mode, keys), true, nil
 	case "applyGaussianBlur":
 		return applyGaussianBlur(
 			numParam(params, "radius", 0),

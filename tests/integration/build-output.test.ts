@@ -276,9 +276,7 @@ describe.skipIf(!bundlesBuilt)('Pro bundle composition', () => {
     // ship in both editions, so they're not asserted here.
     const expectedInFile: Record<string, string[]> = {
       // selection-tools-pro.js is GONE (Sensei select_subject/select_sky
-      // moved to community selection-tools.ts); camera-raw-tools-pro.js now ships as a
-      // Pro file (apply_camera_raw promoted to pro).
-      'tools/camera-raw-tools-pro.js': ['ps_apply_camera_raw'],
+      // moved to community selection-tools.ts); the camera-raw tools did the same.
       'tools/action-tools-pro.js': ['ps_list_actions', 'ps_play_action', 'ps_execute_script'],
     };
     for (const [file, names] of Object.entries(expectedInFile)) {

@@ -356,6 +356,25 @@ describe('EditmameiServer.loadModules — degrade-to-CE nets', () => {
     expect(server.toolRegistry.get('ps_ping')).toBe(cePing);
     expect(server.moduleSkipReason).toBe('incompatible');
   });
+
+  it('a module that registers a built-in tool name loads cleanly and its definition takes the name', async () => {
+    // An older downloaded module still registers ps_apply_camera_raw / ps_develop_raw, which this
+    // host ships built in. Both names are classified, so the load is not rolled back.
+    buildHome({ names: ['ps_apply_camera_raw', 'ps_develop_raw'], abi: 1 });
+    const server = new EditmameiServer() as unknown as ServerProbe;
+    const ceCameraRaw = server.toolRegistry.get('ps_apply_camera_raw');
+    const ceDevelopRaw = server.toolRegistry.get('ps_develop_raw');
+    expect(ceCameraRaw).toBeDefined();
+    expect(ceDevelopRaw).toBeDefined();
+
+    await server.loadModules();
+
+    expect(server.moduleSkipReason).toBeNull();
+    expect(names(server).filter((n) => n === 'ps_apply_camera_raw')).toHaveLength(1);
+    expect(names(server).filter((n) => n === 'ps_develop_raw')).toHaveLength(1);
+    expect(server.toolRegistry.get('ps_apply_camera_raw')).not.toBe(ceCameraRaw);
+    expect(server.toolRegistry.get('ps_develop_raw')).not.toBe(ceDevelopRaw);
+  });
 });
 
 describe('fixture sanity — a future host VERSION bump must not silently break these fixtures', () => {

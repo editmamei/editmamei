@@ -158,13 +158,10 @@ describe('getToolTimeoutMs — table completeness (community)', () => {
     expect(getToolTimeoutMs('ps_ping')).toBe(30_000);
   });
 
-  it('ps_apply_camera_raw (Pro) is absent from the CE table — its override constant still stands alone', () => {
-    // CAMERA_RAW_FILTER_TIMEOUT_MS remains exported at 120s for its own
-    // handler's explicit runScript call site, which does not ship in this
-    // repository; it is simply never routed through the CE dispatch table,
-    // per the Pro exclusion above.
+  it('the two raw tools take the 120s heavy-operation budget', () => {
     expect(CAMERA_RAW_FILTER_TIMEOUT_MS).toBe(120_000);
-    expect(getToolTimeoutMs('ps_apply_camera_raw')).toBe(DEFAULT_SCRIPT_TIMEOUT_MS);
+    expect(getToolTimeoutMs('ps_apply_camera_raw')).toBe(120_000);
+    expect(getToolTimeoutMs('ps_develop_raw')).toBe(120_000);
   });
 
   it('a genuinely long, newly-measured tool gets a budget well above the shared default', () => {

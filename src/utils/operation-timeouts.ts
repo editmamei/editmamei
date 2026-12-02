@@ -112,9 +112,13 @@ export const SAVE_PSD_TIMEOUT_MS = 120_000;
  */
 export const SAVE_PSD_REPROBE_TIMEOUT_MS = 30_000;
 
-/** `ps_apply_camera_raw` — the Pro Camera Raw Filter headliner; structurally
+/** `ps_apply_camera_raw` — the Camera Raw Filter; structurally
  * exposed to the same first-engine-init cliff as ps_open_document. */
 export const CAMERA_RAW_FILTER_TIMEOUT_MS = 120_000;
+
+/** `ps_develop_raw` — a sidecar write plus one open of the raw file, which pays the same
+ * first-engine-init cost as ps_open_document. */
+export const RAW_DEVELOP_CALL_BUDGET_MS = 120_000;
 
 /** `ps_select_subject` (Adobe Sensei) — pre-existing inline literal, centralized. */
 export const SELECT_SUBJECT_TIMEOUT_MS = 120_000;
@@ -220,6 +224,8 @@ export const TOOL_TIMEOUT_BUDGETS_MS: Record<string, number> = {
   ps_select_sky: SELECT_SKY_TIMEOUT_MS,
   ps_replace_sky: SKY_REPLACEMENT_TIMEOUT_MS,
   ps_relight: RELIGHT_CALL_BUDGET_MS,
+  ps_apply_camera_raw: CAMERA_RAW_FILTER_TIMEOUT_MS,
+  ps_develop_raw: RAW_DEVELOP_CALL_BUDGET_MS,
   ps_save_psd: SAVE_PSD_TIMEOUT_MS,
 
   // DELIBERATE EXCEPTION to the derivation rule above: measured max_clean
