@@ -26,7 +26,7 @@ npx -y editmamei install
 | [Cursor](#cursor) | `editmamei install`, install link or JSON |
 | [VS Code (Copilot agent mode)](#vs-code-copilot-agent-mode) | JSON, CLI or install link |
 | [Visual Studio](#visual-studio) | JSON |
-| [Codex](#chatgpt-desktop-app-and-codex) | `editmamei install`, TOML or CLI command |
+| [Codex](#chatgpt-desktop-app-and-codex) | Plugin, `editmamei install`, TOML or CLI command |
 | [Windsurf / Devin Desktop](#windsurf--devin-desktop) | JSON |
 | [Warp](#warp) | JSON |
 | [Zed](#zed) | JSON |
@@ -163,6 +163,15 @@ tool_timeout_sec = 600
 ```
 
 The two timeouts matter. The documented defaults are 10 seconds to start, which the first `npx` download can exceed, and 60 seconds per tool call, which AI selection and large scene reads can exceed. `codex mcp add editmamei -- npx -y editmamei` also works, but then add both lines by hand. Docs: [learn.chatgpt.com/docs/extend/mcp](https://learn.chatgpt.com/docs/extend/mcp).
+
+**As a Codex plugin.** This repository is also a Codex plugin marketplace. The plugin adds the server with both timeouts set, plus the Editmamei skill:
+
+```bash
+codex plugin marketplace add editmamei/editmamei
+codex plugin add editmamei@editmamei
+```
+
+Then start a new Codex session. The plugin runs the exact release it names (`npx -y editmamei@<version>`); run `codex plugin marketplace upgrade editmamei` to move to a newer one. Use either the plugin or the `config.toml` entry above, not both, so Codex doesn't run Editmamei twice.
 
 In the ChatGPT desktop app:
 

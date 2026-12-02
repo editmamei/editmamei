@@ -108,6 +108,15 @@ npx -y editmamei status    # shows which AI apps it's registered with
 
 Then restart your AI app and ask it: _"Is Photoshop connected?"_ In the ChatGPT desktop app, Editmamei's tools are in Work mode. In Claude Code alone, `claude mcp add --scope user editmamei -- npx -y editmamei` does the same.
 
+**Codex, as a plugin**
+
+```bash
+codex plugin marketplace add editmamei/editmamei
+codex plugin add editmamei@editmamei
+```
+
+The plugin brings the server and the Editmamei skill, with the longer timeouts Photoshop jobs need already set. Start a new Codex session and ask it: _"Is Photoshop connected?"_
+
 **Other MCP apps**
 
 Add a server that runs `npx -y editmamei`. For one editor's tools only, run `npx -y @editmamei/photoshop-mcp` or `npx -y @editmamei/gimp-mcp` instead. [docs/clients.md](docs/clients.md) has the config for Windsurf, Gemini CLI, Zed and other apps.
