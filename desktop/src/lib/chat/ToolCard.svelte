@@ -66,6 +66,12 @@
       {/if}
       <button
         type="button"
+        data-testid="approval-allow-all"
+        onclick={() => chat.allowAllTools()}
+        class="rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage">Allow all from now on</button
+      >
+      <button
+        type="button"
         data-testid="approval-deny"
         onclick={() => chat.decide(call.callId, call.name, 'deny')}
         class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage">Deny</button

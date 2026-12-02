@@ -1,6 +1,7 @@
 // AI model settings. Nothing secret lives here (keys are in the OS keychain, behind Rust; the saved provider list is a file Rust owns);
 // these are preferences kept in the webview's local storage.
 import { DEFAULT_ANTHROPIC_MODEL } from './anthropic';
+import type { ApprovalMode } from './approvals';
 
 export type ProviderKind = 'ollama' | 'anthropic' | 'openai-compatible';
 
@@ -14,6 +15,11 @@ export interface AiSettings {
   /** Lets the Ollama address be a host other than this computer. */
   allowRemote: boolean;
   anthropicModel: string;
+  /**
+   * 'all' (the default): every tool the chat is offered runs without asking. 'risky': calls that can discard work,
+   * reach the web or name a file ask first. Tools the chat is never offered (scripts, actions, batches) stay out either way.
+   */
+  approvals: ApprovalMode;
 }
 
 export const DEFAULT_SETTINGS: AiSettings = {
@@ -23,7 +29,8 @@ export const DEFAULT_SETTINGS: AiSettings = {
   ollamaModel: '',
   numCtx: 16384,
   allowRemote: false,
-  anthropicModel: DEFAULT_ANTHROPIC_MODEL
+  anthropicModel: DEFAULT_ANTHROPIC_MODEL,
+  approvals: 'all'
 };
 
 const KEY = 'editmamei.ai.settings.v1';
@@ -42,6 +49,7 @@ export function parseSettings(raw: string | null): AiSettings {
     if (typeof v.allowRemote === 'boolean') out.allowRemote = v.allowRemote;
     if (typeof v.anthropicModel === 'string' && v.anthropicModel.length < 200 && v.anthropicModel.trim())
       out.anthropicModel = v.anthropicModel.trim();
+    if (v.approvals === 'all' || v.approvals === 'risky') out.approvals = v.approvals;
   } catch {
     // keep the defaults
   }
