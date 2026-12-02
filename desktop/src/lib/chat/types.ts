@@ -12,6 +12,11 @@ export interface ToolCall {
   args: Record<string, unknown>;
   /** Set when the provider sent arguments that are not a JSON object; the loop reports it to the model instead of running the call. */
   invalid?: string;
+  /**
+   * Provider fields on the call that must go back unchanged with the next request (for example Gemini's
+   * `extra_content` thought signature). Opaque to the app.
+   */
+  extra?: Record<string, unknown>;
 }
 
 /** A panel (MCP Apps page) the chat shows under a tool result. */
@@ -30,7 +35,14 @@ export type ChatMsg =
       /** Came from a panel (updateModelContext or ui/message), not typed by the user. */
       fromPanel?: boolean;
     }
-  | { role: 'assistant'; text: string; toolCalls: ToolCall[]; error?: string }
+  | {
+      role: 'assistant';
+      text: string;
+      toolCalls: ToolCall[];
+      error?: string;
+      /** Provider fields on the reply that go back unchanged (for example OpenRouter's `reasoning_details`). */
+      extra?: Record<string, unknown>;
+    }
   | {
       role: 'tool';
       callId: string;
@@ -70,6 +82,8 @@ export interface ProviderReply {
   toolCalls: ToolCall[];
   /** 'length' when the model hit its token limit (often after long hidden thinking); left out otherwise. */
   stopReason?: 'length';
+  /** Provider fields to keep on the assistant message and send back unchanged. */
+  extra?: Record<string, unknown>;
 }
 
 export interface Provider {
