@@ -17,6 +17,8 @@ export interface ToolCall {
    * `extra_content` thought signature). Opaque to the app.
    */
   extra?: Record<string, unknown>;
+  /** The saved provider that sent `extra`; it goes back only to that provider. */
+  extraFrom?: string;
 }
 
 /** A panel (MCP Apps page) the chat shows under a tool result. */
@@ -42,6 +44,8 @@ export type ChatMsg =
       error?: string;
       /** Provider fields on the reply that go back unchanged (for example OpenRouter's `reasoning_details`). */
       extra?: Record<string, unknown>;
+      /** The saved provider that sent `extra`. */
+      extraFrom?: string;
     }
   | {
       role: 'tool';
@@ -84,6 +88,8 @@ export interface ProviderReply {
   stopReason?: 'length';
   /** Provider fields to keep on the assistant message and send back unchanged. */
   extra?: Record<string, unknown>;
+  /** The saved provider that sent `extra`. */
+  extraFrom?: string;
 }
 
 export interface Provider {

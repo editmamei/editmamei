@@ -215,19 +215,48 @@ describe('provider fields that must go back unchanged', () => {
     });
     expect(reply.toolCalls[0].extra).toEqual({ extra_content: sig });
     expect(reply.extra).toEqual({ reasoning_details: [{ type: 'reasoning.encrypted', data: 'xyz' }] });
-    const msgs = toOpenAIMessages(
-      'sys',
-      [
-        { role: 'user', text: 'ping' },
-        { role: 'assistant', text: '', toolCalls: reply.toolCalls, extra: reply.extra },
-        { role: 'tool', callId: 'call_1', name: 'ps_ping', args: {}, text: 'ok', images: [], isError: false }
-      ],
-      true
-    ) as any[];
-    const assistant = msgs.find((m) => m.role === 'assistant');
+    const from = 'aaaaaaaaaaaaaaaa';
+    const history: ChatMsg[] = [
+      { role: 'user', text: 'ping' },
+      {
+        role: 'assistant',
+        text: '',
+        toolCalls: reply.toolCalls.map((c) => ({ ...c, extraFrom: from })),
+        extra: reply.extra,
+        extraFrom: from
+      },
+      { role: 'tool', callId: 'call_1', name: 'ps_ping', args: {}, text: 'ok', images: [], isError: false }
+    ];
+    const assistant = (toOpenAIMessages('sys', history, true, from) as any[]).find((m) => m.role === 'assistant');
     expect(assistant.tool_calls[0].extra_content).toEqual(sig);
     expect(assistant.tool_calls[0].function).toEqual({ name: 'ps_ping', arguments: '{}' });
     expect(assistant.reasoning_details).toEqual([{ type: 'reasoning.encrypted', data: 'xyz' }]);
+    // Switched to another provider mid-conversation: the fields stay behind.
+    const other = (toOpenAIMessages('sys', history, true, 'bbbbbbbbbbbbbbbb') as any[]).find(
+      (m) => m.role === 'assistant'
+    );
+    expect(other.tool_calls[0].extra_content).toBeUndefined();
+    expect(other.reasoning_details).toBeUndefined();
+  });
+
+  it('tags kept fields with the provider that sent them', async () => {
+    const io: OpenAIIO = {
+      chat: async () => ({
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: [
+                { id: 'c', type: 'function', function: { name: 'ps_ping', arguments: '{}' }, extra_content: { g: 1 } }
+              ]
+            }
+          }
+        ]
+      })
+    };
+    const p = openaiProvider(io, { providerId: 'cccccccccccccccc', model: 'm', sendsImages: true });
+    const r = await p.complete({ system: 's', messages: [], tools: [], onText: () => {} } as any);
+    expect(r.toolCalls[0].extraFrom).toBe('cccccccccccccccc');
   });
 
   it('shows a refusal and an error body in words', () => {

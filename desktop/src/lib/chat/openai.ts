@@ -82,7 +82,14 @@ const imagePart = (i: { data: string; mimeType: string }): Part => ({
  * System message first, then the conversation. Tool messages carry text only, so images from tool results follow
  * the group of results as one user message. Only the newest message with images keeps them; older ones become a note.
  */
-export function toOpenAIMessages(system: string, messages: ChatMsg[], sendsImages: boolean): OMsg[] {
+export function toOpenAIMessages(
+  system: string,
+  messages: ChatMsg[],
+  sendsImages: boolean,
+  providerId = ''
+): OMsg[] {
+  // Kept provider fields go back only to the provider that sent them; another one may reject unknown fields.
+  const mine = (from: string | undefined) => !!providerId && from === providerId;
   const out: OMsg[] = [{ role: 'system', content: system }];
   const newest = sendsImages ? newestImageIndex(messages) : -1;
   let held: Part[] = [];
@@ -106,14 +113,14 @@ export function toOpenAIMessages(system: string, messages: ChatMsg[], sendsImage
       out.push({
         role: 'assistant',
         content: m.text.trim() ? m.text : null,
-        ...(m.extra ?? {}),
+        ...(mine(m.extraFrom) ? (m.extra ?? {}) : {}),
         ...(m.toolCalls.length
           ? {
               tool_calls: m.toolCalls.map((c) => ({
                 id: c.id,
                 type: 'function' as const,
                 function: { name: c.name, arguments: JSON.stringify(c.args ?? {}) },
-                ...(c.extra ?? {})
+                ...(mine(c.extraFrom) ? (c.extra ?? {}) : {})
               }))
             }
           : {})
@@ -219,10 +226,12 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): Provider {
     async complete(req: ProviderRequest): Promise<ProviderReply> {
       const body = {
         model: opts.model,
-        messages: toOpenAIMessages(req.system, req.messages, opts.sendsImages),
+        messages: toOpenAIMessages(req.system, req.messages, opts.sendsImages, opts.providerId),
         ...(req.tools.length ? { tools: toOpenAITools(req.tools) } : {})
       };
       const reply = parseOpenAIReply(await io.chat(crypto.randomUUID(), opts.providerId, body, req.signal));
+      if (reply.extra) reply.extraFrom = opts.providerId;
+      for (const c of reply.toolCalls) if (c.extra) c.extraFrom = opts.providerId;
       if (reply.text) req.onText(reply.text);
       return reply;
     }

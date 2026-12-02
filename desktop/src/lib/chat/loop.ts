@@ -70,7 +70,10 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
     }
     msg.text = reply.text;
     msg.toolCalls = reply.toolCalls;
-    if (reply.extra) msg.extra = reply.extra;
+    if (reply.extra) {
+      msg.extra = reply.extra;
+      msg.extraFrom = reply.extraFrom;
+    }
     if (!reply.toolCalls.length) {
       // A reply with nothing in it would otherwise render as nothing at all: say why instead.
       if (!reply.text.trim()) {
