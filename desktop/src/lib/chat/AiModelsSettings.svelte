@@ -1,34 +1,109 @@
 <script lang="ts">
   import { errorText } from '../errors';
-  // Settings > AI models: where the chat's model comes from. Editmamei provides none.
-  import { onMount } from 'svelte';
+  // Settings > AI models: where the chat's model comes from. Editmamei provides none. Models are added one at a time;
+  // each configured model is a card, and "Chat uses" picks which one the chat talks to.
+  import { onMount, tick } from 'svelte';
   import { chat } from './chat.svelte';
-  import { setAllowRemote } from './ollama';
   import { aiSettings, saveAiSettings } from './settings.svelte';
   import { anthropicKeyClear, anthropicKeySet } from './anthropic';
   import AnthropicModelPicker from './AnthropicModelPicker.svelte';
   import { keychainName } from '../guidance';
   import ProviderEditor from './ProviderEditor.svelte';
   import { PROVIDER_PRESETS, providerRemove } from './openai';
+  import type { ModelEntry } from './models';
 
+  type Mode = 'idle' | 'pick' | 'ollama' | 'anthropic' | 'provider';
+  let mode = $state<Mode>('idle');
+  let area = $state<HTMLElement>();
+
+  const KINDS = [
+    { id: 'ollama', label: 'Ollama', hint: 'Runs on this computer' },
+    { id: 'anthropic', label: 'Anthropic', hint: 'Your own API key' },
+    { id: 'openai', label: 'OpenAI', hint: 'Your own API key' },
+    { id: 'gemini', label: 'Google Gemini', hint: 'Your own API key' },
+    { id: 'openrouter', label: 'OpenRouter', hint: 'Your own API key' },
+    { id: 'other', label: 'Other', hint: 'Any service that speaks the OpenAI API' }
+  ] as const;
+
+  // Anthropic form
   let keyInput = $state('');
+  let replacing = $state(false);
   let keyNote = $state('');
   let keyError = $state('');
   let busy = $state(false);
-  let ctxText = $state(String(aiSettings.numCtx));
+
+  // Ollama form: edits are kept here until Save, so Cancel leaves the saved setting alone.
+  let urlDraft = $state('');
+  let modelDraft = $state('');
+  let ctxText = $state('');
+  let remoteDraft = $state(false);
   let testing = $state(false);
 
+  // Saved-provider form
+  let editing = $state<{ id?: string; name: string; base_url: string; model: string; sends_images: boolean } | null>(null);
+  let editorKey = $state(0);
+  let removeError = $state('');
+
   onMount(() => void chat.refresh());
+
+  function reveal() {
+    void tick().then(() => area?.scrollIntoView({ block: 'nearest' }));
+  }
+
+  function openOllama() {
+    urlDraft = aiSettings.ollamaUrl;
+    modelDraft = aiSettings.ollamaModel;
+    ctxText = String(aiSettings.numCtx);
+    remoteDraft = aiSettings.allowRemote;
+    mode = 'ollama';
+    reveal();
+  }
+
+  function openAnthropic() {
+    keyInput = '';
+    replacing = false;
+    keyNote = '';
+    keyError = '';
+    mode = 'anthropic';
+    reveal();
+  }
+
+  function openEditor(d: NonNullable<typeof editing>) {
+    editing = d;
+    editorKey++;
+    mode = 'provider';
+    reveal();
+  }
+
+  function pickKind(id: (typeof KINDS)[number]['id']) {
+    if (id === 'ollama') openOllama();
+    else if (id === 'anthropic') openAnthropic();
+    else if (id === 'other') openEditor({ name: '', base_url: '', model: '', sends_images: true });
+    else {
+      const p = PROVIDER_PRESETS.find((x) => x.id === id);
+      if (p) openEditor({ name: p.name, base_url: p.baseUrl, model: '', sends_images: true });
+    }
+  }
+
+  function edit(e: ModelEntry) {
+    if (e.kind === 'ollama') openOllama();
+    else if (e.kind === 'anthropic') openAnthropic();
+    else {
+      const p = chat.providers.find((x) => x.id === e.id);
+      if (p) openEditor({ id: p.id, name: p.name, base_url: p.base_url, model: p.model, sends_images: p.sends_images });
+    }
+  }
 
   async function saveKey() {
     busy = true;
     keyError = '';
     keyNote = '';
     try {
-      await anthropicKeySet(keyInput);
+      if (keyInput.trim()) await anthropicKeySet(keyInput);
       keyInput = ''; // the key is not kept in the page once it is stored
-      keyNote = 'Key saved.';
-      await chat.refresh();
+      saveAiSettings();
+      await chat.chooseIfNone('anthropic');
+      if (chat.keySet) mode = 'idle';
     } catch (e) {
       keyError = errorText(e);
     }
@@ -41,59 +116,64 @@
     keyNote = '';
     try {
       await anthropicKeyClear();
-      keyNote = 'Key removed.';
+      replacing = false;
       await chat.refresh();
+      if (mode === 'anthropic') mode = 'idle';
     } catch (e) {
       keyError = errorText(e);
     }
     busy = false;
   }
 
-  async function applyOllama() {
+  async function saveOllama() {
     const n = Number(ctxText);
     if (Number.isFinite(n) && n >= 2048 && n <= 262144) aiSettings.numCtx = Math.round(n);
     else ctxText = String(aiSettings.numCtx);
+    aiSettings.ollamaUrl = urlDraft;
+    aiSettings.ollamaModel = modelDraft;
+    aiSettings.allowRemote = remoteDraft;
+    aiSettings.ollamaAdded = true;
     saveAiSettings();
     testing = true;
-    await chat.refresh();
+    await chat.chooseIfNone('ollama');
+    saveAiSettings();
     testing = false;
+    if (!chat.ollamaError) mode = 'idle';
   }
 
-  function setProvider(v: string) {
-    void chat.choose(v);
-  }
-
-  let editing = $state<{ id?: string; name: string; base_url: string; model: string; sends_images: boolean } | null>(null);
-  let editorKey = $state(0);
-  let removeError = $state('');
-
-  function openEditor(d: NonNullable<typeof editing>) {
-    editing = d;
-    editorKey++;
-  }
-
-  function addProvider(value: string) {
-    if (value === 'anthropic') {
-      document.querySelector('[data-testid="ai-anthropic"]')?.scrollIntoView({ block: 'center' });
-      void chat.choose('anthropic');
-    } else if (value === 'other') {
-      openEditor({ name: '', base_url: '', model: '', sends_images: true });
-    } else {
-      const p = PROVIDER_PRESETS.find((x) => x.id === value);
-      if (p) openEditor({ name: p.name, base_url: p.baseUrl, model: '', sends_images: true });
-    }
-  }
-
-  async function removeProvider(id: string) {
+  async function removeModel(e: ModelEntry) {
     removeError = '';
-    try {
-      await providerRemove(id);
-      if (editing?.id === id) editing = null;
+    if (e.kind === 'anthropic') {
+      await clearKey();
+    } else if (e.kind === 'ollama') {
+      aiSettings.ollamaAdded = false;
+      saveAiSettings();
+      if (mode === 'ollama') mode = 'idle';
       await chat.refresh();
-    } catch (e) {
-      removeError = errorText(e);
+    } else if (e.id) {
+      try {
+        await providerRemove(e.id);
+        if (editing?.id === e.id) {
+          editing = null;
+          mode = 'idle';
+        }
+        await chat.refresh();
+      } catch (err) {
+        removeError = errorText(err);
+      }
     }
   }
+
+  const formTitle = $derived(
+    mode === 'ollama'
+      ? aiSettings.ollamaAdded ? 'Edit Ollama' : 'Add Ollama'
+      : mode === 'anthropic'
+        ? chat.keySet ? 'Edit Anthropic' : 'Add Anthropic'
+        : editing?.id ? `Edit ${editing.name}` : `Add ${editing?.name || 'a provider'}`
+  );
+
+  const field = 'mt-1 w-full rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm font-normal';
+  const smallButton = 'rounded-lg border border-prompt-border bg-cream px-3 py-1 text-xs font-semibold hover:bg-sage';
 </script>
 
 <h2 class="text-xl font-bold tracking-tight">AI models</h2>
@@ -102,202 +182,195 @@
   you choose here.
 </p>
 
-<section class="mt-4 rounded-xl border border-prompt-border bg-prompt" data-testid="ai-models">
-  <div class="flex items-center justify-between gap-4 border-b border-prompt-border px-5 py-4">
-    <div>
-      <div class="text-sm font-semibold">Default provider</div>
-      <div class="text-xs text-brand-light">Used when the Chat screen opens.</div>
-    </div>
-    <select
-      aria-label="Default provider"
-      data-testid="ai-provider"
-      value={chat.choice}
-      onchange={(e) => setProvider(e.currentTarget.value)}
-      class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm"
-    >
-      <option value="ollama">Ollama (this computer)</option>
-      <option value="anthropic">Anthropic</option>
-      {#each chat.providers as p (p.id)}<option value={`saved:${p.id}`}>{p.name}</option>{/each}
-    </select>
-  </div>
-
-  <div class="border-b border-prompt-border px-5 py-4">
-    <div class="text-sm font-semibold">Ollama</div>
-    <div class="text-xs text-brand-light">
-      Runs on this computer; nothing leaves it. Only this computer's address is accepted unless you allow another host.
-    </div>
-    <div class="mt-3 grid gap-3 sm:grid-cols-2">
-      <label class="text-xs font-semibold">
-        Address
-        <input
-          type="text"
-          bind:value={aiSettings.ollamaUrl}
-          data-testid="ai-ollama-url"
-          class="mt-1 w-full rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm font-normal"
-        />
-      </label>
-      <label class="text-xs font-semibold">
-        Model
+<div class="mt-4" data-testid="ai-models">
+  {#if !chat.ollamaLoaded}
+    <p class="text-sm text-brand-light" role="status">Looking for your AI models...</p>
+  {:else}
+    {#if chat.entries.length}
+      <div class="flex items-center gap-3">
+        <label for="ai-chat-uses" class="text-sm font-semibold">Chat uses:</label>
         <select
-          bind:value={aiSettings.ollamaModel}
-          onchange={() => {
-            saveAiSettings();
-            void chat.refreshCapabilities();
-          }}
-          data-testid="ai-ollama-model"
-          class="mt-1 w-full rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm font-normal"
+          id="ai-chat-uses"
+          data-testid="ai-chat-uses"
+          value={chat.choiceValid ? chat.choice : ''}
+          onchange={(e) => void chat.choose(e.currentTarget.value)}
+          class="min-w-0 max-w-full rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm"
         >
-          {#each chat.ollamaModels as m (m.name)}<option value={m.name}>{m.name}</option>{/each}
-          {#if !chat.ollamaModels.length}<option value="">No models found</option>{/if}
+          {#if !chat.choiceValid}<option value="" disabled>Choose a model</option>{/if}
+          {#each chat.entries as e (e.value)}<option value={e.value}>{e.label}</option>{/each}
         </select>
-      </label>
-      <label class="text-xs font-semibold">
-        Memory for the conversation (context size)
-        <input
-          type="number"
-          min="2048"
-          step="1024"
-          bind:value={ctxText}
-          data-testid="ai-ollama-ctx"
-          aria-describedby="ctx-hint"
-          class="mt-1 w-full rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm font-normal"
-        />
-        <span id="ctx-hint" class="mt-1 block text-xs font-normal text-brand-light">
-          How much of the conversation the model can keep in mind. A bigger number remembers more but uses more memory and
-          is slower.
-        </span>
-      </label>
-      <label class="flex items-center gap-2 self-end pb-1.5 text-xs font-semibold">
-        <input
-          type="checkbox"
-          bind:checked={aiSettings.allowRemote}
-          onchange={() => {
-            saveAiSettings();
-            void setAllowRemote(aiSettings.allowRemote);
-          }}
-          data-testid="ai-ollama-remote"
-        />
-        Allow another host
-      </label>
-    </div>
-    {#if aiSettings.allowRemote}
-      <p class="mt-2 text-xs text-terracotta-ink">
-        Your conversation, and the images the tools return, will go to whatever host you enter above.
-      </p>
-    {/if}
-    <div class="mt-3 flex items-center gap-3">
-      <button
-        type="button"
-        onclick={applyOllama}
-        disabled={testing}
-        data-testid="ai-ollama-apply"
-        class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-40"
-      >
-        {testing ? 'Checking...' : 'Save and check'}
-      </button>
-      <span class="text-xs {chat.ollamaError ? 'text-terracotta-ink' : 'text-brand-light'}" data-testid="ai-ollama-status">
-        {#if chat.ollamaError}{chat.ollamaError}{:else if chat.ollamaLoaded}{chat.ollamaModels.length} model{chat.ollamaModels.length === 1 ? '' : 's'} found{/if}
-      </span>
-    </div>
-  </div>
-
-  <div class="border-b border-prompt-border px-5 py-4" data-testid="ai-anthropic">
-    <div class="text-sm font-semibold">Anthropic</div>
-    <div class="text-xs text-brand-light">
-      Your own API key, stored in {keychainName()}. This app never shows it again, and chats with Anthropic go
-      from this computer to Anthropic, billed to your account.
-    </div>
-    <div class="mt-3 flex flex-wrap items-center gap-2">
-      <input
-        type="password"
-        autocomplete="off"
-        spellcheck="false"
-        placeholder={chat.keySet ? 'A key is saved. Paste a new one to replace it.' : 'Paste your API key'}
-        bind:value={keyInput}
-        data-testid="ai-key-input"
-        class="min-w-64 flex-1 rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm"
-      />
-      <button
-        type="button"
-        onclick={saveKey}
-        disabled={busy || !keyInput.trim()}
-        data-testid="ai-key-save"
-        class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-40">Save key</button
-      >
-      <button
-        type="button"
-        onclick={clearKey}
-        disabled={busy || !chat.keySet}
-        data-testid="ai-key-clear"
-        class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-40">Clear key</button
-      >
-    </div>
-    <p class="mt-2 text-xs" data-testid="ai-key-status">
-      <span class={chat.keySet ? 'font-semibold text-brand' : 'text-brand-light'}>{chat.keySet ? 'A key is saved.' : 'No key saved.'}</span>
-      {#if keyNote}<span class="text-brand-light"> {keyNote}</span>{/if}
-      {#if keyError}<span class="text-terracotta-ink"> {keyError}</span>{/if}
-    </p>
-    <div class="mt-3 text-xs font-semibold">
-      <div>Model</div>
-      <div class="mt-1 flex flex-wrap items-center gap-2">
-        <AnthropicModelPicker
-          testid="ai-anthropic-model"
-          selectClass="w-full max-w-sm rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm font-normal"
-        />
       </div>
-    </div>
-  </div>
-
-  <div class="px-5 py-4" data-testid="ai-providers">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <div class="text-sm font-semibold">Other providers</div>
-        <div class="text-xs text-brand-light">
-          OpenAI, Google Gemini, OpenRouter, or any service that speaks the OpenAI API. Your own key, billed to your
-          account.
-        </div>
-      </div>
-      <select
-        aria-label="Add provider"
-        data-testid="ai-add-provider"
-        value=""
-        onchange={(e) => {
-          addProvider(e.currentTarget.value);
-          e.currentTarget.value = '';
-        }}
-        class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm"
-      >
-        <option value="" disabled>Add provider...</option>
-        <option value="anthropic">Anthropic</option>
-        <option value="openai">OpenAI</option>
-        <option value="gemini">Google Gemini</option>
-        <option value="openrouter">OpenRouter</option>
-        <option value="other">Other provider</option>
-      </select>
-    </div>
-    {#if chat.providers.length}
-      <ul class="mt-3 divide-y divide-prompt-border rounded-lg border border-prompt-border bg-white text-sm">
-        {#each chat.providers as p (p.id)}
-          <li class="flex flex-wrap items-center gap-3 px-3 py-2" data-testid="ai-provider-row">
+      <ul class="mt-3 space-y-3">
+        {#each chat.entries as e (e.value)}
+          <li class="flex flex-wrap items-center gap-3 rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="ai-model-card" data-kind={e.kind}>
             <div class="min-w-0 flex-1">
-              <div class="font-semibold">{p.name}</div>
-              <div class="truncate text-xs text-brand-light">
-                {p.model || 'No model chosen'} · {chat.providerKeys[p.id] ? 'Key saved' : 'No key'}
-              </div>
+              <div class="text-sm font-semibold">{e.name}</div>
+              <div class="truncate text-xs text-brand-light">{e.model || 'No model chosen'}</div>
+              <div class="mt-0.5 text-xs {e.ok ? 'font-semibold text-brand' : 'text-terracotta-ink'}" data-testid="ai-model-status">{e.status}</div>
             </div>
-            <button type="button" onclick={() => void chat.useSaved(p.id)} disabled={chat.choice === `saved:${p.id}`} data-testid="ai-provider-use" class="rounded-lg border border-prompt-border bg-cream px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-40">{chat.choice === `saved:${p.id}` ? 'In use' : 'Use in chat'}</button>
-            <button type="button" onclick={() => openEditor({ id: p.id, name: p.name, base_url: p.base_url, model: p.model, sends_images: p.sends_images })} data-testid="ai-provider-edit" class="rounded-lg border border-prompt-border bg-cream px-3 py-1 text-xs font-semibold hover:bg-sage">Edit</button>
-            <button type="button" onclick={() => void removeProvider(p.id)} data-testid="ai-provider-remove" class="rounded-lg border border-prompt-border bg-cream px-3 py-1 text-xs font-semibold hover:bg-sage">Remove</button>
+            <button type="button" onclick={() => edit(e)} data-testid="ai-model-edit" class={smallButton}>Edit</button>
+            <button type="button" onclick={() => void removeModel(e)} disabled={busy} data-testid="ai-model-remove" class={smallButton}>Remove</button>
           </li>
         {/each}
       </ul>
+      {#if removeError}<p class="mt-2 text-xs text-terracotta-ink">{removeError}</p>{/if}
     {/if}
-    {#if removeError}<p class="mt-2 text-xs text-terracotta-ink">{removeError}</p>{/if}
-    {#if editing}
-      {#key editorKey}<ProviderEditor initial={editing} onclose={() => (editing = null)} />{/key}
-    {/if}
-  </div>
-</section>
+
+    <div bind:this={area} class={chat.entries.length ? 'mt-3' : ''}>
+      {#if mode === 'idle'}
+        <button
+          type="button"
+          onclick={() => {
+            mode = 'pick';
+            reveal();
+          }}
+          data-testid="ai-add-model"
+          class="flex w-full flex-col items-center justify-center rounded-xl border-2 border-dashed border-prompt-border text-brand hover:bg-sage {chat.entries.length ? 'px-6 py-6' : 'px-6 py-14'}"
+        >
+          <span class="text-4xl leading-none" aria-hidden="true">+</span>
+          <span class="mt-2 text-sm font-semibold">Add an AI model</span>
+        </button>
+      {:else if mode === 'pick'}
+        <div class="rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="ai-add-model-list">
+          <div class="text-sm font-semibold">Choose where the model comes from</div>
+          <div class="mt-3 grid gap-2 sm:grid-cols-2">
+            {#each KINDS as k (k.id)}
+              {@const added = (k.id === 'ollama' && aiSettings.ollamaAdded) || (k.id === 'anthropic' && chat.keySet)}
+              <button
+                type="button"
+                disabled={added}
+                onclick={() => pickKind(k.id)}
+                data-testid="ai-add-model-{k.id}"
+                class="rounded-lg border border-prompt-border bg-cream px-4 py-2.5 text-left hover:bg-sage disabled:opacity-50"
+              >
+                <span class="block text-sm font-semibold">{k.label}</span>
+                <span class="block text-xs text-brand-light">{added ? 'Already added' : k.hint}</span>
+              </button>
+            {/each}
+          </div>
+          <button type="button" onclick={() => (mode = 'idle')} data-testid="ai-add-model-cancel" class="mt-3 rounded-lg border border-prompt-border bg-white px-4 py-2 text-sm font-semibold hover:bg-sage">Cancel</button>
+        </div>
+      {:else}
+        <div class="rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="ai-model-form">
+          <div class="text-sm font-semibold">{formTitle}</div>
+          {#if mode === 'ollama'}
+            <div class="text-xs text-brand-light">
+              Runs on this computer; nothing leaves it. Only this computer's address is accepted unless you allow another computer.
+            </div>
+            <div class="mt-3 grid gap-3 sm:grid-cols-2">
+              <label class="text-xs font-semibold">
+                Address
+                <input type="text" bind:value={urlDraft} spellcheck="false" data-testid="ai-ollama-url" class={field} />
+              </label>
+              <label class="text-xs font-semibold">
+                Model
+                <select bind:value={modelDraft} data-testid="ai-ollama-model" class={field}>
+                  {#if !modelDraft}<option value="">Choose a model</option>{/if}
+                  {#each chat.ollamaModels as m (m.name)}<option value={m.name}>{m.name}</option>{/each}
+                  {#if modelDraft && !chat.ollamaModels.some((m) => m.name === modelDraft)}<option value={modelDraft}>{modelDraft}</option>{/if}
+                  {#if !chat.ollamaModels.length && !modelDraft}<option value="" disabled>No models found</option>{/if}
+                </select>
+              </label>
+              <label class="text-xs font-semibold">
+                Memory for the conversation (context size)
+                <input type="number" min="2048" step="1024" bind:value={ctxText} data-testid="ai-ollama-ctx" aria-describedby="ctx-hint" class={field} />
+                <span id="ctx-hint" class="mt-1 block text-xs font-normal text-brand-light">
+                  How much of the conversation the model can keep in mind. A bigger number remembers more but uses more memory and
+                  is slower.
+                </span>
+              </label>
+              <label class="flex items-center gap-2 self-end pb-1.5 text-xs font-semibold">
+                <input type="checkbox" bind:checked={remoteDraft} data-testid="ai-ollama-remote" />
+                Allow another computer
+              </label>
+            </div>
+            {#if remoteDraft}
+              <p class="mt-2 text-xs text-terracotta-ink">
+                Your conversation, and the images the tools return, will go to whatever address you enter above.
+              </p>
+            {/if}
+            <div class="mt-3 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onclick={saveOllama}
+                disabled={testing}
+                data-testid="ai-ollama-apply"
+                class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-40"
+              >
+                {testing ? 'Checking...' : 'Save and check'}
+              </button>
+              <button type="button" onclick={() => (mode = 'idle')} data-testid="ai-form-cancel" class="rounded-lg border border-prompt-border bg-white px-4 py-2 text-sm font-semibold hover:bg-sage">Cancel</button>
+              <span class="text-xs {chat.ollamaError ? 'text-terracotta-ink' : 'text-brand-light'}" data-testid="ai-ollama-status">
+                {#if chat.ollamaError}{chat.ollamaError}{:else if chat.ollamaLoaded}{chat.ollamaModels.length} model{chat.ollamaModels.length === 1 ? '' : 's'} found{/if}
+              </span>
+            </div>
+          {:else if mode === 'anthropic'}
+            <div data-testid="ai-anthropic">
+              <div class="text-xs text-brand-light">
+                Your own API key, stored in {keychainName()}. This app never shows it again, and chats with Anthropic go
+                from this computer to Anthropic, billed to your account.
+              </div>
+              <div class="mt-3 text-xs font-semibold">
+                API key
+                {#if chat.keySet && !replacing}
+                  <div class="mt-1 flex items-center gap-2 font-normal" data-testid="ai-key-status">
+                    <span class="font-semibold text-brand">Key saved</span>
+                    <button type="button" onclick={() => (replacing = true)} data-testid="ai-key-replace" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage">Replace</button>
+                    <button type="button" onclick={clearKey} disabled={busy} data-testid="ai-key-clear" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-40">Remove</button>
+                  </div>
+                {:else}
+                  <input
+                    type="password"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="Paste your API key"
+                    bind:value={keyInput}
+                    data-testid="ai-key-input"
+                    class={field}
+                  />
+                {/if}
+              </div>
+              <div class="mt-3 text-xs font-semibold">
+                <div>Model</div>
+                <div class="mt-1 flex flex-wrap items-center gap-2">
+                  <AnthropicModelPicker
+                    testid="ai-anthropic-model"
+                    selectClass="w-full max-w-sm rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm font-normal"
+                  />
+                </div>
+              </div>
+              <div class="mt-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onclick={saveKey}
+                  disabled={busy || (!keyInput.trim() && !chat.keySet)}
+                  data-testid="ai-key-save"
+                  class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-40">Save</button
+                >
+                <button type="button" onclick={() => (mode = 'idle')} data-testid="ai-form-cancel" class="rounded-lg border border-prompt-border bg-white px-4 py-2 text-sm font-semibold hover:bg-sage">Cancel</button>
+                <span class="text-xs">
+                  {#if keyNote}<span class="text-brand-light">{keyNote}</span>{/if}
+                  {#if keyError}<span class="text-terracotta-ink"> {keyError}</span>{/if}
+                </span>
+              </div>
+            </div>
+          {:else if editing}
+            {#key editorKey}
+              <ProviderEditor
+                initial={editing}
+                onclose={() => {
+                  editing = null;
+                  mode = 'idle';
+                }}
+                onsaved={(p) => void chat.chooseIfNone(`saved:${p.id}`)}
+              />
+            {/key}
+          {/if}
+        </div>
+      {/if}
+    </div>
+  {/if}
+</div>
 
 <section class="mt-6 rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="ai-approvals">
   <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Tool calls in the chat</div>

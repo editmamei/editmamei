@@ -14,6 +14,8 @@ export interface AiSettings {
   numCtx: number;
   /** Lets the Ollama address be a host other than this computer. */
   allowRemote: boolean;
+  /** Ollama has been added as a model in Settings > AI models (it is a card there, and a choice in the chat). */
+  ollamaAdded: boolean;
   anthropicModel: string;
   /**
    * 'all' (the default): every tool the chat is offered runs without asking. 'risky': calls that can discard work,
@@ -29,6 +31,7 @@ export const DEFAULT_SETTINGS: AiSettings = {
   ollamaModel: '',
   numCtx: 16384,
   allowRemote: false,
+  ollamaAdded: false,
   anthropicModel: DEFAULT_ANTHROPIC_MODEL,
   approvals: 'all'
 };
@@ -47,6 +50,9 @@ export function parseSettings(raw: string | null): AiSettings {
     if (typeof v.ollamaModel === 'string' && v.ollamaModel.length < 200) out.ollamaModel = v.ollamaModel;
     if (typeof v.numCtx === 'number' && v.numCtx >= 2048 && v.numCtx <= 262144) out.numCtx = Math.round(v.numCtx);
     if (typeof v.allowRemote === 'boolean') out.allowRemote = v.allowRemote;
+    // Settings saved before Ollama became an explicit card: someone who chose Ollama or picked one of its models had it set up.
+    out.ollamaAdded =
+      typeof v.ollamaAdded === 'boolean' ? v.ollamaAdded : v.provider === 'ollama' || out.ollamaModel !== '';
     if (typeof v.anthropicModel === 'string' && v.anthropicModel.length < 200 && v.anthropicModel.trim())
       out.anthropicModel = v.anthropicModel.trim();
     if (v.approvals === 'all' || v.approvals === 'risky') out.approvals = v.approvals;

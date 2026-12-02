@@ -17,6 +17,7 @@ import {
   tauriOpenAIIO,
   type SavedProvider
 } from './openai';
+import { choiceValue, configuredModels, isConfigured, type ModelEntry } from './models';
 import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { runTurn, type ToolRun } from './loop';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
@@ -135,7 +136,33 @@ class ChatStore {
 
   /** The value a provider picker holds for the current choice: `ollama`, `anthropic` or `saved:<id>`. */
   get choice(): string {
-    return aiSettings.provider === 'openai-compatible' ? `saved:${aiSettings.providerId}` : aiSettings.provider;
+    return choiceValue(aiSettings.provider, aiSettings.providerId);
+  }
+
+  /** The models that are set up, in the order the cards and pickers list them. */
+  get entries(): ModelEntry[] {
+    return configuredModels({
+      ollamaAdded: aiSettings.ollamaAdded,
+      ollamaModel: aiSettings.ollamaModel,
+      ollamaLoaded: this.ollamaLoaded,
+      ollamaError: this.ollamaError,
+      ollamaModelCount: this.ollamaModels.length,
+      keySet: this.keySet,
+      anthropicModel: aiSettings.anthropicModel,
+      providers: this.providers,
+      providerKeys: this.providerKeys
+    });
+  }
+
+  /** Whether the chat's current choice is a model that is set up. */
+  get choiceValid(): boolean {
+    return isConfigured(this.entries, this.choice);
+  }
+
+  /** After adding a model: the chat uses it when it had no valid choice (an existing choice is never changed). */
+  async chooseIfNone(value: string): Promise<void> {
+    await this.refresh();
+    if (!this.choiceValid) await this.choose(value);
   }
 
   /** Applies a provider picker's value. */
@@ -155,6 +182,9 @@ class ChatStore {
 
   /** Why the chat cannot send yet, or '' when it can. */
   get blocker(): string {
+    if (!this.choiceValid) {
+      return this.entries.length ? 'Choose an AI model in Settings → AI models.' : 'Add an AI model in Settings → AI models.';
+    }
     if (aiSettings.provider === 'anthropic') return this.keySet ? '' : 'Add your Anthropic API key in Settings.';
     if (aiSettings.provider === 'openai-compatible') {
       const p = this.saved;

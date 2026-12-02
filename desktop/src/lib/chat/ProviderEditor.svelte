@@ -4,15 +4,18 @@
   import { untrack } from 'svelte';
   import { errorText } from '../errors';
   import { chat } from './chat.svelte';
-  import { providerKeyClear, providerKeySet, providerModels, providerSave, type SavedProvider } from './openai';
+  import { PROVIDER_PRESETS, providerKeyClear, providerKeySet, providerModels, providerSave, type SavedProvider } from './openai';
   import { keychainName } from '../guidance';
 
   let {
     initial,
-    onclose
+    onclose,
+    onsaved
   }: {
     initial: { id?: string; name: string; base_url: string; model: string; sends_images: boolean };
     onclose: () => void;
+    /** Called once the provider is saved (and again on each later save). */
+    onsaved?: (p: SavedProvider) => void;
   } = $props();
 
   let id = $state(untrack(() => initial.id));
@@ -26,6 +29,8 @@
   let note = $state('');
   let error = $state('');
   let busy = $state(false);
+  /** A known service's address is tucked under a disclosure; a blank or custom one is shown. */
+  const knownAddress = untrack(() => PROVIDER_PRESETS.some((p) => p.baseUrl === initial.base_url));
 
   const keySaved = $derived(!!id && !!chat.providerKeys[id]);
   const showKeyField = $derived(!keySaved || replacing);
@@ -55,6 +60,7 @@
         replacing = false;
       }
       await chat.refresh();
+      onsaved?.(p);
       note = 'Saved.';
       await loadModels(p.id);
     } catch (e) {
@@ -94,11 +100,19 @@
       Name
       <input type="text" bind:value={name} maxlength="60" data-testid="provider-name" class={field} />
     </label>
-    <label class="text-xs font-semibold">
-      Address
-      <input type="text" bind:value={baseUrl} spellcheck="false" data-testid="provider-url" class={field} />
-    </label>
+    {#if !knownAddress}
+      <label class="text-xs font-semibold">
+        Address
+        <input type="text" bind:value={baseUrl} spellcheck="false" data-testid="provider-url" class={field} />
+      </label>
+    {/if}
   </div>
+  {#if knownAddress}
+    <details class="mt-3 text-xs" data-testid="provider-address">
+      <summary class="cursor-pointer font-semibold">Address</summary>
+      <input type="text" bind:value={baseUrl} spellcheck="false" aria-label="Address" data-testid="provider-url" class={field} />
+    </details>
+  {/if}
 
   <div class="mt-3 text-xs font-semibold">
     API key
@@ -159,7 +173,7 @@
       data-testid="provider-save"
       class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-40">Save</button
     >
-    <button type="button" onclick={onclose} data-testid="provider-close" class="rounded-lg border border-prompt-border bg-white px-4 py-2 text-sm font-semibold hover:bg-sage">Done</button>
+    <button type="button" onclick={onclose} data-testid="provider-close" class="rounded-lg border border-prompt-border bg-white px-4 py-2 text-sm font-semibold hover:bg-sage">{id ? 'Done' : 'Cancel'}</button>
     <span class="text-xs" data-testid="provider-status">
       {#if note}<span class="text-brand-light">{note}</span>{/if}
       {#if error}<span class="text-terracotta-ink"> {error}</span>{/if}
