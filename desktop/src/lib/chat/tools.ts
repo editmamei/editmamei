@@ -86,10 +86,21 @@ export interface ApprovalNeed {
 
 /**
  * Argument names that point at a file or folder, in any call. A call that carries one asks every time. Includes the
- * optional ones (a LUT file, a displacement map, a sky image) that tools such as the adjustment, filter and sky tools
- * take beside everyday arguments; a test checks this list against the engine's own path checks.
+ * optional ones (a LUT file, a displacement map, a sky image, a Camera Raw preset) that tools such as the adjustment,
+ * filter, sky and raw tools take beside everyday arguments; a test checks this list against the engine's own path checks.
  */
-export const PATH_ARGS = ['file_path', 'path', 'output_path', 'source', 'sources', 'out', 'cl_lut_name', 'map_path', 'sky_file'];
+export const PATH_ARGS = [
+  'file_path',
+  'path',
+  'output_path',
+  'source',
+  'sources',
+  'out',
+  'cl_lut_name',
+  'map_path',
+  'sky_file',
+  'preset'
+];
 
 /** The names a tool takes only to point at a file (its whole job): a tool whose schema has one always asks. */
 const SCHEMA_PATH_ARGS = ['file_path', 'path', 'output_path', 'source', 'sources', 'out'];
