@@ -33,8 +33,9 @@
 !macro NSIS_HOOK_PREINSTALL
   ; An AI app pointed at Desktop (Claude Desktop, Claude Code, ...) keeps the engine running from this folder, and a running
   ; engine can't be replaced. Stop every program started from the install folder first; the AI app starts it again when
-  ; it next needs it. Only processes whose own file is under $INSTDIR are touched.
-  nsExec::Exec `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d = '$INSTDIR\';Get-Process | Where-Object { $$_.Path -and $$_.Path.StartsWith($$d, [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue"`
+  ; it next needs it. Only processes whose own file is under $INSTDIR are touched. The installer is a 32-bit program, so
+  ; this runs the 32-bit PowerShell, whose Get-Process can't see a 64-bit program's path; the CIM process list can.
+  nsExec::Exec `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d = '$INSTDIR\'; Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$d, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
   Pop $0
   Sleep 1000
 
