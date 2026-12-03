@@ -49,6 +49,7 @@ export const FOCUSED_GIMP = [
   'gimp_my_mindset',
   'gimp_mark_up',
   'gimp_compose',
+  'gimp_crop_document',
   'gimp_transform_canvas'
 ];
 
