@@ -39,6 +39,16 @@ describe('resolveInstallChannel', () => {
     ).toBe('plugin');
   });
 
+  it('reports desktop when the Editmamei Desktop launcher sets the marker', () => {
+    expect(
+      resolveInstallChannel(
+        { EDITMAMEI_INSTALL_CHANNEL: 'desktop' },
+        'community',
+        'C:/Users/x/AppData/Local/Editmamei Desktop/engine/dist/index.js'
+      )
+    ).toBe('desktop');
+  });
+
   it('reports npx for an entry script under an _npx cache dir (POSIX and Windows)', () => {
     expect(
       resolveInstallChannel(

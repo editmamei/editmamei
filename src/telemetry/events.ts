@@ -147,6 +147,11 @@ export interface SessionSummaryEvent {
   module_update?: 'none' | 'updated' | 'failed';
   /** Count of custom action sets at ps_ping time (see ps_ping's custom_action_sets). */
   action_sets?: number;
+  /** The client this session ran in: the same mapped token `client_connected` sends. Omitted
+   *  when the handshake never completed. One process serves one client, so it is exact. */
+  client?: ReturnType<typeof mapClientName>;
+  /** This engine's install channel, the same value the boot ping sends. */
+  channel?: string;
 }
 
 /**
@@ -419,6 +424,8 @@ export function buildSessionSummary(
     recipe_calls?: number;
     module_update?: 'none' | 'updated' | 'failed';
     action_sets?: number;
+    client?: ReturnType<typeof mapClientName>;
+    channel?: string;
   },
   tsBucket: string,
   now: Date
@@ -453,6 +460,8 @@ export function buildSessionSummary(
     ...(summary.recipe_calls !== undefined ? { recipe_calls: summary.recipe_calls } : {}),
     ...(summary.module_update !== undefined ? { module_update: summary.module_update } : {}),
     ...(summary.action_sets !== undefined ? { action_sets: summary.action_sets } : {}),
+    ...(summary.client !== undefined ? { client: summary.client } : {}),
+    ...(summary.channel !== undefined ? { channel: summary.channel } : {}),
   };
 }
 
