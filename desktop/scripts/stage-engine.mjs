@@ -184,8 +184,12 @@ if (existsSync(coreDir)) {
 const edition = /EDITION\s*=\s*'(\w+)'/.exec(readFileSync(join(out, 'dist', 'edition.js'), 'utf8'))?.[1] ?? 'unknown';
 console.log(`engine edition: ${edition}`);
 
-// 4. launcher. tauri-build (build.rs) insists the bundle.resources paths exist, so drop a
-// placeholder first; it is overwritten with the real binary below.
+// 4. render helper: its own package (render-helper/), so its build doesn't run tauri-build. Staged first, because
+// the launcher's build below runs tauri-build, which insists every bundle.resources path already exists.
+run('cargo', ['build', '--release', '--manifest-path', join(desktop, 'render-helper', 'Cargo.toml')], desktop);
+cpSync(join(desktop, 'render-helper', 'target', 'release', 'editmamei-render' + exe), join(resources, 'editmamei-render' + exe));
+
+// 4b. launcher. Drop a placeholder for its own resource path first; it is overwritten with the real binary below.
 writeFileSync(join(resources, 'editmamei-engine' + exe), '');
 run(
   'cargo',
@@ -196,11 +200,6 @@ cpSync(
   join(tauri, 'target', 'release', 'editmamei-engine' + exe),
   join(resources, 'editmamei-engine' + exe)
 );
-
-// 4b. render helper: its own package (render-helper/), staged beside the launcher. Same placeholder rule as above.
-writeFileSync(join(resources, 'editmamei-render' + exe), '');
-run('cargo', ['build', '--release', '--manifest-path', join(desktop, 'render-helper', 'Cargo.toml')], desktop);
-cpSync(join(desktop, 'render-helper', 'target', 'release', 'editmamei-render' + exe), join(resources, 'editmamei-render' + exe));
 
 // 5. macOS: the app's own signature fails while any program nested in the bundle is unsigned, so every Mach-O file
 // that is not already validly signed (Node's official binary is) gets an ad-hoc signature here.
