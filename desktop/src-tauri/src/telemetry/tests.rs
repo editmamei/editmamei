@@ -505,6 +505,7 @@ fn a_session_that_crosses_midnight_is_closed_and_a_new_one_starts() {
     let (t, _h) = on("midnight");
     t.bump(T0 + 10, "chat_runs", None, None, 1);
     let next_day = day_start("2023-11-15").unwrap();
+    t.tick(next_day - 20, true); // the writer's mark: still running just before midnight
     t.bump(next_day + 60, "chat_runs", None, None, 2);
     {
         let p = pending(&t);
@@ -526,6 +527,8 @@ fn closing_the_next_day_without_a_bump_still_splits_at_midnight() {
     let (t, _h) = on("closesplit");
     t.bump(T0 + 10, "chat_runs", None, None, 1);
     let next_day = day_start("2023-11-15").unwrap();
+    t.tick(next_day - 20, true);
+    t.tick(next_day + 10, true);
     t.close(next_day + 500);
     let p = pending(&t);
     assert_eq!(p.len(), 2);
@@ -541,10 +544,14 @@ fn closing_the_next_day_without_a_bump_still_splits_at_midnight() {
 fn an_idle_app_left_open_reports_one_session_per_day() {
     let (t, h) = on("idle");
     let day3 = day_start("2023-11-17").unwrap();
-    // Nothing is bumped; only the periodic writer runs.
+    // Nothing is bumped; only the periodic writer runs, marking the session as the running app does.
     t.tick(T0 + 3_000, false);
     assert!(pending(&t).is_empty());
-    t.tick(day3 + 100, true);
+    let mut now = T0 + 3_000;
+    while now < day3 + 100 {
+        now += 60;
+        t.tick(now, true);
+    }
     let p = pending(&t);
     let days: Vec<&str> = p.iter().map(|e| e["ts_bucket"].as_str().unwrap()).collect();
     assert_eq!(days, ["2023-11-14", "2023-11-15", "2023-11-16"]);
@@ -564,6 +571,25 @@ fn an_idle_app_left_open_reports_one_session_per_day() {
     t.tick(day3 + 90_000, true);
     assert!(!h.join(".editmamei").join(STATE_FILE).exists());
     assert!(pending(&t).is_empty());
+}
+
+#[test]
+fn days_a_computer_slept_through_send_nothing() {
+    let (t, _h) = on("slept");
+    t.bump(T0 + 10, "chat_runs", None, None, 1);
+    t.tick(T0 + 100, true);
+    // The computer sleeps with the app open and wakes two days later.
+    let day3 = day_start("2023-11-17").unwrap();
+    t.tick(day3 + 3_600, true);
+    let p = pending(&t);
+    assert_eq!(p.len(), 1, "only the day it was running");
+    assert_eq!(p[0]["ts_bucket"], "2023-11-14");
+    assert_eq!(p[0]["open_s"], 100 + ALIVE_SLACK);
+    t.close(day3 + 3_700);
+    let p = pending(&t);
+    assert_eq!(p.len(), 2);
+    assert_eq!(p[1]["ts_bucket"], "2023-11-17");
+    assert_eq!(p[1]["open_s"], 100, "today's session starts on waking");
 }
 
 #[test]

@@ -36,6 +36,9 @@ const MODELS_MAX: u64 = 50;
 const OPEN_S_MAX: u64 = 86_400;
 
 const WRITE_EVERY: Duration = Duration::from_secs(3);
+/// How long past its last mark a session still counts as open. The writer marks it every tenth write (30 s) while
+/// the app runs, so a longer gap means the computer slept or the process stopped.
+const ALIVE_SLACK: u64 = 120;
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 const UNINSTALL_TIMEOUT: Duration = Duration::from_secs(3);
@@ -617,32 +620,47 @@ impl Saved {
         });
     }
 
-    /// Brings the session to today: each day that ended since it opened gets its own `app_session` (an app left
-    /// open over several days sends one per day, the idle ones with zero counters), and today's starts at midnight.
-    /// True when a session was closed.
+    /// Brings the session to today. Each day the app was running through gets its own `app_session`, split at
+    /// midnight. A day counts only while the session was alive, up to its last mark plus `ALIVE_SLACK`: days a
+    /// computer slept through send nothing, and today's session then starts now. True when a session was closed.
     fn roll(&mut self, now: u64) -> bool {
         let today = day_bucket(now);
-        let mut closed = false;
-        for _ in 0..3_700 {
-            let Some(s) = &self.session else {
-                self.start_session(now);
-                return closed;
-            };
-            if s.day == today {
-                return closed;
-            }
-            let end = match day_start(&s.day) {
-                // A saved day that is not before today (the clock moved back): end it now.
-                Some(start) if s.day < today => start + 86_400,
-                _ => now,
-            };
-            self.close_session(end);
-            closed = true;
-            self.start_session(end.min(now));
+        let Some(s) = &self.session else {
+            self.start_session(now);
+            return false;
+        };
+        if s.day == today {
+            return false;
         }
-        // Years idle: the events are bounded by the queue, so just open today's.
-        self.start_session(now);
-        closed
+        let last_seen = s.last_seen.max(s.started);
+        let alive_until = last_seen.saturating_add(ALIVE_SLACK).min(now);
+        for _ in 0..3_700 {
+            let Some(s) = &self.session else { break };
+            if s.day == today {
+                break;
+            }
+            match day_start(&s.day) {
+                Some(start) if s.day < today && alive_until > start + 86_400 => {
+                    // Still running at midnight: close this day there and carry on from midnight.
+                    let midnight = start + 86_400;
+                    self.close_session(midnight);
+                    self.start_session(midnight);
+                    if let Some(next) = self.session.as_mut() {
+                        next.last_seen = last_seen.max(midnight);
+                    }
+                }
+                _ => {
+                    // Not seen past this day's midnight (or the clock moved back): end it then, start fresh now.
+                    self.close_session(alive_until);
+                    self.start_session(now);
+                    return true;
+                }
+            }
+        }
+        if self.session.is_none() {
+            self.start_session(now);
+        }
+        true
     }
 }
 
