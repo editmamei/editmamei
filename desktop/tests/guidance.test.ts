@@ -119,6 +119,11 @@ describe('license wording', () => {
     expect(proUnlocked((t) => t === 'gimp_my_mindset')).not.toContain('mark-up');
     expect(proUnlocked(() => false)).toContain('No Pro tools');
   });
+  it('names layouts when compose is there', () => {
+    expect(proUnlocked((t) => t === 'ps_my_mindset' || t === 'ps_compose')).toBe(
+      'Unlocked: mindsets (your own editing styles) and layouts (compose a page or a post).'
+    );
+  });
   it('formats a date for the viewer and leaves other text alone', () => {
     expect(formatDate('2026-11-30T10:00:00Z')).toBe(new Date('2026-11-30T10:00:00Z').toLocaleDateString());
     expect(formatDate('not a date')).toBe('not a date');

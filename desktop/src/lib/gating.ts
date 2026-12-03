@@ -4,7 +4,6 @@ import type { Edition } from './edition';
 /** The Pro features, as the Plan and license page lists them. Linking Editmamei Connect, opening its photos and the chat are Free. */
 export const PRO_ADDS: { id: string; title: string; text: string }[] = [
   { id: 'mindsets', title: 'Mindsets', text: 'Plan an edit with a mindset, edit a whole set of photos, and build your own.' },
-  { id: 'markup', title: 'Mark up', text: 'Draw on a photo to point at what to change.' },
   { id: 'layouts', title: 'Layouts', text: 'Compose a page or a post from your photos.' }
 ];
 
@@ -20,7 +19,7 @@ export function chatSuggestions(editor: string): Suggestion[] {
     { text: `Is ${editor} connected?`, pro: false },
     { text: 'Brighten my photo a little, without changing the pixels', pro: false },
     { text: 'Plan an edit with a mindset', pro: true },
-    { text: 'Let me mark up a part of my photo', pro: true }
+    { text: 'Make a poster with a quote', pro: true }
   ];
 }
 

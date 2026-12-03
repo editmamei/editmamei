@@ -25,6 +25,7 @@ export const FOCUSED_PS = [
   'ps_plan_edit',
   'ps_my_mindset',
   'ps_mark_up',
+  'ps_compose',
   'ps_transform_canvas'
 ];
 

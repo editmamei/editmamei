@@ -127,11 +127,11 @@ function list(names: string[]): string {
 
 /** What Pro tools the engine has after a restart, as one sentence. */
 export function proUnlocked(has: (tool: string) => boolean): string {
-  const mindsets = has('ps_my_mindset') || has('gimp_my_mindset');
-  const markUp = has('ps_mark_up') || has('gimp_mark_up');
-  if (mindsets && markUp) return 'Unlocked: mindsets (your own editing styles) and mark-up (draw on a photo to point at a change).';
-  if (mindsets) return 'Unlocked: mindsets (your own editing styles).';
-  if (markUp) return 'Unlocked: mark-up (draw on a photo to point at a change).';
+  const unlocked: string[] = [];
+  if (has('ps_my_mindset') || has('gimp_my_mindset')) unlocked.push('mindsets (your own editing styles)');
+  if (has('ps_mark_up') || has('gimp_mark_up')) unlocked.push('mark-up (draw on a photo to point at a change)');
+  if (has('ps_compose')) unlocked.push('layouts (compose a page or a post)');
+  if (unlocked.length > 0) return `Unlocked: ${list(unlocked)}.`;
   return 'No Pro tools showed up yet. Click Restart engine on the Home screen, or try again in a minute.';
 }
 

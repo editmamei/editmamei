@@ -32,9 +32,9 @@ describe('edition', () => {
 });
 
 describe('gating helpers', () => {
-  it('marks the mindset and mark-up suggestions Pro and the others free', () => {
+  it('marks the mindset and layout suggestions Pro and the others free', () => {
     const s = chatSuggestions('Photoshop');
-    expect(s.filter((x) => x.pro).map((x) => x.text)).toEqual(['Plan an edit with a mindset', 'Let me mark up a part of my photo']);
+    expect(s.filter((x) => x.pro).map((x) => x.text)).toEqual(['Plan an edit with a mindset', 'Make a poster with a quote']);
     expect(s[0].text).toBe('Is Photoshop connected?');
     expect(chatSuggestions('GIMP')[0].text).toBe('Is GIMP connected?');
   });
