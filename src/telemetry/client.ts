@@ -32,10 +32,13 @@ import {
   READ_ONLY_TOOLS,
   KEPT_WORK_TOOLS,
   RECIPE_TOOLS,
+  CLIENTS,
+  mapClientName,
   nodeMajor,
   archToken,
   osMajor,
   boundMajor,
+  type ClientToken,
 } from './activity.js';
 import type { FeatureName } from './feature-details.js';
 import {
@@ -81,7 +84,7 @@ const DEFAULT_FLUSH_INTERVAL_MS = 5 * 60_000;
 const SESSION_PERSIST_THROTTLE_MS = 10_000;
 /** Cap for `session_summary.duration_s` (7 days) — see the field's doc on the interface. */
 const MAX_SESSION_DURATION_S = 604_800;
-/** Cap for `session_summary.templates_saved` / `action_sets` — matches the server's field spec. */
+/** Cap for `session_summary.action_sets` — matches the server's field spec. */
 const MAX_INSTALL_ASSET_COUNT = 100_000;
 /** Cap for `session_summary.recipe_calls` — matches the server's field spec. */
 const MAX_SESSION_COUNT = 1_000_000;
@@ -127,7 +130,7 @@ export interface TelemetryClientOptions {
    * passes the real value so telemetry reflects the loaded module, not the build.
    */
   edition?: string;
-  /** Install channel ('npx' | 'npm_global' | 'npm_local' | 'mcpb' | 'plugin' | 'source' | 'dev'). Defaults to
+  /** Install channel (an `InstallChannel` from install-channel.ts). Defaults to
    *  `resolveInstallChannel()`. */
   channel?: string;
   /**
@@ -184,6 +187,8 @@ export class TelemetryClient {
    * pure-CE install), since `null` is itself a valid resolved value.
    */
   private resolvedModuleStatus: { value: ModuleStatusInfo | null } | null = null;
+  /** The client this session runs in, once its handshake completed (mapped, never the raw name). */
+  private sessionClient: ClientToken | null = null;
 
   private queue: TelemetryEvent[] = [];
   /** Feature counts since the last flush, rolled up into events only when one is sent. */
@@ -243,7 +248,7 @@ export class TelemetryClient {
    * setInstallAssets, so a later ping that only re-confirms one field (the other having
    * degraded that round) can't clobber an earlier good reading of the other.
    */
-  private installAssets: { templates_saved?: number; action_sets?: number } = {};
+  private installAssets: { action_sets?: number } = {};
   /** Throttle clock for session-state persistence. 0 = never persisted yet. */
   private lastSessionPersistMs = 0;
   /** Whether this process has written its session-state file (the throttle clock can reset). */
@@ -339,6 +344,7 @@ export class TelemetryClient {
     capRoots: boolean;
   }): void {
     if (!this.active || !this.settings.telemetry.usage) return;
+    this.sessionClient = mapClientName(info.clientName);
     this.enqueue(buildClientConnected(this.dims, info, this.now()));
   }
 
@@ -466,13 +472,10 @@ export class TelemetryClient {
    * server's field bound; a non-finite value (see clampCount) is treated the same as an
    * unobserved field — left out of this merge entirely, never kept as 0.
    */
-  setInstallAssets(assets: { templates_saved?: number; action_sets?: number }): void {
-    const templatesSaved =
-      assets.templates_saved !== undefined ? clampCount(assets.templates_saved) : null;
+  setInstallAssets(assets: { action_sets?: number }): void {
     const actionSets = assets.action_sets !== undefined ? clampCount(assets.action_sets) : null;
     this.installAssets = {
       ...this.installAssets,
-      ...(templatesSaved !== null ? { templates_saved: templatesSaved } : {}),
       ...(actionSets !== null ? { action_sets: actionSets } : {}),
     };
   }
@@ -517,8 +520,9 @@ export class TelemetryClient {
     result_bytes: number;
     recipe_calls: number;
     module_update?: 'none' | 'updated' | 'failed';
-    templates_saved?: number;
     action_sets?: number;
+    client?: ClientToken;
+    channel: string;
   } {
     const duration = this.durationS();
     // module_update is sent ONLY for installs with a license record — a pure-CE install has
@@ -542,12 +546,11 @@ export class TelemetryClient {
       result_bytes: this.sessionResultBytes,
       recipe_calls: this.recipeCalls,
       ...(moduleStatus !== null ? { module_update: this.moduleUpdate } : {}),
-      ...(this.installAssets.templates_saved !== undefined
-        ? { templates_saved: this.installAssets.templates_saved }
-        : {}),
       ...(this.installAssets.action_sets !== undefined
         ? { action_sets: this.installAssets.action_sets }
         : {}),
+      ...(this.sessionClient !== null ? { client: this.sessionClient } : {}),
+      channel: this.dims.channel,
     };
   }
 
@@ -890,7 +893,6 @@ function summaryFromState(s: PersistedSessionState): SessionSummaryEvent {
   // hand-edited or differently-versioned file can hold anything (a fraction, a negative, a
   // NaN), and one bad count rejects the whole batch. A non-finite value has no earlier good
   // reading to fall back on here, so it's omitted rather than sent as a false 0.
-  const templatesSaved = s.templates_saved !== undefined ? clampCount(s.templates_saved) : null;
   const actionSets = s.action_sets !== undefined ? clampCount(s.action_sets) : null;
   const resultBytes =
     s.result_bytes !== undefined
@@ -925,9 +927,20 @@ function summaryFromState(s: PersistedSessionState): SessionSummaryEvent {
     ...(resultBytes !== null ? { result_bytes: resultBytes } : {}),
     ...(recipeCalls !== null ? { recipe_calls: recipeCalls } : {}),
     ...(s.module_update !== undefined ? { module_update: s.module_update } : {}),
-    ...(templatesSaved !== null ? { templates_saved: templatesSaved } : {}),
     ...(actionSets !== null ? { action_sets: actionSets } : {}),
+    // Off disk, so checked like the counts above: a value the server would reject is omitted.
+    ...(isClientToken(s.client) ? { client: s.client } : {}),
+    ...(typeof s.channel === 'string' && CHANNEL_TOKEN.test(s.channel)
+      ? { channel: s.channel }
+      : {}),
   };
+}
+
+/** The telemetry server's channel shape. Keep the two identical. */
+const CHANNEL_TOKEN = /^[a-z0-9_-]{1,32}$/;
+
+function isClientToken(value: unknown): value is ClientToken {
+  return typeof value === 'string' && (CLIENTS as readonly string[]).includes(value);
 }
 
 function errMsg(err: unknown): string {
@@ -957,7 +970,7 @@ function countUsageCalls(events: TelemetryEvent[]): number {
 }
 
 /** Clamp an install-asset count to [0, MAX_INSTALL_ASSET_COUNT] — matches the server's field
- *  bound on `templates_saved` / `action_sets`. Returns null for a non-finite input (NaN,
+ *  bound on `action_sets`. Returns null for a non-finite input (NaN,
  *  ±Infinity): the wire format has no way to distinguish a clamped 0 from a field that was
  *  never actually observed, so the caller must treat null as "leave the field unset," never
  *  send it as 0 or as `null` itself (the server rejects a null here and a rejected batch is

@@ -16,7 +16,7 @@ Two install types, and they update and store settings differently.
 If you're not sure, run `editmamei status`. It reports which MCP clients Editmamei is registered
 with and how.
 
-Either way, your templates, session logs and license live in `~/.editmamei/` and survive updates,
+Either way, your session logs and license live in `~/.editmamei/` and survive updates,
 reinstalls and uninstalls.
 
 ---
@@ -115,7 +115,7 @@ Claude Desktop.
 editmamei repair
 ```
 
-This re-downloads the Pro module and touches nothing else. Your templates, settings, session logs
+This re-downloads the Pro module and touches nothing else. Your settings, session logs
 and license stay where they are. Restart your AI client afterwards.
 
 Reach for `repair` **after** you've checked `editmamei license`, not before. `repair` fixes a

@@ -257,10 +257,12 @@ export function stageMcpb(
 /** Installs production-only node_modules into the staging dir (the bundle is
  * self-contained — Claude Desktop never runs npm install). Uses `npm ci` against
  * the staged lockfile so the bundled node_modules match the tested versions
- * exactly (lockfile-exact) rather than re-resolving and risking drift. */
+ * exactly (lockfile-exact) rather than re-resolving and risking drift.
+ * `--ignore-scripts`, as for the npm tarball's bundled dependencies: this runs in the
+ * release job, and no production dependency needs its install script to work. */
 function installProdDeps(stagingDir: string): void {
   // shell: true so the npm.cmd shim resolves on Windows (mirrors packPackage).
-  const res = spawnSync('npm ci --omit=dev --no-audit --no-fund', {
+  const res = spawnSync('npm ci --omit=dev --ignore-scripts --no-audit --no-fund', {
     cwd: stagingDir,
     stdio: 'inherit',
     shell: true,

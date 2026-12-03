@@ -1,4 +1,11 @@
 /**
+ * Dev-tier tools with tier and group rows whose downloaded module does not always register them
+ * yet (`gimp_mark_up` needs its panel page, which ships with the desktop app). Exempt from the
+ * orphan check; tool-tiers.test.ts pins their rows.
+ */
+export const MODULE_PENDING_TOOLS: ReadonlySet<string> = new Set(['gimp_mark_up']);
+
+/**
  * `gimp_*` tool names that have tier and group rows but are registered only by a downloaded
  * module, never by a built-in one. A test that expects every `gimp_*` row to be registered by
  * the built-in GIMP module subtracts these.
@@ -8,9 +15,10 @@
  * downloaded module's sources are present, checks that the module does.
  */
 export const MODULE_ONLY_GIMP_TOOLS: ReadonlySet<string> = new Set([
-  'gimp_look',
-  'gimp_preset_look',
   'gimp_batch',
   'gimp_develop_raw',
   'gimp_mark_up',
+  'gimp_plan_edit',
+  'gimp_edit_photo_set',
+  'gimp_my_mindset',
 ]);

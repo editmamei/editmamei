@@ -127,12 +127,18 @@ func init() {
         // Early-exit contract — see selectionTypeHelpers docstring.
         restoreCompositeChannel(doc);
         var msg = String(eAm.message || eAm);
+        // "This functionality may not be available in this version" is what an
+        // install without the sky model reports, on any image: say so in one line.
+        if (msg.indexOf('may not be available') !== -1) {
+          throw new Error(
+            'Select Sky returned no result: this Photoshop install has no sky model. Run Select > Sky once from the Photoshop menu (or set Preferences > Image Processing to Cloud), then retry.'
+          );
+        }
         // PS raises the same ambiguous error string for both "model
         // unavailable" and "model ran but found no sky" — never claim
         // one is the cause.
         if (msg.indexOf('not currently valid') !== -1 ||
-            msg.indexOf('not currently available') !== -1 ||
-            msg.indexOf('may not be available') !== -1) {
+            msg.indexOf('not currently available') !== -1) {
           throw new Error(
             'Select Sky returned no result. PS does not distinguish between (a) the AI model being unavailable and (b) the model running but finding no sky region in this image, so either may be the cause:\n' +
             '  - If you have NOT successfully run Select Sky (menu or this tool) recently, this is likely (a): open Photoshop > Preferences > Image Processing > Select Subject and Remove Background, switch from "Device" to "Cloud (Detailed Results)", then retry. Alternative: run Select > Sky once from the menu to kick off the on-device model download.\n' +

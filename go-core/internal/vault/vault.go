@@ -100,6 +100,7 @@ const (
 	SetTextClr  = "tx3" // setTextColor
 	SetTextAlgn = "tx4" // setTextAlignment
 	UpdateText  = "tx5" // updateTextContent
+	ListFonts   = "tx6" // listFonts
 
 	// selection family
 	SelRect    = "s1"  // selectRectangle
@@ -315,9 +316,7 @@ const (
 	AdjBWTint   = "al3t" // BW tint sub-block (slots: bwTintHue, bwTintSaturation)
 	AdjCBTd     = "al4"  // color_balance (slots: 9 CR/MG/YB values + preserveLuminosity)
 	AdjPFTd     = "al5"  // photo_filter outer (slots: typeOrColorLine, pfDensity, pfPreserveLuminosity)
-	AdjPFPset   = "al5p" // photo_filter preset line (slot: pfPresetId)
 	AdjPFClr    = "al5c" // photo_filter custom-color block (slots: r, g, b)
-	AdjPFFb     = "al5f" // photo_filter fallback-preset line (slot: pfFallbackPreset)
 	AdjVibTd    = "al6"  // vibrance (slots: vibVibrance, vibSaturation)
 	AdjCMMono   = "al7m" // channel_mixer monochrome (slots: R, G, B, constLine)
 	AdjCMMonoK  = "al7k" // channel_mixer mono constant line (slot: cmGrayK value)

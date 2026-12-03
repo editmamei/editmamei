@@ -6,7 +6,7 @@ Both editions follow the same rule: your photo is edited, not regenerated. Photo
 
 This page describes the line between Community and Pro as it stands today. The split may evolve; see [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing) for the current state.
 
-Everything on this page is Photoshop-only. Editmamei's GIMP support (see [docs/gimp.md](gimp.md)) is Community and has no Pro tier.
+Everything on this page is Photoshop-only except mindsets, which work in GIMP too. The rest of Editmamei's GIMP support (see [docs/gimp.md](gimp.md)) is Community.
 
 ---
 
@@ -17,7 +17,7 @@ Pro is available now. Community is free; Pro is a paid license you buy at [editm
 - **Claude Code / npm clients:** run `editmamei activate YOUR-KEY` in your terminal, then restart your AI client. Check status anytime with `editmamei license`.
 - **Claude Desktop extension:** open **Settings → Desktop app → Manage (next to Extensions) → Editmamei**, paste your key into the **Pro license key** field, save, and restart Claude Desktop.
 
-One license covers two devices; switch a device with `editmamei deactivate` or from your account portal. Pro works offline between periodic check-ins (roughly daily, with a seven-day grace window), and if a subscription lapses Editmamei keeps running as Community rather than locking you out. If Pro stops unlocking, run `editmamei license` to see whether the license is the problem before reaching for `editmamei repair`, which re-downloads the module and fixes a damaged download rather than a license that isn't checking in. Either way your templates, settings, and license stay untouched. Step-by-step: [troubleshooting.md](troubleshooting.md#pro-tools-are-missing-or-pro-shows-as-community). Full activation walkthrough: [editmamei.com/desktop/activate](https://editmamei.com/desktop/activate).
+One license covers two devices; switch a device with `editmamei deactivate` or from your account portal. Pro works offline between periodic check-ins (roughly daily, with a seven-day grace window), and if a subscription lapses Editmamei keeps running as Community rather than locking you out. If Pro stops unlocking, run `editmamei license` to see whether the license is the problem before reaching for `editmamei repair`, which re-downloads the module and fixes a damaged download rather than a license that isn't checking in. Either way your settings and license stay untouched. Step-by-step: [troubleshooting.md](troubleshooting.md#pro-tools-are-missing-or-pro-shows-as-community). Full activation walkthrough: [editmamei.com/desktop/activate](https://editmamei.com/desktop/activate).
 
 ---
 
@@ -47,28 +47,9 @@ The Community edition covers the core editing surface most photographers need da
 - **Channel compositing:** `ps_apply_image` and `ps_calculations` for luminosity blends and channel-math masks, plus save / load / duplicate / delete of selection channels
 - **Canvas and guides:** rotate and flip the canvas, add guides and guide layouts, and skew / free-transform layers
 - **One-step diagnostics:** `ps_report_problem` writes an anonymized, content-free bug-report bundle to your Downloads
+- **Camera Raw and raw files:** `ps_apply_camera_raw` (Camera Raw as a re-editable Smart Filter) and `ps_develop_raw` (a raw file developed through Camera Raw before it opens), described below
 
 This is enough to drive a full landscape or product editing workflow in conversation with your AI.
-
----
-
-## What Pro adds to Editmamei
-
-Pro adds Camera Raw as a re-editable filter, raw files developed before they open, folder batch, templates, precise placement and warp, named-object and face selections, subject-instance targeting, detection-driven object edits and text placement, and Photoshop Actions and scripting.
-
-### Templates: the whole reproducible-recipe system
-
-A template is a reproducible aesthetic recipe: capture a finished edit as a named bundle, then apply it later to new images. The **entire template surface is Pro**, authoring and use alike.
-
-- `ps_template_create_evidence`: gathers session evidence (tool calls, history states, metadata snapshot) and renders before/after previews
-- `ps_template_save`: saves the template bundle to `~/.editmamei/templates/<slug>/`, optionally with a machine-checkable style signature
-- `ps_template_delete`: removes a saved template
-- `ps_template_list`: lists saved templates
-- `ps_template_apply`: applies a saved template to the current image; the AI re-derives each value for the new photo and self-judges against the template's exit criteria
-- `ps_template_verify`: measures the current document against a template's machine-checkable style signature, with a corrective steer per miss
-- `ps_template_recall`: re-surfaces one section of a template (exit criteria, tune dials, signature) as text, cheaply, late in a long session
-
-Templates turn one-shot edits into repeatable looks. Bundling the whole surface as one paid feature matches how it's used: authoring and applying are two halves of the same workflow.
 
 ### Camera Raw develop, re-editable
 
@@ -89,6 +70,24 @@ It applies your own saved Camera Raw presets. Ask for one by name and its look c
 How it works is deliberately unglamorous: it writes Camera Raw's settings file next to the raw, the same file Bridge and Lightroom have always used to carry settings between applications. Your existing develop is merged rather than replaced, the previous settings are backed up first, and masks you made by hand in Camera Raw are carried through untouched.
 
 Scope note, honestly: HEIC is not included. Photoshop opens HEIC by a route that never reads that settings file, so asking for it is refused rather than writing something that would quietly do nothing.
+
+Developing many raw files at once, as a folder batch, stays in Pro.
+
+---
+
+## What Pro adds to Editmamei
+
+Pro adds mindsets, folder batch (including many raw files at once), precise placement and warp, named-object and face selections, subject-instance targeting, detection-driven object edits and text placement, and Photoshop Actions and scripting.
+
+### Mindsets
+
+Ask for something open, like "make it better," and your AI edits the way a particular kind of photographer would: how they would crop the photo, light it and color it. Twelve mindsets are built in, from the Family Photographer and the Darkroom Printer to the Street Photographer and the Retoucher. Your AI picks the one that fits the photo, or you name one, and it tells you which it chose and what it plans to change before it starts.
+
+- `ps_plan_edit`: find the mindset that fits the photo or your words, plan the edit, and review the result against the plan.
+- `ps_edit_photo_set`: edit 2 to 20 photos as one set, such as a trip or an event. Your AI edits a hero photo with the mindset, then fits the rest to match it.
+- `ps_my_mindset`: make a mindset of your own by answering a few questions, in a panel when your AI app shows one. Each is kept as a `.mindset` file in `~/.editmamei/mindsets`; copy the file to share it, or copy one in to use it.
+
+`gimp_plan_edit`, `gimp_edit_photo_set` and `gimp_my_mindset` do the same in GIMP.
 
 ### Precision placement
 

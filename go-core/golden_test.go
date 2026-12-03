@@ -311,6 +311,8 @@ func TestGaussianBlurGolden(t *testing.T) {
 		{"undo(3)", undo(3)},
 		{"redo()", redo(1)},
 		{"getHistoryStates()", getHistoryStates()},
+		{`listFonts("")`, listFonts("")},
+		{`listFonts("extra bold")`, listFonts("extra bold")},
 		{"pingState()", pingState()},
 		{"getLayerTree()", getLayerTree()},
 		{"getMetadata()", getMetadata(true, true, true)},

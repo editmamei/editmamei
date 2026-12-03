@@ -73,21 +73,20 @@ describe('Pro-name scan helpers', () => {
 
   it('exempts per-name files only for their named tools', () => {
     expect(isProNameAllowed('tools/scene-tools.js', 'ps_select_face_feature')).toBe(true);
-    expect(isProNameAllowed('tools/scene-tools.js', 'ps_develop_raw')).toBe(false);
+    expect(isProNameAllowed('tools/scene-tools.js', 'ps_detect_landmarks')).toBe(false);
     expect(isProNameAllowed('tools/brush-tools.js', 'ps_resolve_placement')).toBe(true);
     expect(isProNameAllowed('tools/brush-tools.js', 'ps_play_action')).toBe(false);
   });
 
   it('exempts nothing else: a planted Pro name in an ordinary CE file is a leak', () => {
-    expect(isProNameAllowed('core/server.js', 'ps_develop_raw')).toBe(false);
-    expect(isProNameAllowed('core/server.js', 'ps_apply_camera_raw')).toBe(false);
+    expect(isProNameAllowed('core/server.js', 'ps_detect_landmarks')).toBe(false);
+    expect(isProNameAllowed('core/server.js', 'ps_warp_layer')).toBe(false);
     expect(isProNameAllowed('telemetry/activity.js', pro)).toBe(false);
     expect(isProNameAllowed('tools/gimp-adjustment-tools.js', pro)).toBe(false);
   });
 
   it('treats exactly what the CE build prunes as out of scope', () => {
     expect(isPrunedFromCE('modules/pro/index.ts')).toBe(true);
-    expect(isPrunedFromCE('templates/lint.ts')).toBe(true);
     expect(isPrunedFromCE('tools/warp-tools-pro.ts')).toBe(true);
     expect(isPrunedFromCE('tools/warp-tools.ts')).toBe(false);
     expect(isPrunedFromCE('tools/nested/x-pro.ts')).toBe(false);

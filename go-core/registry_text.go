@@ -27,6 +27,8 @@ func buildText(name string, params map[string]any) (string, bool, error) {
 		return s, true, err
 	case "updateTextContent":
 		return updateTextContent(strParam(params, "newText", "")), true, nil
+	case "listFonts":
+		return listFonts(strParam(params, "filter", "")), true, nil
 	}
 	return "", false, nil
 }

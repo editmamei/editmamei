@@ -1,15 +1,15 @@
 {
   "name": "editmamei",
-  "version": "1.11.5",
+  "version": "1.12.0",
   "private": true,
   "description": "Photoshop and GIMP MCP server for AI photo editing, layer by layer with real tools",
   "mcpName": "io.github.editmamei/editmamei-photoshop-mcp",
   "editmamei": {
     "fixesByVersion": {
+      "1.11.6": ["ps_select"],
       "1.11.1": ["ps_create_document", "ps_document", "ps_inspect"],
       "1.11.0": ["gimp_export", "gimp_save_xcf", "gimp_add_adjustment", "ps_select"],
-      "1.10.2": ["ps_relight"],
-      "1.9.3": ["gimp_text"]
+      "1.10.2": ["ps_relight"]
     }
   },
   "main": "dist/index.js",
@@ -96,11 +96,11 @@
     "@eslint/js": "^10.0.1",
     "@modelcontextprotocol/client": "2.4.0",
     "@types/node": "^22.20.5",
-    "@typescript-eslint/eslint-plugin": "^8.72.2",
+    "@typescript-eslint/eslint-plugin": "^8.73.0",
     "@typescript-eslint/parser": "^8.20.0",
     "@vitest/coverage-v8": "^4.1.12",
     "esbuild": "^0.28.2",
-    "eslint": "^10.14.0",
+    "eslint": "^10.15.0",
     "globals": "^17.14.0",
     "prettier": "^3.10.1",
     "tsx": "^4.23.15",

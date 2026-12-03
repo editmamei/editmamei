@@ -152,7 +152,7 @@ Your AI app decides each step and calls Editmamei's tools. Editmamei carries the
 - **On-device vision.** In Photoshop, face, object, and scene detection run locally on bundled ONNX models, so your AI can target "the person on the left" without a cloud vision call.
 - **Only verified tools ship.** A new tool stays out of the tool list until it has passed live sessions against real Photoshop or GIMP.
 
-**112 tools:** 83 for Photoshop (62 Community, 21 Pro) and 29 for GIMP (all Community). The full list is in [docs/tools.md](docs/tools.md).
+**111 tools:** 79 for Photoshop (64 Community, 15 Pro) and 32 for GIMP (29 Community, 3 Pro). The full list is in [docs/tools.md](docs/tools.md).
 
 ### GIMP
 
@@ -168,14 +168,14 @@ When GIMP 3.2 is detected on your machine, a `gimp_*` tool set registers next to
 | On-device perception | ✓ | ✓ |
 | Previews, histograms, and comparisons | ✓ | ✓ |
 | GIMP tools | ✓ | ✓ |
-| Camera Raw as a re-editable filter, and raw files developed before they open | | ✓ |
-| Folder batch | | ✓ |
-| Reproducible templates | | ✓ |
+| Camera Raw as a re-editable filter, and raw files developed before they open | ✓ | ✓ |
+| Mindsets: edits planned the way a kind of photographer would work, including your own | | ✓ |
+| Folder batch, including many raw files at once | | ✓ |
 | Warp, named-object masks, and precision placement | | ✓ |
 | Subject-instance and face-mesh targeting | | ✓ |
 | Photoshop Actions and the scripting escape hatch | | ✓ |
 
-Pro is a Photoshop-only upgrade and adds nothing to the GIMP tools. The split is detailed in [pro-features.md](docs/pro-features.md), and pricing is at [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing).
+Pro is a Photoshop upgrade; in GIMP it adds mindsets only. The split is detailed in [pro-features.md](docs/pro-features.md), and pricing is at [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing).
 
 This repository holds the Community source. Pro is a separately licensed module and its source is not published here. Community never imports it, so this tree builds and runs on its own.
 

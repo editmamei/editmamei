@@ -145,10 +145,13 @@ export interface SessionSummaryEvent {
   /** Boot-time Pro-module background refresh outcome. Included only for installs with a
    *  license record (see TelemetryClient.setModuleUpdate) — a pure-CE install sends nothing. */
   module_update?: 'none' | 'updated' | 'failed';
-  /** Count of user templates on disk at ps_ping time (see ps_ping's user_templates). */
-  templates_saved?: number;
   /** Count of custom action sets at ps_ping time (see ps_ping's custom_action_sets). */
   action_sets?: number;
+  /** The client this session ran in: the same mapped token `client_connected` sends. Omitted
+   *  when the handshake never completed. One process serves one client, so it is exact. */
+  client?: ReturnType<typeof mapClientName>;
+  /** This engine's install channel, the same value the boot ping sends. */
+  channel?: string;
 }
 
 /**
@@ -420,8 +423,9 @@ export function buildSessionSummary(
     result_bytes?: number;
     recipe_calls?: number;
     module_update?: 'none' | 'updated' | 'failed';
-    templates_saved?: number;
     action_sets?: number;
+    client?: ReturnType<typeof mapClientName>;
+    channel?: string;
   },
   tsBucket: string,
   now: Date
@@ -455,8 +459,9 @@ export function buildSessionSummary(
     ...(summary.result_bytes !== undefined ? { result_bytes: summary.result_bytes } : {}),
     ...(summary.recipe_calls !== undefined ? { recipe_calls: summary.recipe_calls } : {}),
     ...(summary.module_update !== undefined ? { module_update: summary.module_update } : {}),
-    ...(summary.templates_saved !== undefined ? { templates_saved: summary.templates_saved } : {}),
     ...(summary.action_sets !== undefined ? { action_sets: summary.action_sets } : {}),
+    ...(summary.client !== undefined ? { client: summary.client } : {}),
+    ...(summary.channel !== undefined ? { channel: summary.channel } : {}),
   };
 }
 

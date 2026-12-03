@@ -103,7 +103,7 @@ const { publicKey, privateKey } = generateKeyPairSync('ed25519');
  * delivery manifest); they normally agree, and the divergence test below is the
  * reason this is a parameter at all.
  */
-function handlersRegistering(names: string[], abi = 1): string {
+function handlersRegistering(names: string[], abi = 1, interceptor = false): string {
   const tools = names
     .map(
       (n) =>
@@ -116,6 +116,14 @@ function handlersRegistering(names: string[], abi = 1): string {
     `  manifest: { id: 'pro', name: 'Pro (fixture)', abi: ${abi} },`,
     '  register(host) {',
     `    host.registerTools([${tools}]);`,
+    ...(interceptor
+      ? [
+          "    host.interceptTools?.({ id: 'fixture', applies: () => true, async around(_c, next) {",
+          '      globalThis.__interceptorRuns = (globalThis.__interceptorRuns ?? 0) + 1;',
+          '      return next();',
+          '    } });',
+        ]
+      : []),
     '  },',
     '};',
     '',
@@ -142,11 +150,13 @@ function buildHome({
   abi,
   bundleAbi = 1,
   version = MOD_VERSION,
+  interceptor = false,
 }: {
   names: string[];
   abi: number;
   bundleAbi?: number;
   version?: string;
+  interceptor?: boolean;
 }): string {
   const home = mkdtempSync(join(tmpdir(), 'em-selfheal-'));
   homes.push(home);
@@ -170,7 +180,10 @@ function buildHome({
 
   const contentKey = randomBytes(32).toString('base64');
   const files: BundleFile[] = [
-    { name: 'pro-handlers.mjs', data: Buffer.from(handlersRegistering(names, bundleAbi)) },
+    {
+      name: 'pro-handlers.mjs',
+      data: Buffer.from(handlersRegistering(names, bundleAbi, interceptor)),
+    },
     {
       name: 'manifest.json',
       data: Buffer.from(JSON.stringify({ sku: 'pro', version, abi })),
@@ -219,6 +232,7 @@ type ServerProbe = {
   toolRegistry: { list(): Array<{ name: string }>; get(name: string): unknown; count(): number };
   loadModules(): Promise<void>;
   moduleSkipReason: 'corrupt' | 'incompatible' | null;
+  kernel: { callTool(name: string, args: Record<string, unknown>): Promise<unknown> };
   reprovisionIfModuleSkipped(delivery: SelfHealDelivery): Promise<void>;
   ensureEntitledModuleFresh(delivery: SelfHealDelivery): Promise<void>;
   computeModuleStatus(): { outcome: string } | null;
@@ -295,6 +309,36 @@ describe('EditmameiServer.loadModules — degrade-to-CE nets', () => {
     expect(server.moduleSkipReason).toBeNull();
   });
 
+  it("keeps a loaded module's interceptor live, and drops a rolled-back module's", async () => {
+    const runs = () => (globalThis as { __interceptorRuns?: number }).__interceptorRuns ?? 0;
+    const probe = (server: ServerProbe) =>
+      (
+        server as unknown as {
+          toolRegistry: { register(n: string, d: unknown): void };
+        }
+      ).toolRegistry.register('test_probe', {
+        tool: { name: 'test_probe', description: 'probe', inputSchema: { type: 'object' } },
+        handler: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+      });
+
+    (globalThis as { __interceptorRuns?: number }).__interceptorRuns = 0;
+    buildHome({ names: ['ps_list_actions'], abi: 1, interceptor: true });
+    const loaded = new EditmameiServer() as unknown as ServerProbe;
+    await loaded.loadModules();
+    probe(loaded);
+    await loaded.kernel.callTool('test_probe', {});
+    expect(runs()).toBe(1);
+
+    (globalThis as { __interceptorRuns?: number }).__interceptorRuns = 0;
+    buildHome({ names: ['photoshop_list_actions'], abi: 1, interceptor: true });
+    const rolledBack = new EditmameiServer() as unknown as ServerProbe;
+    await rolledBack.loadModules();
+    expect(rolledBack.moduleSkipReason).toBe('incompatible');
+    probe(rolledBack);
+    await rolledBack.kernel.callTool('test_probe', {});
+    expect(runs()).toBe(0);
+  });
+
   it('rollback RESTORES an overwritten CE tool by identity, not just by name', async () => {
     // A v0.21-era module can register a name that has since become a CE tool. The
     // registry overwrites on collision, so a name-only rollback would leave the
@@ -311,6 +355,25 @@ describe('EditmameiServer.loadModules — degrade-to-CE nets', () => {
     // Identity-equal to the pre-load CE definition — the module's overwrite was undone.
     expect(server.toolRegistry.get('ps_ping')).toBe(cePing);
     expect(server.moduleSkipReason).toBe('incompatible');
+  });
+
+  it('a module that registers a built-in tool name loads cleanly and its definition takes the name', async () => {
+    // An older downloaded module still registers ps_apply_camera_raw / ps_develop_raw, which this
+    // host ships built in. Both names are classified, so the load is not rolled back.
+    buildHome({ names: ['ps_apply_camera_raw', 'ps_develop_raw'], abi: 1 });
+    const server = new EditmameiServer() as unknown as ServerProbe;
+    const ceCameraRaw = server.toolRegistry.get('ps_apply_camera_raw');
+    const ceDevelopRaw = server.toolRegistry.get('ps_develop_raw');
+    expect(ceCameraRaw).toBeDefined();
+    expect(ceDevelopRaw).toBeDefined();
+
+    await server.loadModules();
+
+    expect(server.moduleSkipReason).toBeNull();
+    expect(names(server).filter((n) => n === 'ps_apply_camera_raw')).toHaveLength(1);
+    expect(names(server).filter((n) => n === 'ps_develop_raw')).toHaveLength(1);
+    expect(server.toolRegistry.get('ps_apply_camera_raw')).not.toBe(ceCameraRaw);
+    expect(server.toolRegistry.get('ps_develop_raw')).not.toBe(ceDevelopRaw);
   });
 });
 
@@ -521,6 +584,7 @@ describe('ModuleLifecycle.loadModules — a version:null module never enters the
         registry.register('photoshop_unclassifiable', dummyTool('photoshop_unclassifiable'));
         return 'loaded';
       },
+      discardDownloadedInterceptors: () => undefined,
     } as unknown as Kernel;
     (lifecycle as unknown as { _proModule: unknown })._proModule = {
       importer: () => Promise.resolve({}),
@@ -1531,11 +1595,11 @@ describe('EditmameiServer.loadModules — a boot without the Photoshop surface',
   const gimpOnly = () => resolveEditorRegistration({ gimp: null, timedOut: false }, 'gimp');
 
   it('loads the module, keeps its gimp_* tools and drops its ps_* ones', async () => {
-    buildHome({ names: ['ps_list_actions', 'gimp_look'], abi: 1 });
+    buildHome({ names: ['ps_list_actions', 'gimp_batch'], abi: 1 });
     const server = new EditmameiServer({ editors: gimpOnly() }) as unknown as ServerProbe;
     await server.loadModules();
 
-    expect(names(server)).toContain('gimp_look');
+    expect(names(server)).toContain('gimp_batch');
     expect(names(server)).not.toContain('ps_list_actions');
     expect(names(server)).not.toContain('ps_ping'); // no Photoshop surface at all
     expect(server.moduleSkipReason).toBeNull();
@@ -1543,12 +1607,38 @@ describe('EditmameiServer.loadModules — a boot without the Photoshop surface',
   });
 
   it('keeps both when Photoshop registers (control)', async () => {
-    buildHome({ names: ['ps_list_actions', 'gimp_look'], abi: 1 });
+    buildHome({ names: ['ps_list_actions', 'gimp_batch'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
 
-    expect(names(server)).toContain('gimp_look');
+    expect(names(server)).toContain('gimp_batch');
     expect(names(server)).toContain('ps_list_actions');
+  });
+
+  it('an older module that still registers the removed tools loads with the rest of its tools', async () => {
+    buildHome({
+      names: [
+        'ps_list_actions',
+        'ps_template_save',
+        'ps_template_apply',
+        'gimp_look',
+        'gimp_preset_look',
+      ],
+      abi: 1,
+    });
+    const server = new EditmameiServer() as unknown as ServerProbe;
+    await server.loadModules();
+
+    expect(names(server)).toContain('ps_list_actions');
+    for (const removed of [
+      'ps_template_save',
+      'ps_template_apply',
+      'gimp_look',
+      'gimp_preset_look',
+    ])
+      expect(names(server)).not.toContain(removed);
+    expect(server.moduleSkipReason).toBeNull();
+    expect(server.computeModuleStatus()?.outcome).toBe('loaded');
   });
 
   it('registers no ps_* stub for a lapsed license', async () => {

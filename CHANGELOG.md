@@ -10,13 +10,92 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [1.12.0] — 2026-12-01
+
+### Added
+
+- **Mindsets (Pro).** Ask for something open, like "make it better," and your AI edits the way a
+  particular kind of photographer would, in Photoshop or GIMP. It tells you which mindset it chose
+  and what it plans to change before it starts.
+  - Twelve built-in mindsets, among them the Family Photographer, the Darkroom Printer and the
+    Retoucher.
+  - `ps_plan_edit` finds a mindset, plans the edit and reviews the result.
+  - `ps_edit_photo_set` edits 2 to 20 photos as one set, fitting the rest to a hero photo.
+  - `ps_my_mindset` makes and keeps your own mindsets as `.mindset` files in
+    `~/.editmamei/mindsets`, through a panel in AI apps that show one.
+  - `gimp_plan_edit`, `gimp_edit_photo_set` and `gimp_my_mindset` do the same in GIMP.
+- **Look up installed fonts before setting one.** `ps_inspect` with `what: "fonts"` lists the
+  installed font families, or the styles and PostScript names that match a filter.
+- **Preview part of a photo at full size.** `ps_get_preview` takes a `region` and renders it at
+  up to 100%.
+
+### Changed
+
+- **Camera Raw and raw-file develop are now free.** `ps_apply_camera_raw` and `ps_develop_raw`
+  move to Community. Developing many raw files at once, as a folder batch, stays in Pro.
+  - Two presets with the same name can be told apart as `Group/Name`, and the refusal no
+    longer lists file paths.
+
+### Removed
+
+- **The template tools are gone.** Mindsets replace them. Saved template files in `~/.editmamei/`
+  are left in place.
+  - `ps_template_create_evidence`, `ps_template_save`, `ps_template_list`, `ps_template_apply`,
+    `ps_template_verify`, `ps_template_recall` and `ps_template_delete`.
+
 ### Fixed
 
+- **Deleting a layer by name deletes that layer.** A name sent as `layer_name` or `layerName` was
+  dropped and the active layer was deleted instead; any other key is now refused before anything
+  is deleted.
+- **Changing a layer by name works when it isn't the active layer.** `ps_set_layer` takes
+  `layer_name` and leaves a hidden layer hidden.
+- **Histograms of layered documents read the whole picture.** `ps_get_histogram` measures the
+  composite from a merged copy.
+- **Previews match the export.** The preview copy is flattened before it is resized, so a Clarity
+  or Dehaze layer no longer shows a ghost that the export doesn't have.
+- **Select Sky says when this install can't run it.** `ps_select_sky` explains a missing sky model
+  instead of failing without a reason.
+- **GIMP exports with `color_profile: srgb` embed the sRGB profile.**
+
+## [1.11.6] — 2026-11-30
+
+### Changed
+
+- **Closing a Photoshop document with save no longer writes over your original by accident.** A
+  save on close is refused when the file it would replace was not written in this session and the
+  document has unsaved changes, unless the user asked to replace the original.
+  - `ps_close_document` takes `overwrite: true` for that case; the refusal names the other ways
+    out (save a copy or export first, or close without saving).
+
+### Fixed
+
+- **Color Range adds to, subtracts from and intersects the selection, and the Magic Wand and Color Range work with
+  an adjustment layer selected.** Both sample the nearest visible pixel layer instead, and a
+  failed or empty run keeps the selection you had.
+  - `ps_select` reports an empty selection as empty.
+- **Photo Filter presets apply their own color.** Every preset used to apply the default warming
+  color; each one now sends its color, and a call without a color uses Warming (85).
 - **GIMP exports, flattens and exact histograms of photos without masked edits are back to their
   earlier speed.** 1.11.5's one-at-a-time render now runs only when a filter is masked, where it is
   faster; otherwise GIMP renders the photo itself, as before 1.11.5.
   - Five unmasked adjustments on a 12 MP photo render in 2.4 s instead of 3.2 s on one CPU core.
   - Region previews still render one filter at a time.
+- **A `settings.json` that starts with a byte-order mark loads normally.** Some Windows editors and
+  PowerShell 5 add one when saving as UTF-8.
+
+### Security
+
+- **A damaged `settings.json` keeps your off switches off.** If the file can't be read, usage
+  data, previews sent to the AI, scripts and Actions, Adobe generative credits and the update check
+  all stay off until it is fixed, and the file is left as it is.
+  - A value that isn't `true` or `false` (such as `"false"` in quotes) reads as off.
+- **Tighter checks on files and programs Editmamei runs.**
+  - Client programs for `editmamei install` are found only through `PATH`, never the current
+    folder.
+  - Temporary working copies are the only documents closed during cleanup.
+  - GIMP paths refuse Windows stream and device names.
+  - License and module requests no longer follow redirects.
 
 ## [1.11.5] — 2026-11-26
 

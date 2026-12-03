@@ -139,6 +139,24 @@ export const TOOL_TIERS: Record<string, Tier> = {
   // layer-transform-tools — consolidated into one op-discriminated tool
   ps_transform_layer: 'community',
 
+  // Transition rows, delete next release. The template tools and gimp_look /
+  // gimp_preset_look were removed, but a previously-installed downloaded
+  // module still registers them. A missing row would make
+  // `assertToolsClassified()` throw at boot and roll the module back.
+  // Tier 'none' keeps them out of every edition: the server's `acceptTool` drops 'none' names at module
+  // registration, so they never reach tools/list. Delete these rows, their
+  // `tool-groups.ts` counterparts and the allowance in
+  // `tests/integration/tool-tiers.test.ts` together.
+  ps_template_create_evidence: 'none',
+  ps_template_save: 'none',
+  ps_template_list: 'none',
+  ps_template_apply: 'none',
+  ps_template_verify: 'none',
+  ps_template_recall: 'none',
+  ps_template_delete: 'none',
+  gimp_look: 'none',
+  gimp_preset_look: 'none',
+
   // transform / warp / canvas / guides — raw-AM tools. transform_layer also
   // covers op=skew / op=free (matrix Trnf), which ride the existing 'community'
   // classification above. Canvas rotate/flip + guides are foundational
@@ -170,14 +188,12 @@ export const TOOL_TIERS: Record<string, Tier> = {
   // pin/lift path: name a target point, the far end reaches it (lift computed
   // in TS).
   ps_warp_layer_to: 'pro',
-  // Camera Raw Filter as a re-editable Smart Filter. Pro-gated go-core emitter
-  // (//go:build pro).
-  ps_apply_camera_raw: 'pro',
+  // Camera Raw Filter as a re-editable Smart Filter.
+  ps_apply_camera_raw: 'community',
   // Raw-FILE develop, via a Camera Raw XMP sidecar. Distinct from the Filter
   // above, which operates on already-rasterised pixels and so cannot reach
-  // geometry, crop or lens correction at all. Implemented in the Pro module;
-  // this table is CE-owned, which is why the entry lives here.
-  ps_develop_raw: 'pro',
+  // geometry, crop or lens correction at all.
+  ps_develop_raw: 'community',
   ps_transform_canvas: 'community',
   ps_guides: 'community',
 
@@ -292,15 +308,6 @@ export const TOOL_TIERS: Record<string, Tier> = {
   // grounding ENGINE stays CE-host-shipped.
   ps_resolve_placement: 'pro',
 
-  // template-tools
-  ps_template_create_evidence: 'pro',
-  ps_template_save: 'pro',
-  ps_template_list: 'pro',
-  ps_template_apply: 'pro',
-  ps_template_verify: 'pro',
-  ps_template_recall: 'pro',
-  ps_template_delete: 'pro',
-
   // text-tools — one op-discriminated tool covering both creating a text layer
   // and styling one, in a single flat op enum.
   ps_text: 'community',
@@ -356,13 +363,17 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_match_layer: 'dev',
   gimp_retouch: 'dev',
   gimp_fill: 'dev',
-  // Registered by a downloaded module, not by src/modules/gimp. Saved and built-in looks,
-  // a folder batch, and raw develop.
-  gimp_look: 'dev',
-  gimp_preset_look: 'dev',
+  // Registered by a downloaded module, not by src/modules/gimp. A folder batch and raw develop.
   gimp_batch: 'dev',
   gimp_develop_raw: 'dev',
   gimp_mark_up: 'dev',
+  // Registered by a downloaded module.
+  ps_plan_edit: 'pro',
+  ps_edit_photo_set: 'pro',
+  ps_my_mindset: 'pro',
+  gimp_plan_edit: 'pro',
+  gimp_edit_photo_set: 'pro',
+  gimp_my_mindset: 'pro',
 };
 
 /**

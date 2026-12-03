@@ -86,9 +86,8 @@ describe('itemsFromResult', () => {
     ).toBe(undefined);
   });
 
-  it('sends nothing for any other tool, including ps_template_apply', () => {
+  it('sends nothing for any other tool, including ps_export', () => {
     const shaped = { structuredContent: { files_processed: 4, steps: [{ ok: true }] } };
-    expect(itemsFromResult('ps_template_apply', shaped)).toBe(undefined);
     expect(itemsFromResult('ps_export', shaped)).toBe(undefined);
   });
 
@@ -121,29 +120,21 @@ describe('READ_ONLY_TOOLS / KEPT_WORK_TOOLS', () => {
     expect(KEPT_WORK_TOOLS.has('ps_add_adjustment_layer')).toBe(false);
   });
 
-  it('classifies ps_document, ps_template_verify, and ps_resolve_placement as read-only', () => {
+  it('classifies ps_document and ps_resolve_placement as read-only', () => {
     // ps_document: only op=list/activate exist (a closed enum — see document-tools.ts's
-    // DOCUMENT_OPS) and neither touches pixels. ps_template_verify and ps_resolve_placement
-    // are pure reads/checks, never document mutations.
-    for (const tool of ['ps_document', 'ps_template_verify', 'ps_resolve_placement']) {
+    // DOCUMENT_OPS) and neither touches pixels. ps_resolve_placement
+    // is a pure read/check, never a document mutation.
+    for (const tool of ['ps_document', 'ps_resolve_placement']) {
       expect(READ_ONLY_TOOLS.has(tool)).toBe(true);
       expect(KEPT_WORK_TOOLS.has(tool)).toBe(false);
     }
   });
 
-  it('classifies the template trio (save/delete/create_evidence) as read-only — they write template FILES, never the open document', () => {
-    for (const tool of ['ps_template_save', 'ps_template_delete', 'ps_template_create_evidence']) {
-      expect(READ_ONLY_TOOLS.has(tool)).toBe(true);
-      expect(KEPT_WORK_TOOLS.has(tool)).toBe(false);
-      expect(MUTATING_TOOLS.has(tool)).toBe(false);
-    }
-  });
-
-  it('is exactly the original sixteen, six template/document additions, five orchestration wrappers, seven gimp_* read-only twins, and gimp_mark_up (35 total)', () => {
+  it('has exactly 41 entries', () => {
     // A size pin is deliberately brittle: it forces anyone adding an entry to
     // state why that tool does not count as an edit. gimp_mark_up only shows the
     // photo in a panel; its render goes through gimp_get_preview.
-    expect(READ_ONLY_TOOLS.size).toBe(35);
+    expect(READ_ONLY_TOOLS.size).toBe(41);
   });
 });
 
@@ -170,11 +161,6 @@ describe('MUTATING_TOOLS', () => {
   it('classifies guides and shapes as mutating', () => {
     expect(MUTATING_TOOLS.has('ps_guides')).toBe(true);
     expect(MUTATING_TOOLS.has('ps_shape')).toBe(true);
-  });
-
-  it('classifies ps_template_apply as mutating (the one template-* tool that touches the open document)', () => {
-    expect(MUTATING_TOOLS.has('ps_template_apply')).toBe(true);
-    expect(READ_ONLY_TOOLS.has('ps_template_apply')).toBe(false);
   });
 });
 
@@ -230,20 +216,24 @@ describe('classification mirror', () => {
     expect([...READ_ONLY_TOOLS].sort()).toEqual([
       'gimp_batch',
       'gimp_compare',
+      'gimp_edit_photo_set',
       'gimp_get_histogram',
       'gimp_get_preview',
       'gimp_get_selection_preview',
       'gimp_inspect',
       'gimp_look',
       'gimp_mark_up',
+      'gimp_my_mindset',
       'gimp_overview',
       'gimp_ping',
+      'gimp_plan_edit',
       'gimp_preset_look',
       'ps_batch',
       'ps_compare_regions',
       'ps_detect',
       'ps_detect_landmarks',
       'ps_document',
+      'ps_edit_photo_set',
       'ps_get_histogram',
       'ps_get_layer_bounds_diff',
       'ps_get_preview',
@@ -251,8 +241,10 @@ describe('classification mirror', () => {
       'ps_inspect',
       'ps_list_actions',
       'ps_list_capabilities',
+      'ps_my_mindset',
       'ps_overview',
       'ps_ping',
+      'ps_plan_edit',
       'ps_read_scene',
       'ps_report_problem',
       'ps_resolve_placement',
@@ -289,6 +281,11 @@ describe('mapClientName', () => {
     expect(mapClientName('Claude-Code')).toBe('claude_code');
     expect(mapClientName('claude_code')).toBe('claude_code');
     expect(mapClientName('claudecode')).toBe('claude_code');
+  });
+
+  it("maps the Editmamei Desktop app's own chat", () => {
+    expect(mapClientName('editmamei-desktop')).toBe('editmamei_desktop');
+    expect(mapClientName('Editmamei_Desktop')).toBe('editmamei_desktop');
   });
 
   it('falls back generic claude names to claude_desktop', () => {
@@ -422,6 +419,7 @@ describe('mapClientName', () => {
       'jan',
       'lobehub',
       'chatgpt',
+      'editmamei_desktop',
       'other',
     ]);
   });
@@ -551,7 +549,7 @@ describe('classification of the orchestration wrappers and raw develop', () => {
     // whose `finally` fires onCall for nested dispatches too, so each inner
     // step is already counted. Counting the wrapper as well inflated edits_ok
     // by an amount that scaled with step count.
-    for (const tool of ['ps_sequence', 'ps_batch', 'gimp_look', 'gimp_preset_look', 'gimp_batch']) {
+    for (const tool of ['ps_sequence', 'ps_batch', 'gimp_batch']) {
       expect(READ_ONLY_TOOLS.has(tool)).toBe(true);
       expect(MUTATING_TOOLS.has(tool)).toBe(false);
       expect(KEPT_WORK_TOOLS.has(tool)).toBe(false);

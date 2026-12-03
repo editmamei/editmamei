@@ -526,6 +526,85 @@ describe('session_summary day attribution', () => {
   });
 });
 
+describe('session_summary client and channel', () => {
+  const connect = (c: TelemetryClient, clientName: string | undefined) =>
+    c.recordClientConnected({
+      clientName,
+      clientVersion: '1.0.0',
+      capSampling: false,
+      capElicitation: false,
+      capRoots: false,
+    });
+  const call: RecordedCall = {
+    tool: 'ps_crop_document',
+    success: true,
+    duration_ms: 1,
+    error_class: null,
+  };
+
+  it('carries the mapped client and the install channel', async () => {
+    const rec = recorder();
+    const { client: c, dir } = makeClientD(makeSettings(), rec, { channel: 'desktop' });
+    connect(c, 'editmamei-desktop');
+    c.recordCall(call);
+    await c.shutdown();
+    const summary = readOutbox({ dir }).find((e) => e.type === 'session_summary') as
+      { client?: string; channel?: string } | undefined;
+    expect(summary).toMatchObject({ client: 'editmamei_desktop', channel: 'desktop' });
+  });
+
+  it('omits client when no handshake completed, but still sends the channel', async () => {
+    const rec = recorder();
+    const { client: c, dir } = makeClientD(makeSettings(), rec, { channel: 'npx' });
+    c.recordCall(call);
+    await c.shutdown();
+    const summary = readOutbox({ dir }).find((e) => e.type === 'session_summary') as
+      Record<string, unknown> | undefined;
+    expect(summary).not.toHaveProperty('client');
+    expect(summary?.channel).toBe('npx');
+  });
+
+  it('a hard-killed session reconstructs the same client and channel', async () => {
+    const rec = recorder();
+    const { client: c, dir } = makeClientD(makeSettings(), rec, { channel: 'desktop' });
+    connect(c, 'claude-code');
+    c.recordCall(call);
+    // no shutdown: hard-killed
+    const rec2 = recorder();
+    const c2 = makeClient(makeSettings(), rec2, { outboxDir: dir });
+    await c2.flushOutboxOnStartup();
+    const summary = rec2.batches.flat().find((e) => e.type === 'session_summary') as
+      { client?: string; channel?: string } | undefined;
+    expect(summary).toMatchObject({ client: 'claude_code', channel: 'desktop' });
+  });
+
+  it('drops a client or channel from disk that the server would reject', async () => {
+    const dir = freshOutboxDir();
+    const state: PersistedSessionState = {
+      install_id: 'a'.repeat(32),
+      ts_bucket: '2026-06-15',
+      editmamei_version: '1.3.0',
+      edition: 'community',
+      platform: 'win32',
+      ps_version: 'unknown',
+      tool_call_count: 1,
+      distinct_tools: 1,
+      any_failures: false,
+      client: 'my-own-app',
+      channel: 'Not A Channel',
+    };
+    writeSessionStateSync(state, { dir });
+    const rec = recorder();
+    const c = makeClient(makeSettings(), rec, { outboxDir: dir });
+    await c.flushOutboxOnStartup();
+    const summary = rec.batches.flat().find((e) => e.type === 'session_summary') as
+      Record<string, unknown> | undefined;
+    expect(summary).toBeDefined();
+    expect(summary).not.toHaveProperty('client');
+    expect(summary).not.toHaveProperty('channel');
+  });
+});
+
 describe('session_summary accumulators', () => {
   it('computes duration_s from the first call to the last, floored to whole seconds', async () => {
     let cur = new Date('2026-06-15T12:00:00.000Z');
@@ -757,53 +836,47 @@ describe('session_summary accumulators', () => {
     expect(summary2?.module_update).toBe('failed');
   });
 
-  it('includes templates_saved / action_sets only once setInstallAssets is called', async () => {
+  it('includes action_sets only once setInstallAssets is called', async () => {
     const rec = recorder();
     const { client: c, dir } = makeClientD(makeSettings(), rec);
     c.recordCall({ tool: 'ps_a', success: true, duration_ms: 1, error_class: null });
     await c.shutdown();
     const summary = readOutbox({ dir }).find((e) => e.type === 'session_summary') as
-      { templates_saved?: number; action_sets?: number } | undefined;
-    expect('templates_saved' in (summary ?? {})).toBe(false);
+      { action_sets?: number } | undefined;
     expect('action_sets' in (summary ?? {})).toBe(false);
 
     const rec2 = recorder();
     const { client: c2, dir: dir2 } = makeClientD(makeSettings(), rec2);
-    c2.setInstallAssets({ templates_saved: 6, action_sets: 2 });
+    c2.setInstallAssets({ action_sets: 2 });
     c2.recordCall({ tool: 'ps_a', success: true, duration_ms: 1, error_class: null });
     await c2.shutdown();
     const summary2 = readOutbox({ dir: dir2 }).find((e) => e.type === 'session_summary') as
-      { templates_saved?: number; action_sets?: number } | undefined;
-    expect(summary2?.templates_saved).toBe(6);
+      { action_sets?: number } | undefined;
     expect(summary2?.action_sets).toBe(2);
   });
 
-  it('setInstallAssets merges per field — a degraded second ping does not clobber the other', async () => {
+  it('setInstallAssets keeps an earlier reading when a later ping observed nothing', async () => {
     const rec = recorder();
     const { client: c, dir } = makeClientD(makeSettings(), rec);
-    // First ping: both observed.
-    c.setInstallAssets({ templates_saved: 6, action_sets: 2 });
-    // Second ping: only templates_saved observed (action_sets degraded this round) —
-    // must NOT erase the action_sets value the first ping recorded.
-    c.setInstallAssets({ templates_saved: 7 });
+    c.setInstallAssets({ action_sets: 2 });
+    // A degraded second ping reports no fields — must NOT erase the first ping's value.
+    c.setInstallAssets({});
     c.recordCall({ tool: 'ps_a', success: true, duration_ms: 1, error_class: null });
     await c.shutdown();
     const summary = readOutbox({ dir }).find((e) => e.type === 'session_summary') as
-      { templates_saved?: number; action_sets?: number } | undefined;
-    expect(summary?.templates_saved).toBe(7);
+      { action_sets?: number } | undefined;
     expect(summary?.action_sets).toBe(2);
   });
 
-  it('setInstallAssets clamps each field to MAX_INSTALL_ASSET_COUNT (100_000)', async () => {
+  it('setInstallAssets clamps action_sets to MAX_INSTALL_ASSET_COUNT (100_000)', async () => {
     const rec = recorder();
     const { client: c, dir } = makeClientD(makeSettings(), rec);
-    c.setInstallAssets({ templates_saved: 100_001, action_sets: -5 });
+    c.setInstallAssets({ action_sets: 100_001 });
     c.recordCall({ tool: 'ps_a', success: true, duration_ms: 1, error_class: null });
     await c.shutdown();
     const summary = readOutbox({ dir }).find((e) => e.type === 'session_summary') as
-      { templates_saved?: number; action_sets?: number } | undefined;
-    expect(summary?.templates_saved).toBe(100_000);
-    expect(summary?.action_sets).toBe(0);
+      { action_sets?: number } | undefined;
+    expect(summary?.action_sets).toBe(100_000);
   });
 
   it('setInstallAssets treats a non-finite field as unobserved — never clamped to 0, never sent as null', async () => {
@@ -811,25 +884,24 @@ describe('session_summary accumulators', () => {
     const { client: c, dir } = makeClientD(makeSettings(), rec);
     // A real earlier reading, then a NaN on a later ping (e.g. a bad parse) — the NaN must
     // not overwrite the earlier good value, and must never surface as 0 or null on the wire.
-    c.setInstallAssets({ templates_saved: 6, action_sets: 2 });
-    c.setInstallAssets({ templates_saved: NaN, action_sets: Infinity });
+    c.setInstallAssets({ action_sets: 2 });
+    c.setInstallAssets({ action_sets: Infinity });
     c.recordCall({ tool: 'ps_a', success: true, duration_ms: 1, error_class: null });
     await c.shutdown();
     const summary = readOutbox({ dir }).find((e) => e.type === 'session_summary') as
-      { templates_saved?: number; action_sets?: number } | undefined;
-    expect(summary?.templates_saved).toBe(6);
+      { action_sets?: number } | undefined;
     expect(summary?.action_sets).toBe(2);
   });
 
-  it('setInstallAssets omits templates_saved entirely when the only observation is non-finite (no earlier value to fall back on)', async () => {
+  it('setInstallAssets omits action_sets entirely when the only observation is non-finite (no earlier value to fall back on)', async () => {
     const rec = recorder();
     const { client: c, dir } = makeClientD(makeSettings(), rec);
-    c.setInstallAssets({ templates_saved: NaN });
+    c.setInstallAssets({ action_sets: NaN });
     c.recordCall({ tool: 'ps_a', success: true, duration_ms: 1, error_class: null });
     await c.shutdown();
     const summary = readOutbox({ dir }).find((e) => e.type === 'session_summary') as
       Record<string, unknown> | undefined;
-    expect('templates_saved' in (summary ?? {})).toBe(false);
+    expect('action_sets' in (summary ?? {})).toBe(false);
   });
 
   it('setInstallAssets truncates a fractional count to an integer', async () => {
@@ -955,14 +1027,13 @@ describe('persisted session state carries the new accumulators', () => {
       'behind_latest',
       'dropped_events',
       'module_update',
-      'templates_saved',
       'action_sets',
     ]) {
       expect(key in summary!).toBe(false);
     }
   });
 
-  it('re-clamps templates_saved / action_sets read from a persisted state file', async () => {
+  it('re-clamps action_sets read from a persisted state file', async () => {
     // The persisted state is a plain file on disk: a hand edit or a differently-versioned
     // writer can put anything in these fields, same reasoning as the ts_bucket clamp above —
     // one bad count must not reject the whole batch.
@@ -977,7 +1048,6 @@ describe('persisted session state carries the new accumulators', () => {
       tool_call_count: 3,
       distinct_tools: 1,
       any_failures: false,
-      templates_saved: 6.5,
       action_sets: NaN,
     };
     writeSessionStateSync(state, { dir });
@@ -987,8 +1057,7 @@ describe('persisted session state carries the new accumulators', () => {
     await c.flushOutboxOnStartup();
 
     const summary = rec.batches.flat().find((e) => e.type === 'session_summary') as
-      { templates_saved?: number; action_sets?: number } | undefined;
-    expect(summary?.templates_saved).toBe(6);
+      { action_sets?: number } | undefined;
     expect('action_sets' in (summary ?? {})).toBe(false);
   });
 });
@@ -1307,7 +1376,7 @@ describe('session result weight', () => {
 
   it('counts successful recipe calls at any depth, and no failed ones', async () => {
     const { client: c, dir } = makeClientD(makeSettings(), recorder());
-    c.recordCall(call({ tool: 'ps_template_apply', nested: true }));
+    c.recordCall(call({ tool: 'ps_batch', nested: true }));
     c.recordCall(call({ tool: 'ps_sequence' }));
     c.recordCall(call({ tool: 'ps_batch', success: false, error_class: 'x' }));
     c.recordCall(call({ tool: 'ps_export' }));

@@ -81,6 +81,11 @@ run. These are the keys:
 `install_id` is a random value; it is **not** derived from your username, machine name, email,
 or any other identifier.
 
+If `settings.json` can't be read (for example, it was damaged or is no longer valid JSON),
+Editmamei runs with usage data, previews sent to your AI assistant, scripts and Actions, Adobe
+generative credits, and the update check all off until the file is fixed, and leaves the file as it is. A value for one
+of those settings that isn't `true` or `false` (such as `"false"` in quotes) is read as off.
+
 ---
 
 ## How to control it
@@ -236,7 +241,7 @@ content-free fields as above, with **no tool name, no counts, no free text**. `p
 
 | Field | Meaning |
 |---|---|
-| `channel` | Which install route you used: `npx`, `npm_global` (installed from the package registry into a global prefix), `npm_local` (installed as a dependency of another local project), `mcpb` (the one-click Claude Desktop extension), `plugin` (the Claude plugin), `source` (running from a git checkout), or `unknown` (the entry path could not be read). One of those seven values; nothing else. |
+| `channel` | Which install route you used: `npx`, `npm_global` (installed from the package registry into a global prefix), `npm_local` (installed as a dependency of another local project), `mcpb` (the one-click Claude Desktop extension), `plugin` (the Claude plugin), `desktop` (the engine that comes with the Editmamei Desktop app), `source` (running from a git checkout), or `unknown` (the entry path could not be read). One of those eight values; nothing else. |
 | `node_major` | The Node.js major version Editmamei is running under (e.g. `22`). Omitted if unknown. |
 | `arch` | CPU architecture bucket: `x64`, `arm64`, or `other`. Always present — an unrecognized architecture sends `other`, never omitted. |
 | `os_major` | Your OS's major version (e.g. `11` for Windows 11, `15` for macOS Sequoia). Omitted if unparseable. |
@@ -267,7 +272,7 @@ version is reduced to a bare major number.
 
 | Field | Meaning |
 |---|---|
-| `client` | Which AI client connected, one of: `claude_desktop`, `claude_code`, `cursor`, `windsurf`, `vscode`, `visual_studio`, `jetbrains`, `xcode_copilot`, `copilot_cli`, `codex`, `gemini_cli`, `cline`, `roo_code`, `kilo_code`, `continue`, `zed`, `goose`, `opencode`, `crush`, `amp`, `factory`, `amazon_q`, `kiro`, `antigravity`, `warp`, `lm_studio`, `cherry_studio`, `raycast`, `librechat`, `jan`, `lobehub`, `chatgpt`, or `other`. Never the raw client name string. |
+| `client` | Which AI client connected, one of: `claude_desktop`, `claude_code`, `cursor`, `windsurf`, `vscode`, `visual_studio`, `jetbrains`, `xcode_copilot`, `copilot_cli`, `codex`, `gemini_cli`, `cline`, `roo_code`, `kilo_code`, `continue`, `zed`, `goose`, `opencode`, `crush`, `amp`, `factory`, `amazon_q`, `kiro`, `antigravity`, `warp`, `lm_studio`, `cherry_studio`, `raycast`, `librechat`, `jan`, `lobehub`, `chatgpt`, `editmamei_desktop` (the chat inside the Editmamei Desktop app), or `other`. Never the raw client name string. |
 | `client_major` | The client's major version number, or `null` if it didn't report one or the version doesn't parse. Among the fields added after this event type shipped, it is the only one sent as `null` rather than omitted — a connected client with an unreadable version is still a known fact. (`error_class` is also sent as `null`, on a successful call.) |
 | `cap_sampling` / `cap_elicitation` / `cap_roots` | Whether the client declared support for these MCP capabilities. Booleans only. |
 
@@ -332,8 +337,9 @@ No image content, no paths, no tool arguments, just an enum outcome plus the mod
   "result_bytes": 1048576,
   "recipe_calls": 1,
   "module_update": "none",
-  "templates_saved": 6,
-  "action_sets": 2
+  "action_sets": 2,
+  "client": "claude_code",
+  "channel": "npx"
 }
 ```
 
@@ -353,9 +359,11 @@ many tool calls happened, how many distinct tools, whether anything failed. No p
 | `dropped_unsafe` | Events this client refused to send because one of their own fields failed its content check. Should always be `0`; anything else is a bug worth reporting. |
 | `usage_calls_sent` | How many tool calls the client believes it successfully sent. A count, nothing about which calls they were — it exists so we can tell "you did less" apart from "we lost some of it", which we previously could not. |
 | `result_bytes` | The total **size** of the responses returned to your AI client this session, in bytes — never their content. |
-| `recipe_calls` | How many successful calls used a template, batch, sequence, or Photoshop Action. A count only, never which one. |
+| `recipe_calls` | How many successful calls used a batch, sequence, or Photoshop Action. A count only, never which one. |
 | `module_update` | Whether the background Pro-module refresh installed something (`updated`), failed (`failed`), or did neither (`none`). Sent only for installs with a Pro license on file — a Community install never sends this field. |
-| `templates_saved` / `action_sets` | How many templates you've saved and how many Photoshop Action Sets you have loaded, as counts only — never their names or content. `templates_saved` is read from your own disk and is omitted if that read fails; `action_sets` is omitted until a connection to Photoshop has reported it. |
+| `action_sets` | How many Photoshop Action Sets you have loaded, as a count only — never their names or content. It is omitted until a connection to Photoshop has reported it. |
+| `client` | Which AI client this session ran in: the same value as `client` in the client connected event, from the same fixed list. Omitted when no client finished connecting. |
+| `channel` | Which install route this copy of Editmamei came from: the same value as `channel` in the session start event. Present on any summary this version writes normally; it can be missing from a summary rebuilt after the program was killed (see below). |
 
 `dropped_events`, `dropped_outbox`, `dropped_unsafe`, and `usage_calls_sent` cover **this run
 of the program**, not strictly this session: undelivered events are retried at the next
@@ -364,8 +372,8 @@ That also means a run which made no tool calls at all can still send a summary, 
 `tool_call_count: 0`, if it had events to report as dropped. It carries no more about you
 than any other summary.
 
-`duration_s`, `ended_after_failure`, `behind_latest`, `module_update`, `templates_saved`, and
-`action_sets` are each omitted (never sent as a false zero) when this session never learned
+`duration_s`, `ended_after_failure`, `behind_latest`, `module_update`, `action_sets`, and
+`client` are each omitted (never sent as a false zero) when this session never learned
 them. `retry_count`, `edits_ok`, `kept_work`, `dropped_events`, `dropped_outbox`, `dropped_unsafe`,
 `usage_calls_sent`, `result_bytes`, and `recipe_calls` are present on any summary this version writes normally: `0` is a real
 observation (no retries, no edits kept, nothing dropped), not an unknown. The one exception is
@@ -397,10 +405,13 @@ no platform, Photoshop version or edition:
 | `kind` | `option`, `script_operation`, `script_capability` or `script_before`. |
 | `tool` | The tool the name belongs to. For `script_before`, the tool called just before a script. |
 | `name` | `option`: the name of the tool's option. `script_operation` and `script_capability`: a name from the [published list](feature-names.md), or `unknown`. `script_before`: `success` or `failure`. |
-| `value` | `option`: the value, only if it exactly matches the fixed values that tool's schema declares. For `unknown`: `dom`, `action` or `dynamic`. Otherwise absent. |
+| `value` | `option`: the value, only if it exactly matches the fixed values that tool's schema declares, or `custom` for a mindset you made yourself. For `unknown`: `dom`, `action` or `dynamic`. Otherwise absent. |
 | `count` | How many times that day, within one send. |
 
-An option with a free-form value, like a file path, layer name or text, is never recorded. For a
+An option with a free-form value, like a file path, layer name or text, is never recorded. One
+exception is counted without its value: using a mindset you made yourself is recorded as
+`mindset` with the value `custom`, never the mindset's name. A built-in mindset is recorded by its
+id, like any other option the schema lists. For a
 script, the names are read on your machine and compared with the [published list](feature-names.md).
 A name on the list is sent. Any other name is sent as `unknown`, so it is a count and never the name.
 The script itself is never sent or stored by this feature.
@@ -555,8 +566,7 @@ public data `npm` itself reads.
 ## Local session logs
 
 Separately from telemetry, Editmamei keeps a richer local log of each session at
-`~/.editmamei/sessions/<session-id>.ndjson`. This is used for debugging and by the Templates
-system to reconstruct an edit. It **stays on your disk**; it is not transmitted, and telemetry
+`~/.editmamei/sessions/<session-id>.ndjson`. This is used for debugging. It **stays on your disk**; it is not transmitted, and telemetry
 is only the small subset described above (content-free, plus opt-in diagnostics), never this
 file. There's no automatic
 cleanup; delete the files whenever you like.

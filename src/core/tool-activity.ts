@@ -28,19 +28,15 @@
 export const SCRIPT_TOOL = 'ps_execute_script';
 
 /**
- * Tools that run a saved recipe (a template, batch, sequence, or recorded Action). An overlay,
+ * Tools that run a saved recipe (a batch, sequence, or recorded Action). An overlay,
  * not a fourth class: these also sit in READ_ONLY_TOOLS or MUTATING_TOOLS. The telemetry
  * service counts successful calls to them as recipe runs and mirrors this list, so the two
  * must change together.
  */
 export const RECIPE_TOOLS: ReadonlySet<string> = new Set([
-  'ps_template_apply',
   'ps_batch',
   'ps_sequence',
   'ps_play_action',
-  // gimp_look is left out: its save/list/delete ops would count as recipe runs too, and
-  // classification here is per tool name.
-  'gimp_preset_look',
   'gimp_batch',
 ]);
 
@@ -111,8 +107,6 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'ps_read_scene',
   'ps_compare_regions',
   'ps_get_layer_bounds_diff',
-  'ps_template_list',
-  'ps_template_recall',
   'ps_list_actions',
   'ps_report_problem',
   'ps_detect',
@@ -120,10 +114,11 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   // ps_document — only op=list/activate reach telemetry as this tool name; neither
   // touches pixels (list reads state, activate just switches the active document).
   'ps_document',
-  'ps_template_verify',
   'ps_resolve_placement',
-  // The template trio: each writes a template FILE to disk (save / delete / evidence
-  // capture) but never touches the open document's pixels, layers, selection, or guides.
+  // Transition rows, delete next release (see tool-tiers.ts). Never registered: tier 'none'.
+  'ps_template_list',
+  'ps_template_recall',
+  'ps_template_verify',
   'ps_template_save',
   'ps_template_delete',
   'ps_template_create_evidence',
@@ -142,9 +137,18 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   // holds only while they make every document change through host.invokeTool, so that each
   // step is counted on its own; a wrapper that edits the document directly belongs in
   // MUTATING_TOOLS instead.
+  'gimp_batch',
+  // Transition rows, delete next release (see tool-tiers.ts). Never registered: tier 'none'.
   'gimp_look',
   'gimp_preset_look',
-  'gimp_batch',
+  // These change no document.
+  'ps_plan_edit',
+  'gimp_plan_edit',
+  'ps_my_mindset',
+  'gimp_my_mindset',
+  // Edit sets run other tools through host.invokeTool, so each step is counted on its own.
+  'ps_edit_photo_set',
+  'gimp_edit_photo_set',
 ]);
 
 /**
@@ -269,7 +273,7 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   'ps_calculations',
   'ps_shape',
 
-  // ps_template_apply — the one template-* tool that actually touches the open document
+  // Transition row, delete next release (see tool-tiers.ts). Never registered: tier 'none'.
   'ps_template_apply',
 
   // text
@@ -327,13 +331,12 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
  * Tool names the host tracks by behaviour. `EditmameiServer.trackRawDevelopState` keeps a
  * one-slot "raw opened, not yet developed" advisory: it is only raised while the Camera Raw
  * filter tool is registered, and it clears when that tool runs or when the raw-develop tool
- * opens a developed file. Both are Pro tools, so their names live here rather than in the
- * CE-shipped server. Every name in this file must be a TOOL_TIERS key; the exports are pinned
- * by tests/core/tool-activity.test.ts.
+ * opens a developed file. Every name in this file must be a TOOL_TIERS key; the exports are
+ * pinned by tests/core/tool-activity.test.ts.
  */
 
-/** The Pro raw-develop tool (develops a raw file, then opens it). */
+/** The raw-develop tool (develops a raw file, then opens it). */
 export const RAW_DEVELOP_TOOL = 'ps_develop_raw';
 
-/** The Pro Camera Raw filter tool (a develop pass on the open document). */
+/** The Camera Raw filter tool (a develop pass on the open document). */
 export const CAMERA_RAW_TOOL = 'ps_apply_camera_raw';

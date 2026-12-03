@@ -59,6 +59,7 @@ export const CLIENTS = [
   'jan',
   'lobehub',
   'chatgpt',
+  'editmamei_desktop',
   'other',
 ] as const;
 
@@ -84,9 +85,11 @@ const first =
  * `claude-code` before `claude`, `cursor-vscode` before `vscode`, the JetBrains and Xcode Copilot
  * names before the Copilot CLI's, `roo-cline` before `cline`, `opencode` and `Kilo-Code` before any
  * `code` rule. No rule matches a bare `code` or `cli`, which too many names contain. Short names
- * match as whole words, or only as the name's first word.
+ * match as whole words, or only as the name's first word. The Editmamei Desktop app's own chat
+ * (`editmamei-desktop`) comes first, ahead of every other app's rule.
  */
 const CLIENT_RULES: readonly (readonly [ClientToken, (n: string) => boolean])[] = [
+  ['editmamei_desktop', has('editmamei-desktop', 'editmamei_desktop')],
   ['claude_code', has('claude-code', 'claude_code', 'claudecode')],
   ['claude_desktop', has('claude')],
   ['cursor', has('cursor')],

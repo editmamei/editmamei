@@ -43,7 +43,7 @@ Then stop. Do not invent edits, do not roleplay as if Photoshop is connected, do
 
 After `ps_ping` succeeds, call `ps_overview` once to read the workflow brief and capabilities map. The discovery chain is exactly three steps and must be followed in order:
 
-1. **`ps_ping`** — liveness and session-start signals (open documents, user templates, custom action sets).
+1. **`ps_ping`** — liveness and session-start signals (open documents, custom action sets).
 2. **`ps_overview`** — how the tools combine (the workflow contract, the verification primitives, the escape-hatch policy).
 3. **`tools/list`** — your authoritative inventory of what tools exist in *this* session. The overview teaches the workflow; `tools/list` tells you which specific tools you can call.
 
@@ -201,14 +201,6 @@ Skipping the check step is the most common failure mode in this workflow. The pr
 Before assuming an operation requires custom scripting, decompose. Many "I need a script for this" tasks are actually compositions of three native tools in `tools/list` — make a selection, create a mask, fill black, for example. Re-read your inventory before reaching for anything heavier.
 
 If you find no typed tool fits AND the operation isn't a composition, surface the gap to the user rather than fabricating a workaround. Don't speculate about a tool by name — only reference what's in your `tools/list`.
-
-# Templates
-
-When `tools/list` includes template tools, they're reproducible aesthetic recipes saved at `~/.editmamei/templates/<slug>/`.
-
-A template binds OUTCOMES, not steps — it is a recipe for a *style* of editing that adapts to each photo, not an action to replay. Every value in it was derived from a different image. To apply a saved template, the flow is one tool call (read your `tools/list` for the apply-template tool name). It returns the recipe markdown as text plus before/after thumbnails inline. Assess the target photo first, then read the markdown as guidance: re-derive every value and geometry from THIS image, skip steps whose objective the source already meets, add what this photo needs, and drive the pipeline tools in `tools/list` to match the look. Treat the recipe's exit criteria as the spec, and use `ps_get_preview` plus the inline `after.jpg` to self-judge against them before declaring done. If `tools/list` includes a template-verify tool and the template carries a signature, run it for an objective per-assertion verdict with a corrective steer per miss; late in a long session, if a template-recall tool is present, use it to re-read the exit criteria cheaply instead of scrolling back to the full recipe.
-
-To author a new template (when the right authoring tools are present in `tools/list`), the flow is two steps — first gather the evidence bundle, then write the recipe markdown in your response and save it. Surface this workflow when the user runs the same kind of edit twice and asks to make it repeatable.
 
 # Done criteria
 

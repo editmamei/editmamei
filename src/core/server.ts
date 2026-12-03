@@ -12,7 +12,7 @@ import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/s
 import { Logger } from '../utils/logger.js';
 import { ToolRegistry, type ToolResult } from './tool-registry.js';
 import { MCP_APPS_EXTENSION, PanelRegistry } from './panels.js';
-import { tierOf } from './tool-tiers.js';
+import { TOOL_TIERS, tierOf } from './tool-tiers.js';
 import { groupOf, GROUPS, type ToolGroup } from './tool-groups.js';
 import { CAMERA_RAW_TOOL, RAW_DEVELOP_TOOL } from './tool-activity.js';
 import { hasImageContent, withholdImages } from './preview-privacy.js';
@@ -29,6 +29,7 @@ import { loadSettings, applyDesktopToggles, type Settings } from './settings.js'
 import { itemsFromResult } from '../telemetry/activity.js';
 import { clientSupportsForm, runConsentPrompt } from './consent.js';
 import { approvalChannelFor, runWithCallApproval } from './call-approval.js';
+import { runWithClientCapabilities } from './client-capabilities.js';
 import { TelemetryClient } from '../telemetry/client.js';
 import type { ModuleStatusInfo } from '../telemetry/events.js';
 import { callFeatures } from '../telemetry/script-operations.js';
@@ -49,7 +50,6 @@ import { licenseAdvisory } from '../license/advisory.js';
 import type { LicenseStoreOptions } from '../license/store.js';
 import type { ProvisionOptions } from '../delivery/provision.js';
 import { runScript } from '../utils/run-script.js';
-import { listTemplates } from '../utils/template-storage.js';
 import { toolErrorResult } from '../utils/tool-helpers.js';
 import { Kernel } from '../kernel/kernel.js';
 import { markRawOpened, clearPendingRawDevelop } from './raw-develop-state.js';
@@ -733,7 +733,7 @@ export class EditmameiServer {
         tool: {
           name: 'ps_ping',
           description:
-            'Test connection to Photoshop and report session-start discovery signals. Read-only and idempotent. Call this once at the start of a session to confirm liveness before invoking any other tool. **If the user has given you an open-ended editing task, ALSO call `ps_overview` after this** — it returns the workflow contract + capabilities map + verification primitives so you can plan well. Returns `version` (folds the removed get-version tool), `custom_action_sets` (count of Action Sets loaded in the Photoshop Actions palette — non-zero means recorded workflows exist; if action tools are available in this build they will appear in `tools/list`), `user_templates` (count of saved Editmamei templates), and `open_documents` (names of documents already open in Photoshop, so the LLM can see which document to target).',
+            'Test connection to Photoshop and report session-start discovery signals. Read-only and idempotent. Call this once at the start of a session to confirm liveness before invoking any other tool. **If the user has given you an open-ended editing task, ALSO call `ps_overview` after this** — it returns the workflow contract + capabilities map + verification primitives so you can plan well. Returns `version` (folds the removed get-version tool), `custom_action_sets` (count of Action Sets loaded in the Photoshop Actions palette — non-zero means recorded workflows exist; if action tools are available in this build they will appear in `tools/list`), and `open_documents` (names of documents already open in Photoshop, so the LLM can see which document to target).',
           inputSchema: {
             type: 'object',
             properties: {},
@@ -745,13 +745,12 @@ export class EditmameiServer {
               message: { type: 'string' },
               version: { type: 'string' },
               custom_action_sets: { type: 'number' },
-              user_templates: { type: 'number' },
               open_documents: { type: 'array', items: { type: 'string' } },
               degraded: {
                 type: 'array',
                 items: { type: 'string' },
                 description:
-                  'List of optional discovery signals that could not be gathered (e.g. "pingState" if the go-core snippet builder itself failed to produce the in-PS state script — a broken/missing local install, unrelated to whether Photoshop is reachable; liveness falls back to a cheap ping probe in that case — "templates" if ~/.editmamei/templates was unreadable). Empty when all signals were collected cleanly. Returned defaults for any degraded field cannot be trusted as ground truth.',
+                  'List of optional discovery signals that could not be gathered (e.g. "pingState" if the go-core snippet builder itself failed to produce the in-PS state script — a broken/missing local install, unrelated to whether Photoshop is reachable; liveness falls back to a cheap ping probe in that case). Empty when all signals were collected cleanly. Returned defaults for any degraded field cannot be trusted as ground truth.',
               },
               update_available: {
                 type: ['object', 'null'],
@@ -844,8 +843,10 @@ export class EditmameiServer {
     // A boot without the Photoshop surface (pinned to 'gimp', or Linux) still loads
     // the Pro module for its gimp_* tools; its ps_* tools, and their lapsed-license
     // stubs, are dropped here because nothing on this machine could run them.
+    // A tier-'none' name is excluded from every edition; an older downloaded module may
+    // still register removed tools, so they are dropped here rather than exposed.
     const acceptTool = (name: string): boolean =>
-      this.editorOpts.registerPhotoshop || !name.startsWith('ps_');
+      TOOL_TIERS[name] !== 'none' && (this.editorOpts.registerPhotoshop || !name.startsWith('ps_'));
     this.moduleLifecycle = new ModuleLifecycle({
       toolRegistry: this.toolRegistry,
       logger: this.logger,
@@ -1114,7 +1115,7 @@ export class EditmameiServer {
     server.setRequestHandler('tools/list', async (_request, ctx) => {
       if (era === 'modern') this.noteModernClient(ctx.mcpReq.envelope);
       this.logger.debug('Reporting the registered tool surface');
-      return { tools: this.toolRegistry.list() };
+      return { tools: this.kernel.advertise(this.toolRegistry.list()) };
     });
 
     server.setRequestHandler('tools/call', async (request, ctx) => {
@@ -1131,14 +1132,23 @@ export class EditmameiServer {
         requestId: ctx.mcpReq.id,
         signal: ctx.mcpReq.signal,
       });
+      const callerCaps =
+        era === 'legacy'
+          ? server.getClientCapabilities()
+          : ((ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.[
+              CLIENT_CAPABILITIES_META_KEY
+            ] as ClientCapabilities | undefined);
       const { result, inputRequired } = await runWithCallApproval(
         channel,
         request.params.name,
-        () => this.handleToolCall(request.params.name, args)
+        () =>
+          runWithClientCapabilities(callerCaps, () =>
+            this.handleToolCall(request.params.name, args)
+          )
       );
       if (inputRequired) return inputRequired;
       // Through the connection's protocol codec, as the SDK asks of a low-level handler.
-      const outputSchema = this.toolRegistry.get(request.params.name)?.tool.outputSchema;
+      const outputSchema = this.kernel.outputSchemaFor(request.params.name);
       return server.projectCallToolResult(
         result,
         outputSchema as Record<string, unknown> | undefined
@@ -1197,7 +1207,7 @@ export class EditmameiServer {
    */
   private async handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     try {
-      const result = await this.toolRegistry.execute(name, args);
+      const result = await this.kernel.callTool(name, args);
       // Update session activity
       this.session.updateActivity();
       this.trackRawDevelopState(name, result);
@@ -1666,17 +1676,6 @@ export class EditmameiServer {
       }
     }
 
-    let userTemplates = 0;
-    let templatesObserved = false;
-    try {
-      const templates = await listTemplates();
-      userTemplates = templates.length;
-      templatesObserved = true;
-    } catch (err) {
-      this.logger.warn(`listTemplates failed: ${err instanceof Error ? err.message : String(err)}`);
-      degraded.push('templates');
-    }
-
     // Update the session-log meta line whenever we know SOME version — live or, on the
     // build()-failure-but-alive degraded branch above, connection.getVersion()'s
     // disk-detected fallback. The local NDJSON isn't the telemetry value space and has
@@ -1712,13 +1711,12 @@ export class EditmameiServer {
     }
     // Install-asset counts, alongside the other session_summary counters — a pure count,
     // content-free like everything else this method reports. Only the fields THIS ping
-    // actually observed: action_sets needs the pingState round trip to have run at all;
-    // templates_saved needs listTemplates() to have succeeded. Sending an unobserved field
-    // as its stale default (0) would read as "confirmed zero" rather than "didn't check
-    // this time" — client.ts's setInstallAssets merges per field, so a degraded field here
-    // simply leaves an earlier good value (if any) alone instead of stomping it.
+    // actually observed: action_sets needs the pingState round trip to have run at all.
+    // Sending an unobserved field as its stale default (0) would read as "confirmed zero"
+    // rather than "didn't check this time" — client.ts's setInstallAssets merges per field,
+    // so a degraded field here simply leaves an earlier good value (if any) alone instead
+    // of stomping it.
     this.telemetry.setInstallAssets({
-      ...(templatesObserved ? { templates_saved: userTemplates } : {}),
       ...(actionSetsObserved ? { action_sets: actionSetsCount } : {}),
     });
 
@@ -1734,7 +1732,7 @@ export class EditmameiServer {
           type: 'text' as const,
           text: withAdvisory(
             `Connected to Photoshop (v${version}). ` +
-              `${actionSetsCount} custom action set(s), ${userTemplates} saved template(s), ` +
+              `${actionSetsCount} custom action set(s), ` +
               `${openDocuments.length} open document(s)${openDocuments.length ? ': ' + openDocuments.join(', ') : ''}` +
               `${degradedNote}.` +
               update.note
@@ -1745,7 +1743,6 @@ export class EditmameiServer {
         connected: true,
         version,
         custom_action_sets: actionSetsCount,
-        user_templates: userTemplates,
         open_documents: openDocuments,
         degraded,
         update_available: this.updateInfo,

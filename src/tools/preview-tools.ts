@@ -11,6 +11,7 @@ import {
   notFoundMessageHelper,
 } from '../api/extendscript/_helpers.js';
 import { jsLit, jsNum } from '../utils/jsx.js';
+import { closeLeftoverWorkingCopiesJsx } from '../utils/temp-doc-cleanup.js';
 import { runScript } from '../utils/run-script.js';
 import { TempDir, userOwnedTempRoot } from '../utils/temp.js';
 import { validateArgs, type JsonSchemaObject } from '../utils/validate.js';
@@ -176,6 +177,18 @@ const previewSchema: JsonSchemaObject = {
       maximum: 12,
       default: 6,
     },
+    region: {
+      type: 'object',
+      description:
+        'Optional pixel box (document coordinates: left, top, right, bottom) to render instead of the whole document, for a close look at one part (a 100% check). The box is clamped to the canvas and never upscaled: a region whose long edge is within `max_dimension` renders at 100%, a larger one is reduced to fit. When `region` is set and `max_dimension` is not, the cap is 2048 so a region up to that size comes back at 100%. Annotations use full-document coordinates, as without a region.',
+      properties: {
+        left: { type: 'number', description: 'Left edge in document pixels.' },
+        top: { type: 'number', description: 'Top edge in document pixels.' },
+        right: { type: 'number', description: 'Right edge in document pixels.' },
+        bottom: { type: 'number', description: 'Bottom edge in document pixels.' },
+      },
+      required: ['left', 'top', 'right', 'bottom'],
+    },
     annotations: {
       type: 'array',
       description:
@@ -279,6 +292,7 @@ export function createPreviewTools(
             dimensions: { type: 'string' },
             bytes: { type: 'number' },
             annotation_count: { type: 'number' },
+            region: { type: 'object' },
             context: { type: 'object' },
           },
         },
@@ -323,12 +337,13 @@ export function createPreviewTools(
       tool: {
         name: 'ps_get_histogram',
         description:
-          "Whole-image (or per-channel) histogram — the quantitative answer to questions get_preview can't reliably answer by eye. Returns 256 bin counts plus mean / stdev / median. Cheap (~50ms), read-only. **Reach for this when**: (a) clipping detection — bins 0 and 255 carry the count of crushed shadows / blown highlights; you can't see clipping reliably in a downsampled JPEG preview; (b) exposure verification after a levels/curves/exposure adjustment — confirm the histogram actually shifted; (c) \"is this image neutral-gray?\" — compare R / G / B channel means; (d) confirming a destructive op did anything (two identical histograms = no-op regardless of the tool's success message). Composite reads the visible flattened image (any color mode). Per-channel reads require the document have that channel.",
+          'Whole-image (or per-channel) histogram — the quantitative answer to questions get_preview can\'t reliably answer by eye. Returns 256 bin counts plus mean / stdev / median. Read-only; ~50ms on a flat document, a layered one adds a merged copy (about the cost of a preview render). **Reach for this when**: (a) clipping detection — bins 0 and 255 carry the count of crushed shadows / blown highlights; you can\'t see clipping reliably in a downsampled JPEG preview; (b) exposure verification after a levels/curves/exposure adjustment — confirm the histogram actually shifted; (c) "is this image neutral-gray?" — compare R / G / B channel means; (d) confirming a destructive op did anything (two identical histograms = no-op regardless of the tool\'s success message). Composite reads the visible flattened image (any color mode): on a layered document the read is taken from a merged-visible copy (every adjustment, mask and visible layer counted, as in the viewer and the export; the active layer does not matter, and a selection is ignored there), reported as `read_from: "merged_copy"`; a document with only its Background layer is read directly. Per-channel reads require the document have that channel.',
         inputSchema: histogramSchema,
         outputSchema: {
           type: 'object',
           properties: {
             channel: { type: 'string' },
+            read_from: { type: 'string', enum: ['document', 'merged_copy'] },
             bins: {
               type: 'array',
               items: { type: 'number' },
@@ -894,17 +909,60 @@ function buildCacheCalls(annotations: PreviewAnnotation[]): string {
   return names.map((n) => `cacheLayerBounds(${jsLit(n)});`).join('\n          ');
 }
 
+const REGION_DEFAULT_MAX_DIMENSION = 2048;
+
+interface PreviewRegion {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Returns the region as whole pixels, or throws when it is not a usable box. */
+function parseRegion(raw: unknown): PreviewRegion | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const r = raw as Record<string, unknown>;
+  const edges = ['left', 'top', 'right', 'bottom'] as const;
+  for (const k of edges) {
+    if (typeof r[k] !== 'number' || !Number.isFinite(r[k] as number)) {
+      throw new Error(`region.${k} must be a number (document pixels)`);
+    }
+  }
+  const left = Math.floor(r.left as number);
+  const top = Math.floor(r.top as number);
+  const right = Math.ceil(r.right as number);
+  const bottom = Math.ceil(r.bottom as number);
+  if (right <= left || bottom <= top) {
+    throw new Error('region must have right > left and bottom > top');
+  }
+  return { left, top, right, bottom };
+}
+
 async function getPreview(
   connection: PhotoshopConnection,
   rawArgs: Record<string, unknown>
 ): Promise<ToolResult> {
   try {
     const args = validateArgs(previewSchema, rawArgs);
-    const maxDimension = args.max_dimension as number;
+    const region = parseRegion(args.region);
+    const maxDimension =
+      region && rawArgs.max_dimension === undefined
+        ? REGION_DEFAULT_MAX_DIMENSION
+        : (args.max_dimension as number);
     const quality = args.quality as number;
     const annotations = (args.annotations as PreviewAnnotation[] | undefined) ?? [];
 
     const annotationsScript = buildAnnotationsScript(annotations);
+    const regionScript = region
+      ? `var rgL = Math.max(0, ${jsNum(region.left, 0)});
+          var rgT = Math.max(0, ${jsNum(region.top, 0)});
+          var rgR = Math.min(dup.width.as('px'), ${jsNum(region.right, 1)});
+          var rgB = Math.min(dup.height.as('px'), ${jsNum(region.bottom, 1)});
+          if (rgR <= rgL || rgB <= rgT) {
+            throw new Error('region lies outside the document (' + dup.width.as('px') + 'x' + dup.height.as('px') + ' px)');
+          }
+          dup.crop([UnitValue(rgL, 'px'), UnitValue(rgT, 'px'), UnitValue(rgR, 'px'), UnitValue(rgB, 'px')]);`
+      : '';
 
     // 2026-06-08: on macOS, `tmpdir()` can return `/tmp` and Photoshop's
     // saveAs to `/tmp` paths silently fails — saveAs returns success but
@@ -951,19 +1009,19 @@ async function getPreview(
         // subsequent previews succeed at the script level but PS still
         // shows the orphan doc and later get_preview calls compound the
         // mess. Match by name substring, not exact name, because PS
-        // appends " copy" / " copy 2" when names collide.
-        for (var __pi = app.documents.length - 1; __pi >= 0; __pi--) {
-          try {
-            var __pd = app.documents[__pi];
-            if (String(__pd.name).indexOf('__mcp_preview__') !== -1) {
-              try { __pd.close(SaveOptions.DONOTSAVECHANGES); } catch (__pcErr) {}
-            }
-          } catch (__plErr) {}
-        }
+        // appends " copy" / " copy 2" when names collide; a document with
+        // a file on disk is never one of ours and is left alone.
+        ${closeLeftoverWorkingCopiesJsx('__mcp_preview__')}
         var orig = app.activeDocument;
         var dup = orig.duplicate(orig.name + ' __mcp_preview__');
         try {
           ${annotationsScript}
+
+          // Flatten at full size before cropping or resizing, as the export does.
+          // Resizing a layered copy that holds a live Clarity/Dehaze layer draws
+          // a ghost of the image; a flattened copy resizes clean.
+          try { dup.flatten(); } catch (eFl) {}
+          ${regionScript}
 
           var w = dup.width.as('px');
           var h = dup.height.as('px');
@@ -1037,6 +1095,9 @@ async function getPreview(
           ? `${result.width_px}x${result.height_px}`
           : 'unknown';
       const annotationCount = annotations.length;
+      const regionNote = region
+        ? `, region ${region.left},${region.top} to ${region.right},${region.bottom}`
+        : '';
       const annNote = annotationCount > 0 ? `, ${annotationCount} annotation(s) overlaid` : '';
 
       return {
@@ -1044,7 +1105,7 @@ async function getPreview(
           { type: 'image' as const, data: base64, mimeType: 'image/jpeg' },
           {
             type: 'text' as const,
-            text: `Preview rendered (JPEG, ${dims}, ${formatBytes(bytes.length)}${annNote}). This is the current flattened state of the active document.`,
+            text: `Preview rendered (JPEG, ${dims}, ${formatBytes(bytes.length)}${regionNote}${annNote}). This is the current flattened state of ${region ? 'the requested region of ' : ''}the active document.`,
           },
         ],
         structuredContent: {
@@ -1053,6 +1114,7 @@ async function getPreview(
           dimensions: dims,
           bytes: bytes.length,
           annotation_count: annotationCount,
+          ...(region ? { region } : {}),
           context: result?.context,
         },
       };

@@ -145,11 +145,7 @@ const ALLOWED: AllowedLiteral[] = [
   ]),
   ...literalsFor('Selection — no post-select selection-state check.', [
     ['SelectLayer', 'selected: true'],
-    ['ColorRange', 'selected: true'],
-    ['SelClrPre', 'selected: true'],
     ['SelPolygon', 'selected: true'],
-    ['LumRange', 'selected: true'],
-    ['MagicWand', 'selected: true'],
     ['SelEllipse', 'selected: true'],
     ['GrowSel', 'selected: true'],
     // `deselected: true` is captured as `selected: true` (no word-boundary

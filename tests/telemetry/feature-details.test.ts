@@ -58,6 +58,34 @@ describe('optionValues', () => {
     const schema = { properties: { type: null, op: { enum: 'median' } } };
     expect(optionValues('ps_filter', schema, { type: 'median', op: 'median' })).toEqual([]);
   });
+
+  describe('mindsets', () => {
+    const PLAN = {
+      properties: {
+        mindset: { type: 'string', enum: ['family_photographer', 'street'] },
+        my_mindset: { type: 'string', pattern: '^[a-z0-9-]{1,40}$' },
+      },
+    };
+
+    it('records a built-in mindset by its id', () => {
+      expect(optionValues('ps_plan_edit', PLAN, { mindset: 'street' })).toEqual([
+        { kind: 'option', tool: 'ps_plan_edit', name: 'mindset', value: 'street' },
+      ]);
+    });
+
+    it("records a person's own mindset as custom, never by its name", () => {
+      const names = optionValues('ps_plan_edit', PLAN, { my_mindset: 'grandmas-garden' });
+      expect(names).toEqual([
+        { kind: 'option', tool: 'ps_plan_edit', name: 'mindset', value: 'custom' },
+      ]);
+      expect(JSON.stringify(names)).not.toContain('grandma');
+    });
+
+    it('records nothing for an empty own-mindset name, or one the schema does not declare', () => {
+      expect(optionValues('ps_plan_edit', PLAN, { my_mindset: '  ' })).toEqual([]);
+      expect(optionValues('ps_plan_edit', SCHEMA, { my_mindset: 'grandmas-garden' })).toEqual([]);
+    });
+  });
 });
 
 describe('toFeatureToken', () => {
