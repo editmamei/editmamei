@@ -287,6 +287,11 @@ describe('tool selection', () => {
     expect(spec.description).toContain('ps_select_layer');
     expect(spec.description).toContain('radius');
   });
+  it('a GIMP engine gets the GIMP list even though a few ps_ utilities register for every editor', () => {
+    const g = ['gimp_ping', 'gimp_overview', 'ps_list_capabilities', 'ps_report_problem'].map((name) => ({ name, description: '', inputSchema: {} }));
+    expect(selectTools(g, 'focused').map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
+    expect(selectTools(g, 'focused', { editmameiAi: true }).map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
+  });
   it('falls back to GIMP names when there are no Photoshop tools', () => {
     const g = ['gimp_ping', 'gimp_overview', 'gimp_batch'].map((name) => ({ name, description: '', inputSchema: {} }));
     expect(selectTools(g, 'focused').map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);

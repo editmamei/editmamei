@@ -105,7 +105,9 @@ export const EDITMAMEI_AI_EXTRA_PS = [
 export function selectTools(all: ToolInfo[], mode: ToolsMode, opts: { editmameiAi?: boolean } = {}): ToolInfo[] {
   const allowed = all.filter((t) => !isChatDenied(t.name));
   if (mode === 'all') return allowed;
-  const hasPs = all.some((t) => t.name.startsWith('ps_'));
+  // Photoshop is driven when its connection tool is there; a few ps_ utilities (capabilities, problem reports) register
+  // for every editor and must not switch a GIMP-only engine to the Photoshop list.
+  const hasPs = all.some((t) => t.name === 'ps_ping');
   const wanted = new Set(hasPs ? [...FOCUSED_PS, ...(opts.editmameiAi ? EDITMAMEI_AI_EXTRA_PS : [])] : FOCUSED_GIMP);
   return allowed.filter((t) => wanted.has(t.name));
 }
