@@ -448,7 +448,7 @@ class ChatStore {
       const hosted = provider.id !== 'ollama';
       // A model without tool support would answer 400 to a request that lists tools: send none.
       // Plan mode offers only tools that can't change anything.
-      const offered = selectTools(engine.tools, this.toolsMode).filter(
+      const offered = selectTools(engine.tools, this.toolsMode, { editmameiAi: this.usingEditmameiAi }).filter(
         (t) => this.workMode === 'edit' || isLookOnly(t)
       );
       let tools: ReturnType<typeof toolSpecsForView> = [];
