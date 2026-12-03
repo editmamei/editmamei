@@ -22,7 +22,7 @@ import {
 } from './openai';
 import { choiceValue, configuredModels, isConfigured, type ModelEntry } from './models';
 import { COMPACT_NOTICE, ContextBudget } from './compact';
-import { runTurn, type ToolRun } from './loop';
+import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun } from './loop';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
 import { systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
@@ -434,6 +434,8 @@ class ChatStore {
             mode: this.workMode
           }),
           thinkingModel: !hosted && this.thinking,
+          // Editmamei AI charges the person's balance per call: a tighter cap, and a pause on a tool that keeps failing.
+          ...(this.usingEditmameiAi ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),
           runTool: (c, s) => this.runTool(c, s),
           needsApproval: (c) => this.needsApproval(c),
           approve: (c, s) => this.approve(c, s)

@@ -176,6 +176,50 @@ describe('runTurn', () => {
     expect((last as { text: string }).text).toContain('same step');
   });
 
+  it('pauses when one tool keeps failing with different arguments, once the step is answered', async () => {
+    const failing = (n: number) => ({ id: `f${n}`, name: 'ps_ping', args: { try: n } });
+    const steps: ProviderReply[] = [1, 2, 3, 4].map((n) => ({ text: '', toolCalls: [failing(n), call('ps_other', `o${n}`)] }));
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const end = await runTurn(
+      history,
+      deps(scripted(steps), {
+        tools: [...tools, { name: 'ps_other', description: 'd', inputSchema: { type: 'object' } }],
+        maxFailures: 3,
+        runTool: async (c) => ({ text: c.name === 'ps_ping' ? 'bad args' : 'ok', images: [], isError: c.name === 'ps_ping' })
+      }),
+      new AbortController().signal
+    );
+    expect(end).toBe('capped');
+    // Three steps ran in full (both calls answered each time); the fourth was never asked for.
+    expect(history.filter((m) => m.role === 'tool')).toHaveLength(6);
+    expect((history[history.length - 1] as { text: string }).text).toContain('"ps_ping" failed 3 times in a row');
+  });
+
+  it('a success resets the failure count, a declined call does not count, and no limit means none', async () => {
+    const results = [true, true, false, true, true, false];
+    let i = 0;
+    const mk = () => [1, 2, 3, 4, 5, 6].map((n): ProviderReply => ({ text: '', toolCalls: [{ id: `p${n}`, name: 'ps_ping', args: { n } }] })).concat([{ text: 'done', toolCalls: [] }]);
+    const run = async (extra: Partial<TurnDeps>) => {
+      i = 0;
+      const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+      const end = await runTurn(history, deps(scripted(mk()), { runTool: async () => ({ text: 'r', images: [], isError: results[i++] }), ...extra }), new AbortController().signal);
+      return end;
+    };
+    expect(await run({ maxFailures: 3 })).toBe('done');
+    expect(await run({})).toBe('done');
+    let asked = 0;
+    const declined = await run({
+      maxFailures: 1,
+      needsApproval: () => ({ destructive: false, everyTime: true }),
+      approve: async () => {
+        asked++;
+        return false;
+      }
+    });
+    expect(declined).toBe('done');
+    expect(asked).toBe(6);
+  });
+
   it('stop leaves every tool call answered', async () => {
     const ctl = new AbortController();
     const history: ChatMsg[] = [{ role: 'user', text: 'x' }];

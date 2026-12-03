@@ -12,6 +12,12 @@ import { lengthStopSentence } from '../guidance';
 export const DEFAULT_MAX_STEPS = 500;
 /** The same tool calls this many steps in a row mean the model is stuck: pause instead of running them again. */
 export const STUCK_REPEATS = 3;
+/**
+ * For a provider that charges per call (Editmamei AI): a lower step cap, and a pause when one tool fails this many
+ * times in a row, since a model can loop on a failing tool with different arguments each time.
+ */
+export const METERED_MAX_STEPS = 60;
+export const METERED_MAX_FAILURES = 3;
 
 export interface ToolRun extends Outcome {
   panel?: PanelRef;
@@ -28,6 +34,11 @@ export interface TurnDeps {
   /** Asks the user; resolves true to run the call. Must resolve false when the signal aborts. */
   approve?: (call: ToolCall, signal: AbortSignal) => Promise<boolean>;
   maxSteps?: number;
+  /**
+   * One tool failing this many times in a row (counting only its own calls; a success resets it) pauses the turn once
+   * the step's calls are answered. A declined or stopped call doesn't count. Left out: no limit.
+   */
+  maxFailures?: number;
   /** The model thinks before it answers (names a faster alternative when a reply runs out of room). */
   thinkingModel?: boolean;
 }
@@ -52,6 +63,11 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
   const offered = new Set(deps.tools.map((t) => t.name));
   let lastCalls = '';
   let repeats = 0;
+  const failures = new Map<string, number>();
+  const tally = (name: string, failed: boolean) => {
+    if (failed) failures.set(name, (failures.get(name) ?? 0) + 1);
+    else failures.delete(name);
+  };
 
   for (let step = 0; step < maxSteps; step++) {
     history.push({ role: 'assistant', text: '', toolCalls: [] });
@@ -124,14 +140,17 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
       }
       if (isChatDenied(call.name)) {
         finish(card, { text: `"${call.name}" is not available in the chat.`, images: [], isError: true });
+        tally(call.name, true);
         continue;
       }
       if (!offered.has(call.name)) {
         finish(card, { text: `Unknown tool "${call.name}". Use one of the tools you were given.`, images: [], isError: true });
+        tally(call.name, true);
         continue;
       }
       if (call.invalid) {
         finish(card, { text: call.invalid, images: [], isError: true });
+        tally(call.name, true);
         continue;
       }
       const need = deps.needsApproval?.(call) ?? null;
@@ -160,15 +179,26 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
         card.approval = { state: 'allowed', destructive: need.destructive, everyTime: need.everyTime };
       }
       try {
-        finish(card, await deps.runTool(call, signal));
+        const run = await deps.runTool(call, signal);
+        finish(card, run);
+        tally(call.name, run.isError);
       } catch (e) {
-        const text = isAbort(e, signal) ? 'Stopped by the user.' : errorText(e);
-        finish(card, { text, images: [], isError: true });
+        const aborted = isAbort(e, signal);
+        finish(card, { text: aborted ? 'Stopped by the user.' : errorText(e), images: [], isError: true });
+        if (!aborted) tally(call.name, true);
       }
     }
     if (signal.aborted) {
       history.push({ role: 'notice', text: 'Stopped.' });
       return 'stopped';
+    }
+    const failing = deps.maxFailures ? [...failures].find(([, n]) => n >= deps.maxFailures!) : undefined;
+    if (failing) {
+      history.push({
+        role: 'notice',
+        text: `"${failing[0]}" failed ${failing[1]} times in a row, so the assistant paused. Say "continue" to let it try again, or tell it what to do differently.`
+      });
+      return 'capped';
     }
   }
   history.push({
