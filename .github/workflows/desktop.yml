@@ -1,6 +1,6 @@
 # Editmamei Desktop: the app's checks, and unsigned installers for macOS (Apple Silicon and Intel) and Windows.
 #
-# Runs only for pushes to the `feat/desktop-app` branch (and by hand). Nothing here publishes anything: the installers
+# Runs only for pushes to the `feat/desktop-app` and `feat/desktop-compose-beta` branches (and by hand). Nothing here publishes anything: the installers
 # are workflow artifacts that expire after 14 days, and no secrets are used. Updater artifacts are turned off for these
 # builds (`tauri.ci.conf.json`) because they need a signing key; the macOS app is ad-hoc signed, not notarized.
 
@@ -8,7 +8,7 @@ name: Desktop
 
 on:
   push:
-    branches: [feat/desktop-app]
+    branches: [feat/desktop-app, feat/desktop-compose-beta]
     paths:
       - 'desktop/**'
       - 'src/**'
@@ -68,7 +68,7 @@ jobs:
       - name: stand-ins for the staged engine
         run: |
           mkdir -p desktop/src-tauri/resources/engine
-          touch desktop/src-tauri/resources/engine/placeholder.txt desktop/src-tauri/resources/editmamei-engine.exe
+          touch desktop/src-tauri/resources/engine/placeholder.txt desktop/src-tauri/resources/editmamei-engine.exe desktop/src-tauri/resources/editmamei-render.exe
 
       - name: rustfmt
         run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check
@@ -78,6 +78,57 @@ jobs:
 
       - name: Rust tests
         run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
+
+  # The render helper (desktop/render-helper): its own package, tested against fixture pages on each platform's own webview:
+  # the capture's size, scale and transparency, measured boxes, refused requests (external URL, another origin, nothing
+  # reaching the network), a hung page timing out, exit when stdin closes. On macOS it also saves the helper's PNGs and, when
+  # Chrome is on the runner, the difference from Chrome as an artifact. The report is not a gate.
+  render-helper:
+    name: render helper (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+          - name: macos-arm64
+            os: macos-15
+          - name: macos-x64
+            os: macos-15-intel
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --component rustfmt
+          rustup default stable
+
+      - name: rustfmt
+        run: cargo fmt --manifest-path desktop/render-helper/Cargo.toml --check
+
+      - name: clippy
+        run: cargo clippy --manifest-path desktop/render-helper/Cargo.toml --all-targets -- -D warnings
+
+      - name: tests
+        run: cargo test --manifest-path desktop/render-helper/Cargo.toml
+
+      - name: report against Chrome
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        env:
+          EDITMAMEI_RENDER_REPORT_DIR: ${{ github.workspace }}/render-report
+        run: cargo test --manifest-path desktop/render-helper/Cargo.toml --test chrome_report -- --nocapture
+
+      - name: upload the report
+        if: runner.os == 'macOS' && always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: render-report-${{ matrix.name }}
+          path: render-report
+          if-no-files-found: ignore
+          retention-days: 14
 
   build:
     name: build (${{ matrix.name }})
