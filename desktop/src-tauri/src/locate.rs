@@ -35,6 +35,28 @@ pub fn find_engine(exe: &Path) -> Option<PathBuf> {
     candidates(exe).into_iter().find(|c| is_engine_dir(c))
 }
 
+/// The render helper's file name on this platform.
+pub fn render_helper_name() -> &'static str {
+    if cfg!(windows) {
+        "editmamei-render.exe"
+    } else {
+        "editmamei-render"
+    }
+}
+
+/// The bundled render helper near `exe`: beside it (the Windows install folder, and the macOS bundle's
+/// `Contents/Resources`, where the launcher itself lives), in a `resources/` subfolder, or in `Contents/Resources`
+/// when `exe` is the app in `Contents/MacOS`.
+pub fn find_render_helper(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    let name = render_helper_name();
+    let mut tried = vec![dir.join(name), dir.join("resources").join(name)];
+    if let Some(contents) = dir.parent() {
+        tried.push(contents.join("Resources").join(name));
+    }
+    tried.into_iter().find(|p| p.is_file())
+}
+
 pub fn node_path(engine: &Path) -> PathBuf {
     let exe = engine.join("node.exe");
     if exe.is_file() {
@@ -82,6 +104,29 @@ mod tests {
         let exe = root.join("editmamei-engine.exe");
         let found = find_engine(&exe).unwrap();
         assert!(found.ends_with(Path::new("resources").join("engine")));
+    }
+
+    #[test]
+    fn render_helper_beside_the_launcher_or_in_the_bundle_resources() {
+        let root = scratch("helper");
+        fs::create_dir_all(&root).unwrap();
+        assert_eq!(find_render_helper(&root.join("editmamei-engine")), None);
+        fs::write(root.join(render_helper_name()), b"x").unwrap();
+        assert_eq!(
+            find_render_helper(&root.join("editmamei-engine")),
+            Some(root.join(render_helper_name()))
+        );
+
+        let contents = scratch("helper-bundle")
+            .join("Editmamei Desktop.app")
+            .join("Contents");
+        fs::create_dir_all(contents.join("MacOS")).unwrap();
+        fs::create_dir_all(contents.join("Resources")).unwrap();
+        fs::write(contents.join("Resources").join(render_helper_name()), b"x").unwrap();
+        assert_eq!(
+            find_render_helper(&contents.join("MacOS").join("editmamei-desktop")),
+            Some(contents.join("Resources").join(render_helper_name()))
+        );
     }
 
     #[test]

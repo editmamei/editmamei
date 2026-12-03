@@ -1,6 +1,8 @@
 //! Launcher: runs `<engine>/node[.exe] <engine>/dist/index.js <args...>` with inherited stdio.
 //! This exe is the stable command AI apps point at. No Tauri code here.
 //! On Unix it replaces itself with Node (`exec`), so signals reach Node and there is one process, not two.
+//! Every engine started through it, the app's own and any AI app pointed at it, is on the Desktop beta module track
+//! and gets the bundled render helper, unless the caller already set those.
 
 #[path = "../locate.rs"]
 mod locate;
@@ -29,6 +31,15 @@ fn main() {
     cmd.arg(engine.join("dist").join("index.js"))
         .args(std::env::args_os().skip(1))
         .env("EDITMAMEI_INSTALL_CHANNEL", "desktop");
+    if std::env::var_os("EDITMAMEI_MODULE_TRACK").is_none() {
+        cmd.env("EDITMAMEI_MODULE_TRACK", "desktop-beta");
+    }
+    if std::env::var_os("EDITMAMEI_RENDER_HELPER").is_none()
+        && let Some(helper) = locate::find_render_helper(&exe)
+        && let Ok(abs) = std::path::absolute(&helper)
+    {
+        cmd.env("EDITMAMEI_RENDER_HELPER", abs);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
