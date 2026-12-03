@@ -116,7 +116,7 @@ describe('public README leak guard', () => {
 
   it("no 'dev'-tier tool name appears in README.md", () => {
     const devTools = Object.entries(TOOL_TIERS)
-      .filter(([, tier]) => tier === 'dev')
+      .filter(([, tier]) => tier === 'dev' || tier === 'beta')
       .map(([name]) => name);
     const leaks = devTools.filter((name) => containsToolName(readme, name));
     expect(
@@ -166,7 +166,7 @@ describe('plugin/skills/ leak guard', () => {
 
   it("no 'dev'-tier tool name appears in any skill file", () => {
     const devTools = Object.entries(TOOL_TIERS)
-      .filter(([, tier]) => tier === 'dev')
+      .filter(([, tier]) => tier === 'dev' || tier === 'beta')
       .map(([name]) => name);
     const leaks: string[] = [];
     for (const file of skillFiles) {
@@ -307,7 +307,7 @@ describe.skipIf(HYDRATED_OVERLAY)('docs/ leak guard', () => {
 
   it("no 'dev'-tier tool name appears in any docs file", () => {
     const devTools = Object.entries(TOOL_TIERS)
-      .filter(([, tier]) => tier === 'dev')
+      .filter(([, tier]) => tier === 'dev' || tier === 'beta')
       .map(([name]) => name);
     const leaks: string[] = [];
     for (const file of docFiles) {
@@ -356,7 +356,7 @@ describe.skipIf(HYDRATED_OVERLAY)('docs/ leak guard', () => {
 describe('overview tool markdown leak guard', () => {
   it("no 'dev'-tier tool name appears in OVERVIEW_MARKDOWN", () => {
     const devTools = Object.entries(TOOL_TIERS)
-      .filter(([, tier]) => tier === 'dev')
+      .filter(([, tier]) => tier === 'dev' || tier === 'beta')
       .map(([name]) => name);
     const leaks = devTools.filter((name) => containsToolName(OVERVIEW_MARKDOWN, name));
     expect(
@@ -433,7 +433,7 @@ describe('overview tool markdown leak guard', () => {
 describe('GIMP overview tool markdown leak guard', () => {
   it("no 'dev'-tier tool name appears in GIMP_OVERVIEW_MARKDOWN", () => {
     const devTools = Object.entries(TOOL_TIERS)
-      .filter(([, tier]) => tier === 'dev')
+      .filter(([, tier]) => tier === 'dev' || tier === 'beta')
       .map(([name]) => name);
     const leaks = devTools.filter((name) => containsToolName(GIMP_OVERVIEW_MARKDOWN, name));
     expect(

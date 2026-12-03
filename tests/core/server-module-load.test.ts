@@ -390,6 +390,27 @@ describe('fixture sanity — a future host VERSION bump must not silently break 
   });
 });
 
+describe('EditmameiServer.loadModules — beta-tier tools', () => {
+  it('registers a beta-tier tool a loaded module brings, and its tier and group classify it', async () => {
+    buildHome({ names: ['ps_compose'], abi: 1 });
+    const server = new EditmameiServer() as unknown as ServerProbe;
+    expect(names(server)).not.toContain('ps_compose'); // not part of the host's own surface
+
+    await server.loadModules();
+
+    expect(names(server)).toContain('ps_compose');
+    expect(tierOf('ps_compose')).toBe('beta');
+    expect(groupOf('ps_compose')).toBe('document');
+    expect(server.moduleSkipReason).toBeNull();
+  });
+
+  it('the host registers no beta-tier tool of its own before any module loads', () => {
+    buildLicenseOnlyHome({ license: false });
+    const server = new EditmameiServer() as unknown as ServerProbe;
+    for (const name of toolsInTier('beta')) expect(names(server)).not.toContain(name);
+  });
+});
+
 describe('EditmameiServer.loadModules — forward-compat per-tool degrade', () => {
   // The mirror-image case: a downloaded module NEWER than this host (the delivery
   // manifest auto-updated ahead of a host restart onto the matching release) ships
@@ -1267,13 +1288,13 @@ describe('EditmameiServer.loadModules — explain-only Pro stubs for a lapsed li
     expect(res.content[0].text).toContain('Pro is not unlocking');
   });
 
-  it('never registers a dev- or none-tier name (the cross-surface tier invariant)', async () => {
+  it('never registers a dev-, beta- or none-tier name (the cross-surface tier invariant)', async () => {
     buildLicenseOnlyHome({ ageMs: LAPSED_AGE_MS });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
 
     const registered = names(server);
-    for (const name of [...toolsInTier('dev'), ...toolsInTier('none')]) {
+    for (const name of [...toolsInTier('dev'), ...toolsInTier('beta'), ...toolsInTier('none')]) {
       expect(registered).not.toContain(name);
     }
   });

@@ -1,9 +1,10 @@
 /**
- * Dev-tier tools with tier and group rows whose downloaded module does not always register them
- * yet (`gimp_mark_up` needs its panel page, which ships with the desktop app). Exempt from the
- * orphan check; tool-tiers.test.ts pins their rows.
+ * Dev- and beta-tier tools with tier and group rows whose downloaded module does not always register
+ * them yet (`gimp_mark_up` needs its panel page, which ships with the desktop app; `ps_compose` is
+ * registered only by a beta-track module). Exempt from the orphan check; tool-tiers.test.ts pins their
+ * rows.
  */
-export const MODULE_PENDING_TOOLS: ReadonlySet<string> = new Set(['gimp_mark_up']);
+export const MODULE_PENDING_TOOLS: ReadonlySet<string> = new Set(['gimp_mark_up', 'ps_compose']);
 
 /**
  * `gimp_*` tool names that have tier and group rows but are registered only by a downloaded
