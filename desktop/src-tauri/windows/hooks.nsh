@@ -29,3 +29,14 @@
     Pop $0
   ${EndIf}
 !macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  ; The engine folder is replaced whole on every install, so files an older version shipped and this one does not are
+  ; not left behind. It holds only the bundled engine; settings and modules live in the user's profile, not here.
+  RMDir /r "$INSTDIR\engine"
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ; The uninstaller removes the files it installed; this also clears any an older version left in the engine folder.
+  RMDir /r "$INSTDIR\engine"
+!macroend
