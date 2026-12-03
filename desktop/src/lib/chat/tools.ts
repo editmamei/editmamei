@@ -252,7 +252,7 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
   ps_compose: {
     note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer (text stays editable type); a photo goes in through slots as src="photo:<slot>".'
   },
-  // A compose build names a new image; the model then mistook that image id for a layer id.
+  // Image and layer ids are both small numbers, and a compose build reports a new image's id.
   gimp_add_adjustment: {
     note: '`image` is the image id and `layer_id` a layer inside it (gimp_inspect lists the layers); they are different numbers.'
   },
