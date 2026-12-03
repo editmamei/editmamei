@@ -1,0 +1,106 @@
+# editmamei-render
+
+A small program bundled with Editmamei Desktop that renders one HTML page with the operating system's own webview and
+answers over JSON lines. It downloads no browser. It holds no application logic: the caller sends the page, the files the
+page may load, and the scripts to run, and asks for measurements and a PNG.
+
+- **Windows**: WebView2 (through `wry`). Output comes from DevTools `Page.captureScreenshot` with a transparent default
+  background; the device scale is forced to 1 whatever the display's scaling is, and the capture's scale is set by the
+  viewport.
+- **macOS**: WKWebView (through `wry`). Output comes from `takeSnapshot` with the web view's background switched off.
+- One process renders one page. Start a new process for each page.
+
+Environment: Desktop starts its own engine with `EDITMAMEI_RENDER_HELPER` set to the absolute path of this program. Nothing
+else reads that variable here; the helper itself takes no environment and no arguments.
+
+## Protocol
+
+One JSON object per line on stdin; one JSON object per line back on stdout, in the order commands finish. Every request has
+an `id` (any JSON value, echoed back), an `op`, and optionally `timeoutMs` (default 30000, clamped to 100..120000).
+
+An answer is `{"id": ..., "ok": true, "result": {...}}` or `{"id": ..., "ok": false, "error": "..."}`. stderr is for
+diagnostics only and carries no page content.
+
+### `open`
+
+```json
+{"id":1,"op":"open","document":"<!doctype html>...","width":300,"height":200,"scale":2,
+ "origin":"http://compose.local","csp":"default-src 'none'; img-src http://compose.local data:",
+ "assets":{"/photo/a.png":{"data":"<base64>"},"/font/My%20Font.ttf":{"data":"<base64>","type":"font/ttf"}},
+ "window":"default"}
+```
+
+- `width`, `height`: the page's size in CSS pixels (1..16384). `scale`: pixels per CSS pixel in the capture (0.25..8,
+  default 1); width x scale by height x scale may not pass 268 million pixels.
+- `document`: the HTML text (at most 8 MiB). It is served at `<origin>/` with the policy in `csp` as a response header.
+- `origin`: `http://host[:port]` or `https://host[:port]`. The document, the policy and the scripts are written with this
+  origin. On Windows the page really runs there. On macOS a web view cannot take over http, so the page runs at a custom
+  scheme and the helper replaces `origin` with the real one in the document, the policy and every script it is sent, and
+  replaces it back in every value it returns. The caller never sees the difference.
+- `csp`: the Content-Security-Policy for the document (at most 4096 bytes, no line breaks). The page's own scripts are
+  expected to be forbidden by it; scripts the caller sends with `evaluate` are not subject to it. On macOS the policy is
+  also written into the document as a `<meta>`.
+- `assets`: files the page may load, by URL path exactly as the page requests it (so a percent-encoded name stays
+  encoded). `data` is base64; `type` is optional (otherwise sniffed from the bytes, then the extension). At most 512
+  assets, 64 MiB each, 256 MiB together. A path may use letters, digits and `/ - . _ ~ %`; no `..`, `//`, query or fragment.
+- `window`: `default`, `hidden`, `offscreen` or `visible` (visible is for debugging). The window is never shown on a
+  display by default: Windows keeps it hidden; macOS parks it off screen (a web view paints only inside a window).
+
+Answer: `{"loaded": true, "backend": "webview2" | "wkwebview", "buildMs": n, "totalMs": n, "profile": path | null}` once the
+page has loaded. `profile` is the helper's own temporary user-data folder (Windows), deleted when the helper exits.
+
+### `evaluate`
+
+`{"id":2,"op":"evaluate","script":"..."}` runs `script` in the page and answers `{"value": <JSON>}`. The script is a
+JavaScript expression and may be a promise (it is awaited). `value` is the JSON-serializable result (`null` for
+`undefined`). A script that throws answers an error.
+
+### `capture`
+
+`{"id":3,"op":"capture"}` answers `{"png": "<base64>", "width": n, "height": n}`: the page on a transparent background,
+`width x scale` by `height x scale` pixels. It can be called more than once.
+
+### `blocked`
+
+`{"id":4,"op":"blocked"}` answers `{"refused": [...], "violations": [{"directive": "...", "url": "..."}]}`.
+
+- `refused`: URLs the page asked for that were refused (anything outside its own origin and assets, shortened to 80
+  characters, at most 200). Also holds the URL of each policy violation that names one.
+- `violations`: what the page's own policy reported (for example `img-src`, `script-src-elem`). `url` is `inline` or the
+  blocked address.
+
+### `cdp` (Windows only)
+
+`{"id":5,"op":"cdp","method":"DOM.getDocument","params":{}}` makes one DevTools call and answers its result. On macOS it
+answers an error.
+
+### `close`
+
+`{"id":6,"op":"close"}` closes the page, deletes the profile folder, answers `{}` and exits with status 0.
+
+## Containment
+
+- Every request outside the page's own origin is refused and recorded; a `data:` image is allowed. A request to the page's
+  own origin is served only for the document and the given assets (no query or fragment). On Windows this happens at the
+  request level (every request is intercepted), and the browser is also started with no host resolution and a proxy that
+  answers nothing. On macOS the policy is the guard (see below).
+- The page cannot navigate away, open a window or start a download.
+- Limits: the request line (384 MiB), the document, the assets, the page size and the capture's pixel count are capped as
+  listed above; a request over a limit is answered with an error and the helper carries on.
+- A hard time limit per command: past it the command is answered with an error that starts `timeout` and the helper exits
+  with status 3. A page that hangs cannot be trusted with another command.
+- The helper exits when stdin closes (the caller is gone), after removing its profile folder. Folders left by a helper that
+  was killed outright are removed by the next helper that starts, once they are an hour old.
+
+macOS has no request-level interception for http(s): there, the policy (header and `<meta>`), the navigation handler, and the
+custom-scheme handler are the guards. A link hint the policy does not govern (for example a DNS prefetch) is not blocked.
+
+## Tests
+
+```
+cargo test                      # unit tests, and the helper against fixture pages (needs the platform's webview)
+EDITMAMEI_RENDER_REPORT_DIR=out cargo test --test chrome_report -- --nocapture
+```
+
+The second writes the helper's PNGs and, when Chrome is found (or `CHROME_BIN` names it), the difference from Chrome's own
+rendering. It is a report, not a gate. The fixture pages and the measuring script are in `tests/fixtures`.

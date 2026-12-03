@@ -1,0 +1,42 @@
+[package]
+name = "editmamei-render"
+version = "0.11.0"
+description = "Editmamei Desktop render helper: renders an HTML page with the operating system's webview and answers over JSON lines"
+edition = "2021"
+publish = false
+
+# Its own package, not part of the app: the app's dependency tree and lockfile stay as they are.
+[workspace]
+
+[[bin]]
+name = "editmamei-render"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "=1.0.154"
+base64 = "=0.22.1"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+wry = "=0.58.2"
+tao = "=0.38.0"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "=0.39.1"
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSWindow", "NSResponder", "NSView"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSString", "NSValue", "NSObject"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKSnapshotConfiguration", "WKContentWorld", "WKFrameInfo"] }
+
+[dev-dependencies]
+png = "=0.18.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

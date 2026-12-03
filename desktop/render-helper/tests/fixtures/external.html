@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://example.invalid/site.css">
+<style>html, body { margin: 0; background: transparent; }</style>
+<script>window.__ran = 1;</script>
+<script src="https://example.invalid/app.js"></script>
+</head>
+<body>
+  <img src="https://example.invalid/a.png" width="10" height="10">
+  <img src="http://other.example/b.png" width="10" height="10">
+  <img src="http://compose.local.evil.example/c.png" width="10" height="10">
+  <img src="http://127.0.0.1:__PORT__/probe.png" width="10" height="10">
+  <div style="width:10px;height:10px;background:url(http://other.example/bg.png)"></div>
+</body>
+</html>

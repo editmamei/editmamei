@@ -1,0 +1,304 @@
+//! Runs the built helper against fixture pages: size, scale and transparency of the capture, measured boxes, what the
+//! page may and may not load, the time limit and the exit rules. Needs the platform's webview (WebView2 on Windows,
+//! WKWebView on macOS).
+
+mod common;
+
+use common::*;
+use serde_json::{json, Value};
+use std::net::TcpListener;
+use std::time::Duration;
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 0.01
+}
+
+fn assert_box(boxes: &Value, id: &str, x: f64, y: f64, w: f64, h: f64) {
+    let b = &boxes[id];
+    let got = (
+        b["x"].as_f64().unwrap(),
+        b["y"].as_f64().unwrap(),
+        b["w"].as_f64().unwrap(),
+        b["h"].as_f64().unwrap(),
+    );
+    assert!(
+        near(got.0, x) && near(got.1, y) && near(got.2, w) && near(got.3, h),
+        "box #{id} is {got:?}, expected {:?}",
+        (x, y, w, h)
+    );
+}
+
+fn close_to(a: u8, b: u8, tolerance: u8) -> bool {
+    a.abs_diff(b) <= tolerance
+}
+
+fn render_layout(scale: f64) {
+    let _g = serial();
+    let mut h = Helper::spawn();
+    let opened = h.open(&fixture("layout.html"), 300, 200, scale, json!({}));
+    assert_eq!(opened["ok"], json!(true), "open failed: {opened}");
+    assert_eq!(opened["result"]["loaded"], json!(true));
+
+    // The page's own measurements: the layout is in CSS pixels whatever the scale.
+    let m = h.evaluate(&fixture("measure.js"));
+    assert_eq!(m["ok"], json!(true), "measure failed: {m}");
+    let v = &m["result"]["value"];
+    assert_eq!(
+        v["size"],
+        json!([300, 200]),
+        "the page is 300 x 200 CSS pixels"
+    );
+    assert_box(&v["boxes"], "red", 10.0, 20.0, 100.0, 50.0);
+    assert_box(&v["boxes"], "half", 150.0, 20.0, 40.0, 40.0);
+    assert_box(&v["boxes"], "flow", 10.0, 100.0, 180.0, 40.0);
+    assert_box(&v["boxes"], "l1", 10.0, 100.0, 180.0, 20.0);
+    assert_box(&v["boxes"], "l2", 10.0, 120.0, 180.0, 20.0);
+
+    // The capture: exactly width x scale by height x scale, transparent where nothing is drawn.
+    let img = h.capture();
+    assert_eq!(
+        (img.width, img.height),
+        ((300.0 * scale) as u32, (200.0 * scale) as u32),
+        "capture size at scale {scale}"
+    );
+    assert!(img.had_alpha, "the PNG has an alpha channel");
+    let px = |x: f64, y: f64| img.at((x * scale) as u32, (y * scale) as u32);
+    assert_eq!(px(5.0, 5.0)[3], 0, "empty corner is transparent");
+    assert_eq!(px(250.0, 150.0)[3], 0, "empty area is transparent");
+    let red = px(60.0, 45.0);
+    assert!(
+        red[3] == 255 && close_to(red[0], 255, 12) && red[1] < 12 && red[2] < 12,
+        "red box is opaque red, got {red:?}"
+    );
+    let half = px(170.0, 40.0);
+    assert!(
+        half[3] >= 120 && half[3] <= 136,
+        "half-transparent box has alpha near 128, got {half:?}"
+    );
+    assert!(
+        half[2] > half[0] + 100,
+        "half-transparent box is blue, got {half:?}"
+    );
+
+    // A second capture of the same page is the same size (capturing leaves the page as it was).
+    let again = h.capture();
+    assert_eq!((again.width, again.height), (img.width, img.height));
+
+    let closed = h.call(json!({"op": "close"}));
+    assert_eq!(closed["ok"], json!(true));
+    assert!(h.wait_exit(Duration::from_secs(30)).success());
+}
+
+#[test]
+fn renders_at_scale_one() {
+    render_layout(1.0);
+}
+
+#[test]
+fn renders_at_scale_two() {
+    render_layout(2.0);
+}
+
+#[test]
+fn serves_its_assets_and_refuses_the_rest_of_its_own_origin() {
+    let _g = serial();
+    let mut h = Helper::spawn();
+    let assets = json!({"/photo/dot.png": {"data": b64(&dot_png())}});
+    let opened = h.open(&fixture("assets.html"), 100, 100, 1.0, assets);
+    assert_eq!(opened["ok"], json!(true), "open failed: {opened}");
+    let r = h.evaluate("[...document.images].map(i => ({ id: i.id, loaded: i.complete && i.naturalWidth > 0, w: i.naturalWidth }))");
+    let imgs = r["result"]["value"]
+        .as_array()
+        .unwrap_or_else(|| panic!("unexpected answer {r}"))
+        .clone();
+    let by_id = |id: &str| imgs.iter().find(|i| i["id"] == id).unwrap().clone();
+    assert_eq!(by_id("dot")["w"], json!(2), "the served asset loaded");
+    assert_eq!(
+        by_id("gone")["loaded"],
+        json!(false),
+        "an unknown path did not load"
+    );
+    assert_eq!(
+        by_id("inline")["loaded"],
+        json!(true),
+        "an inline image loads"
+    );
+    let b = h.call(json!({"op": "blocked"}));
+    let refused: Vec<String> = b["result"]["refused"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u.as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        refused.iter().any(|u| u.ends_with("/photo/missing.png")),
+        "the unknown path is recorded: {refused:?}"
+    );
+    assert!(
+        !refused.iter().any(|u| u.contains("dot.png")),
+        "a served asset is not recorded: {refused:?}"
+    );
+}
+
+#[test]
+fn refuses_external_urls_and_other_origins_and_never_touches_the_network() {
+    let _g = serial();
+    // Something listening on the loopback: a page that reached it would show up as a connection.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let page = fixture("external.html").replace("__PORT__", &port.to_string());
+    let mut h = Helper::spawn();
+    let opened = h.open(&page, 100, 100, 1.0, json!({}));
+    assert_eq!(opened["ok"], json!(true), "open failed: {opened}");
+
+    // The page's own script is forbidden by its policy.
+    let ran = h.evaluate("String(window.__ran)");
+    assert_eq!(
+        ran["result"]["value"],
+        json!("undefined"),
+        "the page's own script did not run: {ran}"
+    );
+
+    let b = h.call(json!({"op": "blocked"}));
+    assert_eq!(b["ok"], json!(true));
+    let refused: Vec<String> = b["result"]["refused"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u.as_str().unwrap().to_string())
+        .collect();
+    for needle in [
+        "example.invalid/a.png",
+        "other.example/b.png",
+        "compose.local.evil.example/c.png",
+        "127.0.0.1",
+    ] {
+        assert!(
+            refused.iter().any(|u| u.contains(needle)),
+            "{needle} is recorded as refused: {refused:?}"
+        );
+    }
+    assert!(
+        !b["result"]["violations"].as_array().unwrap().is_empty(),
+        "the policy reported violations"
+    );
+
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        matches!(listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "nothing connected to the loopback listener"
+    );
+}
+
+#[test]
+fn does_not_navigate_away() {
+    let _g = serial();
+    let mut h = Helper::spawn();
+    let opened = h.open(&fixture("hang.html"), 100, 100, 1.0, json!({}));
+    assert_eq!(opened["ok"], json!(true), "open failed: {opened}");
+    let _ = h.evaluate("(() => { location.href = 'https://example.invalid/away'; return 1; })()");
+    std::thread::sleep(Duration::from_millis(1000));
+    let r = h.evaluate("location.href");
+    assert_eq!(
+        r["result"]["value"],
+        json!(format!("{ORIGIN}/")),
+        "still on the page: {r}"
+    );
+}
+
+#[test]
+fn a_hung_page_times_out_and_the_helper_exits() {
+    let _g = serial();
+    let mut h = Helper::spawn();
+    let opened = h.open(&fixture("hang.html"), 100, 100, 1.0, json!({}));
+    assert_eq!(opened["ok"], json!(true), "open failed: {opened}");
+    let started = std::time::Instant::now();
+    let id = h.send(
+        json!({"op": "evaluate", "script": "(() => { while (true) {} })()", "timeoutMs": 1500}),
+    );
+    let r = h.answer(id, Duration::from_secs(15));
+    assert_eq!(r["ok"], json!(false));
+    assert!(r["error"].as_str().unwrap().contains("timeout"), "{r}");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "answered near the limit, not at the caller's own timeout"
+    );
+    let status = h.wait_exit(Duration::from_secs(30));
+    assert_eq!(status.code(), Some(3), "a timed-out helper exits with 3");
+}
+
+#[test]
+fn exits_when_stdin_closes_and_removes_its_profile() {
+    let _g = serial();
+    let mut h = Helper::spawn();
+    let opened = h.open(&fixture("hang.html"), 100, 100, 1.0, json!({}));
+    assert_eq!(opened["ok"], json!(true), "open failed: {opened}");
+    let profile = opened["result"]["profile"]
+        .as_str()
+        .map(std::path::PathBuf::from);
+    if let Some(p) = &profile {
+        assert!(
+            p.exists(),
+            "the profile folder exists while the page is open"
+        );
+    }
+    h.close_stdin();
+    assert!(
+        h.wait_exit(Duration::from_secs(30)).success(),
+        "exits cleanly when its input ends"
+    );
+    if let Some(p) = profile {
+        assert!(!p.exists(), "the profile folder is gone after exit");
+    }
+}
+
+#[test]
+fn close_removes_the_profile_too() {
+    let _g = serial();
+    let mut h = Helper::spawn();
+    let opened = h.open(&fixture("hang.html"), 100, 100, 1.0, json!({}));
+    let profile = opened["result"]["profile"]
+        .as_str()
+        .map(std::path::PathBuf::from);
+    assert_eq!(h.call(json!({"op": "close"}))["ok"], json!(true));
+    assert!(h.wait_exit(Duration::from_secs(30)).success());
+    if let Some(p) = profile {
+        assert!(!p.exists(), "the profile folder is gone after close");
+    }
+}
+
+#[test]
+fn refuses_requests_past_its_limits_and_stays_usable() {
+    let _g = serial();
+    let mut h = Helper::spawn();
+    let doc = fixture("hang.html");
+    for bad in [
+        json!({"op": "open", "document": doc, "width": 100000, "height": 100, "origin": ORIGIN, "csp": CSP}),
+        json!({"op": "open", "document": "x".repeat(9 * 1024 * 1024), "width": 100, "height": 100, "origin": ORIGIN, "csp": CSP}),
+        json!({"op": "open", "document": doc, "width": 100, "height": 100, "origin": "https://example.com/path", "csp": CSP}),
+        json!({"op": "open", "document": doc, "width": 100, "height": 100, "origin": ORIGIN, "csp": CSP, "assets": {"/a": {"data": "!!!"}}}),
+        json!({"op": "evaluate", "script": "1"}),
+        json!({"op": "nonsense"}),
+    ] {
+        let r = h.call(bad.clone());
+        assert_eq!(r["ok"], json!(false), "{} must fail", bad["op"]);
+        assert!(r["error"].is_string());
+    }
+    // Still alive and able to do the real thing.
+    let opened = h.open(&doc, 100, 100, 1.0, json!({}));
+    assert_eq!(opened["ok"], json!(true), "open failed: {opened}");
+    let r = h.evaluate("1 + 1");
+    assert_eq!(r["result"]["value"], json!(2));
+    let again = h.open(&doc, 100, 100, 1.0, json!({}));
+    assert_eq!(again["ok"], json!(false), "only one page per helper");
+}
+
+#[test]
+fn a_bad_line_is_answered_and_the_helper_carries_on() {
+    let _g = serial();
+    let mut h = Helper::spawn();
+    let id = h.send(json!({"op": "evaluate"}));
+    let r = h.answer(id, Duration::from_secs(10));
+    assert_eq!(r["ok"], json!(false));
+}
