@@ -65,14 +65,25 @@ export function coreBlockedReason(
   );
 }
 
+/** Why the core binary could not start when its file is not there: a damaged install. */
+export function coreMissingReason(binaryPath: string): string {
+  return (
+    `Editmamei's helper program is missing (${binaryPath}), so Photoshop tools can't run. ` +
+    `Reinstall Editmamei, then try again.`
+  );
+}
+
 /**
  * Per-platform binary filename. Matches what the build pipeline emits into
- * `dist/bin/`. `win32`→`win`; arch is node's `x64`/`arm64`.
+ * `dist/bin/`. `win32`→`win`; arch is node's `x64`/`arm64`. Only an x64 Windows
+ * build ships, and Windows on ARM runs it under emulation, so arm64 Node on
+ * Windows resolves to that one.
  */
 export function coreBinaryName(os: string = platform(), cpu: string = arch()): string {
   const osPart = os === 'win32' ? 'win' : os; // 'win' | 'darwin'
+  const cpuPart = os === 'win32' && cpu === 'arm64' ? 'x64' : cpu;
   const ext = os === 'win32' ? '.exe' : '';
-  return `editmamei-core-${osPart}-${cpu}${ext}`;
+  return `editmamei-core-${osPart}-${cpuPart}${ext}`;
 }
 
 /**

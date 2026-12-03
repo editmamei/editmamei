@@ -9,7 +9,7 @@ import { runChildWithTimeout, type RunChildResult } from './run-child.js';
 import { decodeScriptResult } from './script-result.js';
 import { waitForLaunchReady } from './launch-readiness.js';
 import { windowsSystemTool } from './windows-system-tool.js';
-import { coreBlockedReason, resolveCoreBinaryPath } from './core-binary.js';
+import { coreBlockedReason, coreMissingReason, resolveCoreBinaryPath } from './core-binary.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -52,11 +52,7 @@ function spawnFailure(err: unknown, binaryPath: string): unknown {
   const blocked = coreBlockedReason(err, binaryPath);
   if (blocked) return new Error(blocked, { cause: err });
   if ((err as { code?: unknown } | null)?.code === 'ENOENT') {
-    return new Error(
-      `Editmamei's helper program is missing (${binaryPath}), so it can't reach Photoshop. ` +
-        `Reinstall Editmamei, then try again.`,
-      { cause: err }
-    );
+    return new Error(coreMissingReason(binaryPath), { cause: err });
   }
   return err;
 }

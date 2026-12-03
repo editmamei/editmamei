@@ -92,7 +92,7 @@ describe('WindowsScriptRunner — the call', () => {
 });
 
 describe('WindowsScriptRunner — failures', () => {
-  it('turns an ERROR: line into a script error, as the shim did', async () => {
+  it('turns an ERROR: line into a script error', async () => {
     // The binary prints this when it cannot attach or Photoshop raises an error.
     child.reply = {
       stdout: 'ERROR: could not attach to Photoshop over COM - Class not registered (0x80040154)\n',

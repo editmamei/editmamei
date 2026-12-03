@@ -582,13 +582,12 @@ function normName(s) {
 		// rest counted as "(+N more)" — an unbounded list on a 300-layer document
 		// would bury the actual error. Control characters — plus backslash, so
 		// the encoding is injective — are escaped as \uXXXX in both the requested
-		// name and the list. Non-ASCII is NOT escaped here any more: the result
-		// envelope escapes it on the way out (see __mcpJsonEncode in
+		// name and the list. Non-ASCII is not escaped here: the result envelope
+		// escapes it on the way out (see __mcpJsonEncode in
 		// src/api/photoshop-api.ts), so the true name survives the transport by
-		// itself. Escaping it a second time here would hand
-		// the caller an escape sequence as if it were the layer's name, and the
-		// retry built from it would miss for the same reason the first attempt
-		// did. The clip backs off to the last complete escape so a truncated name
+		// itself. Escaping it a second time here would hand the caller an escape
+		// sequence as if it were the layer's name, and the retry built from it
+		// would miss. The clip backs off to the last complete escape so a truncated name
 		// never ends in a dangling half escape, and drops a trailing high
 		// surrogate so it never ends in half an astral character either. A walk
 		// that partially failed appends "(list may be incomplete)" instead of

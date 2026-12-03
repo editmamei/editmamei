@@ -46,6 +46,7 @@ const (
 	vtNull              = 1
 	vtBSTR              = 8
 	dispEException      = 0x80020009
+	dispEUnknownName    = 0x80020006
 )
 
 type guid struct {
@@ -225,7 +226,12 @@ func invokeCOM(progID, method, arg string) (string, bool, error) {
 		uintptr(unsafe.Pointer(disp)), uintptr(unsafe.Pointer(&iidNull)),
 		uintptr(unsafe.Pointer(&nameW)), 1, localeUserDefault, uintptr(unsafe.Pointer(&dispID)),
 	); failed(r) {
-		return "", false, fmt.Errorf("%s has no method %s: %w", progID, method, hresultError(r))
+		// Only DISP_E_UNKNOWNNAME means the method is absent. Anything else, such
+		// as a busy Photoshop rejecting the call, is the object failing to answer.
+		if uint32(r) == dispEUnknownName {
+			return "", false, fmt.Errorf("%s has no method %s: %w", progID, method, hresultError(r))
+		}
+		return "", false, fmt.Errorf("%s did not answer the lookup of %s: %w", progID, method, hresultError(r))
 	}
 
 	bstr, err := allocBSTR(arg)
