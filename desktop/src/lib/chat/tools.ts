@@ -24,8 +24,10 @@ export const FOCUSED_PS = [
   'ps_layer_mask',
   'ps_plan_edit',
   'ps_my_mindset',
-  'ps_mark_up',
   'ps_compose',
+  'ps_delete_layer',
+  'ps_crop_document',
+  'ps_filter',
   'ps_transform_canvas'
 ];
 
@@ -201,6 +203,29 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
       type: ['curves', 'levels', 'hue_saturation', 'brightness_contrast', 'color_balance', 'photo_filter', 'vibrance', 'exposure', 'clarity_dehaze']
     },
     drop: ['bw_', 'cm_', 'sc_', 'gm_', 'cl_', 'pos_', 'thr_', 'grain_', 'into_active_group']
+  },
+  // The everyday filters (blur, sharpen, noise, high pass) and only the fields they take; the distort, stylize and
+  // render families, lens blur and the filter-mask operations stay with the full tool list.
+  ps_filter: {
+    keep: {
+      op: ['apply', 'list', 'remove'],
+      type: ['gaussian_blur', 'sharpen', 'smart_sharpen', 'noise', 'reduce_noise', 'high_pass', 'denoise']
+    },
+    only: [
+      'op',
+      'type',
+      'radius',
+      'amount',
+      'threshold',
+      'noise_amount',
+      'strength',
+      'preserve_details',
+      'color_noise',
+      'sharpen_details',
+      'apply_to_active_layer',
+      'as_smart_filter',
+      'index'
+    ]
   },
   // Drawing annotations on a preview is rarely needed in a chat and is the bulk of the schema.
   ps_get_preview: { drop: ['annotations'] },
