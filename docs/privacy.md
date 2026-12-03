@@ -66,7 +66,7 @@ run. These are the keys:
 
 | Key | Type | Default | What it does |
 |---|---|---|---|
-| `telemetry.usage` | boolean | `true` (on) | Content-free usage and reliability data. The opt-out tier. |
+| `telemetry.usage` | boolean | `true` (on) | Content-free usage and reliability data. The opt-out tier. Also covers the events the Editmamei Desktop app sends about its own use; see [The Editmamei Desktop app](#the-editmamei-desktop-app). |
 | `telemetry.features` | boolean | `true` (on) for a new install | The names of editing features and tool options used: values a tool's schema declares, and script operations from a [published list](feature-names.md), with no install ID. Only sent while `telemetry.usage` is on. On an install from before this setting existed, it is absent, which means off, until you answer. |
 | `telemetry.diagnostics` | boolean | `false` (off) | Extra sanitized error detail for bug-hunting. The opt-in tier. |
 | `telemetry.install_id` | string | random | A random ID, minted once, so installs can be counted without knowing who you are. It is not derived from anything about you, but it is stable, so it is still personal data and you have rights over it — see [Your rights, and the legal basis](#your-rights-and-the-legal-basis). **Read-only**: you can see it, but it isn't something you set. |
@@ -600,6 +600,225 @@ exists, and downloads the signed, encrypted module if so. That request carries y
 activation ID (in request headers) and a fixed user-agent string that is the same for every install, and no document
 data. It is not governed by the `update_check` setting. Your photos stay on your machine, exactly as
 with the rest of Editmamei.
+
+---
+
+## The Editmamei Desktop app
+
+Editmamei Desktop is a separate app that bundles the engine and adds its own screens and chat. The
+app sends a few usage events of its own, **in addition to** the ones above. They start when you
+install the app, they fall under **Usage statistics** (`telemetry.usage`), and turning that setting
+off stops them: Settings, then General, in the app, or the command above. They come only from the
+app, so an install that uses the engine without the app never sends them. They use the same random
+install ID as the engine's events.
+
+**Why this is not a change of scope.** The rule under "When a setting's scope changes" asks existing
+installs before a setting widens. The app has no existing users to ask, and these events come only from the
+app, which a person chooses to install after this section is public. That is the same reason a new
+install isn't asked. They are covered by Usage statistics, and Usage statistics turns them off.
+
+The app is the only thing that sends them, directly from the app, and only while the setting is on:
+it reads `~/.editmamei/settings.json` before it records anything and before every send. With the
+setting off it records nothing and deletes anything it had queued. Without an install ID (the
+engine creates it) it sends nothing. Development builds of the app send nothing.
+
+Every value below is a number, a yes or no, or a word from a fixed list. The one open-ended value,
+a model's name, follows the rule further down.
+
+### App start: once per launch
+
+Sent once the editing engine's start has an outcome (it worked, failed, or took too long).
+
+```json
+{
+  "v": 2,
+  "type": "app_start",
+  "install_id": "9f3c…",
+  "ts_bucket": "2026-12-02",
+  "app_version": "0.10.0",
+  "platform": "win32",
+  "arch": "x64",
+  "engine": "ready",
+  "engine_time": "lt5s",
+  "update": "none",
+  "photoshop": true,
+  "gimp": false,
+  "first_run": false,
+  "models_anthropic": 1,
+  "models_openai": 0,
+  "models_gemini": 0,
+  "models_openrouter": 0,
+  "models_ollama": 1,
+  "models_other": 0,
+  "chat_kind": "ollama",
+  "app_claude_desktop": true,
+  "app_claude_code": false,
+  "app_cursor": false,
+  "app_codex": false,
+  "license": false,
+  "approvals": "all"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `v`, `type`, `install_id`, `ts_bucket` | As above: schema version `2`, `"app_start"`, your random install ID, and the **day** only. |
+| `app_version` | The app's own version. |
+| `platform`, `arch` | Operating system (`win32`, `darwin`, `linux`) and CPU bucket (`x64`, `arm64`, `other`). |
+| `engine` | How the engine's start ended: `ready`, `failed` or `timed_out`. |
+| `engine_time` | Only when `engine` is `ready`: how long the start took, as a bucket (`lt2s`, `lt5s`, `lt15s`, `lt60s`, `gte60s`). |
+| `update` | Since the last launch: `none`, `installed` (the app was updated) or `failed` (an update did not install). |
+| `photoshop`, `gimp` | Whether the app found each editor on this computer. |
+| `first_run` | Whether this is the first launch. |
+| `models_anthropic`, `models_openai`, `models_gemini`, `models_openrouter`, `models_ollama`, `models_other` | How many AI models you have added in the app for each provider kind, 0 to 50. A saved provider counts under `openai`, `gemini` or `openrouter` only when its address is that provider's own; any other provider counts as `other`. The address is never sent. |
+| `chat_kind` | The provider kind the chat is set to, one of those six, or `none`. |
+| `app_claude_desktop`, `app_claude_code`, `app_cursor`, `app_codex` | Whether each AI app has been switched to use the app's engine. |
+| `license` | Whether a Pro license key has been entered. Never the key. |
+| `approvals` | The chat's approval setting: `all` or `risky`. |
+
+The same launch also adds one count each for `engine`, `engine_time` and `update` to the daily
+counts described under "App counts", with no install ID.
+
+### App session: when the app closes, or at midnight for an app left open
+
+```json
+{
+  "v": 2,
+  "type": "app_session",
+  "install_id": "9f3c…",
+  "ts_bucket": "2026-12-02",
+  "app_version": "0.10.0",
+  "platform": "win32",
+  "open_s": 1840,
+  "screen_home": 1,
+  "screen_chat": 2,
+  "screen_mindsets": 0,
+  "screen_connect": 0,
+  "screen_settings": 1,
+  "chat_runs": 3,
+  "chat_steps": 14,
+  "chat_tool_calls": 9,
+  "runs_plan": 1,
+  "runs_edit": 2,
+  "go_ahead": 1,
+  "end_done": 2,
+  "end_user_stopped": 1,
+  "end_step_limit": 0,
+  "end_stuck": 0,
+  "end_error": 0,
+  "provider_errors": 0,
+  "panels_shown": 1,
+  "engine_exits": 0
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `v`, `type`, `install_id`, `ts_bucket`, `app_version`, `platform` | As above. |
+| `open_s` | Seconds the app was open, up to a day. A session that crosses midnight is closed and a new one starts. |
+| `screen_home`, `screen_chat`, `screen_mindsets`, `screen_connect`, `screen_settings` | How many times each of the app's five screens was opened. Nothing about what was on them. |
+| `chat_runs` | How many times you sent something to the chat. |
+| `chat_steps`, `chat_tool_calls` | How many model replies and editing-tool calls those runs made. A count, never which tools or with what. |
+| `runs_plan`, `runs_edit` | Runs in Plan mode and in Edit mode. |
+| `go_ahead` | Times you pressed "Go ahead" after a plan. |
+| `end_done`, `end_user_stopped`, `end_step_limit`, `end_stuck`, `end_error` | How runs ended: the assistant answered, you stopped it, it reached its step limit, it asked for the same step three times in a row, or the model returned an error. |
+| `provider_errors` | How many model errors there were (the kinds are under "App counts"). |
+| `panels_shown` | How many editing panels the chat showed. |
+| `engine_exits` | Times the engine stopped while the app was open. |
+
+Each is a whole number from 0 to 100,000. The counters are saved to a small file on your computer
+as they change, so an app that is force-quit or crashes sends them at its next launch.
+
+### App uninstall: once, from the Windows uninstaller
+
+```json
+{
+  "v": 2,
+  "type": "app_uninstall",
+  "install_id": "9f3c…",
+  "ts_bucket": "2026-12-02",
+  "app_version": "0.10.0",
+  "platform": "win32"
+}
+```
+
+Only the fields above, nothing else. The Windows uninstaller starts the app for a moment to send it,
+with a three-second limit, after it has restored your AI apps' earlier setup. It is sent only when
+Usage statistics are on, only on a real uninstall (not an update), and if it can't be sent, the
+uninstall carries on as normal.
+
+### App counts: per model and per error kind (no install ID)
+
+```json
+{
+  "v": 2,
+  "type": "app_count",
+  "ts_bucket": "2026-12-02",
+  "app_version": "0.10.0",
+  "platform": "win32",
+  "dim": "model_runs",
+  "kind": "ollama",
+  "key": "qwen3-vl:4b-instruct",
+  "count": 2
+}
+```
+
+This event carries **no install ID**, like the feature names above.
+
+| Field | Meaning |
+|---|---|
+| `dim` | What is counted: `model_runs`, `model_steps`, `model_errors`, `model_added` (a model that was set up, once per launch), `chat_model` (the model the chat was set to at launch), or `provider_error`. |
+| `kind` | The provider kind: `anthropic`, `openai`, `gemini`, `openrouter`, `ollama` or `other`. |
+| `key` | For the model counts, the model's name under the rule below, or `custom`. For `provider_error`, the class of error: `auth`, `rate_limit`, `network`, `refused` or `other`. Never the error's message. |
+| `count` | How many, 1 to 1,000 per event. |
+
+The engine, engine time and update outcomes from "App start" are stored with the same fields:
+`dim` is `engine`, `engine_time` or `update`, `kind` is empty, and `key` is the value.
+
+### Which model names are sent
+
+A model's name is something you typed or picked, so it is treated as text that might be yours.
+
+- **Anthropic, OpenAI, Gemini and OpenRouter:** the provider's own model id, sent only when it is
+  lowercase letters, digits and `. _ : / -`, starts with a letter or digit, and is at most 80
+  characters (for example `claude-sonnet-5-5`). Anything else is sent as `custom`.
+- **Ollama and other providers:** the name is sent only when it is a public model family followed by
+  an optional version and fixed words, for example `llama3.2:3b`, `qwen3-vl:4b-instruct` or
+  `mixtral:8x7b-instruct-q4_k_m`. The families are llama, qwen, gemma, mistral, mixtral, deepseek,
+  phi, granite, codellama, llava, minicpm, olmo, smollm, gpt-oss, nemotron, falcon, starcoder, glm,
+  magistral, devstral, ministral, pixtral, command-r, hermes, dolphin and tinyllama. After the family
+  and an optional version, only these words may follow, each after a hyphen: instruct, it, chat, vl,
+  vision, coder, code, text, base, mini, small, medium, large, nemo, r1, distill, math, moe, thinking.
+  The part after a colon is `latest`, or a size such as `4b`, `0.5b`, `8x7b` or `270m`, optionally
+  followed by those same words, a quantization such as `q4_k_m`, `fp16` or `bf16`, an active size such
+  as `a3b`, or a four-digit release number. A model you named yourself, a model from someone's own
+  repository, or anything with other words in it is sent as `custom`, and its name never leaves your
+  computer.
+
+### What the app never sends
+
+- What you type or what the assistant says: no chat text, prompts or replies.
+- Your API keys, or the addresses of the providers you add.
+- File names, file paths or folder names.
+- Anything from a photo: no image, preview, layer name or edit setting.
+- A custom mindset's name or text.
+- A model name outside the rule above.
+- A precise timestamp: days only.
+
+### Where it is stored, and for how long
+
+The app keeps its counters and any events it has not yet sent in `~/.editmamei/desktop-telemetry.json`
+on your computer. Sending is batched and best-effort: the app sends at launch, once the engine's
+start has an outcome, and when it closes (with a two-second limit). An event that can't be sent
+stays in that file, bounded, until the next launch. Turning Usage statistics off deletes the file.
+
+On the server, app start, session and uninstall events are kept per install: the per-install record
+(first and last launch, app versions, host facts, the latest set-up snapshot) is deleted 24 months
+after the app was last launched, and the per-day counters 24 months after the day they cover, by
+the same nightly job as the engine's per-install counts. App counts carry no install ID and are kept
+24 months, like the feature names above. As with those, a daily row can on a quiet day be matched to
+one install's activity, so they are described as having no ID, never as anonymous. Your rights to
+access and erasure, below, cover the per-install rows too.
 
 ---
 
