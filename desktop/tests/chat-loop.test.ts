@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runTurn, type TurnDeps } from '../src/lib/chat/loop';
-import { FOCUSED_PS, approvalNeed, compactDescription, compactSchema, isChatDenied, lightSchema, selectTools, toToolSpecs } from '../src/lib/chat/tools';
+import { EDITMAMEI_AI_EXTRA_PS, FOCUSED_PS, approvalNeed, compactDescription, compactSchema, isChatDenied, lightSchema, selectTools, toToolSpecs } from '../src/lib/chat/tools';
 import { outcomeFromResult, summarize } from '../src/lib/chat/results';
 import { CancelledError, type ChatMsg, type Provider, type ProviderReply } from '../src/lib/chat/types';
 
@@ -264,6 +264,18 @@ describe('tool selection', () => {
     expect(FOCUSED_PS.length).toBeGreaterThanOrEqual(15);
     expect(FOCUSED_PS.length).toBeLessThanOrEqual(22);
     expect(FOCUSED_PS).not.toContain('ps_execute_script');
+  });
+  it('Editmamei AI also gets the tools a mindset plan calls for; local models keep the short list', () => {
+    const more = [...all, ...EDITMAMEI_AI_EXTRA_PS.map((name) => ({ name, description: '', inputSchema: {} }))];
+    const ai = selectTools(more, 'focused', { editmameiAi: true }).map((t) => t.name);
+    for (const n of [...FOCUSED_PS, ...EDITMAMEI_AI_EXTRA_PS]) expect(ai).toContain(n);
+    expect(ai).not.toContain('ps_execute_script');
+    expect(selectTools(more, 'focused').map((t) => t.name)).toEqual(FOCUSED_PS);
+  });
+  it('the filter light view says what a sharpen call needs', () => {
+    const [spec] = toToolSpecs([{ name: 'ps_filter', description: 'Apply a filter.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
+    expect(spec.description).toContain('ps_select_layer');
+    expect(spec.description).toContain('radius');
   });
   it('falls back to GIMP names when there are no Photoshop tools', () => {
     const g = ['gimp_ping', 'gimp_overview', 'gimp_batch'].map((name) => ({ name, description: '', inputSchema: {} }));

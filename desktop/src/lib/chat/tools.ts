@@ -17,7 +17,6 @@ export const FOCUSED_PS = [
   'ps_get_histogram',
   'ps_export',
   'ps_undo',
-  'ps_redo',
   'ps_add_adjustment_layer',
   'ps_set_layer',
   'ps_select_subject',
@@ -25,6 +24,7 @@ export const FOCUSED_PS = [
   'ps_plan_edit',
   'ps_my_mindset',
   'ps_compose',
+  'ps_select_layer',
   'ps_delete_layer',
   'ps_crop_document',
   'ps_filter',
@@ -87,12 +87,26 @@ export function isLookOnly(tool: Partial<Pick<ToolInfo, 'name' | 'annotations'>>
   return a?.readOnlyHint === true || (!!tool?.name && PLAN_TOOLS.has(tool.name));
 }
 
+/**
+ * What Editmamei AI is offered on top of the focused Photoshop tools: the ones a mindset's plan calls for (selections,
+ * the sky, Camera Raw, retouching). Its model has a long context and caches the tool list, so the extra size is cheap;
+ * local models keep the short list.
+ */
+export const EDITMAMEI_AI_EXTRA_PS = [
+  'ps_select',
+  'ps_modify_selection',
+  'ps_select_sky',
+  'ps_apply_camera_raw',
+  'ps_retouch',
+  'ps_redo'
+];
+
 /** The tools for a mode. Names the engine does not have are skipped, so an older engine still works. */
-export function selectTools(all: ToolInfo[], mode: ToolsMode): ToolInfo[] {
+export function selectTools(all: ToolInfo[], mode: ToolsMode, opts: { editmameiAi?: boolean } = {}): ToolInfo[] {
   const allowed = all.filter((t) => !isChatDenied(t.name));
   if (mode === 'all') return allowed;
   const hasPs = all.some((t) => t.name.startsWith('ps_'));
-  const wanted = new Set(hasPs ? FOCUSED_PS : FOCUSED_GIMP);
+  const wanted = new Set(hasPs ? [...FOCUSED_PS, ...(opts.editmameiAi ? EDITMAMEI_AI_EXTRA_PS : [])] : FOCUSED_GIMP);
   return allowed.filter((t) => wanted.has(t.name));
 }
 
@@ -193,6 +207,8 @@ interface LightView {
   only?: string[];
   /** Enum values kept, by field; the rest are left out. */
   keep?: Record<string, string[]>;
+  /** One sentence added to the shortened description: what a call needs that the cut text may no longer say. */
+  note?: string;
 }
 
 export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
@@ -207,6 +223,7 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
   // The everyday filters (blur, sharpen, noise, high pass) and only the fields they take; the distort, stylize and
   // render families, lens blur and the filter-mask operations stay with the full tool list.
   ps_filter: {
+    note: 'Sharpen and smart_sharpen need amount and radius, and every filter runs on a pixel layer: select one with ps_select_layer first.',
     keep: {
       op: ['apply', 'list', 'remove'],
       type: ['gaussian_blur', 'sharpen', 'smart_sharpen', 'noise', 'reduce_noise', 'high_pass', 'denoise']
@@ -280,9 +297,10 @@ export function toToolSpecs(tools: ToolInfo[], maxDescription: number, maxFieldD
     if (!maxFieldDescription) return { name: t.name, description: compactDescription(t.description, maxDescription), inputSchema: t.inputSchema };
     const view = LOCAL_LIGHT_VIEWS[t.name];
     const schema = view ? lightSchema(t.inputSchema, view) : t.inputSchema;
+    const description = compactDescription(t.description, maxDescription);
     return {
       name: t.name,
-      description: compactDescription(t.description, maxDescription),
+      description: view?.note ? `${description} ${view.note}` : description,
       inputSchema: compactSchema(schema, maxFieldDescription)
     };
   });
