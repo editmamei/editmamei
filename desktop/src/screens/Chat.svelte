@@ -392,6 +392,9 @@
         >
       {/if}
     </div>
+    {#if chat.balanceText}
+      <p class="mt-1 text-[11px] text-brand-light/80" data-testid="chat-balance">{chat.balanceText}</p>
+    {/if}
     <p class="mt-1 text-[11px] text-brand-light/80">
       This conversation stays in memory and is gone when you close the app. {chat.workMode === 'plan'
         ? 'Plan mode: looks and proposes only.'

@@ -9,9 +9,12 @@ import {
   tauriAnthropicIO
 } from './anthropic';
 import {
+  balanceLabel,
   capTools,
+  isEditmameiAiBase,
   isLocalBase,
   openaiProvider,
+  providerBalance,
   providerKeyIsSet,
   providersList,
   tauriOpenAIIO,
@@ -31,19 +34,14 @@ import {
   isChatDenied,
   isLookOnly,
   selectTools,
-  toToolSpecs,
+  toolSpecsForView,
+  toolView,
   type ApprovalNeed,
   type ToolsMode,
   type WorkMode
 } from './tools';
 import type { ChatMsg, Provider, ToolCall } from './types';
 import { bump, chatTarget, countRun, lastReplyError, reportRun, type ModelRef } from '../telemetry';
-
-/** Local models get shorter tool descriptions (their context is small); hosted ones get the full text. */
-const LOCAL_DESCRIPTION_CHARS = 360;
-const HOSTED_DESCRIPTION_CHARS = 1200;
-/** Each field description inside a local model's tool schemas (hosted models get them whole). */
-const LOCAL_FIELD_CHARS = 80;
 
 class ChatStore {
   messages = $state<ChatMsg[]>([]);
@@ -58,6 +56,8 @@ class ChatStore {
   /** The saved OpenAI-compatible providers, and which of them have a key. */
   providers = $state.raw<SavedProvider[]>([]);
   providerKeys = $state.raw<Record<string, boolean>>({});
+  /** The Editmamei AI balance in dollars by provider id; a provider whose balance could not be read has no entry. */
+  balances = $state.raw<Record<string, number>>({});
   vision = $state(false);
   thinking = $state(false);
   supportsTools = $state(true);
@@ -126,6 +126,35 @@ class ChatStore {
   /** The saved provider the chat is set to, when it is set to one. */
   get saved(): SavedProvider | undefined {
     return this.providers.find((p) => p.id === aiSettings.providerId);
+  }
+
+  /** Whether the chat is set to Editmamei AI. */
+  get usingEditmameiAi(): boolean {
+    return aiSettings.provider === 'openai-compatible' && !!this.saved && isEditmameiAiBase(this.saved.base_url);
+  }
+
+  /** The balance line for the chat footer, or '' when it is not known or the chat uses another provider. */
+  get balanceText(): string {
+    const b = this.usingEditmameiAi && this.saved ? this.balances[this.saved.id] : undefined;
+    return b === undefined ? '' : balanceLabel(b);
+  }
+
+  /** Reads the balance of every saved Editmamei AI provider that has a key. A failure leaves nothing to show, never an error. */
+  async refreshBalances(): Promise<void> {
+    const next: Record<string, number> = {};
+    await Promise.all(
+      this.providers
+        .filter((p) => isEditmameiAiBase(p.base_url) && this.providerKeys[p.id])
+        .map(async (p) => {
+          try {
+            const b = await providerBalance(p.id);
+            if (Number.isFinite(b.balance_usd)) next[p.id] = b.balance_usd;
+          } catch {
+            // no balance line
+          }
+        })
+    );
+    this.balances = next;
   }
 
   /** Switches the chat to a saved provider. */
@@ -263,6 +292,7 @@ class ChatStore {
     }
     this.ollamaLoaded = true;
     await this.refreshCapabilities();
+    void this.refreshBalances();
   }
 
   async refreshCapabilities(): Promise<void> {
@@ -401,11 +431,12 @@ class ChatStore {
       const offered = selectTools(engine.tools, this.toolsMode).filter(
         (t) => this.workMode === 'edit' || isLookOnly(t)
       );
-      let tools: ReturnType<typeof toToolSpecs> = [];
-      if (this.warning) tools = [];
-      else if (provider.id === 'openai-compatible') tools = toToolSpecs(capTools(offered), HOSTED_DESCRIPTION_CHARS);
-      else if (hosted) tools = toToolSpecs(offered, HOSTED_DESCRIPTION_CHARS);
-      else tools = toToolSpecs(offered, LOCAL_DESCRIPTION_CHARS, LOCAL_FIELD_CHARS);
+      let tools: ReturnType<typeof toolSpecsForView> = [];
+      if (!this.warning) {
+        const saved = provider.id === 'openai-compatible';
+        const view = toolView(saved ? 'saved' : hosted ? 'hosted' : 'local', this.usingEditmameiAi, aiSettings.editmameiAiLightTools);
+        tools = toolSpecsForView(saved ? capTools(offered) : offered, view);
+      }
       end = await runTurn(
         this.messages,
         {
@@ -439,6 +470,7 @@ class ChatStore {
         ...(end === 'error' ? { errorMessage: lastReplyError(this.messages, from) } : {})
       });
       for (const m of this.queued.splice(0)) this.messages.push(m);
+      if (this.usingEditmameiAi) void this.refreshBalances();
     }
   }
 

@@ -81,6 +81,7 @@ fn main() {
             providers::provider_key_clear,
             providers::provider_key_is_set,
             providers::provider_models,
+            providers::provider_balance,
             providers::openai_chat,
             connect::connect_status,
             connect::connect_link,

@@ -9,7 +9,7 @@
   import AnthropicModelPicker from './AnthropicModelPicker.svelte';
   import { keychainName } from '../guidance';
   import ProviderEditor from './ProviderEditor.svelte';
-  import { PROVIDER_PRESETS, providerRemove } from './openai';
+  import { PROVIDER_PRESETS, balanceLabel, isEditmameiAiBase, providerRemove } from './openai';
   import type { ModelEntry } from './models';
 
   type Mode = 'idle' | 'pick' | 'ollama' | 'anthropic' | 'provider';
@@ -17,6 +17,7 @@
   let area = $state<HTMLElement>();
 
   const KINDS = [
+    { id: 'editmamei-ai', label: 'Editmamei AI', hint: 'Hosted by Editmamei. Paste your key.' },
     { id: 'ollama', label: 'Ollama', hint: 'Runs on this computer' },
     { id: 'anthropic', label: 'Anthropic', hint: 'Your own API key' },
     { id: 'openai', label: 'OpenAI', hint: 'Your own API key' },
@@ -81,7 +82,7 @@
     else if (id === 'other') openEditor({ name: '', base_url: '', model: '', sends_images: true });
     else {
       const p = PROVIDER_PRESETS.find((x) => x.id === id);
-      if (p) openEditor({ name: p.name, base_url: p.baseUrl, model: '', sends_images: true });
+      if (p) openEditor({ name: p.name, base_url: p.baseUrl, model: p.model ?? '', sends_images: p.sendsImages ?? true });
     }
   }
 
@@ -207,6 +208,9 @@
               <div class="text-sm font-semibold">{e.name}</div>
               <div class="truncate text-xs text-brand-light">{e.model || 'No model chosen'}</div>
               <div class="mt-0.5 text-xs {e.ok ? 'font-semibold text-brand' : 'text-terracotta-ink'}" data-testid="ai-model-status">{e.status}</div>
+              {#if e.id && chat.balances[e.id] !== undefined}
+                <div class="mt-0.5 text-xs text-brand-light" data-testid="ai-model-balance">{balanceLabel(chat.balances[e.id])}</div>
+              {/if}
             </div>
             <button type="button" onclick={() => edit(e)} data-testid="ai-model-edit" class={smallButton}>Edit</button>
             <button type="button" onclick={() => void removeModel(e)} disabled={busy} data-testid="ai-model-remove" class={smallButton}>Remove</button>
@@ -235,7 +239,10 @@
           <div class="text-sm font-semibold">Choose where the model comes from</div>
           <div class="mt-3 grid gap-2 sm:grid-cols-2">
             {#each KINDS as k (k.id)}
-              {@const added = (k.id === 'ollama' && aiSettings.ollamaAdded) || (k.id === 'anthropic' && chat.keySet)}
+              {@const added =
+                (k.id === 'ollama' && aiSettings.ollamaAdded) ||
+                (k.id === 'anthropic' && chat.keySet) ||
+                (k.id === 'editmamei-ai' && chat.providers.some((p) => isEditmameiAiBase(p.base_url)))}
               <button
                 type="button"
                 disabled={added}

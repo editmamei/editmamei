@@ -33,6 +33,7 @@ const APP_COMMANDS: &[&str] = &[
     "provider_key_clear",
     "provider_key_is_set",
     "provider_models",
+    "provider_balance",
     "openai_chat",
     "connect_status",
     "connect_link",
