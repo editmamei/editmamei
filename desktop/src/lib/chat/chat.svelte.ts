@@ -1,4 +1,4 @@
-// The chat's state: one in-memory conversation (never written to disk), the provider status and the turn runner.
+// The chat's state: the conversation, the provider status and the turn runner. A finished conversation is saved on this computer (history.ts).
 import { errorText } from '../errors';
 import { engine } from '../engine.svelte';
 import { RECOMMENDED_MODEL } from '../guidance';
@@ -43,6 +43,8 @@ import {
   type ToolsMode,
   type WorkMode
 } from './tools';
+import { HistoryKeeper, restoreChat } from './history';
+import { chatLoad, chatSave, historyPrefs } from './history.svelte';
 import type { ChatMsg, Provider, ToolCall } from './types';
 import { bump, chatTarget, countRun, lastReplyError, reportRun, type ModelRef } from '../telemetry';
 
@@ -80,6 +82,22 @@ class ChatStore {
   private budget: ContextBudget | null = null;
   /** Panels shown by the run in progress (for the usage counts). */
   private runPanels = 0;
+  /** One quiet line when the last save failed; '' otherwise. */
+  historyError = $state('');
+  /** Counts saves, so the list of saved chats knows to read again. */
+  savedTick = $state(0);
+  /** Saves the conversation on this computer after each finished turn. */
+  private history = new HistoryKeeper({
+    save: chatSave,
+    messages: () => this.messages,
+    busy: () => this.busy,
+    enabled: () => historyPrefs.keep,
+    onSaved: () => {
+      this.historyError = '';
+      this.savedTick++;
+    },
+    onError: (m) => (this.historyError = m)
+  });
   /** Which calls ask the user, and what "Allow for this chat" covers. */
   private policy = new ApprovalPolicy(
     (name) => engine.tools.find((t) => t.name === name),
@@ -502,6 +520,7 @@ ${workDirLine(workDir)}` : ''),
         ...(end === 'error' ? { errorMessage: lastReplyError(this.messages, from) } : {})
       });
       for (const m of this.queued.splice(0)) this.messages.push(m);
+      this.history.turnEnded();
       if (this.usingEditmameiAi) void this.refreshBalances();
     }
   }
@@ -560,7 +579,30 @@ ${workDirLine(workDir)}` : ''),
     for (const a of this.panelPending.values()) a.abort();
   }
 
+  /** The saved chat this conversation is, or null. */
+  get savedId(): string | null {
+    return this.history.id;
+  }
+
+  /** Replaces the conversation with a saved chat and continues from there (the provider and model stay as they are). */
+  async openSaved(id: string): Promise<void> {
+    if (this.busy) throw new Error('Wait for the reply to finish, or stop it, before opening another chat.');
+    const messages = restoreChat(await chatLoad(id));
+    if (!messages.length) throw new Error('That chat is empty.');
+    if (this.busy) return;
+    this.clear();
+    this.messages = messages;
+    this.history.adopt(id);
+  }
+
+  /** The saved copy of this conversation was deleted (or every saved chat was): it is not saved again until a new or opened chat. */
+  detachHistory(deletedId?: string): void {
+    if (deletedId === undefined || deletedId === this.history.id) this.history.detach();
+  }
+
   clear(): void {
+    this.history.reset();
+    this.historyError = '';
     this.stop();
     this.queued = [];
     this.panelContext = null;

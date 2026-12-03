@@ -50,6 +50,11 @@ const APP_COMMANDS: &[&str] = &[
     "telemetry_launch",
     "telemetry_bump",
     "telemetry_screen",
+    "chats_list",
+    "chat_load",
+    "chat_save",
+    "chat_delete",
+    "chats_delete_all",
     "update_check",
     "update_install",
 ];

@@ -81,6 +81,20 @@ fn the_main_window_has_the_provider_commands() {
     }
 }
 
+#[test]
+fn the_main_window_has_the_saved_chat_commands() {
+    let granted = permissions(&load("default.json"));
+    for p in [
+        "allow-chats-list",
+        "allow-chat-load",
+        "allow-chat-save",
+        "allow-chat-delete",
+        "allow-chats-delete-all",
+    ] {
+        assert!(granted.contains(p), "main window lacks {p}");
+    }
+}
+
 /// The command names in `build.rs`'s APP_COMMANDS list.
 fn app_commands() -> HashSet<String> {
     let src = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("build.rs"))

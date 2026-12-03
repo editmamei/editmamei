@@ -7,6 +7,22 @@
     type SettingsFile
   } from '../cli';
   import { openPrivacyPage } from '../telemetry';
+  import { chat } from '../chat/chat.svelte';
+  import { chatsDeleteAll, historyPrefs, setKeepHistory } from '../chat/history.svelte';
+
+  let confirmDelete = $state(false);
+  let historyMsg = $state('');
+
+  async function deleteAllChats() {
+    try {
+      await chatsDeleteAll();
+      chat.detachHistory();
+      historyMsg = 'Saved chats deleted.';
+    } catch (e) {
+      historyMsg = errorText(e);
+    }
+    confirmDelete = false;
+  }
 
   let settings = $state<SettingsFile | null>(null);
   let error = $state('');
@@ -140,4 +156,43 @@
   {:else}
     <p class="px-5 py-4 text-sm text-brand-light">Loading...</p>
   {/if}
+</section>
+
+<section class="mt-6 rounded-xl border border-prompt-border bg-prompt" data-testid="settings-chat-history">
+  <div class="flex items-center justify-between gap-4 border-b border-prompt-border px-5 py-4">
+    <div>
+      <div class="text-sm font-semibold">Keep chat history on this computer</div>
+      <div class="text-xs text-brand-light">
+        Chats are saved only on this computer. Turning this off stops saving new chats. Chats already saved stay until you delete them.
+      </div>
+    </div>
+    <button
+      type="button"
+      role="switch"
+      aria-label="Keep chat history on this computer"
+      aria-checked={historyPrefs.keep}
+      data-testid="keep-history"
+      onclick={() => setKeepHistory(!historyPrefs.keep)}
+      class="relative h-6 w-11 shrink-0 rounded-full transition-colors {historyPrefs.keep ? 'bg-brand' : 'bg-prompt-border'}"
+    >
+      <span class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform {historyPrefs.keep ? 'translate-x-5' : ''}"></span>
+    </button>
+  </div>
+  <div class="flex items-center justify-between gap-4 px-5 py-4">
+    <div class="text-xs text-brand-light" data-testid="history-message">{historyMsg}</div>
+    {#if confirmDelete}
+      <div class="flex shrink-0 items-center gap-2 text-xs">
+        <span class="text-brand-light">Delete every saved chat?</span>
+        <button type="button" onclick={() => void deleteAllChats()} data-testid="delete-chats-confirm" class="rounded-lg bg-terracotta-ink px-3 py-1.5 font-semibold text-white hover:brightness-95">Delete</button>
+        <button type="button" onclick={() => (confirmDelete = false)} class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 font-semibold hover:bg-sage">Cancel</button>
+      </div>
+    {:else}
+      <button
+        type="button"
+        onclick={() => ((confirmDelete = true), (historyMsg = ''))}
+        data-testid="delete-chats"
+        class="shrink-0 rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage">Delete all saved chats</button
+      >
+    {/if}
+  </div>
 </section>

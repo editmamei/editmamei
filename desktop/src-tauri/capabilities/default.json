@@ -54,6 +54,11 @@
     "allow-telemetry-launch",
     "allow-telemetry-bump",
     "allow-telemetry-screen",
+    "allow-chats-list",
+    "allow-chat-load",
+    "allow-chat-save",
+    "allow-chat-delete",
+    "allow-chats-delete-all",
     "allow-update-check",
     "allow-update-install"
   ]

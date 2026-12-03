@@ -61,6 +61,8 @@ export type ChatMsg =
       /** Set when the call needed the user's yes; the loop does not run the tool until it is 'allowed'. */
       approval?: { state: 'asking' | 'allowed' | 'denied'; destructive: boolean; everyTime?: boolean };
       panel?: PanelRef;
+      /** Set on a reopened saved chat: the panel is kept as data but never shown or run again. */
+      panelClosed?: boolean;
     }
   /** A line shown in the conversation that the model never sees (step cap reached, stopped). */
   | { role: 'notice'; text: string };

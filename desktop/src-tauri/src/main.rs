@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod chats;
 mod cli;
 mod connect;
 mod engine;
@@ -98,6 +99,11 @@ fn main() {
             telemetry::telemetry_launch,
             telemetry::telemetry_bump,
             telemetry::telemetry_screen,
+            chats::chats_list,
+            chats::chat_load,
+            chats::chat_save,
+            chats::chat_delete,
+            chats::chats_delete_all,
             updater::update_check,
             updater::update_install
         ])
