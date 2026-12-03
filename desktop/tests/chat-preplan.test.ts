@@ -62,9 +62,23 @@ describe('app-side mindset planning', () => {
 
   it('falls back to the Family Photographer when find names nobody', async () => {
     const e = engine({ find: { content: text('none'), structuredContent: { suggestions: [] } }, plan: { content: text('P') } });
-    const out = await planWithMindset({ request: 'edit it' }, 'gimp_plan_edit', e.call);
-    expect(e.calls[1]).toEqual({ name: 'gimp_plan_edit', args: { op: 'plan', mindset: 'family_photographer' } });
+    const out = await planWithMindset({ request: 'edit it', image: 7 }, 'gimp_plan_edit', e.call);
+    expect(e.calls[1]).toEqual({ name: 'gimp_plan_edit', args: { op: 'plan', mindset: 'family_photographer', image: 7 } });
     expect(out.text).toContain('The Family Photographer');
+  });
+
+  it('in GIMP, asks for the image before running anything; Photoshop never sends one', async () => {
+    const e1 = engine({ find: FOUND, plan: { content: text('P') } });
+    const out1 = await planWithMindset({ request: 'edit it' }, 'gimp_plan_edit', e1.call);
+    expect(out1).toMatchObject({ isError: true });
+    expect(out1.text).toContain('"image" is needed in GIMP');
+    expect(e1.calls).toHaveLength(0);
+    for (const bad of [0, -1, 1.5, '3']) {
+      expect((await planWithMindset({ request: 'x', image: bad }, 'gimp_plan_edit', engine({}).call)).isError).toBe(true);
+    }
+    const e2 = engine({ find: FOUND, plan: { content: text('P') } });
+    await planWithMindset({ request: 'edit it', image: 7 }, 'ps_plan_edit', e2.call);
+    expect(e2.calls[1]!.args).not.toHaveProperty('image');
   });
 
   it('passes errors through and asks for the words when they are missing', async () => {
@@ -95,8 +109,12 @@ describe('app-side mindset planning', () => {
   });
 
   it('finds the planner by editor, offers a plain tool the chat allows, and hides the op-based ones', () => {
-    expect(plannerOf((n) => n === 'ps_plan_edit')).toBe('ps_plan_edit');
-    expect(plannerOf((n) => n === 'gimp_plan_edit')).toBe('gimp_plan_edit');
+    const has = (...names: string[]) => (n: string) => names.includes(n);
+    expect(plannerOf(has('ps_ping', 'ps_plan_edit', 'gimp_plan_edit'))).toBe('ps_plan_edit');
+    expect(plannerOf(has('gimp_ping', 'gimp_plan_edit'))).toBe('gimp_plan_edit');
+    // A GIMP-only engine still registers a few ps_ tools, even a Photoshop planner: GIMP's is the one.
+    expect(plannerOf(has('ps_list_capabilities', 'ps_plan_edit', 'gimp_plan_edit'))).toBe('gimp_plan_edit');
+    expect(plannerOf(has('ps_ping'))).toBeNull();
     expect(plannerOf(() => false)).toBeNull();
     expect(MINDSET_TOOL_SPEC.name).toBe(MINDSET_TOOL);
     expect(isChatDenied(MINDSET_TOOL)).toBe(false);

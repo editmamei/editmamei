@@ -11,11 +11,13 @@ export const HIDDEN_FOR_APP_PLANNING = new Set(['ps_plan_edit', 'ps_my_mindset',
 
 const DEFAULT_MINDSET = { mindset: 'family_photographer', name: 'The Family Photographer' };
 
-/** The engine's planning tool, or null when it has none (no Pro module). */
+/**
+ * The planning tool of the editor the engine drives, or null when it has none (no Pro module). Photoshop only when
+ * ps_ping is there, the rule the tool lists use: a GIMP-only engine can still register a few ps_ tools.
+ */
 export function plannerOf(has: (name: string) => boolean): string | null {
-  if (has('ps_plan_edit')) return 'ps_plan_edit';
-  if (has('gimp_plan_edit')) return 'gimp_plan_edit';
-  return null;
+  if (has('ps_ping')) return has('ps_plan_edit') ? 'ps_plan_edit' : null;
+  return has('gimp_plan_edit') ? 'gimp_plan_edit' : null;
 }
 
 export const MINDSET_TOOL_SPEC: ToolSpec = {
@@ -33,6 +35,11 @@ export const MINDSET_TOOL_SPEC: ToolSpec = {
         type: 'array',
         items: { type: 'string' },
         description: 'Optional: what you see in the photo, a few words each.'
+      },
+      image: {
+        type: 'integer',
+        description:
+          'GIMP only, and needed there: the image id, as gimp_overview or the open result shows it. Photoshop plans the active document.'
       }
     },
     required: ['request']
@@ -73,6 +80,16 @@ export async function planWithMindset(args: Record<string, unknown>, planner: st
   if (!request) {
     return { text: '"request" is needed: the user\'s own words about the edit.', images: [], isError: true };
   }
+  // GIMP has no active image: the plan needs the one to edit, checked before anything runs.
+  const gimp = planner.startsWith('gimp_');
+  const image = Number.isInteger(args.image) && (args.image as number) > 0 ? (args.image as number) : undefined;
+  if (gimp && image === undefined) {
+    return {
+      text: '"image" is needed in GIMP: the id of the image to plan, as gimp_overview or the open result shows it.',
+      images: [],
+      isError: true
+    };
+  }
   const findArgs: Record<string, unknown> = { op: 'find', request, count: 2 };
   if (Array.isArray(args.sees)) {
     const sees = args.sees.flatMap((v) => (str(v) ? [str(v)!.slice(0, 40)] : [])).slice(0, 6);
@@ -83,6 +100,7 @@ export async function planWithMindset(args: Record<string, unknown>, planner: st
   const pick = firstSuggestion(found.structuredContent) ?? DEFAULT_MINDSET;
 
   const planArgs: Record<string, unknown> = { op: 'plan', mindset: pick.mindset };
+  if (gimp) planArgs.image = image;
   if ('style' in pick && pick.style) planArgs.style = pick.style;
   if ('job' in pick && pick.job) planArgs.job = pick.job;
   const raw = await call(planner, planArgs);
