@@ -115,6 +115,8 @@
   !insertmacro EDITMAMEI_IF_REAL_UNINSTALL
     RMDir /r "$INSTDIR\engine"
     RMDir /r "$INSTDIR\engine-new"
+    ; Holds only the bundled mindset previews, including any an older version shipped.
+    RMDir /r "$INSTDIR\teasers"
     Delete "$INSTDIR\editmamei-engine.exe.old*"
     Delete "$INSTDIR\editmamei-render.exe.old*"
     RMDir "$INSTDIR"
