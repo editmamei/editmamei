@@ -443,7 +443,8 @@ pub fn build_chat_request(p: &Provider, key: Option<&str>, body: &Value) -> Resu
     })
 }
 
-/// Editmamei AI's own wording for the answers the person can act on: no balance left, or a key it does not know.
+/// Editmamei AI's own wording for the answers the person can act on, each saying what to do next. The statistics read
+/// the class from the words ("rate limit", "status 503"), so those stay in.
 fn editmamei_ai_failure(res: &Res) -> Option<String> {
     let v = serde_json::from_str::<Value>(&res.body).ok();
     let field = |k: &str| {
@@ -457,13 +458,42 @@ fn editmamei_ai_failure(res: &Res) -> Option<String> {
         || field("type") == "insufficient_balance"
         || field("code") == "insufficient_balance"
     {
-        return Some("Out of Editmamei AI balance.".into());
+        return Some("Out of Editmamei AI balance. Ask Editmamei for a top-up.".into());
     }
     if res.status == 401 {
         return Some("The Editmamei AI key isn't valid.".into());
     }
-    None
+    match (res.status, field("code").as_str()) {
+        (503, "service_disabled") => Some("Editmamei AI is paused for now (status 503). Try again later.".into()),
+        (503, _) => Some(
+            "Editmamei AI is busy right now (status 503). Try again in a minute.".into(),
+        ),
+        (429, _) => Some(
+            "Editmamei AI's rate limit was reached: too many requests at once. Wait a moment, then try again."
+                .into(),
+        ),
+        (400, "invalid_image") => Some(
+            "Editmamei AI couldn't use the photo preview it was sent. Try again with a new preview.".into(),
+        ),
+        _ => None,
+    }
 }
+
+/// Editmamei AI's answer when every model it runs was at capacity: worth one more try after a short wait.
+fn editmamei_ai_busy(res: &Res) -> bool {
+    res.status == 503
+        && serde_json::from_str::<Value>(&res.body)
+            .ok()
+            .and_then(|v| {
+                v.pointer("/error/code")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .is_some_and(|c| c == "upstream_unavailable")
+}
+
+/// The wait before that one retry.
+const EDITMAMEI_AI_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The error text for a non-200 answer from provider `p`.
 fn failure_for(p: &Provider, key: Option<&str>, res: &Res) -> String {
@@ -513,11 +543,28 @@ async fn chat_call<T: Http>(
     key: Option<&str>,
     body: &Value,
 ) -> Result<Value, String> {
-    let req = build_chat_request(p, key, body)?;
-    let res = t
-        .send(req)
-        .await
-        .map_err(|e| format!("{}: {}", p.name, scrub(&e, key)))?;
+    chat_call_after(t, p, key, body, EDITMAMEI_AI_RETRY).await
+}
+
+/// `chat_call` with the wait before Editmamei AI's one retry as a parameter (tests pass zero).
+async fn chat_call_after<T: Http>(
+    t: &T,
+    p: &Provider,
+    key: Option<&str>,
+    body: &Value,
+    retry_after: std::time::Duration,
+) -> Result<Value, String> {
+    let send = || async {
+        let req = build_chat_request(p, key, body)?;
+        t.send(req)
+            .await
+            .map_err(|e| format!("{}: {}", p.name, scrub(&e, key)))
+    };
+    let mut res = send().await?;
+    if is_editmamei_ai(&p.base_url) && editmamei_ai_busy(&res) {
+        tokio::time::sleep(retry_after).await;
+        res = send().await?;
+    }
     if res.status != 200 {
         return Err(failure_for(p, key, &res));
     }
@@ -1101,34 +1148,122 @@ lines"
     fn editmamei_ai_failures_read_plainly() {
         let p = prov(EDITMAMEI_AI_BASE);
         let body = json!({ "model": "m", "messages": [] });
+        let out = "Out of Editmamei AI balance. Ask Editmamei for a top-up.";
+        let busy = "Editmamei AI is busy right now (status 503). Try again in a minute.";
         let cases = [
             (
                 402,
                 json!({ "error": { "message": "x", "type": "x", "code": "insufficient_balance" } }),
-                "Out of Editmamei AI balance.",
+                out,
             ),
-            (402, json!("not json"), "Out of Editmamei AI balance."),
+            (402, json!("not json"), out),
             (
                 400,
                 json!({ "error": { "type": "insufficient_balance" } }),
-                "Out of Editmamei AI balance.",
+                out,
             ),
             (
                 401,
                 json!({ "error": { "code": "invalid_key", "message": "no" } }),
                 "The Editmamei AI key isn't valid.",
             ),
+            (
+                503,
+                json!({ "error": { "code": "upstream_unavailable" } }),
+                busy,
+            ),
+            (503, json!("not json"), busy),
+            (
+                503,
+                json!({ "error": { "code": "service_disabled" } }),
+                "Editmamei AI is paused for now (status 503). Try again later.",
+            ),
+            (
+                429,
+                json!({ "error": { "code": "rate_limited" } }),
+                "Editmamei AI's rate limit was reached: too many requests at once. Wait a moment, then try again.",
+            ),
+            (
+                400,
+                json!({ "error": { "code": "invalid_image" } }),
+                "Editmamei AI couldn't use the photo preview it was sent. Try again with a new preview.",
+            ),
         ];
         for (status, b, want) in cases {
-            let e = block_on(chat_call(&mock(status, b), &p, Some("emai_k"), &body)).unwrap_err();
+            let e = block_on(chat_call_after(
+                &mock(status, b),
+                &p,
+                Some("emai_k"),
+                &body,
+                std::time::Duration::ZERO,
+            ))
+            .unwrap_err();
             assert_eq!(e, want);
         }
-        // Other statuses and other providers keep the generic wording.
-        let e = block_on(chat_call(&mock(429, json!({})), &p, Some("emai_k"), &body)).unwrap_err();
-        assert!(e.contains("rate limit"), "{e}");
+        // Other answers and other providers keep the generic wording.
+        let e = block_on(chat_call(
+            &mock(400, json!({ "error": { "message": "bad" } })),
+            &p,
+            Some("emai_k"),
+            &body,
+        ))
+        .unwrap_err();
+        assert!(e.contains("status 400"), "{e}");
         let other = prov("https://api.acme.example/v1");
         let e = block_on(chat_call(&mock(402, json!({})), &other, Some("k"), &body)).unwrap_err();
         assert_eq!(e, "Acme answered with status 402.");
+    }
+
+    /// Answers with each reply in turn, the last one again once they run out.
+    struct Seq {
+        replies: Vec<(u16, Value)>,
+        n: Mutex<usize>,
+    }
+    impl Http for Seq {
+        async fn send(&self, _: Req) -> Result<Res, String> {
+            let mut n = self.n.lock().unwrap();
+            let (status, body) = self.replies[(*n).min(self.replies.len() - 1)].clone();
+            *n += 1;
+            Ok(Res {
+                status,
+                body: body.to_string(),
+            })
+        }
+    }
+
+    #[test]
+    fn a_busy_editmamei_ai_is_tried_once_more_and_nothing_else_is() {
+        let body = json!({ "model": "m", "messages": [] });
+        let busy = (503, json!({ "error": { "code": "upstream_unavailable" } }));
+        let ok = (200, json!({ "choices": [] }));
+        let zero = std::time::Duration::ZERO;
+        let run = |p: &Provider, replies: Vec<(u16, Value)>| {
+            let t = Seq {
+                replies,
+                n: Mutex::new(0),
+            };
+            let r = block_on(chat_call_after(&t, p, Some("k"), &body, zero));
+            (r, *t.n.lock().unwrap())
+        };
+        let ai = prov(EDITMAMEI_AI_BASE);
+        let (r, n) = run(&ai, vec![busy.clone(), ok.clone()]);
+        assert!(r.is_ok() && n == 2);
+        // Only once: still busy after the retry is an error.
+        let (r, n) = run(&ai, vec![busy.clone()]);
+        assert!(r.is_err() && n == 2);
+        // The kill switch, other errors and other providers are not retried.
+        let (r, n) = run(
+            &ai,
+            vec![
+                (503, json!({ "error": { "code": "service_disabled" } })),
+                ok.clone(),
+            ],
+        );
+        assert!(r.is_err() && n == 1);
+        let (r, n) = run(&ai, vec![(402, json!({})), ok.clone()]);
+        assert!(r.is_err() && n == 1);
+        let (r, n) = run(&prov("https://api.acme.example/v1"), vec![busy, ok]);
+        assert!(r.is_err() && n == 1);
     }
 
     #[test]

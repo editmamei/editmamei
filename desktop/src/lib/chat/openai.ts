@@ -288,5 +288,13 @@ export interface ProviderBalance {
 }
 export const providerBalance = (id: string) => invoke<ProviderBalance>('provider_balance', { id });
 
-/** "Editmamei AI balance: $2.61". */
-export const balanceLabel = (usd: number): string => `Editmamei AI balance: $${Math.max(usd, 0).toFixed(2)}`;
+/** Below this the footer says the balance is running low (a few edits left). */
+export const LOW_BALANCE_USD = 0.25;
+
+/** "Editmamei AI balance: $2.61", with a top-up hint once it runs low or out. */
+export const balanceLabel = (usd: number): string => {
+  const left = Math.max(usd, 0);
+  const label = `Editmamei AI balance: $${left.toFixed(2)}`;
+  if (left <= 0) return `${label}. Ask Editmamei for a top-up.`;
+  return left < LOW_BALANCE_USD ? `${label}, running low. Ask Editmamei for a top-up.` : label;
+};

@@ -48,7 +48,9 @@ describe('tool view', () => {
 describe('balance label', () => {
   it('shows dollars with cents', () => {
     expect(balanceLabel(2.6081)).toBe('Editmamei AI balance: $2.61');
-    expect(balanceLabel(0)).toBe('Editmamei AI balance: $0.00');
-    expect(balanceLabel(-0.2)).toBe('Editmamei AI balance: $0.00');
+    expect(balanceLabel(0.25)).toBe('Editmamei AI balance: $0.25');
+    expect(balanceLabel(0.18)).toBe('Editmamei AI balance: $0.18, running low. Ask Editmamei for a top-up.');
+    expect(balanceLabel(0)).toBe('Editmamei AI balance: $0.00. Ask Editmamei for a top-up.');
+    expect(balanceLabel(-0.2)).toBe('Editmamei AI balance: $0.00. Ask Editmamei for a top-up.');
   });
 });
