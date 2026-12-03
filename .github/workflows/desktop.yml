@@ -226,8 +226,9 @@ jobs:
           version=$(node -p "require('../../../../../package.json').version")
           archive="Editmamei-Desktop_${version}_${{ matrix.arch }}.app.tar.gz"
           COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$archive" "Editmamei Desktop.app"
-          if tar -tzf "$archive" | grep -q -e '/\._' -e '^\._'; then echo "AppleDouble entries in $archive"; exit 1; fi
-          if tar -tzf "$archive" | grep -v -q '^Editmamei Desktop\.app/'; then echo "an entry outside the .app in $archive"; exit 1; fi
+          list=$(tar -tzf "$archive")
+          if grep -q -e '/\._' -e '^\._' <<< "$list"; then echo "AppleDouble entries in $archive"; exit 1; fi
+          if grep -v -q '^Editmamei Desktop\.app/' <<< "$list"; then echo "an entry outside the .app in $archive"; exit 1; fi
 
       - name: upload the installer
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
