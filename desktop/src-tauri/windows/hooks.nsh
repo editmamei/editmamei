@@ -61,8 +61,9 @@
 !macroend
 
 ; Moves engine-new\ to a new folder under engine\: engine\<version>, or engine\<prefix>.<n> when that is taken.
-; Leaves the chosen name in $R0, or "" when the move failed.
-!macro EDITMAMEI_MOVE_STAGED_ENGINE PREFIX
+; Leaves the chosen name in $R0, or "" when it failed. With COPY=1 a move that keeps failing becomes a copy, and the
+; engine-new\ left behind is moved aside by the next install.
+!macro EDITMAMEI_MOVE_STAGED_ENGINE PREFIX COPY
   CreateDirectory "$INSTDIR\engine"
   StrCpy $R0 "${PREFIX}"
   StrCpy $R1 0
@@ -80,7 +81,18 @@
     ${EndIf}
     IntOp $R2 $R2 + 1
     ${If} $R2 >= 10
-      StrCpy $R0 ""
+      ${If} ${COPY} == 1
+        ClearErrors
+        CreateDirectory "$INSTDIR\engine\$R0"
+        CopyFiles /SILENT "$INSTDIR\engine-new\*.*" "$INSTDIR\engine\$R0"
+        ${If} ${Errors}
+          ; A part copy is no engine; nothing runs from it yet.
+          RMDir /r "$INSTDIR\engine\$R0"
+          StrCpy $R0 ""
+        ${EndIf}
+      ${Else}
+        StrCpy $R0 ""
+      ${EndIf}
       ${Break}
     ${EndIf}
     Sleep 500
@@ -91,23 +103,33 @@
   ; An engine-new\ left by an install that stopped part way may be running: move it under engine\ like any other
   ; engine folder, so the launcher removes it once nothing runs it. Never delete it here.
   ${If} ${FileExists} "$INSTDIR\engine-new\*.*"
-    !insertmacro EDITMAMEI_MOVE_STAGED_ENGINE "orphan.0"
+    !insertmacro EDITMAMEI_MOVE_STAGED_ENGINE "orphan.0" 0
+    ; Still there: an engine runs from it, and this install could not write its files over a running one.
+    ${If} $R0 == ""
+      ${IfNot} ${Silent}
+        MessageBox MB_OK|MB_ICONSTOP "An AI app is running Editmamei's engine from an earlier install that did not finish. Close your AI apps (Claude Desktop, Cursor, ...) and run the installer again."
+      ${EndIf}
+      Abort
+    ${EndIf}
   ${EndIf}
   !insertmacro EDITMAMEI_MOVE_ASIDE "editmamei-engine.exe"
   !insertmacro EDITMAMEI_MOVE_ASIDE "editmamei-render.exe"
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  !insertmacro EDITMAMEI_MOVE_STAGED_ENGINE "${VERSION}"
+  !insertmacro EDITMAMEI_MOVE_STAGED_ENGINE "${VERSION}" 1
   ${If} $R0 != ""
     ; Written beside the folder, then swapped in, so the launcher never reads a half-written name.
+    ClearErrors
     FileOpen $R3 "$INSTDIR\engine\current.new" w
-    FileWrite $R3 "$R0"
-    FileClose $R3
-    Delete "$INSTDIR\engine\current"
-    Rename "$INSTDIR\engine\current.new" "$INSTDIR\engine\current"
+    ${IfNot} ${Errors}
+      FileWrite $R3 "$R0"
+      FileClose $R3
+      Delete "$INSTDIR\engine\current"
+      Rename "$INSTDIR\engine\current.new" "$INSTDIR\engine\current"
+    ${EndIf}
   ${EndIf}
-  ; If the move failed the engine stays in engine-new\, which the launcher also looks in.
+  ; If both the move and the copy failed, the engine stays in engine-new\, which the launcher tries last.
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

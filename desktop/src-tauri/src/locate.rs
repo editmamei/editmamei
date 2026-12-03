@@ -26,8 +26,10 @@ pub fn candidates(exe: &Path) -> Vec<PathBuf> {
         None => return vec![],
     };
     let mut out = installed_engines(&dir.join("engine"));
-    out.push(dir.join(STAGED_DIR));
     out.push(dir.join("engine"));
+    // Last of the installed layouts: an engine only runs from here if an install stopped before moving it, and one
+    // running here keeps the next install from moving it.
+    out.push(dir.join(STAGED_DIR));
     out.push(dir.join("resources").join("engine"));
     if let Some(contents) = dir.parent() {
         out.push(contents.join("Resources").join("engine"));
@@ -50,7 +52,7 @@ fn installed_engines(root: &Path) -> Vec<PathBuf> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.path().is_dir())
+        .filter(is_real_dir)
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| is_install_folder_name(n))
         .collect();
@@ -74,7 +76,35 @@ fn is_install_folder_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
-    ok_chars && (name.starts_with(|c: char| c.is_ascii_digit()) || name.starts_with("orphan."))
+    // Windows drops a trailing dot from a path, so "0." would name a different folder.
+    ok_chars
+        && !name.ends_with('.')
+        && (name.starts_with(|c: char| c.is_ascii_digit()) || name.starts_with("orphan."))
+}
+
+/// A folder itself, not a link or junction to one somewhere else.
+fn is_real_dir(entry: &std::fs::DirEntry) -> bool {
+    entry.file_type().is_ok_and(|t| t.is_dir())
+}
+
+/// How long a folder stays untouched after an install wrote it: an install copies the engine, moves it under
+/// `engine/` and only then updates `current`, so a launcher that read `current` earlier must not take the new folder
+/// for an old one.
+const NEW_FOLDER_GRACE: std::time::Duration = std::time::Duration::from_secs(600);
+
+fn is_recent(path: &Path, grace: std::time::Duration) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return true;
+    };
+    let newest = [meta.created().ok(), meta.modified().ok()]
+        .into_iter()
+        .flatten()
+        .max();
+    match newest.map(|t| t.elapsed()) {
+        Some(Ok(age)) => age < grace,
+        // A time in the future, or none at all: leave it alone.
+        _ => true,
+    }
 }
 
 /// Numeric dot segments for ordering (`0.11.10` after `0.11.9`); anything else sorts as 0.
@@ -111,13 +141,15 @@ pub fn remove_unused_engines(exe: &Path) {
     if !is_engine_dir(&root.join(&current)) {
         return;
     }
-    remove_unused_in(&root, &current);
+    remove_unused_in(&root, &current, NEW_FOLDER_GRACE);
     for name in ["editmamei-engine.exe", "editmamei-render.exe"] {
         remove_renamed_aside(dir, name);
     }
 }
 
-fn remove_unused_in(root: &Path, current: &str) {
+/// `current` is what `engine/current` named when this started; if an install changes it meanwhile, this stops.
+/// Folders newer than `grace` are left for a later start.
+fn remove_unused_in(root: &Path, current: &str, grace: std::time::Duration) {
     // An engine from before per-install folders, directly in engine/: its node.exe goes first, and only then the rest.
     if node_is_free(&root.join("node.exe")) {
         for name in &FLAT_ENTRIES[1..] {
@@ -137,15 +169,21 @@ fn remove_unused_in(root: &Path, current: &str) {
             continue;
         };
         let path = entry.path();
-        if !path.is_dir() {
+        if !is_real_dir(&entry) {
             continue;
         }
         if name.starts_with(TRASH_PREFIX) {
             let _ = std::fs::remove_dir_all(&path);
-        } else if name != current
-            && is_install_folder_name(&name)
-            && node_is_free(&path.join("node.exe"))
-        {
+            continue;
+        }
+        if name == current || !is_install_folder_name(&name) || is_recent(&path, grace) {
+            continue;
+        }
+        // Read again right before deleting anything: an install may have finished since this started.
+        if current_name(root).as_deref() != Some(current) {
+            return;
+        }
+        if node_is_free(&path.join("node.exe")) {
             // Rename first, so two launchers starting together don't both empty it, and a half-removed folder is
             // never mistaken for an engine.
             let trash = root.join(format!("{TRASH_PREFIX}{}-{name}", std::process::id()));
@@ -225,6 +263,12 @@ mod tests {
         fs::write(dir.join("dist").join("index.js"), b"").unwrap();
     }
 
+    const NO_GRACE: std::time::Duration = std::time::Duration::ZERO;
+
+    fn set_current(root: &Path, name: &str) {
+        fs::write(root.join(CURRENT_FILE), name).unwrap();
+    }
+
     fn scratch(name: &str) -> PathBuf {
         let p =
             std::env::temp_dir().join(format!("editmamei-locate-{}-{}", name, std::process::id()));
@@ -252,13 +296,13 @@ mod tests {
     }
 
     #[test]
-    fn without_current_the_newest_folder_then_staged_then_flat() {
+    fn without_current_the_newest_folder_then_flat_then_staged() {
         let root = scratch("newest");
         let exe = root.join("editmamei-engine.exe");
-        make_engine(&root.join("engine"));
-        assert_eq!(find_engine(&exe), Some(root.join("engine")));
         make_engine(&root.join(STAGED_DIR));
         assert_eq!(find_engine(&exe), Some(root.join(STAGED_DIR)));
+        make_engine(&root.join("engine"));
+        assert_eq!(find_engine(&exe), Some(root.join("engine")));
         make_engine(&root.join("engine").join("0.11.9"));
         make_engine(&root.join("engine").join("0.11.10"));
         assert_eq!(find_engine(&exe), Some(root.join("engine").join("0.11.10")));
@@ -283,6 +327,8 @@ mod tests {
             "a/b",
             ".trash-1-0.11.8",
             "orphan",
+            "0.",
+            "0.11.8.",
         ] {
             assert!(!is_install_folder_name(bad), "{bad}");
         }
@@ -296,7 +342,8 @@ mod tests {
         make_engine(&root.join("orphan.1"));
         fs::create_dir_all(root.join(".trash-9-0.11.6")).unwrap();
         fs::create_dir_all(root.join("notes")).unwrap();
-        remove_unused_in(&root, "0.11.8");
+        set_current(&root, "0.11.8");
+        remove_unused_in(&root, "0.11.8", NO_GRACE);
         assert!(is_engine_dir(&root.join("0.11.8")));
         assert!(!root.join("0.11.7").exists());
         assert!(!root.join("orphan.1").exists());
@@ -314,11 +361,53 @@ mod tests {
         fs::create_dir_all(root.join("node_modules").join("x")).unwrap();
         fs::write(root.join("package.json"), b"{}").unwrap();
         make_engine(&root.join("0.11.8"));
-        remove_unused_in(&root, "0.11.8");
+        set_current(&root, "0.11.8");
+        remove_unused_in(&root, "0.11.8", NO_GRACE);
         for name in FLAT_ENTRIES {
             assert!(!root.join(name).exists(), "{name}");
         }
         assert!(is_engine_dir(&root.join("0.11.8")));
+    }
+
+    #[test]
+    fn leaves_a_folder_an_install_just_wrote() {
+        let root = scratch("grace").join("engine");
+        make_engine(&root.join("0.11.8"));
+        make_engine(&root.join("0.11.9"));
+        set_current(&root, "0.11.8");
+        remove_unused_in(&root, "0.11.8", std::time::Duration::from_secs(600));
+        assert!(
+            is_engine_dir(&root.join("0.11.9")),
+            "a new folder waits out the grace period"
+        );
+    }
+
+    #[test]
+    fn stops_when_an_install_changes_current_meanwhile() {
+        // The launcher read 0.11.8; an install has since moved 0.11.9 in and named it.
+        let root = scratch("stale").join("engine");
+        make_engine(&root.join("0.11.8"));
+        make_engine(&root.join("0.11.9"));
+        set_current(&root, "0.11.9");
+        remove_unused_in(&root, "0.11.8", NO_GRACE);
+        assert!(is_engine_dir(&root.join("0.11.9")));
+        assert!(is_engine_dir(&root.join("0.11.8")));
+    }
+
+    #[test]
+    fn removes_nothing_without_a_usable_current() {
+        let dir = scratch("nocurrent");
+        let exe = dir.join("editmamei-engine.exe");
+        let root = dir.join("engine");
+        make_engine(&root);
+        make_engine(&root.join("0.11.7"));
+        fs::write(dir.join("editmamei-engine.exe.old1"), b"").unwrap();
+        remove_unused_engines(&exe);
+        set_current(&root, "0.11.8"); // names a folder that is not there
+        remove_unused_engines(&exe);
+        assert!(is_engine_dir(&root));
+        assert!(is_engine_dir(&root.join("0.11.7")));
+        assert!(dir.join("editmamei-engine.exe.old1").exists());
     }
 
     #[cfg(windows)]
@@ -329,6 +418,7 @@ mod tests {
         make_engine(&root.join("0.11.8"));
         make_engine(&root.join("0.11.7"));
         make_engine(&root);
+        set_current(&root, "0.11.8");
         let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
         let ping = Path::new(&system).join("System32").join("PING.EXE");
         for node in [root.join("0.11.7").join("node.exe"), root.join("node.exe")] {
@@ -345,7 +435,7 @@ mod tests {
             })
             .collect();
         std::thread::sleep(std::time::Duration::from_millis(300));
-        remove_unused_in(&root, "0.11.8");
+        remove_unused_in(&root, "0.11.8", NO_GRACE);
         assert!(
             is_engine_dir(&root.join("0.11.7")),
             "a running engine's folder is kept whole"
@@ -356,7 +446,7 @@ mod tests {
             let _ = child.wait();
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
-        remove_unused_in(&root, "0.11.8");
+        remove_unused_in(&root, "0.11.8", NO_GRACE);
         assert!(!root.join("0.11.7").exists());
         assert!(!root.join("dist").exists());
         assert!(is_engine_dir(&root.join("0.11.8")));
