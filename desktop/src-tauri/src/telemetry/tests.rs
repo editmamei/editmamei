@@ -111,6 +111,11 @@ fn public_local_models_are_named_and_the_rest_is_custom() {
         "qwen3-coder:30b-a3b-instruct-2507-fp16",
         "tinyllama",
         "phi4:14b",
+        "granite4.2:8b",
+        "qwen3:30b-a3b-instruct-2507",
+        "gpt-oss:20b",
+        "llama3.2:3b",
+        "gemma3:12b-it",
     ] {
         assert_eq!(model_key("ollama", name), name, "{name}");
         assert_eq!(model_key("other", name), name, "{name}");
@@ -145,6 +150,25 @@ fn self_named_models_never_leave_the_machine() {
         "/etc/passwd",
         "c:\\models\\llama3",
         "llama3:1.2.3b",
+        // Unbounded digits are a place to hide a name.
+        "llama5551234567",
+        "gemma192.168.10.20",
+        "llama3:19850412b",
+        "qwen3:8b-4111-1111-1111-1111",
+        "llama1234",
+        "llama3.123",
+        "llama3.1.2.3",
+        "qwen3:30000b",
+        "qwen3:8b-a1234b",
+        "qwen3:8b-2513",
+        "qwen3:8b-2500",
+        "qwen3:8b-2507-2508",
+        "qwen3:8b-q4_k_m-q8_0",
+        "qwen3:8b-a3b-a3b",
+        "llama3-instruct-instruct",
+        "llama3:8b-instruct-instruct",
+        "llama3-chat:8b-chat",
+        "qwen3:8b-1999",
     ] {
         assert_eq!(model_key("ollama", name), "custom", "{name:?}");
         assert_eq!(model_key("other", name), "custom", "{name:?}");
@@ -164,6 +188,37 @@ fn quantization_case_is_normalized_so_the_server_pattern_holds() {
     // Only the quantization token may be uppercase.
     assert_eq!(model_key("ollama", "llama3.1:8B-instruct"), "custom");
     assert_eq!(model_key("ollama", "llama3.1:8b-INSTRUCT"), "custom");
+}
+
+#[test]
+fn a_real_name_with_a_quantization_keeps_working() {
+    assert_eq!(
+        model_key("ollama", "gemma3:12b-it-q4_K_M"),
+        "gemma3:12b-it-q4_k_m"
+    );
+}
+
+#[test]
+fn hosted_ids_with_a_colon_or_a_free_typed_name_are_custom() {
+    let ft = "ft:gpt-4o-mini-2024-07-18:acme-corp:jane-retouch:x7k2pq9a";
+    for kind in ["openai", "gemini", "anthropic"] {
+        assert_eq!(model_key(kind, ft), "custom", "{kind}");
+        assert_eq!(model_key(kind, "gpt-5:custom"), "custom", "{kind}");
+    }
+    // Only OpenRouter's ids carry a colon (`:free`, `:nitro`).
+    assert_eq!(
+        model_key("openrouter", "meta-llama/llama-3.3-70b-instruct:free"),
+        "meta-llama/llama-3.3-70b-instruct:free"
+    );
+    // Anthropic's ids start with `claude-`.
+    assert_eq!(
+        model_key("anthropic", "claude-sonnet-5-5"),
+        "claude-sonnet-5-5"
+    );
+    assert_eq!(model_key("anthropic", "jane-retouch-model"), "custom");
+    assert_eq!(model_key("anthropic", "acme-corp-internal"), "custom");
+    assert_eq!(model_key("openai", "gpt-5.1-mini"), "gpt-5.1-mini");
+    assert_eq!(model_key("gemini", "gemini-2.5-pro"), "gemini-2.5-pro");
 }
 
 #[test]
@@ -463,7 +518,52 @@ fn a_session_that_crosses_midnight_is_closed_and_a_new_one_starts() {
     assert_eq!(p.len(), 2);
     assert_eq!(p[1]["ts_bucket"], "2023-11-15");
     assert_eq!(p[1]["chat_runs"], 2);
-    assert_eq!(p[1]["open_s"], 540);
+    assert_eq!(p[1]["open_s"], 600, "counted from midnight");
+}
+
+#[test]
+fn closing_the_next_day_without_a_bump_still_splits_at_midnight() {
+    let (t, _h) = on("closesplit");
+    t.bump(T0 + 10, "chat_runs", None, None, 1);
+    let next_day = day_start("2023-11-15").unwrap();
+    t.close(next_day + 500);
+    let p = pending(&t);
+    assert_eq!(p.len(), 2);
+    assert_eq!(p[0]["ts_bucket"], "2023-11-14");
+    assert_eq!(p[0]["chat_runs"], 1);
+    assert_eq!(p[0]["open_s"], next_day - T0);
+    assert_eq!(p[1]["ts_bucket"], "2023-11-15");
+    assert_eq!(p[1]["chat_runs"], 0);
+    assert_eq!(p[1]["open_s"], 500);
+}
+
+#[test]
+fn an_idle_app_left_open_reports_one_session_per_day() {
+    let (t, h) = on("idle");
+    let day3 = day_start("2023-11-17").unwrap();
+    // Nothing is bumped; only the periodic writer runs.
+    t.tick(T0 + 3_000, false);
+    assert!(pending(&t).is_empty());
+    t.tick(day3 + 100, true);
+    let p = pending(&t);
+    let days: Vec<&str> = p.iter().map(|e| e["ts_bucket"].as_str().unwrap()).collect();
+    assert_eq!(days, ["2023-11-14", "2023-11-15", "2023-11-16"]);
+    assert_eq!(p[0]["open_s"], day_start("2023-11-15").unwrap() - T0);
+    assert_eq!(p[1]["open_s"], 86_400);
+    assert_eq!(p[2]["open_s"], 86_400);
+    t.close(day3 + 700);
+    let p = pending(&t);
+    assert_eq!(p.len(), 4);
+    assert_eq!(p[3]["ts_bucket"], "2023-11-17");
+    assert_eq!(p[3]["open_s"], 700);
+    // The writer's tick is gated: with usage off it records and writes nothing.
+    settings(
+        &h,
+        &format!(r#"{{"telemetry":{{"usage":false,"install_id":"{ID}"}}}}"#),
+    );
+    t.tick(day3 + 90_000, true);
+    assert!(!h.join(".editmamei").join(STATE_FILE).exists());
+    assert!(pending(&t).is_empty());
 }
 
 #[test]
@@ -737,23 +837,34 @@ fn first_run_and_update_come_from_the_saved_state() {
 
 // --- sending --------------------------------------------------------------------------------
 
-#[derive(Default)]
 struct Mock {
     bodies: StdMutex<Vec<String>>,
-    ok: bool,
+    /// Answers in order; once they run out, `rest`.
+    script: StdMutex<Vec<Outcome>>,
+    rest: Outcome,
 }
 
 impl Post for Mock {
-    async fn post(&self, _url: &str, body: String, _timeout: Duration) -> bool {
+    async fn post(&self, _url: &str, body: String, _timeout: Duration) -> Outcome {
         self.bodies.lock().unwrap().push(body);
-        self.ok
+        let mut script = self.script.lock().unwrap();
+        if script.is_empty() {
+            self.rest
+        } else {
+            script.remove(0)
+        }
     }
 }
 
 fn mock(ok: bool) -> Mock {
+    scripted(&[], if ok { Outcome::Sent } else { Outcome::Retry })
+}
+
+fn scripted(script: &[Outcome], rest: Outcome) -> Mock {
     Mock {
-        ok,
-        ..Default::default()
+        bodies: StdMutex::default(),
+        script: StdMutex::new(script.to_vec()),
+        rest,
     }
 }
 
@@ -853,4 +964,191 @@ async fn a_disabled_store_sends_nothing() {
     let m = mock(true);
     t.send_pending(&m, DEFAULT_ENDPOINT, SEND_TIMEOUT).await;
     assert!(batches(&m).is_empty());
+}
+
+// --- a saved file is not trusted ------------------------------------------------------------
+
+#[test]
+fn saved_events_and_counts_that_break_the_rules_are_dropped_at_load() {
+    let good_count = json!({"v":2,"type":"app_count","ts_bucket":"2026-12-02","app_version":"0.10.0",
+        "platform":"win32","dim":"model_runs","kind":"ollama","key":"llama3","count":2});
+    let mut bad = vec![];
+    for patch in [
+        json!({"key":"my-secret-model"}),
+        json!({"key":"llama5551234567"}),
+        json!({"dim":"prompt_text"}),
+        json!({"kind":"bedrock"}),
+        json!({"count":0}),
+        json!({"count":1001}),
+        json!({"platform":"plan9"}),
+        json!({"ts_bucket":"yesterday"}),
+        json!({"app_version":"latest"}),
+        json!({"v":1}),
+        json!({"extra":"field"}),
+        json!({"install_id":ID}),
+        json!({"dim":"provider_error","key":"llama3"}),
+    ] {
+        let mut e = good_count.clone();
+        for (k, v) in patch.as_object().unwrap() {
+            e[k] = v.clone();
+        }
+        bad.push(e);
+    }
+    let mut session = json!({"v":2,"type":"app_session","ts_bucket":"2026-12-02","app_version":"0.10.0",
+        "platform":"win32","open_s":5});
+    for c in COUNTERS {
+        session[c] = json!(0);
+    }
+    let mut oversized = session.clone();
+    oversized["chat_steps"] = json!(100_001);
+    let mut missing = session.clone();
+    missing.as_object_mut().unwrap().remove("end_done");
+    let mut start_bad = json!({"v":2,"type":"app_start","ts_bucket":"2026-12-02","app_version":"0.10.0",
+        "platform":"win32","engine":"failed","engine_time":"lt2s","update":"none","photoshop":true,
+        "gimp":false,"first_run":false,"chat_kind":"none","license":false,"approvals":"all",
+        "app_claude_desktop":false,"app_claude_code":false,"app_cursor":false,"app_codex":false});
+    for k in KINDS {
+        start_bad[format!("models_{k}")] = json!(0);
+    }
+    let start_ok = {
+        let mut s = start_bad.clone();
+        s.as_object_mut().unwrap().remove("engine_time");
+        s
+    };
+    let mut events = vec![good_count.clone(), session.clone(), start_ok.clone()];
+    events.extend(bad);
+    events.extend([
+        oversized,
+        missing,
+        start_bad,
+        json!("text"),
+        json!({"type":"app_uninstall"}),
+    ]);
+
+    let text = json!({
+        "pending": events,
+        "counts": [
+            {"day":"2026-12-02","dim":"model_runs","kind":"ollama","key":"llama3","count":2},
+            {"day":"2026-12-02","dim":"model_runs","kind":"ollama","key":"my-secret-model","count":2},
+            {"day":"2026-12-02","dim":"model_runs","kind":"anthropic","key":"jane-model","count":1},
+            {"day":"nope","dim":"model_runs","kind":"ollama","key":"llama3","count":1},
+            {"day":"2026-12-02","dim":"provider_error","kind":"openai","key":"auth","count":1},
+            {"day":"2026-12-02","dim":"provider_error","kind":"openai","key":"details","count":1},
+        ]
+    })
+    .to_string();
+    let saved = Saved::from_text(&text);
+    assert_eq!(saved.pending, vec![good_count, session, start_ok]);
+    let keys: Vec<&str> = saved.counts.iter().map(|c| c.key.as_str()).collect();
+    assert_eq!(keys, ["llama3", "auth"]);
+}
+
+// --- send outcomes --------------------------------------------------------------------------
+
+#[test]
+fn only_permanent_client_errors_drop_a_batch() {
+    for (code, outcome) in [
+        (200, Outcome::Sent),
+        (204, Outcome::Sent),
+        (400, Outcome::Drop),
+        (401, Outcome::Drop),
+        (413, Outcome::Drop),
+        (422, Outcome::Drop),
+        (408, Outcome::Retry),
+        (429, Outcome::Retry),
+        (500, Outcome::Retry),
+        (503, Outcome::Retry),
+        (301, Outcome::Retry),
+    ] {
+        assert_eq!(Outcome::of_status(code), outcome, "{code}");
+    }
+}
+
+fn fill(t: &Telemetry, n: usize) {
+    let mut inner = t.inner.lock().unwrap();
+    for i in 0..n {
+        inner
+            .state
+            .pending
+            .push(json!({"v":2,"type":"app_count","n":i}));
+    }
+}
+
+#[tokio::test]
+async fn a_rejected_batch_is_dropped_and_the_next_one_goes_out() {
+    let (t, _h) = on("rejected");
+    fill(&t, 150);
+    let m = scripted(&[Outcome::Drop], Outcome::Sent);
+    t.send_pending(&m, DEFAULT_ENDPOINT, SEND_TIMEOUT).await;
+    let sent: Vec<usize> = batches(&m).iter().map(Vec::len).collect();
+    assert_eq!(sent, [100, 50]);
+    assert!(pending(&t).is_empty());
+}
+
+#[tokio::test]
+async fn a_server_error_or_throttle_keeps_the_batch() {
+    for outcome in [Outcome::Retry] {
+        let (t, _h) = on("kept");
+        fill(&t, 150);
+        let m = scripted(&[outcome], Outcome::Sent);
+        t.send_pending(&m, DEFAULT_ENDPOINT, SEND_TIMEOUT).await;
+        assert_eq!(batches(&m).len(), 1);
+        assert_eq!(pending(&t).len(), 150);
+    }
+}
+
+#[tokio::test]
+async fn only_one_send_runs_at_a_time() {
+    let (t, _h) = on("inflight");
+    fill(&t, 5);
+    t.sending.store(true, Ordering::SeqCst);
+    let m = mock(true);
+    t.send_pending(&m, DEFAULT_ENDPOINT, SEND_TIMEOUT).await;
+    assert!(batches(&m).is_empty());
+    assert_eq!(pending(&t).len(), 5);
+    // The flag is released when a send ends, so the next one can run.
+    t.sending.store(false, Ordering::SeqCst);
+    t.send_pending(&m, DEFAULT_ENDPOINT, SEND_TIMEOUT).await;
+    assert_eq!(batches(&m).len(), 1);
+    assert!(!t.sending.load(Ordering::SeqCst));
+}
+
+struct TurnsOff(PathBuf);
+
+impl Post for TurnsOff {
+    async fn post(&self, _url: &str, _body: String, _timeout: Duration) -> Outcome {
+        settings(
+            &self.0,
+            &format!(r#"{{"telemetry":{{"usage":false,"install_id":"{ID}"}}}}"#),
+        );
+        Outcome::Sent
+    }
+}
+
+#[tokio::test]
+async fn turning_usage_off_mid_send_does_not_bring_the_file_back() {
+    let (t, h) = on("midsend");
+    fill(&t, 3);
+    t.write_if_dirty(T0 + 1);
+    assert!(h.join(".editmamei").join(STATE_FILE).exists());
+    t.send_pending(&TurnsOff(h.clone()), DEFAULT_ENDPOINT, SEND_TIMEOUT)
+        .await;
+    assert!(!h.join(".editmamei").join(STATE_FILE).exists());
+    assert!(pending(&t).is_empty());
+}
+
+#[test]
+fn the_exit_path_survives_a_poisoned_lock() {
+    let (t, _h) = on("poison");
+    t.bump(T0 + 1, "chat_runs", None, None, 1);
+    let t = std::sync::Arc::new(t);
+    let t2 = t.clone();
+    let joined = std::thread::spawn(move || {
+        let _guard = t2.inner.lock().unwrap();
+        panic!("a thread died holding the state");
+    })
+    .join();
+    assert!(joined.is_err());
+    t.close(T0 + 30);
+    assert_eq!(t.lock().state.pending.len(), 1);
 }

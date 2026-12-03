@@ -613,9 +613,10 @@ app, so an install that uses the engine without the app never sends them. They u
 install ID as the engine's events.
 
 **Why this is not a change of scope.** The rule under "When a setting's scope changes" asks existing
-installs before a setting widens. The app has no existing users to ask, and these events come only from the
-app, which a person chooses to install after this section is public. That is the same reason a new
-install isn't asked. They are covered by Usage statistics, and Usage statistics turns them off.
+installs before a setting widens. These events are new with this version of the app, and they start
+only once the app that sends them is installed, which happens after this section describes them. They
+come only from the app, never from the engine on its own. That is the same reason a new install isn't
+asked. They are covered by Usage statistics, and Usage statistics turns them off.
 
 The app is the only thing that sends them, directly from the app, and only while the setting is on:
 it reads `~/.editmamei/settings.json` before it records anything and before every send. With the
@@ -781,19 +782,23 @@ A model's name is something you typed or picked, so it is treated as text that m
 
 - **Anthropic, OpenAI, Gemini and OpenRouter:** the provider's own model id, sent only when it is
   lowercase letters, digits and `. _ : / -`, starts with a letter or digit, and is at most 80
-  characters (for example `claude-sonnet-5-5`). Anything else is sent as `custom`.
+  characters (for example `claude-sonnet-5-5`). Anthropic's ids must also start with `claude-`.
+  Only OpenRouter's ids may contain a colon (such as `:free`); for the others a colon means a model
+  tuned and named by its owner, so it is not sent. Anything that does not fit is sent as `custom`.
 - **Ollama and other providers:** the name is sent only when it is a public model family followed by
   an optional version and fixed words, for example `llama3.2:3b`, `qwen3-vl:4b-instruct` or
   `mixtral:8x7b-instruct-q4_k_m`. The families are llama, qwen, gemma, mistral, mixtral, deepseek,
   phi, granite, codellama, llava, minicpm, olmo, smollm, gpt-oss, nemotron, falcon, starcoder, glm,
-  magistral, devstral, ministral, pixtral, command-r, hermes, dolphin and tinyllama. After the family
-  and an optional version, only these words may follow, each after a hyphen: instruct, it, chat, vl,
-  vision, coder, code, text, base, mini, small, medium, large, nemo, r1, distill, math, moe, thinking.
-  The part after a colon is `latest`, or a size such as `4b`, `0.5b`, `8x7b` or `270m`, optionally
-  followed by those same words, a quantization such as `q4_k_m`, `fp16` or `bf16`, an active size such
-  as `a3b`, or a four-digit release number. A model you named yourself, a model from someone's own
-  repository, or anything with other words in it is sent as `custom`, and its name never leaves your
-  computer.
+  magistral, devstral, ministral, pixtral, command-r, hermes, dolphin and tinyllama. The version is
+  up to three numbers joined by dots, such as `3`, `3.2` or `2.5.1`, with the first at most three
+  digits and the others at most two. After that, only these words may follow, each after a hyphen
+  and none used twice: instruct, it, chat, vl, vision, coder, code, text, base, mini, small, medium,
+  large, nemo, r1, distill, math, moe, thinking. The part after a colon is `latest`, or a size such as
+  `4b`, `0.5b`, `8x7b` or `270m` (each number at most four digits), optionally followed by those same
+  words, one quantization such as `q4_k_m`, `fp16` or `bf16`, one active size such as `a3b`, and at
+  most one release number written as a year and month, like `2507` for July 2025. A model you named
+  yourself, a model from someone's own repository, or anything with other words or extra numbers in
+  it is sent as `custom`, and its name never leaves your computer.
 
 ### What the app never sends
 
@@ -810,7 +815,7 @@ A model's name is something you typed or picked, so it is treated as text that m
 The app keeps its counters and any events it has not yet sent in `~/.editmamei/desktop-telemetry.json`
 on your computer. Sending is batched and best-effort: the app sends at launch, once the engine's
 start has an outcome, and when it closes (with a two-second limit). An event that can't be sent
-stays in that file, bounded, until the next launch. Turning Usage statistics off deletes the file.
+stays in that file, bounded, until the next launch; a batch the server refuses outright is discarded. Turning Usage statistics off deletes the file.
 
 On the server, app start, session and uninstall events are kept per install: the per-install record
 (first and last launch, app versions, host facts, the latest set-up snapshot) is deleted 24 months

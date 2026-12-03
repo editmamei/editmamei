@@ -11,7 +11,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State};
 
@@ -136,31 +137,46 @@ fn catalog_shape(name: &str) -> bool {
         })
 }
 
-fn is_digits_dots(s: &str) -> bool {
-    s.chars().all(|c| c.is_ascii_digit() || c == '.')
+/// The version after a family: `^\d{1,3}(\.\d{1,2}){0,2}$`, or none.
+fn version_ok(v: &str) -> bool {
+    if v.is_empty() {
+        return true;
+    }
+    let mut parts = v.split('.');
+    let first = parts.next().unwrap_or("");
+    if first.is_empty() || first.len() > 3 || !first.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let rest: Vec<&str> = parts.collect();
+    rest.len() <= 2
+        && rest
+            .iter()
+            .all(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// `<family><version digits/dots>` then zero or more `-<suffix>`.
-fn local_base_ok(base: &str) -> bool {
-    FAMILIES.iter().any(|family| {
-        let Some(rest) = base.strip_prefix(family) else {
-            return false;
-        };
+/// `<family><version>` then zero or more `-<suffix>`; the suffixes used, when the base is allowed.
+fn local_base(base: &str) -> Option<Vec<&str>> {
+    FAMILIES.iter().find_map(|family| {
+        let rest = base.strip_prefix(family)?;
         let version_len = rest
             .find(|c: char| !(c.is_ascii_digit() || c == '.'))
             .unwrap_or(rest.len());
+        if !version_ok(&rest[..version_len]) {
+            return None;
+        }
         let tail = &rest[version_len..];
         if tail.is_empty() {
-            return true;
+            return Some(vec![]);
         }
-        let Some(tokens) = tail.strip_prefix('-') else {
-            return false;
-        };
-        tokens.split('-').all(|t| SUFFIXES.contains(&t))
+        let tokens: Vec<&str> = tail.strip_prefix('-')?.split('-').collect();
+        tokens
+            .iter()
+            .all(|t| SUFFIXES.contains(t))
+            .then_some(tokens)
     })
 }
 
-/// A size such as `4b`, `0.5b`, `8x7b` or `270m`.
+/// A size such as `4b`, `0.5b`, `8x7b` or `270m`: each number at most 4 digits and one dot.
 fn is_size(token: &str) -> bool {
     let Some(unit) = token.chars().last() else {
         return false;
@@ -169,14 +185,15 @@ fn is_size(token: &str) -> bool {
         return false;
     }
     let body = &token[..token.len() - 1];
-    let mut parts = body.split('x');
     let valid = |p: &str| {
-        !p.is_empty()
-            && is_digits_dots(p)
+        let digits = p.bytes().filter(u8::is_ascii_digit).count();
+        (1..=4).contains(&digits)
+            && p.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            && p.matches('.').count() <= 1
             && !p.starts_with('.')
             && !p.ends_with('.')
-            && p.matches('.').count() <= 1
     };
+    let mut parts = body.split('x');
     let first = parts.next().unwrap_or("");
     match (valid(first), parts.next(), parts.next()) {
         (true, None, _) => true,
@@ -185,19 +202,28 @@ fn is_size(token: &str) -> bool {
     }
 }
 
-/// `a3b`: the active size of a mixture-of-experts model.
+/// `a3b`: the active size of a mixture-of-experts model, `a\d{1,3}b`.
 fn is_active_size(token: &str) -> bool {
     token
         .strip_prefix('a')
         .and_then(|t| t.strip_suffix('b'))
-        .is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))
+        .is_some_and(|d| (1..=3).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The tag after the `:`: `latest`, or a size followed by suffixes, quantization tokens and a release number.
-/// Returns the tag with quantization tokens in lowercase.
-fn local_tag(tag: &str) -> Option<String> {
+/// A release stamp as YYMM in the 2000s: `^2\d(0[1-9]|1[0-2])$`.
+fn is_release(token: &str) -> bool {
+    let b = token.as_bytes();
+    b.len() == 4
+        && b.iter().all(u8::is_ascii_digit)
+        && b[0] == b'2'
+        && (1..=12).contains(&token[2..].parse::<u32>().unwrap_or(0))
+}
+
+/// The tag after the `:`: `latest`, or a size followed by suffixes, at most one quantization, one active size and
+/// one release stamp. Returns the tag (quantization in lowercase) and the suffix words used.
+fn local_tag(tag: &str) -> Option<(String, Vec<String>)> {
     if tag == "latest" {
-        return Some(tag.to_string());
+        return Some((tag.to_string(), vec![]));
     }
     let mut tokens = tag.split('-');
     let size = tokens.next()?;
@@ -205,20 +231,33 @@ fn local_tag(tag: &str) -> Option<String> {
         return None;
     }
     let mut out = vec![size.to_string()];
+    let mut words = vec![];
+    let (mut quant, mut active, mut release) = (false, false, false);
     for token in tokens {
         let lower = token.to_ascii_lowercase();
         if QUANTS.contains(&lower.as_str()) {
+            if std::mem::replace(&mut quant, true) {
+                return None;
+            }
             out.push(lower);
-        } else if SUFFIXES.contains(&token)
-            || is_active_size(token)
-            || (token.len() == 4 && token.chars().all(|c| c.is_ascii_digit()))
-        {
+        } else if SUFFIXES.contains(&token) {
+            words.push(token.to_string());
+            out.push(token.to_string());
+        } else if is_active_size(token) {
+            if std::mem::replace(&mut active, true) {
+                return None;
+            }
+            out.push(token.to_string());
+        } else if is_release(token) {
+            if std::mem::replace(&mut release, true) {
+                return None;
+            }
             out.push(token.to_string());
         } else {
             return None;
         }
     }
-    Some(out.join("-"))
+    Some((out.join("-"), words))
 }
 
 fn local_name(name: &str) -> Option<String> {
@@ -226,23 +265,36 @@ fn local_name(name: &str) -> Option<String> {
         Some((base, tag)) => (base, Some(tag)),
         None => (name, None),
     };
-    if !local_base_ok(base) {
-        return None;
-    }
+    let mut words: Vec<String> = local_base(base)?.into_iter().map(str::to_string).collect();
     let result = match tag {
         None => base.to_string(),
-        Some(tag) => format!("{base}:{}", local_tag(tag)?),
+        Some(tag) => {
+            let (tag, tag_words) = local_tag(tag)?;
+            words.extend(tag_words);
+            format!("{base}:{tag}")
+        }
     };
+    // No suffix word may appear twice.
+    let mut seen = words.clone();
+    seen.sort_unstable();
+    seen.dedup();
+    if seen.len() != words.len() {
+        return None;
+    }
     catalog_shape(&result).then_some(result)
 }
 
 /// What a model name becomes on the wire: the name itself under the rule for its provider kind, else `custom`.
-/// Hosted providers' ids pass on shape alone (no lowercasing); a local or other model must be a public family,
-/// version, suffix and tag, so a name someone chose themselves never leaves the machine.
+/// A hosted id must have the catalog shape (no lowercasing); Anthropic's must also start with `claude-`, and only
+/// OpenRouter's may contain `:` (a `:` in the others marks a fine-tune named by its owner). A local or other model
+/// must be a public family, version, suffix and tag, so a name someone chose themselves never leaves the machine.
 pub fn model_key(kind: &str, name: &str) -> String {
     let allowed = match kind {
-        "anthropic" | "openai" | "gemini" | "openrouter" => {
-            catalog_shape(name).then(|| name.to_string())
+        "openrouter" => catalog_shape(name).then(|| name.to_string()),
+        "anthropic" => (catalog_shape(name) && !name.contains(':') && name.starts_with("claude-"))
+            .then(|| name.to_string()),
+        "openai" | "gemini" => {
+            (catalog_shape(name) && !name.contains(':')).then(|| name.to_string())
         }
         _ => local_name(name),
     };
@@ -449,13 +501,14 @@ impl Saved {
                         key: str_of(c, "key"),
                         count: u64_of(c, "count"),
                     })
+                    .filter(count_row_ok)
                     .collect()
             })
             .unwrap_or_default();
         let pending = v
             .get("pending")
             .and_then(Value::as_array)
-            .cloned()
+            .map(|a| a.iter().filter(|e| event_ok(e)).cloned().collect())
             .unwrap_or_default();
         Saved {
             launched_before: v
@@ -564,18 +617,190 @@ impl Saved {
         });
     }
 
-    /// Closes a session that crossed midnight and starts the new day's.
-    fn roll(&mut self, now: u64) {
+    /// Brings the session to today: each day that ended since it opened gets its own `app_session` (an app left
+    /// open over several days sends one per day, the idle ones with zero counters), and today's starts at midnight.
+    /// True when a session was closed.
+    fn roll(&mut self, now: u64) -> bool {
         let today = day_bucket(now);
-        match &self.session {
-            Some(s) if s.day == today => {}
-            Some(s) => {
-                let end = day_start(&s.day).map(|d| d + 86_400).unwrap_or(now);
-                self.close_session(end);
+        let mut closed = false;
+        for _ in 0..3_700 {
+            let Some(s) = &self.session else {
                 self.start_session(now);
+                return closed;
+            };
+            if s.day == today {
+                return closed;
             }
-            None => self.start_session(now),
+            let end = match day_start(&s.day) {
+                // A saved day that is not before today (the clock moved back): end it now.
+                Some(start) if s.day < today => start + 86_400,
+                _ => now,
+            };
+            self.close_session(end);
+            closed = true;
+            self.start_session(end.min(now));
         }
+        // Years idle: the events are bounded by the queue, so just open today's.
+        self.start_session(now);
+        closed
+    }
+}
+
+// --- re-checking what was saved --------------------------------------------------------------
+
+fn valid_day(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+        && day_start(s).is_some_and(|t| day_bucket(t) == s)
+}
+
+fn valid_version(s: &str) -> bool {
+    let core = s.split('-').next().unwrap_or("");
+    let nums: Vec<&str> = core.split('.').collect();
+    s.len() <= 32
+        && nums.len() == 3
+        && nums
+            .iter()
+            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+}
+
+/// A saved count row that could still be sent: a listed dimension and kind, a key under the same rule.
+fn count_row_ok(c: &CountRow) -> bool {
+    valid_day(&c.day)
+        && c.count > 0
+        && KINDS.contains(&c.kind.as_str())
+        && match c.dim.as_str() {
+            "provider_error" => ERROR_CLASSES.contains(&c.key.as_str()),
+            d if MODEL_DIMS.contains(&d) => model_key(&c.kind, &c.key) == c.key,
+            _ => false,
+        }
+}
+
+const START_FIELDS: [&str; 19] = [
+    "v",
+    "type",
+    "ts_bucket",
+    "app_version",
+    "platform",
+    "arch",
+    "engine",
+    "engine_time",
+    "update",
+    "photoshop",
+    "gimp",
+    "first_run",
+    "chat_kind",
+    "app_claude_desktop",
+    "app_claude_code",
+    "app_cursor",
+    "app_codex",
+    "license",
+    "approvals",
+];
+const START_BOOLS: [&str; 8] = [
+    "photoshop",
+    "gimp",
+    "first_run",
+    "app_claude_desktop",
+    "app_claude_code",
+    "app_cursor",
+    "app_codex",
+    "license",
+];
+
+/// A saved event that still holds exactly the fields and values the app would send today. Anything else
+/// (an older shape, a damaged or edited file) is dropped instead of being sent.
+fn event_ok(e: &Value) -> bool {
+    let Some(o) = e.as_object() else {
+        return false;
+    };
+    let int = |k: &str, max: u64| o.get(k).and_then(Value::as_u64).is_some_and(|n| n <= max);
+    let word = |k: &str, list: &[&str]| {
+        o.get(k)
+            .and_then(Value::as_str)
+            .is_some_and(|w| list.contains(&w))
+    };
+    let common = o.get("v") == Some(&json!(2))
+        && o.get("ts_bucket")
+            .and_then(Value::as_str)
+            .is_some_and(valid_day)
+        && o.get("app_version")
+            .and_then(Value::as_str)
+            .is_some_and(valid_version)
+        && word("platform", &["win32", "darwin", "linux"]);
+    if !common {
+        return false;
+    }
+    let common_keys = ["v", "type", "ts_bucket", "app_version", "platform"];
+    let only = |extra: &[&str]| {
+        o.len() == common_keys.len() + extra.len()
+            && common_keys.iter().chain(extra).all(|k| o.contains_key(*k))
+    };
+    match o.get("type").and_then(Value::as_str) {
+        Some("app_session") => {
+            let mut extra = vec!["open_s"];
+            extra.extend(COUNTERS);
+            only(&extra)
+                && int("open_s", OPEN_S_MAX)
+                && COUNTERS.iter().all(|c| int(c, COUNTER_MAX))
+        }
+        Some("app_count") => {
+            let kind = o.get("kind").and_then(Value::as_str).unwrap_or("");
+            let key = o.get("key").and_then(Value::as_str).unwrap_or("");
+            only(&["dim", "kind", "key", "count"])
+                && o.get("count")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|n| (1..=COUNT_EVENT_MAX).contains(&n))
+                && KINDS.contains(&kind)
+                && match o.get("dim").and_then(Value::as_str).unwrap_or("") {
+                    "provider_error" => ERROR_CLASSES.contains(&key),
+                    d if MODEL_DIMS.contains(&d) => model_key(kind, key) == key,
+                    _ => false,
+                }
+        }
+        Some("app_start") => {
+            let models = KINDS.iter().map(|k| format!("models_{k}"));
+            let ready = o.get("engine").and_then(Value::as_str) == Some("ready");
+            let all_known = o.keys().all(|k| {
+                START_FIELDS.contains(&k.as_str())
+                    || k.strip_prefix("models_")
+                        .is_some_and(|m| KINDS.contains(&m))
+            });
+            let required = ["engine", "update", "chat_kind", "approvals"];
+            all_known
+                && required.iter().all(|k| o.contains_key(*k))
+                && START_BOOLS
+                    .iter()
+                    .all(|k| o.get(*k).is_some_and(Value::is_boolean))
+                && models.into_iter().all(|k| int(&k, MODELS_MAX))
+                && word("engine", &["ready", "failed", "timed_out"])
+                && word("update", &["none", "installed", "failed"])
+                && word("approvals", &["all", "risky"])
+                && word(
+                    "chat_kind",
+                    &[
+                        "anthropic",
+                        "openai",
+                        "gemini",
+                        "openrouter",
+                        "ollama",
+                        "other",
+                        "none",
+                    ],
+                )
+                && (o.get("engine_time").is_none()
+                    || (ready
+                        && word("engine_time", &["lt2s", "lt5s", "lt15s", "lt60s", "gte60s"])))
+                && (o.get("arch").is_none() || word("arch", &["x64", "arm64", "other"]))
+        }
+        _ => false,
     }
 }
 
@@ -608,6 +833,8 @@ struct Inner {
 pub struct Telemetry {
     enabled: bool,
     inner: Mutex<Inner>,
+    /// A send is under way: the launch flush and the exit flush never post the same batch twice.
+    sending: AtomicBool,
 }
 
 impl Default for Telemetry {
@@ -642,6 +869,7 @@ impl Telemetry {
     pub fn with_enabled(enabled: bool) -> Self {
         Self {
             enabled,
+            sending: AtomicBool::new(false),
             inner: Mutex::new(Inner {
                 home: None,
                 state: Saved::default(),
@@ -650,6 +878,11 @@ impl Telemetry {
                 first_run: false,
             }),
         }
+    }
+
+    /// The state, even if a thread panicked while holding it (the exit path must still be able to write).
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn state_path(home: &Path) -> PathBuf {
@@ -698,7 +931,7 @@ impl Telemetry {
         if !self.enabled {
             return;
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock();
         inner.home = Some(home.clone());
         if Self::gate(&mut inner).is_none() {
             return;
@@ -732,7 +965,7 @@ impl Telemetry {
         if !self.enabled {
             return;
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock();
         if Self::gate(&mut inner).is_none() {
             return;
         }
@@ -801,7 +1034,7 @@ impl Telemetry {
         if !self.enabled {
             return;
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock();
         if Self::gate(&mut inner).is_none() {
             return;
         }
@@ -881,14 +1114,29 @@ impl Telemetry {
         Self::write(&mut inner);
     }
 
-    /// Writes the state when counters changed since the last write (the debounce); also refreshes `last_seen`.
+    /// Writes the state when counters changed since the last write (the debounce).
+    #[cfg(test)]
     pub fn write_if_dirty(&self, now: u64) {
+        self.tick(now, false);
+    }
+
+    /// The periodic writer's step: closes a day that ended (an app left open still reports each day), marks the
+    /// session alive when `beat` is set so a force-quit later ends it near now, and writes what changed. Gated like
+    /// every record.
+    pub fn tick(&self, now: u64, beat: bool) {
         if !self.enabled {
             return;
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock();
         if Self::gate(&mut inner).is_none() {
             return;
+        }
+        if inner.state.roll(now) {
+            inner.dirty = true;
+        }
+        if beat && let Some(s) = inner.state.session.as_mut() {
+            s.last_seen = now;
+            inner.dirty = true;
         }
         if inner.dirty {
             if let Some(s) = inner.state.session.as_mut() {
@@ -898,27 +1146,16 @@ impl Telemetry {
         }
     }
 
-    /// Marks the session as alive so a force-quit later ends it near now rather than at the last counter change.
-    pub fn heartbeat(&self, now: u64) {
-        if !self.enabled {
-            return;
-        }
-        let mut inner = self.inner.lock().unwrap();
-        if let Some(s) = inner.state.session.as_mut() {
-            s.last_seen = now;
-            inner.dirty = true;
-        }
-    }
-
     /// Closes the session for good: the app is exiting.
     pub fn close(&self, now: u64) {
         if !self.enabled {
             return;
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock();
         if Self::gate(&mut inner).is_none() {
             return;
         }
+        inner.state.roll(now);
         inner.state.close_session(now);
         inner.dirty = true;
         Self::write(&mut inner);
@@ -929,7 +1166,7 @@ impl Telemetry {
         if !self.enabled {
             return None;
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock();
         let Gate::Id(id) = Self::gate(&mut inner)? else {
             return None;
         };
@@ -956,22 +1193,33 @@ impl Telemetry {
     }
 
     fn sent(&self, n: usize) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.lock();
+        // Usage statistics may have been turned off while the batch was in flight: then there is nothing to update,
+        // and the deleted file stays deleted.
+        if Self::gate(&mut inner).is_none() {
+            return;
+        }
         let n = n.min(inner.state.pending.len());
         inner.state.pending.drain(..n);
         inner.dirty = true;
         Self::write(&mut inner);
     }
 
-    /// Posts what is queued, batch by batch. A failed batch stays queued for the next launch; there is no retry.
+    /// Posts what is queued, batch by batch. A batch the server refuses for good (a 4xx other than 408 and 429)
+    /// is dropped so it cannot block the ones behind it; any other failure leaves it queued for the next launch.
+    /// There is no retry loop, and only one send runs at a time.
     async fn send_pending<P: Post>(&self, post: &P, endpoint: &str, timeout: Duration) {
+        if self.sending.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let _release = Release(&self.sending);
         while let Some(batch) = self.next_batch() {
             let n = batch.len();
             let body = json!({ "events": batch }).to_string();
-            if !post.post(endpoint, body, timeout).await {
-                return;
+            match post.post(endpoint, body, timeout).await {
+                Outcome::Sent | Outcome::Drop => self.sent(n),
+                Outcome::Retry => return,
             }
-            self.sent(n);
         }
     }
 
@@ -983,29 +1231,63 @@ impl Telemetry {
     }
 }
 
+/// Clears the in-flight flag when a send ends, however it ends.
+struct Release<'a>(&'a AtomicBool);
+
+impl Drop for Release<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// What became of one batch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Outcome {
+    /// Accepted (2xx).
+    Sent,
+    /// Refused for good (a 4xx other than 408 and 429): it can never succeed, so it is not kept.
+    Drop,
+    /// A 5xx, 408, 429 or no answer at all: kept for the next launch.
+    Retry,
+}
+
+impl Outcome {
+    fn of_status(code: u16) -> Outcome {
+        match code {
+            200..=299 => Outcome::Sent,
+            408 | 429 => Outcome::Retry,
+            400..=499 => Outcome::Drop,
+            _ => Outcome::Retry,
+        }
+    }
+}
+
 /// The one place that touches the network, so tests can stand in for it.
 trait Post {
-    async fn post(&self, url: &str, body: String, timeout: Duration) -> bool;
+    async fn post(&self, url: &str, body: String, timeout: Duration) -> Outcome;
 }
 
 struct ReqwestPost;
 
 impl Post for ReqwestPost {
-    async fn post(&self, url: &str, body: String, timeout: Duration) -> bool {
+    async fn post(&self, url: &str, body: String, timeout: Duration) -> Outcome {
         let Ok(client) = reqwest::Client::builder()
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
             .build()
         else {
-            return false;
+            return Outcome::Retry;
         };
-        client
+        match client
             .post(url)
             .header("content-type", "application/json")
             .body(body)
             .send()
             .await
-            .is_ok_and(|r| r.status().is_success())
+        {
+            Ok(r) => Outcome::of_status(r.status().as_u16()),
+            Err(_) => Outcome::Retry,
+        }
     }
 }
 
@@ -1034,6 +1316,8 @@ pub fn report_uninstall() {
         return;
     };
     rt.block_on(ReqwestPost.post(&endpoint, body, UNINSTALL_TIMEOUT));
+    // A lookup still hanging in a worker thread must not hold the uninstaller up.
+    rt.shutdown_timeout(Duration::ZERO);
 }
 
 fn uninstall_body(install_id: &str, now: u64) -> String {
@@ -1063,10 +1347,7 @@ pub fn start(app: &AppHandle) {
             std::thread::sleep(WRITE_EVERY);
             tick += 1;
             let t = handle.state::<Telemetry>();
-            if tick.is_multiple_of(10) {
-                t.heartbeat(now_secs());
-            }
-            t.write_if_dirty(now_secs());
+            t.tick(now_secs(), tick.is_multiple_of(10));
         }
     });
 }
