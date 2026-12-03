@@ -6,6 +6,8 @@
   import { chat } from '../lib/chat/chat.svelte';
   import AnthropicModelPicker from '../lib/chat/AnthropicModelPicker.svelte';
   import CopyLine from '../lib/chat/CopyLine.svelte';
+  import ChatHistory from '../lib/chat/ChatHistory.svelte';
+  import { historyPrefs } from '../lib/chat/history.svelte';
   import { aiSettings, saveAiSettings } from '../lib/chat/settings.svelte';
   import { engine } from '../lib/engine.svelte';
   import {
@@ -182,6 +184,7 @@
           </button>
         {/each}
       </div>
+      <ChatHistory />
       <button
         type="button"
         onclick={() => chat.clear()}
@@ -317,7 +320,9 @@
       {:else if m.role === 'tool'}
         <div class="max-w-[85%] space-y-2">
           <ToolCard call={m} />
-          {#if m.panel}<ChatPanel panel={m.panel} />{/if}
+          {#if m.panel && m.panelClosed}
+            <p class="text-xs text-brand-light" data-testid="panel-closed">Panel (closed): {m.panel.toolName}</p>
+          {:else if m.panel}<ChatPanel panel={m.panel} />{/if}
         </div>
       {:else}
         <p class="text-center text-xs text-brand-light" data-testid="msg-notice">{m.text}</p>
@@ -345,6 +350,9 @@
     {/if}
     {#if chat.warning}
       <p class="mb-2 text-xs text-terracotta-ink" data-testid="chat-warning">{chat.warning}</p>
+    {/if}
+    {#if chat.historyError}
+      <p class="mb-2 text-xs text-brand-light" data-testid="chat-history-save-error">{chat.historyError}</p>
     {/if}
     {#if chat.panelContext}
       <p class="mb-2 text-xs text-brand-light" data-testid="panel-context-chip">
@@ -396,7 +404,9 @@
       <p class="mt-1 text-[11px] text-brand-light/80" data-testid="chat-balance">{chat.balanceText}</p>
     {/if}
     <p class="mt-1 text-[11px] text-brand-light/80">
-      This conversation stays in memory and is gone when you close the app. {chat.workMode === 'plan'
+      {historyPrefs.keep
+        ? 'Chats are saved on this computer.'
+        : 'This conversation is not saved and is gone when you close the app.'} {chat.workMode === 'plan'
         ? 'Plan mode: looks and proposes only.'
         : aiSettings.approvals === 'all'
           ? 'Edit mode: tools run without asking.'

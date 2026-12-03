@@ -1,8 +1,10 @@
 # Editmamei Desktop: the app's checks, and unsigned installers for macOS (Apple Silicon and Intel) and Windows.
 #
 # Runs only for pushes to the `feat/desktop-app` and `feat/desktop-compose-beta` branches (and by hand). Nothing here publishes anything: the installers
-# are workflow artifacts that expire after 14 days, and no secrets are used. Updater artifacts are turned off for these
-# builds (`tauri.ci.conf.json`) because they need a signing key; the macOS app is ad-hoc signed, not notarized.
+# are workflow artifacts that expire after 14 days, and no secrets are used. Tauri's own updater artifacts are turned off
+# for these builds (`tauri.ci.conf.json`) because they need a signing key; the macOS jobs pack the app into the archive
+# the updater installs, and the update files are signed later, locally (`desktop/scripts/update-feed.mjs`). The macOS app
+# is ad-hoc signed, not notarized.
 
 name: Desktop
 
@@ -141,15 +143,21 @@ jobs:
           - name: macos-arm64
             os: macos-15
             target: darwin-arm64
+            arch: aarch64
             installer: desktop/src-tauri/target/release/bundle/dmg/*.dmg
+            update: desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz
           - name: macos-x64
             os: macos-15-intel
             target: darwin-x64
+            arch: x64
             installer: desktop/src-tauri/target/release/bundle/dmg/*.dmg
+            update: desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz
           - name: windows-x64
             os: windows-latest
             target: win-x64
             installer: desktop/src-tauri/target/release/bundle/nsis/*.exe
+            # The NSIS installer is also the Windows update file, so nothing more to upload: this line only excludes.
+            update: '!**/*.sig'
     env:
       # Intel Macs' linker doesn't sign by default (Apple Silicon's does). The bundle's nested launcher must be signed
       # before the app is, so ad-hoc sign every binary at link time. Only affects the x86_64 macOS target.
@@ -206,10 +214,28 @@ jobs:
         working-directory: desktop
         run: npm run tauri -- build --config src-tauri/tauri.ci.conf.json
 
+      # The archive the in-app updater installs on a Mac: the .app bundle, tarred as Tauri's own updater build does.
+      # Windows needs none (its update file is the NSIS installer itself).
+      - name: pack the macOS update archive
+        if: runner.os == 'macOS'
+        shell: bash
+        working-directory: desktop/src-tauri/target/release/bundle/macos
+        # No AppleDouble (._) entries or extended attributes: the updater unpacks every entry into the bundle, and a
+        # stray ._ file would land at its root or break its seal. Every entry must sit inside the one .app folder.
+        run: |
+          version=$(node -p "require('../../../../../package.json').version")
+          archive="Editmamei-Desktop_${version}_${{ matrix.arch }}.app.tar.gz"
+          COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$archive" "Editmamei Desktop.app"
+          list=$(tar -tzf "$archive")
+          if grep -q -e '/\._' -e '^\._' <<< "$list"; then echo "AppleDouble entries in $archive"; exit 1; fi
+          if grep -v -q '^Editmamei Desktop\.app/' <<< "$list"; then echo "an entry outside the .app in $archive"; exit 1; fi
+
       - name: upload the installer
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: editmamei-desktop-${{ matrix.name }}
-          path: ${{ matrix.installer }}
+          path: |
+            ${{ matrix.installer }}
+            ${{ matrix.update }}
           if-no-files-found: error
           retention-days: 14
