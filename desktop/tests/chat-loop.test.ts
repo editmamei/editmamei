@@ -272,6 +272,12 @@ describe('tool selection', () => {
     expect(ai).not.toContain('ps_execute_script');
     expect(selectTools(more, 'focused').map((t) => t.name)).toEqual(FOCUSED_PS);
   });
+  it('the selection light view keeps the whole schema and names the four edges', () => {
+    const schema = { type: 'object', properties: { shape: { type: 'string' }, bottom: { type: 'number' } } };
+    const [spec] = toToolSpecs([{ name: 'ps_select', description: 'Make a selection.', inputSchema: schema }], 360, 80);
+    expect(spec.description).toContain('left, top, right and bottom');
+    expect(Object.keys((spec.inputSchema as { properties: object }).properties)).toEqual(['shape', 'bottom']);
+  });
   it('the filter light view says what a sharpen call needs', () => {
     const [spec] = toToolSpecs([{ name: 'ps_filter', description: 'Apply a filter.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
     expect(spec.description).toContain('ps_select_layer');

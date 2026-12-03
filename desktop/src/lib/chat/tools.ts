@@ -244,6 +244,10 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
       'index'
     ]
   },
+  // The whole schema stays; the cut description just loses the rule a call most often misses.
+  ps_select: {
+    note: 'Rectangle and ellipse need all four of left, top, right and bottom (pixels); none clears the selection.'
+  },
   // Drawing annotations on a preview is rarely needed in a chat and is the bulk of the schema.
   ps_get_preview: { drop: ['annotations'] },
   // The chat reads the user's mindsets; building one happens on the Mindsets screen.
