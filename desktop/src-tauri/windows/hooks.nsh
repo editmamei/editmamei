@@ -31,6 +31,13 @@
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
+  ; An AI app pointed at Desktop (Claude Desktop, Claude Code, ...) keeps the engine running from this folder, and a running
+  ; engine can't be replaced. Stop every program started from the install folder first; the AI app starts it again when
+  ; it next needs it. Only processes whose own file is under $INSTDIR are touched.
+  nsExec::Exec `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d = '$INSTDIR\';Get-Process | Where-Object { $$_.Path -and $$_.Path.StartsWith($$d, [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue"`
+  Pop $0
+  Sleep 1000
+
   ; The engine folder is replaced whole on every install, so files an older version shipped and this one does not are
   ; not left behind. It holds only the bundled engine; settings and modules live in the user's profile, not here.
   RMDir /r "$INSTDIR\engine"
