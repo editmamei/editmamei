@@ -230,6 +230,25 @@ export function lightSchema(schema: Record<string, unknown>, view: LightView): R
  * shows the light view of the largest tools. The full schemas of the focused set are about 13K tokens, most of a 16K
  * context.
  */
+/** Local models get shorter tool descriptions (their context is small); hosted ones get the full text. */
+export const LOCAL_DESCRIPTION_CHARS = 360;
+export const HOSTED_DESCRIPTION_CHARS = 1200;
+/** Each field description inside a light-view tool schema (the full view keeps them whole). */
+export const LOCAL_FIELD_CHARS = 80;
+
+export type ToolView = 'full' | 'light';
+
+/** Local models always get the light view; Editmamei AI gets it while its setting is on; every other provider the full one. */
+export function toolView(kind: 'local' | 'saved' | 'hosted', editmameiAi: boolean, lightSetting: boolean): ToolView {
+  if (kind === 'local') return 'light';
+  return kind === 'saved' && editmameiAi && lightSetting ? 'light' : 'full';
+}
+
+export const toolSpecsForView = (tools: ToolInfo[], view: ToolView): ToolSpec[] =>
+  view === 'light'
+    ? toToolSpecs(tools, LOCAL_DESCRIPTION_CHARS, LOCAL_FIELD_CHARS)
+    : toToolSpecs(tools, HOSTED_DESCRIPTION_CHARS);
+
 export function toToolSpecs(tools: ToolInfo[], maxDescription: number, maxFieldDescription?: number): ToolSpec[] {
   return tools.map((t) => {
     if (!maxFieldDescription) return { name: t.name, description: compactDescription(t.description, maxDescription), inputSchema: t.inputSchema };

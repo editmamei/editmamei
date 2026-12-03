@@ -29,9 +29,20 @@ export interface ProviderPreset {
   id: string;
   name: string;
   baseUrl: string;
+  /** Filled in when the preset is chosen (otherwise the person picks a model). */
+  model?: string;
+  /** Defaults to on. */
+  sendsImages?: boolean;
 }
 
+/** The hosted Editmamei AI address. Its key is kept by Rust in a file, and it gets the shorter tool list. */
+export const EDITMAMEI_AI_BASE = 'https://ai.editmamei.com/v1';
+
+/** Whether a saved provider's address is Editmamei AI (Rust applies the same exact rule to the key). */
+export const isEditmameiAiBase = (baseUrl: string): boolean => baseUrl.trim().replace(/\/+$/, '') === EDITMAMEI_AI_BASE;
+
 export const PROVIDER_PRESETS: ProviderPreset[] = [
+  { id: 'editmamei-ai', name: 'Editmamei AI', baseUrl: EDITMAMEI_AI_BASE, model: 'editmamei-ai', sendsImages: true },
   { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1' },
   { id: 'gemini', name: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' },
   { id: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1' }
@@ -270,3 +281,12 @@ export const providerKeySet = (id: string, key: string) => invoke<void>('provide
 export const providerKeyClear = (id: string) => invoke<void>('provider_key_clear', { id });
 export const providerKeyIsSet = (id: string) => invoke<boolean>('provider_key_is_set', { id });
 export const providerModels = (id: string) => invoke<string[]>('provider_models', { id });
+
+export interface ProviderBalance {
+  balance_usd: number;
+  spent_today_usd: number | null;
+}
+export const providerBalance = (id: string) => invoke<ProviderBalance>('provider_balance', { id });
+
+/** "Editmamei AI balance: $2.61". */
+export const balanceLabel = (usd: number): string => `Editmamei AI balance: $${Math.max(usd, 0).toFixed(2)}`;

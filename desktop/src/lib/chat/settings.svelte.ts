@@ -22,6 +22,8 @@ export interface AiSettings {
    * reach the web or name a file ask first. Tools the chat is never offered (scripts, actions, batches) stay out either way.
    */
   approvals: ApprovalMode;
+  /** Editmamei AI gets the shorter tool list (fewer tokens per call). */
+  editmameiAiLightTools: boolean;
 }
 
 export const DEFAULT_SETTINGS: AiSettings = {
@@ -33,7 +35,8 @@ export const DEFAULT_SETTINGS: AiSettings = {
   allowRemote: false,
   ollamaAdded: false,
   anthropicModel: DEFAULT_ANTHROPIC_MODEL,
-  approvals: 'all'
+  approvals: 'all',
+  editmameiAiLightTools: true
 };
 
 const KEY = 'editmamei.ai.settings.v1';
@@ -56,6 +59,7 @@ export function parseSettings(raw: string | null): AiSettings {
     if (typeof v.anthropicModel === 'string' && v.anthropicModel.length < 200 && v.anthropicModel.trim())
       out.anthropicModel = v.anthropicModel.trim();
     if (v.approvals === 'all' || v.approvals === 'risky') out.approvals = v.approvals;
+    if (typeof v.editmameiAiLightTools === 'boolean') out.editmameiAiLightTools = v.editmameiAiLightTools;
   } catch {
     // keep the defaults
   }

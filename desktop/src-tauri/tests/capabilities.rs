@@ -73,6 +73,7 @@ fn the_main_window_has_the_provider_commands() {
         "allow-provider-key-clear",
         "allow-provider-key-is-set",
         "allow-provider-models",
+        "allow-provider-balance",
         "allow-openai-chat",
     ] {
         assert!(granted.contains(p), "main window lacks {p}");

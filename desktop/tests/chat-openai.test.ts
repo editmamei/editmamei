@@ -175,6 +175,7 @@ describe('OpenAI request', () => {
 
   it('knows the presets and which addresses are this computer', () => {
     expect(PROVIDER_PRESETS.map((p) => p.baseUrl)).toEqual([
+      'https://ai.editmamei.com/v1',
       'https://api.openai.com/v1',
       'https://generativelanguage.googleapis.com/v1beta/openai',
       'https://openrouter.ai/api/v1'

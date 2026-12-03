@@ -3,7 +3,8 @@
 //! The list lives in a JSON file in the app's config folder, written only by the commands here after they validate
 //! it. The window names a provider by id; the address a request goes to is read from this file, never from a
 //! request body. Each provider's API key is its own keychain entry: it is never written to the file, never returned
-//! to the window and never put in an error.
+//! to the window and never put in an error. The one exception is Editmamei AI: its key lives in a file in the same
+//! folder (see `key_file`), so an update of the app never raises a keychain prompt.
 
 use futures_util::future::Abortable;
 use futures_util::{Stream, StreamExt};
@@ -28,6 +29,11 @@ const MAX_STORE_BYTES: u64 = 256 * 1024;
 const MAX_MODELS_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CHAT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TOKENS_CAP: u64 = 16_000;
+const MAX_BALANCE_BYTES: usize = 64 * 1024;
+/// The hosted Editmamei AI endpoint. Its key is kept in a file, not in the keychain.
+const EDITMAMEI_AI_BASE: &str = "https://ai.editmamei.com/v1";
+const KEY_FILE: &str = "editmamei-ai-key.json";
+const MAX_KEY_FILE_BYTES: u64 = 4 * 1024;
 
 /// Serializes read-modify-write of the provider file.
 static STORE_LOCK: Mutex<()> = Mutex::new(());
@@ -212,8 +218,75 @@ fn entry(id: &str, base_url: &str) -> Result<keyring::Entry, String> {
         .map_err(|_| "The system keychain is not available.".to_string())
 }
 
+/// Whether this is the Editmamei AI address (exact scheme, host and path after normalizing), whose key is a file.
+pub fn is_editmamei_ai(base_url: &str) -> bool {
+    normalize_base(base_url).is_ok_and(|b| b == EDITMAMEI_AI_BASE)
+}
+
+fn key_file_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|d| d.join(KEY_FILE))
+        .map_err(|_| "The app's settings folder could not be found.".to_string())
+}
+
+/// The Editmamei AI key in its file, or `None` when there is none or the file is unusable.
+fn file_key_read(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > MAX_KEY_FILE_BYTES {
+        return None;
+    }
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    validate_key(v.get("key")?.as_str()?).ok()
+}
+
+/// Writes the key through a temp file and a rename. On unix the file is 0600 and its folder 0700.
+fn file_key_write(path: &Path, key: &str) -> Result<(), String> {
+    let err = || "The key could not be saved.".to_string();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|_| err())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+                .map_err(|_| err())?;
+        }
+    }
+    let tmp = path.with_extension("json.tmp");
+    let bytes = serde_json::to_vec(&json!({ "key": key })).map_err(|_| err())?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    {
+        use std::io::Write;
+        let mut f = opts.open(&tmp).map_err(|_| err())?;
+        f.write_all(&bytes).map_err(|_| err())?;
+        f.sync_all().map_err(|_| err())?;
+    }
+    std::fs::rename(&tmp, path).map_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+        err()
+    })
+}
+
+fn file_key_clear(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("The key could not be removed.".into()),
+    }
+}
+
 /// The saved key for this provider at its current address, or `None` when there is none.
-async fn read_key(p: &Provider) -> Result<Option<String>, String> {
+async fn read_key(app: &AppHandle, p: &Provider) -> Result<Option<String>, String> {
+    if is_editmamei_ai(&p.base_url) {
+        let path = key_file_path(app)?;
+        return Ok(file_key_read(&path));
+    }
     let (id, base) = (p.id.clone(), p.base_url.clone());
     keychain(move || match entry(&id, &base)?.get_password() {
         Ok(k) => Ok(Some(k)),
@@ -223,7 +296,10 @@ async fn read_key(p: &Provider) -> Result<Option<String>, String> {
     .await
 }
 
-async fn delete_key(id: &str, base_url: &str) -> Result<(), String> {
+async fn delete_key(app: &AppHandle, id: &str, base_url: &str) -> Result<(), String> {
+    if is_editmamei_ai(base_url) {
+        return file_key_clear(&key_file_path(app)?);
+    }
     let (id, base) = (id.to_string(), base_url.to_string());
     keychain(move || match entry(&id, &base)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -367,6 +443,38 @@ pub fn build_chat_request(p: &Provider, key: Option<&str>, body: &Value) -> Resu
     })
 }
 
+/// Editmamei AI's own wording for the answers the person can act on: no balance left, or a key it does not know.
+fn editmamei_ai_failure(res: &Res) -> Option<String> {
+    let v = serde_json::from_str::<Value>(&res.body).ok();
+    let field = |k: &str| {
+        v.as_ref()
+            .and_then(|v| v.pointer(&format!("/error/{k}")))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    if res.status == 402
+        || field("type") == "insufficient_balance"
+        || field("code") == "insufficient_balance"
+    {
+        return Some("Out of Editmamei AI balance.".into());
+    }
+    if res.status == 401 {
+        return Some("The Editmamei AI key isn't valid.".into());
+    }
+    None
+}
+
+/// The error text for a non-200 answer from provider `p`.
+fn failure_for(p: &Provider, key: Option<&str>, res: &Res) -> String {
+    if is_editmamei_ai(&p.base_url)
+        && let Some(m) = editmamei_ai_failure(res)
+    {
+        return m;
+    }
+    failure(&p.name, key, res)
+}
+
 /// One sentence naming the provider, the status and the provider's own message, with the key scrubbed.
 fn failure(name: &str, key: Option<&str>, res: &Res) -> String {
     let v = serde_json::from_str::<Value>(&res.body).ok();
@@ -411,7 +519,7 @@ async fn chat_call<T: Http>(
         .await
         .map_err(|e| format!("{}: {}", p.name, scrub(&e, key)))?;
     if res.status != 200 {
-        return Err(failure(&p.name, key, &res));
+        return Err(failure_for(p, key, &res));
     }
     serde_json::from_str(&res.body).map_err(|_| format!("{} sent an unreadable answer.", p.name))
 }
@@ -432,7 +540,7 @@ async fn models_call<T: Http>(
         .await
         .map_err(|e| format!("{}: {}", p.name, scrub(&e, key)))?;
     if res.status != 200 {
-        return Err(failure(&p.name, key, &res));
+        return Err(failure_for(p, key, &res));
     }
     let v: Value = serde_json::from_str(&res.body)
         .map_err(|_| format!("{} sent an unreadable model list.", p.name))?;
@@ -455,9 +563,47 @@ async fn models_call<T: Http>(
     Ok(ids)
 }
 
+/// What `GET {base}/balance` reports.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Balance {
+    pub balance_usd: f64,
+    pub spent_today_usd: Option<f64>,
+}
+
+async fn balance_call<T: Http>(t: &T, p: &Provider, key: Option<&str>) -> Result<Balance, String> {
+    let res = t
+        .send(Req {
+            post: false,
+            url: endpoint(p, "balance"),
+            headers: auth_headers(key, false),
+            body: vec![],
+            max_response: MAX_BALANCE_BYTES,
+        })
+        .await
+        .map_err(|e| format!("{}: {}", p.name, scrub(&e, key)))?;
+    if res.status != 200 {
+        return Err(failure_for(p, key, &res));
+    }
+    let v: Value = serde_json::from_str(&res.body)
+        .map_err(|_| format!("{} sent an unreadable balance.", p.name))?;
+    let balance_usd = v
+        .get("balance_usd")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .ok_or_else(|| format!("{} sent an unreadable balance.", p.name))?;
+    let spent_today_usd = v
+        .get("spent_today_usd")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite());
+    Ok(Balance {
+        balance_usd,
+        spent_today_usd,
+    })
+}
+
 /// The key to send. A provider on this computer may need none; any other host must have one.
-async fn key_for(p: &Provider) -> Result<Option<String>, String> {
-    let key = read_key(p).await?;
+async fn key_for(app: &AppHandle, p: &Provider) -> Result<Option<String>, String> {
+    let key = read_key(app, p).await?;
     if key.is_none()
         && !is_loopback_host(
             Url::parse(&p.base_url)
@@ -496,7 +642,7 @@ pub async fn provider_save(app: AppHandle, input: ProviderInput) -> Result<Provi
         out
     };
     if let Some(old) = old_base
-        && let Err(e) = delete_key(&p.id, &old).await
+        && let Err(e) = delete_key(&app, &p.id, &old).await
     {
         eprintln!("provider {}: {e}", p.id);
     }
@@ -518,7 +664,7 @@ pub async fn provider_remove(app: AppHandle, id: String) -> Result<(), AppError>
         write_store(&path, &list)?;
         removed
     };
-    delete_key(&removed.id, &removed.base_url)
+    delete_key(&app, &removed.id, &removed.base_url)
         .await
         .map_err(AppError::from)
 }
@@ -527,6 +673,10 @@ pub async fn provider_remove(app: AppHandle, id: String) -> Result<(), AppError>
 pub async fn provider_key_set(app: AppHandle, id: String, key: String) -> Result<(), AppError> {
     let key = validate_key(&key)?;
     let p = find(&app, &id)?;
+    if is_editmamei_ai(&p.base_url) {
+        let path = key_file_path(&app)?;
+        return file_key_write(&path, &key).map_err(AppError::from);
+    }
     keychain(move || {
         entry(&p.id, &p.base_url)?
             .set_password(&key)
@@ -539,7 +689,9 @@ pub async fn provider_key_set(app: AppHandle, id: String, key: String) -> Result
 #[tauri::command]
 pub async fn provider_key_clear(app: AppHandle, id: String) -> Result<(), AppError> {
     let p = find(&app, &id)?;
-    delete_key(&p.id, &p.base_url).await.map_err(AppError::from)
+    delete_key(&app, &p.id, &p.base_url)
+        .await
+        .map_err(AppError::from)
 }
 
 #[tauri::command]
@@ -547,6 +699,9 @@ pub async fn provider_key_is_set(app: AppHandle, id: String) -> bool {
     let Ok(p) = find(&app, &id) else {
         return false;
     };
+    if is_editmamei_ai(&p.base_url) {
+        return key_file_path(&app).is_ok_and(|path| file_key_read(&path).is_some());
+    }
     // An attribute lookup: it answers whether the credential exists without handing its secret to this code.
     keychain(move || {
         entry(&p.id, &p.base_url)
@@ -561,8 +716,21 @@ pub async fn provider_key_is_set(app: AppHandle, id: String) -> bool {
 #[tauri::command]
 pub async fn provider_models(app: AppHandle, id: String) -> Result<Vec<String>, AppError> {
     let p = find(&app, &id)?;
-    let key = key_for(&p).await?;
+    let key = key_for(&app, &p).await?;
     models_call(&ReqwestHttp, &p, key.as_deref())
+        .await
+        .map_err(AppError::from)
+}
+
+/// The prepaid balance Editmamei AI reports at `GET {base}/balance`. Only that provider has one.
+#[tauri::command]
+pub async fn provider_balance(app: AppHandle, id: String) -> Result<Balance, AppError> {
+    let p = find(&app, &id)?;
+    if !is_editmamei_ai(&p.base_url) {
+        return Err("This provider has no balance.".to_string().into());
+    }
+    let key = key_for(&app, &p).await?;
+    balance_call(&ReqwestHttp, &p, key.as_deref())
         .await
         .map_err(AppError::from)
 }
@@ -580,7 +748,7 @@ pub async fn openai_chat(
     // Registered before the keychain read, so Stop works from the first moment.
     let reg = state.register(&id)?;
     let call = async {
-        let key = key_for(&p).await?;
+        let key = key_for(&app, &p).await?;
         chat_call(&ReqwestHttp, &p, key.as_deref(), &body).await
     };
     let out = Abortable::new(call, reg).await;
@@ -878,6 +1046,126 @@ lines"
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn only_the_exact_editmamei_ai_address_uses_the_key_file() {
+        for yes in [
+            "https://ai.editmamei.com/v1",
+            "https://ai.editmamei.com/v1/",
+            "  https://AI.editmamei.com/v1  ",
+        ] {
+            assert!(is_editmamei_ai(yes), "{yes}");
+        }
+        for no in [
+            "http://ai.editmamei.com/v1",
+            "https://ai.editmamei.com.evil.example/v1",
+            "https://evil.example/ai.editmamei.com/v1",
+            "https://xai.editmamei.com/v1",
+            "https://ai.editmamei.com/v2",
+            "https://ai.editmamei.com",
+            "https://user@ai.editmamei.com/v1",
+            "https://api.openai.com/v1",
+            "",
+        ] {
+            assert!(!is_editmamei_ai(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn the_key_file_round_trips_and_clears() {
+        let dir = std::env::temp_dir().join(format!("editmamei-aikey-{}", std::process::id()));
+        let path = dir.join(KEY_FILE);
+        assert_eq!(file_key_read(&path), None);
+        file_key_write(&path, "emai_first").unwrap();
+        assert_eq!(file_key_read(&path).as_deref(), Some("emai_first"));
+        file_key_write(&path, "emai_second").unwrap();
+        assert_eq!(file_key_read(&path).as_deref(), Some("emai_second"));
+        assert!(!path.with_extension("json.tmp").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&path), 0o600);
+            assert_eq!(mode(&dir), 0o700);
+        }
+        file_key_clear(&path).unwrap();
+        assert_eq!(file_key_read(&path), None);
+        file_key_clear(&path).unwrap();
+        std::fs::write(&path, "not json").unwrap();
+        assert_eq!(file_key_read(&path), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn editmamei_ai_failures_read_plainly() {
+        let p = prov(EDITMAMEI_AI_BASE);
+        let body = json!({ "model": "m", "messages": [] });
+        let cases = [
+            (
+                402,
+                json!({ "error": { "message": "x", "type": "x", "code": "insufficient_balance" } }),
+                "Out of Editmamei AI balance.",
+            ),
+            (402, json!("not json"), "Out of Editmamei AI balance."),
+            (
+                400,
+                json!({ "error": { "type": "insufficient_balance" } }),
+                "Out of Editmamei AI balance.",
+            ),
+            (
+                401,
+                json!({ "error": { "code": "invalid_key", "message": "no" } }),
+                "The Editmamei AI key isn't valid.",
+            ),
+        ];
+        for (status, b, want) in cases {
+            let e = block_on(chat_call(&mock(status, b), &p, Some("emai_k"), &body)).unwrap_err();
+            assert_eq!(e, want);
+        }
+        // Other statuses and other providers keep the generic wording.
+        let e = block_on(chat_call(&mock(429, json!({})), &p, Some("emai_k"), &body)).unwrap_err();
+        assert!(e.contains("rate limit"), "{e}");
+        let other = prov("https://api.acme.example/v1");
+        let e = block_on(chat_call(&mock(402, json!({})), &other, Some("k"), &body)).unwrap_err();
+        assert_eq!(e, "Acme answered with status 402.");
+    }
+
+    #[test]
+    fn the_balance_is_read_from_the_balance_endpoint() {
+        let p = prov(EDITMAMEI_AI_BASE);
+        let t = mock(
+            200,
+            json!({ "balance_usd": 2.61, "spent_today_usd": 0.4, "currency": "USD" }),
+        );
+        let b = block_on(balance_call(&t, &p, Some("emai_k"))).unwrap();
+        assert_eq!(
+            b,
+            Balance {
+                balance_usd: 2.61,
+                spent_today_usd: Some(0.4)
+            }
+        );
+        assert_eq!(
+            t.seen.lock().unwrap()[0],
+            (false, "https://ai.editmamei.com/v1/balance".to_string())
+        );
+        let t = mock(200, json!({ "balance_usd": 0 }));
+        assert_eq!(
+            block_on(balance_call(&t, &p, None))
+                .unwrap()
+                .spent_today_usd,
+            None
+        );
+        assert!(
+            block_on(balance_call(
+                &mock(200, json!({ "balance_usd": "x" })),
+                &p,
+                None
+            ))
+            .is_err()
+        );
+        assert!(block_on(balance_call(&mock(401, json!({})), &p, None)).is_err());
     }
 
     #[test]

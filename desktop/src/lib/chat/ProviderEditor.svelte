@@ -4,7 +4,8 @@
   import { untrack } from 'svelte';
   import { errorText } from '../errors';
   import { chat } from './chat.svelte';
-  import { PROVIDER_PRESETS, providerKeyClear, providerKeySet, providerModels, providerSave, type SavedProvider } from './openai';
+  import { aiSettings, saveAiSettings } from './settings.svelte';
+  import { PROVIDER_PRESETS, isEditmameiAiBase, providerKeyClear, providerKeySet, providerModels, providerSave, type SavedProvider } from './openai';
   import { keychainName } from '../guidance';
 
   let {
@@ -32,6 +33,7 @@
   /** A known service's address is tucked under a disclosure; a blank or custom one is shown. */
   const knownAddress = untrack(() => PROVIDER_PRESETS.some((p) => p.baseUrl === initial.base_url));
 
+  const editmameiAi = $derived(isEditmameiAiBase(baseUrl));
   const keySaved = $derived(!!id && !!chat.providerKeys[id]);
   const showKeyField = $derived(!keySaved || replacing);
 
@@ -134,7 +136,11 @@
         class={field}
       />
       <span class="mt-1 block text-xs font-normal text-brand-light">
-        Stored in {keychainName()}. This app never shows it again. A provider on this computer may not need one.
+        {#if editmameiAi}
+          Stored in a file in this app's settings folder. This app never shows it again.
+        {:else}
+          Stored in {keychainName()}. This app never shows it again. A provider on this computer may not need one.
+        {/if}
       </span>
     {/if}
   </div>
@@ -161,6 +167,12 @@
     <input type="checkbox" bind:checked={sendsImages} data-testid="provider-images" />
     Send photos to this model (turn off for a text-only model)
   </label>
+  {#if editmameiAi}
+    <label class="mt-3 flex items-center gap-2 text-xs font-semibold">
+      <input type="checkbox" bind:checked={aiSettings.editmameiAiLightTools} onchange={() => saveAiSettings()} data-testid="provider-light-tools" />
+      Use the shorter tool list
+    </label>
+  {/if}
   <p class="mt-2 text-xs text-terracotta-ink">
     Your conversation, and the images the tools return, go from this computer to the address above.
   </p>
