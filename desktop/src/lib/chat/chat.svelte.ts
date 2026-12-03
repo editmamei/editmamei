@@ -25,6 +25,7 @@ import { choiceValue, configuredModels, isConfigured, type ModelEntry } from './
 import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type TurnEnd } from './loop';
 import { HIDDEN_FOR_APP_PLANNING, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, planWithMindset, plannerOf } from './preplan';
+import { chatWorkDir, workDirLine } from './workdir';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
 import { systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
@@ -460,6 +461,8 @@ class ChatStore {
       // Editmamei AI with mindsets: the app plans (one plain tool) in place of the op-based planning tools.
       const appPlans = !!this.appPlanner() && tools.some((t) => HIDDEN_FOR_APP_PLANNING.has(t.name));
       if (appPlans) tools = [...tools.filter((t) => !HIDDEN_FOR_APP_PLANNING.has(t.name)), MINDSET_TOOL_SPEC];
+      // Every provider: name a private folder for temporary files, so a model never picks a public one.
+      const workDir = await chatWorkDir();
       end = await runTurn(
         this.messages,
         {
@@ -471,7 +474,9 @@ class ChatStore {
             mode: this.workMode
           }) + (appPlans ? `
 
-${MINDSET_PROMPT}` : ''),
+${MINDSET_PROMPT}` : '') + (workDir ? `
+
+${workDirLine(workDir)}` : ''),
           thinkingModel: !hosted && this.thinking,
           // Editmamei AI charges the person's balance per call: a tighter cap, and a pause on a tool that keeps failing.
           ...(this.usingEditmameiAi ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),
