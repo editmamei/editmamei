@@ -499,6 +499,16 @@ describe('classifyError', () => {
     expect(classes).toContain('unknown_discriminator');
     expect(classes).toContain('channel_not_visible');
     expect(classes).toContain('extendscript_reference_error');
+    // ps_sequence refusing the whole call before any step runs.
+    for (const c of [
+      'sequence_step_count',
+      'sequence_unknown_tool',
+      'sequence_rollback_unsafe',
+      'sequence_step_not_allowed',
+      'sequence_bad_shape',
+    ]) {
+      expect(classes).toContain(c);
+    }
   });
 
   // ALL_ERROR_CLASSES, not just ERROR_CLASS_TABLE — NO_ERROR_TEXT_CLASS is a

@@ -174,8 +174,10 @@ export function generateSessionId(now: Date = new Date()): string {
  * Ordered table of error-class patterns, first match wins.
  *
  * Every message this table sees arrives WRAPPED in a tool-handler prefix
- * ("Error selecting layer: <cause>"), so all patterns are substring matches
- * on the cause, never anchored to the start. Class tokens must satisfy the
+ * ("Error selecting layer: <cause>"), so patterns are substring matches on
+ * the cause, not anchored to the start. The one exception is the ps_sequence
+ * refusal rows at the top, which anchor on that tool's own fixed prefix
+ * ("Error validating sequence: "). Class tokens must satisfy the
  * telemetry server's `^[a-z0-9_]{1,48}$` contract (`normalizeErrorClass`
  * clamps defensively, but conforming here keeps the wire token readable).
  *
@@ -206,7 +208,9 @@ export function generateSessionId(now: Date = new Date()): string {
  * `font_not_found`.
  *
  * `ps_empty_error`'s phrase rule (the photoshop-api.ts empty-envelope
- * synthetics) is deliberately FIRST in the table: those messages narrate
+ * synthetics) is deliberately first among the cause-word classes (only the
+ * prefix-anchored ps_sequence rows and the GIMP codes precede it, and
+ * neither can occur in those messages): those messages narrate
  * several possible causes by name — a modal, "a prior timeout" (and
  * `/timed? ?out/` matches the bare word "timeout"), "no active
  * document" — so any cause-word class checked earlier would steal them.
@@ -225,7 +229,34 @@ export function generateSessionId(now: Date = new Date()): string {
  * ordering was a plain slow Camera Raw open, not a modal.
  */
 export const ERROR_CLASS_TABLE: Array<{ errorClass: string; pattern: RegExp }> = [
-  // ── GIMP backend (first). Every `GimpError` message has a fixed
+  // ── ps_sequence refusing the whole call before any step runs (sequence-
+  //    tools.ts validateSequenceArgs, wrapped as "Error validating sequence:
+  //    ..."). First in the table and anchored on that fixed prefix: the
+  //    messages quote a step's tool name, which the caller chooses, and the
+  //    generic `schema_validation` row below would otherwise take them all
+  //    on the word "validating". A step that ran and failed is never
+  //    worded this way (its error follows "Step N error:"), so it keeps its
+  //    own class. `sequence_bad_shape` is the catch-all for this prefix and
+  //    must stay last of the five. ─────────────────────────────────────────
+  {
+    errorClass: 'sequence_step_count',
+    pattern: /^Error validating sequence: "steps" must contain /,
+  },
+  {
+    errorClass: 'sequence_unknown_tool',
+    pattern: /^Error validating sequence: step \d+: "[\s\S]*" is not a tool registered right now/,
+  },
+  {
+    errorClass: 'sequence_rollback_unsafe',
+    pattern: /^Error validating sequence: step \d+: on_error="rollback" can't be honored/,
+  },
+  {
+    errorClass: 'sequence_step_not_allowed',
+    pattern:
+      /^Error validating sequence: step \d+: (?:cannot nest ps_sequence inside itself|"[\s\S]*" asks the person to approve)/,
+  },
+  { errorClass: 'sequence_bad_shape', pattern: /^Error validating sequence: / },
+  // ── GIMP backend (next). Every `GimpError` message has a fixed
   //    `<code>: ` prefix (see backends/gimp/errors.ts), but the TEXT a tool
   //    handler actually returns wraps that with its own prefix first
   //    (`toolGimpErrorResult`: "Error opening GIMP document: gimp_not_
