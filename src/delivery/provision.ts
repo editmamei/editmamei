@@ -383,7 +383,10 @@ export function compareVersions(a: string, b: string): number {
     if (x === y) continue;
     const xNum = /^\d+$/.test(x);
     const yNum = /^\d+$/.test(y);
-    if (xNum && yNum) return Number(x) < Number(y) ? -1 : Number(x) > Number(y) ? 1 : 0;
+    if (xNum && yNum) {
+      if (Number(x) !== Number(y)) return Number(x) < Number(y) ? -1 : 1;
+      continue;
+    }
     if (xNum) return -1; // numeric < alphanumeric
     if (yNum) return 1;
     return x < y ? -1 : 1;

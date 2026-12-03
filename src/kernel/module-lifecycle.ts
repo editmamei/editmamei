@@ -229,7 +229,7 @@ export class ModuleLifecycle {
   /**
    * Resolve where the Pro module loads from, or null when there is none:
    *  1. A provisioned + entitled module → its decrypted install dir
-   *     (`~/.editmamei/modules/pro/<version>/`: pro-handlers.mjs + bin/).
+   *     (`~/.editmamei/modules[-<track>]/pro/<version>/`: pro-handlers.mjs + bin/).
    *  2. Dev (EDITION='dev') with no installed module → the in-tree compiled
    *     module + the dev Pro binary (buildGoCoreDev → dist/modules/pro/bin),
    *     so the dynamic-load path is exercised without provisioning.

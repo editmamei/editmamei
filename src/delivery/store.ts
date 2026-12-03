@@ -1,5 +1,5 @@
 /**
- * Installed-module store under `~/.editmamei/modules/<sku>/`. A downloaded module
+ * Installed-module store under `~/.editmamei/modules/<sku>/` (`modules-<track>/` on a module track). A downloaded module
  * is delivered as an encrypted bundle (zip-of-files: pro-handlers.mjs + per-
  * platform go-core binaries + manifest.json — see bundle.ts). On install the
  * bundle is decrypted + unpacked into `<sku>/<version>/`, and an `installed.json`

@@ -12,6 +12,7 @@ import { VERSION } from '../version.js';
 import { resolveInstallChannel } from '../install-channel.js';
 import { loadSettings, settingsDir } from '../core/settings.js';
 import { readLicense } from '../license/store.js';
+import { modulesRoot } from '../delivery/store.js';
 import { evaluateEntitlement } from '../license/entitlement.js';
 import { detectGimp } from '../backends/gimp/detect.js';
 import { WindowsDetector } from '../platform/windows-detector.js';
@@ -152,7 +153,7 @@ export function readExtensionState(dataDir: string): ExtensionReport {
 }
 
 function readModules(dir: string): StatusReport['modules'] {
-  const base = join(dir, 'modules');
+  const base = modulesRoot({ dir });
   const out: StatusReport['modules'] = [];
   for (const sku of ['pro']) {
     const file = join(base, sku, 'installed.json');
