@@ -6,7 +6,8 @@
       "dmg"
     ],
     "resources": {
-      "resources/editmamei-engine": "editmamei-engine"
+      "resources/editmamei-engine": "editmamei-engine",
+      "resources/editmamei-render": "editmamei-render"
     },
     "macOS": {
       "minimumSystemVersion": "12.0",

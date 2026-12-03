@@ -6,8 +6,9 @@
 //! One engine child per window (keyed by the window's label); a window receives only its own engine's lines.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -64,8 +65,17 @@ fn launcher_name() -> &'static str {
     }
 }
 
-pub(crate) fn find_launcher(app: &AppHandle) -> Result<PathBuf, String> {
-    let name = launcher_name();
+fn render_helper_name() -> &'static str {
+    if cfg!(windows) {
+        "editmamei-render.exe"
+    } else {
+        "editmamei-render"
+    }
+}
+
+/// A program staged beside the engine launcher: in the installed app's resources, next to the executable, or (development
+/// builds only) in the source tree's staging folder.
+fn find_bundled(app: &AppHandle, name: &str) -> Option<PathBuf> {
     let mut tried = vec![];
     if let Ok(res) = app.path().resource_dir() {
         tried.push(res.join(name));
@@ -83,11 +93,29 @@ pub(crate) fn find_launcher(app: &AppHandle) -> Result<PathBuf, String> {
             .join("resources")
             .join(name),
     );
-    tried
-        .iter()
-        .find(|p| p.is_file())
-        .cloned()
+    tried.into_iter().find(|p| p.is_file())
+}
+
+pub(crate) fn find_launcher(app: &AppHandle) -> Result<PathBuf, String> {
+    find_bundled(app, launcher_name())
         .ok_or_else(|| "The editing engine was not found. Reinstall Editmamei Desktop.".to_string())
+}
+
+/// The environment for an engine this app starts itself: the beta module track, and the bundled render helper when it is
+/// there. The AI apps' configurations (Claude Desktop, Claude Code and the rest) run the engine without this app and
+/// never get either variable.
+pub(crate) fn engine_env(helper: Option<&Path>) -> Vec<(&'static str, OsString)> {
+    let mut env = vec![("EDITMAMEI_MODULE_TRACK", OsString::from("desktop-beta"))];
+    if let Some(h) = helper {
+        env.push(("EDITMAMEI_RENDER_HELPER", h.as_os_str().to_owned()));
+    }
+    env
+}
+
+/// `engine_env` for this install: the helper is looked up where the app keeps its staged programs.
+pub(crate) fn engine_env_for(app: &AppHandle) -> Vec<(&'static str, OsString)> {
+    let helper = find_bundled(app, render_helper_name()).and_then(|p| std::path::absolute(p).ok());
+    engine_env(helper.as_deref())
 }
 
 /// Kills the child and its descendants (launcher -> node -> engine core). On Unix the launcher
@@ -152,6 +180,7 @@ pub fn engine_start(
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    cmd.envs(engine_env_for(&app));
     no_window(&mut cmd);
     #[cfg(unix)]
     {
@@ -243,6 +272,30 @@ pub fn engine_stop(window: tauri::WebviewWindow, state: State<EngineState>) {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn the_engine_env_names_the_track_and_the_helper() {
+        let env = engine_env(Some(Path::new("/app/editmamei-render")));
+        assert_eq!(
+            env,
+            vec![
+                ("EDITMAMEI_MODULE_TRACK", OsString::from("desktop-beta")),
+                (
+                    "EDITMAMEI_RENDER_HELPER",
+                    OsString::from("/app/editmamei-render")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn without_a_helper_only_the_track_is_set() {
+        let env = engine_env(None);
+        assert_eq!(
+            env,
+            vec![("EDITMAMEI_MODULE_TRACK", OsString::from("desktop-beta"))]
+        );
+    }
 
     #[test]
     fn reads_lines_with_invalid_utf8_and_crlf() {

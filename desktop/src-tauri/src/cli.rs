@@ -50,9 +50,11 @@ async fn run_launcher_env(
     envs: Vec<(&'static str, String)>,
 ) -> Result<CliOutput, String> {
     let launcher = engine::find_launcher(app)?;
+    let engine_env = engine::engine_env_for(app);
     tauri::async_runtime::spawn_blocking(move || {
         let mut cmd = Command::new(&launcher);
         cmd.args(&args)
+            .envs(engine_env)
             .envs(envs)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

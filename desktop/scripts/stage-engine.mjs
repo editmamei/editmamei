@@ -1,5 +1,6 @@
 // Stages the engine into src-tauri/resources/engine/ and builds the launcher into
-// src-tauri/resources/editmamei-engine.exe. Run after `npm run build` in the repo root.
+// src-tauri/resources/editmamei-engine.exe and the render helper (render-helper/) into src-tauri/resources/editmamei-render.exe.
+// Run after `npm run build` in the repo root.
 //
 //   node scripts/stage-engine.mjs [--engine-source <dir>] [--target win-x64|darwin-arm64|darwin-x64]
 //
@@ -196,6 +197,11 @@ cpSync(
   join(resources, 'editmamei-engine' + exe)
 );
 
+// 4b. render helper: its own package (render-helper/), staged beside the launcher. Same placeholder rule as above.
+writeFileSync(join(resources, 'editmamei-render' + exe), '');
+run('cargo', ['build', '--release', '--manifest-path', join(desktop, 'render-helper', 'Cargo.toml')], desktop);
+cpSync(join(desktop, 'render-helper', 'target', 'release', 'editmamei-render' + exe), join(resources, 'editmamei-render' + exe));
+
 // 5. macOS: the app's own signature fails while any program nested in the bundle is unsigned, so every Mach-O file
 // that is not already validly signed (Node's official binary is) gets an ad-hoc signature here.
 const MACHO_MAGIC = new Set([0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe, 0xcafebabe, 0xbebafeca]);
@@ -221,7 +227,7 @@ function machOFiles(dir, found = []) {
   return found;
 }
 if (TARGETS[target].platform === 'darwin' && process.platform === 'darwin') {
-  const files = [join(resources, 'editmamei-engine'), ...machOFiles(out)];
+  const files = [join(resources, 'editmamei-engine'), join(resources, 'editmamei-render'), ...machOFiles(out)];
   let signed = 0;
   for (const f of files) {
     const verified = spawnSync('codesign', ['--verify', '--strict', f], { stdio: 'ignore' }).status === 0;
@@ -238,7 +244,8 @@ for (const [name, p] of [
   ['node_modules', join(out, 'node_modules')],
   ['dist', join(out, 'dist')],
   ['total', out],
-  ['launcher', join(resources, 'editmamei-engine' + exe)]
+  ['launcher', join(resources, 'editmamei-engine' + exe)],
+  ['render helper', join(resources, 'editmamei-render' + exe)]
 ]) {
   console.log(`  ${name.padEnd(13)} ${mb(size(p))}`);
 }

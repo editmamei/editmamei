@@ -5,7 +5,8 @@
       "nsis"
     ],
     "resources": {
-      "resources/editmamei-engine.exe": "editmamei-engine.exe"
+      "resources/editmamei-engine.exe": "editmamei-engine.exe",
+      "resources/editmamei-render.exe": "editmamei-render.exe"
     },
     "windows": {
       "nsis": {

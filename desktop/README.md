@@ -29,8 +29,9 @@ desktop/
     src/updater.rs         update_check / update_install over tauri-plugin-updater
     src/locate.rs          Engine-folder lookup (used by the launcher; unit tested)
     src/bin/editmamei-engine.rs   Tiny console launcher (no Tauri code)
+  render-helper/           editmamei-render: renders a page with the OS webview, JSON lines over stdio (own package; see its README)
     resources/             Staged output, gitignored
-  scripts/stage-engine.mjs Stages node.exe + production node_modules + dist + launcher (prunes unused wasm)
+  scripts/stage-engine.mjs Stages node.exe + production node_modules + dist + launcher + render helper (prunes unused wasm)
   scripts/release-local.mjs Builds a signed installer and writes latest.json
   tests/                   vitest (transport framing)
 ```
@@ -42,7 +43,7 @@ Prerequisites: Node 24, Rust stable MSVC (`src-tauri/rust-toolchain.toml` pins i
 ```
 npm run build                      # repo root: builds the engine into dist/
 npm --prefix desktop install
-npm --prefix desktop run stage     # stages resources/engine and the launcher
+npm --prefix desktop run stage     # stages resources/engine, the launcher and the render helper
 npm --prefix desktop run tauri -- dev
 npm --prefix desktop run tauri:build   # stage + NSIS installer
 ```
@@ -66,6 +67,13 @@ Serve `<dir>` with any static server bound to 127.0.0.1 to test installs and upd
 `stage-engine.mjs` and `release-local.mjs` take `--engine-source <dir>` (default: this repo's root) to stage `dist/` and the production
 `node_modules` from another built tree. This is a local prototype shortcut (for example an engine built with a downloaded module compiled
 in); the shipped app bundles the public engine and the module it downloads.
+
+## Environment of the app's own engine
+
+An engine the app starts itself (the MCP session and the one-shot launcher calls above) gets two variables that the AI apps'
+configurations never carry: `EDITMAMEI_MODULE_TRACK=desktop-beta` (the engine asks the delivery server for that track's module
+manifest) and `EDITMAMEI_RENDER_HELPER=<absolute path of the bundled editmamei-render>` (see `render-helper/README.md`). The
+launcher binary itself sets neither, so `editmamei-engine` run by Claude Desktop, Claude Code and the rest is unchanged.
 
 ## Engine CLI used by the app
 
