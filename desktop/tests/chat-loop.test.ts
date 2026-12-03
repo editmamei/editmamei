@@ -189,7 +189,7 @@ describe('runTurn', () => {
       }),
       new AbortController().signal
     );
-    expect(end).toBe('capped');
+    expect(end).toBe('stuck');
     // Three steps ran in full (both calls answered each time); the fourth was never asked for.
     expect(history.filter((m) => m.role === 'tool')).toHaveLength(6);
     expect((history[history.length - 1] as { text: string }).text).toContain('"ps_ping" failed 3 times in a row');

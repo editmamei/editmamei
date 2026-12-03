@@ -199,7 +199,7 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
         role: 'notice',
         text: `"${failing[0]}" failed ${failing[1]} times in a row, so the assistant paused. Say "continue" to let it try again, or tell it what to do differently.`
       });
-      return 'capped';
+      return 'stuck';
     }
   }
   history.push({

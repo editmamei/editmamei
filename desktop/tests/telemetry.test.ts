@@ -26,7 +26,10 @@ beforeEach(() => invoke.mockClear());
 
 describe('provider kind', () => {
   it('is the preset whose address the provider has, and other for anything else', () => {
-    for (const p of PROVIDER_PRESETS) expect(providerKindOfBase(p.baseUrl)).toBe(p.id);
+    for (const p of PROVIDER_PRESETS) {
+      // Editmamei AI has no kind of its own in the statistics: it counts as other (its use is known from its own ledger).
+      expect(providerKindOfBase(p.baseUrl)).toBe(p.id === 'editmamei-ai' ? 'other' : p.id);
+    }
     expect(providerKindOfBase('https://api.openai.com/v1/')).toBe('openai');
     expect(providerKindOfBase(' HTTPS://OPENROUTER.AI/api/v1 ')).toBe('openrouter');
     expect(providerKindOfBase('https://api.openai.com.evil.example/v1')).toBe('other');
