@@ -23,6 +23,7 @@ import {
 import { choiceValue, configuredModels, isConfigured, type ModelEntry } from './models';
 import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type TurnEnd } from './loop';
+import { HIDDEN_FOR_APP_PLANNING, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, planWithMindset, plannerOf } from './preplan';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
 import { systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
@@ -331,7 +332,14 @@ class ChatStore {
   }
 
   needsApproval(call: ToolCall): ApprovalNeed | null {
+    // The app's own planning tool only reads the photo and plans; it changes nothing.
+    if (call.name === MINDSET_TOOL) return null;
     return this.policy.needs(call);
+  }
+
+  /** The engine's planning tool when the app plans for the model (Editmamei AI with mindsets), else null. */
+  private appPlanner(): string | null {
+    return this.usingEditmameiAi ? plannerOf((n) => engine.hasTool(n)) : null;
   }
 
   approve(call: ToolCall, signal: AbortSignal): Promise<boolean> {
@@ -352,6 +360,11 @@ class ChatStore {
 
   private async runTool(call: ToolCall, signal: AbortSignal): Promise<ToolRun> {
     if (isChatDenied(call.name)) throw new Error(`"${call.name}" is not available in the chat.`);
+    if (call.name === MINDSET_TOOL) {
+      const planner = this.appPlanner();
+      if (!planner) throw new Error(`"${call.name}" is not available in the chat.`);
+      return planWithMindset(call.args, planner, (name, args) => engine.proxyCall({ name, arguments: args }, signal));
+    }
     if (this.workMode === 'plan' && !isLookOnly(engine.tools.find((t) => t.name === call.name))) {
       throw new Error(
         `Plan mode is on, so "${call.name}" was not run: it can change the photo. Describe this step in the plan instead; the user switches to Edit to carry it out.`
@@ -437,6 +450,9 @@ class ChatStore {
         const view = toolView(saved ? 'saved' : hosted ? 'hosted' : 'local', this.usingEditmameiAi, aiSettings.editmameiAiLightTools);
         tools = toolSpecsForView(saved ? capTools(offered) : offered, view);
       }
+      // Editmamei AI with mindsets: the app plans (one plain tool) in place of the op-based planning tools.
+      const appPlans = !!this.appPlanner() && tools.some((t) => HIDDEN_FOR_APP_PLANNING.has(t.name));
+      if (appPlans) tools = [...tools.filter((t) => !HIDDEN_FOR_APP_PLANNING.has(t.name)), MINDSET_TOOL_SPEC];
       end = await runTurn(
         this.messages,
         {
@@ -446,7 +462,9 @@ class ChatStore {
             canSeeImages: provider.sendsImages,
             editor: engine.hasTool('ps_ping') ? 'Photoshop' : 'GIMP',
             mode: this.workMode
-          }),
+          }) + (appPlans ? `
+
+${MINDSET_PROMPT}` : ''),
           thinkingModel: !hosted && this.thinking,
           // Editmamei AI charges the person's balance per call: a tighter cap, and a pause on a tool that keeps failing.
           ...(this.usingEditmameiAi ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),

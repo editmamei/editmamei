@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest';
+import {
+  HIDDEN_FOR_APP_PLANNING,
+  MINDSET_TOOL,
+  MINDSET_TOOL_SPEC,
+  firstSuggestion,
+  planWithMindset,
+  plannerOf
+} from '../src/lib/chat/preplan';
+import { isChatDenied } from '../src/lib/chat/tools';
+
+type Raw = { content?: unknown; structuredContent?: unknown; isError?: boolean };
+
+function engine(replies: Record<string, Raw>) {
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  const call = async (name: string, args: Record<string, unknown>): Promise<Raw> => {
+    calls.push({ name, args });
+    return replies[String(args.op)] ?? { content: [{ type: 'text', text: 'no reply scripted' }], isError: true };
+  };
+  return { calls, call };
+}
+
+const text = (t: string) => [{ type: 'text', text: t }];
+const FOUND: Raw = {
+  content: text('Mindsets for this request: ...'),
+  structuredContent: {
+    suggestions: [
+      { mindset: 'landscape_purist', name: 'The Landscape Purist', style: 'quiet', job: 'travel' },
+      { mindset: 'family_photographer', name: 'The Family Photographer', style: 'warm' }
+    ],
+    basis: 'words'
+  }
+};
+
+describe('app-side mindset planning', () => {
+  it('finds the mindset from the words, then plans the open photo with its style and job', async () => {
+    const e = engine({ find: FOUND, plan: { content: text('PLAN: lift the shadows, then ...') } });
+    const out = await planWithMindset(
+      { request: '  make this waterfall look better  ', sees: ['waterfall', 'x'.repeat(80), 7, 'hills'] },
+      'ps_plan_edit',
+      e.call
+    );
+    expect(e.calls).toEqual([
+      {
+        name: 'ps_plan_edit',
+        args: { op: 'find', request: 'make this waterfall look better', count: 2, sees: ['waterfall', 'x'.repeat(40), 'hills'] }
+      },
+      { name: 'ps_plan_edit', args: { op: 'plan', mindset: 'landscape_purist', style: 'quiet', job: 'travel' } }
+    ]);
+    expect(out.isError).toBe(false);
+    expect(out.text).toMatch(/^Mindset: The Landscape Purist \(landscape_purist\)\. Follow this plan/);
+    expect(out.text).toContain('PLAN: lift the shadows');
+  });
+
+  it('falls back to the Family Photographer when find names nobody', async () => {
+    const e = engine({ find: { content: text('none'), structuredContent: { suggestions: [] } }, plan: { content: text('P') } });
+    const out = await planWithMindset({ request: 'edit it' }, 'gimp_plan_edit', e.call);
+    expect(e.calls[1]).toEqual({ name: 'gimp_plan_edit', args: { op: 'plan', mindset: 'family_photographer' } });
+    expect(out.text).toContain('The Family Photographer');
+  });
+
+  it('passes errors through and asks for the words when they are missing', async () => {
+    const noDoc: Raw = { content: text('no document is open in Photoshop'), isError: true };
+    const e1 = engine({ find: FOUND, plan: noDoc });
+    const out1 = await planWithMindset({ request: 'fix it' }, 'ps_plan_edit', e1.call);
+    expect(out1).toMatchObject({ isError: true, text: 'no document is open in Photoshop' });
+
+    const e2 = engine({ find: noDoc });
+    expect((await planWithMindset({ request: 'fix it' }, 'ps_plan_edit', e2.call)).isError).toBe(true);
+    expect(e2.calls).toHaveLength(1);
+
+    const e3 = engine({});
+    const out3 = await planWithMindset({ request: '   ' }, 'ps_plan_edit', e3.call);
+    expect(out3.isError).toBe(true);
+    expect(e3.calls).toHaveLength(0);
+  });
+
+  it('reads the first suggestion, with the job from the answer when the suggestion has none', () => {
+    expect(firstSuggestion({ suggestions: [{ mindset: 'm', style: 's' }], job: 'j' })).toEqual({
+      mindset: 'm',
+      name: 'm',
+      style: 's',
+      job: 'j'
+    });
+    expect(firstSuggestion({ suggestions: [{ name: 'no id' }] })).toBeUndefined();
+    expect(firstSuggestion(null)).toBeUndefined();
+  });
+
+  it('finds the planner by editor, offers a plain tool the chat allows, and hides the op-based ones', () => {
+    expect(plannerOf((n) => n === 'ps_plan_edit')).toBe('ps_plan_edit');
+    expect(plannerOf((n) => n === 'gimp_plan_edit')).toBe('gimp_plan_edit');
+    expect(plannerOf(() => false)).toBeNull();
+    expect(MINDSET_TOOL_SPEC.name).toBe(MINDSET_TOOL);
+    expect(isChatDenied(MINDSET_TOOL)).toBe(false);
+    expect([...HIDDEN_FOR_APP_PLANNING]).toEqual(['ps_plan_edit', 'ps_my_mindset', 'gimp_plan_edit', 'gimp_my_mindset']);
+  });
+});
