@@ -32,7 +32,8 @@ export interface TurnDeps {
   thinkingModel?: boolean;
 }
 
-export type TurnEnd = 'done' | 'capped' | 'stopped' | 'error';
+/** How a run ended: an answer, the person stopping it, the step limit, the same step repeated (stuck), or an error. */
+export type TurnEnd = 'done' | 'step_limit' | 'stuck' | 'stopped' | 'error';
 
 type Assistant = Extract<ChatMsg, { role: 'assistant' }>;
 type Tool = Extract<ChatMsg, { role: 'tool' }>;
@@ -103,7 +104,7 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
         role: 'notice',
         text: `The assistant asked for the same step ${STUCK_REPEATS} times in a row, so it paused. Say "continue" to let it try again, or tell it what to do differently.`
       });
-      return 'capped';
+      return 'stuck';
     }
 
     for (const call of reply.toolCalls) {
@@ -175,7 +176,7 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
     role: 'notice',
     text: `Paused after ${maxSteps} steps. Say "continue" to let the assistant carry on.`
   });
-  return 'capped';
+  return 'step_limit';
 }
 
 function finish(card: Tool, run: ToolRun) {

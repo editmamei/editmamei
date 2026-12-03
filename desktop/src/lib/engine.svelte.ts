@@ -4,6 +4,7 @@ import { LineTransport } from './transport';
 import { onEngineLog, tauriIO } from './tauri-io';
 import { MCP_APPS_EXTENSION, hasPanel, panelHtml } from './panel-host';
 import { version } from '../../package.json';
+import { bump } from './telemetry';
 
 /** What the chat needs to know about one engine tool. */
 export interface ToolInfo {
@@ -71,6 +72,8 @@ class EngineSession {
       const transport = new LineTransport(tauriIO);
       transport.onclose = () => {
         if (this.status === 'ready' || this.status === 'starting') {
+          // The engine stopped while the app was open (a stop the app asked for sets 'idle' first).
+          if (this.status === 'ready') bump({ name: 'engine_exits' });
           this.status = 'error';
           this.error = 'The engine process exited.';
         }

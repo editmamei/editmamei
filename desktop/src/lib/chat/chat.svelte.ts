@@ -19,7 +19,7 @@ import {
 } from './openai';
 import { choiceValue, configuredModels, isConfigured, type ModelEntry } from './models';
 import { COMPACT_NOTICE, ContextBudget } from './compact';
-import { runTurn, type ToolRun } from './loop';
+import { runTurn, type ToolRun, type TurnEnd } from './loop';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
 import { systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
@@ -37,6 +37,7 @@ import {
   type WorkMode
 } from './tools';
 import type { ChatMsg, Provider, ToolCall } from './types';
+import { bump, chatTarget, countRun, lastReplyError, reportRun, type ModelRef } from '../telemetry';
 
 /** Local models get shorter tool descriptions (their context is small); hosted ones get the full text. */
 const LOCAL_DESCRIPTION_CHARS = 360;
@@ -74,6 +75,8 @@ class ChatStore {
   private panelPending = new Map<string, AbortController>();
   /** Prompt size and shortening state of this chat (local models only). */
   private budget: ContextBudget | null = null;
+  /** Panels shown by the run in progress (for the usage counts). */
+  private runPanels = 0;
   /** Which calls ask the user, and what "Allow for this chat" covers. */
   private policy = new ApprovalPolicy(
     (name) => engine.tools.find((t) => t.name === name),
@@ -328,6 +331,7 @@ class ChatStore {
     const outcome = outcomeFromResult(raw);
     const panelUri = engine.tools.find((t) => t.name === call.name)?.panelUri;
     if (!panelUri || outcome.isError) return outcome;
+    this.runPanels++;
     return {
       ...outcome,
       panel: {
@@ -374,10 +378,20 @@ class ChatStore {
     return await engine.proxyCall({ name: params.name, arguments: params.arguments });
   }
 
+  /** The provider and model the chat is set to, as the usage counts name them. */
+  private target(): ModelRef | null {
+    return chatTarget(aiSettings, this.saved);
+  }
+
   private async runLoop(): Promise<void> {
     this.busy = true;
     const abort = new AbortController();
     this.abort = abort;
+    const from = this.messages.length;
+    const mode = this.workMode;
+    const target = this.target();
+    this.runPanels = 0;
+    let end: TurnEnd = 'error';
     try {
       await engine.ready();
       const provider = this.provider();
@@ -392,7 +406,7 @@ class ChatStore {
       else if (provider.id === 'openai-compatible') tools = toToolSpecs(capTools(offered), HOSTED_DESCRIPTION_CHARS);
       else if (hosted) tools = toToolSpecs(offered, HOSTED_DESCRIPTION_CHARS);
       else tools = toToolSpecs(offered, LOCAL_DESCRIPTION_CHARS, LOCAL_FIELD_CHARS);
-      await runTurn(
+      end = await runTurn(
         this.messages,
         {
           provider,
@@ -414,6 +428,16 @@ class ChatStore {
     } finally {
       this.abort = null;
       this.busy = false;
+      const { steps, toolCalls } = countRun(this.messages, from);
+      reportRun({
+        mode,
+        end,
+        steps,
+        toolCalls,
+        panels: this.runPanels,
+        target,
+        ...(end === 'error' ? { errorMessage: lastReplyError(this.messages, from) } : {})
+      });
       for (const m of this.queued.splice(0)) this.messages.push(m);
     }
   }
@@ -422,6 +446,7 @@ class ChatStore {
   async goAhead(): Promise<void> {
     if (this.busy) return;
     this.workMode = 'edit';
+    if (!this.blocker) bump({ name: 'go_ahead' });
     await this.send('Go ahead with that plan.');
   }
 

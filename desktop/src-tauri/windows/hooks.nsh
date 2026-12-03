@@ -19,4 +19,13 @@
         MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "Close Claude Desktop so Editmamei Desktop can give it back its earlier setup, then click Retry. Cancel leaves Claude Desktop as it is." IDRETRY editmamei_restore
       ${EndIf}
   ${EndIf}
+
+  ; After the restore: one usage event saying the app was uninstalled (the app sends it only when Usage statistics are on,
+  ; with a 3 second limit, and always exits 0), so nothing here can hold up or fail the uninstall. Same real-uninstall test.
+  ${If} $UpdateMode <> 1
+  ${AndIf} $EXEDIR != $INSTDIR
+  ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --report-uninstall'
+    Pop $0
+  ${EndIf}
 !macroend

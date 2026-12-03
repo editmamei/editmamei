@@ -6,6 +6,7 @@
     setConfig,
     type SettingsFile
   } from '../cli';
+  import { openPrivacyPage } from '../telemetry';
 
   let settings = $state<SettingsFile | null>(null);
   let error = $state('');
@@ -23,12 +24,13 @@
     void load();
   });
 
-  type Toggle = { key: string; label: string; hint: string; get: (s: SettingsFile) => boolean };
+  type Toggle = { key: string; label: string; hint: string; link?: boolean; get: (s: SettingsFile) => boolean };
   const toggles: Toggle[] = [
     {
       key: 'telemetry.usage',
       label: 'Usage statistics',
-      hint: 'Content-free counts that help find problems.',
+      hint: 'Content-free counts that help find problems. Also covers how this app itself is used, such as screens opened and how chat runs end, never what you type.',
+      link: true,
       get: (s) => s.telemetry.usage
     },
     {
@@ -87,6 +89,16 @@
         <div>
           <div class="text-sm font-semibold">{t.label}</div>
           <div class="text-xs text-brand-light">{t.hint}</div>
+          {#if t.link}
+            <button
+              type="button"
+              data-testid="privacy-link"
+              onclick={() => void openPrivacyPage().catch(() => {})}
+              class="mt-1 text-xs font-medium text-brand underline hover:text-brand-light"
+            >
+              What is sent: the privacy policy
+            </button>
+          {/if}
         </div>
         <button
           type="button"

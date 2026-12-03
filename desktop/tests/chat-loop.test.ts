@@ -161,7 +161,7 @@ describe('runTurn', () => {
   it('stops at the step cap with a notice', async () => {
     const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
     const end = await runTurn(history, deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }]), { maxSteps: 2 }), new AbortController().signal);
-    expect(end).toBe('capped');
+    expect(end).toBe('step_limit');
     expect(history.filter((m) => m.role === 'tool')).toHaveLength(2);
     expect(history[history.length - 1]).toMatchObject({ role: 'notice' });
   });
@@ -169,7 +169,7 @@ describe('runTurn', () => {
   it('pauses when the model asks for the same step three times in a row, without running the third', async () => {
     const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
     const end = await runTurn(history, deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }])), new AbortController().signal);
-    expect(end).toBe('capped');
+    expect(end).toBe('stuck');
     expect(history.filter((m) => m.role === 'tool')).toHaveLength(2);
     const last = history[history.length - 1];
     expect(last).toMatchObject({ role: 'notice' });

@@ -1,8 +1,20 @@
-//! The Upgrade button. The window asks for nothing but "open the pricing page": the address is fixed here, so no
-//! URL ever comes from the webview and the window gets no opener permission.
+//! The Upgrade button and the privacy link. The window asks for nothing but "open the pricing page" or "open the
+//! privacy page": the addresses are fixed here, so no URL ever comes from the webview and the window gets no opener
+//! permission.
 
 /// Where every Upgrade button leads.
 pub const UPGRADE_URL: &str = "https://editmamei.com/pricing";
+
+/// Where the Usage statistics line in Settings leads: the app's section of the privacy policy.
+pub const PRIVACY_URL: &str =
+    "https://github.com/editmamei/editmamei/blob/main/docs/privacy.md#the-editmamei-desktop-app";
+
+/// Opens the privacy policy's section on the Desktop app in the default browser.
+#[tauri::command]
+pub fn open_privacy_page() -> Result<(), String> {
+    tauri_plugin_opener::open_url(PRIVACY_URL, None::<&str>)
+        .map_err(|_| "The browser could not be opened. Open docs/privacy.md in the Editmamei repository yourself.".to_string())
+}
 
 /// Opens the pricing page in the default browser.
 #[tauri::command]
@@ -19,6 +31,13 @@ mod tests {
     #[test]
     fn the_address_is_the_pricing_page_over_https() {
         assert_eq!(UPGRADE_URL, "https://editmamei.com/pricing");
+    }
+
+    #[test]
+    fn the_privacy_link_is_the_apps_section_over_https() {
+        assert!(PRIVACY_URL.starts_with("https://github.com/editmamei/editmamei/"));
+        assert!(PRIVACY_URL.ends_with("/docs/privacy.md#the-editmamei-desktop-app"));
+        let _: fn() -> Result<(), String> = open_privacy_page;
     }
 
     #[test]

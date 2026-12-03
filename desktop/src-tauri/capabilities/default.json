@@ -48,6 +48,10 @@
     "allow-mindset-teasers",
     "allow-mindset-teaser-image",
     "allow-open-upgrade-page",
+    "allow-open-privacy-page",
+    "allow-telemetry-launch",
+    "allow-telemetry-bump",
+    "allow-telemetry-screen",
     "allow-update-check",
     "allow-update-install"
   ]

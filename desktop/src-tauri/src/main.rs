@@ -8,6 +8,7 @@ mod error;
 mod gate;
 mod mindsets;
 mod providers;
+mod telemetry;
 mod updater;
 mod upgrade;
 mod util;
@@ -23,6 +24,11 @@ fn show_main(app: &AppHandle) {
 }
 
 fn main() {
+    // The Windows uninstaller runs this binary with the flag: one event, no window, never a failure.
+    if std::env::args().any(|a| a == "--report-uninstall") {
+        telemetry::report_uninstall();
+        std::process::exit(0);
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // The frontend routes argv (e.g. `--setup`) from the event below.
@@ -34,9 +40,11 @@ fn main() {
         .manage(engine::EngineState::default())
         .manage(ai::AiState::default())
         .manage(connect::ConnectState::default())
+        .manage(telemetry::Telemetry::default())
         .setup(|app| {
             // The main window starts hidden (tauri.conf.json).
             show_main(app.handle());
+            telemetry::start(app.handle());
             Ok(())
         })
         .manage(updater::PendingUpdate::default())
@@ -84,6 +92,10 @@ fn main() {
             mindsets::mindset_teasers,
             mindsets::mindset_teaser_image,
             upgrade::open_upgrade_page,
+            upgrade::open_privacy_page,
+            telemetry::telemetry_launch,
+            telemetry::telemetry_bump,
+            telemetry::telemetry_screen,
             updater::update_check,
             updater::update_install
         ])
@@ -93,6 +105,7 @@ fn main() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             engine::kill(&handle.state::<engine::EngineState>());
+            telemetry::on_exit(handle);
         }
     });
 }
