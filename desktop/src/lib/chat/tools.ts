@@ -48,6 +48,7 @@ export const FOCUSED_GIMP = [
   'gimp_plan_edit',
   'gimp_my_mindset',
   'gimp_mark_up',
+  'gimp_compose',
   'gimp_transform_canvas'
 ];
 
@@ -249,6 +250,9 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
   // Without marks the whole page can arrive as one flat layer, and the cut description loses the sentence that says so.
   ps_compose: {
     note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer (text stays editable type); a photo goes in through slots as src="photo:<slot>".'
+  },
+  gimp_compose: {
+    note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer; a photo goes in through slots as src="photo:<slot>".'
   },
   // The whole schema stays; the cut description just loses the rule a call most often misses.
   ps_select: {

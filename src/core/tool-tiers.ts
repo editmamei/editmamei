@@ -377,6 +377,7 @@ export const TOOL_TIERS: Record<string, Tier> = {
 
   // Shipped only in a beta-track module; the host's own surface never carries it.
   ps_compose: 'beta',
+  gimp_compose: 'beta',
   // Registered by a downloaded module.
   ps_plan_edit: 'pro',
   ps_edit_photo_set: 'pro',

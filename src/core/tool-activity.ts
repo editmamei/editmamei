@@ -211,6 +211,7 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   'ps_place_image',
   // compose: a layout built as layers. Some ops only measure, which a name cannot tell (the same bias as the script tools).
   'ps_compose',
+  'gimp_compose',
   'ps_resize_image',
   'ps_crop_document',
   'ps_convert_image_mode',
