@@ -305,9 +305,11 @@ describe('isToolAllowedInEdition (the registration gate)', () => {
     }
   });
 
-  it('pins ps_compose at the beta tier, in the document group', () => {
+  it('pins ps_compose and gimp_compose at the beta tier, in the document group', () => {
     expect(tierOf('ps_compose')).toBe('beta');
     expect(TOOL_GROUPS.ps_compose).toBe('document');
+    expect(tierOf('gimp_compose')).toBe('beta');
+    expect(TOOL_GROUPS.gimp_compose).toBe('document');
     expect('ps_mark_up' in TOOL_TIERS).toBe(false);
   });
 

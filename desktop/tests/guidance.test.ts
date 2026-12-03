@@ -125,6 +125,9 @@ describe('license wording', () => {
     expect(proUnlocked((t) => t === 'gimp_my_mindset')).not.toContain('mark-up');
     expect(proUnlocked(() => false)).toContain('No Pro tools');
   });
+  it('names layouts for GIMP compose too', () => {
+    expect(proUnlocked((t) => t === 'gimp_my_mindset' || t === 'gimp_compose')).toContain('layouts');
+  });
   it('names layouts when compose is there', () => {
     expect(proUnlocked((t) => t === 'ps_my_mindset' || t === 'ps_compose')).toBe(
       'Unlocked: mindsets (your own editing styles) and layouts (compose a page or a post).'
