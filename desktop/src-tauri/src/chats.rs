@@ -149,13 +149,16 @@ fn image_name(bytes: &[u8], ext: &str) -> String {
     format!("{hex}.{ext}")
 }
 
-/// Moves every inline image of the messages into `img/`, leaving a `{ref, mimeType}` in its place. An image that
-/// is not a real picture, or that would take the chat past its image allowance, is dropped and the message's
-/// text gets one note. Returns the names the saved chat refers to.
-fn externalize_images(chat: &Path, messages: &mut [Value]) -> Result<HashSet<String>, String> {
-    let err = || "The chat could not be saved.".to_string();
-    let img_dir = chat.join("img");
+/// The picture files a save will write: name, bytes.
+type PendingImages = Vec<(String, Vec<u8>)>;
+
+/// Replaces every inline image of the messages with a `{ref, mimeType}`, in memory only. An image that is not a
+/// real picture, or that would take the chat past its image allowance, is dropped and the message's text gets one
+/// note. Returns the names the saved chat refers to and the files to write; nothing touches the disk here, so a
+/// save that is refused afterwards (too large) leaves nothing behind.
+fn externalize_images(messages: &mut [Value]) -> (HashSet<String>, PendingImages) {
     let mut used: HashSet<String> = HashSet::new();
+    let mut pending: PendingImages = Vec::new();
     let mut total: u64 = 0;
     for m in messages.iter_mut() {
         let Some(obj) = m.as_object_mut() else {
@@ -186,12 +189,8 @@ fn externalize_images(chat: &Path, messages: &mut [Value]) -> Result<HashSet<Str
                     continue;
                 }
                 total += bytes.len() as u64;
-                ensure_dir(&img_dir).map_err(|_| err())?;
-                let path = img_dir.join(&name);
-                if !path.is_file() {
-                    write_atomic(&path, &bytes).map_err(|_| err())?;
-                }
                 used.insert(name.clone());
+                pending.push((name.clone(), bytes));
             }
             kept.push(json!({ "ref": name, "mimeType": mime }));
         }
@@ -206,7 +205,23 @@ fn externalize_images(chat: &Path, messages: &mut [Value]) -> Result<HashSet<Str
             obj.insert("text".into(), Value::String(note));
         }
     }
-    Ok(used)
+    (used, pending)
+}
+
+/// Writes the pictures a save refers to. A file already there under its hash name is kept.
+fn write_images(chat: &Path, pending: &PendingImages) -> std::io::Result<()> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let img_dir = chat.join("img");
+    ensure_dir(&img_dir)?;
+    for (name, bytes) in pending {
+        let path = img_dir.join(name);
+        if !path.is_file() {
+            write_atomic(&path, bytes)?;
+        }
+    }
+    Ok(())
 }
 
 /// Puts the picture files back inline. A reference with a bad name, or a file that is gone, is dropped.
@@ -313,35 +328,48 @@ fn save(
     let Value::Array(mut msgs) = messages else {
         return Err("The chat could not be saved.".into());
     };
-    let id = match id {
+    // Only a new save (no id) creates a chat. A save naming an id needs that chat to still exist, so a save that was
+    // queued when the user deleted the chat cannot bring it back.
+    let (id, created) = match id {
         Some(id) => {
             chat_dir(root, id)?;
-            id.to_string()
+            if read_meta(root, id).is_none() {
+                return Err("That chat was deleted, so it was not saved.".into());
+            }
+            (id.to_string(), false)
         }
-        None => new_id()?,
+        None => (new_id()?, true),
     };
     let dir = root.join(&id);
-    ensure_dir(root).map_err(|_| err())?;
-    ensure_dir(&dir).map_err(|_| err())?;
-    let used = externalize_images(&dir, &mut msgs)?;
+    // Everything that can refuse the save happens before anything is written.
+    let (used, pending) = externalize_images(&mut msgs);
     let count = msgs.len() as u64;
     let body = serde_json::to_vec(&Value::Array(msgs)).map_err(|_| err())?;
     if body.len() as u64 > MAX_CHAT_JSON_BYTES {
         return Err("This chat is too large to save.".into());
     }
-    // chat.json first, meta.json last: a chat without a meta is not listed, so a half-written one stays invisible.
-    write_atomic(&dir.join("chat.json"), &body).map_err(|_| err())?;
     let meta = ChatMeta {
         id: id.clone(),
         title: clean_title(title),
         updated: now,
         messages: count,
     };
-    write_atomic(
-        &dir.join("meta.json"),
-        &serde_json::to_vec(&meta).map_err(|_| err())?,
-    )
-    .map_err(|_| err())?;
+    let meta_bytes = serde_json::to_vec(&meta).map_err(|_| err())?;
+    // Pictures and chat.json first, meta.json last: a chat without a meta is not listed, so a half-written one stays
+    // invisible. A new chat that fails part-way is removed whole, so nothing is left that no list or prune can see.
+    let written = (|| -> std::io::Result<()> {
+        ensure_dir(root)?;
+        ensure_dir(&dir)?;
+        write_images(&dir, &pending)?;
+        write_atomic(&dir.join("chat.json"), &body)?;
+        write_atomic(&dir.join("meta.json"), &meta_bytes)
+    })();
+    if written.is_err() {
+        if created {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        return Err(err());
+    }
     remove_unused_images(&dir, &used);
     let entries: Vec<(String, u64)> = list(root).into_iter().map(|m| (m.id, m.updated)).collect();
     for victim in prune_victims(&entries, MAX_CHATS, &id) {
@@ -584,8 +612,11 @@ mod tests {
             json!({ "role": "user", "text": "a", "images": [{ "data": b64(&big), "mimeType": "image/png" }] }),
             json!({ "role": "user", "text": "b", "images": [{ "data": b64(&big2), "mimeType": "image/png" }] }),
         ];
-        let used = externalize_images(&dir, &mut msgs).unwrap();
+        let (used, pending) = externalize_images(&mut msgs);
         assert_eq!(used.len(), 1);
+        assert_eq!(pending.len(), 1);
+        // Nothing is written until the save commits.
+        assert!(!dir.join("img").exists());
         assert_eq!(msgs[0]["images"].as_array().unwrap().len(), 1);
         assert_eq!(msgs[1]["images"], json!([]));
         assert!(
@@ -607,7 +638,29 @@ mod tests {
     fn an_oversized_chat_is_refused_and_leaves_no_listing() {
         let root = scratch("bigjson");
         let huge = "x".repeat(MAX_CHAT_JSON_BYTES as usize + 1);
-        assert!(save(&root, None, "t", json!([user(&huge)]), 1).is_err());
+        let msgs = json!([
+            { "role": "user", "text": huge, "images": [{ "data": b64(PNG), "mimeType": "image/png" }] }
+        ]);
+        assert!(save(&root, None, "t", msgs, 1).is_err());
+        assert!(list(&root).is_empty());
+        // Nothing was written: no hidden folder, no picture files.
+        let left = std::fs::read_dir(&root).map(|rd| rd.count()).unwrap_or(0);
+        assert_eq!(left, 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_save_for_a_deleted_chat_is_refused_and_creates_nothing() {
+        let root = scratch("deleted");
+        let id = save(&root, None, "t", json!([user("a")]), 1).unwrap();
+        delete(&root, &id).unwrap();
+        assert!(save(&root, Some(&id), "t", json!([user("a"), user("b")]), 2).is_err());
+        assert!(!root.join(&id).exists());
+        assert!(list(&root).is_empty());
+        // The same after deleting everything.
+        let id2 = save(&root, None, "t", json!([user("a")]), 3).unwrap();
+        delete_all(&root).unwrap();
+        assert!(save(&root, Some(&id2), "t", json!([user("a")]), 4).is_err());
         assert!(list(&root).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -405,7 +405,7 @@
     {/if}
     <p class="mt-1 text-[11px] text-brand-light/80">
       {historyPrefs.keep
-        ? 'This chat is saved on this computer.'
+        ? 'Chats are saved on this computer.'
         : 'This conversation is not saved and is gone when you close the app.'} {chat.workMode === 'plan'
         ? 'Plan mode: looks and proposes only.'
         : aiSettings.approvals === 'all'

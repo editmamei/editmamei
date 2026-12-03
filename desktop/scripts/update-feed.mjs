@@ -2,7 +2,8 @@
 // Pro module's: the private key never goes to CI.
 //
 //   node scripts/update-feed.mjs --version 0.11.8 --dir <folder with the CI build files> --key <private-key-path>
-//        [--password-file <file>] [--notes "<text>"] [--base-url https://downloads.editmamei.com/desktop/] [--upload]
+//        [--password-file <file>] [--notes "<text>"] [--base-url https://downloads.editmamei.com/desktop/]
+//        [--upload [--wrangler <path to wrangler/bin/wrangler.js>]]
 //
 // --dir holds the update file of each platform, from the CI workflow's artifacts:
 //   Editmamei Desktop_<version>_x64-setup.exe        windows-x86_64 (the NSIS installer itself)
@@ -15,33 +16,40 @@
 // desktop/latest.json (last, so the feed never names a file that isn't there yet). Without it nothing leaves this
 // computer.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { REQUIRED_PLATFORMS, buildFeed, pickUpdateFiles } from './update-feed-lib.mjs';
 
 const BUCKET = 'editmamei-desktop-builds';
+const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(join(desktop, 'package.json'));
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
   const i = args.indexOf(name);
   return i >= 0 && args[i + 1] !== undefined ? args[i + 1] : fallback;
 };
-const win = process.platform === 'win32';
 
-function run(cmd, cmdArgs, env) {
-  const r = spawnSync(cmd, cmdArgs, {
+// Each CLI is run as a script under this Node, never through a shell: arguments reach it exactly as given (file names
+// with spaces included), and nothing in a name can become a command.
+function runNode(script, cliArgs, env) {
+  const childEnv = { ...process.env, ...env };
+  delete childEnv.TAURI_SIGNING_PRIVATE_KEY; // the key is passed by path only
+  const r = spawnSync(process.execPath, [script, ...cliArgs], {
     stdio: 'inherit',
-    shell: win,
-    env: { ...process.env, ...env },
+    shell: false,
+    env: childEnv,
   });
-  if (r.status !== 0)
-    throw new Error(`${cmd} ${cmdArgs[0]} ${cmdArgs[1] ?? ''} failed (${r.status})`);
+  if (r.status !== 0) throw new Error(`${cliArgs.slice(0, 3).join(' ')} failed (${r.status})`);
 }
 
 const version = opt('--version');
 const dir = opt('--dir') && resolve(opt('--dir'));
-const key = opt('--key', process.env.TAURI_SIGNING_PRIVATE_KEY);
-if (!version || !dir || !key)
-  throw new Error('pass --version, --dir and --key (or TAURI_SIGNING_PRIVATE_KEY)');
+const key = opt('--key') && resolve(opt('--key'));
+if (!version || !dir || !key) throw new Error('pass --version, --dir and --key <private-key-path>');
+if (!existsSync(key)) throw new Error(`no key file at ${key}`);
+const tauriCli = require.resolve('@tauri-apps/cli/tauri.js');
 const passwordFile = opt('--password-file');
 const password = passwordFile
   ? readFileSync(passwordFile, 'utf8').trim()
@@ -62,7 +70,7 @@ const files = {};
 for (const [platform, name] of Object.entries(picked)) {
   const path = join(dir, name);
   // The password goes through the environment, not the command line.
-  run('npx', ['tauri', 'signer', 'sign', '-f', key, path], {
+  runNode(tauriCli, ['signer', 'sign', '-f', key, path], {
     TAURI_SIGNING_PRIVATE_KEY_PASSWORD: password,
   });
   if (!existsSync(`${path}.sig`)) throw new Error(`signing ${name} wrote no .sig`);
@@ -81,9 +89,19 @@ writeFileSync(feedPath, JSON.stringify(feed, null, 2) + '\n');
 console.log(`wrote ${feedPath} for ${version}: ${Object.keys(files).join(', ')}`);
 
 if (args.includes('--upload')) {
+  let wrangler = opt('--wrangler');
+  if (!wrangler) {
+    try {
+      wrangler = require.resolve('wrangler/bin/wrangler.js');
+    } catch {
+      throw new Error(
+        'wrangler is not installed here: pass --wrangler <path to wrangler/bin/wrangler.js>'
+      );
+    }
+  }
+  // no-cache on the update files too: a re-signed version must never be served beside a stale file.
   for (const { name } of Object.values(files)) {
-    run('npx', [
-      'wrangler',
+    runNode(wrangler, [
       'r2',
       'object',
       'put',
@@ -91,10 +109,11 @@ if (args.includes('--upload')) {
       '--file',
       join(dir, name),
       '--remote',
+      '--cache-control',
+      'no-cache',
     ]);
   }
-  run('npx', [
-    'wrangler',
+  runNode(wrangler, [
     'r2',
     'object',
     'put',

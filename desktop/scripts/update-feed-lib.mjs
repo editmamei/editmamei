@@ -10,12 +10,20 @@ export function platformOf(name) {
 
 export const REQUIRED_PLATFORMS = ['windows-x86_64', 'darwin-aarch64', 'darwin-x86_64'];
 
-/** Picks one update file per platform from a folder listing; refuses two files for one platform. */
+/** The characters an update file's name may hold (CI names them `Editmamei Desktop_<v>_...`). */
+const SAFE_NAME = /^[A-Za-z0-9 ._-]+$/;
+
+/**
+ * Picks one update file per platform from a folder listing; refuses two files for one platform, and any update
+ * file whose name holds characters outside letters, digits, space, dot, underscore and hyphen.
+ */
 export function pickUpdateFiles(names) {
   const picked = {};
   for (const name of names) {
     const platform = platformOf(name);
     if (!platform) continue;
+    if (!SAFE_NAME.test(name))
+      throw new Error(`unexpected characters in the update file name ${JSON.stringify(name)}`);
     if (picked[platform])
       throw new Error(`two update files for ${platform}: ${picked[platform]} and ${name}`);
     picked[platform] = name;

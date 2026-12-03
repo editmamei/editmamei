@@ -156,8 +156,8 @@ jobs:
             os: windows-latest
             target: win-x64
             installer: desktop/src-tauri/target/release/bundle/nsis/*.exe
-            # The NSIS installer is also the Windows update file.
-            update: desktop/src-tauri/target/release/bundle/nsis/*.exe
+            # The NSIS installer is also the Windows update file, so nothing more to upload: this line only excludes.
+            update: '!**/*.sig'
     env:
       # Intel Macs' linker doesn't sign by default (Apple Silicon's does). The bundle's nested launcher must be signed
       # before the app is, so ad-hoc sign every binary at link time. Only affects the x86_64 macOS target.
@@ -220,9 +220,14 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         working-directory: desktop/src-tauri/target/release/bundle/macos
+        # No AppleDouble (._) entries or extended attributes: the updater unpacks every entry into the bundle, and a
+        # stray ._ file would land at its root or break its seal. Every entry must sit inside the one .app folder.
         run: |
           version=$(node -p "require('../../../../../package.json').version")
-          tar -czf "Editmamei-Desktop_${version}_${{ matrix.arch }}.app.tar.gz" "Editmamei Desktop.app"
+          archive="Editmamei-Desktop_${version}_${{ matrix.arch }}.app.tar.gz"
+          COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$archive" "Editmamei Desktop.app"
+          if tar -tzf "$archive" | grep -q -e '/\._' -e '^\._'; then echo "AppleDouble entries in $archive"; exit 1; fi
+          if tar -tzf "$archive" | grep -v -q '^Editmamei Desktop\.app/'; then echo "an entry outside the .app in $archive"; exit 1; fi
 
       - name: upload the installer
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

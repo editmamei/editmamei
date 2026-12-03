@@ -17,6 +17,26 @@ describe('update feed', () => {
     }
   });
 
+  it('accepts the CI names, spaces included, and refuses names with other characters', () => {
+    expect(
+      pickUpdateFiles([
+        'Editmamei Desktop_0.11.8_x64-setup.exe',
+        'Editmamei-Desktop_0.11.8_aarch64.app.tar.gz',
+        'Editmamei Desktop_0.11.8_x64-setup.exe.sig',
+      ])
+    ).toEqual({
+      'windows-x86_64': 'Editmamei Desktop_0.11.8_x64-setup.exe',
+      'darwin-aarch64': 'Editmamei-Desktop_0.11.8_aarch64.app.tar.gz',
+    });
+    for (const bad of [
+      'x & calc & _0.11.8_x64-setup.exe',
+      'a"b_0.11.8_x64.app.tar.gz',
+      'a%PATH%_0.11.8_x64-setup.exe',
+    ]) {
+      expect(() => pickUpdateFiles([bad])).toThrow(/unexpected characters/);
+    }
+  });
+
   it('refuses two files for one platform', () => {
     expect(() =>
       pickUpdateFiles([

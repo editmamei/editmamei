@@ -14,9 +14,9 @@
   let historyMsg = $state('');
 
   async function deleteAllChats() {
+    chat.detachHistory();
     try {
       await chatsDeleteAll();
-      chat.detachHistory();
       historyMsg = 'Saved chats deleted.';
     } catch (e) {
       historyMsg = errorText(e);

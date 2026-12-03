@@ -46,9 +46,10 @@
   }
 
   async function remove(id: string) {
+    // Stop saving it first, so a save waiting to run cannot write it back.
+    chat.detachHistory(id);
     try {
       await chatDelete(id);
-      chat.detachHistory(id);
     } catch (e) {
       error = errorText(e);
     }
@@ -56,9 +57,9 @@
   }
 
   async function removeAll() {
+    chat.detachHistory();
     try {
       await chatsDeleteAll();
-      chat.detachHistory();
       confirmAll = false;
     } catch (e) {
       error = errorText(e);
