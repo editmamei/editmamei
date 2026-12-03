@@ -26,9 +26,14 @@ import "editmamei-core/internal/vault"
 func init() {
 	addFragments(map[string]string{
 		// Slots: 1 = context helper body, 2 = the cTID/sTID helpers (empty for
-		// fragments that use no Action Manager call), 3 = duplicate-for-op
-		// fragment, 4 = rasterize block (see FiltRast / FiltRastTrk / FiltRastSO),
-		// 5 = kind guard (FiltKindNorm, or FiltKindSO on the smart-filter path).
+		// fragments that use no Action Manager call), 3 = pre-copy guard
+		// (FiltPreNorm, or FiltKindSO on the smart-filter path), 4 = duplicate-for-op
+		// fragment, 5 = rasterize block (see FiltRast / FiltRastTrk / FiltRastSO),
+		// 6 = kind guard (FiltKindNorm, or FiltKindSO on the smart-filter path).
+		//
+		// Slot 3 runs on the original layer before anything is copied, so a layer
+		// no filter can take (an adjustment layer, a group) is refused without
+		// leaving a duplicate behind.
 		//
 		// Slot 2 is the one that used to bite. A fragment calling sTID without
 		// bringing the helpers into scope compiles, ships, and then fails inside
@@ -36,7 +41,7 @@ func init() {
 		// nor the helper. Asking the prologue for it means the fragment states
 		// the need once and cannot forget it.
 		//
-		// Slot 5 is a slot rather than a hardcoded line because the smart-filter
+		// Slot 6 is a slot rather than a hardcoded line because the smart-filter
 		// path needs the OPPOSITE check: it requires the Smart Object that the
 		// normal path rasterizes away. One prologue with two interchangeable
 		// guards beats two near-identical prologues that drift apart.
@@ -48,12 +53,23 @@ func init() {
       throw new Error('No document is open in Photoshop');
     }
     var doc = app.activeDocument;
+    var layer = doc.activeLayer;
+%s
     %s
 
-    var layer = doc.activeLayer;
+    layer = doc.activeLayer;
 %s
 %s
   `,
+
+		// The pre-copy guard on the default path: only kinds the rasterize block
+		// can turn into pixels go on to be copied.
+		vault.FiltPreNorm: `
+    var __preKind = (typeof __kindOf === 'function' ? __kindOf(layer) : layer.kind);
+    if (__preKind !== LayerKind.NORMAL && __preKind !== LayerKind.TEXT && __preKind !== LayerKind.SMARTOBJECT) {
+      throw new Error('This filter needs a pixel layer; the active layer is ' + __preKind);
+    }
+`,
 
 		// Text layers cannot take a filter directly. A smart-object layer CAN —
 		// an ordinary filter applied to a Smart Object becomes a re-editable
