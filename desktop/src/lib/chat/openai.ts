@@ -67,6 +67,8 @@ export interface OpenAIOptions {
   model: string;
   /** Images are sent to the model (off for a text-only model). */
   sendsImages: boolean;
+  /** Keep the newest images up to this many in the conversation; left out, only the newest message's (the default). */
+  maxImages?: number;
 }
 
 type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
@@ -97,12 +99,17 @@ export function toOpenAIMessages(
   system: string,
   messages: ChatMsg[],
   sendsImages: boolean,
-  providerId = ''
+  providerId = '',
+  maxImages?: number
 ): OMsg[] {
   // Kept provider fields go back only to the provider that sent them; another one may reject unknown fields.
   const mine = (from: string | undefined) => !!providerId && from === providerId;
   const out: OMsg[] = [{ role: 'system', content: system }];
-  const newest = sendsImages ? newestImageIndex(messages) : -1;
+  const kept = !sendsImages
+    ? new Set<number>()
+    : maxImages === undefined
+      ? new Set([newestImageIndex(messages)])
+      : imageBudget(messages, maxImages);
   let held: Part[] = [];
   let heldBy = '';
   const flush = () => {
@@ -111,7 +118,7 @@ export function toOpenAIMessages(
   };
   for (const [idx, m] of messages.entries()) {
     if (m.role !== 'tool') flush();
-    const note = !sendsImages ? NO_IMAGE_NOTE : idx === newest ? '' : OLDER_IMAGE_NOTE;
+    const note = !sendsImages ? NO_IMAGE_NOTE : kept.has(idx) ? '' : OLDER_IMAGE_NOTE;
     if (m.role === 'user') {
       const images = (m.images ?? []).filter((i) => IMAGE_TYPES.has(i.mimeType));
       if (!images.length || note) {
@@ -152,6 +159,30 @@ export function toOpenAIMessages(
   flush();
   return out;
 }
+
+/**
+ * The messages whose images are sent: the newest first, as many whole messages as fit in `max` images (always the
+ * newest one). Earlier images stay in place instead of turning into notes each time a new one arrives, so the
+ * conversation's start doesn't change from call to call: the provider's prompt cache keeps working, and the model
+ * still has the "before" to compare with.
+ */
+export function imageBudget(messages: ChatMsg[], max: number): Set<number> {
+  const kept = new Set<number>();
+  let used = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== 'user' && m.role !== 'tool') continue;
+    const n = (m.images ?? []).filter((im) => IMAGE_TYPES.has(im.mimeType)).length;
+    if (!n) continue;
+    if (kept.size && used + n > max) break;
+    kept.add(i);
+    used += n;
+  }
+  return kept;
+}
+
+/** Editmamei AI takes up to 4 images a request (its MAX_IMAGES): the newest previews stay in the conversation. */
+export const EDITMAMEI_AI_MAX_IMAGES = 4;
 
 export function toOpenAITools(tools: ToolSpec[]) {
   return capTools(tools).map((t) => ({
@@ -237,7 +268,7 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): Provider {
     async complete(req: ProviderRequest): Promise<ProviderReply> {
       const body = {
         model: opts.model,
-        messages: toOpenAIMessages(req.system, req.messages, opts.sendsImages, opts.providerId),
+        messages: toOpenAIMessages(req.system, req.messages, opts.sendsImages, opts.providerId, opts.maxImages),
         ...(req.tools.length ? { tools: toOpenAITools(req.tools) } : {})
       };
       const reply = parseOpenAIReply(await io.chat(crypto.randomUUID(), opts.providerId, body, req.signal));

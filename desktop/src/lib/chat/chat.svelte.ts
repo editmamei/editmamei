@@ -12,6 +12,7 @@ import {
   balanceLabel,
   capTools,
   isEditmameiAiBase,
+  EDITMAMEI_AI_MAX_IMAGES,
   isLocalBase,
   openaiProvider,
   providerBalance,
@@ -315,7 +316,13 @@ class ChatStore {
     if (aiSettings.provider === 'openai-compatible') {
       const p = this.saved;
       if (!p) throw new Error('Add a provider in Settings → AI models.');
-      return openaiProvider(tauriOpenAIIO(), { providerId: p.id, model: p.model, sendsImages: p.sends_images });
+      return openaiProvider(tauriOpenAIIO(), {
+        providerId: p.id,
+        model: p.model,
+        sendsImages: p.sends_images,
+        // Editmamei AI keeps the newest previews in place (cache-friendly, and the model keeps its "before").
+        ...(isEditmameiAiBase(p.base_url) ? { maxImages: EDITMAMEI_AI_MAX_IMAGES } : {})
+      });
     }
     if (aiSettings.provider === 'anthropic') {
       return anthropicProvider(tauriAnthropicIO(), aiSettings.anthropicModel);

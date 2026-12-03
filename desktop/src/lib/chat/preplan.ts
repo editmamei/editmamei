@@ -85,10 +85,27 @@ export async function planWithMindset(args: Record<string, unknown>, planner: st
   const planArgs: Record<string, unknown> = { op: 'plan', mindset: pick.mindset };
   if ('style' in pick && pick.style) planArgs.style = pick.style;
   if ('job' in pick && pick.job) planArgs.job = pick.job;
-  const plan = outcomeFromResult(await call(planner, planArgs));
+  const raw = await call(planner, planArgs);
+  const plan = outcomeFromResult(raw);
   if (plan.isError) return plan;
+  // The whole plan, not the usual cut at MAX_RESULT_TEXT: its later stages (color, sharpening with the settings each
+  // filter needs) are the part the model follows last, and a cut plan left it guessing (spike, 12-03).
+  const text = fullText(raw) || plan.text;
   return {
     ...plan,
-    text: `Mindset: ${pick.name} (${pick.mindset}). Follow this plan for what the user asked.\n\n${plan.text}`
+    text: `Mindset: ${pick.name} (${pick.mindset}). Follow this plan for what the user asked.\n\n${text}`
   };
+}
+
+/** Most plan text passed on; real plans run about 10 to 15 thousand characters. */
+export const MAX_PLAN_TEXT = 40_000;
+
+/** A result's text parts joined, cut only at MAX_PLAN_TEXT. */
+function fullText(raw: Raw): string {
+  const content = Array.isArray(raw.content) ? (raw.content as Record<string, unknown>[]) : [];
+  const text = content
+    .map((c) => (c?.type === 'text' && typeof c.text === 'string' ? c.text : ''))
+    .filter(Boolean)
+    .join('\n');
+  return text.length > MAX_PLAN_TEXT ? text.slice(0, MAX_PLAN_TEXT) + '\n[truncated]' : text;
 }

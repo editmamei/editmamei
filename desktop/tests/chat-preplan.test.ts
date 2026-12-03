@@ -52,6 +52,14 @@ describe('app-side mindset planning', () => {
     expect(out.text).toContain('PLAN: lift the shadows');
   });
 
+  it('passes the whole plan on, past the usual 8000-character cut', async () => {
+    const long = 'step '.repeat(3000); // 15000 characters
+    const e = engine({ find: FOUND, plan: { content: text(long) } });
+    const out = await planWithMindset({ request: 'make it better' }, 'ps_plan_edit', e.call);
+    expect(out.text).toContain(long);
+    expect(out.text).not.toContain('[truncated]');
+  });
+
   it('falls back to the Family Photographer when find names nobody', async () => {
     const e = engine({ find: { content: text('none'), structuredContent: { suggestions: [] } }, plan: { content: text('P') } });
     const out = await planWithMindset({ request: 'edit it' }, 'gimp_plan_edit', e.call);
