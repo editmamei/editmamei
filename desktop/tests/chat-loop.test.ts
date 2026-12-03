@@ -278,6 +278,10 @@ describe('tool selection', () => {
     expect(spec.description).toContain('left, top, right and bottom');
     expect(Object.keys((spec.inputSchema as { properties: object }).properties)).toEqual(['shape', 'bottom']);
   });
+  it('the compose light view says how to get separate, editable layers', () => {
+    const [spec] = toToolSpecs([{ name: 'ps_compose', description: 'Lay out a page.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
+    expect(spec.description).toContain('data-layer');
+  });
   it('the filter light view says what a sharpen call needs', () => {
     const [spec] = toToolSpecs([{ name: 'ps_filter', description: 'Apply a filter.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
     expect(spec.description).toContain('ps_select_layer');
