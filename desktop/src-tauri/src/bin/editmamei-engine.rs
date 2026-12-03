@@ -3,6 +3,7 @@
 //! On Unix it replaces itself with Node (`exec`), so signals reach Node and there is one process, not two.
 //! Every engine started through it, the app's own and any AI app pointed at it, is on the Desktop beta module track
 //! and gets the bundled render helper, unless the caller already set those.
+//! On Windows it also removes engine folders that earlier versions left and nothing runs any more (see `locate.rs`).
 
 #[path = "../locate.rs"]
 mod locate;
@@ -49,11 +50,23 @@ fn main() {
         exit(1);
     }
     #[cfg(not(unix))]
-    match cmd.status() {
-        Ok(s) => exit(s.code().unwrap_or(1)),
-        Err(e) => {
-            eprintln!("editmamei-engine: failed to start node: {e}");
-            exit(1);
+    {
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("editmamei-engine: failed to start node: {e}");
+                exit(1);
+            }
+        };
+        // While the engine starts: remove engine folders an update left that nothing runs any more. Silent, so the
+        // AI app's stdio stays the engine's own.
+        locate::remove_unused_engines(&exe);
+        match child.wait() {
+            Ok(s) => exit(s.code().unwrap_or(1)),
+            Err(e) => {
+                eprintln!("editmamei-engine: lost the engine process: {e}");
+                exit(1);
+            }
         }
     }
 }
