@@ -14,9 +14,9 @@ import { Logger } from './logger.js';
  *  1. Filename collision when two scripts are dispatched in the same ms
  *     (the old code used `Date.now()` alone).
  *  2. TOCTOU / symlink races where another local user could write into
- *     %TEMP% between our `writeFile` and `cscript`/`osascript`'s read.
- *  3. VBScript/AppleScript wrapper injection where a path-component might
- *     contain a quote or backslash that breaks the wrapper string.
+ *     %TEMP% between our `writeFile` and Photoshop's read.
+ *  3. Script-literal injection where a path component might contain a
+ *     quote or backslash that breaks the string the path is composed into.
  *
  * If `tmpdir()` is unwritable by the running uid (most common cause: a
  * `sudo`-inherited TMPDIR pointing at root's `/var/folders/zz/.../T/`),

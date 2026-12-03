@@ -764,7 +764,7 @@ async function closeDocument(
 /**
  * Phase 3b — post-timeout success re-probe. Fires ONLY when
  * openDocumentPipeline's own runScript() rejected with a timeout: the
- * cscript/osascript child was killed, but Photoshop is a SEPARATE process
+ * script runner's child was killed, but Photoshop is a SEPARATE process
  * that keeps executing the JSX it already received — a large RAW file's
  * first Camera Raw engine init routinely exceeds the wrapper's budget while
  * the open itself still completes (state is left clean either way — the

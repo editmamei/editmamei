@@ -594,7 +594,7 @@ export interface GoTarget {
 /**
  * The platforms the editmamei-core binary is cross-compiled for. Filenames use
  * Node's platform/arch vocabulary (win/x64, darwin/arm64) so `coreBinaryName()`
- * in src/api/snippet-client.ts resolves the right one at runtime. Photoshop
+ * in src/platform/core-binary.ts resolves the right one at runtime. Photoshop
  * isn't on Linux, so no linux target.
  */
 export function goCoreTargets(): GoTarget[] {
@@ -766,7 +766,7 @@ export function buildProModuleBinaries(outBinDir: string): void {
 
 /**
  * Host-target binary filename for the dev build. MUST equal
- * `coreBinaryName()` in src/api/snippet-client.ts evaluated for the current
+ * `coreBinaryName()` in src/platform/core-binary.ts evaluated for the current
  * platform — that's the file the runtime resolver spawns. The build-pipeline
  * test pins this equality so the two can't drift.
  */

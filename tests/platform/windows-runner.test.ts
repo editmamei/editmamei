@@ -1,126 +1,210 @@
-import { describe, it, expect } from 'vitest';
-import { WindowsScriptRunner } from '@editmamei/platform/windows-runner.ts';
+import { existsSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
+import { basename, dirname } from 'node:path';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 /**
- * The runner mostly drives external processes (cscript, tasklist, spawn). What
- * can be verified in isolation is the COM shim it composes — a deterministic
- * string operation. The child-process path itself is exercised through the
- * spawn seam in `run-child.test.ts`.
+ * The Windows runner writes the script to a private temp directory and runs
+ * `editmamei-core com` on it. The child process is stubbed here, so what is
+ * pinned is the call the runner makes, the bytes it writes, and how it reads
+ * every outcome back. The binary's COM half is tested in go-core (com_test.go,
+ * com_windows_test.go) and against a real Photoshop by the live tests.
  */
-type PrivateRunner = {
-  buildComShim(scriptPath: string): string;
-};
 
-function asPrivate(r: WindowsScriptRunner): PrivateRunner {
-  return r as unknown as PrivateRunner;
+const child = vi.hoisted(() => ({
+  calls: [] as Array<{ cmd: string; args: string[]; files: string[]; script: Buffer }>,
+  reply: { stdout: 'pong\r\n', stderr: '', exitCode: 0 as number | null, signal: null },
+  error: null as unknown,
+}));
+
+vi.mock('@editmamei/platform/run-child.ts', () => ({
+  runChildWithTimeout: vi.fn(async (cmd: string, args: string[]) => {
+    // Read the directory while it exists: the runner removes it afterwards.
+    const scriptPath = args[args.indexOf('-script') + 1]!;
+    child.calls.push({
+      cmd,
+      args,
+      files: await readdir(dirname(scriptPath)),
+      script: await readFile(scriptPath),
+    });
+    if (child.error) throw child.error;
+    return child.reply;
+  }),
+}));
+
+const { WindowsScriptRunner, encodeScriptFile } =
+  await import('@editmamei/platform/windows-runner.ts');
+const { PhotoshopScriptError } = await import('@editmamei/platform/script-result.ts');
+
+const CORE = 'C:\\Program Files\\Editmamei\\dist\\bin\\editmamei-core-win-x64.exe';
+const NON_ASCII = "// Plain object \u2014 enumerate. var s = '\uD55C\uAE00 \u00FC \uD83D\uDE00';";
+
+function runner(): InstanceType<typeof WindowsScriptRunner> {
+  return new WindowsScriptRunner(() => CORE);
 }
 
-describe('WindowsScriptRunner — COM shim', () => {
-  it('wires COM object creation and a DoJavaScript call', () => {
-    const shim = asPrivate(new WindowsScriptRunner()).buildComShim('C:\\tmp\\script.jsx');
-    expect(shim).toContain('CreateObject("Photoshop.Application")');
-    expect(shim).toContain('DoJavaScript');
-    expect(shim).toContain('On Error Resume Next');
-    expect(shim).toContain('WScript.Quit 1');
-    expect(shim).toContain('C:\\tmp\\script.jsx');
-  });
+beforeEach(() => {
+  child.calls = [];
+  child.reply = { stdout: 'pong\r\n', stderr: '', exitCode: 0, signal: null };
+  child.error = null;
+});
 
-  it('emits the failure marker the decoder recognizes', () => {
-    // The shim and decodeScriptResult are two halves of one convention; if the
-    // shim stops emitting the marker, failures decode as ordinary values.
-    const shim = asPrivate(new WindowsScriptRunner()).buildComShim('C:\\tmp\\script.jsx');
-    expect(shim).toContain('WScript.Echo "ERROR:');
-  });
-
-  // ===========================================================================
-  // Composition refusal. The path is interpolated only inside a double-quoted
-  // VBScript literal, so only a literal `"` can break it — an apostrophe there
-  // is an ordinary character, since a VBScript comment starts with `'` only
-  // outside a string.
-  // ===========================================================================
-  it('refuses a script path containing a double quote', () => {
-    const runner = asPrivate(new WindowsScriptRunner());
-    expect(() => runner.buildComShim('C:\\has"quote\\script.jsx')).toThrow(/quote/i);
-  });
-
-  it('composes a path containing an apostrophe', () => {
-    // Windows account names may legally contain an apostrophe, which lands
-    // straight in %TEMP%. Refusing it made the server unusable for those users.
-    const runner = asPrivate(new WindowsScriptRunner());
-    const scriptPath =
-      "C:\\Users\\D'Angelo\\AppData\\Local\\Temp\\editmamei-win-abc123\\script.jsx";
-    let shim = '';
-    expect(() => {
-      shim = runner.buildComShim(scriptPath);
-    }).not.toThrow();
-    expect(shim).toContain(scriptPath);
-  });
-
-  it('composes a path containing a space', () => {
-    const runner = asPrivate(new WindowsScriptRunner());
-    const scriptPath = 'C:\\Users\\John Smith\\AppData\\Local\\Temp\\editmamei-win-y\\script.jsx';
-    let shim = '';
-    expect(() => {
-      shim = runner.buildComShim(scriptPath);
-    }).not.toThrow();
-    expect(shim).toContain(scriptPath);
-  });
-
-  it('doubles the path backslashes — load-bearing, pins the Replace', () => {
-    // The composed VBScript replaces each backslash with two so that
-    // ExtendScript's own string parser resolves the path back to single ones.
-    // A refactor that drops or inverts this would corrupt every Windows path
-    // at runtime while leaving every other test in this file green.
-    const runner = asPrivate(new WindowsScriptRunner());
-    const scriptPath = 'C:\\Users\\me\\AppData\\Local\\Temp\\editmamei-win-x\\script.jsx';
-    expect(runner.buildComShim(scriptPath)).toContain(`Replace("${scriptPath}", "\\", "\\\\")`);
+describe('encodeScriptFile', () => {
+  it('writes UTF-8 behind a byte-order mark, keeping every character', () => {
+    const bytes = encodeScriptFile(NON_ASCII);
+    expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(bytes.subarray(3).toString('utf8')).toBe(NON_ASCII);
   });
 });
 
-describe('WindowsScriptRunner — which Photoshop the shim addresses', () => {
+describe('WindowsScriptRunner — the call', () => {
+  it('runs the script file through editmamei-core com, and writes no VBScript', async () => {
+    await expect(runner().run(NON_ASCII)).resolves.toBe('pong');
+
+    expect(child.calls).toHaveLength(1);
+    const { cmd, args, files, script } = child.calls[0]!;
+    expect(cmd).toBe(CORE);
+    expect(args.slice(0, 4)).toEqual(['com', '-prog-id', 'Photoshop.Application', '-script']);
+    expect(args).toHaveLength(5);
+    expect(basename(args[4]!)).toBe('script.jsx');
+    expect(basename(dirname(args[4]!))).toMatch(/^editmamei-win-/);
+    // The script file is the only thing written, in the encoding $.evalFile reads.
+    expect(files).toEqual(['script.jsx']);
+    expect(script.equals(encodeScriptFile(NON_ASCII))).toBe(true);
+  });
+
+  it('removes the temp directory after the call', async () => {
+    await runner().run("'pong';");
+    const scriptPath = child.calls[0]!.args[4]!;
+    expect(existsSync(dirname(scriptPath))).toBe(false);
+  });
+
+  it('removes the temp directory when the call fails', async () => {
+    child.error = new Error('Script execution timeout after 10ms (editmamei-core com).');
+    await expect(runner().run("'pong';", 10)).rejects.toThrow(/timeout/);
+    expect(existsSync(dirname(child.calls[0]!.args[4]!))).toBe(false);
+  });
+
+  it('decodes a result envelope', async () => {
+    child.reply.stdout = '{"__em":1,"ok":true,"value":{"layers":3}}\n';
+    await expect(runner().run('x')).resolves.toEqual({ layers: 3 });
+  });
+});
+
+describe('WindowsScriptRunner — failures', () => {
+  it('turns an ERROR: line into a script error', async () => {
+    // The binary prints this when it cannot attach or Photoshop raises an error.
+    child.reply = {
+      stdout: 'ERROR: could not attach to Photoshop over COM - Class not registered (0x80040154)\n',
+      stderr: '',
+      exitCode: 1,
+      signal: null,
+    };
+    const err = await runner()
+      .run('x')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PhotoshopScriptError);
+    expect((err as Error).message).toBe(
+      'could not attach to Photoshop over COM - Class not registered (0x80040154)'
+    );
+  });
+
+  it('keeps a multi-line Photoshop error whole', async () => {
+    child.reply = {
+      stdout: 'ERROR: General Photoshop error occurred.\n- The command is not available.\n',
+      stderr: '',
+      exitCode: 1,
+      signal: null,
+    };
+    await expect(runner().run('x')).rejects.toThrow(
+      'General Photoshop error occurred.\n- The command is not available.'
+    );
+  });
+
+  it('refuses to read an exit with nothing on stdout as an empty result', async () => {
+    // A usage error or a crash: the binary never reached Photoshop.
+    child.reply = {
+      stdout: '',
+      stderr: 'editmamei-core com: the script path is empty\n',
+      exitCode: 2,
+      signal: null,
+    };
+    await expect(runner().run('x')).rejects.toThrow(
+      'editmamei-core com failed (exit 2): editmamei-core com: the script path is empty'
+    );
+  });
+
+  it('refuses to read partial output from a failed exit as a result', async () => {
+    // The binary could not finish writing the result: exit 1, no ERROR: marker.
+    child.reply = {
+      stdout: '{"__em":1,"ok":true,"val',
+      stderr: 'editmamei-core com: write stdout: broken pipe\n',
+      exitCode: 1,
+      signal: null,
+    };
+    await expect(runner().run('x')).rejects.toThrow(/editmamei-core com failed \(exit 1\)/);
+  });
+
+  it('says the helper program is missing when it is', async () => {
+    child.error = Object.assign(new Error(`spawn ${CORE} ENOENT`), {
+      code: 'ENOENT',
+      syscall: `spawn ${CORE}`,
+    });
+    await expect(runner().run('x')).rejects.toThrow(/helper program is missing .*Reinstall/);
+  });
+
+  it.runIf(process.platform === 'win32')('says when Windows refused to start it', async () => {
+    child.error = Object.assign(new Error('spawn UNKNOWN'), {
+      code: 'UNKNOWN',
+      syscall: `spawn ${CORE}`,
+    });
+    await expect(runner().run('x')).rejects.toThrow(/Windows would not start/);
+  });
+});
+
+describe('WindowsScriptRunner — which Photoshop it addresses', () => {
   const install = (comProgId?: string) => ({
     version: '2027',
     path: 'C:\\Program Files\\Adobe\\Adobe Photoshop 2027\\Photoshop.exe',
     comProgId,
   });
+  const progIdOfLastCall = () => child.calls.at(-1)!.args[2];
 
-  it('attaches through the versioned ProgID the install carries', () => {
+  it('attaches through the versioned ProgID the install carries', async () => {
     // The unversioned ProgID follows whichever release registered last, so it
     // must not be used when the install names a versioned one.
-    const runner = new WindowsScriptRunner();
-    runner.useInstall(install('Photoshop.Application.210'));
-    const shim = asPrivate(runner).buildComShim('C:\\tmp\\script.jsx');
-    expect(shim).toContain('CreateObject("Photoshop.Application.210")');
+    const r = runner();
+    r.useInstall(install('Photoshop.Application.210'));
+    await r.run('x');
+    expect(progIdOfLastCall()).toBe('Photoshop.Application.210');
   });
 
-  it('falls back to the unversioned ProgID when the install has none', () => {
-    const runner = new WindowsScriptRunner();
-    runner.useInstall(install('Photoshop.Application.210'));
-    runner.useInstall(install(undefined));
-    const shim = asPrivate(runner).buildComShim('C:\\tmp\\script.jsx');
-    expect(shim).toContain('CreateObject("Photoshop.Application")');
+  it('falls back to the unversioned ProgID when the install has none', async () => {
+    const r = runner();
+    r.useInstall(install('Photoshop.Application.210'));
+    r.useInstall(install(undefined));
+    await r.run('x');
+    expect(progIdOfLastCall()).toBe('Photoshop.Application');
   });
 
-  it('drops an earlier versioned ProgID when a later one is refused', () => {
-    const runner = new WindowsScriptRunner();
-    runner.useInstall(install('Photoshop.Application.210'));
-    expect(() => runner.useInstall(install('Excel.Application'))).toThrow();
-    expect(asPrivate(runner).buildComShim('C:\\tmp\\script.jsx')).toContain(
-      'CreateObject("Photoshop.Application")'
-    );
+  it('drops an earlier versioned ProgID when a later one is refused', async () => {
+    const r = runner();
+    r.useInstall(install('Photoshop.Application.210'));
+    expect(() => r.useInstall(install('Excel.Application'))).toThrow();
+    await r.run('x');
+    expect(progIdOfLastCall()).toBe('Photoshop.Application');
   });
 
   it.each([
     'Excel.Application',
     'Photoshop.Application.210.1',
-    'Photoshop.Application.210")\nWScript.Quit 0\n("',
+    'Photoshop.Application.210 -script C:\\other.jsx',
     'Photoshop.Application.',
-  ])('refuses %j, since the ProgID is composed into VBScript', (progId) => {
-    const runner = new WindowsScriptRunner();
-    expect(() => runner.useInstall(install(progId))).toThrow(/not a Photoshop\.Application ProgID/);
-    expect(asPrivate(runner).buildComShim('C:\\tmp\\script.jsx')).toContain(
-      'CreateObject("Photoshop.Application")'
-    );
+  ])('refuses %j', async (progId) => {
+    const r = runner();
+    expect(() => r.useInstall(install(progId))).toThrow(/not a Photoshop\.Application ProgID/);
+    await r.run('x');
+    expect(progIdOfLastCall()).toBe('Photoshop.Application');
   });
 });
 

@@ -122,7 +122,7 @@ describe('build pipeline scaffolding', () => {
   it('goCoreTargets() lists the cross-compile platforms with Node-vocab filenames', () => {
     const targets = goCoreTargets();
     const names = targets.map((t) => t.out);
-    // Names must match coreBinaryName() in src/api/snippet-client.ts so the
+    // Names must match coreBinaryName() in src/platform/core-binary.ts so the
     // runtime resolver finds the bundled binary.
     expect(names).toContain('editmamei-core-win-x64.exe');
     expect(names).toContain('editmamei-core-darwin-arm64');
@@ -154,7 +154,7 @@ describe('build pipeline scaffolding', () => {
     expect(devCoreBinDir()).toBe(join(REPO_ROOT, 'dist', 'bin'));
 
     // 3. The runtime resolver looks in a sibling `bin/` of the compiled module
-    //    (dist/api → dist/bin at runtime) for the same basename. Under the test
+    //    (dist/platform → dist/bin at runtime) for the same basename. Under the test
     //    alias the prefix is src/, so compare basename + parent-dir name, which
     //    is what actually has to agree. Clear EDITMAMEI_CORE_BIN so we exercise
     //    the default-resolution branch, not a dev override.

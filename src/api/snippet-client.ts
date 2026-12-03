@@ -13,68 +13,21 @@
  * the spawn cost, so a long-lived `serve` mode is deferred (see the migration
  * doc). The contract is identical either way, so swapping later is local.
  */
-import { chmodSync, statSync } from 'node:fs';
-import { arch, platform } from 'node:os';
+import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runChildWithTimeout } from '../platform/run-child.js';
 import { unsupportedHostReason } from '../platform/host-platform.js';
+import {
+  coreBinaryName,
+  coreBlockedReason,
+  ensureExecutable,
+  resolveCoreBinaryPath,
+} from '../platform/core-binary.js';
 
-// Paths already confirmed executable this process — avoids a stat+chmod on
-// every per-call spawn.
-const ensuredExecutable = new Set<string>();
-
-/**
- * Ensure the core binary has its owner-execute bit set. `npm pack` only
- * preserves `+x` on declared `bin` entries, so our bundled `dist/bin/`
- * binaries ship `0644` and fail to spawn with EACCES / "Permission denied"
- * on macOS + Linux until chmod'd (confirmed on a real Mac, 2026-06-12).
- * Self-heal at first spawn so the binary runs regardless of how it was
- * installed. No-op on Windows (no execute bit) and best-effort on error —
- * a failed chmod just lets the spawn surface its own clear error.
- */
-export function ensureExecutable(binaryPath: string): void {
-  if (process.platform === 'win32') return;
-  if (ensuredExecutable.has(binaryPath)) return;
-  try {
-    const mode = statSync(binaryPath).mode;
-    if ((mode & 0o100) === 0) {
-      chmodSync(binaryPath, 0o755);
-    }
-    ensuredExecutable.add(binaryPath);
-  } catch {
-    // Ignore — the subsequent spawn will report an actionable error if the
-    // binary is genuinely missing/unrunnable.
-  }
-}
-
-/** Spawn error codes Node reports when Windows refuses to start a program that exists. */
-const REFUSED_SPAWN_CODES = new Set(['UNKNOWN', 'EPERM', 'EACCES']);
-
-/**
- * Why the core binary could not start, when Windows refused to run it; otherwise null.
- *
- * An application-control block (Smart App Control) or an antivirus block reaches Node as
- * `spawn UNKNOWN`, a code that names no cause, and the call fails with nothing to act on.
- * The binary is unsigned, which is what those blocks key on.
- */
-export function coreBlockedReason(
-  err: unknown,
-  binaryPath: string,
-  os: string = process.platform
-): string | null {
-  if (os !== 'win32') return null;
-  const { code, syscall } = (err ?? {}) as { code?: unknown; syscall?: unknown };
-  if (typeof code !== 'string' || !REFUSED_SPAWN_CODES.has(code)) return null;
-  if (typeof syscall === 'string' && !syscall.startsWith('spawn')) return null;
-  return (
-    `Windows would not start Editmamei's helper program (${binaryPath}), so most Photoshop ` +
-    `tools can't run. Smart App Control or antivirus software blocking it is the usual ` +
-    `cause, and a damaged install the other. Check Windows Security > Protection history ` +
-    `and your antivirus for a block on this file and allow it, or reinstall Editmamei, ` +
-    `then try again. (spawn ${code})`
-  );
-}
+// The binary helpers live in the platform layer (the Windows runner uses them
+// too); re-exported here for the callers that import them from this module.
+export { coreBinaryName, coreBlockedReason, ensureExecutable, resolveCoreBinaryPath };
 
 export interface SnippetClient {
   /**
@@ -85,31 +38,9 @@ export interface SnippetClient {
 }
 
 /**
- * Per-platform binary filename. Matches what the build pipeline emits into
- * `dist/bin/`. `win32`→`win`; arch is node's `x64`/`arm64`.
- */
-export function coreBinaryName(os: string = platform(), cpu: string = arch()): string {
-  const osPart = os === 'win32' ? 'win' : os; // 'win' | 'darwin'
-  const ext = os === 'win32' ? '.exe' : '';
-  return `editmamei-core-${osPart}-${cpu}${ext}`;
-}
-
-/**
- * Resolve the shipped binary path. `EDITMAMEI_CORE_BIN` overrides (used in dev
- * and tests to point at a locally-built binary). Otherwise resolves to
- * `<dist>/bin/<name>` relative to this compiled module (dist/api/ → dist/bin/).
- */
-export function resolveCoreBinaryPath(): string {
-  const override = process.env.EDITMAMEI_CORE_BIN;
-  if (override) return override;
-  const here = dirname(fileURLToPath(import.meta.url));
-  return join(here, '..', 'bin', coreBinaryName());
-}
-
-/**
  * Resolve the Pro module's OWN go-core binary — the one the kernel's composite
  * snippet client spawns for Pro snippets (community snippets fall back to the
- * host binary above). `EDITMAMEI_PRO_CORE_BIN` overrides (tests / a custom
+ * host binary, `resolveCoreBinaryPath`). `EDITMAMEI_PRO_CORE_BIN` overrides (tests / a custom
  * install). Otherwise resolves to `<dist>/modules/pro/bin/<name>`, the in-tree
  * dev Pro module's binary that `buildGoCoreDev` emits (dist/api/ → dist/modules/
  * pro/bin/). Slice 3d-4 points this at the decrypted install dir instead.

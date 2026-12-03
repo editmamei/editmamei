@@ -343,14 +343,14 @@ describe('createDocumentTools', () => {
   );
 
   // Phase 3b — post-timeout success re-probe. A timeout on the initial open
-  // no longer means Photoshop failed: the cscript child was killed, but PS
+  // no longer means Photoshop failed: the script child was killed, but PS
   // is a separate process that may have finished the open anyway. These
   // pin the re-probe's TS-side wiring; the JSX matching semantics
   // (fullName vs name, the per-doc try/catch, path normalization) are
   // pinned in go-core/probe_open_document_test.go.
   describe('open_document timeout re-probe (Phase 3b)', () => {
     const TIMEOUT_MSG =
-      'Script execution timeout after 120000ms (cscript wrapper.vbs). The child process was ' +
+      'Script execution timeout after 120000ms (editmamei-core com). The child process was ' +
       'killed, but Photoshop runs as a separate process and may have kept executing — the ' +
       "operation could still have completed. Check Photoshop's actual state before retrying.";
 
@@ -512,7 +512,7 @@ describe('createDocumentTools', () => {
           if (script.includes('"__snippet":"openDocumentPipeline"')) {
             throw new Error(TIMEOUT_MSG);
           }
-          throw new Error('Script execution timeout after 10000ms (cscript wrapper.vbs).');
+          throw new Error('Script execution timeout after 10000ms (editmamei-core com).');
         },
       });
       const sc = makeSnippetClient();
@@ -751,7 +751,7 @@ describe('ps_save_psd scene-channel purge (2026-08-01)', () => {
 describe('ps_save_psd timeout budget and post-timeout check', () => {
   // A timeout kills the wrapper, not Photoshop: the save usually completes anyway.
   const TIMEOUT_MSG =
-    'Script execution timeout after 120000ms (cscript wrapper.vbs). The child process was ' +
+    'Script execution timeout after 120000ms (editmamei-core com). The child process was ' +
     'killed, but Photoshop runs as a separate process and may have kept executing.';
   const isSave = (script: string) => script.includes('"__snippet":"savePsdAsCopy"');
   const isProbe = (script: string) => script.includes('return { ready: true };');
@@ -871,7 +871,7 @@ describe('ps_save_psd timeout budget and post-timeout check', () => {
     const conn = timingOut(
       () => writeFileSync(out, 'partial'),
       () => {
-        throw new Error('Script execution timeout after 30000ms (cscript wrapper.vbs).');
+        throw new Error('Script execution timeout after 30000ms (editmamei-core com).');
       }
     );
     const res = await callTool(
