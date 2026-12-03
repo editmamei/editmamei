@@ -179,7 +179,7 @@ const TRACK_PATTERN = /^[a-z0-9-]{1,32}$/;
  * The module track the environment asks for (`EDITMAMEI_MODULE_TRACK`), or undefined when it is unset or not a
  * well-formed token. A malformed value is ignored, never sent.
  */
-export function moduleTrackFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function moduleTrackFromEnv(env: typeof process.env = process.env): string | undefined {
   const raw = env.EDITMAMEI_MODULE_TRACK;
   return raw !== undefined && TRACK_PATTERN.test(raw) ? raw : undefined;
 }
