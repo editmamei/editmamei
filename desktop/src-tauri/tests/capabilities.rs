@@ -57,6 +57,7 @@ fn the_main_window_has_the_connect_and_mindsets_folder_commands_and_nothing_gene
         "allow-mindset-teasers",
         "allow-mindset-teaser-image",
         "allow-open-upgrade-page",
+        "allow-open-ai-privacy-page",
     ] {
         assert!(granted.contains(p), "main window lacks {p}");
     }

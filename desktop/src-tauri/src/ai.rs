@@ -177,14 +177,24 @@ pub async fn ollama_list(
         .map(|a| {
             a.iter()
                 .filter_map(|m| {
+                    let name = m.get("name")?.as_str()?;
+                    if !is_chat_model(name) {
+                        return None;
+                    }
                     Some(OllamaModel {
-                        name: m.get("name")?.as_str()?.to_string(),
+                        name: name.to_string(),
                         size: m.get("size").and_then(Value::as_u64).unwrap_or(0),
                     })
                 })
                 .collect()
         })
         .unwrap_or_default())
+}
+
+/// Embedding models (`nomic-embed-text`, `qwen3-embedding`, `embeddinggemma`, ...) can't chat, so the model list
+/// leaves them out. Every one in Ollama's library carries "embed" in its name.
+fn is_chat_model(name: &str) -> bool {
+    !name.to_ascii_lowercase().contains("embed")
 }
 
 /// The capabilities Ollama reports for a model (`completion`, `tools`, `vision`, ...).
@@ -497,6 +507,20 @@ pub async fn anthropic_chat(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn embedding_models_are_not_chat_models() {
+        for name in [
+            "nomic-embed-text:latest",
+            "qwen3-embedding:0.6b",
+            "embeddinggemma:latest",
+        ] {
+            assert!(!is_chat_model(name), "{name}");
+        }
+        for name in ["qwen3-vl:4b-instruct", "gemma4:e4b", "granite4.2:8b"] {
+            assert!(is_chat_model(name), "{name}");
+        }
+    }
     use super::*;
     use std::sync::Mutex;
 

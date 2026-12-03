@@ -94,6 +94,7 @@ fn main() {
             mindsets::mindset_teaser_image,
             upgrade::open_upgrade_page,
             upgrade::open_privacy_page,
+            upgrade::open_ai_privacy_page,
             telemetry::telemetry_launch,
             telemetry::telemetry_bump,
             telemetry::telemetry_screen,

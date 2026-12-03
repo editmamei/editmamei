@@ -46,6 +46,7 @@ const APP_COMMANDS: &[&str] = &[
     "mindset_teaser_image",
     "open_upgrade_page",
     "open_privacy_page",
+    "open_ai_privacy_page",
     "telemetry_launch",
     "telemetry_bump",
     "telemetry_screen",

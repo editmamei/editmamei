@@ -35,7 +35,7 @@ export interface StartInput {
   clients: ClientReport[] | null;
   /** True when a client entry points at this app's launcher. */
   clientIsCurrent: (c: ClientReport) => boolean;
-  chat: { provider: 'ollama' | 'anthropic' | 'openai-compatible'; loaded: boolean; blocker: string };
+  chat: { provider: 'ollama' | 'anthropic' | 'openai-compatible'; loaded: boolean; blocker: string; editmameiAi?: boolean };
 }
 
 /**
@@ -111,7 +111,9 @@ export function gettingStarted(i: StartInput): Step[] {
     chat.detail = i.chat.provider === 'anthropic'
         ? 'Chat is set to use your Anthropic key.'
         : i.chat.provider === 'openai-compatible'
-          ? 'Chat is set to use your own provider.'
+          ? i.chat.editmameiAi
+            ? 'Chat is ready, using Editmamei AI.'
+            : 'Chat is set to use your own provider.'
           : 'Chat is ready, using Ollama on this computer.';
   } else {
     chat.detail = i.chat.blocker;

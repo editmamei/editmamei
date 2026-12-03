@@ -4,6 +4,7 @@
   import { engine } from '../lib/engine.svelte';
   import { chat } from '../lib/chat/chat.svelte';
   import { aiSettings } from '../lib/chat/settings.svelte';
+  import { isEditmameiAiBase } from '../lib/chat/openai';
   import { openSettings } from '../lib/nav.svelte';
   import { edition } from '../lib/edition.svelte';
   import { getStatus, isCurrentClient, launcherPath, repair as runRepairCli, type StatusReport } from '../lib/cli';
@@ -76,7 +77,12 @@
       ping: engine.ping,
       clients: status?.clients ?? null,
       clientIsCurrent: (c) => isCurrentClient(c, launcher),
-      chat: { provider: aiSettings.provider, loaded: aiSettings.provider !== 'ollama' || chat.ollamaLoaded, blocker: chat.blocker }
+      chat: {
+        provider: aiSettings.provider,
+        loaded: aiSettings.provider !== 'ollama' || chat.ollamaLoaded,
+        blocker: chat.blocker,
+        editmameiAi: isEditmameiAiBase(chat.saved?.base_url ?? '')
+      }
     })
   );
 

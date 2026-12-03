@@ -103,6 +103,12 @@ describe('gettingStarted', () => {
     expect(blocked.detail).toBe('Ollama is not running.');
     expect(gettingStarted(base({ chat: { provider: 'anthropic', loaded: false, blocker: '' } }))[3].state).toBe('done');
   });
+  it('names Editmamei AI rather than calling it your own provider', () => {
+    const ai = gettingStarted(base({ chat: { provider: 'openai-compatible', loaded: true, blocker: '', editmameiAi: true } }))[3];
+    expect(ai.detail).toBe('Chat is ready, using Editmamei AI.');
+    const own = gettingStarted(base({ chat: { provider: 'openai-compatible', loaded: true, blocker: '' } }))[3];
+    expect(own.detail).toBe('Chat is set to use your own provider.');
+  });
 });
 
 describe('license wording', () => {

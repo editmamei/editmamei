@@ -10,6 +10,7 @@
   import { keychainName } from '../guidance';
   import ProviderEditor from './ProviderEditor.svelte';
   import { PROVIDER_PRESETS, balanceLabel, isEditmameiAiBase, providerRemove } from './openai';
+  import { openAiPrivacyPage } from '../telemetry';
   import type { ModelEntry } from './models';
 
   type Mode = 'idle' | 'pick' | 'ollama' | 'anthropic' | 'provider';
@@ -210,6 +211,13 @@
               <div class="mt-0.5 text-xs {e.ok ? 'font-semibold text-brand' : 'text-terracotta-ink'}" data-testid="ai-model-status">{e.status}</div>
               {#if e.id && chat.balances[e.id] !== undefined}
                 <div class="mt-0.5 text-xs text-brand-light" data-testid="ai-model-balance">{balanceLabel(chat.balances[e.id])}</div>
+              {/if}
+              {#if e.id && chat.providers.some((p) => p.id === e.id && isEditmameiAiBase(p.base_url))}
+                <button
+                  type="button"
+                  onclick={() => void openAiPrivacyPage().catch(() => {})}
+                  data-testid="ai-model-privacy"
+                  class="mt-0.5 text-xs font-semibold text-brand underline">Editmamei AI privacy policy</button>
               {/if}
             </div>
             <button type="button" onclick={() => edit(e)} data-testid="ai-model-edit" class={smallButton}>Edit</button>

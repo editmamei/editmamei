@@ -193,3 +193,4 @@ export function sendLaunch(info: LaunchInfo): void {
 
 /** Opens the privacy policy's section on the app. Rust holds the address; the window sends none. */
 export const openPrivacyPage = () => invoke<void>('open_privacy_page');
+export const openAiPrivacyPage = () => invoke<void>('open_ai_privacy_page');

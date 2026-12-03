@@ -16,6 +16,17 @@ pub fn open_privacy_page() -> Result<(), String> {
         .map_err(|_| "The browser could not be opened. Open docs/privacy.md in the Editmamei repository yourself.".to_string())
 }
 
+/// The Editmamei AI service's own privacy policy, linked beside that provider in Settings.
+pub const AI_PRIVACY_URL: &str = "https://ai.editmamei.com/privacy";
+
+/// Opens the Editmamei AI privacy policy in the default browser.
+#[tauri::command]
+pub fn open_ai_privacy_page() -> Result<(), String> {
+    tauri_plugin_opener::open_url(AI_PRIVACY_URL, None::<&str>).map_err(|_| {
+        "The browser could not be opened. Go to ai.editmamei.com/privacy yourself.".to_string()
+    })
+}
+
 /// Opens the pricing page in the default browser.
 #[tauri::command]
 pub fn open_upgrade_page() -> Result<(), String> {
@@ -38,6 +49,12 @@ mod tests {
         assert!(PRIVACY_URL.starts_with("https://github.com/editmamei/editmamei/"));
         assert!(PRIVACY_URL.ends_with("/docs/privacy.md#the-editmamei-desktop-app"));
         let _: fn() -> Result<(), String> = open_privacy_page;
+    }
+
+    #[test]
+    fn the_editmamei_ai_privacy_link_is_its_own_policy_over_https() {
+        assert_eq!(AI_PRIVACY_URL, "https://ai.editmamei.com/privacy");
+        let _: fn() -> Result<(), String> = open_ai_privacy_page;
     }
 
     #[test]
