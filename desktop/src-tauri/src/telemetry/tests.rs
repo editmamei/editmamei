@@ -68,11 +68,14 @@ fn info() -> LaunchInfo {
 // --- the model-name rule --------------------------------------------------------------------
 
 #[test]
-fn hosted_ids_pass_on_shape_alone_and_are_not_lowercased() {
+fn hosted_ids_pass_on_shape_and_prefix_and_are_not_lowercased() {
     for (kind, name) in [
         ("anthropic", "claude-sonnet-5-5"),
         ("openai", "gpt-5.1-mini"),
+        ("openai", "o3-mini"),
+        ("openai", "chatgpt-4o-latest"),
         ("gemini", "gemini-2.5-pro"),
+        ("gemini", "gemma-3-27b-it"),
         ("openrouter", "meta-llama/llama-3.3-70b-instruct:free"),
     ] {
         assert_eq!(model_key(kind, name), name);
@@ -84,11 +87,16 @@ fn hosted_ids_pass_on_shape_alone_and_are_not_lowercased() {
         ("gemini", ""),
         ("openai", "C:\\models\\x"),
         ("openai", "/etc/passwd"),
+        // A name typed into a hosted provider's model field that doesn't start like its own ids.
+        ("openai", "jane-project"),
+        ("gemini", "acme-internal"),
+        ("openai", "my-gpt-5"),
     ] {
         assert_eq!(model_key(kind, name), "custom", "{name}");
     }
-    assert_eq!(model_key("openai", &"a".repeat(80)), "a".repeat(80));
-    assert_eq!(model_key("openai", &"a".repeat(81)), "custom");
+    let longest = format!("gpt-{}", "a".repeat(76));
+    assert_eq!(model_key("openai", &longest), longest);
+    assert_eq!(model_key("openai", &format!("{longest}a")), "custom");
 }
 
 #[test]
@@ -116,6 +124,7 @@ fn public_local_models_are_named_and_the_rest_is_custom() {
         "gpt-oss:20b",
         "llama3.2:3b",
         "gemma3:12b-it",
+        "mixtral:8x22b",
     ] {
         assert_eq!(model_key("ollama", name), name, "{name}");
         assert_eq!(model_key("other", name), name, "{name}");
@@ -169,6 +178,13 @@ fn self_named_models_never_leave_the_machine() {
         "llama3:8b-instruct-instruct",
         "llama3-chat:8b-chat",
         "qwen3:8b-1999",
+        // Expert counts and leading zeros as a place to hide digits.
+        "llama3:1985x0412b",
+        "qwen3:5551x2345b",
+        "llama3:08b",
+        "llama3:8x07b",
+        "mixtral:100x7b",
+        "llama198.50.41:5551x2345b-a678b-2512",
     ] {
         assert_eq!(model_key("ollama", name), "custom", "{name:?}");
         assert_eq!(model_key("other", name), "custom", "{name:?}");
@@ -1067,6 +1083,18 @@ fn saved_events_and_counts_that_break_the_rules_are_dropped_at_load() {
     assert_eq!(saved.pending, vec![good_count, session, start_ok]);
     let keys: Vec<&str> = saved.counts.iter().map(|c| c.key.as_str()).collect();
     assert_eq!(keys, ["llama3", "auth"]);
+}
+
+#[test]
+fn a_saved_session_with_a_damaged_day_is_dropped() {
+    let session = |day: &str| {
+        json!({ "session": { "day": day, "started": T0, "last_seen": T0, "counters": { "chat_runs": 1 } } })
+            .to_string()
+    };
+    assert!(Saved::from_text(&session("2023-11-14")).session.is_some());
+    for day in ["nope", "2023-13-01", "2023-11-14T00", ""] {
+        assert!(Saved::from_text(&session(day)).session.is_none(), "{day:?}");
+    }
 }
 
 // --- send outcomes --------------------------------------------------------------------------

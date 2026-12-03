@@ -782,8 +782,9 @@ A model's name is something you typed or picked, so it is treated as text that m
 
 - **Anthropic, OpenAI, Gemini and OpenRouter:** the provider's own model id, sent only when it is
   lowercase letters, digits and `. _ : / -`, starts with a letter or digit, and is at most 80
-  characters (for example `claude-sonnet-5-5`). Anthropic's ids must also start with `claude-`.
-  Only OpenRouter's ids may contain a colon (such as `:free`); for the others a colon means a model
+  characters (for example `claude-sonnet-5-5`). It must also start the way that provider's own ids
+  do: `claude-` for Anthropic; `gpt-`, `chatgpt-`, `o1`, `o3`, `o4` or `codex-` for OpenAI; `gemini-`
+  or `gemma-` for Gemini. Only OpenRouter's ids may contain a colon (such as `:free`); for the others a colon means a model
   tuned and named by its owner, so it is not sent. Anything that does not fit is sent as `custom`.
 - **Ollama and other providers:** the name is sent only when it is a public model family followed by
   an optional version and fixed words, for example `llama3.2:3b`, `qwen3-vl:4b-instruct` or
@@ -794,7 +795,8 @@ A model's name is something you typed or picked, so it is treated as text that m
   digits and the others at most two. After that, only these words may follow, each after a hyphen
   and none used twice: instruct, it, chat, vl, vision, coder, code, text, base, mini, small, medium,
   large, nemo, r1, distill, math, moe, thinking. The part after a colon is `latest`, or a size such as
-  `4b`, `0.5b`, `8x7b` or `270m` (each number at most four digits), optionally followed by those same
+  `4b`, `0.5b`, `8x7b` or `270m` (each number at most four digits with no leading zero, and at most
+  two digits before an `x`), optionally followed by those same
   words, one quantization such as `q4_k_m`, `fp16` or `bf16`, one active size such as `a3b`, and at
   most one release number written as a year and month, like `2507` for July 2025. A model you named
   yourself, a model from someone's own repository, or anything with other words or extra numbers in

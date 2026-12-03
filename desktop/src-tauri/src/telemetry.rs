@@ -179,7 +179,8 @@ fn local_base(base: &str) -> Option<Vec<&str>> {
     })
 }
 
-/// A size such as `4b`, `0.5b`, `8x7b` or `270m`: each number at most 4 digits and one dot.
+/// A size such as `4b`, `0.5b`, `8x7b` or `270m`: each number at most 4 digits and one dot, no leading zero
+/// (`0.5` aside), and an expert count before `x` of at most two digits.
 fn is_size(token: &str) -> bool {
     let Some(unit) = token.chars().last() else {
         return false;
@@ -190,18 +191,20 @@ fn is_size(token: &str) -> bool {
     let body = &token[..token.len() - 1];
     let valid = |p: &str| {
         let digits = p.bytes().filter(u8::is_ascii_digit).count();
+        let int = p.split('.').next().unwrap_or("");
         (1..=4).contains(&digits)
             && p.bytes().all(|b| b.is_ascii_digit() || b == b'.')
             && p.matches('.').count() <= 1
             && !p.starts_with('.')
             && !p.ends_with('.')
+            && (int == "0" || !int.starts_with('0'))
     };
-    let mut parts = body.split('x');
-    let first = parts.next().unwrap_or("");
-    match (valid(first), parts.next(), parts.next()) {
-        (true, None, _) => true,
-        (true, Some(second), None) => valid(second),
-        _ => false,
+    let experts = |p: &str| {
+        (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()) && !p.starts_with('0')
+    };
+    match body.split_once('x') {
+        None => valid(body),
+        Some((n, size)) => experts(n) && !size.contains('x') && valid(size),
     }
 }
 
@@ -288,21 +291,29 @@ fn local_name(name: &str) -> Option<String> {
 }
 
 /// What a model name becomes on the wire: the name itself under the rule for its provider kind, else `custom`.
-/// A hosted id must have the catalog shape (no lowercasing); Anthropic's must also start with `claude-`, and only
+/// A hosted id must have the catalog shape (no lowercasing) and start like the provider's own model ids, and only
 /// OpenRouter's may contain `:` (a `:` in the others marks a fine-tune named by its owner). A local or other model
 /// must be a public family, version, suffix and tag, so a name someone chose themselves never leaves the machine.
 pub fn model_key(kind: &str, name: &str) -> String {
+    let hosted = |prefixes: &[&str]| {
+        (catalog_shape(name) && !name.contains(':') && prefixes.iter().any(|p| name.starts_with(p)))
+            .then(|| name.to_string())
+    };
     let allowed = match kind {
         "openrouter" => catalog_shape(name).then(|| name.to_string()),
-        "anthropic" => (catalog_shape(name) && !name.contains(':') && name.starts_with("claude-"))
-            .then(|| name.to_string()),
-        "openai" | "gemini" => {
-            (catalog_shape(name) && !name.contains(':')).then(|| name.to_string())
-        }
+        "anthropic" => hosted(ANTHROPIC_PREFIXES),
+        "openai" => hosted(OPENAI_PREFIXES),
+        "gemini" => hosted(GEMINI_PREFIXES),
         _ => local_name(name),
     };
     allowed.unwrap_or_else(|| "custom".to_string())
 }
+
+/// How each hosted provider's own model ids begin. A name typed into a provider's model field that starts any other
+/// way is sent as `custom`.
+const ANTHROPIC_PREFIXES: &[&str] = &["claude-"];
+const OPENAI_PREFIXES: &[&str] = &["gpt-", "chatgpt-", "o1", "o3", "o4", "codex-"];
+const GEMINI_PREFIXES: &[&str] = &["gemini-", "gemma-"];
 
 fn kind_of(raw: &str) -> &'static str {
     KINDS
@@ -477,21 +488,29 @@ impl Saved {
         let str_of =
             |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let u64_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
-        let session = v.get("session").filter(|s| s.is_object()).map(|s| Session {
-            day: str_of(s, "day"),
-            started: u64_of(s, "started"),
-            last_seen: u64_of(s, "last_seen"),
-            counters: s
-                .get("counters")
-                .and_then(Value::as_object)
-                .map(|o| {
-                    o.iter()
-                        .filter(|(k, _)| COUNTERS.contains(&k.as_str()))
-                        .filter_map(|(k, n)| n.as_u64().map(|n| (k.clone(), n.min(COUNTER_MAX))))
-                        .collect()
-                })
-                .unwrap_or_default(),
-        });
+        // A session whose day is damaged is dropped: its event would be refused and take its batch with it.
+        let session = v
+            .get("session")
+            .filter(|s| {
+                s.is_object() && s.get("day").and_then(Value::as_str).is_some_and(valid_day)
+            })
+            .map(|s| Session {
+                day: str_of(s, "day"),
+                started: u64_of(s, "started"),
+                last_seen: u64_of(s, "last_seen"),
+                counters: s
+                    .get("counters")
+                    .and_then(Value::as_object)
+                    .map(|o| {
+                        o.iter()
+                            .filter(|(k, _)| COUNTERS.contains(&k.as_str()))
+                            .filter_map(|(k, n)| {
+                                n.as_u64().map(|n| (k.clone(), n.min(COUNTER_MAX)))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            });
         let counts = v
             .get("counts")
             .and_then(Value::as_array)
