@@ -584,6 +584,10 @@ full size. Tool results go to the same provider, and they can include file paths
 measurements, and document metadata. That's a property of
 using a cloud AI, and a function of which assistant you choose, not a hop Editmamei adds.
 
+**Editmamei AI.** One exception: if you choose Editmamei AI in the Desktop app, Editmamei runs that
+AI service. It has its own [privacy policy](https://ai.editmamei.com/privacy), which covers what it
+receives and keeps.
+
 ---
 
 ## Pro
