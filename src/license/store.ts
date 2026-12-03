@@ -54,6 +54,11 @@ export interface LicenseRecord {
 export interface LicenseStoreOptions {
   /** Override the default `~/.editmamei` directory (tests). */
   dir?: string;
+  /**
+   * Module track whose installed modules this store addresses (`modules-<track>/`). Defaults to the
+   * validated `EDITMAMEI_MODULE_TRACK`; unset keeps the main `modules/` tree.
+   */
+  track?: string;
 }
 
 export function licensePath(opts: LicenseStoreOptions = {}): string {

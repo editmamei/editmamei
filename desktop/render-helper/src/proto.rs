@@ -378,8 +378,9 @@ pub fn inject_meta_csp(doc: &str, csp: &str) -> String {
     if csp.is_empty() {
         return doc.to_string();
     }
+    // The second tag turns off DNS prefetch, which a content-security policy does not cover.
     let meta = format!(
-        "<meta http-equiv=\"Content-Security-Policy\" content=\"{}\">",
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"{}\"><meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">",
         csp.replace('&', "&amp;").replace('"', "&quot;")
     );
     // ASCII lowercasing keeps every byte offset, so positions found in `lower` index `doc`.
@@ -711,13 +712,14 @@ mod tests {
             "<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>",
             csp,
         );
-        assert!(out.contains("<head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src http://a.b\"><meta charset"));
+        assert!(out.contains("<head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src http://a.b\"><meta http-equiv=\"x-dns-prefetch-control\" content=\"off\"><meta charset"));
         // a header element is not a head element, and attributes on the tag are kept
         let out = inject_meta_csp(
             "<HTML><HEADER>x</HEADER><HEAD lang=a><title>t</title></HEAD>",
             csp,
         );
         assert!(out.contains("<HEAD lang=a><meta http-equiv"));
+        assert!(out.contains("x-dns-prefetch-control"));
         assert!(!out.contains("<HEADER><meta"));
         // no head: after the html tag, then after the doctype, then at the start
         assert!(inject_meta_csp("<html><body>x</body></html>", csp)

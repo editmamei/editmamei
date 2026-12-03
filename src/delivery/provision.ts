@@ -353,19 +353,20 @@ function errMsg(e: unknown): string {
 
 /**
  * Compare two strict-semver strings (the VERSION_RE shape: `major.minor.patch`
- * with an optional `-prerelease`). Returns <0 when a<b, 0 when equal, >0 when
- * a>b. A release outranks a prerelease of the same core; prerelease identifiers
- * are compared lexically — exact SemVer precedence isn't needed, only the
- * coarse "is this a downgrade?" decision the rollback guard (M3) makes. Both
- * inputs are already VERSION_RE-validated before this is called.
+ * with an optional `-prerelease`) by SemVer 2.0 precedence. Returns <0 when
+ * a<b, 0 when equal, >0 when a>b. A release outranks a prerelease of the same
+ * core. Prerelease identifiers are dot-separated: numeric ones compare
+ * numerically, a numeric identifier sorts below an alphanumeric one, and when
+ * all shared identifiers are equal the shorter set sorts lower. Both inputs are
+ * already VERSION_RE-validated before this is called.
  *
  * Exported: `module-lifecycle.ts` reuses it for the forward-compat per-tool
  * degrade (installed module version vs. host `VERSION`) rather than
  * duplicating the comparison.
  */
 export function compareVersions(a: string, b: string): number {
-  const [aCore, aPre] = a.split('-', 2);
-  const [bCore, bPre] = b.split('-', 2);
+  const [aCore, aPre] = splitPrerelease(a);
+  const [bCore, bPre] = splitPrerelease(b);
   const ap = aCore.split('.').map(Number);
   const bp = bCore.split('.').map(Number);
   for (let i = 0; i < 3; i++) {
@@ -374,5 +375,24 @@ export function compareVersions(a: string, b: string): number {
   if (aPre === bPre) return 0;
   if (aPre === undefined) return 1; // release > prerelease of the same core
   if (bPre === undefined) return -1;
-  return aPre < bPre ? -1 : 1;
+  const aIds = aPre.split('.');
+  const bIds = bPre.split('.');
+  for (let i = 0; i < Math.min(aIds.length, bIds.length); i++) {
+    const x = aIds[i];
+    const y = bIds[i];
+    if (x === y) continue;
+    const xNum = /^\d+$/.test(x);
+    const yNum = /^\d+$/.test(y);
+    if (xNum && yNum) return Number(x) < Number(y) ? -1 : Number(x) > Number(y) ? 1 : 0;
+    if (xNum) return -1; // numeric < alphanumeric
+    if (yNum) return 1;
+    return x < y ? -1 : 1;
+  }
+  return aIds.length - bIds.length;
+}
+
+/** Split on the FIRST '-' only: a prerelease may itself contain dashes. */
+function splitPrerelease(v: string): [string, string | undefined] {
+  const at = v.indexOf('-');
+  return at < 0 ? [v, undefined] : [v.slice(0, at), v.slice(at + 1)];
 }

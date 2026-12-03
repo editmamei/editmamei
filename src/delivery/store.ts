@@ -36,6 +36,7 @@ import {
 import { settingsDir } from '../core/settings.js';
 import type { LicenseStoreOptions } from '../license/store.js';
 import { installBundle } from './bundle.js';
+import { moduleTrackFromEnv, validModuleTrack } from './client.js';
 import { sha256Hex } from './crypto.js';
 import {
   verifyModuleSignature,
@@ -116,8 +117,13 @@ export interface InstalledModule {
   installed_at: string;
 }
 
+/**
+ * The module tree for the track in effect: `modules/` for the main track, `modules-<track>/` for a named one, so
+ * installs, loads and prunes on one track never touch another's.
+ */
 export function modulesRoot(opts: LicenseStoreOptions = {}): string {
-  return join(settingsDir(opts), 'modules');
+  const track = opts.track !== undefined ? validModuleTrack(opts.track) : moduleTrackFromEnv();
+  return join(settingsDir(opts), track ? `modules-${track}` : 'modules');
 }
 
 export function installedPath(sku: string, opts: LicenseStoreOptions = {}): string {

@@ -180,7 +180,11 @@ const TRACK_PATTERN = /^[a-z0-9-]{1,32}$/;
  * well-formed token. A malformed value is ignored, never sent.
  */
 export function moduleTrackFromEnv(env: typeof process.env = process.env): string | undefined {
-  const raw = env.EDITMAMEI_MODULE_TRACK;
+  return validModuleTrack(env.EDITMAMEI_MODULE_TRACK);
+}
+
+/** `raw` when it is a well-formed module track token, else undefined. */
+export function validModuleTrack(raw: string | undefined): string | undefined {
   return raw !== undefined && TRACK_PATTERN.test(raw) ? raw : undefined;
 }
 

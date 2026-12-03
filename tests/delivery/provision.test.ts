@@ -1079,4 +1079,17 @@ describe('compareVersions', () => {
     expect(compareVersions('1.3.0', '1.3.0-rc.1')).toBeGreaterThan(0);
     expect(compareVersions('1.3.0-rc.1', '1.3.0')).toBeLessThan(0);
   });
+
+  it('orders prerelease identifiers by SemVer precedence', () => {
+    expect(compareVersions('1.12.1-desktop.10', '1.12.1-desktop.9')).toBeGreaterThan(0);
+    expect(compareVersions('1.12.1-desktop.9', '1.12.1-desktop.10')).toBeLessThan(0);
+    expect(compareVersions('1.12.1-desktop.1', '1.12.1')).toBeLessThan(0);
+    expect(compareVersions('1.12.1-desktop.1', '1.12.1-desktop.1')).toBe(0);
+    // numeric < alphanumeric; a shorter set sorts below a longer one with equal shared identifiers
+    expect(compareVersions('1.0.0-1', '1.0.0-alpha')).toBeLessThan(0);
+    expect(compareVersions('1.0.0-alpha', '1.0.0-alpha.1')).toBeLessThan(0);
+    // a prerelease with more than one dash is compared whole
+    expect(compareVersions('1.0.0-rc-a.2', '1.0.0-rc-a.10')).toBeLessThan(0);
+    expect(compareVersions('1.0.0-rc-b', '1.0.0-rc-a')).toBeGreaterThan(0);
+  });
 });
