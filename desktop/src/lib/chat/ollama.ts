@@ -120,6 +120,8 @@ export class OllamaStreamParser {
   stopReason: 'length' | undefined = undefined;
   /** The size of the prompt Ollama read, from the final line. */
   promptTokens: number | undefined = undefined;
+  /** The tokens of the reply, from the final line. */
+  replyTokens: number | undefined = undefined;
 
   constructor(private onText: (delta: string) => void) {}
 
@@ -153,6 +155,7 @@ export class OllamaStreamParser {
     if (v.done === true) {
       this.done = true;
       if (typeof v.prompt_eval_count === 'number') this.promptTokens = v.prompt_eval_count;
+      if (typeof v.eval_count === 'number') this.replyTokens = v.eval_count;
       if (v.done_reason === 'length') this.stopReason = 'length';
     }
   }
@@ -179,7 +182,12 @@ export function ollamaProvider(io: OllamaIO, opts: OllamaOptions): Provider {
       };
       await io.chat(crypto.randomUUID(), body, (l) => parser.push(l), req.signal);
       opts.budget?.record(parser.promptTokens);
-      return { text: parser.text, toolCalls: parser.toolCalls, ...(parser.stopReason ? { stopReason: parser.stopReason } : {}) };
+      return {
+        text: parser.text,
+        toolCalls: parser.toolCalls,
+        ...(parser.stopReason ? { stopReason: parser.stopReason } : {}),
+        ...(parser.promptTokens !== undefined ? { usage: { input: parser.promptTokens, output: parser.replyTokens ?? 0 } } : {})
+      };
     }
   };
 }

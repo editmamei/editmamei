@@ -1,16 +1,38 @@
 <script lang="ts">
   // Renders model text through the tree parser: every piece is a Svelte text binding, so markup in a reply
-  // shows up as literal characters. There is no raw HTML anywhere in this component.
+  // shows up as literal characters. There is no raw HTML anywhere in this component. A file path is a button: the
+  // app opens it only when the person clicks, and decides itself what a click may open (files.rs).
+  import { invoke } from '@tauri-apps/api/core';
+  import { errorText } from '../errors';
   import { parseMarkdown, type Inline } from './markdown';
 
   let { text }: { text: string } = $props();
   const blocks = $derived(parseMarkdown(text));
+  /** Why the last clicked path could not be opened; '' when it opened. */
+  let openError = $state('');
+
+  async function open(path: string) {
+    openError = '';
+    try {
+      await invoke<string>('open_chat_path', { path });
+    } catch (e) {
+      openError = errorText(e);
+    }
+  }
 </script>
 
 {#snippet inline(parts: Inline[])}
   {#each parts as p, i (i)}
     {#if p.kind === 'bold'}<strong>{p.text}</strong>{:else if p.kind === 'italic'}<em>{p.text}</em>{:else if p.kind === 'code'}<code
         class="rounded bg-sage px-1 py-0.5 text-[0.85em]">{p.text}</code
+      >{:else if p.kind === 'path'}<button
+        type="button"
+        data-testid="chat-path"
+        title={`Open ${p.path}`}
+        onclick={() => void open(p.path)}
+        class="cursor-pointer text-left break-all text-brand underline decoration-dotted underline-offset-2 hover:decoration-solid {p.code
+          ? 'rounded bg-sage px-1 py-0.5 font-mono text-[0.85em]'
+          : ''}">{p.text}</button
       >{:else}{p.text}{/if}
   {/each}
 {/snippet}
@@ -35,4 +57,5 @@
       <p>{@render inline(b.inline)}</p>
     {/if}
   {/each}
+  {#if openError}<p class="text-xs text-terracotta-ink" data-testid="chat-path-error">{openError}</p>{/if}
 </div>

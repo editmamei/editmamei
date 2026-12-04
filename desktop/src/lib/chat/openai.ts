@@ -9,7 +9,8 @@ import {
   type ProviderReply,
   type ProviderRequest,
   type ToolCall,
-  type ToolSpec
+  type ToolSpec,
+  type Usage
 } from './types';
 
 /** The most tools a request lists; several providers refuse more. */
@@ -253,12 +254,25 @@ export function parseOpenAIReply(res: unknown): ProviderReply {
     });
   }
   const extra = pickFields(msg, REPLY_EXTRA_FIELDS);
+  const usage = openaiUsage((res as { usage?: unknown }).usage);
   return {
     text,
     toolCalls,
     ...(first?.finish_reason === 'length' ? { stopReason: 'length' as const } : {}),
-    ...(extra ? { extra } : {})
+    ...(extra ? { extra } : {}),
+    ...(usage ? { usage } : {})
   };
+}
+
+const tokens = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+
+/** Chat Completions usage: prompt_tokens and completion_tokens. */
+export function openaiUsage(u: unknown): Usage | undefined {
+  if (!u || typeof u !== 'object') return undefined;
+  const o = u as Record<string, unknown>;
+  const input = tokens(o.prompt_tokens);
+  if (input === undefined) return undefined;
+  return { input, output: tokens(o.completion_tokens) ?? 0 };
 }
 
 export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): Provider {

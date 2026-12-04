@@ -24,6 +24,8 @@ export interface AiSettings {
   approvals: ApprovalMode;
   /** Editmamei AI gets the shorter tool list (fewer tokens per call). */
   editmameiAiLightTools: boolean;
+  /** Where the chat saves the files the person asks for; '' is the Downloads folder. */
+  exportDir: string;
 }
 
 export const DEFAULT_SETTINGS: AiSettings = {
@@ -36,10 +38,21 @@ export const DEFAULT_SETTINGS: AiSettings = {
   ollamaAdded: false,
   anthropicModel: DEFAULT_ANTHROPIC_MODEL,
   approvals: 'all',
-  editmameiAiLightTools: true
+  editmameiAiLightTools: true,
+  exportDir: ''
 };
 
 const KEY = 'editmamei.ai.settings.v1';
+
+/** An export folder the chat can be told: empty (Downloads), or a full path on one line. */
+export function isExportDir(v: string): boolean {
+  const t = v.trim();
+  if (!t) return true;
+  // eslint-disable-next-line no-control-regex
+  if (t.length > 1024 || /[\u0000-\u001f\u007f]/.test(t)) return false;
+  if (/^[\\/]{2}/.test(t)) return false;
+  return /^[A-Za-z]:[\\/]/.test(t) || t.startsWith('/');
+}
 
 /** Reads stored settings, keeping only values of the right type. */
 export function parseSettings(raw: string | null): AiSettings {
@@ -60,6 +73,7 @@ export function parseSettings(raw: string | null): AiSettings {
       out.anthropicModel = v.anthropicModel.trim();
     if (v.approvals === 'all' || v.approvals === 'risky') out.approvals = v.approvals;
     if (typeof v.editmameiAiLightTools === 'boolean') out.editmameiAiLightTools = v.editmameiAiLightTools;
+    if (typeof v.exportDir === 'string' && isExportDir(v.exportDir)) out.exportDir = v.exportDir.trim();
   } catch {
     // keep the defaults
   }

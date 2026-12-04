@@ -19,8 +19,10 @@ export interface SavedChat {
 export function chatTitle(messages: readonly ChatMsg[]): string {
   const first = messages.find((m) => m.role === 'user' && !m.fromPanel);
   if (!first || first.role !== 'user') return NEW_CHAT_TITLE;
+  // A message with files: what the person typed (not the file contents), or the first file's name.
+  const said = first.shown !== undefined ? first.shown || first.attachments?.[0]?.name || '' : first.text;
   // eslint-disable-next-line no-control-regex
-  const flat = first.text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const flat = said.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!flat) return NEW_CHAT_TITLE;
   return Array.from(flat).slice(0, TITLE_MAX).join('').trim();
 }
@@ -41,6 +43,24 @@ export function serializeChat(messages: readonly ChatMsg[]): ChatMsg[] {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+const CHIP_KINDS = new Set(['image', 'text', 'file']);
+
+/** A saved user message, keeping the typed text and file chips only when they have the right shape. */
+function userMsg(m: Record<string, unknown>): ChatMsg {
+  const { shown, attachments, ...rest } = m;
+  const out = rest as unknown as Extract<ChatMsg, { role: 'user' }>;
+  if (typeof shown === 'string') out.shown = shown.slice(0, 100_000);
+  if (Array.isArray(attachments)) {
+    const chips = attachments.flatMap((a) =>
+      isObject(a) && typeof a.name === 'string' && typeof a.kind === 'string' && CHIP_KINDS.has(a.kind)
+        ? [{ name: a.name.slice(0, 200), kind: a.kind as 'image' | 'text' | 'file' }]
+        : []
+    );
+    if (chips.length) out.attachments = chips;
+  }
+  return out;
+}
+
 /**
  * The conversation as it is opened: shape-checked (an entry that is not a message is dropped), any question still
  * waiting for a yes is a no, and every panel is closed for good. A panel is shown as a line, never run again, because
@@ -51,7 +71,7 @@ export function restoreChat(raw: unknown): ChatMsg[] {
   const out: ChatMsg[] = [];
   for (const m of raw) {
     if (!isObject(m)) continue;
-    if (m.role === 'user' && typeof m.text === 'string') out.push(m as unknown as ChatMsg);
+    if (m.role === 'user' && typeof m.text === 'string') out.push(userMsg(m));
     else if (m.role === 'assistant' && typeof m.text === 'string' && Array.isArray(m.toolCalls)) out.push(m as unknown as ChatMsg);
     else if (m.role === 'notice' && typeof m.text === 'string') out.push(m as unknown as ChatMsg);
     else if (m.role === 'tool' && typeof m.callId === 'string' && typeof m.name === 'string' && typeof m.text === 'string') {

@@ -1,0 +1,42 @@
+// The context meter under the chat box: how much of the model's context the conversation fills, from the token counts
+// the provider reports. Pure, so it is unit tested; the chat store keeps the last count.
+import type { ProviderKind } from './settings.svelte';
+import type { Usage } from './types';
+
+/** Anthropic's models take 200k tokens without the long-context option, which the app does not ask for. */
+export const ANTHROPIC_CONTEXT = 200_000;
+
+/**
+ * The model's context size when the app knows it: Anthropic's standard window, and the size the app sets for Ollama.
+ * Other providers do not say, so the meter shows only the count for them.
+ */
+export function contextWindow(provider: ProviderKind, numCtx: number): number | null {
+  if (provider === 'anthropic') return ANTHROPIC_CONTEXT;
+  if (provider === 'ollama') return numCtx;
+  return null;
+}
+
+/** What the conversation fills after a request: the prompt the model read plus the reply it wrote. */
+export const contextUsed = (u: Usage): number => u.input + u.output;
+
+/** 950, 12.3k, 200k, 1.2M. */
+export function formatTokens(n: number): string {
+  if (n < 1000) return String(Math.round(n));
+  if (n < 1_000_000) {
+    const k = n / 1000;
+    return `${k < 10 ? k.toFixed(1).replace(/\.0$/, '') : Math.round(k)}k`;
+  }
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+}
+
+/** "Context: 12.3k of 200k tokens (6%)", or "Context: 12.3k tokens" when the size is not known. */
+export function meterText(used: number, window: number | null): string {
+  if (!window) return `Context: ${formatTokens(used)} tokens`;
+  const pct = Math.min(100, Math.round((used / window) * 100));
+  return `Context: ${formatTokens(used)} of ${formatTokens(window)} tokens (${pct}%)`;
+}
+
+/** The share of the window used, 0 to 1, or null when the size is not known. */
+export function meterShare(used: number, window: number | null): number | null {
+  return window ? Math.min(1, used / window) : null;
+}

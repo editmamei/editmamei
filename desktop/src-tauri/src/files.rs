@@ -1,0 +1,464 @@
+//! Files the chat touches on the person's own action: a path in a reply they click, and a file they drop on the chat.
+//!
+//! A click on a path written by the model must never start a program. So a click opens only kinds of file that open
+//! in a viewer or an editor (photos, PSDs, videos, PDFs, text); anything else, a program, a script or a shortcut
+//! included, is only shown in its folder. Network paths are refused outright: opening one can send the Windows
+//! sign-in to another computer.
+
+use base64::Engine as _;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+use crate::error::AppError;
+
+const MAX_PATH_LEN: usize = 1024;
+/// A photo bigger than this is refused; the window shrinks the rest before the model sees them.
+const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+/// Text past this is not something to paste into a conversation.
+const MAX_TEXT_BYTES: u64 = 512 * 1024;
+
+/// What a click opens in its own app. Everything else only shows in its folder (a CSV too: spreadsheet apps can
+/// run what is in one).
+const OPEN_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "psd", "psb", "heic", "heif",
+    "avif", "xcf", "pdf", "mp4", "mov", "m4v", "webm", "txt", "md",
+];
+/// Photos the model can be shown.
+const IMAGE_TYPES: &[(&str, &str)] = &[
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("webp", "image/webp"),
+    ("gif", "image/gif"),
+];
+/// Files whose text goes into the conversation.
+const TEXT_EXTS: &[&str] = &[
+    "txt", "md", "markdown", "csv", "tsv", "json", "yaml", "yml", "xml", "log", "ini", "toml",
+    "html", "htm", "css", "js", "ts", "py", "svg",
+];
+/// Files the model is only told the path of, for the editor to open.
+const EDITOR_EXTS: &[&str] = &[
+    "psd", "psb", "tif", "tiff", "xcf", "bmp", "heic", "heif", "avif", "dng", "cr2", "cr3", "nef",
+    "arw", "raf", "orf", "rw2", "pef", "srw",
+];
+
+fn ext_of(p: &Path) -> String {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+/// A path whose text already names another computer. Windows reads any two leading separators, in any
+/// mix (`\\`, `//`, `/\`, `\/`), as a share; on a Mac, `/net/<host>` and `/Network/` mount one the moment
+/// they are touched.
+fn is_network_text(raw: &str) -> bool {
+    let sep = |c: Option<char>| matches!(c, Some('\\' | '/'));
+    let mut chars = raw.chars();
+    let share = sep(chars.next()) && sep(chars.next());
+    #[cfg(not(windows))]
+    let share = share || under_automount(raw);
+    share
+}
+
+/// The Mac's automount folders, judged on the path's parts rather than its text: `/./net/host` names the
+/// same place as `/net/host`, and resolving it mounts it. (A `..` part is refused in check_raw.)
+#[cfg_attr(windows, allow(dead_code))]
+fn under_automount(raw: &str) -> bool {
+    use std::path::Component;
+    let first = Path::new(raw).components().find_map(|c| match c {
+        Component::Normal(n) => Some(n.to_string_lossy().to_ascii_lowercase()),
+        _ => None,
+    });
+    raw.starts_with('/') && matches!(first.as_deref(), Some("net" | "network"))
+}
+
+/// Checks the text of a path before anything touches the disk: absolute, short, no control characters, not a
+/// network or device path.
+fn check_raw(raw: &str) -> Result<&Path, String> {
+    if raw.is_empty() || raw.len() > MAX_PATH_LEN || raw.chars().any(char::is_control) {
+        return Err("That is not a file path the app can open.".into());
+    }
+    if is_network_text(raw) {
+        return Err("Network paths are not opened from the chat.".into());
+    }
+    // A step up (`..`) can lead anywhere once resolved, so it is not judged by its text: refused.
+    if Path::new(raw)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("That is not a file path the app can open.".into());
+    }
+    // A colon past the drive names an NTFS stream (`photo.jpg:other`), never a plain file.
+    #[cfg(windows)]
+    if raw.get(2..).is_some_and(|rest| rest.contains(':')) {
+        return Err("That is not a file path the app can open.".into());
+    }
+    let p = Path::new(raw);
+    if !p.is_absolute() {
+        return Err("That is not a full file path.".into());
+    }
+    Ok(p)
+}
+
+/// The resolved local path, or why not. A link that leads to a network share is refused like a network path.
+fn local_path(raw: &str) -> Result<PathBuf, String> {
+    let p = check_raw(raw)?;
+    let canon = std::fs::canonicalize(p).map_err(|_| "That file is not there.".to_string())?;
+    strip_verbatim(&canon)
+}
+
+/// Windows resolves a drive path to `\\?\C:\...` and a share to `\\?\UNC\...`: keep the first as a plain path.
+#[cfg(windows)]
+fn strip_verbatim(canon: &Path) -> Result<PathBuf, String> {
+    let s = canon.to_string_lossy();
+    let rest = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    let b = rest.as_bytes();
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
+        Ok(PathBuf::from(rest))
+    } else {
+        Err("Network paths are not opened from the chat.".into())
+    }
+}
+
+#[cfg(not(windows))]
+fn strip_verbatim(canon: &Path) -> Result<PathBuf, String> {
+    Ok(canon.to_path_buf())
+}
+
+#[derive(Debug, PartialEq)]
+enum Action {
+    Open,
+    Show,
+}
+
+/// A folder opens in the file manager, except one with an extension: on a Mac that is a program (`Name.app`).
+fn action_for(p: &Path, is_dir: bool) -> Action {
+    if is_dir {
+        return if p.extension().is_some() {
+            Action::Show
+        } else {
+            Action::Open
+        };
+    }
+    if OPEN_EXTS.contains(&ext_of(p).as_str()) {
+        Action::Open
+    } else {
+        Action::Show
+    }
+}
+
+/// Opens a path from the chat: a photo, video, document or folder in its app, anything else shown in its folder.
+/// Returns "opened" or "shown".
+#[tauri::command]
+pub fn open_chat_path(path: String) -> Result<&'static str, AppError> {
+    let p = local_path(&path)?;
+    let meta = std::fs::metadata(&p).map_err(|_| "That file is not there.".to_string())?;
+    match action_for(&p, meta.is_dir()) {
+        Action::Open => {
+            tauri_plugin_opener::open_path(&p, None::<&str>)
+                .map_err(|_| "The file could not be opened.".to_string())?;
+            Ok("opened")
+        }
+        Action::Show => {
+            tauri_plugin_opener::reveal_item_in_dir(&p)
+                .map_err(|_| "The file's folder could not be opened.".to_string())?;
+            Ok("shown")
+        }
+    }
+}
+
+/// A file attached to the chat. `kind` is "image" (with `mime` and base64 `data`), "text" (with `text`) or "file"
+/// (only the path, for the editor to open).
+#[derive(Debug, Serialize)]
+pub struct Attachment {
+    pub name: String,
+    pub kind: &'static str,
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// Reads at most `limit` bytes: a file that grew since its size was checked is refused, not read whole.
+fn read_capped(p: &Path, limit: u64, name: &str, too_big: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(p).map_err(|_| format!("{name} could not be read."))?;
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| format!("{name} could not be read."))?;
+    if bytes.len() as u64 > limit {
+        return Err(too_big.to_string());
+    }
+    Ok(bytes)
+}
+
+/// Text in UTF-8 (with or without a byte-order mark) or UTF-16 with a mark, as Windows Notepad saves it.
+fn decode_text(bytes: &[u8]) -> Option<String> {
+    let utf16 = |le: bool| {
+        let units = bytes[2..].as_chunks::<2>().0.iter().map(|&pair| {
+            if le {
+                u16::from_le_bytes(pair)
+            } else {
+                u16::from_be_bytes(pair)
+            }
+        });
+        char::decode_utf16(units)
+            .collect::<Result<String, _>>()
+            .ok()
+    };
+    match bytes {
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),
+        [0xFF, 0xFE, ..] if bytes.len().is_multiple_of(2) => utf16(true),
+        [0xFE, 0xFF, ..] if bytes.len().is_multiple_of(2) => utf16(false),
+        _ => String::from_utf8(bytes.to_vec()).ok(),
+    }
+}
+
+fn read_attachment_at(raw: &str) -> Result<Attachment, String> {
+    let p = local_path(raw)?;
+    let meta = std::fs::metadata(&p).map_err(|_| "That file is not there.".to_string())?;
+    if !meta.is_file() {
+        return Err("Only files can be attached, not folders.".into());
+    }
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let path = p.to_string_lossy().into_owned();
+    let ext = ext_of(&p);
+    if let Some((_, mime)) = IMAGE_TYPES.iter().find(|(e, _)| *e == ext) {
+        let too_big = format!("{name} is over 25 MB, too big to attach.");
+        if meta.len() > MAX_IMAGE_BYTES {
+            return Err(too_big);
+        }
+        let bytes = read_capped(&p, MAX_IMAGE_BYTES, &name, &too_big)?;
+        return Ok(Attachment {
+            name,
+            kind: "image",
+            path,
+            mime: Some(mime),
+            data: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+            text: None,
+        });
+    }
+    if TEXT_EXTS.contains(&ext.as_str()) {
+        let too_big = format!("{name} is over 512 KB, too long to attach.");
+        if meta.len() > MAX_TEXT_BYTES {
+            return Err(too_big);
+        }
+        let bytes = read_capped(&p, MAX_TEXT_BYTES, &name, &too_big)?;
+        let text = decode_text(&bytes).ok_or_else(|| format!("{name} is not plain text."))?;
+        return Ok(Attachment {
+            name,
+            kind: "text",
+            path,
+            mime: None,
+            data: None,
+            text: Some(text),
+        });
+    }
+    if EDITOR_EXTS.contains(&ext.as_str()) {
+        return Ok(Attachment {
+            name,
+            kind: "file",
+            path,
+            mime: None,
+            data: None,
+            text: None,
+        });
+    }
+    Err(format!(
+        "{name} can't be attached. Attach photos, text or Markdown files, or files your editor opens (PSD, TIFF, raw)."
+    ))
+}
+
+/// Reads a file the person dropped on the chat, off the window's thread.
+#[tauri::command]
+pub async fn read_attachment(path: String) -> Result<Attachment, AppError> {
+    tauri::async_runtime::spawn_blocking(move || read_attachment_at(&path))
+        .await
+        .map_err(|_| AppError::from("The file could not be read."))?
+        .map_err(AppError::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_device_and_relative_paths_are_refused_before_the_disk() {
+        for raw in [
+            r"\\server\share\photo.jpg",
+            "//server/share/photo.jpg",
+            r"/\server\share\photo.jpg",
+            r"\/server/share/photo.jpg",
+            r"\\?\C:\photo.jpg",
+            r"\\?\UNC\server\share\photo.jpg",
+            "photo.jpg",
+            "",
+            "C:\\a\u{0007}b.jpg",
+        ] {
+            assert!(check_raw(raw).is_err(), "{raw:?} was accepted");
+        }
+        assert!(check_raw(&"a".repeat(2000)).is_err());
+        for raw in [r"/\server\share\a.jpg", r"\/server/share/a.jpg"] {
+            assert!(check_raw(raw).unwrap_err().contains("Network"), "{raw:?}");
+        }
+        for raw in [r"C:\Users\..\..\x\a.jpg", "/Users/../x/a.jpg"] {
+            assert!(check_raw(raw).is_err(), "{raw:?} was accepted");
+        }
+    }
+
+    #[test]
+    fn automount_folders_are_found_by_their_parts() {
+        for raw in [
+            "/net/h/a.jpg",
+            "/./net/h/a.jpg",
+            "/././Network/S/x/a.jpg",
+            "/NET/h",
+        ] {
+            assert!(under_automount(raw), "{raw:?}");
+        }
+        for raw in [
+            "/Users/me/net/a.jpg",
+            "/Users/me/network/a.jpg",
+            "net/h/a.jpg",
+            r"C:\net\a.jpg",
+        ] {
+            assert!(!under_automount(raw), "{raw:?}");
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn mac_automount_paths_are_network_paths() {
+        for raw in [
+            "/net/evil.example/export/a.jpg",
+            "/Network/Servers/x/a.jpg",
+            "/NET/host/a.jpg",
+            "/./net/evil.example/a.jpg",
+            "/././Network/Servers/x/a.jpg",
+        ] {
+            assert!(check_raw(raw).unwrap_err().contains("Network"), "{raw:?}");
+        }
+        assert!(check_raw("/Users/../net/evil.example/a.jpg").is_err());
+        assert!(check_raw("/Users/me/network/a.jpg").is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn streams_are_refused_and_only_drive_paths_survive_resolving() {
+        assert!(check_raw(r"C:\x\evil.exe:a.jpg").is_err());
+        assert!(check_raw(r"C:\x\photo.jpg").is_ok());
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\C:\a\b.jpg")).unwrap(),
+            PathBuf::from(r"C:\a\b.jpg")
+        );
+        for canon in [
+            r"\\?\UNC\srv\share\a.jpg",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\a.jpg",
+            r"\\?\Volume{0b1c2d3e-0000-0000-0000-000000000000}\a.jpg",
+            r"\\srv\share\a.jpg",
+        ] {
+            assert!(strip_verbatim(Path::new(canon)).is_err(), "{canon:?}");
+        }
+    }
+
+    #[test]
+    fn programs_scripts_and_shortcuts_are_only_shown() {
+        for name in [
+            "setup.exe",
+            "run.bat",
+            "x.cmd",
+            "a.ps1",
+            "s.lnk",
+            "u.url",
+            "page.html",
+            "x.svg",
+            "x.js",
+            "sheet.csv",
+            "noext",
+        ] {
+            assert_eq!(action_for(Path::new(name), false), Action::Show, "{name}");
+        }
+        for name in ["photo.JPG", "edit.psd", "clip.mp4", "doc.pdf", "notes.md"] {
+            assert_eq!(action_for(Path::new(name), false), Action::Open, "{name}");
+        }
+        assert_eq!(action_for(Path::new("Photos"), true), Action::Open);
+        assert_eq!(action_for(Path::new("Evil.app"), true), Action::Show);
+    }
+
+    fn temp_file(name: &str, bytes: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("editmamei-files-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    #[test]
+    fn attachments_by_kind() {
+        let png = temp_file("a.png", &[0x89, b'P', b'N', b'G']);
+        let a = read_attachment_at(&png.to_string_lossy()).unwrap();
+        assert_eq!((a.kind, a.mime), ("image", Some("image/png")));
+        assert_eq!(a.data.as_deref(), Some("iVBORw=="));
+
+        let md = temp_file("n.md", "# Notes\nhello".as_bytes());
+        let a = read_attachment_at(&md.to_string_lossy()).unwrap();
+        assert_eq!(
+            (a.kind, a.text.as_deref()),
+            ("text", Some("# Notes\nhello"))
+        );
+
+        let psd = temp_file("e.psd", b"8BPS");
+        let a = read_attachment_at(&psd.to_string_lossy()).unwrap();
+        assert_eq!(a.kind, "file");
+        assert!(a.data.is_none() && a.text.is_none());
+
+        let exe = temp_file("x.exe", b"MZ");
+        assert!(read_attachment_at(&exe.to_string_lossy()).is_err());
+
+        let bin = temp_file("b.txt", &[0xff, 0xfe, 0x00]);
+        assert!(
+            read_attachment_at(&bin.to_string_lossy())
+                .unwrap_err()
+                .contains("not plain text")
+        );
+
+        // Notepad's UTF-16 and UTF-8 with a byte-order mark are text too.
+        let mut utf16 = vec![0xFF, 0xFE];
+        utf16.extend("hé".encode_utf16().flat_map(u16::to_le_bytes));
+        let a = read_attachment_at(&temp_file("w.txt", &utf16).to_string_lossy()).unwrap();
+        assert_eq!(a.text.as_deref(), Some("hé"));
+        let a = read_attachment_at(&temp_file("bom.csv", b"\xEF\xBB\xBFa,b").to_string_lossy())
+            .unwrap();
+        assert_eq!(a.text.as_deref(), Some("a,b"));
+
+        let dir = png.parent().unwrap().to_path_buf();
+        assert!(
+            read_attachment_at(&dir.to_string_lossy())
+                .unwrap_err()
+                .contains("not folders")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_read_stops_at_the_limit() {
+        let dir = std::env::temp_dir().join(format!("editmamei-files-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("big.txt");
+        std::fs::write(&p, vec![b'a'; 11]).unwrap();
+        assert_eq!(
+            read_capped(&p, 10, "big.txt", "too big").unwrap_err(),
+            "too big"
+        );
+        assert_eq!(read_capped(&p, 11, "big.txt", "too big").unwrap().len(), 11);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

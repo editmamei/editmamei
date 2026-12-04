@@ -46,6 +46,22 @@ pub fn endpoint_override(raw: Option<String>) -> Result<Option<Url>, String> {
     }
 }
 
+/// What a failed check tells the person. The server answering without an update file is not a
+/// connection problem, so it does not send them to check their internet.
+fn check_error(e: &tauri_plugin_updater::Error) -> &'static str {
+    use tauri_plugin_updater::Error;
+    match e {
+        Error::ReleaseNotFound => "No update is published right now. Try again later.",
+        Error::TargetNotFound(_) | Error::TargetsNotFound(_) => {
+            "No update is published for this computer yet. Download the newest installer from editmamei.com."
+        }
+        Error::Reqwest(_) | Error::Network(_) => {
+            "Editmamei could not reach the update server. Check your internet connection, then try again."
+        }
+        _ => "The update server's answer could not be read. Try again later.",
+    }
+}
+
 #[tauri::command]
 pub async fn update_check(
     app: AppHandle,
@@ -62,9 +78,10 @@ pub async fn update_check(
     let updater = builder.build().map_err(|_| {
         AppError::from("The updater could not start. Restart the app, then try again.")
     })?;
-    let found = updater.check().await.map_err(|_| {
-        AppError::from("Editmamei could not reach the update server. Check your internet connection, then try again.")
-    })?;
+    let found = updater
+        .check()
+        .await
+        .map_err(|e| AppError::from(check_error(&e)))?;
     let info = found.as_ref().map(|u| UpdateInfo {
         current: u.current_version.clone(),
         version: u.version.clone(),
@@ -97,6 +114,21 @@ pub async fn update_install(
                 "The update could not be installed. Try again, or download the newest installer.",
             )
         })
+}
+
+#[cfg(test)]
+mod check_error_tests {
+    use super::*;
+    use tauri_plugin_updater::Error;
+
+    #[test]
+    fn a_missing_update_file_is_not_called_a_connection_problem() {
+        assert!(check_error(&Error::ReleaseNotFound).starts_with("No update is published"));
+        assert!(
+            check_error(&Error::TargetNotFound("linux-x86_64".into())).contains("this computer")
+        );
+        assert!(check_error(&Error::Network("down".into())).contains("internet connection"));
+    }
 }
 
 #[cfg(all(test, debug_assertions))]

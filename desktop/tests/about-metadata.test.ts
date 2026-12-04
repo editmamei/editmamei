@@ -17,6 +17,12 @@ describe('publisher details', () => {
     expect(bundle.shortDescription).toBeTruthy();
   });
 
+  it('give the installer and the uninstaller the app icon, not the NSIS default', () => {
+    expect(bundle.windows.nsis.installerIcon).toBe('icons/icon.ico');
+    expect(bundle.windows.nsis.uninstallerIcon).toBe('icons/icon.ico');
+    expect(bundle.icon).toContain('icons/icon.ico');
+  });
+
   it('match what Settings, Updates and about shows', () => {
     expect(about).toContain(`data-testid="app-publisher">${bundle.publisher}<`);
     expect(about).toContain(`data-testid="app-copyright">${bundle.copyright}<`);

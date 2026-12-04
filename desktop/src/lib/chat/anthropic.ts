@@ -8,7 +8,8 @@ import {
   type ProviderReply,
   type ProviderRequest,
   type ToolCall,
-  type ToolSpec
+  type ToolSpec,
+  type Usage
 } from './types';
 
 /** The model chosen when the user has not picked one. Any model id can be typed in Settings. */
@@ -80,7 +81,21 @@ export function parseAnthropicReply(res: unknown): ProviderReply {
       toolCalls.push({ id: b.id, name: b.name, args: input });
     }
   }
-  return { text, toolCalls };
+  const usage = anthropicUsage((res as { usage?: unknown }).usage);
+  return { text, toolCalls, ...(usage ? { usage } : {}) };
+}
+
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+
+/** The prompt counts cached input too: it all sits in the context. */
+export function anthropicUsage(u: unknown): Usage | undefined {
+  if (!u || typeof u !== 'object') return undefined;
+  const o = u as Record<string, unknown>;
+  if (typeof o.input_tokens !== 'number') return undefined;
+  return {
+    input: count(o.input_tokens) + count(o.cache_creation_input_tokens) + count(o.cache_read_input_tokens),
+    output: count(o.output_tokens)
+  };
 }
 
 export function anthropicProvider(io: AnthropicIO, model: string): Provider {

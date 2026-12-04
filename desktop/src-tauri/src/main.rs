@@ -6,6 +6,7 @@ mod cli;
 mod connect;
 mod engine;
 mod error;
+mod files;
 mod gate;
 mod mindsets;
 mod providers;
@@ -97,6 +98,8 @@ fn main() {
             upgrade::open_privacy_page,
             upgrade::open_ai_privacy_page,
             upgrade::open_website,
+            files::open_chat_path,
+            files::read_attachment,
             telemetry::telemetry_launch,
             telemetry::telemetry_bump,
             telemetry::telemetry_screen,

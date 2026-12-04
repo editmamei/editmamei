@@ -6,6 +6,18 @@ export interface ImagePart {
   mimeType: string;
 }
 
+/** A file the user attached to a message, as the conversation shows it (its content is in the message text or images). */
+export interface AttachmentChip {
+  name: string;
+  kind: 'image' | 'text' | 'file';
+}
+
+/** Tokens a provider reports for one request: the prompt it read and the reply it wrote. */
+export interface Usage {
+  input: number;
+  output: number;
+}
+
 export interface ToolCall {
   id: string;
   name: string;
@@ -36,6 +48,10 @@ export type ChatMsg =
       images?: ImagePart[];
       /** Came from a panel (updateModelContext or ui/message), not typed by the user. */
       fromPanel?: boolean;
+      /** What the user typed, when `text` also carries attached files for the model. */
+      shown?: string;
+      /** The files attached to this message, shown as chips. */
+      attachments?: AttachmentChip[];
     }
   | {
       role: 'assistant';
@@ -92,6 +108,8 @@ export interface ProviderReply {
   extra?: Record<string, unknown>;
   /** The saved provider that sent `extra`. */
   extraFrom?: string;
+  /** The tokens the provider says this request used; left out when it does not say. */
+  usage?: Usage;
 }
 
 export interface Provider {

@@ -25,7 +25,9 @@ import { choiceValue, configuredModels, isConfigured, type ModelEntry } from './
 import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type TurnEnd } from './loop';
 import { HIDDEN_FOR_APP_PLANNING, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, planWithMindset, plannerOf } from './preplan';
-import { chatWorkDir, workDirLine } from './workdir';
+import { chatExportDir, chatWorkDir, exportDirLine, workDirLine } from './workdir';
+import { composeMessage, type Attachment } from './attachments';
+import { contextUsed, contextWindow, meterShare, meterText } from './context';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
 import { systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
@@ -86,6 +88,10 @@ class ChatStore {
   historyError = $state('');
   /** Counts saves, so the list of saved chats knows to read again. */
   savedTick = $state(0);
+  /** Tokens the conversation filled at the last request, as the provider reported them; null before any. */
+  contextTokens = $state<number | null>(null);
+  /** The model that count came from: a count from another model is not shown against this one's size. */
+  private contextFrom = $state('');
   /** Saves the conversation on this computer after each finished turn. */
   private history = new HistoryKeeper({
     save: chatSave,
@@ -122,6 +128,31 @@ class ChatStore {
     if (!this.busy) return false;
     const last = this.messages[this.messages.length - 1];
     return !last || last.role === 'user' || (last.role === 'assistant' && !last.text && !last.error && !last.toolCalls.length);
+  }
+
+  /** The context meter's line and fill (0 to 1, or null when the model's size is not known); null before any count. */
+  get contextMeter(): { text: string; share: number | null } | null {
+    if (this.contextTokens === null || this.contextFrom !== this.modelKey) return null;
+    const window = contextWindow(aiSettings.provider, aiSettings.numCtx);
+    return { text: meterText(this.contextTokens, window), share: meterShare(this.contextTokens, window) };
+  }
+
+  /** The provider and model the chat is set to, as one string. */
+  private get modelKey(): string {
+    const model =
+      aiSettings.provider === 'anthropic'
+        ? aiSettings.anthropicModel
+        : aiSettings.provider === 'ollama'
+          ? `${aiSettings.ollamaModel}@${aiSettings.numCtx}`
+          : (this.saved?.model ?? '');
+    return `${this.choice}|${model}`;
+  }
+
+  /** Whether the chosen model can be shown photos the user attaches. */
+  get canSeeImages(): boolean {
+    if (aiSettings.provider === 'anthropic') return true;
+    if (aiSettings.provider === 'openai-compatible') return !!this.saved?.sends_images;
+    return this.vision;
   }
 
   /** The file name of the photo opened most recently in this chat, for plain-words cards. */
@@ -459,6 +490,7 @@ class ChatStore {
     const from = this.messages.length;
     const mode = this.workMode;
     const target = this.target();
+    const key = this.modelKey;
     this.runPanels = 0;
     let end: TurnEnd = 'error';
     try {
@@ -479,8 +511,10 @@ class ChatStore {
       // Editmamei AI with mindsets: the app plans (one plain tool) in place of the op-based planning tools.
       const appPlans = !!this.appPlanner() && tools.some((t) => HIDDEN_FOR_APP_PLANNING.has(t.name));
       if (appPlans) tools = [...tools.filter((t) => !HIDDEN_FOR_APP_PLANNING.has(t.name)), MINDSET_TOOL_SPEC];
-      // Every provider: name a private folder for temporary files, so a model never picks a public one.
+      // Every provider: name a private folder for temporary files, so a model never picks a public one, and the folder
+      // where files the user asks for are saved.
       const workDir = await chatWorkDir();
+      const saveDir = await chatExportDir(aiSettings.exportDir);
       end = await runTurn(
         this.messages,
         {
@@ -494,13 +528,19 @@ class ChatStore {
 
 ${MINDSET_PROMPT}` : '') + (workDir ? `
 
-${workDirLine(workDir)}` : ''),
+${workDirLine(workDir)}` : '') + (saveDir ? `
+
+${exportDirLine(saveDir)}` : ''),
           thinkingModel: !hosted && this.thinking,
           // Editmamei AI charges the person's balance per call: a tighter cap, and a pause on a tool that keeps failing.
           ...(this.usingEditmameiAi ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),
           runTool: (c, s) => this.runTool(c, s),
           needsApproval: (c) => this.needsApproval(c),
-          approve: (c, s) => this.approve(c, s)
+          approve: (c, s) => this.approve(c, s),
+          onUsage: (u) => {
+            this.contextTokens = contextUsed(u);
+            this.contextFrom = key;
+          }
         },
         abort.signal
       );
@@ -533,13 +573,25 @@ ${workDirLine(workDir)}` : ''),
     await this.send('Go ahead with that plan.');
   }
 
-  async send(text: string): Promise<void> {
+  /** Sends what the user typed, with any files they attached. */
+  async send(text: string, attachments: readonly Attachment[] = []): Promise<void> {
     const t = text.trim();
-    if (!t || this.busy || this.blocker) return;
+    if ((!t && !attachments.length) || this.busy || this.blocker) return;
     const ctx = this.panelContext;
     this.panelContext = null;
     if (ctx) this.messages.push({ role: 'user', text: ctx.text, images: ctx.images, fromPanel: true });
-    this.messages.push({ role: 'user', text: t });
+    if (attachments.length) {
+      const m = composeMessage(t, attachments, this.canSeeImages);
+      this.messages.push({
+        role: 'user',
+        text: m.text,
+        ...(m.images.length ? { images: m.images } : {}),
+        shown: t,
+        attachments: m.chips
+      });
+    } else {
+      this.messages.push({ role: 'user', text: t });
+    }
     await this.runLoop();
   }
 
@@ -610,6 +662,7 @@ ${workDirLine(workDir)}` : ''),
     this.budget = null;
     this.panelCards = [];
     this.messages = [];
+    this.contextTokens = null;
   }
 }
 

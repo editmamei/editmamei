@@ -1,6 +1,6 @@
 // One conversation turn: ask the model, run the tools it calls, repeat until it answers or the step cap.
 import { errorText } from '../errors';
-import { CancelledError, type ChatMsg, type PanelRef, type Provider, type ToolCall, type ToolSpec } from './types';
+import { CancelledError, type ChatMsg, type PanelRef, type Provider, type ToolCall, type ToolSpec, type Usage } from './types';
 import type { Outcome } from './results';
 import { isChatDenied, type ApprovalNeed } from './tools';
 import { lengthStopSentence } from '../guidance';
@@ -41,6 +41,8 @@ export interface TurnDeps {
   maxFailures?: number;
   /** The model thinks before it answers (names a faster alternative when a reply runs out of room). */
   thinkingModel?: boolean;
+  /** Told the tokens of each request the provider reports them for (the context meter). */
+  onUsage?: (usage: Usage) => void;
 }
 
 /** How a run ended: an answer, the person stopping it, the step limit, the same step repeated (stuck), or an error. */
@@ -93,6 +95,7 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
       msg.error = errorText(e);
       return 'error';
     }
+    if (reply.usage) deps.onUsage?.(reply.usage);
     msg.text = reply.text;
     msg.toolCalls = reply.toolCalls;
     if (reply.extra) {

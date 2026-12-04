@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@tauri-apps/api/path', () => ({ tempDir: async () => 'C:\\Users\\someone\\AppData\\Local\\Temp\\' }));
+vi.mock('@tauri-apps/api/path', () => ({
+  tempDir: async () => 'C:\\Users\\someone\\AppData\\Local\\Temp\\',
+  downloadDir: async () => 'C:\\Users\\someone\\Downloads\\'
+}));
 
 import { chatWorkDir, resetChatWorkDir, workDirLine } from '../src/lib/chat/workdir';
 

@@ -52,6 +52,8 @@
     "allow-open-privacy-page",
     "allow-open-ai-privacy-page",
     "allow-open-website",
+    "allow-open-chat-path",
+    "allow-read-attachment",
     "allow-telemetry-launch",
     "allow-telemetry-bump",
     "allow-telemetry-screen",

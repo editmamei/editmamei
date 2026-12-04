@@ -9,6 +9,8 @@
   import { openPrivacyPage } from '../telemetry';
   import { chat } from '../chat/chat.svelte';
   import { chatsDeleteAll, historyPrefs, setKeepHistory } from '../chat/history.svelte';
+  import { aiSettings, isExportDir, saveAiSettings } from '../chat/settings.svelte';
+  import { chatExportDir } from '../chat/workdir';
 
   let confirmDelete = $state(false);
   let historyMsg = $state('');
@@ -96,6 +98,27 @@
       error = errorText(e);
     }
     saving = '';
+  }
+
+  /** The export folder as typed; saved when it is a full path (or empty, for Downloads). */
+  let exportDraft = $state(aiSettings.exportDir);
+  let exportMsg = $state('');
+  let downloads = $state('');
+  const exportValid = $derived(isExportDir(exportDraft));
+
+  onMount(() => {
+    void chatExportDir('').then((d) => (downloads = d ?? ''));
+  });
+
+  function saveExportDir(value: string) {
+    exportDraft = value;
+    if (!isExportDir(value)) {
+      exportMsg = 'Type a full folder path, like C:\\Users\\you\\Pictures or /Users/you/Pictures.';
+      return;
+    }
+    aiSettings.exportDir = value.trim();
+    saveAiSettings();
+    exportMsg = value.trim() ? 'Saved. The chat saves new files there.' : 'Saved. The chat saves new files in Downloads.';
   }
 
   async function setEditor(value: string) {
@@ -215,4 +238,36 @@
       >
     {/if}
   </div>
+</section>
+
+<section class="mt-6 rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="settings-export-dir">
+  <label for="export-dir" class="text-sm font-semibold">Save exports to</label>
+  <div class="text-xs text-brand-light">
+    Where the chat saves the files you ask for. Leave it empty to use your Downloads folder{downloads ? ` (${downloads})` : ''}.
+    The folder must already exist.
+  </div>
+  <div class="mt-2 flex items-center gap-2">
+    <input
+      id="export-dir"
+      type="text"
+      spellcheck="false"
+      value={exportDraft}
+      placeholder={downloads || 'Downloads'}
+      oninput={(e) => ((exportDraft = e.currentTarget.value), (exportMsg = ''))}
+      onchange={(e) => saveExportDir(e.currentTarget.value)}
+      data-testid="export-dir"
+      class="min-w-0 flex-1 rounded-lg border bg-white px-3 py-1.5 font-mono text-xs {exportValid
+        ? 'border-prompt-border'
+        : 'border-terracotta-ink'}"
+    />
+    <button
+      type="button"
+      onclick={() => saveExportDir('')}
+      disabled={!aiSettings.exportDir && !exportDraft}
+      data-testid="export-dir-reset"
+      class="shrink-0 rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage disabled:opacity-40"
+      >Use Downloads</button
+    >
+  </div>
+  {#if exportMsg}<div class="mt-1 text-xs {exportValid ? 'text-brand-light' : 'text-terracotta-ink'}" data-testid="export-dir-message">{exportMsg}</div>{/if}
 </section>

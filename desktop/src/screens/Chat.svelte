@@ -23,6 +23,16 @@
   import { chatSuggestions, suggestionAction, type Suggestion } from '../lib/gating';
   import ProBadge from '../lib/ProBadge.svelte';
   import UpgradeCard from '../lib/UpgradeCard.svelte';
+  import { getCurrentWebview } from '@tauri-apps/api/webview';
+  import { errorText } from '../lib/errors';
+  import {
+    fromFile,
+    fromPath,
+    MAX_ATTACHMENTS,
+    PASTE_AS_ATTACHMENT,
+    pastedText,
+    type Attachment
+  } from '../lib/chat/attachments';
 
   /** A model that can look at photos and call tools, and worked in our tests. */
   const RECOMMENDED_PULL = `ollama pull ${RECOMMENDED_MODEL}`;
@@ -62,11 +72,103 @@
     void tick().then(() => list?.scrollTo({ top: list.scrollHeight }));
   });
 
+  /** Files waiting to go with the next message. */
+  let attached = $state<Attachment[]>([]);
+  /** Why the last file could not be attached; '' when nothing went wrong. */
+  let attachError = $state('');
+  /** A file is being dragged over the window. */
+  let dragging = $state(false);
+  let picker: HTMLInputElement;
+
+  /** Files still being read; Send waits for them, so none is lost. */
+  let attaching = $state(0);
+  const full = () => attached.length >= MAX_ATTACHMENTS;
+  const fullText = `A message can carry ${MAX_ATTACHMENTS} files at most.`;
+
+  async function addAll(make: (() => Promise<Attachment>)[]) {
+    attachError = '';
+    attaching++;
+    try {
+      for (const m of make) {
+        if (full()) {
+          attachError = fullText;
+          return;
+        }
+        try {
+          const a = await m();
+          // Another drop or paste may have filled the list while this file was read.
+          if (full()) {
+            attachError = fullText;
+            return;
+          }
+          attached.push(a);
+        } catch (e) {
+          attachError = errorText(e);
+        }
+      }
+    } finally {
+      attaching--;
+    }
+  }
+
+  function onPick(e: Event & { currentTarget: HTMLInputElement }) {
+    const files = Array.from(e.currentTarget.files ?? []);
+    e.currentTarget.value = '';
+    void addAll(files.map((f) => () => fromFile(f)));
+  }
+
+  function onPaste(e: ClipboardEvent) {
+    // Word, Excel and Outlook put a picture of the text beside it (with HTML or RTF): there the text is what was
+    // copied. A file copied in Finder or Explorer carries its name as text: there the file is.
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    const files = Array.from(e.clipboardData?.files ?? []);
+    const types = Array.from(e.clipboardData?.types ?? []);
+    const officeText = types.includes('text/html') || types.includes('text/rtf');
+    if (text && (!files.length || officeText)) {
+      if (text.length > PASTE_AS_ATTACHMENT) {
+        e.preventDefault();
+        void addAll([async () => pastedText(text)]);
+      }
+      return;
+    }
+    if (files.length) {
+      e.preventDefault();
+      void addAll(files.map((f) => () => fromFile(f)));
+    }
+  }
+
+  onMount(() => {
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    const listening = (async () =>
+      getCurrentWebview().onDragDropEvent((ev) => {
+        const p = ev.payload;
+        if (p.type === 'enter' || p.type === 'over') dragging = true;
+        else if (p.type === 'leave') dragging = false;
+        else {
+          dragging = false;
+          void addAll(p.paths.map((path) => () => fromPath(path)));
+        }
+      }))();
+    listening
+      .then((u) => (gone ? u() : (unlisten = u)))
+      .catch(() => {
+        // no drop target outside the app window (tests); the paperclip still works
+      });
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
+  });
+
   async function submit() {
     const text = draft;
-    if (!text.trim() || chat.busy || chat.blocker) return;
+    if ((!text.trim() && !attached.length) || attaching || chat.busy || chat.blocker) return;
+    const files = attached;
     draft = '';
-    await chat.send(text);
+    attached = [];
+    attachError = '';
+    await chat.send(text, files);
   }
 
   function onKey(e: KeyboardEvent) {
@@ -303,11 +405,28 @@
                 <div class="mt-1 whitespace-pre-wrap">{panelSummary(m.text).rest}</div>
               </details>
             </div>
-          {:else}
-            <div class="max-w-[80%] rounded-2xl bg-brand px-4 py-2 text-sm whitespace-pre-wrap text-paper">{m.text}</div>
+          {:else if !m.attachments || m.shown}
+            <div class="max-w-[80%] rounded-2xl bg-brand px-4 py-2 text-sm whitespace-pre-wrap text-paper">{m.shown ?? m.text}</div>
+          {/if}
+          {#if m.attachments?.length}
+            <div class="flex max-w-[80%] flex-wrap justify-end gap-1" data-testid="msg-attachments">
+              {#each m.attachments as a, j (j)}
+                <span class="rounded-full border border-prompt-border bg-cream px-2 py-0.5 text-[11px]" title={a.name}
+                  >{a.kind === 'image' ? 'Photo' : a.kind === 'text' ? 'Text' : 'File'}: {a.name}</span
+                >
+              {/each}
+            </div>
           {/if}
           {#if m.images?.length}
-            <img src={`data:${m.images[0].mimeType};base64,${m.images[0].data}`} alt="From the panel" class="max-h-40 rounded-lg border border-prompt-border" />
+            <div class="flex max-w-[80%] flex-wrap justify-end gap-1">
+              {#each m.images as img, j (j)}
+                <img
+                  src={`data:${img.mimeType};base64,${img.data}`}
+                  alt={m.fromPanel ? 'From the panel' : 'Attached'}
+                  class="max-h-40 rounded-lg border border-prompt-border"
+                />
+              {/each}
+            </div>
           {/if}
         </div>
       {:else if m.role === 'assistant'}
@@ -374,14 +493,50 @@
     {#if chat.messages.length && chat.blocker}
       <p class="mb-2 text-xs text-terracotta-ink" data-testid="chat-blocker-inline">{chat.blocker}</p>
     {/if}
+    {#if attached.length}
+      <div class="mb-2 flex flex-wrap gap-1" data-testid="chat-attached">
+        {#each attached as a (a.id)}
+          <span class="flex items-center gap-1 rounded-full border border-prompt-border bg-white py-0.5 pr-1 pl-2 text-xs" title={a.path ?? a.name}>
+            {a.kind === 'image' ? 'Photo' : a.kind === 'text' ? 'Text' : 'File'}: {a.name}
+            <button
+              type="button"
+              aria-label={`Remove ${a.name}`}
+              data-testid="chat-attached-remove"
+              onclick={() => (attached = attached.filter((x) => x.id !== a.id))}
+              class="rounded-full px-1 hover:bg-sage">×</button
+            >
+          </span>
+        {/each}
+      </div>
+    {/if}
+    {#if attachError}
+      <p class="mb-2 text-xs text-terracotta-ink" data-testid="chat-attach-error">{attachError}</p>
+    {/if}
     <div class="flex items-end gap-2">
+      <input bind:this={picker} type="file" multiple class="hidden" onchange={onPick} data-testid="chat-file-input" />
+      <button
+        type="button"
+        onclick={() => picker.click()}
+        disabled={attached.length >= MAX_ATTACHMENTS}
+        aria-label="Attach files"
+        title="Attach files: photos, text or Markdown. Drag a PSD, TIFF or raw file onto the chat."
+        data-testid="chat-attach"
+        class="rounded-lg border border-prompt-border bg-white p-2 text-brand hover:bg-sage disabled:opacity-40"
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+          ><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg
+        >
+      </button>
       <textarea
         bind:value={draft}
         onkeydown={onKey}
+        onpaste={onPaste}
         rows="2"
         data-testid="chat-input"
-        placeholder="Ask for an edit, or ask what is open..."
-        class="min-h-[3rem] flex-1 resize-none rounded-xl border border-prompt-border bg-white px-3 py-2 text-sm"
+        placeholder={dragging ? 'Drop the files to attach them' : 'Ask for an edit, or ask what is open...'}
+        class="min-h-[3rem] flex-1 resize-none rounded-xl border bg-white px-3 py-2 text-sm {dragging
+          ? 'border-accent ring-2 ring-accent'
+          : 'border-prompt-border'}"
       ></textarea>
       {#if chat.busy}
         <button
@@ -394,7 +549,7 @@
         <button
           type="button"
           onclick={() => void submit()}
-          disabled={!draft.trim() || !!chat.blocker}
+          disabled={(!draft.trim() && !attached.length) || attaching > 0 || !!chat.blocker}
           data-testid="chat-send"
           class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-40">Send</button
         >
@@ -402,6 +557,19 @@
     </div>
     {#if chat.balanceText}
       <p class="mt-1 text-[11px] text-brand-light/80" data-testid="chat-balance">{chat.balanceText}</p>
+    {/if}
+    {#if chat.contextMeter}
+      <div class="mt-1 flex items-center gap-2 text-[11px] text-brand-light/80" data-testid="chat-context">
+        {#if chat.contextMeter.share !== null}
+          <div class="h-1.5 w-24 overflow-hidden rounded-full bg-prompt-border" aria-hidden="true">
+            <div
+              class="h-full rounded-full {chat.contextMeter.share > 0.8 ? 'bg-terracotta-ink' : 'bg-brand-light'}"
+              style:width={`${Math.max(2, Math.round(chat.contextMeter.share * 100))}%`}
+            ></div>
+          </div>
+        {/if}
+        <span>{chat.contextMeter.text}</span>
+      </div>
     {/if}
     <p class="mt-1 text-[11px] text-brand-light/80">
       {historyPrefs.keep
