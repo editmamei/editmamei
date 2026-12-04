@@ -60,7 +60,10 @@ import { unsupportedHostReason } from '../platform/host-platform.js';
 import { gimpModule } from '../modules/gimp/index.js';
 import { GimpBackend, lateResultsNote } from '../backends/gimp/backend.js';
 import { withLateNote } from '../tools/gimp-shared.js';
-import type { EditorRegistrationDecision } from '../backends/detect-editors.js';
+import {
+  moduleToolFitsEditors,
+  type EditorRegistrationDecision,
+} from '../backends/detect-editors.js';
 import { createDiagnosticsTools } from '../tools/diagnostics-tools.js';
 import { RELIGHT_TOOL_NAME } from '../tools/relight-tools.js';
 import type { EditmameiModule } from '../kernel/host-api.js';
@@ -842,11 +845,12 @@ export class EditmameiServer {
     // so the Kernel is threaded into the lifecycle afterwards via setKernel().
     // A boot without the Photoshop surface (pinned to 'gimp', or Linux) still loads
     // the Pro module for its gimp_* tools; its ps_* tools, and their lapsed-license
-    // stubs, are dropped here because nothing on this machine could run them.
+    // stubs, are dropped here because nothing on this machine could run them, except
+    // the editor-neutral ones (EDITOR_NEUTRAL_TOOLS).
     // A tier-'none' name is excluded from every edition; an older downloaded module may
     // still register removed tools, so they are dropped here rather than exposed.
     const acceptTool = (name: string): boolean =>
-      TOOL_TIERS[name] !== 'none' && (this.editorOpts.registerPhotoshop || !name.startsWith('ps_'));
+      TOOL_TIERS[name] !== 'none' && moduleToolFitsEditors(name, this.editorOpts.registerPhotoshop);
     this.moduleLifecycle = new ModuleLifecycle({
       toolRegistry: this.toolRegistry,
       logger: this.logger,

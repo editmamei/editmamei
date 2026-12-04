@@ -51,7 +51,9 @@ export const FOCUSED_GIMP = [
   'gimp_mark_up',
   'gimp_compose',
   'gimp_crop_document',
-  'gimp_transform_canvas'
+  'gimp_transform_canvas',
+  // editor-neutral: registers without Photoshop (EDITOR_NEUTRAL_TOOLS in the engine)
+  'ps_make_video'
 ];
 
 /**
