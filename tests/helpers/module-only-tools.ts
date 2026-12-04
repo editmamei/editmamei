@@ -4,7 +4,12 @@
  * `gimp_compose` are registered only by a beta-track module). Exempt from the orphan check; tool-tiers.test.ts pins their
  * rows.
  */
-export const MODULE_PENDING_TOOLS: ReadonlySet<string> = new Set(['gimp_mark_up', 'ps_compose', 'gimp_compose']);
+export const MODULE_PENDING_TOOLS: ReadonlySet<string> = new Set([
+  'gimp_mark_up',
+  'ps_compose',
+  'gimp_compose',
+  'ps_make_video',
+]);
 
 /**
  * `gimp_*` tool names that have tier and group rows but are registered only by a downloaded

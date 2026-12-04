@@ -313,6 +313,11 @@ describe('isToolAllowedInEdition (the registration gate)', () => {
     expect('ps_mark_up' in TOOL_TIERS).toBe(false);
   });
 
+  it('pins ps_make_video at the dev tier, in the document group', () => {
+    expect(tierOf('ps_make_video')).toBe('dev');
+    expect(TOOL_GROUPS.ps_make_video).toBe('document');
+  });
+
   it("'dev' edition (local dev runs) sees community + pro + dev tools", () => {
     // Verifies the contrapositive of the above: a 'dev' edition exposes
     // the full surface so the developer can exercise every classified

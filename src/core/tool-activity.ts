@@ -212,6 +212,8 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   // compose: a layout built as layers. Some ops only measure, which a name cannot tell (the same bias as the script tools).
   'ps_compose',
   'gimp_compose',
+  // make_video: renders a video from a document's states; its preview op only measures (same name-bias).
+  'ps_make_video',
   'ps_resize_image',
   'ps_crop_document',
   'ps_convert_image_mode',
