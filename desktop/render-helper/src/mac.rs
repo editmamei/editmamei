@@ -152,9 +152,18 @@ fn features_off(prefs: &objc2_web_kit::WKPreferences, word: &str) -> Vec<String>
         if !class.responds_to(sel!(_features))
             || !prefs.respondsToSelector(sel!(_setEnabled:forFeature:))
         {
+            if cfg!(debug_assertions) {
+                eprintln!("render helper: no feature list here");
+            }
             return off;
         }
         let features: Option<Retained<NSArray<AnyObject>>> = msg_send![class, _features];
+        if cfg!(debug_assertions) {
+            eprintln!(
+                "render helper: {} features",
+                features.as_ref().map_or(0, |a| a.count())
+            );
+        }
         for feature in features.iter().flat_map(|a| a.iter()) {
             if !feature.class().responds_to(sel!(key)) {
                 continue;
@@ -163,6 +172,15 @@ fn features_off(prefs: &objc2_web_kit::WKPreferences, word: &str) -> Vec<String>
             let Some(key) = key.map(|k| k.to_string()) else {
                 continue;
             };
+            if cfg!(debug_assertions) {
+                let k = key.to_ascii_lowercase();
+                if ["link", "connect", "prefetch", "preload", "speculat", "hint"]
+                    .iter()
+                    .any(|w| k.contains(w))
+                {
+                    eprintln!("render helper: feature {key}");
+                }
+            }
             if key.contains(word) {
                 let _: () = msg_send![prefs, _setEnabled: false, forFeature: &*feature];
                 off.push(key);
