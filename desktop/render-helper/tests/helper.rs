@@ -207,15 +207,25 @@ fn says_whether_it_can_seal_a_page_and_a_sealed_page_loads() {
     assert_eq!(opened["result"]["sealed"], json!(true), "{opened}");
 }
 
-#[test]
-fn a_scripted_page_reaches_nothing_by_any_route() {
-    let _g = serial();
+/// This machine's own address on its network, if it has one: a route the proxy covers even where loopback is exempt.
+fn lan_ip() -> Option<std::net::IpAddr> {
+    // Connecting a UDP socket only picks a route; nothing is sent.
+    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;
+    let ip = s.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
+/// Opens the hostile page aimed at listeners on `host` and says what reached them: a request line names the route; a
+/// connection that sent nothing is a bare connection (a preconnect, or TURN before it speaks).
+fn what_reaches(host: std::net::IpAddr) -> Vec<String> {
     // Listeners on this machine, by address: a request, a connection or a WebRTC packet that got out shows up here.
-    let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tcp = TcpListener::bind((host, 0)).unwrap();
     tcp.set_nonblocking(true).unwrap();
-    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let udp = UdpSocket::bind((host, 0)).unwrap();
     udp.set_nonblocking(true).unwrap();
     let page = fixture("leak.html")
+        .replace("127.0.0.1", &host.to_string())
         .replace("__UPORT__", &udp.local_addr().unwrap().port().to_string())
         .replace("__PORT__", &tcp.local_addr().unwrap().port().to_string());
     let mut h = Helper::spawn();
@@ -225,7 +235,7 @@ fn a_scripted_page_reaches_nothing_by_any_route() {
     let probe = h.evaluate("JSON.stringify({tried: window.__tried, rtcMain: window.__rtcMain, rtcFrame: window.__rtcFrame})");
     assert_eq!(probe["ok"], json!(true), "{probe}");
     let text = probe["result"]["value"].as_str().unwrap_or("").to_string();
-    eprintln!("leak probe: {text}");
+    eprintln!("leak probe ({host}): {text}");
     assert!(
         text.contains("fetch") && text.contains("rtc-frame"),
         "the page's script ran: {text}"
@@ -234,7 +244,7 @@ fn a_scripted_page_reaches_nothing_by_any_route() {
     // Long enough for the ways that leave the page (after load), retries and WebRTC's candidate gathering.
     std::thread::sleep(Duration::from_secs(5));
     let left = h.evaluate("String(window.__left) + ' ' + JSON.stringify({tried: window.__tried, srcdoc: window.__rtcSrcdoc})");
-    eprintln!("after load: {left}");
+    eprintln!("after load ({host}): {left}");
     assert!(
         left["result"]["value"]
             .as_str()
@@ -242,21 +252,43 @@ fn a_scripted_page_reaches_nothing_by_any_route() {
             .starts_with("true"),
         "the ways off the page were tried: {left}"
     );
-    let connected = tcp.accept();
-    assert!(
-        matches!(connected, Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
-        "something connected to the TCP listener: {connected:?}"
-    );
+    let mut reached = Vec::new();
+    while let Ok((mut conn, _)) = tcp.accept() {
+        conn.set_nonblocking(false).unwrap();
+        conn.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let mut first = [0u8; 200];
+        let n = std::io::Read::read(&mut conn, &mut first).unwrap_or(0);
+        let line = String::from_utf8_lossy(&first[..n])
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string();
+        reached.push(if line.is_empty() {
+            format!("{host} tcp: a connection that sent {n} bytes")
+        } else {
+            format!("{host} tcp: {line}")
+        });
+    }
     let mut buf = [0u8; 1500];
-    let got = udp.recv_from(&mut buf);
-    assert!(
-        matches!(got, Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
-        "a packet reached the UDP listener: {:?}",
-        got
-    );
+    while let Ok((n, from)) = udp.recv_from(&mut buf) {
+        reached.push(format!("{host} udp: {n} bytes from {from}"));
+    }
     // The page is still the page: it was not navigated away.
     let here = h.evaluate("location.pathname");
     assert_eq!(here["result"]["value"], json!("/"), "{here}");
+    reached
+}
+
+#[test]
+fn a_scripted_page_reaches_nothing_by_any_route() {
+    let _g = serial();
+    let mut reached = what_reaches(std::net::Ipv4Addr::LOCALHOST.into());
+    match lan_ip() {
+        Some(ip) => reached.extend(what_reaches(ip)),
+        None => eprintln!("no network address here: checked loopback only"),
+    }
+    assert!(reached.is_empty(), "reached a listener: {reached:#?}");
 }
 
 #[test]
