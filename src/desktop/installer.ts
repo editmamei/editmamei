@@ -22,7 +22,7 @@ export { DESKTOP_FEED_URL, resolveDesktopFeedUrl };
 
 /** Same key as `plugins.updater.pubkey` in desktop/src-tauri/tauri.conf.json. */
 export const DESKTOP_UPDATER_PUBKEY =
-  'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE4MzkxNEU3N0ZGNzdCODMKUldTRGUvZC81eFE1cUNEMmpHR3h0QWx1bWJkU3gwRm1vWmYrdUhsZWpkWUlxQjNsQ1ZHQ0R6YzEK';
+  'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEzNzg5NTQ1OTRBNDZFQzkKUldUSmJxU1VSWlY0RXpjdXJaZEZwODNBUjZJeExJK25GMytVZURVcFk2dTJYRnBLZUxqYlNGakEK';
 
 const FEED_TIMEOUT_MS = 15_000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
