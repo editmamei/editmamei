@@ -263,8 +263,19 @@ pub fn discard_partial() {
     }
 }
 
-/// The macOS video writer keeps its own temporary file beside the one it writes (`NAME.sb-XXXXXXXX-XXXXXX`); a recording
-/// cut short leaves it behind, so it goes with the file it belongs to. Only that exact pattern is removed.
+/// `XXXXXXXX-XXXXXX`: eight and six letters or digits around a dash.
+fn is_writer_temp_suffix(rest: &str) -> bool {
+    let b = rest.as_bytes();
+    b.len() == 15
+        && b[8] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 8 || c.is_ascii_alphanumeric())
+}
+
+/// The macOS video writer keeps its own temporary file beside the one it writes (`NAME.sb-XXXXXXXX-XXXXXX`, eight
+/// characters, a dash and six); it can be left behind, so it goes with the file it belongs to. Only a name of exactly
+/// that shape is removed.
 fn remove_writer_temps(path: &Path) {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
         return;
@@ -281,7 +292,8 @@ fn remove_writer_temps(path: &Path) {
         if entry
             .file_name()
             .to_str()
-            .is_some_and(|n| n.starts_with(&prefix))
+            .and_then(|n| n.strip_prefix(prefix.as_str()))
+            .is_some_and(is_writer_temp_suffix)
         {
             let _ = std::fs::remove_file(entry.path());
         }
@@ -755,6 +767,16 @@ fn decode_jpeg(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writer_temp_names() {
+        assert!(is_writer_temp_suffix("16d4ea00-Gz7e5G"));
+        assert!(is_writer_temp_suffix("5d93af96-Zhhmvk"));
+        assert!(!is_writer_temp_suffix(""));
+        assert!(!is_writer_temp_suffix("16d4ea00Gz7e5G1"));
+        assert!(!is_writer_temp_suffix("16d4ea00-Gz7e5G.mp4"));
+        assert!(!is_writer_temp_suffix("../4ea00-Gz7e5G"));
+    }
 
     #[test]
     fn out_names() {

@@ -216,13 +216,11 @@ fn lan_ip() -> Option<std::net::IpAddr> {
     (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
 }
 
-/// Opens the hostile page aimed at listeners on `host` and says what reached them: a request line names the route; a
-/// connection that sent nothing is a bare connection (a preconnect, or TURN before it speaks).
 /// A scene policy that allows every request: with it, only the seal stands between the page and the network.
 const OPEN_CSP: &str = "default-src * 'unsafe-inline' data: blob:; script-src 'nonce-leak' 'unsafe-inline'; connect-src *; img-src *; media-src *; font-src *; style-src * 'unsafe-inline'; frame-src *; worker-src *";
 
 /// The test-only switch of a debug build that makes the macOS helper behave as if it could not seal a page.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", debug_assertions))]
 const UNSEALABLE: (&str, &str) = ("EDITMAMEI_RENDER_TEST_UNSEALABLE", "1");
 
 /// This machine's network address, on CI only (a listener there makes a desktop firewall ask the person at the machine).
@@ -230,6 +228,8 @@ fn ci_lan_ip() -> Option<std::net::IpAddr> {
     lan_ip().filter(|_| std::env::var_os("CI").is_some())
 }
 
+/// Opens the hostile page aimed at listeners on `host` and says what reached them: a request line names the route; a
+/// connection that sent nothing is a bare connection (a preconnect, or TURN before it speaks).
 fn what_reaches(host: std::net::IpAddr) -> Vec<String> {
     what_reaches_with(host, SCENE_CSP, &[], true)
 }
@@ -513,7 +513,8 @@ fn a_sealed_page_reaches_nothing_even_where_its_policy_allows_it() {
 
 /// The control for the test above: with no seal, a page whose policy allows it does reach the listener, so that test can
 /// see a leak. The request is a script's fetch, which does not hold up the page's load while the listener stays silent.
-#[cfg(target_os = "macos")]
+// Needs the test-only switch, which only a debug build has.
+#[cfg(all(target_os = "macos", debug_assertions))]
 #[test]
 fn an_unsealed_page_with_an_open_policy_does_reach_the_listener() {
     let _g = serial();
@@ -554,7 +555,8 @@ fn an_unsealed_page_with_an_open_policy_does_reach_the_listener() {
     );
 }
 
-#[cfg(target_os = "macos")]
+// Needs the test-only switch, which only a debug build has.
+#[cfg(all(target_os = "macos", debug_assertions))]
 #[test]
 fn a_mac_that_cannot_seal_says_so_and_refuses_a_sealed_page() {
     let _g = serial();
