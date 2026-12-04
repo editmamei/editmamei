@@ -292,16 +292,77 @@ fn refuses_bad_names_and_existing_files_and_leaves_nothing_behind() {
     );
 }
 
+/// Waits until `path` exists (the output file is created with the first captured frame).
+fn wait_for_file(path: &std::path::Path, wait: Duration) -> bool {
+    let until = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < until {
+        if path.exists() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
 #[test]
-fn a_timeout_deletes_the_partial_file_and_exits() {
+fn a_timeout_mid_recording_deletes_the_partial_file_and_exits() {
     let _g = serial();
     let dir = temp_dir("timeout");
     let mut h = Helper::spawn_in(Some(&dir));
     open_page(&mut h, 160, 96);
-    let id = h.send(json!({"op": "record", "out": "slow.gif", "format": "gif", "fps": 60, "from": 0, "to": 60, "seek": SEEK, "timeoutMs": 400}));
+    // A few frames are recorded (the file exists, the encoder holds it), then the seek never settles.
+    let seek = format!("(__T__ < 0.3 ? {SEEK} : new Promise(() => {{}}))");
+    let id = h.send(json!({"op": "record", "out": "slow.mp4", "format": "mp4", "fps": 10, "from": 0, "to": 2, "seek": seek, "timeoutMs": 3000}));
+    assert!(
+        wait_for_file(&dir.join("slow.mp4"), Duration::from_secs(20)),
+        "the recording started writing"
+    );
     let r = h.answer(id, Duration::from_secs(30));
     assert_eq!(r["ok"], json!(false));
     assert!(r["error"].as_str().unwrap().contains("timeout"), "{r}");
     assert_eq!(h.wait_exit(Duration::from_secs(30)).code(), Some(3));
-    assert!(!dir.join("slow.gif").exists(), "the partial file is gone");
+    assert!(!dir.join("slow.mp4").exists(), "the partial file is gone");
+}
+
+#[test]
+fn a_seek_that_fails_mid_recording_deletes_the_partial_file() {
+    let _g = serial();
+    let dir = temp_dir("midfail");
+    let mut h = Helper::spawn_in(Some(&dir));
+    open_page(&mut h, 160, 96);
+    // Frames before 0.3 s are recorded; the next seek fails a little later, so the file is there to be seen first.
+    let seek = format!(
+        "(__T__ < 0.3 ? {SEEK} : new Promise((_, no) => setTimeout(() => no(new Error('no')), 1500)))"
+    );
+    let id = h.send(json!({"op": "record", "out": "half.gif", "format": "gif", "fps": 10, "from": 0, "to": 1, "seek": seek, "timeoutMs": 30000}));
+    assert!(
+        wait_for_file(&dir.join("half.gif"), Duration::from_secs(20)),
+        "the recording started writing"
+    );
+    let r = h.answer(id, Duration::from_secs(30));
+    assert_eq!(r["ok"], json!(false), "{r}");
+    assert!(!dir.join("half.gif").exists(), "the partial file is gone");
+    // The helper is still usable, and a new recording works.
+    let r = record(&mut h, "whole.gif", "gif", 10, 0.3);
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert!(dir.join("whole.gif").exists());
+}
+
+#[test]
+fn refuses_a_second_recording_while_one_runs() {
+    let _g = serial();
+    let dir = temp_dir("overlap");
+    let mut h = Helper::spawn_in(Some(&dir));
+    open_page(&mut h, 160, 96);
+    let first = h.send(json!({"op": "record", "out": "one.gif", "format": "gif", "fps": 10, "from": 0, "to": 2, "seek": SEEK, "timeoutMs": 60000}));
+    let second = h.send(json!({"op": "record", "out": "two.gif", "format": "gif", "fps": 10, "from": 0, "to": 1, "seek": SEEK, "timeoutMs": 60000}));
+    let r2 = h.answer(second, Duration::from_secs(30));
+    assert_eq!(r2["ok"], json!(false), "{r2}");
+    assert!(
+        r2["error"].as_str().unwrap().contains("already running"),
+        "{r2}"
+    );
+    let r1 = h.answer(first, Duration::from_secs(60));
+    assert_eq!(r1["ok"], json!(true), "{r1}");
+    assert!(!dir.join("two.gif").exists());
 }

@@ -25,6 +25,12 @@ struct FileStream {
 #[allow(non_snake_case)]
 impl ISequentialStream_Impl for FileStream_Impl {
     fn Read(&self, pv: *mut c_void, cb: u32, pcbread: *mut u32) -> HRESULT {
+        if cb == 0 || pv.is_null() {
+            if !pcbread.is_null() {
+                unsafe { *pcbread = 0 };
+            }
+            return if cb == 0 { S_OK } else { E_FAIL };
+        }
         let mut f = self.file.lock().unwrap();
         let buf = unsafe { std::slice::from_raw_parts_mut(pv as *mut u8, cb as usize) };
         match f.read(buf) {
@@ -39,6 +45,12 @@ impl ISequentialStream_Impl for FileStream_Impl {
     }
 
     fn Write(&self, pv: *const c_void, cb: u32, pcbwritten: *mut u32) -> HRESULT {
+        if cb == 0 || pv.is_null() {
+            if !pcbwritten.is_null() {
+                unsafe { *pcbwritten = 0 };
+            }
+            return if cb == 0 { S_OK } else { E_FAIL };
+        }
         let mut f = self.file.lock().unwrap();
         let buf = unsafe { std::slice::from_raw_parts(pv as *const u8, cb as usize) };
         match f.write_all(buf) {
@@ -62,7 +74,8 @@ impl IStream_Impl for FileStream_Impl {
         plibnewposition: *mut u64,
     ) -> WinResult<()> {
         let from = match dworigin {
-            STREAM_SEEK_SET => SeekFrom::Start(dlibmove.max(0) as u64),
+            STREAM_SEEK_SET if dlibmove < 0 => return Err(E_FAIL.into()),
+            STREAM_SEEK_SET => SeekFrom::Start(dlibmove as u64),
             STREAM_SEEK_CUR => SeekFrom::Current(dlibmove),
             STREAM_SEEK_END => SeekFrom::End(dlibmove),
             _ => return Err(E_FAIL.into()),
@@ -297,7 +310,7 @@ pub fn rgb_to_nv12(rgb: &[u8], width: usize, height: usize) -> Vec<u8> {
             }
             let (r, g, b) = ((r + 2) / 4, (g + 2) / 4, (b + 2) / 4);
             let o = y * width + x * 2;
-            uv[o] = (((-26 * r - 87 * g + 112 * b + 128) >> 8) + 128).clamp(0, 255) as u8;
+            uv[o] = (((-25 * r - 87 * g + 112 * b + 128) >> 8) + 128).clamp(0, 255) as u8;
             uv[o + 1] = (((112 * r - 102 * g - 10 * b + 128) >> 8) + 128).clamp(0, 255) as u8;
         }
     }

@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -163,6 +163,7 @@ pub fn parse(req: &Value) -> Result<Req, String> {
 // --- the output file ---
 
 static PARTIAL: Mutex<Option<PathBuf>> = Mutex::new(None);
+static RECORDING: AtomicBool = AtomicBool::new(false);
 
 /// Deletes the file of a recording that did not finish. Safe to call at any time (also from the time-limit watchdog).
 pub fn discard_partial() {
@@ -203,6 +204,8 @@ struct Encoder {
     tx: Option<SyncSender<Vec<u8>>>,
     handle: Option<JoinHandle<Result<(), String>>>,
     busy_ns: Arc<AtomicU64>,
+    /// Set by `abort`: the thread drops what is queued and never finishes the file.
+    aborted: Arc<AtomicBool>,
 }
 
 impl Encoder {
@@ -217,6 +220,8 @@ impl Encoder {
         let (ready_tx, ready_rx) = sync_channel::<Result<(), String>>(1);
         let busy_ns = Arc::new(AtomicU64::new(0));
         let busy = busy_ns.clone();
+        let aborted = Arc::new(AtomicBool::new(false));
+        let stop = aborted.clone();
         let handle = std::thread::spawn(move || {
             let mut sink = match factory(file, width, height, fps) {
                 Ok(s) => {
@@ -230,11 +235,17 @@ impl Encoder {
             };
             let mut index = 0u64;
             while let Ok(rgb) = rx.recv() {
+                if stop.load(Ordering::Relaxed) {
+                    return Err("aborted".into());
+                }
                 let t = Instant::now();
                 let r = sink.push(index, &rgb);
                 busy.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
                 r?;
                 index += 1;
+            }
+            if stop.load(Ordering::Relaxed) {
+                return Err("aborted".into());
             }
             let t = Instant::now();
             let r = sink.finish();
@@ -246,6 +257,7 @@ impl Encoder {
                 tx: Some(tx),
                 handle: Some(handle),
                 busy_ns,
+                aborted,
             }),
             Ok(Err(e)) => {
                 let _ = handle.join();
@@ -288,6 +300,7 @@ impl Encoder {
 
     /// Stops without finishing the file.
     fn abort(mut self) {
+        self.aborted.store(true, Ordering::Relaxed);
         let _ = self.join();
     }
 }
@@ -399,6 +412,14 @@ pub fn run(session: Rc<dyn Session>, req: Req, done: Done) {
         Ok(r) => r,
         Err(e) => return done(Err(e)),
     };
+    // One recording at a time: the page is seeked frame by frame, and the partial file is tracked for one recording.
+    if RECORDING.swap(true, Ordering::SeqCst) {
+        return done(Err("a recording is already running".into()));
+    }
+    let done: Done = Box::new(move |result| {
+        RECORDING.store(false, Ordering::SeqCst);
+        done(result)
+    });
     let run: Shared = Rc::new(RefCell::new(Run {
         session,
         req,
