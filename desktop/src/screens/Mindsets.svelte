@@ -9,7 +9,7 @@
   import { engineErrorSentence } from '../lib/guidance';
   import MindsetCard from '../lib/MindsetCard.svelte';
   import MindsetImages from '../lib/MindsetImages.svelte';
-  import { loadTeasers, EMPTY_CATALOG, type TeaserCatalog } from '../lib/teasers';
+  import { loadTeasers, shortLine, EMPTY_CATALOG, type TeaserCatalog } from '../lib/teasers';
   import {
     castFrom,
     facetRows,
@@ -91,6 +91,15 @@
     action?.();
   }
 
+  /** The heading, scrolled to when a builder or a mindset opens from far down the gallery. */
+  let top = $state<HTMLElement | null>(null);
+  let wasOpen = false;
+  $effect(() => {
+    const open = form !== null || shown !== null;
+    if (open && !wasOpen) top?.scrollIntoView({ block: 'start' });
+    wasOpen = open;
+  });
+
   const cast = $derived(castFrom(questions));
   const castName = (id: string | null) => cast.find((c) => c.id === id)?.name ?? id ?? '';
 
@@ -119,11 +128,28 @@
       questions = (q.data?.questions ?? []) as BuilderQuestion[];
       maxMindsets = Number(q.data?.max_mindsets ?? 10);
       await loadList();
+      void loadCastRows();
     } catch (e) {
       error = errorText(e);
     } finally {
       loading = false;
     }
+  }
+
+  /** Each built-in mindset's answers as card rows, read once for the gallery. A mindset that fails to load shows none. */
+  let castRows = $state<Record<string, CardRow[]>>({});
+  async function loadCastRows() {
+    const entries = await Promise.all(
+      cast.map(async (c) => {
+        try {
+          const out = await call({ op: 'questions', from: c.id });
+          return [c.id, facetRows(questions, (out.data?.answers ?? {}) as Record<string, unknown>)] as const;
+        } catch {
+          return [c.id, [] as CardRow[]] as const;
+        }
+      })
+    );
+    castRows = Object.fromEntries(entries);
   }
 
   onMount(() => {
@@ -133,11 +159,11 @@
 
   /** The bundled before/after examples, shown above a built-in mindset's card for every edition. */
   let catalog = $state<TeaserCatalog>(EMPTY_CATALOG);
-  const shownExample = $derived.by(() => {
-    const id = shown?.builtIn;
+  function exampleFor(id: string | undefined) {
     const t = id ? catalog.mindsets.find((m) => m.id === id) : undefined;
     return t?.before && t?.after ? t : undefined;
-  });
+  }
+  const shownExample = $derived(exampleFor(shown?.builtIn));
 
   function startScratch() {
     shown = null;
@@ -288,7 +314,7 @@
       : 'border-prompt-border bg-cream hover:bg-sage');
 </script>
 
-<div class="flex items-center justify-between">
+<div class="flex items-center justify-between" bind:this={top}>
   <h1 class="flex items-center gap-3 text-3xl font-bold tracking-tight">Mindsets{#if edition.isFree}<ProBadge />{/if}</h1>
   {#if tool && !form && !edition.isFree}
     <div class="flex gap-2">
@@ -370,14 +396,25 @@
       You have {maxMindsets} mindsets, the most Editmamei keeps. Delete one to build another.
     </p>
   {/if}
-  <div class="mt-6 grid gap-6 lg:grid-cols-[18rem_1fr]">
-    <div class="space-y-6">
+  {#if form || shown}
+    <button
+      type="button"
+      data-testid="back-to-gallery"
+      class="mt-6 text-sm font-semibold hover:underline"
+      onclick={() =>
+        unlessDirty(() => {
+          form = null;
+          shown = null;
+        })}>&larr; All mindsets</button
+    >
+  {:else}
+    <div class="mt-6 space-y-8">
       <section>
         <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Yours</div>
         {#if mine.length === 0}
-          <p class="mt-2 text-sm text-brand-light" data-testid="mine-empty">None yet.</p>
+          <p class="mt-2 text-sm text-brand-light" data-testid="mine-empty">None yet. Tune a built-in mindset below, or build one from scratch.</p>
         {/if}
-        <ul class="mt-2 space-y-2">
+        <ul class="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {#each mine as m (m.slug)}
             <li class="rounded-xl border border-prompt-border bg-prompt p-3" data-testid="mine-{m.slug}">
               <div class="flex items-center justify-between gap-2">
@@ -425,30 +462,57 @@
 
       <section>
         <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Built in</div>
-        <ul class="mt-2 space-y-2" data-testid="cast-list">
+        <ul class="mt-2 grid gap-5 sm:grid-cols-2 xl:grid-cols-3" data-testid="cast-list">
           {#each cast as c (c.id)}
-            <li class="rounded-xl border border-prompt-border bg-prompt p-3">
+            {@const example = exampleFor(c.id)}
+            <li class="flex flex-col rounded-xl border border-prompt-border bg-prompt p-4" data-testid="cast-card-{c.id}">
+              {#if example}
+                {#key example.id}<MindsetImages teaser={example} />{/key}
+              {/if}
               <button
                 type="button"
-                class="text-left text-sm font-semibold hover:underline"
+                class="mt-3 self-start text-left text-base font-bold hover:underline"
                 data-testid="view-{c.id}"
-                onclick={() => unlessDirty(() => void viewBuiltIn(c.id))}>{c.name}</button
+                onclick={() => void viewBuiltIn(c.id)}>{c.name}</button
               >
-              <div class="text-xs text-brand-light">{c.line}</div>
-              <button
-                type="button"
-                disabled={busy || mine.length >= maxMindsets}
-                data-testid="tune-{c.id}"
-                class="mt-2 rounded-lg border border-prompt-border bg-cream px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-50"
-                onclick={() => unlessDirty(() => void tune(c.id))}>Tune it</button
-              >
+              <p class="mt-0.5 text-sm text-brand-light">{shortLine(c.line)}</p>
+              <!-- Each card's details scroll inside the card, so the gallery keeps an even rhythm. -->
+              <div class="mt-3 grid max-h-72 gap-2 overflow-y-auto overscroll-contain pr-1" data-testid="cast-facets-{c.id}">
+                {#if castRows[c.id] === undefined}
+                  <p class="text-xs text-brand-light">Loading...</p>
+                {/if}
+                {#each castRows[c.id] ?? [] as r (r.key)}
+                  <div class="rounded-lg border border-prompt-border bg-cream p-2.5">
+                    <div class="text-[11px] font-semibold tracking-wide text-terracotta-ink uppercase">{r.title}</div>
+                    {#if r.items}
+                      <ul class="mt-0.5 space-y-0.5 text-sm font-semibold">
+                        {#each r.items as item, i (i)}<li>{item}</li>{/each}
+                      </ul>
+                    {:else}
+                      <div class="text-sm font-semibold">{r.value}</div>
+                    {/if}
+                    {#if r.note}<div class="mt-0.5 text-xs text-brand-light">{r.note}</div>{/if}
+                  </div>
+                {/each}
+              </div>
+              <div class="mt-auto pt-3">
+                <button
+                  type="button"
+                  disabled={busy || mine.length >= maxMindsets}
+                  data-testid="tune-{c.id}"
+                  class="rounded-lg border border-prompt-border bg-cream px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-50"
+                  onclick={() => void tune(c.id)}>Tune it</button
+                >
+              </div>
             </li>
           {/each}
         </ul>
       </section>
     </div>
+  {/if}
 
-    <div>
+  {#if form || shown}
+    <div class="mt-3 max-w-4xl">
       {#if form}
         <section class="rounded-xl border border-prompt-border bg-prompt p-5" data-testid="builder">
           <h2 class="text-lg font-bold">
@@ -641,11 +705,7 @@
             onclick={() => void tune(shown!.builtIn!)}>Tune it</button
           >
         {/if}
-      {:else}
-        <p class="text-sm text-brand-light">
-          Open any mindset to read it, tune a built-in one, or build one from scratch.
-        </p>
       {/if}
     </div>
-  </div>
+  {/if}
 {/if}
