@@ -196,6 +196,11 @@ jobs:
       - name: install app dependencies
         run: npm ci --prefix desktop
 
+      # The fonts compose pages may use, bundled so they never download on the user's machine; each checked against
+      # its sum in desktop/fonts.lock. Before staging: the launcher's build checks that every bundled folder exists.
+      - name: compose fonts
+        run: npm run fonts --prefix desktop
+
       # Downloads the pinned Node for this platform (checked against nodejs.org's checksums), installs the engine's
       # production dependencies and builds the launcher.
       - name: stage the engine
@@ -229,11 +234,6 @@ jobs:
               z.extractall(dest)
           print('mindset examples:', len(os.listdir(os.path.join(dest, 'images'))), 'files in images/')
           PY
-
-      # The fonts compose pages may use, bundled so they never download on the user's machine; each checked against
-      # its sum in desktop/fonts.lock.
-      - name: compose fonts
-        run: npm run fonts --prefix desktop
 
       # One TIFF holding the 1x and 2x backgrounds, so the dmg window is sharp on Retina screens.
       - name: dmg background for Retina
