@@ -218,7 +218,28 @@ fn lan_ip() -> Option<std::net::IpAddr> {
 
 /// Opens the hostile page aimed at listeners on `host` and says what reached them: a request line names the route; a
 /// connection that sent nothing is a bare connection (a preconnect, or TURN before it speaks).
+/// A scene policy that allows every request: with it, only the seal stands between the page and the network.
+const OPEN_CSP: &str = "default-src * 'unsafe-inline' data: blob:; script-src 'nonce-leak' 'unsafe-inline'; connect-src *; img-src *; media-src *; font-src *; style-src * 'unsafe-inline'; frame-src *; worker-src *";
+
+/// The test-only switch of a debug build that makes the macOS helper behave as if it could not seal a page.
+#[cfg(target_os = "macos")]
+const UNSEALABLE: (&str, &str) = ("EDITMAMEI_RENDER_TEST_UNSEALABLE", "1");
+
+/// This machine's network address, on CI only (a listener there makes a desktop firewall ask the person at the machine).
+fn ci_lan_ip() -> Option<std::net::IpAddr> {
+    lan_ip().filter(|_| std::env::var_os("CI").is_some())
+}
+
 fn what_reaches(host: std::net::IpAddr) -> Vec<String> {
+    what_reaches_with(host, SCENE_CSP, &[], true)
+}
+
+fn what_reaches_with(
+    host: std::net::IpAddr,
+    csp: &str,
+    env: &[(&str, &str)],
+    seal: bool,
+) -> Vec<String> {
     // Listeners on this machine, by address: a request, a connection or a WebRTC packet that got out shows up here.
     let tcp = TcpListener::bind((host, 0)).unwrap();
     tcp.set_nonblocking(true).unwrap();
@@ -228,8 +249,8 @@ fn what_reaches(host: std::net::IpAddr) -> Vec<String> {
         .replace("127.0.0.1", &host.to_string())
         .replace("__UPORT__", &udp.local_addr().unwrap().port().to_string())
         .replace("__PORT__", &tcp.local_addr().unwrap().port().to_string());
-    let mut h = Helper::spawn();
-    let opened = h.open_with(&page, 200, 200, SCENE_CSP, json!({"seal": true}));
+    let mut h = Helper::spawn_with(None, env);
+    let opened = h.open_with(&page, 200, 200, csp, json!({"seal": seal}));
     assert_eq!(opened["ok"], json!(true), "open failed: {opened}");
 
     let probe = h.evaluate("JSON.stringify({tried: window.__tried, rtcMain: window.__rtcMain, rtcFrame: window.__rtcFrame})");
@@ -286,7 +307,7 @@ fn a_scripted_page_reaches_nothing_by_any_route() {
     let mut reached = what_reaches(std::net::Ipv4Addr::LOCALHOST.into());
     // A listener on the network address makes a desktop firewall ask the person at the machine, so that pass runs on CI
     // only (CI is set there).
-    match lan_ip().filter(|_| std::env::var_os("CI").is_some()) {
+    match ci_lan_ip() {
         Some(ip) => reached.extend(what_reaches(ip)),
         None => eprintln!("checked loopback only (the network-address pass runs on CI)"),
     }
@@ -362,6 +383,61 @@ fn animation_frames_run_in_the_page() {
         t.elapsed() < Duration::from_secs(5),
         "two frames took {:?}",
         t.elapsed()
+    );
+}
+
+#[test]
+fn a_sealed_page_reaches_nothing_even_where_its_policy_allows_it() {
+    let _g = serial();
+    // The page's own policy allows every request, so what stops them is the seal: on Windows the request interception
+    // and resolver rules, on macOS the dead proxy. macOS never sends loopback through a proxy (preconnect, the one way to
+    // a socket without a request, is off), so there the check is on the network address, on CI.
+    let mut hosts: Vec<std::net::IpAddr> = ci_lan_ip().into_iter().collect();
+    if cfg!(windows) {
+        hosts.push(std::net::Ipv4Addr::LOCALHOST.into());
+    }
+    if hosts.is_empty() {
+        eprintln!("skipped: the network-address pass runs on CI");
+        return;
+    }
+    let reached: Vec<String> = hosts
+        .into_iter()
+        .flat_map(|ip| what_reaches_with(ip, OPEN_CSP, &[], true))
+        .collect();
+    assert!(reached.is_empty(), "reached a listener: {reached:#?}");
+}
+
+/// The control for the test above: the same page with no seal does reach the listener, so that test can see a leak.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_unsealed_page_with_an_open_policy_does_reach_the_listener() {
+    let _g = serial();
+    let Some(ip) = ci_lan_ip() else {
+        eprintln!("skipped: the network-address pass runs on CI");
+        return;
+    };
+    let reached = what_reaches_with(ip, OPEN_CSP, &[UNSEALABLE], false);
+    assert!(
+        reached.iter().any(|r| r.contains("GET /")),
+        "an unsealed page's requests arrive: {reached:#?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_that_cannot_seal_says_so_and_refuses_a_sealed_page() {
+    let _g = serial();
+    let mut h = Helper::spawn_with(None, &[UNSEALABLE]);
+    let s = h.call(json!({"op": "sealed"}));
+    assert_eq!(s["result"]["sealed"], json!(false), "{s}");
+    let opened = h.open_with("<p>x</p>", 100, 100, CSP, json!({"seal": true}));
+    assert_eq!(opened["ok"], json!(false), "{opened}");
+    assert!(
+        opened["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("could not be sealed"),
+        "{opened}"
     );
 }
 

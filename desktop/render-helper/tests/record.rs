@@ -227,31 +227,45 @@ fn a_timeout_mid_recording_deletes_the_partial_file_and_exits() {
     assert_eq!(r["ok"], json!(false));
     assert!(r["error"].as_str().unwrap().contains("timeout"), "{r}");
     assert_eq!(h.wait_exit(Duration::from_secs(30)).code(), Some(3));
-    assert!(!dir.join("slow.mp4").exists(), "the partial file is gone");
+    // Nothing at all is left: not the output, nor a working file beside it.
+    assert_eq!(
+        listing(&dir),
+        Vec::<String>::new(),
+        "the partial files are gone"
+    );
 }
 
 #[test]
 fn a_seek_that_fails_mid_recording_deletes_the_partial_file() {
-    let _g = serial();
-    let dir = temp_dir("midfail");
-    let mut h = Helper::spawn_in(Some(&dir));
-    open_page(&mut h, 160, 96);
-    // Frames before 0.3 s are recorded; the next seek fails a little later, so the file is there to be seen first.
-    let seek = format!(
-        "(__T__ < 0.3 ? {SEEK} : new Promise((_, no) => setTimeout(() => no(new Error('no')), 1500)))"
-    );
-    let id = h.send(json!({"op": "record", "out": "half.gif", "format": "gif", "fps": 10, "from": 0, "to": 1, "seek": seek, "timeoutMs": 30000}));
-    assert!(
-        wait_for_file(&dir.join("half.gif"), Duration::from_secs(20)),
-        "the recording started writing"
-    );
-    let r = h.answer(id, Duration::from_secs(30));
-    assert_eq!(r["ok"], json!(false), "{r}");
-    assert!(!dir.join("half.gif").exists(), "the partial file is gone");
-    // The helper is still usable, and a new recording works.
-    let r = record(&mut h, "whole.gif", "gif", 10, 0.3);
-    assert_eq!(r["ok"], json!(true), "{r}");
-    assert!(dir.join("whole.gif").exists());
+    for format in ["gif", "mp4"] {
+        let _g = serial();
+        let dir = temp_dir(&format!("midfail-{format}"));
+        let mut h = Helper::spawn_in(Some(&dir));
+        open_page(&mut h, 160, 96);
+        // Frames before 0.3 s are recorded; the next seek fails a little later, so the file is there to be seen first.
+        let seek = format!(
+            "(__T__ < 0.3 ? {SEEK} : new Promise((_, no) => setTimeout(() => no(new Error('no')), 1500)))"
+        );
+        let half = format!("half.{format}");
+        let id = h.send(json!({"op": "record", "out": half, "format": format, "fps": 10, "from": 0, "to": 1, "seek": seek, "timeoutMs": 30000}));
+        assert!(
+            wait_for_file(&dir.join(&half), Duration::from_secs(20)),
+            "the {format} recording started writing"
+        );
+        let r = h.answer(id, Duration::from_secs(30));
+        assert_eq!(r["ok"], json!(false), "{r}");
+        // Nothing at all is left: not the output, nor a working file beside it.
+        assert_eq!(
+            listing(&dir),
+            Vec::<String>::new(),
+            "the partial {format} files are gone"
+        );
+        // The helper is still usable, and a new recording works.
+        let whole = format!("whole.{format}");
+        let r = record(&mut h, &whole, format, 10, 0.3);
+        assert_eq!(r["ok"], json!(true), "{r}");
+        assert_eq!(listing(&dir), vec![whole]);
+    }
 }
 
 #[test]
@@ -503,7 +517,6 @@ fn subframes_blend_a_moving_box() {
 }
 
 /// The files in `dir`, sorted.
-#[cfg(target_os = "macos")]
 fn listing(dir: &std::path::Path) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(dir)
         .unwrap()

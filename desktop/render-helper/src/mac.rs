@@ -45,48 +45,77 @@ pub const BACKEND: &str = "wkwebview";
 
 const SCHEME: &str = "emrender";
 
-/// Points every request of the page's data store at a proxy that answers nothing (127.0.0.1:9), so a request the policy
-/// missed goes nowhere and its host name is never resolved here. Network.framework's proxy configuration exists from
-/// macOS 14; it is looked up at run time so the helper still starts on older systems, where this answers false.
-fn dead_proxy(store: &WKWebsiteDataStore) -> bool {
+/// Network.framework's proxy functions, looked up at run time (they exist from macOS 14), with their documented C
+/// signatures: an endpoint for a host and port, an HTTP CONNECT proxy configuration for it, and the switch that keeps a
+/// connection from falling back to going direct when the proxy does not answer.
+type CreateHost = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut AnyObject;
+type HttpConnect = unsafe extern "C" fn(*mut AnyObject, *mut AnyObject) -> *mut AnyObject;
+type SetFailover = unsafe extern "C" fn(*mut AnyObject, bool);
+
+struct ProxyFns {
+    create_host: CreateHost,
+    http_connect: HttpConnect,
+    set_failover_allowed: SetFailover,
+}
+
+fn proxy_fns() -> Option<ProxyFns> {
     extern "C" {
         fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
         fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     }
-    type CreateHost = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut AnyObject;
-    type HttpConnect = unsafe extern "C" fn(*mut AnyObject, *mut AnyObject) -> *mut AnyObject;
-    // SAFETY: the setter is checked before KVC uses it (an unknown key would throw); the two functions are Network.framework's
-    // own, with their documented C signatures, and each returns a +1 object that `Retained` takes over.
+    const RTLD_LAZY: c_int = 1;
+    // SAFETY: symbol lookups; each non-null symbol is Network.framework's own function with the signature named above.
     unsafe {
-        if !store.respondsToSelector(sel!(setProxyConfigurations:)) {
-            return false;
-        }
-        const RTLD_LAZY: c_int = 1;
         let lib = dlopen(
             c"/System/Library/Frameworks/Network.framework/Network".as_ptr(),
             RTLD_LAZY,
         );
         if lib.is_null() {
+            return None;
+        }
+        let find = |name: &std::ffi::CStr| Some(dlsym(lib, name.as_ptr())).filter(|p| !p.is_null());
+        let host = find(c"nw_endpoint_create_host")?;
+        let connect = find(c"nw_proxy_config_create_http_connect")?;
+        let failover = find(c"nw_proxy_config_set_failover_allowed")?;
+        Some(ProxyFns {
+            create_host: std::mem::transmute::<*mut c_void, CreateHost>(host),
+            http_connect: std::mem::transmute::<*mut c_void, HttpConnect>(connect),
+            set_failover_allowed: std::mem::transmute::<*mut c_void, SetFailover>(failover),
+        })
+    }
+}
+
+/// Debug builds only: `EDITMAMEI_RENDER_TEST_UNSEALABLE` makes the helper behave like a macOS that cannot seal a page, so
+/// the tests can check the refusal and that the leak test sees a request the seal would have stopped. Release builds
+/// have no such switch.
+fn test_unsealable() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("EDITMAMEI_RENDER_TEST_UNSEALABLE").is_some()
+}
+
+/// Points every request of the page's data store at a proxy that answers nothing (127.0.0.1:9), with no fallback to a
+/// direct connection, so a request the policy missed goes nowhere and its host name is never resolved here.
+fn dead_proxy(store: &WKWebsiteDataStore) -> bool {
+    let Some(nw) = proxy_fns() else {
+        return false;
+    };
+    // SAFETY: the setter is checked before KVC uses it (an unknown key would throw); the create functions return +1
+    // objects that `Retained` takes over.
+    unsafe {
+        if !store.respondsToSelector(sel!(setProxyConfigurations:)) {
             return false;
         }
-        let (host, connect) = (
-            dlsym(lib, c"nw_endpoint_create_host".as_ptr()),
-            dlsym(lib, c"nw_proxy_config_create_http_connect".as_ptr()),
-        );
-        if host.is_null() || connect.is_null() {
-            return false;
-        }
-        let host = std::mem::transmute::<*mut c_void, CreateHost>(host);
-        let connect = std::mem::transmute::<*mut c_void, HttpConnect>(connect);
-        let Some(endpoint) = Retained::from_raw(host(c"127.0.0.1".as_ptr(), c"9".as_ptr())) else {
+        let Some(endpoint) =
+            Retained::from_raw((nw.create_host)(c"127.0.0.1".as_ptr(), c"9".as_ptr()))
+        else {
             return false;
         };
-        let Some(proxy) = Retained::from_raw(connect(
+        let Some(proxy) = Retained::from_raw((nw.http_connect)(
             Retained::as_ptr(&endpoint).cast_mut(),
             std::ptr::null_mut(),
         )) else {
             return false;
         };
+        (nw.set_failover_allowed)(Retained::as_ptr(&proxy).cast_mut(), false);
         let list = NSArray::from_retained_slice(&[proxy]);
         store.setValue_forKey(Some(&list), ns_string!("proxyConfigurations"));
         store
@@ -95,43 +124,51 @@ fn dead_proxy(store: &WKWebsiteDataStore) -> bool {
     }
 }
 
-/// Whether pages can be sealed on this system: the proxy setting and Network.framework's proxy configuration exist (macOS
-/// 14 and later). Answered without a page.
+/// Whether pages can be sealed on this system, answered without a page: the proxy setting and Network.framework's proxy
+/// functions exist (macOS 14 and later), and so does every switch `seal` must turn off, preconnect among WebKit's
+/// features included.
 pub fn can_seal() -> bool {
-    extern "C" {
-        fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
-        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    if test_unsealable() || proxy_fns().is_none() {
+        return false;
     }
-    // SAFETY: a class query and symbol lookups; nothing is called.
-    unsafe {
-        let store = objc2::runtime::AnyClass::get(c"WKWebsiteDataStore");
-        let setter = store.is_some_and(|c| c.responds_to(sel!(setProxyConfigurations:)));
-        let lib = dlopen(
-            c"/System/Library/Frameworks/Network.framework/Network".as_ptr(),
-            1,
-        );
-        setter
-            && !lib.is_null()
-            && !dlsym(lib, c"nw_endpoint_create_host".as_ptr()).is_null()
-            && !dlsym(lib, c"nw_proxy_config_create_http_connect".as_ptr()).is_null()
-    }
+    let (Some(store), Some(prefs)) = (
+        objc2::runtime::AnyClass::get(c"WKWebsiteDataStore"),
+        objc2::runtime::AnyClass::get(c"WKPreferences"),
+    ) else {
+        return false;
+    };
+    store.responds_to(sel!(setProxyConfigurations:))
+        && prefs.responds_to(sel!(_setPeerConnectionEnabled:))
+        && prefs.responds_to(sel!(_setDNSPrefetchingEnabled:))
+        && prefs.responds_to(sel!(_setEnabled:forFeature:))
+        && !feature_keys("Preconnect").is_empty()
 }
 
-/// Turns off WebRTC and DNS prefetch where this WebKit has the switch, then installs the dead proxy. True when the proxy
-/// took. Runs before the page is loaded.
+/// Turns off WebRTC, DNS prefetch and preconnect, then installs the dead proxy. True only when every switch exists and
+/// reads back off and the proxy took: a WebKit missing any of them is not sealed. Runs before the page is loaded.
 fn seal(webview: &WebView) -> bool {
-    // SAFETY: main-thread calls on the live web view's own configuration; each private setter is called only if present.
+    if test_unsealable() {
+        return false;
+    }
+    // SAFETY: main-thread calls on the live web view's own configuration; each private method is called only if present.
     unsafe {
         let config = webview.webview().configuration();
         let prefs = config.preferences();
-        if prefs.respondsToSelector(sel!(_setPeerConnectionEnabled:)) {
+        let rtc = prefs.respondsToSelector(sel!(_setPeerConnectionEnabled:)) && {
             let _: () = msg_send![&*prefs, _setPeerConnectionEnabled: false];
-        }
-        if prefs.respondsToSelector(sel!(_setDNSPrefetchingEnabled:)) {
+            let on: bool = prefs.respondsToSelector(sel!(_peerConnectionEnabled))
+                && msg_send![&*prefs, _peerConnectionEnabled];
+            !on
+        };
+        let dns = prefs.respondsToSelector(sel!(_setDNSPrefetchingEnabled:)) && {
             let _: () = msg_send![&*prefs, _setDNSPrefetchingEnabled: false];
-        }
-        features_off(&prefs, "Preconnect");
-        dead_proxy(&config.websiteDataStore())
+            let on: bool = prefs.respondsToSelector(sel!(_dnsPrefetchingEnabled))
+                && msg_send![&*prefs, _dnsPrefetchingEnabled];
+            !on
+        };
+        let preconnect = !features_off(&prefs, "Preconnect").is_empty();
+        let proxy = dead_proxy(&config.websiteDataStore());
+        rtc && dns && preconnect && proxy
     }
 }
 
@@ -155,32 +192,57 @@ fn keep_visible(webview: &WebView) {
     }
 }
 
-/// Turns off every WebKit feature whose key contains `word`, from the list WebKit gives at run time (macOS 14 and later),
-/// and returns their keys. Preconnect opens a socket on its own, with no request: the policy does not cover it, and macOS
-/// never sends a loopback connection through a proxy, so a page could otherwise reach a port on this computer.
-fn features_off(prefs: &objc2_web_kit::WKPreferences, word: &str) -> Vec<String> {
-    let mut off = Vec::new();
+/// WebKit's features (macOS 14 and later), from its own run-time list: each `_WKFeature` with its key.
+fn features() -> Vec<(Retained<AnyObject>, String)> {
+    let mut out = Vec::new();
     let Some(class) = objc2::runtime::AnyClass::get(c"WKPreferences") else {
-        return off;
+        return out;
     };
-    // SAFETY: private methods called only when present: +_features returns an array of _WKFeature, each with a string
-    // `key`, and -_setEnabled:forFeature: takes one of them.
+    // SAFETY: +_features is called only when present and returns an array of _WKFeature, each with a string `key`.
     unsafe {
         let has_list: bool = msg_send![class, respondsToSelector: sel!(_features)];
-        if !has_list || !prefs.respondsToSelector(sel!(_setEnabled:forFeature:)) {
-            return off;
+        if !has_list {
+            return out;
         }
-        let features: Option<Retained<NSArray<AnyObject>>> = msg_send![class, _features];
-        for feature in features.iter().flat_map(|a| a.iter()) {
+        let list: Option<Retained<NSArray<AnyObject>>> = msg_send![class, _features];
+        for feature in list.iter().flat_map(|a| a.iter()) {
             if !feature.class().responds_to(sel!(key)) {
                 continue;
             }
             let key: Option<Retained<NSString>> = msg_send![&*feature, key];
-            let Some(key) = key.map(|k| k.to_string()) else {
-                continue;
-            };
-            if key.contains(word) {
-                let _: () = msg_send![prefs, _setEnabled: false, forFeature: &*feature];
+            if let Some(key) = key {
+                out.push((feature, key.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// The keys of WebKit's features whose key contains `word`.
+fn feature_keys(word: &str) -> Vec<String> {
+    features()
+        .into_iter()
+        .map(|(_, k)| k)
+        .filter(|k| k.contains(word))
+        .collect()
+}
+
+/// Turns off every WebKit feature whose key contains `word` and returns the keys of those that read back off.
+/// Preconnect opens a socket on its own, with no request: the policy does not cover it, and macOS never sends a loopback
+/// connection through a proxy, so a page could otherwise reach a port on this computer.
+fn features_off(prefs: &objc2_web_kit::WKPreferences, word: &str) -> Vec<String> {
+    let mut off = Vec::new();
+    // SAFETY: -_setEnabled:forFeature: and -_isEnabledForFeature: are called only when present, with a feature from
+    // WebKit's own list.
+    unsafe {
+        if !prefs.respondsToSelector(sel!(_setEnabled:forFeature:)) {
+            return off;
+        }
+        let can_read = prefs.respondsToSelector(sel!(_isEnabledForFeature:));
+        for (feature, key) in features().into_iter().filter(|(_, k)| k.contains(word)) {
+            let _: () = msg_send![prefs, _setEnabled: false, forFeature: &*feature];
+            let still_on: bool = can_read && msg_send![prefs, _isEnabledForFeature: &*feature];
+            if !still_on {
                 off.push(key);
             }
         }
@@ -295,6 +357,10 @@ fn rgb_of(image: &NSImage, w: usize, h: usize) -> Result<Vec<u8>, String> {
         let cg = image
             .CGImageForProposedRect_context_hints(std::ptr::null_mut(), None, None)
             .ok_or("the snapshot could not be read")?;
+        let (gw, gh) = (CGImage::width(Some(&cg)), CGImage::height(Some(&cg)));
+        if gw.abs_diff(w) > 2 || gh.abs_diff(h) > 2 {
+            return Err(format!("the snapshot was {gw}x{gh}, not {w}x{h}"));
+        }
         let space =
             CGColorSpace::with_name(Some(kCGColorSpaceSRGB)).ok_or("no sRGB color space")?;
         let ctx = CGBitmapContextCreate(
