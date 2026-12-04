@@ -114,7 +114,11 @@ jobs:
         run: cargo clippy --manifest-path desktop/render-helper/Cargo.toml --all-targets -- -D warnings
 
       - name: tests
-        run: cargo test --manifest-path desktop/render-helper/Cargo.toml
+        # Every test binary runs even when one fails, so one failure does not hide the others. The videos the macOS
+        # recording test makes go into the report, to be looked at.
+        env:
+          EDITMAMEI_RENDER_VIDEO_DIR: ${{ github.workspace }}/render-report/video
+        run: cargo test --manifest-path desktop/render-helper/Cargo.toml --no-fail-fast
 
       - name: report against Chrome
         if: runner.os == 'macOS'

@@ -1,7 +1,7 @@
 //! The `record` op: a CSS-animated page is recorded as MP4 and as GIF and read back, and the file rules are checked: plain
 //! names only, created new, nothing left behind on failure or timeout. On Windows the MP4's pixels are read through a
 //! Media Foundation source reader; on macOS its structure is read (codec, size, frames, timing) and, when
-//! EDITMAMEI_RENDER_REPORT_DIR is set, a copy is kept to look at.
+//! EDITMAMEI_RENDER_VIDEO_DIR is set, a copy is kept to look at.
 
 #![cfg(any(windows, target_os = "macos"))]
 
@@ -513,10 +513,10 @@ fn listing(dir: &std::path::Path) -> Vec<String> {
     v
 }
 
-/// Keeps a copy of a recording in the report folder, when the run asks for one (CI uploads it).
+/// Keeps a copy of a recording in the folder the run names (CI uploads it with the report).
 #[cfg(target_os = "macos")]
 fn keep(path: &std::path::Path, name: &str) {
-    if let Ok(dir) = std::env::var("EDITMAMEI_RENDER_REPORT_DIR") {
+    if let Ok(dir) = std::env::var("EDITMAMEI_RENDER_VIDEO_DIR") {
         let dir = PathBuf::from(dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::copy(path, dir.join(format!("{}-{name}", std::env::consts::ARCH))).unwrap();
