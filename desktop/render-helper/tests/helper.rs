@@ -308,6 +308,11 @@ fn captures_large_pages_whole() {
         (3000, 2000, 1.0),
         (1600, 2600, 1.0),
         (4096, 4096, 1.0),
+        // A preview's fractional scale (long side 1024): the height must round as the caller rounds it.
+        (3000, 2000, 1024.0 / 3000.0),
+        (2000, 3000, 1024.0 / 3000.0),
+        (1366, 768, 1024.0 / 1366.0),
+        (1080, 1350, 1024.0 / 1350.0),
     ] {
         let mut h = Helper::spawn();
         let opened = h.open(CORNERS, w, hh, scale, json!({}));
@@ -316,7 +321,10 @@ fn captures_large_pages_whole() {
             continue;
         }
         let img = h.capture();
-        let (ew, eh) = ((w as f64 * scale) as u32, (hh as f64 * scale) as u32);
+        let (ew, eh) = (
+            (w as f64 * scale).round() as u32,
+            (hh as f64 * scale).round() as u32,
+        );
         if (img.width, img.height) != (ew, eh) {
             wrong.push(format!(
                 "{w}x{hh} @{scale}: {}x{}, not {ew}x{eh}",

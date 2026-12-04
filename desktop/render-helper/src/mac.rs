@@ -17,15 +17,15 @@ use crate::proto::{self, Content, Open, Route};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
-use objc2::{msg_send, sel, MainThreadMarker};
+use objc2::{msg_send, sel, AllocAnyThread, MainThreadMarker};
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
-    kCGColorSpaceSRGB, CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo,
-    CGInterpolationQuality,
+    kCGColorSpaceSRGB, CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext,
+    CGImage, CGImageAlphaInfo, CGInterpolationQuality,
 };
 use objc2_foundation::{
-    ns_string, NSArray, NSData, NSDictionary, NSError, NSNumber, NSObjectNSKeyValueCoding, NSString,
+    ns_string, NSArray, NSDictionary, NSError, NSNumber, NSObjectNSKeyValueCoding, NSString,
 };
 use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration, WKWebsiteDataStore};
 use serde_json::{json, Value};
@@ -130,10 +130,7 @@ fn seal(webview: &WebView) -> bool {
         if prefs.respondsToSelector(sel!(_setDNSPrefetchingEnabled:)) {
             let _: () = msg_send![&*prefs, _setDNSPrefetchingEnabled: false];
         }
-        let off = features_off(&prefs, "Preconnect");
-        if cfg!(debug_assertions) {
-            eprintln!("render helper: turned off {off:?}");
-        }
+        features_off(&prefs, "Preconnect");
         dead_proxy(&config.websiteDataStore())
     }
 }
@@ -171,18 +168,9 @@ fn features_off(prefs: &objc2_web_kit::WKPreferences, word: &str) -> Vec<String>
     unsafe {
         let has_list: bool = msg_send![class, respondsToSelector: sel!(_features)];
         if !has_list || !prefs.respondsToSelector(sel!(_setEnabled:forFeature:)) {
-            if cfg!(debug_assertions) {
-                eprintln!("render helper: no feature list here");
-            }
             return off;
         }
         let features: Option<Retained<NSArray<AnyObject>>> = msg_send![class, _features];
-        if cfg!(debug_assertions) {
-            eprintln!(
-                "render helper: {} features",
-                features.as_ref().map_or(0, |a| a.count())
-            );
-        }
         for feature in features.iter().flat_map(|a| a.iter()) {
             if !feature.class().responds_to(sel!(key)) {
                 continue;
@@ -191,15 +179,6 @@ fn features_off(prefs: &objc2_web_kit::WKPreferences, word: &str) -> Vec<String>
             let Some(key) = key.map(|k| k.to_string()) else {
                 continue;
             };
-            if cfg!(debug_assertions) {
-                let k = key.to_ascii_lowercase();
-                if ["link", "connect", "prefetch", "preload", "speculat", "hint"]
-                    .iter()
-                    .any(|w| k.contains(w))
-                {
-                    eprintln!("render helper: feature {key}");
-                }
-            }
             if key.contains(word) {
                 let _: () = msg_send![prefs, _setEnabled: false, forFeature: &*feature];
                 off.push(key);
@@ -255,14 +234,47 @@ fn take(slot: &Rc<RefCell<Option<Done>>>) -> Option<Done> {
     slot.borrow_mut().take()
 }
 
-fn png_of(image: &NSImage) -> Result<Vec<u8>, String> {
-    // SAFETY: plain AppKit calls on live objects; each may answer nil, which is an error here.
+/// The snapshot as a PNG of exactly `w` x `h` pixels, transparency kept. WebKit sizes a snapshot from its width and works
+/// the height out itself, so at a fractional scale it can land a pixel off what the caller rounds to; such a snapshot is
+/// redrawn at the exact size. One further off than that is an error, never stretched.
+fn png_sized(image: &NSImage, w: usize, h: usize) -> Result<Vec<u8>, String> {
+    if w == 0 || h == 0 {
+        return Err("the picture has no size".into());
+    }
+    // SAFETY: plain CoreGraphics and AppKit calls on live objects; the bitmap context draws into `rgba`, which outlives
+    // it and has exactly `h` rows of `w * 4` bytes.
     unsafe {
-        let tiff: Retained<NSData> = image
-            .TIFFRepresentation()
+        let cg = image
+            .CGImageForProposedRect_context_hints(std::ptr::null_mut(), None, None)
             .ok_or("the snapshot could not be read")?;
-        let rep =
-            NSBitmapImageRep::imageRepWithData(&tiff).ok_or("the snapshot could not be decoded")?;
+        let (gw, gh) = (CGImage::width(Some(&cg)), CGImage::height(Some(&cg)));
+        let made;
+        let exact: &CGImage = if (gw, gh) == (w, h) {
+            &cg
+        } else if gw.abs_diff(w) <= 2 && gh.abs_diff(h) <= 2 {
+            let mut rgba = vec![0u8; w * h * 4];
+            let space =
+                CGColorSpace::with_name(Some(kCGColorSpaceSRGB)).ok_or("no sRGB color space")?;
+            let ctx = CGBitmapContextCreate(
+                rgba.as_mut_ptr().cast(),
+                w,
+                h,
+                8,
+                w * 4,
+                Some(&space),
+                CGImageAlphaInfo::PremultipliedLast.0,
+            )
+            .ok_or("the picture buffer could not be made")?;
+            let all = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w as f64, h as f64));
+            CGContext::set_interpolation_quality(Some(&ctx), CGInterpolationQuality::High);
+            CGContext::draw_image(Some(&ctx), all, Some(&cg));
+            made = CGBitmapContextCreateImage(Some(&ctx)).ok_or("the picture could not be made")?;
+            drop(ctx);
+            &made
+        } else {
+            return Err(format!("the snapshot was {gw}x{gh}, not {w}x{h}"));
+        };
+        let rep = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), exact);
         let png = rep
             .representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
             .ok_or("the snapshot could not be encoded")?;
@@ -389,8 +401,10 @@ impl Session for MacSession {
     }
 
     fn capture(&self, done: Done) {
+        let w = (self.width * self.scale).round() as usize;
+        let h = (self.height * self.scale).round() as usize;
         self.snapshot(Box::new(move |shot| {
-            done(shot.and_then(png_of).and_then(|png| {
+            done(shot.and_then(|image| png_sized(image, w, h)).and_then(|png| {
                 use base64::Engine;
                 let (w, h) = proto::png_size(&png).ok_or("the capture was not a PNG")?;
                 Ok(json!({"png": base64::engine::general_purpose::STANDARD.encode(&png), "width": w, "height": h}))
@@ -516,31 +530,6 @@ pub fn open(
         .map_err(|e| e.to_string())?;
     // Sealed before anything loads: the page is loaded only after, and not at all if it had to be sealed and could not be.
     keep_visible(&webview);
-    if cfg!(debug_assertions) {
-        // What the page was really given, against the screen this Mac has: a view cut to fit a screen shows here.
-        let screen: CGRect = objc2::runtime::AnyClass::get(c"NSScreen")
-            .map(|c| unsafe {
-                let main: *mut AnyObject = msg_send![c, mainScreen];
-                if main.is_null() {
-                    CGRect::default()
-                } else {
-                    msg_send![&*main, frame]
-                }
-            })
-            .unwrap_or_default();
-        let view = webview.webview().frame();
-        eprintln!(
-            "render helper: asked {}x{} @{}, view {}x{}, screen {}x{}, backing {}",
-            o.width,
-            o.height,
-            o.scale,
-            view.size.width,
-            view.size.height,
-            screen.size.width,
-            screen.size.height,
-            webview.ns_window().backingScaleFactor()
-        );
-    }
     sealed.set(seal(&webview));
     if o.seal && !sealed.get() {
         return Err("the page could not be sealed off the network on this macOS".into());
