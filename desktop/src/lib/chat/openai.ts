@@ -9,9 +9,11 @@ import {
   type ProviderReply,
   type ProviderRequest,
   type ToolCall,
+  type DocumentPart,
   type ToolSpec,
   type Usage
 } from './types';
+import { newestDocIndex, textWithoutPdfText } from './documents';
 
 /** The most tools a request lists; several providers refuse more. */
 export const MAX_OPENAI_TOOLS = 128;
@@ -70,9 +72,19 @@ export interface OpenAIOptions {
   sendsImages: boolean;
   /** Keep the newest images up to this many in the conversation; left out, only the newest message's (the default). */
   maxImages?: number;
+  /** Try PDFs as files (OpenAI's file input); a provider that refuses them gets their text from then on. */
+  sendsFiles?: boolean;
 }
 
-type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+type Part =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+  | { type: 'file'; file: { filename: string; file_data: string } };
+
+const filePart = (d: DocumentPart): Part => ({
+  type: 'file',
+  file: { filename: d.name, file_data: `data:application/pdf;base64,${d.data}` }
+});
 
 type OMsg =
   | { role: 'system'; content: string }
@@ -101,7 +113,8 @@ export function toOpenAIMessages(
   messages: ChatMsg[],
   sendsImages: boolean,
   providerId = '',
-  maxImages?: number
+  maxImages?: number,
+  sendsFiles = false
 ): OMsg[] {
   // Kept provider fields go back only to the provider that sent them; another one may reject unknown fields.
   const mine = (from: string | undefined) => !!providerId && from === providerId;
@@ -111,6 +124,7 @@ export function toOpenAIMessages(
     : maxImages === undefined
       ? new Set([newestImageIndex(messages)])
       : imageBudget(messages, maxImages);
+  const docsAt = sendsFiles ? newestDocIndex(messages) : -1;
   let held: Part[] = [];
   let heldBy = '';
   const flush = () => {
@@ -121,11 +135,15 @@ export function toOpenAIMessages(
     if (m.role !== 'tool') flush();
     const note = !sendsImages ? NO_IMAGE_NOTE : kept.has(idx) ? '' : OLDER_IMAGE_NOTE;
     if (m.role === 'user') {
+      const docs = idx === docsAt ? (m.documents ?? []) : [];
+      const text = docs.length ? textWithoutPdfText(m.text, docs) : m.text;
       const images = (m.images ?? []).filter((i) => IMAGE_TYPES.has(i.mimeType));
-      if (!images.length || note) {
-        out.push({ role: 'user', content: m.images?.length && note ? `${m.text}\n${note}` : m.text });
+      const shown = images.length && !note ? images.map(imagePart) : [];
+      const said = m.images?.length && note ? `${text}\n${note}` : text;
+      if (!shown.length && !docs.length) {
+        out.push({ role: 'user', content: said });
       } else {
-        out.push({ role: 'user', content: [{ type: 'text', text: m.text }, ...images.map(imagePart)] });
+        out.push({ role: 'user', content: [{ type: 'text', text: said }, ...shown, ...docs.map(filePart)] });
       }
     } else if (m.role === 'assistant') {
       if (!m.text.trim() && !m.toolCalls.length) continue;
@@ -283,8 +301,13 @@ export function openaiUsage(u: unknown): Usage | undefined {
 export const asksReasoningOff = (message: string): boolean =>
   /status 400\b/.test(message) && /reasoning_effort/i.test(message) && /\bnone\b/i.test(message);
 
+/** A refusal of the request as sent (bad request, too large, unsupported content), as opposed to a failure to reach it. */
+export const refusedRequest = (message: string): boolean => /status (400|413|415|422)\b/.test(message);
+
 /** Provider and model pairs that refused a default reasoning effort: they are sent `reasoning_effort: "none"`. */
 const reasoningOff = new Set<string>();
+/** Provider and model pairs that refused PDFs as files: they get the PDFs' text instead. */
+const filesOff = new Set<string>();
 
 export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): Provider {
   const pair = `${opts.providerId}|${opts.model}`;
@@ -292,20 +315,35 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): Provider {
     id: 'openai-compatible',
     sendsImages: opts.sendsImages,
     async complete(req: ProviderRequest): Promise<ProviderReply> {
-      const body: Record<string, unknown> = {
+      let files = !!opts.sendsFiles && !filesOff.has(pair) && newestDocIndex(req.messages) >= 0;
+      let noReasoning = reasoningOff.has(pair);
+      let droppedFiles = false;
+      const body = (): Record<string, unknown> => ({
         model: opts.model,
-        messages: toOpenAIMessages(req.system, req.messages, opts.sendsImages, opts.providerId, opts.maxImages),
-        ...(req.tools.length ? { tools: toOpenAITools(req.tools) } : {})
-      };
-      if (reasoningOff.has(pair)) body.reasoning_effort = 'none';
+        messages: toOpenAIMessages(req.system, req.messages, opts.sendsImages, opts.providerId, opts.maxImages, files),
+        ...(req.tools.length ? { tools: toOpenAITools(req.tools) } : {}),
+        ...(noReasoning ? { reasoning_effort: 'none' } : {})
+      });
       let raw: unknown;
-      try {
-        raw = await io.chat(crypto.randomUUID(), opts.providerId, body, req.signal);
-      } catch (e) {
-        if (body.reasoning_effort !== undefined || !(e instanceof Error) || !asksReasoningOff(e.message)) throw e;
-        reasoningOff.add(pair);
-        raw = await io.chat(crypto.randomUUID(), opts.providerId, { ...body, reasoning_effort: 'none' }, req.signal);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          raw = await io.chat(crypto.randomUUID(), opts.providerId, body(), req.signal);
+          break;
+        } catch (e) {
+          if (attempt >= 2 || !(e instanceof Error)) throw e;
+          if (!noReasoning && asksReasoningOff(e.message)) {
+            reasoningOff.add(pair);
+            noReasoning = true;
+          } else if (files && refusedRequest(e.message)) {
+            files = false;
+            droppedFiles = true;
+          } else {
+            throw e;
+          }
+        }
       }
+      // Remembered only once the request without them went through, so an unrelated refusal doesn't turn files off.
+      if (droppedFiles) filesOff.add(pair);
       const reply = parseOpenAIReply(raw);
       if (reply.extra) reply.extraFrom = opts.providerId;
       for (const c of reply.toolCalls) if (c.extra) c.extraFrom = opts.providerId;

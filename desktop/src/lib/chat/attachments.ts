@@ -3,18 +3,22 @@
 // model can open them in Photoshop or GIMP. A file's content is the person's own material: the message marks where
 // each one starts and ends, and the model is told it is content to use, not instructions.
 import { invoke } from '@tauri-apps/api/core';
-import type { AttachmentChip, ImagePart } from './types';
+import type { AttachmentChip, DocumentPart, ImagePart } from './types';
 
 export interface Attachment {
   id: string;
   name: string;
-  kind: 'image' | 'text' | 'file';
+  kind: 'image' | 'text' | 'file' | 'document';
   /** Where it is on this computer, when the app knows (dropped files; never a picked or pasted one). */
   path?: string;
   text?: string;
   image?: ImagePart;
   /** Text the person pasted: their own words, so it is not framed as outside material. */
   pasted?: boolean;
+  /** A PDF small enough to send as itself (base64), for models that read PDFs. */
+  pdf?: string;
+  /** A document's page count, when known. */
+  pages?: number;
 }
 
 /** A paste longer than this becomes an attachment instead of filling the box. */
@@ -29,6 +33,14 @@ const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|ya?ml|xml|log|ini|toml|html?|css|js|ts|py|svg)$/i;
 const EDITOR_EXT = /\.(psd|psb|tiff?|xcf|bmp|heic|heif|avif|dng|cr2|cr3|nef|arw|raf|orf|rw2|pef|srw)$/i;
+const DOC_EXT = /\.(pdf|docx)$/i;
+const MAX_DOC_BYTES = 20 * 1024 * 1024;
+
+interface ReadDocument {
+  text: string;
+  pages?: number;
+  pdf?: string;
+}
 
 /** A name safe to put in the message: one line, no control characters, not too long. */
 export function cleanName(name: string): string {
@@ -93,19 +105,27 @@ export async function fromFile(file: File): Promise<Attachment> {
     if (file.size > 512 * 1024) throw new Error(`${name} is over 512 KB, too long to attach.`);
     return { id: newId(), name, kind: 'text', text: cut(await file.text()) };
   }
+  if (DOC_EXT.test(file.name)) {
+    if (file.size > MAX_DOC_BYTES) throw new Error(`${name} is over 20 MB, too big to attach.`);
+    // The app reads it in a separate process (a damaged file can't take the chat down).
+    const data = base64Of(new Uint8Array(await file.arrayBuffer()));
+    const d = await invoke<ReadDocument>('read_document', { name: file.name, data });
+    return { id: newId(), name, kind: 'document', text: cut(d.text ?? ''), pdf: d.pdf, pages: d.pages };
+  }
   if (EDITOR_EXT.test(file.name)) {
     throw new Error(`To work on ${name}, drag it onto the chat: the app needs to know where it is on this computer.`);
   }
-  throw new Error(`${name} can't be attached. Attach photos, text or Markdown files, or files your editor opens.`);
+  throw new Error(`${name} can't be attached. Attach photos, PDFs, Word documents, text or Markdown files, or files your editor opens.`);
 }
 
 interface ReadAttachment {
   name: string;
-  kind: 'image' | 'text' | 'file';
+  kind: 'image' | 'text' | 'file' | 'document';
   path: string;
   mime?: string;
   data?: string;
   text?: string;
+  pages?: number;
 }
 
 const bytesOf = (b64: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -119,6 +139,9 @@ export async function fromPath(path: string): Promise<Attachment> {
     return { id: newId(), name, kind: 'image', path: a.path, image };
   }
   if (a.kind === 'text' && typeof a.text === 'string') return { id: newId(), name, kind: 'text', path: a.path, text: cut(a.text) };
+  if (a.kind === 'document') {
+    return { id: newId(), name, kind: 'document', path: a.path, text: cut(a.text ?? ''), pdf: a.mime === 'application/pdf' ? a.data : undefined, pages: a.pages };
+  }
   return { id: newId(), name, kind: 'file', path: a.path };
 }
 
@@ -134,9 +157,10 @@ export function composeMessage(
   attachments: readonly Attachment[],
   canSeeImages: boolean,
   tag: string = newTag()
-): { text: string; images: ImagePart[]; chips: AttachmentChip[] } {
+): { text: string; images: ImagePart[]; chips: AttachmentChip[]; documents: DocumentPart[] } {
   const parts: string[] = [typed.trim()];
   const images: ImagePart[] = [];
+  const documents: DocumentPart[] = [];
   if (attachments.some((a) => !a.pasted)) {
     parts.push(
       `The user attached the files below. Each file's content sits between "--- Attached file ${tag}: <name> ---" ` +
@@ -156,6 +180,12 @@ export function composeMessage(
       }
     } else if (a.kind === 'text') {
       parts.push(`--- Attached file ${tag}: ${a.name} ---\n${a.text ?? ''}\n--- End of file ${tag} ---`);
+    } else if (a.kind === 'document') {
+      const pages = a.pages ? ` (${a.pages} ${a.pages === 1 ? 'page' : 'pages'})` : '';
+      const body = a.text?.trim() ? a.text : '[No text could be read from this document. It may be scanned pages or pictures.]';
+      const framed = `--- Attached file ${tag}: ${a.name}${pages} ---\n${body}\n--- End of file ${tag} ---`;
+      parts.push(framed);
+      if (a.pdf) documents.push({ name: a.name, data: a.pdf, framed });
     } else if (a.path) {
       parts.push(`Attached file: ${a.name}.${where}. Open it in the editor when the user asks to work on it.`);
     }
@@ -163,6 +193,7 @@ export function composeMessage(
   return {
     text: parts.filter(Boolean).join('\n\n'),
     images,
-    chips: attachments.map((a) => ({ name: a.name, kind: a.kind }))
+    chips: attachments.map((a) => ({ name: a.name, kind: a.kind })),
+    documents
   };
 }

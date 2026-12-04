@@ -4,6 +4,7 @@ mod ai;
 mod chats;
 mod cli;
 mod connect;
+mod documents;
 mod engine;
 mod error;
 mod files;
@@ -29,6 +30,11 @@ fn show_main(app: &AppHandle) {
 
 fn main() {
     // The Windows uninstaller runs this binary with the flag: one event, no window, never a failure.
+    // A PDF or Word file read in its own process, so a damaged file cannot take the app down (documents.rs).
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some(documents::CHILD_FLAG) {
+        std::process::exit(documents::child_main(&args[2..]));
+    }
     if std::env::args().any(|a| a == "--report-uninstall") {
         telemetry::report_uninstall();
         std::process::exit(0);
@@ -106,6 +112,7 @@ fn main() {
             upgrade::open_website,
             files::open_chat_path,
             files::read_attachment,
+            documents::read_document,
             telemetry::telemetry_launch,
             telemetry::telemetry_bump,
             telemetry::telemetry_screen,

@@ -31,6 +31,9 @@ sha2 = "=0.11.3"
 base64 = "=0.23.1"
 getrandom = "=0.4.3"
 tokio = { version = "=1.54.1", features = ["net", "io-util", "time", "rt", "macros", "sync"] }
+pdf-extract = "=0.12.1"
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
+quick-xml = "=0.42.0"
 
 [profile.release]
 opt-level = "s"

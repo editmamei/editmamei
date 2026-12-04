@@ -181,6 +181,9 @@ pub struct Attachment {
     pub data: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// A document's page count, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<u32>,
 }
 
 /// Reads at most `limit` bytes: a file that grew since its size was checked is refused, not read whole.
@@ -244,6 +247,7 @@ fn read_attachment_at(raw: &str) -> Result<Attachment, String> {
             mime: Some(mime),
             data: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
             text: None,
+            pages: None,
         });
     }
     if TEXT_EXTS.contains(&ext.as_str()) {
@@ -260,6 +264,24 @@ fn read_attachment_at(raw: &str) -> Result<Attachment, String> {
             mime: None,
             data: None,
             text: Some(text),
+            pages: None,
+        });
+    }
+    if let Some(kind) = crate::documents::DocKind::of_ext(&ext) {
+        let too_big = format!("{name} is over 20 MB, too big to attach.");
+        if meta.len() > crate::documents::MAX_DOC_BYTES {
+            return Err(too_big);
+        }
+        let bytes = read_capped(&p, crate::documents::MAX_DOC_BYTES, &name, &too_big)?;
+        let doc = crate::documents::read_document_bytes(&name, kind, &bytes)?;
+        return Ok(Attachment {
+            name,
+            kind: "document",
+            path,
+            mime: doc.pdf.is_some().then_some("application/pdf"),
+            data: doc.pdf,
+            text: Some(doc.text),
+            pages: doc.pages,
         });
     }
     if EDITOR_EXTS.contains(&ext.as_str()) {
@@ -270,10 +292,11 @@ fn read_attachment_at(raw: &str) -> Result<Attachment, String> {
             mime: None,
             data: None,
             text: None,
+            pages: None,
         });
     }
     Err(format!(
-        "{name} can't be attached. Attach photos, text or Markdown files, or files your editor opens (PSD, TIFF, raw)."
+        "{name} can't be attached. Attach photos, PDFs, Word documents, text or Markdown files, or files your editor opens (PSD, TIFF, raw)."
     ))
 }
 

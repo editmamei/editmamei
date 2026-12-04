@@ -412,7 +412,7 @@
             <div class="flex max-w-[80%] flex-wrap justify-end gap-1" data-testid="msg-attachments">
               {#each m.attachments as a, j (j)}
                 <span class="rounded-full border border-prompt-border bg-cream px-2 py-0.5 text-[11px]" title={a.name}
-                  >{a.kind === 'image' ? 'Photo' : a.kind === 'text' ? 'Text' : 'File'}: {a.name}</span
+                  >{a.kind === 'image' ? 'Photo' : a.kind === 'text' ? 'Text' : a.kind === 'document' ? 'Document' : 'File'}: {a.name}</span
                 >
               {/each}
             </div>
@@ -497,7 +497,7 @@
       <div class="mb-2 flex flex-wrap gap-1" data-testid="chat-attached">
         {#each attached as a (a.id)}
           <span class="flex items-center gap-1 rounded-full border border-prompt-border bg-white py-0.5 pr-1 pl-2 text-xs" title={a.path ?? a.name}>
-            {a.kind === 'image' ? 'Photo' : a.kind === 'text' ? 'Text' : 'File'}: {a.name}
+            {a.kind === 'image' ? 'Photo' : a.kind === 'text' ? 'Text' : a.kind === 'document' ? 'Document' : 'File'}: {a.name}
             <button
               type="button"
               aria-label={`Remove ${a.name}`}

@@ -370,6 +370,8 @@ class ChatStore {
         providerId: p.id,
         model: p.model,
         sendsImages: p.sends_images,
+        // PDFs as files only where they may be read: not a text-only model, Editmamei AI or a model on this computer.
+        sendsFiles: p.sends_images && !isEditmameiAiBase(p.base_url) && !isLocalBase(p.base_url),
         // Editmamei AI keeps the newest previews in place (cache-friendly, and the model keeps its "before").
         ...(isEditmameiAiBase(p.base_url) ? { maxImages: EDITMAMEI_AI_MAX_IMAGES } : {})
       });
@@ -586,6 +588,7 @@ ${exportDirLine(saveDir)}` : ''),
         role: 'user',
         text: m.text,
         ...(m.images.length ? { images: m.images } : {}),
+        ...(m.documents.length ? { documents: m.documents } : {}),
         shown: t,
         attachments: m.chips
       });

@@ -9,7 +9,16 @@ export interface ImagePart {
 /** A file the user attached to a message, as the conversation shows it (its content is in the message text or images). */
 export interface AttachmentChip {
   name: string;
-  kind: 'image' | 'text' | 'file';
+  kind: 'image' | 'text' | 'file' | 'document';
+}
+
+/** A PDF attached to a user message, for models that read PDFs. Its text is also in the message, as `framed`. */
+export interface DocumentPart {
+  name: string;
+  /** The PDF, base64. */
+  data: string;
+  /** Exactly the framed text the message carries for it. */
+  framed: string;
 }
 
 /** Tokens a provider reports for one request: the prompt it read and the reply it wrote. */
@@ -52,6 +61,8 @@ export type ChatMsg =
       shown?: string;
       /** The files attached to this message, shown as chips. */
       attachments?: AttachmentChip[];
+      /** PDFs a model that reads them gets as documents (never saved with the chat). */
+      documents?: DocumentPart[];
     }
   | {
       role: 'assistant';

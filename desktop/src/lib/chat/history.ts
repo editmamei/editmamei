@@ -37,23 +37,26 @@ export function serializeChat(messages: readonly ChatMsg[]): ChatMsg[] {
   const copy = JSON.parse(JSON.stringify(messages)) as ChatMsg[];
   for (const m of copy) {
     if (m.role === 'tool') delete m.pending;
+    // PDFs are not kept with the chat (their text is in the message).
+    if (m.role === 'user') delete m.documents;
   }
   return copy;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-const CHIP_KINDS = new Set(['image', 'text', 'file']);
+const CHIP_KINDS = new Set(['image', 'text', 'file', 'document']);
 
 /** A saved user message, keeping the typed text and file chips only when they have the right shape. */
 function userMsg(m: Record<string, unknown>): ChatMsg {
-  const { shown, attachments, ...rest } = m;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { shown, attachments, documents, ...rest } = m;
   const out = rest as unknown as Extract<ChatMsg, { role: 'user' }>;
   if (typeof shown === 'string') out.shown = shown.slice(0, 100_000);
   if (Array.isArray(attachments)) {
     const chips = attachments.flatMap((a) =>
       isObject(a) && typeof a.name === 'string' && typeof a.kind === 'string' && CHIP_KINDS.has(a.kind)
-        ? [{ name: a.name.slice(0, 200), kind: a.kind as 'image' | 'text' | 'file' }]
+        ? [{ name: a.name.slice(0, 200), kind: a.kind as 'image' | 'text' | 'file' | 'document' }]
         : []
     );
     if (chips.length) out.attachments = chips;

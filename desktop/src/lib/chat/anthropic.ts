@@ -11,6 +11,7 @@ import {
   type ToolSpec,
   type Usage
 } from './types';
+import { newestDocIndex, textWithoutPdfText } from './documents';
 
 /** The model chosen when the user has not picked one. Any model id can be typed in Settings. */
 export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5';
@@ -24,6 +25,7 @@ export interface AnthropicIO {
 type Block =
   | { type: 'text'; text: string }
   | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } }
+  | { type: 'document'; source: { type: 'base64'; media_type: 'application/pdf'; data: string }; title: string }
   | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
   | { type: 'tool_result'; tool_use_id: string; content: Block[]; is_error?: boolean };
 
@@ -44,10 +46,18 @@ export function toAnthropicMessages(messages: ChatMsg[]): AMsg[] {
     if (last && last.role === role) last.content.push(...blocks);
     else out.push({ role, content: [...blocks] });
   };
-  for (const m of messages) {
+  // Only the newest message's PDFs go as documents; earlier ones stay as their text.
+  const docsAt = newestDocIndex(messages);
+  for (const [idx, m] of messages.entries()) {
     if (m.role === 'user') {
       const blocks: Block[] = [];
-      if (m.text) blocks.push({ type: 'text', text: m.text });
+      const docs = idx === docsAt ? (m.documents ?? []) : [];
+      // Documents before the text, as Anthropic advises for PDFs.
+      for (const d of docs) {
+        blocks.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: d.data }, title: d.name });
+      }
+      const text = docs.length ? textWithoutPdfText(m.text, docs) : m.text;
+      if (text) blocks.push({ type: 'text', text });
       for (const i of m.images ?? []) if (IMAGE_TYPES.has(i.mimeType)) blocks.push(imageBlock(i));
       add('user', blocks);
     } else if (m.role === 'assistant') {
