@@ -253,7 +253,33 @@ pub(crate) fn complete() {
 pub fn discard_partial() {
     let paths = std::mem::take(&mut *PARTIAL.lock().unwrap_or_else(|e| e.into_inner()));
     for p in paths {
-        let _ = std::fs::remove_file(p);
+        let _ = std::fs::remove_file(&p);
+        remove_writer_temps(&p);
+    }
+}
+
+/// The macOS video writer keeps its own temporary file beside the one it writes (`NAME.sb-XXXXXXXX-XXXXXX`); a recording
+/// cut short leaves it behind, so it goes with the file it belongs to. Only that exact pattern is removed.
+fn remove_writer_temps(path: &Path) {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
+        return;
+    };
+    let prefix = format!("{name}.sb-");
+    let Ok(entries) = std::fs::read_dir(if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    }) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with(&prefix))
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 

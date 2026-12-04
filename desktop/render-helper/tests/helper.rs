@@ -511,7 +511,8 @@ fn a_sealed_page_reaches_nothing_even_where_its_policy_allows_it() {
     assert!(reached.is_empty(), "reached a listener: {reached:#?}");
 }
 
-/// The control for the test above: the same page with no seal does reach the listener, so that test can see a leak.
+/// The control for the test above: with no seal, a page whose policy allows it does reach the listener, so that test can
+/// see a leak. The request is a script's fetch, which does not hold up the page's load while the listener stays silent.
 #[cfg(target_os = "macos")]
 #[test]
 fn an_unsealed_page_with_an_open_policy_does_reach_the_listener() {
@@ -520,10 +521,36 @@ fn an_unsealed_page_with_an_open_policy_does_reach_the_listener() {
         eprintln!("skipped: the network-address pass runs on CI");
         return;
     };
-    let reached = what_reaches_with(ip, OPEN_CSP, &[UNSEALABLE], false);
+    let tcp = TcpListener::bind((ip, 0)).unwrap();
+    tcp.set_nonblocking(true).unwrap();
+    let page = format!(
+        "<!doctype html><p>x</p><script nonce=leak>fetch('http://{ip}:{}/fetch', {{mode: 'no-cors'}}).catch(() => {{}})</script>",
+        tcp.local_addr().unwrap().port()
+    );
+    let mut h = Helper::spawn_with(None, &[UNSEALABLE]);
+    let opened = h.open_with(&page, 100, 100, OPEN_CSP, json!({"seal": false}));
+    assert_eq!(opened["ok"], json!(true), "open failed: {opened}");
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    let mut line = String::new();
+    while std::time::Instant::now() < until && line.is_empty() {
+        if let Ok((mut conn, _)) = tcp.accept() {
+            conn.set_nonblocking(false).unwrap();
+            conn.set_read_timeout(Some(Duration::from_millis(500)))
+                .unwrap();
+            let mut first = [0u8; 200];
+            let n = std::io::Read::read(&mut conn, &mut first).unwrap_or(0);
+            line = String::from_utf8_lossy(&first[..n])
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string();
+        } else {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
     assert!(
-        reached.iter().any(|r| r.contains("GET /")),
-        "an unsealed page's requests arrive: {reached:#?}"
+        line.starts_with("GET /fetch"),
+        "an unsealed page's request arrives: {line:?}"
     );
 }
 
