@@ -138,6 +138,26 @@ fn seal(webview: &WebView) -> bool {
     }
 }
 
+/// Keeps the page running as if it were on screen. The window sits off every screen, so macOS reports it hidden and
+/// WebKit would stop animation frames (a seek that waits for one never finishes) and slow its timers. Each private
+/// setter is called only if this WebKit has it.
+fn keep_visible(webview: &WebView) {
+    // SAFETY: main-thread calls on the live web view and its own preferences, each only when present.
+    unsafe {
+        let view = webview.webview();
+        if view.respondsToSelector(sel!(_setWindowOcclusionDetectionEnabled:)) {
+            let _: () = msg_send![&*view, _setWindowOcclusionDetectionEnabled: false];
+        }
+        let prefs = view.configuration().preferences();
+        if prefs.respondsToSelector(sel!(_setHiddenPageDOMTimerThrottlingEnabled:)) {
+            let _: () = msg_send![&*prefs, _setHiddenPageDOMTimerThrottlingEnabled: false];
+        }
+        if prefs.respondsToSelector(sel!(_setPageVisibilityBasedProcessSuppressionEnabled:)) {
+            let _: () = msg_send![&*prefs, _setPageVisibilityBasedProcessSuppressionEnabled: false];
+        }
+    }
+}
+
 /// Turns off every WebKit feature whose key contains `word`, from the list WebKit gives at run time (macOS 14 and later),
 /// and returns their keys. Preconnect opens a socket on its own, with no request: the policy does not cover it, and macOS
 /// never sends a loopback connection through a proxy, so a page could otherwise reach a port on this computer.
@@ -149,9 +169,8 @@ fn features_off(prefs: &objc2_web_kit::WKPreferences, word: &str) -> Vec<String>
     // SAFETY: private methods called only when present: +_features returns an array of _WKFeature, each with a string
     // `key`, and -_setEnabled:forFeature: takes one of them.
     unsafe {
-        if !class.responds_to(sel!(_features))
-            || !prefs.respondsToSelector(sel!(_setEnabled:forFeature:))
-        {
+        let has_list: bool = msg_send![class, respondsToSelector: sel!(_features)];
+        if !has_list || !prefs.respondsToSelector(sel!(_setEnabled:forFeature:)) {
             if cfg!(debug_assertions) {
                 eprintln!("render helper: no feature list here");
             }
@@ -496,6 +515,7 @@ pub fn open(
         .build(&window)
         .map_err(|e| e.to_string())?;
     // Sealed before anything loads: the page is loaded only after, and not at all if it had to be sealed and could not be.
+    keep_visible(&webview);
     sealed.set(seal(&webview));
     if o.seal && !sealed.get() {
         return Err("the page could not be sealed off the network on this macOS".into());

@@ -294,6 +294,25 @@ fn a_scripted_page_reaches_nothing_by_any_route() {
 }
 
 #[test]
+fn animation_frames_run_in_the_page() {
+    let _g = serial();
+    // A video seek waits for two animation frames; the helper's window is never on screen, and frames must still come.
+    let mut h = Helper::spawn();
+    let opened = h.open_with("<p>x</p>", 100, 100, CSP, json!({"seal": true}));
+    assert_eq!(opened["ok"], json!(true), "{opened}");
+    let t = std::time::Instant::now();
+    let r = h.evaluate(
+        "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))",
+    );
+    assert_eq!(r["result"]["value"], json!(1), "{r}");
+    assert!(
+        t.elapsed() < Duration::from_secs(5),
+        "two frames took {:?}",
+        t.elapsed()
+    );
+}
+
+#[test]
 fn does_not_navigate_away() {
     let _g = serial();
     let mut h = Helper::spawn();
