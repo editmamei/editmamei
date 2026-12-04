@@ -275,17 +275,38 @@ export function openaiUsage(u: unknown): Usage | undefined {
   return { input, output: tokens(o.completion_tokens) ?? 0 };
 }
 
+/**
+ * A refusal that asks for reasoning to be turned off: some gateways give a reasoning model a default effort, then refuse
+ * that effort together with tools on /chat/completions ("Function tools with reasoning_effort are not supported ... set
+ * reasoning_effort to 'none'").
+ */
+export const asksReasoningOff = (message: string): boolean =>
+  /status 400\b/.test(message) && /reasoning_effort/i.test(message) && /\bnone\b/i.test(message);
+
+/** Provider and model pairs that refused a default reasoning effort: they are sent `reasoning_effort: "none"`. */
+const reasoningOff = new Set<string>();
+
 export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): Provider {
+  const pair = `${opts.providerId}|${opts.model}`;
   return {
     id: 'openai-compatible',
     sendsImages: opts.sendsImages,
     async complete(req: ProviderRequest): Promise<ProviderReply> {
-      const body = {
+      const body: Record<string, unknown> = {
         model: opts.model,
         messages: toOpenAIMessages(req.system, req.messages, opts.sendsImages, opts.providerId, opts.maxImages),
         ...(req.tools.length ? { tools: toOpenAITools(req.tools) } : {})
       };
-      const reply = parseOpenAIReply(await io.chat(crypto.randomUUID(), opts.providerId, body, req.signal));
+      if (reasoningOff.has(pair)) body.reasoning_effort = 'none';
+      let raw: unknown;
+      try {
+        raw = await io.chat(crypto.randomUUID(), opts.providerId, body, req.signal);
+      } catch (e) {
+        if (body.reasoning_effort !== undefined || !(e instanceof Error) || !asksReasoningOff(e.message)) throw e;
+        reasoningOff.add(pair);
+        raw = await io.chat(crypto.randomUUID(), opts.providerId, { ...body, reasoning_effort: 'none' }, req.signal);
+      }
+      const reply = parseOpenAIReply(raw);
       if (reply.extra) reply.extraFrom = opts.providerId;
       for (const c of reply.toolCalls) if (c.extra) c.extraFrom = opts.providerId;
       if (reply.text) req.onText(reply.text);

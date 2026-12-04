@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_OPENAI_TOOLS,
+  asksReasoningOff,
   PROVIDER_PRESETS,
   isLocalBase,
   openaiProvider,
@@ -258,6 +259,32 @@ describe('provider fields that must go back unchanged', () => {
     const p = openaiProvider(io, { providerId: 'cccccccccccccccc', model: 'm', sendsImages: true });
     const r = await p.complete({ system: 's', messages: [], tools: [], onText: () => {} } as any);
     expect(r.toolCalls[0].extraFrom).toBe('cccccccccccccccc');
+  });
+
+  it('turns reasoning off for a model whose gateway refuses its default effort with tools, then keeps it off', async () => {
+    const refusal =
+      "Gateway answered with status 400. Function tools with reasoning_effort are not supported for m-sol in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.";
+    expect(asksReasoningOff(refusal)).toBe(true);
+    expect(asksReasoningOff('Gateway answered with status 400. Unknown parameter: tools.')).toBe(false);
+    expect(asksReasoningOff("Gateway answered with status 500. reasoning_effort 'none'")).toBe(false);
+
+    const sent: any[] = [];
+    const io: OpenAIIO = {
+      chat: async (_id, _pid, body: any) => {
+        sent.push(body);
+        if (body.reasoning_effort !== 'none') throw new Error(refusal);
+        return { choices: [{ message: { content: 'ok' } }] };
+      }
+    };
+    const req = () => ({ system: 's', messages: [{ role: 'user', text: 'hi' }], tools: [{ name: 'ps_ping', description: 'd', inputSchema: {} }], signal: new AbortController().signal, onText: () => {} }) as any;
+    expect((await openaiProvider(io, { providerId: 'gw', model: 'm-sol', sendsImages: true }).complete(req())).text).toBe('ok');
+    expect(sent.map((b) => b.reasoning_effort)).toEqual([undefined, 'none']);
+    // A new turn (a new provider object) sends it from the start.
+    await openaiProvider(io, { providerId: 'gw', model: 'm-sol', sendsImages: true }).complete(req());
+    expect(sent.map((b) => b.reasoning_effort)).toEqual([undefined, 'none', 'none']);
+    // Another model is not touched, and any other error is shown as it is.
+    const other: OpenAIIO = { chat: async () => { throw new Error('Gateway answered with status 400. Bad model.'); } };
+    await expect(openaiProvider(other, { providerId: 'gw', model: 'm2', sendsImages: true }).complete(req())).rejects.toThrow('Bad model.');
   });
 
   it('shows a refusal and an error body in words', () => {
