@@ -40,6 +40,8 @@
   let sendsImages = $state(untrack(() => initial.sends_images));
   let api = $state<ApiChoice>(untrack(() => initial.api ?? 'auto'));
   let reasoning = $state<ReasoningSetting>(untrack(() => initial.reasoning ?? 'default'));
+  /** Open when the provider was saved with a setting of its own; not tied to the choices, so it never closes under the user. */
+  const advancedOpen = untrack(() => (initial.api ?? 'auto') !== 'auto' || (initial.reasoning ?? 'default') !== 'default');
   let keyInput = $state('');
   let replacing = $state(false);
   let models = $state<string[]>([]);
@@ -106,10 +108,9 @@
         const via = r.api === 'responses' ? 'the Responses API' : 'Chat Completions';
         if (api === 'auto' && r.api === 'responses') {
           api = 'responses';
-          await store();
-          note = `It works, through ${via}. The API is now set to Responses.`;
+          if (await store()) note = `It works, through ${via}. The API is now set to Responses.`;
         } else {
-          note = `It works, through ${via}, with tools.`;
+          note = r.calledTool ? `It works, through ${via}, and the model called the test tool.` : `It works, through ${via}, with tools offered.`;
         }
       } catch (e) {
         error = errorText(e);
@@ -215,7 +216,7 @@
     Send photos to this model (turn off for a text-only model)
   </label>
   {#if !editmameiAi}
-    <details class="mt-3 text-xs" data-testid="provider-advanced" open={api !== 'auto' || reasoning !== 'default'}>
+    <details class="mt-3 text-xs" data-testid="provider-advanced" open={advancedOpen}>
       <summary class="cursor-pointer font-semibold">API and reasoning</summary>
       <div class="mt-2 grid gap-3 sm:grid-cols-2">
         <label class="font-semibold">

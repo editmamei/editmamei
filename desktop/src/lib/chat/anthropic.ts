@@ -11,7 +11,7 @@ import {
   type ToolSpec,
   type Usage
 } from './types';
-import { newestDocIndex, textWithoutPdfText } from './documents';
+import { newestDocIndex, sendable, textWithoutPdfText } from './documents';
 
 /** The model chosen when the user has not picked one. Any model id can be typed in Settings. */
 export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5';
@@ -51,7 +51,7 @@ export function toAnthropicMessages(messages: ChatMsg[]): AMsg[] {
   for (const [idx, m] of messages.entries()) {
     if (m.role === 'user') {
       const blocks: Block[] = [];
-      const docs = idx === docsAt ? (m.documents ?? []) : [];
+      const docs = idx === docsAt ? sendable(m.documents ?? []) : [];
       // Documents before the text, as Anthropic advises for PDFs.
       for (const d of docs) {
         blocks.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: d.data }, title: d.name });

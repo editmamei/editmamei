@@ -2,11 +2,13 @@
 // provider stores nothing (Rust forces `store: false`), so the whole conversation goes each time, and a reasoning
 // model's encrypted reasoning goes back with it to keep its train of thought between tool calls.
 import { NO_IMAGE_NOTE, OLDER_IMAGE_NOTE } from './ollama';
-import { newestDocIndex, textWithoutPdfText } from './documents';
+import { newestDocIndex, sendable, textWithoutPdfText } from './documents';
 import type { ChatMsg, DocumentPart, ProviderReply, ToolCall, ToolSpec, Usage } from './types';
 
 /** Where a reasoning model's kept reasoning items ride on the assistant message. */
 export const REASONING_KEY = 'responses_reasoning';
+/** The model that made the kept reasoning: another model can't read it (its encrypted content is bound to the model). */
+export const REASONING_MODEL_KEY = 'responses_reasoning_model';
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
@@ -29,8 +31,9 @@ export interface ResponsesInputOptions {
   /** Messages whose images are sent (the caller's image budget). */
   keptImages: Set<number>;
   sendsImages: boolean;
-  /** The saved provider: kept reasoning goes back only to the provider that sent it. */
+  /** The saved provider and model: kept reasoning goes back only to the provider and model that made it. */
   providerId: string;
+  model: string;
   sendsFiles: boolean;
   /** Send kept reasoning items back (off once a provider refuses them). */
   carryReasoning: boolean;
@@ -54,7 +57,7 @@ export function toResponsesInput(messages: ChatMsg[], o: ResponsesInputOptions):
     if (m.role !== 'tool') flush();
     const note = !o.sendsImages ? NO_IMAGE_NOTE : o.keptImages.has(idx) ? '' : OLDER_IMAGE_NOTE;
     if (m.role === 'user') {
-      const docs = idx === docsAt ? (m.documents ?? []) : [];
+      const docs = idx === docsAt ? sendable(m.documents ?? []) : [];
       const text = docs.length ? textWithoutPdfText(m.text, docs) : m.text;
       const images = (m.images ?? []).filter((i) => IMAGE_TYPES.has(i.mimeType));
       const shown = images.length && !note ? images.map(imagePart) : [];
@@ -62,7 +65,11 @@ export function toResponsesInput(messages: ChatMsg[], o: ResponsesInputOptions):
       if (!shown.length && !docs.length) out.push({ role: 'user', content: said });
       else out.push({ role: 'user', content: [{ type: 'input_text', text: said }, ...shown, ...docs.map(filePart)] });
     } else if (m.role === 'assistant') {
-      if (o.carryReasoning && mine(m.extraFrom)) out.push(...reasoningItems(m.extra?.[REASONING_KEY]));
+      // Reasoning only goes back with the reply it led to (on its own it is refused).
+      const said = !!m.text.trim() || m.toolCalls.length > 0;
+      if (said && o.carryReasoning && mine(m.extraFrom) && m.extra?.[REASONING_MODEL_KEY] === o.model) {
+        out.push(...reasoningItems(m.extra?.[REASONING_KEY]));
+      }
       if (m.text.trim()) out.push({ role: 'assistant', content: m.text });
       for (const c of m.toolCalls) {
         out.push({ type: 'function_call', call_id: c.id, name: c.name, arguments: JSON.stringify(c.args ?? {}) });

@@ -29,12 +29,12 @@ fn show_main(app: &AppHandle) {
 }
 
 fn main() {
-    // The Windows uninstaller runs this binary with the flag: one event, no window, never a failure.
     // A PDF or Word file read in its own process, so a damaged file cannot take the app down (documents.rs).
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some(documents::CHILD_FLAG) {
         std::process::exit(documents::child_main(&args[2..]));
     }
+    // The Windows uninstaller runs this binary with the flag: one event, no window, never a failure.
     if std::env::args().any(|a| a == "--report-uninstall") {
         telemetry::report_uninstall();
         std::process::exit(0);

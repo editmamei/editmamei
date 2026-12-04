@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { composeMessage, type Attachment } from '../src/lib/chat/attachments';
 import { toAnthropicMessages } from '../src/lib/chat/anthropic';
-import { newestDocIndex, pdfSentNote, textWithoutPdfText } from '../src/lib/chat/documents';
+import { MAX_SENT_BASE64, newestDocIndex, pdfSentNote, sendable, textWithoutPdfText } from '../src/lib/chat/documents';
 import { serializeChat } from '../src/lib/chat/history';
 import { openaiProvider, refusedRequest, toOpenAIMessages, type OpenAIIO } from '../src/lib/chat/openai';
 import type { ChatMsg } from '../src/lib/chat/types';
@@ -55,6 +55,25 @@ describe('PDFs to Claude', () => {
     const text = last.find((b) => b.type === 'text').text as string;
     expect(text).toContain(pdfSentNote('v2.pdf'));
     expect(text).not.toContain('Second brief');
+  });
+});
+
+describe('how many PDFs go as documents', () => {
+  it('keeps one request within 100 pages and the size limit, and sends the rest as their text', () => {
+    const big = (name: string, pages?: number, bytes = 8): Attachment => ({ id: name, name, kind: 'document', text: `text of ${name}`, pdf: 'A'.repeat(bytes), ...(pages ? { pages } : {}) });
+    const m = userWith([big('a.pdf', 60), big('b.pdf', 60), big('c.pdf', 30)]) as Extract<ChatMsg, { role: 'user' }>;
+    expect(sendable(m.documents!).map((d) => d.name)).toEqual(['a.pdf', 'c.pdf']);
+    const out = toAnthropicMessages([m]);
+    const blocks = out[0].content as any[];
+    expect(blocks.filter((b) => b.type === 'document').map((b) => b.title)).toEqual(['a.pdf', 'c.pdf']);
+    const text = blocks.find((b) => b.type === 'text').text as string;
+    expect(text).toContain('text of b.pdf');
+    expect(text).not.toContain('text of a.pdf');
+    // Size: two PDFs that each fit, but not together.
+    const half = Math.floor(MAX_SENT_BASE64 / 2) + 1;
+    expect(sendable([{ name: 'x', data: 'A'.repeat(half), framed: 'x', pages: 1 }, { name: 'y', data: 'A'.repeat(half), framed: 'y', pages: 1 }])).toHaveLength(1);
+    // A PDF of unknown length takes the whole page allowance.
+    expect(sendable([{ name: 'u', data: 'A', framed: 'u' }, { name: 'v', data: 'A', framed: 'v', pages: 1 }]).map((d) => d.name)).toEqual(['u']);
   });
 });
 

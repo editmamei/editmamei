@@ -13,8 +13,8 @@ import {
   type ToolSpec,
   type Usage
 } from './types';
-import { newestDocIndex, textWithoutPdfText } from './documents';
-import { parseResponsesReply, toResponsesInput, toResponsesTools } from './responses';
+import { newestDocIndex, sendable, textWithoutPdfText } from './documents';
+import { REASONING_MODEL_KEY, parseResponsesReply, toResponsesInput, toResponsesTools } from './responses';
 
 /** The most tools a request lists; several providers refuse more. */
 export const MAX_OPENAI_TOOLS = 128;
@@ -33,7 +33,7 @@ export interface SavedProvider {
 
 /** Which OpenAI API the chat uses. Automatic starts on Chat Completions and moves to Responses when asked to. */
 export type ApiChoice = 'auto' | 'chat' | 'responses';
-export type ReasoningSetting = 'default' | 'none' | 'minimal' | 'low' | 'medium' | 'high';
+export type ReasoningSetting = 'default' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 
 export const API_CHOICES: { value: ApiChoice; label: string }[] = [
   { value: 'auto', label: 'Automatic' },
@@ -47,7 +47,8 @@ export const REASONING_SETTINGS: { value: ReasoningSetting; label: string }[] = 
   { value: 'minimal', label: 'Minimal' },
   { value: 'low', label: 'Low' },
   { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' }
+  { value: 'high', label: 'High' },
+  { value: 'xhigh', label: 'Extra high' }
 ];
 
 export interface ProviderPreset {
@@ -161,7 +162,7 @@ export function toOpenAIMessages(
     if (m.role !== 'tool') flush();
     const note = !sendsImages ? NO_IMAGE_NOTE : kept.has(idx) ? '' : OLDER_IMAGE_NOTE;
     if (m.role === 'user') {
-      const docs = idx === docsAt ? (m.documents ?? []) : [];
+      const docs = idx === docsAt ? sendable(m.documents ?? []) : [];
       const text = docs.length ? textWithoutPdfText(m.text, docs) : m.text;
       const images = (m.images ?? []).filter((i) => IMAGE_TYPES.has(i.mimeType));
       const shown = images.length && !note ? images.map(imagePart) : [];
@@ -325,21 +326,27 @@ export function openaiUsage(u: unknown): Usage | undefined {
  * reasoning_effort to 'none'").
  */
 export const asksReasoningOff = (message: string): boolean =>
-  /status 400\b/.test(message) && /reasoning_effort/i.test(message) && /\bnone\b/i.test(message);
+  /status 400\b/.test(message) && /reasoning_effort/i.test(providerSaid(message)) && /\bnone\b/i.test(providerSaid(message));
+
+/** The provider's own words in an error ("<name> answered with status 400. <words>"), so the provider's name never matches. */
+const providerSaid = (message: string): string => {
+  const m = /status \d{3}\.?/.exec(message);
+  return m ? message.slice(m.index + m[0].length) : '';
+};
 
 /** A refusal of the request as sent (bad request, too large, unsupported content), as opposed to a failure to reach it. */
 export const refusedRequest = (message: string): boolean => /status (400|413|415|422)\b/.test(message);
 
 /** A refusal that points to the Responses API ("use /v1/responses"), as some gateways answer a newer model's tools. */
 export const asksResponses = (message: string): boolean =>
-  /status 400\b/.test(message) && /(\/responses\b|responses api)/i.test(message);
+  /status 400\b/.test(message) && /(\/responses\b|responses api)/i.test(providerSaid(message));
 
 /** The address has no such API (a provider without Responses). */
 const noSuchApi = (message: string): boolean => /status (404|405|501)\b/.test(message);
 
 /** A refusal of the kept reasoning or of asking for it. */
 const refusesReasoningItems = (message: string): boolean =>
-  refusedRequest(message) && /(include|encrypted|reasoning)/i.test(message);
+  refusedRequest(message) && /(include|encrypted|reasoning)/i.test(providerSaid(message));
 
 // What each provider and model pair turned out to need, for the rest of this run (Test connection saves the API).
 /** Refused a default reasoning effort with tools on Chat Completions: sent `reasoning_effort: "none"`. */
@@ -367,6 +374,7 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): OpenAIProvide
     async complete(req: ProviderRequest): Promise<ProviderReply> {
       let api: 'chat' | 'responses' = choice === 'responses' || (choice === 'auto' && toResponses.has(pair)) ? 'responses' : 'chat';
       let switched = false;
+      let missing = false;
       let files = !!opts.sendsFiles && !filesOff.has(pair) && newestDocIndex(req.messages) >= 0;
       let droppedFiles = false;
       let noReasoning = reasoningOff.has(pair);
@@ -392,7 +400,7 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): OpenAIProvide
         return {
           model: opts.model,
           instructions: req.system,
-          input: toResponsesInput(req.messages, { keptImages, sendsImages: opts.sendsImages, providerId: opts.providerId, sendsFiles: files, carryReasoning }),
+          input: toResponsesInput(req.messages, { keptImages, sendsImages: opts.sendsImages, providerId: opts.providerId, model: opts.model, sendsFiles: files, carryReasoning }),
           ...(tools.length ? { tools: toResponsesTools(tools) } : {}),
           ...(chosen ? { reasoning: { effort: chosen } } : {}),
           ...(carryReasoning ? { include: ['reasoning.encrypted_content'] } : {})
@@ -406,12 +414,12 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): OpenAIProvide
         } catch (e) {
           if (attempt >= 4 || !(e instanceof Error)) throw e;
           const msg = e.message;
-          if (api === 'chat' && choice === 'auto' && asksResponses(msg) && !responsesMissing.has(pair)) {
+          if (api === 'chat' && choice === 'auto' && asksResponses(msg) && !missing && !responsesMissing.has(pair)) {
             api = 'responses';
             switched = true;
           } else if (api === 'responses' && switched && noSuchApi(msg)) {
             // The hint was wrong for this address: back to Chat Completions, where turning reasoning off may still help.
-            responsesMissing.add(pair);
+            missing = true;
             api = 'chat';
             switched = false;
           } else if (api === 'chat' && !chosen && !noReasoning && asksReasoningOff(msg)) {
@@ -432,8 +440,10 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): OpenAIProvide
       if (droppedFiles) filesOff.add(pair);
       if (droppedReasoning) reasoningItemsOff.add(pair);
       if (switched) toResponses.add(pair);
+      if (missing) responsesMissing.add(pair);
       last = api;
       const reply = api === 'responses' ? parseResponsesReply(raw) : parseOpenAIReply(raw);
+      if (api === 'responses' && reply.extra) reply.extra[REASONING_MODEL_KEY] = opts.model;
       if (reply.extra) reply.extraFrom = opts.providerId;
       for (const c of reply.toolCalls) if (c.extra) c.extraFrom = opts.providerId;
       if (reply.text) req.onText(reply.text);

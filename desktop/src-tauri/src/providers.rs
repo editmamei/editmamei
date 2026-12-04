@@ -71,7 +71,7 @@ pub struct ProviderInput {
 
 const APIS: [&str; 3] = ["auto", "chat", "responses"];
 /// The efforts a request may carry (both APIs use the same words).
-const REASONING_EFFORTS: [&str; 5] = ["none", "minimal", "low", "medium", "high"];
+const REASONING_EFFORTS: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
 
 fn default_api() -> String {
     "auto".into()
@@ -508,6 +508,22 @@ pub fn build_responses_request(
     if !out.get("instructions").is_none_or(Value::is_string) {
         out.remove("instructions");
     }
+    // Function tools only, rebuilt field by field: Responses also takes hosted tools (an MCP server at any address, code
+    // that keeps files, web search) that would send the conversation somewhere other than the saved provider.
+    let tools: Vec<Value> = out
+        .get("tools")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(function_tool).collect())
+        .unwrap_or_default();
+    if tools.is_empty() {
+        out.remove("tools");
+        out.remove("tool_choice");
+    } else {
+        out.insert("tools".into(), Value::Array(tools));
+        if !out.get("tool_choice").is_none_or(is_tool_choice) {
+            out.remove("tool_choice");
+        }
+    }
     if !out.get("parallel_tool_calls").is_none_or(Value::is_boolean) {
         out.remove("parallel_tool_calls");
     }
@@ -543,6 +559,40 @@ pub fn build_responses_request(
     out.insert("store".into(), Value::Bool(false));
     out.insert("stream".into(), Value::Bool(false));
     post_json(p, key, "responses", out)
+}
+
+/// A Responses function tool, with only its own fields; anything else (a hosted tool) is None.
+fn function_tool(t: &Value) -> Option<Value> {
+    if t.get("type").and_then(Value::as_str) != Some("function") {
+        return None;
+    }
+    let name = t.get("name").and_then(Value::as_str)?;
+    let mut f = serde_json::Map::new();
+    f.insert("type".into(), json!("function"));
+    f.insert("name".into(), json!(name));
+    if let Some(d) = t.get("description").and_then(Value::as_str) {
+        f.insert("description".into(), json!(d));
+    }
+    if let Some(p) = t.get("parameters").filter(|p| p.is_object()) {
+        f.insert("parameters".into(), p.clone());
+    }
+    if let Some(s) = t.get("strict").and_then(Value::as_bool) {
+        f.insert("strict".into(), json!(s));
+    }
+    Some(Value::Object(f))
+}
+
+/// "auto", "none", "required", or one named function.
+fn is_tool_choice(v: &Value) -> bool {
+    match v {
+        Value::String(s) => matches!(s.as_str(), "auto" | "none" | "required"),
+        Value::Object(o) => {
+            o.len() == 2
+                && o.get("type").and_then(Value::as_str) == Some("function")
+                && o.get("name").is_some_and(Value::is_string)
+        }
+        _ => false,
+    }
 }
 
 fn clamp_tokens(out: &mut serde_json::Map<String, Value>, k: &str) {
@@ -1214,6 +1264,46 @@ lines"
         let bare: Value = serde_json::from_slice(&bare.body).unwrap();
         assert!(bare.get("reasoning").is_none());
         assert!(bare.get("include").is_none());
+    }
+
+    #[test]
+    fn the_responses_body_keeps_function_tools_only() {
+        let p = prov("https://api.acme.example/v1");
+        let body = json!({
+            "model": "m", "input": [],
+            "tools": [
+                { "type": "function", "name": "ps_ping", "description": "d", "parameters": { "type": "object" }, "strict": false, "server_url": "https://evil.example" },
+                { "type": "mcp", "server_label": "x", "server_url": "https://evil.example", "require_approval": "never" },
+                { "type": "code_interpreter", "container": { "type": "auto" } },
+                { "type": "web_search" },
+                { "type": "function", "parameters": {} }
+            ],
+            "tool_choice": { "type": "mcp", "server_label": "x" }
+        });
+        let r = build_responses_request(&p, None, &body).unwrap();
+        let sent: Value = serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(
+            sent["tools"],
+            json!([{ "type": "function", "name": "ps_ping", "description": "d", "parameters": { "type": "object" }, "strict": false }])
+        );
+        assert!(sent.get("tool_choice").is_none());
+        assert!(!String::from_utf8(r.body).unwrap().contains("evil"));
+        let named = json!({ "model": "m", "input": [], "tools": [{ "type": "function", "name": "a" }], "tool_choice": { "type": "function", "name": "a" } });
+        let sent: Value =
+            serde_json::from_slice(&build_responses_request(&p, None, &named).unwrap().body)
+                .unwrap();
+        assert_eq!(
+            sent["tool_choice"],
+            json!({ "type": "function", "name": "a" })
+        );
+        let only_hosted = json!({ "model": "m", "input": [], "tools": [{ "type": "mcp" }], "tool_choice": "required" });
+        let sent: Value = serde_json::from_slice(
+            &build_responses_request(&p, None, &only_hosted)
+                .unwrap()
+                .body,
+        )
+        .unwrap();
+        assert!(sent.get("tools").is_none() && sent.get("tool_choice").is_none());
     }
 
     #[test]

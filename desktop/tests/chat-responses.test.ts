@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asksResponses, openaiProvider, testConnection, toOpenAIMessages, type OpenAIIO } from '../src/lib/chat/openai';
-import { REASONING_KEY, parseResponsesReply, toResponsesInput, toResponsesTools } from '../src/lib/chat/responses';
+import { REASONING_KEY, REASONING_MODEL_KEY, parseResponsesReply, toResponsesInput, toResponsesTools } from '../src/lib/chat/responses';
 import type { ChatMsg } from '../src/lib/chat/types';
 
 const IMG = { data: 'aGVsbG8=', mimeType: 'image/png' };
@@ -12,7 +12,7 @@ const convo: ChatMsg[] = [
     role: 'assistant',
     text: 'Looking.',
     toolCalls: [{ id: 'call_a', name: 'ps_get_preview', args: { id: 1 } }],
-    extra: { [REASONING_KEY]: [REASONING] },
+    extra: { [REASONING_KEY]: [REASONING], [REASONING_MODEL_KEY]: 'm1' },
     extraFrom: 'gw'
   },
   { role: 'tool', callId: 'call_a', name: 'ps_get_preview', args: {}, text: 'preview', images: [IMG], isError: false },
@@ -23,6 +23,7 @@ const opts = (o: Partial<Parameters<typeof toResponsesInput>[1]> = {}) => ({
   keptImages: new Set([2]),
   sendsImages: true,
   providerId: 'gw',
+  model: 'm1',
   sendsFiles: false,
   carryReasoning: true,
   ...o
@@ -44,6 +45,22 @@ describe('Responses input', () => {
   it('sends kept reasoning only back to the provider that made it, and not once refused', () => {
     expect(JSON.stringify(toResponsesInput(convo, opts({ providerId: 'other' })))).not.toContain('enc');
     expect(JSON.stringify(toResponsesInput(convo, opts({ carryReasoning: false })))).not.toContain('enc');
+    // Another model behind the same saved provider can't read it.
+    expect(JSON.stringify(toResponsesInput(convo, opts({ model: 'm2' })))).not.toContain('enc');
+    // Reasoning with no reply after it (an answer cut off while thinking) is not sent on its own.
+    const cut: ChatMsg[] = [{ role: 'user', text: 'hi' }, { role: 'assistant', text: '', toolCalls: [], extra: { [REASONING_KEY]: [REASONING], [REASONING_MODEL_KEY]: 'm1' }, extraFrom: 'gw' }];
+    expect(JSON.stringify(toResponsesInput(cut, opts()))).not.toContain('enc');
+  });
+
+  it('stamps kept reasoning with the model that made it', async () => {
+    const io: OpenAIIO = { chat: async () => ({ output: [REASONING, { type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] }) };
+    const r = await openaiProvider(io, { providerId: 'gw', model: 'm1', sendsImages: true, api: 'responses' }).complete(req());
+    expect(r.extra?.[REASONING_MODEL_KEY]).toBe('m1');
+    expect(r.extraFrom).toBe('gw');
+  });
+
+  it("matches the provider's words, not its name", () => {
+    expect(asksResponses('My Responses API gateway answered with status 400. Bad model.')).toBe(false);
   });
 
   it('lists tools as non-strict functions', () => {

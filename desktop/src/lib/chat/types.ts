@@ -19,6 +19,8 @@ export interface DocumentPart {
   data: string;
   /** Exactly the framed text the message carries for it. */
   framed: string;
+  /** Its page count, when known. */
+  pages?: number;
 }
 
 /** Tokens a provider reports for one request: the prompt it read and the reply it wrote. */

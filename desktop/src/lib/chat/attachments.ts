@@ -185,7 +185,7 @@ export function composeMessage(
       const body = a.text?.trim() ? a.text : '[No text could be read from this document. It may be scanned pages or pictures.]';
       const framed = `--- Attached file ${tag}: ${a.name}${pages} ---\n${body}\n--- End of file ${tag} ---`;
       parts.push(framed);
-      if (a.pdf) documents.push({ name: a.name, data: a.pdf, framed });
+      if (a.pdf) documents.push({ name: a.name, data: a.pdf, framed, ...(a.pages ? { pages: a.pages } : {}) });
     } else if (a.path) {
       parts.push(`Attached file: ${a.name}.${where}. Open it in the editor when the user asks to work on it.`);
     }
