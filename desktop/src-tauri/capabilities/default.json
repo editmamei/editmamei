@@ -51,6 +51,7 @@
     "allow-open-upgrade-page",
     "allow-open-privacy-page",
     "allow-open-ai-privacy-page",
+    "allow-open-website",
     "allow-telemetry-launch",
     "allow-telemetry-bump",
     "allow-telemetry-screen",

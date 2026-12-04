@@ -29,6 +29,12 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "Editmamei",
+    "copyright": "© 2026 Editmamei",
+    "homepage": "https://editmamei.com",
+    "category": "GraphicsAndDesign",
+    "shortDescription": "Edit photos in Photoshop and GIMP with AI",
+    "longDescription": "Editmamei Desktop connects Photoshop and GIMP to AI chat and AI apps, so you can edit your photos by describing what you want.",
     "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",

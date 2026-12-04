@@ -96,6 +96,7 @@ fn main() {
             upgrade::open_upgrade_page,
             upgrade::open_privacy_page,
             upgrade::open_ai_privacy_page,
+            upgrade::open_website,
             telemetry::telemetry_launch,
             telemetry::telemetry_bump,
             telemetry::telemetry_screen,

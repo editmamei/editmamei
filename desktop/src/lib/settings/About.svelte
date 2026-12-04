@@ -3,13 +3,23 @@
   import { onMount } from 'svelte';
   import { getVersion } from '@tauri-apps/api/app';
   import { chat } from '../chat/chat.svelte';
-  import { updateCheck, updateInstall, type UpdateInfo } from '../cli';
+  import { openWebsite, updateCheck, updateInstall, type UpdateInfo } from '../cli';
 
   let version = $state('');
   let checking = $state(false);
   let installing = $state(false);
   let update = $state<UpdateInfo | null>(null);
   let updateNote = $state('');
+  let websiteNote = $state('');
+
+  async function website() {
+    websiteNote = '';
+    try {
+      await openWebsite();
+    } catch (e) {
+      websiteNote = errorText(e);
+    }
+  }
 
   onMount(() => void getVersion().then((v) => (version = v)));
 
@@ -52,7 +62,19 @@
   <dl class="grid grid-cols-2 gap-y-1 text-sm">
     <dt class="text-brand-light">Editmamei Desktop</dt>
     <dd class="font-medium" data-testid="app-version">{version || '...'}</dd>
+    <dt class="text-brand-light">Publisher</dt>
+    <dd class="font-medium" data-testid="app-publisher">Editmamei</dd>
+    <dt class="text-brand-light">Website</dt>
+    <dd>
+      <button
+        type="button"
+        onclick={website}
+        data-testid="app-website"
+        class="font-medium text-brand underline underline-offset-2 hover:text-brand-light">editmamei.com</button
+      >
+    </dd>
   </dl>
+  {#if websiteNote}<p class="mt-2 text-sm text-brand-light">{websiteNote}</p>{/if}
   <div class="mt-4 flex flex-wrap items-center gap-2">
     <button
       type="button"
@@ -99,4 +121,5 @@
     {#if update.notes}<p class="mt-1 text-xs text-brand-light">{update.notes}</p>{/if}
   {/if}
   {#if updateNote}<p class="mt-3 text-sm text-brand-light" data-testid="update-note">{updateNote}</p>{/if}
+  <p class="mt-4 text-xs text-brand-light" data-testid="app-copyright">© 2026 Editmamei</p>
 </section>

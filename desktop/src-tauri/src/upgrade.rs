@@ -27,6 +27,16 @@ pub fn open_ai_privacy_page() -> Result<(), String> {
     })
 }
 
+/// The website, linked from Settings, Updates and about.
+pub const WEBSITE_URL: &str = "https://editmamei.com";
+
+/// Opens editmamei.com in the default browser.
+#[tauri::command]
+pub fn open_website() -> Result<(), String> {
+    tauri_plugin_opener::open_url(WEBSITE_URL, None::<&str>)
+        .map_err(|_| "The browser could not be opened. Go to editmamei.com yourself.".to_string())
+}
+
 /// Opens the pricing page in the default browser.
 #[tauri::command]
 pub fn open_upgrade_page() -> Result<(), String> {
@@ -55,6 +65,12 @@ mod tests {
     fn the_editmamei_ai_privacy_link_is_its_own_policy_over_https() {
         assert_eq!(AI_PRIVACY_URL, "https://ai.editmamei.com/privacy");
         let _: fn() -> Result<(), String> = open_ai_privacy_page;
+    }
+
+    #[test]
+    fn the_website_link_is_the_home_page_over_https() {
+        assert_eq!(WEBSITE_URL, "https://editmamei.com");
+        let _: fn() -> Result<(), String> = open_website;
     }
 
     #[test]

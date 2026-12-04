@@ -47,6 +47,7 @@ const APP_COMMANDS: &[&str] = &[
     "open_upgrade_page",
     "open_privacy_page",
     "open_ai_privacy_page",
+    "open_website",
     "telemetry_launch",
     "telemetry_bump",
     "telemetry_screen",

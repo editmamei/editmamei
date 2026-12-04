@@ -102,6 +102,8 @@ export const setExtensionEnabled = (enabled: boolean) =>
 export const claudeDesktopRunning = () => invoke<boolean>('claude_desktop_running');
 /** Opens the pricing page in the browser. Rust holds the address; the window sends none. */
 export const openUpgradePage = () => invoke<void>('open_upgrade_page');
+/** Opens editmamei.com in the browser. Rust holds the address; the window sends none. */
+export const openWebsite = () => invoke<void>('open_website');
 export const startupArgs = () => invoke<string[]>('startup_args');
 
 export interface UpdateInfo {
