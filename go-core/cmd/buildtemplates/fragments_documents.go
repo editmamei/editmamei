@@ -651,6 +651,74 @@ func init() {
     }
   `,
 
+		// exportPdfPipeline. Slots: 1=getContextInfo, 2=longEdge + ppi block, 3=outputPath,
+		// 4=jpegQuality (0-12), 5=outputPath. The page size is the pixels at the document's
+		// resolution, so a ppi set on the duplicate decides the printed size.
+		vault.ExportPdf: `
+    %s
+
+    if (app.documents.length === 0) {
+      throw new Error('No document is open in Photoshop');
+    }
+    var orig = app.activeDocument;
+    var dup = orig.duplicate(orig.name + ' __mcp_export_pdf__');
+    var dialogs = app.displayDialogs;
+
+    try {
+      dup.flatten();
+
+      %s
+
+      var saveFile = new File(%s);
+      if (!saveFile.parent.exists) saveFile.parent.create();
+
+      var opts = new PDFSaveOptions();
+      opts.layers = false;
+      opts.preserveEditing = false;
+      opts.embedColorProfile = true;
+      opts.encoding = PDFEncoding.JPEG;
+      opts.jpegQuality = %s;
+      opts.optimizeForWeb = false;
+      opts.view = false;
+      opts.annotations = false;
+      opts.alphaChannels = false;
+      opts.spotColors = false;
+
+      // The caller already allowed replacing a file here; removing it first means the check below
+      // sees only what this save wrote.
+      if (saveFile.exists) saveFile.remove();
+
+      // Saving a PDF can ask about Photoshop's own PDF settings; nothing may wait on a dialog.
+      app.displayDialogs = DialogModes.NO;
+      dup.saveAs(saveFile, opts, true, Extension.LOWERCASE);
+      app.displayDialogs = dialogs;
+
+      var finalW = Math.round(dup.width.as('px'));
+      var finalH = Math.round(dup.height.as('px'));
+      var ppi = dup.resolution;
+
+      try { dup.close(SaveOptions.DONOTSAVECHANGES); } catch (e) {}
+
+      var written = new File(saveFile.fsName).exists;
+      if (!written) throw new Error('Photoshop reported no error, but no PDF was written');
+
+      return {
+        success: written,
+        exported_to: %s,
+        width_px: finalW,
+        height_px: finalH,
+        ppi: ppi,
+        print_width_in: Math.round(finalW / ppi * 100) / 100,
+        print_height_in: Math.round(finalH / ppi * 100) / 100,
+        context: getContextInfo()
+      };
+    } catch (err) {
+      app.displayDialogs = dialogs;
+      try { dup.close(SaveOptions.DONOTSAVECHANGES); } catch (e) {}
+      throw err;
+    }
+  `,
+
 		// convertImageMode — Image > Mode. Uses the documented DOM changeMode rather
 		// than AM CnvM: live testing showed the CnvM mode-class charIDs for RGB/CMYK
 		// are wrong (only Grys/LbCl matched), whereas changeMode is reliable for all

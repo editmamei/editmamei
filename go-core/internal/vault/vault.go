@@ -204,6 +204,7 @@ const (
 	ProbeOpenDoc = "doc12" // probeOpenDocument (Phase 3b post-timeout re-probe; walks app.documents, matches fullName.fsName)
 	ListDocs     = "doc13" // listDocuments (every open document; the recovery read for "No document is open")
 	ActivateDoc  = "doc14" // activateDocument (make an open document active by name or id)
+	ExportPdf    = "doc15" // exportPdfPipeline (flattened copy as a PDF; print size from ppi)
 
 	// groups family
 	DeleteGroup  = "g1" // deleteGroup

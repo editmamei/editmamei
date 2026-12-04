@@ -11,6 +11,15 @@ import (
 // return the full getContextInfo(). placeImage needs cTID/sTID; the open
 // pipeline needs the bitsPerChannel coercion helper.
 
+// ppiBlock sets the duplicate's resolution without touching its pixels (ResampleMethod.NONE), so
+// the file's print size is its pixels at this ppi. Empty when no ppi was asked for.
+func ppiBlock(ppi float64, has bool) string {
+	if !has || ppi <= 0 {
+		return ""
+	}
+	return "\n      dup.resizeImage(null, null, " + jsNum(ppi) + ", ResampleMethod.NONE);"
+}
+
 // longEdgeResizeBlock builds the optional downscale-to-long-edge fragment
 // shared by the JPEG/PNG export pipelines (BICUBICSHARPER). Empty unless a
 // positive longEdgePx was supplied (mirrors the TS
@@ -287,13 +296,13 @@ func savePsdAsCopy(outputPath string, maximizeCompat bool) string {
 	return fmt.Sprintf(tpl[vault.SavePsd], getContextInfo(), op, jsBool(maximizeCompat), op)
 }
 
-func exportJpegPipeline(outputPath string, quality, longEdgePx float64, hasLongEdge, embedProfile, convertSrgb bool) string {
+func exportJpegPipeline(outputPath string, quality, longEdgePx float64, hasLongEdge, embedProfile, convertSrgb bool, ppi float64, hasPpi bool) string {
 	op := jsLit(outputPath)
 	return fmt.Sprintf(
 		tpl[vault.ExportJpg],
 		getContextInfo(),
 		jsBool(convertSrgb),
-		longEdgeResizeBlock(longEdgePx, hasLongEdge),
+		longEdgeResizeBlock(longEdgePx, hasLongEdge)+ppiBlock(ppi, hasPpi),
 		op,
 		jsNum(quality),
 		jsBool(embedProfile),
@@ -301,17 +310,30 @@ func exportJpegPipeline(outputPath string, quality, longEdgePx float64, hasLongE
 	)
 }
 
-func exportPngPipeline(outputPath string, transparentBg bool, longEdgePx float64, hasLongEdge bool, compression float64) string {
+func exportPngPipeline(outputPath string, transparentBg bool, longEdgePx float64, hasLongEdge bool, compression float64, ppi float64, hasPpi bool) string {
 	op := jsLit(outputPath)
 	tb := jsBool(transparentBg)
 	return fmt.Sprintf(
 		tpl[vault.ExportPng],
 		getContextInfo(),
 		tb,
-		longEdgeResizeBlock(longEdgePx, hasLongEdge),
+		longEdgeResizeBlock(longEdgePx, hasLongEdge)+ppiBlock(ppi, hasPpi),
 		op,
 		jsNum(compression),
 		op,
 		tb,
+	)
+}
+
+// exportPdfPipeline writes a flattened copy as a PDF. jpegQuality is Photoshop's 0-12 scale.
+func exportPdfPipeline(outputPath string, jpegQuality, longEdgePx float64, hasLongEdge bool, ppi float64, hasPpi bool) string {
+	op := jsLit(outputPath)
+	return fmt.Sprintf(
+		tpl[vault.ExportPdf],
+		getContextInfo(),
+		longEdgeResizeBlock(longEdgePx, hasLongEdge)+ppiBlock(ppi, hasPpi),
+		op,
+		jsNum(jpegQuality),
+		op,
 	)
 }
