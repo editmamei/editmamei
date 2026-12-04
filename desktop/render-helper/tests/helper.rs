@@ -6,9 +6,7 @@ mod common;
 
 use common::*;
 use serde_json::{json, Value};
-use std::net::TcpListener;
-#[cfg(windows)]
-use std::net::UdpSocket;
+use std::net::{TcpListener, UdpSocket};
 use std::time::Duration;
 
 fn near(a: f64, b: f64) -> bool {
@@ -194,11 +192,21 @@ fn refuses_external_urls_and_other_origins_and_never_touches_the_network() {
 }
 
 /// A video scene's policy: its own scripts run (they carry the nonce), and nothing else is allowed.
-#[cfg(windows)]
 const SCENE_CSP: &str = "default-src 'none'; script-src 'nonce-leak'; style-src 'unsafe-inline' http://compose.local; img-src http://compose.local data: blob:; font-src http://compose.local data:; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'";
 
-/// Windows: the request interception, the host rules and the dead proxy, plus no WebRTC in any frame.
-#[cfg(windows)]
+#[test]
+fn says_whether_it_can_seal_a_page_and_a_sealed_page_loads() {
+    let _g = serial();
+    let mut h = Helper::spawn();
+    let s = h.call(json!({"op": "sealed"}));
+    assert_eq!(s["ok"], json!(true), "{s}");
+    // Windows always seals; the macOS runners are macOS 14 or later.
+    assert_eq!(s["result"]["sealed"], json!(true), "{s}");
+    let opened = h.open_with("<p>x</p>", 100, 100, CSP, json!({"seal": true}));
+    assert_eq!(opened["ok"], json!(true), "{opened}");
+    assert_eq!(opened["result"]["sealed"], json!(true), "{opened}");
+}
+
 #[test]
 fn a_scripted_page_reaches_nothing_by_any_route() {
     let _g = serial();
@@ -211,7 +219,7 @@ fn a_scripted_page_reaches_nothing_by_any_route() {
         .replace("__UPORT__", &udp.local_addr().unwrap().port().to_string())
         .replace("__PORT__", &tcp.local_addr().unwrap().port().to_string());
     let mut h = Helper::spawn();
-    let opened = h.open_with(&page, 200, 200, SCENE_CSP, json!({}));
+    let opened = h.open_with(&page, 200, 200, SCENE_CSP, json!({"seal": true}));
     assert_eq!(opened["ok"], json!(true), "open failed: {opened}");
 
     let probe = h.evaluate("JSON.stringify({tried: window.__tried, rtcMain: window.__rtcMain, rtcFrame: window.__rtcFrame})");

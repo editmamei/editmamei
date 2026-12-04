@@ -12,6 +12,8 @@ mod proto;
 #[cfg(any(windows, target_os = "macos"))]
 mod record;
 
+#[cfg(target_os = "macos")]
+mod encode_mac;
 #[cfg(windows)]
 mod encode_win;
 #[cfg(windows)]
@@ -52,6 +54,8 @@ mod app {
 
     /// Where a command's answer goes: called once, on the main thread.
     pub type Done = Box<dyn FnOnce(Result<Value, String>)>;
+    /// Where one recorded frame goes: (width, height, RGB bytes, top row first). Called once, on the main thread.
+    pub type FrameDone = Box<dyn FnOnce(Result<(u32, u32, Vec<u8>), String>)>;
     /// The answer to `open`, shared so a failure to start can still be reported.
     pub type Loaded = Rc<RefCell<Option<Done>>>;
 
@@ -64,6 +68,17 @@ mod app {
         /// A DevTools call (Windows only).
         fn cdp(&self, _method: &str, _params: &str, done: Done) {
             done(Err("cdp is not available on this platform".into()));
+        }
+        /// One opaque frame for `record`. By default a DevTools screenshot (JPEG at `quality`), decoded.
+        fn frame(&self, quality: u8, done: FrameDone) {
+            let params =
+                json!({"format": "jpeg", "quality": quality, "captureBeyondViewport": false})
+                    .to_string();
+            self.cdp(
+                "Page.captureScreenshot",
+                &params,
+                Box::new(move |res| done(res.and_then(|shot| crate::record::jpeg_frame(&shot)))),
+            );
         }
     }
 
@@ -320,9 +335,6 @@ mod app {
                     s.cdp(method, &params, Box::new(move |r| finish(&id, r)));
                 }
                 "record" => {
-                    if !cfg!(windows) {
-                        return reject(&id, "record is not available on macOS yet");
-                    }
                     let (Some(s), Some(c)) = (&session, &content) else { return reject(&id, "not open") };
                     let mut r = match super::record::parse(&req) {
                         Ok(r) => r,
@@ -345,6 +357,10 @@ mod app {
                     };
                     arm(&id, super::record::timeout_ms(&req));
                     super::join::run(j, Box::new(move |res| finish(&id, res)));
+                }
+                "sealed" => {
+                    // Asked before a page that runs scripts is sent: can this system keep it off the network?
+                    send(&json!({"id": id, "ok": true, "result": {"sealed": platform::can_seal()}}));
                 }
                 "blocked" => {
                     let Some(c) = &content else { return reject(&id, "not open") };

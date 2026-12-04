@@ -4,24 +4,34 @@
 //!
 //! What keeps the page off the network: the policy (as a response header and again as a `<meta>` in the document), a
 //! navigation handler that allows only the page itself, no new windows, no downloads, and a handler that answers only
-//! the document and the assets it was given. There is no request interception for http(s) on this platform, so the policy
-//! is the network guard; the Windows backend also refuses at the request level.
+//! the document and the assets it was given. There is no request interception for http(s) on this platform, so below the
+//! policy the page is also sealed (`seal`): every request goes to a proxy that answers nothing (macOS 14 and later), DNS
+//! prefetch is off, and WebRTC (which resolves host names outside the request path) is turned off and removed from every
+//! frame. `open` answers `sealed: true` only when the proxy took; a caller that runs untrusted scripts must require it.
 //!
 //! The window is never shown. By default it is created off screen (WKWebView paints only inside a window) and the
 //! application never appears in the Dock or takes focus.
 
-use crate::app::{Done, Loaded, Session};
+use crate::app::{Done, FrameDone, Loaded, Session};
 use crate::proto::{self, Content, Open, Route};
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::MainThreadMarker;
+use objc2::runtime::{AnyObject, NSObjectProtocol};
+use objc2::{msg_send, sel, MainThreadMarker};
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
-use objc2_foundation::{NSData, NSDictionary, NSError, NSNumber, NSString};
-use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{
+    kCGColorSpaceSRGB, CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo,
+    CGInterpolationQuality,
+};
+use objc2_foundation::{
+    ns_string, NSArray, NSData, NSDictionary, NSError, NSNumber, NSObjectNSKeyValueCoding, NSString,
+};
+use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration, WKWebsiteDataStore};
 use serde_json::{json, Value};
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::ffi::{c_char, c_int, c_void};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use tao::dpi::{LogicalSize, PhysicalPosition};
@@ -34,6 +44,95 @@ use wry::{NewWindowResponse, PageLoadEvent, WebView, WebViewBuilder, WebViewExtM
 pub const BACKEND: &str = "wkwebview";
 
 const SCHEME: &str = "emrender";
+
+/// Points every request of the page's data store at a proxy that answers nothing (127.0.0.1:9), so a request the policy
+/// missed goes nowhere and its host name is never resolved here. Network.framework's proxy configuration exists from
+/// macOS 14; it is looked up at run time so the helper still starts on older systems, where this answers false.
+fn dead_proxy(store: &WKWebsiteDataStore) -> bool {
+    extern "C" {
+        fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+    type CreateHost = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut AnyObject;
+    type HttpConnect = unsafe extern "C" fn(*mut AnyObject, *mut AnyObject) -> *mut AnyObject;
+    // SAFETY: the setter is checked before KVC uses it (an unknown key would throw); the two functions are Network.framework's
+    // own, with their documented C signatures, and each returns a +1 object that `Retained` takes over.
+    unsafe {
+        if !store.respondsToSelector(sel!(setProxyConfigurations:)) {
+            return false;
+        }
+        const RTLD_LAZY: c_int = 1;
+        let lib = dlopen(
+            c"/System/Library/Frameworks/Network.framework/Network".as_ptr(),
+            RTLD_LAZY,
+        );
+        if lib.is_null() {
+            return false;
+        }
+        let (host, connect) = (
+            dlsym(lib, c"nw_endpoint_create_host".as_ptr()),
+            dlsym(lib, c"nw_proxy_config_create_http_connect".as_ptr()),
+        );
+        if host.is_null() || connect.is_null() {
+            return false;
+        }
+        let host = std::mem::transmute::<*mut c_void, CreateHost>(host);
+        let connect = std::mem::transmute::<*mut c_void, HttpConnect>(connect);
+        let Some(endpoint) = Retained::from_raw(host(c"127.0.0.1".as_ptr(), c"9".as_ptr())) else {
+            return false;
+        };
+        let Some(proxy) = Retained::from_raw(connect(
+            Retained::as_ptr(&endpoint).cast_mut(),
+            std::ptr::null_mut(),
+        )) else {
+            return false;
+        };
+        let list = NSArray::from_retained_slice(&[proxy]);
+        store.setValue_forKey(Some(&list), ns_string!("proxyConfigurations"));
+        store
+            .valueForKey(ns_string!("proxyConfigurations"))
+            .is_some()
+    }
+}
+
+/// Whether pages can be sealed on this system: the proxy setting and Network.framework's proxy configuration exist (macOS
+/// 14 and later). Answered without a page.
+pub fn can_seal() -> bool {
+    extern "C" {
+        fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+    // SAFETY: a class query and symbol lookups; nothing is called.
+    unsafe {
+        let store = objc2::runtime::AnyClass::get(c"WKWebsiteDataStore");
+        let setter = store.is_some_and(|c| c.responds_to(sel!(setProxyConfigurations:)));
+        let lib = dlopen(
+            c"/System/Library/Frameworks/Network.framework/Network".as_ptr(),
+            1,
+        );
+        setter
+            && !lib.is_null()
+            && !dlsym(lib, c"nw_endpoint_create_host".as_ptr()).is_null()
+            && !dlsym(lib, c"nw_proxy_config_create_http_connect".as_ptr()).is_null()
+    }
+}
+
+/// Turns off WebRTC and DNS prefetch where this WebKit has the switch, then installs the dead proxy. True when the proxy
+/// took. Runs before the page is loaded.
+fn seal(webview: &WebView) -> bool {
+    // SAFETY: main-thread calls on the live web view's own configuration; each private setter is called only if present.
+    unsafe {
+        let config = webview.webview().configuration();
+        let prefs = config.preferences();
+        if prefs.respondsToSelector(sel!(_setPeerConnectionEnabled:)) {
+            let _: () = msg_send![&*prefs, _setPeerConnectionEnabled: false];
+        }
+        if prefs.respondsToSelector(sel!(_setDNSPrefetchingEnabled:)) {
+            let _: () = msg_send![&*prefs, _setDNSPrefetchingEnabled: false];
+        }
+        dead_proxy(&config.websiteDataStore())
+    }
+}
 
 /// No Dock icon, no menu bar, no focus stolen: this process only renders.
 pub fn configure(event_loop: &mut EventLoop<String>) {
@@ -53,6 +152,7 @@ struct MacSession {
     _window: Window,
     webview: Rc<WebView>,
     width: f64,
+    height: f64,
     scale: f64,
 }
 
@@ -92,6 +192,83 @@ fn png_of(image: &NSImage) -> Result<Vec<u8>, String> {
             .representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
             .ok_or("the snapshot could not be encoded")?;
         Ok(png.to_vec())
+    }
+}
+
+/// The snapshot drawn once into an sRGB bitmap of exactly `w` x `h` pixels over white: RGB bytes, top row first. No file
+/// format in between, so a frame costs one draw and one copy.
+fn rgb_of(image: &NSImage, w: usize, h: usize) -> Result<Vec<u8>, String> {
+    if w == 0 || h == 0 {
+        return Err("the frame has no size".into());
+    }
+    let mut rgba = vec![0u8; w * h * 4];
+    // SAFETY: the bitmap context draws into `rgba`, which outlives it (dropped before the buffer is read) and has exactly
+    // `h` rows of `w * 4` bytes.
+    unsafe {
+        let cg = image
+            .CGImageForProposedRect_context_hints(std::ptr::null_mut(), None, None)
+            .ok_or("the snapshot could not be read")?;
+        let space =
+            CGColorSpace::with_name(Some(kCGColorSpaceSRGB)).ok_or("no sRGB color space")?;
+        let ctx = CGBitmapContextCreate(
+            rgba.as_mut_ptr().cast(),
+            w,
+            h,
+            8,
+            w * 4,
+            Some(&space),
+            CGImageAlphaInfo::PremultipliedLast.0,
+        )
+        .ok_or("the frame buffer could not be made")?;
+        let all = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w as f64, h as f64));
+        // A video frame is opaque: what the page leaves transparent is white, as in a browser.
+        CGContext::set_rgb_fill_color(Some(&ctx), 1.0, 1.0, 1.0, 1.0);
+        CGContext::fill_rect(Some(&ctx), all);
+        CGContext::set_interpolation_quality(Some(&ctx), CGInterpolationQuality::High);
+        CGContext::draw_image(Some(&ctx), all, Some(&cg));
+        drop(ctx);
+    }
+    Ok(rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect())
+}
+
+/// Where a snapshot goes: the image is live only for the call.
+type Shot = Box<dyn FnOnce(Result<&NSImage, String>)>;
+
+impl MacSession {
+    /// A snapshot of the page at `width * scale` pixels wide, handed to `then` on the main thread.
+    fn snapshot(&self, then: Shot) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return then(Err("not on the main thread".into()));
+        };
+        let slot = Rc::new(RefCell::new(Some(then)));
+        let view = self.webview.webview();
+        // The snapshot has `backing` pixels to the point; ask for exactly width x scale pixels.
+        let backing = self.webview.ns_window().backingScaleFactor().max(1.0);
+        // SAFETY: configuration objects are created and used on the main thread.
+        let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+        unsafe {
+            config.setSnapshotWidth(Some(&NSNumber::new_f64(self.width * self.scale / backing)));
+            config.setAfterScreenUpdates(true);
+        }
+        let handler = RcBlock::new(move |image: *mut NSImage, err: *mut NSError| {
+            let Some(then) = slot.borrow_mut().take() else {
+                return;
+            };
+            if image.is_null() {
+                return then(Err(format!("capture failed: {}", error_text(err))));
+            }
+            // SAFETY: a non-null image is live for the duration of the handler.
+            then(Ok(unsafe { &*image }));
+        });
+        // SAFETY: as above; WebKit retains the block until it runs.
+        unsafe {
+            view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &handler);
+        }
     }
 }
 
@@ -137,37 +314,24 @@ impl Session for MacSession {
     }
 
     fn capture(&self, done: Done) {
-        let Some(mtm) = MainThreadMarker::new() else {
-            return done(Err("not on the main thread".into()));
-        };
-        let slot = once(done);
-        let slot2 = slot.clone();
-        let view = self.webview.webview();
-        // The snapshot has `backing` pixels to the point; ask for exactly width x scale pixels.
-        let backing = self.webview.ns_window().backingScaleFactor().max(1.0);
-        // SAFETY: configuration objects are created and used on the main thread.
-        let config = unsafe { WKSnapshotConfiguration::new(mtm) };
-        unsafe {
-            config.setSnapshotWidth(Some(&NSNumber::new_f64(self.width * self.scale / backing)));
-            config.setAfterScreenUpdates(true);
-        }
-        let handler = RcBlock::new(move |image: *mut NSImage, err: *mut NSError| {
-            let Some(done) = take(&slot2) else { return };
-            if image.is_null() {
-                return done(Err(format!("capture failed: {}", error_text(err))));
-            }
-            // SAFETY: a non-null image is live for the duration of the handler.
-            let image: &NSImage = unsafe { &*image };
-            done(png_of(image).and_then(|png| {
+        self.snapshot(Box::new(move |shot| {
+            done(shot.and_then(png_of).and_then(|png| {
                 use base64::Engine;
                 let (w, h) = proto::png_size(&png).ok_or("the capture was not a PNG")?;
                 Ok(json!({"png": base64::engine::general_purpose::STANDARD.encode(&png), "width": w, "height": h}))
-            }));
-        });
-        // SAFETY: as above.
-        unsafe {
-            view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &handler);
-        }
+            }))
+        }));
+    }
+
+    fn frame(&self, _quality: u8, done: FrameDone) {
+        let w = (self.width * self.scale).round() as usize;
+        let h = (self.height * self.scale).round() as usize;
+        self.snapshot(Box::new(move |shot| {
+            done(
+                shot.and_then(|image| rgb_of(image, w, h))
+                    .map(|rgb| (w as u32, h as u32, rgb)),
+            )
+        }));
     }
 }
 
@@ -249,12 +413,13 @@ pub fn open(
     let nav_origin = format!("{origin}/");
     let load_started = loaded.clone();
     let built_ms = started.elapsed().as_millis() as u64;
+    let sealed = Rc::new(Cell::new(false));
+    let sealed_at_load = sealed.clone();
     let webview = WebViewBuilder::new()
         .with_transparent(true)
         .with_incognito(true)
         .with_devtools(false)
         .with_initialization_script(proto::POLICY_REPORTER_JS)
-        // WebRTC sends to an address it is given, outside the page's policy: the page has none, in any frame.
         .with_initialization_script_for_main_only(proto::NO_RTC_JS, false)
         .with_ipc_handler(move |req| report.lock().unwrap().record_violation(req.body()))
         .with_custom_protocol(SCHEME.to_string(), move |_id, request| {
@@ -267,18 +432,26 @@ pub fn open(
             if matches!(event, PageLoadEvent::Finished) {
                 fire(
                     &load_started,
-                    Ok(json!({"buildMs": built_ms, "profile": Value::Null})),
+                    Ok(json!({"buildMs": built_ms, "profile": Value::Null, "sealed": sealed_at_load.get()})),
                 );
             }
         })
-        .with_url(format!("{origin}/"))
         .build(&window)
+        .map_err(|e| e.to_string())?;
+    // Sealed before anything loads: the page is loaded only after, and not at all if it had to be sealed and could not be.
+    sealed.set(seal(&webview));
+    if o.seal && !sealed.get() {
+        return Err("the page could not be sealed off the network on this macOS".into());
+    }
+    webview
+        .load_url(&format!("{origin}/"))
         .map_err(|e| e.to_string())?;
 
     Ok(Box::new(MacSession {
         _window: window,
         webview: Rc::new(webview),
         width: o.width,
+        height: o.height,
         scale: o.scale,
     }))
 }

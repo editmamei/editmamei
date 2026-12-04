@@ -3,6 +3,7 @@
 
 #[cfg(windows)]
 pub mod mf;
+pub mod mp4;
 
 use base64::Engine;
 use serde_json::{json, Value};
