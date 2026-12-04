@@ -16,7 +16,7 @@ use tauri::{AppHandle, Manager, State, Url};
 
 use crate::ai::{AiState, client, keychain, pick, truncate, validate_key};
 use crate::error::AppError;
-use crate::util::{KEY_SERVICE, is_loopback_host};
+use crate::util::is_loopback_host;
 
 const KIND: &str = "openai-compatible";
 const STORE_FILE: &str = "providers.json";
@@ -213,11 +213,6 @@ pub fn key_account(id: &str, base_url: &str) -> String {
     format!("provider:{id}:{base_url}")
 }
 
-fn entry(id: &str, base_url: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEY_SERVICE, &key_account(id, base_url))
-        .map_err(|_| "The system keychain is not available.".to_string())
-}
-
 /// Whether this is the Editmamei AI address (exact scheme, host and path after normalizing), whose key is a file.
 pub fn is_editmamei_ai(base_url: &str) -> bool {
     normalize_base(base_url).is_ok_and(|b| b == EDITMAMEI_AI_BASE)
@@ -288,10 +283,10 @@ async fn read_key(app: &AppHandle, p: &Provider) -> Result<Option<String>, Strin
         return Ok(file_key_read(&path));
     }
     let (id, base) = (p.id.clone(), p.base_url.clone());
-    keychain(move || match entry(&id, &base)?.get_password() {
-        Ok(k) => Ok(Some(k)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err("The key could not be read from the system keychain.".to_string()),
+    keychain(move || {
+        crate::keystore::store()
+            .read(&key_account(&id, &base))
+            .map_err(|_| "The key could not be read from the system keychain.".to_string())
     })
     .await
 }
@@ -301,9 +296,10 @@ async fn delete_key(app: &AppHandle, id: &str, base_url: &str) -> Result<(), Str
         return file_key_clear(&key_file_path(app)?);
     }
     let (id, base) = (id.to_string(), base_url.to_string());
-    keychain(move || match entry(&id, &base)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err("The key could not be removed from the system keychain.".into()),
+    keychain(move || {
+        crate::keystore::store()
+            .delete(&key_account(&id, &base))
+            .map_err(|_| "The key could not be removed from the system keychain.".to_string())
     })
     .await
 }
@@ -725,8 +721,8 @@ pub async fn provider_key_set(app: AppHandle, id: String, key: String) -> Result
         return file_key_write(&path, &key).map_err(AppError::from);
     }
     keychain(move || {
-        entry(&p.id, &p.base_url)?
-            .set_password(&key)
+        crate::keystore::store()
+            .write(&key_account(&p.id, &p.base_url), &key)
             .map_err(|_| "The key could not be saved to the system keychain.".to_string())
     })
     .await
@@ -749,14 +745,10 @@ pub async fn provider_key_is_set(app: AppHandle, id: String) -> bool {
     if is_editmamei_ai(&p.base_url) {
         return key_file_path(&app).is_ok_and(|path| file_key_read(&path).is_some());
     }
-    // An attribute lookup: it answers whether the credential exists without handing its secret to this code.
-    keychain(move || {
-        entry(&p.id, &p.base_url)
-            .and_then(|e| e.inner.get_attributes().map_err(|_| String::new()))
-            .map(|_| ())
-    })
-    .await
-    .is_ok()
+    // From the saved-key list when it knows; the keychain is opened only for a key it has not seen.
+    keychain(move || Ok(crate::keystore::store().is_set(&key_account(&p.id, &p.base_url))))
+        .await
+        .unwrap_or(false)
 }
 
 /// The model ids a provider lists at `GET {base}/models`.

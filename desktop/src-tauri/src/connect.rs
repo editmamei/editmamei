@@ -30,7 +30,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, State, Url};
 
 use crate::error::AppError;
-use crate::util::{KEY_SERVICE, is_loopback_host, now_secs};
+use crate::util::{is_loopback_host, now_secs};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -179,32 +179,27 @@ impl KeyringStore {
         };
         Self { account }
     }
-
-    fn entry(&self) -> Result<keyring::Entry, String> {
-        keyring::Entry::new(KEY_SERVICE, &self.account)
-            .map_err(|_| "The system keychain is not available.".to_string())
-    }
 }
 
 impl Store for KeyringStore {
     fn load(&self) -> Result<Option<Stored>, String> {
-        match self.entry()?.get_password() {
-            Ok(json) => Ok(serde_json::from_str(&json).ok()),
-            Err(keyring::Error::NoEntry) => Ok(None),
+        // Read from the keychain once per run, then from memory.
+        match crate::keystore::store().read(&self.account) {
+            Ok(Some(json)) => Ok(serde_json::from_str(&json).ok()),
+            Ok(None) => Ok(None),
             Err(_) => Err("The system keychain could not be read.".into()),
         }
     }
     fn save(&self, value: &Stored) -> Result<(), String> {
         let json = serde_json::to_string(value).map_err(|_| "Could not encode the sign-in.")?;
-        self.entry()?
-            .set_password(&json)
+        crate::keystore::store()
+            .write(&self.account, &json)
             .map_err(|_| "The sign-in could not be saved to the system keychain.".to_string())
     }
     fn delete(&self) -> Result<(), String> {
-        match self.entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err("The sign-in could not be removed from the system keychain.".into()),
-        }
+        crate::keystore::store()
+            .delete(&self.account)
+            .map_err(|_| "The sign-in could not be removed from the system keychain.".to_string())
     }
 }
 

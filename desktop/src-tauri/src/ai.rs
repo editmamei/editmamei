@@ -17,7 +17,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, State, Url};
 
 use crate::error::AppError;
-use crate::util::{KEY_SERVICE, is_loopback_host};
+use crate::util::is_loopback_host;
 
 const KEY_ACCOUNT: &str = "anthropic";
 const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
@@ -330,11 +330,6 @@ pub fn validate_key(raw: &str) -> Result<String, String> {
     Ok(key.to_string())
 }
 
-fn entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEY_SERVICE, KEY_ACCOUNT)
-        .map_err(|_| "The system keychain is not available.".to_string())
-}
-
 /// Keychain calls can block (a locked or slow store), so they run off the async runtime's threads.
 pub(crate) async fn keychain<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
@@ -348,8 +343,8 @@ pub(crate) async fn keychain<T: Send + 'static>(
 pub async fn anthropic_key_set(key: String) -> Result<(), AppError> {
     let key = validate_key(&key)?;
     keychain(move || {
-        entry()?
-            .set_password(&key)
+        crate::keystore::store()
+            .write(KEY_ACCOUNT, &key)
             .map_err(|_| "The key could not be saved to the system keychain.".to_string())
     })
     .await
@@ -358,9 +353,10 @@ pub async fn anthropic_key_set(key: String) -> Result<(), AppError> {
 
 #[tauri::command]
 pub async fn anthropic_key_clear() -> Result<(), AppError> {
-    keychain(|| match entry()?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err("The key could not be removed from the system keychain.".into()),
+    keychain(|| {
+        crate::keystore::store()
+            .delete(KEY_ACCOUNT)
+            .map_err(|_| "The key could not be removed from the system keychain.".to_string())
     })
     .await
     .map_err(AppError::from)
@@ -368,14 +364,10 @@ pub async fn anthropic_key_clear() -> Result<(), AppError> {
 
 #[tauri::command]
 pub async fn anthropic_key_is_set() -> bool {
-    // An attribute lookup: it answers whether the credential exists without handing its secret to this code.
-    keychain(|| {
-        entry()
-            .and_then(|e| e.inner.get_attributes().map_err(|_| String::new()))
-            .map(|_| ())
-    })
-    .await
-    .is_ok()
+    // From the saved-key list when it knows; the keychain is opened only for a key it has not seen.
+    keychain(|| Ok(crate::keystore::store().is_set(KEY_ACCOUNT)))
+        .await
+        .unwrap_or(false)
 }
 
 pub struct HttpRequest {
@@ -484,9 +476,11 @@ pub async fn anthropic_chat(
     body: Value,
 ) -> Result<Value, AppError> {
     let key = keychain(|| {
-        entry()?
-            .get_password()
-            .map_err(|_| "No Anthropic API key is saved. Add one in Settings.".to_string())
+        crate::keystore::store()
+            .read(KEY_ACCOUNT)
+            .ok()
+            .flatten()
+            .ok_or_else(|| "No Anthropic API key is saved. Add one in Settings.".to_string())
     })
     .await?;
     let (handle, reg) = AbortHandle::new_pair();

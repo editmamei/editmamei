@@ -9,6 +9,7 @@ mod error;
 mod files;
 mod fonts;
 mod gate;
+mod keystore;
 mod mindsets;
 mod providers;
 mod telemetry;
@@ -45,6 +46,10 @@ fn main() {
         .manage(connect::ConnectState::default())
         .manage(telemetry::Telemetry::default())
         .setup(|app| {
+            // The saved-key list, so "key saved" is shown without opening the keychain.
+            if let Ok(dir) = app.path().app_config_dir() {
+                keystore::init(dir.join("keys-index.json"));
+            }
             // The main window starts hidden (tauri.conf.json).
             show_main(app.handle());
             telemetry::start(app.handle());
