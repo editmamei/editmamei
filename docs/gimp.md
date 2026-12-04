@@ -117,7 +117,8 @@ metadata (including any GPS location); only `gimp_export` removes it.
 
 - **Documents:** open (most formats GIMP can load: JPEG, PNG, TIFF, WebP, HEIC/HEIF, XCF, and more),
   create a blank one, close, save as `.xcf` (live, re-editable), export flattened to
-  jpg/jpeg/png/webp/tif/tiff (a PNG or WebP can keep its transparency with `keep_alpha`), or export
+  jpg/jpeg/png/webp/tif/tiff or a one-page `.pdf` for print (sRGB, or gray) (a PNG or WebP can keep its
+  transparency with `keep_alpha`; `ppi` sets the print size without resampling), or export
   a layered `.psd` for finishing in Photoshop (masks, opacity, blend modes and groups kept; filters
   baked into each layer; a group with its own filter merged into one layer; text written as
   pixels). Photoshop blends partly transparent layers and blend modes in gamma space, so those can

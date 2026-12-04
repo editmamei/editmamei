@@ -3086,7 +3086,7 @@ def _export_stripped(dup, path, options=None, color_profile='srgb', embed_srgb=F
     metadata-stripping properties to set AT ALL, while `export`'s own catch-all branch for an
     unrecognised extension did the exact same bare, unstripped save).
 
-    Refuses any extension outside jpg/jpeg/png/webp/tif/tiff outright (`invalid_argument`) --
+    Refuses any extension outside jpg/jpeg/png/webp/tif/tiff/pdf outright (`invalid_argument`) --
     there is no metadata-safe fallback for a format this bridge doesn't know the export
     procedure's properties for, so silently falling back to an unstripped save is not an option.
 
@@ -3108,20 +3108,33 @@ def _export_stripped(dup, path, options=None, color_profile='srgb', embed_srgb=F
     3.2.6), so it is always set explicitly: left alone, a Display P3 photo is written untagged and
     its colors read as sRGB, visibly duller. `embed_srgb` writes the sRGB profile even though it is
     the built-in one (an export that asked for `color_profile` 'srgb' by name gets a tagged file).
+    PDF: one page from `dup`, its size the pixels at the image's resolution. file-pdf-export has no
+    metadata, quality or profile options (verified live, GIMP 3.2), so the page is converted to
+    sRGB (gray stays gray) and written untagged (`lib.export_color_target`); cairo writes no EXIF.
     Returns the written profile, as results report it."""
     options = options or {}
     ext = os.path.splitext(path)[1].lower()
     fmt = lib.EXPORT_FORMATS.get(ext)
     if fmt is None:
         raise ValueError(
-            'export path must end in .jpg, .jpeg, .png, .webp, .tif, or .tiff (got %r)' % ext
+            'export path must end in .jpg, .jpeg, .png, .webp, .tif, .tiff, or .pdf (got %r)' % ext
         )
+    color_profile = lib.export_color_target(fmt, color_profile)
     converted_from = _apply_color_profile(dup, color_profile)
     _export_precision(dup, options if fmt in ('png', 'tiff') else {})
     try:
         dup.set_metadata(Gimp.Metadata.new())
     except Exception:
         pass
+    if fmt == 'pdf':
+        proc = Gimp.get_pdb().lookup_procedure('file-pdf-export')
+        cfg = proc.create_config()
+        cfg.set_property('image', dup)
+        cfg.set_property('file', Gio.File.new_for_path(path))
+        cfg.set_property('vectorize', False)
+        cfg.set_property('layers-as-pages', False)
+        _run_export(proc, cfg, path)
+        return _written_profile(dup, False, converted_from)
 
     pdb = Gimp.get_pdb()
     proc_name = {
@@ -3264,6 +3277,9 @@ def _export_layered(img, path, options):
             group.merge()
         converted_from = _apply_color_profile(dup, options.get('color_profile', 'keep'))
         _export_precision(dup, options)
+        ppi = lib.validate_ppi(options)
+        if ppi is not None:
+            dup.set_resolution(ppi, ppi)
         try:
             dup.set_metadata(Gimp.Metadata.new())
         except Exception:
@@ -3304,7 +3320,10 @@ def op_export(args):
     else exports a flattened copy via `_export_stripped` (metadata stripped; jpeg quality 1-100
     default 90; png compression 0-9 default 3 -- GIMP's own default of 9 measured far slower for
     negligible size gain; webp quality 0-100 default 90 + lossless; tiff compression, default
-    'none'; png/tiff bit_depth 8 or 16, default 8).
+    'none'; png/tiff bit_depth 8 or 16, default 8; pdf one sRGB page).
+
+    `ppi` sets the print resolution written into the file (pixels unchanged), so a 10800 x 7200
+    poster at 300 ppi opens as 36 x 24 in; a PDF page takes its size from it.
 
     `keep_alpha` (png / webp only) merges the visible layers onto a transparent canvas instead of
     flattening onto the background color, so the file keeps its transparency.
@@ -3323,6 +3342,14 @@ def op_export(args):
         raise ValueError("color_profile 'adobe-rgb' needs an RGB image; this one is grayscale")
     if path.lower().endswith('.xcf') and color_profile != 'keep':
         raise ValueError(".xcf saves the working document as it is; color_profile must be 'keep'")
+    ppi = lib.validate_ppi(args)
+    if ppi is not None and path.lower().endswith('.xcf'):
+        raise ValueError('.xcf saves the working document as it is; ppi is for exports')
+    if ppi is not None and path.lower().endswith('.webp'):
+        raise ValueError('ppi: a .webp stores no print resolution; use .jpg, .png, .tif, .pdf or .psd')
+    fmt = lib.EXPORT_FORMATS.get(os.path.splitext(path)[1].lower())
+    if fmt is not None:
+        lib.export_color_target(fmt, color_profile)  # refuses an impossible pdf profile before the render
     if path.lower().endswith('.xcf'):
         # file_save reports a failed write by returning False, not by raising (verified live).
         if not Gimp.file_save(Gimp.RunMode.NONINTERACTIVE, img, Gio.File.new_for_path(path), None):
@@ -3333,7 +3360,10 @@ def op_export(args):
             )
     elif os.path.splitext(path)[1].lower() in lib.LAYERED_EXPORT_FORMATS:
         report = _export_layered(img, path, dict(args, color_profile=color_profile))
-        return dict({'path': path, 'bytes': os.path.getsize(path)}, **report)
+        out = dict({'path': path, 'bytes': os.path.getsize(path)}, **report)
+        if ppi is not None:
+            out['ppi'] = ppi
+        return out
     else:
         if keep_alpha:
             dup, _flat = _baked_flat(img, keep_alpha=True)
@@ -3343,10 +3373,17 @@ def op_export(args):
         try:
             if not keep_alpha:
                 clipping = _clipped_pixels(_flat)
+            if ppi is not None:
+                dup.set_resolution(ppi, ppi)
+            width, height = dup.get_width(), dup.get_height()
             written = _export_stripped(dup, path, args, color_profile, color_profile == 'srgb')
         finally:
             dup.delete()
         out = {'path': path, 'bytes': os.path.getsize(path), 'color_profile': written}
+        if ppi is not None:
+            out['ppi'] = ppi
+            out['print_width_in'] = round(width / ppi, 2)
+            out['print_height_in'] = round(height / ppi, 2)
         if clipping is not None:
             out['clipping'] = clipping
         return out

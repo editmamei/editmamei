@@ -210,6 +210,15 @@ const exportJpegSchema: JsonSchemaObject = {
       description: 'Convert to sRGB before export. Default true.',
       default: true,
     },
+    ppi: {
+      type: 'number',
+      description:
+        'Print resolution written into the file, in pixels per inch. Pixels are unchanged; this sets the ' +
+        'printed size (pixels / ppi), e.g. 10800 x 7200 px at 300 ppi prints 36 x 24 in. Omit to keep the ' +
+        "document's own resolution.",
+      minimum: 1,
+      maximum: 10000,
+    },
   },
   required: ['output_path'],
 };
@@ -248,15 +257,68 @@ const exportPngSchema: JsonSchemaObject = {
       minimum: 0,
       maximum: 9,
     },
+    ppi: {
+      type: 'number',
+      description:
+        'Print resolution written into the file, in pixels per inch. Pixels are unchanged; this sets the ' +
+        'printed size (pixels / ppi), e.g. 10800 x 7200 px at 300 ppi prints 36 x 24 in. Omit to keep the ' +
+        "document's own resolution.",
+      minimum: 1,
+      maximum: 10000,
+    },
   },
   required: ['output_path'],
 };
 
-const EXPORT_FORMATS = ['jpeg', 'png'] as const;
+const exportPdfSchema: JsonSchemaObject = {
+  type: 'object',
+  properties: {
+    output_path: {
+      type: 'string',
+      description: 'Absolute output path including filename, ending in .pdf.',
+    },
+    overwrite: {
+      type: 'boolean',
+      description:
+        'Replace an existing file at output_path that this session did not write. Default false: such a ' +
+        'save is refused, so an original is never replaced by accident. Set true only when the user asked ' +
+        'to replace that file. A file this session already wrote can be saved over without it.',
+      default: false,
+    },
+    quality: {
+      type: 'integer',
+      description:
+        'Image quality 0-100 for the JPEG-compressed picture inside the PDF. Default 95. Mapped to ' +
+        "Photoshop's 0-12 scale.",
+      default: 95,
+      minimum: 0,
+      maximum: 100,
+    },
+    long_edge_px: {
+      type: 'integer',
+      description:
+        'Resize so the longest edge equals this value. Omit for full resolution. Downscale only.',
+      minimum: 64,
+      maximum: 30000,
+    },
+    ppi: {
+      type: 'number',
+      description:
+        'Print resolution written into the file, in pixels per inch. Pixels are unchanged; this sets the ' +
+        'printed size (pixels / ppi), e.g. 10800 x 7200 px at 300 ppi prints 36 x 24 in. Omit to keep the ' +
+        "document's own resolution.",
+      minimum: 1,
+      maximum: 10000,
+    },
+  },
+  required: ['output_path'],
+};
+
+const EXPORT_FORMATS = ['jpeg', 'png', 'pdf'] as const;
 
 // Consolidated input schema for ps_export (Phase 1, 2026-06-20).
-// Merges the JPEG + PNG schemas (shared output_path / long_edge_px collide
-// identically); the handler re-validates against the exact per-format schema.
+// Merges the JPEG, PNG and PDF schemas; the handler re-validates against the exact
+// per-format schema, which is where each format's own quality default applies.
 const exportInputSchema: JsonSchemaObject = {
   type: 'object',
   properties: {
@@ -264,12 +326,27 @@ const exportInputSchema: JsonSchemaObject = {
       type: 'string',
       enum: [...EXPORT_FORMATS],
       description:
-        'Output image format. jpeg: quality 0-100, optional convert_to_srgb + embed_color_profile. ' +
+        'Output format. jpeg: quality 0-100, optional convert_to_srgb + embed_color_profile. ' +
         'png: transparent_background (alpha) or flattened-on-white, compression 0-9. ' +
-        'Both take output_path (required) and optional long_edge_px (downscale only).',
+        'pdf: one flattened page for print, quality 0-100, color profile embedded; the page size is the ' +
+        'pixels at ppi. All take output_path (required), optional long_edge_px (downscale only) and ppi.',
     },
     ...exportJpegSchema.properties,
     ...exportPngSchema.properties,
+    ...exportPdfSchema.properties,
+    output_path: {
+      type: 'string',
+      description:
+        'Absolute output path including filename, ending in the format: .jpg, .png or .pdf.',
+    },
+    quality: {
+      type: 'integer',
+      description:
+        'jpeg and pdf: quality 0-100 (the Export As scale), mapped to the 0-12 Photoshop scale. ' +
+        'Default 90 for jpeg, 95 for pdf.',
+      minimum: 0,
+      maximum: 100,
+    },
   },
   required: ['format', 'output_path'],
 };
@@ -458,7 +535,7 @@ export function createDocumentTools(
       tool: {
         name: 'ps_export',
         description:
-          'Export the active document to a flattened image file — JPEG or PNG, chosen via `format`. Operates on a duplicate, so the working document is unchanged. Optionally downscales so the long edge equals long_edge_px. JPEG: quality 0-100 (Export As scale), optional sRGB convert + profile embed. PNG: transparent background (alpha preserved) or flattened onto white, compression 0-9.',
+          'Export the active document to a flattened file — JPEG, PNG or PDF, chosen via `format`. Operates on a duplicate, so the working document is unchanged. Optionally downscales so the long edge equals long_edge_px. ppi sets the print resolution without resampling (a 10800 x 7200 px poster at 300 ppi prints 36 x 24 in). JPEG: quality 0-100 (Export As scale), optional sRGB convert + profile embed. PNG: transparent background (alpha preserved) or flattened onto white, compression 0-9. PDF: one page for print, quality 0-100.',
         inputSchema: exportInputSchema,
         outputSchema: {
           type: 'object',
@@ -470,6 +547,9 @@ export function createDocumentTools(
             quality: { type: 'number' },
             quality_ps_scale: { type: 'number' },
             transparent: { type: 'boolean' },
+            ppi: { type: 'number' },
+            print_width_in: { type: 'number' },
+            print_height_in: { type: 'number' },
             context: { type: 'object' },
           },
           required: ['success'],
@@ -500,6 +580,8 @@ async function exportImage(
       return exportJpegPipeline(connection, snippetClient, rest);
     case 'png':
       return exportPngPipeline(connection, snippetClient, rest);
+    case 'pdf':
+      return exportPdfPipeline(connection, snippetClient, rest);
     default:
       return {
         content: [
@@ -1030,13 +1112,19 @@ async function exportJpegPipeline(
 
     const params: Record<string, unknown> = { outputPath, quality, embedProfile, convertSrgb };
     if (longEdgePx !== undefined) params.longEdgePx = longEdgePx;
+    if (args.ppi !== undefined) params.ppi = args.ppi;
     const script = await snippetClient.build('exportJpegPipeline', params);
     const result = (await runScript(connection, script)) as Record<string, unknown>;
 
     // Echo the 0-100 value the caller passed (consistent with the input scale);
     // expose the 0-12 value actually sent to Photoshop as quality_ps_scale so
     // both scales are legible and the caller never sees a silent 90→11 swap.
-    const structured = { ...result, quality: qualityPct, quality_ps_scale: quality };
+    const structured = {
+      ...result,
+      ...printSize(result, args.ppi as number | undefined),
+      quality: qualityPct,
+      quality_ps_scale: quality,
+    };
     recordOutputPath(outputPath);
 
     return {
@@ -1059,6 +1147,7 @@ async function exportPngPipeline(
   rawArgs: Record<string, unknown>
 ): Promise<ToolResult> {
   let outputPath: string | undefined;
+  let ppi: number | undefined;
   const res = await runSnippetTool({
     connection,
     snippetClient,
@@ -1078,10 +1167,61 @@ async function exportPngPipeline(
         compression: args.compression as number,
       };
       if (longEdgePx !== undefined) params.longEdgePx = longEdgePx;
+      if (args.ppi !== undefined) params.ppi = args.ppi;
+      ppi = args.ppi as number | undefined;
       return params;
     },
     successText: (result) => `PNG exported:\n${JSON.stringify(result, null, 2)}`,
   });
   if (!res.isError && outputPath !== undefined) recordOutputPath(outputPath);
+  if (!res.isError && typeof res.structuredContent === 'object' && res.structuredContent !== null) {
+    Object.assign(res.structuredContent, printSize(res.structuredContent, ppi));
+  }
   return res;
+}
+
+async function exportPdfPipeline(
+  connection: PhotoshopConnection,
+  snippetClient: SnippetClient,
+  rawArgs: Record<string, unknown>
+): Promise<ToolResult> {
+  try {
+    const args = validateArgs(exportPdfSchema, rawArgs);
+    const outputPath = checkOutputPath('output_path', args.output_path, {
+      extensions: ['.pdf'],
+      overwrite: args.overwrite === true,
+    });
+    const qualityPct = args.quality as number;
+    const jpegQuality = Math.round((qualityPct / 100) * 12);
+    const params: Record<string, unknown> = { outputPath, jpegQuality };
+    if (args.long_edge_px !== undefined) params.longEdgePx = args.long_edge_px;
+    if (args.ppi !== undefined) params.ppi = args.ppi;
+    const script = await snippetClient.build('exportPdfPipeline', params);
+    const result = (await runScript(connection, script)) as Record<string, unknown>;
+    const structured = { ...result, quality: qualityPct, quality_ps_scale: jpegQuality };
+    recordOutputPath(outputPath);
+    return {
+      content: [
+        { type: 'text' as const, text: `PDF exported:\n${JSON.stringify(structured, null, 2)}` },
+      ],
+      structuredContent: structured,
+    };
+  } catch (error) {
+    return toolErrorResult('Error exporting PDF', error);
+  }
+}
+
+/** The ppi asked for and the print size it gives, from the exported pixel size. Empty without a ppi. */
+function printSize(
+  result: Record<string, unknown>,
+  ppi: number | undefined
+): Record<string, number> {
+  const w = result.width_px;
+  const h = result.height_px;
+  if (ppi === undefined || typeof w !== 'number' || typeof h !== 'number') return {};
+  return {
+    ppi,
+    print_width_in: Math.round((w / ppi) * 100) / 100,
+    print_height_in: Math.round((h / ppi) * 100) / 100,
+  };
 }

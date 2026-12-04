@@ -25,7 +25,7 @@ One license covers two devices; switch a device with `editmamei deactivate` or f
 
 The Community edition covers the core editing surface most photographers need day to day:
 
-- **Documents:** create, open, save layered PSDs, export JPEG/PNG, close, crop, resize
+- **Documents:** create, open, save layered PSDs, export JPEG/PNG/PDF with a print resolution, close, crop, resize
 - **Layers:** create, duplicate, delete, rename, reorder, group, merge, flatten, stamp visible
 - **Layer properties:** opacity, blend mode, visibility, locking, rasterize
 - **Non-destructive adjustments:** Curves, Levels, Hue/Saturation, Brightness/Contrast as adjustment layers (an active selection becomes the new layer's mask automatically)
