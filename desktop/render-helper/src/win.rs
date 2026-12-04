@@ -241,6 +241,9 @@ pub fn open(
         .with_transparent(true)
         .with_devtools(false)
         .with_initialization_script(proto::POLICY_REPORTER_JS)
+        // WebRTC sends to an address it is given, outside the request interception, the host rules and the proxy: the
+        // page has none, in any frame.
+        .with_initialization_script_for_main_only(proto::NO_RTC_JS, false)
         .with_ipc_handler(move |req| report.lock().unwrap().record_violation(req.body()))
         .with_navigation_handler(move |url| url == nav_origin)
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)

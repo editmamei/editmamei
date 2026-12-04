@@ -254,6 +254,8 @@ pub fn open(
         .with_incognito(true)
         .with_devtools(false)
         .with_initialization_script(proto::POLICY_REPORTER_JS)
+        // WebRTC sends to an address it is given, outside the page's policy: the page has none, in any frame.
+        .with_initialization_script_for_main_only(proto::NO_RTC_JS, false)
         .with_ipc_handler(move |req| report.lock().unwrap().record_violation(req.body()))
         .with_custom_protocol(SCHEME.to_string(), move |_id, request| {
             respond(&served, request)

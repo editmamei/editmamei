@@ -118,6 +118,22 @@ impl Helper {
         self.call(json!({"op": "open", "document": document, "width": width, "height": height, "scale": scale, "origin": ORIGIN, "csp": CSP, "assets": assets, "timeoutMs": 60000}))
     }
 
+    /// `open` with the caller's own policy and any extra fields (e.g. `seal`).
+    pub fn open_with(
+        &mut self,
+        document: &str,
+        width: u32,
+        height: u32,
+        csp: &str,
+        extra: Value,
+    ) -> Value {
+        let mut req = json!({"op": "open", "document": document, "width": width, "height": height, "scale": 1.0, "origin": ORIGIN, "csp": csp, "assets": {}, "timeoutMs": 60000});
+        for (k, v) in extra.as_object().unwrap() {
+            req[k] = v.clone();
+        }
+        self.call(req)
+    }
+
     pub fn evaluate(&mut self, script: &str) -> Value {
         self.call(json!({"op": "evaluate", "script": script}))
     }
