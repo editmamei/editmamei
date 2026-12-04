@@ -133,6 +133,9 @@ describe('license wording', () => {
       'Unlocked: mindsets (your own editing styles) and layouts (compose a page or a post).'
     );
   });
+  it('names video when the video tool is there', () => {
+    expect(proUnlocked((t) => t === 'ps_make_video')).toBe('Unlocked: video (make a short video or a GIF).');
+  });
   it('formats a date for the viewer and leaves other text alone', () => {
     expect(formatDate('2026-11-30T10:00:00Z')).toBe(new Date('2026-11-30T10:00:00Z').toLocaleDateString());
     expect(formatDate('not a date')).toBe('not a date');

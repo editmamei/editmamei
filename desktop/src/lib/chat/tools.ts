@@ -24,6 +24,7 @@ export const FOCUSED_PS = [
   'ps_plan_edit',
   'ps_my_mindset',
   'ps_compose',
+  'ps_make_video',
   'ps_select_layer',
   'ps_delete_layer',
   'ps_crop_document',
@@ -136,7 +137,8 @@ export const PATH_ARGS = [
   'cl_lut_name',
   'map_path',
   'sky_file',
-  'preset'
+  'preset',
+  'files'
 ];
 
 /** The names a tool takes only to point at a file (its whole job): a tool whose schema has one always asks. */
@@ -251,6 +253,10 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
   // Without marks the whole page can arrive as one flat layer, and the cut description loses the sentence that says so.
   ps_compose: {
     note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer (text stays editable type); a photo goes in through slots as src="photo:<slot>".'
+  },
+  // The cut description loses the step that makes a scene work at all.
+  ps_make_video: {
+    note: 'Call op=guide first: it gives the page contract (html plus a script that sets window.seek(t)) and the motion kit. Preview before you render.'
   },
   // Image and layer ids are both small numbers, and a compose build reports a new image's id.
   gimp_add_adjustment: {

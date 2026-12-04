@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runTurn, type TurnDeps } from '../src/lib/chat/loop';
-import { EDITMAMEI_AI_EXTRA_PS, FOCUSED_PS, approvalNeed, compactDescription, compactSchema, isChatDenied, lightSchema, selectTools, toToolSpecs } from '../src/lib/chat/tools';
+import { EDITMAMEI_AI_EXTRA_PS, FOCUSED_PS, approvalNeed, pathArgLines, compactDescription, compactSchema, isChatDenied, lightSchema, selectTools, toToolSpecs } from '../src/lib/chat/tools';
 import { outcomeFromResult, summarize } from '../src/lib/chat/results';
 import { CancelledError, type ChatMsg, type Provider, type ProviderReply } from '../src/lib/chat/types';
 
@@ -262,7 +262,7 @@ describe('tool selection', () => {
     expect(selectTools(all, 'focused').map((t) => t.name)).toEqual(FOCUSED_PS);
     expect(selectTools(all, 'all')).toHaveLength(all.length - 2); // minus ps_execute_script and ps_batch
     expect(FOCUSED_PS.length).toBeGreaterThanOrEqual(15);
-    expect(FOCUSED_PS.length).toBeLessThanOrEqual(22);
+    expect(FOCUSED_PS.length).toBeLessThanOrEqual(23);
     expect(FOCUSED_PS).not.toContain('ps_execute_script');
   });
   it('Editmamei AI also gets the tools a mindset plan calls for; local models keep the short list', () => {
@@ -281,6 +281,13 @@ describe('tool selection', () => {
   it('the compose light view says how to get separate, editable layers', () => {
     const [spec] = toToolSpecs([{ name: 'ps_compose', description: 'Lay out a page.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
     expect(spec.description).toContain('data-layer');
+  });
+  it('the video light view says to read the guide first', () => {
+    const [spec] = toToolSpecs([{ name: 'ps_make_video', description: 'Make a video.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
+    expect(spec.description).toContain('op=guide');
+  });
+  it('an approval card lists the files a video reads', () => {
+    expect(pathArgLines({ op: 'render', files: { logo: 'C:/brand/logo.svg' } })).toEqual(['files: {"logo":"C:/brand/logo.svg"}']);
   });
   it('the filter light view says what a sharpen call needs', () => {
     const [spec] = toToolSpecs([{ name: 'ps_filter', description: 'Apply a filter.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
