@@ -63,6 +63,8 @@ pub struct KeyStore<B: Backend> {
     backend: B,
     index_path: Option<PathBuf>,
     state: Mutex<State>,
+    /// Held across each keychain call, so dialogs come one at a time. Answers already in memory never wait on it.
+    keychain: Mutex<()>,
 }
 
 const MAX_INDEX_BYTES: u64 = 64 * 1024;
@@ -113,6 +115,7 @@ impl<B: Backend> KeyStore<B> {
             backend,
             index_path,
             state: Mutex::new(State::default()),
+            keychain: Mutex::new(()),
         }
     }
 
@@ -120,24 +123,37 @@ impl<B: Backend> KeyStore<B> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn lock_keychain(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.keychain.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Records whether an account has a saved secret. A cleared one leaves the list, so it never grows with them.
     fn note(&self, st: &mut State, account: &str, saved: bool) {
         let index = st
             .index
             .get_or_insert_with(|| load_index(self.index_path.as_deref()));
-        if index.get(account) != Some(&saved) {
-            index.insert(account.to_string(), saved);
+        let changed = if saved {
+            index.insert(account.to_string(), true) != Some(true)
+        } else {
+            index.remove(account).is_some()
+        };
+        if changed {
             save_index(self.index_path.as_deref(), index);
         }
     }
 
     /// The secret, from memory after the first read this run.
     pub fn read(&self, account: &str) -> Result<Option<String>, String> {
-        let mut st = self.lock();
-        if let Some(v) = st.secrets.get(account) {
+        if let Some(v) = self.lock().secrets.get(account) {
             return Ok(v.clone());
         }
-        // Held across the read: one keychain dialog at a time.
+        let _one_at_a_time = self.lock_keychain();
+        // Another caller may have read it while this one waited.
+        if let Some(v) = self.lock().secrets.get(account) {
+            return Ok(v.clone());
+        }
         let v = self.backend.get(account)?;
+        let mut st = self.lock();
         st.unanswered.remove(account);
         st.secrets.insert(account.to_string(), v.clone());
         self.note(&mut st, account, v.is_some());
@@ -145,8 +161,9 @@ impl<B: Backend> KeyStore<B> {
     }
 
     pub fn write(&self, account: &str, secret: &str) -> Result<(), String> {
-        let mut st = self.lock();
+        let _one_at_a_time = self.lock_keychain();
         self.backend.set(account, secret)?;
+        let mut st = self.lock();
         st.unanswered.remove(account);
         st.secrets
             .insert(account.to_string(), Some(secret.to_string()));
@@ -155,8 +172,9 @@ impl<B: Backend> KeyStore<B> {
     }
 
     pub fn delete(&self, account: &str) -> Result<(), String> {
-        let mut st = self.lock();
+        let _one_at_a_time = self.lock_keychain();
         self.backend.delete(account)?;
+        let mut st = self.lock();
         st.unanswered.remove(account);
         st.secrets.insert(account.to_string(), None);
         self.note(&mut st, account, false);
@@ -213,6 +231,7 @@ mod tests {
         data: Mutex<HashMap<String, String>>,
         gets: AtomicUsize,
         refuse: std::sync::atomic::AtomicBool,
+        refuse_changes: std::sync::atomic::AtomicBool,
     }
     impl Backend for &Fake {
         fn get(&self, a: &str) -> Result<Option<String>, String> {
@@ -223,10 +242,16 @@ mod tests {
             Ok(self.data.lock().unwrap().get(a).cloned())
         }
         fn set(&self, a: &str, s: &str) -> Result<(), String> {
+            if self.refuse_changes.load(Ordering::SeqCst) {
+                return Err("refused".into());
+            }
             self.data.lock().unwrap().insert(a.into(), s.into());
             Ok(())
         }
         fn delete(&self, a: &str) -> Result<(), String> {
+            if self.refuse_changes.load(Ordering::SeqCst) {
+                return Err("refused".into());
+            }
             self.data.lock().unwrap().remove(a);
             Ok(())
         }
@@ -264,10 +289,10 @@ mod tests {
         }
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("secret"), "the list holds no secrets");
-        // A new run: the list answers, the keychain is not asked.
+        assert!(!text.contains("anthropic"), "a cleared key leaves the list");
+        // A new run: the list answers for a saved key without asking the keychain.
         let s = KeyStore::new(&fake, Some(path.clone()));
         assert!(s.is_set("provider:x"));
-        assert!(!s.is_set("anthropic"));
         assert_eq!(fake.gets.load(Ordering::SeqCst), 0);
         // Using the key reads it once.
         assert_eq!(s.read("provider:x").unwrap().as_deref(), Some("secret"));
@@ -301,6 +326,65 @@ mod tests {
         fake.refuse.store(false, Ordering::SeqCst);
         s.write("a", "k").unwrap();
         assert!(s.is_set("a"));
+    }
+
+    #[test]
+    fn a_failed_save_or_clear_changes_nothing() {
+        let path = tmp_index("failed");
+        let fake = Fake::default();
+        let s = KeyStore::new(&fake, Some(path.clone()));
+        s.write("a", "old").unwrap();
+        fake.refuse_changes.store(true, Ordering::SeqCst);
+        assert!(s.write("a", "new").is_err());
+        assert!(s.delete("a").is_err());
+        assert_eq!(s.read("a").unwrap().as_deref(), Some("old"));
+        assert!(s.is_set("a"));
+        assert!(KeyStore::new(&fake, Some(path.clone())).is_set("a"));
+        assert_eq!(fake.gets.load(Ordering::SeqCst), 0);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_cleared_key_is_gone_from_memory_and_the_list() {
+        let path = tmp_index("cleared");
+        let fake = Fake::default();
+        let s = KeyStore::new(&fake, Some(path.clone()));
+        s.write("a", "k").unwrap();
+        assert_eq!(s.read("a").unwrap().as_deref(), Some("k"));
+        s.delete("a").unwrap();
+        assert_eq!(s.read("a").unwrap(), None);
+        assert!(!s.is_set("a"));
+        assert_eq!(fake.gets.load(Ordering::SeqCst), 0);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("\"a\""));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn accounts_for_different_addresses_never_share_a_secret() {
+        let fake = Fake::default();
+        let s = KeyStore::new(&fake, None);
+        s.write("provider:p1:https://a.example/v1", "ka").unwrap();
+        assert_eq!(s.read("provider:p1:https://b.example/v1").unwrap(), None);
+        assert_eq!(
+            s.read("provider:p1:https://a.example/v1")
+                .unwrap()
+                .as_deref(),
+            Some("ka")
+        );
+    }
+
+    #[test]
+    fn a_list_that_says_saved_is_corrected_when_the_key_is_missing() {
+        let path = tmp_index("stale");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"a": true}"#).unwrap();
+        let fake = Fake::default();
+        let s = KeyStore::new(&fake, Some(path.clone()));
+        assert!(s.is_set("a"));
+        assert_eq!(s.read("a").unwrap(), None);
+        assert!(!s.is_set("a"));
+        assert!(!KeyStore::new(&fake, Some(path.clone())).is_set("a"));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
