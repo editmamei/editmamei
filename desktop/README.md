@@ -27,12 +27,14 @@ desktop/
   src-tauri/build.rs       Lists the app's commands (app manifest); capabilities/ grant them per window
     src/ai.rs              Model providers: Ollama (loopback by default) and Anthropic (key in the OS keychain)
     src/updater.rs         update_check / update_install over tauri-plugin-updater
+    src/fonts.rs           Puts the bundled compose fonts in ~/.editmamei/fonts before the engine starts
     src/locate.rs          Engine-folder lookup (used by the launcher; unit tested)
     src/bin/editmamei-engine.rs   Tiny console launcher (no Tauri code)
   render-helper/           editmamei-render: renders a page with the OS webview, JSON lines over stdio (own package; see its README)
     resources/             Staged output, gitignored
   scripts/stage-engine.mjs Stages node.exe + production node_modules + dist + launcher + render helper (prunes unused wasm)
   scripts/release-local.mjs Builds a signed installer and writes latest.json
+  scripts/fetch-fonts.mjs  Fetches the compose fonts in fonts.lock into resources/fonts, each checked against its sum
   tests/                   vitest (transport framing)
 ```
 

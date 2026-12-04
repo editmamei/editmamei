@@ -61,6 +61,7 @@ if (newVersion) setVersion(newVersion);
 const version = readJson(join(desktop, 'package.json')).version;
 
 if (!args.includes('--skip-stage')) run('node', [join(here, 'stage-engine.mjs'), ...(opt('--engine-source', '') ? ['--engine-source', resolve(opt('--engine-source', ''))] : [])], desktop);
+run('node', [join(here, 'fetch-fonts.mjs')], desktop);
 // Plain-http feeds exist only for local update tests: the committed config keeps the updater https-only,
 // and this build opts in through a throwaway config file.
 const tauriArgs = ['tauri', 'build'];

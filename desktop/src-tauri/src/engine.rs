@@ -176,6 +176,8 @@ pub fn engine_start(
         guard.remove(&label);
     }
     let launcher = find_launcher(&app)?;
+    // The compose fonts go where the engine looks before it downloads, so a page never waits on the network for one.
+    crate::fonts::seed_for(&app);
     let mut cmd = Command::new(&launcher);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())

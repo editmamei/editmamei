@@ -3,6 +3,7 @@ dist/
 src-tauri/target/
 src-tauri/resources/engine/
 src-tauri/resources/teasers/
+src-tauri/resources/fonts/
 src-tauri/gen/
 src-tauri/resources/editmamei-engine.exe
 src-tauri/resources/editmamei-engine

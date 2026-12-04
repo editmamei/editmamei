@@ -45,7 +45,8 @@
     ],
     "resources": {
       "resources/engine": "engine",
-      "resources/teasers": "teasers"
+      "resources/teasers": "teasers",
+      "resources/fonts": "fonts"
     },
     "macOS": {
       "dmg": {

@@ -10,9 +10,10 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "stage": "node scripts/stage-engine.mjs",
+    "fonts": "node scripts/fetch-fonts.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "node scripts/stage-engine.mjs && tauri build",
+    "tauri:build": "node scripts/stage-engine.mjs && node scripts/fetch-fonts.mjs && tauri build",
     "icons": "tauri icon src-tauri/app-icon.png"
   },
   "dependencies": {

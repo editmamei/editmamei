@@ -7,6 +7,7 @@ mod connect;
 mod engine;
 mod error;
 mod files;
+mod fonts;
 mod gate;
 mod mindsets;
 mod providers;

@@ -69,7 +69,8 @@ jobs:
       # The Rust checks never run the engine, so empty stand-ins are enough here.
       - name: stand-ins for the staged engine
         run: |
-          mkdir -p desktop/src-tauri/resources/engine
+          mkdir -p desktop/src-tauri/resources/engine desktop/src-tauri/resources/fonts
+          touch desktop/src-tauri/resources/fonts/placeholder.txt
           touch desktop/src-tauri/resources/engine/placeholder.txt desktop/src-tauri/resources/editmamei-engine.exe desktop/src-tauri/resources/editmamei-render.exe
 
       - name: rustfmt
@@ -228,6 +229,11 @@ jobs:
               z.extractall(dest)
           print('mindset examples:', len(os.listdir(os.path.join(dest, 'images'))), 'files in images/')
           PY
+
+      # The fonts compose pages may use, bundled so they never download on the user's machine; each checked against
+      # its sum in desktop/fonts.lock.
+      - name: compose fonts
+        run: npm run fonts --prefix desktop
 
       # One TIFF holding the 1x and 2x backgrounds, so the dmg window is sharp on Retina screens.
       - name: dmg background for Retina
