@@ -29,7 +29,7 @@ use tao::event_loop::{EventLoop, EventLoopWindowTarget};
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
 use tao::window::{Window, WindowBuilder};
 use wry::http::{Request, Response};
-use wry::{NewWindowResponse, PageLoadEvent, WebView, WebViewBuilder, WebViewExtMacOS};
+use wry::{PageLoadEvent, WebView, WebViewBuilder, WebViewExtMacOS};
 
 pub const BACKEND: &str = "wkwebview";
 
@@ -261,7 +261,8 @@ pub fn open(
             respond(&served, request)
         })
         .with_navigation_handler(move |url| url == nav_origin)
-        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        // No popup handler on purpose: with one, wry reads the window's screen before asking it, and this
+        // off-screen window has none, so window.open crashed the helper. Without one, WebKit opens nothing.
         .with_download_started_handler(|_, _| false)
         .with_on_page_load_handler(move |event, _url| {
             if matches!(event, PageLoadEvent::Finished) {
