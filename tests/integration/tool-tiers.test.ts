@@ -313,8 +313,8 @@ describe('isToolAllowedInEdition (the registration gate)', () => {
     expect('ps_mark_up' in TOOL_TIERS).toBe(false);
   });
 
-  it('pins ps_make_video at the dev tier, in the document group', () => {
-    expect(tierOf('ps_make_video')).toBe('dev');
+  it('pins ps_make_video at the beta tier, in the document group', () => {
+    expect(tierOf('ps_make_video')).toBe('beta');
     expect(TOOL_GROUPS.ps_make_video).toBe('document');
   });
 

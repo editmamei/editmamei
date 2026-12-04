@@ -379,7 +379,7 @@ export const TOOL_TIERS: Record<string, Tier> = {
   ps_compose: 'beta',
   gimp_compose: 'beta',
   // Registered by a downloaded module: a before/after video of an open document.
-  ps_make_video: 'dev',
+  ps_make_video: 'beta',
   // Registered by a downloaded module.
   ps_plan_edit: 'pro',
   ps_edit_photo_set: 'pro',
