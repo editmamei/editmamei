@@ -36,7 +36,16 @@ pub struct Helper {
 
 impl Helper {
     pub fn spawn() -> Helper {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_editmamei-render"))
+        Helper::spawn_in(None)
+    }
+
+    /// Starts the helper with `dir` as its working directory (where `record` writes its file).
+    pub fn spawn_in(dir: Option<&std::path::Path>) -> Helper {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_editmamei-render"));
+        if let Some(d) = dir {
+            command.current_dir(d);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())

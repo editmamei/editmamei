@@ -7,7 +7,11 @@
 //! also exits when stdin closes (the caller is gone).
 
 mod proto;
+#[cfg(any(windows, target_os = "macos"))]
+mod record;
 
+#[cfg(windows)]
+mod encode_win;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(windows)]
@@ -78,6 +82,8 @@ mod app {
     }
 
     fn cleanup_profile() {
+        // Every way out of the process passes here: a recording that did not finish leaves no file.
+        super::record::discard_partial();
         let Some(dir) = PROFILE.lock().unwrap().take() else {
             return;
         };
@@ -221,7 +227,7 @@ mod app {
         spawn_watchdog();
         spawn_stdin_reader(event_loop.create_proxy());
 
-        let mut session: Option<Box<dyn Session>> = None;
+        let mut session: Option<Rc<dyn Session>> = None;
         let mut content: Option<Arc<Mutex<Content>>> = None;
         event_loop.run(move |event, target, flow| {
             *flow = ControlFlow::Wait;
@@ -272,7 +278,7 @@ mod app {
                     }))));
                     match platform::open(&o, c.clone(), target, loaded.clone()) {
                         Ok(s) => {
-                            session = Some(s);
+                            session = Some(Rc::from(s));
                             content = Some(c);
                         }
                         Err(e) => {
@@ -308,6 +314,22 @@ mod app {
                     let params = if req["params"].is_null() { "{}".to_string() } else { req["params"].to_string() };
                     arm(&id, limit);
                     s.cdp(method, &params, Box::new(move |r| finish(&id, r)));
+                }
+                "record" => {
+                    if !cfg!(windows) {
+                        return reject(&id, "record is not available on macOS yet");
+                    }
+                    let (Some(s), Some(c)) = (&session, &content) else { return reject(&id, "not open") };
+                    let mut r = match super::record::parse(&req) {
+                        Ok(r) => r,
+                        Err(e) => return reject(&id, e),
+                    };
+                    r.seek = {
+                        let c = c.lock().unwrap();
+                        proto::swap_origin(&r.seek, &c.logical_origin, &c.origin)
+                    };
+                    arm(&id, super::record::timeout_ms(&req));
+                    super::record::run(s.clone(), r, Box::new(move |res| finish(&id, res)));
                 }
                 "blocked" => {
                     let Some(c) = &content else { return reject(&id, "not open") };

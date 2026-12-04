@@ -15,6 +15,9 @@ path = "src/main.rs"
 [dependencies]
 serde_json = "=1.0.154"
 base64 = "=0.22.1"
+zune-jpeg = "=0.5.15"
+gif = "=0.14.2"
+color_quant = "=2.0.0"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 wry = "=0.58.2"
@@ -22,7 +25,9 @@ tao = "=0.38.0"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.39.1"
-windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
+# The `implement` macro names this crate directly (the byte stream over the output file).
+windows-core = "=0.62.2"
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_Media_MediaFoundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
@@ -33,6 +38,9 @@ objc2-web-kit = { version = "0.3", default-features = false, features = ["std", 
 
 [dev-dependencies]
 png = "=0.18.1"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Media_MediaFoundation"] }
 
 [profile.release]
 opt-level = "s"

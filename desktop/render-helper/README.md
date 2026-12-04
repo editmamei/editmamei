@@ -2,7 +2,7 @@
 
 A small program bundled with Editmamei Desktop that renders one HTML page with the operating system's own webview and
 answers over JSON lines. It downloads no browser. It holds no application logic: the caller sends the page, the files the
-page may load, and the scripts to run, and asks for measurements and a PNG.
+page may load, and the scripts to run, and asks for measurements, a PNG, or a recorded video file.
 
 - **Windows**: WebView2 (through `wry`). Output comes from DevTools `Page.captureScreenshot` with a transparent default
   background; the device scale is forced to 1 whatever the display's scaling is, and the capture's scale is set by the
@@ -16,7 +16,7 @@ else reads that variable here; the helper itself takes no environment and no arg
 ## Protocol
 
 One JSON object per line on stdin; one JSON object per line back on stdout, in the order commands finish. Every request has
-an `id` (any JSON value, echoed back), an `op`, and optionally `timeoutMs` (default 30000, clamped to 100..120000).
+an `id` (any JSON value, echoed back), an `op`, and optionally `timeoutMs` (default 30000, clamped to 100..120000; `record` allows up to 600000).
 
 An answer is `{"id": ..., "ok": true, "result": {...}}` or `{"id": ..., "ok": false, "error": "..."}`. stderr is for
 diagnostics only and carries no page content.
@@ -60,6 +60,35 @@ JavaScript expression and may be a promise (it is awaited). `value` is the JSON-
 `{"id":3,"op":"capture"}` answers `{"png": "<base64>", "width": n, "height": n}`: the page on a transparent background,
 `width x scale` by `height x scale` pixels. It can be called more than once.
 
+### `record` (Windows only)
+
+```json
+{"id":7,"op":"record","out":"video.mp4","format":"mp4","fps":30,"from":0,"to":12,
+ "seek":"(document.getAnimations().forEach(a=>{a.pause();a.currentTime=__T__*1000}), new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1)))))",
+ "quality":92,"timeoutMs":600000}
+```
+
+Steps the open page through the times `from..to` and writes the frames as a video file.
+
+- `fps`: a whole number, 1..60. The frames are `round(from*fps)` up to (not including) `round(to*fps)`; at most 3600. Frame
+  `f` is at `f/fps` seconds.
+- `seek`: a JavaScript expression, awaited like `evaluate`. Every `__T__` in it is replaced by the frame's time in seconds
+  before each frame (at most 64 KiB).
+- `format`: `mp4` (H.264 through Media Foundation, hardware where the machine has it; width and height must be even; bitrate
+  about width x height x fps x 0.2 bits a second) or `gif` (256 colors chosen for each frame, delay `round(100/fps)`
+  centiseconds, loops forever).
+- `quality`: JPEG quality of the capture, 1..100 (default 92). Frames are captured with `Page.captureScreenshot`, decoded in
+  the helper and passed to the encoder on its own thread; a frame whose size differs from the first frame's is an error.
+- `timeoutMs`: for `record` alone it may be up to 600000 (default 120000).
+- `out`: a plain file name, `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.(mp4|gif)$`, with the extension equal to `format`, and not a
+  Windows device name (`CON`, `NUL`, `COM1` ...). The file is created in the helper's current working directory, as a new
+  file: if anything is already there the command fails and what was there is untouched. A failed or timed-out recording
+  deletes its partial file.
+
+Answer: `{"frames": n, "bytes": n, "width": n, "height": n, "fps": n, "format": "mp4"|"gif", "captureMs": n, "encodeMs": n,
+"totalMs": n}`. `captureMs` is the time spent seeking and capturing, `encodeMs` the encoder thread's own busy time. On macOS
+it answers the error `record is not available on macOS yet`.
+
 ### `blocked`
 
 `{"id":4,"op":"blocked"}` answers `{"refused": [...], "violations": [{"directive": "...", "url": "..."}]}`.
@@ -85,6 +114,7 @@ answers an error.
   request level (every request is intercepted), and the browser is also started with no host resolution and a proxy that
   answers nothing. On macOS the policy is the guard (see below).
 - The page cannot navigate away, open a window or start a download.
+- The one file the helper writes is `record`'s output: a plain name in its working directory, created new (see `record`).
 - Limits: the request line (384 MiB), the document, the assets, the page size and the capture's pixel count are capped as
   listed above; a request over a limit is answered with an error and the helper carries on.
 - A hard time limit per command: past it the command is answered with an error that starts `timeout` and the helper exits
