@@ -7,6 +7,8 @@ mod common;
 use common::*;
 use serde_json::{json, Value};
 use std::net::TcpListener;
+#[cfg(windows)]
+use std::net::UdpSocket;
 use std::time::Duration;
 
 fn near(a: f64, b: f64) -> bool {
@@ -189,6 +191,64 @@ fn refuses_external_urls_and_other_origins_and_never_touches_the_network() {
         matches!(listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
         "nothing connected to the loopback listener"
     );
+}
+
+/// A video scene's policy: its own scripts run (they carry the nonce), and nothing else is allowed.
+#[cfg(windows)]
+const SCENE_CSP: &str = "default-src 'none'; script-src 'nonce-leak'; style-src 'unsafe-inline' http://compose.local; img-src http://compose.local data: blob:; font-src http://compose.local data:; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'";
+
+/// Windows: the request interception, the host rules and the dead proxy, plus no WebRTC in any frame.
+#[cfg(windows)]
+#[test]
+fn a_scripted_page_reaches_nothing_by_any_route() {
+    let _g = serial();
+    // Listeners on this machine, by address: a request, a connection or a WebRTC packet that got out shows up here.
+    let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+    tcp.set_nonblocking(true).unwrap();
+    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+    udp.set_nonblocking(true).unwrap();
+    let page = fixture("leak.html")
+        .replace("__UPORT__", &udp.local_addr().unwrap().port().to_string())
+        .replace("__PORT__", &tcp.local_addr().unwrap().port().to_string());
+    let mut h = Helper::spawn();
+    let opened = h.open_with(&page, 200, 200, SCENE_CSP, json!({}));
+    assert_eq!(opened["ok"], json!(true), "open failed: {opened}");
+
+    let probe = h.evaluate("JSON.stringify({tried: window.__tried, rtcMain: window.__rtcMain, rtcFrame: window.__rtcFrame})");
+    assert_eq!(probe["ok"], json!(true), "{probe}");
+    let text = probe["result"]["value"].as_str().unwrap_or("").to_string();
+    eprintln!("leak probe: {text}");
+    assert!(
+        text.contains("fetch") && text.contains("rtc-frame"),
+        "the page's script ran: {text}"
+    );
+
+    // Long enough for the ways that leave the page (after load), retries and WebRTC's candidate gathering.
+    std::thread::sleep(Duration::from_secs(5));
+    let left = h.evaluate("String(window.__left) + ' ' + JSON.stringify({tried: window.__tried, srcdoc: window.__rtcSrcdoc})");
+    eprintln!("after load: {left}");
+    assert!(
+        left["result"]["value"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("true"),
+        "the ways off the page were tried: {left}"
+    );
+    let connected = tcp.accept();
+    assert!(
+        matches!(connected, Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "something connected to the TCP listener: {connected:?}"
+    );
+    let mut buf = [0u8; 1500];
+    let got = udp.recv_from(&mut buf);
+    assert!(
+        matches!(got, Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "a packet reached the UDP listener: {:?}",
+        got
+    );
+    // The page is still the page: it was not navigated away.
+    let here = h.evaluate("location.pathname");
+    assert_eq!(here["result"]["value"], json!("/"), "{here}");
 }
 
 #[test]

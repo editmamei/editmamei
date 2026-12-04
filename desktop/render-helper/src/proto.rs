@@ -8,6 +8,11 @@ use std::io::BufRead;
 use std::sync::Arc;
 
 /// Runs before the page's own scripts (which its policy forbids anyway): reports every policy violation to the helper.
+/// Runs at document start in every frame (an empty child frame has a fresh window of its own): the page has no WebRTC.
+pub const NO_RTC_JS: &str = "(()=>{for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel',\
+'RTCSessionDescription','RTCIceCandidate','RTCRtpSender','RTCRtpReceiver','RTCRtpTransceiver','RTCCertificate']){\
+try{Object.defineProperty(window,k,{value:undefined,writable:false,configurable:false})}catch(e){}}})();";
+
 pub const POLICY_REPORTER_JS: &str = "(function(){var post=function(d,u){try{window.ipc.postMessage(JSON.stringify({d:String(d||''),u:String(u||'')}));}catch(e){}};document.addEventListener('securitypolicyviolation',function(e){post(e.violatedDirective,e.blockedURI);},true);})();";
 
 /// The longest request line accepted (the `open` line carries the document and every asset as base64).
