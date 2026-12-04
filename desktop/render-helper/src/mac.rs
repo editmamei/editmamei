@@ -6,7 +6,7 @@
 //! navigation handler that allows only the page itself, no new windows, no downloads, and a handler that answers only
 //! the document and the assets it was given. There is no request interception for http(s) on this platform, so below the
 //! policy the page is also sealed (`seal`): every request goes to a proxy that answers nothing (macOS 14 and later), DNS
-//! prefetch is off, and WebRTC (which resolves host names outside the request path) is turned off and removed from every
+//! prefetch and preconnect are off, and WebRTC (which resolves host names outside the request path) is turned off and removed from every
 //! frame. `open` answers `sealed: true` only when the proxy took; a caller that runs untrusted scripts must require it.
 //!
 //! The window is never shown. By default it is created off screen (WKWebView paints only inside a window) and the
@@ -130,8 +130,46 @@ fn seal(webview: &WebView) -> bool {
         if prefs.respondsToSelector(sel!(_setDNSPrefetchingEnabled:)) {
             let _: () = msg_send![&*prefs, _setDNSPrefetchingEnabled: false];
         }
+        let off = features_off(&prefs, "Preconnect");
+        if cfg!(debug_assertions) {
+            eprintln!("render helper: turned off {off:?}");
+        }
         dead_proxy(&config.websiteDataStore())
     }
+}
+
+/// Turns off every WebKit feature whose key contains `word`, from the list WebKit gives at run time (macOS 14 and later),
+/// and returns their keys. Preconnect opens a socket on its own, with no request: the policy does not cover it, and macOS
+/// never sends a loopback connection through a proxy, so a page could otherwise reach a port on this computer.
+fn features_off(prefs: &objc2_web_kit::WKPreferences, word: &str) -> Vec<String> {
+    let mut off = Vec::new();
+    let Some(class) = objc2::runtime::AnyClass::get(c"WKPreferences") else {
+        return off;
+    };
+    // SAFETY: private methods called only when present: +_features returns an array of _WKFeature, each with a string
+    // `key`, and -_setEnabled:forFeature: takes one of them.
+    unsafe {
+        if !class.responds_to(sel!(_features))
+            || !prefs.respondsToSelector(sel!(_setEnabled:forFeature:))
+        {
+            return off;
+        }
+        let features: Option<Retained<NSArray<AnyObject>>> = msg_send![class, _features];
+        for feature in features.iter().flat_map(|a| a.iter()) {
+            if !feature.class().responds_to(sel!(key)) {
+                continue;
+            }
+            let key: Option<Retained<NSString>> = msg_send![&*feature, key];
+            let Some(key) = key.map(|k| k.to_string()) else {
+                continue;
+            };
+            if key.contains(word) {
+                let _: () = msg_send![prefs, _setEnabled: false, forFeature: &*feature];
+                off.push(key);
+            }
+        }
+    }
+    off
 }
 
 /// No Dock icon, no menu bar, no focus stolen: this process only renders.
