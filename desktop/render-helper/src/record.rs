@@ -17,11 +17,13 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-pub const MAX_FRAMES: u64 = 3600;
+pub const MAX_FRAMES: u64 = 5400;
 pub const MAX_FPS: u64 = 60;
 pub const MAX_TIMEOUT_MS: u64 = 600_000;
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 pub const DEFAULT_QUALITY: u64 = 92;
+pub const MAX_DOWNSCALE: u64 = 2;
+pub const MAX_SUBFRAMES: u64 = 8;
 /// Frames waiting for the encoder; the capture side waits when the encoder falls behind.
 const QUEUE: usize = 8;
 const MAX_SEEK: usize = 64 * 1024;
@@ -50,6 +52,10 @@ pub struct Req {
     pub to: f64,
     pub seek: String,
     pub quality: u8,
+    /// Each captured frame is reduced by this factor (area average) before encoding.
+    pub downscale: u32,
+    /// Captures averaged into each output frame.
+    pub subframes: u32,
 }
 
 /// `record` may run longer than the other commands.
@@ -109,8 +115,54 @@ pub fn frame_range(from: f64, to: f64, fps: u32) -> Result<(u64, u64), String> {
     Ok((start, end))
 }
 
-pub fn frame_time(f: u64, fps: u32) -> f64 {
-    f as f64 / fps as f64
+/// The time of capture `k` of `n` for frame `f`: `f/fps + k/(fps*n)`.
+pub fn sub_time(f: u64, k: u32, n: u32, fps: u32) -> f64 {
+    (f * n as u64 + k as u64) as f64 / (fps as f64 * n as f64)
+}
+
+/// Reduces an RGB frame by `factor` with an area average (box filter). `w` and `h` must be multiples of `factor`.
+pub fn box_downscale(rgb: &[u8], w: usize, h: usize, factor: usize) -> Vec<u8> {
+    if factor <= 1 {
+        return rgb.to_vec();
+    }
+    let (ow, oh) = (w / factor, h / factor);
+    let area = (factor * factor) as u32;
+    let mut out = Vec::with_capacity(ow * oh * 3);
+    for y in 0..oh {
+        for x in 0..ow {
+            let mut sum = [0u32; 3];
+            for dy in 0..factor {
+                let row = ((y * factor + dy) * w + x * factor) * 3;
+                for dx in 0..factor {
+                    let i = row + dx * 3;
+                    sum[0] += rgb[i] as u32;
+                    sum[1] += rgb[i + 1] as u32;
+                    sum[2] += rgb[i + 2] as u32;
+                }
+            }
+            for s in sum {
+                out.push(((s + area / 2) / area) as u8);
+            }
+        }
+    }
+    out
+}
+
+/// Adds a frame to the running sums.
+fn accumulate(acc: &mut Vec<u16>, rgb: &[u8]) {
+    if acc.is_empty() {
+        acc.resize(rgb.len(), 0);
+    }
+    for (a, p) in acc.iter_mut().zip(rgb) {
+        *a += *p as u16;
+    }
+}
+
+/// The per-channel mean of `n` summed frames, rounded.
+fn mean_of(acc: &[u16], n: u32) -> Vec<u8> {
+    acc.iter()
+        .map(|s| ((*s as u32 + n / 2) / n) as u8)
+        .collect()
 }
 
 /// The seek expression for time `t`: every `__T__` becomes the time in seconds.
@@ -149,6 +201,8 @@ pub fn parse(req: &Value) -> Result<Req, String> {
             _ => return Err("quality must be a whole number from 1 to 100".into()),
         },
     };
+    let downscale = small_int(req, "downscale", 1, MAX_DOWNSCALE)?;
+    let subframes = small_int(req, "subframes", 1, MAX_SUBFRAMES)?;
     Ok(Req {
         out: out.to_string(),
         format,
@@ -157,13 +211,44 @@ pub fn parse(req: &Value) -> Result<Req, String> {
         to,
         seek: seek.to_string(),
         quality: quality as u8,
+        downscale,
+        subframes,
     })
+}
+
+/// An optional whole number from 1 to `max` (absent or null: `default`).
+fn small_int(req: &Value, key: &str, default: u32, max: u64) -> Result<u32, String> {
+    match req.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => match v.as_u64() {
+            Some(n) if (1..=max).contains(&n) => Ok(n as u32),
+            _ => Err(format!("{key} must be a whole number from 1 to {max}")),
+        },
+    }
 }
 
 // --- the output file ---
 
 static PARTIAL: Mutex<Option<PathBuf>> = Mutex::new(None);
 static RECORDING: AtomicBool = AtomicBool::new(false);
+
+/// Takes the one-at-a-time guard shared by `record` and `join`; false if one is already running.
+pub(crate) fn begin_exclusive() -> bool {
+    !RECORDING.swap(true, Ordering::SeqCst)
+}
+
+pub(crate) fn end_exclusive() {
+    RECORDING.store(false, Ordering::SeqCst);
+}
+
+/// Remembers the file being written, so any way out of the process deletes it unless `complete` ran.
+pub(crate) fn set_partial(path: PathBuf) {
+    *PARTIAL.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+}
+
+pub(crate) fn complete() {
+    PARTIAL.lock().unwrap_or_else(|e| e.into_inner()).take();
+}
 
 /// Deletes the file of a recording that did not finish. Safe to call at any time (also from the time-limit watchdog).
 pub fn discard_partial() {
@@ -173,7 +258,7 @@ pub fn discard_partial() {
 }
 
 /// Creates `name` inside `dir`, new: refuses if anything (a file, a link, a folder) is already there.
-fn create_new_in(dir: &Path, name: &str) -> std::io::Result<(File, PathBuf)> {
+pub(crate) fn create_new_in(dir: &Path, name: &str) -> std::io::Result<(File, PathBuf)> {
     let path = dir.join(name);
     let mut o = std::fs::OpenOptions::new();
     o.read(true).write(true).create_new(true);
@@ -394,6 +479,10 @@ struct Run {
     req: Req,
     start: u64,
     next: u64,
+    /// Which capture of the frame `next` is next (0..subframes).
+    sub: u32,
+    /// Running per-channel sums of the captures taken for frame `next`.
+    acc: Vec<u16>,
     end: u64,
     size: Option<(u32, u32)>,
     encoder: Option<Encoder>,
@@ -413,11 +502,11 @@ pub fn run(session: Rc<dyn Session>, req: Req, done: Done) {
         Err(e) => return done(Err(e)),
     };
     // One recording at a time: the page is seeked frame by frame, and the partial file is tracked for one recording.
-    if RECORDING.swap(true, Ordering::SeqCst) {
+    if !begin_exclusive() {
         return done(Err("a recording is already running".into()));
     }
     let done: Done = Box::new(move |result| {
-        RECORDING.store(false, Ordering::SeqCst);
+        end_exclusive();
         done(result)
     });
     let run: Shared = Rc::new(RefCell::new(Run {
@@ -425,6 +514,8 @@ pub fn run(session: Rc<dyn Session>, req: Req, done: Done) {
         req,
         start,
         next: start,
+        sub: 0,
+        acc: Vec::new(),
         end,
         size: None,
         encoder: None,
@@ -477,7 +568,7 @@ fn succeed(run: &Shared) {
         .unwrap_or(0);
     let (w, h) = r.size.unwrap_or((0, 0));
     // The file is complete: it is no longer a partial.
-    PARTIAL.lock().unwrap_or_else(|e| e.into_inner()).take();
+    complete();
     done(Ok(json!({
         "frames": r.end - r.start,
         "bytes": bytes,
@@ -502,7 +593,7 @@ fn step(run: &Shared) {
             return succeed(run);
         }
         r.mark = Instant::now();
-        let t = frame_time(r.next, r.req.fps);
+        let t = sub_time(r.next, r.sub, r.req.subframes, r.req.fps);
         (r.session.clone(), seek_script(&r.req.seek, t))
     };
     let after = run.clone();
@@ -553,8 +644,16 @@ fn on_frame(run: &Shared, res: Result<Value, String>) -> Result<(), String> {
             .decode(data)
             .map_err(|_| "the capture was unreadable".to_string())?
     };
-    let (w, h, rgb) = decode_jpeg(&jpeg)?;
+    let (cw, ch, full) = decode_jpeg(&jpeg)?;
     let mut r = run.borrow_mut();
+    let f = r.req.downscale as usize;
+    if !(cw as usize).is_multiple_of(f) || !(ch as usize).is_multiple_of(f) {
+        return Err(format!(
+            "the captured frame is {cw}x{ch}, which downscale {f} does not divide evenly"
+        ));
+    }
+    let (w, h) = (cw / f as u32, ch / f as u32);
+    let rgb = box_downscale(&full, cw as usize, ch as usize, f);
     match r.size {
         None => {
             let (file, path) = create_new_in(
@@ -562,7 +661,7 @@ fn on_frame(run: &Shared, res: Result<Value, String>) -> Result<(), String> {
                 &r.req.out,
             )
             .map_err(|e| format!("the output file could not be created: {e}"))?;
-            *PARTIAL.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
+            set_partial(path.clone());
             r.out_path = Some(path);
             r.size = Some((w, h));
             r.encoder = Some(Encoder::start(
@@ -580,8 +679,22 @@ fn on_frame(run: &Shared, res: Result<Value, String>) -> Result<(), String> {
         }
         Some(_) => {}
     }
+    let n = r.req.subframes;
+    let frame = if n == 1 {
+        rgb
+    } else {
+        accumulate(&mut r.acc, &rgb);
+        r.sub += 1;
+        if r.sub < n {
+            return Ok(());
+        }
+        let mean = mean_of(&r.acc, n);
+        r.acc.clear();
+        r.sub = 0;
+        mean
+    };
     let encoder = r.encoder.as_mut().ok_or("the encoder is not running")?;
-    encoder.push(rgb)?;
+    encoder.push(frame)?;
     r.next += 1;
     Ok(())
 }
@@ -671,11 +784,10 @@ mod tests {
         assert!(frame_range(-1.0, 1.0, 24).is_err());
         assert!(frame_range(0.0, f64::NAN, 24).is_err());
         assert!(
-            frame_range(0.0, 61.0, 60).is_err(),
-            "3660 frames is over the cap"
+            frame_range(0.0, 91.0, 60).is_err(),
+            "5460 frames is over the cap"
         );
-        assert_eq!(frame_range(0.0, 60.0, 60), Ok((0, 3600)));
-        assert_eq!(frame_time(15, 30), 0.5);
+        assert_eq!(frame_range(0.0, 90.0, 60), Ok((0, 5400)));
         assert_eq!(
             seek_script("a(__T__)+b(__T__)", 0.5),
             "a(0.500000)+b(0.500000)"
@@ -708,8 +820,52 @@ mod tests {
         assert!(with("seek", json!("")));
         assert!(with("quality", json!(0)));
         assert!(with("quality", json!(101)));
+        assert_eq!((r.downscale, r.subframes), (1, 1));
+        assert!(with("downscale", json!(0)));
+        assert!(with("downscale", json!(3)));
+        assert!(with("downscale", json!(1.5)));
+        assert!(with("downscale", json!("2")));
+        assert!(with("subframes", json!(0)));
+        assert!(with("subframes", json!(9)));
+        let mut m = ok.clone();
+        m["downscale"] = json!(2);
+        m["subframes"] = json!(8);
+        let r = parse(&m).unwrap();
+        assert_eq!((r.downscale, r.subframes), (2, 8));
+        m["downscale"] = Value::Null;
+        assert_eq!(parse(&m).unwrap().downscale, 1);
         assert_eq!(timeout_ms(&json!({"timeoutMs": 9_999_999})), MAX_TIMEOUT_MS);
         assert_eq!(timeout_ms(&json!({})), DEFAULT_TIMEOUT_MS);
+    }
+
+    #[test]
+    fn box_filter_and_subframe_mean() {
+        // 4x2: the left 2x2 block has two columns, 0 and 100 in red (mean 50); the right block is all white.
+        let rgb: Vec<u8> = (0..2)
+            .flat_map(|_| {
+                (0..4).flat_map(|x| match x {
+                    1 => [100u8, 0, 0],
+                    2 | 3 => [255, 255, 255],
+                    _ => [0, 0, 0],
+                })
+            })
+            .collect();
+        assert_eq!(box_downscale(&rgb, 4, 2, 2), vec![50, 0, 0, 255, 255, 255]);
+        assert_eq!(box_downscale(&rgb, 4, 2, 1), rgb);
+        // Rounds to nearest: 1/4 -> 0, 3/4 -> 1.
+        let r = [1u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(box_downscale(&r, 2, 2, 2), vec![0, 0, 0]);
+        let r = [1u8, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0];
+        assert_eq!(box_downscale(&r, 2, 2, 2), vec![1, 0, 0]);
+
+        let mut acc = Vec::new();
+        accumulate(&mut acc, &[0, 255, 10]);
+        accumulate(&mut acc, &[255, 255, 11]);
+        accumulate(&mut acc, &[0, 255, 11]);
+        assert_eq!(mean_of(&acc, 3), vec![85, 255, 11]);
+        assert_eq!(sub_time(3, 0, 4, 12), 0.25);
+        assert!((sub_time(3, 2, 4, 12) - (0.25 + 2.0 / 48.0)).abs() < 1e-12);
+        assert_eq!(sub_time(5, 0, 1, 10), 0.5);
     }
 
     #[test]

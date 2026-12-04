@@ -1,6 +1,9 @@
 //! A small client for the helper's JSON-lines protocol, shared by the integration tests.
 #![allow(dead_code)]
 
+#[cfg(windows)]
+pub mod mf;
+
 use base64::Engine;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Cursor, Write};

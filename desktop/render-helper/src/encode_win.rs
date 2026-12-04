@@ -18,8 +18,8 @@ use windows::Win32::System::Com::{
 
 /// An `IStream` over an open file, so Media Foundation writes to the handle we made and never opens a path itself.
 #[implement(IStream)]
-struct FileStream {
-    file: Mutex<File>,
+pub(crate) struct FileStream {
+    pub(crate) file: Mutex<File>,
 }
 
 #[allow(non_snake_case)]
@@ -148,10 +148,10 @@ impl IStream_Impl for FileStream_Impl {
 }
 
 /// COM and Media Foundation for the life of the sink; dropped after it (fields drop in order).
-struct MfGuard;
+pub(crate) struct MfGuard;
 
 impl MfGuard {
-    fn start() -> Result<MfGuard, String> {
+    pub(crate) fn start() -> Result<MfGuard, String> {
         unsafe {
             // S_FALSE (already initialized) is fine; a different threading mode is not.
             CoInitializeEx(None, COINIT_MULTITHREADED)

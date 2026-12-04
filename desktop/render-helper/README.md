@@ -16,7 +16,7 @@ else reads that variable here; the helper itself takes no environment and no arg
 ## Protocol
 
 One JSON object per line on stdin; one JSON object per line back on stdout, in the order commands finish. Every request has
-an `id` (any JSON value, echoed back), an `op`, and optionally `timeoutMs` (default 30000, clamped to 100..120000; `record` allows up to 600000).
+an `id` (any JSON value, echoed back), an `op`, and optionally `timeoutMs` (default 30000, clamped to 100..120000; `record` and `join` allow up to 600000).
 
 An answer is `{"id": ..., "ok": true, "result": {...}}` or `{"id": ..., "ok": false, "error": "..."}`. stderr is for
 diagnostics only and carries no page content.
@@ -70,7 +70,7 @@ JavaScript expression and may be a promise (it is awaited). `value` is the JSON-
 
 Steps the open page through the times `from..to` and writes the frames as a video file.
 
-- `fps`: a whole number, 1..60. The frames are `round(from*fps)` up to (not including) `round(to*fps)`; at most 3600. Frame
+- `fps`: a whole number, 1..60. The frames are `round(from*fps)` up to (not including) `round(to*fps)`; at most 5400 (90 s at 60 fps). Frame
   `f` is at `f/fps` seconds.
 - `seek`: a JavaScript expression, awaited like `evaluate`. Every `__T__` in it is replaced by the frame's time in seconds
   before each frame (at most 64 KiB).
@@ -79,6 +79,12 @@ Steps the open page through the times `from..to` and writes the frames as a vide
   centiseconds, loops forever).
 - `quality`: JPEG quality of the capture, 1..100 (default 92). Frames are captured with `Page.captureScreenshot`, decoded in
   the helper and passed to the encoder on its own thread; a frame whose size differs from the first frame's is an error.
+- `downscale`: 1 or 2 (default 1). Open the page at scale 2 and each captured frame is reduced by the factor with an
+  area average (box filter) before encoding, so the file is the capture size divided by the factor. The capture must divide
+  evenly, and an MP4 must still have an even width and height after the reduction. Applies to MP4 and GIF.
+- `subframes`: 1..8 (default 1), for motion blur. Each output frame is the per-channel mean of `subframes` captures seeked
+  at `f/fps + k/(fps x subframes)`, k = 0..subframes-1. The frame count, timestamps and file stay those of `fps`; the
+  capture time grows with `subframes`. The reduction by `downscale` is applied to each capture before they are averaged.
 - `timeoutMs`: for `record` alone it may be up to 600000 (default 120000).
 - `out`: a plain file name, `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.(mp4|gif)$`, with the extension equal to `format`, and not a
   Windows device name (`CON`, `NUL`, `COM1` ...). The file is created in the helper's current working directory, as a new
@@ -88,6 +94,25 @@ Steps the open page through the times `from..to` and writes the frames as a vide
 Answer: `{"frames": n, "bytes": n, "width": n, "height": n, "fps": n, "format": "mp4"|"gif", "captureMs": n, "encodeMs": n,
 "totalMs": n}`. `captureMs` is the time spent seeking and capturing, `encodeMs` the encoder thread's own busy time. On macOS
 it answers the error `record is not available on macOS yet`.
+
+### `join` (Windows only)
+
+```json
+{"id":8,"op":"join","parts":["part-1.mp4","part-2.mp4"],"out":"video.mp4","timeoutMs":120000}
+```
+
+Joins MP4 files written by `record` into one MP4, in order, without re-encoding: the H.264 samples are remuxed through a
+Media Foundation source reader and sink writer in pass-through, with timestamps continuing across the parts. It needs no open
+page, so a helper can be started only to join.
+
+- `parts`: 1..8 names, each following `record`'s `out` rule (a plain name in the helper's working directory, `.mp4`). They
+  must exist, and must have been recorded with the same size, fps and codec settings: otherwise the command fails and says
+  what differs. Parts are left in place.
+- `out`: one name under the same rule, created new (refused if anything is already there, or if it is one of the parts). A
+  failed or timed-out join deletes its partial file. A join and a `record` never run at the same time.
+- `timeoutMs`: up to 600000, like `record`.
+
+Answer: `{"frames": n, "bytes": n}`. On macOS it answers the error `join is not available on macOS yet`.
 
 ### `blocked`
 
@@ -114,7 +139,7 @@ answers an error.
   request level (every request is intercepted), and the browser is also started with no host resolution and a proxy that
   answers nothing. On macOS the policy is the guard (see below).
 - The page cannot navigate away, open a window or start a download.
-- The one file the helper writes is `record`'s output: a plain name in its working directory, created new (see `record`).
+- The files the helper writes are `record`'s and `join`'s output: a plain name in its working directory, created new (see `record`). `join` also reads its parts by plain name from there.
 - Limits: the request line (384 MiB), the document, the assets, the page size and the capture's pixel count are capped as
   listed above; a request over a limit is answered with an error and the helper carries on.
 - A hard time limit per command: past it the command is answered with an error that starts `timeout` and the helper exits

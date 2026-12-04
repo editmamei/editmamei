@@ -34,102 +34,6 @@ fn near(a: [u8; 3], b: [u8; 3], tolerance: u8) -> bool {
     a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= tolerance)
 }
 
-/// Frames, size and the first and last frame's RGB at a few points, read with Media Foundation.
-mod mf {
-    use windows::core::HSTRING;
-    use windows::Win32::Media::MediaFoundation::*;
-    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-
-    pub struct Video {
-        pub frames: u32,
-        pub width: u32,
-        pub height: u32,
-        /// NV12 of the first and the last frame.
-        pub first: Vec<u8>,
-        pub last: Vec<u8>,
-        /// Sample times of every frame, in 100 ns units.
-        pub times: Vec<i64>,
-    }
-
-    impl Video {
-        /// RGB at (x, y) of an NV12 frame (BT.709, limited range).
-        pub fn rgb(&self, nv12: &[u8], x: usize, y: usize) -> [u8; 3] {
-            let (w, h) = (self.width as usize, self.height as usize);
-            let luma = nv12[y * w + x] as f64 - 16.0;
-            let o = w * h + (y / 2) * w + (x / 2) * 2;
-            let (u, v) = (nv12[o] as f64 - 128.0, nv12[o + 1] as f64 - 128.0);
-            let c = |f: f64| f.round().clamp(0.0, 255.0) as u8;
-            [
-                c(1.164 * luma + 1.793 * v),
-                c(1.164 * luma - 0.213 * u - 0.533 * v),
-                c(1.164 * luma + 2.112 * u),
-            ]
-        }
-    }
-
-    pub fn read(path: &std::path::Path) -> Video {
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            MFStartup(MF_VERSION, MFSTARTUP_FULL).unwrap();
-            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path.as_os_str()), None)
-                .expect("the MP4 opens");
-            let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
-            let want = MFCreateMediaType().unwrap();
-            want.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).unwrap();
-            want.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12).unwrap();
-            reader
-                .SetCurrentMediaType(stream, None, &want)
-                .expect("decodes to NV12");
-            let got = reader.GetCurrentMediaType(stream).unwrap();
-            let size = got.GetUINT64(&MF_MT_FRAME_SIZE).unwrap();
-            let (width, height) = ((size >> 32) as u32, size as u32);
-            let mut frames = 0;
-            let mut times = Vec::new();
-            let (mut first, mut last) = (Vec::new(), Vec::new());
-            loop {
-                let mut flags = 0u32;
-                let mut ts = 0i64;
-                let mut sample: Option<IMFSample> = None;
-                reader
-                    .ReadSample(
-                        stream,
-                        0,
-                        None,
-                        Some(&mut flags),
-                        Some(&mut ts),
-                        Some(&mut sample),
-                    )
-                    .unwrap();
-                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
-                    break;
-                }
-                let Some(sample) = sample else { continue };
-                let buffer = sample.ConvertToContiguousBuffer().unwrap();
-                let mut data = std::ptr::null_mut();
-                let mut len = 0u32;
-                buffer.Lock(&mut data, None, Some(&mut len)).unwrap();
-                let bytes = std::slice::from_raw_parts(data, len as usize).to_vec();
-                buffer.Unlock().unwrap();
-                frames += 1;
-                times.push(ts);
-                if frames == 1 {
-                    first = bytes.clone();
-                }
-                last = bytes;
-            }
-            let _ = MFShutdown();
-            Video {
-                frames,
-                width,
-                height,
-                first,
-                last,
-                times,
-            }
-        }
-    }
-}
-
 #[test]
 fn records_an_mp4_the_right_way_up() {
     let _g = serial();
@@ -261,11 +165,11 @@ fn refuses_bad_names_and_existing_files_and_leaves_nothing_behind() {
     // Other limits.
     let id = h.send(json!({"op": "record", "out": "a.gif", "format": "gif", "fps": 61, "from": 0, "to": 1, "seek": SEEK}));
     assert_eq!(h.answer(id, Duration::from_secs(10))["ok"], json!(false));
-    let id = h.send(json!({"op": "record", "out": "a.gif", "format": "gif", "fps": 60, "from": 0, "to": 61, "seek": SEEK}));
+    let id = h.send(json!({"op": "record", "out": "a.gif", "format": "gif", "fps": 60, "from": 0, "to": 91, "seek": SEEK}));
     assert_eq!(
         h.answer(id, Duration::from_secs(10))["ok"],
         json!(false),
-        "over 3600 frames"
+        "over 5400 frames"
     );
     // A bad seek expression fails the recording and deletes the partial file.
     let id = h.send(json!({"op": "record", "out": "bad.gif", "format": "gif", "fps": 10, "from": 0, "to": 1, "seek": "(() => { throw new Error('no') })()"}));
@@ -365,4 +269,230 @@ fn refuses_a_second_recording_while_one_runs() {
     let r1 = h.answer(first, Duration::from_secs(60));
     assert_eq!(r1["ok"], json!(true), "{r1}");
     assert!(!dir.join("two.gif").exists());
+}
+
+fn record_with(
+    h: &mut Helper,
+    out: &str,
+    format: &str,
+    fps: u32,
+    from: f64,
+    to: f64,
+    extra: Value,
+) -> Value {
+    let mut req = json!({"op": "record", "out": out, "format": format, "fps": fps, "from": from, "to": to, "seek": SEEK, "timeoutMs": 120000});
+    for (k, v) in extra.as_object().unwrap() {
+        req[k] = v.clone();
+    }
+    let id = h.send(req);
+    h.answer(id, Duration::from_secs(120))
+}
+
+#[test]
+fn downscale_matches_a_box_averaged_reference() {
+    let _g = serial();
+    let dir = temp_dir("downscale");
+    let mut h = Helper::spawn_in(Some(&dir));
+    // The page is opened at scale 2: the capture is 320x192 and the video 160x96.
+    let opened = h.open(&fixture("record.html"), 160, 96, 2.0, json!({}));
+    assert_eq!(opened["ok"], json!(true), "{opened}");
+    // A sub-pixel shift puts the box edge inside a device pixel, so the average has intermediate values.
+    let shifted = h.evaluate("(document.getElementById('box').style.cssText = 'animation:none;left:0;transform:translateX(7.25px)', 1)");
+    assert_eq!(shifted["ok"], json!(true), "{shifted}");
+    let seeked = h.evaluate(&SEEK.replace("__T__", "0.055556"));
+    assert_eq!(seeked["ok"], json!(true), "{seeked}");
+    let shot = h.capture();
+    assert_eq!((shot.width, shot.height), (320, 192));
+    let r = record_with(
+        &mut h,
+        "half.mp4",
+        "mp4",
+        20,
+        0.05,
+        0.1,
+        json!({"downscale": 2}),
+    );
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let res = &r["result"];
+    assert_eq!(res["frames"], json!(1));
+    assert_eq!(
+        (res["width"].as_u64(), res["height"].as_u64()),
+        (Some(160), Some(96))
+    );
+    eprintln!("downscale 2 at scale 2: totalMs {}", res["totalMs"]);
+
+    let v = mf::read(&dir.join("half.mp4"));
+    assert_eq!((v.width, v.height), (160, 96));
+    let (mut err_sum, mut big, mut intermediate) = (0u64, 0u32, 0u32);
+    for y in 0..96u32 {
+        for x in 0..160u32 {
+            let mut sum = [0u32; 3];
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let p = shot.at(x * 2 + dx, y * 2 + dy);
+                for c in 0..3 {
+                    sum[c] += p[c] as u32;
+                }
+            }
+            let want = [(sum[0] + 2) / 4, (sum[1] + 2) / 4, (sum[2] + 2) / 4];
+            let got = v.rgb(&v.first, x as usize, y as usize);
+            let e: u32 = (0..3).map(|c| want[c].abs_diff(got[c] as u32)).sum();
+            err_sum += e as u64;
+            if e > 90 {
+                big += 1;
+            }
+            if y == 68 && want[0] > 40 && want[0] < 200 {
+                intermediate += 1;
+                // Chroma is subsampled in the MP4, so only the red channel is held tight.
+                assert!(
+                    want[0].abs_diff(got[0] as u32) < 30,
+                    "edge pixel {x}: want {want:?}, got {got:?}"
+                );
+            }
+        }
+    }
+    let mean = err_sum as f64 / (160.0 * 96.0 * 3.0);
+    assert!(mean < 4.0, "mean error per channel {mean}");
+    assert!(
+        big < 160 * 96 / 50,
+        "{big} pixels are far from the reference"
+    );
+    assert!(
+        intermediate >= 1,
+        "the reference has an averaged edge pixel in the row"
+    );
+
+    // GIF: same reduction.
+    let r = record_with(
+        &mut h,
+        "half.gif",
+        "gif",
+        20,
+        0.05,
+        0.1,
+        json!({"downscale": 2}),
+    );
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let bytes = std::fs::read(dir.join("half.gif")).unwrap();
+    let dec = gif::DecodeOptions::new().read_info(&bytes[..]).unwrap();
+    assert_eq!((dec.width(), dec.height()), (160, 96));
+}
+
+#[test]
+fn downscale_must_leave_an_even_mp4_size_and_divide_the_capture() {
+    let _g = serial();
+    let dir = temp_dir("downscale-size");
+    let mut h = Helper::spawn_in(Some(&dir));
+    // 162x98 captured, 81x49 after the reduction: odd, so an MP4 is refused.
+    open_page(&mut h, 162, 98);
+    let r = record_with(
+        &mut h,
+        "odd.mp4",
+        "mp4",
+        10,
+        0.0,
+        0.5,
+        json!({"downscale": 2}),
+    );
+    assert_eq!(r["ok"], json!(false), "{r}");
+    assert!(r["error"].as_str().unwrap().contains("even"), "{r}");
+    drop(h);
+    // 161x97 does not divide by 2 at all.
+    let mut h = Helper::spawn_in(Some(&dir));
+    open_page(&mut h, 161, 97);
+    let r = record_with(
+        &mut h,
+        "no.gif",
+        "gif",
+        10,
+        0.0,
+        0.5,
+        json!({"downscale": 2}),
+    );
+    assert_eq!(r["ok"], json!(false), "{r}");
+    assert!(r["error"].as_str().unwrap().contains("divide"), "{r}");
+    for bad in [
+        json!({"downscale": 3}),
+        json!({"subframes": 9}),
+        json!({"subframes": 0}),
+    ] {
+        let r = record_with(&mut h, "x.gif", "gif", 10, 0.0, 0.5, bad);
+        assert_eq!(r["ok"], json!(false), "{r}");
+    }
+    drop(h);
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        0,
+        "nothing left behind"
+    );
+}
+
+/// Pixels in row `y` of `nv12` whose red is between the page gray and the box blue.
+fn blended_pixels(v: &mf::Video, nv12: &[u8], y: usize) -> usize {
+    (0..v.width as usize)
+        .filter(|x| {
+            let p = v.rgb(nv12, *x, y);
+            p[0] > 70 && p[0] < 180
+        })
+        .count()
+}
+
+#[test]
+fn subframes_blend_a_moving_box() {
+    let _g = serial();
+    let dir = temp_dir("subframes");
+    let mut h = Helper::spawn_in(Some(&dir));
+    open_page(&mut h, 160, 96);
+    // One frame at 10 fps (t = 0.3 s): the box moves 13.6 px in a frame, so four captures spread its edges.
+    let r = record_with(&mut h, "plain.mp4", "mp4", 10, 0.3, 0.4, json!({}));
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let plain_ms = r["result"]["totalMs"].clone();
+    let r = record_with(
+        &mut h,
+        "blend.mp4",
+        "mp4",
+        10,
+        0.3,
+        0.4,
+        json!({"subframes": 4}),
+    );
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(
+        r["result"]["frames"],
+        json!(1),
+        "one output frame per frame, not per capture"
+    );
+    eprintln!(
+        "subframes 1: totalMs {plain_ms}, subframes 4: totalMs {}",
+        r["result"]["totalMs"]
+    );
+    let plain = mf::read(&dir.join("plain.mp4"));
+    let blend = mf::read(&dir.join("blend.mp4"));
+    let (a, b) = (
+        blended_pixels(&plain, &plain.first, 68),
+        blended_pixels(&blend, &blend.first, 68),
+    );
+    assert!(
+        a <= 3,
+        "a single capture has a hard edge, {a} intermediate pixels"
+    );
+    assert!(
+        b >= 8,
+        "four captures blur the edges, {b} intermediate pixels"
+    );
+    // The timeline is unchanged: a 0.3 s range at 10 fps with subframes is still 3 frames at the output rate.
+    let r = record_with(
+        &mut h,
+        "three.mp4",
+        "mp4",
+        10,
+        0.0,
+        0.3,
+        json!({"subframes": 2}),
+    );
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let v = mf::read(&dir.join("three.mp4"));
+    assert_eq!(v.frames, 3);
+    for (i, t) in v.times.iter().enumerate() {
+        assert_eq!(*t, i as i64 * 1_000_000);
+    }
 }

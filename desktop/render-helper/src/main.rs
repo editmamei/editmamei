@@ -6,12 +6,16 @@
 //! recorded. A command that takes longer than its time limit is answered with an error and the process exits. The process
 //! also exits when stdin closes (the caller is gone).
 
+#[cfg(any(windows, target_os = "macos"))]
+mod join;
 mod proto;
 #[cfg(any(windows, target_os = "macos"))]
 mod record;
 
 #[cfg(windows)]
 mod encode_win;
+#[cfg(windows)]
+mod join_win;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(windows)]
@@ -330,6 +334,17 @@ mod app {
                     };
                     arm(&id, super::record::timeout_ms(&req));
                     super::record::run(s.clone(), r, Box::new(move |res| finish(&id, res)));
+                }
+                "join" => {
+                    if !cfg!(windows) {
+                        return reject(&id, "join is not available on macOS yet");
+                    }
+                    let j = match super::join::parse(&req) {
+                        Ok(j) => j,
+                        Err(e) => return reject(&id, e),
+                    };
+                    arm(&id, super::record::timeout_ms(&req));
+                    super::join::run(j, Box::new(move |res| finish(&id, res)));
                 }
                 "blocked" => {
                     let Some(c) = &content else { return reject(&id, "not open") };
