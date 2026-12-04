@@ -204,6 +204,31 @@ jobs:
         shell: bash
         run: grep -q "EDITION = 'community'" desktop/src-tauri/resources/engine/dist/edition.js
 
+      # The Mindsets examples (catalog and before/after pictures) are not in the source; the app bundles a published set,
+      # pinned by its SHA-256.
+      - name: mindset examples
+        shell: bash
+        env:
+          TEASERS_URL: https://downloads.editmamei.com/desktop/assets/teasers-5bc75c24e6ba0d2c.zip
+          TEASERS_SHA256: 5bc75c24e6ba0d2c00899fc66ec7300a01307c7473f73c508335efdfbc23c35b
+        run: |
+          curl -fsSL --retry 3 "$TEASERS_URL" -o "$RUNNER_TEMP/teasers.zip"
+          py=$(command -v python3 || command -v python)
+          "$py" - "$RUNNER_TEMP/teasers.zip" <<'PY'
+          import hashlib, os, sys, zipfile
+          path = sys.argv[1]
+          got = hashlib.sha256(open(path, 'rb').read()).hexdigest()
+          if got != os.environ['TEASERS_SHA256']:
+              sys.exit(f'mindset examples: sha256 {got} does not match the pin')
+          dest = 'desktop/src-tauri/resources/teasers'
+          with zipfile.ZipFile(path) as z:
+              for name in z.namelist():
+                  if name.startswith(('/', '\\')) or '..' in name.split('/') or ':' in name:
+                      sys.exit(f'mindset examples: unsafe entry {name!r}')
+              z.extractall(dest)
+          print('mindset examples:', len(os.listdir(os.path.join(dest, 'images'))), 'files in images/')
+          PY
+
       # One TIFF holding the 1x and 2x backgrounds, so the dmg window is sharp on Retina screens.
       - name: dmg background for Retina
         if: runner.os == 'macOS'
