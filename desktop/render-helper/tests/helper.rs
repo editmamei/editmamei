@@ -284,9 +284,11 @@ fn what_reaches(host: std::net::IpAddr) -> Vec<String> {
 fn a_scripted_page_reaches_nothing_by_any_route() {
     let _g = serial();
     let mut reached = what_reaches(std::net::Ipv4Addr::LOCALHOST.into());
-    match lan_ip() {
+    // A listener on the network address makes a desktop firewall ask the person at the machine, so that pass runs on CI
+    // only (CI is set there).
+    match lan_ip().filter(|_| std::env::var_os("CI").is_some()) {
         Some(ip) => reached.extend(what_reaches(ip)),
-        None => eprintln!("no network address here: checked loopback only"),
+        None => eprintln!("checked loopback only (the network-address pass runs on CI)"),
     }
     assert!(reached.is_empty(), "reached a listener: {reached:#?}");
 }
