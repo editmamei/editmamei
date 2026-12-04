@@ -3,6 +3,7 @@
 
 #[cfg(windows)]
 pub mod mf;
+pub mod mp4;
 
 use base64::Engine;
 use serde_json::{json, Value};
@@ -44,10 +45,16 @@ impl Helper {
 
     /// Starts the helper with `dir` as its working directory (where `record` writes its file).
     pub fn spawn_in(dir: Option<&std::path::Path>) -> Helper {
+        Helper::spawn_with(dir, &[])
+    }
+
+    /// Starts the helper with extra environment variables (the test-only switches of a debug build).
+    pub fn spawn_with(dir: Option<&std::path::Path>, env: &[(&str, &str)]) -> Helper {
         let mut command = Command::new(env!("CARGO_BIN_EXE_editmamei-render"));
         if let Some(d) = dir {
             command.current_dir(d);
         }
+        command.envs(env.iter().copied());
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

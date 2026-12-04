@@ -2,8 +2,6 @@
 //! on its own thread. The file is written into the helper's current working directory, under a name the caller cannot
 //! turn into a path (see `valid_out_name`), created new and never overwritten.
 
-#![cfg_attr(not(windows), allow(dead_code))]
-
 use crate::app::{Done, Session};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -229,7 +227,7 @@ fn small_int(req: &Value, key: &str, default: u32, max: u64) -> Result<u32, Stri
 
 // --- the output file ---
 
-static PARTIAL: Mutex<Option<PathBuf>> = Mutex::new(None);
+static PARTIAL: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static RECORDING: AtomicBool = AtomicBool::new(false);
 
 /// Takes the one-at-a-time guard shared by `record` and `join`; false if one is already running.
@@ -241,19 +239,64 @@ pub(crate) fn end_exclusive() {
     RECORDING.store(false, Ordering::SeqCst);
 }
 
-/// Remembers the file being written, so any way out of the process deletes it unless `complete` ran.
+/// Remembers a file being written (the output, and any working file beside it), so any way out of the process deletes it
+/// unless `complete` ran.
 pub(crate) fn set_partial(path: PathBuf) {
-    *PARTIAL.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+    PARTIAL.lock().unwrap_or_else(|e| e.into_inner()).push(path);
 }
 
+/// A recording finished: its files stay. The video writer's own temporary files beside them go, since macOS can leave
+/// one behind even after the writer reports it finished.
 pub(crate) fn complete() {
-    PARTIAL.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let paths = std::mem::take(&mut *PARTIAL.lock().unwrap_or_else(|e| e.into_inner()));
+    for p in paths {
+        remove_writer_temps(&p);
+    }
 }
 
-/// Deletes the file of a recording that did not finish. Safe to call at any time (also from the time-limit watchdog).
+/// Deletes the files of a recording that did not finish. Safe to call at any time (also from the time-limit watchdog).
 pub fn discard_partial() {
-    if let Some(p) = PARTIAL.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        let _ = std::fs::remove_file(p);
+    let paths = std::mem::take(&mut *PARTIAL.lock().unwrap_or_else(|e| e.into_inner()));
+    for p in paths {
+        let _ = std::fs::remove_file(&p);
+        remove_writer_temps(&p);
+    }
+}
+
+/// `XXXXXXXX-XXXXXX`: eight and six letters or digits around a dash.
+fn is_writer_temp_suffix(rest: &str) -> bool {
+    let b = rest.as_bytes();
+    b.len() == 15
+        && b[8] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 8 || c.is_ascii_alphanumeric())
+}
+
+/// The macOS video writer keeps its own temporary file beside the one it writes (`NAME.sb-XXXXXXXX-XXXXXX`, eight
+/// characters, a dash and six); it can be left behind, so it goes with the file it belongs to. Only a name of exactly
+/// that shape is removed.
+fn remove_writer_temps(path: &Path) {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
+        return;
+    };
+    let prefix = format!("{name}.sb-");
+    let Ok(entries) = std::fs::read_dir(if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    }) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.strip_prefix(prefix.as_str()))
+            .is_some_and(is_writer_temp_suffix)
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -453,23 +496,25 @@ impl<W: Write + Send + 'static> FrameSink for GifSink<W> {
     }
 }
 
-fn factory_for(format: Format) -> SinkFactory {
+/// `path` is where `file` was created.
+fn factory_for(format: Format, path: &Path) -> SinkFactory {
     match format {
         Format::Gif => Box::new(|file, w, h, fps| {
             Ok(Box::new(GifSink::new(file, w, h, fps)?) as Box<dyn FrameSink>)
         }),
-        Format::Mp4 => mp4_factory(),
+        Format::Mp4 => mp4_factory(path),
     }
 }
 
 #[cfg(windows)]
-fn mp4_factory() -> SinkFactory {
+fn mp4_factory(_path: &Path) -> SinkFactory {
     Box::new(crate::encode_win::open)
 }
 
-#[cfg(not(windows))]
-fn mp4_factory() -> SinkFactory {
-    Box::new(|_, _, _, _| Err("record is not available on macOS yet".into()))
+#[cfg(target_os = "macos")]
+fn mp4_factory(path: &Path) -> SinkFactory {
+    let path = path.to_path_buf();
+    Box::new(move |file, w, h, fps| crate::encode_mac::open(file, path, w, h, fps))
 }
 
 // --- the frame loop ---
@@ -610,18 +655,13 @@ fn step(run: &Shared) {
 }
 
 fn capture(run: &Shared) {
-    let (session, params) = {
+    let (session, quality) = {
         let r = run.borrow();
-        (
-            r.session.clone(),
-            json!({"format": "jpeg", "quality": r.req.quality, "captureBeyondViewport": false})
-                .to_string(),
-        )
+        (r.session.clone(), r.req.quality)
     };
     let after = run.clone();
-    session.cdp(
-        "Page.captureScreenshot",
-        &params,
+    session.frame(
+        quality,
         Box::new(move |res| match on_frame(&after, res) {
             Ok(()) => step(&after),
             Err(e) => fail(&after, e),
@@ -629,14 +669,8 @@ fn capture(run: &Shared) {
     );
 }
 
-/// Decodes the captured JPEG and queues it for the encoder.
-fn on_frame(run: &Shared, res: Result<Value, String>) -> Result<(), String> {
-    let n = {
-        let mut r = run.borrow_mut();
-        r.capture_ms += r.mark.elapsed().as_secs_f64() * 1000.0;
-        r.next
-    };
-    let shot = res.map_err(|e| format!("the capture failed at frame {n}: {e}"))?;
+/// A DevTools screenshot answer (`{"data": base64 JPEG}`), decoded: (width, height, RGB bytes).
+pub fn jpeg_frame(shot: &Value) -> Result<(u32, u32, Vec<u8>), String> {
     let data = shot["data"].as_str().ok_or("the capture had no image")?;
     let jpeg = {
         use base64::Engine;
@@ -644,7 +678,20 @@ fn on_frame(run: &Shared, res: Result<Value, String>) -> Result<(), String> {
             .decode(data)
             .map_err(|_| "the capture was unreadable".to_string())?
     };
-    let (cw, ch, full) = decode_jpeg(&jpeg)?;
+    decode_jpeg(&jpeg)
+}
+
+/// Queues a captured frame for the encoder.
+fn on_frame(run: &Shared, res: Result<(u32, u32, Vec<u8>), String>) -> Result<(), String> {
+    let n = {
+        let mut r = run.borrow_mut();
+        r.capture_ms += r.mark.elapsed().as_secs_f64() * 1000.0;
+        r.next
+    };
+    let (cw, ch, full) = res.map_err(|e| format!("the capture failed at frame {n}: {e}"))?;
+    if full.len() != cw as usize * ch as usize * 3 {
+        return Err(format!("the capture at frame {n} has the wrong size"));
+    }
     let mut r = run.borrow_mut();
     let f = r.req.downscale as usize;
     if !(cw as usize).is_multiple_of(f) || !(ch as usize).is_multiple_of(f) {
@@ -662,10 +709,10 @@ fn on_frame(run: &Shared, res: Result<Value, String>) -> Result<(), String> {
             )
             .map_err(|e| format!("the output file could not be created: {e}"))?;
             set_partial(path.clone());
-            r.out_path = Some(path);
+            r.out_path = Some(path.clone());
             r.size = Some((w, h));
             r.encoder = Some(Encoder::start(
-                factory_for(r.req.format),
+                factory_for(r.req.format, &path),
                 file,
                 w,
                 h,
@@ -720,6 +767,16 @@ fn decode_jpeg(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writer_temp_names() {
+        assert!(is_writer_temp_suffix("16d4ea00-Gz7e5G"));
+        assert!(is_writer_temp_suffix("5d93af96-Zhhmvk"));
+        assert!(!is_writer_temp_suffix(""));
+        assert!(!is_writer_temp_suffix("16d4ea00Gz7e5G1"));
+        assert!(!is_writer_temp_suffix("16d4ea00-Gz7e5G.mp4"));
+        assert!(!is_writer_temp_suffix("../4ea00-Gz7e5G"));
+    }
 
     #[test]
     fn out_names() {

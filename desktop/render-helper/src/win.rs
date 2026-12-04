@@ -4,6 +4,11 @@
 //! goes nowhere. DevTools calls do the evaluation and the capture.
 
 use crate::app::{self, Done, Loaded, Session};
+
+/// Every page is sealed here: the browser starts with every host name sent nowhere and a proxy that answers nothing.
+pub fn can_seal() -> bool {
+    true
+}
 use crate::proto::{self, Content, Open, Route};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -313,7 +318,7 @@ pub fn open(
                 fire(
                     &nd,
                     if success {
-                        Ok(json!({"buildMs": built_ms, "profile": profile_text}))
+                        Ok(json!({"buildMs": built_ms, "profile": profile_text, "sealed": true}))
                     } else {
                         Err("the page did not load".to_string())
                     },

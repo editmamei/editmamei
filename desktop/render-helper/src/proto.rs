@@ -143,6 +143,10 @@ pub struct Open {
     pub assets: HashMap<String, Asset>,
     /// "default" (the platform's own choice), "hidden", "offscreen" or "visible" (visible is for debugging).
     pub window: String,
+    /// Load the page only if it can be sealed off the network below its policy (see `sealed`); for pages that run scripts.
+    /// Windows always seals, so only macOS reads it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub seal: bool,
 }
 
 /// An `http(s)://host[:port]` origin: no path, query, credentials or spaces.
@@ -252,6 +256,10 @@ pub fn parse_open(req: &Value) -> Result<Open, String> {
         w @ ("default" | "hidden" | "offscreen" | "visible") => w.to_string(),
         _ => return Err("window must be default, hidden, offscreen or visible".into()),
     };
+    let seal = match &req["seal"] {
+        Value::Null => false,
+        v => v.as_bool().ok_or("seal must be true or false")?,
+    };
     let mut assets = HashMap::new();
     let mut total = 0usize;
     if !req["assets"].is_null() {
@@ -316,6 +324,7 @@ pub fn parse_open(req: &Value) -> Result<Open, String> {
         scale,
         assets,
         window,
+        seal,
     })
 }
 
@@ -629,6 +638,12 @@ mod tests {
     #[test]
     fn parses_a_good_open() {
         let o = parse_open(&open_req()).unwrap();
+        assert!(!o.seal, "seal is off unless asked for");
+        let mut r = open_req();
+        r["seal"] = json!(true);
+        assert!(parse_open(&r).unwrap().seal);
+        r["seal"] = json!("yes");
+        assert!(parse_open(&r).is_err());
         assert_eq!((o.width, o.height, o.scale), (300.0, 200.0, 2.0));
         assert_eq!(o.window, "default");
         assert_eq!(o.assets["/photo/a.png"].content_type, "image/png");

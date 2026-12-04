@@ -6,9 +6,7 @@ mod common;
 
 use common::*;
 use serde_json::{json, Value};
-use std::net::TcpListener;
-#[cfg(windows)]
-use std::net::UdpSocket;
+use std::net::{TcpListener, UdpSocket};
 use std::time::Duration;
 
 fn near(a: f64, b: f64) -> bool {
@@ -194,30 +192,71 @@ fn refuses_external_urls_and_other_origins_and_never_touches_the_network() {
 }
 
 /// A video scene's policy: its own scripts run (they carry the nonce), and nothing else is allowed.
-#[cfg(windows)]
 const SCENE_CSP: &str = "default-src 'none'; script-src 'nonce-leak'; style-src 'unsafe-inline' http://compose.local; img-src http://compose.local data: blob:; font-src http://compose.local data:; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'";
 
-/// Windows: the request interception, the host rules and the dead proxy, plus no WebRTC in any frame.
-#[cfg(windows)]
 #[test]
-fn a_scripted_page_reaches_nothing_by_any_route() {
+fn says_whether_it_can_seal_a_page_and_a_sealed_page_loads() {
     let _g = serial();
+    let mut h = Helper::spawn();
+    let s = h.call(json!({"op": "sealed"}));
+    assert_eq!(s["ok"], json!(true), "{s}");
+    // Windows always seals; the macOS runners are macOS 14 or later.
+    assert_eq!(s["result"]["sealed"], json!(true), "{s}");
+    let opened = h.open_with("<p>x</p>", 100, 100, CSP, json!({"seal": true}));
+    assert_eq!(opened["ok"], json!(true), "{opened}");
+    assert_eq!(opened["result"]["sealed"], json!(true), "{opened}");
+}
+
+/// This machine's own address on its network, if it has one: a route the proxy covers even where loopback is exempt.
+fn lan_ip() -> Option<std::net::IpAddr> {
+    // Connecting a UDP socket only picks a route; nothing is sent.
+    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;
+    let ip = s.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
+/// A scene policy that allows every request: with it, only the seal stands between the page and the network.
+const OPEN_CSP: &str = "default-src * 'unsafe-inline' data: blob:; script-src 'nonce-leak' 'unsafe-inline'; connect-src *; img-src *; media-src *; font-src *; style-src * 'unsafe-inline'; frame-src *; worker-src *";
+
+/// The test-only switch of a debug build that makes the macOS helper behave as if it could not seal a page.
+#[cfg(all(target_os = "macos", debug_assertions))]
+const UNSEALABLE: (&str, &str) = ("EDITMAMEI_RENDER_TEST_UNSEALABLE", "1");
+
+/// This machine's network address, on CI only (a listener there makes a desktop firewall ask the person at the machine).
+fn ci_lan_ip() -> Option<std::net::IpAddr> {
+    lan_ip().filter(|_| std::env::var_os("CI").is_some())
+}
+
+/// Opens the hostile page aimed at listeners on `host` and says what reached them: a request line names the route; a
+/// connection that sent nothing is a bare connection (a preconnect, or TURN before it speaks).
+fn what_reaches(host: std::net::IpAddr) -> Vec<String> {
+    what_reaches_with(host, SCENE_CSP, &[], true)
+}
+
+fn what_reaches_with(
+    host: std::net::IpAddr,
+    csp: &str,
+    env: &[(&str, &str)],
+    seal: bool,
+) -> Vec<String> {
     // Listeners on this machine, by address: a request, a connection or a WebRTC packet that got out shows up here.
-    let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tcp = TcpListener::bind((host, 0)).unwrap();
     tcp.set_nonblocking(true).unwrap();
-    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let udp = UdpSocket::bind((host, 0)).unwrap();
     udp.set_nonblocking(true).unwrap();
     let page = fixture("leak.html")
+        .replace("127.0.0.1", &host.to_string())
         .replace("__UPORT__", &udp.local_addr().unwrap().port().to_string())
         .replace("__PORT__", &tcp.local_addr().unwrap().port().to_string());
-    let mut h = Helper::spawn();
-    let opened = h.open_with(&page, 200, 200, SCENE_CSP, json!({}));
+    let mut h = Helper::spawn_with(None, env);
+    let opened = h.open_with(&page, 200, 200, csp, json!({"seal": seal}));
     assert_eq!(opened["ok"], json!(true), "open failed: {opened}");
 
     let probe = h.evaluate("JSON.stringify({tried: window.__tried, rtcMain: window.__rtcMain, rtcFrame: window.__rtcFrame})");
     assert_eq!(probe["ok"], json!(true), "{probe}");
     let text = probe["result"]["value"].as_str().unwrap_or("").to_string();
-    eprintln!("leak probe: {text}");
+    eprintln!("leak probe ({host}): {text}");
     assert!(
         text.contains("fetch") && text.contains("rtc-frame"),
         "the page's script ran: {text}"
@@ -226,7 +265,7 @@ fn a_scripted_page_reaches_nothing_by_any_route() {
     // Long enough for the ways that leave the page (after load), retries and WebRTC's candidate gathering.
     std::thread::sleep(Duration::from_secs(5));
     let left = h.evaluate("String(window.__left) + ' ' + JSON.stringify({tried: window.__tried, srcdoc: window.__rtcSrcdoc})");
-    eprintln!("after load: {left}");
+    eprintln!("after load ({host}): {left}");
     assert!(
         left["result"]["value"]
             .as_str()
@@ -234,21 +273,305 @@ fn a_scripted_page_reaches_nothing_by_any_route() {
             .starts_with("true"),
         "the ways off the page were tried: {left}"
     );
-    let connected = tcp.accept();
-    assert!(
-        matches!(connected, Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
-        "something connected to the TCP listener: {connected:?}"
-    );
+    let mut reached = Vec::new();
+    while let Ok((mut conn, _)) = tcp.accept() {
+        conn.set_nonblocking(false).unwrap();
+        conn.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let mut first = [0u8; 200];
+        let n = std::io::Read::read(&mut conn, &mut first).unwrap_or(0);
+        let line = String::from_utf8_lossy(&first[..n])
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string();
+        reached.push(if line.is_empty() {
+            format!("{host} tcp: a connection that sent {n} bytes")
+        } else {
+            format!("{host} tcp: {line}")
+        });
+    }
     let mut buf = [0u8; 1500];
-    let got = udp.recv_from(&mut buf);
-    assert!(
-        matches!(got, Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
-        "a packet reached the UDP listener: {:?}",
-        got
-    );
+    while let Ok((n, from)) = udp.recv_from(&mut buf) {
+        reached.push(format!("{host} udp: {n} bytes from {from}"));
+    }
     // The page is still the page: it was not navigated away.
     let here = h.evaluate("location.pathname");
     assert_eq!(here["result"]["value"], json!("/"), "{here}");
+    reached
+}
+
+#[test]
+fn a_scripted_page_reaches_nothing_by_any_route() {
+    let _g = serial();
+    let mut reached = what_reaches(std::net::Ipv4Addr::LOCALHOST.into());
+    // A listener on the network address makes a desktop firewall ask the person at the machine, so that pass runs on CI
+    // only (CI is set there).
+    match ci_lan_ip() {
+        Some(ip) => reached.extend(what_reaches(ip)),
+        None => eprintln!("checked loopback only (the network-address pass runs on CI)"),
+    }
+    assert!(reached.is_empty(), "reached a listener: {reached:#?}");
+}
+
+/// A page with a red square in its top-left corner and a blue one in its bottom-right: a capture that was cut or squeezed
+/// to fit a screen shows the wrong colour in a corner.
+const CORNERS: &str = "<!doctype html><html><head><style>html,body{margin:0;width:100%;height:100%;background:#fff}#a,#b{position:fixed;width:40px;height:40px}#a{left:0;top:0;background:#f00}#b{right:0;bottom:0;background:#00f}</style></head><body><div id=a></div><div id=b></div></body></html>";
+
+#[test]
+fn captures_large_pages_whole() {
+    let _g = serial();
+    let mut wrong = Vec::new();
+    for (w, hh, scale) in [
+        (2048u32, 2048u32, 1.0f64),
+        (1080, 1920, 2.0),
+        (1920, 1080, 2.0),
+        (3000, 2000, 1.0),
+        (1600, 2600, 1.0),
+        (4096, 4096, 1.0),
+        // A preview's fractional scale (long side 1024): the height must round as the caller rounds it.
+        (3000, 2000, 1024.0 / 3000.0),
+        (2000, 3000, 1024.0 / 3000.0),
+        (1366, 768, 1024.0 / 1366.0),
+        (1080, 1350, 1024.0 / 1350.0),
+    ] {
+        let mut h = Helper::spawn();
+        let opened = h.open(CORNERS, w, hh, scale, json!({}));
+        if opened["ok"] != json!(true) {
+            wrong.push(format!("{w}x{hh} @{scale}: open failed: {opened}"));
+            continue;
+        }
+        let img = h.capture();
+        let (ew, eh) = (
+            (w as f64 * scale).round() as u32,
+            (hh as f64 * scale).round() as u32,
+        );
+        if (img.width, img.height) != (ew, eh) {
+            wrong.push(format!(
+                "{w}x{hh} @{scale}: {}x{}, not {ew}x{eh}",
+                img.width, img.height
+            ));
+            continue;
+        }
+        let at = |x: u32, y: u32| {
+            let i = ((y * img.width + x) * 4) as usize;
+            [img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]]
+        };
+        let (tl, br) = (at(4, 4), at(ew - 5, eh - 5));
+        if !(tl[0] > 200 && tl[2] < 60 && br[2] > 200 && br[0] < 60) {
+            wrong.push(format!(
+                "{w}x{hh} @{scale}: corners {tl:?} and {br:?}, not red and blue"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "large captures: {wrong:#?}");
+}
+
+/// The helper's resident memory in MB, from `ps` (the page itself renders in WebKit's own processes, not counted here).
+#[cfg(target_os = "macos")]
+fn rss_mb(pid: u32) -> f64 {
+    std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .ok()
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<f64>()
+                .ok()
+        })
+        .map_or(0.0, |kb| kb / 1024.0)
+}
+
+/// Poster-size captures in one snapshot (36x24 in at 300 dpi is 10800x7200): the exact size with the right corners, and
+/// how long and how much memory each took. The numbers go into the report CI uploads, pass or fail.
+#[cfg(target_os = "macos")]
+#[test]
+fn captures_poster_sizes_whole() {
+    let _g = serial();
+    let mut lines = Vec::new();
+    let mut wrong = Vec::new();
+    for (w, hh) in [(8192u32, 8192u32), (10800, 7200)] {
+        let mut h = Helper::spawn();
+        let pid = h.child.id();
+        let opened = h.open(CORNERS, w, hh, 1.0, json!({}));
+        if opened["ok"] != json!(true) {
+            wrong.push(format!("{w}x{hh}: open failed: {opened}"));
+            continue;
+        }
+        let peak = std::sync::Arc::new(std::sync::Mutex::new(rss_mb(pid)));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let sampler = {
+            let (peak, stop) = (peak.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let now = rss_mb(pid);
+                    let mut p = peak.lock().unwrap();
+                    *p = p.max(now);
+                    drop(p);
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            })
+        };
+        let t = std::time::Instant::now();
+        let r = h.call(json!({"op": "capture"}));
+        let took = t.elapsed();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        sampler.join().unwrap();
+        let peak = *peak.lock().unwrap();
+        let Some(png) = r["result"]["png"].as_str() else {
+            wrong.push(format!("{w}x{hh}: capture failed after {took:?}: {r}"));
+            continue;
+        };
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(png)
+            .unwrap();
+        let img = Image::decode(&bytes);
+        let at = |x: u32, y: u32| {
+            let i = ((y * img.width + x) * 4) as usize;
+            [img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]]
+        };
+        let ok_size = (img.width, img.height) == (w, hh);
+        let corners = ok_size && {
+            let (tl, br) = (at(4, 4), at(w - 5, hh - 5));
+            tl[0] > 200 && tl[2] < 60 && br[2] > 200 && br[0] < 60
+        };
+        lines.push(format!(
+            "{w}x{hh} @1: got {}x{}, corners {}, capture {:.2} s, helper peak {:.0} MB, PNG {:.1} MB",
+            img.width,
+            img.height,
+            if corners { "right" } else { "WRONG" },
+            took.as_secs_f64(),
+            peak,
+            bytes.len() as f64 / 1_048_576.0
+        ));
+        if !(ok_size && corners) {
+            wrong.push(lines.last().unwrap().clone());
+        }
+    }
+    let report = lines.join(
+        "
+",
+    );
+    eprintln!("{report}");
+    if let Ok(dir) = std::env::var("EDITMAMEI_RENDER_VIDEO_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{}-poster-captures.txt", std::env::consts::ARCH)),
+            format!(
+                "{report}
+{wrong:#?}
+"
+            ),
+        )
+        .unwrap();
+    }
+    assert!(wrong.is_empty(), "poster captures: {wrong:#?}");
+}
+
+#[test]
+fn animation_frames_run_in_the_page() {
+    let _g = serial();
+    // A video seek waits for two animation frames; the helper's window is never on screen, and frames must still come.
+    let mut h = Helper::spawn();
+    let opened = h.open_with("<p>x</p>", 100, 100, CSP, json!({"seal": true}));
+    assert_eq!(opened["ok"], json!(true), "{opened}");
+    let t = std::time::Instant::now();
+    let r = h.evaluate(
+        "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))",
+    );
+    assert_eq!(r["result"]["value"], json!(1), "{r}");
+    assert!(
+        t.elapsed() < Duration::from_secs(5),
+        "two frames took {:?}",
+        t.elapsed()
+    );
+}
+
+#[test]
+fn a_sealed_page_reaches_nothing_even_where_its_policy_allows_it() {
+    let _g = serial();
+    // The page's own policy allows every request, so what stops them is the seal: on Windows the request interception
+    // and resolver rules, on macOS the dead proxy. macOS never sends loopback through a proxy (preconnect, the one way to
+    // a socket without a request, is off), so there the check is on the network address, on CI.
+    let mut hosts: Vec<std::net::IpAddr> = ci_lan_ip().into_iter().collect();
+    if cfg!(windows) {
+        hosts.push(std::net::Ipv4Addr::LOCALHOST.into());
+    }
+    if hosts.is_empty() {
+        eprintln!("skipped: the network-address pass runs on CI");
+        return;
+    }
+    let reached: Vec<String> = hosts
+        .into_iter()
+        .flat_map(|ip| what_reaches_with(ip, OPEN_CSP, &[], true))
+        .collect();
+    assert!(reached.is_empty(), "reached a listener: {reached:#?}");
+}
+
+/// The control for the test above: with no seal, a page whose policy allows it does reach the listener, so that test can
+/// see a leak. The request is a script's fetch, which does not hold up the page's load while the listener stays silent.
+// Needs the test-only switch, which only a debug build has.
+#[cfg(all(target_os = "macos", debug_assertions))]
+#[test]
+fn an_unsealed_page_with_an_open_policy_does_reach_the_listener() {
+    let _g = serial();
+    let Some(ip) = ci_lan_ip() else {
+        eprintln!("skipped: the network-address pass runs on CI");
+        return;
+    };
+    let tcp = TcpListener::bind((ip, 0)).unwrap();
+    tcp.set_nonblocking(true).unwrap();
+    let page = format!(
+        "<!doctype html><p>x</p><script nonce=leak>fetch('http://{ip}:{}/fetch', {{mode: 'no-cors'}}).catch(() => {{}})</script>",
+        tcp.local_addr().unwrap().port()
+    );
+    let mut h = Helper::spawn_with(None, &[UNSEALABLE]);
+    let opened = h.open_with(&page, 100, 100, OPEN_CSP, json!({"seal": false}));
+    assert_eq!(opened["ok"], json!(true), "open failed: {opened}");
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    let mut line = String::new();
+    while std::time::Instant::now() < until && line.is_empty() {
+        if let Ok((mut conn, _)) = tcp.accept() {
+            conn.set_nonblocking(false).unwrap();
+            conn.set_read_timeout(Some(Duration::from_millis(500)))
+                .unwrap();
+            let mut first = [0u8; 200];
+            let n = std::io::Read::read(&mut conn, &mut first).unwrap_or(0);
+            line = String::from_utf8_lossy(&first[..n])
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string();
+        } else {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    assert!(
+        line.starts_with("GET /fetch"),
+        "an unsealed page's request arrives: {line:?}"
+    );
+}
+
+// Needs the test-only switch, which only a debug build has.
+#[cfg(all(target_os = "macos", debug_assertions))]
+#[test]
+fn a_mac_that_cannot_seal_says_so_and_refuses_a_sealed_page() {
+    let _g = serial();
+    let mut h = Helper::spawn_with(None, &[UNSEALABLE]);
+    let s = h.call(json!({"op": "sealed"}));
+    assert_eq!(s["result"]["sealed"], json!(false), "{s}");
+    let opened = h.open_with("<p>x</p>", 100, 100, CSP, json!({"seal": true}));
+    assert_eq!(opened["ok"], json!(false), "{opened}");
+    assert!(
+        opened["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("could not be sealed"),
+        "{opened}"
+    );
 }
 
 #[test]
