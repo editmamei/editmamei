@@ -367,6 +367,110 @@ fn captures_large_pages_whole() {
     assert!(wrong.is_empty(), "large captures: {wrong:#?}");
 }
 
+/// The helper's resident memory in MB, from `ps` (the page itself renders in WebKit's own processes, not counted here).
+#[cfg(target_os = "macos")]
+fn rss_mb(pid: u32) -> f64 {
+    std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .ok()
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<f64>()
+                .ok()
+        })
+        .map_or(0.0, |kb| kb / 1024.0)
+}
+
+/// Poster-size captures in one snapshot (36x24 in at 300 dpi is 10800x7200): the exact size with the right corners, and
+/// how long and how much memory each took. The numbers go into the report CI uploads, pass or fail.
+#[cfg(target_os = "macos")]
+#[test]
+fn captures_poster_sizes_whole() {
+    let _g = serial();
+    let mut lines = Vec::new();
+    let mut wrong = Vec::new();
+    for (w, hh) in [(8192u32, 8192u32), (10800, 7200)] {
+        let mut h = Helper::spawn();
+        let pid = h.child.id();
+        let opened = h.open(CORNERS, w, hh, 1.0, json!({}));
+        if opened["ok"] != json!(true) {
+            wrong.push(format!("{w}x{hh}: open failed: {opened}"));
+            continue;
+        }
+        let peak = std::sync::Arc::new(std::sync::Mutex::new(rss_mb(pid)));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let sampler = {
+            let (peak, stop) = (peak.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let now = rss_mb(pid);
+                    let mut p = peak.lock().unwrap();
+                    *p = p.max(now);
+                    drop(p);
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            })
+        };
+        let t = std::time::Instant::now();
+        let r = h.call(json!({"op": "capture"}));
+        let took = t.elapsed();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        sampler.join().unwrap();
+        let peak = *peak.lock().unwrap();
+        let Some(png) = r["result"]["png"].as_str() else {
+            wrong.push(format!("{w}x{hh}: capture failed after {took:?}: {r}"));
+            continue;
+        };
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(png)
+            .unwrap();
+        let img = Image::decode(&bytes);
+        let at = |x: u32, y: u32| {
+            let i = ((y * img.width + x) * 4) as usize;
+            [img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]]
+        };
+        let ok_size = (img.width, img.height) == (w, hh);
+        let corners = ok_size && {
+            let (tl, br) = (at(4, 4), at(w - 5, hh - 5));
+            tl[0] > 200 && tl[2] < 60 && br[2] > 200 && br[0] < 60
+        };
+        lines.push(format!(
+            "{w}x{hh} @1: got {}x{}, corners {}, capture {:.2} s, helper peak {:.0} MB, PNG {:.1} MB",
+            img.width,
+            img.height,
+            if corners { "right" } else { "WRONG" },
+            took.as_secs_f64(),
+            peak,
+            bytes.len() as f64 / 1_048_576.0
+        ));
+        if !(ok_size && corners) {
+            wrong.push(lines.last().unwrap().clone());
+        }
+    }
+    let report = lines.join(
+        "
+",
+    );
+    eprintln!("{report}");
+    if let Ok(dir) = std::env::var("EDITMAMEI_RENDER_VIDEO_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{}-poster-captures.txt", std::env::consts::ARCH)),
+            format!(
+                "{report}
+{wrong:#?}
+"
+            ),
+        )
+        .unwrap();
+    }
+    assert!(wrong.is_empty(), "poster captures: {wrong:#?}");
+}
+
 #[test]
 fn animation_frames_run_in_the_page() {
     let _g = serial();
