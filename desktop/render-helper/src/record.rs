@@ -245,8 +245,13 @@ pub(crate) fn set_partial(path: PathBuf) {
     PARTIAL.lock().unwrap_or_else(|e| e.into_inner()).push(path);
 }
 
+/// A recording finished: its files stay. The video writer's own temporary files beside them go, since macOS can leave
+/// one behind even after the writer reports it finished.
 pub(crate) fn complete() {
-    PARTIAL.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let paths = std::mem::take(&mut *PARTIAL.lock().unwrap_or_else(|e| e.into_inner()));
+    for p in paths {
+        remove_writer_temps(&p);
+    }
 }
 
 /// Deletes the files of a recording that did not finish. Safe to call at any time (also from the time-limit watchdog).
