@@ -170,6 +170,14 @@ The Chat screen talks to a model the user brings; the app includes none. All pro
   Messages API URL with the key in `x-api-key`, builds the body from known fields, and scrubs the key from any error text.
   Unit tests run against a mock transport; nothing in the test suite or the live tests calls api.anthropic.com. The Anthropic
   reply is not streamed (one response per step).
+- **OpenAI-compatible** (`src-tauri/src/providers.rs`): saved providers (address, model, API choice, reasoning effort) with
+  their keys in the keychain. `openai_chat` posts to `{base}/chat/completions`, or to `{base}/responses` when the window asks
+  for the Responses API; each body is rebuilt from known fields, and a Responses request always carries `store: false`.
+  The API choice is Automatic (Chat Completions, moving to Responses when the provider's refusal points there), Chat
+  Completions or Responses; Test connection sends one small request with a tool and keeps the API that answered.
+- **Documents**: PDFs and Word files are read in a separate process (`--extract-document`, killed after 20 s). The text always
+  goes in the message; a model that reads PDFs gets the newest message's PDFs as documents (Claude) or file parts (OpenAI-style,
+  falling back to the text when refused). Saved chats keep the text only.
 - These commands are in the main window's capability manifest.
 
 `lib/chat/`: `loop.ts` runs a turn (model call, tool calls through the window's engine client, repeat, 12-step cap, Stop), `tools.ts`

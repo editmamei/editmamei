@@ -9,7 +9,7 @@
   import AnthropicModelPicker from './AnthropicModelPicker.svelte';
   import { keychainName } from '../guidance';
   import ProviderEditor from './ProviderEditor.svelte';
-  import { PROVIDER_PRESETS, balanceLabel, isEditmameiAiBase, providerRemove } from './openai';
+  import { PROVIDER_PRESETS, balanceLabel, isEditmameiAiBase, providerRemove, type ApiChoice, type ReasoningSetting } from './openai';
   import { openAiPrivacyPage } from '../telemetry';
   import type { ModelEntry } from './models';
 
@@ -42,7 +42,7 @@
   let testing = $state(false);
 
   // Saved-provider form
-  let editing = $state<{ id?: string; name: string; base_url: string; model: string; sends_images: boolean } | null>(null);
+  let editing = $state<{ id?: string; name: string; base_url: string; model: string; sends_images: boolean; api?: ApiChoice; reasoning?: ReasoningSetting } | null>(null);
   let editorKey = $state(0);
   let removeError = $state('');
 
@@ -92,7 +92,7 @@
     else if (e.kind === 'anthropic') openAnthropic();
     else {
       const p = chat.providers.find((x) => x.id === e.id);
-      if (p) openEditor({ id: p.id, name: p.name, base_url: p.base_url, model: p.model, sends_images: p.sends_images });
+      if (p) openEditor({ id: p.id, name: p.name, base_url: p.base_url, model: p.model, sends_images: p.sends_images, api: p.api, reasoning: p.reasoning });
     }
   }
 

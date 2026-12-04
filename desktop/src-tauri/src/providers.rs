@@ -47,6 +47,12 @@ pub struct Provider {
     pub model: String,
     /// Whether images are sent to this model (off for a text-only model).
     pub sends_images: bool,
+    /// Which OpenAI API the chat uses: "auto", "chat" (Chat Completions) or "responses". Older files have none.
+    #[serde(default = "default_api")]
+    pub api: String,
+    /// The reasoning effort asked for: "default" (none sent), or one of REASONING_EFFORTS.
+    #[serde(default = "default_reasoning")]
+    pub reasoning: String,
 }
 
 /// What the window sends to add or change a provider. `id` is absent for a new one.
@@ -57,6 +63,30 @@ pub struct ProviderInput {
     pub base_url: String,
     pub model: String,
     pub sends_images: bool,
+    #[serde(default = "default_api")]
+    pub api: String,
+    #[serde(default = "default_reasoning")]
+    pub reasoning: String,
+}
+
+const APIS: [&str; 3] = ["auto", "chat", "responses"];
+/// The efforts a request may carry (both APIs use the same words).
+const REASONING_EFFORTS: [&str; 5] = ["none", "minimal", "low", "medium", "high"];
+
+fn default_api() -> String {
+    "auto".into()
+}
+
+fn default_reasoning() -> String {
+    "default".into()
+}
+
+fn is_api(v: &str) -> bool {
+    APIS.contains(&v)
+}
+
+fn is_reasoning_setting(v: &str) -> bool {
+    v == "default" || REASONING_EFFORTS.contains(&v)
 }
 
 /// The base address when it is acceptable: `https://` any host, or `http://` only to this computer; no user name,
@@ -131,6 +161,8 @@ fn read_store(path: &Path) -> Vec<Provider> {
                 && normalize_base(&p.base_url).is_ok_and(|b| b == p.base_url)
                 && validate_text("name", &p.name, MAX_NAME, true).is_ok_and(|n| n == p.name)
                 && validate_text("model", &p.model, MAX_MODEL, false).is_ok_and(|m| m == p.model)
+                && is_api(&p.api)
+                && is_reasoning_setting(&p.reasoning)
         })
         .take(MAX_PROVIDERS)
         .collect()
@@ -166,6 +198,12 @@ fn apply_save(
     let name = validate_text("The name", &input.name, MAX_NAME, true)?;
     let model = validate_text("The model", &input.model, MAX_MODEL, false)?;
     let base_url = normalize_base(&input.base_url)?;
+    if !is_api(&input.api) {
+        return Err("Pick Automatic, Chat Completions or Responses.".into());
+    }
+    if !is_reasoning_setting(&input.reasoning) {
+        return Err("Pick a reasoning effort from the list.".into());
+    }
     match input.id {
         Some(id) => {
             let p = list
@@ -177,6 +215,8 @@ fn apply_save(
             p.model = model;
             p.base_url = base_url;
             p.sends_images = input.sends_images;
+            p.api = input.api;
+            p.reasoning = input.reasoning;
             Ok((p.clone(), moved))
         }
         None => {
@@ -190,6 +230,8 @@ fn apply_save(
                 base_url,
                 model,
                 sends_images: input.sends_images,
+                api: input.api,
+                reasoning: input.reasoning,
             };
             list.push(p.clone());
             Ok((p, None))
@@ -411,6 +453,7 @@ pub fn build_chat_request(p: &Provider, key: Option<&str>, body: &Value) -> Resu
             "max_tokens",
             "max_completion_tokens",
             "temperature",
+            "reasoning_effort",
         ],
     );
     if !out.get("model").is_some_and(Value::is_string)
@@ -419,19 +462,106 @@ pub fn build_chat_request(p: &Provider, key: Option<&str>, body: &Value) -> Resu
         return Err("The chat request needs a model and messages.".into());
     }
     for k in ["max_tokens", "max_completion_tokens"] {
-        if let Some(n) = out.get(k).and_then(Value::as_u64) {
-            out.insert(k.into(), json!(n.clamp(1, MAX_TOKENS_CAP)));
-        } else {
-            out.remove(k);
-        }
+        clamp_tokens(&mut out, k);
     }
     if !out.get("temperature").is_none_or(Value::is_number) {
         out.remove("temperature");
     }
+    if !out
+        .get("reasoning_effort")
+        .and_then(Value::as_str)
+        .is_some_and(|e| REASONING_EFFORTS.contains(&e))
+    {
+        out.remove("reasoning_effort");
+    }
     out.insert("stream".into(), Value::Bool(false));
+    post_json(p, key, "chat/completions", out)
+}
+
+/// The Responses body from the window's: known fields only, no streaming, and nothing kept on the provider's side
+/// (`store` is always false). The address and key come from the stored provider, not from the body.
+pub fn build_responses_request(
+    p: &Provider,
+    key: Option<&str>,
+    body: &Value,
+) -> Result<Req, String> {
+    let mut out = pick(
+        body,
+        &[
+            "model",
+            "instructions",
+            "input",
+            "tools",
+            "tool_choice",
+            "parallel_tool_calls",
+            "max_output_tokens",
+            "temperature",
+            "reasoning",
+            "include",
+        ],
+    );
+    if !out.get("model").is_some_and(Value::is_string)
+        || !out.get("input").is_some_and(Value::is_array)
+    {
+        return Err("The chat request needs a model and input.".into());
+    }
+    if !out.get("instructions").is_none_or(Value::is_string) {
+        out.remove("instructions");
+    }
+    if !out.get("parallel_tool_calls").is_none_or(Value::is_boolean) {
+        out.remove("parallel_tool_calls");
+    }
+    clamp_tokens(&mut out, "max_output_tokens");
+    if !out.get("temperature").is_none_or(Value::is_number) {
+        out.remove("temperature");
+    }
+    // Only the effort, and only a known one.
+    match out
+        .get("reasoning")
+        .and_then(|r| r.get("effort"))
+        .and_then(Value::as_str)
+        .filter(|e| REASONING_EFFORTS.contains(e))
+    {
+        Some(e) => {
+            let effort = json!({ "effort": e });
+            out.insert("reasoning".into(), effort);
+        }
+        None => {
+            out.remove("reasoning");
+        }
+    }
+    // Only the encrypted reasoning, which lets a reasoning model keep its thread without the provider storing it.
+    let wants_reasoning = out
+        .get("include")
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.iter().any(|v| v == "reasoning.encrypted_content"));
+    if wants_reasoning {
+        out.insert("include".into(), json!(["reasoning.encrypted_content"]));
+    } else {
+        out.remove("include");
+    }
+    out.insert("store".into(), Value::Bool(false));
+    out.insert("stream".into(), Value::Bool(false));
+    post_json(p, key, "responses", out)
+}
+
+fn clamp_tokens(out: &mut serde_json::Map<String, Value>, k: &str) {
+    if let Some(n) = out.get(k).and_then(Value::as_u64) {
+        out.insert(k.into(), json!(n.clamp(1, MAX_TOKENS_CAP)));
+    } else {
+        out.remove(k);
+    }
+}
+
+fn post_json(
+    p: &Provider,
+    key: Option<&str>,
+    path: &str,
+    out: serde_json::Map<String, Value>,
+) -> Result<Req, String> {
     Ok(Req {
         post: true,
-        url: endpoint(p, "chat/completions"),
+        url: endpoint(p, path),
         headers: auth_headers(key, true),
         body: serde_json::to_vec(&Value::Object(out))
             .map_err(|_| "The request could not be encoded.".to_string())?,
@@ -550,8 +680,40 @@ async fn chat_call_after<T: Http>(
     body: &Value,
     retry_after: std::time::Duration,
 ) -> Result<Value, String> {
+    call_with(t, p, key, body, retry_after, build_chat_request).await
+}
+
+/// One Responses call. Editmamei AI has no Responses API, so it is never sent one.
+async fn responses_call<T: Http>(
+    t: &T,
+    p: &Provider,
+    key: Option<&str>,
+    body: &Value,
+) -> Result<Value, String> {
+    if is_editmamei_ai(&p.base_url) {
+        return Err("Editmamei AI takes Chat Completions only.".into());
+    }
+    call_with(
+        t,
+        p,
+        key,
+        body,
+        std::time::Duration::ZERO,
+        build_responses_request,
+    )
+    .await
+}
+
+async fn call_with<T: Http>(
+    t: &T,
+    p: &Provider,
+    key: Option<&str>,
+    body: &Value,
+    retry_after: std::time::Duration,
+    build: fn(&Provider, Option<&str>, &Value) -> Result<Req, String>,
+) -> Result<Value, String> {
     let send = || async {
-        let req = build_chat_request(p, key, body)?;
+        let req = build(p, key, body)?;
         t.send(req)
             .await
             .map_err(|e| format!("{}: {}", p.name, scrub(&e, key)))
@@ -774,7 +936,7 @@ pub async fn provider_balance(app: AppHandle, id: String) -> Result<Balance, App
         .map_err(AppError::from)
 }
 
-/// One Chat Completions call to a saved provider. Returns the response JSON.
+/// One call to a saved provider: Chat Completions, or Responses when `api` is "responses". Returns the response JSON.
 #[tauri::command]
 pub async fn openai_chat(
     app: AppHandle,
@@ -782,13 +944,23 @@ pub async fn openai_chat(
     id: String,
     provider_id: String,
     body: Value,
+    api: Option<String>,
 ) -> Result<Value, AppError> {
     let p = find(&app, &provider_id)?;
+    let responses = match api.as_deref() {
+        None | Some("chat") => false,
+        Some("responses") => true,
+        Some(_) => return Err(AppError::from("Unknown API.".to_string())),
+    };
     // Registered before the keychain read, so Stop works from the first moment.
     let reg = state.register(&id)?;
     let call = async {
         let key = key_for(&app, &p).await?;
-        chat_call(&ReqwestHttp, &p, key.as_deref(), &body).await
+        if responses {
+            responses_call(&ReqwestHttp, &p, key.as_deref(), &body).await
+        } else {
+            chat_call(&ReqwestHttp, &p, key.as_deref(), &body).await
+        }
     };
     let out = Abortable::new(call, reg).await;
     state.unregister(&id);
@@ -815,6 +987,8 @@ mod tests {
             base_url: base.into(),
             model: "m".into(),
             sends_images: true,
+            api: "auto".into(),
+            reasoning: "default".into(),
         }
     }
 
@@ -865,6 +1039,8 @@ mod tests {
             base_url: base.into(),
             model: "m".into(),
             sends_images: false,
+            api: "auto".into(),
+            reasoning: "default".into(),
         }
     }
 
@@ -984,6 +1160,111 @@ lines"
         let no_key =
             build_chat_request(&p, None, &json!({ "model": "m", "messages": [] })).unwrap();
         assert!(no_key.headers.iter().all(|(k, _)| k != "authorization"));
+    }
+
+    #[test]
+    fn a_known_reasoning_effort_goes_through_and_anything_else_is_dropped() {
+        let p = prov("https://api.acme.example/v1");
+        let sent = |effort: Value| -> Value {
+            let r = build_chat_request(
+                &p,
+                None,
+                &json!({ "model": "m", "messages": [], "reasoning_effort": effort }),
+            )
+            .unwrap();
+            serde_json::from_slice(&r.body).unwrap()
+        };
+        assert_eq!(sent(json!("none"))["reasoning_effort"], "none");
+        assert_eq!(sent(json!("high"))["reasoning_effort"], "high");
+        assert!(sent(json!("extreme")).get("reasoning_effort").is_none());
+        assert!(sent(json!({ "x": 1 })).get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn the_responses_body_keeps_known_fields_stores_nothing_and_goes_to_responses() {
+        let p = prov("https://api.acme.example/v1");
+        let body = json!({
+            "model": "m", "instructions": "be brief", "input": [], "tools": [], "tool_choice": "auto",
+            "max_output_tokens": 999999, "reasoning": { "effort": "low", "summary": "auto", "x": 1 },
+            "include": ["reasoning.encrypted_content", "file_search_call.results"], "store": true, "stream": true,
+            "previous_response_id": "resp_1", "background": true, "url": "https://evil.example", "metadata": { "a": 1 }
+        });
+        let r = build_responses_request(&p, Some("sk-test-not-real"), &body).unwrap();
+        assert_eq!(r.url, "https://api.acme.example/v1/responses");
+        let sent: Value = serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(sent["store"], false);
+        assert_eq!(sent["stream"], false);
+        assert_eq!(sent["max_output_tokens"], 16000);
+        assert_eq!(sent["reasoning"], json!({ "effort": "low" }));
+        assert_eq!(sent["include"], json!(["reasoning.encrypted_content"]));
+        assert_eq!(sent["instructions"], "be brief");
+        for k in ["previous_response_id", "background", "url", "metadata"] {
+            assert!(sent.get(k).is_none(), "{k}");
+        }
+        assert!(!String::from_utf8(r.body).unwrap().contains("sk-test"));
+        assert!(
+            build_responses_request(&p, None, &json!({ "model": "m", "messages": [] })).is_err()
+        );
+        let bare = build_responses_request(
+            &p,
+            None,
+            &json!({ "model": "m", "input": [], "reasoning": { "effort": "max" }, "include": ["other"] }),
+        )
+        .unwrap();
+        let bare: Value = serde_json::from_slice(&bare.body).unwrap();
+        assert!(bare.get("reasoning").is_none());
+        assert!(bare.get("include").is_none());
+    }
+
+    #[test]
+    fn editmamei_ai_is_never_sent_a_responses_call() {
+        let p = prov(EDITMAMEI_AI_BASE);
+        let t = mock(200, json!({ "output": [] }));
+        let out = block_on(responses_call(
+            &t,
+            &p,
+            None,
+            &json!({ "model": "m", "input": [] }),
+        ));
+        assert!(out.is_err());
+        assert!(t.seen.lock().unwrap().is_empty());
+        let other = prov("https://api.acme.example/v1");
+        let ok = block_on(responses_call(
+            &t,
+            &other,
+            None,
+            &json!({ "model": "m", "input": [] }),
+        ));
+        assert!(ok.is_ok());
+        assert_eq!(
+            t.seen.lock().unwrap()[0].1,
+            "https://api.acme.example/v1/responses"
+        );
+    }
+
+    #[test]
+    fn the_api_and_reasoning_settings_are_checked_and_older_files_read_as_automatic() {
+        let mut list = vec![];
+        let mut bad = input(None, "https://api.acme.example/v1");
+        bad.api = "graphql".into();
+        assert!(apply_save(&mut list, bad, || Ok("0123456789abcdef".into())).is_err());
+        let mut bad = input(None, "https://api.acme.example/v1");
+        bad.reasoning = "extreme".into();
+        assert!(apply_save(&mut list, bad, || Ok("0123456789abcdef".into())).is_err());
+        let mut good = input(None, "https://api.acme.example/v1");
+        good.api = "responses".into();
+        good.reasoning = "low".into();
+        let (p, _) = apply_save(&mut list, good, || Ok("0123456789abcdef".into())).unwrap();
+        assert_eq!((p.api.as_str(), p.reasoning.as_str()), ("responses", "low"));
+        let old: Provider = serde_json::from_value(json!({
+            "id": "0123456789abcdef", "kind": "openai-compatible", "name": "Acme",
+            "base_url": "https://api.acme.example/v1", "model": "m", "sends_images": true
+        }))
+        .unwrap();
+        assert_eq!(
+            (old.api.as_str(), old.reasoning.as_str()),
+            ("auto", "default")
+        );
     }
 
     struct Mock {

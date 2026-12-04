@@ -14,6 +14,7 @@ import {
   type Usage
 } from './types';
 import { newestDocIndex, textWithoutPdfText } from './documents';
+import { parseResponsesReply, toResponsesInput, toResponsesTools } from './responses';
 
 /** The most tools a request lists; several providers refuse more. */
 export const MAX_OPENAI_TOOLS = 128;
@@ -26,7 +27,28 @@ export interface SavedProvider {
   base_url: string;
   model: string;
   sends_images: boolean;
+  api: ApiChoice;
+  reasoning: ReasoningSetting;
 }
+
+/** Which OpenAI API the chat uses. Automatic starts on Chat Completions and moves to Responses when asked to. */
+export type ApiChoice = 'auto' | 'chat' | 'responses';
+export type ReasoningSetting = 'default' | 'none' | 'minimal' | 'low' | 'medium' | 'high';
+
+export const API_CHOICES: { value: ApiChoice; label: string }[] = [
+  { value: 'auto', label: 'Automatic' },
+  { value: 'chat', label: 'Chat Completions' },
+  { value: 'responses', label: 'Responses' }
+];
+
+export const REASONING_SETTINGS: { value: ReasoningSetting; label: string }[] = [
+  { value: 'default', label: "The provider's default" },
+  { value: 'none', label: 'Off' },
+  { value: 'minimal', label: 'Minimal' },
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' }
+];
 
 export interface ProviderPreset {
   id: string;
@@ -61,8 +83,8 @@ export function isLocalBase(baseUrl: string): boolean {
 }
 
 export interface OpenAIIO {
-  /** One Chat Completions request to the saved provider; resolves with the response JSON. */
-  chat(id: string, providerId: string, body: unknown, signal: AbortSignal): Promise<unknown>;
+  /** One request to the saved provider (Chat Completions unless `api` says Responses); resolves with the response JSON. */
+  chat(id: string, providerId: string, body: unknown, signal: AbortSignal, api?: 'chat' | 'responses'): Promise<unknown>;
 }
 
 export interface OpenAIOptions {
@@ -74,6 +96,10 @@ export interface OpenAIOptions {
   maxImages?: number;
   /** Try PDFs as files (OpenAI's file input); a provider that refuses them gets their text from then on. */
   sendsFiles?: boolean;
+  /** Left out: Chat Completions only (Editmamei AI). */
+  api?: ApiChoice;
+  /** Left out or 'default': no effort is sent. */
+  reasoning?: ReasoningSetting;
 }
 
 type Part =
@@ -150,14 +176,14 @@ export function toOpenAIMessages(
       out.push({
         role: 'assistant',
         content: m.text.trim() ? m.text : null,
-        ...(mine(m.extraFrom) ? (m.extra ?? {}) : {}),
+        ...(mine(m.extraFrom) ? (pickFields(m.extra ?? {}, REPLY_EXTRA_FIELDS) ?? {}) : {}),
         ...(m.toolCalls.length
           ? {
               tool_calls: m.toolCalls.map((c) => ({
                 id: c.id,
                 type: 'function' as const,
                 function: { name: c.name, arguments: JSON.stringify(c.args ?? {}) },
-                ...(mine(c.extraFrom) ? (c.extra ?? {}) : {})
+                ...(mine(c.extraFrom) ? (pickFields(c.extra ?? {}, CALL_EXTRA_FIELDS) ?? {}) : {})
               }))
             }
           : {})
@@ -304,37 +330,97 @@ export const asksReasoningOff = (message: string): boolean =>
 /** A refusal of the request as sent (bad request, too large, unsupported content), as opposed to a failure to reach it. */
 export const refusedRequest = (message: string): boolean => /status (400|413|415|422)\b/.test(message);
 
-/** Provider and model pairs that refused a default reasoning effort: they are sent `reasoning_effort: "none"`. */
-const reasoningOff = new Set<string>();
-/** Provider and model pairs that refused PDFs as files: they get the PDFs' text instead. */
-const filesOff = new Set<string>();
+/** A refusal that points to the Responses API ("use /v1/responses"), as some gateways answer a newer model's tools. */
+export const asksResponses = (message: string): boolean =>
+  /status 400\b/.test(message) && /(\/responses\b|responses api)/i.test(message);
 
-export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): Provider {
+/** The address has no such API (a provider without Responses). */
+const noSuchApi = (message: string): boolean => /status (404|405|501)\b/.test(message);
+
+/** A refusal of the kept reasoning or of asking for it. */
+const refusesReasoningItems = (message: string): boolean =>
+  refusedRequest(message) && /(include|encrypted|reasoning)/i.test(message);
+
+// What each provider and model pair turned out to need, for the rest of this run (Test connection saves the API).
+/** Refused a default reasoning effort with tools on Chat Completions: sent `reasoning_effort: "none"`. */
+const reasoningOff = new Set<string>();
+/** Refused PDFs as files: they get the PDFs' text instead. */
+const filesOff = new Set<string>();
+/** On Automatic, asked for the Responses API and took it. */
+const toResponses = new Set<string>();
+/** On Automatic, asked for the Responses API but has none. */
+const responsesMissing = new Set<string>();
+/** Refused encrypted reasoning items on the Responses API. */
+const reasoningItemsOff = new Set<string>();
+
+/** An OpenAI-compatible provider; `usedApi` says which API the last request went through. */
+export type OpenAIProvider = Provider & { usedApi(): 'chat' | 'responses' };
+
+export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): OpenAIProvider {
   const pair = `${opts.providerId}|${opts.model}`;
+  const choice: ApiChoice = opts.api ?? 'chat';
+  let last: 'chat' | 'responses' = choice === 'responses' ? 'responses' : 'chat';
   return {
     id: 'openai-compatible',
     sendsImages: opts.sendsImages,
+    usedApi: () => last,
     async complete(req: ProviderRequest): Promise<ProviderReply> {
+      let api: 'chat' | 'responses' = choice === 'responses' || (choice === 'auto' && toResponses.has(pair)) ? 'responses' : 'chat';
+      let switched = false;
       let files = !!opts.sendsFiles && !filesOff.has(pair) && newestDocIndex(req.messages) >= 0;
-      let noReasoning = reasoningOff.has(pair);
       let droppedFiles = false;
-      const body = (): Record<string, unknown> => ({
-        model: opts.model,
-        messages: toOpenAIMessages(req.system, req.messages, opts.sendsImages, opts.providerId, opts.maxImages, files),
-        ...(req.tools.length ? { tools: toOpenAITools(req.tools) } : {}),
-        ...(noReasoning ? { reasoning_effort: 'none' } : {})
-      });
+      let noReasoning = reasoningOff.has(pair);
+      let carryReasoning = !reasoningItemsOff.has(pair);
+      let droppedReasoning = false;
+      const chosen = opts.reasoning && opts.reasoning !== 'default' ? opts.reasoning : undefined;
+      const tools = capTools(req.tools);
+      const body = (): Record<string, unknown> => {
+        if (api === 'chat') {
+          const effort = chosen ?? (noReasoning ? 'none' : undefined);
+          return {
+            model: opts.model,
+            messages: toOpenAIMessages(req.system, req.messages, opts.sendsImages, opts.providerId, opts.maxImages, files),
+            ...(tools.length ? { tools: toOpenAITools(tools) } : {}),
+            ...(effort ? { reasoning_effort: effort } : {})
+          };
+        }
+        const keptImages = !opts.sendsImages
+          ? new Set<number>()
+          : opts.maxImages === undefined
+            ? new Set([newestImageIndex(req.messages)])
+            : imageBudget(req.messages, opts.maxImages);
+        return {
+          model: opts.model,
+          instructions: req.system,
+          input: toResponsesInput(req.messages, { keptImages, sendsImages: opts.sendsImages, providerId: opts.providerId, sendsFiles: files, carryReasoning }),
+          ...(tools.length ? { tools: toResponsesTools(tools) } : {}),
+          ...(chosen ? { reasoning: { effort: chosen } } : {}),
+          ...(carryReasoning ? { include: ['reasoning.encrypted_content'] } : {})
+        };
+      };
       let raw: unknown;
       for (let attempt = 0; ; attempt++) {
         try {
-          raw = await io.chat(crypto.randomUUID(), opts.providerId, body(), req.signal);
+          raw = await io.chat(crypto.randomUUID(), opts.providerId, body(), req.signal, api);
           break;
         } catch (e) {
-          if (attempt >= 2 || !(e instanceof Error)) throw e;
-          if (!noReasoning && asksReasoningOff(e.message)) {
+          if (attempt >= 4 || !(e instanceof Error)) throw e;
+          const msg = e.message;
+          if (api === 'chat' && choice === 'auto' && asksResponses(msg) && !responsesMissing.has(pair)) {
+            api = 'responses';
+            switched = true;
+          } else if (api === 'responses' && switched && noSuchApi(msg)) {
+            // The hint was wrong for this address: back to Chat Completions, where turning reasoning off may still help.
+            responsesMissing.add(pair);
+            api = 'chat';
+            switched = false;
+          } else if (api === 'chat' && !chosen && !noReasoning && asksReasoningOff(msg)) {
             reasoningOff.add(pair);
             noReasoning = true;
-          } else if (files && refusedRequest(e.message)) {
+          } else if (api === 'responses' && carryReasoning && refusesReasoningItems(msg)) {
+            carryReasoning = false;
+            droppedReasoning = true;
+          } else if (files && refusedRequest(msg)) {
             files = false;
             droppedFiles = true;
           } else {
@@ -342,9 +428,12 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): Provider {
           }
         }
       }
-      // Remembered only once the request without them went through, so an unrelated refusal doesn't turn files off.
+      // Remembered only once the request without them went through, so an unrelated refusal doesn't turn them off.
       if (droppedFiles) filesOff.add(pair);
-      const reply = parseOpenAIReply(raw);
+      if (droppedReasoning) reasoningItemsOff.add(pair);
+      if (switched) toResponses.add(pair);
+      last = api;
+      const reply = api === 'responses' ? parseResponsesReply(raw) : parseOpenAIReply(raw);
       if (reply.extra) reply.extraFrom = opts.providerId;
       for (const c of reply.toolCalls) if (c.extra) c.extraFrom = opts.providerId;
       if (reply.text) req.onText(reply.text);
@@ -353,13 +442,39 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): Provider {
   };
 }
 
+/** What Test connection found: the API that answered, and the reply. */
+export interface ConnectionCheck {
+  api: 'chat' | 'responses';
+  text: string;
+  calledTool: boolean;
+}
+
+/**
+ * One small request with one tool, the way the chat sends them, through the saved provider's address and key: it
+ * finds out whether the model takes tools, and on which API.
+ */
+export async function testConnection(
+  io: OpenAIIO,
+  o: { providerId: string; model: string; api: ApiChoice; reasoning: ReasoningSetting }
+): Promise<ConnectionCheck> {
+  const p = openaiProvider(io, { providerId: o.providerId, model: o.model, sendsImages: false, api: o.api, reasoning: o.reasoning });
+  const reply = await p.complete({
+    system: 'You are checking a connection. Answer in one word.',
+    messages: [{ role: 'user', text: 'Reply with the word OK.' }],
+    tools: [{ name: 'check_connection', description: 'Says the connection works. You may call it or just answer.', inputSchema: { type: 'object', properties: {} } }],
+    signal: new AbortController().signal,
+    onText: () => {}
+  } as ProviderRequest);
+  return { api: p.usedApi(), text: reply.text.trim().slice(0, 80), calledTool: reply.toolCalls.length > 0 };
+}
+
 export function tauriOpenAIIO(): OpenAIIO {
   return {
-    async chat(id, providerId, body, signal) {
+    async chat(id, providerId, body, signal, api = 'chat') {
       const onAbort = () => void invoke('ai_cancel', { id });
       signal.addEventListener('abort', onAbort);
       try {
-        return await invoke('openai_chat', { id, providerId, body });
+        return await invoke('openai_chat', { id, providerId, body, api });
       } catch (e) {
         if (errorCode(e) === 'cancelled') throw new CancelledError();
         throw new Error(errorText(e));
@@ -376,6 +491,8 @@ export interface ProviderDraft {
   base_url: string;
   model: string;
   sends_images: boolean;
+  api: ApiChoice;
+  reasoning: ReasoningSetting;
 }
 
 export const providersList = () => invoke<SavedProvider[]>('providers_list');

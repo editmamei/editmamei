@@ -20,7 +20,9 @@ const saved = (id: string, name: string, base_url: string, model = 'm') => ({
   name,
   base_url,
   model,
-  sends_images: true
+  sends_images: true,
+  api: 'auto' as const,
+  reasoning: 'default' as const
 });
 
 describe('configuredModels', () => {
