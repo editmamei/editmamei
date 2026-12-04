@@ -27,6 +27,8 @@ export interface SettingsFile {
   telemetry: { usage: boolean; diagnostics: boolean };
   privacy: { send_previews_to_llm: boolean };
   update_check: boolean;
+  /** Offline mode: the engine keeps usage statistics, diagnostics and the update check off while it is on. */
+  offline?: boolean;
   desktop_offer?: boolean;
   editor: 'auto' | 'photoshop' | 'gimp';
 }

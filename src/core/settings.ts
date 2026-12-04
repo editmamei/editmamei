@@ -100,6 +100,13 @@ export interface Settings {
    * `src/update/check.ts`.
    */
   update_check: boolean;
+  /**
+   * Offline mode: usage statistics, feature details, diagnostic detail and the update check stay
+   * off while it is on, so Editmamei contacts nothing on its own. Absent reads as off. Set by
+   * `editmamei config set offline true` (the Desktop one-line installers run it when
+   * `EDITMAMEI_OFFLINE=1`). Read it through `isOffline`.
+   */
+  offline?: boolean;
   /** Whether the update notice may mention Editmamei Desktop (at most twice in total). Absent reads as on. */
   desktop_offer?: boolean;
   /** The install choice and the Desktop-line counter. Absent until `editmamei install` records one. */
@@ -170,6 +177,48 @@ export function featureDetailsEnabled(settings: Settings): boolean {
   if (!settings.telemetry.usage || settings.telemetry.features !== true) return false;
   const record = settings.consent?.features;
   return record === undefined || record.version >= FEATURES_QUESTION.version;
+}
+
+/** Whether offline mode is on. */
+export function isOffline(settings: Settings): boolean {
+  return settings.offline === true;
+}
+
+/**
+ * Turn offline mode on or off. Mutates `settings`; the caller saves. Turning it on also turns
+ * off everything it covers, so the file says what happens; turning it off leaves them off for
+ * the person to turn back on one by one.
+ */
+export function setOffline(settings: Settings, on: boolean): void {
+  if (on) settings.offline = true;
+  else delete settings.offline;
+  if (on) forceOfflineOff(settings);
+}
+
+/** The settings offline mode keeps off, as `editmamei config` keys. */
+export const OFFLINE_KEYS: readonly string[] = [
+  'telemetry.usage',
+  'telemetry.features',
+  'telemetry.diagnostics',
+  'update_check',
+];
+
+function forceOfflineOff(settings: Settings): void {
+  settings.telemetry.usage = false;
+  settings.telemetry.diagnostics = false;
+  settings.telemetry.features = false;
+  settings.update_check = false;
+}
+
+/** With offline mode on, a copy with everything it covers off; otherwise `settings` itself. */
+function applyOffline(settings: Settings): Settings {
+  if (!isOffline(settings)) return settings;
+  const copy: Settings = {
+    ...settings,
+    telemetry: { ...settings.telemetry },
+  };
+  forceOfflineOff(copy);
+  return copy;
 }
 
 /** Record a choice about Feature details. Mutates `settings`; the caller saves. */
@@ -287,7 +336,7 @@ function coerce(raw: unknown, installId: string): Settings {
   const consent = coerceConsent(r.consent);
   const install = coerceInstall(r.install);
   const dismissals = coerceDismissals(r.consent_dismissals);
-  return {
+  return applyOffline({
     telemetry: {
       usage: offSwitch(t.usage, base.telemetry.usage),
       diagnostics: typeof t.diagnostics === 'boolean' ? t.diagnostics : base.telemetry.diagnostics,
@@ -318,7 +367,9 @@ function coerce(raw: unknown, installId: string): Settings {
     ...(desktopToggles ? { desktop_toggles: desktopToggles } : {}),
     ...(consent ? { consent } : {}),
     ...(dismissals ? { consent_dismissals: dismissals } : {}),
-  };
+    // Anything there but false most likely meant on, and on is the safe reading.
+    ...(r.offline !== undefined && r.offline !== false ? { offline: true } : {}),
+  });
 }
 
 function coerceInstall(raw: unknown): InstallSettings | undefined {
@@ -569,12 +620,13 @@ export function applyDesktopToggles(
     nextSeen.adobe_generative_credits !== seen.adobe_generative_credits;
   if (seenChanged && opts.persist !== false) {
     try {
-      saveSettings(stored, { dir: opts.dir });
+      saveSettings(applyOffline(stored), { dir: opts.dir });
     } catch (err) {
       logger.warn(`could not save Claude Desktop toggle state: ${errMsg(err)}`);
     }
   }
-  return {
+  // Offline mode wins over every toggle.
+  return applyOffline({
     ...stored,
     telemetry: {
       ...stored.telemetry,
@@ -585,7 +637,7 @@ export function applyDesktopToggles(
     },
     automation: { ...stored.automation, allow_adobe_generative_credits: adobeCredits.effective },
     update_check: updateCheck.effective,
-  };
+  });
 }
 
 /**

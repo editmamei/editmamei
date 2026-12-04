@@ -354,6 +354,19 @@ fn the_gate_needs_usage_on_and_a_valid_id() {
     assert_eq!(read_gate(&h), Gate::Off);
     settings(&h, "{ not json");
     assert_eq!(read_gate(&h), Gate::Off);
+    // Offline mode wins over usage on; anything there but false counts.
+    for offline in ["true", "\"yes\"", "null", "1"] {
+        settings(
+            &h,
+            &format!(r#"{{"offline":{offline},"telemetry":{{"usage":true,"install_id":"{ID}"}}}}"#),
+        );
+        assert_eq!(read_gate(&h), Gate::Off, "offline {offline}");
+    }
+    settings(
+        &h,
+        &format!(r#"{{"offline":false,"telemetry":{{"usage":true,"install_id":"{ID}"}}}}"#),
+    );
+    assert_eq!(read_gate(&h), Gate::Id(ID.into()));
     settings(&h, r#"{"telemetry":{"usage":true}}"#);
     assert_eq!(read_gate(&h), Gate::NoId);
     settings(

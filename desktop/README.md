@@ -78,7 +78,7 @@ launcher binary itself sets neither, so `editmamei-engine` run by Claude Desktop
 ## Engine CLI used by the app
 
 The app never reads AI-app configs itself. The webview cannot pass arguments: each Rust command below runs one fixed
-`editmamei-engine.exe` call. `config_set` accepts only five boolean settings and `editor` (`auto|photoshop|gimp`),
+`editmamei-engine.exe` call. `config_set` accepts only six boolean settings and `editor` (`auto|photoshop|gimp`),
 `use_desktop` only the four known client ids (the launcher path is computed in Rust), and `activate` only a key made of
 letters, digits, `-` and `_`.
 

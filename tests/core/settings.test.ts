@@ -12,6 +12,8 @@ import {
   applyEditorEnvOverride,
   featureDetailsEnabled,
   setFeatureDetails,
+  isOffline,
+  setOffline,
   type Settings,
 } from '@editmamei/core/settings.ts';
 import { FEATURES_QUESTION } from '@editmamei/core/consent-questions.ts';
@@ -712,5 +714,94 @@ describe('saveSettings', () => {
     const raw = JSON.parse(await readFile(settingsPath({ dir }), 'utf8')) as Settings;
     expect(raw).toEqual(s);
     expect(existsSync(join(dir, `.settings.${process.pid}.tmp`))).toBe(false);
+  });
+});
+
+describe('offline mode', () => {
+  const ID = 'a'.repeat(32);
+  const write = (body: unknown) => writeFile(settingsPath({ dir }), JSON.stringify(body));
+
+  it('keeps usage, feature details, diagnostics and the update check off, whatever the file says', async () => {
+    await write({
+      offline: true,
+      telemetry: { usage: true, diagnostics: true, features: true, install_id: ID },
+      update_check: true,
+    });
+    const { settings } = loadSettings({ dir });
+    expect(isOffline(settings)).toBe(true);
+    expect(settings.telemetry).toMatchObject({ usage: false, diagnostics: false, features: false });
+    expect(settings.update_check).toBe(false);
+    expect(featureDetailsEnabled(settings)).toBe(false);
+    // Other settings are left alone.
+    expect(settings.privacy.send_previews_to_llm).toBe(true);
+    expect(settings.telemetry.install_id).toBe(ID);
+  });
+
+  it('reads any value but false as on, and a missing or false one as off', async () => {
+    for (const value of ['yes', 1, null, 'true']) {
+      await write({ offline: value, telemetry: { usage: true, install_id: ID } });
+      expect(isOffline(loadSettings({ dir }).settings)).toBe(true);
+    }
+    // Saved back as true, never dropped.
+    await write({ offline: 'yes', telemetry: { usage: true, install_id: ID } });
+    saveSettings(loadSettings({ dir }).settings, { dir });
+    expect((JSON.parse(await readFile(settingsPath({ dir }), 'utf8')) as Settings).offline).toBe(
+      true
+    );
+    for (const body of [{ offline: false }, {}]) {
+      await write({ ...body, telemetry: { usage: true, install_id: ID } });
+      const { settings } = loadSettings({ dir });
+      expect(isOffline(settings)).toBe(false);
+      expect(settings.telemetry.usage).toBe(true);
+    }
+  });
+
+  it('survives a save, and turning it off leaves the settings it covered off', () => {
+    const { settings } = loadSettings({ dir });
+    setOffline(settings, true);
+    saveSettings(settings, { dir });
+    const again = loadSettings({ dir }).settings;
+    expect(isOffline(again)).toBe(true);
+    setOffline(again, false);
+    saveSettings(again, { dir });
+    const after = loadSettings({ dir }).settings;
+    expect(isOffline(after)).toBe(false);
+    expect('offline' in after).toBe(false);
+    expect(after.telemetry.usage).toBe(false);
+    expect(after.update_check).toBe(false);
+  });
+
+  it('wins over the Claude Desktop extension toggles, and never stores them as on', async () => {
+    await write({
+      offline: true,
+      telemetry: { usage: false, install_id: ID },
+      update_check: false,
+    });
+    const loaded = loadSettings({ dir }).settings;
+    const env = {
+      EDITMAMEI_TELEMETRY_USAGE: 'true',
+      EDITMAMEI_TELEMETRY_DIAGNOSTICS: 'true',
+      EDITMAMEI_TELEMETRY_FEATURES: 'true',
+      EDITMAMEI_UPDATE_CHECK: 'true',
+    };
+    // Seen as off last launch, so these read as moved to on.
+    loaded.desktop_toggles = {
+      usage: false,
+      diagnostics: false,
+      features: false,
+      update_check: false,
+    };
+    const effective = applyDesktopToggles(loaded, env, { dir });
+    expect(effective.telemetry).toMatchObject({
+      usage: false,
+      diagnostics: false,
+      features: false,
+    });
+    expect(effective.update_check).toBe(false);
+    const raw = JSON.parse(await readFile(settingsPath({ dir }), 'utf8')) as Settings;
+    expect(raw.offline).toBe(true);
+    expect(raw.telemetry.usage).toBe(false);
+    expect(raw.telemetry.diagnostics).toBe(false);
+    expect(raw.update_check).toBe(false);
   });
 });

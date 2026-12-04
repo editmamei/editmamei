@@ -396,6 +396,10 @@ fn read_gate(home: &Path) -> Gate {
     let Ok(v) = serde_json::from_slice::<Value>(body) else {
         return Gate::Off;
     };
+    // Offline mode (the engine's `offline` setting): anything there but false reads as on, as the engine reads it.
+    if v.get("offline").is_some_and(|o| o != &Value::Bool(false)) {
+        return Gate::Off;
+    }
     if v.pointer("/telemetry/usage") != Some(&Value::Bool(true)) {
         return Gate::Off;
     }

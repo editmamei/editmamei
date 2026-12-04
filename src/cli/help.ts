@@ -61,6 +61,7 @@ Config examples:
   editmamei config list                          Show all settings
   editmamei config set telemetry.usage false     Opt out of usage telemetry
   editmamei config set telemetry.diagnostics true Opt in to sanitized diagnostic detail
+  editmamei config set offline true              Offline mode: usage, diagnostics and update checks off
 
 Report options:
   --note "<text>"            Attach a short description of the problem to the bundle

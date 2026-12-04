@@ -40,25 +40,42 @@
     void load();
   });
 
-  type Toggle = { key: string; label: string; hint: string; link?: boolean; get: (s: SettingsFile) => boolean };
+  type Toggle = {
+    key: string;
+    label: string;
+    hint: string;
+    link?: boolean;
+    /** Kept off while offline mode is on. */
+    offline?: boolean;
+    get: (s: SettingsFile) => boolean;
+  };
   const toggles: Toggle[] = [
+    {
+      key: 'offline',
+      label: 'Offline mode',
+      hint: 'Keeps usage statistics, diagnostic detail and update checks off, so Editmamei contacts nothing on its own. Anything you set up yourself, like an online AI model, Connect or a Pro license, still connects. An engine already running, here or in an AI app, follows it from its next start.',
+      get: (s) => s.offline === true
+    },
     {
       key: 'telemetry.usage',
       label: 'Usage statistics',
       hint: 'Content-free counts that help find problems. Also covers how this app itself is used, such as screens opened and how chat runs end, never what you type.',
       link: true,
+      offline: true,
       get: (s) => s.telemetry.usage
     },
     {
       key: 'telemetry.diagnostics',
       label: 'Diagnostic detail',
       hint: 'Sanitized error detail. Off unless you turn it on.',
+      offline: true,
       get: (s) => s.telemetry.diagnostics
     },
     {
       key: 'update_check',
       label: 'Tell AI apps about new engine versions',
       hint: 'One anonymous request to the public npm registry at startup.',
+      offline: true,
       get: (s) => s.update_check
     },
     {
@@ -105,6 +122,9 @@
         <div>
           <div class="text-sm font-semibold">{t.label}</div>
           <div class="text-xs text-brand-light">{t.hint}</div>
+          {#if t.offline && settings.offline}
+            <div class="mt-1 text-xs font-medium text-brand" data-testid="offline-locked">Off while offline mode is on.</div>
+          {/if}
           {#if t.link}
             <button
               type="button"
@@ -122,7 +142,7 @@
           aria-label={t.label}
           aria-checked={t.get(settings)}
           data-key={t.key}
-          disabled={saving !== ''}
+          disabled={saving !== '' || (t.offline === true && settings.offline === true)}
           onclick={() => flip(t)}
           class="relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60 {t.get(settings)
             ? 'bg-brand'

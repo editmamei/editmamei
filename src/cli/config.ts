@@ -6,14 +6,18 @@
  *   editmamei config list
  *   editmamei config get telemetry.usage
  *   editmamei config set telemetry.usage false
+ *   editmamei config set offline true
  *   editmamei config set editor gimp
  *   editmamei config set gimp_path "C:/Program Files/GIMP 3/bin/gimp-console-3.2.exe"
  */
 
 import {
+  isOffline,
   loadSettings,
+  OFFLINE_KEYS,
   saveSettings,
   setFeatureDetails,
+  setOffline,
   settingsPath,
   type Settings,
   type LoadSettingsOptions,
@@ -131,6 +135,14 @@ const KEYS: Record<string, KeySpec> = {
     },
     coerce: coerceBool,
   },
+  offline: {
+    // On: usage statistics, feature details, diagnostic detail and the update check stay off.
+    get: (s) => isOffline(s),
+    set: (s, v) => {
+      setOffline(s, v as boolean);
+    },
+    coerce: coerceBool,
+  },
   desktop_offer: {
     get: (s) => s.desktop_offer ?? true,
     set: (s, v) => {
@@ -219,6 +231,13 @@ export function runConfig(args: string[], io: ConfigIo & LoadSettingsOptions = {
           'can be written. Then run this again.\n'
       );
       throw new Error('config set: settings file unreadable');
+    }
+    if (coerced === true && isOffline(settings) && OFFLINE_KEYS.includes(key)) {
+      err(
+        `Offline mode is on, so ${key} stays off. To turn it on, first run: ` +
+          'editmamei config set offline false\n'
+      );
+      throw new Error('config set: offline mode is on');
     }
     spec.set(settings, coerced);
     saveSettings(settings, io);

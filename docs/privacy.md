@@ -72,6 +72,7 @@ run. These are the keys:
 | `telemetry.install_id` | string | random | A random ID, minted once, so installs can be counted without knowing who you are. It is not derived from anything about you, but it is stable, so it is still personal data and you have rights over it — see [Your rights, and the legal basis](#your-rights-and-the-legal-basis). **Read-only**: you can see it, but it isn't something you set. |
 | `privacy.send_previews_to_llm` | boolean | `true` | A control over sending images to your AI assistant. When `false`, no tool returns image bytes to the model: Photoshop previews (`ps_get_preview`, selection previews, annotated detection images) and GIMP previews (`gimp_get_preview`, `gimp_compare`, see [docs/gimp.md](gimp.md)) come back as text only, with dimensions, numbers and a note that the image was withheld. This includes an image inside another tool's result, such as the last step of `ps_sequence`. GIMP's `latest-preview.jpg`, written on your own disk, is unaffected. |
 | `update_check` | boolean | `true` (on) | Check the public npm registry at startup for a newer version (see "Update check" below). The opt-out tier. |
+| `offline` | boolean | absent (off) | Offline mode. While it is on, `telemetry.usage`, `telemetry.features`, `telemetry.diagnostics` and `update_check` are off, and turning one of them on is refused until offline mode is off again. Turning it off leaves them off, to turn back on one by one. A Claude Desktop extension switch moved to on while it is on is overridden instead, and stays off until it is moved again. A value other than `false` reads as on. It also turns off the Editmamei Desktop app's own events. An engine that is already running follows it from its next start. Anything you set up yourself, such as an online AI model, Connect or a Pro license, still connects. |
 | `editor` | string | `"auto"` | Pin which editor(s) register at boot: `auto`, `photoshop`, or `gimp`. The `EDITMAMEI_EDITOR` env var still wins if set. See [docs/gimp.md](gimp.md#pinning-the-editor). |
 | `gimp_path` | string \| null | `null` | Pin a specific GIMP binary (an absolute path; `EDITMAMEI_GIMP_PATH=flatpak` is the way to use Flatpak). `null` = auto-detect (the `EDITMAMEI_GIMP_PATH` env var still wins if set). See [docs/gimp.md](gimp.md#pointing-at-a-custom-install). |
 | `desktop_toggles` | object | absent | The Claude Desktop extension's toggle values at its last launch, so Editmamei can tell when one was changed. Written by Editmamei, and never sent anywhere. |
@@ -124,6 +125,7 @@ editmamei config get telemetry.usage           # read one setting
 editmamei config set telemetry.usage false     # turn usage telemetry off
 editmamei config set telemetry.features false  # turn feature names off, keep usage telemetry
 editmamei config set telemetry.diagnostics true  # opt in to diagnostic detail
+editmamei config set offline true              # offline mode: everything above and the update check off
 ```
 
 Boolean values accept `true`/`false`, `on`/`off`, `yes`/`no`, or `1`/`0`.
@@ -608,7 +610,7 @@ with the rest of Editmamei.
 Editmamei Desktop is a separate app that bundles the engine and adds its own screens and chat. The
 app sends a few usage events of its own, **in addition to** the ones above. They start when you
 install the app, they fall under **Usage statistics** (`telemetry.usage`), and turning that setting
-off stops them: Settings, then General, in the app, or the command above. They come only from the
+off, or turning on offline mode (`offline`), stops them: Settings, then General, in the app, or the command above. They come only from the
 app, so an install that uses the engine without the app never sends them. They use the same random
 install ID as the engine's events.
 
