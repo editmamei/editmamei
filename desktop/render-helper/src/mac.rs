@@ -516,6 +516,31 @@ pub fn open(
         .map_err(|e| e.to_string())?;
     // Sealed before anything loads: the page is loaded only after, and not at all if it had to be sealed and could not be.
     keep_visible(&webview);
+    if cfg!(debug_assertions) {
+        // What the page was really given, against the screen this Mac has: a view cut to fit a screen shows here.
+        let screen: CGRect = objc2::runtime::AnyClass::get(c"NSScreen")
+            .map(|c| unsafe {
+                let main: *mut AnyObject = msg_send![c, mainScreen];
+                if main.is_null() {
+                    CGRect::default()
+                } else {
+                    msg_send![&*main, frame]
+                }
+            })
+            .unwrap_or_default();
+        let view = webview.webview().frame();
+        eprintln!(
+            "render helper: asked {}x{} @{}, view {}x{}, screen {}x{}, backing {}",
+            o.width,
+            o.height,
+            o.scale,
+            view.size.width,
+            view.size.height,
+            screen.size.width,
+            screen.size.height,
+            webview.ns_window().backingScaleFactor()
+        );
+    }
     sealed.set(seal(&webview));
     if o.seal && !sealed.get() {
         return Err("the page could not be sealed off the network on this macOS".into());

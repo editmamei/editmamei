@@ -293,6 +293,51 @@ fn a_scripted_page_reaches_nothing_by_any_route() {
     assert!(reached.is_empty(), "reached a listener: {reached:#?}");
 }
 
+/// A page with a red square in its top-left corner and a blue one in its bottom-right: a capture that was cut or squeezed
+/// to fit a screen shows the wrong colour in a corner.
+const CORNERS: &str = "<!doctype html><html><head><style>html,body{margin:0;width:100%;height:100%;background:#fff}#a,#b{position:fixed;width:40px;height:40px}#a{left:0;top:0;background:#f00}#b{right:0;bottom:0;background:#00f}</style></head><body><div id=a></div><div id=b></div></body></html>";
+
+#[test]
+fn captures_large_pages_whole() {
+    let _g = serial();
+    let mut wrong = Vec::new();
+    for (w, hh, scale) in [
+        (2048u32, 2048u32, 1.0f64),
+        (1080, 1920, 2.0),
+        (1920, 1080, 2.0),
+        (3000, 2000, 1.0),
+        (1600, 2600, 1.0),
+        (4096, 4096, 1.0),
+    ] {
+        let mut h = Helper::spawn();
+        let opened = h.open(CORNERS, w, hh, scale, json!({}));
+        if opened["ok"] != json!(true) {
+            wrong.push(format!("{w}x{hh} @{scale}: open failed: {opened}"));
+            continue;
+        }
+        let img = h.capture();
+        let (ew, eh) = ((w as f64 * scale) as u32, (hh as f64 * scale) as u32);
+        if (img.width, img.height) != (ew, eh) {
+            wrong.push(format!(
+                "{w}x{hh} @{scale}: {}x{}, not {ew}x{eh}",
+                img.width, img.height
+            ));
+            continue;
+        }
+        let at = |x: u32, y: u32| {
+            let i = ((y * img.width + x) * 4) as usize;
+            [img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]]
+        };
+        let (tl, br) = (at(4, 4), at(ew - 5, eh - 5));
+        if !(tl[0] > 200 && tl[2] < 60 && br[2] > 200 && br[0] < 60) {
+            wrong.push(format!(
+                "{w}x{hh} @{scale}: corners {tl:?} and {br:?}, not red and blue"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "large captures: {wrong:#?}");
+}
+
 #[test]
 fn animation_frames_run_in_the_page() {
     let _g = serial();
