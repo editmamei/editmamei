@@ -12,6 +12,9 @@ mod fonts;
 mod gate;
 #[cfg(feature = "ipc-probe")]
 mod ipc_probe;
+// The probe runs raw IPC tests from inside the app; a release build must never carry it.
+#[cfg(all(feature = "ipc-probe", not(debug_assertions)))]
+compile_error!("ipc-probe is debug-only: it must never be built into a release");
 mod keystore;
 mod mindsets;
 mod providers;

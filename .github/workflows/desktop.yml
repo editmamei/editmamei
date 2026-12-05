@@ -349,6 +349,8 @@ jobs:
       # Tauri skips the Finder step that lays out the dmg window (background, icon positions) when CI is set.
       # GitHub's macOS runners have a Finder session, so run it.
       TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
+      # The app build's arguments, in one place so the step before the build can check them.
+      TAURI_BUILD_ARGS: --config src-tauri/tauri.ci.conf.json
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -436,9 +438,24 @@ jobs:
         working-directory: desktop/src-tauri/dmg
         run: tiffutil -cathidpicheck background.png background@2x.png -out background.tiff
 
+      # The test-only panel-isolation probe (src/ipc_probe.rs) must never reach an installer. main.rs refuses to compile it
+      # into a release build; this step also fails early if the default features (followed through every feature they
+      # turn on), a package script or this build's own arguments name it.
+      - name: no test-only features in the release
+        env:
+          BUILD_ARGS: ${{ env.TAURI_BUILD_ARGS }}
+        run: |
+          cargo metadata --no-deps --format-version 1 --manifest-path desktop/src-tauri/Cargo.toml | node -e "
+            const pkg = JSON.parse(require('fs').readFileSync(0, 'utf8')).packages.find((p) => p.name === 'editmamei-desktop');
+            const seen = new Set(), todo = [...(pkg.features.default ?? [])];
+            while (todo.length) { const f = todo.pop(); if (!seen.has(f)) { seen.add(f); todo.push(...(pkg.features[f] ?? [])); } }
+            if (seen.has('ipc-probe')) { console.error('ipc-probe is turned on by the default features'); process.exit(1); }"
+          if grep -n 'ipc-probe' desktop/package.json; then echo "a package script names ipc-probe"; exit 1; fi
+          if printf '%s' "$BUILD_ARGS" | grep -q 'ipc-probe'; then echo "the release build's arguments name ipc-probe"; exit 1; fi
+
       - name: build the app
         working-directory: desktop
-        run: npm run tauri -- build --config src-tauri/tauri.ci.conf.json
+        run: npm run tauri -- build ${{ env.TAURI_BUILD_ARGS }}
 
       # The archive the in-app updater installs on a Mac: the .app bundle, tarred as Tauri's own updater build does.
       # Windows needs none (its update file is the NSIS installer itself).
