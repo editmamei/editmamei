@@ -18,6 +18,7 @@
     "allow-use-desktop",
     "allow-stop-using-desktop",
     "allow-launcher-path",
+    "allow-app-location-note",
     "allow-startup-args",
     "allow-claude-desktop-running",
     "allow-set-extension-enabled",

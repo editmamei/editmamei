@@ -43,12 +43,36 @@ fn entry_program(app: &AppHandle) -> Result<(String, bool), String> {
     Ok((launcher, false))
 }
 
-/// Rewrites the shim for `launcher` and returns its path, or None (logged) when it can't be written.
+/// What the app says, and why "use Desktop" is refused, while this copy runs from a place that goes away (macOS).
+pub const MOVE_NOTE: &str = "Move Editmamei Desktop to Applications so your AI apps can use it.";
+
+/// macOS: this copy runs from a disk image or a translocated folder, a path that goes away (see shim.rs), so no AI
+/// app may be pointed at it.
+#[cfg(target_os = "macos")]
+fn runs_from_transient_place(launcher: &str) -> bool {
+    crate::shim::transient_mac_launcher(launcher)
+}
+
+/// Elsewhere no place goes away like that.
+#[cfg(not(target_os = "macos"))]
+fn runs_from_transient_place(_launcher: &str) -> bool {
+    false
+}
+
+/// The note to show on Home and Setup, or None when this copy is where it should be.
+#[tauri::command]
+pub fn app_location_note(app: AppHandle) -> Option<String> {
+    let launcher = plain_launcher(&app).ok()?;
+    runs_from_transient_place(&launcher).then(|| MOVE_NOTE.to_string())
+}
+
+/// Rewrites the shim for `launcher` and returns its path, or None (logged) when it can't be written. A copy running
+/// from a place that goes away (macOS) leaves the shim as it is, with its last good launcher.
 #[cfg(unix)]
 fn refresh_shim(app: &AppHandle, launcher: &str) -> Option<String> {
     let home = app.path().home_dir().ok()?;
-    match crate::shim::write_shim(&home, launcher) {
-        Ok(path) => Some(path.display().to_string()),
+    match crate::shim::refresh(&home, launcher, cfg!(target_os = "macos")) {
+        Ok(path) => path.map(|p| p.display().to_string()),
         Err(e) => {
             eprintln!("the AI apps' shim was not written: {e}");
             None
@@ -97,6 +121,12 @@ pub async fn shim_on_start(app: AppHandle) {
     let Ok(launcher) = plain_launcher(&app) else {
         return;
     };
+    if runs_from_transient_place(&launcher) {
+        eprintln!(
+            "running from {launcher}, which goes away: the shim keeps its launcher and no entry is moved"
+        );
+        return;
+    }
     let Some(shim) = refresh_shim(&app, &launcher) else {
         return;
     };
@@ -282,6 +312,9 @@ pub fn use_desktop_args(
 /// here, not by the webview.
 #[tauri::command]
 pub async fn use_desktop(app: AppHandle, client_ids: Vec<String>) -> Result<CliOutput, AppError> {
+    if runs_from_transient_place(&plain_launcher(&app)?) {
+        return Err(AppError::new("app_location", MOVE_NOTE));
+    }
     let (program, client_arg) = entry_program(&app)?;
     let args = use_desktop_args(&program, &client_ids, client_arg)?;
     let out = run_launcher(&app, args).await?;

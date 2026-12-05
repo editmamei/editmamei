@@ -145,6 +145,23 @@ pub fn shim_text(launcher: &str, previous: &BTreeMap<String, Entry>) -> String {
 #[cfg(unix)]
 pub use unix::write_shim;
 
+/// Whether a macOS launcher is somewhere that goes away: a mounted disk image (anything under `/Volumes/`, where a
+/// later disk with the same name could take its place), or the random folder macOS runs an app from when it was
+/// opened unmoved from Downloads (App Translocation).
+pub fn transient_mac_launcher(launcher: &str) -> bool {
+    launcher.starts_with("/Volumes/") || launcher.contains("/AppTranslocation/")
+}
+
+/// The shim for this start, and its path. On macOS (`mac`), a copy running from somewhere that goes away never
+/// rewrites it: the shim keeps the last good launcher, and the path is None when there is no shim yet.
+pub fn refresh(home: &Path, launcher: &str, mac: bool) -> Result<Option<PathBuf>, String> {
+    if mac && transient_mac_launcher(launcher) {
+        let shim = shim_path(home);
+        return Ok(std::fs::symlink_metadata(&shim).is_ok().then_some(shim));
+    }
+    write_shim(home, launcher).map(Some)
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;

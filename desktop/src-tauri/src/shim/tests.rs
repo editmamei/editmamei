@@ -354,3 +354,61 @@ fn reads_only_a_well_formed_record() {
     .unwrap();
     assert!(previous_entries(&h).is_empty());
 }
+
+#[test]
+fn knows_the_places_on_a_mac_that_go_away() {
+    let dmg = "/Volumes/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine";
+    let translocated = "/private/var/folders/xy/abc/T/AppTranslocation/0F1E2D3C-4B5A/d/Editmamei Desktop.app/Contents/MacOS/editmamei-engine";
+    assert!(transient_mac_launcher(dmg));
+    assert!(transient_mac_launcher(translocated));
+    for stays in [
+        "/Applications/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+        "/Users/a/Applications/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+        "/Users/a/Volumes/x/editmamei-engine",
+    ] {
+        assert!(!transient_mac_launcher(stays), "{stays}");
+    }
+}
+
+#[test]
+fn a_copy_on_a_disk_image_or_translocated_keeps_the_last_good_launcher() {
+    let h = home();
+    let good = "/Applications/Editmamei Desktop.app/Contents/MacOS/editmamei-engine";
+    let shim = refresh(&h, good, true).unwrap().unwrap();
+    let before = std::fs::read_to_string(&shim).unwrap();
+    for gone in [
+        "/Volumes/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+        "/private/var/folders/xy/T/AppTranslocation/ABC/d/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+    ] {
+        assert_eq!(refresh(&h, gone, true).unwrap(), Some(shim.clone()));
+        assert_eq!(std::fs::read_to_string(&shim).unwrap(), before, "{gone}");
+    }
+    // A copy in Applications (moved, or a newer one) still rewrites it.
+    let moved = "/Users/a/Applications/Editmamei Desktop.app/Contents/MacOS/editmamei-engine";
+    refresh(&h, moved, true).unwrap();
+    assert!(
+        std::fs::read_to_string(&shim)
+            .unwrap()
+            .contains(&format!("launcher='{moved}'"))
+    );
+}
+
+#[test]
+fn a_first_start_from_a_disk_image_writes_no_shim() {
+    let h = home();
+    let dmg = "/Volumes/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine";
+    assert_eq!(refresh(&h, dmg, true).unwrap(), None);
+    assert!(!shim_path(&h).exists());
+}
+
+#[test]
+fn off_a_mac_the_place_never_matters() {
+    let h = home();
+    let mounted = "/Volumes/data/editmamei/editmamei-engine";
+    let shim = refresh(&h, mounted, false).unwrap().unwrap();
+    assert!(
+        std::fs::read_to_string(shim)
+            .unwrap()
+            .contains(&format!("launcher='{mounted}'"))
+    );
+}
