@@ -47,6 +47,13 @@ import type {
 
 const logger = new Logger('Install');
 
+/** The check to try first: Linux has no Photoshop, so there it is GIMP. */
+export function askConnectedLine(platform: string = process.platform): string {
+  return platform === 'linux'
+    ? 'Then ask the AI: "Is GIMP connected?" — it will call gimp_ping and return your GIMP version.'
+    : 'Then ask the AI: "Is Photoshop connected?" — it will call ps_ping and return your Photoshop version.';
+}
+
 export interface InstallOptions {
   /** Use the absolute path to the current binary instead of `npx -y editmamei`. */
   dev?: boolean;
@@ -360,13 +367,9 @@ export async function runInstall(opts: InstallOptions = {}): Promise<void> {
     out(`       - Click Add, then "Upload skill"\n`);
     out(`       - Choose the file at ${skillResult.destPath}\n`);
     out(`     The skill auto-loads in any photo-editing conversation. It's a one-time upload.\n`);
-    out(
-      `  3. Then ask the AI: "Is Photoshop connected?" — it will call ps_ping and return your Photoshop version.\n`
-    );
+    out(`  3. ${askConnectedLine()}\n`);
   } else {
-    out(
-      `  2. Then ask the AI: "Is Photoshop connected?" — it will call ps_ping and return your Photoshop version.\n`
-    );
+    out(`  2. ${askConnectedLine()}\n`);
   }
 
   if (failed > 0) {
