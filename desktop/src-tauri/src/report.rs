@@ -318,16 +318,22 @@ pub fn report_meta() -> Meta {
     meta_from(&current_settings())
 }
 
-/// Sends the report and returns its id ("R-7F3K2Q"). Refused while offline mode is on.
-#[tauri::command]
-pub async fn report_send(draft: Draft) -> Result<String, AppError> {
-    let settings = current_settings();
+/// Offline mode refuses sending before anything else is looked at; the window then offers only saving.
+fn send_allowed(settings: &Settings) -> Result<(), AppError> {
     if settings.offline {
         return Err(AppError::new(
             "offline",
             "Offline mode is on, so nothing is sent. Save the report to a file instead.",
         ));
     }
+    Ok(())
+}
+
+/// Sends the report and returns its id ("R-7F3K2Q"). Refused while offline mode is on.
+#[tauri::command]
+pub async fn report_send(draft: Draft) -> Result<String, AppError> {
+    let settings = current_settings();
+    send_allowed(&settings)?;
     check(&draft).map_err(AppError::from)?;
     let endpoint =
         resolve_endpoint(std::env::var("EDITMAMEI_REPORTS_URL").ok()).ok_or_else(|| {
@@ -394,31 +400,61 @@ pub fn file_name(secs: u64) -> String {
 }
 
 /// Writes `text` to a new file named `name` in `dir`, never over an existing one: a second save in the same
-/// second gets `-2`, then `-3`, and so on.
+/// second gets `-2`, then `-3`, and so on. The whole file is written to a temporary file in the same folder
+/// first and only then given its name, so a failed write never leaves a partial report behind.
 fn write_new(dir: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
     use std::io::Write;
+    write_new_with(dir, name, |f| f.write_all(text.as_bytes()))
+}
+
+fn write_new_with(
+    dir: &Path,
+    name: &str,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<PathBuf> {
+    let mut b = [0u8; 8];
+    getrandom::fill(&mut b).map_err(|_| std::io::Error::other("no randomness"))?;
+    let tag: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let tmp = dir.join(format!(".editmamei-report-{tag}.tmp"));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| {
+            write(&mut f)?;
+            f.sync_all()
+        });
+    let placed = written.and_then(|()| place(&tmp, dir, name));
+    // Gone already when it was placed by rename; otherwise never left behind.
+    let _ = std::fs::remove_file(&tmp);
+    placed
+}
+
+/// Gives the finished temporary file the first free name. A hard link fails when the name is taken, so an
+/// existing file is never replaced; a folder that takes no hard links (some USB drives and network shares)
+/// gets a rename once the name is seen to be free.
+fn place(tmp: &Path, dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     let stem = name.strip_suffix(".json").unwrap_or(name);
-    let mut last = None;
     for n in 1..=20 {
         let path = if n == 1 {
             dir.join(name)
         } else {
             dir.join(format!("{stem}-{n}.json"))
         };
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut f) => {
-                f.write_all(text.as_bytes())?;
+        match std::fs::hard_link(tmp, &path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) if std::fs::symlink_metadata(&path).is_ok() => continue,
+            Err(_) => {
+                std::fs::rename(tmp, &path)?;
                 return Ok(path);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
-            Err(e) => return Err(e),
         }
     }
-    Err(last.unwrap_or_else(|| std::io::Error::other("no free file name")))
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "no free file name",
+    ))
 }
 
 /// Writes the report, exactly as it would be sent, to the Downloads folder (or the home folder when there
