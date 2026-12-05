@@ -76,10 +76,13 @@ jobs:
           nix build -L --impure -o result --expr \
             "(builtins.getFlake \"path:$PWD/desktop/nix\").fromDeb.${{ matrix.system }} $deb \"$version\""
           ls -l result/bin "result/lib/Editmamei Desktop"
-          # Every program in the package finds its libraries.
+          # Every program in the package finds its libraries, asked of its own (Nix) loader: the runner's ldd would use the
+          # runner's older glibc.
           for f in result/bin/.editmamei-desktop-wrapped "result/lib/Editmamei Desktop/.editmamei-render-wrapped" \
                    "result/lib/Editmamei Desktop/editmamei-engine" "result/lib/Editmamei Desktop/engine/node"; do
-            if ldd "$f" | grep 'not found'; then echo "$f: missing libraries"; exit 1; fi
+            loader=$(nix run nixpkgs#patchelf -- --print-interpreter "$f")
+            case "$loader" in /nix/store/*) ;; *) echo "$f: loader $loader is not from Nix"; exit 1;; esac
+            if ! out=$("$loader" --list "$f") || grep -q 'not found' <<< "$out"; then echo "$out"; echo "$f: missing libraries"; exit 1; fi
           done
 
       - name: NixOS VM test
