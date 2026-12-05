@@ -15,9 +15,9 @@
  */
 
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   accessSync,
-  chmodSync,
   constants,
   existsSync,
   lstatSync,
@@ -30,7 +30,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, win32 } from 'node:path';
+import { basename, join, win32 } from 'node:path';
 import { DESKTOP_FEED_URL, desktopPlatformKey, resolveDesktopFeedUrl } from './feed.js';
 import { isSecureEndpoint } from '../utils/secure-endpoint.js';
 import {
@@ -408,12 +408,38 @@ async function installMacApp(
   }
 }
 
-/** The package manager's command line for `file`, with sudo unless already root. Throws when a tool is missing. */
+/**
+ * Run as root with `src name sha256 manager-argv...`: copies the package into a new folder only root can write, checks
+ * the copy's SHA-256 against the verified bytes, then runs the manager on the copy. A program running as this user can
+ * swap a file in the user's own temp folder between the signature check and the install; it cannot touch this copy.
+ * The folder is readable by all because apt reads local packages as its own unprivileged user.
+ */
+export const ROOT_COPY_SCRIPT = [
+  'set -eu',
+  'src=$1; name=$2; sum=$3; shift 3',
+  'd=$(mktemp -d /tmp/editmamei-package.XXXXXX)',
+  `trap 'rm -rf "$d"' EXIT`,
+  `trap 'exit 130' INT TERM`,
+  'chmod 0755 "$d"',
+  'install -m 0644 "$src" "$d/$name"',
+  'if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$d/$name"); else got=$(shasum -a 256 "$d/$name"); fi',
+  'if [ "${got%% *}" != "$sum" ]; then',
+  '  echo "The package changed after it was checked, so it was not installed." >&2',
+  '  exit 1',
+  'fi',
+  '"$@" "$d/$name"',
+].join('\n');
+
+/**
+ * The command that installs `file` (whose verified bytes hash to `sha256`) as root, through a root-owned copy, and the
+ * shorter line shown to the user. Throws when a tool is missing.
+ */
 function linuxInstallCommand(
   kind: 'deb' | 'rpm',
   file: string,
+  sha256: string,
   opts: { isRoot: boolean; interactive: boolean; pathExists: (p: string) => boolean }
-): string[] {
+): { argv: string[]; shown: string } {
   const find = (candidates: string[], what: string) => {
     const found = candidates.find((c) => opts.pathExists(c));
     if (!found)
@@ -427,10 +453,24 @@ function linuxInstallCommand(
       ? find(['/usr/bin/apt', '/usr/bin/apt-get'], 'apt')
       : find(['/usr/bin/dnf', '/usr/bin/yum'], 'dnf');
   // Without a person at the keyboard (root in a script) there is nobody to answer the manager's question.
-  const args = ['install', ...(opts.interactive ? [] : ['-y']), file];
-  return opts.isRoot
-    ? [manager, ...args]
-    : [find(['/usr/bin/sudo', '/bin/sudo'], 'sudo'), manager, ...args];
+  const args = ['install', ...(opts.interactive ? [] : ['-y'])];
+  const prefix = opts.isRoot ? [] : [find(['/usr/bin/sudo', '/bin/sudo'], 'sudo')];
+  const name = basename(file);
+  return {
+    argv: [
+      ...prefix,
+      '/bin/sh',
+      '-c',
+      ROOT_COPY_SCRIPT,
+      'sh',
+      file,
+      name,
+      sha256,
+      manager,
+      ...args,
+    ],
+    shown: [...prefix, manager, ...args, name].join(' '),
+  };
 }
 
 /** Download, verify, install, then open the app on its setup screen. Throws on any failure. */
@@ -524,15 +564,15 @@ export async function installDesktop(
       );
       appPath = join(app, MAC_APP_EXE_PATH);
     } else {
-      // The package manager reads the file as root; this folder is ours alone to write, so it may be world-readable.
-      chmodSync(staged.dir, 0o755);
-      chmodSync(staged.file, 0o644);
-      const argv = linuxInstallCommand(kind, staged.file, {
+      const sha256 = createHash('sha256').update(data).digest('hex');
+      const { argv, shown } = linuxInstallCommand(kind, staged.file, sha256, {
         isRoot,
         interactive,
         pathExists: opts.pathExists ?? existsSync,
       });
-      out(`Installing with your package manager. Running:\n  ${argv.join(' ')}\n`);
+      out(
+        `Installing with your package manager, from a copy only root can change. Running:\n  ${shown}\n`
+      );
       await (opts.runCommand ?? runInTerminal)(argv);
     }
   } finally {

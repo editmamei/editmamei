@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -16,6 +18,7 @@ import {
   installDesktop,
   installedDesktopVersion,
   LINUX_PACKAGE_NAME,
+  ROOT_COPY_SCRIPT,
 } from '@editmamei/desktop/installer.ts';
 import {
   desktopAppPath,
@@ -355,32 +358,72 @@ describe('installDesktop on Linux', () => {
       ...extra,
     });
 
-  it('runs sudo apt install on the verified .deb, shows the command and opens setup', async () => {
+  const SHA = createHash('sha256').update(BYTES).digest('hex');
+
+  it('runs sudo apt install on a root-owned copy of the verified .deb, shows the command and opens setup', async () => {
     const lines: string[] = [];
     const launchApp = vi.fn();
     let seen: { argv: string[]; bytes: string } | null = null;
     const runCommand = vi.fn(async (argv: string[]) => {
-      seen = { argv, bytes: readFileSync(argv[argv.length - 1]!, 'utf8') };
+      seen = { argv, bytes: readFileSync(argv[5]!, 'utf8') };
     });
     const res = await run(DEB, setup(DEB), { out: (l) => lines.push(l), runCommand, launchApp });
     expect(res.version).toBe('0.1.1');
     const argv = seen!.argv;
-    expect(argv.slice(0, 3)).toEqual(['/usr/bin/sudo', '/usr/bin/apt', 'install']);
-    expect(argv[3]).toMatch(/editmamei-desktop\.deb$/);
+    expect(argv.slice(0, 5)).toEqual(['/usr/bin/sudo', '/bin/sh', '-c', ROOT_COPY_SCRIPT, 'sh']);
+    expect(argv[5]).toMatch(/editmamei-desktop\.deb$/);
+    expect(argv.slice(6)).toEqual(['editmamei-desktop.deb', SHA, '/usr/bin/apt', 'install']);
     expect(seen!.bytes).toBe(BYTES.toString());
-    expect(lines.join('')).toContain(`Running:\n  ${argv.join(' ')}`);
+    expect(lines.join('')).toContain(
+      `Running:\n  /usr/bin/sudo /usr/bin/apt install editmamei-desktop.deb`
+    );
     expect(launchApp).toHaveBeenCalledWith('/usr/bin/editmamei-desktop', ['--setup']);
-    // The package file is gone afterwards.
-    expect(existsSync(argv[3]!)).toBe(false);
+    // The staged file is gone afterwards.
+    expect(existsSync(argv[5]!)).toBe(false);
   });
 
   it('runs sudo dnf install for an .rpm', async () => {
     const runCommand = vi.fn(async (_argv: string[]) => undefined);
     await run(RPM, setup(RPM), { runCommand });
     const argv = runCommand.mock.calls[0]![0] as string[];
-    expect(argv.slice(0, 3)).toEqual(['/usr/bin/sudo', '/usr/bin/dnf', 'install']);
-    expect(argv[3]).toMatch(/editmamei-desktop\.rpm$/);
+    expect(argv.slice(0, 2)).toEqual(['/usr/bin/sudo', '/bin/sh']);
+    expect(argv.slice(6)).toEqual(['editmamei-desktop.rpm', SHA, '/usr/bin/dnf', 'install']);
   });
+
+  it.runIf(process.platform !== 'win32')(
+    'the root-side script installs from its own copy, refuses a changed file and removes the copy',
+    async () => {
+      const src = join(dir, 'editmamei-desktop.deb');
+      writeFileSync(src, BYTES);
+      // Stands in for the package manager: prints the path it was given and that file's contents.
+      const manager = ['/bin/sh', '-c', 'printf "%s\\n" "$0"; cat "$0"'];
+      const ok = spawnSync(
+        '/bin/sh',
+        ['-c', ROOT_COPY_SCRIPT, 'sh', src, 'editmamei-desktop.deb', SHA, ...manager],
+        {
+          encoding: 'utf8',
+        }
+      );
+      expect(ok.status).toBe(0);
+      const [copy, ...rest] = ok.stdout.split('\n');
+      expect(copy).toMatch(/^\/tmp\/editmamei-package\.[^/]+\/editmamei-desktop\.deb$/);
+      expect(copy).not.toBe(src);
+      expect(rest.join('\n')).toBe(BYTES.toString());
+      expect(existsSync(copy!)).toBe(false);
+
+      writeFileSync(src, Buffer.from('swapped'));
+      const bad = spawnSync(
+        '/bin/sh',
+        ['-c', ROOT_COPY_SCRIPT, 'sh', src, 'editmamei-desktop.deb', SHA, ...manager],
+        {
+          encoding: 'utf8',
+        }
+      );
+      expect(bad.status).toBe(1);
+      expect(bad.stderr).toContain('changed after it was checked');
+      expect(bad.stdout).toBe('');
+    }
+  );
 
   it('skips sudo as root, adds -y without a terminal, and never starts the app as root', async () => {
     const runCommand = vi.fn(async (_argv: string[]) => undefined);
@@ -394,7 +437,8 @@ describe('installDesktop on Linux', () => {
       out: (l) => lines.push(l),
     });
     const argv = runCommand.mock.calls[0]![0] as string[];
-    expect(argv.slice(0, 3)).toEqual(['/usr/bin/apt', 'install', '-y']);
+    expect(argv[0]).toBe('/bin/sh');
+    expect(argv.slice(-3)).toEqual(['/usr/bin/apt', 'install', '-y']);
     expect(launchApp).not.toHaveBeenCalled();
     expect(lines.join('')).toMatch(/app menu, as yourself/);
   });
@@ -465,7 +509,7 @@ describe('installDesktop on Linux', () => {
   it('a failing package manager is an error and leaves no temp file', async () => {
     let file = '';
     const runCommand = async (argv: string[]) => {
-      file = argv[argv.length - 1]!;
+      file = argv[5]!;
       throw new Error('apt exited with code 100');
     };
     await expect(run(DEB, setup(DEB), { runCommand })).rejects.toThrow(/code 100/);

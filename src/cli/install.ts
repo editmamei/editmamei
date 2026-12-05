@@ -82,6 +82,8 @@ export interface InstallOptions {
   engineOnly?: boolean;
   /** Confirms a non-interactive `--desktop` run (it downloads and runs an installer). */
   yes?: boolean;
+  /** Whether Editmamei Desktop is installed. Test seam; defaults to the installed-app check. */
+  desktopInstalled?: boolean;
   /** Whether a real Desktop installer feed exists. Test seam; defaults to the environment. */
   desktopFeedConfigured?: boolean;
   /** Whether a Desktop build exists for this machine. Test seam; defaults to the platform check. */
@@ -229,6 +231,15 @@ async function resolveRoute(
     (opts.desktopFeedConfigured ?? desktopFeedConfigured()) &&
     (opts.desktopPlatformSupported ?? desktopPlatformKey() !== null);
   const hasScreen = opts.desktopScreenAvailable ?? desktopHasScreen();
+  const saved = loadSettings({ dir: opts.settingsDir }).settings.install?.choice;
+  // Once installed, Desktop owns the apps' setup: a plain run, with or without a terminal, leaves it alone.
+  if (saved !== 'engine' && (opts.desktopInstalled ?? isDesktopInstalled())) {
+    out(
+      `Editmamei Desktop is installed and manages this setup. Open it to change which apps use ` +
+        `Editmamei (or run with --engine-only to register the engine directly).\n`
+    );
+    return 'handled';
+  }
   if (!interactive) {
     if (feedReady && hasScreen) {
       out(
@@ -243,15 +254,7 @@ async function resolveRoute(
     return 'engine';
   }
 
-  const saved = loadSettings({ dir: opts.settingsDir }).settings.install?.choice;
   if (saved === 'engine') return 'engine';
-  if (saved === 'desktop' && isDesktopInstalled()) {
-    out(
-      `Editmamei Desktop is installed and manages this setup. Open it to change which apps use ` +
-        `Editmamei (or run with --engine-only to register the engine directly).\n`
-    );
-    return 'handled';
-  }
   if (!hasScreen) {
     out(
       `Editmamei Desktop needs a screen, and this session has none (no DISPLAY or WAYLAND_DISPLAY); ` +

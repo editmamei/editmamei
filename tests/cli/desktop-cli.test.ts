@@ -105,6 +105,7 @@ describe('install --entry-command / --clients', () => {
       cursorConfigPath: join(dir, 'cursor.json'),
       skipClaudeCode: true,
       skipCodex: true,
+      desktopInstalled: false,
     });
     expect(out).toContain('Cursor');
     expect(out).not.toContain('Claude Desktop');
@@ -120,7 +121,42 @@ describe('install fork', () => {
     desktopFeedConfigured: true,
     desktopPlatformSupported: true,
     desktopScreenAvailable: true,
+    desktopInstalled: false,
     ...onlyDesktopClient,
+  });
+
+  it('with Desktop installed, a plain run leaves its setup alone, with or without a terminal', async () => {
+    const prompt = vi.fn(async (d: 'desktop' | 'engine') => d);
+    const installDesktop = vi.fn();
+    for (const choice of ['desktop', undefined] as const) {
+      const { settings } = loadSettings({ dir: home });
+      settings.install = choice ? { choice } : {};
+      saveSettings(settings, { dir: home });
+      for (const interactive of [false, true]) {
+        out = '';
+        await runInstall({
+          ...base(),
+          desktopInstalled: true,
+          interactive,
+          prompt,
+          installDesktop,
+        });
+        expect(out).toContain('Editmamei Desktop is installed and manages this setup');
+        expect(out).not.toContain('npx -y editmamei install --desktop');
+      }
+    }
+    expect(prompt).not.toHaveBeenCalled();
+    expect(installDesktop).not.toHaveBeenCalled();
+    expect(existsSync(cfg)).toBe(false);
+  });
+
+  it('with Desktop installed, --engine-only or a saved engine choice still registers the engine', async () => {
+    await runInstall({ ...base(), desktopInstalled: true, interactive: false, engineOnly: true });
+    expect(JSON.parse(readFileSync(cfg, 'utf8')).mcpServers.editmamei.command).toBe('npx');
+    rmSync(cfg);
+    // engineOnly saved the engine choice; a plain run now follows it.
+    await runInstall({ ...base(), desktopInstalled: true, interactive: false });
+    expect(JSON.parse(readFileSync(cfg, 'utf8')).mcpServers.editmamei.command).toBe('npx');
   });
 
   it('a Linux session with no screen (SSH) skips the question and registers the engine; --desktop still works', async () => {
