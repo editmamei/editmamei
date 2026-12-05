@@ -120,7 +120,8 @@ export function buildDraft(form: Form, diagnostics: Record<string, unknown> | nu
   const email = form.email.trim();
   if (email) draft.contact_email = email;
   if (form.includeDiagnostics && diagnostics) draft.diagnostics = diagnostics;
-  if (form.includeScreenshot && screenshot) draft.screenshot = screenshot;
+  // Only the two fields Rust accepts: the window keeps a preview URL beside them.
+  if (form.includeScreenshot && screenshot) draft.screenshot = { type: screenshot.type, data: screenshot.data };
   return draft;
 }
 

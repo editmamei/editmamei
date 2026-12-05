@@ -187,6 +187,12 @@ describe('the draft', () => {
     });
   });
 
+  it('passes only the picture fields Rust accepts, not the preview URL the window keeps', () => {
+    const withUrl = { ...shot, url: 'data:image/jpeg;base64,AAAA' };
+    const d = buildDraft(form({ includeScreenshot: true }), diag, withUrl);
+    expect(Object.keys(d.screenshot ?? {}).sort()).toEqual(['data', 'type']);
+  });
+
   it('leaves out diagnostics when they are turned off', () => {
     expect(buildDraft(form({ includeDiagnostics: false }), diag, null).diagnostics).toBeUndefined();
   });
