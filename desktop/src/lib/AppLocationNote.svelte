@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { appLocation } from '../lib/app-location.svelte';
+  import { appLocation } from './app-location.svelte';
 
   onMount(() => void appLocation.load());
 </script>

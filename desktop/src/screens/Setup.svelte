@@ -15,7 +15,7 @@
   } from '../lib/cli';
   import { isLinux, visibleClients } from '../lib/guidance';
   import { setupRun } from '../lib/setup-state.svelte';
-  import AppLocationNote from '../components/AppLocationNote.svelte';
+  import AppLocationNote from '../lib/AppLocationNote.svelte';
 
   const linux = isLinux();
 

@@ -8,7 +8,7 @@
   import { openSettings } from '../lib/nav.svelte';
   import { edition } from '../lib/edition.svelte';
   import { openReport } from '../lib/report/report-ui.svelte';
-  import AppLocationNote from '../components/AppLocationNote.svelte';
+  import AppLocationNote from '../lib/AppLocationNote.svelte';
   import { getStatus, isCurrentClient, launcherPath, repair as runRepairCli, type StatusReport } from '../lib/cli';
   import { editorConnected, engineErrorSentence, gettingStarted, isLinux, visibleClients, type StepActionId } from '../lib/guidance';
 
