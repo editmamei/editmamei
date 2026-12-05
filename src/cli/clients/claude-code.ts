@@ -20,7 +20,7 @@
  * the values (a license key, when Desktop restores an earlier entry) in a command line other local users can read.
  */
 
-import { readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Logger } from '../../utils/logger.js';
@@ -55,22 +55,25 @@ function sameEntry(a: McpServerEntry, b: McpServerEntry): boolean {
   );
 }
 
-/**
- * Writes the user-scope entry into `~/.claude.json` itself, readable only by this user, through a temporary file beside
- * the real one (a symlinked config is followed). A file that isn't a JSON object is left alone and throws.
- */
-export async function writeClaudeCodeEntry(
-  entry: McpServerEntry,
-  configPath: string = join(homedir(), '.claude.json')
-): Promise<'created' | 'updated' | 'unchanged'> {
-  const target = await realpath(configPath).catch(() => configPath);
-  let config: Record<string, unknown> = {};
-  let raw: string | null = null;
+async function readIfThere(path: string): Promise<string | null> {
   try {
-    raw = await readFile(target, 'utf8');
+    return await readFile(path, 'utf8');
   } catch (err) {
-    if ((err as { code?: string }).code !== 'ENOENT') throw err;
+    if ((err as { code?: string }).code === 'ENOENT') return null;
+    throw err;
   }
+}
+
+/**
+ * `raw` (the file's text, or null when there is none) with the editmamei entry set to `entry`, written in the file's own
+ * indent and line endings so the rest of it reads the same; null when the entry is already there.
+ */
+function withEntry(
+  raw: string | null,
+  entry: McpServerEntry,
+  target: string
+): { text: string; existed: boolean } | null {
+  let config: Record<string, unknown> = {};
   if (raw !== null) {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -79,7 +82,7 @@ export async function writeClaudeCodeEntry(
     config = parsed as Record<string, unknown>;
   }
   const current = claudeJsonEntry(config);
-  if (current && sameEntry(current, entry)) return 'unchanged';
+  if (current && sameEntry(current, entry)) return null;
   const existing = config.mcpServers;
   const servers =
     existing && typeof existing === 'object' && !Array.isArray(existing)
@@ -92,10 +95,43 @@ export async function writeClaudeCodeEntry(
     env: entry.env ?? {},
   };
   config.mcpServers = servers;
+  const indent = (raw !== null && /\n([ \t]+)"/.exec(raw)?.[1]) || 2;
+  const eol = raw?.includes('\r\n') ? '\r\n' : '\n';
+  const last = raw === null || /\n$/.test(raw) ? eol : '';
+  return {
+    text: JSON.stringify(config, null, indent).replace(/\n/g, eol) + last,
+    existed: Boolean(current),
+  };
+}
+
+const WRITE_ATTEMPTS = 5;
+
+/**
+ * Writes the user-scope entry into `~/.claude.json` itself, readable only by this user, through a temporary file beside
+ * the real one (a symlinked config is followed). A file that isn't a JSON object is left alone and throws. Claude Code
+ * writes this file while it runs, so the file is read again just before the replace: when it changed meanwhile, the
+ * entry is set on the newer copy instead, and nothing Claude Code wrote is lost.
+ */
+export async function writeClaudeCodeEntry(
+  entry: McpServerEntry,
+  configPath: string = join(homedir(), '.claude.json')
+): Promise<'created' | 'updated' | 'unchanged'> {
+  const target = await realpath(configPath).catch(() => configPath);
   const tmp = `${target}.editmamei.${process.pid}.tmp`;
-  await writeFile(tmp, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
-  await rename(tmp, target);
-  return current ? 'updated' : 'created';
+  let raw = await readIfThere(target);
+  for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+    const next = withEntry(raw, entry, target);
+    if (next === null) return 'unchanged';
+    await writeFile(tmp, next.text, { mode: 0o600 });
+    const now = await readIfThere(target);
+    if (now === raw) {
+      await rename(tmp, target);
+      return next.existed ? 'updated' : 'created';
+    }
+    await unlink(tmp).catch(() => undefined);
+    raw = now;
+  }
+  throw new Error(`${target} kept changing while the Editmamei entry was being written; try again`);
 }
 
 function removeArgs(): string[] {
