@@ -5,6 +5,8 @@ import { onEngineLog, tauriIO } from './tauri-io';
 import { MCP_APPS_EXTENSION, hasPanel, panelHtml } from './panel-host';
 import { version } from '../../package.json';
 import { bump } from './telemetry';
+import { getStatus } from './cli';
+import { prefersGimp } from './chat/tools';
 
 /** What the chat needs to know about one engine tool. */
 export interface ToolInfo {
@@ -48,6 +50,11 @@ class EngineSession {
   tools = $state.raw<ToolInfo[]>([]);
   /** null until resources/list has been asked; then whether the markup panel is among them. */
   panelsAvailable = $state<boolean | null>(null);
+  /**
+   * null until the status report has answered; then whether Photoshop is installed. In Auto the engine registers the
+   * Photoshop tools even without Photoshop (a missed detection must never take them away), so this says which editor to use.
+   */
+  photoshopFound = $state<boolean | null>(null);
 
   private client: Client | null = null;
   private logUnsub: (() => void) | null = null;
@@ -108,6 +115,8 @@ class EngineSession {
       this.client = client;
       this.status = 'ready';
       void this.checkPanels();
+      this.editorsCheck = null;
+      void this.checkEditors();
     } catch (e) {
       this.status = 'error';
       this.error = errorText(e);
@@ -118,9 +127,27 @@ class EngineSession {
     return this.toolNames.includes(name);
   }
 
-  /** The editor the engine drives: GIMP only when it has GIMP tools and no Photoshop ones. */
+  /** The editor the engine drives: GIMP when it has GIMP tools and either no Photoshop ones or no Photoshop installed. */
   get editor(): 'Photoshop' | 'GIMP' {
-    return !this.hasTool('ps_ping') && this.hasTool('gimp_ping') ? 'GIMP' : 'Photoshop';
+    return prefersGimp(this.toolNames, this.photoshopFound) ? 'GIMP' : 'Photoshop';
+  }
+
+  private editorsCheck: Promise<void> | null = null;
+
+  /**
+   * Asks the status report whether Photoshop is installed, once per engine start (later calls wait on the same answer).
+   * On any failure the answer stays unknown, which keeps Photoshop first.
+   */
+  checkEditors(): Promise<void> {
+    this.editorsCheck ??= getStatus().then(
+      (s) => {
+        this.photoshopFound = s.editors.photoshop.found;
+      },
+      () => {
+        this.photoshopFound = null;
+      }
+    );
+    return this.editorsCheck;
   }
 
   /** Asks the engine which panels it serves (resources/list); a build without panels has none. */

@@ -499,11 +499,16 @@ class ChatStore {
     let end: TurnEnd = 'error';
     try {
       await engine.ready();
+      // Which editor's tools to offer depends on whether Photoshop is installed (asked once per engine start).
+      await engine.checkEditors();
       const provider = this.provider();
       const hosted = provider.id !== 'ollama';
       // A model without tool support would answer 400 to a request that lists tools: send none.
       // Plan mode offers only tools that can't change anything.
-      const offered = selectTools(engine.tools, this.toolsMode, { editmameiAi: this.usingEditmameiAi }).filter(
+      const offered = selectTools(engine.tools, this.toolsMode, {
+        editmameiAi: this.usingEditmameiAi,
+        photoshopFound: engine.photoshopFound
+      }).filter(
         (t) => this.workMode === 'edit' || isLookOnly(t)
       );
       let tools: ReturnType<typeof toolSpecsForView> = [];

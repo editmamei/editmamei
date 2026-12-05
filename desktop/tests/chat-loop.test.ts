@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runTurn, type TurnDeps } from '../src/lib/chat/loop';
-import { EDITMAMEI_AI_EXTRA_PS, FOCUSED_PS, approvalNeed, pathArgLines, compactDescription, compactSchema, isChatDenied, lightSchema, selectTools, toToolSpecs } from '../src/lib/chat/tools';
+import { EDITMAMEI_AI_EXTRA_PS, FOCUSED_PS, approvalNeed, pathArgLines, compactDescription, compactSchema, isChatDenied, lightSchema, prefersGimp, selectTools, toToolSpecs } from '../src/lib/chat/tools';
 import { outcomeFromResult, summarize } from '../src/lib/chat/results';
 import { CancelledError, type ChatMsg, type Provider, type ProviderReply } from '../src/lib/chat/types';
 
@@ -298,6 +298,25 @@ describe('tool selection', () => {
     const g = ['gimp_ping', 'gimp_overview', 'ps_list_capabilities', 'ps_report_problem'].map((name) => ({ name, description: '', inputSchema: {} }));
     expect(selectTools(g, 'focused').map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
     expect(selectTools(g, 'focused', { editmameiAi: true }).map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
+  });
+  it('in Auto with both tool sets, GIMP is offered when Photoshop is known not to be installed', () => {
+    const both = ['ps_ping', 'ps_document', 'ps_make_video', 'gimp_ping', 'gimp_overview'].map((name) => ({ name, description: '', inputSchema: {} }));
+    // Like a Mac with only GIMP: the engine registers Photoshop's tools anyway.
+    expect(selectTools(both, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_make_video', 'gimp_ping', 'gimp_overview']);
+    // Installed, or not known yet (the check failed or has not answered): Photoshop first, as before.
+    expect(selectTools(both, 'focused', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
+    expect(selectTools(both, 'focused', { photoshopFound: null }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
+    expect(selectTools(both, 'focused').map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
+    // Without GIMP's tools, a missing Photoshop changes nothing: there is no other editor to offer.
+    const psOnly = both.filter((t) => !t.name.startsWith('gimp_'));
+    expect(selectTools(psOnly, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
+  });
+  it('names GIMP as the editor by the same rule', () => {
+    expect(prefersGimp(['ps_ping', 'gimp_ping'], false)).toBe(true);
+    expect(prefersGimp(['ps_ping', 'gimp_ping'], null)).toBe(false);
+    expect(prefersGimp(['ps_ping', 'gimp_ping'], true)).toBe(false);
+    expect(prefersGimp(['gimp_ping'], null)).toBe(true);
+    expect(prefersGimp(['ps_ping'], false)).toBe(false);
   });
   it('falls back to GIMP names when there are no Photoshop tools', () => {
     const g = ['gimp_ping', 'gimp_overview', 'gimp_batch'].map((name) => ({ name, description: '', inputSchema: {} }));

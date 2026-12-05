@@ -106,14 +106,29 @@ export const EDITMAMEI_AI_EXTRA_PS = [
   'ps_redo'
 ];
 
+/**
+ * Whether GIMP is the editor to drive. Photoshop is driven when its connection tool is there (a few ps_ utilities register
+ * for every editor and must not decide it), unless GIMP's tools are there too and Photoshop is known not to be installed:
+ * in Auto the engine registers Photoshop's tools without checking. Unknown (null) keeps Photoshop first.
+ */
+export function prefersGimp(toolNames: readonly string[], photoshopFound: boolean | null | undefined): boolean {
+  if (!toolNames.includes('gimp_ping')) return false;
+  return !toolNames.includes('ps_ping') || photoshopFound === false;
+}
+
 /** The tools for a mode. Names the engine does not have are skipped, so an older engine still works. */
-export function selectTools(all: ToolInfo[], mode: ToolsMode, opts: { editmameiAi?: boolean } = {}): ToolInfo[] {
+export function selectTools(
+  all: ToolInfo[],
+  mode: ToolsMode,
+  opts: { editmameiAi?: boolean; photoshopFound?: boolean | null } = {}
+): ToolInfo[] {
   const allowed = all.filter((t) => !isChatDenied(t.name));
   if (mode === 'all') return allowed;
-  // Photoshop is driven when its connection tool is there; a few ps_ utilities (capabilities, problem reports) register
-  // for every editor and must not switch a GIMP-only engine to the Photoshop list.
-  const hasPs = all.some((t) => t.name === 'ps_ping');
-  const wanted = new Set(hasPs ? [...FOCUSED_PS, ...(opts.editmameiAi ? EDITMAMEI_AI_EXTRA_PS : [])] : FOCUSED_GIMP);
+  const gimp = prefersGimp(
+    all.map((t) => t.name),
+    opts.photoshopFound
+  );
+  const wanted = new Set(gimp ? FOCUSED_GIMP : [...FOCUSED_PS, ...(opts.editmameiAi ? EDITMAMEI_AI_EXTRA_PS : [])]);
   return allowed.filter((t) => wanted.has(t.name));
 }
 
