@@ -19,9 +19,11 @@ pub struct CliOutput {
 }
 
 /// The launcher path as an AI app config wants it. Tauri resolves resource paths in verbatim form
-/// (a leading backslash-backslash-question-mark); configs want the plain drive path.
+/// (a leading backslash-backslash-question-mark); configs want the plain drive path. A Nix install gives the profile's
+/// link instead of the store path, which a later version's clean-up deletes.
 fn plain_launcher(app: &AppHandle) -> Result<String, String> {
     engine::find_launcher(app).map(|p| {
+        let p = crate::nix::stable_launcher_here(&p).unwrap_or(p);
         let s = p.display().to_string();
         match s.strip_prefix(r"\\?\") {
             Some(rest) => rest.to_string(),
