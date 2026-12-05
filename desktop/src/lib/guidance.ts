@@ -33,6 +33,8 @@ export interface StartInput {
   ping: { isError: boolean; data?: unknown } | null;
   /** null: the status has not loaded. */
   clients: ClientReport[] | null;
+  /** Linux only: false when no GIMP was found, true or null otherwise. Linux has no Photoshop, so GIMP is the editor. */
+  linuxGimpFound?: boolean | null;
   /** True when a client entry points at this app's launcher. */
   clientIsCurrent: (c: ClientReport) => boolean;
   chat: { provider: 'ollama' | 'anthropic' | 'openai-compatible'; loaded: boolean; blocker: string; editmameiAi?: boolean };
@@ -75,6 +77,9 @@ export function gettingStarted(i: StartInput): Step[] {
   if (!ready) {
     editor.state = i.engine.status === 'starting' ? 'checking' : 'todo';
     editor.detail = 'Waiting for the editing engine.';
+  } else if (i.linuxGimpFound === false) {
+    editor.state = 'problem';
+    editor.detail = GIMP_MISSING_LINE;
   } else if (!i.ping) {
     editor.state = 'checking';
     editor.detail = `Checking whether ${i.editor} is open...`;
@@ -185,6 +190,19 @@ export function lengthStopSentence(thinkingModel: boolean): string {
   const base =
     'The model ran out of room before it answered (its hidden thinking can use a lot of it). Start a new chat, or raise the context size in Settings → AI providers (Ollama).';
   return thinkingModel ? `${base} A model without thinking, such as ${RECOMMENDED_MODEL}, answers faster.` : base;
+}
+
+/** True in the Linux app's window (WebKitGTK reports Linux; Android does not run this app). */
+export function isLinux(userAgent: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
+  return /linux/i.test(userAgent) && !/android/i.test(userAgent);
+}
+
+/** Shown on Linux where GIMP is not found: GIMP 3 is needed, and the distro packages are still GIMP 2.10. */
+export const GIMP_MISSING_LINE = 'GIMP 3 was not found. Install it with: flatpak install flathub org.gimp.GIMP';
+
+/** The AI apps this computer can use: Claude Desktop has no Linux build, so it is left out there. */
+export function visibleClients(clients: ClientReport[], linux: boolean): ClientReport[] {
+  return linux ? clients.filter((c) => c.id !== 'claude_desktop') : clients;
 }
 
 /** Where the app keeps secrets, in the person's own platform's words. */

@@ -8,7 +8,9 @@
   import { openSettings } from '../lib/nav.svelte';
   import { edition } from '../lib/edition.svelte';
   import { getStatus, isCurrentClient, launcherPath, repair as runRepairCli, type StatusReport } from '../lib/cli';
-  import { editorConnected, engineErrorSentence, gettingStarted, type StepActionId } from '../lib/guidance';
+  import { editorConnected, engineErrorSentence, gettingStarted, isLinux, visibleClients, type StepActionId } from '../lib/guidance';
+
+  const linux = isLinux();
 
   let logOpen = $state(false);
   let status = $state<StatusReport | null>(null);
@@ -75,7 +77,8 @@
       engine: { status: engine.status, error: engine.error },
       editor: engine.editor,
       ping: engine.ping,
-      clients: status?.clients ?? null,
+      clients: status ? visibleClients(status.clients, linux) : null,
+      linuxGimpFound: linux && status ? status.editors.gimp.found : null,
       clientIsCurrent: (c) => isCurrentClient(c, launcher),
       chat: {
         provider: aiSettings.provider,
@@ -250,10 +253,12 @@
         <p class="mt-3 text-sm text-brand-light">Checking...</p>
       {:else}
         <dl class="mt-3 grid grid-cols-2 gap-y-1 text-sm">
-          <dt class="text-brand-light">Photoshop</dt>
-          <dd class="font-medium">
-            {status.editors.photoshop.found ? 'found ' + (status.editors.photoshop.version ?? '') : 'not found'}
-          </dd>
+          {#if !linux}
+            <dt class="text-brand-light">Photoshop</dt>
+            <dd class="font-medium">
+              {status.editors.photoshop.found ? 'found ' + (status.editors.photoshop.version ?? '') : 'not found'}
+            </dd>
+          {/if}
           <dt class="text-brand-light">GIMP</dt>
           <dd class="font-medium" data-testid="gimp-state">
             {status.editors.gimp.found ? 'found' : 'not found'}

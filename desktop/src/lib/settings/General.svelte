@@ -6,12 +6,15 @@
     setConfig,
     type SettingsFile
   } from '../cli';
+  import { isLinux } from '../guidance';
   import { openPrivacyPage } from '../telemetry';
   import { chat } from '../chat/chat.svelte';
   import { chatsDeleteAll, historyPrefs, setKeepHistory } from '../chat/history.svelte';
   import { aiSettings, isExportDir, saveAiSettings } from '../chat/settings.svelte';
   import { grantableFolder } from '../chat/tools';
   import { chatExportDir, userHome } from '../chat/workdir';
+
+  const linux = isLinux();
 
   let confirmDelete = $state(false);
   let historyMsg = $state('');
@@ -219,7 +222,7 @@
         class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm"
       >
         <option value="auto">Auto</option>
-        <option value="photoshop">Photoshop</option>
+        {#if !linux}<option value="photoshop">Photoshop</option>{/if}
         <option value="gimp">GIMP</option>
       </select>
     </div>

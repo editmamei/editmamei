@@ -6,10 +6,13 @@ import {
   engineErrorSentence,
   formatDate,
   gettingStarted,
+  GIMP_MISSING_LINE,
+  isLinux,
   keychainName,
   licenseReasonSentence,
   proUnlocked,
   thinkingText,
+  visibleClients,
   type StartInput
 } from '../src/lib/guidance';
 
@@ -156,6 +159,26 @@ describe('small helpers', () => {
   it('names the keychain for the platform', () => {
     expect(keychainName('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe('Windows Credential Manager');
     expect(keychainName('Mozilla/5.0 (Macintosh; Intel Mac OS X)')).toBe('your system keychain');
+  });
+});
+
+describe('Linux', () => {
+  it('recognizes the Linux window but not Android', () => {
+    expect(isLinux('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')).toBe(true);
+    expect(isLinux('Mozilla/5.0 (Linux; Android 14)')).toBe(false);
+    expect(isLinux('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe(false);
+  });
+  it('leaves Claude Desktop out only on Linux', () => {
+    const all = [client('claude_desktop'), client('cursor')];
+    expect(visibleClients(all, true).map((c) => c.id)).toEqual(['cursor']);
+    expect(visibleClients(all, false)).toHaveLength(2);
+  });
+  it('tells a Linux user without GIMP how to get GIMP 3', () => {
+    const steps = gettingStarted({ ...base(), linuxGimpFound: false, engine: { status: 'ready', error: '' }, editor: 'GIMP' });
+    const editor = steps.find((s) => s.id === 'editor')!;
+    expect(editor.state).toBe('problem');
+    expect(editor.detail).toBe(GIMP_MISSING_LINE);
+    expect(GIMP_MISSING_LINE).toContain('flatpak install flathub org.gimp.GIMP');
   });
 });
 
