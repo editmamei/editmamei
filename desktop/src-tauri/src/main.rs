@@ -61,6 +61,8 @@ fn main() {
             let _ = app.emit("app://second-instance", argv);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // For the paperclip's picker (files::pick_attachments). No window is granted the plugin's own commands.
+        .plugin(tauri_plugin_dialog::init())
         .manage(engine::EngineState::default())
         .manage(ai::AiState::default())
         .manage(connect::ConnectState::default())
@@ -136,6 +138,7 @@ fn main() {
             files::real_path,
             files::path_entry,
             files::read_attachment,
+            files::pick_attachments,
             documents::read_document,
             telemetry::telemetry_launch,
             telemetry::telemetry_bump,

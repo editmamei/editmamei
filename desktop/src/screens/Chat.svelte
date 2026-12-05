@@ -24,6 +24,7 @@
   import ProBadge from '../lib/ProBadge.svelte';
   import UpgradeCard from '../lib/UpgradeCard.svelte';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
+  import { invoke } from '@tauri-apps/api/core';
   import { errorText } from '../lib/errors';
   import {
     fromFile,
@@ -78,7 +79,6 @@
   let attachError = $state('');
   /** A file is being dragged over the window. */
   let dragging = $state(false);
-  let picker: HTMLInputElement;
 
   /** Files still being read; Send waits for them, so none is lost. */
   let attaching = $state(0);
@@ -111,10 +111,15 @@
     }
   }
 
-  function onPick(e: Event & { currentTarget: HTMLInputElement }) {
-    const files = Array.from(e.currentTarget.files ?? []);
-    e.currentTarget.value = '';
-    void addAll(files.map((f) => () => fromFile(f)));
+  /** The paperclip: the system's picker gives real paths, so PSD, TIFF, HEIC and raw files attach like a drop. */
+  async function pickFiles() {
+    attachError = '';
+    try {
+      const paths = await invoke<string[]>('pick_attachments');
+      if (paths.length) await addAll(paths.map((path) => () => fromPath(path)));
+    } catch (e) {
+      attachError = errorText(e);
+    }
   }
 
   function onPaste(e: ClipboardEvent) {
@@ -539,13 +544,12 @@
       <p class="mb-2 text-xs text-terracotta-ink" data-testid="chat-attach-error">{attachError}</p>
     {/if}
     <div class="flex items-end gap-2">
-      <input bind:this={picker} type="file" multiple class="hidden" onchange={onPick} data-testid="chat-file-input" />
       <button
         type="button"
-        onclick={() => picker.click()}
+        onclick={() => void pickFiles()}
         disabled={attached.length >= MAX_ATTACHMENTS}
         aria-label="Attach files"
-        title="Attach files: photos, text or Markdown. Drag a PSD, TIFF or raw file onto the chat."
+        title="Attach files: photos, PDFs, documents, text, or files your editor opens (PSD, TIFF, raw). You can also drag them onto the chat."
         data-testid="chat-attach"
         class="rounded-lg border border-prompt-border bg-white p-2 text-brand hover:bg-sage disabled:opacity-40"
       >

@@ -54,6 +54,7 @@ const APP_COMMANDS: &[&str] = &[
     "real_path",
     "path_entry",
     "read_attachment",
+    "pick_attachments",
     "read_document",
     "telemetry_launch",
     "telemetry_bump",

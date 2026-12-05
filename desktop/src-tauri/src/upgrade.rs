@@ -20,20 +20,28 @@ pub enum PrivacySection {
     Chat,
 }
 
-/// The full address of one section of the privacy policy.
-pub fn privacy_url(section: PrivacySection) -> &'static str {
-    match section {
-        PrivacySection::Usage => "https://editmamei.com/privacy#usage-statistics",
-        PrivacySection::Problems => "https://editmamei.com/privacy#problem-reports",
-        PrivacySection::Chat => "https://editmamei.com/privacy#the-chat-and-your-ai-provider",
+impl PrivacySection {
+    /// The section's anchor on the privacy page.
+    fn anchor(self) -> &'static str {
+        match self {
+            PrivacySection::Usage => "usage-statistics",
+            PrivacySection::Problems => "problem-reports",
+            PrivacySection::Chat => "the-chat-and-your-ai-provider",
+        }
     }
+}
+
+/// The full address of one section of the privacy policy.
+pub fn privacy_url(section: PrivacySection) -> String {
+    format!("{PRIVACY_URL}#{}", section.anchor())
 }
 
 /// Opens one section of the privacy policy in the default browser.
 #[tauri::command]
 pub fn open_privacy_page(section: PrivacySection) -> Result<(), String> {
-    tauri_plugin_opener::open_url(privacy_url(section), None::<&str>)
-        .map_err(|_| "The browser could not be opened. Go to editmamei.com/privacy yourself.".to_string())
+    tauri_plugin_opener::open_url(privacy_url(section), None::<&str>).map_err(|_| {
+        "The browser could not be opened. Go to editmamei.com/privacy yourself.".to_string()
+    })
 }
 
 /// The Editmamei AI service's own privacy policy, linked beside that provider in Settings.
@@ -76,15 +84,18 @@ mod tests {
 
     #[test]
     fn the_privacy_links_are_sections_of_the_website_policy() {
-        assert_eq!(PRIVACY_URL, "https://editmamei.com/privacy");
-        let cases = [
-            (PrivacySection::Usage, "usage-statistics"),
-            (PrivacySection::Problems, "problem-reports"),
-            (PrivacySection::Chat, "the-chat-and-your-ai-provider"),
-        ];
-        for (section, anchor) in cases {
-            assert_eq!(privacy_url(section), format!("{PRIVACY_URL}#{anchor}"));
-        }
+        assert_eq!(
+            privacy_url(PrivacySection::Usage),
+            "https://editmamei.com/privacy#usage-statistics"
+        );
+        assert_eq!(
+            privacy_url(PrivacySection::Problems),
+            "https://editmamei.com/privacy#problem-reports"
+        );
+        assert_eq!(
+            privacy_url(PrivacySection::Chat),
+            "https://editmamei.com/privacy#the-chat-and-your-ai-provider"
+        );
         let _: fn(PrivacySection) -> Result<(), String> = open_privacy_page;
     }
 

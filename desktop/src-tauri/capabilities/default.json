@@ -56,6 +56,7 @@
     "allow-open-website",
     "allow-open-chat-path",
     "allow-read-attachment",
+    "allow-pick-attachments",
     "allow-real-path",
     "allow-path-entry",
     "allow-read-document",

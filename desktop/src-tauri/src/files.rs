@@ -342,6 +342,32 @@ pub async fn read_attachment(path: String) -> Result<Attachment, AppError> {
         .map_err(AppError::from)
 }
 
+/// The chat's paperclip: the system's file picker, over the window. It answers only the paths the person chose
+/// (none when they cancel), the same as a drop: each one is then read through `read_attachment` and its rules.
+/// The window takes no argument here, so it cannot steer the picker to a folder or a file.
+#[tauri::command]
+pub async fn pick_attachments(window: tauri::WebviewWindow) -> Result<Vec<String>, AppError> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .file()
+            .set_title("Attach files")
+            .set_parent(&window)
+            .blocking_pick_files()
+    })
+    .await
+    .map_err(|_| AppError::from("The file picker could not be opened."))
+    .map(|picked| {
+        picked
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|p| p.into_path().ok())
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
