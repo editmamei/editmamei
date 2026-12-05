@@ -127,7 +127,8 @@ no open page, so a helper can be started only to join.
 
 On Linux the samples are remuxed through GStreamer (`qtdemux`, `concat`, `mp4mux`), with the same checks, and the sound track
 is encoded by the first of `avenc_aac`, `fdkaacenc`, `voaacenc` that is installed (an error names the package when there is
-none).
+none). The packages recommend `gstreamer1.0-libav` (deb) and `gstreamer1-plugin-libav` (rpm) for `avenc_aac`; Ubuntu also has
+`voaacenc` in plugins-bad, and Fedora Workstation ships `avenc_aac` and `fdkaacenc`.
 
 Answer: `{"frames": n, "bytes": n, "audio": true|false}`.
 
