@@ -17,7 +17,12 @@ import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { DESKTOP_FEED_URL, resolveDesktopFeedUrl } from './feed.js';
 import { isSecureEndpoint } from '../utils/secure-endpoint.js';
-import { parsePublicKey, verifyMinisign, type MinisignPublicKey } from './minisign.js';
+import {
+  parsePublicKey,
+  verifiedTrustedComment,
+  verifyMinisign,
+  type MinisignPublicKey,
+} from './minisign.js';
 import { DESKTOP_PRODUCT_NAME, desktopAppPath, desktopLauncherPath } from './state.js';
 
 export { DESKTOP_FEED_URL, resolveDesktopFeedUrl };
@@ -63,28 +68,23 @@ export function pickFeedEntry(feed: unknown, platformKey: string): DesktopFeedEn
   return { version: f.version, url: raw.url, signature: raw.signature };
 }
 
-/** The file name a signature's trusted comment names (`file:<name>`), or null. That comment is signed too. */
-export function signedFileName(signatureBase64: string): string | null {
-  try {
-    const text = Buffer.from(signatureBase64.trim(), 'base64').toString('utf8');
-    const comment = text.split(/\r?\n/).find((l) => l.startsWith('trusted comment:'));
-    const field = comment
-      ?.slice('trusted comment:'.length)
-      .split('\t')
-      .map((f) => f.trim())
-      .find((f) => f.startsWith('file:'));
-    return field ? field.slice('file:'.length) || null : null;
-  } catch {
-    return null;
-  }
+/**
+ * The file name a trusted comment names (`file:<name>` among its tab-separated fields), or null. Give it only a comment
+ * that `verifiedTrustedComment` returned: any other text in a signature file is not signed.
+ */
+export function signedFileName(trustedComment: string): string | null {
+  const fields = trustedComment.split('\t').filter((f) => f.startsWith('file:'));
+  if (fields.length !== 1) return null;
+  return fields[0]!.slice('file:'.length) || null;
 }
 
 /**
  * Throws unless the signed file is the one the feed points at and is the version the feed announces: the URL's file
- * name, with the version as one of its `_`/`-` separated parts (Editmamei-Desktop_1.2.3_x64-setup.exe).
+ * name, with the version as one of its `_`/`-` separated parts (Editmamei-Desktop_1.2.3_x64-setup.exe). `trustedComment`
+ * is the verified comment of the installer's signature.
  */
-export function checkSignedName(entry: DesktopFeedEntry): void {
-  const signed = signedFileName(entry.signature);
+export function checkSignedName(entry: DesktopFeedEntry, trustedComment: string): void {
+  const signed = signedFileName(trustedComment);
   let fromUrl = '';
   try {
     fromUrl = decodeURIComponent(new URL(entry.url).pathname.split('/').pop() ?? '');
@@ -228,7 +228,7 @@ export async function installDesktop(
     throw new Error('the Desktop feed is not valid JSON');
   }
   const entry = pickFeedEntry(feed, platformKey);
-  checkSignedName(entry);
+  // The version is bound to the signed file name only after the download is verified (below).
   const installed = await (opts.installedVersion ?? (() => installedDesktopVersion(env)))();
   if (installed !== null && compareVersions(entry.version, installed) < 0) {
     throw new Error(
@@ -239,9 +239,11 @@ export async function installDesktop(
   out(`Downloading Editmamei Desktop v${entry.version}...\n`);
   const data = await fetchBytes(fetchImpl, entry.url, DOWNLOAD_TIMEOUT_MS, MAX_INSTALLER_BYTES);
 
-  if (!verifyMinisign(data, entry.signature, publicKey)) {
+  const comment = verifiedTrustedComment(data, entry.signature, publicKey);
+  if (comment === null) {
     throw new Error('the installer signature does not match; nothing was installed');
   }
+  checkSignedName(entry, comment);
   out(`Signature verified.\n`);
 
   const dir = mkdtempSync(join(tmpdir(), 'editmamei-desktop-'));

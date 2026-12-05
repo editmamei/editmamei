@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { parsePublicKey, verifyMinisign } from '@editmamei/desktop/minisign.ts';
+import {
+  parsePublicKey,
+  verifiedTrustedComment,
+  verifyMinisign,
+} from '@editmamei/desktop/minisign.ts';
 import { DESKTOP_UPDATER_PUBKEY } from '@editmamei/desktop/installer.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -74,6 +78,43 @@ describe('verifyMinisign', () => {
     expect(
       verifyMinisign(data, wrap([ls[0], flipped.toString('base64'), ls[2], ls[3]]), k.publicKey)
     ).toBe(false);
+  });
+
+  it('returns the verified trusted comment, and accepts the file with or without its last newline', () => {
+    const k = makeMinisignKey();
+    const sig = k.signFile(data, 'ED', 'timestamp:1\tfile:a.exe');
+    expect(verifiedTrustedComment(data, sig, k.publicKey)).toBe('timestamp:1\tfile:a.exe');
+    const text = Buffer.from(sig, 'base64').toString('utf8');
+    expect(text.endsWith('\n')).toBe(true);
+    const bare = Buffer.from(text.slice(0, -1)).toString('base64');
+    expect(verifiedTrustedComment(data, bare, k.publicKey)).toBe('timestamp:1\tfile:a.exe');
+  });
+
+  it('accepts only the four lines minisign writes', () => {
+    const k = makeMinisignKey();
+    const ls = Buffer.from(k.signFile(data, 'ED', 'timestamp:1\tfile:a.exe'), 'base64')
+      .toString('utf8')
+      .split('\n')
+      .slice(0, 4);
+    const wrap = (lines: string[]) => Buffer.from(lines.join('\n') + '\n').toString('base64');
+    const forged = 'trusted comment: timestamp:1\tfile:b.exe';
+    const cases: [string, string[]][] = [
+      ['a forged first line', [forged, ls[1], ls[2], ls[3]]],
+      ['no untrusted comment', [ls[1], ls[2], ls[3]]],
+      ['a forged line before the file', [forged, ...ls]],
+      ['a duplicated trusted comment', [ls[0], ls[1], ls[2], ls[2], ls[3]]],
+      ['a forged trusted comment after the real one', [ls[0], ls[1], ls[2], forged, ls[3]]],
+      ['an extra line after the file', [...ls, forged]],
+      ['a blank line inside the file', [ls[0], '', ls[1], ls[2], ls[3]]],
+      ['a trailing blank line', [...ls, '']],
+    ];
+    for (const [what, lines] of cases) {
+      expect(verifiedTrustedComment(data, wrap(lines), k.publicKey), what).toBeNull();
+    }
+    // Windows line endings are not minisign's format either.
+    const crlf = Buffer.from(ls.join('\r\n') + '\r\n').toString('base64');
+    expect(verifiedTrustedComment(data, crlf, k.publicKey)).toBeNull();
+    expect(verifiedTrustedComment(data, wrap(ls), k.publicKey)).toBe('timestamp:1\tfile:a.exe');
   });
 
   it('rejects malformed input without throwing', () => {

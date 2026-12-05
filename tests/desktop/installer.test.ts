@@ -144,6 +144,34 @@ describe('installDesktop', () => {
     expect(runInstaller).not.toHaveBeenCalled();
   });
 
+  // An older build's valid signature, with a name for the announced version added where no signature covers it.
+  const olderLines = () =>
+    Buffer.from(signed(k, INSTALLER, 'Editmamei-Desktop_0.1.0_x64-setup.exe'), 'base64')
+      .toString('utf8')
+      .split('\n');
+  const wrap = (lines: string[]) => Buffer.from(lines.join('\n')).toString('base64');
+  const forgedComment = `trusted comment: timestamp:1\tfile:${NAME}`;
+
+  it('refuses an unsigned name in place of the untrusted comment', async () => {
+    const ls = olderLines();
+    const { p, runInstaller } = attempt(wrap([forgedComment, ...ls.slice(1)]), null);
+    await expect(p).rejects.toThrow(/signature does not match/);
+    expect(runInstaller).not.toHaveBeenCalled();
+  });
+
+  it('refuses an unsigned name added as an extra trusted-comment line', async () => {
+    const ls = olderLines();
+    for (const lines of [
+      [forgedComment, ...ls],
+      [ls[0], ls[1], forgedComment, ...ls.slice(2)],
+      [...ls.slice(0, 4), forgedComment, ''],
+    ]) {
+      const { p, runInstaller } = attempt(wrap(lines), null);
+      await expect(p).rejects.toThrow(/signature does not match/);
+      expect(runInstaller).not.toHaveBeenCalled();
+    }
+  });
+
   it('refuses a version older than the one installed, and allows the same or newer', async () => {
     const older = attempt(signed(k, INSTALLER), '0.2.0');
     await expect(older.p).rejects.toThrow(/v0\.1\.1, older than the installed v0\.2\.0/);
@@ -158,29 +186,29 @@ describe('installDesktop', () => {
 });
 
 describe('signed file names', () => {
-  const k = makeMinisignKey();
-  const entry = (name: string, url: string, version = '0.11.16') => ({
-    version,
-    url,
-    signature: signed(k, INSTALLER, name),
-  });
+  const entry = (url: string, version = '0.11.16') => ({ version, url, signature: '' });
+  const comment = (name: string) => `timestamp:1\tfile:${name}`;
 
-  it('reads the file name from the trusted comment', () => {
-    expect(signedFileName(signed(k, INSTALLER))).toBe(NAME);
-    expect(signedFileName(k.signFile(INSTALLER))).toBeNull();
-    expect(signedFileName('not base64 at all')).toBeNull();
+  it('reads the file name from a trusted comment', () => {
+    expect(signedFileName(comment(NAME))).toBe(NAME);
+    expect(signedFileName('timestamp:1')).toBeNull();
+    expect(signedFileName('timestamp:1\tfile:')).toBeNull();
+    // Two names in one comment are refused rather than picking one.
+    expect(signedFileName(`${comment(NAME)}\tfile:Other.exe`)).toBeNull();
   });
 
   it("matches the URL's own file and the feed's version as a whole part of the name", () => {
     const base = 'https://downloads.example/desktop/0.11.16/';
     const exe = 'Editmamei-Desktop_0.11.16_x64-setup.exe';
     const rpm = 'Editmamei-Desktop-0.11.16-1.x86_64.rpm';
-    expect(() => checkSignedName(entry(exe, base + exe))).not.toThrow();
-    expect(() => checkSignedName(entry(rpm, base + rpm))).not.toThrow();
-    expect(() => checkSignedName(entry(exe, base + 'Other_0.11.16_x64-setup.exe'))).toThrow();
+    expect(() => checkSignedName(entry(base + exe), comment(exe))).not.toThrow();
+    expect(() => checkSignedName(entry(base + rpm), comment(rpm))).not.toThrow();
+    expect(() =>
+      checkSignedName(entry(base + 'Other_0.11.16_x64-setup.exe'), comment(exe))
+    ).toThrow();
     const short = 'Editmamei-Desktop_0.11.1_x64-setup.exe';
-    expect(() => checkSignedName(entry(short, base + short))).toThrow(/not v0\.11\.16/);
-    expect(() => checkSignedName(entry(exe, base + exe, '0.11.1'))).toThrow();
+    expect(() => checkSignedName(entry(base + short), comment(short))).toThrow(/not v0\.11\.16/);
+    expect(() => checkSignedName(entry(base + exe, '0.11.1'), comment(exe))).toThrow();
   });
 
   it('compares versions by number', () => {
