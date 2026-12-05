@@ -84,8 +84,8 @@ Steps the open page through the times `from..to` and writes the frames as a vide
 - `format`: `mp4` (H.264: Media Foundation on Windows, hardware where the machine has it; AVFoundation on macOS; on Linux
   GStreamer with the system's own encoder, the first of `x264enc`, `openh264enc`, `vah264enc`, `vaapih264enc` that starts,
   and an error naming the package to install when there is none; width and height must be even; bitrate about width x
-  height x fps x 0.2 bits a second) or `gif` (256 colors chosen for each frame, delay `round(100/fps)`
-  centiseconds, loops forever).
+  height x fps x 0.06 bits a second, kept between 1.5 and 10 Mbps, as on every platform) or `gif` (256 colors chosen for
+  each frame, delay `round(100/fps)` centiseconds, loops forever).
 - `quality`: JPEG quality of the capture, 1..100 (default 92). Frames are captured with `Page.captureScreenshot`, decoded in
   the helper and passed to the encoder on its own thread; a frame whose size differs from the first frame's is an error.
 - `downscale`: 1 or 2 (default 1). Open the page at scale 2 and each captured frame is reduced by the factor with an
