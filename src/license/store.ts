@@ -176,12 +176,19 @@ export interface LicenseCheckState {
    */
   module_retry_after?: number;
   /**
-   * The host build that wrote `module_retry_after` (see `hostBuild` in module-lifecycle.ts). A different
-   * build ignores the marker and polls at once, so an engine or Desktop app update picks up the module
-   * published alongside it.
+   * The freshness poll's wait per host build (`hostBuild` in module-lifecycle.ts): build -> epoch ms before
+   * which that build does not poll again. A build with no entry polls at once, so an engine or Desktop app
+   * update picks up the module published alongside it, while two builds used side by side (the Desktop
+   * engine and a plain npm one) each keep their own daily wait. At most MAX_MODULE_CHECK_HOSTS entries.
+   * Supersedes `module_retry_after`, which older hosts still write.
    */
-  module_checked_by?: string;
+  module_checks?: Record<string, number>;
 }
+
+/** Most host builds `module_checks` keeps; the entry whose wait ends soonest goes first. */
+export const MAX_MODULE_CHECK_HOSTS = 4;
+/** Longest host build kept as a `module_checks` key. */
+export const MAX_MODULE_CHECK_HOST_LENGTH = 120;
 
 export function checkStatePath(opts: LicenseStoreOptions = {}): string {
   return join(settingsDir(opts), CHECK_STATE_FILENAME);
@@ -213,10 +220,31 @@ export function readCheckState(opts: LicenseStoreOptions = {}): LicenseCheckStat
   if (typeof raw.module_retry_after === 'number' && Number.isFinite(raw.module_retry_after)) {
     out.module_retry_after = raw.module_retry_after;
   }
-  if (typeof raw.module_checked_by === 'string' && raw.module_checked_by.length <= 80) {
-    out.module_checked_by = raw.module_checked_by;
+  if (typeof raw.module_checks === 'object' && raw.module_checks !== null && !Array.isArray(raw.module_checks)) {
+    const checks: Record<string, number> = {};
+    for (const [host, at] of Object.entries(raw.module_checks as Record<string, unknown>)) {
+      if (host.length <= MAX_MODULE_CHECK_HOST_LENGTH && typeof at === 'number' && Number.isFinite(at)) checks[host] = at;
+    }
+    const kept = Object.entries(checks)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, MAX_MODULE_CHECK_HOSTS);
+    if (kept.length) out.module_checks = Object.fromEntries(kept);
   }
   return out;
+}
+
+/**
+ * Record `host`'s next freshness-poll time in `module_checks`, keeping the newest MAX_MODULE_CHECK_HOSTS
+ * entries. Never throws (see updateCheckState). A host build too long to key is not recorded, so it polls
+ * every boot: hostBuild() is bounded well under the limit, which a test pins.
+ */
+export function stampModuleCheck(host: string, retryAfter: number, opts: LicenseStoreOptions = {}): void {
+  if (host.length > MAX_MODULE_CHECK_HOST_LENGTH) return;
+  const checks = { ...(readCheckState(opts).module_checks ?? {}), [host]: retryAfter };
+  const kept = Object.entries(checks)
+    .sort((a, b) => (a[0] === host ? -1 : b[0] === host ? 1 : b[1] - a[1]))
+    .slice(0, MAX_MODULE_CHECK_HOSTS);
+  updateCheckState({ module_checks: Object.fromEntries(kept) }, opts);
 }
 
 /**

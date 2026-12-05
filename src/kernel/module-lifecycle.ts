@@ -38,7 +38,7 @@ import {
 import {
   readLicense,
   readCheckState,
-  updateCheckState,
+  stampModuleCheck,
   type LicenseStoreOptions,
 } from '../license/store.js';
 import type { ModuleStatusInfo } from '../telemetry/events.js';
@@ -791,7 +791,7 @@ export class ModuleLifecycle {
     const freshAfterMs = delivery.freshAfterMs ?? MODULE_FRESH_AFTER_MS;
     const host = delivery.host ?? hostBuild();
     const checked = readCheckState(this.store);
-    const retryAfter = checked.module_checked_by === host ? checked.module_retry_after : undefined;
+    const retryAfter = checked.module_checks?.[host];
     // A marker further out than the interval itself cannot have come from a
     // correct clock (a machine set ahead, then corrected), so it is discarded
     // rather than honoured — otherwise a bad clock could park the poll for as
@@ -806,7 +806,7 @@ export class ModuleLifecycle {
     // from costing an uninstalled user a day of Pro (MODULE_RETRY_AFTER_FAILURE_MS).
     const alreadyInstalled = readInstalledModule(PRO_SKU) !== null;
     const failureWaitMs = alreadyInstalled ? freshAfterMs : MODULE_RETRY_AFTER_FAILURE_MS;
-    updateCheckState({ module_retry_after: now + failureWaitMs, module_checked_by: host }, this.store);
+    stampModuleCheck(host, now + failureWaitMs, this.store);
 
     // Deferred + guarded the same way as reprovisionIfModuleSkipped above — see that
     // method's comment on why the callback is invoked outside the try/catch.
@@ -863,7 +863,7 @@ export class ModuleLifecycle {
     // marker stamped before the poll to the full interval. A 'failed' outcome
     // deliberately leaves the shorter wait in place: see the stamp above.
     if (outcome !== 'failed') {
-      updateCheckState({ module_retry_after: now + freshAfterMs, module_checked_by: host }, this.store);
+      stampModuleCheck(host, now + freshAfterMs, this.store);
     }
     if (outcome !== null) {
       try {

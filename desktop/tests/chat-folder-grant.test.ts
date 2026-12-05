@@ -151,13 +151,23 @@ describe('folder grant', () => {
 
   it('an answer is judged on the call that was asked about, not the name passed back', async () => {
     const p = policy();
-    // A call carrying a grantable `path` too: the card's name would grant that one, the stored name grants the file's folder.
-    const c = call('ps_open_document', { file_path: '/Users/me/Brand/a.png', path: '/Users/me/Other' });
+    // The card passes back list_folder, which would grant nothing for these arguments; the stored name grants the file's folder.
+    const c = call('ps_open_document', { file_path: '/Users/me/Brand/a.png' });
     const answer = p.ask(c, live());
     p.decide(c.id, 'list_folder', 'allow-folder');
     expect(await answer).toBe(true);
-    expect(await p.check(call('list_folder', { path: '/Users/me/Other' }))).toEqual(outside);
     expect(await p.check(call('list_folder', { path: '/Users/me/Brand' }))).toBeNull();
+  });
+
+  it('a call that also carries a stray path reads both, so no single folder is offered', async () => {
+    const p = policy();
+    const c = call('ps_open_document', { file_path: '/Users/me/Brand/a.png', path: '/Users/me/Other' });
+    expect(await p.check(c)).toEqual(outside);
+    const answer = p.ask(c, live());
+    p.decide(c.id, c.name, 'allow-folder');
+    expect(await answer).toBe(true);
+    expect(await p.check(call('list_folder', { path: '/Users/me/Brand' }))).toEqual(outside);
+    expect(await p.check(call('list_folder', { path: '/Users/me/Other' }))).toEqual(outside);
   });
 
   it('"allow for this folder" on a file grants the folder it is in', async () => {
@@ -231,6 +241,40 @@ describe('working folder', () => {
     p.decide(c.id, c.name, 'allow-folder');
     await answer;
     expect(await p.check(call('list_folder', { path: '/Users/me' }))).toEqual(outside);
+  });
+
+  it('a tool the app does not list still asks before reading a file outside, by its argument names', async () => {
+    const p = placed(places);
+    expect(await p.check(call('ps_filter', { filter: 'displace', map_path: '/Users/me/Documents/private.psd' }))).toEqual(outside);
+    expect(await p.check(call('ps_edit_photo_set', { op: 'start', sources: ['/Users/me/Work/a.jpg', '/Users/me/Documents/b.jpg'] }))).toEqual(
+      outside
+    );
+    expect(await p.check(call('ps_edit_photo_set', { op: 'start', sources: ['/Users/me/Work/a.jpg'] }))).toBeNull();
+    expect(await p.check(call('gimp_develop_raw', { file_path: '/Users/me/Documents/a.dng' }))).toEqual(outside);
+    expect(await p.check(call('ps_develop_raw', { file_path: '/Users/me/Work/a.dng', preset: '/Users/me/Documents/p.xmp' }))).toEqual(outside);
+    // A preset or LUT named without a folder is the editor's own, not a file the chat picked.
+    expect(await p.check(call('ps_develop_raw', { file_path: '/Users/me/Work/a.dng', preset: 'Vivid' }))).toBeNull();
+    // Arguments that share a name with a path but are not files.
+    expect(await p.check(call('gimp_retouch', { op: 'clone', source: { x: 1, y: 2 } }))).toBeNull();
+    expect(await p.check(call('ps_vector_mask', { source: 'selection' }))).toBeNull();
+    expect(await p.check(call('gimp_export', { file_path: '/Users/me/Desktop/o.png' }))).toBeNull();
+  });
+
+  it('"allow all" answers the open questions but leaves a read outside open', async () => {
+    const p = placed(places, 'risky');
+    const inside = call('ps_delete_layer', {});
+    expect(await p.check(inside)).not.toBeNull();
+    const far = call('ps_open_document', { file_path: '/Users/me/Documents/tax.png' });
+    expect(await p.check(far)).toEqual(outside);
+    let farDone = false;
+    const farAnswer = p.ask(far, live()).then((ok) => ((farDone = true), ok));
+    const insideAnswer = p.ask(inside, live());
+    p.allowAllPending();
+    expect(await insideAnswer).toBe(true);
+    await Promise.resolve();
+    expect(farDone).toBe(false);
+    p.decide(far.id, far.name, 'deny');
+    expect(await farAnswer).toBe(false);
   });
 
   it('a destructive read outside still says it can discard work', async () => {

@@ -48,6 +48,8 @@ export class ApprovalPolicy {
   private epoch = 0;
   /** Open questions whose path part a folder grant answered: "allow for this chat" may then cover the tool. */
   private narrowed = new Set<string>();
+  /** Calls asked about because they read outside the allowed places: "allow all" never answers these. */
+  private outside = new Set<string>();
 
   constructor(
     private lookup: (name: string) => ToolLike | undefined,
@@ -79,6 +81,7 @@ export class ApprovalPolicy {
     // Reads come first, in every mode: a file outside the allowed places is asked about, once per call.
     const reads = readPaths(call.name, call.args);
     if (reads === null || (reads.length && !(await this.allInside(reads)))) {
+      this.outside.add(call.id);
       return { destructive: this.lookup(call.name)?.annotations?.destructiveHint === true, everyTime: true, outside: true };
     }
     const need = this.needs(call);
@@ -182,6 +185,7 @@ export class ApprovalPolicy {
     name = asked?.name ?? name;
     const args = asked?.args;
     const narrowed = this.narrowed.delete(callId);
+    this.outside.delete(callId);
     if (answer === 'allow-chat' && !isChatDenied(name)) {
       const need = approvalNeed(this.lookup(name), args);
       if ((need && !need.everyTime) || narrowed) this.allowed.add(name);
@@ -190,12 +194,18 @@ export class ApprovalPolicy {
     resolve(answer !== 'deny');
   }
 
-  /** Answers every open question yes (after the person chose to allow all tools). */
+  /**
+   * Answers every open question yes (after the person chose to allow all tools), except a read outside the allowed
+   * places: that one stays open, asked about on its own.
+   */
   allowAllPending(): void {
-    for (const resolve of this.pending.values()) resolve(true);
-    this.pending.clear();
-    this.asked.clear();
-    this.narrowed.clear();
+    for (const [id, resolve] of [...this.pending]) {
+      if (this.outside.has(id)) continue;
+      resolve(true);
+      this.pending.delete(id);
+      this.asked.delete(id);
+      this.narrowed.delete(id);
+    }
   }
 
   /** Forgets every "allow for this chat", every allowed folder and attached file, and answers every open question no. */
@@ -206,6 +216,7 @@ export class ApprovalPolicy {
     this.epoch++;
     this.granting = Promise.resolve();
     this.narrowed.clear();
+    this.outside.clear();
     for (const resolve of this.pending.values()) resolve(false);
     this.pending.clear();
     this.asked.clear();

@@ -25,7 +25,7 @@ import {
   MODULE_RETRY_AFTER_FAILURE_MS,
   hostBuild,
 } from '@editmamei/kernel/module-lifecycle.ts';
-import { updateCheckState } from '@editmamei/license/store.ts';
+import { MAX_MODULE_CHECK_HOST_LENGTH, stampModuleCheck } from '@editmamei/license/store.ts';
 import { makeConnection } from '../fixtures/fake-connection.ts';
 import { makeSnippetClient } from '../fixtures/fake-snippet-client.ts';
 import { groupOf } from '@editmamei/core/tool-groups.ts';
@@ -1416,7 +1416,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — once a day, not once a b
     buildHome({ names: ['ps_list_actions'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
-    updateCheckState({ module_retry_after: Date.now() + 365 * 24 * 60 * 60 * 1000, module_checked_by: hostBuild() });
+    stampModuleCheck(hostBuild(), Date.now() + 365 * 24 * 60 * 60 * 1000);
 
     const fake = fakeDelivery('9.9.10');
     let calls = 0;
@@ -1457,6 +1457,40 @@ describe('EditmameiServer.ensureEntitledModuleFresh — once a day, not once a b
     const after = calls;
     await poll('1.0.0+desktop.0.11.14');
     expect(calls).toBe(after);
+  });
+
+  it('two builds used side by side each keep their own wait', async () => {
+    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    const server = new EditmameiServer() as unknown as ServerProbe;
+    await server.loadModules();
+    const fake = fakeDelivery('9.9.10');
+    let calls = 0;
+    const poll = async (host: string) => {
+      const before = calls;
+      await server.ensureEntitledModuleFresh({
+        config: cfg,
+        fetchImpl: async (url, init) => {
+          calls++;
+          return fake.fetchImpl(url, init);
+        },
+        signingKeys: [fake.pubB64],
+        sleep: async () => {},
+        host,
+      });
+      return calls > before;
+    };
+    expect(await poll('1.0.0+desktop.0.11.14')).toBe(true);
+    expect(await poll('1.0.0')).toBe(true);
+    for (let i = 0; i < 3; i++) {
+      expect(await poll('1.0.0+desktop.0.11.14')).toBe(false);
+      expect(await poll('1.0.0')).toBe(false);
+    }
+  });
+
+  it('the longest host build still fits the marker', () => {
+    const longest = hostBuild({ EDITMAMEI_DESKTOP_VERSION: `9999.9999.9999-${'a'.repeat(32)}` });
+    expect(longest).toContain('+desktop.');
+    expect(longest.length).toBeLessThanOrEqual(MAX_MODULE_CHECK_HOST_LENGTH);
   });
 
   it('names the Desktop app in the host build only when its version is well formed', () => {

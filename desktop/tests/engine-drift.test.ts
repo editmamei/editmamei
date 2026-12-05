@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DESCRIBED_ARGS } from '../src/lib/chat/describe';
-import { FOCUSED_GIMP, FOCUSED_PS, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, PATH_ARGS } from '../src/lib/chat/tools';
+import { FOCUSED_GIMP, FOCUSED_PS, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS, PATH_ARGS, READ_ARGS, READ_BY_NAME } from '../src/lib/chat/tools';
 import { FACET_TITLES, SAVE_KEYS, WORD_TITLES } from '../src/lib/mindsets';
 import { TOOL_GROUPS } from '../../src/core/tool-groups';
 import { TOOL_TIERS } from '../../src/core/tool-tiers';
@@ -26,6 +26,16 @@ async function ceSchemas(): Promise<Map<string, Schema>> {
   for (const f of ceFactories) {
     for (const d of f({} as never, {} as never)) out.set(d.tool.name, d.tool.inputSchema as Schema);
   }
+  return out;
+}
+
+/** Every Photoshop and GIMP engine tool's input schema. */
+async function allSchemas(): Promise<Map<string, Schema>> {
+  const out = await ceSchemas();
+  const { gimpFactories } = (await import(/* @vite-ignore */ resolve(root, 'src/modules/gimp/index.ts'))) as {
+    gimpFactories: ((g: never) => { tool: { name: string; inputSchema: unknown } }[])[];
+  };
+  for (const f of gimpFactories) for (const d of f({} as never)) out.set(d.tool.name, d.tool.inputSchema as Schema);
   return out;
 }
 
@@ -140,6 +150,35 @@ describe('the app command list', () => {
 });
 
 describe('file path arguments', () => {
+  it('every argument that can name a file is a read, a write or listed as not a file', async () => {
+    const schemas = await allSchemas();
+    expect(schemas.size).toBeGreaterThan(60);
+    const writes = new Set(['output_path', 'out']);
+    for (const [tool, schema] of schemas) {
+      for (const [arg, spec] of Object.entries(schema.properties ?? {})) {
+        const fileLike = READ_BY_NAME.includes(arg) || writes.has(arg) || /_(path|file)$/.test(arg);
+        if (!fileLike) continue;
+        const classified =
+          (READ_ARGS[tool] ?? []).includes(arg) || READ_BY_NAME.includes(arg) || writes.has(arg) || (NOT_READ_ARGS[tool] ?? []).includes(arg);
+        expect(classified, `${tool}.${arg} is not classified as a read, a write or not a file`).toBe(true);
+        // A read argument must hold paths: a string, or a list or map of them. Anything else is listed as not a file.
+        const type = (spec as { type?: unknown }).type;
+        if (READ_BY_NAME.includes(arg) && !(NOT_READ_ARGS[tool] ?? []).includes(arg)) {
+          expect(['string', 'array', 'object', undefined], `${tool}.${arg} is read as a path but is a ${String(type)}`).toContain(
+            Array.isArray(type) ? type[0] : type
+          );
+          expect((spec as { enum?: unknown }).enum, `${tool}.${arg} is a fixed choice, not a file`).toBeUndefined();
+        }
+      }
+    }
+    // Every "not a file" entry names an argument the tool really has.
+    for (const [tool, args] of Object.entries(NOT_READ_ARGS)) {
+      const props = schemas.get(tool)?.properties;
+      if (!props) continue;
+      for (const a of args) expect(Object.keys(props), `${tool} has no "${a}"`).toContain(a);
+    }
+  });
+
   it('every field the engine checks as a local path is one the chat treats as a path', () => {
     const fields = new Set<string>();
     const check = /(?:requireLocal(?:Image)?Path|checkOutputPath|localPathProblem)\(\s*['"](\w+)['"]/g;

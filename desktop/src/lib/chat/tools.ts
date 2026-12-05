@@ -281,16 +281,41 @@ export const READ_ARGS: Record<string, readonly string[]> = {
   ps_apply_adjustment: ['cl_lut_name']
 };
 
+/**
+ * Argument names read as files in EVERY tool, listed in READ_ARGS or not, unless NOT_READ_ARGS says otherwise for that
+ * tool. This fails closed: a tool the app does not know that takes one of these asks before reading outside the
+ * working folder. Writes (output_path, out) are not here.
+ */
+export const READ_BY_NAME = ['file_path', 'path', 'source', 'sources', 'files', 'slots', 'map_path', 'sky_file', 'preset', 'cl_lut_name', 'file'];
+
+/** Per tool, the READ_BY_NAME arguments that are not reads: a file it writes, or not a file at all. A test checks the engine's tools against this. */
+export const NOT_READ_ARGS: Record<string, readonly string[]> = {
+  gimp_save_xcf: ['file_path'], // writes
+  gimp_export: ['file_path'], // writes
+  ps_apply_brush_stroke: ['path'], // the stroke's points
+  ps_vector_mask: ['source'], // what the mask is made from
+  gimp_select: ['source'], // a saved selection's name
+  gimp_layer_mask: ['source'], // what the mask is made from
+  gimp_retouch: ['source'] // a point in the image
+};
+
 /** Arguments that take either a preset's own name (no folder in it, not a file the chat chose) or a file's path. */
-const NAME_OR_PATH = new Set(['cl_lut_name']);
+const NAME_OR_PATH = new Set(['cl_lut_name', 'preset']);
+
+/** The arguments a call reads files through: its READ_ARGS, and every READ_BY_NAME argument it carries, less its NOT_READ_ARGS. */
+function readArgNames(name: string, args: Record<string, unknown>): string[] {
+  const skip = NOT_READ_ARGS[name] ?? [];
+  const names = new Set([...(READ_ARGS[name] ?? []), ...READ_BY_NAME.filter((n) => n in args)]);
+  return [...names].filter((n) => !skip.includes(n));
+}
 
 /**
  * The paths a call reads: [] when the tool reads none or none was given, null when a read argument is not a path or a
  * list or map of paths (so it cannot be checked, and asks).
  */
 export function readPaths(name: string, args: Record<string, unknown>): string[] | null {
-  const names = READ_ARGS[name];
-  if (!names) return [];
+  const names = readArgNames(name, args);
+  if (!names.length) return [];
   const out: string[] = [];
   const walk = (v: unknown, depth: number): boolean => {
     if (typeof v === 'string') return out.push(v) > 0;

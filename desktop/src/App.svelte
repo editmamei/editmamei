@@ -90,7 +90,7 @@
             onclick={() => void restartForModule()}
             class="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
           >
-            {moduleRestarting ? 'Restarting...' : chat.busy ? 'After this reply' : 'Restart engine'}
+            {moduleRestarting ? 'Restarting...' : chat.busy ? 'Waiting for the reply' : 'Restart engine'}
           </button>
           <button
             type="button"
