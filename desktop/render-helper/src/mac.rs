@@ -5,9 +5,11 @@
 //! What keeps the page off the network: the policy (as a response header and again as a `<meta>` in the document), a
 //! navigation handler that allows only the page itself, no new windows, no downloads, and a handler that answers only
 //! the document and the assets it was given. There is no request interception for http(s) on this platform, so below the
-//! policy the page is also sealed (`seal`): every request goes to a proxy that answers nothing (macOS 14 and later), DNS
-//! prefetch and preconnect are off, and WebRTC (which resolves host names outside the request path) is turned off and removed from every
-//! frame. `open` answers `sealed: true` only when the proxy took; a caller that runs untrusted scripts must require it.
+//! policy the page is also sealed (`seal`): every request goes to a proxy that answers nothing (macOS 14 and later), a
+//! content rule list blocks every load but the page's own (loopback included, which macOS never sends through a proxy),
+//! DNS prefetch and preconnect are off, and WebRTC (which resolves host names outside the request path) is turned off
+//! and removed from every frame. `open` answers `sealed: true` only when the proxy and the rule list took; a caller that
+//! runs untrusted scripts must require it.
 //!
 //! The window is never shown. By default it is created off screen (WKWebView paints only inside a window) and the
 //! application never appears in the Dock or takes focus.
@@ -169,6 +171,60 @@ fn seal(webview: &WebView) -> bool {
         let preconnect = !features_off(&prefs, "Preconnect").is_empty();
         let proxy = dead_proxy(&config.websiteDataStore());
         rtc && dns && preconnect && proxy
+    }
+}
+
+/// The same block-all list as Linux's content filter: every load but the page's own scheme, `data:` and `blob:`. It sits
+/// below the dead proxy and stops what macOS never sends through a proxy, loopback above all.
+const RULES: &str = r#"[
+ {"trigger":{"url-filter":".*"},"action":{"type":"block"}},
+ {"trigger":{"url-filter":"^emrender:"},"action":{"type":"ignore-previous-rules"}},
+ {"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}},
+ {"trigger":{"url-filter":"^blob:"},"action":{"type":"ignore-previous-rules"}}
+]"#;
+
+/// Compiles the block-all rule list and adds it to the web view's content controller. `then` runs once, on the main
+/// thread, with whether the list is in place.
+fn block_all(webview: &WebView, then: impl FnOnce(bool) + 'static) {
+    let slot: Rc<RefCell<Option<Box<dyn FnOnce(bool)>>>> =
+        Rc::new(RefCell::new(Some(Box::new(then))));
+    let Some(class) = objc2::runtime::AnyClass::get(c"WKContentRuleListStore") else {
+        if let Some(then) = slot.borrow_mut().take() {
+            then(false);
+        }
+        return;
+    };
+    // SAFETY: main-thread calls on the live web view's own configuration, with WebKit's public content rule list API
+    // (macOS 10.13 and later). A non-null list in the handler is live for its duration, and addContentRuleList: retains
+    // it; WebKit retains the block until it runs.
+    unsafe {
+        let config = webview.webview().configuration();
+        let controller: Retained<AnyObject> = msg_send![&*config, userContentController];
+        let answer = slot.clone();
+        let handler = RcBlock::new(move |list: *mut AnyObject, _err: *mut NSError| {
+            let Some(then) = answer.borrow_mut().take() else {
+                return;
+            };
+            if list.is_null() {
+                return then(false);
+            }
+            let _: () = msg_send![&*controller, addContentRuleList: &*list];
+            then(true)
+        });
+        let store: Option<Retained<AnyObject>> = msg_send![class, defaultStore];
+        let Some(store) = store else {
+            if let Some(then) = slot.borrow_mut().take() {
+                then(false);
+            }
+            return;
+        };
+        let rules = NSString::from_str(RULES);
+        let _: () = msg_send![
+            &*store,
+            compileContentRuleListForIdentifier: ns_string!("editmamei-render-seal"),
+            encodedContentRuleList: &*rules,
+            completionHandler: &*handler
+        ];
     }
 }
 
@@ -596,17 +652,37 @@ pub fn open(
         .map_err(|e| e.to_string())?;
     // Sealed before anything loads: the page is loaded only after, and not at all if it had to be sealed and could not be.
     keep_visible(&webview);
-    sealed.set(seal(&webview));
-    if o.seal && !sealed.get() {
+    let webview = Rc::new(webview);
+    let page = format!("{origin}/");
+    if seal(&webview) {
+        // The block-all list compiles off the main thread; the page loads once it is in place.
+        let must_seal = o.seal;
+        let view = Rc::downgrade(&webview);
+        let failed = loaded.clone();
+        block_all(&webview, move |listed| {
+            sealed.set(listed);
+            if must_seal && !listed {
+                return fire(
+                    &failed,
+                    Err("the page could not be sealed off the network on this macOS".into()),
+                );
+            }
+            // A session closed in the meantime has nothing left to load.
+            if let Some(view) = view.upgrade() {
+                if let Err(e) = view.load_url(&page) {
+                    fire(&failed, Err(e.to_string()));
+                }
+            }
+        });
+    } else if o.seal {
         return Err("the page could not be sealed off the network on this macOS".into());
+    } else {
+        webview.load_url(&page).map_err(|e| e.to_string())?;
     }
-    webview
-        .load_url(&format!("{origin}/"))
-        .map_err(|e| e.to_string())?;
 
     Ok(Box::new(MacSession {
         _window: window,
-        webview: Rc::new(webview),
+        webview,
         width: o.width,
         height: o.height,
         scale: o.scale,

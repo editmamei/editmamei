@@ -494,17 +494,10 @@ fn animation_frames_run_in_the_page() {
 fn a_sealed_page_reaches_nothing_even_where_its_policy_allows_it() {
     let _g = serial();
     // The page's own policy allows every request, so what stops them is the seal: on Windows the request interception
-    // and resolver rules, on macOS the dead proxy, on Linux the content filter and the dead proxy. macOS never sends
-    // loopback through a proxy (preconnect, the one way to a socket without a request, is off), so there the check is on
-    // the network address, on CI. Linux's filter blocks loopback like any other address.
+    // and resolver rules, on macOS and Linux the content filter and the dead proxy. Loopback is checked everywhere: macOS
+    // never sends it through a proxy, so there the content filter alone stops it. The network address is checked on CI.
     let mut hosts: Vec<std::net::IpAddr> = ci_lan_ip().into_iter().collect();
-    if cfg!(any(windows, target_os = "linux")) {
-        hosts.push(std::net::Ipv4Addr::LOCALHOST.into());
-    }
-    if hosts.is_empty() {
-        eprintln!("skipped: the network-address pass runs on CI");
-        return;
-    }
+    hosts.push(std::net::Ipv4Addr::LOCALHOST.into());
     let reached: Vec<String> = hosts
         .into_iter()
         .flat_map(|ip| what_reaches_with(ip, OPEN_CSP, &[], true))
