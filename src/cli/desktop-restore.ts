@@ -7,7 +7,7 @@
  * extension back on when Desktop turned it off (Desktop leaves a marker file when it does). Desktop's uninstaller runs it,
  * and so does Desktop's "stop using Editmamei Desktop" button.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, win32 } from 'node:path';
 import { getClaudeDesktopConfigPath } from './paths.js';
@@ -26,6 +26,7 @@ import { installCursor, readCursorEntry, uninstallCursor } from './clients/curso
 import { runCapture } from './clients/shell.js';
 import type { McpServerEntry } from './clients/types.js';
 import { appendRepointLog } from './repoint-log.js';
+import { writePrivateAtomic } from './private-file.js';
 import { MCPB_EXTENSION_ID } from './status-json.js';
 
 export const RESTORE_CLIENTS = ['claude-desktop', 'cursor', 'claude-code', 'codex'] as const;
@@ -172,11 +173,9 @@ export function loadPreviousEntries(dir?: string): PreviousEntries {
   return out;
 }
 
-/** Writes `text` through a temporary file, readable only by this user (an entry's env can carry a license key). */
+/** Writes `text` through a new temporary file, readable only by this user (an entry's env can carry a license key). */
 function writePrivate(file: string, text: string): void {
-  const tmp = `${file}.editmamei.${process.pid}.tmp`;
-  writeFileSync(tmp, text, { mode: 0o600 });
-  renameSync(tmp, file);
+  writePrivateAtomic(file, text);
 }
 
 function savePreviousEntries(record: PreviousEntries, dir?: string): void {
