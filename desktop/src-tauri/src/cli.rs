@@ -32,10 +32,95 @@ fn plain_launcher(app: &AppHandle) -> Result<String, String> {
     })
 }
 
-/// Absolute path of the launcher AI apps should run (the installed one when installed).
+/// What the AI apps run, and whether each app's entry names the app (`--client <id>`): on macOS and Linux the shim,
+/// written first (see shim.rs); on Windows, or when the shim can't be written, the launcher itself.
+fn entry_program(app: &AppHandle) -> Result<(String, bool), String> {
+    let launcher = plain_launcher(app)?;
+    #[cfg(unix)]
+    if let Some(shim) = refresh_shim(app, &launcher) {
+        return Ok((shim, true));
+    }
+    Ok((launcher, false))
+}
+
+/// Rewrites the shim for `launcher` and returns its path, or None (logged) when it can't be written.
+#[cfg(unix)]
+fn refresh_shim(app: &AppHandle, launcher: &str) -> Option<String> {
+    let home = app.path().home_dir().ok()?;
+    match crate::shim::write_shim(&home, launcher) {
+        Ok(path) => Some(path.display().to_string()),
+        Err(e) => {
+            eprintln!("the AI apps' shim was not written: {e}");
+            None
+        }
+    }
+}
+
+/// `repoint` arguments: move the AI apps whose entry runs exactly `launcher` onto `shim`.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn repoint_args(launcher: &str, shim: &str) -> Vec<String> {
+    vec![
+        "repoint".into(),
+        "--from".into(),
+        launcher.to_string(),
+        "--to".into(),
+        shim.to_string(),
+    ]
+}
+
+/// The apps `repoint` moved, from its JSON line (`{"lines":[{"client","outcome"}]}`).
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn repointed_clients(stdout: &str) -> Vec<String> {
+    let Some(v) = stdout
+        .lines()
+        .find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+    else {
+        return vec![];
+    };
+    v["lines"]
+        .as_array()
+        .map(|lines| {
+            lines
+                .iter()
+                .filter(|l| l["outcome"] == "repointed")
+                .filter_map(|l| l["client"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// At start, on macOS and Linux: rewrite the shim, then move the entries an earlier version pointed straight at the
+/// launcher onto it. Only entries that run exactly this app's launcher are moved; each move is logged here and listed
+/// in the diagnostics (the engine keeps the record).
+#[cfg(unix)]
+pub async fn shim_on_start(app: AppHandle) {
+    let Ok(launcher) = plain_launcher(&app) else {
+        return;
+    };
+    let Some(shim) = refresh_shim(&app, &launcher) else {
+        return;
+    };
+    match run_launcher(&app, repoint_args(&launcher, &shim)).await {
+        Ok(out) => {
+            for client in repointed_clients(&out.stdout) {
+                eprintln!("moved {client}'s Editmamei entry from the launcher to the shim");
+            }
+            if out.code != 0 {
+                eprintln!(
+                    "repoint ended with code {}: {}",
+                    out.code,
+                    out.stderr.trim()
+                );
+            }
+        }
+        Err(e) => eprintln!("repoint did not run: {e}"),
+    }
+}
+
+/// Absolute path of the program the AI apps should run: the shim on macOS and Linux, the launcher on Windows.
 #[tauri::command]
 pub fn launcher_path(app: AppHandle) -> Result<String, AppError> {
-    Ok(plain_launcher(&app)?)
+    Ok(entry_program(&app)?.0)
 }
 
 /// Runs the launcher once with fixed `args` and returns its output. A fresh process every time, so
@@ -161,8 +246,13 @@ const ACTIVATE_USAGE_MARKER: &str = "Usage: editmamei activate";
 
 const CLIENT_IDS: [&str; 4] = ["claude_desktop", "claude_code", "cursor", "codex"];
 
-/// `install` arguments that point the allowlisted clients at `launcher`.
-pub fn use_desktop_args(launcher: &str, ids: &[String]) -> Result<Vec<String>, String> {
+/// `install` arguments that point the allowlisted clients at `program`; with `client_arg`, each app's entry also names
+/// the app (`--client <id>`), as the shim needs.
+pub fn use_desktop_args(
+    program: &str,
+    ids: &[String],
+    client_arg: bool,
+) -> Result<Vec<String>, String> {
     if ids.is_empty() {
         return Err("no AI app was chosen".into());
     }
@@ -176,31 +266,56 @@ pub fn use_desktop_args(launcher: &str, ids: &[String]) -> Result<Vec<String>, S
             cli_ids.push(cli);
         }
     }
-    Ok(vec![
+    let mut args: Vec<String> = vec![
         "install".into(),
         "--entry-command".into(),
-        launcher.to_string(),
-        "--clients".into(),
-        cli_ids.join(","),
-        "--skip-skill".into(),
-    ])
+        program.to_string(),
+    ];
+    if client_arg {
+        args.push("--entry-client-arg".into());
+    }
+    args.extend(["--clients".into(), cli_ids.join(","), "--skip-skill".into()]);
+    Ok(args)
 }
 
-/// Points the chosen AI apps at this app's launcher. The launcher path is computed here, not by the webview.
+/// Points the chosen AI apps at this app (the shim on macOS and Linux, the launcher on Windows). The path is computed
+/// here, not by the webview.
 #[tauri::command]
 pub async fn use_desktop(app: AppHandle, client_ids: Vec<String>) -> Result<CliOutput, AppError> {
-    let launcher = plain_launcher(&app)?;
-    let args = use_desktop_args(&launcher, &client_ids)?;
-    run_launcher(&app, args).await.map_err(AppError::from)
+    let (program, client_arg) = entry_program(&app)?;
+    let args = use_desktop_args(&program, &client_ids, client_arg)?;
+    let out = run_launcher(&app, args).await?;
+    // The shim replays what install has just saved for each app.
+    #[cfg(unix)]
+    if client_arg {
+        if let Ok(launcher) = plain_launcher(&app) {
+            refresh_shim(&app, &launcher);
+        }
+    }
+    Ok(out)
 }
 
-/// `restore` arguments: give every AI app that runs `launcher` back the setup it had before.
-pub fn restore_args(launcher: &str) -> Vec<String> {
-    vec![
-        "restore".into(),
-        "--entry-command".into(),
-        launcher.to_string(),
-    ]
+/// `restore` arguments: give every AI app that runs one of `programs` back the setup it had before.
+pub fn restore_args(programs: &[String]) -> Vec<String> {
+    let mut args = vec!["restore".to_string()];
+    for p in programs {
+        args.push("--entry-command".into());
+        args.push(p.clone());
+    }
+    args
+}
+
+/// Every program of this app the AI apps may run: the shim first on macOS and Linux, then the launcher (entries an
+/// earlier version made, or made while the shim could not be written).
+fn desktop_programs(app: &AppHandle, launcher: &str) -> Vec<String> {
+    #[cfg(unix)]
+    if let Ok(home) = app.path().home_dir() {
+        let shim = crate::shim::shim_path(&home).display().to_string();
+        return vec![shim, launcher.to_string()];
+    }
+    #[cfg(not(unix))]
+    let _ = app;
+    vec![launcher.to_string()]
 }
 
 /// Stops using this app in every AI app (the uninstaller runs the same `restore`). Refused while Claude Desktop is
@@ -211,9 +326,10 @@ pub async fn stop_using_desktop(app: AppHandle) -> Result<CliOutput, AppError> {
         return Err(AppError::claude_running());
     }
     let launcher = plain_launcher(&app)?;
-    run_launcher(&app, restore_args(&launcher))
-        .await
-        .map_err(AppError::from)
+    let out = run_launcher(&app, restore_args(&desktop_programs(&app, &launcher))).await?;
+    #[cfg(unix)]
+    refresh_shim(&app, &launcher);
+    Ok(out)
 }
 
 const TOGGLE_KEYS: [&str; 6] = [
@@ -524,11 +640,33 @@ mod tests {
     }
 
     #[test]
-    fn restore_names_only_the_launcher() {
+    fn restore_names_only_desktops_programs() {
         assert_eq!(
-            restore_args("C:/L/e.exe"),
+            restore_args(&["C:/L/e.exe".to_string()]),
             vec!["restore", "--entry-command", "C:/L/e.exe"]
         );
+        assert_eq!(
+            restore_args(&["/h/.editmamei/bin/s".to_string(), "/a/l".to_string()]),
+            vec![
+                "restore",
+                "--entry-command",
+                "/h/.editmamei/bin/s",
+                "--entry-command",
+                "/a/l"
+            ]
+        );
+    }
+
+    #[test]
+    fn repoint_moves_from_the_launcher_to_the_shim_and_reports_only_moved_apps() {
+        assert_eq!(
+            repoint_args("/a/l", "/h/s"),
+            vec!["repoint", "--from", "/a/l", "--to", "/h/s"]
+        );
+        let out = r#"{"lines":[{"client":"cursor","outcome":"repointed"},{"client":"claude-desktop","outcome":"waiting"},{"client":"codex","outcome":"failed"}]}"#;
+        assert_eq!(repointed_clients(&format!("{out}\n")), vec!["cursor"]);
+        assert!(repointed_clients("").is_empty());
+        assert!(repointed_clients("not json").is_empty());
     }
 
     #[test]
@@ -559,13 +697,41 @@ mod tests {
         let args = use_desktop_args(
             "C:/L/e.exe",
             &ids(&["claude_desktop", "claude_code", "claude_code"]),
+            false,
         )
         .unwrap();
-        assert_eq!(args[2], "C:/L/e.exe");
-        assert_eq!(args[4], "claude-desktop,claude-code");
-        assert!(use_desktop_args("x", &ids(&[])).is_err());
-        assert!(use_desktop_args("x", &ids(&["cursor", "--all"])).is_err());
-        assert!(use_desktop_args("x", &ids(&["vscode"])).is_err());
+        // Windows: the launcher itself, with no client args.
+        assert_eq!(
+            args,
+            vec![
+                "install",
+                "--entry-command",
+                "C:/L/e.exe",
+                "--clients",
+                "claude-desktop,claude-code",
+                "--skip-skill"
+            ]
+        );
+        assert!(use_desktop_args("x", &ids(&[]), false).is_err());
+        assert!(use_desktop_args("x", &ids(&["cursor", "--all"]), true).is_err());
+        assert!(use_desktop_args("x", &ids(&["vscode"]), false).is_err());
+    }
+
+    #[test]
+    fn the_shim_gets_client_args() {
+        let args = use_desktop_args("/h/.editmamei/bin/s", &ids(&["cursor"]), true).unwrap();
+        assert_eq!(
+            args,
+            vec![
+                "install",
+                "--entry-command",
+                "/h/.editmamei/bin/s",
+                "--entry-client-arg",
+                "--clients",
+                "cursor",
+                "--skip-skill"
+            ]
+        );
     }
 
     #[test]

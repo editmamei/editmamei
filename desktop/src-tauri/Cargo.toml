@@ -35,6 +35,10 @@ pdf-extract = "=0.12.1"
 zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 quick-xml = "=0.42.0"
 
+# The shim's owner check (geteuid). Already in the tree through Tauri.
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
 [profile.release]
 opt-level = "s"
 lto = true

@@ -351,6 +351,12 @@ jobs:
         working-directory: desktop/src-tauri/dmg
         run: tiffutil -cathidpicheck background.png background@2x.png -out background.tiff
 
+      # The app's own Rust tests on a Mac; the checks jobs run them on Windows and Linux. Among them, the AI apps' shim:
+      # moving the app and dragging it to the Trash.
+      - name: Rust tests
+        if: runner.os == 'macOS'
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
+
       - name: build the app
         working-directory: desktop
         run: npm run tauri -- build --config src-tauri/tauri.ci.conf.json
