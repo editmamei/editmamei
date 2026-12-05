@@ -13,7 +13,10 @@
     type ClientReport,
     type StatusReport
   } from '../lib/cli';
+  import { isLinux, visibleClients } from '../lib/guidance';
   import { setupRun } from '../lib/setup-state.svelte';
+
+  const linux = isLinux();
 
   let status = $state<StatusReport | null>(null);
   let launcher = $state('');
@@ -42,7 +45,9 @@
 
   const isCurrent = (c: ClientReport) => isCurrentClient(c, launcher);
 
-  const switchable = $derived((status?.clients ?? []).filter((c) => c.detected && !isCurrent(c)));
+  const clients = $derived(visibleClients(status?.clients ?? [], linux));
+
+  const switchable = $derived(clients.filter((c) => c.detected && !isCurrent(c)));
 
   const ext = $derived(status?.claude_desktop_extension);
 
@@ -181,10 +186,12 @@
   <p class="mt-6 text-sm text-brand-light" data-testid="setup-loading">Checking your AI apps...</p>
 {/if}
 
-{@render extensionCard()}
+{#if !linux}
+  {@render extensionCard()}
+{/if}
 
 <section class="mt-6 flex flex-col gap-3">
-  {#each status?.clients ?? [] as c (c.id)}
+  {#each clients as c (c.id)}
     <div
       data-testid="client-{c.id}"
       class="flex items-center justify-between gap-4 rounded-xl border border-prompt-border bg-prompt p-4"
@@ -258,13 +265,13 @@
   </div>
 {/if}
 
-{#if (status?.clients ?? []).some(isCurrent)}
+{#if clients.some(isCurrent)}
   <section class="mt-8 rounded-xl border border-prompt-border bg-cream p-5" data-testid="stop-using">
     <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Stop using Editmamei Desktop</div>
     <p class="mt-2 text-sm">
       Gives each AI app back the setup it had before it used Editmamei Desktop, and turns the Claude Desktop extension
-      back on if this app turned it off. Uninstalling Editmamei Desktop on Windows does this for you. On a Mac, do it
-      here before you delete the app.
+      back on if this app turned it off. Uninstalling Editmamei Desktop on Windows does this for you. On a Mac or
+      Linux, do it here before you remove the app.
     </p>
     <div class="mt-3 flex flex-wrap items-center gap-2">
       {#if !stopConfirm}
