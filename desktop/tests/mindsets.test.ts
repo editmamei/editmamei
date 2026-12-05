@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { castFrom, chipLabel, facetRows, formProblems, newForm, saveArgs, toggleMany, withBaseAnswers, wordRows, type BuilderQuestion } from '../src/lib/mindsets';
+import { castFrom, chipLabel, facetRows, formProblems, mindsetSlug, newForm, saveArgs, toggleMany, withBaseAnswers, wordRows, type BuilderQuestion } from '../src/lib/mindsets';
 
 const Q: BuilderQuestion[] = [
   {
@@ -81,8 +81,25 @@ describe('formProblems', () => {
     expect(formProblems(f, Q)).toEqual([]);
     f.answers.creed = 'a'.repeat(11);
     expect(formProblems(f, Q)).toHaveLength(1);
-    f.name = 'Bad Name';
+    f.name = '!!!';
     expect(formProblems(f, Q)).toHaveLength(2);
+    f.name = 'Golden hour streets';
+    expect(formProblems(f, Q)).toHaveLength(1);
+  });
+});
+
+describe('mindsetSlug', () => {
+  it('saves a name as typed under its file name', () => {
+    expect(mindsetSlug('Golden hour streets')).toBe('golden-hour-streets');
+    expect(mindsetSlug('  Café au lait! ')).toBe('cafe-au-lait');
+    expect(mindsetSlug('street-light')).toBe('street-light');
+    expect(mindsetSlug('---')).toBe('');
+    expect(mindsetSlug('a'.repeat(39) + ' b')).toBe('a'.repeat(39));
+  });
+  it('sends the file name to the engine', () => {
+    const f = newForm(Q, 'retoucher');
+    f.name = 'My Retouch';
+    expect(saveArgs(f, Q)).toMatchObject({ op: 'save', name: 'my-retouch' });
   });
 });
 

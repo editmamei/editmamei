@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
 
-import { EMPTY_CATALOG, loadTeasers, parseCatalog, shortLine, teaserImage } from '../src/lib/teasers';
+import { EMPTY_CATALOG, lightSteps, loadTeasers, parseCatalog, shortLine, teaserImage } from '../src/lib/teasers';
 // @ts-expect-error plain script module
 import { buildCatalog, pictureFor } from '../scripts/mindset-teasers-lib.mjs';
 
@@ -91,5 +91,21 @@ describe('the catalog script', () => {
   it('finds pictures by id and side only', () => {
     expect(pictureFor(['a-before.PNG', 'ab-before.png'], 'a', 'before')).toBe('a-before.PNG');
     expect(pictureFor(['a-before.gif'], 'a', 'before')).toBeUndefined();
+  });
+});
+
+describe('lightSteps', () => {
+  it('lists the light steps one per line, each with what it looks at', () => {
+    expect(
+      lightSteps('Brighten the subject (Whether the subject is bright enough.); Clear and crisp (How much of the phone look to take away: noise, haze.)')
+    ).toEqual([
+      { name: 'Brighten the subject', note: 'Whether the subject is bright enough.' },
+      { name: 'Clear and crisp', note: 'How much of the phone look to take away: noise, haze.' }
+    ]);
+  });
+  it('keeps a semicolon or bracket inside a note, and takes plain text as one step', () => {
+    expect(lightSteps('Shape (key; fill (soft))')).toEqual([{ name: 'Shape', note: 'key; fill (soft)' }]);
+    expect(lightSteps('Honest tone')).toEqual([{ name: 'Honest tone', note: '' }]);
+    expect(lightSteps('')).toEqual([]);
   });
 });
