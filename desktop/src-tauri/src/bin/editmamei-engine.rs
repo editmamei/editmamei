@@ -6,6 +6,8 @@
 //! On Windows it also removes engine folders that earlier versions left and nothing runs any more (see `locate.rs`).
 
 #[path = "../locate.rs"]
+// Old-engine cleanup is Windows-only, so part of it goes unused elsewhere.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod locate;
 
 use std::process::{Command, exit};

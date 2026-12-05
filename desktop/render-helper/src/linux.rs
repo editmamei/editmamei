@@ -31,8 +31,7 @@ use std::sync::{Arc, Mutex};
 use tao::event_loop::{EventLoop, EventLoopWindowTarget};
 use webkit2gtk::{
     HardwareAccelerationPolicy, NetworkProxyMode, NetworkProxySettings, SettingsExt,
-    SnapshotOptions, SnapshotRegion, UserContentFilterStore, UserContentManagerExt, WebContextExt,
-    WebViewExt, WebsiteDataManagerExt,
+    SnapshotOptions, SnapshotRegion, WebContextExt, WebViewExt, WebsiteDataManagerExt,
 };
 use wry::http::{Request, Response};
 use wry::{PageLoadEvent, WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
@@ -282,7 +281,6 @@ impl Session for LinuxSession {
         let view = self.webview.webview();
         view.call_async_javascript_function(
             &body,
-            -1,
             None,
             None,
             None,
@@ -496,24 +494,19 @@ pub fn open(
     // The content filter is compiled once per page into the profile folder, then the page loads: never before.
     let dir = profile_dir()?;
     *profile.borrow_mut() = json!(dir.to_string_lossy());
-    let store = UserContentFilterStore::new(&dir.join("filters").to_string_lossy());
-    let manager = view.user_content_manager();
+    let Some(manager) = view.user_content_manager() else {
+        return Err("the page's content filter could not be set up".into());
+    };
     let to_load = format!("{origin}/");
     let failed = loaded.clone();
     let must_seal = o.seal;
     let view_for_load = view.clone();
-    store.save(
+    filter_store::save_and_add(
+        &dir.join("filters"),
         "emrender",
-        &glib::Bytes::from_static(FILTER.as_bytes()),
-        None::<&gio::Cancellable>,
-        move |res| {
-            let filtered = match (res, manager) {
-                (Ok(filter), Some(m)) => {
-                    m.add_filter(&filter);
-                    true
-                }
-                _ => false,
-            };
+        FILTER,
+        &manager,
+        move |filtered| {
             sealed.set(proxied && filtered);
             if must_seal && !sealed.get() {
                 return fire(
@@ -538,4 +531,92 @@ pub fn open(
         height: o.height,
         scale: o.scale,
     }))
+}
+
+/// WebKit's content filter store, which the webkit2gtk crate does not wrap: these few calls go to the C API.
+mod filter_store {
+    use glib::translate::ToGlibPtr;
+    use std::ffi::CString;
+    use std::path::Path;
+    use webkit2gtk::ffi;
+
+    struct Pending {
+        store: *mut ffi::WebKitUserContentFilterStore,
+        manager: webkit2gtk::UserContentManager,
+        // Kept alive until the store has compiled them.
+        _identifier: CString,
+        _source: glib::Bytes,
+        done: Box<dyn FnOnce(bool)>,
+    }
+
+    unsafe extern "C" fn saved(
+        _store: *mut glib::gobject_ffi::GObject,
+        result: *mut gio::ffi::GAsyncResult,
+        data: glib::ffi::gpointer,
+    ) {
+        // SAFETY: `data` is the `Pending` boxed in `save_and_add`, handed over once; `store` is still referenced by it.
+        unsafe {
+            let pending = Box::from_raw(data as *mut Pending);
+            let mut error: *mut glib::ffi::GError = std::ptr::null_mut();
+            let filter = ffi::webkit_user_content_filter_store_save_finish(
+                pending.store,
+                result,
+                &mut error,
+            );
+            let added = !filter.is_null();
+            if added {
+                ffi::webkit_user_content_manager_add_filter(
+                    pending.manager.to_glib_none().0,
+                    filter,
+                );
+                ffi::webkit_user_content_filter_unref(filter);
+            }
+            if !error.is_null() {
+                glib::ffi::g_error_free(error);
+            }
+            glib::gobject_ffi::g_object_unref(pending.store as *mut glib::gobject_ffi::GObject);
+            (pending.done)(added);
+        }
+    }
+
+    /// Compiles `source` into a filter stored under `dir`, adds it to `manager`, then calls `done` with whether it took.
+    pub fn save_and_add(
+        dir: &Path,
+        identifier: &str,
+        source: &'static str,
+        manager: &webkit2gtk::UserContentManager,
+        done: impl FnOnce(bool) + 'static,
+    ) {
+        let (Ok(path), Ok(id)) = (
+            CString::new(dir.to_string_lossy().as_bytes()),
+            CString::new(identifier),
+        ) else {
+            return done(false);
+        };
+        // SAFETY: plain C calls with valid, NUL-terminated strings; ownership of `Pending` passes to `saved`.
+        unsafe {
+            let store = ffi::webkit_user_content_filter_store_new(path.as_ptr());
+            if store.is_null() {
+                return done(false);
+            }
+            let source = glib::Bytes::from_static(source.as_bytes());
+            let bytes: *mut glib::ffi::GBytes = source.to_glib_none().0;
+            let id_ptr = id.as_ptr();
+            let pending = Box::new(Pending {
+                store,
+                manager: manager.clone(),
+                _identifier: id,
+                _source: source,
+                done: Box::new(done),
+            });
+            ffi::webkit_user_content_filter_store_save(
+                store,
+                id_ptr,
+                bytes,
+                std::ptr::null_mut(),
+                Some(saved),
+                Box::into_raw(pending) as glib::ffi::gpointer,
+            );
+        }
+    }
 }
