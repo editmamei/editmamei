@@ -93,7 +93,9 @@ and `sandbox="allow-scripts"` (opaque origin, no network) are what contain it.
 | Screen | Command |
 | --- | --- |
 | Setup, Health | `status --json` (per-client entry state `none / npx / node-path / desktop-launcher / other`, Claude Desktop extension present/enabled, license summary, module metadata without the content key, Photoshop and GIMP detection) |
-| Setup | `install --entry-command <launcher> --clients <ids> --skip-skill` |
+| Setup | `install --entry-command <launcher> --clients <ids> --skip-skill` (macOS and Linux: `--entry-command <shim> --entry-client-arg`, see below) |
+| Settings | `restore --entry-command <shim> --entry-command <launcher>` ("stop using Editmamei Desktop") |
+| (start, macOS and Linux) | `repoint --from <launcher> --to <shim>` |
 | License | `license --json`, `activate <key>`, `deactivate` |
 | Health | `repair` |
 | Settings | `config list`, `config set <key> <value>` |
@@ -119,7 +121,22 @@ On Windows the installer closes the app and starts the new version.
 
 `editmamei-engine.exe` runs `<engine>/node.exe <engine>/dist/index.js <args...>` with inherited stdio, sets `EDITMAMEI_INSTALL_CHANNEL=desktop`, and exits with the child's exit code. It looks for `engine/` beside itself, then `resources/engine`, then the parent's `resources/engine`, then the `src-tauri/resources/engine` dev layout.
 
-Installed path (NSIS, per-user): `%LOCALAPPDATA%\Editmamei Desktop\editmamei-engine.exe`, with `engine\` beside it and the app at `editmamei-desktop.exe`. This is the command an AI app's MCP config should point at.
+Installed path (NSIS, per-user): `%LOCALAPPDATA%\Editmamei Desktop\editmamei-engine.exe`, with `engine\` beside it and the app at `editmamei-desktop.exe`. This is the command an AI app's MCP config should point at on Windows, where the uninstaller runs `restore`.
+
+## The shim (macOS and Linux)
+
+No uninstaller runs when a Mac app is dragged to the Trash or a Linux package is removed, so on those systems the AI apps
+run `~/.editmamei/bin/editmamei-desktop-engine` with `--client <id>` instead of the launcher (`src/shim.rs`). The app
+rewrites this `sh` script at every start, after Setup and after "stop using". It runs the launcher when it is there;
+otherwise the entry that AI app had before Desktop (from `~/.editmamei/desktop-previous-entries.json`); otherwise it prints
+why on stderr and exits 1. An earlier entry's env can hold a license key, so the script is 0700 in a 0700 folder, written
+through a temporary file and a rename; a folder or script that is a link or another user's is refused, never followed.
+A Nix install points it at the profile's link, which follows `nix profile upgrade`.
+
+At start the app also runs `repoint`, which moves entries an earlier version pointed at exactly this app's launcher onto
+the shim, keeping their env. Each move is logged and kept (when, which app, no paths) in
+`~/.editmamei/desktop-repoints.json`, which the diagnostics list as `desktop_repoints`. If the shim can't be written, the
+app falls back to pointing the AI apps at the launcher.
 
 ## App to engine transport
 
