@@ -1496,7 +1496,9 @@ describe('EditmameiServer.ensureEntitledModuleFresh — once a day, not once a b
   it('names the Desktop app in the host build only when its version is well formed', () => {
     expect(hostBuild({})).toBe(VERSION);
     expect(hostBuild({ EDITMAMEI_DESKTOP_VERSION: '0.11.14' })).toBe(`${VERSION}+desktop.0.11.14`);
-    expect(hostBuild({ EDITMAMEI_DESKTOP_VERSION: '0.11.14-beta.1' })).toBe(`${VERSION}+desktop.0.11.14-beta.1`);
+    expect(hostBuild({ EDITMAMEI_DESKTOP_VERSION: '0.11.14-beta.1' })).toBe(
+      `${VERSION}+desktop.0.11.14-beta.1`
+    );
     expect(hostBuild({ EDITMAMEI_DESKTOP_VERSION: '../x' })).toBe(VERSION);
     expect(hostBuild({ EDITMAMEI_DESKTOP_VERSION: '1.2' })).toBe(VERSION);
   });

@@ -220,10 +220,19 @@ export function readCheckState(opts: LicenseStoreOptions = {}): LicenseCheckStat
   if (typeof raw.module_retry_after === 'number' && Number.isFinite(raw.module_retry_after)) {
     out.module_retry_after = raw.module_retry_after;
   }
-  if (typeof raw.module_checks === 'object' && raw.module_checks !== null && !Array.isArray(raw.module_checks)) {
+  if (
+    typeof raw.module_checks === 'object' &&
+    raw.module_checks !== null &&
+    !Array.isArray(raw.module_checks)
+  ) {
     const checks: Record<string, number> = {};
     for (const [host, at] of Object.entries(raw.module_checks as Record<string, unknown>)) {
-      if (host.length <= MAX_MODULE_CHECK_HOST_LENGTH && typeof at === 'number' && Number.isFinite(at)) checks[host] = at;
+      if (
+        host.length <= MAX_MODULE_CHECK_HOST_LENGTH &&
+        typeof at === 'number' &&
+        Number.isFinite(at)
+      )
+        checks[host] = at;
     }
     const kept = Object.entries(checks)
       .sort((a, b) => b[1] - a[1])
@@ -238,7 +247,11 @@ export function readCheckState(opts: LicenseStoreOptions = {}): LicenseCheckStat
  * entries. Never throws (see updateCheckState). A host build too long to key is not recorded, so it polls
  * every boot: hostBuild() is bounded well under the limit, which a test pins.
  */
-export function stampModuleCheck(host: string, retryAfter: number, opts: LicenseStoreOptions = {}): void {
+export function stampModuleCheck(
+  host: string,
+  retryAfter: number,
+  opts: LicenseStoreOptions = {}
+): void {
   if (host.length > MAX_MODULE_CHECK_HOST_LENGTH) return;
   const checks = { ...(readCheckState(opts).module_checks ?? {}), [host]: retryAfter };
   const kept = Object.entries(checks)

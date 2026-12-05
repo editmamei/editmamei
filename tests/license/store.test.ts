@@ -168,10 +168,23 @@ describe('license check-state sidecar', () => {
     stampModuleCheck('a', 1000, { dir });
     stampModuleCheck('b', 2000, { dir });
     expect(readCheckState({ dir }).module_checks).toEqual({ a: 1000, b: 2000 });
-    for (const [h, at] of [['c', 3000], ['d', 4000], ['e', 500]] as const) stampModuleCheck(h, at, { dir });
+    for (const [h, at] of [
+      ['c', 3000],
+      ['d', 4000],
+      ['e', 500],
+    ] as const)
+      stampModuleCheck(h, at, { dir });
     // The host just stamped is always kept; the one whose wait ends soonest goes.
-    expect(Object.keys(readCheckState({ dir }).module_checks ?? {}).sort()).toEqual(['b', 'c', 'd', 'e']);
-    writeFileSync(checkStatePath({ dir }), JSON.stringify({ module_checks: { ok: 5, bad: 'soon', ['x'.repeat(121)]: 7 } }));
+    expect(Object.keys(readCheckState({ dir }).module_checks ?? {}).sort()).toEqual([
+      'b',
+      'c',
+      'd',
+      'e',
+    ]);
+    writeFileSync(
+      checkStatePath({ dir }),
+      JSON.stringify({ module_checks: { ok: 5, bad: 'soon', ['x'.repeat(121)]: 7 } })
+    );
     expect(readCheckState({ dir })).toEqual({ module_checks: { ok: 5 } });
     writeFileSync(checkStatePath({ dir }), JSON.stringify({ module_checks: [1, 2] }));
     expect(readCheckState({ dir })).toEqual({});
