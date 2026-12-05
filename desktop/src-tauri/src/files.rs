@@ -322,9 +322,63 @@ pub async fn read_attachment(path: String) -> Result<Attachment, AppError> {
         .map_err(AppError::from)
 }
 
+/// Makes `dir` (and its parents) and leaves it readable by this user alone. A link in its place is refused, so the
+/// folder can't be pointed somewhere else.
+fn private_dir(dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("{} is not a folder", dir.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    Ok(dir.to_path_buf())
+}
+
+/// The chat's folder for temporary files: `work` in the app's cache folder, readable by this user alone on every
+/// platform (Linux's `/tmp` is shared by every account). Not `$XDG_RUNTIME_DIR`: the GIMP Flatpak can't see it.
+#[tauri::command]
+pub fn chat_work_dir(app: tauri::AppHandle) -> Result<String, AppError> {
+    use tauri::Manager;
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| AppError::from("The app's cache folder is unknown."))?;
+    private_dir(&cache.join("work"))
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(AppError::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_work_folder_is_made_private_and_a_link_is_refused() {
+        let root = std::env::temp_dir().join(format!("em-work-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("cache").join("work");
+        assert_eq!(private_dir(&dir).unwrap(), dir);
+        assert!(dir.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            private_dir(&dir).unwrap();
+            let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+            let link = root.join("link");
+            std::os::unix::fs::symlink(&dir, &link).unwrap();
+            assert!(private_dir(&link).is_err());
+        }
+        std::fs::write(root.join("file"), b"x").unwrap();
+        assert!(private_dir(&root.join("file")).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn network_device_and_relative_paths_are_refused_before_the_disk() {
