@@ -157,7 +157,7 @@ fn bytes_of(sample: &CMSampleBuffer) -> Result<Vec<u8>, String> {
 
 /// Decodes `req.input` into the new WAV `req.out` (both in the working directory).
 pub fn decode(req: &DecodeReq) -> Result<Decoded, String> {
-    autoreleasepool(|_| decode_inner(req))
+    caught(|| autoreleasepool(|_| decode_inner(req)))
 }
 
 fn decode_inner(req: &DecodeReq) -> Result<Decoded, String> {
@@ -194,13 +194,33 @@ fn decode_inner(req: &DecodeReq) -> Result<Decoded, String> {
     wav.finish()
 }
 
+/// Runs `work`, turning an Objective-C exception thrown inside AVFoundation into an error (it would otherwise abort the
+/// helper). The partial output is then deleted like after any other error.
+fn caught<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    #[allow(unused_unsafe)]
+    // SAFETY: the closure owns or borrows only Rust values and live Objective-C objects; after an exception it is not
+    // run again and its partial output is discarded by the caller.
+    let res = unsafe { objc2::exception::catch(std::panic::AssertUnwindSafe(work)) };
+    match res {
+        Ok(r) => r,
+        Err(e) => Err(format!(
+            "the system's media framework refused it ({})",
+            e.map(|e| format!("{e:?}"))
+                .unwrap_or_else(|| "no reason given".into())
+                .chars()
+                .take(300)
+                .collect::<String>()
+        )),
+    }
+}
+
 /// Joins `parts` (one, on the Mac) into the new file `out`, with `audio` as its sound track when given. Answers
 /// (frames, bytes).
 pub fn join(parts: &[String], out: &str, audio: Option<&str>) -> Result<(u64, u64), String> {
     if parts.len() != 1 {
         return Err("joining several parts is not available on macOS yet".into());
     }
-    autoreleasepool(|_| join_inner(&parts[0], out, audio))
+    caught(|| autoreleasepool(|_| join_inner(&parts[0], out, audio)))
 }
 
 fn join_inner(part: &str, out: &str, audio: Option<&str>) -> Result<(u64, u64), String> {
