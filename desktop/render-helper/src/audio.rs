@@ -5,7 +5,10 @@
 //! The WAV this module writes, and the only one `join` takes, is the canonical 44-byte header followed by interleaved 16-bit
 //! little-endian samples.
 
-#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+#![cfg_attr(
+    not(any(windows, target_os = "macos", target_os = "linux")),
+    allow(dead_code)
+)]
 
 use crate::record::valid_plain_name;
 use serde_json::Value;

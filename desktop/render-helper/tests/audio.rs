@@ -1,8 +1,8 @@
 //! Sound: `decode` reads MP3, WAV and AAC with the system's decoders, and `join` adds a WAV as an AAC sound track that is cut
 //! where the video ends. Checked by round trip with the helper's own ops (a 440 Hz tone in, the same tone out), so the same
-//! test runs on Windows and macOS. The file rules are `record`'s: plain names only, created new, nothing left on failure.
+//! test runs on Windows, macOS and Linux. The file rules are `record`'s: plain names only, created new, nothing left on failure.
 
-#![cfg(any(windows, target_os = "macos"))]
+#![cfg(any(windows, target_os = "macos", target_os = "linux"))]
 
 mod common;
 
