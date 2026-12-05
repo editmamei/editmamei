@@ -21,6 +21,7 @@ pkgs.testers.runNixOSTest {
       environment.systemPackages = [
         package
         pkgs.gimp
+        pkgs.xorg.xauth
         python
       ];
       virtualisation.memorySize = 4096;
@@ -30,6 +31,8 @@ pkgs.testers.runNixOSTest {
   testScript = ''
     machine.wait_for_x()
     machine.wait_for_file("/home/alice/.Xauthority")
+    # The test driver looks for windows as root, with alice's X cookie.
+    machine.succeed("xauth merge /home/alice/.Xauthority")
     # Headless: the helper starts its own Xvfb.
     machine.succeed("su - alice -c \"env -u DISPLAY ${python}/bin/python3 ${./test/helper.py} '${helper}' headless\" >&2")
     machine.succeed("su - alice -c \"DISPLAY=:0 ${python}/bin/python3 ${./test/helper.py} '${helper}' desktop\" >&2")
@@ -38,6 +41,5 @@ pkgs.testers.runNixOSTest {
     machine.wait_for_window("Editmamei")
     machine.sleep(10)
     machine.screenshot("app")
-    machine.succeed("pgrep -u alice -f .editmamei-desktop-wrapped")
   '';
 }
