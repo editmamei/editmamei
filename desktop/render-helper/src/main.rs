@@ -111,8 +111,6 @@ mod app {
     fn cleanup_profile() {
         // Every way out of the process passes here: a recording that did not finish leaves no file.
         super::record::discard_partial();
-        #[cfg(target_os = "linux")]
-        super::linux::stop_xvfb();
         let Some(dir) = PROFILE.lock().unwrap().take() else {
             return;
         };

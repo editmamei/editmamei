@@ -363,6 +363,18 @@ jobs:
           if grep -q -e '/\._' -e '^\._' <<< "$list"; then echo "AppleDouble entries in $archive"; exit 1; fi
           if grep -v -q '^Editmamei Desktop\.app/' <<< "$list"; then echo "an entry outside the .app in $archive"; exit 1; fi
 
+      # Hyphenated names, as the macOS update archive has: the install script and the downloads page link these.
+      - name: name the Linux packages
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: desktop/src-tauri/target/release/bundle
+        run: |
+          for f in deb/*.deb deb/*.deb.sig rpm/*.rpm rpm/*.rpm.sig; do
+            [ -e "$f" ] || continue
+            mv "$f" "$(dirname "$f")/$(basename "$f" | tr ' ' '-')"
+          done
+          ls deb rpm
+
       - name: upload the installer
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
