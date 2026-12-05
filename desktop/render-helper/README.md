@@ -159,8 +159,9 @@ answers an error.
 
 macOS has no request-level interception for http(s): there, the policy (header and `<meta>`), the navigation handler, and the
 custom-scheme handler are the guards. On Linux a WebKit content filter blocks every load that is not on the page's own
-scheme, `data:` or `blob:`, and the network process is pointed at a proxy that answers nothing; WebRTC, media capture
-and DNS prefetch are off. A link hint the policy does not govern (for example a DNS prefetch) is not blocked.
+scheme, `data:` or `blob:`, and the network process is pointed at a proxy that answers nothing; WebRTC and media capture
+are off. DNS prefetching is asked off too, but WebKitGTK may ignore that setting, so a link hint the policy does not
+govern (for example a DNS prefetch) is not blocked.
 
 ## Tests
 

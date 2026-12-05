@@ -9,8 +9,8 @@
 //! - a content filter that blocks every load not on the page's own scheme or `data:`/`blob:`;
 //! - every request the network process could still make goes to a proxy that answers nothing.
 //!
-//! WebRTC, media capture and DNS prefetch are off, and WebRTC is removed from every frame. `sealed` is true only when
-//! the proxy and the filter both took.
+//! WebRTC and media capture are off, and WebRTC is removed from every frame. DNS prefetching is asked off, which
+//! WebKitGTK may ignore. `sealed` is true only when the proxy and the filter both took.
 //!
 //! The window is a GTK offscreen window: it is never on a display, yet it counts as shown, so WebKit keeps painting and
 //! keeps animation frames running. The web process runs in WebKit's own sandbox (bubblewrap). Where the sandbox cannot
@@ -66,8 +66,16 @@ pub fn ensure_display() {
     // The web process runs in WebKit's sandbox. This API version leaves it off by default, and it can only be turned on
     // before a context starts its first process, which wry does inside `build`; WebKit reads this when a context is made.
     std::env::set_var("WEBKIT_FORCE_SANDBOX", "1");
-    // No accessibility bus: the window is never on screen, and without a session bus looking one up stalls start-up
-    // for about 25 seconds.
+    // Inherited, this would skip bubblewrap while the context still reports the sandbox on.
+    std::env::remove_var("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS");
+    // No session bus and no accessibility bus: the helper uses neither, and on start-up GTK asks the session bus for the
+    // session manager and the desktop portal. Where the bus can start a portal that never answers (a headless box, a CI
+    // runner), that waits out D-Bus's 25-second timeout before the first command is read. With no bus to reach, GTK and
+    // GLib carry on as a plain non-unique application.
+    std::env::set_var(
+        "DBUS_SESSION_BUS_ADDRESS",
+        "unix:path=/dev/null/editmamei-render-has-no-session-bus",
+    );
     std::env::set_var("NO_AT_BRIDGE", "1");
     let has = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
     if has("DISPLAY") || has("WAYLAND_DISPLAY") {
@@ -387,16 +395,36 @@ fn fire(loaded: &Loaded, r: Result<Value, String>) {
 }
 
 /// The folder for this helper's content-filter store: a profile like Windows', deleted at exit and swept if killed.
+///
+/// The temp folder is shared by every user here, so the folder is always a new one, made by this process and open to
+/// this user only. A folder that was already there is never used: another user could have made it, and could then swap
+/// the compiled filter before WebKit reads it.
 fn profile_dir() -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join(format!(
-        "{}{}",
-        crate::app::profile_prefix(),
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("the profile folder could not be made: {e}"))?;
-    crate::app::set_profile(dir.clone());
-    Ok(dir)
+    use std::os::unix::fs::DirBuilderExt;
+    let mut last = None;
+    for attempt in 0..8u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "{}{}-{:x}",
+            crate::app::profile_prefix(),
+            std::process::id(),
+            nanos ^ (u128::from(attempt) << 64)
+        ));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => {
+                crate::app::set_profile(dir.clone());
+                return Ok(dir);
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(format!(
+        "the profile folder could not be made: {}",
+        last.map(|e| e.to_string()).unwrap_or_default()
+    ))
 }
 
 /// Whether WebKit's sandbox (bubblewrap) can start here, checked once by running it the way WebKit does: a

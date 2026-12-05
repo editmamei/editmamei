@@ -34,7 +34,8 @@ fn check_part(dir: &Path, name: &str) -> Result<std::path::PathBuf, String> {
     let path = dir.join(name);
     let file = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        // Non-blocking, so a pipe named as a part is refused below instead of waiting for a writer.
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&path)
         .map_err(|e| format!("the part {name} could not be opened: {e}"))?;
     if !file.metadata().map(|m| m.is_file()).unwrap_or(false) {

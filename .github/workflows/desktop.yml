@@ -182,22 +182,6 @@ jobs:
       - name: clippy
         run: cargo clippy --manifest-path desktop/render-helper/Cargo.toml --all-targets -- -D warnings
 
-      - name: DIAG helper start-up
-        if: runner.os == 'Linux'
-        continue-on-error: true
-        run: |
-          sudo apt-get install -y strace >/dev/null
-          cargo build --manifest-path desktop/render-helper/Cargo.toml
-          bin=desktop/render-helper/target/debug/editmamei-render
-          env | grep -E '^(DBUS|XDG|DISPLAY|WAYLAND)' || true
-          ls -la /run/user/$(id -u) 2>&1 || true
-          stamp() { while IFS= read -r l; do echo "$(date +%T.%N | cut -c1-12) $l"; done; }
-          echo "--- plain"
-          ( echo '{"id":1,"op":"evaluate"}'; sleep 35 ) | G_MESSAGES_DEBUG=all timeout 40 xvfb-run -a strace -f -tt -e trace=connect,execve,clone3 -o /tmp/st.txt $bin 2>&1 | stamp | head -80
-          grep -vE 'resumed|SIGCHLD' /tmp/st.txt | head -120
-          echo "--- dbus-run-session"
-          ( echo '{"id":1,"op":"evaluate"}'; sleep 35 ) | timeout 40 dbus-run-session -- xvfb-run -a $bin 2>&1 | stamp | head -20
-
       - name: tests
         # Every test binary runs even when one fails, so one failure does not hide the others. The videos the macOS and
         # Linux recording tests make go into the report, to be looked at.
