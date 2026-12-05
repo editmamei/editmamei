@@ -132,7 +132,7 @@
 {#snippet extensionCard()}
   {#if ext?.present}
     <section class="mt-6 rounded-xl border border-prompt-border bg-cream p-5" data-testid="extension">
-      <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">
+      <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">
         Claude Desktop extension
       </div>
       <p class="mt-2 text-sm">
@@ -267,7 +267,7 @@
 
 {#if clients.some(isCurrent)}
   <section class="mt-8 rounded-xl border border-prompt-border bg-cream p-5" data-testid="stop-using">
-    <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Stop using Editmamei Desktop</div>
+    <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Stop using Editmamei Desktop</div>
     <p class="mt-2 text-sm">
       Gives each AI app back the setup it had before it used Editmamei Desktop, and turns the Claude Desktop extension
       back on if this app turned it off. Uninstalling Editmamei Desktop on Windows does this for you. On a Mac or

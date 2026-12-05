@@ -410,7 +410,7 @@
   {:else}
     <div class="mt-6 space-y-8">
       <section>
-        <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Yours</div>
+        <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Yours</div>
         {#if mine.length === 0}
           <p class="mt-2 text-sm text-brand-light" data-testid="mine-empty">None yet. Tune a built-in mindset below, or build one from scratch.</p>
         {/if}
@@ -461,7 +461,7 @@
       </section>
 
       <section>
-        <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Built in</div>
+        <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Built in</div>
         <ul class="mt-2 grid gap-5 sm:grid-cols-2 xl:grid-cols-3" data-testid="cast-list">
           {#each cast as c (c.id)}
             {@const example = exampleFor(c.id)}
@@ -483,7 +483,7 @@
                 {/if}
                 {#each castRows[c.id] ?? [] as r (r.key)}
                   <div class="rounded-lg border border-prompt-border bg-cream p-2.5">
-                    <div class="text-[11px] font-semibold tracking-wide text-terracotta-ink uppercase">{r.title}</div>
+                    <div class="text-[11px] font-semibold tracking-wide text-brand/70 uppercase">{r.title}</div>
                     {#if r.items}
                       <ul class="mt-0.5 space-y-0.5 text-sm font-semibold">
                         {#each r.items as item, i (i)}<li>{item}</li>{/each}

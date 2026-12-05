@@ -116,11 +116,11 @@
           <p class="mt-0.5 text-sm text-brand-light" data-testid="preview-line-{m.id}">{shortLine(m.line)}</p>
           <div class="mt-3 grid gap-2">
             <div class="rounded-lg border border-prompt-border bg-cream p-2.5" data-testid="preview-eye-{m.id}">
-              <div class="text-[11px] font-semibold tracking-wide text-terracotta-ink uppercase">Eye</div>
+              <div class="text-[11px] font-semibold tracking-wide text-brand/70 uppercase">Eye</div>
               <div class="text-sm font-semibold">{m.eye.note || m.eye.name}</div>
             </div>
             <div class="rounded-lg border border-prompt-border bg-cream p-2.5" data-testid="preview-light-{m.id}">
-              <div class="text-[11px] font-semibold tracking-wide text-terracotta-ink uppercase">Light</div>
+              <div class="text-[11px] font-semibold tracking-wide text-brand/70 uppercase">Light</div>
               <div class="text-sm font-semibold">{m.light.name}</div>
               {#if m.light.note}<div class="mt-0.5 text-xs text-brand-light">{m.light.note}</div>{/if}
             </div>

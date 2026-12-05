@@ -106,7 +106,7 @@
 </p>
 
 <section class="mt-4 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="pro-adds">
-  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">What Pro adds</div>
+  <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">What Pro adds</div>
   <ul class="mt-3 space-y-2 text-sm">
     {#each PRO_ADDS as f (f.id)}
       <li><span class="font-semibold">{f.title}.</span> <span class="text-brand-light">{f.text}</span></li>
@@ -135,7 +135,7 @@
 {/if}
 
 <section class="mt-4 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="license-status">
-  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Status</div>
+  <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Status</div>
   {#if !lic}
     <p class="mt-3 text-sm text-brand-light">Checking...</p>
   {:else if !lic.activated}
@@ -163,7 +163,7 @@
 </section>
 
 <form class="mt-4 rounded-xl border border-prompt-border bg-prompt p-5" onsubmit={activate} data-testid="license-form">
-  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Activate</div>
+  <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Activate</div>
   <label for="license-key" class="mt-3 block text-sm font-medium">License key</label>
   <div class="mt-1 flex gap-2">
     <input
@@ -189,7 +189,7 @@
 </form>
 
 <section class="mt-4 rounded-xl border border-prompt-border bg-cream p-5">
-  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Move to another computer</div>
+  <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Move to another computer</div>
   {#if !confirming}
     <button
       type="button"

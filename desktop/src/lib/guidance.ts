@@ -27,7 +27,8 @@ export interface Step {
 }
 
 export interface StartInput {
-  engine: { status: 'idle' | 'starting' | 'ready' | 'error'; error: string };
+  /** `restarting`: the user asked for a restart that has not finished, whatever the status still says. */
+  engine: { status: 'idle' | 'starting' | 'ready' | 'error'; error: string; restarting?: boolean };
   editor: 'Photoshop' | 'GIMP';
   /** null: not checked yet. `data` is the ping tool's structured result; its `connected` says whether the editor answered. */
   ping: { isError: boolean; data?: unknown } | null;
@@ -56,9 +57,11 @@ export function editorConnected(ping: { isError: boolean; data?: unknown }): boo
 
 /** The four rows of the Home screen's "Getting started" list. */
 export function gettingStarted(i: StartInput): Step[] {
-  const ready = i.engine.status === 'ready';
-  const engine: Step =
-    i.engine.status === 'ready'
+  const restarting = i.engine.restarting === true;
+  const ready = i.engine.status === 'ready' && !restarting;
+  const engine: Step = restarting
+    ? { id: 'engine', title: 'Editing engine', state: 'checking', detail: 'Restarting the editing engine...', action: { id: 'restart', label: 'Restarting...' } }
+    : i.engine.status === 'ready'
       ? { id: 'engine', title: 'Editing engine', state: 'done', detail: 'The editing engine is running.', action: { id: 'restart', label: 'Restart engine' } }
       : i.engine.status === 'starting'
         ? { id: 'engine', title: 'Editing engine', state: 'checking', detail: 'Starting the editing engine...', action: { id: 'restart', label: 'Restart engine' } }
@@ -75,7 +78,7 @@ export function gettingStarted(i: StartInput): Step[] {
     action: { id: 'recheck', label: 'Check again' }
   };
   if (!ready) {
-    editor.state = i.engine.status === 'starting' ? 'checking' : 'todo';
+    editor.state = i.engine.status === 'starting' || restarting ? 'checking' : 'todo';
     editor.detail = 'Waiting for the editing engine.';
   } else if (i.linuxGimpFound === false) {
     editor.state = 'problem';

@@ -103,7 +103,7 @@
 
   {#if photos}
     <section class="mt-6">
-      <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Edited photos</div>
+      <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Edited photos</div>
       {#if photos.downloads.length === 0}
         <p class="mt-2 text-sm text-brand-light" data-testid="connect-no-downloads">
           None to download right now. Export a photo on Editmamei Connect and it appears here.
@@ -131,7 +131,7 @@
     </section>
 
     <section class="mt-8">
-      <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Originals you uploaded</div>
+      <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Originals you uploaded</div>
       <p class="mt-2 text-sm text-brand-light" data-testid="connect-originals-note">
         To bring an original here, export it on Editmamei Connect first.
       </p>

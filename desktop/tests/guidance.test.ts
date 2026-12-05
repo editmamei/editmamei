@@ -67,6 +67,12 @@ describe('gettingStarted', () => {
     expect(steps[0].detail).toContain('Restart engine');
     expect(steps[1].state).toBe('todo');
   });
+  it('says Restarting while a restart runs, even if the engine still reports ready (F09)', () => {
+    const steps = gettingStarted(base({ engine: { status: 'ready', error: '', restarting: true } }));
+    expect(steps[0]).toMatchObject({ state: 'checking', detail: 'Restarting the editing engine...' });
+    expect(steps[0].action.label).toBe('Restarting...');
+    expect(steps[1]).toMatchObject({ state: 'checking', detail: 'Waiting for the editing engine.' });
+  });
   it('reads connected:false from a ping that did not fail (the editor closed or not installed)', () => {
     const closed = gettingStarted(base({ ping: { isError: false, data: { connected: false } } }))[1];
     expect(closed.state).toBe('problem');

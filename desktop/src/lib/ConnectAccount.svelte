@@ -9,7 +9,7 @@
 </script>
 
 <section class="max-w-xl rounded-xl border border-prompt-border bg-prompt p-5" data-testid="account-connect">
-  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Editmamei Connect</div>
+  <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Editmamei Connect</div>
   {#if link.status === null}
     {#if link.error}
       <p class="mt-2 text-sm text-terracotta-ink" data-testid="account-error">

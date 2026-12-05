@@ -486,7 +486,7 @@
 </div>
 
 <section class="mt-6 rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="ai-approvals">
-  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Tool calls in the chat</div>
+  <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Tool calls in the chat</div>
   <fieldset class="mt-3 flex flex-col gap-2 text-sm">
     <legend class="sr-only">When the chat asks before running a tool</legend>
     <label class="flex items-start gap-2">

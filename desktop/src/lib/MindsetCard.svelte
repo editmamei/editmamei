@@ -26,7 +26,7 @@
     <div class="mt-4 grid gap-3 sm:grid-cols-2" data-testid="card-facets">
       {#each rows as r (r.key)}
         <div class="rounded-lg border border-prompt-border bg-cream p-3" data-testid="facet-{r.key}">
-          <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">{r.title}</div>
+          <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">{r.title}</div>
           {#if r.items}
             <ul class="mt-1 space-y-0.5 text-sm font-semibold">
               {#each r.items as item, i (i)}<li>{item}</li>{/each}
@@ -41,7 +41,7 @@
   {/if}
 
   {#if words.length}
-    <div class="mt-5 text-xs font-semibold tracking-wide text-terracotta-ink uppercase">In its own words</div>
+    <div class="mt-5 text-xs font-semibold tracking-wide text-brand/70 uppercase">In its own words</div>
     <dl class="mt-2 space-y-2" data-testid="card-words">
       {#each words as w (w.key)}
         <div data-testid="word-{w.key}">
@@ -53,7 +53,7 @@
   {/if}
 
   {#if method.length}
-    <div class="mt-5 text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Its method</div>
+    <div class="mt-5 text-xs font-semibold tracking-wide text-brand/70 uppercase">Its method</div>
     <ol class="mt-2 flex flex-wrap gap-2" data-testid="method-steps">
       {#each method as step, i (i)}
         <li class="rounded-full bg-sage px-3 py-1 text-xs font-medium">{i + 1}. {step}</li>
