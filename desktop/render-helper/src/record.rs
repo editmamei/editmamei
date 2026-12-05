@@ -764,6 +764,13 @@ fn decode_jpeg(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((w, h, px))
 }
 
+/// The MP4 bitrate in bits per second: about 0.06 bits per pixel per frame, held between 1.5 and 10 Mbps. A
+/// 1080 x 1920 video at 60 fps comes out near 7.5 Mbps, so 30 seconds stay under a 30 MiB chat upload.
+pub(crate) fn video_bitrate(width: u32, height: u32, fps: u32) -> u32 {
+    let bps = (width as f64 * height as f64 * fps as f64 * 0.06).round();
+    bps.clamp(1_500_000.0, 10_000_000.0) as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1004,5 +1011,14 @@ mod tests {
         assert!(near(px(2, 14, 6), [255, 255, 0]));
         // Loops forever: the Netscape extension is in the stream.
         assert!(bytes.windows(11).any(|w| w == b"NETSCAPE2.0"));
+    }
+
+    #[test]
+    fn bitrate_fits_a_chat_upload() {
+        assert_eq!(video_bitrate(1080, 1920, 60), 7_464_960);
+        // 30 seconds at that rate, with room for the container.
+        assert!(video_bitrate(1080, 1920, 60) as u64 * 30 / 8 < 30 * 1024 * 1024 - 1_000_000);
+        assert_eq!(video_bitrate(320, 240, 10), 1_500_000);
+        assert_eq!(video_bitrate(3840, 2160, 60), 10_000_000);
     }
 }

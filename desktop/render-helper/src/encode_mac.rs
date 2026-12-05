@@ -120,8 +120,7 @@ fn open_writer(
     fps: u32,
 ) -> Result<MacMp4, String> {
     let url = NSURL::fileURLWithPath(&NSString::from_str(&working.to_string_lossy()));
-    let bitrate =
-        ((width as f64 * height as f64 * fps as f64 * 0.2).round() as i64).min(i32::MAX as i64);
+    let bitrate = crate::record::video_bitrate(width, height, fps) as i64;
 
     // SAFETY: AVFoundation calls with live arguments; the dictionaries hold the value types the keys document.
     unsafe {

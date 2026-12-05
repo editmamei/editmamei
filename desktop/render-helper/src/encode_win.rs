@@ -222,8 +222,7 @@ pub fn open(file: File, width: u32, height: u32, fps: u32) -> Result<Box<dyn Fra
         let writer = MFCreateSinkWriterFromURL(windows::core::PCWSTR::null(), &bytes, &attrs)
             .map_err(e("sink writer"))?;
 
-        let bitrate = ((width as f64 * height as f64 * fps as f64 * 0.2).round() as u64)
-            .min(u32::MAX as u64) as u32;
+        let bitrate = crate::record::video_bitrate(width, height, fps);
         let out = MFCreateMediaType().map_err(e("media type"))?;
         out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
             .map_err(e("media type"))?;
