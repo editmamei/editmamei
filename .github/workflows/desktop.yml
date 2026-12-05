@@ -132,6 +132,98 @@ jobs:
       - name: Rust tests
         run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
 
+  # Panel isolation, in the real app on each platform's webview: a frame built like a panel (same sandbox, same CSP)
+  # tries every raw route to run an app command, and none may run, while the main frame's own call does. A debug build
+  # with the test-only `ipc-probe` feature runs the check (src-tauri/src/ipc_probe.rs) under its own app id, and
+  # scripts/check-ipc-probe.mjs reads its report. Linux has no display on a runner, so it runs under xvfb-run.
+  panel-isolation:
+    name: panel isolation (${{ matrix.name }})
+    if: inputs.only != 'render-helper'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+          - name: macos-arm64
+            os: macos-15
+          - name: linux-x64
+            os: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && (sudo apt-get remove -y libunwind-14-dev || true) && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav xvfb
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - name: install app dependencies
+        run: npm ci --prefix desktop
+
+      - name: build the pages
+        run: npm run build:web --prefix desktop
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/src-tauri -> target
+          key: panel-isolation-${{ matrix.name }}
+          cache-on-failure: true
+
+      # Empty stand-ins for the files bundle.resources lists; the check never starts the engine.
+      - name: stand-ins for the staged engine
+        run: |
+          ext=""
+          if [ "$RUNNER_OS" = Windows ]; then ext=".exe"; fi
+          mkdir -p desktop/src-tauri/resources/engine desktop/src-tauri/resources/fonts
+          touch desktop/src-tauri/resources/fonts/placeholder.txt desktop/src-tauri/resources/engine/placeholder.txt
+          touch "desktop/src-tauri/resources/editmamei-engine$ext" "desktop/src-tauri/resources/editmamei-render$ext"
+
+      - name: clippy with the probe
+        run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --features ipc-probe -- -D warnings
+
+      # custom-protocol: the app loads the built pages, as a release does, not the dev server.
+      - name: build with the probe
+        env:
+          TAURI_CONFIG: '{"identifier":"com.editmamei.desktop.ipcprobe","productName":"Editmamei Desktop ipcprobe"}'
+        run: cargo build --manifest-path desktop/src-tauri/Cargo.toml --features ipc-probe,tauri/custom-protocol
+
+      - name: run the check
+        timeout-minutes: 5
+        env:
+          EDITMAMEI_IPC_PROBE: ${{ runner.temp }}/panel-isolation.json
+          # Nothing leaves the runner: a loopback address nobody listens on.
+          EDITMAMEI_TELEMETRY_URL: http://127.0.0.1:9/
+        run: |
+          app=desktop/src-tauri/target/debug/editmamei-desktop
+          case "$RUNNER_OS" in
+            Linux) dbus-run-session -- xvfb-run -a "$app" || true ;;
+            *) "$app" || true ;;
+          esac
+          node desktop/scripts/check-ipc-probe.mjs "$EDITMAMEI_IPC_PROBE"
+
+      - name: upload the report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: panel-isolation-${{ matrix.name }}
+          path: ${{ runner.temp }}/panel-isolation.json
+          if-no-files-found: ignore
+          retention-days: 14
+
   # The render helper (desktop/render-helper): its own package, tested against fixture pages on each platform's own webview:
   # the capture's size, scale and transparency, measured boxes, refused requests (external URL, another origin, nothing
   # reaching the network), a hung page timing out, exit when stdin closes. On macOS and Linux it also saves the helper's PNGs and,

@@ -10,6 +10,8 @@ mod error;
 mod files;
 mod fonts;
 mod gate;
+#[cfg(feature = "ipc-probe")]
+mod ipc_probe;
 mod keystore;
 mod mindsets;
 mod providers;
@@ -48,7 +50,7 @@ fn main() {
         // SAFETY: nothing else is running yet, so no other thread can read the environment.
         unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // The frontend routes argv (e.g. `--setup`) from the event below.
             show_main(app);
@@ -68,9 +70,15 @@ fn main() {
             // The main window starts hidden (tauri.conf.json).
             show_main(app.handle());
             telemetry::start(app.handle());
+            #[cfg(feature = "ipc-probe")]
+            ipc_probe::start(app.handle());
             Ok(())
         })
-        .manage(updater::PendingUpdate::default())
+        .manage(updater::PendingUpdate::default());
+    // Test builds only: the panel-isolation check (ipc_probe.rs).
+    #[cfg(feature = "ipc-probe")]
+    let builder = builder.on_page_load(ipc_probe::on_page_load);
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             engine::engine_start,
             engine::engine_send,

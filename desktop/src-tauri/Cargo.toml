@@ -14,6 +14,10 @@ path = "src/main.rs"
 name = "editmamei-engine"
 path = "src/bin/editmamei-engine.rs"
 
+[features]
+# Tests only, never in a release: the panel-isolation check (src/ipc_probe.rs, run by the Desktop workflow).
+ipc-probe = []
+
 [build-dependencies]
 tauri-build = { version = "=2.8.0", features = [] }
 

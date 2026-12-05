@@ -479,6 +479,35 @@ pub async fn chats_delete_all(app: AppHandle) -> Result<(), AppError> {
     blocking(app, delete_all).await
 }
 
+// --- the panel-isolation check (feature `ipc-probe`, tests only) ------------------------------
+
+#[cfg(feature = "ipc-probe")]
+pub fn titles(app: &AppHandle) -> Vec<String> {
+    let Ok(root) = root_of(app) else {
+        return vec![];
+    };
+    let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    list(&root).into_iter().map(|m| m.title).collect()
+}
+
+/// The chats whose titles start with `prefix`, each with its messages; every one is deleted.
+#[cfg(feature = "ipc-probe")]
+pub fn take_titled(app: &AppHandle, prefix: &str) -> Vec<(String, Value)> {
+    let Ok(root) = root_of(app) else {
+        return vec![];
+    };
+    let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    list(&root)
+        .into_iter()
+        .filter(|m| m.title.starts_with(prefix))
+        .map(|m| {
+            let messages = load(&root, &m.id).unwrap_or(Value::Null);
+            let _ = delete(&root, &m.id);
+            (m.title, messages)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
