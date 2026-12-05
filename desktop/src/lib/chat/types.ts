@@ -88,7 +88,7 @@ export type ChatMsg =
       /** running while the engine works on it */
       pending?: boolean;
       /** Set when the call needed the user's yes; the loop does not run the tool until it is 'allowed'. */
-      approval?: { state: 'asking' | 'allowed' | 'denied'; destructive: boolean; everyTime?: boolean };
+      approval?: { state: 'asking' | 'allowed' | 'denied'; destructive: boolean; everyTime?: boolean; outside?: boolean };
       panel?: PanelRef;
       /** Set on a reopened saved chat: the panel is kept as data but never shown or run again. */
       panelClosed?: boolean;

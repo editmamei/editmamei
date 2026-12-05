@@ -147,6 +147,8 @@ export interface ApprovalNeed {
   destructive: boolean;
   /** Asked every time, no "allow for this chat": destructive, open-world or path-taking tools. */
   everyTime: boolean;
+  /** It reads a file outside the working folder and every folder allowed for this chat: asked in every mode. */
+  outside?: boolean;
 }
 
 /**
@@ -240,10 +242,79 @@ export function samePath(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-/** A folder that may be allowed: at least two levels below the drive or the root, so never a whole drive or C:/Users. */
-export function grantableFolder(folder: string): boolean {
-  const parts = folder.split(/[\\/]/).filter(Boolean);
-  return parts.length - (isWindowsPath(folder) ? 1 : 0) >= 2;
+/**
+ * A folder that may be allowed (or be the working folder): a full path at least two levels below the drive or the root,
+ * with no "." or ".." part, and never the person's home folder or a folder above it. So never a whole drive, C:/Users or
+ * the home folder itself.
+ */
+export function grantableFolder(folder: string, home: string | null = null): boolean {
+  if (!isWindowsPath(folder) && !folder.startsWith('/')) return false;
+  const all = folder.split(/[\\/]/);
+  if (all.some((part) => part === '..' || part === '.')) return false;
+  const parts = all.filter(Boolean);
+  if (parts.length - (isWindowsPath(folder) ? 1 : 0) < 2) return false;
+  return !home || !(samePath(folder, home) || insideFolder(home, folder));
+}
+
+/**
+ * Every tool that reads files by path, and the arguments holding the paths it reads. A read anywhere but the working
+ * folder, a folder allowed for this chat or the chat's own temporary folder asks the person, whichever approval mode is
+ * on. Writes (exports, saves) are not reads and are not listed.
+ */
+export const READ_ARGS: Record<string, readonly string[]> = {
+  ...Object.fromEntries(Object.entries(FOLDER_CALLS).map(([name, spec]) => [name, spec.reads])),
+  ps_develop_raw: ['file_path'],
+  ps_replace_sky: ['sky_file'],
+  ps_add_adjustment_layer: ['cl_lut_name'],
+  ps_apply_adjustment: ['cl_lut_name']
+};
+
+/** Arguments that take either a preset's own name (no folder in it, not a file the chat chose) or a file's path. */
+const NAME_OR_PATH = new Set(['cl_lut_name']);
+
+/**
+ * The paths a call reads: [] when the tool reads none or none was given, null when a read argument is not a path or a
+ * list or map of paths (so it cannot be checked, and asks).
+ */
+export function readPaths(name: string, args: Record<string, unknown>): string[] | null {
+  const names = READ_ARGS[name];
+  if (!names) return [];
+  const out: string[] = [];
+  const walk = (v: unknown, depth: number): boolean => {
+    if (typeof v === 'string') return out.push(v) > 0;
+    if (v === undefined || v === null) return true;
+    if (depth >= 1 || typeof v !== 'object') return false;
+    return Object.values(v).every((x) => walk(x, depth + 1));
+  };
+  return names.every((n) =>
+    NAME_OR_PATH.has(n) && typeof args[n] === 'string' && !/[\\/]/.test(args[n] as string) ? true : walk(args[n], 0)
+  )
+    ? out
+    : null;
+}
+
+/** The folder a path is in, as written (no trailing separator); null at a drive or the root. */
+export function parentFolder(path: string): string | null {
+  const t = path.replace(/[\\/]+$/, '');
+  const i = Math.max(t.lastIndexOf('/'), t.lastIndexOf('\\'));
+  if (i <= 0) return null;
+  const dir = t.slice(0, i);
+  return /^[A-Za-z]:$/.test(dir) ? null : dir;
+}
+
+/**
+ * The folder "Allow this folder for this chat" would allow for a call: a listing's own folder, or the one folder every
+ * file the call reads is in. Null when there is none or it may not be allowed (grantableFolder).
+ */
+export function folderToGrant(name: string, args: Record<string, unknown>, home: string | null): string | null {
+  let folder: string | null = null;
+  if (name === LIST_FOLDER_TOOL) folder = typeof args.path === 'string' ? args.path : null;
+  else {
+    const reads = readPaths(name, args) ?? [];
+    const parents = [...new Set(reads.map(parentFolder))];
+    folder = reads.length && parents.length === 1 ? parents[0] : null;
+  }
+  return folder && grantableFolder(folder, home) ? folder : null;
 }
 
 /** Tools that change every pixel of the photo: asked about on every call, never "allow for this chat". */

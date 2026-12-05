@@ -2,12 +2,13 @@
 // question when the turn stops. Pure, so it is unit tested; the chat store owns one.
 import {
   ASK_EVERY_TIME,
-  LIST_FOLDER_TOOL,
   approvalNeed,
   folderReadPaths,
+  folderToGrant,
   grantableFolder,
   insideFolder,
   isChatDenied,
+  readPaths,
   samePath,
   type ApprovalNeed
 } from './tools';
@@ -18,8 +19,18 @@ export type Answer = 'allow' | 'allow-chat' | 'allow-folder' | 'deny';
 /** The path with its links followed, or null when it is not there or not on this computer's own drives. */
 export type RealPath = (path: string) => Promise<string | null>;
 type ToolLike = Partial<Pick<ToolInfo, 'name' | 'annotations' | 'inputSchema'>>;
-/** 'all': nothing asks. 'risky': calls that can discard work, reach the web or name a file ask. */
+/** 'all': nothing asks but a read outside the allowed places. 'risky': calls that can discard work, reach the web or name a file ask. */
 export type ApprovalMode = 'all' | 'risky';
+
+/**
+ * The places a read needs no question for, as the person set them or the system names them (not resolved): the working
+ * folder from Settings ('' or null: none), the chat's temporary folder, and the home folder (never allowed itself).
+ */
+export interface Places {
+  work: string | null;
+  temp: string | null;
+  home: string | null;
+}
 
 export class ApprovalPolicy {
   /** Tool names the person allowed for the rest of this chat. */
@@ -29,6 +40,8 @@ export class ApprovalPolicy {
   private asked = new Map<string, { name: string; args: Record<string, unknown> }>();
   /** Folders the person allowed for this chat, as resolved paths. */
   private folders: string[] = [];
+  /** Files the person attached in this chat (resolved): each may be read, nothing beside or above it. */
+  private files: string[] = [];
   /** Settles when every folder grant made so far is in `folders`. */
   private granting: Promise<void> = Promise.resolve();
   /** Bumped by `clear`, so a grant still resolving from before it is dropped. */
@@ -39,7 +52,8 @@ export class ApprovalPolicy {
   constructor(
     private lookup: (name: string) => ToolLike | undefined,
     private mode: () => ApprovalMode = () => 'risky',
-    private realPath: RealPath = async () => null
+    private realPath: RealPath = async () => null,
+    private places: () => Promise<Places> = async () => ({ work: null, temp: null, home: null })
   ) {}
 
   /**
@@ -61,40 +75,80 @@ export class ApprovalPolicy {
    * ask as before.
    */
   async check(call: ToolCall): Promise<ApprovalNeed | null> {
+    if (isChatDenied(call.name)) return this.needs(call);
+    // Reads come first, in every mode: a file outside the allowed places is asked about, once per call.
+    const reads = readPaths(call.name, call.args);
+    if (reads === null || (reads.length && !(await this.allInside(reads)))) {
+      return { destructive: this.lookup(call.name)?.annotations?.destructiveHint === true, everyTime: true, outside: true };
+    }
     const need = this.needs(call);
-    if (!need || need.destructive || isChatDenied(call.name)) return need;
+    if (!need || need.destructive) return need;
     const narrowed = await this.folderNeed(call);
     if (narrowed === undefined) return need;
     if (narrowed) this.narrowed.add(call.id);
     return narrowed;
   }
 
-  /** The need left once the call's files are known to be inside allowed folders; undefined when they are not. */
-  private async folderNeed(call: ToolCall): Promise<ApprovalNeed | null | undefined> {
+  /** The folders a read needs no question for, resolved: the working folder, the temporary folder and those allowed. */
+  private async roots(): Promise<{ roots: string[]; home: string | null }> {
     await this.granting;
-    if (!this.folders.length) return undefined;
+    const p = await this.places().catch((): Places => ({ work: null, temp: null, home: null }));
+    const roots = [...this.folders];
+    for (const dir of [p.work, p.temp]) {
+      if (!dir) continue;
+      const real = await this.realPath(dir).catch(() => null);
+      // The temporary folder is the system's; the working folder must be one that could be allowed.
+      if (real && (dir === p.temp || (grantableFolder(dir, p.home) && grantableFolder(real, p.home)))) roots.push(real);
+    }
+    return { roots, home: p.home };
+  }
+
+  /** Whether every path, links followed, lies in an allowed place or is a file the person attached. */
+  private async allInside(paths: string[]): Promise<boolean> {
+    const { roots } = await this.roots();
+    for (const path of paths) {
+      const real = await this.realPath(path).catch(() => null);
+      if (!real || !(roots.some((f) => insideFolder(real, f)) || this.files.some((f) => samePath(real, f)))) return false;
+    }
+    return true;
+  }
+
+  /** Allows reading files the person attached to a message, for the rest of this chat (each file only). */
+  allowFiles(paths: readonly string[]): void {
+    const epoch = this.epoch;
+    this.granting = this.granting.then(async () => {
+      for (const path of paths) {
+        const real = await this.realPath(path).catch(() => null);
+        if (epoch === this.epoch && real && !this.files.some((f) => samePath(f, real))) this.files.push(real);
+      }
+    });
+  }
+
+  /** The need left once the call's files are known to be inside allowed places; undefined when they are not. */
+  private async folderNeed(call: ToolCall): Promise<ApprovalNeed | null | undefined> {
     const reads = folderReadPaths(call.name, call.args);
     if (!reads?.length) return undefined;
     const a = this.lookup(call.name)?.annotations;
     if (a?.destructiveHint === true || ASK_EVERY_TIME.has(call.name)) return undefined;
-    for (const p of reads) {
-      const real = await this.realPath(p).catch(() => null);
-      if (!real || !this.folders.some((f) => insideFolder(real, f))) return undefined;
-    }
+    if (!(await this.allInside(reads))) return undefined;
     if (a?.readOnlyHint === true || this.allowed.has(call.name)) return null;
     return { destructive: false, everyTime: false };
   }
 
   /**
-   * Adds the folder a list call named, once it resolves. Not added: a drive, a root or a folder like C:/Users, and a
-   * folder that is itself a link (it resolves somewhere other than the path the card showed).
+   * Adds the folder a call was asked about (a listing's folder, or the folder of the files it reads), once it resolves.
+   * Not added: a drive, a root, a folder like C:/Users, the home folder or one above it, and a folder that is itself a
+   * link (it resolves somewhere other than the path the card showed).
    */
-  private grantFolder(path: unknown): void {
-    if (typeof path !== 'string' || !grantableFolder(path)) return;
+  private grantFolder(name: string, args: Record<string, unknown>): void {
     const epoch = this.epoch;
     this.granting = this.granting.then(async () => {
+      const home = (await this.places().catch(() => null))?.home ?? null;
+      const path = folderToGrant(name, args, home);
+      if (!path) return;
       const real = await this.realPath(path).catch(() => null);
-      if (epoch === this.epoch && real && samePath(real, path) && grantableFolder(real) && !this.folders.includes(real)) this.folders.push(real);
+      if (epoch === this.epoch && real && samePath(real, path) && grantableFolder(real, home) && !this.folders.includes(real))
+        this.folders.push(real);
     });
   }
 
@@ -115,7 +169,8 @@ export class ApprovalPolicy {
 
   /**
    * The person's answer. "allow-chat" counts only where no ask-every-time rule applies (or a folder grant answered it)
-   * and the tool is not denied. "allow-folder" allows a folder listing and adds its folder for the rest of the chat.
+   * and the tool is not denied. "allow-folder" allows the call and adds its folder (a listing's folder, or the folder of
+   * the files it reads) for the rest of the chat.
    */
   decide(callId: string, name: string, answer: Answer): void {
     const resolve = this.pending.get(callId);
@@ -131,7 +186,7 @@ export class ApprovalPolicy {
       const need = approvalNeed(this.lookup(name), args);
       if ((need && !need.everyTime) || narrowed) this.allowed.add(name);
     }
-    if (answer === 'allow-folder' && name === LIST_FOLDER_TOOL) this.grantFolder(args?.path);
+    if (answer === 'allow-folder' && args) this.grantFolder(name, args);
     resolve(answer !== 'deny');
   }
 
@@ -143,10 +198,11 @@ export class ApprovalPolicy {
     this.narrowed.clear();
   }
 
-  /** Forgets every "allow for this chat" and every allowed folder, and answers every open question no. */
+  /** Forgets every "allow for this chat", every allowed folder and attached file, and answers every open question no. */
   clear(): void {
     this.allowed.clear();
     this.folders = [];
+    this.files = [];
     this.epoch++;
     this.granting = Promise.resolve();
     this.narrowed.clear();

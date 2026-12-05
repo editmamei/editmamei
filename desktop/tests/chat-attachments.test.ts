@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/path', () => ({
   tempDir: async () => 'C:\\Users\\someone\\AppData\\Local\\Temp\\',
-  downloadDir: async () => 'C:\\Users\\someone\\Downloads\\'
+  downloadDir: async () => 'C:\\Users\\someone\\Downloads\\',
+  homeDir: async () => 'C:\\Users\\someone\\'
 }));
 
 import { render } from 'svelte/server';

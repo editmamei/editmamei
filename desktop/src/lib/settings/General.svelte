@@ -10,7 +10,8 @@
   import { chat } from '../chat/chat.svelte';
   import { chatsDeleteAll, historyPrefs, setKeepHistory } from '../chat/history.svelte';
   import { aiSettings, isExportDir, saveAiSettings } from '../chat/settings.svelte';
-  import { chatExportDir } from '../chat/workdir';
+  import { grantableFolder } from '../chat/tools';
+  import { chatExportDir, userHome } from '../chat/workdir';
 
   let confirmDelete = $state(false);
   let historyMsg = $state('');
@@ -119,6 +120,32 @@
     aiSettings.exportDir = value.trim();
     saveAiSettings();
     exportMsg = value.trim() ? 'Saved. The chat saves new files there.' : 'Saved. The chat saves new files in Downloads.';
+  }
+
+  /** The working folder as typed; saved when it is empty (none) or a full path below the home folder, never home itself. */
+  let workDraft = $state(aiSettings.workFolder);
+  let workMsg = $state('');
+  let home = $state<string | null>(null);
+  const workValid = $derived(!workDraft.trim() || (isExportDir(workDraft) && grantableFolder(workDraft.trim(), home)));
+
+  onMount(() => {
+    void userHome().then((h) => (home = h));
+  });
+
+  function saveWorkFolder(value: string) {
+    workDraft = value;
+    const v = value.trim();
+    if (v && !isExportDir(v)) {
+      workMsg = 'Type a full folder path, like C:\\Users\\you\\Pictures\\Editing or /Users/you/Pictures/Editing.';
+      return;
+    }
+    if (v && !grantableFolder(v, home)) {
+      workMsg = 'Pick a folder inside your home folder, like Pictures or a project folder. Your whole home folder, a drive or a folder above them is too wide.';
+      return;
+    }
+    aiSettings.workFolder = v;
+    saveAiSettings();
+    workMsg = v ? 'Saved. New messages in the chat can read files in this folder without asking.' : 'Saved. Every file the chat reads now asks first.';
   }
 
   async function setEditor(value: string) {
@@ -270,4 +297,36 @@
     >
   </div>
   {#if exportMsg}<div class="mt-1 text-xs {exportValid ? 'text-brand-light' : 'text-terracotta-ink'}" data-testid="export-dir-message">{exportMsg}</div>{/if}
+</section>
+
+<section class="mt-6 rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="settings-work-folder">
+  <label for="work-folder" class="text-sm font-semibold">Working folder</label>
+  <div class="text-xs text-brand-light">
+    The chat can read files in this folder, and in the folders inside it, without asking. Reading a file anywhere else asks you
+    first, whichever approval setting you use. Leave it empty to be asked about every file.
+  </div>
+  <div class="mt-2 flex items-center gap-2">
+    <input
+      id="work-folder"
+      type="text"
+      spellcheck="false"
+      value={workDraft}
+      placeholder="None"
+      oninput={(e) => ((workDraft = e.currentTarget.value), (workMsg = ''))}
+      onchange={(e) => saveWorkFolder(e.currentTarget.value)}
+      data-testid="work-folder"
+      class="min-w-0 flex-1 rounded-lg border bg-white px-3 py-1.5 font-mono text-xs {workValid
+        ? 'border-prompt-border'
+        : 'border-terracotta-ink'}"
+    />
+    <button
+      type="button"
+      onclick={() => saveWorkFolder('')}
+      disabled={!aiSettings.workFolder && !workDraft}
+      data-testid="work-folder-clear"
+      class="shrink-0 rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage disabled:opacity-40"
+      >Clear</button
+    >
+  </div>
+  {#if workMsg}<div class="mt-1 text-xs {workValid ? 'text-brand-light' : 'text-terracotta-ink'}" data-testid="work-folder-message">{workMsg}</div>{/if}
 </section>

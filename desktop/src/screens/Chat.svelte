@@ -273,7 +273,7 @@
               : 'All: every tool.'}
             aria-pressed={chat.toolsMode === mode}
             disabled={chat.busy || (chat.usingEditmameiAi && mode === 'all')}
-            onclick={() => (chat.toolsOverride = mode)}
+            onclick={() => chat.setToolsMode(mode)}
             class="px-3 py-1.5 capitalize {chat.toolsMode === mode ? 'bg-brand text-accent' : 'bg-white hover:bg-sage'}"
           >
             {mode}
@@ -614,7 +614,7 @@
         : 'This conversation is not saved and is gone when you close the app.'} {chat.workMode === 'plan'
         ? 'Plan mode: looks and proposes only.'
         : aiSettings.approvals === 'all'
-          ? 'Edit mode: tools run without asking.'
+          ? 'Edit mode: tools run without asking (files outside your working folder ask).'
           : 'Edit mode: asks before tools that can discard work or use a file.'} Tools: {chat.toolsMode === 'focused'
         ? 'Focused (the core editing tools)'
         : 'All (every tool)'}.

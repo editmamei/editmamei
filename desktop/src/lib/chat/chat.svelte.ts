@@ -37,7 +37,7 @@ import {
 import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type TurnEnd } from './loop';
 import { HIDDEN_FOR_APP_PLANNING, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, planWithMindset, plannerOf } from './preplan';
-import { chatExportDir, chatWorkDir, exportDirLine, workDirLine } from './workdir';
+import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
 import { composeMessage, type Attachment } from './attachments';
 import { contextUsed, contextWindow, meterShare, meterText } from './context';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
@@ -50,6 +50,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { ApprovalPolicy, type Answer } from './approvals';
 import { nextQueued, type QueuedMessage } from './queue';
 import {
+  folderToGrant,
   isChatDenied,
   isLookOnly,
   selectTools,
@@ -72,7 +73,6 @@ class ChatStore {
   private nextQueuedId = 1;
   /** The queued message to send once the turn that "Send now" stopped has ended. */
   private steerTo: number | null = null;
-  toolsOverride = $state<ToolsMode | null>(null);
   /** Plan: the assistant only looks and proposes (read-only tools). Edit: every offered tool. */
   workMode = $state<WorkMode>('edit');
   ollamaModels = $state.raw<OllamaModelInfo[]>([]);
@@ -127,8 +127,17 @@ class ChatStore {
   private policy = new ApprovalPolicy(
     (name) => engine.tools.find((t) => t.name === name),
     () => aiSettings.approvals,
-    (path) => invoke<string>('real_path', { path }).catch(() => null)
+    (path) => invoke<string>('real_path', { path }).catch(() => null),
+    async () => ({ work: aiSettings.workFolder || null, temp: await chatWorkDir(), home: await userHome() })
   );
+
+  /** The person's home folder once known (for the approval card; the policy asks for it itself). */
+  home = $state<string | null>(null);
+
+  /** The folder "Allow this folder for this chat" would allow for a call, or null. */
+  folderToGrant(name: string, args: Record<string, unknown>): string | null {
+    return folderToGrant(name, args, this.home);
+  }
 
   /** A visible warning that does not stop the chat, or ''. */
   get warning(): string {
@@ -307,7 +316,6 @@ class ChatStore {
       aiSettings.ollamaModel = pickModel(c.model, aiSettings.ollamaModel, aiSettings.ollamaChosen);
     }
     saveAiSettings();
-    if (this.providerKey !== before) this.toolsOverride = null;
     await this.refresh();
   }
 
@@ -319,7 +327,14 @@ class ChatStore {
   /** Editmamei AI always gets the focused set; every other provider starts focused (Anthropic: all) and can switch. */
   get toolsMode(): ToolsMode {
     if (this.usingEditmameiAi) return 'focused';
-    return this.toolsOverride ?? (aiSettings.provider === 'anthropic' ? 'all' : 'focused');
+    return aiSettings.toolsModes[this.providerKey] ?? (aiSettings.provider === 'anthropic' ? 'all' : 'focused');
+  }
+
+  /** Chooses Focused or All for the provider the chat is set to; remembered for that provider. */
+  setToolsMode(mode: ToolsMode): void {
+    if (this.usingEditmameiAi) return;
+    aiSettings.toolsModes = { ...aiSettings.toolsModes, [this.providerKey]: mode };
+    saveAiSettings();
   }
 
   /** Why the chat cannot send yet, or '' when it can. */
@@ -355,6 +370,7 @@ class ChatStore {
 
   async refresh(): Promise<void> {
     const seq = ++this.refreshSeq;
+    void userHome().then((h) => (this.home = h));
     let keySet = false;
     try {
       keySet = await anthropicKeyIsSet();
@@ -602,7 +618,9 @@ class ChatStore {
 
 ${MINDSET_PROMPT}` : '') + (workDir ? `
 
-${workDirLine(workDir)}` : '') + (saveDir ? `
+${workDirLine(workDir)}` : '') + `
+
+${workFolderLine(aiSettings.workFolder)}` + (saveDir ? `
 
 ${exportDirLine(saveDir)}` : ''),
           thinkingModel: !hosted && this.thinking,
@@ -692,6 +710,8 @@ ${exportDirLine(saveDir)}` : ''),
     this.panelContext = null;
     if (ctx) this.messages.push({ role: 'user', text: ctx.text, images: ctx.images, fromPanel: true });
     if (attachments.length) {
+      // The person handed these files over: the model may read each one (only it) without asking again.
+      this.policy.allowFiles(attachments.flatMap((a) => (a.path && !a.pasted ? [a.path] : [])));
       const m = composeMessage(t, attachments, this.canSeeImages);
       this.messages.push({
         role: 'user',

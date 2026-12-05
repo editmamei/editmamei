@@ -479,7 +479,7 @@
         bind:group={aiSettings.approvals}
         onchange={() => saveAiSettings()}
       />
-      <span><span class="font-semibold">Run every tool without asking</span> (the default)</span>
+      <span><span class="font-semibold">Run every tool without asking</span> (the default), except reading a file outside your working folder</span>
     </label>
     <label class="flex items-start gap-2">
       <input
@@ -499,6 +499,7 @@
     </label>
   </fieldset>
   <p class="mt-3 text-xs text-brand-light">
-    Scripts, recorded actions and batches are never available to the chat, whichever you choose.
+    Scripts, recorded actions and batches are never available to the chat, whichever you choose. Reading a file outside the
+    working folder (Settings &rarr; General) always asks.
   </p>
 </section>

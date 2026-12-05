@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { ApprovalPolicy } from '../src/lib/chat/approvals';
-import { folderReadPaths, grantableFolder, insideFolder, samePath } from '../src/lib/chat/tools';
+import { ApprovalPolicy, type Places } from '../src/lib/chat/approvals';
+import {
+  folderReadPaths,
+  folderToGrant,
+  grantableFolder,
+  insideFolder,
+  parentFolder,
+  readPaths,
+  samePath
+} from '../src/lib/chat/tools';
 
 const schema = (...names: string[]) => ({ type: 'object', properties: Object.fromEntries(names.map((n) => [n, { type: 'string' }])) });
 const tools: Record<string, unknown> = {
@@ -17,13 +25,17 @@ function fs(links: Record<string, string> = {}, missing: string[] = []) {
   return async (p: string) => (missing.includes(p) ? null : (links[p] ?? p));
 }
 const policy = (realPath = fs()) => new ApprovalPolicy((n) => tools[n] as never, () => 'risky', realPath);
+const placed = (places: Partial<Places>, mode: 'all' | 'risky' = 'all', realPath = fs()) =>
+  new ApprovalPolicy((n) => tools[n] as never, () => mode, realPath, async () => ({ work: null, temp: null, home: null, ...places }));
+/** A read outside every allowed place: asked each time, whatever the mode. */
+const outside = { destructive: false, everyTime: true, outside: true };
 let n = 0;
 const call = (name: string, args: Record<string, unknown>) => ({ id: `${name}-${++n}`, name, args });
 const live = () => new AbortController().signal;
 
 async function grant(p: ApprovalPolicy, path: string) {
   const c = call('list_folder', { path });
-  expect(await p.check(c)).toEqual({ destructive: false, everyTime: true });
+  expect(await p.check(c)).toEqual(outside);
   const answer = p.ask(c, live());
   p.decide(c.id, c.name, 'allow-folder');
   expect(await answer).toBe(true);
@@ -52,7 +64,7 @@ describe('folder grant', () => {
     expect(await answer).toBe(true);
     expect(await p.check(call('ps_make_video', { op: 'preview', files: { logo: '/Users/me/Brand/x.png' } }))).toBeNull();
     // Still asked every time: a file outside the folder, and a render's output path.
-    expect(await p.check(call('ps_make_video', { op: 'preview', files: { logo: '/Users/me/Other/x.png' } }))).toEqual({ destructive: false, everyTime: true });
+    expect(await p.check(call('ps_make_video', { op: 'preview', files: { logo: '/Users/me/Other/x.png' } }))).toEqual(outside);
     expect(
       await p.check(call('ps_make_video', { op: 'render', files: { logo: '/Users/me/Brand/x.png' }, output_path: '/Users/me/Brand/out.mp4' }))
     ).toEqual({ destructive: false, everyTime: true });
@@ -64,14 +76,14 @@ describe('folder grant', () => {
     await grant(p, '/Users/me/Brand');
     const asks = { destructive: false, everyTime: true };
     expect(await p.check(call('ps_export', { output_path: '/Users/me/Brand/out.png' }))).toEqual(asks);
-    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Brandnew/a.png' }))).toEqual(asks);
-    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Brand/.secret/a.png' }))).toEqual(asks);
-    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Brand/shortcut/key.png' }))).toEqual(asks);
-    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Brand/gone.png' }))).toEqual(asks);
+    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Brandnew/a.png' }))).toEqual(outside);
+    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Brand/.secret/a.png' }))).toEqual(outside);
+    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Brand/shortcut/key.png' }))).toEqual(outside);
+    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Brand/gone.png' }))).toEqual(outside);
     // One file outside the folder is enough to ask.
     expect(
       await p.check(call('ps_make_video', { op: 'preview', files: { a: '/Users/me/Brand/a.png', b: '/Users/me/Desktop/b.png' } }))
-    ).toEqual(asks);
+    ).toEqual(outside);
     expect(await p.check(call('ps_delete_layer', {}))).toEqual({ destructive: true, everyTime: true });
   });
 
@@ -116,7 +128,7 @@ describe('folder grant', () => {
     await grant(linked, '/Users/me/Brand');
     await grant(linked, '/tmp/assets');
     expect(await linked.check(call('list_folder', { path: '/Users/me/Brand' }))).not.toBeNull();
-    expect(await linked.check(call('ps_open_document', { file_path: '/Users/me/photo.png' }))).toEqual({ destructive: false, everyTime: true });
+    expect(await linked.check(call('ps_open_document', { file_path: '/Users/me/photo.png' }))).toEqual(outside);
     expect(await linked.check(call('list_folder', { path: '/tmp/assets' }))).not.toBeNull();
   });
 
@@ -125,7 +137,7 @@ describe('folder grant', () => {
     await grant(p, '/Users/me/Brand');
     const asks = { destructive: false, everyTime: true };
     const deep = { op: 'preview', files: { a: '/Users/me/Brand/a.png', b: { src: '/Users/me/Documents/tax.pdf' } } };
-    expect(await p.check(call('ps_make_video', deep))).toEqual(asks);
+    expect(await p.check(call('ps_make_video', deep))).toEqual(outside);
     const extra = { op: 'preview', files: { a: '/Users/me/Brand/a.png' }, audio: '/Users/me/Other/x.mp3' };
     expect(await p.check(call('ps_make_video', extra))).toEqual(asks);
   });
@@ -134,22 +146,101 @@ describe('folder grant', () => {
     const p = policy(fs({ 'c:/work/brand/logo.png': 'C:\\Work\\Brand\\logo.png', 'C:/Work/Brand': 'C:\\Work\\Brand' }));
     await grant(p, 'C:/Work/Brand');
     expect(await p.check(call('ps_open_document', { file_path: 'c:/work/brand/logo.png' }))).toEqual({ destructive: false, everyTime: false });
-    expect(await p.check(call('ps_open_document', { file_path: 'C:\\Other\\logo.png' }))).toEqual({ destructive: false, everyTime: true });
+    expect(await p.check(call('ps_open_document', { file_path: 'C:\\Other\\logo.png' }))).toEqual(outside);
   });
 
   it('an answer is judged on the call that was asked about, not the name passed back', async () => {
     const p = policy();
-    // A call carrying a grantable `path`, so only the stored name stands between it and a grant.
-    const c = call('ps_open_document', { file_path: '/Users/me/Brand/a.png', path: '/Users/me/Brand' });
+    // A call carrying a grantable `path` too: the card's name would grant that one, the stored name grants the file's folder.
+    const c = call('ps_open_document', { file_path: '/Users/me/Brand/a.png', path: '/Users/me/Other' });
     const answer = p.ask(c, live());
     p.decide(c.id, 'list_folder', 'allow-folder');
     expect(await answer).toBe(true);
-    expect(await p.check(call('list_folder', { path: '/Users/me/Brand' }))).not.toBeNull();
+    expect(await p.check(call('list_folder', { path: '/Users/me/Other' }))).toEqual(outside);
+    expect(await p.check(call('list_folder', { path: '/Users/me/Brand' }))).toBeNull();
   });
 
-  it('"allow all" mode asks nothing, as before', async () => {
-    const p = new ApprovalPolicy((n) => tools[n] as never, () => 'all', fs());
-    expect(await p.check(call('ps_open_document', { file_path: '/anywhere/a.png' }))).toBeNull();
+  it('"allow for this folder" on a file grants the folder it is in', async () => {
+    const p = policy();
+    const c = call('ps_open_document', { file_path: '/Users/me/Shoot/a.png' });
+    expect(await p.check(c)).toEqual(outside);
+    const answer = p.ask(c, live());
+    p.decide(c.id, c.name, 'allow-folder');
+    expect(await answer).toBe(true);
+    expect(await p.check(call('list_folder', { path: '/Users/me/Shoot' }))).toBeNull();
+    expect(await p.check(call('list_folder', { path: '/Users/me' }))).toEqual(outside);
+  });
+});
+
+describe('working folder', () => {
+  const places = { work: '/Users/me/Work', temp: '/tmp/me', home: '/Users/me' };
+
+  it('"allow all" mode runs reads inside the working folder and the temp folder, and asks about any other', async () => {
+    const p = placed(places);
+    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Work/a.png' }))).toBeNull();
+    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Work/sub/deep/a.png' }))).toBeNull();
+    expect(await p.check(call('list_folder', { path: '/Users/me/Work' }))).toBeNull();
+    expect(await p.check(call('ps_place_image', { file_path: '/tmp/me/editmamei-a.png' }))).toBeNull();
+    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Documents/tax.png' }))).toEqual(outside);
+    expect(await p.check(call('list_folder', { path: '/Users/me' }))).toEqual(outside);
+    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Work/.ssh/id' }))).toEqual(outside);
+    // Calls that read nothing still run without asking in this mode.
+    expect(await p.check(call('ps_export', { output_path: '/Users/me/Desktop/o.png' }))).toBeNull();
+    expect(await p.check(call('ps_delete_layer', {}))).toBeNull();
+  });
+
+  it('a read argument that is not a path or a map of paths asks', async () => {
+    const p = placed(places);
+    expect(await p.check(call('ps_open_document', { file_path: ['/Users/me/Work/a.png'] }))).toBeNull();
+    expect(await p.check(call('ps_open_document', { file_path: 42 }))).toEqual(outside);
+  });
+
+  it('a working folder that is the home folder, above it, a root, or a link elsewhere counts for nothing', async () => {
+    for (const work of ['/Users/me', '/Users', '/', 'relative/dir']) {
+      const p = placed({ ...places, work });
+      expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Work/a.png' }))).toEqual(outside);
+    }
+    const linked = placed(places, 'all', fs({ '/Users/me/Work': '/Users/me' }));
+    expect(await linked.check(call('ps_open_document', { file_path: '/Users/me/a.png' }))).toEqual(outside);
+  });
+
+  it('no working folder: every read asks, and a granted folder still counts', async () => {
+    const p = placed({ home: '/Users/me' });
+    const c = call('list_folder', { path: '/Users/me/Shoot' });
+    expect(await p.check(c)).toEqual(outside);
+    const answer = p.ask(c, live());
+    p.decide(c.id, c.name, 'allow-folder');
+    await answer;
+    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Shoot/a.png' }))).toBeNull();
+  });
+
+  it('an attached file may be read, but nothing beside or above it, until the chat is cleared', async () => {
+    const p = placed({ home: '/Users/me' });
+    p.allowFiles(['/Users/me/Desktop/shoot.psd']);
+    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Desktop/shoot.psd' }))).toBeNull();
+    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Desktop/other.psd' }))).toEqual(outside);
+    expect(await p.check(call('list_folder', { path: '/Users/me/Desktop' }))).toEqual(outside);
+    p.clear();
+    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Desktop/shoot.psd' }))).toEqual(outside);
+  });
+
+  it('the home folder itself is never granted', async () => {
+    const p = placed({ home: '/Users/me' });
+    const c = call('list_folder', { path: '/Users/me' });
+    const answer = p.ask(c, live());
+    p.decide(c.id, c.name, 'allow-folder');
+    await answer;
+    expect(await p.check(call('list_folder', { path: '/Users/me' }))).toEqual(outside);
+  });
+
+  it('a destructive read outside still says it can discard work', async () => {
+    const p = new ApprovalPolicy(
+      () => ({ name: 'ps_place_image', annotations: { destructiveHint: true } }) as never,
+      () => 'all',
+      fs(),
+      async () => places
+    );
+    expect(await p.check(call('ps_place_image', { file_path: '/Users/me/Other/a.png' }))).toEqual({ ...outside, destructive: true });
   });
 });
 
@@ -182,8 +273,41 @@ describe('folder helpers', () => {
     expect(samePath('/tmp/a', '/private/tmp/a')).toBe(false);
   });
 
-  it('grantableFolder needs two levels below the root', () => {
-    expect(['/', '/Users', 'C:\\', 'C:\\Users', 'D:/'].map(grantableFolder)).toEqual([false, false, false, false, false]);
-    expect(['/Users/me', 'C:\\Users\\me', '/Volumes/Work/Brand'].map(grantableFolder)).toEqual([true, true, true]);
+  it('grantableFolder needs two levels below the root, a full path with no dot parts, and never home or above', () => {
+    const g = (f: string, home: string | null = null) => grantableFolder(f, home);
+    expect(['/', '/Users', 'C:\\', 'C:\\Users', 'D:/'].map((f) => g(f))).toEqual([false, false, false, false, false]);
+    expect(['/Users/me', 'C:\\Users\\me', '/Volumes/Work/Brand'].map((f) => g(f))).toEqual([true, true, true]);
+    expect(['relative/dir/x', '/Users/me/../other', '/Users/./me/x'].map((f) => g(f))).toEqual([false, false, false]);
+    expect(g('/Users/me', '/Users/me')).toBe(false);
+    expect(g('/Users/me/', '/Users/me')).toBe(false);
+    expect(g('C:\\users\\ME', 'C:\\Users\\me')).toBe(false);
+    expect(g('/Users/me/Pictures', '/Users/me')).toBe(true);
+    expect(g('/home/team', '/home/team/me')).toBe(false);
+  });
+
+  it('readPaths lists every path a reading tool reads, and nothing for other tools', () => {
+    expect(readPaths('ps_export', { output_path: '/x/o.png' })).toEqual([]);
+    expect(readPaths('ps_open_document', { file_path: '/x/a.png', suppress_dialogs: true })).toEqual(['/x/a.png']);
+    expect(readPaths('ps_develop_raw', { file_path: '/x/a.cr3' })).toEqual(['/x/a.cr3']);
+    expect(readPaths('ps_replace_sky', { sky_file: '/x/sky.jpg' })).toEqual(['/x/sky.jpg']);
+    expect(readPaths('ps_make_video', { files: { a: '/x/a.png' }, output_path: '/y/o.mp4' })).toEqual(['/x/a.png']);
+    expect(readPaths('ps_make_video', { files: { a: { b: '/x/a.png' } } })).toBeNull();
+    // A preset's own name is not a file the chat chose; a path is.
+    expect(readPaths('ps_add_adjustment_layer', { type: 'color_lookup', cl_lut_name: 'Moonlight.3DL' })).toEqual([]);
+    expect(readPaths('ps_apply_adjustment', { cl_lut_name: 'C:\\LUTs\\film.cube' })).toEqual(['C:\\LUTs\\film.cube']);
+  });
+
+  it('parentFolder and folderToGrant', () => {
+    expect(parentFolder('/Users/me/a.png')).toBe('/Users/me');
+    expect(parentFolder('C:\\Work\\a.png')).toBe('C:\\Work');
+    expect(parentFolder('C:\\a.png')).toBeNull();
+    expect(parentFolder('/a.png')).toBeNull();
+    expect(folderToGrant('list_folder', { path: '/Users/me/Shoot' }, '/Users/me')).toBe('/Users/me/Shoot');
+    expect(folderToGrant('list_folder', { path: '/Users/me' }, '/Users/me')).toBeNull();
+    expect(folderToGrant('ps_open_document', { file_path: '/Users/me/Shoot/a.png' }, '/Users/me')).toBe('/Users/me/Shoot');
+    expect(folderToGrant('ps_open_document', { file_path: '/Users/me/a.png' }, '/Users/me')).toBeNull();
+    expect(folderToGrant('ps_make_video', { files: { a: '/Users/me/A/a.png', b: '/Users/me/B/b.png' } }, null)).toBeNull();
+    expect(folderToGrant('ps_make_video', { files: { a: '/Users/me/A/a.png', b: '/Users/me/A/b.png' } }, null)).toBe('/Users/me/A');
+    expect(folderToGrant('ps_export', { output_path: '/Users/me/A/o.png' }, null)).toBeNull();
   });
 });

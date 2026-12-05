@@ -1,7 +1,7 @@
 // Where the chat's model may write temporary files (for example a photo exported to place it in a layout). Without one
 // named, models guessed: "/tmp" (missing on Windows), then C:\Users\Public, which every account on the computer can
 // read (12-03 test). The user's own temp folder exists on every platform and belongs to their account alone.
-import { downloadDir, tempDir } from '@tauri-apps/api/path';
+import { downloadDir, homeDir, tempDir } from '@tauri-apps/api/path';
 
 let cached: Promise<string | null> | undefined;
 
@@ -13,9 +13,32 @@ export function chatWorkDir(resolve: () => Promise<string> = tempDir): Promise<s
   return cached;
 }
 
-/** For tests: forget the cached folder. */
+let cachedHome: Promise<string | null> | undefined;
+
+/** The person's home folder, without a trailing separator; null when the system can't say. Asked once per app run. */
+export function userHome(resolve: () => Promise<string> = homeDir): Promise<string | null> {
+  cachedHome ??= resolve()
+    .then((d) => d.replace(/[\\/]+$/, '') || null)
+    .catch(() => null);
+  return cachedHome;
+}
+
+/** For tests: forget the cached folders. */
 export function resetChatWorkDir(): void {
   cached = undefined;
+  cachedHome = undefined;
+}
+
+/** The system prompt's rule for reading the person's files. */
+export function workFolderLine(dir: string): string {
+  const where = dir.trim()
+    ? `the working folder ${dir.trim()} and the folders inside it`
+    : 'no working folder (none is set in Settings)';
+  return (
+    `Reading files: you can read files in ${where}, and in folders the user allows for this chat, without asking. ` +
+    'Reading a file anywhere else asks the user first, so ask them which folder to use when you need their files and ' +
+    'they have not said. Only ever read down into a folder you were given, never the folders above it.'
+  );
 }
 
 /** The system prompt's rule for temporary files. */

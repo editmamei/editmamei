@@ -32,6 +32,10 @@ export interface AiSettings {
   editmameiAiLightTools: boolean;
   /** Where the chat saves the files the person asks for; '' is the Downloads folder. */
   exportDir: string;
+  /** The folder the chat may read anything inside without asking; '' is none. Never the home folder or above it. */
+  workFolder: string;
+  /** Focused or All, per provider card (`ollama`, `anthropic`, `saved:<id>`), once the person chose one. */
+  toolsModes: Record<string, 'focused' | 'all'>;
 }
 
 export const DEFAULT_SETTINGS: Readonly<AiSettings> = {
@@ -48,7 +52,9 @@ export const DEFAULT_SETTINGS: Readonly<AiSettings> = {
   anthropicChosen: [DEFAULT_ANTHROPIC_MODEL],
   approvals: 'all',
   editmameiAiLightTools: true,
-  exportDir: ''
+  exportDir: '',
+  workFolder: '',
+  toolsModes: {}
 };
 
 const KEY = 'editmamei.ai.settings.v1';
@@ -57,7 +63,8 @@ const KEY = 'editmamei.ai.settings.v1';
 const defaults = (): AiSettings => ({
   ...DEFAULT_SETTINGS,
   ollamaChosen: [...DEFAULT_SETTINGS.ollamaChosen],
-  anthropicChosen: [...DEFAULT_SETTINGS.anthropicChosen]
+  anthropicChosen: [...DEFAULT_SETTINGS.anthropicChosen],
+  toolsModes: {}
 });
 
 /** An export folder the chat can be told: empty (Downloads), or a full path on one line. */
@@ -84,6 +91,16 @@ function modelList(v: unknown): string[] | null {
   return out.slice(0, MAX_CHOSEN);
 }
 
+/** A stored Focused/All choice per provider: only known provider keys and the two modes, at most 50. */
+function toolsModeMap(v: unknown): Record<string, 'focused' | 'all'> {
+  const out: Record<string, 'focused' | 'all'> = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [k, m] of Object.entries(v).slice(0, 50)) {
+    if ((m === 'focused' || m === 'all') && /^(ollama|anthropic|saved:[0-9a-fA-F]{16})$/.test(k)) out[k] = m;
+  }
+  return out;
+}
+
 /** Reads stored settings, keeping only values of the right type. */
 export function parseSettings(raw: string | null): AiSettings {
   const out = defaults();
@@ -108,6 +125,8 @@ export function parseSettings(raw: string | null): AiSettings {
     if (v.approvals === 'all' || v.approvals === 'risky') out.approvals = v.approvals;
     if (typeof v.editmameiAiLightTools === 'boolean') out.editmameiAiLightTools = v.editmameiAiLightTools;
     if (typeof v.exportDir === 'string' && isExportDir(v.exportDir)) out.exportDir = v.exportDir.trim();
+    if (typeof v.workFolder === 'string' && isExportDir(v.workFolder)) out.workFolder = v.workFolder.trim();
+    out.toolsModes = toolsModeMap(v.toolsModes);
   } catch {
     // keep the defaults
   }
