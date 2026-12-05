@@ -119,7 +119,39 @@ describe('install fork', () => {
     settingsDir: home,
     desktopFeedConfigured: true,
     desktopPlatformSupported: true,
+    desktopScreenAvailable: true,
     ...onlyDesktopClient,
+  });
+
+  it('a Linux session with no screen (SSH) skips the question and registers the engine; --desktop still works', async () => {
+    const prompt = vi.fn(async (d: 'desktop' | 'engine') => d);
+    const installDesktop = vi.fn(async () => undefined);
+    await runInstall({
+      ...base(),
+      interactive: true,
+      desktopScreenAvailable: false,
+      prompt,
+      installDesktop,
+    });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(installDesktop).not.toHaveBeenCalled();
+    expect(out).toContain('needs a screen');
+    expect(JSON.parse(readFileSync(cfg, 'utf8')).mcpServers.editmamei.command).toBe('npx');
+    expect(loadSettings({ dir: home }).settings.install?.choice).toBeUndefined();
+
+    // No terminal and no screen: no note offering an app that could not open here.
+    out = '';
+    await runInstall({ ...base(), interactive: false, desktopScreenAvailable: false });
+    expect(out).not.toContain('--desktop');
+
+    await runInstall({
+      ...base(),
+      interactive: true,
+      desktopScreenAvailable: false,
+      desktop: true,
+      installDesktop,
+    });
+    expect(installDesktop).toHaveBeenCalledOnce();
   });
 
   it('no TTY, no flag and no real feed yet: engine only and no mention of Desktop', async () => {

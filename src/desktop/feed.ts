@@ -24,6 +24,17 @@ export function desktopFeedConfigured(
   return isSecureEndpoint(resolveDesktopFeedUrl(env));
 }
 
+/**
+ * Whether the app could open a window here. False on Linux with neither DISPLAY nor WAYLAND_DISPLAY (an SSH session,
+ * a server), where installing a desktop app would leave the AI apps with nothing to run.
+ */
+export function desktopHasScreen(
+  env: Record<string, string | undefined> = process.env,
+  platform: typeof process.platform = process.platform
+): boolean {
+  return platform !== 'linux' || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY);
+}
+
 /** The `ID` and `ID_LIKE` words of an os-release file, lower-case. */
 function osReleaseIds(text: string): string[] {
   const ids: string[] = [];

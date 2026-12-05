@@ -225,15 +225,22 @@ function runInTerminal(argv: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(argv[0]!, argv.slice(1), { stdio: 'inherit' });
     child.on('error', reject);
-    child.on('exit', (code) =>
-      code === 0 ? resolve() : reject(new Error(`${argv[0]} exited with code ${code}`))
+    child.on('exit', (code, signal) =>
+      code === 0
+        ? resolve()
+        : reject(
+            new Error(
+              signal ? `${argv[0]} was stopped (${signal})` : `${argv[0]} exited with code ${code}`
+            )
+          )
     );
   });
 }
 
 function extractWithTar(archive: string, destDir: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    execFile('/usr/bin/tar', ['-xzf', archive, '-C', destDir], { timeout: 120_000 }, (err) =>
+    // bsdtar refuses `..`, absolute paths and writes through symlinks by default; -o keeps the files owned by this user.
+    execFile('/usr/bin/tar', ['-xozf', archive, '-C', destDir], { timeout: 120_000 }, (err) =>
       err ? reject(new Error(`could not unpack the app: ${err.message}`)) : resolve()
     );
   });
@@ -258,6 +265,8 @@ export interface InstallDesktopOptions {
   extractArchive?: (archive: string, destDir: string) => Promise<void>;
   /** The folders a macOS app may be installed into, in order of preference (tests). */
   applicationsDirs?: string[];
+  /** Renames a path (macOS app swap; tests inject failures). */
+  renamePath?: (from: string, to: string) => void;
   /** Runs the package manager's command with the terminal attached (Linux; tests stub it). */
   runCommand?: (argv: string[]) => Promise<void>;
   /** Whether a file exists, for finding sudo and the package manager (Linux; tests stub it). */
@@ -354,11 +363,14 @@ function chooseApplicationsDir(dirs: string[]): string {
 async function installMacApp(
   archive: string,
   dirs: string[],
-  extract: (archive: string, destDir: string) => Promise<void>
+  extract: (archive: string, destDir: string) => Promise<void>,
+  rename: (from: string, to: string) => void = renameSync
 ): Promise<string> {
   const targetDir = chooseApplicationsDir(dirs);
   // Unpacked beside the destination so the final move stays on one volume.
   const work = mkdtempSync(join(targetDir, '.editmamei-desktop-'));
+  // Set when the old app could not be put back: it is then only inside `work`, which must not be deleted.
+  let keepWork = false;
   try {
     await extract(archive, work);
     const entries = readdirSync(work);
@@ -372,17 +384,27 @@ async function installMacApp(
     const target = join(targetDir, MAC_APP_NAME);
     const aside = join(work, 'previous.app');
     const hadOld = existsSync(target);
-    if (hadOld) renameSync(target, aside);
+    if (hadOld) rename(target, aside);
     try {
-      renameSync(fresh, target);
+      rename(fresh, target);
     } catch (err) {
-      if (hadOld) renameSync(aside, target);
+      if (hadOld) {
+        try {
+          rename(aside, target);
+        } catch {
+          keepWork = true;
+          throw new Error(
+            `could not put the new app in place (${err instanceof Error ? err.message : String(err)}), ` +
+              `nor put the old one back; your previous copy is at ${aside}`
+          );
+        }
+      }
       throw err;
     }
     // The old copy goes with `work` once the new one is in.
     return target;
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    if (!keepWork) rmSync(work, { recursive: true, force: true });
   }
 }
 
@@ -455,12 +477,17 @@ export async function installDesktop(
   }
 
   const isRoot = opts.isRoot ?? (typeof process.getuid === 'function' && process.getuid() === 0);
-  if ((kind === 'deb' || kind === 'rpm') && !interactive && !isRoot) {
-    // sudo needs a password typed at a terminal.
-    const manager = kind === 'deb' ? 'apt' : 'dnf';
+  if (kind === 'mac' && isRoot) {
+    // Under sudo the app would land owned by root and set up root's AI apps, not the user's.
     throw new Error(
-      `Installing Editmamei Desktop needs sudo, and this is not a terminal. Run \`npx -y editmamei install --desktop\` in a terminal, ` +
-        `or download ${entry.url} and run \`sudo ${manager} install ./${fileName}\`. All builds: ${DESKTOP_DOWNLOADS_PAGE}`
+      'Install Editmamei Desktop as yourself, not with sudo: run `npx -y editmamei install --desktop` without sudo'
+    );
+  }
+  if ((kind === 'deb' || kind === 'rpm') && !interactive && !isRoot) {
+    // sudo needs a password typed at a terminal. Nothing from the (unsigned) feed goes into this message.
+    throw new Error(
+      `Installing Editmamei Desktop needs sudo, and this is not a terminal. Run \`npx -y editmamei install --desktop\` ` +
+        `in a terminal, or get the package for your system from ${DESKTOP_DOWNLOADS_PAGE}`
     );
   }
 
@@ -492,7 +519,8 @@ export async function installDesktop(
       const app = await installMacApp(
         staged.file,
         opts.applicationsDirs ?? macApplicationsDirs(env),
-        opts.extractArchive ?? extractWithTar
+        opts.extractArchive ?? extractWithTar,
+        opts.renamePath
       );
       appPath = join(app, MAC_APP_EXE_PATH);
     } else {
@@ -512,12 +540,12 @@ export async function installDesktop(
   }
 
   const noScreen = !env.DISPLAY && !env.WAYLAND_DISPLAY;
-  if (opts.launchApp) {
-    opts.launchApp(appPath ?? '', ['--setup']);
-  } else if ((kind === 'deb' || kind === 'rpm') && noScreen) {
-    out(`Installed. Open Editmamei Desktop from your app menu to finish setup.
-`);
+  if ((kind === 'deb' || kind === 'rpm') && (noScreen || isRoot)) {
+    // Never start the app as root: its setup would write root's files and root's AI apps.
+    out(`Installed. Open Editmamei Desktop from your app menu, as yourself, to finish setup.\n`);
     return { version: entry.version, launcherPath };
+  } else if (opts.launchApp) {
+    opts.launchApp(appPath ?? '', ['--setup']);
   } else if (appPath !== null && existsSync(appPath)) {
     startApp(appPath, ['--setup']);
   } else {

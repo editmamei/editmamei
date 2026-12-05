@@ -26,7 +26,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { Logger } from '../utils/logger.js';
 import { loadSettings, saveSettings, type InstallChoice } from '../core/settings.js';
-import { desktopFeedConfigured, desktopPlatformKey } from '../desktop/feed.js';
+import { desktopFeedConfigured, desktopHasScreen, desktopPlatformKey } from '../desktop/feed.js';
 import { isDesktopInstalled } from '../desktop/state.js';
 import { statusClaudeDesktop } from './clients/claude-desktop.js';
 import { statusCursor } from './clients/cursor.js';
@@ -86,6 +86,8 @@ export interface InstallOptions {
   desktopFeedConfigured?: boolean;
   /** Whether a Desktop build exists for this machine. Test seam; defaults to the platform check. */
   desktopPlatformSupported?: boolean;
+  /** Whether the app could open a window here (false on Linux without a display). Test seam. */
+  desktopScreenAvailable?: boolean;
   /** Whether stdin/stdout are a terminal. Test seam; defaults to the real TTY state. */
   interactive?: boolean;
   /** Asks the install question. Test seam; defaults to a readline prompt. */
@@ -226,8 +228,9 @@ async function resolveRoute(
   const feedReady =
     (opts.desktopFeedConfigured ?? desktopFeedConfigured()) &&
     (opts.desktopPlatformSupported ?? desktopPlatformKey() !== null);
+  const hasScreen = opts.desktopScreenAvailable ?? desktopHasScreen();
   if (!interactive) {
-    if (feedReady) {
+    if (feedReady && hasScreen) {
       out(
         `Editmamei Desktop is also available. To install it, the user can run ` +
           `\`npx -y editmamei install --desktop\` in a terminal (or --engine-only to skip this note).\n\n`
@@ -242,16 +245,21 @@ async function resolveRoute(
 
   const saved = loadSettings({ dir: opts.settingsDir }).settings.install?.choice;
   if (saved === 'engine') return 'engine';
-  if (saved === 'desktop') {
-    if (isDesktopInstalled()) {
-      out(
-        `Editmamei Desktop is installed and manages this setup. Open it to change which apps use ` +
-          `Editmamei (or run with --engine-only to register the engine directly).\n`
-      );
-      return 'handled';
-    }
-    return 'desktop';
+  if (saved === 'desktop' && isDesktopInstalled()) {
+    out(
+      `Editmamei Desktop is installed and manages this setup. Open it to change which apps use ` +
+        `Editmamei (or run with --engine-only to register the engine directly).\n`
+    );
+    return 'handled';
   }
+  if (!hasScreen) {
+    out(
+      `Editmamei Desktop needs a screen, and this session has none (no DISPLAY or WAYLAND_DISPLAY); ` +
+        `registering the engine. To install the app anyway, run with --desktop.\n\n`
+    );
+    return 'engine';
+  }
+  if (saved === 'desktop') return 'desktop';
 
   const defaultChoice: InstallChoice = (await hasExistingEngineInstall(opts))
     ? 'engine'
