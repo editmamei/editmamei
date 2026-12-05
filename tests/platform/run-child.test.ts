@@ -81,6 +81,28 @@ describe('runChildWithTimeout', () => {
     expect(stub.killSpy).not.toHaveBeenCalled();
   });
 
+  it('keeps a UTF-8 character whole when its bytes arrive in two chunks', async () => {
+    // The Windows core binary writes raw UTF-8; a pipe may split a character anywhere.
+    const stub = makeStubChild();
+    __setChildOpsForTests({ spawn: (() => stub.child) as never });
+
+    const promise = runChildWithTimeout('cmd', [], { timeout: 5000 });
+    const bytes = Buffer.from('héllo 한글 😀', 'utf8');
+    const out = stub.child.stdout!;
+    // Split inside the two-byte é, inside the three-byte 한 and inside the four-byte emoji.
+    for (const [a, b] of [
+      [0, 2],
+      [2, 8],
+      [8, bytes.length - 2],
+      [bytes.length - 2, bytes.length],
+    ]) {
+      out.emit('data', bytes.subarray(a, b));
+    }
+    stub.emitExit(0, null);
+
+    expect((await promise).stdout).toBe('héllo 한글 😀');
+  });
+
   it('does NOT throw on non-zero exit — the caller decides what to do', async () => {
     const stub = makeStubChild();
     __setChildOpsForTests({ spawn: (() => stub.child) as never });
@@ -98,7 +120,7 @@ describe('runChildWithTimeout', () => {
   // Timeout kills the child via SIGTERM, then SIGKILL after grace.
   //
   // Previous execAsync model: timeout rejected the caller-facing promise but
-  // never killed the child. Photoshop modal dialog → cscript/osascript hung
+  // never killed the child. Photoshop modal dialog → the script child hung
   // forever → entire executor queue starved. runChildWithTimeout fixes this:
   // on timeout, we SIGTERM, then SIGKILL after killGraceMs, AND we wait for
   // the actual 'exit' event before rejecting so the caller can clean up

@@ -7,7 +7,7 @@
  * latent failure modes:
  *
  *   1. Per-task `setTimeout(reject, N)` only rejects the promise. The
- *      `cscript` / `osascript` child keeps running, holding the COM /
+ *      `editmamei-core com` / `osascript` child keeps running, holding the COM /
  *      AppleScript transport open against Photoshop. If PS popped a
  *      modal (license expiry, missing font, GPU init, "discard mask?"),
  *      the entire script queue starved behind a dead child until the
@@ -36,6 +36,7 @@
  * test with `__resetForTests` (afterEach).
  */
 import * as cp from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 
 export interface RunChildResult {
   stdout: string;
@@ -100,7 +101,7 @@ const childOps = {
  *   - exceeds maxOutputBytes (after kill)
  *   - fails to spawn at all (e.g. missing binary, ENOENT)
  *   - exits non-zero (caller decides whether non-zero is an error,
- *     since cscript / osascript both legitimately return non-zero on
+ *     since editmamei-core com / osascript both legitimately return non-zero on
  *     a graceful Photoshop error envelope)
  *
  * NOTE on non-zero exit: this helper does NOT throw on non-zero exit.
@@ -169,7 +170,7 @@ export async function runChildWithTimeout(
       if (reason === 'timeout') timedOut = true;
       else if (reason === 'overflow') overflowed = true;
 
-      // SIGTERM first — gives cscript / osascript a chance to clean up
+      // SIGTERM first — gives editmamei-core / osascript a chance to clean up
       // and report exit normally. If it ignores SIGTERM (some Windows
       // shells do), escalate to SIGKILL after the grace window.
       try {
@@ -204,9 +205,12 @@ export async function runChildWithTimeout(
       }
     }
 
+    // One decoder per stream: a multi-byte UTF-8 character split across two
+    // chunks is held until its last byte arrives, instead of decoding as U+FFFD.
+    const decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
     const handleChunk = (chunk: Buffer | string, target: 'stdout' | 'stderr'): void => {
-      const s = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-      totalBytes += Buffer.byteLength(s, 'utf8');
+      const s = typeof chunk === 'string' ? chunk : decoders[target].write(chunk);
+      totalBytes += typeof chunk === 'string' ? Buffer.byteLength(chunk, 'utf8') : chunk.length;
       if (target === 'stdout') stdout += s;
       else stderr += s;
       if (totalBytes > maxOutputBytes && !timedOut && !overflowed) {
@@ -269,6 +273,8 @@ export async function runChildWithTimeout(
         );
         return;
       }
+      stdout += decoders.stdout.end();
+      stderr += decoders.stderr.end();
       settle(() => resolve({ stdout, stderr, exitCode: code, signal }));
     });
   });

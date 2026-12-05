@@ -138,7 +138,7 @@ func documentResolutionBlock(t DocTarget) string {
 		// ASCII only: this string is emitted straight into the .jsx, which is
 		// written UTF-8 with no BOM and no #encoding directive, so ExtendScript
 		// decodes it by the platform codepage and a non-ASCII dash arrives as
-		// mojibake (cscript flattens it further, to '?').
+		// mojibake.
 		"      throw new Error(__mcpMatches.length + ' open documents share ' + " + label + " + '; target by id instead. Open documents: ' + __mcpNames.join(', '));\n" +
 		"    }\n" +
 		"    var doc = __mcpMatches[0];"

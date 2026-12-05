@@ -1,10 +1,10 @@
 import { win32 as pathWin32 } from 'node:path';
 
 /**
- * The absolute path of a tool in Windows' own System32 folder (`cscript.exe`, `reg.exe`, …).
+ * The absolute path of a tool in Windows' own System32 folder (`tasklist.exe`, `reg.exe`, …).
  *
  * Started by bare name, Windows looks in the current directory before PATH, and MCP clients
- * often start this server in a project folder. A `reg.bat` or `cscript.exe` in a cloned repo
+ * often start this server in a project folder. A `reg.bat` or `tasklist.exe` in a cloned repo
  * would then run on the first Photoshop call instead of the real tool.
  */
 export function windowsSystemTool(

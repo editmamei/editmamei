@@ -173,7 +173,7 @@ describe('runScript — deadline fallback and timeout enrichment', () => {
   it('names the tool and the bound that fired when a timeout fires, keeping the runner warning', async () => {
     const conn = makeConnection({
       throwOnExecute: new Error(
-        'Script execution timeout after 4242ms (cscript run.vbs). The child process was killed, ' +
+        'Script execution timeout after 4242ms (editmamei-core com). The child process was killed, ' +
           'but Photoshop runs as a separate process and may have kept executing.'
       ),
     });
@@ -220,7 +220,7 @@ describe('runScript — deadline fallback and timeout enrichment', () => {
 
   it('reports the explicit override that actually fired, when it is smaller than the tool budget', async () => {
     const conn = makeConnection({
-      throwOnExecute: new Error('Script execution timeout after 999ms (cscript run.vbs).'),
+      throwOnExecute: new Error('Script execution timeout after 999ms (editmamei-core com).'),
     });
 
     await expect(
@@ -232,7 +232,7 @@ describe('runScript — deadline fallback and timeout enrichment', () => {
 
   it('does not enrich a timeout error outside any tool dispatch', async () => {
     const conn = makeConnection({
-      throwOnExecute: new Error('Script execution timeout after 30000ms (cscript run.vbs).'),
+      throwOnExecute: new Error('Script execution timeout after 30000ms (editmamei-core com).'),
     });
 
     await expect(runScript(conn.asConnection(), 'return 1;')).rejects.toThrow(

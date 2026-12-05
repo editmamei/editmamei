@@ -365,7 +365,7 @@ describe('PhotoshopConnection — single-flight detection', () => {
  */
 describe('PhotoshopConnection - after a script times out', () => {
   const WINDOWS_TIMEOUT =
-    'Script execution timeout after 30000ms (cscript run.vbs). Photoshop may have kept executing.';
+    'Script execution timeout after 30000ms (editmamei-core com). Photoshop may have kept executing.';
   const MAC_TIMEOUT =
     'osascript exited with code 1: Photoshop got an error: AppleEvent timed out. (-1712)';
   const READY = "'ready';";

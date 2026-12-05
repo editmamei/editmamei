@@ -43,7 +43,8 @@ import {
 import { previousSessionFailureCounts, relevantFixes } from '../update/session-fixes.js';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { GoSnippetClient, coreBinaryName } from '../api/snippet-client.js';
+import { GoSnippetClient, coreBinaryName, resolveCoreBinaryPath } from '../api/snippet-client.js';
+import { coreMissingReason } from '../platform/core-binary.js';
 import { isProEntitled } from '../license/entitlement.js';
 import { createPingLicenseRefresher } from '../license/ping-refresh.js';
 import { licenseAdvisory } from '../license/advisory.js';
@@ -1535,17 +1536,39 @@ export class EditmameiServer {
     // shape. When the probe also fails, this collapses to the same
     // "not connected" shape a pingState SCRIPT failure produces below.
     let pingStateSnippet: string | null = null;
-    // Set when Windows refused to start the core binary: Photoshop still answers, but every
-    // other tool will fail, so the ping says why instead of only listing a degraded signal.
-    let coreBlockedNote: string | null = null;
     try {
       pingStateSnippet = await this.snippetClient.build('pingState');
     } catch (err) {
       const buildError = err instanceof Error ? err.message : String(err);
-      if (classifyError(buildError) === 'core_blocked') coreBlockedNote = buildError;
       this.logger.warn(
         `pingState snippet build failed (go-core binary missing/broken?): ${buildError}`
       );
+      // The core binary could not start at all: Windows refused it, or its file is gone.
+      // Every tool needs it, and on Windows it is also what carries scripts to Photoshop,
+      // so a script ping would fail on the same cause and read as "Photoshop did not
+      // respond". Say what is wrong instead. Photoshop itself is running: the process
+      // check above already answered the case where it is not.
+      const spawnError = err as { code?: unknown; path?: unknown } | null;
+      const blocked = classifyError(buildError) === 'core_blocked';
+      const coreDown = blocked
+        ? buildError
+        : spawnError?.code === 'ENOENT'
+          ? coreMissingReason(
+              typeof spawnError.path === 'string' ? spawnError.path : resolveCoreBinaryPath()
+            )
+          : null;
+      if (coreDown) {
+        this.markPingUnreachable(blocked ? 'core_blocked' : 'core_missing', coreDown);
+        return {
+          content: [{ type: 'text' as const, text: withAdvisory(coreDown + update.note) }],
+          structuredContent: {
+            connected: false,
+            message: coreDown,
+            update_available: this.updateInfo,
+            notify_user: update.notify,
+          },
+        };
+      }
       const alive = await connection.ping().catch(() => false);
       if (!alive) {
         // On an OS Photoshop does not ship for, "did not respond" reads as a
@@ -1720,7 +1743,6 @@ export class EditmameiServer {
               `${actionSetsCount} custom action set(s), ` +
               `${openDocuments.length} open document(s)${openDocuments.length ? ': ' + openDocuments.join(', ') : ''}` +
               `${degradedNote}.` +
-              (coreBlockedNote ? ` ${coreBlockedNote}` : '') +
               update.note
           ),
         },
@@ -1731,7 +1753,6 @@ export class EditmameiServer {
         custom_action_sets: actionSetsCount,
         open_documents: openDocuments,
         degraded,
-        ...(coreBlockedNote ? { message: coreBlockedNote } : {}),
         update_available: this.updateInfo,
         notify_user: update.notify,
       },

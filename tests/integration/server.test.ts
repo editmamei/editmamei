@@ -11,12 +11,13 @@ import {
   BACKGROUND_VERSION_PROBE_TIMEOUT_MS,
 } from '@editmamei/core/server.ts';
 import { getPendingRawDevelop, __clearRawDevelopState } from '@editmamei/core/raw-develop-state.ts';
-import { NO_ERROR_TEXT_CLASS } from '@editmamei/utils/session-log.ts';
+import { NO_ERROR_TEXT_CLASS, classifyError } from '@editmamei/utils/session-log.ts';
 import { resolveEditorRegistration } from '@editmamei/backends/detect-editors.ts';
 import type { GimpInstall } from '@editmamei/backends/gimp/detect.ts';
 import { makeConnection } from '../fixtures/fake-connection.ts';
 import { makeSnippetClient } from '../fixtures/fake-snippet-client.ts';
 import { coreBlockedReason } from '@editmamei/api/snippet-client.ts';
+import { coreMissingReason } from '@editmamei/platform/core-binary.ts';
 import { useSessionLogSandbox } from '../fixtures/session-log-sandbox.ts';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import type { Transport } from '@modelcontextprotocol/server';
@@ -680,16 +681,21 @@ describe('ps_ping — build() failure falls back to a liveness probe instead of 
     expect(res.structuredContent.open_documents).toEqual([]); // zero-valued state field
   });
 
-  it('build() blocked by Windows: the ping says why in its text and message', async () => {
-    const server = new EditmameiServer() as unknown as PingServerFull;
-    const fakeConn = makeConnection();
+  // On Windows the blocked binary is also what carries scripts to Photoshop, so the
+  // fake's ping fails too, as the real one would.
+  const bin = 'C:\\x\\editmamei-core-win-x64.exe';
+  const blocked = coreBlockedReason(
+    Object.assign(new Error('spawn UNKNOWN'), { code: 'UNKNOWN', syscall: `spawn ${bin}` }),
+    bin,
+    'win32'
+  )!;
+
+  it('build() blocked by Windows and the script ping blocked too: names the block, not a closed Photoshop', async () => {
+    const server = new EditmameiServer() as unknown as PingServerFull & {
+      lastPingFailure: { errorClass: string; message: string } | null;
+    };
+    const fakeConn = makeConnection({ pingReaches: false });
     server.session.connection = fakeConn;
-    const bin = 'C:\\x\\editmamei-core-win-x64.exe';
-    const blocked = coreBlockedReason(
-      Object.assign(new Error('spawn UNKNOWN'), { code: 'UNKNOWN', syscall: `spawn ${bin}` }),
-      bin,
-      'win32'
-    )!;
     server.snippetClient = {
       build: async () => {
         throw new Error(blocked);
@@ -699,10 +705,38 @@ describe('ps_ping — build() failure falls back to a liveness probe instead of 
 
     const res = await server.pingPhotoshop();
 
-    expect(res.structuredContent.connected).toBe(true);
-    expect(res.structuredContent.degraded).toEqual(['pingState']);
+    expect(res.structuredContent.connected).toBe(false);
     expect((res.structuredContent as { message?: string }).message).toBe(blocked);
     expect(res.content[0].text).toContain(blocked);
+    expect(res.content[0].text).not.toMatch(/did not respond|not running/);
+    expect(fakeConn.pingCalls).toBe(0); // never sent a script through the blocked binary
+    expect(server.lastPingFailure?.errorClass).toBe('core_blocked');
+  });
+
+  it('build() finds the binary missing: names the missing file, not a closed Photoshop', async () => {
+    const server = new EditmameiServer() as unknown as PingServerFull & {
+      lastPingFailure: { errorClass: string; message: string } | null;
+    };
+    const fakeConn = makeConnection({ pingReaches: false });
+    server.session.connection = fakeConn;
+    server.snippetClient = {
+      build: async () => {
+        throw Object.assign(new Error(`spawn ${bin} ENOENT`), {
+          code: 'ENOENT',
+          path: bin,
+          syscall: `spawn ${bin}`,
+        });
+      },
+    };
+    server.updateInfo = null;
+
+    const res = await server.pingPhotoshop();
+
+    expect(res.structuredContent.connected).toBe(false);
+    expect((res.structuredContent as { message?: string }).message).toBe(coreMissingReason(bin));
+    expect(classifyError(coreMissingReason(bin))).toBe('core_missing');
+    expect(server.lastPingFailure?.errorClass).toBe('core_missing');
+    expect(fakeConn.pingCalls).toBe(0);
   });
 
   it('build() fails for another reason: no message is added', async () => {

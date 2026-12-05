@@ -146,7 +146,7 @@ describe('classifyError', () => {
   // a timeout (the case pinned above) still classifies ps_modal_blocking.
   it('classifies a reworded timeout message that also mentions a modal dialog as timeout, not ps_modal_blocking', () => {
     const message =
-      'Script execution timeout after 30000ms (cscript wrapper.vbs). The child process was killed, ' +
+      'Script execution timeout after 30000ms (editmamei-core com). The child process was killed, ' +
       'but Photoshop runs as a separate process and may have kept executing — the operation could ' +
       "still have completed. Check Photoshop's actual state before retrying. Common causes: a " +
       "genuinely slow operation (e.g. a large RAW file's first Camera Raw engine init) exceeding the " +
@@ -499,6 +499,16 @@ describe('classifyError', () => {
     expect(classes).toContain('unknown_discriminator');
     expect(classes).toContain('channel_not_visible');
     expect(classes).toContain('extendscript_reference_error');
+    // ps_sequence refusing the whole call before any step runs.
+    for (const c of [
+      'sequence_step_count',
+      'sequence_unknown_tool',
+      'sequence_rollback_unsafe',
+      'sequence_step_not_allowed',
+      'sequence_bad_shape',
+    ]) {
+      expect(classes).toContain(c);
+    }
   });
 
   // ALL_ERROR_CLASSES, not just ERROR_CLASS_TABLE — NO_ERROR_TEXT_CLASS is a

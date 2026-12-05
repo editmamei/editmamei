@@ -33,6 +33,8 @@ vi.mock('@editmamei/platform/host-platform.ts', async (importOriginal) => ({
 describe('snippet-client path resolution', () => {
   it('builds the per-platform binary name', () => {
     expect(coreBinaryName('win32', 'x64')).toBe('editmamei-core-win-x64.exe');
+    // Only x64 ships for Windows; Windows on ARM runs it under emulation.
+    expect(coreBinaryName('win32', 'arm64')).toBe('editmamei-core-win-x64.exe');
     expect(coreBinaryName('darwin', 'arm64')).toBe('editmamei-core-darwin-arm64');
     expect(coreBinaryName('darwin', 'x64')).toBe('editmamei-core-darwin-x64');
   });
