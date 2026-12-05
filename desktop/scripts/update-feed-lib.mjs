@@ -5,9 +5,25 @@ export function platformOf(name) {
   if (/_x64-setup\.exe$/i.test(name)) return 'windows-x86_64';
   if (/_aarch64\.app\.tar\.gz$/i.test(name)) return 'darwin-aarch64';
   if (/_x64\.app\.tar\.gz$/i.test(name)) return 'darwin-x86_64';
+  // Linux: Tauri names the packages `<name>_<v>_amd64.deb` / `_arm64.deb` and `<name>-<v>-<n>.x86_64.rpm` / `.aarch64.rpm`.
+  // The updater looks for `linux-<arch>-<deb|rpm>` first, then `linux-<arch>`.
+  if (/_amd64\.deb$/i.test(name)) return 'linux-x86_64-deb';
+  if (/_arm64\.deb$/i.test(name)) return 'linux-aarch64-deb';
+  if (/\.x86_64\.rpm$/i.test(name)) return 'linux-x86_64-rpm';
+  if (/\.aarch64\.rpm$/i.test(name)) return 'linux-aarch64-rpm';
   return null;
 }
 
+/** The plain `linux-<arch>` keys serve a Linux install whose package type is unknown: the .deb. */
+export function withDefaultKeys(files) {
+  const out = { ...files };
+  for (const arch of ['x86_64', 'aarch64']) {
+    if (files[`linux-${arch}-deb`]) out[`linux-${arch}`] = files[`linux-${arch}-deb`];
+  }
+  return out;
+}
+
+/** Linux files are optional: a feed without them still serves Windows and macOS. */
 export const REQUIRED_PLATFORMS = ['windows-x86_64', 'darwin-aarch64', 'darwin-x86_64'];
 
 /** The characters an update file's name may hold (CI names them `Editmamei Desktop_<v>_...`). */
