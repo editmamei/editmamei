@@ -1,6 +1,6 @@
 // Checks the app's hand-kept lists against the engine's own source: tool names, argument names, the automation group.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DESCRIBED_ARGS } from '../src/lib/chat/describe';
 import { FOCUSED_GIMP, FOCUSED_PS, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS, PATH_ARGS, READ_ARGS, READ_BY_NAME, WRITE_ARGS, WRITE_BY_NAME } from '../src/lib/chat/tools';
@@ -198,8 +198,29 @@ describe('file path arguments', () => {
 
   // A save the chat does not know as one runs unasked in "all" mode, wherever it points. So any argument that names where
   // a file is saved must be a save the chat checks: by name in every tool (WRITE_BY_NAME), or listed for its tool.
-  const SAVE_NAME = /^out$|^(out|output|dest|destination|target|save|export)_?(path|file|folder|dir|filename)s?$/;
-  const SAVE_WORDS = /(save[sd]?|saving|writes?|written|exports?|exported)/i;
+  const SAVE_NAME =
+    /^(out|output|dest|destination|filename|file_name|save_to|save_as)$|^(out|output|dest|destination|target|save|export)_?(path|file|folder|dir|filename)s?$/;
+  const SAVE_WORDS = /\b(save[sd]?|saving|writes?|written|exports?|exported)\b/i;
+  // Arguments the pattern matches that name no file, each pinned to its one tool (or Pro source file), with the reason.
+  const NOT_SAVES: Record<string, string> = {
+    'gimp_modify_selection.output': 'the name of a saved selection (a channel) inside the open image, not a file'
+  };
+  const PRO_NOT_SAVES: Record<string, string> = {
+    'src/tools/gimp-selection-tools.ts:output': 'hydrated copy of the CE gimp_modify_selection.output above',
+    'src/tools/selection-tools.ts:output': "an output schema's field (the result selection's name), not an input",
+    'src/tools/select-face-feature-tools-pro.ts:save_as': "an enum: keep the result as the 'selection' or a 'channel'",
+    'src/tools/select-subject-instance-tools-pro.ts:save_as': "an enum: keep the result as the 'selection' or a 'channel'"
+  };
+
+  it('the save patterns match what they are meant to catch', () => {
+    for (const n of ['out', 'output', 'dest', 'destination', 'filename', 'file_name', 'save_to', 'save_as', 'output_path', 'export_folder']) {
+      expect(SAVE_NAME.test(n), n).toBe(true);
+    }
+    for (const n of ['target', 'fade_out', 'output_format', 'path']) expect(SAVE_NAME.test(n), n).toBe(false);
+    expect(SAVE_WORDS.test('Where the PNG is saved.')).toBe(true);
+    expect(SAVE_WORDS.test('Writes the result to this file.')).toBe(true);
+    expect(SAVE_WORDS.test('The picture to open.')).toBe(false);
+  });
 
   it('every argument a CE or GIMP tool saves a file through is a save the chat checks', async () => {
     const schemas = await allSchemas();
@@ -214,22 +235,26 @@ describe('file path arguments', () => {
         const pathy = /(^|_)(path|file|folder|dir)s?$/.test(arg);
         const save = SAVE_NAME.test(arg) || (pathy && SAVE_WORDS.test(String(s.description ?? '')));
         const read = (READ_ARGS[tool] ?? []).includes(arg) || (READ_BY_NAME.includes(arg) && !(NOT_READ_ARGS[tool] ?? []).includes(arg));
-        if (save && !writes.has(arg) && !read) missed.push(`${tool}.${arg}`);
+        if (save && !writes.has(arg) && !read && !NOT_SAVES[`${tool}.${arg}`]) missed.push(`${tool}.${arg}`);
       }
     }
     expect(missed, 'list these in WRITE_BY_NAME or WRITE_ARGS (src/lib/chat/tools.ts)').toEqual([]);
   });
 
   it.skipIf(!hasPro)('every save-named argument in the Pro source is a save the chat checks', () => {
-    const names = new Set<string>();
+    const found: string[] = [];
     for (const dir of ['src/tools', 'src/modules/pro']) {
       for (const f of sourceFiles(resolve(proRoot, dir), /\.ts$/, /\.test\.ts$/)) {
-        for (const m of readFileSync(f, 'utf8').matchAll(/^\s+([a-z][a-z0-9_]*)\s*:\s*\{/gm)) if (SAVE_NAME.test(m[1])) names.add(m[1]);
+        const rel = relative(proRoot, f).split(sep).join('/');
+        for (const m of readFileSync(f, 'utf8').matchAll(/^\s+([a-z][a-z0-9_]*)\s*:\s*\{/gm)) {
+          if (SAVE_NAME.test(m[1])) found.push(`${rel}:${m[1]}`);
+        }
       }
     }
-    expect(names.size).toBeGreaterThan(0);
+    expect(found.length).toBeGreaterThan(0);
     const listed = new Set([...WRITE_BY_NAME, ...Object.values(WRITE_ARGS).flat()]);
-    expect([...names].filter((n) => !listed.has(n))).toEqual([]);
+    const missed = found.filter((k) => !listed.has(k.slice(k.lastIndexOf(':') + 1)) && !PRO_NOT_SAVES[k]);
+    expect([...new Set(missed)], 'list these in WRITE_BY_NAME or WRITE_ARGS (src/lib/chat/tools.ts)').toEqual([]);
   });
 
   it('every field the engine checks as a local path is one the chat treats as a path', () => {
