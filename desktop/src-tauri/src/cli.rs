@@ -46,17 +46,16 @@ fn entry_program(app: &AppHandle) -> Result<(String, bool), String> {
 /// What the app says, and why "use Desktop" is refused, while this copy runs from a place that goes away (macOS).
 pub const MOVE_NOTE: &str = "Move Editmamei Desktop to Applications so your AI apps can use it.";
 
-/// macOS: this copy runs from a disk image or a translocated folder, a path that goes away (see shim.rs), so no AI
-/// app may be pointed at it.
-#[cfg(target_os = "macos")]
-fn runs_from_transient_place(launcher: &str) -> bool {
-    crate::shim::transient_mac_launcher(launcher)
+/// Why no AI app may be pointed at a copy whose launcher is `launcher`: on macOS (`mac`), one running from a disk
+/// image or a translocated folder, a path that goes away (`util::transient_mac_launcher`). None when it may.
+pub fn use_desktop_refusal(launcher: &str, mac: bool) -> Option<AppError> {
+    (mac && crate::util::transient_mac_launcher(launcher))
+        .then(|| AppError::new("app_location", MOVE_NOTE))
 }
 
-/// Elsewhere no place goes away like that.
-#[cfg(not(target_os = "macos"))]
-fn runs_from_transient_place(_launcher: &str) -> bool {
-    false
+/// Whether this copy runs from a place that goes away (only ever on macOS).
+fn runs_from_transient_place(launcher: &str) -> bool {
+    use_desktop_refusal(launcher, cfg!(target_os = "macos")).is_some()
 }
 
 /// The note to show on Home and Setup, or None when this copy is where it should be.
@@ -312,8 +311,8 @@ pub fn use_desktop_args(
 /// here, not by the webview.
 #[tauri::command]
 pub async fn use_desktop(app: AppHandle, client_ids: Vec<String>) -> Result<CliOutput, AppError> {
-    if runs_from_transient_place(&plain_launcher(&app)?) {
-        return Err(AppError::new("app_location", MOVE_NOTE));
+    if let Some(refused) = use_desktop_refusal(&plain_launcher(&app)?, cfg!(target_os = "macos")) {
+        return Err(refused);
     }
     let (program, client_arg) = entry_program(&app)?;
     let args = use_desktop_args(&program, &client_ids, client_arg)?;
@@ -630,6 +629,24 @@ mod tests {
 
     fn ids(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn use_desktop_is_refused_from_a_mac_copy_that_goes_away() {
+        for gone in [
+            "/Volumes/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+            "/volumes/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+            "/private/var/folders/xy/abc/T/AppTranslocation/0F1E-4B5A/d/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+            "/private/var/folders/xy/abc/T/apptranslocation/0F1E-4B5A/d/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+        ] {
+            let refused = use_desktop_refusal(gone, true).expect(gone);
+            assert_eq!(refused.code, "app_location");
+            assert_eq!(refused.message, MOVE_NOTE);
+            // Off a Mac no place goes away like that.
+            assert!(use_desktop_refusal(gone, false).is_none(), "{gone}");
+        }
+        let applications = "/Applications/Editmamei Desktop.app/Contents/MacOS/editmamei-engine";
+        assert!(use_desktop_refusal(applications, true).is_none());
     }
 
     #[test]

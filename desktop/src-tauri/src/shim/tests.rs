@@ -356,21 +356,6 @@ fn reads_only_a_well_formed_record() {
 }
 
 #[test]
-fn knows_the_places_on_a_mac_that_go_away() {
-    let dmg = "/Volumes/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine";
-    let translocated = "/private/var/folders/xy/abc/T/AppTranslocation/0F1E2D3C-4B5A/d/Editmamei Desktop.app/Contents/MacOS/editmamei-engine";
-    assert!(transient_mac_launcher(dmg));
-    assert!(transient_mac_launcher(translocated));
-    for stays in [
-        "/Applications/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
-        "/Users/a/Applications/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
-        "/Users/a/Volumes/x/editmamei-engine",
-    ] {
-        assert!(!transient_mac_launcher(stays), "{stays}");
-    }
-}
-
-#[test]
 fn a_copy_on_a_disk_image_or_translocated_keeps_the_last_good_launcher() {
     let h = home();
     let good = "/Applications/Editmamei Desktop.app/Contents/MacOS/editmamei-engine";
@@ -379,6 +364,8 @@ fn a_copy_on_a_disk_image_or_translocated_keeps_the_last_good_launcher() {
     for gone in [
         "/Volumes/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
         "/private/var/folders/xy/T/AppTranslocation/ABC/d/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+        "/VOLUMES/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+        "/private/var/folders/xy/T/apptranslocation/ABC/d/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
     ] {
         assert_eq!(refresh(&h, gone, true).unwrap(), Some(shim.clone()));
         assert_eq!(std::fs::read_to_string(&shim).unwrap(), before, "{gone}");
@@ -411,4 +398,84 @@ fn off_a_mac_the_place_never_matters() {
             .unwrap()
             .contains(&format!("launcher='{mounted}'"))
     );
+}
+
+#[test]
+fn reads_back_the_launcher_a_shim_names() {
+    for launcher in [
+        "/Applications/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+        "/x/it's here",
+        "",
+    ] {
+        let text = shim_text(launcher, &BTreeMap::new());
+        assert_eq!(
+            stored_launcher(&text).as_deref(),
+            Some(launcher),
+            "{launcher}"
+        );
+    }
+    assert_eq!(stored_launcher("#!/bin/sh\necho hi\n"), None);
+    assert_eq!(stored_launcher("launcher=/no/quotes\n"), None);
+}
+
+/// A shim that already names a place that goes away (an older build wrote it, or the file was changed) is never kept
+/// as "the last good launcher": a copy that goes away rewrites it with no launcher, and the AI app gets its earlier
+/// setup, or the message.
+#[test]
+fn a_kept_launcher_that_itself_goes_away_is_dropped() {
+    for stale in [
+        "/Volumes/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+        "/private/var/folders/xy/T/AppTranslocation/ABC/d/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+        "/volumes/editmamei desktop/x/editmamei-engine",
+    ] {
+        let h = home();
+        let earlier = h.join("earlier/npx");
+        script(&earlier, "earlier");
+        save_previous(
+            &h,
+            serde_json::json!({ "cursor": { "entry": { "command": earlier.to_str().unwrap() } } }),
+        );
+        let shim = write_shim(&h, stale).unwrap();
+        let dmg =
+            "/Volumes/Editmamei Desktop 1/Editmamei Desktop.app/Contents/MacOS/editmamei-engine";
+        assert_eq!(refresh(&h, dmg, true).unwrap(), Some(shim.clone()));
+        let text = std::fs::read_to_string(&shim).unwrap();
+        assert_eq!(stored_launcher(&text).as_deref(), Some(""), "{stale}");
+        assert!(!text.contains("/Volumes/"), "{stale}");
+        let r = run(&shim, &["--client", "cursor"]);
+        assert_eq!(
+            (r.code, r.out.as_str()),
+            (0, "earlier\nenv=[]\n"),
+            "{}",
+            r.err
+        );
+        let r = run(&shim, &["--client", "codex"]);
+        assert_eq!(r.code, 1);
+        assert!(r.err.contains(GONE_MESSAGE));
+    }
+}
+
+/// A launcher whose own path looks fine but is a link into a translocated folder is that folder: it is not written,
+/// and as the shim's stored launcher it is not kept.
+#[test]
+fn a_link_into_a_place_that_goes_away_is_that_place() {
+    let h = home();
+    let real = h.join("T/AppTranslocation/ABC/d/Editmamei Desktop.app/Contents/MacOS");
+    let launcher = real.join("editmamei-engine");
+    script(&launcher, "translocated");
+    let apps = h.join("Applications");
+    std::os::unix::fs::symlink(h.join("T/AppTranslocation/ABC/d"), &apps).unwrap();
+    let linked = apps.join("Editmamei Desktop.app/Contents/MacOS/editmamei-engine");
+    let linked = linked.to_str().unwrap();
+
+    // A first start through the link writes nothing.
+    assert_eq!(refresh(&h, linked, true).unwrap(), None);
+    // A shim naming the link is not kept.
+    let shim = write_shim(&h, linked).unwrap();
+    assert_eq!(refresh(&h, linked, true).unwrap(), Some(shim.clone()));
+    assert_eq!(
+        stored_launcher(&std::fs::read_to_string(&shim).unwrap()).as_deref(),
+        Some("")
+    );
+    assert_eq!(run(&shim, &["--client", "cursor"]).code, 1);
 }

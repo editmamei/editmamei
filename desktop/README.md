@@ -132,8 +132,10 @@ otherwise the entry that AI app had before Desktop (from `~/.editmamei/desktop-p
 why on stderr and exits 1. An earlier entry's env can hold a license key, so the script is 0700 in a 0700 folder, written
 through a temporary file and a rename; a folder or script that is a link or another user's is refused, never followed.
 A Nix install points it at the profile's link, which follows `nix profile upgrade`. On macOS, a copy running from a disk
-image (`/Volumes/`) or unmoved from Downloads (an `AppTranslocation` folder) never rewrites the shim or runs `repoint`, so
-the shim keeps the last good launcher; "use Desktop" is refused there, and Home and Setup say "Move Editmamei Desktop to
+image (`/Volumes/`) or unmoved from Downloads (an `AppTranslocation` folder) never writes its launcher into the shim or
+runs `repoint`. The path is tested in any case and again with links resolved. The shim keeps its last launcher only when
+that one passes the same test; otherwise it is rewritten with none, so the AI apps get their earlier setup or the message.
+The Rust command refuses "use Desktop" there (`app_location`), and Home and Setup say "Move Editmamei Desktop to
 Applications so your AI apps can use it." (`app_location_note`).
 
 At start the app also runs `repoint`, which moves entries an earlier version pointed at exactly this app's launcher onto
