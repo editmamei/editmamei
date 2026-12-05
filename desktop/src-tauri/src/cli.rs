@@ -43,12 +43,35 @@ fn entry_program(app: &AppHandle) -> Result<(String, bool), String> {
     Ok((launcher, false))
 }
 
-/// Rewrites the shim for `launcher` and returns its path, or None (logged) when it can't be written.
+/// What the app says, and why "use Desktop" is refused, while this copy runs from a place that goes away (macOS).
+pub const MOVE_NOTE: &str = "Move Editmamei Desktop to Applications so your AI apps can use it.";
+
+/// Why no AI app may be pointed at a copy whose launcher is `launcher`: on macOS (`mac`), one running from a disk
+/// image or a translocated folder, a path that goes away (`util::transient_mac_launcher`). None when it may.
+pub fn use_desktop_refusal(launcher: &str, mac: bool) -> Option<AppError> {
+    (mac && crate::util::transient_mac_launcher(launcher))
+        .then(|| AppError::new("app_location", MOVE_NOTE))
+}
+
+/// Whether this copy runs from a place that goes away (only ever on macOS).
+fn runs_from_transient_place(launcher: &str) -> bool {
+    use_desktop_refusal(launcher, cfg!(target_os = "macos")).is_some()
+}
+
+/// The note to show on Home and Setup, or None when this copy is where it should be.
+#[tauri::command]
+pub fn app_location_note(app: AppHandle) -> Option<String> {
+    let launcher = plain_launcher(&app).ok()?;
+    runs_from_transient_place(&launcher).then(|| MOVE_NOTE.to_string())
+}
+
+/// Rewrites the shim for `launcher` and returns its path, or None (logged) when it can't be written. A copy running
+/// from a place that goes away (macOS) leaves the shim as it is, with its last good launcher.
 #[cfg(unix)]
 fn refresh_shim(app: &AppHandle, launcher: &str) -> Option<String> {
     let home = app.path().home_dir().ok()?;
-    match crate::shim::write_shim(&home, launcher) {
-        Ok(path) => Some(path.display().to_string()),
+    match crate::shim::refresh(&home, launcher, cfg!(target_os = "macos")) {
+        Ok(path) => path.map(|p| p.display().to_string()),
         Err(e) => {
             eprintln!("the AI apps' shim was not written: {e}");
             None
@@ -97,6 +120,12 @@ pub async fn shim_on_start(app: AppHandle) {
     let Ok(launcher) = plain_launcher(&app) else {
         return;
     };
+    if runs_from_transient_place(&launcher) {
+        eprintln!(
+            "running from {launcher}, which goes away: the shim keeps its launcher and no entry is moved"
+        );
+        return;
+    }
     let Some(shim) = refresh_shim(&app, &launcher) else {
         return;
     };
@@ -282,6 +311,9 @@ pub fn use_desktop_args(
 /// here, not by the webview.
 #[tauri::command]
 pub async fn use_desktop(app: AppHandle, client_ids: Vec<String>) -> Result<CliOutput, AppError> {
+    if let Some(refused) = use_desktop_refusal(&plain_launcher(&app)?, cfg!(target_os = "macos")) {
+        return Err(refused);
+    }
     let (program, client_arg) = entry_program(&app)?;
     let args = use_desktop_args(&program, &client_ids, client_arg)?;
     let out = run_launcher(&app, args).await?;
@@ -597,6 +629,24 @@ mod tests {
 
     fn ids(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn use_desktop_is_refused_from_a_mac_copy_that_goes_away() {
+        for gone in [
+            "/Volumes/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+            "/volumes/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+            "/private/var/folders/xy/abc/T/AppTranslocation/0F1E-4B5A/d/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+            "/private/var/folders/xy/abc/T/apptranslocation/0F1E-4B5A/d/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+        ] {
+            let refused = use_desktop_refusal(gone, true).expect(gone);
+            assert_eq!(refused.code, "app_location");
+            assert_eq!(refused.message, MOVE_NOTE);
+            // Off a Mac no place goes away like that.
+            assert!(use_desktop_refusal(gone, false).is_none(), "{gone}");
+        }
+        let applications = "/Applications/Editmamei Desktop.app/Contents/MacOS/editmamei-engine";
+        assert!(use_desktop_refusal(applications, true).is_none());
     }
 
     #[test]

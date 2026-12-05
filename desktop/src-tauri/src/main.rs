@@ -105,6 +105,7 @@ fn main() {
             cli::use_desktop,
             cli::stop_using_desktop,
             cli::launcher_path,
+            cli::app_location_note,
             cli::startup_args,
             cli::claude_desktop_running,
             cli::set_extension_enabled,

@@ -145,6 +145,38 @@ pub fn shim_text(launcher: &str, previous: &BTreeMap<String, Entry>) -> String {
 #[cfg(unix)]
 pub use unix::write_shim;
 
+/// The launcher a shim names (its `launcher='…'` line), or None when the text has no such line.
+pub fn stored_launcher(text: &str) -> Option<String> {
+    let rest = text.lines().find_map(|l| l.strip_prefix("launcher="))?;
+    let inner = rest.strip_prefix('\'')?.strip_suffix('\'')?;
+    Some(inner.replace(r"'\''", "'"))
+}
+
+/// The shim for this start, and its path. On macOS (`mac`), a copy running from somewhere that goes away
+/// (`util::transient_mac_launcher`) never writes its own launcher into it. The shim keeps its launcher only when that
+/// one is itself good; one naming a place that goes away (an older build wrote it, or the file was changed) is
+/// rewritten with no launcher, so the AI apps get their earlier setup or the message. The path is None when there is
+/// no shim yet.
+pub fn refresh(home: &Path, launcher: &str, mac: bool) -> Result<Option<PathBuf>, String> {
+    if mac && crate::util::transient_mac_launcher(launcher) {
+        let shim = shim_path(home);
+        let Ok(meta) = std::fs::symlink_metadata(&shim) else {
+            return Ok(None);
+        };
+        let kept = meta
+            .is_file()
+            .then(|| std::fs::read_to_string(&shim).ok())
+            .flatten()
+            .and_then(|t| stored_launcher(&t))
+            .is_some_and(|l| !l.is_empty() && !crate::util::transient_mac_launcher(&l));
+        if kept {
+            return Ok(Some(shim));
+        }
+        return write_shim(home, "").map(Some);
+    }
+    write_shim(home, launcher).map(Some)
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;

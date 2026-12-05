@@ -15,6 +15,7 @@
   } from '../lib/cli';
   import { isLinux, visibleClients } from '../lib/guidance';
   import { setupRun } from '../lib/setup-state.svelte';
+  import AppLocationNote from '../lib/AppLocationNote.svelte';
 
   const linux = isLinux();
 
@@ -137,6 +138,7 @@
 <p class="mt-2 text-sm text-brand-light">
   Point your AI apps at Editmamei Desktop, so the app keeps the engine up to date for all of them.
 </p>
+<AppLocationNote />
 
 {#snippet extensionCard()}
   {#if ext?.present}

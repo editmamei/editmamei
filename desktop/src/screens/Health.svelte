@@ -8,6 +8,7 @@
   import { openSettings } from '../lib/nav.svelte';
   import { edition } from '../lib/edition.svelte';
   import { openReport } from '../lib/report/report-ui.svelte';
+  import AppLocationNote from '../lib/AppLocationNote.svelte';
   import { getStatus, isCurrentClient, launcherPath, repair as runRepairCli, type StatusReport } from '../lib/cli';
   import { editorConnected, engineErrorSentence, gettingStarted, isLinux, visibleClients, type StepActionId } from '../lib/guidance';
 
@@ -148,6 +149,7 @@
 
 <h1 class="text-3xl font-bold tracking-tight">Home</h1>
 <p class="mt-1 text-sm text-brand-light">Getting started: four things to have in place before you edit.</p>
+<AppLocationNote />
 
 <ol class="mt-6 space-y-3" data-testid="getting-started">
   {#each steps as s (s.id)}
