@@ -26,7 +26,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { Logger } from '../utils/logger.js';
 import { loadSettings, saveSettings, type InstallChoice } from '../core/settings.js';
-import { desktopFeedConfigured } from '../desktop/feed.js';
+import { desktopFeedConfigured, desktopPlatformKey } from '../desktop/feed.js';
 import { isDesktopInstalled } from '../desktop/state.js';
 import { statusClaudeDesktop } from './clients/claude-desktop.js';
 import { statusCursor } from './clients/cursor.js';
@@ -84,6 +84,8 @@ export interface InstallOptions {
   yes?: boolean;
   /** Whether a real Desktop installer feed exists. Test seam; defaults to the environment. */
   desktopFeedConfigured?: boolean;
+  /** Whether a Desktop build exists for this machine. Test seam; defaults to the platform check. */
+  desktopPlatformSupported?: boolean;
   /** Whether stdin/stdout are a terminal. Test seam; defaults to the real TTY state. */
   interactive?: boolean;
   /** Asks the install question. Test seam; defaults to a readline prompt. */
@@ -221,7 +223,9 @@ async function resolveRoute(
   // Explicit engine-shaped requests (the desktop app's own calls, local dev builds) skip the fork.
   if (opts.entryCommand !== undefined || opts.dev) return 'engine';
 
-  const feedReady = opts.desktopFeedConfigured ?? desktopFeedConfigured();
+  const feedReady =
+    (opts.desktopFeedConfigured ?? desktopFeedConfigured()) &&
+    (opts.desktopPlatformSupported ?? desktopPlatformKey() !== null);
   if (!interactive) {
     if (feedReady) {
       out(
@@ -232,7 +236,7 @@ async function resolveRoute(
     return 'engine';
   }
   if (!feedReady) {
-    out(`Editmamei Desktop is not available yet; registering the engine.\n\n`);
+    out(`Editmamei Desktop is not available for this machine yet; registering the engine.\n\n`);
     return 'engine';
   }
 
@@ -265,7 +269,7 @@ async function runDesktopRoute(opts: InstallOptions): Promise<void> {
   }
   // Loaded on demand so the server path never imports the installer (see the design-rule test).
   const { installDesktop } = await import('../desktop/installer.js');
-  await installDesktop({ out: opts.stdout });
+  await installDesktop({ out: opts.stdout, interactive: opts.interactive });
 }
 
 /** Throws on hard failure; the router translates throws into exit 1. */
@@ -285,9 +289,21 @@ export async function runInstall(opts: InstallOptions = {}): Promise<void> {
   const route = await resolveRoute(opts, out);
   if (route === 'handled') return;
   if (route === 'desktop') {
-    await runDesktopRoute(opts);
-    recordChoice('desktop', opts);
-    return;
+    try {
+      await runDesktopRoute(opts);
+      recordChoice('desktop', opts);
+      return;
+    } catch (err) {
+      // --desktop is an explicit request: fail loudly. A default choice must never leave a new user with nothing.
+      if (opts.desktop) throw err;
+      out(
+        `Editmamei Desktop could not be installed: ${err instanceof Error ? err.message : String(err)}
+` +
+          `Registering the engine instead. You can try Desktop again later with \`npx -y editmamei install --desktop\`.
+
+`
+      );
+    }
   }
 
   const entry = buildEntry(opts);

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runInstall, buildEntry, parseClientIds } from '@editmamei/cli/install.ts';
@@ -16,7 +16,11 @@ import { runConfig } from '@editmamei/cli/config.ts';
 import { loadSettings, saveSettings } from '@editmamei/core/settings.ts';
 import { resolveInstallChannel } from '@editmamei/install-channel.ts';
 import { updateMessage } from '@editmamei/update/check.ts';
-import { takeDesktopOffer, DESKTOP_OFFER_LINE } from '@editmamei/desktop/offer.ts';
+import {
+  takeDesktopOffer,
+  DESKTOP_OFFER_LINE,
+  DESKTOP_OFFER_ENABLED,
+} from '@editmamei/desktop/offer.ts';
 import { desktopLauncherPath } from '@editmamei/desktop/state.ts';
 
 const onlyDesktopClient = { skipCursor: true, skipClaudeCode: true, skipCodex: true };
@@ -114,6 +118,7 @@ describe('install fork', () => {
     stdout,
     settingsDir: home,
     desktopFeedConfigured: true,
+    desktopPlatformSupported: true,
     ...onlyDesktopClient,
   });
 
@@ -135,7 +140,7 @@ describe('install fork', () => {
     });
     expect(prompt).not.toHaveBeenCalled();
     expect(installDesktop).not.toHaveBeenCalled();
-    expect(out).toContain('not available yet');
+    expect(out).toContain('not available for this machine yet');
     expect(JSON.parse(readFileSync(cfg, 'utf8')).mcpServers.editmamei.command).toBe('npx');
   });
 
@@ -149,19 +154,48 @@ describe('install fork', () => {
     expect(installDesktop).toHaveBeenCalledOnce();
   });
 
-  it('a failed Desktop install leaves no saved choice (flag and prompt routes)', async () => {
+  it('a failed --desktop install is a hard error and leaves no saved choice or engine entry', async () => {
     const installDesktop = vi.fn(async () => {
       throw new Error('signature does not match');
     });
     await expect(
       runInstall({ ...base(), interactive: true, desktop: true, installDesktop })
     ).rejects.toThrow(/signature/);
-    expect(loadSettings({ dir: home }).settings.install?.choice).toBeUndefined();
-    const prompt = vi.fn(async (d: 'desktop' | 'engine') => d);
     await expect(
-      runInstall({ ...base(), interactive: true, prompt, installDesktop })
+      runInstall({ ...base(), interactive: false, desktop: true, yes: true, installDesktop })
     ).rejects.toThrow(/signature/);
     expect(loadSettings({ dir: home }).settings.install?.choice).toBeUndefined();
+    expect(existsSync(cfg)).toBe(false);
+  });
+
+  it('a failed install on the default route says so and registers the engine instead', async () => {
+    const installDesktop = vi.fn(async () => {
+      throw new Error('the installer signature does not match');
+    });
+    const prompt = vi.fn(async (d: 'desktop' | 'engine') => d);
+    await runInstall({ ...base(), interactive: true, prompt, installDesktop });
+    expect(installDesktop).toHaveBeenCalledOnce();
+    expect(out).toContain('could not be installed: the installer signature does not match');
+    expect(out).toContain('Registering the engine instead');
+    expect(JSON.parse(readFileSync(cfg, 'utf8')).mcpServers.editmamei.command).toBe('npx');
+    // Not remembered as a choice: the next run asks again.
+    expect(loadSettings({ dir: home }).settings.install?.choice).toBeUndefined();
+  });
+
+  it('an unsupported platform on the default route skips the question and registers the engine', async () => {
+    const prompt = vi.fn(async (d: 'desktop' | 'engine') => d);
+    const installDesktop = vi.fn();
+    await runInstall({
+      ...base(),
+      interactive: true,
+      desktopPlatformSupported: false,
+      prompt,
+      installDesktop,
+    });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(installDesktop).not.toHaveBeenCalled();
+    expect(out).toContain('not available for this machine yet');
+    expect(JSON.parse(readFileSync(cfg, 'utf8')).mcpServers.editmamei.command).toBe('npx');
   });
 
   it('no TTY and no flag: engine only plus one line naming --desktop', async () => {
@@ -356,14 +390,24 @@ describe('desktop channel and update messages', () => {
     expect(desktopLauncherPath({ LOCALAPPDATA: 'C:\\L' }, 'win32')).toBe(
       join('C:\\L', 'Editmamei Desktop', 'editmamei-engine.exe')
     );
-    expect(desktopLauncherPath({}, 'linux')).toBeNull();
+    expect(desktopLauncherPath({ HOME: '/h' }, 'linux')).toBe(
+      join('/h', '.editmamei', 'bin', 'editmamei-desktop-engine')
+    );
+    expect(desktopLauncherPath({}, 'freebsd')).toBeNull();
   });
 });
 
 describe('takeDesktopOffer', () => {
   const env = {};
   it('offers at most twice in total, then stops', () => {
-    const o = { channel: 'npx', dir: home, env, desktopInstalled: false, feedConfigured: true };
+    const o = {
+      channel: 'npx',
+      dir: home,
+      env,
+      desktopInstalled: false,
+      feedConfigured: true,
+      enabled: true,
+    };
     expect(takeDesktopOffer(o)).toBe(DESKTOP_OFFER_LINE);
     expect(takeDesktopOffer(o)).toBe(DESKTOP_OFFER_LINE);
     expect(takeDesktopOffer(o)).toBe('');
@@ -371,7 +415,7 @@ describe('takeDesktopOffer', () => {
   });
 
   it('never on the desktop channel, when Desktop is installed, or when turned off', () => {
-    const f = { feedConfigured: true };
+    const f = { feedConfigured: true, enabled: true };
     expect(
       takeDesktopOffer({ channel: 'desktop', dir: home, env, desktopInstalled: false, ...f })
     ).toBe('');
@@ -393,6 +437,21 @@ describe('takeDesktopOffer', () => {
         env,
         desktopInstalled: false,
         feedConfigured: false,
+        enabled: true,
+      })
+    ).toBe('');
+    expect(loadSettings({ dir: home }).settings.install?.desktop_offer_shown).toBeUndefined();
+  });
+
+  it('stays off by default even with a feed configured, and counts nothing', () => {
+    expect(DESKTOP_OFFER_ENABLED).toBe(false);
+    expect(
+      takeDesktopOffer({
+        channel: 'npx',
+        dir: home,
+        env,
+        desktopInstalled: false,
+        feedConfigured: true,
       })
     ).toBe('');
     expect(loadSettings({ dir: home }).settings.install?.desktop_offer_shown).toBeUndefined();
