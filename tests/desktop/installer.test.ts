@@ -266,8 +266,9 @@ describe('download guards', () => {
 });
 
 describe('feed helpers', () => {
-  it('defaults to the placeholder feed and honors the override', () => {
+  it('defaults to the published feed and honors the override', () => {
     expect(resolveDesktopFeedUrl({})).toBe(DESKTOP_FEED_URL);
+    expect(DESKTOP_FEED_URL).toBe('https://downloads.editmamei.com/desktop/latest.json');
     expect(resolveDesktopFeedUrl({ EDITMAMEI_DESKTOP_FEED: ' http://127.0.0.1:1/x ' })).toBe(
       'http://127.0.0.1:1/x'
     );
@@ -289,6 +290,6 @@ describe('feed helpers', () => {
       )
     ).toThrow(/https/);
     expect(desktopPlatformKey('win32', 'x64')).toBe('windows-x86_64');
-    expect(desktopPlatformKey('linux', 'x64')).toBeNull();
+    expect(desktopPlatformKey('linux', 'x64', '')).toBeNull();
   });
 });

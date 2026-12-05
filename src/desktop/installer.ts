@@ -5,17 +5,33 @@
  * chose Desktop (see src/cli/install.ts). The server path must never import it statically;
  * tests/desktop/design-rule.test.ts enforces that.
  *
- * The feed is the Tauri updater's `latest.json` shape. The installer is verified against a
- * minisign public key pinned below before anything is executed. The signature's trusted comment
+ * The feed is the Tauri updater's `latest.json` shape. The download is verified against a
+ * minisign public key pinned below before anything is run or unpacked. The signature's trusted comment
  * names the file that was signed, so the feed can't pass off an older signed build as the
  * version it announces, and a version older than the one installed is refused.
+ *
+ * Per platform: Windows runs the signed setup program silently; macOS unpacks the signed app archive and
+ * moves the app into Applications; Linux hands the signed .deb or .rpm to the system's package manager.
  */
 
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
-import { DESKTOP_FEED_URL, resolveDesktopFeedUrl } from './feed.js';
+import { DESKTOP_FEED_URL, desktopPlatformKey, resolveDesktopFeedUrl } from './feed.js';
 import { isSecureEndpoint } from '../utils/secure-endpoint.js';
 import {
   parsePublicKey,
@@ -23,9 +39,19 @@ import {
   verifyMinisign,
   type MinisignPublicKey,
 } from './minisign.js';
-import { DESKTOP_PRODUCT_NAME, desktopAppPath, desktopLauncherPath } from './state.js';
+import {
+  DESKTOP_PRODUCT_NAME,
+  MAC_APP_EXE_PATH,
+  MAC_APP_NAME,
+  desktopAppPath,
+  desktopLauncherPath,
+  macApplicationsDirs,
+} from './state.js';
 
-export { DESKTOP_FEED_URL, resolveDesktopFeedUrl };
+export { DESKTOP_FEED_URL, desktopPlatformKey, resolveDesktopFeedUrl };
+
+/** Where the builds and the other install options are listed. */
+export const DESKTOP_DOWNLOADS_PAGE = 'https://downloads.editmamei.com/desktop';
 
 /** Same key as `plugins.updater.pubkey` in desktop/src-tauri/tauri.conf.json. */
 export const DESKTOP_UPDATER_PUBKEY =
@@ -35,15 +61,6 @@ const FEED_TIMEOUT_MS = 15_000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 const MAX_INSTALLER_BYTES = 400 * 1024 * 1024;
 const MAX_FEED_BYTES = 1024 * 1024;
-
-/** The feed's platform key for this machine, or null when no Desktop build exists for it. */
-export function desktopPlatformKey(
-  platform: typeof process.platform = process.platform,
-  arch: string = process.arch
-): string | null {
-  if (platform === 'win32' && arch === 'x64') return 'windows-x86_64';
-  return null;
-}
 
 export interface DesktopFeedEntry {
   version: string;
@@ -109,26 +126,48 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-/** The installed Desktop's version, from the uninstall entry its installer writes; null when none can be read. */
-export function installedDesktopVersion(
-  env: Record<string, string | undefined> = process.env
-): Promise<string | null> {
-  if (process.platform !== 'win32') return Promise.resolve(null);
-  const root =
-    env.SystemRoot && /^[A-Za-z]:\\/.test(env.SystemRoot) ? env.SystemRoot : 'C:\\Windows';
-  const reg = win32.join(root, 'System32', 'reg.exe');
-  const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${DESKTOP_PRODUCT_NAME}`;
+function runCapture(file: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile(
-      reg,
-      ['query', key, '/v', 'DisplayVersion'],
-      { windowsHide: true, timeout: 10_000 },
-      (err, stdout) => {
-        const m = err ? null : /DisplayVersion\s+REG_SZ\s+(\d+\.\d+\.\d+)/.exec(String(stdout));
-        resolve(m ? m[1] : null);
-      }
+    execFile(file, args, { timeout: 10_000, windowsHide: true }, (err, stdout) =>
+      resolve(err ? null : String(stdout))
     );
   });
+}
+
+/** The installed Desktop's version for this platform's build, or null when none can be read. */
+export async function installedDesktopVersion(
+  env: Record<string, string | undefined> = process.env,
+  platformKey: string | null = desktopPlatformKey()
+): Promise<string | null> {
+  if (platformKey === null) return null;
+  if (platformKey.startsWith('windows-')) {
+    const root =
+      env.SystemRoot && /^[A-Za-z]:\\/.test(env.SystemRoot) ? env.SystemRoot : 'C:\\Windows';
+    const reg = win32.join(root, 'System32', 'reg.exe');
+    const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${DESKTOP_PRODUCT_NAME}`;
+    const text = await runCapture(reg, ['query', key, '/v', 'DisplayVersion']);
+    const m = text === null ? null : /DisplayVersion\s+REG_SZ\s+(\d+\.\d+\.\d+)/.exec(text);
+    return m ? m[1]! : null;
+  }
+  if (platformKey.startsWith('darwin-')) {
+    for (const dir of macApplicationsDirs(env)) {
+      try {
+        const plist = readFileSync(join(dir, MAC_APP_NAME, 'Contents', 'Info.plist'), 'utf8');
+        const m = /<key>CFBundleShortVersionString<\/key>\s*<string>(\d+\.\d+\.\d+)<\/string>/.exec(
+          plist
+        );
+        if (m) return m[1]!;
+      } catch {
+        // Not installed here, or a plist this reader cannot parse.
+      }
+    }
+    return null;
+  }
+  const text = platformKey.endsWith('-deb')
+    ? await runCapture('/usr/bin/dpkg-query', ['-W', '-f', '${Version}', 'editmamei-desktop'])
+    : await runCapture('/usr/bin/rpm', ['-q', '--qf', '%{VERSION}', 'Editmamei-Desktop']);
+  const m = text === null ? null : /^(\d+\.\d+\.\d+)/.exec(text.trim());
+  return m ? m[1]! : null;
 }
 
 async function fetchBytes(
@@ -177,6 +216,25 @@ function runSilently(path: string): Promise<void> {
   });
 }
 
+/** Runs `argv` (an absolute program and its arguments, never a shell string) with this terminal. */
+function runInTerminal(argv: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(argv[0]!, argv.slice(1), { stdio: 'inherit' });
+    child.on('error', reject);
+    child.on('exit', (code) =>
+      code === 0 ? resolve() : reject(new Error(`${argv[0]} exited with code ${code}`))
+    );
+  });
+}
+
+function extractWithTar(archive: string, destDir: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile('/usr/bin/tar', ['-xzf', archive, '-C', destDir], { timeout: 120_000 }, (err) =>
+      err ? reject(new Error(`could not unpack the app: ${err.message}`)) : resolve()
+    );
+  });
+}
+
 function startApp(path: string, args: string[]): void {
   const child = spawn(path, args, { detached: true, stdio: 'ignore' });
   child.on('error', () => undefined);
@@ -190,8 +248,20 @@ export interface InstallDesktopOptions {
   /** Pinned public key (tests substitute their own). */
   publicKey?: MinisignPublicKey;
   platformKey?: string | null;
-  /** Runs the downloaded installer silently (tests stub it). */
+  /** Runs the downloaded installer silently (Windows; tests stub it). */
   runInstaller?: (path: string) => Promise<void>;
+  /** Unpacks the app archive into a folder (macOS; tests stub it). */
+  extractArchive?: (archive: string, destDir: string) => Promise<void>;
+  /** The folders a macOS app may be installed into, in order of preference (tests). */
+  applicationsDirs?: string[];
+  /** Runs the package manager's command with the terminal attached (Linux; tests stub it). */
+  runCommand?: (argv: string[]) => Promise<void>;
+  /** Whether a file exists, for finding sudo and the package manager (Linux; tests stub it). */
+  pathExists?: (path: string) => boolean;
+  /** Whether the process already runs as root, so no sudo is needed (Linux; tests stub it). */
+  isRoot?: boolean;
+  /** Whether a terminal is attached. Defaults to the real stdin/stdout state. */
+  interactive?: boolean;
   /** Starts the installed app with `--setup` (tests stub it). */
   launchApp?: (appPath: string, args: string[]) => void;
   /** The installed version, or null when none (tests stub it). */
@@ -203,7 +273,141 @@ export interface InstallDesktopResult {
   launcherPath: string | null;
 }
 
-/** Download, verify, install silently, then open the app on its setup screen. Throws on any failure. */
+/** Which kind of download a platform key names, with the file ending its URL must have. */
+function downloadKind(platformKey: string): {
+  kind: 'windows' | 'mac' | 'deb' | 'rpm';
+  ext: string;
+} {
+  if (platformKey.startsWith('windows-')) return { kind: 'windows', ext: '.exe' };
+  if (platformKey.startsWith('darwin-')) return { kind: 'mac', ext: '.app.tar.gz' };
+  return platformKey.endsWith('-rpm') ? { kind: 'rpm', ext: '.rpm' } : { kind: 'deb', ext: '.deb' };
+}
+
+/** The file name at the end of a URL (decoded), or ''. */
+function urlFileName(url: string): string {
+  try {
+    return decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Writes `data` to a new private folder as `name`, and re-reads it to check the signature again, so the check covers the
+ * bytes that will actually be used. Returns the folder (the caller removes it) and the file.
+ */
+function writeVerified(
+  data: Buffer,
+  name: string,
+  signature: string,
+  publicKey: MinisignPublicKey
+): { dir: string; file: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'editmamei-desktop-'));
+  try {
+    const file = join(dir, name);
+    writeFileSync(file, data);
+    if (!verifyMinisign(readFileSync(file), signature, publicKey)) {
+      throw new Error('the installer signature does not match; nothing was installed');
+    }
+    return { dir, file };
+  } catch (err) {
+    rmSync(dir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+function writable(dir: string): boolean {
+  try {
+    accessSync(dir, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The folder to put the app in: one that already holds a copy and can be written, else the first writable one
+ * (`~/Applications` is created when /Applications is not writable).
+ */
+function chooseApplicationsDir(dirs: string[]): string {
+  const holds = (d: string) => existsSync(join(d, MAC_APP_NAME));
+  for (const d of [...dirs.filter(holds), ...dirs.filter((d) => !holds(d))]) {
+    if (existsSync(d)) {
+      if (writable(d)) return d;
+      continue;
+    }
+    try {
+      mkdirSync(d, { recursive: true });
+      return d;
+    } catch {
+      // Try the next folder.
+    }
+  }
+  throw new Error(`no folder to install the app into: ${dirs.join(' and ')} cannot be written`);
+}
+
+/** Unpacks the app archive and swaps the app in, keeping the old copy until the new one is in place. Returns the app. */
+async function installMacApp(
+  archive: string,
+  dirs: string[],
+  extract: (archive: string, destDir: string) => Promise<void>
+): Promise<string> {
+  const targetDir = chooseApplicationsDir(dirs);
+  // Unpacked beside the destination so the final move stays on one volume.
+  const work = mkdtempSync(join(targetDir, '.editmamei-desktop-'));
+  try {
+    await extract(archive, work);
+    const entries = readdirSync(work);
+    const fresh = join(work, MAC_APP_NAME);
+    if (entries.length !== 1 || entries[0] !== MAC_APP_NAME) {
+      throw new Error(`the app archive does not hold exactly ${MAC_APP_NAME}`);
+    }
+    if (!lstatSync(fresh).isDirectory() || !existsSync(join(fresh, MAC_APP_EXE_PATH))) {
+      throw new Error(`the app archive's ${MAC_APP_NAME} is not a complete app`);
+    }
+    const target = join(targetDir, MAC_APP_NAME);
+    const aside = join(work, 'previous.app');
+    const hadOld = existsSync(target);
+    if (hadOld) renameSync(target, aside);
+    try {
+      renameSync(fresh, target);
+    } catch (err) {
+      if (hadOld) renameSync(aside, target);
+      throw err;
+    }
+    // The old copy goes with `work` once the new one is in.
+    return target;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+/** The package manager's command line for `file`, with sudo unless already root. Throws when a tool is missing. */
+function linuxInstallCommand(
+  kind: 'deb' | 'rpm',
+  file: string,
+  opts: { isRoot: boolean; interactive: boolean; pathExists: (p: string) => boolean }
+): string[] {
+  const find = (candidates: string[], what: string) => {
+    const found = candidates.find((c) => opts.pathExists(c));
+    if (!found)
+      throw new Error(
+        `${what} was not found; install Editmamei Desktop by hand (${DESKTOP_DOWNLOADS_PAGE})`
+      );
+    return found;
+  };
+  const manager =
+    kind === 'deb'
+      ? find(['/usr/bin/apt', '/usr/bin/apt-get'], 'apt')
+      : find(['/usr/bin/dnf', '/usr/bin/yum'], 'dnf');
+  // Without a person at the keyboard (root in a script) there is nobody to answer the manager's question.
+  const args = ['install', ...(opts.interactive ? [] : ['-y']), file];
+  return opts.isRoot
+    ? [manager, ...args]
+    : [find(['/usr/bin/sudo', '/bin/sudo'], 'sudo'), manager, ...args];
+}
+
+/** Download, verify, install, then open the app on its setup screen. Throws on any failure. */
 export async function installDesktop(
   opts: InstallDesktopOptions = {}
 ): Promise<InstallDesktopResult> {
@@ -213,8 +417,12 @@ export async function installDesktop(
   const publicKey = opts.publicKey ?? parsePublicKey(DESKTOP_UPDATER_PUBKEY);
   const platformKey = opts.platformKey === undefined ? desktopPlatformKey() : opts.platformKey;
   if (platformKey === null) {
-    throw new Error('Editmamei Desktop is not available for this platform yet');
+    throw new Error(
+      `Editmamei Desktop is not available for this platform yet (other options: ${DESKTOP_DOWNLOADS_PAGE})`
+    );
   }
+  const { kind, ext } = downloadKind(platformKey);
+  const interactive = opts.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
   const feedUrl = resolveDesktopFeedUrl(env);
   if (!isSecureEndpoint(feedUrl)) throw new Error('the Desktop feed URL must be https');
@@ -228,11 +436,27 @@ export async function installDesktop(
     throw new Error('the Desktop feed is not valid JSON');
   }
   const entry = pickFeedEntry(feed, platformKey);
+  const fileName = urlFileName(entry.url);
+  if (!fileName.endsWith(ext)) {
+    throw new Error(`the Desktop feed's build for ${platformKey} is not a ${ext} file`);
+  }
   // The version is bound to the signed file name only after the download is verified (below).
-  const installed = await (opts.installedVersion ?? (() => installedDesktopVersion(env)))();
+  const installed = await (
+    opts.installedVersion ?? (() => installedDesktopVersion(env, platformKey))
+  )();
   if (installed !== null && compareVersions(entry.version, installed) < 0) {
     throw new Error(
       `the Desktop feed offers v${entry.version}, older than the installed v${installed}; nothing was installed`
+    );
+  }
+
+  const isRoot = opts.isRoot ?? (typeof process.getuid === 'function' && process.getuid() === 0);
+  if ((kind === 'deb' || kind === 'rpm') && !interactive && !isRoot) {
+    // sudo needs a password typed at a terminal.
+    const manager = kind === 'deb' ? 'apt' : 'dnf';
+    throw new Error(
+      `Installing Editmamei Desktop needs sudo, and this is not a terminal. Run \`npx -y editmamei install --desktop\` in a terminal, ` +
+        `or download ${entry.url} and run \`sudo ${manager} install ./${fileName}\`. All builds: ${DESKTOP_DOWNLOADS_PAGE}`
     );
   }
 
@@ -246,28 +470,55 @@ export async function installDesktop(
   checkSignedName(entry, comment);
   out(`Signature verified.\n`);
 
-  const dir = mkdtempSync(join(tmpdir(), 'editmamei-desktop-'));
+  const platform = kind === 'windows' ? 'win32' : kind === 'mac' ? 'darwin' : 'linux';
+  let appPath = desktopAppPath(env, platform);
+  const launcherPath = desktopLauncherPath(env, platform);
+  const staged = writeVerified(
+    data,
+    kind === 'windows' ? 'editmamei-desktop-setup.exe' : `editmamei-desktop${ext}`,
+    entry.signature,
+    publicKey
+  );
   try {
-    const file = join(dir, 'editmamei-desktop-setup.exe');
-    writeFileSync(file, data);
-    // Re-read what the installer will actually execute, so the check covers the bytes on disk.
-    if (!verifyMinisign(readFileSync(file), entry.signature, publicKey)) {
-      throw new Error('the installer signature does not match; nothing was installed');
+    if (kind === 'windows') {
+      out(`Installing...\n`);
+      await (opts.runInstaller ?? runSilently)(staged.file);
+    } else if (kind === 'mac') {
+      out(`Installing...\n`);
+      const app = await installMacApp(
+        staged.file,
+        opts.applicationsDirs ?? macApplicationsDirs(env),
+        opts.extractArchive ?? extractWithTar
+      );
+      appPath = join(app, MAC_APP_EXE_PATH);
+    } else {
+      // The package manager reads the file as root; this folder is ours alone to write, so it may be world-readable.
+      chmodSync(staged.dir, 0o755);
+      chmodSync(staged.file, 0o644);
+      const argv = linuxInstallCommand(kind, staged.file, {
+        isRoot,
+        interactive,
+        pathExists: opts.pathExists ?? existsSync,
+      });
+      out(`Installing with your package manager. Running:\n  ${argv.join(' ')}\n`);
+      await (opts.runCommand ?? runInTerminal)(argv);
     }
-    out(`Installing...\n`);
-    await (opts.runInstaller ?? runSilently)(file);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(staged.dir, { recursive: true, force: true });
   }
 
-  const launcherPath = desktopLauncherPath(env);
-  const appPath = desktopAppPath(env);
+  const noScreen = !env.DISPLAY && !env.WAYLAND_DISPLAY;
   if (opts.launchApp) {
     opts.launchApp(appPath ?? '', ['--setup']);
+  } else if ((kind === 'deb' || kind === 'rpm') && noScreen) {
+    out(`Installed. Open Editmamei Desktop from your app menu to finish setup.
+`);
+    return { version: entry.version, launcherPath };
   } else if (appPath !== null && existsSync(appPath)) {
     startApp(appPath, ['--setup']);
   } else {
-    out(`Installed, but the app was not found where expected.\n`);
+    out(`Installed, but the app was not found where expected.
+`);
     return { version: entry.version, launcherPath };
   }
   out(`Editmamei Desktop v${entry.version} is installed. Opening its setup screen.\n`);

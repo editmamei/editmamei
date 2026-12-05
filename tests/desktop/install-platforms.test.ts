@@ -1,0 +1,396 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  desktopPlatformKey,
+  installDesktop,
+  installedDesktopVersion,
+} from '@editmamei/desktop/installer.ts';
+import {
+  desktopAppPath,
+  desktopLauncherPath,
+  isDesktopInstalled,
+  macApplicationsDirs,
+} from '@editmamei/desktop/state.ts';
+import { makeMinisignKey } from '../helpers/minisign-fixture.js';
+
+const FEED = 'http://127.0.0.1:9/latest.json';
+const BYTES = Buffer.from('fake package bytes');
+const APP = 'Editmamei Desktop.app';
+
+const OS = {
+  ubuntu: 'NAME="Ubuntu"\nID=ubuntu\nID_LIKE=debian\n',
+  debian: 'ID=debian\n',
+  mint: 'NAME="Linux Mint"\nID=linuxmint\nID_LIKE="ubuntu debian"\n',
+  fedora: 'ID=fedora\n',
+  rocky: 'ID="rocky"\nID_LIKE="rhel centos fedora"\n',
+  centos: 'ID="centos"\nID_LIKE="rhel fedora"\n',
+  suse: 'ID="opensuse-leap"\nID_LIKE="suse opensuse"\n',
+  arch: 'ID=arch\n',
+  nix: 'ID=nixos\n',
+};
+
+describe('desktopPlatformKey', () => {
+  it('maps Windows and macOS by architecture', () => {
+    expect(desktopPlatformKey('win32', 'x64')).toBe('windows-x86_64');
+    expect(desktopPlatformKey('win32', 'arm64')).toBeNull();
+    expect(desktopPlatformKey('darwin', 'arm64')).toBe('darwin-aarch64');
+    expect(desktopPlatformKey('darwin', 'x64')).toBe('darwin-x86_64');
+    expect(desktopPlatformKey('darwin', 'ia32')).toBeNull();
+    expect(desktopPlatformKey('freebsd', 'x64')).toBeNull();
+  });
+
+  it.each([
+    ['ubuntu', 'x64', 'linux-x86_64-deb'],
+    ['debian', 'arm64', 'linux-aarch64-deb'],
+    ['mint', 'x64', 'linux-x86_64-deb'],
+    ['fedora', 'x64', 'linux-x86_64-rpm'],
+    ['fedora', 'arm64', 'linux-aarch64-rpm'],
+    ['rocky', 'x64', 'linux-x86_64-rpm'],
+    ['centos', 'arm64', 'linux-aarch64-rpm'],
+    ['suse', 'x64', null],
+    ['arch', 'x64', null],
+    ['nix', 'x64', null],
+  ] as const)('Linux %s on %s -> %s', (distro, arch, expected) => {
+    expect(desktopPlatformKey('linux', arch, OS[distro])).toBe(expected);
+  });
+
+  it('is null on Linux for an unreadable or empty os-release, or an unsupported CPU', () => {
+    expect(desktopPlatformKey('linux', 'x64', '')).toBeNull();
+    expect(desktopPlatformKey('linux', 'ia32', OS.ubuntu)).toBeNull();
+  });
+});
+
+describe('where Desktop lives on macOS and Linux', () => {
+  it('uses the per-user launcher script and the app locations of each platform', () => {
+    const env = { HOME: '/home/u' };
+    expect(desktopLauncherPath(env, 'linux')).toBe(
+      join('/home/u', '.editmamei', 'bin', 'editmamei-desktop-engine')
+    );
+    expect(desktopLauncherPath(env, 'darwin')).toBe(desktopLauncherPath(env, 'linux'));
+    expect(desktopAppPath(env, 'linux')).toBe('/usr/bin/editmamei-desktop');
+    expect(macApplicationsDirs(env)).toEqual(['/Applications', join('/home/u', 'Applications')]);
+  });
+
+  it('reads a macOS install as present only when the app program exists', () => {
+    const home = mkdtempSync(join(tmpdir(), 'editmamei-state-'));
+    try {
+      // Only meaningful off a Mac that has the real app in /Applications.
+      const env = { HOME: home };
+      if (isDesktopInstalled(env, 'darwin')) return;
+      const exe = join(home, 'Applications', APP, 'Contents', 'MacOS', 'editmamei-desktop');
+      mkdirSync(join(exe, '..'), { recursive: true });
+      writeFileSync(exe, '');
+      expect(isDesktopInstalled(env, 'darwin')).toBe(true);
+      expect(desktopAppPath(env, 'darwin')).toBe(exe);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('installedDesktopVersion on macOS', () => {
+  it('reads CFBundleShortVersionString from the app, and null when unreadable', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'editmamei-plist-'));
+    try {
+      const env = { HOME: home };
+      if ((await installedDesktopVersion(env, 'darwin-aarch64')) !== null) return;
+      expect(await installedDesktopVersion(env, 'darwin-aarch64')).toBeNull();
+      const contents = join(home, 'Applications', APP, 'Contents');
+      mkdirSync(contents, { recursive: true });
+      writeFileSync(
+        join(contents, 'Info.plist'),
+        '<dict><key>CFBundleShortVersionString</key>\n<string>0.11.17</string></dict>'
+      );
+      expect(await installedDesktopVersion(env, 'darwin-aarch64')).toBe('0.11.17');
+      expect(await installedDesktopVersion(env, null)).toBeNull();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+interface Fixture {
+  key: string;
+  name: string;
+  platformKey: string;
+}
+const MAC: Fixture = {
+  key: 'darwin-aarch64',
+  name: 'Editmamei-Desktop_0.1.1_aarch64.app.tar.gz',
+  platformKey: 'darwin-aarch64',
+};
+const DEB: Fixture = {
+  key: 'linux-x86_64-deb',
+  name: 'Editmamei-Desktop_0.1.1_amd64.deb',
+  platformKey: 'linux-x86_64-deb',
+};
+const RPM: Fixture = {
+  key: 'linux-x86_64-rpm',
+  name: 'Editmamei-Desktop-0.1.1-1.x86_64.rpm',
+  platformKey: 'linux-x86_64-rpm',
+};
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'editmamei-platforms-'));
+});
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const urlOf = (f: Fixture) => `http://127.0.0.1:9/0.1.1/${f.name}`;
+
+function setup(f: Fixture, data = BYTES, signedName = f.name) {
+  const k = makeMinisignKey();
+  const signature = k.signFile(data, 'ED', `timestamp:1\tfile:${signedName}`);
+  const feed = {
+    version: '0.1.1',
+    platforms: { [f.key]: { signature, url: urlOf(f) } },
+  };
+  const requested: string[] = [];
+  const fetchImpl = (async (url: string | URL | Request) => {
+    const u = String(url);
+    requested.push(u);
+    if (u === FEED) return new Response(JSON.stringify(feed));
+    if (u === urlOf(f)) return new Response(data);
+    return new Response('nope', { status: 404 });
+  }) as typeof fetch;
+  return { k, fetchImpl, requested };
+}
+
+describe('installDesktop on macOS', () => {
+  const apps = () => [join(dir, 'Apps'), join(dir, 'home', 'Applications')];
+
+  /** An extractor that "unpacks" an app holding `marker`. */
+  const extractApp =
+    (marker: string, extra: string[] = []) =>
+    async (_archive: string, dest: string) => {
+      const exe = join(dest, APP, 'Contents', 'MacOS', 'editmamei-desktop');
+      mkdirSync(join(exe, '..'), { recursive: true });
+      writeFileSync(exe, marker);
+      for (const e of extra) writeFileSync(join(dest, e), 'x');
+    };
+
+  const run = (
+    s: ReturnType<typeof setup>,
+    extra: Partial<Parameters<typeof installDesktop>[0]> = {}
+  ) =>
+    installDesktop({
+      env: { EDITMAMEI_DESKTOP_FEED: FEED, HOME: join(dir, 'home') },
+      out: () => undefined,
+      fetchImpl: s.fetchImpl,
+      publicKey: s.k.publicKey,
+      platformKey: MAC.platformKey,
+      applicationsDirs: apps(),
+      installedVersion: async () => null,
+      launchApp: vi.fn(),
+      extractArchive: extractApp('new'),
+      ...extra,
+    });
+
+  beforeEach(() => {
+    mkdirSync(apps()[0]!, { recursive: true });
+  });
+
+  it('unpacks, installs the app into the first writable folder and opens setup', async () => {
+    const launchApp = vi.fn();
+    const res = await run(setup(MAC), { launchApp });
+    expect(res.version).toBe('0.1.1');
+    const exe = join(apps()[0]!, APP, 'Contents', 'MacOS', 'editmamei-desktop');
+    expect(readFileSync(exe, 'utf8')).toBe('new');
+    expect(launchApp).toHaveBeenCalledWith(exe, ['--setup']);
+    // Nothing is left beside the app.
+    expect(readdirSync(apps()[0]!)).toEqual([APP]);
+  });
+
+  it('falls back to ~/Applications when /Applications cannot be written', async () => {
+    const blocker = join(dir, 'blocker');
+    writeFileSync(blocker, 'a file, so nothing can be created under it');
+    const home = join(dir, 'home-apps', 'Applications');
+    await run(setup(MAC), { applicationsDirs: [join(blocker, 'Applications'), home] });
+    expect(existsSync(join(home, APP))).toBe(true);
+  });
+
+  it('replaces an existing copy in place and leaves no old copy behind', async () => {
+    const old = join(apps()[0]!, APP, 'Contents', 'MacOS', 'editmamei-desktop');
+    mkdirSync(join(old, '..'), { recursive: true });
+    writeFileSync(old, 'old');
+    await run(setup(MAC));
+    expect(readFileSync(old, 'utf8')).toBe('new');
+    expect(readdirSync(apps()[0]!)).toEqual([APP]);
+  });
+
+  it('keeps the old app when the archive holds anything but exactly the app', async () => {
+    const old = join(apps()[0]!, APP, 'Contents', 'MacOS', 'editmamei-desktop');
+    mkdirSync(join(old, '..'), { recursive: true });
+    writeFileSync(old, 'old');
+    await expect(
+      run(setup(MAC), { extractArchive: extractApp('new', ['extra.txt']) })
+    ).rejects.toThrow(/exactly/);
+    await expect(
+      run(setup(MAC), {
+        extractArchive: async (_a, dest) => mkdirSync(join(dest, 'Other.app')),
+      })
+    ).rejects.toThrow(/exactly/);
+    await expect(
+      run(setup(MAC), {
+        extractArchive: async (_a, dest) => mkdirSync(join(dest, APP)),
+      })
+    ).rejects.toThrow(/complete app/);
+    await expect(
+      run(setup(MAC), {
+        extractArchive: async () => {
+          throw new Error('tar failed');
+        },
+      })
+    ).rejects.toThrow(/tar failed/);
+    expect(readFileSync(old, 'utf8')).toBe('old');
+    expect(readdirSync(apps()[0]!)).toEqual([APP]);
+  });
+
+  it('refuses a tampered download, a wrong signed name and a downgrade, and unpacks nothing', async () => {
+    const extractArchive = vi.fn(extractApp('new'));
+    const tampered = setup(MAC);
+    const bad = { ...tampered, fetchImpl: setup(MAC, Buffer.from('other bytes')).fetchImpl };
+    await expect(run(bad, { extractArchive, publicKey: tampered.k.publicKey })).rejects.toThrow(
+      /signature/
+    );
+    const wrong = setup(MAC, BYTES, 'Editmamei-Desktop_0.1.0_aarch64.app.tar.gz');
+    await expect(run(wrong, { extractArchive })).rejects.toThrow(/signature is for/);
+    await expect(
+      run(setup(MAC), { extractArchive, installedVersion: async () => '0.2.0' })
+    ).rejects.toThrow(/older than the installed/);
+    expect(extractArchive).not.toHaveBeenCalled();
+    expect(readdirSync(apps()[0]!)).toEqual([]);
+  });
+
+  it('refuses a build that is not an .app.tar.gz', async () => {
+    const odd = { ...MAC, name: 'Editmamei-Desktop_0.1.1_aarch64.dmg' };
+    await expect(run(setup(odd))).rejects.toThrow(/not a \.app\.tar\.gz/);
+  });
+});
+
+describe('installDesktop on Linux', () => {
+  const have = (p: string) => ['/usr/bin/sudo', '/usr/bin/apt', '/usr/bin/dnf'].includes(p);
+
+  const run = (
+    f: Fixture,
+    s: ReturnType<typeof setup>,
+    extra: Partial<Parameters<typeof installDesktop>[0]> = {}
+  ) =>
+    installDesktop({
+      env: { EDITMAMEI_DESKTOP_FEED: FEED, HOME: dir },
+      out: () => undefined,
+      fetchImpl: s.fetchImpl,
+      publicKey: s.k.publicKey,
+      platformKey: f.platformKey,
+      interactive: true,
+      isRoot: false,
+      pathExists: have,
+      installedVersion: async () => null,
+      launchApp: vi.fn(),
+      ...extra,
+    });
+
+  it('runs sudo apt install on the verified .deb, shows the command and opens setup', async () => {
+    const lines: string[] = [];
+    const launchApp = vi.fn();
+    let seen: { argv: string[]; bytes: string } | null = null;
+    const runCommand = vi.fn(async (argv: string[]) => {
+      seen = { argv, bytes: readFileSync(argv[argv.length - 1]!, 'utf8') };
+    });
+    const res = await run(DEB, setup(DEB), { out: (l) => lines.push(l), runCommand, launchApp });
+    expect(res.version).toBe('0.1.1');
+    const argv = seen!.argv;
+    expect(argv.slice(0, 3)).toEqual(['/usr/bin/sudo', '/usr/bin/apt', 'install']);
+    expect(argv[3]).toMatch(/editmamei-desktop\.deb$/);
+    expect(seen!.bytes).toBe(BYTES.toString());
+    expect(lines.join('')).toContain(`Running:\n  ${argv.join(' ')}`);
+    expect(launchApp).toHaveBeenCalledWith('/usr/bin/editmamei-desktop', ['--setup']);
+    // The package file is gone afterwards.
+    expect(existsSync(argv[3]!)).toBe(false);
+  });
+
+  it('runs sudo dnf install for an .rpm', async () => {
+    const runCommand = vi.fn(async (_argv: string[]) => undefined);
+    await run(RPM, setup(RPM), { runCommand });
+    const argv = runCommand.mock.calls[0]![0] as string[];
+    expect(argv.slice(0, 3)).toEqual(['/usr/bin/sudo', '/usr/bin/dnf', 'install']);
+    expect(argv[3]).toMatch(/editmamei-desktop\.rpm$/);
+  });
+
+  it('skips sudo as root and adds -y without a terminal', async () => {
+    const runCommand = vi.fn(async (_argv: string[]) => undefined);
+    await run(DEB, setup(DEB), { runCommand, isRoot: true, interactive: false });
+    const argv = runCommand.mock.calls[0]![0] as string[];
+    expect(argv.slice(0, 3)).toEqual(['/usr/bin/apt', 'install', '-y']);
+  });
+
+  it('without a terminal stops before downloading and names the exact command', async () => {
+    const s = setup(DEB);
+    const runCommand = vi.fn(async (_argv: string[]) => undefined);
+    const p = run(DEB, s, { interactive: false, runCommand });
+    await expect(p).rejects.toThrow(/sudo apt install \.\/Editmamei-Desktop_0\.1\.1_amd64\.deb/);
+    await expect(p).rejects.toThrow(/downloads\.editmamei\.com\/desktop/);
+    expect(runCommand).not.toHaveBeenCalled();
+    expect(s.requested).toEqual([FEED]);
+    const r = setup(RPM);
+    await expect(run(RPM, r, { interactive: false })).rejects.toThrow(
+      /sudo dnf install \.\/Editmamei-Desktop-0\.1\.1-1\.x86_64\.rpm/
+    );
+  });
+
+  it('refuses a tampered package, a wrong signed name and a downgrade, and runs nothing', async () => {
+    const runCommand = vi.fn(async (_argv: string[]) => undefined);
+    const a = setup(DEB);
+    const tampered = { ...a, fetchImpl: setup(DEB, Buffer.from('other')).fetchImpl };
+    await expect(run(DEB, tampered, { runCommand, publicKey: a.k.publicKey })).rejects.toThrow(
+      /signature does not match/
+    );
+    await expect(
+      run(DEB, setup(DEB, BYTES, 'Editmamei-Desktop_0.1.0_amd64.deb'), { runCommand })
+    ).rejects.toThrow(/signature is for/);
+    await expect(
+      run(RPM, setup(RPM), { runCommand, installedVersion: async () => '0.1.2' })
+    ).rejects.toThrow(/older than the installed/);
+    expect(runCommand).not.toHaveBeenCalled();
+  });
+
+  it('refuses the wrong package type and a missing package manager or sudo', async () => {
+    await expect(
+      run(DEB, setup({ ...DEB, name: 'Editmamei-Desktop_0.1.1_amd64.rpm' }))
+    ).rejects.toThrow(/not a \.deb/);
+    await expect(run(DEB, setup(DEB), { pathExists: () => false })).rejects.toThrow(
+      /apt was not found/
+    );
+    await expect(run(DEB, setup(DEB), { pathExists: (p) => p === '/usr/bin/apt' })).rejects.toThrow(
+      /sudo was not found/
+    );
+  });
+
+  it('a failing package manager is an error and leaves no temp file', async () => {
+    let file = '';
+    const runCommand = async (argv: string[]) => {
+      file = argv[argv.length - 1]!;
+      throw new Error('apt exited with code 100');
+    };
+    await expect(run(DEB, setup(DEB), { runCommand })).rejects.toThrow(/code 100/);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('is not available for a platform without a build', async () => {
+    await expect(installDesktop({ platformKey: null })).rejects.toThrow(
+      /not available.*downloads\.editmamei\.com\/desktop/
+    );
+  });
+});
