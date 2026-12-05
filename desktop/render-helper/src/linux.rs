@@ -82,8 +82,9 @@ pub fn ensure_display() {
         return;
     }
     match start_xvfb() {
-        Ok(display) => {
+        Ok((display, auth)) => {
             std::env::set_var("DISPLAY", &display);
+            std::env::set_var("XAUTHORITY", &auth);
             std::env::set_var("GDK_BACKEND", "x11");
         }
         Err(e) => {
@@ -97,62 +98,211 @@ pub fn ensure_display() {
     }
 }
 
-/// The first free display number from :90, judged by the X server's lock file and socket.
-fn free_display() -> Option<u32> {
-    (90..190).find(|n| {
-        !std::path::Path::new(&format!("/tmp/.X{n}-lock")).exists()
-            && !std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
-    })
+/// A system program by absolute path, never through `PATH`: `/usr/bin` (Debian, Ubuntu, Fedora), or under the Nix package
+/// the store path its wrapper sets in `env` (accepted only inside `/nix/store`, which only Nix writes).
+fn system_program(name: &str, env: &str) -> Result<PathBuf, String> {
+    if let Some(p) = std::env::var_os(env).map(PathBuf::from) {
+        if p.is_absolute() && p.starts_with("/nix/store") && p.is_file() {
+            return Ok(p);
+        }
+    }
+    let p = PathBuf::from("/usr/bin").join(name);
+    if p.is_file() {
+        Ok(p)
+    } else {
+        Err(format!("{} is not installed", p.display()))
+    }
 }
 
-fn start_xvfb() -> Result<String, String> {
+/// The X server's cookie folder: 0700, this helper's own, removed when it exits (`cleanup_display`). Its name starts with
+/// the profile prefix and this process id, so a folder left by a killed helper is swept up like a profile.
+static XAUTH: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// One Xauthority entry for any host (FamilyWild) on display `number`, with an MIT-MAGIC-COOKIE-1.
+fn xauth_entry(number: &str, cookie: &[u8]) -> Vec<u8> {
+    let mut v = 0xffffu16.to_be_bytes().to_vec();
+    for field in [&b""[..], number.as_bytes(), b"MIT-MAGIC-COOKIE-1", cookie] {
+        v.extend_from_slice(&(field.len() as u16).to_be_bytes());
+        v.extend_from_slice(field);
+    }
+    v
+}
+
+/// Writes `bytes` as a new 0600 file at `path` (through a new file and a rename when `path` exists).
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = path.with_extension("new");
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&tmp)
+        .map_err(|e| format!("the X cookie could not be written: {e}"))?;
+    f.write_all(bytes)
+        .and_then(|()| f.sync_all())
+        .map_err(|e| format!("the X cookie could not be written: {e}"))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("the X cookie could not be written: {e}"))
+}
+
+/// A private folder for the X cookie, named like a profile folder of this process.
+fn xauth_dir() -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut last = None;
+    for attempt in 0..8u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "{}{}-x{:x}",
+            crate::app::profile_prefix(),
+            std::process::id(),
+            nanos ^ (u128::from(attempt) << 64)
+        ));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(format!(
+        "the X cookie folder could not be made: {}",
+        last.map(|e| e.to_string()).unwrap_or_default()
+    ))
+}
+
+/// Reads the display number Xvfb writes to `fd` once it listens, waiting until `until`.
+fn read_display_number(fd: std::os::fd::OwnedFd, until: std::time::Instant) -> Result<u32, String> {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    let mut file = std::fs::File::from(fd);
+    let mut got = Vec::new();
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err("Xvfb did not start in time".into());
+        }
+        let mut pfd = libc::pollfd {
+            fd: file.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd, for the duration of the call.
+        let ready = unsafe { libc::poll(&mut pfd, 1, left.as_millis().min(1000) as libc::c_int) };
+        if ready <= 0 {
+            if let Some(c) = XVFB.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+                if let Ok(Some(status)) = c.try_wait() {
+                    return Err(format!("Xvfb stopped at start ({status})"));
+                }
+            }
+            continue;
+        }
+        let mut buf = [0u8; 16];
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("Xvfb's display number could not be read: {e}"))?;
+        if n == 0 {
+            return Err("Xvfb stopped at start".into());
+        }
+        got.extend_from_slice(&buf[..n]);
+        if let Some(end) = got.iter().position(|&b| b == b'\n') {
+            return std::str::from_utf8(&got[..end])
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+                .ok_or_else(|| "Xvfb gave no display number".to_string());
+        }
+        if got.len() > 32 {
+            return Err("Xvfb gave no display number".into());
+        }
+    }
+}
+
+/// Starts a private X server: it picks a free display itself (`-displayfd`, so no other program can take the number
+/// between a check and the start) and lets in only clients holding this helper's random cookie (`-auth`). Answers the
+/// display and the cookie file for `DISPLAY` and `XAUTHORITY`.
+fn start_xvfb() -> Result<(String, PathBuf), String> {
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::process::CommandExt;
-    let n = free_display().ok_or("no free X display number")?;
-    let display = format!(":{n}");
-    let mut cmd = std::process::Command::new("Xvfb");
-    cmd.args([
-        display.as_str(),
-        "-screen",
-        "0",
-        "1920x1080x24",
-        "-nolisten",
-        "tcp",
-        "-terminate",
-    ])
-    .stdin(std::process::Stdio::null())
-    .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::null());
-    // SAFETY: prctl only, in the child before exec: the X server is killed when this helper dies, however it dies.
+    let xvfb = system_program("Xvfb", "EDITMAMEI_RENDER_XVFB").map_err(|_| {
+        "no display is set and Xvfb is not installed (install the xvfb package to render without a desktop)"
+            .to_string()
+    })?;
+    let mut cookie = [0u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut cookie))
+        .map_err(|e| format!("no random cookie for the X server: {e}"))?;
+    let dir = xauth_dir()?;
+    *XAUTH.lock().unwrap_or_else(|p| p.into_inner()) = Some(dir.clone());
+    let auth = dir.join("Xauthority");
+    // The server loads every cookie in the file at start, whatever its display number; the file is rewritten for the
+    // number it picks before any client reads it.
+    write_private(&auth, &xauth_entry("0", &cookie))?;
+
+    let mut fds = [0 as libc::c_int; 2];
+    // SAFETY: pipe2 fills two descriptors on success, owned from here on. No O_CLOEXEC on purpose: Xvfb inherits the
+    // write end; the read end is closed in the child before exec.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), 0) } != 0 {
+        return Err(format!(
+            "Xvfb could not start: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    // SAFETY: both descriptors were just made by pipe2 and nothing else owns them.
+    let (read_end, write_end) =
+        unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    let read_raw = read_end.as_raw_fd();
+    let mut cmd = std::process::Command::new(&xvfb);
+    cmd.arg("-displayfd")
+        .arg(write_end.as_raw_fd().to_string())
+        .arg("-auth")
+        .arg(&auth)
+        .args([
+            "-screen",
+            "0",
+            "1920x1080x24",
+            "-nolisten",
+            "tcp",
+            "-terminate",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // SAFETY: prctl and close only, in the child before exec: the X server is killed when this helper dies, however it
+    // dies, and keeps only the pipe's write end.
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            libc::close(read_raw);
             Ok(())
         });
     }
-    let child = cmd.spawn().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            "no display is set and Xvfb is not installed (install the xvfb package to render without a desktop)"
-                .to_string()
-        } else {
-            format!("Xvfb could not start: {e}")
-        }
-    })?;
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("Xvfb could not start: {e}"))?;
+    drop(write_end);
     *XVFB.lock().unwrap_or_else(|p| p.into_inner()) = Some(child);
-    let socket = format!("/tmp/.X11-unix/X{n}");
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while std::time::Instant::now() < until {
-        if std::path::Path::new(&socket).exists() {
-            return Ok(display);
+    let n = match read_display_number(read_end, until) {
+        Ok(n) => n,
+        Err(e) => {
+            stop_xvfb();
+            return Err(e);
         }
-        if let Some(c) = XVFB.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
-            if let Ok(Some(status)) = c.try_wait() {
-                return Err(format!("Xvfb stopped at start ({status})"));
-            }
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    if let Err(e) = write_private(&auth, &xauth_entry(&n.to_string(), &cookie)) {
+        stop_xvfb();
+        return Err(e);
     }
-    stop_xvfb();
-    Err("Xvfb did not start in time".into())
+    Ok((format!(":{n}"), auth))
+}
+
+/// Removes the X cookie folder. Called with the profile clean-up on every way out that runs Rust code.
+pub fn cleanup_display() {
+    if let Some(dir) = XAUTH.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// Stops the X server this helper started, if any. Called on every way out that runs Rust code.
@@ -434,14 +584,17 @@ fn sandbox_ready() -> Result<(), String> {
     static READY: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     READY
         .get_or_init(|| {
-            let out = std::process::Command::new("bwrap")
-                .args(["--ro-bind", "/", "/", "--dev", "/dev", "true"])
-                .stdin(std::process::Stdio::null())
-                .output();
+            let out = system_program("bwrap", "EDITMAMEI_RENDER_BWRAP").and_then(|bwrap| {
+                std::process::Command::new(bwrap)
+                    .args(["--ro-bind", "/", "/", "--dev", "/dev", "true"])
+                    .stdin(std::process::Stdio::null())
+                    .output()
+                    .map_err(|e| format!("bwrap could not be run: {e}"))
+            });
             let why = match out {
                 Ok(o) if o.status.success() => return Ok(()),
                 Ok(o) => first_line(String::from_utf8_lossy(&o.stderr).trim()),
-                Err(e) => format!("bwrap could not be run: {e}"),
+                Err(e) => e,
             };
             Err(format!(
                 "WebKit's page sandbox cannot start on this system ({why}). On Ubuntu 24.04 or later, reinstall Editmamei Desktop so its AppArmor profile is loaded; in a container, run it in a VM or on the desktop instead"

@@ -120,9 +120,12 @@ stdenv.mkDerivation {
     wrapProgram "$out/bin/editmamei-desktop" \
       "''${gappsWrapperArgs[@]}" \
       --prefix PATH : ${runtimePath}
+    # The helper runs bwrap and Xvfb by absolute path only; under Nix these name the store's copies.
     wrapProgram "$out/${appDir}/editmamei-render" \
       "''${gappsWrapperArgs[@]}" \
-      --prefix PATH : ${runtimePath}
+      --prefix PATH : ${runtimePath} \
+      --set EDITMAMEI_RENDER_BWRAP ${bubblewrap}/bin/bwrap \
+      --set EDITMAMEI_RENDER_XVFB ${xorg.xorgserver}/bin/Xvfb
   '';
 
   meta = {
