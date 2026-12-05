@@ -25,6 +25,7 @@ import type { SnippetClient } from '../api/snippet-client.js';
 import { runScript } from './run-script.js';
 import { validateArgs, type JsonSchemaObject, type JsonSchemaProperty } from './validate.js';
 import { GimpError } from '../backends/gimp/errors.js';
+import { OVERWRITE_HINT } from './local-path.js';
 
 /**
  * Appended to the error text when the message looks like Photoshop is stuck
@@ -119,10 +120,7 @@ export function refuseExistingGimpFile(
   exists: (p: string) => boolean
 ): void {
   if (!overwrite && exists(path)) {
-    throw new GimpError(
-      'invalid_argument',
-      `"${path}" already exists — pass overwrite: true to replace it.`
-    );
+    throw new GimpError('invalid_argument', `"${path}" already exists. ${OVERWRITE_HINT}`);
   }
 }
 

@@ -11,17 +11,21 @@ import {
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runInstall } from '@editmamei/cli/install.ts';
-import { restoreLauncher } from '@editmamei/cli/router.ts';
+import { repointPaths, restoreLauncher, restoreLaunchers } from '@editmamei/cli/router.ts';
+import { loadRepointLog, REPOINT_LOG_FILE } from '@editmamei/cli/repoint-log.ts';
 import {
   claudeOpenFromListing,
   clientDeps,
   EXTENSION_OFF_MARKER,
+  isDesktopProgram,
   loadPreviousEntries,
   PREVIOUS_ENTRIES_FILE,
   recordPreviousEntries,
+  repointEntries,
   RESTORE_CLAUDE_OPEN_EXIT,
   restoreEntries,
   restoreExtension,
+  runRepoint,
   runRestore,
   runsLauncher,
   type RestoreClient,
@@ -158,7 +162,7 @@ describe('restore', () => {
     f.failing.add('cursor');
     let out = '';
     const code = await runRestore({
-      launcher: LAUNCHER,
+      launchers: [LAUNCHER],
       deps: f.deps,
       dir: home,
       out: (s) => (out += s),
@@ -176,7 +180,7 @@ describe('restore', () => {
     let out = '';
     const run = (open: boolean) =>
       runRestore({
-        launcher: LAUNCHER,
+        launchers: [LAUNCHER],
         deps: f.deps,
         dir: home,
         claudeDataDir: join(dir, 'no-claude'),
@@ -356,5 +360,177 @@ describe('windowsPowerShell', () => {
       'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
     );
     expect(windowsPowerShell('relative')).toMatch(/^C:\\Windows\\/);
+  });
+});
+
+describe("Desktop's shim (macOS and Linux)", () => {
+  const SHIM = join(tmpdir(), 'home', '.editmamei', 'bin', 'editmamei-desktop-engine');
+  const viaShim = (c: RestoreClient, env?: Record<string, string>): McpServerEntry => ({
+    command: SHIM,
+    args: ['--client', c],
+    ...(env ? { env } : {}),
+  });
+
+  it("knows Desktop's programs by file name, wherever they are", () => {
+    expect(isDesktopProgram(LAUNCHER)).toBe(true);
+    expect(
+      isDesktopProgram('/Applications/Editmamei Desktop.app/Contents/MacOS/editmamei-engine')
+    ).toBe(true);
+    expect(isDesktopProgram(SHIM)).toBe(true);
+    expect(isDesktopProgram('C:\\X\\EDITMAMEI-ENGINE.EXE')).toBe(true);
+    expect(isDesktopProgram('npx')).toBe(false);
+    expect(isDesktopProgram('/usr/bin/editmamei-engine-old')).toBe(false);
+  });
+
+  it('never saves an entry that runs the launcher as the one to go back to when moving to the shim', async () => {
+    const f = fakeApps({ cursor: NPX, codex: null });
+    await switchOver(f, ['cursor', 'codex']);
+    await recordPreviousEntries(['cursor', 'codex'], SHIM, f.deps, home);
+    expect(loadPreviousEntries(home).clients).toEqual({
+      cursor: { entry: NPX },
+      codex: { entry: null },
+    });
+  });
+
+  it('moves only entries that run exactly the launcher, keeping their env, and logs each move without paths', async () => {
+    const env = { EDITMAMEI_LICENSE_KEY: 'k' };
+    const f = fakeApps({
+      cursor: ours(),
+      'claude-code': { command: LAUNCHER, args: [], env },
+      codex: { command: LAUNCHER + '.old', args: [] },
+      'claude-desktop': NPX,
+    });
+    const lines = await repointEntries(LAUNCHER, SHIM, f.deps, home);
+    expect(lines).toEqual([
+      { client: 'cursor', outcome: 'repointed' },
+      { client: 'claude-code', outcome: 'repointed' },
+    ]);
+    expect(f.apps.get('cursor')).toEqual(viaShim('cursor'));
+    expect(f.apps.get('claude-code')).toEqual(viaShim('claude-code', env));
+    expect(f.apps.get('codex')).toEqual({ command: LAUNCHER + '.old', args: [] });
+    expect(f.apps.get('claude-desktop')).toEqual(NPX);
+    const log = loadRepointLog(home);
+    expect(log.map((r) => r.client)).toEqual(['cursor', 'claude-code']);
+    const text = readFileSync(join(home, REPOINT_LOG_FILE), 'utf8');
+    expect(text).not.toContain(LAUNCHER);
+    expect(text).not.toContain(SHIM);
+    if (process.platform !== 'win32') {
+      expect(statSync(join(home, REPOINT_LOG_FILE)).mode & 0o777).toBe(0o600);
+    }
+    // A second run finds nothing left to move.
+    expect(await repointEntries(LAUNCHER, SHIM, f.deps, home)).toEqual([]);
+  });
+
+  it('leaves Claude Desktop for a later run while it is open, and prints one JSON line', async () => {
+    const f = fakeApps({ 'claude-desktop': ours(), cursor: ours() });
+    f.failing.add('cursor');
+    let printed = '';
+    const code = await runRepoint({
+      from: LAUNCHER,
+      to: SHIM,
+      deps: f.deps,
+      dir: home,
+      out: (s) => (printed += s),
+      claudeDesktopOpen: async () => true,
+    });
+    expect(code).toBe(1);
+    expect(JSON.parse(printed)).toEqual({
+      lines: [
+        { client: 'claude-desktop', outcome: 'waiting' },
+        { client: 'cursor', outcome: 'failed' },
+      ],
+    });
+    expect(f.apps.get('claude-desktop')).toEqual(ours());
+    f.failing.clear();
+    const again = await runRepoint({
+      from: LAUNCHER,
+      to: SHIM,
+      deps: f.deps,
+      dir: home,
+      out: () => undefined,
+      claudeDesktopOpen: async () => true,
+    });
+    expect(again).toBe(RESTORE_CLAUDE_OPEN_EXIT);
+  });
+
+  it('one restore of the shim and the launcher prints one summary and gives every app back what it had', async () => {
+    const f = fakeApps({ cursor: NPX, codex: null });
+    await switchOver(f, ['cursor', 'codex']);
+    await repointEntries(LAUNCHER, SHIM, f.deps, home);
+    f.apps.set('codex', ours());
+    let out = '';
+    const code = await runRestore({
+      launchers: [SHIM, LAUNCHER],
+      deps: f.deps,
+      dir: home,
+      claudeDataDir: join(dir, 'no-claude'),
+      out: (s) => (out += s),
+      claudeDesktopOpen: async () => false,
+    });
+    expect(code).toBe(0);
+    expect(out).toBe('  ✓ Cursor: set back to its earlier setup\n  ✓ Codex: no longer set up\n');
+    expect(f.apps.get('cursor')).toEqual(NPX);
+    expect(f.apps.get('codex')).toBeNull();
+  });
+
+  it('takes one or more restore programs, each absolute', () => {
+    expect(restoreLaunchers(['--entry-command', SHIM, `--entry-command=${LAUNCHER}`])).toEqual([
+      SHIM,
+      LAUNCHER,
+    ]);
+    expect(restoreLaunchers([])).toBeNull();
+    expect(restoreLaunchers(['--entry-command', SHIM, '--entry-command'])).toBeNull();
+    expect(restoreLaunchers(['--entry-command', SHIM, 'x'])).toBeNull();
+    expect(restoreLaunchers(['--entry-command', 'rel'])).toBeNull();
+  });
+
+  it('restoring the shim, then the launcher, gives every app back what it had', async () => {
+    const f = fakeApps({ cursor: NPX, codex: null, 'claude-code': NPX });
+    await switchOver(f, ['cursor', 'codex', 'claude-code']);
+    await repointEntries(LAUNCHER, SHIM, f.deps, home);
+    f.apps.set('claude-code', ours());
+    await restoreEntries(SHIM, f.deps, home);
+    expect(f.apps.get('cursor')).toEqual(NPX);
+    expect(f.apps.get('codex')).toBeNull();
+    // Still on the launcher: its saved entry was kept for the next restore.
+    expect(f.apps.get('claude-code')).toEqual(ours());
+    await restoreEntries(LAUNCHER, f.deps, home);
+    expect(f.apps.get('claude-code')).toEqual(NPX);
+    expect(loadPreviousEntries(home).clients).toEqual({});
+  });
+
+  it('takes repoint paths only as --from and --to, both absolute and different', () => {
+    expect(repointPaths(['--from', LAUNCHER, '--to', SHIM])).toEqual({ from: LAUNCHER, to: SHIM });
+    expect(repointPaths(['--to', SHIM, '--from', LAUNCHER])).toBeNull();
+    expect(repointPaths(['--from', 'rel', '--to', SHIM])).toBeNull();
+    expect(repointPaths(['--from', LAUNCHER, '--to', LAUNCHER])).toBeNull();
+    expect(repointPaths(['--from', LAUNCHER, '--to', SHIM, '--x'])).toBeNull();
+  });
+
+  it('install --entry-client-arg gives each app its own --client args; without it the entry has none', async () => {
+    const cfg = join(dir, 'claude_desktop_config.json');
+    const cursorCfg = join(dir, 'cursor.json');
+    writeFileSync(cfg, JSON.stringify({ mcpServers: { editmamei: NPX } }));
+    writeFileSync(cursorCfg, JSON.stringify({ mcpServers: {} }));
+    const base = {
+      claudeDesktopConfigPath: cfg,
+      cursorConfigPath: cursorCfg,
+      skipSkill: true,
+      stdout: () => undefined,
+      settingsDir: home,
+      skipClaudeCode: true,
+      skipCodex: true,
+    };
+    await runInstall({ ...base, entryCommand: SHIM, entryClientArg: true });
+    const read = (p: string) => JSON.parse(readFileSync(p, 'utf8')).mcpServers.editmamei;
+    expect(read(cfg)).toMatchObject({ command: SHIM, args: ['--client', 'claude-desktop'] });
+    expect(read(cursorCfg)).toMatchObject({ command: SHIM, args: ['--client', 'cursor'] });
+    expect(loadPreviousEntries(home).clients['claude-desktop']).toEqual({ entry: NPX });
+
+    await runInstall({ ...base, entryCommand: LAUNCHER });
+    expect(read(cfg)).toMatchObject({ command: LAUNCHER, args: [] });
+    expect(read(cursorCfg)).toMatchObject({ command: LAUNCHER, args: [] });
+    // Moving from the shim to the launcher saved neither as the entry to go back to.
+    expect(loadPreviousEntries(home).clients['claude-desktop']).toEqual({ entry: NPX });
   });
 });

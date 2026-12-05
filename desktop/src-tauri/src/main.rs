@@ -20,6 +20,8 @@ mod mindsets;
 mod nix;
 mod providers;
 mod report;
+#[cfg(unix)]
+mod shim;
 mod telemetry;
 mod updater;
 mod upgrade;
@@ -79,6 +81,9 @@ fn main() {
             telemetry::start(app.handle());
             #[cfg(feature = "ipc-probe")]
             ipc_probe::start(app.handle());
+            // macOS and Linux: rewrite the AI apps' shim, and move entries an earlier version pointed at the launcher.
+            #[cfg(unix)]
+            tauri::async_runtime::spawn(cli::shim_on_start(app.handle().clone()));
             Ok(())
         })
         .manage(updater::PendingUpdate::default());

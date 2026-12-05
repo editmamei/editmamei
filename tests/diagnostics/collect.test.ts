@@ -225,6 +225,24 @@ describe('collectDiagnostics — privacy contract', () => {
     expect(bundle.desktop_log).toEqual([]);
     expect(bundle.desktop_log_source).toBeNull();
     expect(bundle.gimp_version).toBeNull();
+    expect(bundle.desktop_repoints).toEqual([]);
+  });
+
+  it("lists Desktop's re-points as when and which app, dropping anything else in the file", async () => {
+    writeFileSync(
+      join(emHome, 'desktop-repoints.json'),
+      JSON.stringify([
+        { at: '2026-12-05T10:00:00.000Z', client: 'cursor', from: '/secret/path' },
+        { at: '2026-12-05T10:00:01.000Z', client: 'not-an-app' },
+        'junk',
+      ])
+    );
+    const bundle = await collectDiagnostics({
+      homeDir: emHome,
+      desktopLogDir,
+      logBuffer: new LogRingBuffer(5),
+    });
+    expect(bundle.desktop_repoints).toEqual([{ at: '2026-12-05T10:00:00.000Z', client: 'cursor' }]);
   });
 });
 

@@ -25,6 +25,7 @@ import { installCodex, readCodexEntry, uninstallCodex } from './clients/codex.js
 import { installCursor, readCursorEntry, uninstallCursor } from './clients/cursor.js';
 import { runCapture } from './clients/shell.js';
 import type { McpServerEntry } from './clients/types.js';
+import { appendRepointLog } from './repoint-log.js';
 import { MCPB_EXTENSION_ID } from './status-json.js';
 
 export const RESTORE_CLIENTS = ['claude-desktop', 'cursor', 'claude-code', 'codex'] as const;
@@ -118,6 +119,15 @@ function editmameiDir(dir?: string): string {
   return dir ?? join(homedir(), '.editmamei');
 }
 
+/** File names of the programs Desktop points the apps at: its launcher, and the shim that runs it on macOS and Linux. */
+const DESKTOP_PROGRAMS = ['editmamei-engine', 'editmamei-engine.exe', 'editmamei-desktop-engine'];
+
+/** Whether `command` is one of Desktop's own programs, wherever it is. */
+export function isDesktopProgram(command: string): boolean {
+  const name = command.trim().split(/[\\/]/).pop() ?? '';
+  return DESKTOP_PROGRAMS.includes(name.toLowerCase());
+}
+
 /** Whether an entry runs `launcher`. Windows paths compare without case. */
 export function runsLauncher(entry: McpServerEntry | null | undefined, launcher: string): boolean {
   if (!entry) return false;
@@ -192,9 +202,10 @@ async function readSafely(
 }
 
 /**
- * Saves each app's current entry before Desktop points it at `launcher`. An app that already runs the launcher keeps what
- * was saved for it earlier, so switching twice never saves Desktop's own entry as the one to go back to. An app that
- * can't be read is not saved; restore then removes Desktop's entry from it.
+ * Saves each app's current entry before Desktop points it at `launcher`. An app that already runs the launcher, or any
+ * of Desktop's programs, keeps what was saved for it earlier, so switching twice (or from the launcher to the shim)
+ * never saves Desktop's own entry as the one to go back to. An app that can't be read is not saved; restore then
+ * removes Desktop's entry from it.
  */
 export async function recordPreviousEntries(
   clients: RestoreClient[],
@@ -206,9 +217,79 @@ export async function recordPreviousEntries(
   for (const client of clients) {
     const current = await readSafely(deps, client);
     if (current === undefined || runsLauncher(current, launcher)) continue;
+    if (current !== null && isDesktopProgram(current.command)) continue;
     record.clients[client] = { entry: current };
   }
   savePreviousEntries(record, dir);
+}
+
+/** The args a Desktop entry carries so the shim knows which app ran it. */
+export function clientArgs(client: RestoreClient): string[] {
+  return ['--client', client];
+}
+
+export interface RepointLine {
+  client: RestoreClient;
+  /** `waiting`: Claude Desktop is open, so it was left as it is for a later run. */
+  outcome: 'repointed' | 'failed' | 'waiting';
+}
+
+/**
+ * Moves every app whose entry runs exactly `from` (Desktop's launcher) onto `to` (its shim), with the app's own client
+ * args and the entry's env kept. Entries that run anything else are never touched. Claude Desktop is left alone while it
+ * is open, because it rewrites its config when it closes. Each move is added to the re-point log. Never throws for one
+ * app's failure.
+ */
+export async function repointEntries(
+  from: string,
+  to: string,
+  deps: RestoreDeps = clientDeps(),
+  dir?: string,
+  claudeDesktopOpen = false
+): Promise<RepointLine[]> {
+  const lines: RepointLine[] = [];
+  const moved: { at: string; client: RestoreClient }[] = [];
+  for (const client of RESTORE_CLIENTS) {
+    const current = await readSafely(deps, client);
+    if (!current || !runsLauncher(current, from)) continue;
+    if (client === 'claude-desktop' && claudeDesktopOpen) {
+      lines.push({ client, outcome: 'waiting' });
+      continue;
+    }
+    const next: McpServerEntry = { command: to, args: clientArgs(client) };
+    if (current.env && Object.keys(current.env).length > 0) next.env = current.env;
+    let ok: boolean;
+    try {
+      ok = await deps.write(client, next);
+    } catch {
+      ok = false;
+    }
+    lines.push({ client, outcome: ok ? 'repointed' : 'failed' });
+    if (ok) moved.push({ at: new Date().toISOString(), client });
+  }
+  appendRepointLog(moved, dir);
+  return lines;
+}
+
+/**
+ * `editmamei repoint --from <launcher> --to <shim>`. Prints one JSON line (`{"lines":[{client,outcome}]}`) and returns
+ * the exit code: 0 when nothing failed or waits, 1 when an app could not be changed, RESTORE_CLAUDE_OPEN_EXIT when
+ * Claude Desktop was open and its part is still to do.
+ */
+export async function runRepoint(opts: {
+  from: string;
+  to: string;
+  out?: (s: string) => void;
+  deps?: RestoreDeps;
+  dir?: string;
+  claudeDesktopOpen?: () => Promise<boolean>;
+}): Promise<number> {
+  const out = opts.out ?? ((s) => process.stdout.write(s));
+  const open = await (opts.claudeDesktopOpen ?? claudeDesktopRunning)();
+  const lines = await repointEntries(opts.from, opts.to, opts.deps, opts.dir, open);
+  out(JSON.stringify({ lines }) + '\n');
+  if (lines.some((l) => l.outcome === 'failed')) return 1;
+  return lines.some((l) => l.outcome === 'waiting') ? RESTORE_CLAUDE_OPEN_EXIT : 0;
 }
 
 export interface RestoreLine {
@@ -218,8 +299,8 @@ export interface RestoreLine {
 }
 
 /**
- * Puts back what each app had, for the apps that still run `launcher`. Saved entries for apps that no longer run it are
- * dropped (the person changed them). While Claude Desktop is open it is not touched, because it rewrites its config when
+ * Puts back what each app had, for the apps that still run `launcher`. Saved entries for apps that run something else
+ * than Desktop's programs are dropped (the person changed them). While Claude Desktop is open it is not touched, because it rewrites its config when
  * it closes; its saved entry stays for the next run. Never throws for one app's failure.
  */
 export async function restoreEntries(
@@ -234,7 +315,9 @@ export async function restoreEntries(
     const current = await readSafely(deps, client);
     if (current === undefined) continue;
     if (!runsLauncher(current, launcher)) {
-      delete record.clients[client];
+      // Running another of Desktop's programs (the launcher or the shim) is still Desktop's: its saved entry stays for
+      // the restore that names that program.
+      if (!current || !isDesktopProgram(current.command)) delete record.clients[client];
       continue;
     }
     if (client === 'claude-desktop' && claudeDesktopOpen) {
@@ -343,11 +426,13 @@ const WORDS: Record<RestoreLine['outcome'], string> = {
 };
 
 /**
- * `editmamei restore --entry-command <launcher>`. Returns the exit code: 0 when everything was put back, 1 when an app
- * could not be changed, RESTORE_CLAUDE_OPEN_EXIT when Claude Desktop was open and its part is still to do.
+ * `editmamei restore --entry-command <launcher> [--entry-command <shim>]`. Returns the exit code: 0 when everything was
+ * put back, 1 when an app could not be changed, RESTORE_CLAUDE_OPEN_EXIT when Claude Desktop was open and its part is
+ * still to do.
  */
 export async function runRestore(opts: {
-  launcher: string;
+  /** Desktop's programs to undo (the launcher, and the shim on macOS and Linux). */
+  launchers: string[];
   out?: (s: string) => void;
   deps?: RestoreDeps;
   dir?: string;
@@ -356,7 +441,10 @@ export async function runRestore(opts: {
 }): Promise<number> {
   const out = opts.out ?? ((s) => process.stdout.write(s));
   const open = await (opts.claudeDesktopOpen ?? claudeDesktopRunning)();
-  const lines = await restoreEntries(opts.launcher, opts.deps, opts.dir, open);
+  const lines: RestoreLine[] = [];
+  for (const launcher of opts.launchers) {
+    lines.push(...(await restoreEntries(launcher, opts.deps, opts.dir, open)));
+  }
   for (const l of lines) {
     const ok = l.outcome === 'restored' || l.outcome === 'removed';
     out(`  ${ok ? '✓' : '✗'} ${NAMES[l.client]}: ${WORDS[l.outcome]}\n`);

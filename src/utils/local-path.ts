@@ -222,6 +222,13 @@ export interface OutputPathOptions extends LocalPathOptions {
 }
 
 /**
+ * How every refusal to replace an existing file ends, for Photoshop and GIMP alike: the model picks another name, or
+ * overwrites only when the user asked to replace that file.
+ */
+export const OVERWRITE_HINT =
+  'Choose a new name, or pass overwrite: true only if the user asked to replace that file.';
+
+/**
  * A save or export path, checked: a local path (requireLocalPath) ending in one of `extensions`,
  * and not an existing file unless this process wrote it or `overwrite` is set. A model can be
  * steered by text in an image or a page it read; this keeps a save from replacing a user's
@@ -240,8 +247,7 @@ export function checkOutputPath(field: string, value: unknown, opts: OutputPathO
   // A check, not a lock: a local process could create the file between this and the write.
   if (opts.overwrite !== true && replacesUnwrittenFile(path, { platform, exists: opts.exists })) {
     throw new PathArgumentError(
-      `"${field}": a file already exists at "${path}" and was not written in this session. Choose a new ` +
-        'name, or pass overwrite: true only if the user asked to replace that file.'
+      `"${field}": a file already exists at "${path}" and was not written in this session. ${OVERWRITE_HINT}`
     );
   }
   return path;

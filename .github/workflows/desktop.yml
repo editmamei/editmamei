@@ -460,6 +460,12 @@ jobs:
           if grep -n 'ipc-probe' desktop/package.json; then echo "a package script names ipc-probe"; exit 1; fi
           if printf '%s' "$BUILD_ARGS" | grep -q 'ipc-probe'; then echo "the release build's arguments name ipc-probe"; exit 1; fi
 
+      # The app's own Rust tests on a Mac; the checks jobs run them on Windows and Linux. Among them, the AI apps' shim:
+      # moving the app and dragging it to the Trash.
+      - name: Rust tests
+        if: runner.os == 'macOS'
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
+
       - name: build the app
         working-directory: desktop
         run: npm run tauri -- build ${{ env.TAURI_BUILD_ARGS }}

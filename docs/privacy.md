@@ -53,7 +53,9 @@ The bundle is sanitized to the same hard line as everything above:
   `install_id`, and a content-free summary of recent tool calls (name, success, duration, error
   class, never the arguments). The log lines include error messages, which can name a layer or
   repeat a value you passed a tool. If a Claude Desktop log is present, a redacted tail is included
-  with every request and response **body** removed; only method names and timing are kept.
+  with every request and response **body** removed; only method names and timing are kept. If
+  Editmamei Desktop moved an AI app's setup onto its own program, the bundle lists when and which
+  app, never a path.
 
 Because it's a local file, you can open it and see exactly what you're sharing before you send it.
 

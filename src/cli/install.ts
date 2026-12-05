@@ -37,7 +37,12 @@ import { installCursor } from './clients/cursor.js';
 import { installClaudeCode } from './clients/claude-code.js';
 import { installCodex } from './clients/codex.js';
 import { detectDownloadsDir } from './downloads-dir.js';
-import { clientDeps, recordPreviousEntries, type RestoreClient } from './desktop-restore.js';
+import {
+  clientArgs,
+  clientDeps,
+  recordPreviousEntries,
+  type RestoreClient,
+} from './desktop-restore.js';
 import type {
   ClientOptions,
   InstallClientOptions,
@@ -64,6 +69,11 @@ export interface InstallOptions {
    * `npx -y editmamei`. Used by Editmamei Desktop to point clients at its launcher.
    */
   entryCommand?: string;
+  /**
+   * With `entryCommand`: give each app's entry the args `--client <id>`, so the program it runs (Desktop's shim on macOS
+   * and Linux) knows which app it runs for.
+   */
+  entryClientArg?: boolean;
   /** Limit the run to these clients (ids: claude-desktop, claude-code, cursor, codex). */
   clients?: string[];
   /** Install Editmamei Desktop (download, verify, install, open its setup screen). */
@@ -317,21 +327,27 @@ export async function runInstall(opts: InstallOptions = {}): Promise<void> {
   out(`\n`);
 
   const results: InstallResult[] = [];
+  // Each app's own entry: the same one for all, unless the program needs to know which app runs it.
+  const entryFor = (client: RestoreClient): McpServerEntry =>
+    opts.entryCommand !== undefined && opts.entryClientArg
+      ? { ...entry, args: [...(entry.args ?? []), ...clientArgs(client)] }
+      : entry;
 
   const cdOpts: InstallClientOptions = { out };
   if (opts.claudeDesktopConfigPath !== undefined) cdOpts.configPath = opts.claudeDesktopConfigPath;
-  if (!opts.skipClaudeDesktop) results.push(await installClaudeDesktop(entry, cdOpts));
+  if (!opts.skipClaudeDesktop)
+    results.push(await installClaudeDesktop(entryFor('claude-desktop'), cdOpts));
 
   const cursorOpts: InstallClientOptions = { out };
   if (opts.cursorConfigPath !== undefined) cursorOpts.configPath = opts.cursorConfigPath;
-  if (!opts.skipCursor) results.push(await installCursor(entry, cursorOpts));
+  if (!opts.skipCursor) results.push(await installCursor(entryFor('cursor'), cursorOpts));
 
   const ccOpts: ClientOptions = { out };
-  if (!opts.skipClaudeCode) results.push(await installClaudeCode(entry, ccOpts));
+  if (!opts.skipClaudeCode) results.push(await installClaudeCode(entryFor('claude-code'), ccOpts));
 
   const codexOpts: InstallClientOptions = { out };
   if (opts.codexConfigPath !== undefined) codexOpts.configPath = opts.codexConfigPath;
-  if (!opts.skipCodex) results.push(await installCodex(entry, codexOpts));
+  if (!opts.skipCodex) results.push(await installCodex(entryFor('codex'), codexOpts));
 
   let touched = 0;
   let failed = 0;
