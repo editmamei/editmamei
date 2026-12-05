@@ -75,6 +75,8 @@ export type ChatMsg =
       extra?: Record<string, unknown>;
       /** The saved provider that sent `extra`. */
       extraFrom?: string;
+      /** A Plan-mode reply that proposes an edit plan: the chat offers "Go ahead" under it. */
+      planned?: boolean;
     }
   | {
       role: 'tool';

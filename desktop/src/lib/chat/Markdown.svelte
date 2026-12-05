@@ -37,7 +37,9 @@
   {/each}
 {/snippet}
 
-<div class="space-y-2 text-sm leading-relaxed break-words whitespace-pre-wrap" data-testid="markdown">
+<!-- Line breaks are kept inside each block, not on the wrapper: there, the whitespace between blocks would add an empty
+     line at the bottom of the reply. -->
+<div class="space-y-2 text-sm leading-relaxed break-words [&_li]:whitespace-pre-wrap [&_p]:whitespace-pre-wrap" data-testid="markdown">
   {#each blocks as b, i (i)}
     {#if b.kind === 'heading'}
       <p class="font-bold">{@render inline(b.inline)}</p>

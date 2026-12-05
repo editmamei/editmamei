@@ -28,7 +28,8 @@ export function systemPrompt(opts: {
           '',
           'Plan mode is on: you can only look (previews, inspection, histograms, planning and mark-up tools); you cannot change anything.',
           '- Look at the photo, then propose a short numbered plan: each step, the tool you would use and why.',
-          '- Do not say you changed anything. End by saying the user can click "Go ahead" to carry it out.'
+          '- Do not say you changed anything. End by saying the user can click "Go ahead" to carry it out.',
+          '- If the user only asks a question, just answer it: no plan, and no "Go ahead".'
         ]
       : []),
     '',

@@ -9,7 +9,7 @@ vi.mock('@tauri-apps/api/path', () => ({
 import { render } from 'svelte/server';
 import Markdown from '../src/lib/chat/Markdown.svelte';
 import { cleanName, composeMessage, MAX_TEXT_CHARS, pastedText, type Attachment } from '../src/lib/chat/attachments';
-import { contextUsed, contextWindow, formatTokens, meterShare, meterText } from '../src/lib/chat/context';
+import { contextUsed, contextWindow, formatTokens, meterDetail, meterShare, meterText } from '../src/lib/chat/context';
 import { parseInline, pathOf, splitPaths } from '../src/lib/chat/markdown';
 import { anthropicUsage, parseAnthropicReply } from '../src/lib/chat/anthropic';
 import { openaiUsage, parseOpenAIReply } from '../src/lib/chat/openai';
@@ -127,9 +127,11 @@ describe('context meter', () => {
     expect(contextWindow('ollama', 16384)).toBe(16384);
     expect(contextWindow('openai-compatible', 16384)).toBeNull();
     expect(contextUsed({ input: 12_000, output: 300 })).toBe(12_300);
-    expect(meterText(12_300, 200_000)).toBe('Context: 12k of 200k tokens (6%)');
+    expect(meterText(12_300, 200_000)).toBe('Conversation memory: 6% used');
+    expect(meterDetail(12_300, 200_000)).toBe('12k of the 200k tokens this model can keep in mind. Start a new chat when it fills up.');
     expect(formatTokens(1_234)).toBe('1.2k');
-    expect(meterText(950, null)).toBe('Context: 950 tokens');
+    expect(meterText(950, null)).toBe('Conversation size: 950 tokens');
+    expect(meterDetail(950, null)).toContain('does not say');
     expect(formatTokens(1_200_000)).toBe('1.2M');
     expect(meterShare(300_000, 200_000)).toBe(1);
     expect(meterShare(1, null)).toBeNull();

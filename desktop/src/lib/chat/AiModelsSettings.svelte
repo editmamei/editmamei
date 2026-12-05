@@ -255,8 +255,8 @@
 
 <h2 class="text-xl font-bold tracking-tight">AI providers</h2>
 <p class="mt-1 text-sm text-brand-light">
-  The Chat screen uses a model you bring. Add a provider once, with its key, and tick the models you want in the chat's
-  model menu. Editmamei Desktop includes none and sends your conversation only to the model you choose.
+  The Chat screen works with a model you choose. Add a provider once, with its key, and tick the models you want in the
+  chat's model menu. Your conversation goes only to the model you choose.
 </p>
 <button
   type="button"

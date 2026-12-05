@@ -2,7 +2,7 @@
   // One tool call: name, arguments, a one-line result summary, and the full result when expanded.
   import { engine } from '../engine.svelte';
   import { chat } from './chat.svelte';
-  import { describeCall } from './describe';
+  import { cardLabel, describeCall } from './describe';
   import { summarize } from './results';
   import { alwaysAsks, pathArgLines } from './tools';
   import type { ChatMsg } from './types';
@@ -10,6 +10,7 @@
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
   let { call }: { call: Tool } = $props();
   const plain = $derived(describeCall(call.name, call.args, { doc: chat.lastOpenedName, editor: engine.editor }));
+  const label = $derived(cardLabel(call.name, call.args, { doc: chat.lastOpenedName, editor: engine.editor }));
   /**
    * Moves the keyboard to the card when it appears, not to a button, so a stray Enter or Space cannot approve a call.
    * Tab then reaches Details, Allow, Allow for this chat (when offered) and Deny, in that order.
@@ -41,7 +42,7 @@
       {#if plain}
         The assistant wants to: {plain}.
       {:else}
-        The assistant wants to run <span class="font-mono">{call.name}</span>.
+        The assistant wants to use the tool "{label}".
       {/if}
       {#if call.approval?.destructive}<span class="text-terracotta-ink"> This can discard work.</span>{/if}
     </p>
@@ -114,7 +115,7 @@
     <span
       class="h-2 w-2 shrink-0 rounded-full {call.pending ? 'animate-pulse bg-ochre' : call.isError ? 'bg-terracotta' : 'bg-celadon'}"
     ></span>
-    <span class="font-mono font-semibold">{call.name}</span>
+    <span class="max-w-[60%] min-w-0 shrink-0 truncate font-semibold" title={label} data-testid="tool-card-label">{label}</span>
     <span class="min-w-0 flex-1 truncate text-brand-light">{summary}</span>
     {#if call.images.length}
       <img
@@ -125,6 +126,7 @@
     {/if}
   </summary>
   <div class="space-y-2 border-t border-prompt-border px-3 py-2">
+    <div class="text-brand-light">Tool: <span class="font-mono">{call.name}</span></div>
     <div>
       <div class="text-[10px] font-semibold tracking-wide text-brand-light uppercase">Arguments</div>
       <pre class="mt-1 overflow-x-auto whitespace-pre-wrap break-all">{argText}</pre>

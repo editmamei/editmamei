@@ -90,6 +90,15 @@ export function isChatDenied(name: string): boolean {
 export type WorkMode = 'plan' | 'edit';
 
 /**
+ * Whether a Plan-mode reply proposes an edit plan: a numbered list of at least two steps, or the "Go ahead" line the
+ * plan prompt asks it to end with. An answer to a plain question ("what can you do?") is neither.
+ */
+export function isPlanReply(text: string): boolean {
+  const steps = text.split(/\r?\n/).filter((l) => /^\s{0,3}\d{1,2}[.)]\s+\S/.test(l)).length;
+  return steps >= 2 || /\bgo ahead\b/i.test(text);
+}
+
+/**
  * Tools plan mode needs that aren't marked read-only: listing (or switching) the open documents, and the mindset
  * planner. Neither changes a photo.
  */
