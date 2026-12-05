@@ -96,8 +96,12 @@ export async function routeCli(argv: string[], opts: RouteOptions = {}): Promise
         await runLicenseStatus({ json: argv.slice(1).includes('--json') });
         return { handled: true, exitCode: 0 };
       case 'report':
-        // `report [--note "<text>"]` — write an anonymized diagnostic bundle to Downloads.
-        await runReport({ note: parseNoteOpt(argv.slice(1)) });
+        // `report [--note "<text>"] [--json]` — write an anonymized diagnostic bundle to Downloads,
+        // or print it as JSON (Editmamei Desktop's "Report a problem" reads it).
+        await runReport({
+          note: parseNoteOpt(argv.slice(1)),
+          json: argv.slice(1).includes('--json'),
+        });
         return { handled: true, exitCode: 0 };
       case 'help':
       case '--help':

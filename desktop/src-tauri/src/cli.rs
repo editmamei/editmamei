@@ -98,6 +98,14 @@ pub async fn config_list(app: AppHandle) -> Result<CliOutput, AppError> {
         .map_err(AppError::from)
 }
 
+/// The engine's cleaned-up diagnostic bundle as JSON (`report --json`), for "Report a problem".
+#[tauri::command]
+pub async fn report_json(app: AppHandle) -> Result<CliOutput, AppError> {
+    run_launcher(&app, strs(&["report", "--json"]))
+        .await
+        .map_err(AppError::from)
+}
+
 #[tauri::command]
 pub async fn repair(app: AppHandle) -> Result<CliOutput, AppError> {
     run_launcher(&app, strs(&["repair"]))

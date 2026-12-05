@@ -1,0 +1,169 @@
+// "Report a problem": what goes in a report, and the calls that send or save it. The window gathers the
+// diagnostics and the optional picture; Rust adds the install id, version and platform, checks the limits, and is
+// the only code that sends (to an address it holds) or writes the file.
+import { invoke } from '@tauri-apps/api/core';
+import { parseJsonOutput, type CliOutput, type StatusReport } from '../cli';
+import { scrubDeep, scrubText } from './scrub';
+import type { AppError } from './app-errors';
+
+export const KINDS = [
+  { id: 'bug', label: 'Something is not working' },
+  { id: 'crash', label: 'The app closed or froze' },
+  { id: 'confusing', label: 'Something is confusing' },
+  { id: 'idea', label: 'An idea or a wish' }
+] as const;
+export type Kind = (typeof KINDS)[number]['id'];
+
+export const MAX_DESCRIPTION = 5_000;
+/** Below the server's 256 KB, so JSON escaping on the way cannot push a report over. */
+export const MAX_DIAGNOSTICS_BYTES = 200 * 1024;
+const LOG_LINES = 200;
+
+/** What Rust adds to every report (and whether offline mode is on). */
+export interface ReportMeta {
+  install_id: string;
+  app_version: string;
+  os: string;
+  arch: string;
+  offline: boolean;
+}
+
+export interface Screenshot {
+  type: 'image/png' | 'image/jpeg';
+  data: string;
+}
+
+/** What the window hands to Rust. Rust refuses any other field. */
+export interface Draft {
+  kind: Kind;
+  description: string;
+  contact_email?: string;
+  diagnostics?: Record<string, unknown>;
+  screenshot?: Screenshot;
+}
+
+/** The app's state as the diagnostics carry it. Every value is something Home and Settings already show. */
+export interface AppFacts {
+  version: string;
+  screen: string;
+  engine: {
+    status: string;
+    error: string;
+    server_version: string;
+    tool_count: number;
+    editor: string;
+    photoshop_found: boolean | null;
+    panels: boolean | null;
+  };
+  status: StatusReport | null;
+  log: string[];
+  errors: AppError[];
+}
+
+const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
+
+/**
+ * The diagnostics object: the app's facts and the engine's own cleaned-up bundle, scrubbed, and trimmed (oldest log
+ * lines first) until it fits the size cap.
+ */
+export function buildDiagnostics(app: AppFacts, engineBundle: unknown): Record<string, unknown> {
+  const status = app.status;
+  const diag = {
+    app: {
+      version: app.version,
+      screen: app.screen,
+      engine: app.engine,
+      editors: status
+        ? {
+            photoshop: { found: status.editors.photoshop.found, version: status.editors.photoshop.version ?? null },
+            gimp: { found: status.editors.gimp.found }
+          }
+        : null,
+      ai_apps: status ? status.clients.map((c) => ({ id: c.id, detected: c.detected, registered: c.registered, entry: c.entry })) : null,
+      log: app.log.slice(-LOG_LINES),
+      errors: app.errors
+    },
+    engine: engineBundle ?? null
+  };
+  const clean = scrubDeep(diag) as { app: { log: string[] }; engine: Record<string, unknown> | null };
+  // Trim the longest lists first until the whole object fits.
+  const lists: Array<() => string[] | undefined> = [
+    () => clean.engine?.desktop_log as string[] | undefined,
+    () => clean.engine?.server_log as string[] | undefined,
+    () => clean.app.log
+  ];
+  let size = utf8Bytes(JSON.stringify(clean));
+  for (const get of lists) {
+    const list = get();
+    while (size > MAX_DIAGNOSTICS_BYTES && Array.isArray(list) && list.length > 0) {
+      list.splice(0, Math.max(1, Math.ceil(list.length / 4)));
+      size = utf8Bytes(JSON.stringify(clean));
+    }
+  }
+  if (size > MAX_DIAGNOSTICS_BYTES && clean.engine) {
+    clean.engine = { trimmed: 'The engine diagnostics were too large to include.' };
+  }
+  return clean as Record<string, unknown>;
+}
+
+export interface Form {
+  kind: Kind;
+  description: string;
+  email: string;
+  includeDiagnostics: boolean;
+  includeScreenshot: boolean;
+}
+
+/** The draft for Rust: the description and diagnostics scrubbed, the email only when given, the picture only when on. */
+export function buildDraft(form: Form, diagnostics: Record<string, unknown> | null, screenshot: Screenshot | null): Draft {
+  const draft: Draft = { kind: form.kind, description: scrubText(form.description.trim()) };
+  const email = form.email.trim();
+  if (email) draft.contact_email = email;
+  if (form.includeDiagnostics && diagnostics) draft.diagnostics = diagnostics;
+  if (form.includeScreenshot && screenshot) draft.screenshot = screenshot;
+  return draft;
+}
+
+/** Exactly the body the server receives, with the picture shown as its size instead of its bytes. */
+export function previewBody(draft: Draft, meta: ReportMeta): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    install_id: meta.install_id,
+    app_version: meta.app_version,
+    os: meta.os,
+    arch: meta.arch,
+    kind: draft.kind,
+    description: draft.description
+  };
+  if (draft.contact_email) body.contact_email = draft.contact_email;
+  if (draft.diagnostics) body.diagnostics = draft.diagnostics;
+  if (draft.screenshot) {
+    const kb = Math.round((draft.screenshot.data.length * 3) / 4 / 1024);
+    body.screenshot = { type: draft.screenshot.type, data: `(the picture shown above, ${kb} KB)` };
+  }
+  return body;
+}
+
+/** A plain-English check before sending; null when the form is ready. */
+export function formProblem(form: Form): string | null {
+  if (!form.description.trim()) return 'Say what happened first.';
+  if (form.description.length > MAX_DESCRIPTION) return `Keep it under ${MAX_DESCRIPTION.toLocaleString('en-US')} characters.`;
+  const email = form.email.trim();
+  if (email && !/^[^\s@<>()[\]\\,;:"]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(email)) {
+    return 'That email address does not look right. Check it, or leave it empty.';
+  }
+  return null;
+}
+
+export const reportMeta = () => invoke<ReportMeta>('report_meta');
+/** The engine's cleaned-up diagnostic bundle, or null when the engine could not be run. */
+export async function engineBundle(): Promise<unknown> {
+  try {
+    return parseJsonOutput<unknown>(await invoke<CliOutput>('report_json'));
+  } catch {
+    return null;
+  }
+}
+/** Sends the report. Resolves to its id ("R-7F3K2Q"). */
+export const sendReport = (draft: Draft) => invoke<string>('report_send', { draft });
+/** Saves the report to the Downloads folder. Resolves to the file's path. */
+export const saveReport = (draft: Draft) => invoke<string>('report_save', { draft });

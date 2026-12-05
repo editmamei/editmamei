@@ -29,6 +29,7 @@ Usage:
                              (fixes it without deleting ~/.editmamei — keeps templates + license)
   editmamei license          Show the current license + whether Pro is unlocked (--json for JSON)
   editmamei report           Write an anonymized diagnostic bundle to Downloads for a bug report
+                             (--json prints it instead of writing a file)
   editmamei help, --help     Print this help
 
 Install options:

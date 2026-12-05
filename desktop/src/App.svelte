@@ -14,6 +14,7 @@
   import { screenVisit } from './lib/telemetry';
   import { reportLaunch } from './lib/launch-report';
   import { chat } from './lib/chat/chat.svelte';
+  import ReportDialog from './lib/report/ReportDialog.svelte';
 
   onMount(() => {
     // `--setup` on this launch, or forwarded from a second launch by single-instance.
@@ -116,3 +117,4 @@
     {/if}
   </main>
 </div>
+<ReportDialog />

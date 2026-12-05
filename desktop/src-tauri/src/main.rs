@@ -13,6 +13,7 @@ mod gate;
 mod keystore;
 mod mindsets;
 mod providers;
+mod report;
 mod telemetry;
 mod updater;
 mod upgrade;
@@ -88,6 +89,10 @@ fn main() {
             cli::startup_args,
             cli::claude_desktop_running,
             cli::set_extension_enabled,
+            cli::report_json,
+            report::report_meta,
+            report::report_send,
+            report::report_save,
             ai::ollama_list,
             ai::ollama_show,
             ai::ollama_chat,
