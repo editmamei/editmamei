@@ -251,7 +251,7 @@ fn join_inner(part: &str, out: &str, audio: Option<&str>) -> Result<(u64, u64), 
     set_partial(working.clone());
 
     // SAFETY: AVFoundation calls with live arguments; the dictionaries hold the value types the keys document.
-    unsafe {
+    let frames = unsafe {
         let writer =
             AVAssetWriter::assetWriterWithURL_fileType_error(&url(&working), key(AVFileTypeMPEG4)?)
                 .map_err(|e| {
@@ -404,7 +404,8 @@ fn join_inner(part: &str, out: &str, audio: Option<&str>) -> Result<(u64, u64), 
         if frames == 0 {
             return Err(format!("the part {part} holds no frames"));
         }
-    }
+        frames
+    };
     std::fs::rename(&working, &path)
         .map_err(|e| format!("the finished MP4 could not be moved into place: {e}"))?;
     let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
