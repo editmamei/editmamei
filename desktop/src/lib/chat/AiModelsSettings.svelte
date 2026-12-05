@@ -11,7 +11,7 @@
   import ModelChecklist from './ModelChecklist.svelte';
   import { PROVIDER_PRESETS, balanceLabel, isEditmameiAiBase, providerRemove, type ModelListing, type ProviderModel } from './openai';
   import { ollamaShow } from './ollama';
-  import { openAiPrivacyPage } from '../telemetry';
+  import { openAiPrivacyPage, openPrivacyPage } from '../telemetry';
   import { newProviderModel, type ModelEntry } from './models';
   import { invoke } from '@tauri-apps/api/core';
 
@@ -262,6 +262,12 @@
   The Chat screen uses a model you bring. Add a provider once, with its key, and tick the models you want in the chat's
   model menu. Editmamei Desktop includes none and sends your conversation only to the model you choose.
 </p>
+<button
+  type="button"
+  data-testid="chat-privacy-link"
+  onclick={() => void openPrivacyPage('chat').catch(() => {})}
+  class="mt-1 text-xs font-medium text-brand underline hover:text-brand-light">What the chat sends: the privacy policy</button
+>
 
 <div class="mt-4" data-testid="ai-models">
   {#if !chat.ollamaLoaded}

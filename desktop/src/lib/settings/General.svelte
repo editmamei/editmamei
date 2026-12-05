@@ -236,7 +236,7 @@
             <button
               type="button"
               data-testid="privacy-link"
-              onclick={() => void openPrivacyPage().catch(() => {})}
+              onclick={() => void openPrivacyPage('usage').catch(() => {})}
               class="mt-1 text-xs font-medium text-brand underline hover:text-brand-light"
             >
               What is sent: the privacy policy

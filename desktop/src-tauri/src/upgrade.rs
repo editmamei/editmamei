@@ -1,19 +1,39 @@
-//! The Upgrade button and the privacy link. The window asks for nothing but "open the pricing page" or "open the
-//! privacy page": the addresses are fixed here, so no URL ever comes from the webview and the window gets no opener
-//! permission.
+//! The Upgrade button and the privacy links. The window asks for nothing but "open the pricing page" or "open this
+//! section of the privacy page": the addresses are fixed here, so no URL ever comes from the webview and the window
+//! gets no opener permission.
 
 /// Where every Upgrade button leads.
 pub const UPGRADE_URL: &str = "https://editmamei.com/pricing";
 
-/// Where the Usage statistics line in Settings leads: the app's section of the privacy policy.
-pub const PRIVACY_URL: &str =
-    "https://github.com/editmamei/editmamei/blob/main/docs/privacy.md#the-editmamei-desktop-app";
+/// The privacy policy on the website. Each link in the app opens one section of it.
+pub const PRIVACY_URL: &str = "https://editmamei.com/privacy";
 
-/// Opens the privacy policy's section on the Desktop app in the default browser.
+/// The sections the app links to. The window names one of these; the address itself stays here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PrivacySection {
+    /// Usage statistics and diagnostic detail (Settings, General).
+    Usage,
+    /// Reports sent with Report a problem.
+    Problems,
+    /// What the chat sends to the AI provider you choose (Settings, AI providers).
+    Chat,
+}
+
+/// The full address of one section of the privacy policy.
+pub fn privacy_url(section: PrivacySection) -> &'static str {
+    match section {
+        PrivacySection::Usage => "https://editmamei.com/privacy#usage-statistics",
+        PrivacySection::Problems => "https://editmamei.com/privacy#problem-reports",
+        PrivacySection::Chat => "https://editmamei.com/privacy#the-chat-and-your-ai-provider",
+    }
+}
+
+/// Opens one section of the privacy policy in the default browser.
 #[tauri::command]
-pub fn open_privacy_page() -> Result<(), String> {
-    tauri_plugin_opener::open_url(PRIVACY_URL, None::<&str>)
-        .map_err(|_| "The browser could not be opened. Open docs/privacy.md in the Editmamei repository yourself.".to_string())
+pub fn open_privacy_page(section: PrivacySection) -> Result<(), String> {
+    tauri_plugin_opener::open_url(privacy_url(section), None::<&str>)
+        .map_err(|_| "The browser could not be opened. Go to editmamei.com/privacy yourself.".to_string())
 }
 
 /// The Editmamei AI service's own privacy policy, linked beside that provider in Settings.
@@ -55,10 +75,28 @@ mod tests {
     }
 
     #[test]
-    fn the_privacy_link_is_the_apps_section_over_https() {
-        assert!(PRIVACY_URL.starts_with("https://github.com/editmamei/editmamei/"));
-        assert!(PRIVACY_URL.ends_with("/docs/privacy.md#the-editmamei-desktop-app"));
-        let _: fn() -> Result<(), String> = open_privacy_page;
+    fn the_privacy_links_are_sections_of_the_website_policy() {
+        assert_eq!(PRIVACY_URL, "https://editmamei.com/privacy");
+        let cases = [
+            (PrivacySection::Usage, "usage-statistics"),
+            (PrivacySection::Problems, "problem-reports"),
+            (PrivacySection::Chat, "the-chat-and-your-ai-provider"),
+        ];
+        for (section, anchor) in cases {
+            assert_eq!(privacy_url(section), format!("{PRIVACY_URL}#{anchor}"));
+        }
+        let _: fn(PrivacySection) -> Result<(), String> = open_privacy_page;
+    }
+
+    #[test]
+    fn the_window_can_name_a_section_but_never_send_an_address() {
+        let parse = |s: &str| serde_json::from_value::<PrivacySection>(serde_json::json!(s));
+        assert_eq!(parse("usage").unwrap(), PrivacySection::Usage);
+        assert_eq!(parse("problems").unwrap(), PrivacySection::Problems);
+        assert_eq!(parse("chat").unwrap(), PrivacySection::Chat);
+        for bad in ["https://evil.example", "Usage", "usage-statistics", ""] {
+            assert!(parse(bad).is_err(), "{bad} was accepted");
+        }
     }
 
     #[test]
