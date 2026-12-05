@@ -49,7 +49,7 @@ pub struct MacMp4 {
 }
 
 /// `AVFoundation` constants are optional statics; a missing one means the system is too old to record.
-fn key(k: Option<&'static NSString>) -> Result<&'static NSString, String> {
+pub(crate) fn key(k: Option<&'static NSString>) -> Result<&'static NSString, String> {
     k.ok_or_else(|| "this macOS has no H.264 video writer".to_string())
 }
 
@@ -59,18 +59,20 @@ fn ns(k: &'static CFString) -> &'static NSString {
     unsafe { &*(k as *const CFString as *const NSString) }
 }
 
-fn dict(pairs: &[(&NSString, &AnyObject)]) -> Retained<NSDictionary<NSString, AnyObject>> {
+pub(crate) fn dict(
+    pairs: &[(&NSString, &AnyObject)],
+) -> Retained<NSDictionary<NSString, AnyObject>> {
     let keys: Vec<&NSString> = pairs.iter().map(|(k, _)| *k).collect();
     let values: Vec<&AnyObject> = pairs.iter().map(|(_, v)| *v).collect();
     NSDictionary::from_slices(&keys, &values)
 }
 
-fn num(n: i64) -> Retained<NSNumber> {
+pub(crate) fn num(n: i64) -> Retained<NSNumber> {
     NSNumber::new_i64(n)
 }
 
 /// The writer's own error, or `what` if it has none.
-fn writer_error(writer: &AVAssetWriter, what: &str) -> String {
+pub(crate) fn writer_error(writer: &AVAssetWriter, what: &str) -> String {
     // SAFETY: reading a property of a live writer.
     let detail = unsafe { writer.error() }
         .map(|e| e.localizedDescription().to_string())

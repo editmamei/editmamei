@@ -108,3 +108,26 @@ pub fn read(file: &std::path::Path) -> Mp4 {
         moov_first,
     }
 }
+
+/// The sound track, if the MP4 has one: (sample entry type, e.g. "mp4a"; sample rate from the sample entry; seconds).
+pub fn sound(file: &std::path::Path) -> Option<(String, u32, f64)> {
+    let bytes = std::fs::read(file).unwrap();
+    let moov = child(&bytes, "moov")?;
+    let trak = boxes(moov)
+        .into_iter()
+        .filter(|(k, _)| k == "trak")
+        .map(|(_, t)| t)
+        .find(|t| path(t, &["mdia", "hdlr"]).is_some_and(|h| &h[8..12] == b"soun"))?;
+    let mdhd = path(trak, &["mdia", "mdhd"])?;
+    let (timescale, duration) = if mdhd[0] == 1 {
+        (u32_at(mdhd, 20), u64_at(mdhd, 24))
+    } else {
+        (u32_at(mdhd, 12), u32_at(mdhd, 16) as u64)
+    };
+    let stsd = child(path(trak, &["mdia", "minf", "stbl"])?, "stsd")?;
+    let (codec, entry) = boxes(&stsd[8..]).into_iter().next()?;
+    // Audio sample entry: 6 reserved, 2 data reference index, 8 reserved, 2 channels, 2 sample size, 4 reserved, then the
+    // rate as 16.16 fixed point.
+    let rate = u32_at(entry, 24) >> 16;
+    Some((codec, rate, duration as f64 / timescale.max(1) as f64))
+}
