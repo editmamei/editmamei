@@ -214,6 +214,8 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   'make_graphic',
   // make_video: renders a video; its preview op only measures (same name-bias).
   'make_video',
+  // make_sound: renders a track; its preview op only measures (same name-bias).
+  'make_sound',
   // The names an older module registers these under.
   'ps_compose',
   'gimp_compose',

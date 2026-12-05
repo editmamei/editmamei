@@ -138,6 +138,11 @@ describe('license wording', () => {
       'Unlocked: layouts (compose a page or a post) and video (make a short video or a GIF).'
     );
   });
+  it('names sound when the sound tool is there', () => {
+    expect(proUnlocked((t) => t === 'make_video' || t === 'make_sound')).toBe(
+      'Unlocked: video (make a short video or a GIF) and sound (make music or sound effects).'
+    );
+  });
   it('names video when the video tool is there', () => {
     expect(proUnlocked((t) => t === 'ps_make_video')).toBe('Unlocked: video (make a short video or a GIF).');
   });

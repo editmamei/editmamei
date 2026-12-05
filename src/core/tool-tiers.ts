@@ -377,9 +377,10 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_develop_raw: 'dev',
   gimp_mark_up: 'dev',
 
-  // Shipped only in a beta-track module; the host's own surface never carries them. Neither needs an editor to run.
+  // Shipped only in a beta-track module; the host's own surface never carries them. None needs an editor to run.
   make_graphic: 'beta',
   make_video: 'beta',
+  make_sound: 'beta',
   // The names an older beta-track module registers the same tools under.
   ps_compose: 'beta',
   gimp_compose: 'beta',

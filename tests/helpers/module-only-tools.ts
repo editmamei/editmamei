@@ -1,13 +1,14 @@
 /**
  * Dev- and beta-tier tools with tier and group rows whose downloaded module does not always register
- * them yet (`gimp_mark_up` needs its panel page, which ships with the desktop app; `make_graphic` and
- * `make_video`, and the names an older module gave them, are registered only by a beta-track module). Exempt from the orphan check; tool-tiers.test.ts pins their
+ * them yet (`gimp_mark_up` needs its panel page, which ships with the desktop app; `make_graphic`,
+ * `make_video` and `make_sound`, and the names an older module gave them, are registered only by a beta-track module). Exempt from the orphan check; tool-tiers.test.ts pins their
  * rows.
  */
 export const MODULE_PENDING_TOOLS: ReadonlySet<string> = new Set([
   'gimp_mark_up',
   'make_graphic',
   'make_video',
+  'make_sound',
   'ps_compose',
   'gimp_compose',
   'ps_make_video',

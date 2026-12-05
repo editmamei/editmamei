@@ -305,8 +305,8 @@ describe('isToolAllowedInEdition (the registration gate)', () => {
     }
   });
 
-  it('pins make_graphic and make_video at the beta tier, in the document group', () => {
-    for (const name of ['make_graphic', 'make_video']) {
+  it('pins make_graphic, make_video and make_sound at the beta tier, in the document group', () => {
+    for (const name of ['make_graphic', 'make_video', 'make_sound']) {
       expect(tierOf(name)).toBe('beta');
       expect(TOOL_GROUPS[name]).toBe('document');
     }

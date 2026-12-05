@@ -25,6 +25,7 @@ export const FOCUSED_PS = [
   'ps_my_mindset',
   'make_graphic',
   'make_video',
+  'make_sound',
   'list_folder',
   // An older module's names for make_graphic and make_video.
   'ps_compose',
@@ -58,6 +59,7 @@ export const FOCUSED_GIMP = [
   // editor-neutral: these register without Photoshop
   'make_graphic',
   'make_video',
+  'make_sound',
   'list_folder',
   // An older module's names for make_graphic and make_video.
   'gimp_compose',
@@ -467,6 +469,9 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
   // The cut description loses the step that makes a scene work at all.
   make_video: {
     note: 'Call op=guide first: it gives the page contract (html plus a script that sets window.seek(t)) and the motion kit. Preview before you render.'
+  },
+  make_sound: {
+    note: 'Call op=guide first: it gives the track contract (a Tone.js script), the kit and style recipes. Preview before you render.'
   },
   ps_compose: {
     note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer (text stays editable type); a photo goes in through slots as src="photo:<slot>".'

@@ -134,6 +134,7 @@ export function proUnlocked(has: (tool: string) => boolean): string {
   if (has('ps_mark_up') || has('gimp_mark_up')) unlocked.push('mark-up (draw on a photo to point at a change)');
   if (has('make_graphic') || has('ps_compose') || has('gimp_compose')) unlocked.push('layouts (compose a page or a post)');
   if (has('make_video') || has('ps_make_video')) unlocked.push('video (make a short video or a GIF)');
+  if (has('make_sound')) unlocked.push('sound (make music or sound effects)');
   if (unlocked.length > 0) return `Unlocked: ${list(unlocked)}.`;
   return 'No Pro tools showed up yet. Click Restart engine on the Home screen, or try again in a minute.';
 }

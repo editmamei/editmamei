@@ -264,7 +264,7 @@ describe('tool selection', () => {
     expect(FOCUSED_PS.length).toBeGreaterThanOrEqual(15);
     // A small set keeps a local model's prompt short. Two names are an older module's for make_graphic and make_video,
     // and a module registers only one of each pair.
-    expect(FOCUSED_PS.filter((n) => n !== 'ps_compose' && n !== 'ps_make_video').length).toBeLessThanOrEqual(24);
+    expect(FOCUSED_PS.filter((n) => n !== 'ps_compose' && n !== 'ps_make_video').length).toBeLessThanOrEqual(25);
     expect(FOCUSED_PS).not.toContain('ps_execute_script');
   });
   it('Editmamei AI also gets the tools a mindset plan calls for; local models keep the short list', () => {
@@ -313,10 +313,10 @@ describe('tool selection', () => {
     const psOnly = both.filter((t) => !t.name.startsWith('gimp_'));
     expect(selectTools(psOnly, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
   });
-  it('offers make_graphic and make_video in Focused for either editor', () => {
-    const tools = ['ps_ping', 'gimp_ping', 'make_graphic', 'make_video'].map((name) => ({ name, description: '', inputSchema: {} }));
-    expect(selectTools(tools, 'focused', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'make_graphic', 'make_video']);
-    expect(selectTools(tools, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['gimp_ping', 'make_graphic', 'make_video']);
+  it('offers make_graphic, make_video and make_sound in Focused for either editor', () => {
+    const tools = ['ps_ping', 'gimp_ping', 'make_graphic', 'make_video', 'make_sound'].map((name) => ({ name, description: '', inputSchema: {} }));
+    expect(selectTools(tools, 'focused', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'make_graphic', 'make_video', 'make_sound']);
+    expect(selectTools(tools, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['gimp_ping', 'make_graphic', 'make_video', 'make_sound']);
   });
   it('"all" lists the core tools first, and in GIMP leaves out the tools that need Photoshop', () => {
     const tools = ['ps_shape', 'gimp_filter', 'ps_ping', 'ps_make_video', 'gimp_ping', 'list_folder'].map((name) => ({ name, description: '', inputSchema: {} }));

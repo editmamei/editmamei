@@ -193,6 +193,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   ps_make_video: 'document',
   make_graphic: 'document',
   make_video: 'document',
+  make_sound: 'document',
   ps_resize_image: 'document',
   ps_crop_document: 'document',
   ps_convert_image_mode: 'document',
