@@ -117,9 +117,10 @@ fn decodes_mp3_and_wav_with_the_system_decoder() {
 
     let r = decode(&mut h, "tone.mp3", "mp3.wav", None);
     assert_eq!(r["ok"], json!(true), "{r}");
-    let (rate, _, s) = read_wav(&dir.join("mp3.wav"));
+    let (rate, channels, s) = read_wav(&dir.join("mp3.wav"));
     assert_eq!(r["result"]["rate"], json!(rate));
-    assert!(rate == 48_000 || rate == 44_100, "{rate}");
+    // Every system hands back the track's format: 44.1 kHz stereo, whatever the file was (this one is 48 kHz mono).
+    assert_eq!((rate, channels), (44_100, 2));
     assert!(
         (frequency(&s, rate) - 440.0).abs() < 5.0,
         "{}",
@@ -136,7 +137,7 @@ fn decodes_mp3_and_wav_with_the_system_decoder() {
     let r = decode(&mut h, "deep.wav", "deep16.wav", Some(0.5));
     assert_eq!(r["ok"], json!(true), "{r}");
     let (rate, channels, s) = read_wav(&dir.join("deep16.wav"));
-    assert_eq!(channels, 2);
+    assert_eq!((rate, channels), (44_100, 2));
     let expected = (0.5 * rate as f64).ceil() as usize;
     assert!(
         s.len().abs_diff(expected) <= 1,
@@ -215,6 +216,14 @@ fn refuses_bad_sound_and_leaves_nothing_behind() {
     tone_wav(&dir.join("hi.wav"), 440.0, 1.0, 48_000, 2, 16);
     std::fs::write(dir.join("junk.mp3"), b"not a sound at all").unwrap();
     std::fs::write(dir.join("taken.wav"), b"keep me").unwrap();
+    // A folder with a sound name, and links to files that would otherwise be accepted.
+    std::fs::create_dir(dir.join("folder.wav")).unwrap();
+    tone_wav(&dir.join("good.wav"), 440.0, 1.0, 44_100, 2, 16);
+    let links = link(&dir.join("good.wav"), &dir.join("link.wav"))
+        && link(&dir.join("hi.wav"), &dir.join("link.mp3"));
+    if !links {
+        eprintln!("links could not be made here (Windows without the symlink privilege): the link cases are skipped");
+    }
     let before = listing(&dir);
     let mut h = Helper::spawn_in(Some(&dir));
 
@@ -226,7 +235,11 @@ fn refuses_bad_sound_and_leaves_nothing_behind() {
         "missing.wav",
         "../mix.wav",
         "aux.wav",
-    ] {
+        "folder.wav",
+    ]
+    .into_iter()
+    .chain(links.then_some("link.wav"))
+    {
         let r = join(&mut h, json!(["v.mp4"]), "x.mp4", json!(wav));
         assert_eq!(r["ok"], json!(false), "{wav} must be refused: {r}");
     }
@@ -240,7 +253,11 @@ fn refuses_bad_sound_and_leaves_nothing_behind() {
         ("hi.wav", "a.mp3"),
         ("v.mp4", "a.wav"),
         ("con.wav", "a.wav"),
-    ] {
+        ("folder.wav", "a.wav"),
+    ]
+    .into_iter()
+    .chain(links.then_some(("link.mp3", "a.wav")))
+    {
         let r = decode(&mut h, input, out, None);
         assert_eq!(
             r["ok"],
@@ -251,4 +268,12 @@ fn refuses_bad_sound_and_leaves_nothing_behind() {
     assert_eq!(std::fs::read(dir.join("taken.wav")).unwrap(), b"keep me");
     drop(h);
     assert_eq!(listing(&dir), before, "no other file was left");
+}
+
+/// A symbolic link at `at` to `to`; false where this system does not allow one.
+fn link(to: &Path, at: &Path) -> bool {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(to, at).is_ok();
+    #[cfg(windows)]
+    return std::os::windows::fs::symlink_file(to, at).is_ok();
 }

@@ -22,7 +22,7 @@ use objc2_av_foundation::{
     AVAssetWriter, AVAssetWriterInput, AVAssetWriterStatus, AVFileTypeMPEG4, AVMediaType,
     AVMediaTypeAudio, AVMediaTypeVideo, AVURLAsset,
 };
-use objc2_core_media::{CMFormatDescription, CMSampleBuffer, CMTime};
+use objc2_core_media::{CMFormatDescription, CMSampleBuffer, CMTime, CMTimeFlags};
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
@@ -39,6 +39,12 @@ const FORMAT_AAC: i64 = 0x6161_6320;
 /// The audio settings keys. They live in AVFAudio, whose string constants hold their own names.
 fn k(name: &str) -> Retained<NSString> {
     NSString::from_str(name)
+}
+
+/// CMTIME_IS_NUMERIC: valid, and neither infinite nor indefinite.
+fn numeric(t: CMTime) -> bool {
+    t.flags.0 & (CMTimeFlags::Valid.0 | CMTimeFlags::ImpliedValueFlagsMask.0)
+        == CMTimeFlags::Valid.0
 }
 
 /// A plain file named `name` in `dir`: refuses links, folders and anything missing.
@@ -157,7 +163,7 @@ fn bytes_of(sample: &CMSampleBuffer) -> Result<Vec<u8>, String> {
 
 /// Decodes `req.input` into the new WAV `req.out` (both in the working directory).
 pub fn decode(req: &DecodeReq) -> Result<Decoded, String> {
-    autoreleasepool(|_| decode_inner(req))
+    caught(|| autoreleasepool(|_| decode_inner(req)))
 }
 
 fn decode_inner(req: &DecodeReq) -> Result<Decoded, String> {
@@ -194,13 +200,33 @@ fn decode_inner(req: &DecodeReq) -> Result<Decoded, String> {
     wav.finish()
 }
 
+/// Runs `work`, turning an Objective-C exception thrown inside AVFoundation into an error (it would otherwise abort the
+/// helper). The partial output is then deleted like after any other error.
+fn caught<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    #[allow(unused_unsafe)]
+    // SAFETY: the closure owns or borrows only Rust values and live Objective-C objects; after an exception it is not
+    // run again and its partial output is discarded by the caller.
+    let res = unsafe { objc2::exception::catch(std::panic::AssertUnwindSafe(work)) };
+    match res {
+        Ok(r) => r,
+        Err(e) => Err(format!(
+            "the system's media framework refused it ({})",
+            e.map(|e| format!("{e:?}"))
+                .unwrap_or_else(|| "no reason given".into())
+                .chars()
+                .take(300)
+                .collect::<String>()
+        )),
+    }
+}
+
 /// Joins `parts` (one, on the Mac) into the new file `out`, with `audio` as its sound track when given. Answers
 /// (frames, bytes).
 pub fn join(parts: &[String], out: &str, audio: Option<&str>) -> Result<(u64, u64), String> {
     if parts.len() != 1 {
         return Err("joining several parts is not available on macOS yet".into());
     }
-    autoreleasepool(|_| join_inner(&parts[0], out, audio))
+    caught(|| autoreleasepool(|_| join_inner(&parts[0], out, audio)))
 }
 
 fn join_inner(part: &str, out: &str, audio: Option<&str>) -> Result<(u64, u64), String> {
@@ -313,6 +339,10 @@ fn join_inner(part: &str, out: &str, audio: Option<&str>) -> Result<(u64, u64), 
         let mut video_done = false;
         let mut audio_done = audio_in.is_none();
         let mut frames: u64 = 0;
+        // Where the video ends: the track's own time range. Passed-through H.264 samples often carry no duration, so the
+        // samples' times are only the fallback.
+        let range = video_track.timeRange();
+        let track_end = Some(range.start.add(range.duration)).filter(|e| numeric(*e));
         let mut video_end: Option<CMTime> = None;
         let mut since = Instant::now();
         while !(video_done && audio_done) {
@@ -322,8 +352,14 @@ fn join_inner(part: &str, out: &str, audio: Option<&str>) -> Result<(u64, u64), 
                 let step = autoreleasepool(|_| -> Result<bool, String> {
                     match video_out.copyNextSampleBuffer() {
                         Some(sample) => {
-                            let end = sample.presentation_time_stamp().add(sample.duration());
-                            if video_end.is_none_or(|e| end.compare(e) > 0) {
+                            let pts = sample.presentation_time_stamp();
+                            let duration = sample.duration();
+                            let end = if numeric(duration) {
+                                pts.add(duration)
+                            } else {
+                                pts
+                            };
+                            if numeric(end) && video_end.is_none_or(|e| end.compare(e) > 0) {
                                 video_end = Some(end);
                             }
                             if !video_in.appendSampleBuffer(&sample) {
@@ -353,7 +389,7 @@ fn join_inner(part: &str, out: &str, audio: Option<&str>) -> Result<(u64, u64), 
                             Some(sample) => {
                                 // Past the video's end once the video is all in: the rest is cut.
                                 let past = video_done
-                                    && video_end.is_some_and(|e| {
+                                    && track_end.or(video_end).is_some_and(|e| {
                                         sample.presentation_time_stamp().compare(e) >= 0
                                     });
                                 if past {
@@ -389,7 +425,9 @@ fn join_inner(part: &str, out: &str, audio: Option<&str>) -> Result<(u64, u64), 
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
-        let end = video_end.ok_or_else(|| format!("the part {part} holds no frames"))?;
+        let end = track_end
+            .or(video_end)
+            .ok_or_else(|| format!("the part {part} holds no frames"))?;
         writer.endSessionAtSourceTime(end);
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         let block = RcBlock::new(move || {

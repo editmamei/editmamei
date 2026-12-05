@@ -144,8 +144,8 @@ macOS, GStreamer on Linux) and writes it as a 16-bit PCM WAV with the canonical 
   `record`'s, with these extensions). It must be a file, not a link. What the system cannot read is an error.
 - `out`: a plain `.wav` name, created new, not the input. A failed decode deletes its partial file.
 - `seconds` (optional): stop after this much sound, more than 0 and at most 600 (the default).
-- On Windows and Linux the WAV keeps the file's own sample rate and channel count (8000..192000 Hz, 1..8 channels); on macOS it is
-  44.1 kHz stereo, converted by the reader.
+- The WAV is 44.1 kHz stereo, converted by the system's reader, so ten minutes is at most about 106 MB. Where Windows
+  cannot convert a file, it keeps the file's own sample rate and channel count (8000..192000 Hz, 1..8 channels).
 
 Answer: `{"rate": n, "channels": n, "frames": n, "bytes": n}`.
 
