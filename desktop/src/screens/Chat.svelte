@@ -278,7 +278,7 @@
               ? 'Focused: the core editing tools, best for local models.'
               : 'All: every tool.'}
             aria-pressed={chat.toolsMode === mode}
-            disabled={chat.busy || (aiSettings.provider === 'openai-compatible' && mode === 'all')}
+            disabled={chat.busy || (chat.usingEditmameiAi && mode === 'all')}
             onclick={() => (chat.toolsOverride = mode)}
             class="px-3 py-1.5 capitalize {chat.toolsMode === mode ? 'bg-brand text-accent' : 'bg-white hover:bg-sage'}"
           >

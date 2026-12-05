@@ -27,7 +27,8 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   layer_mask: ['op'],
   plan_edit: ['op', 'mindset', 'my_mindset', 'ids'],
   my_mindset: ['op', 'name'],
-  transform_canvas: ['op', 'degrees', 'orientation']
+  transform_canvas: ['op', 'degrees', 'orientation'],
+  list_folder: ['path']
 };
 
 const words = (s: string) => {
@@ -137,6 +138,10 @@ export function describeCall(
         return `Rotate the image ${d}° ${args.degrees > 0 ? 'clockwise' : 'counterclockwise'}`;
       }
       return 'Rotate or flip the whole image';
+    }
+    case 'list_folder': {
+      const p = str(args.path);
+      return p ? `List the files in ${p}` : 'List a folder';
     }
     case 'mark_up':
       return `Open the mark-up panel so you can point at part of ${doc}`;

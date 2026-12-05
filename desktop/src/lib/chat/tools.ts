@@ -25,6 +25,7 @@ export const FOCUSED_PS = [
   'ps_my_mindset',
   'ps_compose',
   'ps_make_video',
+  'list_folder',
   'ps_select_layer',
   'ps_delete_layer',
   'ps_crop_document',
@@ -52,8 +53,9 @@ export const FOCUSED_GIMP = [
   'gimp_compose',
   'gimp_crop_document',
   'gimp_transform_canvas',
-  // editor-neutral: registers without Photoshop (EDITOR_NEUTRAL_TOOLS in the engine)
-  'ps_make_video'
+  // editor-neutral: these register without Photoshop
+  'ps_make_video',
+  'list_folder'
 ];
 
 /**
@@ -116,18 +118,26 @@ export function prefersGimp(toolNames: readonly string[], photoshopFound: boolea
   return !toolNames.includes('ps_ping') || photoshopFound === false;
 }
 
-/** The tools for a mode. Names the engine does not have are skipped, so an older engine still works. */
+/**
+ * The tools for a mode. Names the engine does not have are skipped, so an older engine still works. "all" lists the
+ * core set first, so a provider's cap on tools per request drops the rarer ones, and when the chat works in GIMP it
+ * leaves out the Photoshop tools that need Photoshop.
+ */
 export function selectTools(
   all: ToolInfo[],
   mode: ToolsMode,
   opts: { editmameiAi?: boolean; photoshopFound?: boolean | null } = {}
 ): ToolInfo[] {
   const allowed = all.filter((t) => !isChatDenied(t.name));
-  if (mode === 'all') return allowed;
   const gimp = prefersGimp(
     all.map((t) => t.name),
     opts.photoshopFound
   );
+  if (mode === 'all') {
+    const core = new Set(gimp ? FOCUSED_GIMP : FOCUSED_PS);
+    const fits = gimp ? allowed.filter((t) => !t.name.startsWith('ps_') || core.has(t.name)) : allowed;
+    return [...fits.filter((t) => core.has(t.name)), ...fits.filter((t) => !core.has(t.name))];
+  }
   const wanted = new Set(gimp ? FOCUSED_GIMP : [...FOCUSED_PS, ...(opts.editmameiAi ? EDITMAMEI_AI_EXTRA_PS : [])]);
   return allowed.filter((t) => wanted.has(t.name));
 }
@@ -160,6 +170,81 @@ export const PATH_ARGS = [
 
 /** The names a tool takes only to point at a file (its whole job): a tool whose schema has one always asks. */
 const SCHEMA_PATH_ARGS = ['file_path', 'path', 'output_path', 'source', 'sources', 'out'];
+
+/** The engine's folder listing tool: its approval card offers "Allow this folder for this chat". */
+export const LIST_FOLDER_TOOL = 'list_folder';
+
+/**
+ * For a folder the person allowed, per tool: `reads`, the arguments through which it only READS a file, and `other`,
+ * every other argument it takes (none of them a file or an address). A call skips the path question only when every
+ * argument it carries is one of these and every file it reads lies in an allowed folder, so an argument added to a tool
+ * later, an output path, or a tool not listed here still asks.
+ */
+export const FOLDER_CALLS: Record<string, { reads: readonly string[]; other: readonly string[] }> = {
+  [LIST_FOLDER_TOOL]: { reads: ['path'], other: ['kind'] },
+  ps_open_document: { reads: ['file_path'], other: ['suppress_dialogs', 'bit_depth'] },
+  gimp_open_document: { reads: ['file_path'], other: ['precision'] },
+  ps_place_image: { reads: ['file_path'], other: ['x', 'y', 'width_percent', 'height_percent'] },
+  gimp_place_image: { reads: ['file_path'], other: ['image', 'x', 'y', 'width', 'height', 'name', 'parent_group', 'position'] },
+  // The page itself can load only its slots, data: images and pinned fonts (the engine refuses anything else).
+  ps_compose: { reads: ['slots'], other: ['op', 'html', 'width', 'height', 'scale', 'ppi', 'photos', 'live', 'fonts'] },
+  ps_make_video: {
+    reads: ['files'],
+    other: ['op', 'html', 'script', 'duration', 'format', 'fps', 'bpm', 'kit', 'sharp', 'motion_blur', 'photos', 'editor', 'data', 'times']
+  }
+};
+
+/**
+ * The file paths a call reads, when a folder grant could cover it: null when the tool is not in FOLDER_CALLS, the call
+ * carries an argument the tool's entry does not name, or a read argument nests deeper than a map or list of paths.
+ */
+export function folderReadPaths(name: string, args: Record<string, unknown>): string[] | null {
+  const spec = FOLDER_CALLS[name];
+  if (!spec) return null;
+  if (Object.keys(args).some((k) => !spec.reads.includes(k) && !spec.other.includes(k))) return null;
+  const out: string[] = [];
+  const walk = (v: unknown, depth: number): boolean => {
+    if (typeof v === 'string') return out.push(v) > 0;
+    if (v === undefined || v === null || typeof v === 'number' || typeof v === 'boolean') return true;
+    if (depth >= 1 || typeof v !== 'object') return false;
+    return Object.values(v).every((x) => walk(x, depth + 1));
+  };
+  return spec.reads.every((n) => walk(args[n], 0)) ? out : null;
+}
+
+const isWindowsPath = (p: string) => /^[A-Za-z]:[\\/]/.test(p);
+
+/**
+ * Whether a resolved path is the folder or inside it, with no hidden part (".ssh", ".config") below the folder. Both
+ * are resolved paths (links followed). Windows paths compare without case.
+ */
+export function insideFolder(path: string, folder: string): boolean {
+  const win = isWindowsPath(folder);
+  const norm = (s: string) => (win ? s.replace(/\//g, '\\').toLowerCase() : s);
+  const f = norm(folder).replace(/[\\/]+$/, '');
+  const p = norm(path);
+  if (p !== f && !p.startsWith(f + (win ? '\\' : '/'))) return false;
+  return !p
+    .slice(f.length)
+    .split(/[\\/]/)
+    .some((part) => part.startsWith('.'));
+}
+
+/** Whether two paths name the same place as written: separators and a trailing slash aside, and case aside on Windows. */
+export function samePath(a: string, b: string): boolean {
+  const win = isWindowsPath(a) || isWindowsPath(b);
+  const norm = (s: string) => {
+    const t = s.replace(/[\\/]+/g, '/').replace(/\/$/, '');
+    return win ? t.toLowerCase() : t;
+  };
+  return norm(a) === norm(b);
+}
+
+/** A folder that may be allowed: at least two levels below the drive or the root, so never a whole drive or C:/Users. */
+export function grantableFolder(folder: string): boolean {
+  const parts = folder.split(/[\\/]/).filter(Boolean);
+  return parts.length - (isWindowsPath(folder) ? 1 : 0) >= 2;
+}
 
 /** Tools that change every pixel of the photo: asked about on every call, never "allow for this chat". */
 export const ASK_EVERY_TIME = new Set(['ps_transform_canvas', 'gimp_transform_canvas']);

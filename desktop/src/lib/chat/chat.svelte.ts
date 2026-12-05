@@ -34,6 +34,7 @@ import { outcomeFromResult } from './results';
 import { baseName } from './describe';
 import { aiSettings, saveAiSettings } from './settings.svelte';
 import { gatePanelCall, type ToolCard } from './panel-call';
+import { invoke } from '@tauri-apps/api/core';
 import { ApprovalPolicy, type Answer } from './approvals';
 import {
   isChatDenied,
@@ -107,7 +108,8 @@ class ChatStore {
   /** Which calls ask the user, and what "Allow for this chat" covers. */
   private policy = new ApprovalPolicy(
     (name) => engine.tools.find((t) => t.name === name),
-    () => aiSettings.approvals
+    () => aiSettings.approvals,
+    (path) => invoke<string>('real_path', { path }).catch(() => null)
   );
 
   /** A visible warning that does not stop the chat, or ''. */
@@ -258,9 +260,9 @@ class ChatStore {
     await this.refresh();
   }
 
-  /** Saved providers always get the focused set; the full list is too long for most of them. */
+  /** Editmamei AI always gets the focused set; every other provider starts focused (Anthropic: all) and can switch. */
   get toolsMode(): ToolsMode {
-    if (aiSettings.provider === 'openai-compatible') return 'focused';
+    if (this.usingEditmameiAi) return 'focused';
     return this.toolsOverride ?? (aiSettings.provider === 'anthropic' ? 'all' : 'focused');
   }
 
@@ -392,10 +394,10 @@ class ChatStore {
     });
   }
 
-  needsApproval(call: ToolCall): ApprovalNeed | null {
+  async needsApproval(call: ToolCall): Promise<ApprovalNeed | null> {
     // The app's own planning tool only reads the photo and plans; it changes nothing.
     if (call.name === MINDSET_TOOL) return null;
-    return this.policy.needs(call);
+    return this.policy.check(call);
   }
 
   /** The engine's planning tool when the app plans for the model (Editmamei AI with mindsets), else null. */

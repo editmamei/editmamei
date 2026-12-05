@@ -30,7 +30,7 @@ export interface TurnDeps {
   tools: ToolSpec[];
   runTool: (call: ToolCall, signal: AbortSignal) => Promise<ToolRun>;
   /** Whether a call needs the user's yes first (not read-only, not already allowed for this chat). Left out: none do. */
-  needsApproval?: (call: ToolCall) => ApprovalNeed | null;
+  needsApproval?: (call: ToolCall) => ApprovalNeed | null | Promise<ApprovalNeed | null>;
   /** Asks the user; resolves true to run the call. Must resolve false when the signal aborts. */
   approve?: (call: ToolCall, signal: AbortSignal) => Promise<boolean>;
   maxSteps?: number;
@@ -157,7 +157,11 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
         tally(call.name, true);
         continue;
       }
-      const need = deps.needsApproval?.(call) ?? null;
+      const need = (await deps.needsApproval?.(call)) ?? null;
+      if (signal.aborted) {
+        finish(card, { text: 'Not run: the user stopped the turn.', images: [], isError: true });
+        continue;
+      }
       if (need) {
         if (!deps.approve) {
           finish(card, { text: 'The user declined this action.', images: [], isError: true });

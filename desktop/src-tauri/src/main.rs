@@ -111,6 +111,7 @@ fn main() {
             upgrade::open_ai_privacy_page,
             upgrade::open_website,
             files::open_chat_path,
+            files::real_path,
             files::read_attachment,
             documents::read_document,
             telemetry::telemetry_launch,

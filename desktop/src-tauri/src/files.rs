@@ -168,6 +168,19 @@ pub fn open_chat_path(path: String) -> Result<&'static str, AppError> {
     }
 }
 
+/// The path with its links followed, for the chat's folder grant: a call's files count as inside a folder the person
+/// allowed only when their resolved paths are, so a link inside that folder cannot lead the grant somewhere else.
+/// Refused when the path is not there or resolves off this computer's own drives.
+/// Runs off the window's thread: resolving a path on a sleeping drive can take seconds.
+#[tauri::command]
+pub async fn real_path(path: String) -> Result<String, AppError> {
+    tauri::async_runtime::spawn_blocking(move || local_path(&path))
+        .await
+        .map_err(|_| AppError::from("The path could not be resolved."))?
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(AppError::from)
+}
+
 /// A file attached to the chat. `kind` is "image" (with `mime` and base64 `data`), "text" (with `text`) or "file"
 /// (only the path, for the editor to open).
 #[derive(Debug, Serialize)]

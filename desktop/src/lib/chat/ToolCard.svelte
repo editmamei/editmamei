@@ -4,7 +4,7 @@
   import { chat } from './chat.svelte';
   import { describeCall } from './describe';
   import { summarize } from './results';
-  import { pathArgLines } from './tools';
+  import { LIST_FOLDER_TOOL, grantableFolder, pathArgLines } from './tools';
   import type { ChatMsg } from './types';
 
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
@@ -56,6 +56,15 @@
         onclick={() => chat.decide(call.callId, call.name, 'allow')}
         class="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-accent hover:bg-brand-light">Allow</button
       >
+      {#if call.name === LIST_FOLDER_TOOL && typeof call.args.path === 'string' && grantableFolder(call.args.path)}
+        <button
+          type="button"
+          data-testid="approval-allow-folder"
+          title="In this chat, the assistant can then list this folder and use its files without asking about each path. A tool that changes your work asks once; saving files, and anything outside the folder, still ask."
+          onclick={() => chat.decide(call.callId, call.name, 'allow-folder')}
+          class="rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage">Allow this folder for this chat</button
+        >
+      {/if}
       {#if !call.approval?.everyTime && !call.approval?.destructive}
         <button
           type="button"

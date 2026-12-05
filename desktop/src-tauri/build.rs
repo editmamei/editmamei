@@ -49,6 +49,7 @@ const APP_COMMANDS: &[&str] = &[
     "open_ai_privacy_page",
     "open_website",
     "open_chat_path",
+    "real_path",
     "read_attachment",
     "read_document",
     "telemetry_launch",
