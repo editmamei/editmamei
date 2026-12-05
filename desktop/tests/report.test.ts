@@ -139,6 +139,12 @@ describe('diagnostics', () => {
     expect((d.engine as Record<string, unknown>).schema).toBe(1);
   });
 
+  it("leave out the engine's install id, whatever its shape", () => {
+    const d = buildDiagnostics(facts(), { schema: 1, install_id: 'short-id' });
+    expect(d.engine as Record<string, unknown>).not.toHaveProperty('install_id');
+    expect(JSON.stringify(d)).not.toContain('short-id');
+  });
+
   it('keep only the editor facts and AI app setup from the status report, never paths or keys', () => {
     const status = {
       editors: { photoshop: { found: true, version: '27.1', path: 'C:\\PS\\Photoshop.exe' }, gimp: { found: false, path: '/usr/bin/gimp' } },

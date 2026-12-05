@@ -52,7 +52,7 @@ mod tempdir {
 #[test]
 fn reads_the_install_id_and_offline_mode() {
     let h = home_with(&format!(
-        r#"{{"offline":false,"telemetry":{{"install_id":"{ID}"}}}}"#
+        r#"{{"offline":false,"telemetry":{{"usage":true,"install_id":"{ID}"}}}}"#
     ));
     assert_eq!(
         read_settings(h.path()),
@@ -67,8 +67,41 @@ fn reads_the_install_id_and_offline_mode() {
         assert!(read_settings(h.path()).offline, "{v}");
     }
     // A malformed id is not used.
-    let h = home_with(r#"{"telemetry":{"install_id":"NOT-AN-ID"}}"#);
+    let h = home_with(r#"{"telemetry":{"usage":true,"install_id":"NOT-AN-ID"}}"#);
     assert_eq!(read_settings(h.path()).install_id, None);
+}
+
+#[test]
+fn the_install_id_goes_with_a_report_only_while_usage_statistics_is_on() {
+    let id_with = |usage: &str, offline: &str| {
+        let h = home_with(&format!(
+            r#"{{{offline}"telemetry":{{{usage}"install_id":"{ID}"}}}}"#
+        ));
+        meta_from(&read_settings(h.path())).install_id
+    };
+    let random = meta_from(&Settings {
+        install_id: None,
+        offline: false,
+    })
+    .install_id;
+    assert!(is_install_id(&random));
+    assert_ne!(random, ID);
+    // On: the install id.
+    assert_eq!(id_with(r#""usage":true,"#, ""), ID);
+    assert_eq!(id_with(r#""usage":true,"#, r#""offline":false,"#), ID);
+    // Usage statistics off, or not set to true: this run's random id, never the install id.
+    for usage in [
+        r#""usage":false,"#,
+        "",
+        r#""usage":"true","#,
+        r#""usage":null,"#,
+    ] {
+        assert_eq!(id_with(usage, ""), random, "{usage}");
+    }
+    // Offline mode on: the random id, whatever usage says.
+    assert_eq!(id_with(r#""usage":true,"#, r#""offline":true,"#), random);
+    // Offline mode just turned off leaves usage off until it is turned back on: still the random id.
+    assert_eq!(id_with(r#""usage":false,"#, r#""offline":false,"#), random);
 }
 
 #[test]

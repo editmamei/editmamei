@@ -86,6 +86,8 @@ export function buildDiagnostics(app: AppFacts, engineBundle: unknown): Record<s
     engine: engineBundle ?? null
   };
   const clean = scrubDeep(diag) as { app: { log: string[] }; engine: Record<string, unknown> | null };
+  // The report's own id field is the only id it carries; Rust sets it from the Usage statistics setting.
+  if (clean.engine && typeof clean.engine === 'object') delete clean.engine.install_id;
   // Trim the longest lists first until the whole object fits.
   const lists: Array<() => string[] | undefined> = [
     () => clean.engine?.desktop_log as string[] | undefined,

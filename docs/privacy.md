@@ -839,9 +839,12 @@ stays on your computer until you share it.
 A report carries:
 
 - What you wrote, and which of four kinds of problem you picked.
-- The app's version, your operating system and processor type (such as `win32` and `x64`), and the
-  install ID, the same one usage data carries, even with usage data turned off. Without an install
-  ID the app uses a random one for that run.
+- The app's version, your operating system and processor type (such as `win32` and `x64`), and an
+  ID. While **Usage statistics** (`telemetry.usage`) is on, that is the install ID, the same one
+  usage data carries. While it is off, or offline mode is on, or there is no install ID yet, it is a
+  random ID made for that run of the app and stored nowhere, so the report, and any email address in
+  it, can't be matched to usage data. The engine's own copy of the install ID is taken out of the
+  diagnostics either way.
 - **Diagnostics**, on by default and yours to turn off: the app's state as its Home and Settings
   screens show it, its recent log and errors, whether Photoshop and GIMP were found, which AI apps
   were found and set up, and the engine's own diagnostic bundle described under

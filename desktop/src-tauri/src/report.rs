@@ -62,7 +62,7 @@ pub struct Meta {
     pub offline: bool,
 }
 
-/// The settings the report reads: the engine's install id and offline mode.
+/// The settings the report reads: the engine's install id (only while Usage statistics is on) and offline mode.
 #[derive(Debug, PartialEq)]
 pub struct Settings {
     pub install_id: Option<String>,
@@ -93,18 +93,23 @@ pub fn read_settings(home: &Path) -> Settings {
             offline: true,
         };
     };
+    // As the engine reads it: anything there but false is on.
+    let offline = v.get("offline").is_some_and(|o| o != &Value::Bool(false));
+    // The install id goes with a report only while Usage statistics is on, read as the app's own usage events read
+    // it (exactly true, and offline mode off). Otherwise the report is not linked to the usage records.
+    let usage = !offline && v.pointer("/telemetry/usage") == Some(&Value::Bool(true));
     Settings {
         install_id: v
             .pointer("/telemetry/install_id")
             .and_then(Value::as_str)
-            .filter(|s| is_install_id(s))
+            .filter(|s| usage && is_install_id(s))
             .map(str::to_string),
-        // As the engine reads it: anything there but false is on.
-        offline: v.get("offline").is_some_and(|o| o != &Value::Bool(false)),
+        offline,
     }
 }
 
-/// An install that has no id yet gets one random id for this run of the app, never written anywhere.
+/// A report without the install id (none yet, or Usage statistics off) gets one random id for this run of the app,
+/// never written anywhere. It stays the same for the run so the preview shows exactly what is sent.
 fn session_id() -> String {
     static ID: OnceLock<String> = OnceLock::new();
     ID.get_or_init(|| {
