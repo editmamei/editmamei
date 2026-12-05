@@ -9,7 +9,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, win32 } from 'node:path';
 import { getClaudeDesktopConfigPath } from './paths.js';
 import {
   installClaudeDesktop,
@@ -76,6 +76,10 @@ export function clientDeps(paths: ClientPaths = {}): RestoreDeps {
     ...quiet,
     ...(paths.codexConfigPath ? { configPath: paths.codexConfigPath } : {}),
   };
+  const claudeCode = {
+    ...quiet,
+    ...(paths.claudeCodeConfigPath ? { configPath: paths.claudeCodeConfigPath } : {}),
+  };
   return {
     read: (c) =>
       c === 'claude-desktop'
@@ -92,7 +96,7 @@ export function clientDeps(paths: ClientPaths = {}): RestoreDeps {
           : c === 'cursor'
             ? await installCursor(entry, cursor)
             : c === 'claude-code'
-              ? await installClaudeCode(entry, quiet)
+              ? await installClaudeCode(entry, claudeCode)
               : await installCodex(entry, codex);
       return r.status !== 'failed';
     },
@@ -294,11 +298,17 @@ export function claudeOpenFromListing(exitCode: number, stdout: string): boolean
     .some((l) => l !== '' && isClaudeDesktopPath(l));
 }
 
+/** Windows PowerShell by its full path: a bare name is searched for in the current folder first. */
+export function windowsPowerShell(systemRoot = process.env.SystemRoot): string {
+  const root = systemRoot && /^[A-Za-z]:\\/.test(systemRoot) ? systemRoot : 'C:\\Windows';
+  return win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
 /** Whether Claude Desktop is open. Restore edits files it rewrites when it closes, so unknown counts as open. */
 export async function claudeDesktopRunning(): Promise<boolean> {
   if (process.platform === 'win32') {
     const r = await runCapture(
-      'powershell.exe',
+      windowsPowerShell(),
       [
         '-NoProfile',
         '-NonInteractive',

@@ -1,12 +1,16 @@
 // Where the chat's model may write temporary files (for example a photo exported to place it in a layout). Without one
 // named, models guessed: "/tmp" (missing on Windows), then C:\Users\Public, which every account on the computer can
-// read (12-03 test). The user's own temp folder exists on every platform and belongs to their account alone.
-import { downloadDir, homeDir, tempDir } from '@tauri-apps/api/path';
+// read (12-03 test). The system temp folder is no answer either: on Linux it is the shared /tmp. So the app makes its
+// own folder in its cache, readable by this account alone (`chat_work_dir`), on every platform.
+import { invoke } from '@tauri-apps/api/core';
+import { downloadDir, homeDir } from '@tauri-apps/api/path';
 
 let cached: Promise<string | null> | undefined;
 
-/** The user's temp folder, without a trailing separator; null when the system can't say. Asked once per app run. */
-export function chatWorkDir(resolve: () => Promise<string> = tempDir): Promise<string | null> {
+/** The app's private work folder, without a trailing separator; null when it can't be made. Asked once per app run. */
+export function chatWorkDir(
+  resolve: () => Promise<string> = () => invoke<string>('chat_work_dir')
+): Promise<string | null> {
   cached ??= resolve()
     .then((d) => d.replace(/[\\/]+$/, '') || null)
     .catch(() => null);

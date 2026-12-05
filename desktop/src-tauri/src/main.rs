@@ -12,6 +12,7 @@ mod fonts;
 mod gate;
 mod keystore;
 mod mindsets;
+mod nix;
 mod providers;
 mod telemetry;
 mod updater;
@@ -122,6 +123,7 @@ fn main() {
             upgrade::open_website,
             files::open_chat_path,
             files::real_path,
+            files::chat_work_dir,
             files::read_attachment,
             documents::read_document,
             telemetry::telemetry_launch,

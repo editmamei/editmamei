@@ -118,6 +118,8 @@ mod app {
     fn cleanup_profile() {
         // Every way out of the process passes here: a recording that did not finish leaves no file.
         super::record::discard_partial();
+        #[cfg(target_os = "linux")]
+        super::linux::cleanup_display();
         let Some(dir) = PROFILE.lock().unwrap().take() else {
             return;
         };
@@ -130,7 +132,8 @@ mod app {
         }
     }
 
-    /// Folders left by a helper that was killed: older than an hour, so a running helper's folder is never touched.
+    /// Folders left by a helper that was killed: older than an hour, and on Linux only when the process named in the folder
+    /// is gone, so a running helper's folder is never touched.
     fn sweep_stale_profiles() {
         let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
             return;
@@ -150,6 +153,17 @@ mod app {
                 // SAFETY: getuid has no preconditions and cannot fail.
                 let me = unsafe { libc::getuid() };
                 if !e.metadata().is_ok_and(|m| m.uid() == me) {
+                    continue;
+                }
+                let name = e.file_name().to_string_lossy().into_owned();
+                let pid = name[profile_prefix().len()..]
+                    .split('-')
+                    .next()
+                    .unwrap_or("");
+                if !pid.is_empty()
+                    && pid.bytes().all(|b| b.is_ascii_digit())
+                    && std::path::Path::new("/proc").join(pid).exists()
+                {
                     continue;
                 }
             }

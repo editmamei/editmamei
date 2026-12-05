@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const invoked: string[] = [];
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: async (cmd: string) => {
+    invoked.push(cmd);
+    return 'C:\\Users\\someone\\AppData\\Local\\com.editmamei.desktop\\work\\';
+  }
+}));
+
 vi.mock('@tauri-apps/api/path', () => ({
-  tempDir: async () => 'C:\\Users\\someone\\AppData\\Local\\Temp\\',
   downloadDir: async () => 'C:\\Users\\someone\\Downloads\\',
   homeDir: async () => 'C:\\Users\\someone\\'
 }));
@@ -22,8 +29,9 @@ describe('chat work folder', () => {
     expect(asked).toBe(1);
   });
 
-  it('uses the system temp folder by default, and null when the system cannot say', async () => {
-    expect(await chatWorkDir()).toBe('C:\\Users\\someone\\AppData\\Local\\Temp');
+  it("uses the app's private work folder by default, never the system temp folder, and null when it can't be made", async () => {
+    expect(await chatWorkDir()).toBe('C:\\Users\\someone\\AppData\\Local\\com.editmamei.desktop\\work');
+    expect(invoked).toEqual(['chat_work_dir']);
     resetChatWorkDir();
     expect(await chatWorkDir(async () => Promise.reject(new Error('no')))).toBeNull();
   });

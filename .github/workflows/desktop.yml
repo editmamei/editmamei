@@ -8,7 +8,8 @@
 # is ad-hoc signed, not notarized. The Linux packages are built on Ubuntu 22.04 runners, the oldest glibc and WebKitGTK
 # they support; the arm64 ones are built and tested here only.
 #
-# A run by hand can choose `only: render-helper` to run just the render helper's jobs (no app checks, no installers).
+# A run by hand can choose `only: render-helper` to run just the render helper's jobs (no app checks, no installers), or
+# `only: nix` with `nix_run_id` to run just the Nix jobs on an earlier run's Linux packages.
 # Rust builds are cached per job and platform; a cold cache only makes a run slower, never different.
 
 name: Desktop
@@ -28,8 +29,12 @@ on:
       only:
         description: 'Which jobs to run'
         type: choice
-        options: [all, render-helper]
+        options: [all, render-helper, nix]
         default: all
+      nix_run_id:
+        description: 'With only: nix, the earlier run whose Linux packages the Nix jobs test'
+        type: string
+        required: false
 
 # A render-helper-only run has its own group, so it never cancels a full build on the same branch.
 concurrency:
@@ -46,7 +51,7 @@ defaults:
 jobs:
   checks:
     name: checks (windows)
-    if: inputs.only != 'render-helper'
+    if: inputs.only != 'render-helper' && inputs.only != 'nix'
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -103,6 +108,7 @@ jobs:
   # The same Rust checks on Linux, where the app has its own code paths (the window workaround, the package layout).
   checks-linux:
     name: clippy (linux)
+    if: inputs.only != 'nix'
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
@@ -139,6 +145,7 @@ jobs:
   # on a runner, so its tests run under xvfb-run.
   render-helper:
     name: render helper (${{ matrix.name }})
+    if: inputs.only != 'nix'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -214,7 +221,7 @@ jobs:
 
   build:
     name: build (${{ matrix.name }})
-    if: inputs.only != 'render-helper'
+    if: inputs.only != 'render-helper' && inputs.only != 'nix'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -385,3 +392,15 @@ jobs:
             ${{ matrix.update }}
           if-no-files-found: error
           retention-days: 14
+
+
+  # The Nix package, tested from this run's Linux packages (desktop-nix.yml).
+  nix:
+    needs: build
+    if: ${{ !cancelled() && (inputs.only == 'nix' || (inputs.only != 'render-helper' && needs.build.result == 'success')) }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/desktop-nix.yml
+    with:
+      run_id: ${{ inputs.only == 'nix' && inputs.nix_run_id || '' }}

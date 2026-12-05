@@ -56,6 +56,7 @@
     "allow-open-chat-path",
     "allow-read-attachment",
     "allow-real-path",
+    "allow-chat-work-dir",
     "allow-read-document",
     "allow-telemetry-launch",
     "allow-telemetry-bump",

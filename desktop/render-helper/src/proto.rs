@@ -385,8 +385,12 @@ pub fn swap_origin(text: &str, from: &str, to: &str) -> String {
     }
 }
 
-/// `doc` with the policy also written into it as a `<meta http-equiv>` (right after the opening head tag), for a webview
-/// that might not apply the policy header of a custom-scheme response. The header stays; this is the second layer.
+/// `doc` with the policy also written into it as a `<meta http-equiv>`, for a webview that might not apply the policy
+/// header of a custom-scheme response. The header stays; this is the second layer.
+///
+/// The tag goes before any of the page's own markup: after a byte-order mark, white space, leading comments and the
+/// doctype, which is all that may come before it without changing how the page is parsed. Never after a `<head` found
+/// further in: that text can sit inside a comment, a script or an attribute, and markup before it would load first.
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub fn inject_meta_csp(doc: &str, csp: &str) -> String {
     if csp.is_empty() {
@@ -397,31 +401,30 @@ pub fn inject_meta_csp(doc: &str, csp: &str) -> String {
         "<meta http-equiv=\"Content-Security-Policy\" content=\"{}\"><meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">",
         csp.replace('&', "&amp;").replace('"', "&quot;")
     );
-    // ASCII lowercasing keeps every byte offset, so positions found in `lower` index `doc`.
-    let lower = doc.to_ascii_lowercase();
-    for tag in ["<head", "<html"] {
-        let mut from = 0;
-        while let Some(rel) = lower[from..].find(tag) {
-            let at = from + rel;
-            let after = lower.as_bytes().get(at + tag.len()).copied();
-            if after.is_some_and(|b| b == b'>' || b == b'/' || b.is_ascii_whitespace()) {
-                if let Some(end) = lower[at..].find('>') {
-                    let cut = at + end + 1;
-                    return format!("{}{}{}", &doc[..cut], meta, &doc[cut..]);
-                }
-            }
-            from = at + tag.len();
+    let skip_space = |at: usize| {
+        at + doc[at..].len()
+            - doc[at..]
+                .trim_start_matches(|c: char| c == '\u{feff}' || c.is_ascii_whitespace())
+                .len()
+    };
+    let mut cut = skip_space(0);
+    // Leading comments. A comment ends at the first `-->` from its third character on, so `<!-->` ends at once, as the
+    // parser has it; one never closed leaves the policy at its start.
+    while doc[cut..].starts_with("<!--") {
+        match doc[cut + 2..].find("-->") {
+            Some(end) => cut = skip_space(cut + 2 + end + 3),
+            None => break,
         }
     }
-    let trimmed = lower.trim_start();
-    if trimmed.starts_with("<!doctype") {
-        let start = lower.len() - trimmed.len();
-        if let Some(end) = lower[start..].find('>') {
-            let cut = start + end + 1;
-            return format!("{}{}{}", &doc[..cut], meta, &doc[cut..]);
+    let is_doctype = doc
+        .get(cut..cut + 9)
+        .is_some_and(|p| p.eq_ignore_ascii_case("<!doctype"));
+    if is_doctype {
+        if let Some(end) = doc[cut..].find('>') {
+            cut += end + 1;
         }
     }
-    format!("{meta}{doc}")
+    format!("{}{}{}", &doc[..cut], meta, &doc[cut..])
 }
 
 /// The width and height a PNG file announces in its header.
@@ -726,27 +729,31 @@ mod tests {
     }
 
     #[test]
-    fn writes_the_policy_into_the_head() {
+    fn writes_the_policy_before_any_of_the_pages_own_markup() {
         let csp = "default-src 'none'; img-src http://a.b";
         let out = inject_meta_csp(
             "<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>",
             csp,
         );
-        assert!(out.contains("<head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src http://a.b\"><meta http-equiv=\"x-dns-prefetch-control\" content=\"off\"><meta charset"));
-        // a header element is not a head element, and attributes on the tag are kept
-        let out = inject_meta_csp(
-            "<HTML><HEADER>x</HEADER><HEAD lang=a><title>t</title></HEAD>",
-            csp,
+        assert!(out.starts_with("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src http://a.b\"><meta http-equiv=\"x-dns-prefetch-control\" content=\"off\"><html><head>"));
+        // a head tag in a comment, or further in, changes nothing: the policy comes before the page's first markup
+        let attack = "<!-- <head> --><img src=\"http://127.0.0.1:11434/x\"><head></head>";
+        let out = inject_meta_csp(attack, csp);
+        assert!(out.starts_with("<!-- <head> --><meta http-equiv"), "{out}");
+        assert!(out.find("<meta http-equiv").unwrap() < out.find("<img").unwrap());
+        let out = inject_meta_csp("<script>'<head>'</script><head></head>", csp);
+        assert!(out.starts_with("<meta http-equiv"), "{out}");
+        // a byte-order mark, white space, comments and the doctype stay first, in any case
+        assert!(
+            inject_meta_csp("\u{feff}\n <!-- a --> <!DOCTYPE html>\n<p>x</p>", csp)
+                .starts_with("\u{feff}\n <!-- a --> <!DOCTYPE html><meta http-equiv")
         );
-        assert!(out.contains("<HEAD lang=a><meta http-equiv"));
-        assert!(out.contains("x-dns-prefetch-control"));
-        assert!(!out.contains("<HEADER><meta"));
-        // no head: after the html tag, then after the doctype, then at the start
-        assert!(inject_meta_csp("<html><body>x</body></html>", csp)
-            .starts_with("<html><meta http-equiv"));
-        assert!(inject_meta_csp("<!DOCTYPE html><p>x</p>", csp)
-            .starts_with("<!DOCTYPE html><meta http-equiv"));
+        assert!(inject_meta_csp("<!--><!doctype html><p>x</p>", csp)
+            .starts_with("<!--><!doctype html><meta http-equiv"));
+        assert!(inject_meta_csp("<!-- never closed <p>x</p>", csp).starts_with("<meta http-equiv"));
+        assert!(inject_meta_csp("<HTML><HEAD></HEAD>", csp).starts_with("<meta http-equiv"));
         assert!(inject_meta_csp("<p>x</p>", csp).starts_with("<meta http-equiv"));
+        assert!(inject_meta_csp("é<p>x</p>", csp).starts_with("<meta http-equiv"));
         // quotes in the policy cannot end the attribute
         assert!(inject_meta_csp("<head></head>", "a \"b\" & c")
             .contains("content=\"a &quot;b&quot; &amp; c\""));

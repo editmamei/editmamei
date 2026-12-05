@@ -26,6 +26,7 @@ import {
   runsLauncher,
   type RestoreClient,
   type RestoreDeps,
+  windowsPowerShell,
 } from '@editmamei/cli/desktop-restore.ts';
 import { claudeJsonEntry } from '@editmamei/cli/clients/claude-code.ts';
 import { parseDoc, readEntry } from '@editmamei/cli/clients/toml-config.ts';
@@ -343,5 +344,17 @@ describe('readers', () => {
     expect(restoreLauncher(['--entry-command', 'relative.exe'])).toBeNull();
     expect(restoreLauncher([])).toBeNull();
     expect(restoreLauncher(['--entry-command', LAUNCHER, '--extra'])).toBeNull();
+  });
+});
+
+describe('windowsPowerShell', () => {
+  it('names PowerShell by its full path under SystemRoot, never a bare name', () => {
+    expect(windowsPowerShell('D:\\Win')).toBe(
+      'D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    );
+    expect(windowsPowerShell('')).toBe(
+      'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    );
+    expect(windowsPowerShell('relative')).toMatch(/^C:\\Windows\\/);
   });
 });

@@ -6,17 +6,19 @@
  * tests/desktop/design-rule.test.ts enforces that.
  *
  * The feed is the Tauri updater's `latest.json` shape. The installer is verified against a
- * minisign public key pinned below before anything is executed.
+ * minisign public key pinned below before anything is executed. The signature's trusted comment
+ * names the file that was signed, so the feed can't pass off an older signed build as the
+ * version it announces, and a version older than the one installed is refused.
  */
 
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { DESKTOP_FEED_URL, resolveDesktopFeedUrl } from './feed.js';
 import { isSecureEndpoint } from '../utils/secure-endpoint.js';
 import { parsePublicKey, verifyMinisign, type MinisignPublicKey } from './minisign.js';
-import { desktopAppPath, desktopLauncherPath } from './state.js';
+import { DESKTOP_PRODUCT_NAME, desktopAppPath, desktopLauncherPath } from './state.js';
 
 export { DESKTOP_FEED_URL, resolveDesktopFeedUrl };
 
@@ -59,6 +61,74 @@ export function pickFeedEntry(feed: unknown, platformKey: string): DesktopFeedEn
   }
   if (!isSecureEndpoint(raw.url)) throw new Error('the Desktop installer URL is not https');
   return { version: f.version, url: raw.url, signature: raw.signature };
+}
+
+/** The file name a signature's trusted comment names (`file:<name>`), or null. That comment is signed too. */
+export function signedFileName(signatureBase64: string): string | null {
+  try {
+    const text = Buffer.from(signatureBase64.trim(), 'base64').toString('utf8');
+    const comment = text.split(/\r?\n/).find((l) => l.startsWith('trusted comment:'));
+    const field = comment
+      ?.slice('trusted comment:'.length)
+      .split('\t')
+      .map((f) => f.trim())
+      .find((f) => f.startsWith('file:'));
+    return field ? field.slice('file:'.length) || null : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Throws unless the signed file is the one the feed points at and is the version the feed announces: the URL's file
+ * name, with the version as one of its `_`/`-` separated parts (Editmamei-Desktop_1.2.3_x64-setup.exe).
+ */
+export function checkSignedName(entry: DesktopFeedEntry): void {
+  const signed = signedFileName(entry.signature);
+  let fromUrl = '';
+  try {
+    fromUrl = decodeURIComponent(new URL(entry.url).pathname.split('/').pop() ?? '');
+  } catch {
+    // An unreadable URL leaves no name to match.
+  }
+  const parts = (signed ?? '').split(/[_-]/);
+  if (!signed || signed !== fromUrl || !parts.includes(entry.version)) {
+    throw new Error(
+      `the installer's signature is for ${signed ?? 'an unnamed file'}, not v${entry.version}; nothing was installed`
+    );
+  }
+}
+
+/** -1, 0 or 1 as version `a` is older than, the same as, or newer than `b` (both X.Y.Z). */
+export function compareVersions(a: string, b: string): number {
+  const x = a.split('.').map(Number);
+  const y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0) ? -1 : 1;
+  }
+  return 0;
+}
+
+/** The installed Desktop's version, from the uninstall entry its installer writes; null when none can be read. */
+export function installedDesktopVersion(
+  env: Record<string, string | undefined> = process.env
+): Promise<string | null> {
+  if (process.platform !== 'win32') return Promise.resolve(null);
+  const root =
+    env.SystemRoot && /^[A-Za-z]:\\/.test(env.SystemRoot) ? env.SystemRoot : 'C:\\Windows';
+  const reg = win32.join(root, 'System32', 'reg.exe');
+  const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${DESKTOP_PRODUCT_NAME}`;
+  return new Promise((resolve) => {
+    execFile(
+      reg,
+      ['query', key, '/v', 'DisplayVersion'],
+      { windowsHide: true, timeout: 10_000 },
+      (err, stdout) => {
+        const m = err ? null : /DisplayVersion\s+REG_SZ\s+(\d+\.\d+\.\d+)/.exec(String(stdout));
+        resolve(m ? m[1] : null);
+      }
+    );
+  });
 }
 
 async function fetchBytes(
@@ -124,6 +194,8 @@ export interface InstallDesktopOptions {
   runInstaller?: (path: string) => Promise<void>;
   /** Starts the installed app with `--setup` (tests stub it). */
   launchApp?: (appPath: string, args: string[]) => void;
+  /** The installed version, or null when none (tests stub it). */
+  installedVersion?: () => Promise<string | null>;
 }
 
 export interface InstallDesktopResult {
@@ -156,6 +228,13 @@ export async function installDesktop(
     throw new Error('the Desktop feed is not valid JSON');
   }
   const entry = pickFeedEntry(feed, platformKey);
+  checkSignedName(entry);
+  const installed = await (opts.installedVersion ?? (() => installedDesktopVersion(env)))();
+  if (installed !== null && compareVersions(entry.version, installed) < 0) {
+    throw new Error(
+      `the Desktop feed offers v${entry.version}, older than the installed v${installed}; nothing was installed`
+    );
+  }
 
   out(`Downloading Editmamei Desktop v${entry.version}...\n`);
   const data = await fetchBytes(fetchImpl, entry.url, DOWNLOAD_TIMEOUT_MS, MAX_INSTALLER_BYTES);
