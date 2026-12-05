@@ -197,6 +197,9 @@ class EngineSession {
 
   async runPing(): Promise<void> {
     if (!this.client) return;
+    // Which editor to ask depends on whether Photoshop is installed.
+    await this.checkEditors();
+    if (!this.client) return;
     const t0 = performance.now();
     try {
       const res = await this.client.callTool({ name: this.editor === 'GIMP' ? 'gimp_ping' : 'ps_ping', arguments: {} });
