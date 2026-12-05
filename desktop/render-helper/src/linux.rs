@@ -1,0 +1,541 @@
+//! Linux backend: WebKitGTK through wry. As on macOS, the page is served by a custom URL scheme, so it lives at
+//! `emrender://localhost` and the helper swaps that origin for the one the client wrote, in the document, the policy and
+//! the scripts it is sent, and back in the values it returns.
+//!
+//! What keeps the page off the network:
+//! - the policy, as a response header and again as a `<meta>` in the document;
+//! - a navigation handler that allows only the page itself, with no new windows and no downloads;
+//! - a scheme handler that answers only the document and the assets it was given;
+//! - a content filter that blocks every load not on the page's own scheme or `data:`/`blob:`;
+//! - every request the network process could still make goes to a proxy that answers nothing.
+//!
+//! WebRTC, media capture and DNS prefetch are off, and WebRTC is removed from every frame. `sealed` is true only when
+//! the proxy and the filter both took.
+//!
+//! The window is a GTK offscreen window: it is never on a display, yet it counts as shown, so WebKit keeps painting and
+//! keeps animation frames running. The web process runs in WebKit's own sandbox (bubblewrap). Where the sandbox cannot
+//! start, as in an unprivileged container, the page fails with a message that says so; the helper never turns it off.
+//!
+//! WebKitGTK needs a display server. With neither `DISPLAY` nor `WAYLAND_DISPLAY` set, the helper starts its own `Xvfb`
+//! when one is installed (`ensure_display`), and the X server goes away with the helper.
+
+use crate::app::{Done, FrameDone, Loaded, Session};
+use crate::proto::{self, Content, Open, Route};
+use gtk::prelude::*;
+use serde_json::{json, Value};
+use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use tao::event_loop::{EventLoop, EventLoopWindowTarget};
+use webkit2gtk::{
+    HardwareAccelerationPolicy, NetworkProxyMode, NetworkProxySettings, SettingsExt,
+    SnapshotOptions, SnapshotRegion, UserContentFilterStore, UserContentManagerExt, WebContextExt,
+    WebViewExt, WebsiteDataManagerExt,
+};
+use wry::http::{Request, Response};
+use wry::{PageLoadEvent, WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
+
+pub const BACKEND: &str = "webkitgtk";
+
+const SCHEME: &str = "emrender";
+
+/// Loads the content filter lets through: the page's own scheme, inline data, and blobs the page made itself. Everything
+/// else (http, https, ws, file, other schemes) is blocked before it reaches the network process.
+const FILTER: &str = r#"[
+ {"trigger":{"url-filter":".*"},"action":{"type":"block"}},
+ {"trigger":{"url-filter":"^emrender:"},"action":{"type":"ignore-previous-rules"}},
+ {"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}},
+ {"trigger":{"url-filter":"^blob:"},"action":{"type":"ignore-previous-rules"}}
+]"#;
+
+/// The X server this helper started, if it had to start one.
+static XVFB: Mutex<Option<std::process::Child>> = Mutex::new(None);
+
+/// Runs first, before GTK starts: a fixed device scale (the display's scaling must not leak into the capture), software
+/// rendering (repeatable pixels, and no blank page on drivers that cannot share buffers), and a display server.
+pub fn ensure_display() {
+    // The helper is single-threaded until here, so changing the environment is safe.
+    std::env::set_var("GDK_SCALE", "1");
+    std::env::set_var("GDK_DPI_SCALE", "1");
+    std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+    let has = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    if has("DISPLAY") || has("WAYLAND_DISPLAY") {
+        return;
+    }
+    match start_xvfb() {
+        Ok(display) => {
+            std::env::set_var("DISPLAY", &display);
+            std::env::set_var("GDK_BACKEND", "x11");
+        }
+        Err(e) => {
+            eprintln!("editmamei-render: {e}");
+            println!(
+                "{}",
+                json!({"id": Value::Null, "ok": false, "error": format!("no display: {e}")})
+            );
+            std::process::exit(2);
+        }
+    }
+}
+
+/// The first free display number from :90, judged by the X server's lock file and socket.
+fn free_display() -> Option<u32> {
+    (90..190).find(|n| {
+        !std::path::Path::new(&format!("/tmp/.X{n}-lock")).exists()
+            && !std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+    })
+}
+
+fn start_xvfb() -> Result<String, String> {
+    use std::os::unix::process::CommandExt;
+    let n = free_display().ok_or("no free X display number")?;
+    let display = format!(":{n}");
+    let mut cmd = std::process::Command::new("Xvfb");
+    cmd.args([
+        display.as_str(),
+        "-screen",
+        "0",
+        "1920x1080x24",
+        "-nolisten",
+        "tcp",
+        "-terminate",
+    ])
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null());
+    // SAFETY: prctl only, in the child before exec: the X server is killed when this helper dies, however it dies.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+    let child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "no display is set and Xvfb is not installed (install the xvfb package to render without a desktop)"
+                .to_string()
+        } else {
+            format!("Xvfb could not start: {e}")
+        }
+    })?;
+    *XVFB.lock().unwrap_or_else(|p| p.into_inner()) = Some(child);
+    let socket = format!("/tmp/.X11-unix/X{n}");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < until {
+        if std::path::Path::new(&socket).exists() {
+            return Ok(display);
+        }
+        if let Some(c) = XVFB.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+            if let Ok(Some(status)) = c.try_wait() {
+                return Err(format!("Xvfb stopped at start ({status})"));
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    stop_xvfb();
+    Err("Xvfb did not start in time".into())
+}
+
+/// Stops the X server this helper started, if any. Called on every way out that runs Rust code.
+pub fn stop_xvfb() {
+    if let Some(mut c) = XVFB.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+pub fn configure(_event_loop: &mut EventLoop<String>) {}
+
+pub fn page_origin(_logical: &str) -> String {
+    format!("{SCHEME}://localhost")
+}
+
+/// The policy is also written into the document, in case the response header is not applied to a custom scheme.
+pub fn prepare_document(document: &str, csp: &str) -> String {
+    proto::inject_meta_csp(document, csp)
+}
+
+/// Linux can always seal: the proxy and the content filter are part of every WebKitGTK the app supports.
+pub fn can_seal() -> bool {
+    true
+}
+
+struct LinuxSession {
+    _window: gtk::Window,
+    webview: Rc<WebView>,
+    width: f64,
+    height: f64,
+    scale: f64,
+}
+
+/// The size, in pixels, of a page of `w` by `h` CSS pixels at `scale`.
+fn pixels(w: f64, h: f64, scale: f64) -> (i32, i32) {
+    ((w * scale).round() as i32, (h * scale).round() as i32)
+}
+
+/// `surface` drawn into a new image surface of exactly `w` x `h` pixels in `format`, over `under` (or nothing). A surface
+/// a pixel or two off the asked size (WebKit rounds at fractional scales) is redrawn to it; one further off is an error,
+/// never stretched.
+fn exact(
+    surface: &cairo::Surface,
+    w: i32,
+    h: i32,
+    format: cairo::Format,
+    under: Option<(f64, f64, f64)>,
+) -> Result<cairo::ImageSurface, String> {
+    if w <= 0 || h <= 0 {
+        return Err("the picture has no size".into());
+    }
+    let (gw, gh) = match cairo::ImageSurface::try_from(surface.clone()) {
+        Ok(img) => (img.width(), img.height()),
+        Err(_) => {
+            let ext = surface
+                .map_to_image(None)
+                .map_err(|e| format!("the snapshot could not be read: {e}"))?;
+            (ext.width(), ext.height())
+        }
+    };
+    if gw.abs_diff(w) > 2 || gh.abs_diff(h) > 2 {
+        return Err(format!("the snapshot was {gw}x{gh}, not {w}x{h}"));
+    }
+    let out = cairo::ImageSurface::create(format, w, h)
+        .map_err(|e| format!("the picture buffer could not be made: {e}"))?;
+    {
+        let cr = cairo::Context::new(&out).map_err(|e| e.to_string())?;
+        if let Some((r, g, b)) = under {
+            cr.set_source_rgb(r, g, b);
+            cr.paint().map_err(|e| e.to_string())?;
+        }
+        if (gw, gh) != (w, h) {
+            cr.scale(w as f64 / gw as f64, h as f64 / gh as f64);
+        }
+        cr.set_source_surface(surface, 0.0, 0.0)
+            .map_err(|e| e.to_string())?;
+        if under.is_none() {
+            cr.set_operator(cairo::Operator::Source);
+        }
+        cr.paint().map_err(|e| e.to_string())?;
+    }
+    out.flush();
+    Ok(out)
+}
+
+/// The snapshot as a PNG of exactly `w` x `h` pixels, transparency kept.
+fn png_sized(surface: &cairo::Surface, w: i32, h: i32) -> Result<Vec<u8>, String> {
+    let img = exact(surface, w, h, cairo::Format::ARgb32, None)?;
+    let mut png = Vec::new();
+    img.write_to_png(&mut png)
+        .map_err(|e| format!("the snapshot could not be encoded: {e}"))?;
+    Ok(png)
+}
+
+/// The snapshot over white, as RGB bytes of exactly `w` x `h` pixels, top row first: a video frame is opaque, and what
+/// the page leaves transparent is white, as in a browser.
+fn rgb_of(surface: &cairo::Surface, w: i32, h: i32) -> Result<Vec<u8>, String> {
+    let mut img = exact(surface, w, h, cairo::Format::Rgb24, Some((1.0, 1.0, 1.0)))?;
+    let stride = img.stride() as usize;
+    let (w, h) = (w as usize, h as usize);
+    let data = img
+        .data()
+        .map_err(|e| format!("the frame could not be read: {e}"))?;
+    let mut rgb = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        let row = &data[y * stride..y * stride + w * 4];
+        for p in row.chunks_exact(4) {
+            // CAIRO_FORMAT_RGB24 is a native-endian 32-bit 0x00RRGGBB.
+            let v = u32::from_ne_bytes([p[0], p[1], p[2], p[3]]);
+            rgb.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8]);
+        }
+    }
+    Ok(rgb)
+}
+
+/// Where a snapshot goes.
+type Shot = Box<dyn FnOnce(Result<cairo::Surface, String>)>;
+
+impl LinuxSession {
+    fn snapshot(&self, then: Shot) {
+        let view = self.webview.webview();
+        view.snapshot(
+            SnapshotRegion::Visible,
+            SnapshotOptions::TRANSPARENT_BACKGROUND,
+            None::<&gio::Cancellable>,
+            move |res| {
+                then(res.map_err(|e| format!("capture failed: {}", first_line(e.message()))))
+            },
+        );
+    }
+}
+
+fn first_line(s: &str) -> String {
+    s.lines().next().unwrap_or("").chars().take(200).collect()
+}
+
+impl Session for LinuxSession {
+    fn evaluate(&self, script: &str, done: Done) {
+        // The function form awaits a returned promise. The value is serialized in the page, so what comes back is one
+        // string, never a JavaScript object graph.
+        let body = format!("return JSON.stringify(await (\n{script}\n));");
+        let view = self.webview.webview();
+        view.call_async_javascript_function(
+            &body,
+            -1,
+            None,
+            None,
+            None,
+            None::<&gio::Cancellable>,
+            move |res| match res {
+                Err(e) => done(Err(format!(
+                    "evaluation failed: {}",
+                    first_line(e.message())
+                ))),
+                Ok(v) => {
+                    if v.is_undefined() || v.is_null() {
+                        return done(Ok(Value::Null));
+                    }
+                    if !v.is_string() {
+                        return done(Ok(Value::Null));
+                    }
+                    let text = v.to_str();
+                    done(
+                        serde_json::from_str(text.as_str())
+                            .map_err(|_| "the page answered with something unreadable".to_string()),
+                    )
+                }
+            },
+        );
+    }
+
+    fn capture(&self, done: Done) {
+        let (w, h) = pixels(self.width, self.height, self.scale);
+        self.snapshot(Box::new(move |shot| {
+            done(shot.and_then(|s| png_sized(&s, w, h)).and_then(|png| {
+                use base64::Engine;
+                let (w, h) = proto::png_size(&png).ok_or("the capture was not a PNG")?;
+                Ok(json!({"png": base64::engine::general_purpose::STANDARD.encode(&png), "width": w, "height": h}))
+            }))
+        }));
+    }
+
+    fn frame(&self, _quality: u8, done: FrameDone) {
+        let (w, h) = pixels(self.width, self.height, self.scale);
+        self.snapshot(Box::new(move |shot| {
+            done(
+                shot.and_then(|s| rgb_of(&s, w, h))
+                    .map(|rgb| (w as u32, h as u32, rgb)),
+            )
+        }));
+    }
+}
+
+fn respond(
+    content: &Arc<Mutex<Content>>,
+    request: Request<Vec<u8>>,
+) -> Response<Cow<'static, [u8]>> {
+    let url = request.uri().to_string();
+    let decision = proto::route(&content.lock().unwrap(), &url);
+    let build = |status: u16, headers: &[(&str, String)], body: Vec<u8>| {
+        let mut b = Response::builder()
+            .status(status)
+            .header("X-Content-Type-Options", "nosniff");
+        for (k, v) in headers {
+            b = b.header(*k, v.as_str());
+        }
+        b.body(Cow::Owned(body))
+            .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[][..])))
+    };
+    match decision {
+        Route::Document => {
+            let c = content.lock().unwrap();
+            build(
+                200,
+                &[
+                    ("Content-Type", "text/html; charset=utf-8".into()),
+                    ("Content-Security-Policy", c.csp.clone()),
+                ],
+                c.document.clone(),
+            )
+        }
+        Route::Asset(a) => build(
+            200,
+            &[("Content-Type", a.content_type.clone())],
+            a.body.to_vec(),
+        ),
+        Route::Quiet404 | Route::Pass => build(404, &[], vec![]),
+        Route::Refuse(shown) => {
+            content.lock().unwrap().refuse(shown);
+            build(403, &[], vec![])
+        }
+    }
+}
+
+fn fire(loaded: &Loaded, r: Result<Value, String>) {
+    let f = loaded.borrow_mut().take();
+    if let Some(f) = f {
+        f(r);
+    }
+}
+
+/// The folder for this helper's content-filter store: a profile like Windows', deleted at exit and swept if killed.
+fn profile_dir() -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join(format!(
+        "{}{}",
+        crate::app::profile_prefix(),
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("the profile folder could not be made: {e}"))?;
+    crate::app::set_profile(dir.clone());
+    Ok(dir)
+}
+
+/// Turns off what reaches outside the request path or the page (WebRTC, media capture, DNS prefetch, GPU paths) and
+/// points the network process at a proxy that answers nothing. True when the proxy took.
+fn harden(view: &webkit2gtk::WebView) -> bool {
+    if let Some(s) = WebViewExt::settings(view) {
+        s.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+        s.set_enable_webrtc(false);
+        s.set_enable_media_stream(false);
+        s.set_enable_mediasource(false);
+        #[allow(deprecated)]
+        s.set_enable_dns_prefetching(false);
+        s.set_enable_page_cache(false);
+        s.set_enable_developer_extras(false);
+        s.set_javascript_can_open_windows_automatically(false);
+        s.set_enable_write_console_messages_to_stdout(false);
+        s.set_enable_back_forward_navigation_gestures(false);
+    }
+    let Some(data) = view.website_data_manager() else {
+        return false;
+    };
+    let mut proxy = NetworkProxySettings::new(Some("http://127.0.0.1:9"), &[]);
+    data.set_network_proxy_settings(NetworkProxyMode::Custom, Some(&mut proxy));
+    true
+}
+
+pub fn open(
+    o: &Open,
+    content: Arc<Mutex<Content>>,
+    _target: &EventLoopWindowTarget<String>,
+    loaded: Loaded,
+) -> Result<Box<dyn Session>, String> {
+    let started = std::time::Instant::now();
+    let origin = content.lock().unwrap().origin.clone();
+    let (pw, ph) = pixels(o.width, o.height, o.scale);
+
+    // An offscreen window is never on a display yet counts as shown; "visible" (debugging only) is a normal window.
+    let window: gtk::Window = if o.window == "visible" {
+        let w = gtk::Window::new(gtk::WindowType::Toplevel);
+        w.set_resizable(false);
+        w
+    } else {
+        gtk::OffscreenWindow::new().upcast()
+    };
+    window.set_default_size(pw, ph);
+    window.set_size_request(pw, ph);
+    let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    vbox.set_size_request(pw, ph);
+    window.add(&vbox);
+
+    let report = content.clone();
+    let served = content.clone();
+    let nav_origin = format!("{origin}/");
+    let load_started = loaded.clone();
+    let sealed = Rc::new(Cell::new(false));
+    let sealed_at_load = sealed.clone();
+    let built_ms = Rc::new(Cell::new(0u64));
+    let built_at_load = built_ms.clone();
+    let profile = Rc::new(RefCell::new(Value::Null));
+    let profile_at_load = profile.clone();
+    let webview = WebViewBuilder::new()
+        .with_transparent(true)
+        .with_incognito(true)
+        .with_devtools(false)
+        .with_initialization_script(proto::POLICY_REPORTER_JS)
+        .with_initialization_script_for_main_only(proto::NO_RTC_JS, false)
+        .with_ipc_handler(move |req| report.lock().unwrap().record_violation(req.body()))
+        .with_custom_protocol(SCHEME.to_string(), move |_id, request| {
+            respond(&served, request)
+        })
+        .with_navigation_handler(move |url| url == nav_origin)
+        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+        .with_download_started_handler(|_, _| false)
+        .with_on_page_load_handler(move |event, _url| {
+            if matches!(event, PageLoadEvent::Finished) {
+                fire(
+                    &load_started,
+                    Ok(json!({"buildMs": built_at_load.get(), "profile": profile_at_load.borrow().clone(), "sealed": sealed_at_load.get()})),
+                );
+            }
+        })
+        .build_gtk(&vbox)
+        .map_err(|e| e.to_string())?;
+    window.show_all();
+
+    let view = webview.webview();
+    let proxied = harden(&view);
+    // Page zoom keeps the CSS viewport at the page's own size while the view holds width x scale pixels.
+    view.set_zoom_level(o.scale);
+    if let Some(ctx) = view.context() {
+        ctx.set_sandbox_enabled(true);
+    }
+    let dead = loaded.clone();
+    view.connect_web_process_terminated(move |_, reason| {
+        fire(
+            &dead,
+            Err(format!(
+                "the page's web process stopped ({reason:?}). If this runs inside a container, WebKit's sandbox may not be able to start there; run it in a VM or on the desktop"
+            )),
+        );
+    });
+    built_ms.set(started.elapsed().as_millis() as u64);
+
+    // The content filter is compiled once per page into the profile folder, then the page loads: never before.
+    let dir = profile_dir()?;
+    *profile.borrow_mut() = json!(dir.to_string_lossy());
+    let store = UserContentFilterStore::new(&dir.join("filters").to_string_lossy());
+    let manager = view.user_content_manager();
+    let to_load = format!("{origin}/");
+    let failed = loaded.clone();
+    let must_seal = o.seal;
+    let view_for_load = view.clone();
+    store.save(
+        "emrender",
+        &glib::Bytes::from_static(FILTER.as_bytes()),
+        None::<&gio::Cancellable>,
+        move |res| {
+            let filtered = match (res, manager) {
+                (Ok(filter), Some(m)) => {
+                    m.add_filter(&filter);
+                    true
+                }
+                _ => false,
+            };
+            sealed.set(proxied && filtered);
+            if must_seal && !sealed.get() {
+                return fire(
+                    &failed,
+                    Err("the page could not be sealed off the network on this system".into()),
+                );
+            }
+            if !filtered {
+                return fire(
+                    &failed,
+                    Err("the page's content filter could not be set up".into()),
+                );
+            }
+            view_for_load.load_uri(&to_load);
+        },
+    );
+
+    Ok(Box::new(LinuxSession {
+        _window: window,
+        webview: Rc::new(webview),
+        width: o.width,
+        height: o.height,
+        scale: o.scale,
+    }))
+}

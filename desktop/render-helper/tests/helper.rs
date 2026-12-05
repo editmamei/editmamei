@@ -200,7 +200,7 @@ fn says_whether_it_can_seal_a_page_and_a_sealed_page_loads() {
     let mut h = Helper::spawn();
     let s = h.call(json!({"op": "sealed"}));
     assert_eq!(s["ok"], json!(true), "{s}");
-    // Windows always seals; the macOS runners are macOS 14 or later.
+    // Windows and Linux always seal; the macOS runners are macOS 14 or later.
     assert_eq!(s["result"]["sealed"], json!(true), "{s}");
     let opened = h.open_with("<p>x</p>", 100, 100, CSP, json!({"seal": true}));
     assert_eq!(opened["ok"], json!(true), "{opened}");
@@ -494,10 +494,11 @@ fn animation_frames_run_in_the_page() {
 fn a_sealed_page_reaches_nothing_even_where_its_policy_allows_it() {
     let _g = serial();
     // The page's own policy allows every request, so what stops them is the seal: on Windows the request interception
-    // and resolver rules, on macOS the dead proxy. macOS never sends loopback through a proxy (preconnect, the one way to
-    // a socket without a request, is off), so there the check is on the network address, on CI.
+    // and resolver rules, on macOS the dead proxy, on Linux the content filter and the dead proxy. macOS never sends
+    // loopback through a proxy (preconnect, the one way to a socket without a request, is off), so there the check is on
+    // the network address, on CI. Linux's filter blocks loopback like any other address.
     let mut hosts: Vec<std::net::IpAddr> = ci_lan_ip().into_iter().collect();
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "linux")) {
         hosts.push(std::net::Ipv4Addr::LOCALHOST.into());
     }
     if hosts.is_empty() {

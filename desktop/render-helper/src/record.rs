@@ -311,6 +311,12 @@ pub(crate) fn create_new_in(dir: &Path, name: &str) -> std::io::Result<(File, Pa
         // FILE_FLAG_OPEN_REPARSE_POINT: never follow a link.
         o.custom_flags(0x0020_0000);
     }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Never follow a link (create_new already refuses an existing one; this covers a race).
+        o.custom_flags(libc::O_NOFOLLOW);
+    }
     let file = o.open(&path)?;
     Ok((file, path))
 }
@@ -515,6 +521,12 @@ fn mp4_factory(_path: &Path) -> SinkFactory {
 fn mp4_factory(path: &Path) -> SinkFactory {
     let path = path.to_path_buf();
     Box::new(move |file, w, h, fps| crate::encode_mac::open(file, path, w, h, fps))
+}
+
+#[cfg(target_os = "linux")]
+fn mp4_factory(path: &Path) -> SinkFactory {
+    let path = path.to_path_buf();
+    Box::new(move |file, w, h, fps| crate::encode_linux::open(file, path, w, h, fps))
 }
 
 // --- the frame loop ---
