@@ -27,6 +27,7 @@ tao = "=0.38.0"
 # system libraries linked at run time. The H.264 encoder is the system's own; the helper ships none.
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "=3.0.0", features = ["v2_40"] }
+javascriptcore-rs = "2.1"
 gtk = "0.19"
 glib = "0.22"
 gio = "0.22"
