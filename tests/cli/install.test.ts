@@ -1,7 +1,14 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+
+// An Editmamei Desktop on the machine running the tests would take over install; these tests are about the engine.
+vi.mock('@editmamei/desktop/state.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@editmamei/desktop/state.ts')>()),
+  isDesktopInstalled: () => false,
+}));
+
 import { runInstall, buildEntry, askConnectedLine } from '@editmamei/cli/install.ts';
 import { runUninstall } from '@editmamei/cli/uninstall.ts';
 import { runStatus } from '@editmamei/cli/status.ts';
