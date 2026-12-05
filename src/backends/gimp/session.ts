@@ -247,6 +247,23 @@ export function resolveOpsPyPath(): string {
   return join(HERE, 'bridge', 'ops.py');
 }
 
+/**
+ * Copies the bridge's Python files (not its tests) into `<sessionDir>/bridge` and returns the copy of `ops.py`. A
+ * Flatpak GIMP sees the user's home but never the host's `/usr` or `/opt`, where an installed engine (the Linux Desktop
+ * packages) keeps the bridge; the session folder is under the user's cache, which it does see.
+ */
+export function copyBridgeInto(sessionDir: string, opsPyPath: string): string {
+  const from = dirname(opsPyPath);
+  const to = join(sessionDir, 'bridge');
+  mkdirSync(to, { recursive: true });
+  for (const name of readdirSync(from)) {
+    if (name.endsWith('.py') && !name.startsWith('test_')) {
+      copyFileSync(join(from, name), join(to, name));
+    }
+  }
+  return join(to, basename(opsPyPath));
+}
+
 /** `<per-user private cache dir>/gimp` — never `os.tmpdir()`, which is world-readable/writable on POSIX. */
 export function defaultRootDir(): string {
   return join(userOwnedTempRoot(), 'gimp');
@@ -779,6 +796,7 @@ export class GimpSession {
     // persistent cause.
     let sessionDir: string;
     let rpcDir: string;
+    let opsPath: string;
     try {
       this.#ensureRootDir();
       if (!this.sweepDone) {
@@ -791,6 +809,10 @@ export class GimpSession {
       mkdirSync(rpcDir, { recursive: true });
       this.sessionDir = sessionDir;
       this.rpcDir = rpcDir;
+      opsPath =
+        this.install.launch.command === 'flatpak'
+          ? copyBridgeInto(sessionDir, this.opsPyPath)
+          : this.opsPyPath;
       this.nextId = 1;
       this.output = '';
     } catch (err) {
@@ -812,7 +834,7 @@ export class GimpSession {
     );
     const env: Record<string, string | undefined> = {
       ...inherited,
-      EM_GIMP_OPS: this.opsPyPath,
+      EM_GIMP_OPS: opsPath,
       EM_GIMP_SESSION: sessionDir,
     };
     // GIMP under Flatpak runs in its own pid namespace, so the host's

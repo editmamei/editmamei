@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   GimpSession,
   resolveOpsPyPath,
@@ -2447,6 +2447,33 @@ describe('GimpSession', () => {
       await session.call('ping', {});
       expect(capturedEnv.EM_GIMP_PARENT_PID).toBeUndefined();
       expect(capturedEnv.EM_GIMP_SESSION).toBeDefined(); // sanity: env was actually captured
+    });
+
+    it('hands a Flatpak GIMP its own copy of the bridge inside the session folder', async () => {
+      const rootDir = mkdtempSync(join(tmpdir(), 'em-gimp-session-'));
+      registerCleanup(rootDir);
+      let capturedEnv: Record<string, string | undefined> = {};
+      const spawn: SpawnFn = (_c, _a, options) => {
+        capturedEnv = options.env as Record<string, string | undefined>;
+        const { child } = makeStubChild();
+        const rpcDir = join(capturedEnv.EM_GIMP_SESSION!, 'rpc');
+        writeReady(rpcDir);
+        new FakeGimpServer(rpcDir, pingOk);
+        return child;
+      };
+      const { session } = buildSession({ install: FLATPAK_INSTALL, rootDir, spawn });
+      await session.call('ping', {});
+      const ops = capturedEnv.EM_GIMP_OPS!;
+      expect(ops).toBe(join(capturedEnv.EM_GIMP_SESSION!, 'bridge', 'ops.py'));
+      expect(existsSync(ops)).toBe(true);
+      expect(existsSync(join(dirname(ops), 'lib.py'))).toBe(true);
+      expect(existsSync(join(dirname(ops), 'test_lib.py'))).toBe(false);
+    });
+
+    it('points a non-Flatpak GIMP at the bridge where it is installed', async () => {
+      const h = harness();
+      await h.session.call('ping', {});
+      expect(h.spawnCalls[0]!.env.EM_GIMP_OPS).toBe(resolveOpsPyPath());
     });
 
     it('includes EM_GIMP_PARENT_PID for a non-Flatpak launch spec', async () => {
