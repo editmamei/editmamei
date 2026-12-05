@@ -4,7 +4,7 @@
   import { chat } from './chat.svelte';
   import { describeCall } from './describe';
   import { summarize } from './results';
-  import { pathArgLines } from './tools';
+  import { alwaysAsks, pathArgLines } from './tools';
   import type { ChatMsg } from './types';
 
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
@@ -21,6 +21,10 @@
   const pathLines = $derived(pathArgLines(call.args));
   const grantFolder = $derived(asking ? chat.folderToGrant(call.name, call.args) : null);
   const outside = $derived(call.approval?.outside === true);
+  const writeOutside = $derived(call.approval?.writeOutside === true);
+  const overwrite = $derived(call.approval?.overwrite === true);
+  /** "Allow all" never answers this card, so it is not offered. */
+  const always = $derived(alwaysAsks(call.approval));
 </script>
 
 {#if asking}
@@ -41,9 +45,17 @@
       {/if}
       {#if call.approval?.destructive}<span class="text-terracotta-ink"> This can discard work.</span>{/if}
     </p>
-    {#if outside}
+    {#if overwrite}
+      <p class="mt-1 text-xs font-semibold text-terracotta-ink" data-testid="approval-overwrite">It replaces an existing file.</p>
+    {/if}
+    {#if outside || writeOutside}
       <p class="mt-1 text-xs" data-testid="approval-outside">
-        It reads a file outside your working folder. Settings &rarr; General sets the folder the assistant may read without asking.
+        {outside && writeOutside
+          ? 'It opens and saves files outside your working folder.'
+          : outside
+            ? 'It opens a file outside your working folder.'
+            : 'It saves a file outside your working folder.'}
+        Settings &rarr; General sets the folder the assistant may use without asking.
       </p>
     {/if}
     {#if pathLines.length}
@@ -67,7 +79,7 @@
         <button
           type="button"
           data-testid="approval-allow-folder"
-          title={`In this chat, the assistant can then list ${grantFolder} and read its files without asking about each path. A tool that changes your work asks once; saving files, and anything outside the folder, still ask.`}
+          title={`For this chat, ${grantFolder} counts like your working folder: the assistant can list and open its files without asking about each one. Replacing an existing file still asks.`}
           onclick={() => chat.decide(call.callId, call.name, 'allow-folder')}
           class="rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage">Allow this folder for this chat</button
         >
@@ -80,7 +92,7 @@
           class="rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage">Allow for this chat</button
         >
       {/if}
-      {#if !outside}
+      {#if !always}
       <button
         type="button"
         data-testid="approval-allow-all"

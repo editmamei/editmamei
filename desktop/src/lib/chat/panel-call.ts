@@ -26,7 +26,7 @@ export async function gatePanelCall(call: ToolCall, gate: PanelCallGate, signal:
     images: [],
     isError: false,
     pending: true,
-    approval: { state: 'asking', destructive: need.destructive, everyTime: need.everyTime, outside: need.outside }
+    approval: { ...need, state: 'asking' }
   };
   const hide = gate.show(card);
   try {

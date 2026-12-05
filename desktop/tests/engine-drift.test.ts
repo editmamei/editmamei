@@ -95,6 +95,23 @@ describe('the chat deny-list', () => {
     expect(automation.length).toBeGreaterThan(4);
     for (const n of automation) expect(isChatDenied(n), `${n} is not denied`).toBe(true);
   });
+
+  // Tools are moving to names without an editor prefix (make_video, make_sound). A script, action or batch tool renamed
+  // that way no longer matches the ps_/gimp_ shape, so it is denied only through the automation group: this fails until
+  // it is in the group (and in the Rust gate's list, which gate.rs tests against the same group).
+  it('every tool shaped like a script, action or batch runner is in the automation group, prefix or not', async () => {
+    const SHAPE = /(execute_script|run_script|play_action|list_actions|batch|sequence|template_)/;
+    const names = new Set([...Object.keys(TOOL_TIERS), ...Object.keys(TOOL_GROUPS), ...(await allSchemas()).keys()]);
+    if (hasPro) {
+      const pro = readFileSync(resolve(proRoot, 'src/core/tool-tiers.ts'), 'utf8');
+      for (const m of pro.matchAll(/^\s*'?([a-z][a-z0-9_]*)'?\s*:/gm)) names.add(m[1]);
+    }
+    const shaped = [...names].filter((n) => SHAPE.test(n.replace(/^(ps|gimp)_/, '')));
+    expect(shaped.length).toBeGreaterThan(4);
+    for (const n of shaped) {
+      expect(TOOL_GROUPS[n as keyof typeof TOOL_GROUPS] === 'automation' || isChatDenied(n), `${n} runs scripts, actions or batches but is not denied`).toBe(true);
+    }
+  });
 });
 
 describe('ps_plan_edit', () => {

@@ -2,14 +2,19 @@
 // question when the turn stops. Pure, so it is unit tested; the chat store owns one.
 import {
   ASK_EVERY_TIME,
+  alwaysAsks,
   approvalNeed,
+  baseName,
   folderReadPaths,
   folderToGrant,
   grantableFolder,
+  homeAliases,
   insideFolder,
   isChatDenied,
+  parentFolder,
   readPaths,
   samePath,
+  writePaths,
   type ApprovalNeed
 } from './tools';
 import type { ToolInfo } from '../engine.svelte';
@@ -19,7 +24,10 @@ export type Answer = 'allow' | 'allow-chat' | 'allow-folder' | 'deny';
 /** The path with its links followed, or null when it is not there or not on this computer's own drives. */
 export type RealPath = (path: string) => Promise<string | null>;
 type ToolLike = Partial<Pick<ToolInfo, 'name' | 'annotations' | 'inputSchema'>>;
-/** 'all': nothing asks but a read outside the allowed places. 'risky': calls that can discard work, reach the web or name a file ask. */
+/**
+ * 'all': nothing asks but a read or a save outside the allowed places, or replacing a file. 'risky': calls that can
+ * discard work, reach the web or name a file ask too.
+ */
 export type ApprovalMode = 'all' | 'risky';
 
 /**
@@ -48,7 +56,7 @@ export class ApprovalPolicy {
   private epoch = 0;
   /** Open questions whose path part a folder grant answered: "allow for this chat" may then cover the tool. */
   private narrowed = new Set<string>();
-  /** Calls asked about because they read outside the allowed places: "allow all" never answers these. */
+  /** Calls asked about because they read or save outside the allowed places, or replace a file: "allow all" never answers these. */
   private outside = new Set<string>();
 
   constructor(
@@ -78,11 +86,20 @@ export class ApprovalPolicy {
    */
   async check(call: ToolCall): Promise<ApprovalNeed | null> {
     if (isChatDenied(call.name)) return this.needs(call);
-    // Reads come first, in every mode: a file outside the allowed places is asked about, once per call.
+    // Paths come first, in every mode: a file read or saved outside the allowed places, or a file replaced, is asked
+    // about, once per call.
     const reads = readPaths(call.name, call.args);
-    if (reads === null || (reads.length && !(await this.allInside(reads)))) {
+    const writes = writePaths(call.name, call.args);
+    const always: ApprovalNeed = {
+      destructive: this.lookup(call.name)?.annotations?.destructiveHint === true,
+      everyTime: true,
+      ...(reads === null || (reads.length && !(await this.allInside(reads))) ? { outside: true } : {}),
+      ...(writes === null || (writes.length && !(await this.allSavedInside(writes))) ? { writeOutside: true } : {}),
+      ...(call.args.overwrite === true ? { overwrite: true } : {})
+    };
+    if (alwaysAsks(always)) {
       this.outside.add(call.id);
-      return { destructive: this.lookup(call.name)?.annotations?.destructiveHint === true, everyTime: true, outside: true };
+      return always;
     }
     const need = this.needs(call);
     if (!need || need.destructive) return need;
@@ -93,17 +110,23 @@ export class ApprovalPolicy {
   }
 
   /** The folders a read needs no question for, resolved: the working folder, the temporary folder and those allowed. */
-  private async roots(): Promise<{ roots: string[]; home: string | null }> {
+  private async roots(): Promise<{ roots: string[] }> {
     await this.granting;
     const p = await this.places().catch((): Places => ({ work: null, temp: null, home: null }));
+    const homes = await this.homes(p.home);
     const roots = [...this.folders];
     for (const dir of [p.work, p.temp]) {
       if (!dir) continue;
       const real = await this.realPath(dir).catch(() => null);
       // The temporary folder is the system's; the working folder must be one that could be allowed.
-      if (real && (dir === p.temp || (grantableFolder(dir, p.home) && grantableFolder(real, p.home)))) roots.push(real);
+      if (real && (dir === p.temp || (grantableFolder(dir, homes) && grantableFolder(real, homes)))) roots.push(real);
     }
-    return { roots, home: p.home };
+    return { roots };
+  }
+
+  /** Every name of the home folder, its resolved one included (homeAliases). */
+  private async homes(home: string | null): Promise<string[]> {
+    return homeAliases(home, home ? await this.realPath(home).catch(() => null) : null);
   }
 
   /** Whether every path, links followed, lies in an allowed place or is a file the person attached. */
@@ -112,6 +135,27 @@ export class ApprovalPolicy {
     for (const path of paths) {
       const real = await this.realPath(path).catch(() => null);
       if (!real || !(roots.some((f) => insideFolder(real, f)) || this.files.some((f) => samePath(real, f)))) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Whether every file a call saves lies in an allowed place: the file itself when it is there (links followed),
+   * otherwise its folder followed by its name. An attached file is not a place to save to.
+   */
+  private async allSavedInside(paths: string[]): Promise<boolean> {
+    const { roots } = await this.roots();
+    for (const path of paths) {
+      const name = baseName(path);
+      const folder = parentFolder(path);
+      if (!name || name === '.' || name === '..' || !folder) return false;
+      let real = await this.realPath(path).catch(() => null);
+      if (!real) {
+        const dir = await this.realPath(folder).catch(() => null);
+        real = dir ? `${dir.replace(/[\\/]+$/, '')}${/^[A-Za-z]:/.test(dir) ? '\\' : '/'}${name}` : null;
+      }
+      const at = real;
+      if (!at || !roots.some((f) => insideFolder(at, f))) return false;
     }
     return true;
   }
@@ -140,17 +184,17 @@ export class ApprovalPolicy {
 
   /**
    * Adds the folder a call was asked about (a listing's folder, or the folder of the files it reads), once it resolves.
-   * Not added: a drive, a root, a folder like C:/Users, the home folder or one above it, and a folder that is itself a
-   * link (it resolves somewhere other than the path the card showed).
+   * Not added: a drive, a root, a mount point, a folder like C:/Users, the home folder or one above it under any of its
+   * names, and a folder that is itself a link (it resolves somewhere other than the path the card showed).
    */
   private grantFolder(name: string, args: Record<string, unknown>): void {
     const epoch = this.epoch;
     this.granting = this.granting.then(async () => {
-      const home = (await this.places().catch(() => null))?.home ?? null;
-      const path = folderToGrant(name, args, home);
+      const homes = await this.homes((await this.places().catch(() => null))?.home ?? null);
+      const path = folderToGrant(name, args, homes);
       if (!path) return;
       const real = await this.realPath(path).catch(() => null);
-      if (epoch === this.epoch && real && samePath(real, path) && grantableFolder(real, home) && !this.folders.includes(real))
+      if (epoch === this.epoch && real && samePath(real, path) && grantableFolder(real, homes) && !this.folders.includes(real))
         this.folders.push(real);
     });
   }

@@ -104,6 +104,7 @@ fn main() {
             providers::provider_key_set,
             providers::provider_key_clear,
             providers::provider_key_is_set,
+            keystore::keys_in_file,
             providers::provider_models,
             providers::provider_balance,
             providers::openai_chat,

@@ -157,7 +157,15 @@ export interface ApprovalNeed {
   everyTime: boolean;
   /** It reads a file outside the working folder and every folder allowed for this chat: asked in every mode. */
   outside?: boolean;
+  /** It saves a file outside the allowed places: asked in every mode. */
+  writeOutside?: boolean;
+  /** It is told to replace an existing file (overwrite: true): asked in every mode. */
+  overwrite?: boolean;
 }
+
+/** A question "Allow all" never answers: a read or a save outside the allowed places, or replacing a file. */
+export const alwaysAsks = (need: Pick<ApprovalNeed, 'outside' | 'writeOutside' | 'overwrite'> | null | undefined): boolean =>
+  !!need && (need.outside === true || need.writeOutside === true || need.overwrite === true);
 
 /**
  * Argument names that point at a file or folder, in any call. A call that carries one asks every time. Includes the
@@ -175,7 +183,8 @@ export const PATH_ARGS = [
   'map_path',
   'sky_file',
   'preset',
-  'files'
+  'files',
+  'audio'
 ];
 
 /** The names a tool takes only to point at a file (its whole job): a tool whose schema has one always asks. */
@@ -198,14 +207,15 @@ export const FOLDER_CALLS: Record<string, { reads: readonly string[]; other: rea
   gimp_place_image: { reads: ['file_path'], other: ['image', 'x', 'y', 'width', 'height', 'name', 'parent_group', 'position'] },
   // The page itself can load only its slots, data: images and pinned fonts (the engine refuses anything else).
   make_graphic: { reads: ['slots'], other: ['op', 'html', 'width', 'height', 'scale', 'ppi', 'photos', 'live', 'fonts', 'editor'] },
+  // `audio` is a list of tracks, each {file, start, volume, ...}: its `file` is read.
   make_video: {
-    reads: ['files'],
+    reads: ['files', 'audio'],
     other: ['op', 'html', 'script', 'duration', 'format', 'fps', 'bpm', 'kit', 'sharp', 'motion_blur', 'photos', 'editor', 'data', 'times', 'document']
   },
   // An older module's names for the same tools.
   ps_compose: { reads: ['slots'], other: ['op', 'html', 'width', 'height', 'scale', 'ppi', 'photos', 'live', 'fonts'] },
   ps_make_video: {
-    reads: ['files'],
+    reads: ['files', 'audio'],
     other: ['op', 'html', 'script', 'duration', 'format', 'fps', 'bpm', 'kit', 'sharp', 'motion_blur', 'photos', 'editor', 'data', 'times']
   }
 };
@@ -219,13 +229,26 @@ export function folderReadPaths(name: string, args: Record<string, unknown>): st
   if (!spec) return null;
   if (Object.keys(args).some((k) => !spec.reads.includes(k) && !spec.other.includes(k))) return null;
   const out: string[] = [];
-  const walk = (v: unknown, depth: number): boolean => {
-    if (typeof v === 'string') return out.push(v) > 0;
-    if (v === undefined || v === null || typeof v === 'number' || typeof v === 'boolean') return true;
-    if (depth >= 1 || typeof v !== 'object') return false;
-    return Object.values(v).every((x) => walk(x, depth + 1));
-  };
-  return spec.reads.every((n) => walk(args[n], 0)) ? out : null;
+  return spec.reads.every((n) => typeof args[n] === 'number' || typeof args[n] === 'boolean' || collectPaths(args[n], out)) ? out : null;
+}
+
+/**
+ * Adds the paths a read argument holds to `out`: a path, a list or map of paths, or a list of objects such as sound
+ * tracks ({file, start, volume}) whose `file` is a path and whose other fields are numbers or switches. False when it
+ * holds anything else, so the call cannot be checked and asks.
+ */
+function collectPaths(v: unknown, out: string[]): boolean {
+  if (typeof v === 'string') return out.push(v) > 0;
+  if (v === undefined || v === null) return true;
+  if (typeof v !== 'object') return false;
+  return Object.values(v).every((x) => {
+    if (typeof x === 'string') return out.push(x) > 0;
+    if (x === undefined || x === null) return true;
+    if (typeof x !== 'object' || Array.isArray(x) || !Array.isArray(v)) return false;
+    return Object.entries(x).every(([k, y]) =>
+      k === 'file' ? typeof y === 'string' && out.push(y) > 0 : y === null || typeof y === 'number' || typeof y === 'boolean'
+    );
+  });
 }
 
 const isWindowsPath = (p: string) => /^[A-Za-z]:[\\/]/.test(p);
@@ -258,16 +281,59 @@ export function samePath(a: string, b: string): boolean {
 
 /**
  * A folder that may be allowed (or be the working folder): a full path at least two levels below the drive or the root,
- * with no "." or ".." part, and never the person's home folder or a folder above it. So never a whole drive, C:/Users or
- * the home folder itself.
+ * with no "." or ".." part, never a mount point such as /Volumes/USB or /media/me/USB, and never the person's home
+ * folder or a folder above it, under any of its names (homeAliases). So never a whole drive, C:/Users or the home
+ * folder itself.
  */
-export function grantableFolder(folder: string, home: string | null = null): boolean {
+export function grantableFolder(folder: string, home: string | readonly string[] | null = null): boolean {
   if (!isWindowsPath(folder) && !folder.startsWith('/')) return false;
   const all = folder.split(/[\\/]/);
   if (all.some((part) => part === '..' || part === '.')) return false;
   const parts = all.filter(Boolean);
   if (parts.length - (isWindowsPath(folder) ? 1 : 0) < 2) return false;
-  return !home || !(samePath(folder, home) || insideFolder(home, folder));
+  if (mountRoot(parts, isWindowsPath(folder))) return false;
+  const homes = (typeof home === 'string' ? [home] : (home ?? [])).filter(Boolean);
+  return !homes.some((h) => samePath(folder, h) || insideFolder(h, folder));
+}
+
+/** Whether a folder (split into parts) is where a disk is mounted: a whole other disk, not a folder on one. */
+function mountRoot(parts: string[], windows: boolean): boolean {
+  if (windows) return false;
+  const [a, b] = parts;
+  const n = parts.length;
+  return (
+    ((a === 'Volumes' || a === 'mnt' || a === 'media') && n === 2) ||
+    (a === 'media' && n === 3) ||
+    (a === 'run' && b === 'media' && n <= 4) ||
+    (a === 'System' && b === 'Volumes' && n <= 3) ||
+    (a === 'var' && b === 'home' && n === 2)
+  );
+}
+
+/** The data volume every macOS path is also reachable under. */
+const MAC_DATA = '/System/Volumes/Data';
+
+/**
+ * Every name the home folder goes by: as given, as resolved, under macOS's data volume (/System/Volumes/Data/Users/me)
+ * and, on Fedora Silverblue and similar, both /home/me and /var/home/me. A grant is compared against all of them,
+ * because resolving a path keeps whichever of these names it was written with.
+ */
+export function homeAliases(home: string | null, realHome: string | null = null): string[] {
+  const out = new Set<string>();
+  for (const h of [home, realHome]) {
+    if (!h) continue;
+    if (isWindowsPath(h)) {
+      out.add(h);
+      continue;
+    }
+    const t = h.replace(/\/+$/, '');
+    const plain = t.startsWith(MAC_DATA + '/') ? t.slice(MAC_DATA.length) : t;
+    out.add(plain);
+    out.add(MAC_DATA + plain);
+    if (plain.startsWith('/home/')) out.add('/var' + plain);
+    if (plain.startsWith('/var/home/')) out.add(plain.slice(4));
+  }
+  return [...out];
 }
 
 /**
@@ -288,7 +354,7 @@ export const READ_ARGS: Record<string, readonly string[]> = {
  * tool. This fails closed: a tool the app does not know that takes one of these asks before reading outside the
  * working folder. Writes (output_path, out) are not here.
  */
-export const READ_BY_NAME = ['file_path', 'path', 'source', 'sources', 'files', 'slots', 'map_path', 'sky_file', 'preset', 'cl_lut_name', 'file'];
+export const READ_BY_NAME = ['file_path', 'path', 'source', 'sources', 'files', 'slots', 'map_path', 'sky_file', 'preset', 'cl_lut_name', 'file', 'audio'];
 
 /** Per tool, the READ_BY_NAME arguments that are not reads: a file it writes, or not a file at all. A test checks the engine's tools against this. */
 export const NOT_READ_ARGS: Record<string, readonly string[]> = {
@@ -319,17 +385,39 @@ export function readPaths(name: string, args: Record<string, unknown>): string[]
   const names = readArgNames(name, args);
   if (!names.length) return [];
   const out: string[] = [];
-  const walk = (v: unknown, depth: number): boolean => {
-    if (typeof v === 'string') return out.push(v) > 0;
-    if (v === undefined || v === null) return true;
-    if (depth >= 1 || typeof v !== 'object') return false;
-    return Object.values(v).every((x) => walk(x, depth + 1));
-  };
   return names.every((n) =>
-    NAME_OR_PATH.has(n) && typeof args[n] === 'string' && !/[\\/]/.test(args[n] as string) ? true : walk(args[n], 0)
+    NAME_OR_PATH.has(n) && typeof args[n] === 'string' && !/[\\/]/.test(args[n] as string) ? true : collectPaths(args[n], out)
   )
     ? out
     : null;
+}
+
+/** Argument names a file is SAVED to, in every tool. */
+export const WRITE_BY_NAME = ['output_path', 'out'];
+/** Per tool, other arguments it saves a file to. */
+export const WRITE_ARGS: Record<string, readonly string[]> = {
+  gimp_save_xcf: ['file_path'],
+  gimp_export: ['file_path']
+};
+
+/**
+ * The paths a call saves to: [] when it names none, null when a save argument is not a plain path (so it cannot be
+ * checked, and asks).
+ */
+export function writePaths(name: string, args: Record<string, unknown>): string[] | null {
+  const out: string[] = [];
+  for (const n of new Set([...WRITE_BY_NAME, ...(WRITE_ARGS[name] ?? [])])) {
+    const v = args[n];
+    if (v === undefined || v === null || v === '') continue;
+    if (typeof v !== 'string') return null;
+    out.push(v);
+  }
+  return out;
+}
+
+/** The last part of a path; '' when it ends in a separator. */
+export function baseName(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
 }
 
 /** The folder a path is in, as written (no trailing separator); null at a drive or the root. */
@@ -343,15 +431,15 @@ export function parentFolder(path: string): string | null {
 
 /**
  * The folder "Allow this folder for this chat" would allow for a call: a listing's own folder, or the one folder every
- * file the call reads is in. Null when there is none or it may not be allowed (grantableFolder).
+ * file the call reads or saves is in. Null when there is none or it may not be allowed (grantableFolder).
  */
-export function folderToGrant(name: string, args: Record<string, unknown>, home: string | null): string | null {
+export function folderToGrant(name: string, args: Record<string, unknown>, home: string | readonly string[] | null): string | null {
   let folder: string | null = null;
   if (name === LIST_FOLDER_TOOL) folder = typeof args.path === 'string' ? args.path : null;
   else {
-    const reads = readPaths(name, args) ?? [];
-    const parents = [...new Set(reads.map(parentFolder))];
-    folder = reads.length && parents.length === 1 ? parents[0] : null;
+    const paths = [...(readPaths(name, args) ?? []), ...(writePaths(name, args) ?? [])];
+    const parents = [...new Set(paths.map(parentFolder))];
+    folder = paths.length && parents.length === 1 ? parents[0] : null;
   }
   return folder && grantableFolder(folder, home) ? folder : null;
 }
@@ -368,9 +456,11 @@ export function pathArgNames(tool: Partial<Pick<ToolInfo, 'inputSchema'>> | unde
 
 /** The path-like values of a call, as plain text lines for an approval card. */
 export function pathArgLines(args: Record<string, unknown>): string[] {
+  const one = (x: unknown): string =>
+    typeof x === 'string' ? x : x && typeof x === 'object' && typeof (x as { file?: unknown }).file === 'string' ? (x as { file: string }).file : JSON.stringify(x);
   return PATH_ARGS.filter((n) => args[n] !== undefined && args[n] !== null && args[n] !== '').map((n) => {
     const v = args[n];
-    return `${n}: ${Array.isArray(v) ? v.map(String).join(', ') : typeof v === 'string' ? v : JSON.stringify(v)}`;
+    return `${n}: ${Array.isArray(v) ? v.map(one).join(', ') : typeof v === 'string' ? v : JSON.stringify(v)}`;
   });
 }
 

@@ -614,7 +614,7 @@
         : 'This conversation is not saved and is gone when you close the app.'} {chat.workMode === 'plan'
         ? 'Plan mode: looks and proposes only.'
         : aiSettings.approvals === 'all'
-          ? 'Edit mode: tools run without asking (files outside your working folder ask).'
+          ? 'Edit mode: tools run without asking, except for files outside your working folder and replacing a file.'
           : 'Edit mode: asks before tools that can discard work or use a file.'} Tools: {chat.toolsMode === 'focused'
         ? 'Focused (the core editing tools)'
         : 'All (every tool)'}.

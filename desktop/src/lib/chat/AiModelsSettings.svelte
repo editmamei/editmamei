@@ -13,6 +13,18 @@
   import { ollamaShow } from './ollama';
   import { openAiPrivacyPage } from '../telemetry';
   import { newProviderModel, type ModelEntry } from './models';
+  import { invoke } from '@tauri-apps/api/core';
+
+  /** On Linux, the file keys were saved to because the system keychain refused them; null when none are there. */
+  let keysFile = $state<string | null>(null);
+  $effect(() => {
+    // Asked again whenever a key may have been saved or removed: the providers list or the Anthropic key changed.
+    void chat.entries;
+    void chat.keySet;
+    invoke<string | null>('keys_in_file')
+      .then((p) => (keysFile = p ?? null))
+      .catch(() => (keysFile = null));
+  });
 
   type Mode = 'idle' | 'pick' | 'ollama' | 'anthropic' | 'provider';
   let mode = $state<Mode>('idle');
@@ -302,6 +314,13 @@
       </ul>
       {#if removeError}<p class="mt-2 text-xs text-terracotta-ink">{removeError}</p>{/if}
     {/if}
+    {#if keysFile}
+      <p class="mt-3 rounded-lg border border-ochre bg-prompt px-4 py-3 text-xs" role="status" data-testid="ai-keys-in-file">
+        Your system keychain was locked or not available, so your keys are saved in a file only your account can read:
+        <span class="font-mono break-all">{keysFile}</span>. To move them into the keychain, unlock it and save each key
+        again.
+      </p>
+    {/if}
 
     <div bind:this={area} class={chat.entries.length ? 'mt-3' : ''}>
       {#if mode === 'idle'}
@@ -479,7 +498,7 @@
         bind:group={aiSettings.approvals}
         onchange={() => saveAiSettings()}
       />
-      <span><span class="font-semibold">Run every tool without asking</span> (the default), except reading a file outside your working folder</span>
+      <span><span class="font-semibold">Run every tool without asking</span> (the default), except opening or saving a file outside your working folder, and replacing an existing file</span>
     </label>
     <label class="flex items-start gap-2">
       <input
@@ -499,7 +518,7 @@
     </label>
   </fieldset>
   <p class="mt-3 text-xs text-brand-light">
-    Scripts, recorded actions and batches are never available to the chat, whichever you choose. Reading a file outside the
-    working folder (Settings &rarr; General) always asks.
+    Scripts, recorded actions and batches are never available to the chat, whichever you choose. Opening or saving a file
+    outside the working folder (Settings &rarr; General), and replacing an existing file, always ask.
   </p>
 </section>

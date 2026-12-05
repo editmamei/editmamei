@@ -297,6 +297,13 @@ impl FileSecrets {
         })
     }
 
+    /// How many keys the file holds (cleared marks are not keys). A file that cannot be read holds none that are used.
+    fn secret_count(&self) -> usize {
+        self.load()
+            .map(|m| m.values().filter(|v| v.is_string()).count())
+            .unwrap_or(0)
+    }
+
     fn mark_cleared(&self, account: &str) -> Result<(), String> {
         let mut map = self.load()?;
         map.insert(account.to_string(), Value::Null);
@@ -416,10 +423,63 @@ pub fn store() -> &'static KeyStore<AppBackend> {
     })
 }
 
+/// The keychain's stand-in file, when keys are in it: on Linux a key goes there when the keychain refused it (no Secret
+/// Service, a locked keyring, a dismissed prompt). None on every other system, and when the file holds no key.
+pub fn keys_file_in_use() -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let path = INDEX_PATH.get()?.with_file_name("keys.json");
+    (FileSecrets::new(path.clone()).secret_count() > 0).then_some(path)
+}
+
+/// For Settings: the file's path when keys were saved there instead of the system keychain, so the person is told.
+#[tauri::command]
+pub async fn keys_in_file() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| keys_file_in_use().map(|p| p.display().to_string()))
+        .await
+        .ok()
+        .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn the_file_counts_only_keys_it_holds() {
+        let path = tmp_file("count");
+        let file = FileSecrets::new(path.clone());
+        assert_eq!(file.secret_count(), 0, "no file");
+        file.set("provider:a", "sk-1").unwrap();
+        file.set("provider:b", "sk-2").unwrap();
+        file.mark_cleared("provider:c").unwrap();
+        assert_eq!(file.secret_count(), 2, "a cleared mark is not a key");
+        file.delete("provider:a").unwrap();
+        file.delete("provider:b").unwrap();
+        assert_eq!(file.secret_count(), 0);
+        std::fs::write(&path, "not json").unwrap();
+        assert_eq!(file.secret_count(), 0, "a damaged file");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_key_the_keychain_refuses_lands_in_the_file_and_leaves_it_once_saved_again() {
+        let path = tmp_file("fallback-told");
+        let k = Fake::default();
+        k.refuse_changes.store(true, Ordering::SeqCst);
+        let s = KeyStore::new(
+            WithFile::new(&k, Some(FileSecrets::new(path.clone()))),
+            None,
+        );
+        s.write("provider:x", "sk-1").unwrap();
+        assert_eq!(FileSecrets::new(path.clone()).secret_count(), 1);
+        k.refuse_changes.store(false, Ordering::SeqCst);
+        s.write("provider:x", "sk-1").unwrap();
+        assert_eq!(FileSecrets::new(path.clone()).secret_count(), 0);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
 
     #[derive(Default)]
     struct Fake {

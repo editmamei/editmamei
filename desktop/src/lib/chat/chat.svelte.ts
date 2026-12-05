@@ -51,6 +51,7 @@ import { ApprovalPolicy, type Answer } from './approvals';
 import { nextQueued, type QueuedMessage } from './queue';
 import {
   folderToGrant,
+  homeAliases,
   isChatDenied,
   isLookOnly,
   selectTools,
@@ -136,7 +137,7 @@ class ChatStore {
 
   /** The folder "Allow this folder for this chat" would allow for a call, or null. */
   folderToGrant(name: string, args: Record<string, unknown>): string | null {
-    return folderToGrant(name, args, this.home);
+    return folderToGrant(name, args, homeAliases(this.home));
   }
 
   /** A visible warning that does not stop the chat, or ''. */
