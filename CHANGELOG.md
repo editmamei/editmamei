@@ -10,6 +10,16 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [1.13.1] — 2026-12-05
+
+### Fixed
+
+- **Install leaves Editmamei Desktop's setup alone.** On a computer with Editmamei Desktop, `npx editmamei install`
+  run without a terminal (by an AI app or a script) no longer points your AI apps back at the engine. It says Desktop
+  manages the setup; `--engine-only` still registers the engine.
+- **Safer Desktop install on Linux.** The package is installed from a copy only root can change, checked again against
+  the verified download, so no other program running as you can swap it before `sudo` installs it.
+
 ## [1.13.0] — 2026-12-05
 
 ### Added
