@@ -47,13 +47,13 @@ let
       };
 
   # The render helper's video and sound: H.264 (x264enc in -ugly) and AAC (avenc_aac in -libav).
-  gstreamer = with gst_all_1; [
-    gstreamer
-    gst-plugins-base
-    gst-plugins-good
-    gst-plugins-bad
-    gst-plugins-ugly
-    gst-libav
+  gstPlugins = [
+    gst_all_1.gstreamer
+    gst_all_1.gst-plugins-base
+    gst_all_1.gst-plugins-good
+    gst_all_1.gst-plugins-bad
+    gst_all_1.gst-plugins-ugly
+    gst_all_1.gst-libav
   ];
 
   # Programs the app and the render helper start by name: the WebKit sandbox, and Xvfb for headless rendering.
@@ -89,7 +89,7 @@ stdenv.mkDerivation {
     dbus
     stdenv.cc.cc.lib
   ]
-  ++ gstreamer;
+  ++ gstPlugins;
 
   unpackPhase = ''
     runHook preUnpack
