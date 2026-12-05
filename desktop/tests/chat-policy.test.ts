@@ -187,6 +187,20 @@ describe('plan mode', () => {
     expect(plan).toContain('Go ahead');
     expect(systemPrompt({ canSeeImages: true, editor: 'Photoshop', mode: 'edit' })).not.toContain('Plan mode');
   });
+
+  it('scopes the assistant to design of every kind, video and layouts included, and declines only non-design requests', async () => {
+    const { systemPrompt } = await import('../src/lib/chat/prompt');
+    for (const editor of ['Photoshop', 'GIMP'] as const) {
+      const p = systemPrompt({ canSeeImages: true, editor });
+      expect(p).toContain('design studio');
+      expect(p).toMatch(/videos \(reels/);
+      expect(p).toContain('graphic design and layouts');
+      expect(p).toContain('the video tool for videos');
+      expect(p).toContain('never call it outside');
+      expect(p).toContain('finance');
+      expect(p).not.toMatch(/Scope: photo editing/);
+    }
+  });
 });
 
 describe('plan mode tool list', () => {
