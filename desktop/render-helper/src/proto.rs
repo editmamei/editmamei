@@ -408,12 +408,16 @@ pub fn inject_meta_csp(doc: &str, csp: &str) -> String {
                 .len()
     };
     let mut cut = skip_space(0);
-    // Leading comments. A comment ends at the first `-->` from its third character on, so `<!-->` ends at once, as the
-    // parser has it; one never closed leaves the policy at its start.
+    // Leading comments. A comment ends at the first `-->` from its third character on, so `<!-->` ends at once, or at
+    // the first `--!>` after the opening `<!--`, whichever comes first, as the parser has it; one never closed leaves
+    // the policy at its start.
     while doc[cut..].starts_with("<!--") {
-        match doc[cut + 2..].find("-->") {
-            Some(end) => cut = skip_space(cut + 2 + end + 3),
-            None => break,
+        let arrow = doc[cut + 2..].find("-->").map(|e| cut + 2 + e + 3);
+        let bang = doc[cut + 4..].find("--!>").map(|e| cut + 4 + e + 4);
+        match (arrow, bang) {
+            (Some(a), Some(b)) => cut = skip_space(a.min(b)),
+            (Some(end), None) | (None, Some(end)) => cut = skip_space(end),
+            (None, None) => break,
         }
     }
     let is_doctype = doc
@@ -751,6 +755,14 @@ mod tests {
         assert!(inject_meta_csp("<!--><!doctype html><p>x</p>", csp)
             .starts_with("<!--><!doctype html><meta http-equiv"));
         assert!(inject_meta_csp("<!-- never closed <p>x</p>", csp).starts_with("<meta http-equiv"));
+        // `--!>` ends a comment too, so markup after it is the page's, even with a `-->` further on
+        let out = inject_meta_csp("<!-- x --!><img src=http://127.0.0.1/...> -->", csp);
+        assert!(out.starts_with("<!-- x --!><meta http-equiv"), "{out}");
+        assert!(out.find("<meta http-equiv").unwrap() < out.find("<img").unwrap());
+        // the `--` of the opening `<!--` is not the start of a `--!>`, while `<!----!>` is a closed comment
+        assert!(inject_meta_csp("<!--!><p>x</p>", csp).starts_with("<meta http-equiv"));
+        assert!(inject_meta_csp("<!----!><p>x</p>", csp).starts_with("<!----!><meta http-equiv"));
+        assert!(inject_meta_csp("<!--", csp).starts_with("<meta http-equiv"));
         assert!(inject_meta_csp("<HTML><HEAD></HEAD>", csp).starts_with("<meta http-equiv"));
         assert!(inject_meta_csp("<p>x</p>", csp).starts_with("<meta http-equiv"));
         assert!(inject_meta_csp("é<p>x</p>", csp).starts_with("<meta http-equiv"));

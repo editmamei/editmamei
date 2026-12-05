@@ -241,9 +241,9 @@ fn start_xvfb() -> Result<(String, PathBuf), String> {
     write_private(&auth, &xauth_entry("0", &cookie))?;
 
     let mut fds = [0 as libc::c_int; 2];
-    // SAFETY: pipe2 fills two descriptors on success, owned from here on. No O_CLOEXEC on purpose: Xvfb inherits the
-    // write end; the read end is closed in the child before exec.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), 0) } != 0 {
+    // SAFETY: pipe2 fills two descriptors on success, owned from here on. Both close on exec, so no other program this
+    // helper starts inherits them; the child below clears the flag on the write end alone, for Xvfb.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
         return Err(format!(
             "Xvfb could not start: {}",
             std::io::Error::last_os_error()
@@ -252,7 +252,7 @@ fn start_xvfb() -> Result<(String, PathBuf), String> {
     // SAFETY: both descriptors were just made by pipe2 and nothing else owns them.
     let (read_end, write_end) =
         unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-    let read_raw = read_end.as_raw_fd();
+    let write_raw = write_end.as_raw_fd();
     let mut cmd = std::process::Command::new(&xvfb);
     cmd.arg("-displayfd")
         .arg(write_end.as_raw_fd().to_string())
@@ -269,12 +269,14 @@ fn start_xvfb() -> Result<(String, PathBuf), String> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    // SAFETY: prctl and close only, in the child before exec: the X server is killed when this helper dies, however it
-    // dies, and keeps only the pipe's write end.
+    // SAFETY: prctl and fcntl only, in the child before exec: the X server is killed when this helper dies, however it
+    // dies, and keeps only the pipe's write end (the read end closes on exec).
     unsafe {
         cmd.pre_exec(move || {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            libc::close(read_raw);
+            if libc::fcntl(write_raw, libc::F_SETFD, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
             Ok(())
         });
     }
