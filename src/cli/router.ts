@@ -20,7 +20,7 @@
 import { isAbsolute } from 'node:path';
 import { runInstall, type InstallOptions } from './install.js';
 import { runUninstall } from './uninstall.js';
-import { runRestore } from './desktop-restore.js';
+import { runRepoint, runRestore } from './desktop-restore.js';
 import { runStatus } from './status.js';
 import { runConfig } from './config.js';
 import { runActivate } from './activate.js';
@@ -64,14 +64,24 @@ export async function routeCli(argv: string[], opts: RouteOptions = {}): Promise
         await runUninstall();
         return { handled: true, exitCode: 0 };
       case 'restore': {
-        // `restore --entry-command <launcher>`: Editmamei Desktop's uninstaller undoing its own setup.
-        const launcher = restoreLauncher(argv.slice(1));
-        if (launcher === null) {
-          err(`Usage: editmamei restore --entry-command <absolute path of the launcher>
+        // `restore --entry-command <launcher> [--entry-command <shim>]`: Editmamei Desktop undoing its own setup.
+        const launchers = restoreLaunchers(argv.slice(1));
+        if (launchers === null) {
+          err(`Usage: editmamei restore --entry-command <absolute path of the launcher> [--entry-command <another>]
 `);
           return { handled: true, exitCode: 1 };
         }
-        return { handled: true, exitCode: await runRestore({ launcher }) };
+        return { handled: true, exitCode: await runRestore({ launchers }) };
+      }
+      case 'repoint': {
+        // `repoint --from <launcher> --to <shim>`: Editmamei Desktop moving its own entries onto its shim.
+        const paths = repointPaths(argv.slice(1));
+        if (paths === null) {
+          err(`Usage: editmamei repoint --from <absolute path> --to <absolute path>
+`);
+          return { handled: true, exitCode: 1 };
+        }
+        return { handled: true, exitCode: await runRepoint(paths) };
       }
       case 'status':
         await runStatus({ json: argv.slice(1).includes('--json') });
@@ -180,6 +190,8 @@ function parseInstallOpts(args: string[], err: (s: string) => void): InstallOpti
       }
       opts.entryCommand = value;
       if (a === '--entry-command') i++;
+    } else if (a === '--entry-client-arg') {
+      opts.entryClientArg = true;
     } else if (a === '--clients' || a.startsWith('--clients=')) {
       const value = a === '--clients' ? args[i + 1] : a.slice('--clients='.length);
       if (!value || value.startsWith('--')) {
@@ -208,13 +220,31 @@ function parseInstallOpts(args: string[], err: (s: string) => void): InstallOpti
   return opts;
 }
 
+/** `repoint`'s two absolute paths: exactly `--from <path> --to <path>`, in that order. */
+export function repointPaths(args: string[]): { from: string; to: string } | null {
+  if (args.length !== 4 || args[0] !== '--from' || args[2] !== '--to') return null;
+  const [from, to] = [args[1]!, args[3]!];
+  if (!isAbsolute(from) || !isAbsolute(to) || from === to) return null;
+  return { from, to };
+}
+
 /** The launcher `restore` undoes: `--entry-command <path>` (or `=<path>`), an absolute path, and nothing else. */
 export function restoreLauncher(args: string[]): string | null {
-  let value: string | undefined;
-  if (args.length === 2 && args[0] === '--entry-command') value = args[1];
-  else if (args.length === 1 && args[0]!.startsWith('--entry-command=')) {
-    value = args[0]!.slice('--entry-command='.length);
+  const all = restoreLaunchers(args);
+  return all !== null && all.length === 1 ? all[0]! : null;
+}
+
+/** The programs `restore` undoes: one or more `--entry-command <path>` (or `=<path>`), each an absolute path. */
+export function restoreLaunchers(args: string[]): string[] | null {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    let value: string | undefined;
+    if (a === '--entry-command') value = args[++i];
+    else if (a.startsWith('--entry-command=')) value = a.slice('--entry-command='.length);
+    else return null;
+    if (!value || value.startsWith('--') || !isAbsolute(value)) return null;
+    out.push(value);
   }
-  if (!value || value.startsWith('--') || !isAbsolute(value)) return null;
-  return value;
+  return out.length > 0 ? out : null;
 }

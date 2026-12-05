@@ -29,6 +29,7 @@ function fakeBundle(over: Partial<DiagnosticBundle> = {}): DiagnosticBundle {
     server_log: ['line-1', 'line-2'],
     desktop_log: ['d-1'],
     desktop_log_source: 'mcp.log',
+    desktop_repoints: [],
     recent_sessions: [
       {
         session_id: 's1',

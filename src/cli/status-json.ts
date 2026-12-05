@@ -35,7 +35,10 @@ export const MCPB_EXTENSION_ID = 'local.mcpb.editmamei.editmamei';
 export function classifyEntryCommand(command: string | undefined | null): EntryState {
   const c = (command ?? '').trim();
   if (c === '') return 'none';
-  if (/(^|[\\/"'\s])editmamei-engine(\.exe)?(["'\s]|$)/i.test(c)) return 'desktop-launcher';
+  // Desktop's launcher, or the shim that runs it on macOS and Linux.
+  if (/(^|[\\/"'\s])editmamei-(desktop-)?engine(\.exe)?(["'\s]|$)/i.test(c)) {
+    return 'desktop-launcher';
+  }
   const first = c
     .replace(/^["']/, '')
     .split(/["'\s]/)[0]

@@ -52,6 +52,8 @@ describe('classifyEntryCommand', () => {
       'desktop-launcher',
     ],
     ['editmamei-engine.exe', 'desktop-launcher'],
+    ['/home/a/.editmamei/bin/editmamei-desktop-engine', 'desktop-launcher'],
+    ['/Users/a/.editmamei/bin/editmamei-desktop-engine --client cursor', 'desktop-launcher'],
     ['uvx something', 'other'],
   ])('%s -> %s', (cmd, expected) => {
     expect(classifyEntryCommand(cmd)).toBe(expected);
