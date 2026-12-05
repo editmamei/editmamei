@@ -11,8 +11,7 @@ export function engineErrorSentence(raw: string): string {
   if (/-32000|connection closed|exited|process (ended|stopped)/i.test(t)) {
     return 'The editing engine stopped. Click Restart engine to start it again.';
   }
-  if (/not running/i.test(t))
-    return 'The editing engine is not running. Click Restart engine to start it.';
+  if (/not running/i.test(t)) return 'The editing engine is not running. Click Restart engine to start it.';
   return `The editing engine could not start (${t.replace(/[.\s]+$/, '')}). Click Restart engine to try again.`;
 }
 
@@ -38,12 +37,7 @@ export interface StartInput {
   linuxGimpFound?: boolean | null;
   /** True when a client entry points at this app's launcher. */
   clientIsCurrent: (c: ClientReport) => boolean;
-  chat: {
-    provider: 'ollama' | 'anthropic' | 'openai-compatible';
-    loaded: boolean;
-    blocker: string;
-    editmameiAi?: boolean;
-  };
+  chat: { provider: 'ollama' | 'anthropic' | 'openai-compatible'; loaded: boolean; blocker: string; editmameiAi?: boolean };
 }
 
 /**
@@ -65,36 +59,12 @@ export function gettingStarted(i: StartInput): Step[] {
   const ready = i.engine.status === 'ready';
   const engine: Step =
     i.engine.status === 'ready'
-      ? {
-          id: 'engine',
-          title: 'Editing engine',
-          state: 'done',
-          detail: 'The editing engine is running.',
-          action: { id: 'restart', label: 'Restart engine' },
-        }
+      ? { id: 'engine', title: 'Editing engine', state: 'done', detail: 'The editing engine is running.', action: { id: 'restart', label: 'Restart engine' } }
       : i.engine.status === 'starting'
-        ? {
-            id: 'engine',
-            title: 'Editing engine',
-            state: 'checking',
-            detail: 'Starting the editing engine...',
-            action: { id: 'restart', label: 'Restart engine' },
-          }
+        ? { id: 'engine', title: 'Editing engine', state: 'checking', detail: 'Starting the editing engine...', action: { id: 'restart', label: 'Restart engine' } }
         : i.engine.status === 'error'
-          ? {
-              id: 'engine',
-              title: 'Editing engine',
-              state: 'problem',
-              detail: engineErrorSentence(i.engine.error),
-              action: { id: 'restart', label: 'Restart engine' },
-            }
-          : {
-              id: 'engine',
-              title: 'Editing engine',
-              state: 'todo',
-              detail: 'The editing engine is not running. Click Restart engine to start it.',
-              action: { id: 'restart', label: 'Restart engine' },
-            };
+          ? { id: 'engine', title: 'Editing engine', state: 'problem', detail: engineErrorSentence(i.engine.error), action: { id: 'restart', label: 'Restart engine' } }
+          : { id: 'engine', title: 'Editing engine', state: 'todo', detail: 'The editing engine is not running. Click Restart engine to start it.', action: { id: 'restart', label: 'Restart engine' } };
 
   const editorTitle = `${i.editor} open`;
   const editor: Step = {
@@ -102,7 +72,7 @@ export function gettingStarted(i: StartInput): Step[] {
     title: editorTitle,
     state: 'todo',
     detail: '',
-    action: { id: 'recheck', label: 'Check again' },
+    action: { id: 'recheck', label: 'Check again' }
   };
   if (!ready) {
     editor.state = i.engine.status === 'starting' ? 'checking' : 'todo';
@@ -121,13 +91,7 @@ export function gettingStarted(i: StartInput): Step[] {
     editor.detail = `${i.editor} is open and connected.`;
   }
 
-  const apps: Step = {
-    id: 'apps',
-    title: 'AI apps set up',
-    state: 'todo',
-    detail: '',
-    action: { id: 'setup', label: 'Go to AI apps' },
-  };
+  const apps: Step = { id: 'apps', title: 'AI apps set up', state: 'todo', detail: '', action: { id: 'setup', label: 'Go to AI apps' } };
   if (!i.clients) {
     apps.state = 'checking';
     apps.detail = 'Checking your AI apps...';
@@ -137,11 +101,9 @@ export function gettingStarted(i: StartInput): Step[] {
       apps.state = 'done';
       apps.detail = `${list(current.map((c) => c.name))} ${current.length === 1 ? 'uses' : 'use'} Editmamei Desktop.`;
     } else if (i.clients.some((c) => c.detected)) {
-      apps.detail =
-        'No AI app uses Editmamei Desktop yet. Open Settings, then AI apps, to switch one over.';
+      apps.detail = 'No AI app uses Editmamei Desktop yet. Open Settings, then AI apps, to switch one over.';
     } else {
-      apps.detail =
-        'No supported AI app was found on this computer. Open Settings, then AI apps, to see which ones Editmamei Desktop works with.';
+      apps.detail = 'No supported AI app was found on this computer. Open Settings, then AI apps, to see which ones Editmamei Desktop works with.';
     }
   }
 
@@ -151,8 +113,7 @@ export function gettingStarted(i: StartInput): Step[] {
     chat.detail = 'Looking for Ollama...';
   } else if (!i.chat.blocker) {
     chat.state = 'done';
-    chat.detail =
-      i.chat.provider === 'anthropic'
+    chat.detail = i.chat.provider === 'anthropic'
         ? 'Chat is set to use your Anthropic key.'
         : i.chat.provider === 'openai-compatible'
           ? i.chat.editmameiAi
@@ -200,9 +161,7 @@ export function licenseReasonSentence(reason: string | undefined): string {
     case 'grace-expired':
       return 'Editmamei could not reach the license server for too long. Connect to the internet, then reopen this screen.';
     default:
-      return reason
-        ? `Not unlocked (${reason}). Try activating again.`
-        : 'Not unlocked. Try activating again.';
+      return reason ? `Not unlocked (${reason}). Try activating again.` : 'Not unlocked. Try activating again.';
   }
 }
 
@@ -218,8 +177,7 @@ export function thinkingText(seconds: number): string {
   return seconds >= 10 ? `Thinking... ${Math.floor(seconds)} s` : 'Thinking...';
 }
 
-export const LOCAL_MODEL_WAIT_NOTE =
-  'Local models can take a few minutes, especially the first reply.';
+export const LOCAL_MODEL_WAIT_NOTE = 'Local models can take a few minutes, especially the first reply.';
 
 /** The model Ollama is suggested to pull: vision and tools, no thinking. */
 export const RECOMMENDED_MODEL = 'qwen3-vl:4b-instruct';
@@ -235,15 +193,12 @@ export function lengthStopSentence(thinkingModel: boolean): string {
 }
 
 /** True in the Linux app's window (WebKitGTK reports Linux; Android does not run this app). */
-export function isLinux(
-  userAgent: string = typeof navigator === 'undefined' ? '' : navigator.userAgent
-): boolean {
+export function isLinux(userAgent: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
   return /linux/i.test(userAgent) && !/android/i.test(userAgent);
 }
 
 /** Shown on Linux where GIMP is not found: GIMP 3 is needed, and the distro packages are still GIMP 2.10. */
-export const GIMP_MISSING_LINE =
-  'GIMP 3 was not found. Install it with: flatpak install flathub org.gimp.GIMP';
+export const GIMP_MISSING_LINE = 'GIMP 3 was not found. Install it with: flatpak install flathub org.gimp.GIMP';
 
 /** The AI apps this computer can use: Claude Desktop has no Linux build, so it is left out there. */
 export function visibleClients(clients: ClientReport[], linux: boolean): ClientReport[] {
@@ -251,9 +206,7 @@ export function visibleClients(clients: ClientReport[], linux: boolean): ClientR
 }
 
 /** Where the app keeps secrets, in the person's own platform's words. */
-export function keychainName(
-  userAgent: string = typeof navigator === 'undefined' ? '' : navigator.userAgent
-): string {
+export function keychainName(userAgent: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): string {
   if (/windows/i.test(userAgent)) return 'Windows Credential Manager';
   // Linux uses the keyring when one is unlocked, else a file only this user can read.
   if (isLinux(userAgent)) return 'your keyring or a private file on this computer';
@@ -266,7 +219,7 @@ export const SPEC_LABELS: Record<string, string> = {
   looks_for: 'Looks for',
   never: 'Never',
   finished_when: 'Done when',
-  voice: 'Voice',
+  voice: 'Voice'
 };
 
 /** A panel's message split for display: its first line, and the rest (written for the model) for a Details toggle. */
