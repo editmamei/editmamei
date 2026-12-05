@@ -95,24 +95,47 @@ Answer: `{"frames": n, "bytes": n, "width": n, "height": n, "fps": n, "format": 
 "totalMs": n}`. `captureMs` is the time spent seeking and capturing, `encodeMs` the encoder thread's own busy time. On macOS
 it answers the error `record is not available on macOS yet`.
 
-### `join` (Windows only)
+### `join`
 
 ```json
-{"id":8,"op":"join","parts":["part-1.mp4","part-2.mp4"],"out":"video.mp4","timeoutMs":120000}
+{"id":8,"op":"join","parts":["part-1.mp4","part-2.mp4"],"out":"video.mp4","audio":"mix.wav","timeoutMs":120000}
 ```
 
-Joins MP4 files written by `record` into one MP4, in order, without re-encoding: the H.264 samples are remuxed through a
-Media Foundation source reader and sink writer in pass-through, with timestamps continuing across the parts. It needs no open
-page, so a helper can be started only to join.
+Joins MP4 files written by `record` into one MP4, in order, without re-encoding, and can add a sound track. On Windows the H.264
+samples are remuxed through a Media Foundation source reader and sink writer in pass-through, with timestamps continuing
+across the parts; on macOS through an AVAssetReader and AVAssetWriter, one part only (a Mac video is recorded whole). It needs
+no open page, so a helper can be started only to join.
 
 - `parts`: 1..8 names, each following `record`'s `out` rule (a plain name in the helper's working directory, `.mp4`). They
   must exist, and must have been recorded with the same size, fps and codec settings: otherwise the command fails and says
-  what differs. Parts are left in place.
+  what differs. Parts are left in place. On macOS exactly one.
+- `audio` (optional): a plain `.wav` name in the working directory, which must be exactly 16-bit stereo PCM at 44.1 kHz with
+  the canonical 44-byte header (what `decode` and the mixer write). It is encoded AAC-LC at 192 kbit/s by the system's own
+  encoder and written as a second stream, interleaved with the video. Sound after the video's end is cut; a shorter track
+  leaves silence after it.
 - `out`: one name under the same rule, created new (refused if anything is already there, or if it is one of the parts). A
-  failed or timed-out join deletes its partial file. A join and a `record` never run at the same time.
+  failed or timed-out join deletes its partial file. A join, a `decode` and a `record` never run at the same time.
 - `timeoutMs`: up to 600000, like `record`.
 
-Answer: `{"frames": n, "bytes": n}`. On macOS it answers the error `join is not available on macOS yet`.
+Answer: `{"frames": n, "bytes": n, "audio": true|false}`.
+
+### `decode`
+
+```json
+{"id":9,"op":"decode","in":"music.mp3","out":"music.wav","seconds":95,"timeoutMs":120000}
+```
+
+Decodes the first audio stream of a sound file with the system's own decoder (Media Foundation on Windows, AVFoundation on
+macOS) and writes it as a 16-bit PCM WAV with the canonical 44-byte header. It needs no open page.
+
+- `in`: a plain name in the working directory ending in `.wav`, `.mp3`, `.m4a`, `.aac` or `.flac` (the name rule is
+  `record`'s, with these extensions). It must be a file, not a link. What the system cannot read is an error.
+- `out`: a plain `.wav` name, created new, not the input. A failed decode deletes its partial file.
+- `seconds` (optional): stop after this much sound, more than 0 and at most 600 (the default).
+- On Windows the WAV keeps the file's own sample rate and channel count (8000..192000 Hz, 1..8 channels); on macOS it is
+  44.1 kHz stereo, converted by the reader.
+
+Answer: `{"rate": n, "channels": n, "frames": n, "bytes": n}`.
 
 ### `blocked`
 
@@ -139,7 +162,8 @@ answers an error.
   request level (every request is intercepted), and the browser is also started with no host resolution and a proxy that
   answers nothing. On macOS the policy is the guard (see below).
 - The page cannot navigate away, open a window or start a download.
-- The files the helper writes are `record`'s and `join`'s output: a plain name in its working directory, created new (see `record`). `join` also reads its parts by plain name from there.
+- The files the helper writes are `record`'s, `join`'s and `decode`'s output: a plain name in its working directory, created
+  new (see `record`). `join` and `decode` also read their inputs by plain name from there, never through a link.
 - Limits: the request line (384 MiB), the document, the assets, the page size and the capture's pixel count are capped as
   listed above; a request over a limit is answered with an error and the helper carries on.
 - A hard time limit per command: past it the command is answered with an error that starts `timeout` and the helper exits

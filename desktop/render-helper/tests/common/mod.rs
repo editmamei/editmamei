@@ -24,6 +24,13 @@ pub fn fixture(name: &str) -> String {
     .unwrap()
 }
 
+pub fn fixture_path(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join(name)
+}
+
 static SERIAL: Mutex<()> = Mutex::new(());
 
 /// Webviews are heavy: run the tests that start one a single one at a time.

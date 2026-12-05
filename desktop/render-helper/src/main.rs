@@ -6,8 +6,13 @@
 //! recorded. A command that takes longer than its time limit is answered with an error and the process exits. The process
 //! also exits when stdin closes (the caller is gone).
 
+mod audio;
+#[cfg(windows)]
+mod audio_win;
 #[cfg(any(windows, target_os = "macos"))]
 mod join;
+#[cfg(target_os = "macos")]
+mod join_mac;
 mod proto;
 #[cfg(any(windows, target_os = "macos"))]
 mod record;
@@ -348,15 +353,20 @@ mod app {
                     super::record::run(s.clone(), r, Box::new(move |res| finish(&id, res)));
                 }
                 "join" => {
-                    if !cfg!(windows) {
-                        return reject(&id, "join is not available on macOS yet");
-                    }
                     let j = match super::join::parse(&req) {
                         Ok(j) => j,
                         Err(e) => return reject(&id, e),
                     };
                     arm(&id, super::record::timeout_ms(&req));
                     super::join::run(j, Box::new(move |res| finish(&id, res)));
+                }
+                "decode" => {
+                    let d = match super::audio::parse_decode(&req) {
+                        Ok(d) => d,
+                        Err(e) => return reject(&id, e),
+                    };
+                    arm(&id, super::record::timeout_ms(&req));
+                    super::join::run_decode(d, Box::new(move |res| finish(&id, res)));
                 }
                 "sealed" => {
                     // Asked before a page that runs scripts is sent: can this system keep it off the network?

@@ -67,10 +67,14 @@ pub fn timeout_ms(req: &Value) -> u64 {
 /// `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.(mp4|gif)$` with the extension equal to the format, and not a name Windows treats as
 /// a device (CON, NUL, COM1 ..., with or without an extension).
 pub fn valid_out_name(name: &str, format: Format) -> bool {
-    let Some(stem) = name
-        .strip_suffix(".mp4")
-        .filter(|_| format == Format::Mp4)
-        .or_else(|| name.strip_suffix(".gif").filter(|_| format == Format::Gif))
+    valid_plain_name(name, &[format.ext()])
+}
+
+/// `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.EXT$` for one of `exts` (lower case, compared exactly), and not a device name.
+pub fn valid_plain_name(name: &str, exts: &[&str]) -> bool {
+    let Some(stem) = exts
+        .iter()
+        .find_map(|ext| name.strip_suffix(ext).and_then(|s| s.strip_suffix('.')))
     else {
         return false;
     };

@@ -1,7 +1,11 @@
 //! Windows `join`: a Media Foundation source reader hands over each part's H.264 samples as stored, and a sink writer
 //! in pass-through (input type equal to the stream type, so no encoder is created) writes them into one MP4. Sample
 //! times are rebuilt from the frame position so they continue across parts exactly as one `record` would have written them.
+//! A sound track (a WAV of crate::audio::read_track's format) is added as a second stream: the writer's own AAC encoder takes
+//! its PCM, written in step with the video and cut where the video ends.
 
+use crate::audio::{read_track, TRACK_BITRATE, TRACK_CHANNELS, TRACK_RATE};
+use crate::audio_win::open_plain;
 use crate::encode_win::{FileStream, MfGuard};
 use crate::record::{create_new_in, set_partial};
 use std::fs::File;
@@ -96,14 +100,96 @@ fn open_part(dir: &std::path::Path, name: &str) -> Result<Part, String> {
     }
 }
 
-/// Joins `parts` into the new file `out` (both plain names in the working directory). Answers (frames, bytes).
-pub fn join(parts: &[String], out: &str) -> Result<(u64, u64), String> {
+/// Joins `parts` into the new file `out` (both plain names in the working directory), with `audio` as its sound track when
+/// given. Answers (frames, bytes).
+pub fn join(parts: &[String], out: &str, audio: Option<&str>) -> Result<(u64, u64), String> {
     let _guard = MfGuard::start()?;
-    join_inner(parts, out)
+    join_inner(parts, out, audio)
 }
 
-fn join_inner(parts: &[String], out: &str) -> Result<(u64, u64), String> {
+/// The AAC stream's output type and the PCM it takes.
+fn audio_types() -> Result<(IMFMediaType, IMFMediaType), String> {
+    let block = TRACK_CHANNELS as u32 * 2;
+    unsafe {
+        let make = |subtype: &GUID, bytes_per_second: u32| -> Result<IMFMediaType, String> {
+            let t = MFCreateMediaType().map_err(err("audio type"))?;
+            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)
+                .map_err(err("audio type"))?;
+            t.SetGUID(&MF_MT_SUBTYPE, subtype)
+                .map_err(err("audio type"))?;
+            t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)
+                .map_err(err("audio type"))?;
+            t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, TRACK_RATE)
+                .map_err(err("audio type"))?;
+            t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, TRACK_CHANNELS as u32)
+                .map_err(err("audio type"))?;
+            t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bytes_per_second)
+                .map_err(err("audio type"))?;
+            Ok(t)
+        };
+        let aac = make(&MFAudioFormat_AAC, TRACK_BITRATE / 8)?;
+        aac.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)
+            .map_err(err("audio type"))?;
+        let pcm = make(&MFAudioFormat_PCM, TRACK_RATE * block)?;
+        pcm.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, block)
+            .map_err(err("audio type"))?;
+        pcm.SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1)
+            .map_err(err("audio type"))?;
+        Ok((aac, pcm))
+    }
+}
+
+/// The sound track's PCM, written to the writer in step with the video.
+struct Track {
+    index: u32,
+    pcm: Vec<u8>,
+    /// Frames written so far.
+    at: u64,
+}
+
+impl Track {
+    /// Writes the track's frames that start before `until` (100 ns units), in pieces of a tenth of a second.
+    fn write_until(&mut self, writer: &IMFSinkWriter, until: i64) -> Result<(), String> {
+        let rate = TRACK_RATE as u128;
+        let total = (self.pcm.len() / 4) as u64;
+        // The frame count that reaches `until`, rounded up so the track runs to the video's last moment.
+        let target = ((until.max(0) as u128 * rate).div_ceil(10_000_000) as u64).min(total);
+        let time = |f: u64| (f as u128 * 10_000_000 / rate) as i64;
+        while self.at < target {
+            let n = (target - self.at).min(TRACK_RATE as u64 / 10);
+            let bytes = &self.pcm[(self.at * 4) as usize..((self.at + n) * 4) as usize];
+            unsafe {
+                let buffer = MFCreateMemoryBuffer(bytes.len() as u32).map_err(err("audio"))?;
+                let mut data: *mut u8 = std::ptr::null_mut();
+                buffer.Lock(&mut data, None, None).map_err(err("audio"))?;
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+                buffer.Unlock().map_err(err("audio"))?;
+                buffer
+                    .SetCurrentLength(bytes.len() as u32)
+                    .map_err(err("audio"))?;
+                let sample = MFCreateSample().map_err(err("audio"))?;
+                sample.AddBuffer(&buffer).map_err(err("audio"))?;
+                sample.SetSampleTime(time(self.at)).map_err(err("audio"))?;
+                sample
+                    .SetSampleDuration(time(self.at + n) - time(self.at))
+                    .map_err(err("audio"))?;
+                writer
+                    .WriteSample(self.index, &sample)
+                    .map_err(err("write audio"))?;
+            }
+            self.at += n;
+        }
+        Ok(())
+    }
+}
+
+fn join_inner(parts: &[String], out: &str, audio: Option<&str>) -> Result<(u64, u64), String> {
     let dir = std::env::current_dir().map_err(|e| e.to_string())?;
+    // The sound track is read and checked before the output exists too.
+    let track_pcm = match audio {
+        Some(name) => Some(read_track(&mut open_plain(&dir, name)?)?),
+        None => None,
+    };
     // Every part is opened and compared before the output exists, so a mismatch leaves nothing behind.
     let mut opened = Vec::new();
     for name in parts {
@@ -163,6 +249,23 @@ fn join_inner(parts: &[String], out: &str) -> Result<(u64, u64), String> {
         writer
             .SetInputMediaType(index, &first.ty, None)
             .map_err(err("input type"))?;
+        let mut track = match track_pcm {
+            Some(pcm) => {
+                let (aac, input) = audio_types()?;
+                let i = writer
+                    .AddStream(&aac)
+                    .map_err(|_| "this system has no AAC sound encoder".to_string())?;
+                writer
+                    .SetInputMediaType(i, &input, None)
+                    .map_err(|_| "this system has no AAC sound encoder".to_string())?;
+                Some(Track {
+                    index: i,
+                    pcm,
+                    at: 0,
+                })
+            }
+            None => None,
+        };
         writer.BeginWriting().map_err(err("begin"))?;
 
         let mut written: u128 = 0;
@@ -197,12 +300,20 @@ fn join_inner(parts: &[String], out: &str) -> Result<(u64, u64), String> {
                     .SetSampleDuration(at(frame + 1) - at(frame))
                     .map_err(err("sample"))?;
                 writer.WriteSample(index, &sample).map_err(err("write"))?;
+                // The sound up to the end of this frame, so the two streams stay interleaved.
+                if let Some(t) = track.as_mut() {
+                    t.write_until(&writer, at(frame + 1))?;
+                }
                 count += 1;
             }
             if count == 0 {
                 return Err(format!("the part {name} holds no frames"));
             }
             written += count;
+        }
+        // The rest of the sound up to the video's end; anything after it is cut.
+        if let Some(t) = track.as_mut() {
+            t.write_until(&writer, at(written))?;
         }
         writer
             .Finalize()
