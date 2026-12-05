@@ -31,6 +31,15 @@ too.
 
 Nix updates the app (`nix profile upgrade`, or a rebuild); the app's own update check says so instead of updating itself.
 
+## A new version
+
+`sources.json` names the version the package installs. After a version is published, point it there with the two
+published `.deb` files:
+
+```sh
+node desktop/nix/bump-sources.mjs <version> Editmamei-Desktop_<version>_amd64.deb Editmamei-Desktop_<version>_arm64.deb
+```
+
 ## Tests
 
 CI builds the package from each run's `.deb` and runs `test.nix`, a NixOS VM test: the render helper with and without a
