@@ -10,6 +10,7 @@
   import { errorText } from '../errors';
   import CopyLine from '../chat/CopyLine.svelte';
   import { reportUi } from './report-ui.svelte';
+  import { openPrivacyPage } from '../telemetry';
   import { recentErrors } from './app-errors';
   import {
     KINDS,
@@ -290,7 +291,13 @@
           <p class="text-sm text-terracotta-ink" role="alert" data-testid="report-error">{error}</p>
         {/if}
 
-        <div class="flex justify-end gap-2">
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            onclick={() => void openPrivacyPage('problems').catch(() => {})}
+            data-testid="report-privacy-link"
+            class="mr-auto rounded text-xs font-medium text-brand underline hover:text-brand-light {focusRing}">How reports are handled</button
+          >
           <button type="button" onclick={close} class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage {focusRing}">Cancel</button>
           <button
             type="submit"
