@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  checkSignedName,
+  compareVersions,
   installDesktop,
   pickFeedEntry,
+  signedFileName,
   resolveDesktopFeedUrl,
   desktopPlatformKey,
   DESKTOP_FEED_URL,
@@ -10,7 +13,16 @@ import { makeMinisignKey } from '../helpers/minisign-fixture.js';
 
 const INSTALLER = Buffer.from('MZ fake installer');
 const FEED = 'http://127.0.0.1:9/latest.json';
-const URL_ = 'http://127.0.0.1:9/setup.exe';
+const NAME = 'Editmamei-Desktop_0.1.1_x64-setup.exe';
+const URL_ = `http://127.0.0.1:9/0.1.1/${NAME}`;
+
+/** A signature whose trusted comment names `name`, as Tauri's signer writes it. */
+function signed(k: ReturnType<typeof makeMinisignKey>, data: Buffer, name = NAME): string {
+  return k.signFile(data, 'ED', `timestamp:1\tfile:${name}`);
+}
+
+/** No Desktop installed: the tests never read this machine's registry. */
+const noneInstalled = async () => null;
 
 function fakeFetch(feed: unknown, body: Buffer): typeof fetch {
   return (async (url: string | URL | Request) => {
@@ -39,11 +51,12 @@ describe('installDesktop', () => {
     const res = await installDesktop({
       env: { EDITMAMEI_DESKTOP_FEED: FEED, LOCALAPPDATA: 'C:\\nowhere' },
       out: (s) => lines.push(s),
-      fetchImpl: fakeFetch(feedFor(k.signFile(INSTALLER)), INSTALLER),
+      fetchImpl: fakeFetch(feedFor(signed(k, INSTALLER)), INSTALLER),
       publicKey: k.publicKey,
       platformKey: 'windows-x86_64',
       runInstaller,
       launchApp,
+      installedVersion: noneInstalled,
     });
     expect(res.version).toBe('0.1.1');
     expect(runInstaller).toHaveBeenCalledOnce();
@@ -58,11 +71,12 @@ describe('installDesktop', () => {
       installDesktop({
         env: { EDITMAMEI_DESKTOP_FEED: FEED },
         out: () => undefined,
-        fetchImpl: fakeFetch(feedFor(k.signFile(INSTALLER)), Buffer.from('MZ tampered')),
+        fetchImpl: fakeFetch(feedFor(signed(k, INSTALLER)), Buffer.from('MZ tampered')),
         publicKey: k.publicKey,
         platformKey: 'windows-x86_64',
         runInstaller,
         launchApp: vi.fn(),
+        installedVersion: noneInstalled,
       })
     ).rejects.toThrow(/signature does not match/);
     expect(runInstaller).not.toHaveBeenCalled();
@@ -76,11 +90,12 @@ describe('installDesktop', () => {
       installDesktop({
         env: { EDITMAMEI_DESKTOP_FEED: FEED },
         out: () => undefined,
-        fetchImpl: fakeFetch(feedFor(attacker.signFile(INSTALLER)), INSTALLER),
+        fetchImpl: fakeFetch(feedFor(signed(attacker, INSTALLER)), INSTALLER),
         publicKey: real.publicKey,
         platformKey: 'windows-x86_64',
         runInstaller,
         launchApp: vi.fn(),
+        installedVersion: noneInstalled,
       })
     ).rejects.toThrow(/signature/);
     expect(runInstaller).not.toHaveBeenCalled();
@@ -94,6 +109,84 @@ describe('installDesktop', () => {
       })
     ).rejects.toThrow(/https/);
     await expect(installDesktop({ platformKey: null })).rejects.toThrow(/not available/);
+  });
+
+  const attempt = (signature: string, installed: string | null, feed = feedFor(signature)) => {
+    const runInstaller = vi.fn(async () => undefined);
+    return {
+      runInstaller,
+      p: installDesktop({
+        env: { EDITMAMEI_DESKTOP_FEED: FEED },
+        out: () => undefined,
+        fetchImpl: fakeFetch(feed, INSTALLER),
+        publicKey: k.publicKey,
+        platformKey: 'windows-x86_64',
+        runInstaller,
+        launchApp: vi.fn(),
+        installedVersion: async () => installed,
+      }),
+    };
+  };
+  const k = makeMinisignKey();
+
+  it('refuses a validly signed older build passed off as the version the feed announces', async () => {
+    const older = signed(k, INSTALLER, 'Editmamei-Desktop_0.1.0_x64-setup.exe');
+    const { p, runInstaller } = attempt(older, null);
+    await expect(p).rejects.toThrow(
+      /signature is for Editmamei-Desktop_0\.1\.0_x64-setup\.exe, not v0\.1\.1/
+    );
+    expect(runInstaller).not.toHaveBeenCalled();
+  });
+
+  it('refuses a signature that names no file', async () => {
+    const { p, runInstaller } = attempt(k.signFile(INSTALLER), null);
+    await expect(p).rejects.toThrow(/an unnamed file/);
+    expect(runInstaller).not.toHaveBeenCalled();
+  });
+
+  it('refuses a version older than the one installed, and allows the same or newer', async () => {
+    const older = attempt(signed(k, INSTALLER), '0.2.0');
+    await expect(older.p).rejects.toThrow(/v0\.1\.1, older than the installed v0\.2\.0/);
+    expect(older.runInstaller).not.toHaveBeenCalled();
+    const same = attempt(signed(k, INSTALLER), '0.1.1');
+    await same.p;
+    expect(same.runInstaller).toHaveBeenCalledOnce();
+    const newer = attempt(signed(k, INSTALLER), '0.0.9');
+    await newer.p;
+    expect(newer.runInstaller).toHaveBeenCalledOnce();
+  });
+});
+
+describe('signed file names', () => {
+  const k = makeMinisignKey();
+  const entry = (name: string, url: string, version = '0.11.16') => ({
+    version,
+    url,
+    signature: signed(k, INSTALLER, name),
+  });
+
+  it('reads the file name from the trusted comment', () => {
+    expect(signedFileName(signed(k, INSTALLER))).toBe(NAME);
+    expect(signedFileName(k.signFile(INSTALLER))).toBeNull();
+    expect(signedFileName('not base64 at all')).toBeNull();
+  });
+
+  it("matches the URL's own file and the feed's version as a whole part of the name", () => {
+    const base = 'https://downloads.example/desktop/0.11.16/';
+    const exe = 'Editmamei-Desktop_0.11.16_x64-setup.exe';
+    const rpm = 'Editmamei-Desktop-0.11.16-1.x86_64.rpm';
+    expect(() => checkSignedName(entry(exe, base + exe))).not.toThrow();
+    expect(() => checkSignedName(entry(rpm, base + rpm))).not.toThrow();
+    expect(() => checkSignedName(entry(exe, base + 'Other_0.11.16_x64-setup.exe'))).toThrow();
+    const short = 'Editmamei-Desktop_0.11.1_x64-setup.exe';
+    expect(() => checkSignedName(entry(short, base + short))).toThrow(/not v0\.11\.16/);
+    expect(() => checkSignedName(entry(exe, base + exe, '0.11.1'))).toThrow();
+  });
+
+  it('compares versions by number', () => {
+    expect(compareVersions('0.11.9', '0.11.16')).toBe(-1);
+    expect(compareVersions('1.0.0', '0.99.99')).toBe(1);
+    expect(compareVersions('0.11.16', '0.11.16')).toBe(0);
   });
 });
 
@@ -111,6 +204,7 @@ describe('download guards', () => {
         platformKey: 'windows-x86_64',
         runInstaller,
         launchApp: vi.fn(),
+        installedVersion: noneInstalled,
       }),
     };
   };
