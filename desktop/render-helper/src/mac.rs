@@ -183,11 +183,13 @@ const RULES: &str = r#"[
  {"trigger":{"url-filter":"^blob:"},"action":{"type":"ignore-previous-rules"}}
 ]"#;
 
+/// Where `block_all`'s answer waits until WebKit calls back (or something answers first).
+type Listed = Rc<RefCell<Option<Box<dyn FnOnce(bool)>>>>;
+
 /// Compiles the block-all rule list and adds it to the web view's content controller. `then` runs once, on the main
 /// thread, with whether the list is in place.
 fn block_all(webview: &WebView, then: impl FnOnce(bool) + 'static) {
-    let slot: Rc<RefCell<Option<Box<dyn FnOnce(bool)>>>> =
-        Rc::new(RefCell::new(Some(Box::new(then))));
+    let slot: Listed = Rc::new(RefCell::new(Some(Box::new(then))));
     let Some(class) = objc2::runtime::AnyClass::get(c"WKContentRuleListStore") else {
         if let Some(then) = slot.borrow_mut().take() {
             then(false);
