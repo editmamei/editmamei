@@ -65,6 +65,7 @@ import {
   type EditorRegistrationDecision,
 } from '../backends/detect-editors.js';
 import { createDiagnosticsTools } from '../tools/diagnostics-tools.js';
+import { createFolderTools } from '../tools/folder-tools.js';
 import { RELIGHT_TOOL_NAME } from '../tools/relight-tools.js';
 import type { EditmameiModule } from '../kernel/host-api.js';
 
@@ -918,6 +919,8 @@ export class EditmameiServer {
         this.snippetClient
       ).filter((def) => def.tool.name === 'ps_report_problem');
       this.toolRegistry.registerAll(diagnosticsDefs);
+      // list_folder rides in via ceFactories too, and touches no editor.
+      this.toolRegistry.registerAll(createFolderTools());
     }
 
     this.logger.info(`Registered ${this.toolRegistry.count()} tools (edition: ${EDITION})`);

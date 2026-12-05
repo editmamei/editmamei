@@ -168,6 +168,8 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   ps_list_capabilities: 'core',
   // anonymized diagnostic-bundle writer for bug reports (meta tool)
   ps_report_problem: 'core',
+  // what is inside one folder (editor-neutral, read-only)
+  list_folder: 'core',
 
   // inspect (read-only state + previews — never gates)
   ps_inspect: 'inspect',

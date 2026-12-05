@@ -46,6 +46,7 @@ The Community edition covers the core editing surface most photographers need da
 - **Vector shapes and pen paths:** `ps_shape` (rectangle, ellipse, line), `ps_path` (editable paths, path-to-selection and back), and `ps_vector_mask`
 - **Channel compositing:** `ps_apply_image` and `ps_calculations` for luminosity blends and channel-math masks, plus save / load / duplicate / delete of selection channels
 - **Canvas and guides:** rotate and flip the canvas, add guides and guide layouts, and skew / free-transform layers
+- **Folders of material:** `list_folder` lists what is in one folder (names, kinds, sizes; never file contents), so you can point your assistant at a folder of logos, photos or fonts instead of naming each file
 - **One-step diagnostics:** `ps_report_problem` writes an anonymized, content-free bug-report bundle to your Downloads
 - **Camera Raw and raw files:** `ps_apply_camera_raw` (Camera Raw as a re-editable Smart Filter) and `ps_develop_raw` (a raw file developed through Camera Raw before it opens), described below
 

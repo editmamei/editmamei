@@ -62,6 +62,8 @@ export const TOOL_TIERS: Record<string, Tier> = {
   // Downloads for bug reports. Ships in both editions so users on the .mcpb
   // can self-serve a report.
   ps_report_problem: 'community',
+  // editor-neutral, read-only folder listing (host-level; registers with either editor)
+  list_folder: 'community',
 
   // action-tools
   ps_list_actions: 'pro',
