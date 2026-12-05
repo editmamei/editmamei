@@ -33,7 +33,7 @@
       fromDeb = forAll (
         pkgs: deb: version:
         pkgs.callPackage ./package.nix {
-          src = deb;
+          debFile = deb;
           inherit version;
         }
       );

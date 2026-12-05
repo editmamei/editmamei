@@ -23,7 +23,7 @@
   xdg-utils,
   xorg,
   # Built from a local .deb instead of the published one (CI builds the package it just made).
-  src ? null,
+  debFile ? null,
   sources ? lib.importJSON ./sources.json,
   version ? sources.version,
 }:
@@ -38,8 +38,8 @@ let
       or (throw "Editmamei Desktop is built for x86_64-linux and aarch64-linux only");
 
   deb =
-    if src != null then
-      src
+    if debFile != null then
+      debFile
     else
       fetchurl {
         url = "https://downloads.editmamei.com/desktop/${version}/Editmamei-Desktop_${version}_${arch}.deb";
