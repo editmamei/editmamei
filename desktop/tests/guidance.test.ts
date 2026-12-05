@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ClientReport } from '../src/lib/cli';
 import { describeCall, baseName } from '../src/lib/chat/describe';
 import {
+  activationSentence,
   editorConnected,
   engineErrorSentence,
   formatDate,
@@ -52,6 +53,20 @@ describe('engineErrorSentence', () => {
   });
   it('has a sentence for no text at all', () => {
     expect(engineErrorSentence('')).toContain('Restart engine');
+  });
+});
+
+describe('activationSentence (F02)', () => {
+  it("keeps the engine's sentence and drops its log lines", () => {
+    const out =
+      "Activation failed: That isn't an Editmamei license key. Keys look like EDIT-XXXX; copy yours again.\n" +
+      '[2026-12-05T12:28:02.438Z] [ERROR] [CLI] activate failed: invalid_license\n';
+    expect(activationSentence(out)).toBe("That isn't an Editmamei license key. Keys look like EDIT-XXXX; copy yours again.");
+  });
+  it('is null when only log lines or nothing came back', () => {
+    expect(activationSentence('[2026-12-05T12:28:02.438Z] [ERROR] [CLI] activate failed: x\r\n')).toBeNull();
+    expect(activationSentence('')).toBeNull();
+    expect(activationSentence('Activation failed:')).toBeNull();
   });
 });
 

@@ -147,6 +147,20 @@ export function proUnlocked(has: (tool: string) => boolean): string {
   return 'No Pro tools showed up yet. Click Restart engine on the Home screen, or try again in a minute.';
 }
 
+/**
+ * The engine's own plain sentence from a failed `activate` (its first line, without the "Activation failed:" lead-in),
+ * leaving out its log lines ("[2026-12-05T12:28:02Z] [ERROR] ..."). Null when there is no such sentence.
+ */
+export function activationSentence(output: string): string | null {
+  const line = output
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l !== '' && !/^\[\d{4}-\d\d-\d\dT[^\]]*\]/.test(l));
+  if (!line) return null;
+  const s = line.replace(/^activation failed:\s*/i, '').trim();
+  return s === '' ? null : s;
+}
+
 /** The license check's reason code as a sentence. */
 export function licenseReasonSentence(reason: string | undefined): string {
   switch (reason) {

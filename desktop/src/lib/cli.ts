@@ -88,8 +88,8 @@ export const deactivateLicense = () => invoke<CliOutput>('deactivate');
 
 export const entryLabels: Record<EntryState, string> = {
   none: 'Not set up',
-  npx: 'Set up directly, updates separately',
-  'node-path': 'Set up directly, updates separately',
+  npx: 'Set up on its own; this app does not update it',
+  'node-path': 'Set up on its own; this app does not update it',
   'desktop-launcher': 'Using Editmamei Desktop',
   other: 'Set up by hand'
 };
