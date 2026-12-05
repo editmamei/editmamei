@@ -7,7 +7,7 @@ const colon = (label) => {
 
 /** The first image file named `<id>-<side>.<png|jpg|jpeg|webp>` among `files`, or undefined. */
 export function pictureFor(files, id, side) {
-  return files.find((f) => new RegExp(`^${id.replace(/[^a-z0-9_-]/gi, '')}-${side}\.(png|jpe?g|webp)$`, 'i').test(f));
+  return files.find((f) => new RegExp(`^${id.replace(/[^a-z0-9_-]/gi, '')}-${side.replace(/[^a-z]/gi, '')}\\.(png|jpe?g|webp)$`, 'i').test(f));
 }
 
 /**

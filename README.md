@@ -110,7 +110,7 @@ Then restart your AI app and ask it: _"Is Photoshop connected?"_ In the ChatGPT 
 
 **Editmamei Desktop (beta)**
 
-On a computer that doesn't have Editmamei yet, `npx -y editmamei install` in a terminal first offers Editmamei Desktop: an app that sets Editmamei up for your AI apps, keeps it updated, and has a chat of its own that works with the AI provider you choose. Press Enter to install it, or pick Engine only. It runs on Windows, macOS, and Ubuntu, Debian or Fedora Linux. `--desktop` installs it straight away and `--engine-only` skips it. Every download is checked against Editmamei's signing key before anything runs.
+`npx -y editmamei install` in a terminal first offers Editmamei Desktop: an app that sets Editmamei up for your AI apps, keeps it updated, and has a chat of its own that works with the AI provider you choose. On a computer that doesn't have Editmamei yet, Enter installs it; where Editmamei is already set up, Enter keeps the engine. It runs on Windows (x64), macOS, and Ubuntu, Debian or Fedora Linux. `--desktop` installs it straight away and `--engine-only` skips it. Every download is checked against Editmamei's signing key before anything runs.
 
 **Other MCP apps**
 

@@ -91,6 +91,7 @@ describe('the catalog script', () => {
   it('finds pictures by id and side only', () => {
     expect(pictureFor(['a-before.PNG', 'ab-before.png'], 'a', 'before')).toBe('a-before.PNG');
     expect(pictureFor(['a-before.gif'], 'a', 'before')).toBeUndefined();
+    expect(pictureFor(['a-beforexpng'], 'a', 'before')).toBeUndefined();
   });
 });
 

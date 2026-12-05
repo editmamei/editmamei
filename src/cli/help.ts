@@ -52,9 +52,11 @@ Install options:
                              then opens its setup screen) instead of registering the engine.
   --engine-only              Register the engine only; skip the Desktop question.
                              With neither flag, a terminal asks once and remembers the answer.
+  --yes, -y                  Confirm --desktop where no terminal can ask (scripts, AI agents).
 
   --entry-command <path>     Register this absolute path as the engine command instead of
                              "npx -y editmamei" (what Editmamei Desktop uses).
+  --entry-client-arg         With --entry-command, add each app's name to its entry's arguments.
   --clients <list>           Limit the run to these clients: claude-desktop, claude-code,
                              cursor, codex (comma-separated).
 

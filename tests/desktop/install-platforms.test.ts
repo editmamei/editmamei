@@ -101,7 +101,7 @@ describe('where Desktop lives on macOS and Linux', () => {
 });
 
 describe('the Linux package name', () => {
-  it('is the name dpkg and rpm record for both builds (read from the 0.11.17 .deb control and .rpm header)', () => {
+  it('is the name dpkg and rpm record for both builds (the .deb control and .rpm header)', () => {
     expect(LINUX_PACKAGE_NAME).toBe('editmamei-desktop');
   });
 });

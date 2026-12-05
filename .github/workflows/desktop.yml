@@ -1,7 +1,8 @@
 # Editmamei Desktop: the app's checks, and unsigned installers for macOS (Apple Silicon and Intel), Windows and Linux
 # (x64 and arm64, as .deb and .rpm).
 #
-# Runs only for pushes to the `feat/desktop-app` and `feat/desktop-compose-beta` branches (and by hand). Nothing here publishes anything: the installers
+# The checks (app, render helper, panel isolation) run on pull requests to `dev`, on pushes to `dev` and to `feat/desktop-*`
+# branches, and by hand. The installers and the Nix jobs run only for `feat/desktop-*` pushes and by hand. Nothing here publishes anything: the installers
 # are workflow artifacts that expire after 14 days, and no secrets are used. Tauri's own updater artifacts are turned off
 # for these builds (`tauri.ci.conf.json`) because they need a signing key; the macOS jobs pack the app into the archive
 # the updater installs, and the update files are signed later, locally (`desktop/scripts/update-feed.mjs`). The macOS app
@@ -16,7 +17,16 @@ name: Desktop
 
 on:
   push:
-    branches: [feat/desktop-app, feat/desktop-compose-beta]
+    branches: [dev, 'feat/desktop-*']
+    paths:
+      - 'desktop/**'
+      - 'src/**'
+      - 'go-core/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    branches: [dev]
     paths:
       - 'desktop/**'
       - 'src/**'
@@ -313,7 +323,7 @@ jobs:
 
   build:
     name: build (${{ matrix.name }})
-    if: inputs.only != 'render-helper' && inputs.only != 'nix'
+    if: inputs.only != 'render-helper' && inputs.only != 'nix' && github.event_name != 'pull_request' && github.ref != 'refs/heads/dev'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
