@@ -7,6 +7,7 @@
   import CopyLine from '../lib/chat/CopyLine.svelte';
   import ChatHistory from '../lib/chat/ChatHistory.svelte';
   import { toolTitle } from '../lib/chat/describe';
+  import { modelLabel } from '../lib/chat/models';
   import { historyPrefs } from '../lib/chat/history.svelte';
   import { aiSettings, saveAiSettings } from '../lib/chat/settings.svelte';
   import { engine } from '../lib/engine.svelte';
@@ -248,7 +249,7 @@
         {#each chat.entries as e (e.value)}
           {#if e.models.length}
             <optgroup label={e.name}>
-              {#each chat.choices.filter((c) => c.provider === e.value) as c (c.value)}<option value={c.value}>{c.model}</option>{/each}
+              {#each chat.choices.filter((c) => c.provider === e.value) as c (c.value)}<option value={c.value} title={c.model}>{modelLabel(c.model)}</option>{/each}
             </optgroup>
           {/if}
         {/each}

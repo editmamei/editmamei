@@ -175,6 +175,46 @@ export function infoChips(info: ModelInfo): string[] {
   return out;
 }
 
+/** Names a model id can't spell out on its own. */
+const KNOWN_LABELS: Record<string, string> = { 'editmamei-ai': 'Editmamei AI' };
+/** Words written in capitals in a model's name. */
+const CAPITALS = new Set(['ai', 'gpt', 'vl', 'oss', 'llm', 'moe', 'hd', 'xl']);
+
+/**
+ * A model's name for people: the name the provider's list gave, else one read from the id ("qwen3-vl:4b-instruct" is
+ * "Qwen3 VL 4B Instruct", "claude-sonnet-5-5" is "Claude Sonnet 5.5"). The id itself stays the secondary text.
+ */
+export function modelLabel(id: string, listed?: string): string {
+  const name = listed?.trim();
+  if (name && name !== id) return name;
+  const known = KNOWN_LABELS[id.trim().toLowerCase()];
+  if (known) return known;
+  let base = id.trim();
+  base = base.slice(base.lastIndexOf('/') + 1);
+  const colon = base.indexOf(':');
+  const tag = colon >= 0 ? base.slice(colon + 1) : '';
+  if (colon >= 0) base = base.slice(0, colon);
+  const split = (s: string) => s.split(/[-_\s]+/).filter(Boolean);
+  const raw = [...split(base), ...(tag === 'latest' ? [] : split(tag))];
+  const words: string[] = [];
+  for (const w of raw) {
+    const prev = words[words.length - 1];
+    // "5-5" in "claude-sonnet-5-5" is version 5.5.
+    if (/^\d$/.test(w) && prev && /^\d$/.test(prev)) words[words.length - 1] = `${prev}.${w}`;
+    else words.push(w);
+  }
+  const out = words.map((w) => {
+    const lower = w.toLowerCase();
+    if (CAPITALS.has(lower)) return lower.toUpperCase();
+    if (/^[a-z]?\d+(\.\d+)?[bkm]$/i.test(w)) return w.toUpperCase(); // sizes: 4b, e4b, 70b
+    if (/^o\d/.test(w)) return w; // OpenAI writes o3, o4-mini in lower case
+    return w.charAt(0).toUpperCase() + w.slice(1);
+  });
+  // GPT is written joined to what follows: GPT-5.2, GPT-OSS.
+  if (out[0] === 'GPT' && out.length > 1) out.splice(0, 2, `GPT-${out[1]}`);
+  return out.join(' ') || id;
+}
+
 /** Switched-on models with what a fresh model list reported; the person's own settings stay. */
 export function withReported(
   chosen: ProviderModel[],

@@ -2,8 +2,10 @@
   // Adds or edits one OpenAI-compatible provider: a name, an address and one key, then the models to switch on from
   // its list. The key goes straight to the keychain through Rust and is never shown again: a saved key shows as
   // "Key saved" with Replace and Remove. Each switched-on model keeps what the list reported, and the person's own
-  // settings (context, tools, images, API, effort) win over it.
-  import { untrack } from 'svelte';
+  // settings (context, tools, images, API, effort) win over it. Save needs a key (unless the address is this
+  // computer) and at least one model, and closes the form. A new provider stored only to show its models or test one
+  // is removed again by Cancel, Escape or leaving the page.
+  import { onDestroy, untrack } from 'svelte';
   import { errorText } from '../errors';
   import { chat } from './chat.svelte';
   import { aiSettings, saveAiSettings } from './settings.svelte';
@@ -12,9 +14,11 @@
     PROVIDER_PRESETS,
     REASONING_SETTINGS,
     isEditmameiAiBase,
+    isLocalBase,
     providerKeyClear,
     providerKeySet,
     providerModels,
+    providerRemove,
     providerSave,
     tauriOpenAIIO,
     testConnection,
@@ -24,18 +28,25 @@
     type SavedProvider
   } from './openai';
   import { keychainName } from '../guidance';
-  import { effectiveInfo, infoChips, newProviderModel, withReported } from './models';
+  import { effectiveInfo, infoChips, modelLabel, newProviderModel, withReported } from './models';
+  import { canListModels, destinationNote, saveBlocker } from './providerForm';
   import ModelChecklist from './ModelChecklist.svelte';
 
   let {
     initial,
+    suggested = [],
     onclose,
-    onsaved
+    onsaved,
+    onpending
   }: {
     initial: { id?: string; name: string; base_url: string; models: ProviderModel[] };
+    /** Models to offer before the provider's own list is shown (none of them ticked). */
+    suggested?: ModelListing[];
     onclose: () => void;
-    /** Called once the provider is saved (and again on each later save). */
+    /** Called when Save stores the provider. */
     onsaved?: (p: SavedProvider) => void;
+    /** A new provider stored before Save (to list its models or test one), or null once saved or removed again. */
+    onpending?: (id: string | null) => void;
   } = $props();
 
   let id = $state(untrack(() => initial.id));
@@ -45,7 +56,7 @@
   let chosen = $state<ProviderModel[]>(untrack(() => $state.snapshot(initial.models) as ProviderModel[]));
   let keyInput = $state('');
   let replacing = $state(false);
-  let listings = $state<ModelListing[]>([]);
+  let listings = $state<ModelListing[]>(untrack(() => [...suggested]));
   /** The switched-on model whose settings are open, or null. */
   let open = $state<string | null>(null);
   let note = $state('');
@@ -54,9 +65,23 @@
   /** A known service's address is tucked under a disclosure; a blank or custom one is shown. */
   const knownAddress = untrack(() => PROVIDER_PRESETS.some((p) => p.baseUrl === initial.base_url));
 
+  /** The address as last stored, so showing the models first stores a changed one. */
+  let storedUrl = untrack(() => initial.base_url);
+  /** This form stored a new provider before Save: Cancel removes it again. */
+  let provisional = false;
+
   const editmameiAi = $derived(isEditmameiAiBase(baseUrl));
   const keySaved = $derived(!!id && !!chat.providerKeys[id]);
   const showKeyField = $derived(!keySaved || replacing);
+  const check = $derived({
+    name,
+    baseUrl,
+    keyRequired: !isLocalBase(baseUrl),
+    keyTyped: !!keyInput.trim(),
+    keySaved
+  });
+  const blocker = $derived(saveBlocker({ ...check, models: chosen.length }));
+  const canList = $derived(canListModels(check));
 
   async function loadModels(pid: string) {
     try {
@@ -96,7 +121,9 @@
   const flagInput = (m: ProviderModel, key: 'tools' | 'images' | 'reasoning', v: string) =>
     setOwn(m, key, v === '' ? undefined : v === 'yes');
 
-  /** Saves the form; true when it went through. */
+  let stored: SavedProvider | null = null;
+
+  /** Stores the form as it is; true when it went through. */
   async function store(): Promise<boolean> {
     try {
       // The one-model fields keep the first model, so an older version of the app still finds a model to use.
@@ -111,15 +138,20 @@
         reasoning: first?.effort ?? 'default',
         models: $state.snapshot(chosen) as ProviderModel[]
       });
+      if (!id) {
+        provisional = true;
+        onpending?.(p.id);
+      }
       id = p.id;
       baseUrl = p.base_url;
+      storedUrl = p.base_url;
       if (keyInput.trim()) {
         await providerKeySet(p.id, keyInput);
         keyInput = ''; // the key is not kept in the page once it is stored
         replacing = false;
       }
       await chat.refresh();
-      onsaved?.(p);
+      stored = p;
       return true;
     } catch (e) {
       error = errorText(e);
@@ -127,15 +159,39 @@
     }
   }
 
+  /** Save: stores the provider and closes the form. */
   async function save() {
+    if (blocker) return;
     busy = true;
     error = '';
     note = '';
     if (await store()) {
-      note = 'Saved.';
-      if (id) await loadModels(id);
+      provisional = false;
+      onpending?.(null);
+      if (stored) onsaved?.(stored);
+      busy = false;
+      onclose();
+      return;
     }
     busy = false;
+  }
+
+  /** Cancel (or Escape): closes the form; a provider stored only to list its models or test one is removed again. */
+  export async function cancel() {
+    if (busy) return;
+    if (provisional && id) {
+      busy = true;
+      try {
+        await providerRemove(id);
+      } catch {
+        // already gone
+      }
+      await chat.refresh();
+      busy = false;
+    }
+    provisional = false;
+    onpending?.(null);
+    onclose();
   }
 
   /** Saves, then sends one small request with a tool to one model; on Automatic, keeps the API that answered. */
@@ -176,18 +232,31 @@
     busy = false;
   }
 
-  async function reload() {
-    if (!id) return;
+  // Leaving the page with the form open is a Cancel: a provider stored only to list its models goes again.
+  onDestroy(() => {
+    if (provisional && id) void providerRemove(id).catch(() => {}).then(() => chat.refresh());
+  });
+
+  /** Shows the models the provider offers. A new provider, a first key or a changed address is stored first. */
+  async function listModels() {
+    if (!canList) return;
     busy = true;
     error = '';
-    await loadModels(id);
+    note = '';
+    if (!id || (keyInput.trim() && !keySaved) || baseUrl !== storedUrl) {
+      if (!(await store())) {
+        busy = false;
+        return;
+      }
+    }
+    if (id) await loadModels(id);
     busy = false;
   }
 
   const field = 'mt-1 w-full rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm font-normal';
 </script>
 
-<div class="mt-3 rounded-lg border border-prompt-border bg-cream p-4" data-testid="provider-editor">
+<div class="mt-3" data-testid="provider-editor">
   <div class="grid gap-3 sm:grid-cols-2">
     <label class="text-xs font-semibold">
       Name
@@ -230,7 +299,7 @@
         {#if editmameiAi}
           Stored in a file in this app's settings folder. This app never shows it again.
         {:else}
-          Stored in {keychainName()}. This app never shows it again. A provider on this computer may not need one.
+          Stored in {keychainName()}. This app never shows it again.{isLocalBase(baseUrl) ? ' A provider on this computer may not need one.' : ''}
         {/if}
       </span>
     {/if}
@@ -239,8 +308,8 @@
   <div class="mt-3 text-xs font-semibold">
     <div class="flex flex-wrap items-center gap-2">
       <span>Models</span>
-      <button type="button" onclick={reload} disabled={busy || !id} data-testid="provider-load-models" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-40">Find models</button>
-      {#if !id}<span class="font-normal text-brand-light">Save first, then find the models this provider offers.</span>{/if}
+      <button type="button" onclick={listModels} disabled={busy || !canList} data-testid="provider-load-models" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-40">Show available models</button>
+      {#if !canList}<span class="font-normal text-brand-light" data-testid="provider-list-hint">{check.keyRequired && !check.keyTyped && !check.keySaved ? 'Paste your API key, then show the models it offers.' : 'Enter the name and address, then show the models it offers.'}</span>{/if}
     </div>
     <ModelChecklist
       testid="provider-models"
@@ -256,9 +325,13 @@
       <ul class="mt-1 space-y-1">
         {#each chosen as m (m.id)}
           {@const info = effectiveInfo(m)}
+          {@const label = modelLabel(m.id, listings.find((l) => l.id === m.id)?.name)}
           <li class="rounded-lg border border-prompt-border bg-white px-3 py-2" data-testid="provider-chosen-model">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="min-w-0 flex-1 truncate text-sm font-semibold">{m.id}</span>
+              <span class="min-w-0 flex-1 truncate">
+                <span class="block truncate text-sm font-semibold">{label}</span>
+                {#if label !== m.id}<span class="block truncate font-mono text-[11px] text-brand-light">{m.id}</span>{/if}
+              </span>
               <span class="flex flex-wrap gap-1">
                 {#each infoChips(info) as c (c)}<span class="rounded bg-cream px-1.5 text-[11px] text-brand-light">{c}</span>{/each}
               </span>
@@ -270,7 +343,7 @@
             {#if open === m.id}
               <div class="mt-2 grid gap-2 sm:grid-cols-2" data-testid="provider-model-panel">
                 <label class="font-semibold">
-                  Context window (tokens)
+                  Conversation memory (tokens)
                   <input type="number" min="1" value={tokensValue(m.own.context_window)} placeholder={m.reported.context_window ? `${m.reported.context_window} (reported)` : 'Not reported'} oninput={(e) => tokensInput(m, 'context_window', e.currentTarget.value)} data-testid="provider-model-context" class={field} />
                 </label>
                 <label class="font-semibold">
@@ -304,7 +377,7 @@
               </div>
               <p class="mt-2 text-brand-light">
                 Blank uses what the provider's list said. "Sees photos" off keeps photos out of the conversation for a
-                text-only model. The context window sets the chat's memory meter; the longest reply is for your
+                text-only model. Conversation memory sets the chat's memory meter; the longest reply is for your
                 reference.{#if !editmameiAi}
                   Automatic uses Chat Completions and moves to Responses when the provider asks for it; Test shows what works.{/if}
               </p>
@@ -312,31 +385,32 @@
           </li>
         {/each}
       </ul>
-      <p class="mt-1 text-brand-light">Save keeps the models and their settings.</p>
     </div>
   {/if}
   {#if editmameiAi}
-    <label class="mt-3 flex items-center gap-2 text-xs font-semibold">
-      <input type="checkbox" bind:checked={aiSettings.editmameiAiLightTools} onchange={() => saveAiSettings()} data-testid="provider-light-tools" />
-      Use the shorter tool list
+    <label class="mt-3 flex items-start gap-2 text-xs font-semibold">
+      <input type="checkbox" bind:checked={aiSettings.editmameiAiLightTools} onchange={() => saveAiSettings()} data-testid="provider-light-tools" class="mt-0.5" />
+      <span>
+        Shorter tool instructions
+        <span class="block font-normal text-brand-light">Leaves more of the conversation memory for your chat, and answers sooner.</span>
+      </span>
     </label>
   {/if}
-  <p class="mt-2 text-xs text-terracotta-ink">
-    Your conversation, and the images the tools return, go from this computer to the address above.
-  </p>
+  <p class="mt-3 text-xs text-brand-light" data-testid="provider-destination">{destinationNote(baseUrl)}</p>
 
   <div class="mt-3 flex flex-wrap items-center gap-3">
     <button
       type="button"
       onclick={save}
-      disabled={busy || !name.trim() || !baseUrl.trim()}
+      disabled={busy || !!blocker}
       data-testid="provider-save"
       class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-40">Save</button
     >
-    <button type="button" onclick={onclose} data-testid="provider-close" class="rounded-lg border border-prompt-border bg-white px-4 py-2 text-sm font-semibold hover:bg-sage">{id ? 'Done' : 'Cancel'}</button>
-    <span class="text-xs" data-testid="provider-status">
-      {#if note}<span class="text-brand-light">{note}</span>{/if}
-      {#if error}<span class="text-terracotta-ink"> {error}</span>{/if}
+    <button type="button" onclick={() => void cancel()} disabled={busy} data-testid="provider-close" class="rounded-lg border border-prompt-border bg-white px-4 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-40">Cancel</button>
+    <span class="text-xs" data-testid="provider-status" role="status">
+      {#if error}<span class="text-terracotta-ink">{error}</span>
+      {:else if note}<span class="text-brand-light">{note}</span>
+      {:else if blocker}<span class="text-brand-light" data-testid="provider-save-blocker">{blocker}</span>{/if}
     </span>
   </div>
 </div>
