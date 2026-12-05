@@ -25,7 +25,12 @@
           "gstreamer1.0-plugins-ugly | gstreamer1.0-plugins-bad",
           "gnome-keyring",
           "xvfb"
-        ]
+        ],
+        "files": {
+          "/usr/share/editmamei-desktop/apparmor/editmamei-render": "linux/apparmor-editmamei-render"
+        },
+        "postInstallScript": "linux/deb-postinst.sh",
+        "postRemoveScript": "linux/deb-postrm.sh"
       },
       "rpm": {
         "depends": [

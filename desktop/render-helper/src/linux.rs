@@ -61,6 +61,9 @@ pub fn ensure_display() {
     std::env::set_var("GDK_DPI_SCALE", "1");
     std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+    // The web process runs in WebKit's sandbox. This API version leaves it off by default, and it can only be turned on
+    // before a context starts its first process, which wry does inside `build`; WebKit reads this when a context is made.
+    std::env::set_var("WEBKIT_FORCE_SANDBOX", "1");
     let has = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
     if has("DISPLAY") || has("WAYLAND_DISPLAY") {
         return;
@@ -391,6 +394,29 @@ fn profile_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Whether WebKit's sandbox (bubblewrap) can start here, checked once by running it the way WebKit does: a
+/// non-setuid `bwrap` needs an unprivileged user namespace. Where it cannot start, WebKit would abort the whole helper
+/// when the page's process launches, so the page is refused first with a message that says why.
+fn sandbox_ready() -> Result<(), String> {
+    static READY: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    READY
+        .get_or_init(|| {
+            let out = std::process::Command::new("bwrap")
+                .args(["--ro-bind", "/", "/", "--dev", "/dev", "true"])
+                .stdin(std::process::Stdio::null())
+                .output();
+            let why = match out {
+                Ok(o) if o.status.success() => return Ok(()),
+                Ok(o) => first_line(String::from_utf8_lossy(&o.stderr).trim()),
+                Err(e) => format!("bwrap could not be run: {e}"),
+            };
+            Err(format!(
+                "WebKit's page sandbox cannot start on this system ({why}). On Ubuntu 24.04 or later, reinstall Editmamei Desktop so its AppArmor profile is loaded; in a container, run it in a VM or on the desktop instead"
+            ))
+        })
+        .clone()
+}
+
 /// Turns off what reaches outside the request path or the page (WebRTC, media capture, DNS prefetch, GPU paths) and
 /// points the network process at a proxy that answers nothing. True when the proxy took.
 fn harden(view: &webkit2gtk::WebView) -> bool {
@@ -422,6 +448,7 @@ pub fn open(
     loaded: Loaded,
 ) -> Result<Box<dyn Session>, String> {
     let started = std::time::Instant::now();
+    sandbox_ready()?;
     let origin = content.lock().unwrap().origin.clone();
     let (pw, ph) = pixels(o.width, o.height, o.scale);
 
@@ -478,8 +505,8 @@ pub fn open(
     let proxied = harden(&view);
     // Page zoom keeps the CSS viewport at the page's own size while the view holds width x scale pixels.
     view.set_zoom_level(o.scale);
-    if let Some(ctx) = view.context() {
-        ctx.set_sandbox_enabled(true);
+    if !view.context().is_some_and(|c| c.is_sandbox_enabled()) {
+        return Err("WebKit's page sandbox is not on, so the page was not opened".into());
     }
     let dead = loaded.clone();
     view.connect_web_process_terminated(move |_, reason| {
