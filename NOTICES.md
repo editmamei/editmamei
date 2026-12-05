@@ -104,6 +104,16 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ---
 
+## Editmamei Desktop: every package the app is built from
+
+The full list of the Rust crates and JavaScript packages in Editmamei Desktop and its render
+helper, with each one's license text, is in
+[`desktop/THIRD-PARTY-NOTICES.md`](desktop/THIRD-PARTY-NOTICES.md), generated from the lockfiles by
+`desktop/scripts/third-party-notices.mjs`. The same file is published beside the installers at
+https://downloads.editmamei.com/desktop/THIRD-PARTY-NOTICES.md.
+
+---
+
 ## Editmamei Desktop: libraries in the app window
 
 The Desktop app's window is built into one bundle, which keeps no license
