@@ -15,15 +15,24 @@
  * registered at the same scope. We check via `list` first and skip the
  * add when the entry already matches; otherwise we `remove` then `add`
  * so the new shape lands cleanly.
+ *
+ * An entry with env values is written into `~/.claude.json` directly instead: `claude mcp add -e KEY=VALUE` would put
+ * the values (a license key, when Desktop restores an earlier entry) in a command line other local users can read.
  */
 
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Logger } from '../../utils/logger.js';
 import { resolveExecutable, runCapture } from './shell.js';
 import type { McpServerEntry } from './types.js';
-import type { ClientOptions, InstallResult, StatusResult, UninstallResult } from './types.js';
+import type {
+  ClientOptions,
+  InstallClientOptions,
+  InstallResult,
+  StatusResult,
+  UninstallResult,
+} from './types.js';
 import { SERVER_NAME } from './json-config.js';
 
 export const CLIENT_NAME = 'Claude Code';
@@ -32,26 +41,61 @@ export const CLAUDE_BIN = 'claude';
 
 const logger = new Logger('ClaudeCodeAdapter');
 
-/** Compose the `claude mcp add` args for a given MCP entry. */
+/** Compose the `claude mcp add` args for an entry without env values (those go into the file, see the header). */
 function addArgs(entry: McpServerEntry): string[] {
-  // Env vars get one `-e KEY=VALUE` flag per pair, placed before the
-  // server name in `claude mcp add`. Values are passed as-is; the CLI
-  // does its own escaping.
-  const envFlags: string[] = [];
-  for (const [k, v] of Object.entries(entry.env ?? {})) {
-    envFlags.push('-e', `${k}=${v}`);
+  return ['mcp', 'add', '--scope', SCOPE, SERVER_NAME, '--', entry.command, ...(entry.args ?? [])];
+}
+
+function sameEntry(a: McpServerEntry, b: McpServerEntry): boolean {
+  const env = (e: McpServerEntry) => JSON.stringify(Object.entries(e.env ?? {}).sort());
+  return (
+    a.command === b.command &&
+    JSON.stringify(a.args ?? []) === JSON.stringify(b.args ?? []) &&
+    env(a) === env(b)
+  );
+}
+
+/**
+ * Writes the user-scope entry into `~/.claude.json` itself, readable only by this user, through a temporary file beside
+ * the real one (a symlinked config is followed). A file that isn't a JSON object is left alone and throws.
+ */
+export async function writeClaudeCodeEntry(
+  entry: McpServerEntry,
+  configPath: string = join(homedir(), '.claude.json')
+): Promise<'created' | 'updated' | 'unchanged'> {
+  const target = await realpath(configPath).catch(() => configPath);
+  let config: Record<string, unknown> = {};
+  let raw: string | null = null;
+  try {
+    raw = await readFile(target, 'utf8');
+  } catch (err) {
+    if ((err as { code?: string }).code !== 'ENOENT') throw err;
   }
-  return [
-    'mcp',
-    'add',
-    '--scope',
-    SCOPE,
-    ...envFlags,
-    SERVER_NAME,
-    '--',
-    entry.command,
-    ...(entry.args ?? []),
-  ];
+  if (raw !== null) {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(`${target} is not a JSON object`);
+    }
+    config = parsed as Record<string, unknown>;
+  }
+  const current = claudeJsonEntry(config);
+  if (current && sameEntry(current, entry)) return 'unchanged';
+  const existing = config.mcpServers;
+  const servers =
+    existing && typeof existing === 'object' && !Array.isArray(existing)
+      ? (existing as Record<string, unknown>)
+      : {};
+  servers[SERVER_NAME] = {
+    type: 'stdio',
+    command: entry.command,
+    args: entry.args ?? [],
+    env: entry.env ?? {},
+  };
+  config.mcpServers = servers;
+  const tmp = `${target}.editmamei.${process.pid}.tmp`;
+  await writeFile(tmp, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
+  await rename(tmp, target);
+  return current ? 'updated' : 'created';
 }
 
 function removeArgs(): string[] {
@@ -109,7 +153,7 @@ export function parseGetForEntry(stdout: string): string | null {
 
 export async function installClaudeCode(
   entry: McpServerEntry,
-  _opts: ClientOptions = {}
+  opts: InstallClientOptions = {}
 ): Promise<InstallResult> {
   const claude = await resolveExecutable(CLAUDE_BIN);
   if (claude === null) {
@@ -120,6 +164,21 @@ export async function installClaudeCode(
         'claude binary not on PATH. Install Claude Code from https://claude.ai/code, or wire ' +
         'Editmamei in by hand — see the Manual configuration section in the install docs.',
     };
+  }
+
+  if (Object.keys(entry.env ?? {}).length > 0) {
+    try {
+      const status = await writeClaudeCodeEntry(entry, opts.configPath);
+      logger.info(`Editmamei registered in Claude Code (~/.claude.json, ${status})`);
+      return { client: CLIENT_NAME, status };
+    } catch (err) {
+      return {
+        client: CLIENT_NAME,
+        status: 'failed',
+        error: err instanceof Error ? err.message : String(err),
+        detail: 'Could not write the Editmamei entry into ~/.claude.json.',
+      };
+    }
   }
 
   const desired = `${entry.command} ${(entry.args ?? []).join(' ')}`.trim();
