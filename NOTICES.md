@@ -138,6 +138,35 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ---
 
+## Editmamei Desktop: bundled runtime and fonts
+
+### Node.js runtime
+
+The app carries a pinned Node.js release (downloaded from nodejs.org at build
+time and checked against its published SHA-256 list) to run the engine, so it
+does not depend on a Node.js install. Node.js is released under the MIT
+license; the license file published with each release, which also lists the
+licenses of the components built into the binary, is
+<https://github.com/nodejs/node/blob/main/LICENSE>.
+
+### Fonts
+
+The fonts that compose pages may use are bundled into the app, so they are never
+downloaded on the user's machine. They come from the `google/fonts` repository
+at the commit pinned in `desktop/fonts.lock`, and each family ships with its own
+license file beside the font files.
+
+- SIL Open Font License 1.1: Anton, Archivo Black, Bangers, Barlow Condensed,
+  Bebas Neue, Bowlby One, Caveat, DM Sans, DM Serif Display, Fredoka, Inter,
+  Lobster, Montserrat, Oswald, Pacifico, Playfair Display, Poppins, Press
+  Start 2P, Righteous, Rubik, Shadows Into Light, Space Grotesk.
+- Apache License 2.0: Luckiest Guy, Permanent Marker, Roboto Slab.
+
+The app's render helper draws pages with the operating system's own webview, so
+no browser is bundled.
+
+---
+
 ## Bundled Machine-Learning Models
 
 The local-vision ONNX model weights are also bundled in Editmamei's tarball
