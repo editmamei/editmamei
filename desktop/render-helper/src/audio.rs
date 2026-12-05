@@ -163,12 +163,16 @@ pub fn read_track(file: &mut File) -> Result<Vec<u8>, String> {
         return Err(bad());
     }
     let mut all = Vec::with_capacity(len as usize);
-    file.read_to_end(&mut all).map_err(|_| bad())?;
-    let data = all.len() as u32 - 44;
-    if all.len() as u64 != len
-        || all[..44] != header(TRACK_RATE, TRACK_CHANNELS, data)
-        || !data.is_multiple_of(4)
-    {
+    // Never more than the size checked above, even if the file grows meanwhile.
+    (&mut *file)
+        .take(len)
+        .read_to_end(&mut all)
+        .map_err(|_| bad())?;
+    if all.len() as u64 != len {
+        return Err(bad());
+    }
+    let data = (all.len() - 44) as u32;
+    if all[..44] != header(TRACK_RATE, TRACK_CHANNELS, data) || !data.is_multiple_of(4) {
         return Err(bad());
     }
     all.drain(..44);

@@ -1,8 +1,9 @@
-//! Windows `decode`: a Media Foundation source reader decodes the file's first audio stream to 16-bit PCM (or 32-bit float,
-//! converted here) at its own sample rate and channel count, and the samples are written as a WAV. The file is read through
-//! a handle we opened, never by path, and a link is never followed.
+//! Windows `decode`: a Media Foundation source reader decodes the file's first audio stream to 16-bit PCM at 44.1 kHz
+//! stereo (the reader converts), or where it cannot, at the file's own rate and channels (32-bit float converted here),
+//! and the samples are written as a WAV. The file is read through a handle we opened, never by path, and a link is never
+//! followed.
 
-use crate::audio::{check_format, DecodeReq, Decoded, WavWriter};
+use crate::audio::{check_format, DecodeReq, Decoded, WavWriter, TRACK_CHANNELS, TRACK_RATE};
 use crate::encode_win::{FileStream, MfGuard};
 use crate::record::{create_new_in, set_partial};
 use std::fs::File;
@@ -116,26 +117,25 @@ pub fn decode(req: &DecodeReq) -> Result<Decoded, String> {
             .map_err(|_| format!("{} has no channel count", req.input))?;
         let channels = u16::try_from(channels).unwrap_or(0);
         check_format(rate, channels)?;
-        // 16-bit PCM where the decoder gives it; otherwise 32-bit float, converted here.
-        let float = if reader
-            .SetCurrentMediaType(
-                AUDIO,
-                None,
-                &pcm_type(&MFAudioFormat_PCM, 16, rate, channels as u32)?,
-            )
-            .is_ok()
-        {
-            false
-        } else {
-            reader
-                .SetCurrentMediaType(
-                    AUDIO,
-                    None,
-                    &pcm_type(&MFAudioFormat_Float, 32, rate, channels as u32)?,
-                )
-                .map_err(|_| format!("{} could not be decoded on this system", req.input))?;
-            true
-        };
+        // The track's own format (44.1 kHz stereo 16-bit, converted by the reader) where the system can, so every file
+        // decodes to the same, bounded size; otherwise the file's own rate and channels, as 16-bit or 32-bit float.
+        let wanted = [
+            (MFAudioFormat_PCM, 16, TRACK_RATE, TRACK_CHANNELS, false),
+            (MFAudioFormat_PCM, 16, rate, channels, false),
+            (MFAudioFormat_Float, 32, rate, channels, true),
+        ];
+        let mut chosen = None;
+        for (subtype, bits, r, c, float) in wanted {
+            if reader
+                .SetCurrentMediaType(AUDIO, None, &pcm_type(&subtype, bits, r, c as u32)?)
+                .is_ok()
+            {
+                chosen = Some((r, c, float));
+                break;
+            }
+        }
+        let (rate, channels, float) =
+            chosen.ok_or_else(|| format!("{} could not be decoded on this system", req.input))?;
         // What the reader actually hands over.
         let cur = reader
             .GetCurrentMediaType(AUDIO)
