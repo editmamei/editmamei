@@ -231,7 +231,7 @@
               <span class="font-semibold">Include diagnostics</span>
               <span class="block text-brand-light">
                 Technical details that help us find the cause: the app and editor versions, recent log lines and errors.
-                Keys and passwords are removed, and file paths are cut down to file names.
+                Keys and passwords we recognize are removed, and file paths are cut down to file names.
               </span>
             </span>
           </label>

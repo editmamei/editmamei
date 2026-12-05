@@ -137,10 +137,26 @@ fn current_settings() -> Settings {
     }
 }
 
+/// Control and text-direction characters, which the server refuses in an email address.
+fn invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{200E}'
+                | '\u{200F}'
+                | '\u{061C}'
+                | '\u{FEFF}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+        )
+}
+
 fn email_ok(e: &str) -> bool {
     if e.len() > MAX_EMAIL
         || e.chars()
-            .any(|c| c.is_whitespace() || "<>()[]\\,;:\"".contains(c))
+            .any(|c| c.is_whitespace() || invisible(c) || "<>()[]\\,;:\"".contains(c))
     {
         return false;
     }
@@ -372,19 +388,52 @@ pub fn file_name(secs: u64) -> String {
     )
 }
 
-/// Writes the report, exactly as it would be sent, to the Downloads folder. Returns the file's path.
+/// Writes `text` to a new file named `name` in `dir`, never over an existing one: a second save in the same
+/// second gets `-2`, then `-3`, and so on.
+fn write_new(dir: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let stem = name.strip_suffix(".json").unwrap_or(name);
+    let mut last = None;
+    for n in 1..=20 {
+        let path = if n == 1 {
+            dir.join(name)
+        } else {
+            dir.join(format!("{stem}-{n}.json"))
+        };
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                f.write_all(text.as_bytes())?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("no free file name")))
+}
+
+/// Writes the report, exactly as it would be sent, to the Downloads folder (or the home folder when there
+/// is none). Returns the file's path.
 #[tauri::command]
 pub async fn report_save(app: AppHandle, draft: Draft) -> Result<String, AppError> {
     check(&draft).map_err(AppError::from)?;
     let payload = body(&draft, &meta_from(&current_settings()));
     let dir = save_dir(&app)?;
-    let path = dir.join(file_name(now_secs()));
+    let name = file_name(now_secs());
     let text = serde_json::to_string_pretty(&payload)
         .map_err(|_| AppError::from("The report could not be written."))?;
     tauri::async_runtime::spawn_blocking(move || {
-        std::fs::write(&path, text)
-            .map(|_| path.display().to_string())
-            .map_err(|_| AppError::from("The report could not be saved. Check that the Downloads folder can be written to."))
+        write_new(&dir, &name, &text)
+            .map(|path| path.display().to_string())
+            .map_err(|_| {
+                AppError::from(
+                    "The report could not be saved. Check that the folder can be written to.",
+                )
+            })
     })
     .await
     .map_err(|_| AppError::from("The report could not be saved."))?

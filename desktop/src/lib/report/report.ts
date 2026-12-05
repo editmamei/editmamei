@@ -146,7 +146,8 @@ export function previewBody(draft: Draft, meta: ReportMeta): Record<string, unkn
 /** A plain-English check before sending; null when the form is ready. */
 export function formProblem(form: Form): string | null {
   if (!form.description.trim()) return 'Say what happened first.';
-  if (form.description.length > MAX_DESCRIPTION) return `Keep it under ${MAX_DESCRIPTION.toLocaleString('en-US')} characters.`;
+  // Measured after scrubbing, as sent: a removed key can make the text longer.
+  if (scrubText(form.description.trim()).length > MAX_DESCRIPTION) return `Keep it under ${MAX_DESCRIPTION.toLocaleString('en-US')} characters.`;
   const email = form.email.trim();
   if (email && !/^[^\s@<>()[\]\\,;:"]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(email)) {
     return 'That email address does not look right. Check it, or leave it empty.';

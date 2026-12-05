@@ -840,7 +840,8 @@ A report carries:
 
 - What you wrote, and which of four kinds of problem you picked.
 - The app's version, your operating system and processor type (such as `win32` and `x64`), and the
-  install ID. Without an install ID the app uses a random one for that run.
+  install ID, the same one usage data carries, even with usage data turned off. Without an install
+  ID the app uses a random one for that run.
 - **Diagnostics**, on by default and yours to turn off: the app's state as its Home and Settings
   screens show it, its recent log and errors, whether Photoshop and GIMP were found, which AI apps
   were found and set up, and the engine's own diagnostic bundle described under

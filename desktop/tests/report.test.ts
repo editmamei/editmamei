@@ -59,7 +59,7 @@ describe('the secret scrubber', () => {
     }
   });
 
-  it('has a pattern for every kind of key the brief lists', () => {
+  it('has a pattern for every kind of key it removes', () => {
     const names = SECRET_PATTERNS.map(([n]) => n);
     for (const n of ['anthropic', 'openai', 'openrouter', 'gemini', 'editmamei-ai', 'license', 'bearer', 'hex', 'base64']) {
       expect(names).toContain(n);
@@ -204,7 +204,12 @@ describe('the draft', () => {
 
   it('checks the form in plain words', () => {
     expect(formProblem(form({ description: '   ' }))).toMatch(/Say what happened/);
-    expect(formProblem(form({ description: 'x'.repeat(5001) }))).toMatch(/under 5,000/);
+    // Words, not one long run, which the scrubber would take for encoded data.
+    const words = (n: number) => 'a '.repeat(n).slice(0, n);
+    expect(formProblem(form({ description: words(5001) }))).toMatch(/under 5,000/);
+    // A key near the limit is replaced by a longer marker; the check counts what is sent.
+    expect(formProblem(form({ description: words(4985) + ' token=abcdef' }))).toMatch(/under 5,000/);
+    expect(formProblem(form({ description: words(5000) }))).toBeNull();
     expect(formProblem(form({ email: 'not an email' }))).toMatch(/email/);
     expect(formProblem(form({ email: 'me@example.com' }))).toBeNull();
   });

@@ -190,6 +190,14 @@ fn drafts_outside_the_server_limits_are_refused_with_a_sentence() {
             Box::new(|d| d.contact_email = Some("a@localhost".into())),
         ),
         (
+            "email-direction-mark",
+            Box::new(|d| d.contact_email = Some("a\u{202E}b@example.com".into())),
+        ),
+        (
+            "email-control",
+            Box::new(|d| d.contact_email = Some("a\u{1}b@example.com".into())),
+        ),
+        (
             "diagnostics",
             Box::new(|d| {
                 d.diagnostics = Some(
@@ -286,6 +294,26 @@ fn only_well_formed_report_ids_are_shown() {
     ] {
         assert!(!report_id_ok(bad), "{bad}");
     }
+}
+
+#[test]
+fn a_second_save_in_the_same_second_does_not_overwrite_the_first() {
+    let d = tempdir::Dir::new();
+    let name = "editmamei-report-2025-12-05-130203.json";
+    let a = write_new(d.path(), name, "one").unwrap();
+    let b = write_new(d.path(), name, "two").unwrap();
+    let c = write_new(d.path(), name, "three").unwrap();
+    assert_eq!(a.file_name().unwrap(), name);
+    assert_eq!(
+        b.file_name().unwrap(),
+        "editmamei-report-2025-12-05-130203-2.json"
+    );
+    assert_eq!(
+        c.file_name().unwrap(),
+        "editmamei-report-2025-12-05-130203-3.json"
+    );
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), "one");
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "two");
 }
 
 #[test]
