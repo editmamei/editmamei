@@ -24,7 +24,7 @@ export interface LicenseReport {
 }
 
 export interface SettingsFile {
-  telemetry: { usage: boolean; diagnostics: boolean };
+  telemetry: { usage: boolean; diagnostics: boolean; features?: boolean };
   privacy: { send_previews_to_llm: boolean };
   update_check: boolean;
   /** Offline mode: the engine keeps usage statistics, diagnostics and the update check off while it is on. */

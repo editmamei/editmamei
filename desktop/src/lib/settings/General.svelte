@@ -9,7 +9,8 @@
   import { isLinux } from '../guidance';
   import { openPrivacyPage } from '../telemetry';
   import { chat } from '../chat/chat.svelte';
-  import { chatsDeleteAll, historyPrefs, setKeepHistory } from '../chat/history.svelte';
+  import { chatsDeleteAll, chatsList, historyPrefs, setKeepHistory } from '../chat/history.svelte';
+  import { afterOfflineNote, rememberBeforeOffline, takeBeforeOffline, type OfflineKey } from './offline';
   import { aiSettings, isExportDir, saveAiSettings } from '../chat/settings.svelte';
   import { grantableFolder } from '../chat/tools';
   import { chatExportDir, userHome } from '../chat/workdir';
@@ -18,6 +19,31 @@
 
   let confirmDelete = $state(false);
   let historyMsg = $state('');
+  let savedChats = $state<number | null>(null);
+
+  async function countChats() {
+    try {
+      savedChats = (await chatsList()).length;
+    } catch {
+      savedChats = null;
+    }
+  }
+  onMount(() => void countChats());
+
+  /** Off: nothing new is written. When chats are already saved, offer to delete them too (the same confirm as below). */
+  function switchSaving(keep: boolean) {
+    setKeepHistory(keep);
+    historyMsg = '';
+    confirmDelete = false;
+    if (keep) {
+      historyMsg = 'Saving is on. New chats are saved after each reply.';
+    } else if (savedChats) {
+      historyMsg = 'Saving is off. Delete the chats already saved too?';
+      confirmDelete = true;
+    } else {
+      historyMsg = 'Saving is off. New chats are not saved.';
+    }
+  }
 
   async function deleteAllChats() {
     chat.detachHistory();
@@ -28,6 +54,7 @@
       historyMsg = errorText(e);
     }
     confirmDelete = false;
+    await countChats();
   }
 
   let settings = $state<SettingsFile | null>(null);
@@ -71,32 +98,55 @@
       get: (s) => s.telemetry.usage
     },
     {
+      key: 'telemetry.features',
+      label: 'Feature names',
+      hint: 'Shares the names of the editing features Editmamei uses, so the most used ones get the most care. No files, text or scripts are sent.',
+      offline: true,
+      get: (s) => s.telemetry.features === true
+    },
+    {
       key: 'telemetry.diagnostics',
       label: 'Diagnostic detail',
-      hint: 'Sanitized error detail. Off unless you turn it on.',
+      hint: 'Error details with your files, text and paths taken out. Sent only if you turn this on.',
       offline: true,
       get: (s) => s.telemetry.diagnostics
     },
     {
       key: 'update_check',
       label: 'Tell AI apps about new engine versions',
-      hint: 'One anonymous request to the public npm registry at startup.',
+      hint: 'When the engine starts, it checks once, anonymously, whether a newer version is out, and tells your AI app.',
       offline: true,
       get: (s) => s.update_check
     },
     {
       key: 'privacy.send_previews_to_llm',
       label: 'Let the AI see previews',
-      hint: 'Allows tools to return image previews to your AI app.',
+      hint: 'Tools can show your AI a small picture of the image, so it can check its own work.',
       get: (s) => s.privacy.send_previews_to_llm
     }
   ];
 
+  let offlineNote = $state('');
+  const labelOf = (k: OfflineKey) => toggles.find((t) => t.key === k)?.label ?? k;
+
   async function flip(t: Toggle) {
     if (!settings) return;
     saving = t.key;
+    offlineNote = '';
     try {
-      await setConfig(t.key, !t.get(settings));
+      if (t.key === 'offline') {
+        if (!settings.offline) {
+          rememberBeforeOffline(settings);
+          await setConfig('offline', true);
+        } else {
+          await setConfig('offline', false);
+          const before = takeBeforeOffline();
+          for (const k of before ?? []) await setConfig(k, true);
+          offlineNote = afterOfflineNote(before, labelOf);
+        }
+      } else {
+        await setConfig(t.key, !t.get(settings));
+      }
       await load();
     } catch (e) {
       error = errorText(e);
@@ -148,7 +198,9 @@
     }
     aiSettings.workFolder = v;
     saveAiSettings();
-    workMsg = v ? 'Saved. New messages in the chat can read files in this folder without asking.' : 'Saved. Every file the chat reads now asks first.';
+    workMsg = v
+      ? 'Saved. New messages in the chat can open and save files in this folder without asking.'
+      : 'Saved. Every file the chat opens now asks first.';
   }
 
   async function setEditor(value: string) {
@@ -164,7 +216,9 @@
 </script>
 
 <h2 class="text-xl font-bold tracking-tight">General</h2>
-<p class="mt-1 text-sm text-brand-light">Saved to your Editmamei settings file, shared with the engine.</p>
+<p class="mt-1 text-sm text-brand-light">
+  Saved on this computer. The editing engine follows them too, here and in your AI apps.
+</p>
 
 {#if error}<p class="mt-4 text-sm text-terracotta-ink">{error}</p>{/if}
 
@@ -230,41 +284,54 @@
     <p class="px-5 py-4 text-sm text-brand-light">Loading...</p>
   {/if}
 </section>
+{#if offlineNote}
+  <p class="mt-2 text-sm text-brand-light" role="status" data-testid="offline-note">{offlineNote}</p>
+{/if}
 
 <section class="mt-6 rounded-xl border border-prompt-border bg-prompt" data-testid="settings-chat-history">
   <div class="flex items-center justify-between gap-4 border-b border-prompt-border px-5 py-4">
     <div>
-      <div class="text-sm font-semibold">Keep chat history on this computer</div>
+      <div class="text-sm font-semibold">Save chats</div>
       <div class="text-xs text-brand-light">
-        Chats are saved only on this computer. Turning this off stops saving new chats. Chats already saved stay until you delete them.
+        Chats are saved only on this computer, the newest 100 with their pictures, so you can open them again. Turning this
+        off stops saving new chats; you choose whether the saved ones go too.
       </div>
     </div>
     <button
       type="button"
       role="switch"
-      aria-label="Keep chat history on this computer"
+      aria-label="Save chats"
       aria-checked={historyPrefs.keep}
       data-testid="keep-history"
-      onclick={() => setKeepHistory(!historyPrefs.keep)}
+      onclick={() => switchSaving(!historyPrefs.keep)}
       class="relative h-6 w-11 shrink-0 rounded-full transition-colors {historyPrefs.keep ? 'bg-brand' : 'bg-prompt-border'}"
     >
       <span class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform {historyPrefs.keep ? 'translate-x-5' : ''}"></span>
     </button>
   </div>
-  <div class="flex items-center justify-between gap-4 px-5 py-4">
-    <div class="text-xs text-brand-light" data-testid="history-message">{historyMsg}</div>
+  <div class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+    <div class="min-w-0">
+      <div class="text-sm font-semibold" data-testid="saved-chats-count">
+        {savedChats === null ? 'Saved chats' : savedChats === 0 ? 'No saved chats' : `Saved chats: ${savedChats}`}
+      </div>
+      {#if historyMsg}<div class="text-xs text-brand-light" data-testid="history-message">{historyMsg}</div>{/if}
+    </div>
     {#if confirmDelete}
       <div class="flex shrink-0 items-center gap-2 text-xs">
-        <span class="text-brand-light">Delete every saved chat?</span>
+        <span class="text-brand-light"
+          >{savedChats === 1 ? 'Delete the saved chat?' : savedChats ? `Delete all ${savedChats} saved chats?` : 'Delete every saved chat?'}</span
+        >
         <button type="button" onclick={() => void deleteAllChats()} data-testid="delete-chats-confirm" class="rounded-lg bg-terracotta-ink px-3 py-1.5 font-semibold text-white hover:brightness-95">Delete</button>
-        <button type="button" onclick={() => (confirmDelete = false)} class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 font-semibold hover:bg-sage">Cancel</button>
+        <button type="button" onclick={() => ((confirmDelete = false), (historyMsg = historyPrefs.keep ? '' : 'Saving is off. The saved chats stay until you delete them.'))} class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 font-semibold hover:bg-sage">Cancel</button>
       </div>
     {:else}
       <button
         type="button"
         onclick={() => ((confirmDelete = true), (historyMsg = ''))}
+        disabled={savedChats === 0}
         data-testid="delete-chats"
-        class="shrink-0 rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage">Delete all saved chats</button
+        class="shrink-0 rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage disabled:cursor-default disabled:bg-cream disabled:text-brand/45"
+        >Delete all saved chats</button
       >
     {/if}
   </div>
@@ -273,8 +340,9 @@
 <section class="mt-6 rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="settings-export-dir">
   <label for="export-dir" class="text-sm font-semibold">Save exports to</label>
   <div class="text-xs text-brand-light">
-    Where the chat saves the files you ask for. Leave it empty to use your Downloads folder{downloads ? ` (${downloads})` : ''}.
-    The folder must already exist.
+    Where the chat saves the files you ask for. It can save new files here without asking, but never opens files from here
+    without asking. Leave it empty to use your Downloads folder{downloads ? ` (${downloads})` : ''}. The folder must already
+    exist.
   </div>
   <div class="mt-2 flex items-center gap-2">
     <input
@@ -305,8 +373,9 @@
 <section class="mt-6 rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="settings-work-folder">
   <label for="work-folder" class="text-sm font-semibold">Working folder</label>
   <div class="text-xs text-brand-light">
-    The chat can read files in this folder, and in the folders inside it, without asking. Reading a file anywhere else asks you
-    first, whichever approval setting you use. Leave it empty to be asked about every file.
+    The chat can open and save files in this folder, and in the folders inside it, without asking. Opening or saving a file
+    anywhere else, and replacing a file that already exists, asks you first, whichever approval setting you use. Leave it
+    empty to be asked about every file you open.
   </div>
   <div class="mt-2 flex items-center gap-2">
     <input

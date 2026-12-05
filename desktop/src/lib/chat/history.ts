@@ -119,7 +119,7 @@ export interface KeeperDeps {
   messages(): readonly ChatMsg[];
   /** A turn is running. */
   busy(): boolean;
-  /** The "Keep chat history" switch. */
+  /** The "Save chats" switch. */
   enabled(): boolean;
   onSaved(id: string): void;
   /** One quiet line; the chat carries on. */
