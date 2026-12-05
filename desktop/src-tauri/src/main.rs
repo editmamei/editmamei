@@ -12,6 +12,7 @@ mod fonts;
 mod gate;
 mod keystore;
 mod mindsets;
+mod nix;
 mod providers;
 mod telemetry;
 mod updater;

@@ -1,0 +1,133 @@
+# The Nix package (desktop/nix), built from the Linux .deb files of a desktop.yml run and tested. On x64 a NixOS VM runs it:
+# the render helper with and without a display, the engine editing a photo in GIMP 3, the app's window. The arm64 runner has
+# no KVM, so there the package's helper and engine run on the runner itself. The x64 job also builds the published flake
+# (sources.json) as users get it.
+#
+# desktop.yml calls this after its builds, with its own packages. Run by hand, it takes the id of an earlier desktop.yml
+# run whose packages to test (they are kept 14 days). Nothing here publishes anything, and no secrets are used.
+
+name: desktop nix
+
+on:
+  workflow_call:
+    inputs:
+      run_id:
+        description: The desktop.yml run whose Linux packages to test; empty for the calling run
+        required: false
+        type: string
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The desktop.yml run whose Linux packages to test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  nix:
+    name: nix (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-24.04
+            system: x86_64-linux
+            arch: amd64
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            system: aarch64-linux
+            arch: arm64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: editmamei-desktop-${{ matrix.name }}
+          path: pkg
+          run-id: ${{ inputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: KVM for the NixOS VM
+        if: matrix.name == 'linux-x64'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+
+      - name: build the package from this run's .deb
+        shell: bash
+        run: |
+          deb=$(ls "$PWD"/pkg/deb/*_${{ matrix.arch }}.deb)
+          version=$(basename "$deb" | sed -E 's/^Editmamei-Desktop_(.*)_${{ matrix.arch }}\.deb$/\1/')
+          echo "deb=$deb" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_ENV"
+          nix build -L --impure -o result --expr \
+            "(builtins.getFlake \"path:$PWD/desktop/nix\").fromDeb.${{ matrix.system }} $deb \"$version\""
+          ls -l result/bin "result/lib/Editmamei Desktop"
+          # Every program in the package finds its libraries, asked of its own (Nix) loader: the runner's ldd would use the
+          # runner's older glibc.
+          for f in result/bin/.editmamei-desktop-wrapped "result/lib/Editmamei Desktop/.editmamei-render-wrapped" \
+                   "result/lib/Editmamei Desktop/editmamei-engine" "result/lib/Editmamei Desktop/engine/node"; do
+            loader=$(nix run nixpkgs#patchelf -- --print-interpreter "$f")
+            case "$loader" in /nix/store/*) ;; *) echo "$f: loader $loader is not from Nix"; exit 1;; esac
+            if ! out=$("$loader" --list "$f") || grep -q 'not found' <<< "$out"; then echo "$out"; echo "$f: missing libraries"; exit 1; fi
+          done
+
+      - name: NixOS VM test
+        if: matrix.name == 'linux-x64'
+        shell: bash
+        run: |
+          nix build -L --impure -o vm-test --expr \
+            "let f = builtins.getFlake \"path:$PWD/desktop/nix\"; in f.vmTest.${{ matrix.system }} (f.fromDeb.${{ matrix.system }} $deb \"$version\")"
+          ls vm-test
+
+      # Ubuntu limits unprivileged user namespaces for programs without an AppArmor profile, which a Nix store path never
+      # has; NixOS has no such limit. Lifted here so WebKit's sandbox can start, as it does on NixOS.
+      - name: helper and engine on the runner
+        if: matrix.name == 'linux-arm64'
+        shell: bash
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          nix profile install ./result 'nixpkgs#gimp'
+          py=$(nix build --no-link --print-out-paths --impure --expr \
+            "(builtins.getFlake \"path:$PWD/desktop/nix\").inputs.nixpkgs.legacyPackages.${{ matrix.system }}.python3.withPackages (ps: [ ps.pillow ])")
+          export PATH="$HOME/.nix-profile/bin:$PATH"
+          env -u DISPLAY "$py/bin/python3" desktop/nix/test/helper.py "$PWD/result/lib/Editmamei Desktop/editmamei-render" headless
+          "$py/bin/python3" desktop/nix/test/engine.py
+
+      # Builds the flake as users get it, from the download site. A version not uploaded yet is reported, not failed: the
+      # pin is checked on the first run after the upload.
+      - name: the published flake builds
+        if: matrix.name == 'linux-x64'
+        shell: bash
+        run: |
+          v=$(jq -r .version desktop/nix/sources.json)
+          url="https://downloads.editmamei.com/desktop/$v/Editmamei-Desktop_${v}_amd64.deb"
+          if ! curl -sfIL -o /dev/null "$url"; then
+            echo "::warning::$v is not on the download site yet, so the published flake was not built"
+            exit 0
+          fi
+          nix build -L "path:$PWD/desktop/nix" -o published && readlink published
+
+      - name: upload the lock file and the VM screenshot
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nix-${{ matrix.name }}
+          path: |
+            desktop/nix/flake.lock
+            vm-test/*.png
+          if-no-files-found: ignore
+          retention-days: 14

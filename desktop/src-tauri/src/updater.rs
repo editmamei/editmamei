@@ -46,6 +46,9 @@ pub fn endpoint_override(raw: Option<String>) -> Result<Option<Url>, String> {
     }
 }
 
+/// Said when the app runs from the Nix store: it was installed with Nix, which updates it.
+const NIX_UPDATE: &str = "This copy was installed with Nix. Update it with Nix the way you installed it, for example `nix profile upgrade`.";
+
 /// What a failed check tells the person. The server answering without an update file is not a
 /// connection problem, so it does not send them to check their internet.
 fn check_error(e: &tauri_plugin_updater::Error) -> &'static str {
@@ -67,6 +70,9 @@ pub async fn update_check(
     app: AppHandle,
     pending: State<'_, PendingUpdate>,
 ) -> Result<Option<UpdateInfo>, AppError> {
+    if std::env::current_exe().is_ok_and(|e| crate::nix::installed_with_nix(&e)) {
+        return Err(AppError::from(NIX_UPDATE));
+    }
     #[allow(unused_mut)]
     let mut builder = app.updater_builder();
     #[cfg(debug_assertions)]
