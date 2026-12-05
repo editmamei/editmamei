@@ -32,7 +32,22 @@
     if (open) void refresh();
   });
 
+  /** Which edge of the button the drawer hangs from: it opens toward the side with room, so it never slides under the sidebar. */
+  let alignLeft = $state(false);
+  const DRAWER_WIDTH = 320;
+
+  function place() {
+    const b = toggleButton?.getBoundingClientRect();
+    const pane = toggleButton?.closest('main')?.getBoundingClientRect();
+    if (!b) return;
+    const left = pane?.left ?? 0;
+    const right = pane?.right ?? window.innerWidth;
+    // Right-aligned reaches left to b.right - width; prefer it, and switch only when that would leave the pane.
+    alignLeft = b.right - DRAWER_WIDTH < left && b.left + DRAWER_WIDTH <= right;
+  }
+
   function toggle() {
+    if (!open) place();
     open = !open;
     confirmAll = false;
     confirmId = null;
@@ -86,7 +101,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onresize={() => open && place()} />
 
 <div class="relative" data-testid="chat-history">
   <button
@@ -101,7 +116,7 @@
   </button>
   {#if open}
     <div
-      class="absolute right-0 z-20 mt-2 w-80 max-w-[90vw] rounded-xl border border-prompt-border bg-prompt shadow-lg"
+      class="absolute {alignLeft ? 'left-0' : 'right-0'} z-20 mt-2 w-80 max-w-[90vw] rounded-xl border border-prompt-border bg-prompt shadow-lg"
       data-testid="chat-history-panel"
     >
       <div class="max-h-72 overflow-y-auto">
