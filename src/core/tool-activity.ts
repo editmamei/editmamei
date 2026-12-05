@@ -109,6 +109,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'ps_get_layer_bounds_diff',
   'ps_list_actions',
   'ps_report_problem',
+  'list_folder',
   'ps_detect',
   'ps_detect_landmarks',
   // ps_document — only op=list/activate reach telemetry as this tool name; neither
@@ -209,6 +210,16 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
 
   // placement / image
   'ps_place_image',
+  // make_graphic: a layout built as layers. Some ops only measure, which a name cannot tell (the same bias as the script tools).
+  'make_graphic',
+  // make_video: renders a video; its preview op only measures (same name-bias).
+  'make_video',
+  // make_sound: renders a track; its preview op only measures (same name-bias).
+  'make_sound',
+  // The names an older module registers these under.
+  'ps_compose',
+  'gimp_compose',
+  'ps_make_video',
   'ps_resize_image',
   'ps_crop_document',
   'ps_convert_image_mode',

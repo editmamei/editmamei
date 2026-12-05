@@ -1,0 +1,58 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": [
+      "deb",
+      "rpm"
+    ],
+    "shortDescription": "Edit photos in GIMP with AI",
+    "longDescription": "Editmamei Desktop connects GIMP to AI chat and AI apps, so you can edit your photos by describing what you want.",
+    "resources": {
+      "resources/editmamei-engine": "editmamei-engine",
+      "resources/editmamei-render": "editmamei-render"
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0",
+          "libgstreamer1.0-0",
+          "libgstreamer-plugins-base1.0-0",
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-plugins-bad",
+          "bubblewrap",
+          "xdg-dbus-proxy"
+        ],
+        "recommends": [
+          "gstreamer1.0-plugins-ugly",
+          "gstreamer1.0-libav",
+          "gnome-keyring",
+          "xvfb"
+        ],
+        "files": {
+          "/usr/share/editmamei-desktop/apparmor/editmamei-render": "linux/apparmor-editmamei-render"
+        },
+        "postInstallScript": "linux/deb-postinst.sh",
+        "postRemoveScript": "linux/deb-postrm.sh"
+      },
+      "rpm": {
+        "depends": [
+          "webkit2gtk4.1",
+          "gtk3",
+          "gstreamer1",
+          "gstreamer1-plugins-base",
+          "gstreamer1-plugins-good",
+          "gstreamer1-plugins-bad-free",
+          "bubblewrap",
+          "xdg-dbus-proxy"
+        ],
+        "recommends": [
+          "gstreamer1-plugin-openh264",
+          "gstreamer1-plugin-libav",
+          "xorg-x11-server-Xvfb"
+        ]
+      }
+    }
+  }
+}

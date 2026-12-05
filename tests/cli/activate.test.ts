@@ -62,8 +62,37 @@ describe('runActivate', () => {
   });
 
   it('errors (exit 1) with a usage message when the key is missing', async () => {
-    await expect(runActivate({ stdout: o, stderr: e, dir })).rejects.toThrow();
+    await expect(runActivate({ stdout: o, stderr: e, dir, env: {} })).rejects.toThrow();
     expect(err).toContain('Usage: editmamei activate');
+  });
+
+  it('takes the key from EDITMAMEI_LICENSE_KEY when no argument is given', async () => {
+    await runActivate({
+      env: { EDITMAMEI_LICENSE_KEY: ' EDIT-99999999-9999-4999-8999-999999999999 ' },
+      stdout: o,
+      stderr: e,
+      dir,
+      fetchImpl: okFetch,
+      config: cfg,
+    });
+    expect(out).toContain('Pro is unlocked');
+  });
+
+  it('prefers the key argument over the environment', async () => {
+    await expect(
+      runActivate({
+        key: 'EDIT-99999999-9999-4999-8999-999999999999',
+        env: { EDITMAMEI_LICENSE_KEY: 'ignored' },
+        stdout: o,
+        stderr: e,
+        dir,
+        fetchImpl: async (url, init) => {
+          expect(String(init?.body ?? '')).not.toContain('ignored');
+          return okFetch(url, init);
+        },
+        config: cfg,
+      })
+    ).resolves.toBeUndefined();
   });
 
   it('surfaces a seat-limit error to the user', async () => {

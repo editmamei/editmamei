@@ -1,0 +1,73 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Editmamei Desktop",
+  "version": "../package.json",
+  "identifier": "com.editmamei.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build:web",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "visible": false,
+        "title": "Editmamei Desktop",
+        "width": 1080,
+        "height": 720,
+        "minWidth": 820,
+        "minHeight": 560
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; frame-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ipc: http://ipc.localhost http://127.0.0.1:1420 ws://127.0.0.1:1420; frame-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "dangerousDisableAssetCspModification": ["script-src", "style-src"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "publisher": "Editmamei",
+    "copyright": "© 2026 Editmamei",
+    "homepage": "https://editmamei.com",
+    "category": "GraphicsAndDesign",
+    "shortDescription": "Edit photos in Photoshop and GIMP with AI",
+    "longDescription": "Editmamei Desktop connects Photoshop and GIMP to AI chat and AI apps, so you can edit your photos by describing what you want.",
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "resources/engine": "engine",
+      "resources/teasers": "teasers",
+      "resources/fonts": "fonts"
+    },
+    "macOS": {
+      "dmg": {
+        "background": "dmg/background.png",
+        "windowSize": { "width": 660, "height": 400 },
+        "appPosition": { "x": 170, "y": 200 },
+        "applicationFolderPosition": { "x": 490, "y": 200 }
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEzNzg5NTQ1OTRBNDZFQzkKUldUSmJxU1VSWlY0RXpjdXJaZEZwODNBUjZJeExJK25GMytVZURVcFk2dTJYRnBLZUxqYlNGakEK",
+      "endpoints": ["https://downloads.editmamei.com/desktop/latest.json"]
+    }
+  }
+}

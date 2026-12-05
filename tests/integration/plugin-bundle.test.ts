@@ -160,7 +160,7 @@ describe('plugin README', () => {
 
   it("names no 'dev' or 'none'-tier tool", () => {
     const hidden = Object.entries(TOOL_TIERS)
-      .filter(([, tier]) => tier === 'dev' || tier === 'none')
+      .filter(([, tier]) => tier === 'dev' || tier === 'beta' || tier === 'none')
       .map(([name]) => name);
     const leaks = hidden.filter((name) => new RegExp(`${name}(?![A-Za-z0-9_])`).test(readme));
     expect(leaks).toEqual([]);

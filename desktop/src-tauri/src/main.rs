@@ -1,0 +1,176 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod ai;
+mod chats;
+mod cli;
+mod connect;
+mod documents;
+mod engine;
+mod error;
+mod files;
+mod fonts;
+mod gate;
+#[cfg(feature = "ipc-probe")]
+mod ipc_probe;
+// The probe runs raw IPC tests from inside the app; a release build must never carry it.
+#[cfg(all(feature = "ipc-probe", not(debug_assertions)))]
+compile_error!("ipc-probe is debug-only: it must never be built into a release");
+mod keystore;
+mod mindsets;
+mod nix;
+mod providers;
+mod report;
+#[cfg(unix)]
+mod shim;
+mod telemetry;
+mod updater;
+mod upgrade;
+mod util;
+
+use tauri::{AppHandle, Manager, RunEvent};
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn main() {
+    // A PDF or Word file read in its own process, so a damaged file cannot take the app down (documents.rs).
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some(documents::CHILD_FLAG) {
+        std::process::exit(documents::child_main(&args[2..]));
+    }
+    // The Windows uninstaller runs this binary with the flag: one event, no window, never a failure.
+    if std::env::args().any(|a| a == "--report-uninstall") {
+        telemetry::report_uninstall();
+        std::process::exit(0);
+    }
+    // Known WebKitGTK bug: with the NVIDIA driver the DMA-BUF renderer can leave the window blank. Turning it off
+    // costs nothing visible. Set before any window exists, and only if the user has not chosen a value.
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/proc/driver/nvidia").exists()
+        && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+    {
+        // SAFETY: nothing else is running yet, so no other thread can read the environment.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // The frontend routes argv (e.g. `--setup`) from the event below.
+            show_main(app);
+            use tauri::Emitter;
+            let _ = app.emit("app://second-instance", argv);
+        }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        // For the paperclip's picker (files::pick_attachments). No window is granted the plugin's own commands.
+        .plugin(tauri_plugin_dialog::init())
+        .manage(engine::EngineState::default())
+        .manage(ai::AiState::default())
+        .manage(connect::ConnectState::default())
+        .manage(telemetry::Telemetry::default())
+        .setup(|app| {
+            // The saved-key list, so "key saved" is shown without opening the keychain.
+            if let Ok(dir) = app.path().app_config_dir() {
+                keystore::init(dir.join("keys-index.json"));
+            }
+            // The main window starts hidden (tauri.conf.json).
+            show_main(app.handle());
+            telemetry::start(app.handle());
+            #[cfg(feature = "ipc-probe")]
+            ipc_probe::start(app.handle());
+            // macOS and Linux: rewrite the AI apps' shim, and move entries an earlier version pointed at the launcher.
+            #[cfg(unix)]
+            tauri::async_runtime::spawn(cli::shim_on_start(app.handle().clone()));
+            Ok(())
+        })
+        .manage(updater::PendingUpdate::default());
+    // Test builds only: the panel-isolation check (ipc_probe.rs).
+    #[cfg(feature = "ipc-probe")]
+    let builder = builder.on_page_load(ipc_probe::on_page_load);
+    let app = builder
+        .invoke_handler(tauri::generate_handler![
+            engine::engine_start,
+            engine::engine_send,
+            engine::engine_stop,
+            cli::status_json,
+            cli::license_json,
+            cli::config_list,
+            cli::config_set,
+            cli::repair,
+            cli::activate,
+            cli::deactivate,
+            cli::use_desktop,
+            cli::stop_using_desktop,
+            cli::launcher_path,
+            cli::app_location_note,
+            cli::startup_args,
+            cli::claude_desktop_running,
+            cli::set_extension_enabled,
+            cli::report_json,
+            report::report_meta,
+            report::report_send,
+            report::report_save,
+            ai::ollama_list,
+            ai::ollama_show,
+            ai::ollama_chat,
+            ai::ai_cancel,
+            ai::ai_set_allow_remote,
+            ai::anthropic_key_set,
+            ai::anthropic_key_clear,
+            ai::anthropic_key_is_set,
+            ai::anthropic_chat,
+            ai::anthropic_models,
+            providers::providers_list,
+            providers::provider_save,
+            providers::provider_remove,
+            providers::provider_key_set,
+            providers::provider_key_clear,
+            providers::provider_key_is_set,
+            keystore::keys_in_file,
+            providers::provider_models,
+            providers::provider_balance,
+            providers::openai_chat,
+            connect::connect_status,
+            connect::connect_link,
+            connect::connect_link_cancel,
+            connect::connect_unlink,
+            connect::connect_http,
+            connect::connect_download,
+            mindsets::mindsets_open_folder,
+            mindsets::mindset_teasers,
+            mindsets::mindset_teaser_image,
+            upgrade::open_upgrade_page,
+            upgrade::open_privacy_page,
+            upgrade::open_ai_privacy_page,
+            upgrade::open_website,
+            files::open_chat_path,
+            files::real_path,
+            files::chat_work_dir,
+            files::path_entry,
+            files::read_attachment,
+            files::pick_attachments,
+            documents::read_document,
+            telemetry::telemetry_launch,
+            telemetry::telemetry_bump,
+            telemetry::telemetry_screen,
+            chats::chats_list,
+            chats::chat_load,
+            chats::chat_save,
+            chats::chat_delete,
+            chats::chats_delete_all,
+            updater::update_check,
+            updater::update_install
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building Editmamei Desktop");
+
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            engine::kill(&handle.state::<engine::EngineState>());
+            telemetry::on_exit(handle);
+        }
+    });
+}

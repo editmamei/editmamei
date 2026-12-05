@@ -45,6 +45,7 @@ import { createRelightTools } from '../../tools/relight-tools.js';
 import { createCameraRawTools } from '../../tools/camera-raw-tools.js';
 import { createRawDevelopTools } from '../../tools/raw-develop-tools.js';
 import { createSequenceTools } from '../../tools/sequence-tools.js';
+import { createFolderTools } from '../../tools/folder-tools.js';
 
 // CE-tier factories; each takes (connection, snippetClient). Exported so the
 // leak-guard test (tests/integration/readme-leak-guard.test.ts) can derive
@@ -75,6 +76,8 @@ export const ceFactories = [
   // ps_report_problem — writes an anonymized diagnostic bundle to Downloads
   // for bug reports. Meta tool; does not touch Photoshop.
   createDiagnosticsTools,
+  // list_folder — names what is inside one folder; reads no editor and no file contents.
+  (_connection: unknown, _snippet: unknown) => createFolderTools(),
   createRetouchTools,
   createBrushTools,
   // Canvas + guide tools (warp_layer is Pro, registered by the Pro module).

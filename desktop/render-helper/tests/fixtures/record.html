@@ -1,0 +1,14 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 160px; height: 96px; background: #e0e0e0; overflow: hidden; }
+  #marker { position: absolute; left: 0; top: 0; width: 24px; height: 24px; background: #ff0000; }
+  #box { position: absolute; top: 56px; left: 0; width: 24px; height: 24px; background: #0000ff;
+         animation: slide 1s linear 0s 1 both; }
+  @keyframes slide { from { left: 0; } to { left: 136px; } }
+</style>
+</head>
+<body><div id="marker"></div><div id="box"></div></body>
+</html>

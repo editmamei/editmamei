@@ -35,6 +35,7 @@ import {
   type SessionLogMetaEntry,
 } from '../utils/session-log.js';
 import { detectDownloadsDir } from '../cli/downloads-dir.js';
+import { loadRepointLog } from '../cli/repoint-log.js';
 
 export const DIAGNOSTIC_BUNDLE_SCHEMA = 1;
 /** Where users file the bundle. */
@@ -92,6 +93,8 @@ export interface DiagnosticBundle {
   desktop_log: string[];
   desktop_log_source: string | null;
   recent_sessions: DiagnosticSession[];
+  /** When Editmamei Desktop moved an app's entry from its launcher onto its shim, and which app; never a path. */
+  desktop_repoints: { at: string; client: string }[];
 }
 
 export interface CollectOptions {
@@ -205,6 +208,7 @@ export async function collectDiagnostics(opts: CollectOptions = {}): Promise<Dia
     desktop_log: desktop.lines,
     desktop_log_source: desktop.source,
     recent_sessions,
+    desktop_repoints: loadRepointLog(emHome),
   };
 }
 

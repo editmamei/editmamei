@@ -182,9 +182,9 @@ describe('TOOL_TIERS classification table', () => {
     }
   });
 
-  it('every pending-module tool has dev-tier and group rows', () => {
+  it('every pending-module tool has a dev- or beta-tier row and a group row', () => {
     for (const name of MODULE_PENDING_TOOLS) {
-      expect(TOOL_TIERS[name], `${name} tier`).toBe('dev');
+      expect(['dev', 'beta'], `${name} tier`).toContain(TOOL_TIERS[name]);
       expect(TOOL_GROUPS[name], `${name} group`).toBeDefined();
     }
   });
@@ -205,9 +205,10 @@ describe('TOOL_TIERS classification table', () => {
 
   it('classifies every entry as a valid Tier value', () => {
     for (const [name, tier] of Object.entries(TOOL_TIERS)) {
-      expect(['community', 'pro', 'none', 'dev'], `${name} has invalid tier ${tier}`).toContain(
-        tier
-      );
+      expect(
+        ['community', 'pro', 'none', 'dev', 'beta'],
+        `${name} has invalid tier ${tier}`
+      ).toContain(tier);
     }
   });
 
@@ -240,7 +241,7 @@ describe('TOOL_TIERS classification table', () => {
 describe('isToolAllowedInEdition (the registration gate)', () => {
   it('Pro builds accept every community + pro tool (skips dev + none)', () => {
     for (const [name, tier] of Object.entries(TOOL_TIERS)) {
-      if (tier === 'none' || tier === 'dev') continue;
+      if (tier === 'none' || tier === 'dev' || tier === 'beta') continue;
       expect(isToolAllowedInEdition(name, 'pro')).toBe(true);
     }
   });
@@ -290,6 +291,38 @@ describe('isToolAllowedInEdition (the registration gate)', () => {
     } finally {
       TOOL_TIERS.ps_ping = original;
     }
+  });
+
+  it("'beta'-tier tools are never a built-in tool: refused in every edition, dev included", () => {
+    const original = TOOL_TIERS.ps_ping;
+    try {
+      TOOL_TIERS.ps_ping = 'beta';
+      for (const edition of ['community', 'pro', 'dev'] as const) {
+        expect(isToolAllowedInEdition('ps_ping', edition), edition).toBe(false);
+      }
+    } finally {
+      TOOL_TIERS.ps_ping = original;
+    }
+  });
+
+  it('pins make_graphic, make_video and make_sound at the beta tier, in the document group', () => {
+    for (const name of ['make_graphic', 'make_video', 'make_sound']) {
+      expect(tierOf(name)).toBe('beta');
+      expect(TOOL_GROUPS[name]).toBe('document');
+    }
+  });
+
+  it('pins ps_compose and gimp_compose at the beta tier, in the document group', () => {
+    expect(tierOf('ps_compose')).toBe('beta');
+    expect(TOOL_GROUPS.ps_compose).toBe('document');
+    expect(tierOf('gimp_compose')).toBe('beta');
+    expect(TOOL_GROUPS.gimp_compose).toBe('document');
+    expect('ps_mark_up' in TOOL_TIERS).toBe(false);
+  });
+
+  it('pins ps_make_video at the beta tier, in the document group', () => {
+    expect(tierOf('ps_make_video')).toBe('beta');
+    expect(TOOL_GROUPS.ps_make_video).toBe('document');
   });
 
   it("'dev' edition (local dev runs) sees community + pro + dev tools", () => {

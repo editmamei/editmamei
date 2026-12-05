@@ -26,6 +26,7 @@ import {
   NO_ERROR_TEXT_CLASS,
 } from '../utils/session-log.js';
 import { loadSettings, applyDesktopToggles, type Settings } from './settings.js';
+import { takeDesktopOffer } from '../desktop/offer.js';
 import { itemsFromResult } from '../telemetry/activity.js';
 import { clientSupportsForm, runConsentPrompt } from './consent.js';
 import { approvalChannelFor, runWithCallApproval } from './call-approval.js';
@@ -60,8 +61,12 @@ import { unsupportedHostReason } from '../platform/host-platform.js';
 import { gimpModule } from '../modules/gimp/index.js';
 import { GimpBackend, lateResultsNote } from '../backends/gimp/backend.js';
 import { withLateNote } from '../tools/gimp-shared.js';
-import type { EditorRegistrationDecision } from '../backends/detect-editors.js';
+import {
+  moduleToolFitsEditors,
+  type EditorRegistrationDecision,
+} from '../backends/detect-editors.js';
 import { createDiagnosticsTools } from '../tools/diagnostics-tools.js';
+import { createFolderTools } from '../tools/folder-tools.js';
 import { RELIGHT_TOOL_NAME } from '../tools/relight-tools.js';
 import type { EditmameiModule } from '../kernel/host-api.js';
 
@@ -842,11 +847,12 @@ export class EditmameiServer {
     // so the Kernel is threaded into the lifecycle afterwards via setKernel().
     // A boot without the Photoshop surface (pinned to 'gimp', or Linux) still loads
     // the Pro module for its gimp_* tools; its ps_* tools, and their lapsed-license
-    // stubs, are dropped here because nothing on this machine could run them.
+    // stubs, are dropped here because nothing on this machine could run them, except
+    // the editor-neutral ones (EDITOR_NEUTRAL_TOOLS).
     // A tier-'none' name is excluded from every edition; an older downloaded module may
     // still register removed tools, so they are dropped here rather than exposed.
     const acceptTool = (name: string): boolean =>
-      TOOL_TIERS[name] !== 'none' && (this.editorOpts.registerPhotoshop || !name.startsWith('ps_'));
+      TOOL_TIERS[name] !== 'none' && moduleToolFitsEditors(name, this.editorOpts.registerPhotoshop);
     this.moduleLifecycle = new ModuleLifecycle({
       toolRegistry: this.toolRegistry,
       logger: this.logger,
@@ -914,6 +920,8 @@ export class EditmameiServer {
         this.snippetClient
       ).filter((def) => def.tool.name === 'ps_report_problem');
       this.toolRegistry.registerAll(diagnosticsDefs);
+      // list_folder rides in via ceFactories too, and touches no editor.
+      this.toolRegistry.registerAll(createFolderTools());
     }
 
     this.logger.info(`Registered ${this.toolRegistry.count()} tools (edition: ${EDITION})`);
@@ -1777,6 +1785,7 @@ export class EditmameiServer {
       };
     }
     this.updateNoticeShown = true;
+    const offer = takeDesktopOffer({ channel: u.channel });
     let fixNote = '';
     if (u.fixed_tools.length > 0) {
       try {
@@ -1805,6 +1814,8 @@ export class EditmameiServer {
       note:
         ` IMPORTANT — tell the user before continuing: Editmamei v${u.latest} is available` +
         ` (this install runs v${u.current}).${fixNote} To update: ${u.how_to_update}` +
+        // Empty unless the Desktop mention is due (twice in total, see src/desktop/offer.ts).
+        (offer ? ` ${offer}` : '') +
         // Rides the first-render notice only, never the passive later ones, so
         // it cannot repeat within a session. It DOES recur across sessions for
         // as long as an update stays uninstalled: the server is a fresh process

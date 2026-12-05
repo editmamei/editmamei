@@ -965,3 +965,58 @@ describe('verifyFastPath — tree-enumeration failure (T9)', () => {
     }
   );
 });
+
+describe('per-track module store', () => {
+  it('keeps two tracks in one settings dir apart, including prune', () => {
+    const dir = tmpDir();
+    try {
+      installModule(rec, moduleBlob(), { dir });
+      installModule({ ...rec, version: '0.18.0-desktop.1' }, moduleBlob(), {
+        dir,
+        track: 'desktop-beta',
+      });
+      expect(readInstalledModule('pro', { dir })?.version).toBe('0.17.0');
+      expect(readInstalledModule('pro', { dir, track: 'desktop-beta' })?.version).toBe(
+        '0.18.0-desktop.1'
+      );
+      expect(existsSync(join(dir, 'modules', 'pro', '0.17.0'))).toBe(true);
+      expect(existsSync(join(dir, 'modules-desktop-beta', 'pro', '0.18.0-desktop.1'))).toBe(true);
+
+      // Pruning one track leaves the other's version dir alone.
+      pruneOldModuleVersions('pro', '0.99.0', { dir, track: 'desktop-beta' });
+      expect(existsSync(join(dir, 'modules', 'pro', '0.17.0'))).toBe(true);
+      expect(existsSync(join(dir, 'modules-desktop-beta', 'pro', '0.18.0-desktop.1'))).toBe(false);
+      pruneOldModuleVersions('pro', '0.99.0', { dir });
+      expect(existsSync(join(dir, 'modules', 'pro', '0.17.0'))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the old modules path when no track is set, and ignores a malformed one', () => {
+    const dir = tmpDir();
+    try {
+      expect(installedPath('pro', { dir })).toBe(join(dir, 'modules', 'pro', 'installed.json'));
+      expect(installedPath('pro', { dir, track: '../evil' })).toBe(
+        join(dir, 'modules', 'pro', 'installed.json')
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('defaults to the track named by EDITMAMEI_MODULE_TRACK', () => {
+    const dir = tmpDir();
+    const prev = process.env.EDITMAMEI_MODULE_TRACK;
+    process.env.EDITMAMEI_MODULE_TRACK = 'desktop-beta';
+    try {
+      expect(installedPath('pro', { dir })).toBe(
+        join(dir, 'modules-desktop-beta', 'pro', 'installed.json')
+      );
+    } finally {
+      if (prev === undefined) delete process.env.EDITMAMEI_MODULE_TRACK;
+      else process.env.EDITMAMEI_MODULE_TRACK = prev;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

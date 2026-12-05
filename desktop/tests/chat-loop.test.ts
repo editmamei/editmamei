@@ -1,0 +1,419 @@
+import { describe, expect, it } from 'vitest';
+import { runTurn, type TurnDeps } from '../src/lib/chat/loop';
+import { EDITMAMEI_AI_EXTRA_PS, FOCUSED_PS, approvalNeed, pathArgLines, compactDescription, compactSchema, isChatDenied, lightSchema, prefersGimp, selectTools, toToolSpecs } from '../src/lib/chat/tools';
+import { outcomeFromResult, summarize } from '../src/lib/chat/results';
+import { CancelledError, type ChatMsg, type Provider, type ProviderReply } from '../src/lib/chat/types';
+
+const tools = [{ name: 'ps_ping', description: 'd', inputSchema: { type: 'object' } }];
+
+function scripted(replies: (ProviderReply | Error)[], seen: ChatMsg[][] = []): Provider {
+  let i = 0;
+  return {
+    id: 'ollama',
+    sendsImages: false,
+    async complete(req) {
+      seen.push(req.messages);
+      const r = replies[Math.min(i++, replies.length - 1)];
+      if (r instanceof Error) throw r;
+      if (r.text) req.onText(r.text);
+      return r;
+    }
+  };
+}
+const call = (name: string, id = 'c') => ({ id, name, args: {} });
+const deps = (provider: Provider, extra: Partial<TurnDeps> = {}): TurnDeps => ({
+  provider,
+  system: 's',
+  tools,
+  runTool: async () => ({ text: 'pong', images: [], isError: false }),
+  ...extra
+});
+
+describe('runTurn', () => {
+  it('runs a tool call and then takes the answer', async () => {
+    const history: ChatMsg[] = [{ role: 'user', text: 'ping?' }];
+    const end = await runTurn(history, deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }, { text: 'Connected.', toolCalls: [] }])), new AbortController().signal);
+    expect(end).toBe('done');
+    expect(history.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
+    expect(history[2]).toMatchObject({ name: 'ps_ping', text: 'pong', pending: false });
+    expect((history[3] as { text: string }).text).toBe('Connected.');
+  });
+
+  it('says why when the model answers with nothing', async () => {
+    const ran = async (reply: ProviderReply) => {
+      const history: ChatMsg[] = [{ role: 'user', text: 'what is in the box?' }];
+      expect(await runTurn(history, deps(scripted([reply])), new AbortController().signal)).toBe('done');
+      return history[1] as { text: string; error?: string };
+    };
+    expect((await ran({ text: '', toolCalls: [], stopReason: 'length' })).error).toMatch(/ran out of room/);
+    expect((await ran({ text: '  ', toolCalls: [] })).error).toMatch(/finished without an answer/);
+    expect((await ran({ text: 'A green rectangle.', toolCalls: [] })).error).toBeUndefined();
+  });
+
+  it('refuses a tool that was not offered, without running it', async () => {
+    let ran = 0;
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    await runTurn(
+      history,
+      deps(scripted([{ text: '', toolCalls: [call('ps_delete_layer')] }, { text: 'sorry', toolCalls: [] }]), {
+        runTool: async () => {
+          ran++;
+          return { text: '', images: [], isError: false };
+        }
+      }),
+      new AbortController().signal
+    );
+    expect(ran).toBe(0);
+    expect(history[2]).toMatchObject({ isError: true });
+    expect((history[2] as { text: string }).text).toContain('Unknown tool');
+  });
+
+  it('never runs a code-running tool, even when it was offered', async () => {
+    let ran = 0;
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const offeredAll = ['ps_execute_script', 'ps_batch', 'ps_play_action', 'ps_sequence', 'gimp_batch'].map((name) => ({ name, description: '', inputSchema: {} }));
+    await runTurn(
+      history,
+      deps(
+        scripted([
+          { text: '', toolCalls: offeredAll.map((t, i) => call(t.name, `d${i}`)) },
+          { text: 'ok', toolCalls: [] }
+        ]),
+        {
+          tools: offeredAll,
+          needsApproval: () => null,
+          runTool: async () => {
+            ran++;
+            return { text: '', images: [], isError: false };
+          }
+        }
+      ),
+      new AbortController().signal
+    );
+    expect(ran).toBe(0);
+    const results = history.filter((m) => m.role === 'tool') as { isError: boolean; text: string }[];
+    expect(results).toHaveLength(5);
+    expect(results.every((r) => r.isError && r.text.includes('not available'))).toBe(true);
+  });
+
+  it('a call that needs approval waits for it, and a Deny never reaches the engine', async () => {
+    let ran = 0;
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const seen: ChatMsg[][] = [];
+    await runTurn(
+      history,
+      deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }, { text: 'ok', toolCalls: [] }], seen), {
+        needsApproval: () => ({ destructive: false, everyTime: false }),
+        approve: async () => false,
+        runTool: async () => {
+          ran++;
+          return { text: 'pong', images: [], isError: false };
+        }
+      }),
+      new AbortController().signal
+    );
+    expect(ran).toBe(0);
+    expect(history[2]).toMatchObject({ isError: true, text: 'The user declined this action.', approval: { state: 'denied' } });
+    expect((seen[1][seen[1].length - 1] as { text: string }).text).toBe('The user declined this action.');
+  });
+
+  it('an approved call runs; no approver at all means no run', async () => {
+    let ran = 0;
+    const base = {
+      needsApproval: () => ({ destructive: true, everyTime: true }),
+      runTool: async () => {
+        ran++;
+        return { text: 'pong', images: [], isError: false };
+      }
+    };
+    const h1: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    await runTurn(h1, deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }, { text: 'ok', toolCalls: [] }]), { ...base, approve: async () => true }), new AbortController().signal);
+    expect(ran).toBe(1);
+    expect(h1[2]).toMatchObject({ text: 'pong', approval: { state: 'allowed', destructive: true } });
+    const h2: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    await runTurn(h2, deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }, { text: 'ok', toolCalls: [] }]), base), new AbortController().signal);
+    expect(ran).toBe(1);
+  });
+
+  it('stopping while a call waits for approval does not run it', async () => {
+    let ran = 0;
+    const ctl = new AbortController();
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const end = await runTurn(
+      history,
+      deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }]), {
+        needsApproval: () => ({ destructive: false, everyTime: false }),
+        approve: async () => {
+          ctl.abort();
+          return true;
+        },
+        runTool: async () => {
+          ran++;
+          return { text: '', images: [], isError: false };
+        }
+      }),
+      ctl.signal
+    );
+    expect(end).toBe('stopped');
+    expect(ran).toBe(0);
+  });
+
+  it('stops at the step cap with a notice', async () => {
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const end = await runTurn(history, deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }]), { maxSteps: 2 }), new AbortController().signal);
+    expect(end).toBe('step_limit');
+    expect(history.filter((m) => m.role === 'tool')).toHaveLength(2);
+    expect(history[history.length - 1]).toMatchObject({ role: 'notice' });
+  });
+
+  it('pauses when the model asks for the same step three times in a row, without running the third', async () => {
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const end = await runTurn(history, deps(scripted([{ text: '', toolCalls: [call('ps_ping')] }])), new AbortController().signal);
+    expect(end).toBe('stuck');
+    expect(history.filter((m) => m.role === 'tool')).toHaveLength(2);
+    const last = history[history.length - 1];
+    expect(last).toMatchObject({ role: 'notice' });
+    expect((last as { text: string }).text).toContain('same step');
+  });
+
+  it('pauses when one tool keeps failing with different arguments, once the step is answered', async () => {
+    const failing = (n: number) => ({ id: `f${n}`, name: 'ps_ping', args: { try: n } });
+    const steps: ProviderReply[] = [1, 2, 3, 4].map((n) => ({ text: '', toolCalls: [failing(n), call('ps_other', `o${n}`)] }));
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const end = await runTurn(
+      history,
+      deps(scripted(steps), {
+        tools: [...tools, { name: 'ps_other', description: 'd', inputSchema: { type: 'object' } }],
+        maxFailures: 3,
+        runTool: async (c) => ({ text: c.name === 'ps_ping' ? 'bad args' : 'ok', images: [], isError: c.name === 'ps_ping' })
+      }),
+      new AbortController().signal
+    );
+    expect(end).toBe('stuck');
+    // Three steps ran in full (both calls answered each time); the fourth was never asked for.
+    expect(history.filter((m) => m.role === 'tool')).toHaveLength(6);
+    expect((history[history.length - 1] as { text: string }).text).toContain('"ps_ping" failed 3 times in a row');
+  });
+
+  it('a success resets the failure count, a declined call does not count, and no limit means none', async () => {
+    const results = [true, true, false, true, true, false];
+    let i = 0;
+    const mk = () => [1, 2, 3, 4, 5, 6].map((n): ProviderReply => ({ text: '', toolCalls: [{ id: `p${n}`, name: 'ps_ping', args: { n } }] })).concat([{ text: 'done', toolCalls: [] }]);
+    const run = async (extra: Partial<TurnDeps>) => {
+      i = 0;
+      const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+      const end = await runTurn(history, deps(scripted(mk()), { runTool: async () => ({ text: 'r', images: [], isError: results[i++] }), ...extra }), new AbortController().signal);
+      return end;
+    };
+    expect(await run({ maxFailures: 3 })).toBe('done');
+    expect(await run({})).toBe('done');
+    let asked = 0;
+    const declined = await run({
+      maxFailures: 1,
+      needsApproval: () => ({ destructive: false, everyTime: true }),
+      approve: async () => {
+        asked++;
+        return false;
+      }
+    });
+    expect(declined).toBe('done');
+    expect(asked).toBe(6);
+  });
+
+  it('stop leaves every tool call answered', async () => {
+    const ctl = new AbortController();
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const end = await runTurn(
+      history,
+      deps(scripted([{ text: '', toolCalls: [call('ps_ping', 'a'), call('ps_ping', 'b')] }]), {
+        runTool: async () => {
+          ctl.abort();
+          throw new Error('aborted');
+        }
+      }),
+      ctl.signal
+    );
+    expect(end).toBe('stopped');
+    const results = history.filter((m) => m.role === 'tool') as { pending?: boolean }[];
+    expect(results).toHaveLength(2);
+    expect(results.every((r) => r.pending === false)).toBe(true);
+  });
+
+  it('a cancelled model call is a stop, other failures are shown on the reply', async () => {
+    const h1: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    expect(await runTurn(h1, deps(scripted([new CancelledError()])), new AbortController().signal)).toBe('stopped');
+    expect(h1.map((m) => m.role)).toEqual(['user', 'notice']);
+    const h2: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    expect(await runTurn(h2, deps(scripted([new Error('Ollama did not answer.')])), new AbortController().signal)).toBe('error');
+    expect(h2[1]).toMatchObject({ role: 'assistant', error: 'Ollama did not answer.' });
+  });
+
+  it('keeps notices away from the model', async () => {
+    const seen: ChatMsg[][] = [];
+    const history: ChatMsg[] = [{ role: 'user', text: 'a' }, { role: 'notice', text: 'Paused' }, { role: 'user', text: 'continue' }];
+    await runTurn(history, deps(scripted([{ text: 'ok', toolCalls: [] }], seen)), new AbortController().signal);
+    expect(seen[0].map((m) => m.role)).toEqual(['user', 'user']);
+  });
+});
+
+describe('tool selection', () => {
+  const all = [...FOCUSED_PS, 'ps_execute_script', 'ps_batch', 'gimp_ping'].map((name) => ({ name, description: '', inputSchema: {} }));
+  it('focused is the core set, all is everything', () => {
+    expect(selectTools(all, 'focused').map((t) => t.name)).toEqual(FOCUSED_PS);
+    expect(selectTools(all, 'all')).toHaveLength(all.length - 2); // minus ps_execute_script and ps_batch
+    expect(FOCUSED_PS.length).toBeGreaterThanOrEqual(15);
+    // A small set keeps a local model's prompt short. Two names are an older module's for make_graphic and make_video,
+    // and a module registers only one of each pair.
+    expect(FOCUSED_PS.filter((n) => n !== 'ps_compose' && n !== 'ps_make_video').length).toBeLessThanOrEqual(25);
+    expect(FOCUSED_PS).not.toContain('ps_execute_script');
+  });
+  it('Editmamei AI also gets the tools a mindset plan calls for; local models keep the short list', () => {
+    const more = [...all, ...EDITMAMEI_AI_EXTRA_PS.map((name) => ({ name, description: '', inputSchema: {} }))];
+    const ai = selectTools(more, 'focused', { editmameiAi: true }).map((t) => t.name);
+    for (const n of [...FOCUSED_PS, ...EDITMAMEI_AI_EXTRA_PS]) expect(ai).toContain(n);
+    expect(ai).not.toContain('ps_execute_script');
+    expect(selectTools(more, 'focused').map((t) => t.name)).toEqual(FOCUSED_PS);
+  });
+  it('the selection light view keeps the whole schema and names the four edges', () => {
+    const schema = { type: 'object', properties: { shape: { type: 'string' }, bottom: { type: 'number' } } };
+    const [spec] = toToolSpecs([{ name: 'ps_select', description: 'Make a selection.', inputSchema: schema }], 360, 80);
+    expect(spec.description).toContain('left, top, right and bottom');
+    expect(Object.keys((spec.inputSchema as { properties: object }).properties)).toEqual(['shape', 'bottom']);
+  });
+  it('the compose light view says how to get separate, editable layers', () => {
+    const [spec] = toToolSpecs([{ name: 'ps_compose', description: 'Lay out a page.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
+    expect(spec.description).toContain('data-layer');
+  });
+  it('the video light view says to read the guide first', () => {
+    const [spec] = toToolSpecs([{ name: 'ps_make_video', description: 'Make a video.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
+    expect(spec.description).toContain('op=guide');
+  });
+  it('an approval card lists the files a video reads', () => {
+    expect(pathArgLines({ op: 'render', files: { logo: 'C:/brand/logo.svg' } })).toEqual(['files: {"logo":"C:/brand/logo.svg"}']);
+  });
+  it('the filter light view says what a sharpen call needs', () => {
+    const [spec] = toToolSpecs([{ name: 'ps_filter', description: 'Apply a filter.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
+    expect(spec.description).toContain('ps_select_layer');
+    expect(spec.description).toContain('radius');
+  });
+  it('a GIMP engine gets the GIMP list even though a few ps_ utilities register for every editor', () => {
+    const g = ['gimp_ping', 'gimp_overview', 'ps_list_capabilities', 'ps_report_problem'].map((name) => ({ name, description: '', inputSchema: {} }));
+    expect(selectTools(g, 'focused').map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
+    expect(selectTools(g, 'focused', { editmameiAi: true }).map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
+  });
+  it('in Auto with both tool sets, GIMP is offered when Photoshop is known not to be installed', () => {
+    const both = ['ps_ping', 'ps_document', 'ps_make_video', 'gimp_ping', 'gimp_overview'].map((name) => ({ name, description: '', inputSchema: {} }));
+    // Like a Mac with only GIMP: the engine registers Photoshop's tools anyway.
+    expect(selectTools(both, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_make_video', 'gimp_ping', 'gimp_overview']);
+    // Installed, or not known yet (the check failed or has not answered): Photoshop first, as before.
+    expect(selectTools(both, 'focused', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
+    expect(selectTools(both, 'focused', { photoshopFound: null }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
+    expect(selectTools(both, 'focused').map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
+    // Without GIMP's tools, a missing Photoshop changes nothing: there is no other editor to offer.
+    const psOnly = both.filter((t) => !t.name.startsWith('gimp_'));
+    expect(selectTools(psOnly, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
+  });
+  it('offers make_graphic, make_video and make_sound in Focused for either editor', () => {
+    const tools = ['ps_ping', 'gimp_ping', 'make_graphic', 'make_video', 'make_sound'].map((name) => ({ name, description: '', inputSchema: {} }));
+    expect(selectTools(tools, 'focused', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'make_graphic', 'make_video', 'make_sound']);
+    expect(selectTools(tools, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['gimp_ping', 'make_graphic', 'make_video', 'make_sound']);
+  });
+  it('"all" lists the core tools first, and in GIMP leaves out the tools that need Photoshop', () => {
+    const tools = ['ps_shape', 'gimp_filter', 'ps_ping', 'ps_make_video', 'gimp_ping', 'list_folder'].map((name) => ({ name, description: '', inputSchema: {} }));
+    expect(selectTools(tools, 'all', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'ps_make_video', 'list_folder', 'ps_shape', 'gimp_filter', 'gimp_ping']);
+    expect(selectTools(tools, 'all', { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_make_video', 'gimp_ping', 'list_folder', 'gimp_filter']);
+  });
+  it('names GIMP as the editor by the same rule', () => {
+    expect(prefersGimp(['ps_ping', 'gimp_ping'], false)).toBe(true);
+    expect(prefersGimp(['ps_ping', 'gimp_ping'], null)).toBe(false);
+    expect(prefersGimp(['ps_ping', 'gimp_ping'], true)).toBe(false);
+    expect(prefersGimp(['gimp_ping'], null)).toBe(true);
+    expect(prefersGimp(['ps_ping'], false)).toBe(false);
+  });
+  it('falls back to GIMP names when there are no Photoshop tools', () => {
+    const g = ['gimp_ping', 'gimp_overview', 'gimp_batch'].map((name) => ({ name, description: '', inputSchema: {} }));
+    expect(selectTools(g, 'focused').map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
+  });
+  it('never offers a code-running tool in any mode, and reads annotations for approval', () => {
+    for (const n of ['ps_execute_script', 'ps_play_action', 'ps_batch', 'ps_sequence', 'gimp_batch']) expect(isChatDenied(n)).toBe(true);
+    expect(isChatDenied('ps_get_preview')).toBe(false);
+    expect(selectTools(all, 'all').map((t) => t.name)).not.toContain('ps_execute_script');
+    expect(selectTools(all, 'all').map((t) => t.name)).not.toContain('ps_batch');
+    expect(approvalNeed({ annotations: { readOnlyHint: true } })).toBeNull();
+    expect(approvalNeed({ annotations: { readOnlyHint: false } })).toEqual({ destructive: false, everyTime: false });
+    expect(approvalNeed({ annotations: { destructiveHint: true } })).toEqual({ destructive: true, everyTime: true });
+    expect(approvalNeed({ annotations: { readOnlyHint: true, destructiveHint: true } })).toEqual({ destructive: true, everyTime: true });
+    expect(approvalNeed(undefined)).toEqual({ destructive: false, everyTime: false });
+  });
+  it('compacts a description to its first paragraph', () => {
+    expect(compactDescription('One. Two.\n\nThree long.', 100)).toBe('One. Two.');
+    expect(compactDescription('word '.repeat(100), 50).length).toBeLessThanOrEqual(53);
+  });
+  it('shortens field descriptions in a schema without changing its shape', () => {
+    const long = 'word '.repeat(60);
+    const schema = {
+      type: 'object',
+      required: ['type'],
+      properties: {
+        type: { type: 'string', enum: ['curves', 'levels'], description: long },
+        stops: { type: 'array', items: { type: 'object', properties: { at: { type: 'number', minimum: 0, description: long } } } }
+      }
+    };
+    const out = compactSchema(schema, 40);
+    expect(out.properties.type.description.length).toBeLessThanOrEqual(43);
+    expect(out.properties.stops.items.properties.at.description.length).toBeLessThanOrEqual(43);
+    expect(out.properties.type.enum).toEqual(['curves', 'levels']);
+    expect(out.required).toEqual(['type']);
+    expect(out.properties.stops.items.properties.at.minimum).toBe(0);
+    expect(schema.properties.type.description).toBe(long); // the engine's copy is left alone
+    const [local] = toToolSpecs([{ name: 't', description: 'd', inputSchema: schema }], 100, 40);
+    const [hosted] = toToolSpecs([{ name: 't', description: 'd', inputSchema: schema }], 100);
+    expect(JSON.stringify(local.inputSchema).length).toBeLessThan(JSON.stringify(hosted.inputSchema).length);
+    expect(hosted.inputSchema).toBe(schema);
+  });
+  it('shows local models a light view of the big tools that only takes valid calls', () => {
+    const full = {
+      type: 'object',
+      required: ['type'],
+      properties: {
+        type: { type: 'string', enum: ['curves', 'exposure', 'channel_mixer', 'gradient_map'] },
+        exp_exposure: { type: 'number' },
+        cm_r_from_r: { type: 'number' },
+        gm_stops: { type: 'array' },
+        into_active_group: { type: 'boolean' },
+        name: { type: 'string' }
+      }
+    };
+    const [local] = toToolSpecs([{ name: 'ps_add_adjustment_layer', description: 'd', inputSchema: full }], 100, 80);
+    const props = local.inputSchema.properties as Record<string, { enum?: string[] }>;
+    expect(Object.keys(props).sort()).toEqual(['exp_exposure', 'name', 'type']);
+    expect(props.type.enum).toEqual(['curves', 'exposure']);
+    expect(local.inputSchema.required).toEqual(['type']);
+    // every field and value left is one the full tool takes
+    for (const [k, v] of Object.entries(props)) {
+      expect(full.properties).toHaveProperty(k);
+      for (const e of v.enum ?? []) expect((full.properties as Record<string, { enum?: string[] }>)[k].enum).toContain(e);
+    }
+    // hosted models and other tools are untouched
+    const [hosted] = toToolSpecs([{ name: 'ps_add_adjustment_layer', description: 'd', inputSchema: full }], 100);
+    expect(hosted.inputSchema).toBe(full);
+    expect(lightSchema(full, {})).toEqual(full);
+  });
+});
+
+describe('results', () => {
+  it('takes text and PNG/JPEG images, falls back to structured content, and truncates', () => {
+    const o = outcomeFromResult({
+      content: [
+        { type: 'text', text: 'hi' },
+        { type: 'image', mimeType: 'image/png', data: 'aGk=' },
+        { type: 'image', mimeType: 'image/svg+xml', data: 'aGk=' },
+        { type: 'image', mimeType: 'image/png', data: 'not base64!' }
+      ]
+    });
+    expect(o).toEqual({ text: 'hi', images: [{ data: 'aGk=', mimeType: 'image/png' }], isError: false });
+    expect(outcomeFromResult({ content: [], structuredContent: { a: 1 } }).text).toBe('{"a":1}');
+    expect(outcomeFromResult({ content: [{ type: 'text', text: 'x'.repeat(9000) }] }).text.length).toBeLessThan(8100);
+    expect(summarize(o)).toBe('hi · 1 image');
+  });
+});

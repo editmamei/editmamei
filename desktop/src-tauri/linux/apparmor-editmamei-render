@@ -1,0 +1,12 @@
+# Lets Editmamei's render helper start WebKit's page sandbox (bubblewrap), which needs an unprivileged user namespace.
+# Ubuntu 24.04 and later restrict those to programs with a profile like this one. The profile confines nothing else.
+# Any local user can start this program and so make user namespaces through it, as with the profiles Ubuntu ships for
+# browsers; that is accepted. The helper starts bwrap and Xvfb only from /usr/bin, never by PATH.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile editmamei-render "/usr/lib/Editmamei Desktop/editmamei-render" flags=(unconfined) {
+  userns,
+
+  include if exists <local/editmamei-render>
+}

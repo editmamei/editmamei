@@ -18,14 +18,18 @@ Usage:
   editmamei install          Register Editmamei with Claude Desktop, and with Claude Code,
                              Cursor, and the ChatGPT desktop app and Codex when they're installed
   editmamei uninstall        Remove Editmamei from those apps' configs
-  editmamei status           Show where Editmamei is currently registered
+  editmamei restore --entry-command <launcher>
+                             Undo Editmamei Desktop's setup: give each app back what it had
+  editmamei status           Show where Editmamei is currently registered (--json for a
+                             machine-readable report)
   editmamei config           Get/set settings (telemetry, privacy) in ~/.editmamei/settings.json
   editmamei activate <key>   Activate a Pro license on this device
   editmamei deactivate       Free this device's seat (before moving Pro to another machine)
   editmamei repair           Re-download the Pro module if it wedged after a host update
                              (fixes it without deleting ~/.editmamei — keeps templates + license)
-  editmamei license          Show the current license + whether Pro is unlocked
+  editmamei license          Show the current license + whether Pro is unlocked (--json for JSON)
   editmamei report           Write an anonymized diagnostic bundle to Downloads for a bug report
+                             (--json prints it instead of writing a file)
   editmamei help, --help     Print this help
 
 Install options:
@@ -44,10 +48,23 @@ Install options:
                              Pass this flag for headless / CI installs where the skill
                              upload step doesn't apply.
 
+  --desktop                  Install Editmamei Desktop (downloads, verifies and installs the app,
+                             then opens its setup screen) instead of registering the engine.
+  --engine-only              Register the engine only; skip the Desktop question.
+                             With neither flag, a terminal asks once and remembers the answer.
+  --yes, -y                  Confirm --desktop where no terminal can ask (scripts, AI agents).
+
+  --entry-command <path>     Register this absolute path as the engine command instead of
+                             "npx -y editmamei" (what Editmamei Desktop uses).
+  --entry-client-arg         With --entry-command, add each app's name to its entry's arguments.
+  --clients <list>           Limit the run to these clients: claude-desktop, claude-code,
+                             cursor, codex (comma-separated).
+
 Config examples:
   editmamei config list                          Show all settings
   editmamei config set telemetry.usage false     Opt out of usage telemetry
   editmamei config set telemetry.diagnostics true Opt in to sanitized diagnostic detail
+  editmamei config set offline true              Offline mode: usage, diagnostics and update checks off
 
 Report options:
   --note "<text>"            Attach a short description of the problem to the bundle
