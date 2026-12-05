@@ -22,6 +22,7 @@
 use crate::app::{Done, FrameDone, Loaded, Session};
 use crate::proto::{self, Content, Open, Route};
 use gtk::prelude::*;
+use javascriptcore::ValueExt;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -297,7 +298,7 @@ impl Session for LinuxSession {
                     if !v.is_string() {
                         return done(Ok(Value::Null));
                     }
-                    let text = v.to_str();
+                    let text = ValueExt::to_str(&v);
                     done(
                         serde_json::from_str(text.as_str())
                             .map_err(|_| "the page answered with something unreadable".to_string()),

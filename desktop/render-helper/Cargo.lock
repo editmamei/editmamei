@@ -491,6 +491,7 @@ dependencies = [
  "gstreamer",
  "gstreamer-app",
  "gtk",
+ "javascriptcore-rs",
  "libc",
  "objc2",
  "objc2-app-kit",
