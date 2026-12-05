@@ -7,6 +7,7 @@
   import { isEditmameiAiBase } from '../lib/chat/openai';
   import { openSettings } from '../lib/nav.svelte';
   import { edition } from '../lib/edition.svelte';
+  import { openReport } from '../lib/report/report-ui.svelte';
   import { getStatus, isCurrentClient, launcherPath, repair as runRepairCli, type StatusReport } from '../lib/cli';
   import { editorConnected, engineErrorSentence, gettingStarted, isLinux, visibleClients, type StepActionId } from '../lib/guidance';
 
@@ -152,6 +153,21 @@
     </li>
   {/each}
 </ol>
+
+<div class="mt-6 flex max-w-3xl items-center justify-between gap-4 rounded-xl border border-prompt-border bg-prompt p-4" data-testid="home-report">
+  <div class="text-sm">
+    <div class="font-semibold">Something not working?</div>
+    <p class="mt-0.5 text-brand-light">Tell us what happened. You can see exactly what is sent before you send it.</p>
+  </div>
+  <button
+    type="button"
+    data-testid="home-report-open"
+    onclick={openReport}
+    class="shrink-0 rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold outline-none hover:bg-sage focus-visible:ring-2 focus-visible:ring-ochre"
+  >
+    Report a problem
+  </button>
+</div>
 
 <details class="group mt-8 max-w-3xl rounded-xl border border-prompt-border bg-cream" data-testid="home-details">
   <summary class="cursor-pointer list-none px-5 py-3 text-sm font-medium">Details</summary>

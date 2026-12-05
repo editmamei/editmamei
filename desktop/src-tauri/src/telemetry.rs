@@ -324,7 +324,7 @@ fn kind_of(raw: &str) -> &'static str {
 }
 
 /// The wire token for the host OS, the engine's (`process.platform`).
-fn platform() -> &'static str {
+pub(crate) fn platform() -> &'static str {
     if cfg!(windows) {
         "win32"
     } else if cfg!(target_os = "macos") {
@@ -334,7 +334,7 @@ fn platform() -> &'static str {
     }
 }
 
-fn arch() -> &'static str {
+pub(crate) fn arch() -> &'static str {
     match std::env::consts::ARCH {
         "x86_64" => "x64",
         "aarch64" => "arm64",
@@ -356,7 +356,7 @@ fn engine_time(ms: u64) -> &'static str {
 // --- days -----------------------------------------------------------------------------------
 
 /// The UTC day of a Unix time, `YYYY-MM-DD`.
-fn day_bucket(secs: u64) -> String {
+pub(crate) fn day_bucket(secs: u64) -> String {
     let z = (secs / 86_400) as i64 + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -380,7 +380,7 @@ enum Gate {
     Id(String),
 }
 
-fn is_install_id(s: &str) -> bool {
+pub(crate) fn is_install_id(s: &str) -> bool {
     s.len() == 32
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -430,7 +430,7 @@ fn resolve_endpoint(override_url: Option<String>) -> Option<String> {
     }
 }
 
-fn home_from_env() -> Option<PathBuf> {
+pub(crate) fn home_from_env() -> Option<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(var)
         .map(PathBuf::from)

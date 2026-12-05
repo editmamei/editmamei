@@ -13,6 +13,8 @@ import { collectDiagnostics, writeDiagnosticBundle, ISSUES_URL } from '../diagno
 export interface ReportOptions {
   /** Optional problem description embedded (sanitized) in the bundle. */
   note?: string;
+  /** Print the bundle as JSON on stdout instead of writing a file (read by Editmamei Desktop). */
+  json?: boolean;
   /** stdout sink. Test hook; defaults to `process.stdout.write`. */
   stdout?: (s: string) => void;
   /** Collector/writer seam (tests pass fakes); defaults to the real ones. */
@@ -25,6 +27,10 @@ export async function runReport(opts: ReportOptions = {}): Promise<void> {
   const collect = opts.collect ?? collectDiagnostics;
   const write = opts.write ?? writeDiagnosticBundle;
   const bundle = await collect({ note: opts.note });
+  if (opts.json) {
+    out(JSON.stringify(bundle) + '\n');
+    return;
+  }
   const { path } = await write(bundle);
   out(`\n  Wrote an anonymized diagnostic bundle to:\n    ${path}\n\n`);
   out(

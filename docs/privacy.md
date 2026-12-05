@@ -829,6 +829,44 @@ the same nightly job as the engine's per-install counts. App counts carry no ins
 one install's activity, so they are described as having no ID, never as anonymous. Your rights to
 access and erasure, below, cover the per-install rows too.
 
+### Problem reports
+
+**Report a problem**, on the app's sidebar and Home screen, sends a report only when you press
+**Send**. It is not covered by the usage settings above, because nothing is sent unless you ask. In
+offline mode the app does not send it at all: it offers only to save the report to a file, which
+stays on your computer until you share it.
+
+A report carries:
+
+- What you wrote, and which of four kinds of problem you picked.
+- The app's version, your operating system and processor type (such as `win32` and `x64`), and an
+  ID. While **Usage statistics** (`telemetry.usage`) is on, that is the install ID, the same one
+  usage data carries. While it is off, or offline mode is on, or there is no install ID yet, it is a
+  random ID made for that run of the app and stored nowhere, so the report, and any email address in
+  it, can't be matched to usage data. The engine's own copy of the install ID is taken out of the
+  diagnostics either way.
+- **Diagnostics**, on by default and yours to turn off: the app's state as its Home and Settings
+  screens show it, its recent log and errors, whether Photoshop and GIMP were found, which AI apps
+  were found and set up, and the engine's own diagnostic bundle described under
+  [Diagnostic reports](#diagnostic-reports-you-generate-you-share). **See exactly what's sent**
+  shows the full text before you send it.
+- **A picture of the app window**, only if you turn it on. It is off every time the dialog opens.
+  It is taken inside the app, of the app window only, and may show your photo or your chat; the
+  dialog shows it to you before you send.
+- **Your email address**, only if you type one, so we can reply.
+
+Before anything leaves, the app removes API keys (Anthropic, OpenAI, OpenRouter, Google Gemini,
+Editmamei), license keys, sign-in tokens and long runs of encoded data from what you wrote and from
+the diagnostics, and shortens file paths to the file name. A key in a form it does not recognize can
+still get through, so read the preview if you have pasted something unusual.
+
+Reports go to a server of their own at `reports.editmamei.com`, run on Cloudflare, separate from the
+usage data. It uses your network address only to limit how often reports can be sent, and does not
+store it, or any other request header, with the report. Only the Editmamei team can read reports.
+Each one, with its picture and email address, is deleted 90 days after it arrives. After sending,
+the app shows the report's ID (like `R-7F3K2Q`). To have a report deleted sooner, email
+[support@editmamei.com](mailto:support@editmamei.com) with that ID.
+
 ---
 
 ## Your rights, and the legal basis

@@ -7,6 +7,7 @@
   import { planBadge } from './gating';
   import { openSettings } from './nav.svelte';
   import ProBadge from './ProBadge.svelte';
+  import { openReport } from './report/report-ui.svelte';
 
   let version = $state('');
   onMount(() => void getVersion().then((v) => (version = v)));
@@ -80,6 +81,14 @@
         {badge.text}
       </div>
     {/if}
+    <button
+      type="button"
+      data-testid="nav-report"
+      onclick={openReport}
+      class="mt-2 w-full rounded-lg px-3 py-2 text-left text-sm text-paper/70 transition-colors outline-none hover:bg-brand-light hover:text-paper focus-visible:ring-2 focus-visible:ring-accent"
+    >
+      Report a problem
+    </button>
     <div class="mt-3 px-3 text-xs text-paper/40">v{version} prototype</div>
   </div>
 </nav>
