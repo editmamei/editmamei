@@ -107,9 +107,19 @@ jobs:
           env -u DISPLAY "$py/bin/python3" desktop/nix/test/helper.py "$PWD/result/lib/Editmamei Desktop/editmamei-render" headless
           "$py/bin/python3" desktop/nix/test/engine.py
 
+      # Builds the flake as users get it, from the download site. A version not uploaded yet is reported, not failed: the
+      # pin is checked on the first run after the upload.
       - name: the published flake builds
         if: matrix.name == 'linux-x64'
-        run: nix build -L "path:$PWD/desktop/nix" -o published && readlink published
+        shell: bash
+        run: |
+          v=$(jq -r .version desktop/nix/sources.json)
+          url="https://downloads.editmamei.com/desktop/$v/Editmamei-Desktop_${v}_amd64.deb"
+          if ! curl -sfIL -o /dev/null "$url"; then
+            echo "::warning::$v is not on the download site yet, so the published flake was not built"
+            exit 0
+          fi
+          nix build -L "path:$PWD/desktop/nix" -o published && readlink published
 
       - name: upload the lock file and the VM screenshot
         if: always()
