@@ -9,8 +9,8 @@
 //!
 //! Linux has no keychain everywhere: a desktop without a Secret Service (GNOME Keyring, KWallet), a bare window manager
 //! or a headless box. There, secrets are saved to `keys.json` in the app's settings folder, readable by this user only
-//! (owner decision 2026-12-04: keys must outlast the session). A keychain that works always comes first, and a secret it
-//! takes is removed from the file.
+//! (owner decision 2026-12-04: keys must outlast the session). A secret saved to a working keychain is removed from the
+//! file, so whatever the file still holds is the newer value (see `WithFile`).
 
 use crate::util::KEY_SERVICE;
 use serde_json::{Map, Value};
@@ -278,6 +278,32 @@ impl FileSecrets {
     }
 }
 
+/// What the file says about an account.
+#[derive(Debug, PartialEq)]
+enum Entry {
+    Missing,
+    /// Cleared on a run that could not reach the keychain: the keychain may still hold an older key, which must not
+    /// come back.
+    Cleared,
+    Secret(String),
+}
+
+impl FileSecrets {
+    fn entry(&self, account: &str) -> Result<Entry, String> {
+        Ok(match self.load()?.get(account) {
+            None => Entry::Missing,
+            Some(Value::String(s)) => Entry::Secret(s.clone()),
+            Some(_) => Entry::Cleared,
+        })
+    }
+
+    fn mark_cleared(&self, account: &str) -> Result<(), String> {
+        let mut map = self.load()?;
+        map.insert(account.to_string(), Value::Null);
+        self.store(&map)
+    }
+}
+
 impl Backend for FileSecrets {
     fn get(&self, account: &str) -> Result<Option<String>, String> {
         Ok(self
@@ -300,58 +326,71 @@ impl Backend for FileSecrets {
     }
 }
 
-/// The keychain first; where it fails (no Secret Service on this Linux), the file. With no file (Windows, macOS) it is
-/// the keychain alone, errors and all.
-pub struct WithFile<K: Backend, F: Backend> {
+/// The keychain where it works; where it does not (no Secret Service on this Linux, or a locked one), the file. With no
+/// file (Windows, macOS) it is the keychain alone, errors and all.
+///
+/// What the file says about an account always wins: a save that reaches the keychain takes the account out of the file,
+/// so anything still in the file was written later than what the keychain holds. A key cleared while the keychain could
+/// not be reached is marked cleared in the file, so an older copy in the keychain never comes back; the clear is
+/// finished in the keychain on a later read that can reach it.
+pub struct WithFile<K: Backend> {
     keychain: K,
-    file: Option<F>,
+    file: Option<FileSecrets>,
 }
 
-impl<K: Backend, F: Backend> WithFile<K, F> {
-    pub fn new(keychain: K, file: Option<F>) -> Self {
+impl<K: Backend> WithFile<K> {
+    pub fn new(keychain: K, file: Option<FileSecrets>) -> Self {
         Self { keychain, file }
     }
 }
 
-impl<K: Backend, F: Backend> Backend for WithFile<K, F> {
+impl<K: Backend> Backend for WithFile<K> {
     fn get(&self, account: &str) -> Result<Option<String>, String> {
         let Some(file) = &self.file else {
             return self.keychain.get(account);
         };
-        match self.keychain.get(account) {
-            Ok(Some(v)) => Ok(Some(v)),
-            // Saved to the file on a run that had no keychain.
-            Ok(None) | Err(_) => file.get(account),
+        match file.entry(account) {
+            Ok(Entry::Secret(v)) => Ok(Some(v)),
+            Ok(Entry::Cleared) => {
+                if self.keychain.delete(account).is_ok() {
+                    let _ = file.delete(account);
+                }
+                Ok(None)
+            }
+            Ok(Entry::Missing) => self.keychain.get(account),
+            // A file that cannot be read holds nothing newer that can be trusted; the keychain may still answer.
+            Err(e) => match self.keychain.get(account) {
+                Ok(Some(v)) => Ok(Some(v)),
+                _ => Err(e),
+            },
         }
     }
     fn set(&self, account: &str, secret: &str) -> Result<(), String> {
         let Some(file) = &self.file else {
             return self.keychain.set(account, secret);
         };
-        match self.keychain.set(account, secret) {
-            // In the keychain now: no copy stays in the file.
-            Ok(()) => {
-                let _ = file.delete(account);
-                Ok(())
-            }
-            Err(_) => file.set(account, secret),
+        if self.keychain.set(account, secret).is_err() {
+            return file.set(account, secret);
+        }
+        // In the keychain now. An entry left in the file would win over it, so it must go; a file that cannot be read
+        // is never read in its place.
+        match file.entry(account) {
+            Ok(Entry::Missing) | Err(_) => Ok(()),
+            Ok(_) => file.delete(account),
         }
     }
     fn delete(&self, account: &str) -> Result<(), String> {
         let Some(file) = &self.file else {
             return self.keychain.delete(account);
         };
-        let from_keychain = self.keychain.delete(account);
-        file.delete(account)?;
-        // A keychain that is not there has nothing to delete; one that refused is still an error.
-        match (from_keychain, self.keychain.get(account)) {
-            (Ok(()), _) | (Err(_), Err(_)) | (Err(_), Ok(None)) => Ok(()),
-            (Err(e), Ok(Some(_))) => Err(e),
+        match self.keychain.delete(account) {
+            Ok(()) => file.delete(account),
+            Err(_) => file.mark_cleared(account),
         }
     }
 }
 
-type AppBackend = WithFile<Keyring, FileSecrets>;
+type AppBackend = WithFile<Keyring>;
 
 static INDEX_PATH: OnceLock<PathBuf> = OnceLock::new();
 static STORE: OnceLock<KeyStore<AppBackend>> = OnceLock::new();
@@ -440,7 +479,52 @@ mod tests {
         );
         assert_eq!(s.read("provider:x").unwrap().as_deref(), Some("sk-1"));
         s.delete("provider:x").unwrap();
-        assert!(!path.exists(), "the file goes when its last key does");
+        assert_eq!(s.read("provider:x").unwrap(), None);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("sk-1"), "the key is gone from the file");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_key_saved_while_the_keychain_was_away_wins_over_the_keychains_older_one() {
+        let path = tmp_file("newer-in-file");
+        let kc = Fake::default();
+        let b = WithFile::new(&kc, Some(FileSecrets::new(path.clone())));
+        b.set("provider:x", "sk-old").unwrap();
+        // A run where the keychain is locked: the new key goes to the file.
+        kc.refuse.store(true, Ordering::SeqCst);
+        kc.refuse_changes.store(true, Ordering::SeqCst);
+        b.set("provider:x", "sk-new").unwrap();
+        // The keychain is back, still holding the old key.
+        kc.refuse.store(false, Ordering::SeqCst);
+        kc.refuse_changes.store(false, Ordering::SeqCst);
+        assert_eq!(b.get("provider:x").unwrap().as_deref(), Some("sk-new"));
+        // Saving again with the keychain working takes it out of the file.
+        b.set("provider:x", "sk-newer").unwrap();
+        assert!(!path.exists());
+        assert_eq!(b.get("provider:x").unwrap().as_deref(), Some("sk-newer"));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_key_cleared_while_the_keychain_was_away_never_comes_back() {
+        let path = tmp_file("cleared-away");
+        let kc = Fake::default();
+        let b = WithFile::new(&kc, Some(FileSecrets::new(path.clone())));
+        b.set("provider:x", "sk-old").unwrap();
+        kc.refuse.store(true, Ordering::SeqCst);
+        kc.refuse_changes.store(true, Ordering::SeqCst);
+        b.delete("provider:x").unwrap();
+        assert_eq!(b.get("provider:x").unwrap(), None);
+        // The keychain is back with the old key in it: still cleared, and the clear is finished there.
+        kc.refuse.store(false, Ordering::SeqCst);
+        kc.refuse_changes.store(false, Ordering::SeqCst);
+        assert_eq!(b.get("provider:x").unwrap(), None);
+        assert!(kc.data.lock().unwrap().get("provider:x").is_none());
+        assert!(
+            !path.exists(),
+            "the mark goes once the keychain is cleared too"
+        );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -457,7 +541,7 @@ mod tests {
     }
 
     #[test]
-    fn a_working_keychain_comes_first_and_takes_the_key_out_of_the_file() {
+    fn a_save_that_reaches_the_keychain_takes_the_key_out_of_the_file() {
         let path = tmp_file("keychain-first");
         let file = FileSecrets::new(path.clone());
         file.set("provider:x", "old-from-file").unwrap();
@@ -486,7 +570,7 @@ mod tests {
     fn without_a_file_the_keychain_errors_reach_the_caller() {
         let kc = Fake::default();
         kc.refuse_changes.store(true, Ordering::SeqCst);
-        let b: WithFile<&Fake, FileSecrets> = WithFile::new(&kc, None);
+        let b: WithFile<&Fake> = WithFile::new(&kc, None);
         assert!(b.set("a", "b").is_err());
     }
 
