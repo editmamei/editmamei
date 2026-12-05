@@ -287,10 +287,8 @@ pub async fn use_desktop(app: AppHandle, client_ids: Vec<String>) -> Result<CliO
     let out = run_launcher(&app, args).await?;
     // The shim replays what install has just saved for each app.
     #[cfg(unix)]
-    if client_arg {
-        if let Ok(launcher) = plain_launcher(&app) {
-            refresh_shim(&app, &launcher);
-        }
+    if client_arg && let Ok(launcher) = plain_launcher(&app) {
+        refresh_shim(&app, &launcher);
     }
     Ok(out)
 }
