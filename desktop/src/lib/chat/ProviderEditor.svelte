@@ -218,7 +218,16 @@
     busy = false;
   }
 
+  let confirmingKey = $state(false);
+
+  /** Escape: closes the key question first, then the form. */
+  export async function back() {
+    if (confirmingKey) confirmingKey = false;
+    else await cancel();
+  }
+
   async function removeKey() {
+    confirmingKey = false;
     if (!id) return;
     busy = true;
     error = '';
@@ -282,8 +291,15 @@
       <div class="mt-1 flex items-center gap-2 font-normal" data-testid="provider-key-saved">
         <span class="font-semibold text-brand">Key saved</span>
         <button type="button" onclick={() => (replacing = true)} data-testid="provider-key-replace" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage">Replace</button>
-        <button type="button" onclick={removeKey} disabled={busy} data-testid="provider-key-remove" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-40">Remove</button>
+        <button type="button" onclick={() => (confirmingKey = true)} disabled={busy || confirmingKey} data-testid="provider-key-remove" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-40">Remove</button>
       </div>
+      {#if confirmingKey}
+        <div class="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-ochre bg-cream px-3 py-2 font-normal" data-testid="provider-key-remove-confirm">
+          <span class="min-w-0 flex-1">Remove the key? {name || 'This provider'} stays here, but the chat can't use it until you add a key again.</span>
+          <button type="button" onclick={removeKey} disabled={busy} data-testid="provider-key-remove-yes" class="rounded-lg bg-terracotta-ink px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">Remove key</button>
+          <button type="button" onclick={() => (confirmingKey = false)} data-testid="provider-key-remove-no" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage">Keep it</button>
+        </div>
+      {/if}
     {/if}
     {#if showKeyField}
       <input

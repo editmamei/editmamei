@@ -82,8 +82,11 @@
   let editing = $state<{ id?: string; name: string; base_url: string; models: ProviderModel[] } | null>(null);
   let suggested = $state<ModelListing[]>([]);
   let editorKey = $state(0);
-  let editor = $state<{ cancel: () => Promise<void> }>();
+  let editor = $state<{ cancel: () => Promise<void>; back: () => Promise<void> }>();
   let removeError = $state('');
+  /** The card whose Remove is waiting for a yes, and the Anthropic key's Remove. */
+  let confirmRemove = $state<string | null>(null);
+  let confirmKeyClear = $state(false);
 
   onMount(() => void chat.refresh());
 
@@ -131,6 +134,7 @@
   function openAnthropic() {
     keyInput = '';
     replacing = false;
+    confirmKeyClear = false;
     keyNote = '';
     keyError = '';
     // Adding: nothing is ticked until the person picks. Editing: the models switched on now.
@@ -259,16 +263,32 @@
   // Leaving the page with a form open is a Cancel (the provider editor cleans up after itself the same way).
   onDestroy(() => void discardDraft());
 
+  /** Escape backs out one step: a Remove question, then the open form or list. */
   function onKey(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || mode === 'idle' || e.defaultPrevented) return;
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
     // Escape in a search box with text clears the search first.
     const t = e.target as HTMLInputElement | null;
     if (t?.type === 'search' && t.value) return;
+    if (confirmRemove) {
+      e.preventDefault();
+      const card = confirmRemove;
+      confirmRemove = null;
+      void tick().then(() => document.querySelector<HTMLElement>(`[data-card="${CSS.escape(card)}"] [data-testid="ai-model-remove"]`)?.focus());
+      return;
+    }
+    if (confirmKeyClear) {
+      e.preventDefault();
+      confirmKeyClear = false;
+      return;
+    }
+    if (mode === 'idle') return;
     e.preventDefault();
-    void cancelForm();
+    if (mode === 'provider' && editor) void editor.back();
+    else void cancelForm();
   }
 
   async function clearKey() {
+    confirmKeyClear = false;
     busy = true;
     keyError = '';
     keyNote = '';
@@ -314,6 +334,7 @@
   }
 
   async function removeModel(e: ModelEntry) {
+    confirmRemove = null;
     removeError = '';
     if (e.kind === 'anthropic') {
       await clearKey();
@@ -331,6 +352,13 @@
         removeError = errorText(err);
       }
     }
+  }
+
+  /** What removing a card does, in one question. */
+  function removeQuestion(e: ModelEntry): string {
+    if (e.kind === 'ollama') return 'Remove Ollama from the chat? Your models stay in Ollama.';
+    const key = e.kind === 'anthropic' || e.status === 'Key saved';
+    return `Remove ${e.name}?${key ? ' Its key is deleted from this computer.' : ''}`;
   }
 
   const formTitle = $derived(
@@ -385,7 +413,7 @@
       </div>
       <ul class="mt-3 space-y-3">
         {#each shown as e (e.value)}
-          <li class="flex flex-wrap items-center gap-3 rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="ai-model-card" data-kind={e.kind}>
+          <li class="flex flex-wrap items-center gap-3 rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="ai-model-card" data-kind={e.kind} data-card={e.value}>
             <div class="min-w-0 flex-1">
               <div class="text-sm font-semibold">{e.name}</div>
               <div class="truncate text-xs text-brand-light" title={e.models.join(', ')} data-testid="ai-model-names">
@@ -403,8 +431,25 @@
                   class="mt-0.5 text-xs font-semibold text-brand underline">Editmamei AI privacy policy</button>
               {/if}
             </div>
-            <button type="button" onclick={() => edit(e)} data-testid="ai-model-edit" class={smallButton}>Edit</button>
-            <button type="button" onclick={() => void removeModel(e)} disabled={busy} data-testid="ai-model-remove" class={smallButton}>Remove</button>
+            {#if confirmRemove === e.value}
+              <div class="flex w-full flex-wrap items-center gap-2 rounded-lg border border-ochre bg-cream px-3 py-2 text-xs" role="group" aria-label="Remove {e.name}" data-testid="ai-model-remove-confirm">
+                <span class="min-w-0 flex-1">{removeQuestion(e)}</span>
+                <button type="button" onclick={() => void removeModel(e)} disabled={busy} data-testid="ai-model-remove-yes" class="rounded-lg bg-terracotta-ink px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">Remove</button>
+                <button type="button" onclick={() => (confirmRemove = null)} data-testid="ai-model-remove-no" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage">Keep it</button>
+              </div>
+            {:else}
+              <button type="button" onclick={() => edit(e)} data-testid="ai-model-edit" class={smallButton}>Edit</button>
+              <button
+                type="button"
+                onclick={() => {
+                  confirmRemove = e.value;
+                  void tick().then(() => document.querySelector<HTMLElement>('[data-testid="ai-model-remove-no"]')?.focus());
+                }}
+                disabled={busy}
+                data-testid="ai-model-remove"
+                class={smallButton}>Remove</button
+              >
+            {/if}
           </li>
         {/each}
       </ul>
@@ -531,8 +576,15 @@
                   <div class="mt-1 flex items-center gap-2 font-normal" data-testid="ai-key-status">
                     <span class="font-semibold text-brand">Key saved</span>
                     <button type="button" onclick={() => (replacing = true)} data-testid="ai-key-replace" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage">Replace</button>
-                    <button type="button" onclick={clearKey} disabled={busy} data-testid="ai-key-clear" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-40">Remove</button>
+                    <button type="button" onclick={() => (confirmKeyClear = true)} disabled={busy || confirmKeyClear} data-testid="ai-key-clear" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-40">Remove</button>
                   </div>
+                  {#if confirmKeyClear}
+                    <div class="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-ochre bg-cream px-3 py-2 font-normal" data-testid="ai-key-clear-confirm">
+                      <span class="min-w-0 flex-1">Remove the key? Anthropic stays here, but the chat can't use it until you add a key again.</span>
+                      <button type="button" onclick={clearKey} disabled={busy} data-testid="ai-key-clear-yes" class="rounded-lg bg-terracotta-ink px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">Remove key</button>
+                      <button type="button" onclick={() => (confirmKeyClear = false)} data-testid="ai-key-clear-no" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage">Keep it</button>
+                    </div>
+                  {/if}
                 {:else}
                   <input
                     type="password"
