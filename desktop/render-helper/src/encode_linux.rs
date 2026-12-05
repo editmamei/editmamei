@@ -49,9 +49,9 @@ fn set_if(e: &gst::Element, name: &str, value: impl Into<glib::Value>) {
 }
 
 fn configure(enc: &gst::Element, kind: &str, width: u32, height: u32, fps: u32) {
-    // About width x height x fps x 0.2 bits a second, as on Windows.
-    let bps = (width as u64 * height as u64 * fps as u64) / 5;
-    let kbps = (bps / 1000).clamp(500, 200_000) as u32;
+    // The same rate as on Windows and macOS (bits a second); x264 and the hardware encoders take kilobits.
+    let bps = crate::record::video_bitrate(width, height, fps);
+    let kbps = bps / 1000;
     match kind {
         "x264enc" => {
             enc.set_property("bitrate", kbps);
@@ -61,7 +61,7 @@ fn configure(enc: &gst::Element, kind: &str, width: u32, height: u32, fps: u32) 
             enc.set_property("bframes", 0u32);
         }
         "openh264enc" => {
-            set_if(enc, "bitrate", (bps.min(u32::MAX as u64)) as u32);
+            set_if(enc, "bitrate", bps);
             set_if(enc, "gop-size", fps * 2);
         }
         _ => {
