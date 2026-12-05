@@ -22,7 +22,7 @@ use objc2_av_foundation::{
     AVAssetWriter, AVAssetWriterInput, AVAssetWriterStatus, AVFileTypeMPEG4, AVMediaType,
     AVMediaTypeAudio, AVMediaTypeVideo, AVURLAsset,
 };
-use objc2_core_media::{CMFormatDescription, CMSampleBuffer, CMTime, CMTimeFlags};
+use objc2_core_media::{CMFormatDescription, CMSampleBuffer, CMTime, CMTimeFlags, CMTimeRange};
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
@@ -121,6 +121,7 @@ fn read(
     asset: &AVAsset,
     track: &AVAssetTrack,
     settings: Option<&NSDictionary<NSString, AnyObject>>,
+    range: Option<CMTimeRange>,
     what: &str,
 ) -> Result<(Retained<AVAssetReader>, Retained<AVAssetReaderTrackOutput>), String> {
     // SAFETY: AVFoundation calls with live arguments; the settings hold the value types the keys document.
@@ -135,6 +136,9 @@ fn read(
             return Err(format!("{what} could not be read on this system"));
         }
         reader.addOutput(&output);
+        if let Some(range) = range {
+            reader.setTimeRange(range);
+        }
         if !reader.startReading() {
             return Err(reader_error(&reader, what));
         }
@@ -173,7 +177,7 @@ fn decode_inner(req: &DecodeReq) -> Result<Decoded, String> {
     let track = first_track(&source, unsafe { AVMediaTypeAudio })?
         .ok_or_else(|| format!("{} has no sound this system can read", req.input))?;
     let settings = pcm_settings();
-    let (reader, output) = read(&source, &track, Some(&settings), &req.input)?;
+    let (reader, output) = read(&source, &track, Some(&settings), None, &req.input)?;
     let (file, path) = create_new_in(&dir, &req.out)
         .map_err(|e| format!("the output file could not be created: {e}"))?;
     set_partial(path);
@@ -256,15 +260,25 @@ fn join_inner(part: &str, out: &str, audio: Option<&str>) -> Result<(u64, u64), 
         None => None,
     };
 
+    // Where the video ends: the track's own time range. Passed-through H.264 samples often carry no duration, so the
+    // samples' times are only the fallback.
+    // SAFETY: a property of a live track.
+    let range = unsafe { video_track.timeRange() };
+    let track_end = Some(unsafe { range.start.add(range.duration) }).filter(|e| numeric(*e));
+
     let (video_reader, video_out) = read(
         &video_asset,
         &video_track,
         None,
+        None,
         &format!("the part {part}"),
     )?;
     let settings = pcm_settings();
+    // The reader cuts the sound at the video's end, to the sample.
+    // SAFETY: a range of two numeric times.
+    let cut = track_end.map(|end| unsafe { CMTimeRange::new(CMTime::new(0, 1), end) });
     let audio_read = match &sound {
-        Some((a, t)) => Some(read(a, t, Some(&settings), "the sound track")?),
+        Some((a, t)) => Some(read(a, t, Some(&settings), cut, "the sound track")?),
         None => None,
     };
 
@@ -339,10 +353,6 @@ fn join_inner(part: &str, out: &str, audio: Option<&str>) -> Result<(u64, u64), 
         let mut video_done = false;
         let mut audio_done = audio_in.is_none();
         let mut frames: u64 = 0;
-        // Where the video ends: the track's own time range. Passed-through H.264 samples often carry no duration, so the
-        // samples' times are only the fallback.
-        let range = video_track.timeRange();
-        let track_end = Some(range.start.add(range.duration)).filter(|e| numeric(*e));
         let mut video_end: Option<CMTime> = None;
         let mut since = Instant::now();
         while !(video_done && audio_done) {
