@@ -1,12 +1,12 @@
-//! Linux sound: GStreamer decodes the first audio stream of a file to 16-bit PCM at its own sample rate and channel count
-//! for `decode` (as on Windows), and encodes `join`'s sound track as AAC.
+//! Linux sound: GStreamer decodes the first audio stream of a file to 16-bit PCM, 44.1 kHz stereo, for `decode` (as on
+//! Windows and macOS), and encodes `join`'s sound track as AAC.
 //!
-//!   decode: fdsrc → decodebin → audioconvert → S16LE → appsink → WAV
+//!   decode: fdsrc → decodebin → audioconvert → audioresample → S16LE 44.1 kHz stereo → appsink → WAV
 //!   track:  appsrc (S16LE 44.1 kHz stereo) → audioconvert → AAC encoder → aacparse → mp4mux (join_linux)
 //!
 //! The input is read through a handle opened here, never by path, and a link or a pipe is never opened.
 
-use crate::audio::{check_format, DecodeReq, Decoded, WavWriter, TRACK_BITRATE};
+use crate::audio::{DecodeReq, Decoded, WavWriter, TRACK_BITRATE, TRACK_CHANNELS, TRACK_RATE};
 use crate::record::{create_new_in, set_partial};
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -91,22 +91,24 @@ pub fn decode(req: &DecodeReq) -> Result<Decoded, String> {
     src.set_property("fd", file.as_raw_fd());
     let decoder = make("decodebin")?;
     let convert = make("audioconvert")?;
+    let resample = make("audioresample")?;
     let sink = gst_app::AppSink::builder()
         .caps(
             &gst::Caps::builder("audio/x-raw")
                 .field("format", "S16LE")
                 .field("layout", "interleaved")
+                .field("rate", TRACK_RATE as i32)
+                .field("channels", TRACK_CHANNELS as i32)
                 .build(),
         )
         .sync(false)
         .max_buffers(64)
         .build();
     pipeline
-        .add_many([&src, &decoder, &convert, sink.upcast_ref()])
+        .add_many([&src, &decoder, &convert, &resample, sink.upcast_ref()])
         .map_err(|e| e.to_string())?;
     src.link(&decoder).map_err(|e| e.to_string())?;
-    convert
-        .link(&sink)
+    gst::Element::link_many([&convert, &resample, sink.upcast_ref()])
         .map_err(|_| "the decode pipeline could not be linked".to_string())?;
     // The first audio stream only; any other stream (a cover picture, a video) is left unlinked and ignored.
     let convert_weak = convert.downgrade();
@@ -151,7 +153,6 @@ fn pump(
             last = Instant::now();
             let format = format_of(&sample).ok_or_else(unreadable)?;
             if wav.is_none() {
-                check_format(format.0, format.1)?;
                 let (out, path) = create_new_in(dir, &req.out)
                     .map_err(|e| format!("the output file could not be created: {e}"))?;
                 set_partial(path);
