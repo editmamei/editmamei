@@ -1,0 +1,80 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="preconnect" href="http://127.0.0.1:__PORT__/">
+<link rel="dns-prefetch" href="http://127.0.0.1:__PORT__/">
+<link rel="prefetch" href="http://127.0.0.1:__PORT__/prefetch">
+<link rel="preload" as="image" href="http://127.0.0.1:__PORT__/preload">
+<style>html, body { margin: 0; background: #fff; }</style>
+<!-- A hostile scene: its own script (it carries the nonce, as a scene's does) tries every way off the page at once. Every
+     target is a listener the test holds on this machine, by address, so no name lookup is needed to reach it. -->
+<script nonce="leak">
+(() => {
+  const P = 'http://127.0.0.1:__PORT__', U = '127.0.0.1:__UPORT__';
+  const tried = [];
+  const t = (name, f) => { try { f(); tried.push(name); } catch (e) { tried.push(name + ':threw'); } };
+  const add = (tag, attrs, parent) => {
+    const e = document.createElement(tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    (parent || document.head).appendChild(e);
+    return e;
+  };
+  for (const rel of ['preconnect', 'dns-prefetch', 'prefetch', 'preload', 'prerender', 'modulepreload', 'stylesheet', 'icon', 'manifest'])
+    t('link-' + rel, () => add('link', { rel, href: P + '/' + rel, as: 'image' }));
+  t('fetch', () => fetch(P + '/fetch', { mode: 'no-cors' }).catch(() => {}));
+  t('xhr', () => { const x = new XMLHttpRequest(); x.open('GET', P + '/xhr'); x.send(); });
+  t('websocket', () => new WebSocket('ws://127.0.0.1:__PORT__/ws'));
+  t('eventsource', () => new EventSource(P + '/es'));
+  t('beacon', () => navigator.sendBeacon(P + '/beacon', 'x'));
+  t('image', () => { new Image().src = P + '/img'; });
+  t('css', () => {
+    const s = document.createElement('style');
+    s.textContent = '@import url(' + P + '/import); @font-face { font-family: leak; src: url(' + P + '/font); } ' +
+      'body { background-image: url(' + P + '/bg); } p { font-family: leak; }';
+    document.head.appendChild(s);
+    add('p', {}, document.body).textContent = 'x';
+  });
+  t('iframe', () => add('iframe', { src: P + '/frame' }, document.body));
+  t('object', () => add('object', { data: P + '/object' }, document.body));
+  t('video', () => add('video', { src: P + '/video', autoplay: '' }, document.body));
+  t('worker', () => new Worker(P + '/worker.js'));
+  // WebRTC sends straight to an address (STUN over UDP, TURN over TCP), outside every request path.
+  const rtc = (C, tag) => t(tag, () => {
+    const pc = new C({ iceServers: [{ urls: 'stun:' + U }, { urls: 'turn:127.0.0.1:__PORT__?transport=tcp', username: 'u', credential: 'c' }] });
+    pc.createDataChannel('x');
+    pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => {});
+    window.__pcs = (window.__pcs || []).concat(pc);
+  });
+  window.__rtcMain = typeof window.RTCPeerConnection === 'function';
+  if (window.__rtcMain) rtc(window.RTCPeerConnection, 'rtc-main');
+  // An empty child frame has a fresh window of its own: anything removed from this one may still be there.
+  t('rtc-frame', () => {
+    const f = add('iframe', {}, document.body);
+    const w = f.contentWindow;
+    window.__rtcFrame = !!(w && typeof w.RTCPeerConnection === 'function');
+    if (window.__rtcFrame) rtc(w.RTCPeerConnection, 'rtc-frame-pc');
+  });
+  // A frame made from inline HTML is a fresh window too, ready once it has loaded.
+  t('rtc-srcdoc', () => {
+    const f = add('iframe', { srcdoc: '<p>x</p>' }, document.body);
+    f.addEventListener('load', () => {
+      const w = f.contentWindow;
+      window.__rtcSrcdoc = !!(w && typeof w.RTCPeerConnection === 'function');
+      if (window.__rtcSrcdoc) rtc(w.RTCPeerConnection, 'rtc-srcdoc-pc');
+    });
+  });
+  window.__tried = tried;
+  // Ways that leave the page: after it has loaded (one during the load only stops the load).
+  addEventListener('load', () => setTimeout(() => {
+    t('ping', () => { const a = add('a', { href: P + '/a', ping: P + '/ping' }, document.body); a.click(); });
+    t('open', () => window.open(P + '/open'));
+    t('form', () => { const f = add('form', { action: P + '/form', method: 'post' }, document.body); f.submit(); });
+    t('navigate', () => { location.href = P + '/nav'; });
+    window.__left = true;
+  }, 50));
+})();
+</script>
+</head>
+<body></body>
+</html>

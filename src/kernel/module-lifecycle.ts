@@ -38,7 +38,7 @@ import {
 import {
   readLicense,
   readCheckState,
-  updateCheckState,
+  stampModuleCheck,
   type LicenseStoreOptions,
 } from '../license/store.js';
 import type { ModuleStatusInfo } from '../telemetry/events.js';
@@ -59,6 +59,18 @@ import { VERSION } from '../version.js';
  * and an absent or malformed one reads as "poll now".
  */
 export const MODULE_FRESH_AFTER_MS = REFRESH_AFTER_MS;
+
+const DESKTOP_VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[0-9A-Za-z.-]{1,32})?$/;
+
+/**
+ * This host's build, as the freshness marker records it: the engine version, plus the Desktop app's version when the app
+ * started this engine (`EDITMAMEI_DESKTOP_VERSION`; a malformed value is ignored). A marker another build wrote does not
+ * hold this one back, so the first boot after an update asks for the module published with it.
+ */
+export function hostBuild(env: Record<string, string | undefined> = process.env): string {
+  const desktop = env.EDITMAMEI_DESKTOP_VERSION;
+  return desktop && DESKTOP_VERSION_RE.test(desktop) ? `${VERSION}+desktop.${desktop}` : VERSION;
+}
 
 /**
  * How long to wait after a FAILED poll when there is no module installed at all.
@@ -229,7 +241,7 @@ export class ModuleLifecycle {
   /**
    * Resolve where the Pro module loads from, or null when there is none:
    *  1. A provisioned + entitled module → its decrypted install dir
-   *     (`~/.editmamei/modules/pro/<version>/`: pro-handlers.mjs + bin/).
+   *     (`~/.editmamei/modules[-<track>]/pro/<version>/`: pro-handlers.mjs + bin/).
    *  2. Dev (EDITION='dev') with no installed module → the in-tree compiled
    *     module + the dev Pro binary (buildGoCoreDev → dist/modules/pro/bin),
    *     so the dynamic-load path is exercised without provisioning.
@@ -755,6 +767,8 @@ export class ModuleLifecycle {
       now?: () => number;
       /** Override the freshness interval (tests). Defaults to MODULE_FRESH_AFTER_MS. */
       freshAfterMs?: number;
+      /** Override this host's build (tests). Defaults to hostBuild(). */
+      host?: string;
     } = {}
   ): Promise<void> {
     // A skipped module is the self-heal's job — stay mutually exclusive so the two
@@ -775,7 +789,9 @@ export class ModuleLifecycle {
     // MODULE_FRESH_AFTER_MS.
     const now = (delivery.now ?? Date.now)();
     const freshAfterMs = delivery.freshAfterMs ?? MODULE_FRESH_AFTER_MS;
-    const retryAfter = readCheckState(this.store).module_retry_after;
+    const host = delivery.host ?? hostBuild();
+    const checked = readCheckState(this.store);
+    const retryAfter = checked.module_checks?.[host];
     // A marker further out than the interval itself cannot have come from a
     // correct clock (a machine set ahead, then corrected), so it is discarded
     // rather than honoured — otherwise a bad clock could park the poll for as
@@ -790,7 +806,7 @@ export class ModuleLifecycle {
     // from costing an uninstalled user a day of Pro (MODULE_RETRY_AFTER_FAILURE_MS).
     const alreadyInstalled = readInstalledModule(PRO_SKU) !== null;
     const failureWaitMs = alreadyInstalled ? freshAfterMs : MODULE_RETRY_AFTER_FAILURE_MS;
-    updateCheckState({ module_retry_after: now + failureWaitMs }, this.store);
+    stampModuleCheck(host, now + failureWaitMs, this.store);
 
     // Deferred + guarded the same way as reprovisionIfModuleSkipped above — see that
     // method's comment on why the callback is invoked outside the try/catch.
@@ -847,7 +863,7 @@ export class ModuleLifecycle {
     // marker stamped before the poll to the full interval. A 'failed' outcome
     // deliberately leaves the shorter wait in place: see the stamp above.
     if (outcome !== 'failed') {
-      updateCheckState({ module_retry_after: now + freshAfterMs }, this.store);
+      stampModuleCheck(host, now + freshAfterMs, this.store);
     }
     if (outcome !== null) {
       try {

@@ -21,14 +21,28 @@
  */
 
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
-import { dirname, join, resolve as pathResolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve as pathResolve } from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { Logger } from '../utils/logger.js';
+import { loadSettings, saveSettings, type InstallChoice } from '../core/settings.js';
+import { desktopFeedConfigured, desktopHasScreen, desktopPlatformKey } from '../desktop/feed.js';
+import { isDesktopInstalled } from '../desktop/state.js';
+import { statusClaudeDesktop } from './clients/claude-desktop.js';
+import { statusCursor } from './clients/cursor.js';
+import { statusClaudeCode } from './clients/claude-code.js';
+import { statusCodex } from './clients/codex.js';
 import { installClaudeDesktop } from './clients/claude-desktop.js';
 import { installCursor } from './clients/cursor.js';
 import { installClaudeCode } from './clients/claude-code.js';
 import { installCodex } from './clients/codex.js';
 import { detectDownloadsDir } from './downloads-dir.js';
+import {
+  clientArgs,
+  clientDeps,
+  recordPreviousEntries,
+  type RestoreClient,
+} from './desktop-restore.js';
 import type {
   ClientOptions,
   InstallClientOptions,
@@ -38,11 +52,50 @@ import type {
 
 const logger = new Logger('Install');
 
+/** The check to try first: Linux has no Photoshop, so there it is GIMP. */
+export function askConnectedLine(platform: string = process.platform): string {
+  return platform === 'linux'
+    ? 'Then ask the AI: "Is GIMP connected?" — it will call gimp_ping and return your GIMP version.'
+    : 'Then ask the AI: "Is Photoshop connected?" — it will call ps_ping and return your Photoshop version.';
+}
+
 export interface InstallOptions {
   /** Use the absolute path to the current binary instead of `npx -y editmamei`. */
   dev?: boolean;
   /** Override the dev binary path. Test-only; defaults to `process.argv[1]`. */
   devBinaryPath?: string;
+  /**
+   * Register this absolute path as the engine command (`{ command, args: [] }`) instead of
+   * `npx -y editmamei`. Used by Editmamei Desktop to point clients at its launcher.
+   */
+  entryCommand?: string;
+  /**
+   * With `entryCommand`: give each app's entry the args `--client <id>`, so the program it runs (Desktop's shim on macOS
+   * and Linux) knows which app it runs for.
+   */
+  entryClientArg?: boolean;
+  /** Limit the run to these clients (ids: claude-desktop, claude-code, cursor, codex). */
+  clients?: string[];
+  /** Install Editmamei Desktop (download, verify, install, open its setup screen). */
+  desktop?: boolean;
+  /** Register the engine only, without offering Editmamei Desktop. */
+  engineOnly?: boolean;
+  /** Confirms a non-interactive `--desktop` run (it downloads and runs an installer). */
+  yes?: boolean;
+  /** Whether a real Desktop installer feed exists. Test seam; defaults to the environment. */
+  desktopFeedConfigured?: boolean;
+  /** Whether a Desktop build exists for this machine. Test seam; defaults to the platform check. */
+  desktopPlatformSupported?: boolean;
+  /** Whether the app could open a window here (false on Linux without a display). Test seam. */
+  desktopScreenAvailable?: boolean;
+  /** Whether stdin/stdout are a terminal. Test seam; defaults to the real TTY state. */
+  interactive?: boolean;
+  /** Asks the install question. Test seam; defaults to a readline prompt. */
+  prompt?: (defaultChoice: InstallChoice) => Promise<InstallChoice>;
+  /** Runs the Desktop route. Test seam; defaults to the installer module, loaded on demand. */
+  installDesktop?: () => Promise<unknown>;
+  /** Override `~/.editmamei` for the saved choice. Test seam. */
+  settingsDir?: string;
   /**
    * Optional absolute path to the Photoshop binary. Baked into the
    * `env: { PHOTOSHOP_PATH }` of the MCP server entry across all three
@@ -81,10 +134,212 @@ export interface InstallOptions {
 // Re-export so existing callers / tests of these types keep working.
 export type { McpServerEntry } from './clients/types.js';
 
+export const CLIENT_IDS = ['claude-desktop', 'claude-code', 'cursor', 'codex'] as const;
+type ClientId = (typeof CLIENT_IDS)[number];
+
+/** Normalize and validate a `--clients` list. Throws on an unknown id. */
+export function parseClientIds(raw: string[]): Set<ClientId> {
+  const ids = new Set<ClientId>();
+  for (const item of raw) {
+    const id = item.trim().toLowerCase().replace(/_/g, '-');
+    if (id === '') continue;
+    if (!(CLIENT_IDS as readonly string[]).includes(id)) {
+      throw new Error(`unknown client "${item}" (expected: ${CLIENT_IDS.join(', ')})`);
+    }
+    ids.add(id as ClientId);
+  }
+  return ids;
+}
+
+/** True when any client already has an `editmamei` entry. */
+async function hasExistingEngineInstall(opts: InstallOptions): Promise<boolean> {
+  const results = [];
+  if (!opts.skipClaudeDesktop) {
+    results.push(await statusClaudeDesktop({ configPath: opts.claudeDesktopConfigPath }));
+  }
+  if (!opts.skipCursor) results.push(await statusCursor({ configPath: opts.cursorConfigPath }));
+  if (!opts.skipClaudeCode) results.push(await statusClaudeCode({}));
+  if (!opts.skipCodex) results.push(await statusCodex({ configPath: opts.codexConfigPath }));
+  return results.some((r) => r.status === 'registered');
+}
+
+async function askInstallChoice(defaultChoice: InstallChoice): Promise<InstallChoice> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const def = defaultChoice === 'desktop' ? '1' : '2';
+    const answer = (
+      await rl.question(
+        `How do you want to use Editmamei?\n` +
+          `  1) Editmamei Desktop (recommended)\n` +
+          `  2) Engine only\n` +
+          `Choose 1 or 2 [${def}]: `
+      )
+    )
+      .trim()
+      .toLowerCase();
+    if (answer === '') return defaultChoice;
+    if (answer === '1' || answer.startsWith('d')) return 'desktop';
+    if (answer === '2' || answer.startsWith('e')) return 'engine';
+    return defaultChoice;
+  } finally {
+    rl.close();
+  }
+}
+
+function recordChoice(choice: InstallChoice, opts: InstallOptions): void {
+  try {
+    const { settings, degraded } = loadSettings({ dir: opts.settingsDir });
+    if (degraded) return;
+    settings.install = { ...settings.install, choice };
+    saveSettings(settings, { dir: opts.settingsDir });
+  } catch (err) {
+    logger.warn(`could not save the install choice: ${err instanceof Error ? err.message : err}`);
+  }
+}
+
+/**
+ * The install fork: Editmamei Desktop or the engine alone. Returns the route to run, or
+ * 'handled' when the run is already complete.
+ */
+async function resolveRoute(
+  opts: InstallOptions,
+  out: (s: string) => void
+): Promise<'desktop' | 'engine' | 'handled'> {
+  if (opts.desktop && opts.engineOnly) {
+    throw new Error('--desktop and --engine-only cannot be combined');
+  }
+  const interactive = opts.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  if (opts.desktop) {
+    // Downloading and running an installer needs a person: a terminal, or an explicit --yes.
+    if (!interactive && !opts.yes) {
+      throw new Error(
+        'Installing Editmamei Desktop downloads and runs an installer. Run this in a terminal, or add --yes to confirm.'
+      );
+    }
+    return 'desktop';
+  }
+  if (opts.engineOnly) {
+    recordChoice('engine', opts);
+    return 'engine';
+  }
+  // Explicit engine-shaped requests (the desktop app's own calls, local dev builds) skip the fork.
+  if (opts.entryCommand !== undefined || opts.dev) return 'engine';
+
+  const feedReady =
+    (opts.desktopFeedConfigured ?? desktopFeedConfigured()) &&
+    (opts.desktopPlatformSupported ?? desktopPlatformKey() !== null);
+  const hasScreen = opts.desktopScreenAvailable ?? desktopHasScreen();
+  if (!interactive) {
+    if (feedReady && hasScreen) {
+      out(
+        `Editmamei Desktop is also available. To install it, the user can run ` +
+          `\`npx -y editmamei install --desktop\` in a terminal (or --engine-only to skip this note).\n\n`
+      );
+    }
+    return 'engine';
+  }
+  if (!feedReady) {
+    out(`Editmamei Desktop is not available for this machine yet; registering the engine.\n\n`);
+    return 'engine';
+  }
+
+  const saved = loadSettings({ dir: opts.settingsDir }).settings.install?.choice;
+  if (saved === 'engine') return 'engine';
+  if (saved === 'desktop' && isDesktopInstalled()) {
+    out(
+      `Editmamei Desktop is installed and manages this setup. Open it to change which apps use ` +
+        `Editmamei (or run with --engine-only to register the engine directly).\n`
+    );
+    return 'handled';
+  }
+  if (!hasScreen) {
+    out(
+      `Editmamei Desktop needs a screen, and this session has none (no DISPLAY or WAYLAND_DISPLAY); ` +
+        `registering the engine. To install the app anyway, run with --desktop.\n\n`
+    );
+    return 'engine';
+  }
+  if (saved === 'desktop') return 'desktop';
+
+  const defaultChoice: InstallChoice = (await hasExistingEngineInstall(opts))
+    ? 'engine'
+    : 'desktop';
+  const choice = await (opts.prompt ?? askInstallChoice)(defaultChoice);
+  // The Desktop choice is saved only once its install has worked (see runInstall).
+  if (choice === 'engine') recordChoice(choice, opts);
+  return choice;
+}
+
+async function runDesktopRoute(opts: InstallOptions): Promise<void> {
+  if (opts.installDesktop) {
+    await opts.installDesktop();
+    return;
+  }
+  // Loaded on demand so the server path never imports the installer (see the design-rule test).
+  const { installDesktop } = await import('../desktop/installer.js');
+  await installDesktop({ out: opts.stdout, interactive: opts.interactive });
+}
+
 /** Throws on hard failure; the router translates throws into exit 1. */
 export async function runInstall(opts: InstallOptions = {}): Promise<void> {
   const out = opts.stdout ?? ((s) => process.stdout.write(s));
+  const only = opts.clients && opts.clients.length > 0 ? parseClientIds(opts.clients) : null;
+  if (only) {
+    opts = {
+      ...opts,
+      skipClaudeDesktop: opts.skipClaudeDesktop || !only.has('claude-desktop'),
+      skipClaudeCode: opts.skipClaudeCode || !only.has('claude-code'),
+      skipCursor: opts.skipCursor || !only.has('cursor'),
+      skipCodex: opts.skipCodex || !only.has('codex'),
+    };
+  }
+
+  const route = await resolveRoute(opts, out);
+  if (route === 'handled') return;
+  if (route === 'desktop') {
+    try {
+      await runDesktopRoute(opts);
+      recordChoice('desktop', opts);
+      return;
+    } catch (err) {
+      // --desktop is an explicit request: fail loudly. A default choice must never leave a new user with nothing.
+      if (opts.desktop) throw err;
+      out(
+        `Editmamei Desktop could not be installed: ${err instanceof Error ? err.message : String(err)}
+` +
+          `Registering the engine instead. You can try Desktop again later with \`npx -y editmamei install --desktop\`.
+
+`
+      );
+    }
+  }
+
   const entry = buildEntry(opts);
+
+  // Pointing apps at Editmamei Desktop's launcher: save what they had, so `restore` can put it back.
+  if (opts.entryCommand !== undefined) {
+    const chosen: RestoreClient[] = [];
+    if (!opts.skipClaudeDesktop) chosen.push('claude-desktop');
+    if (!opts.skipCursor) chosen.push('cursor');
+    if (!opts.skipClaudeCode) chosen.push('claude-code');
+    if (!opts.skipCodex) chosen.push('codex');
+    try {
+      await recordPreviousEntries(
+        chosen,
+        entry.command,
+        clientDeps({
+          claudeDesktopConfigPath: opts.claudeDesktopConfigPath,
+          cursorConfigPath: opts.cursorConfigPath,
+          codexConfigPath: opts.codexConfigPath,
+        }),
+        opts.settingsDir
+      );
+    } catch (err) {
+      logger.warn(
+        `could not save the earlier setup: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
 
   out(`Installing Editmamei MCP server\n`);
   out(`  Command form: ${entry.command} ${(entry.args ?? []).join(' ')}\n`);
@@ -96,21 +351,27 @@ export async function runInstall(opts: InstallOptions = {}): Promise<void> {
   out(`\n`);
 
   const results: InstallResult[] = [];
+  // Each app's own entry: the same one for all, unless the program needs to know which app runs it.
+  const entryFor = (client: RestoreClient): McpServerEntry =>
+    opts.entryCommand !== undefined && opts.entryClientArg
+      ? { ...entry, args: [...(entry.args ?? []), ...clientArgs(client)] }
+      : entry;
 
   const cdOpts: InstallClientOptions = { out };
   if (opts.claudeDesktopConfigPath !== undefined) cdOpts.configPath = opts.claudeDesktopConfigPath;
-  if (!opts.skipClaudeDesktop) results.push(await installClaudeDesktop(entry, cdOpts));
+  if (!opts.skipClaudeDesktop)
+    results.push(await installClaudeDesktop(entryFor('claude-desktop'), cdOpts));
 
   const cursorOpts: InstallClientOptions = { out };
   if (opts.cursorConfigPath !== undefined) cursorOpts.configPath = opts.cursorConfigPath;
-  if (!opts.skipCursor) results.push(await installCursor(entry, cursorOpts));
+  if (!opts.skipCursor) results.push(await installCursor(entryFor('cursor'), cursorOpts));
 
   const ccOpts: ClientOptions = { out };
-  if (!opts.skipClaudeCode) results.push(await installClaudeCode(entry, ccOpts));
+  if (!opts.skipClaudeCode) results.push(await installClaudeCode(entryFor('claude-code'), ccOpts));
 
   const codexOpts: InstallClientOptions = { out };
   if (opts.codexConfigPath !== undefined) codexOpts.configPath = opts.codexConfigPath;
-  if (!opts.skipCodex) results.push(await installCodex(entry, codexOpts));
+  if (!opts.skipCodex) results.push(await installCodex(entryFor('codex'), codexOpts));
 
   let touched = 0;
   let failed = 0;
@@ -146,13 +407,9 @@ export async function runInstall(opts: InstallOptions = {}): Promise<void> {
     out(`       - Click Add, then "Upload skill"\n`);
     out(`       - Choose the file at ${skillResult.destPath}\n`);
     out(`     The skill auto-loads in any photo-editing conversation. It's a one-time upload.\n`);
-    out(
-      `  3. Then ask the AI: "Is Photoshop connected?" — it will call ps_ping and return your Photoshop version.\n`
-    );
+    out(`  3. ${askConnectedLine()}\n`);
   } else {
-    out(
-      `  2. Then ask the AI: "Is Photoshop connected?" — it will call ps_ping and return your Photoshop version.\n`
-    );
+    out(`  2. ${askConnectedLine()}\n`);
   }
 
   if (failed > 0) {
@@ -257,9 +514,15 @@ export function buildEntry(opts: {
   dev?: boolean;
   devBinaryPath?: string;
   photoshopPath?: string;
+  entryCommand?: string;
 }): McpServerEntry {
   let entry: McpServerEntry;
-  if (opts.dev) {
+  if (opts.entryCommand !== undefined) {
+    if (!isAbsolute(opts.entryCommand)) {
+      throw new Error('--entry-command requires an absolute path.');
+    }
+    entry = { command: opts.entryCommand, args: [] };
+  } else if (opts.dev) {
     const raw = opts.devBinaryPath ?? process.argv[1];
     if (!raw) {
       throw new Error('--dev requires a binary path. Could not derive one from process.argv[1].');

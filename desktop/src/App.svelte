@@ -1,0 +1,125 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import Sidebar from './lib/Sidebar.svelte';
+  import Health from './screens/Health.svelte';
+  import Settings from './screens/Settings.svelte';
+  import Mindsets from './screens/Mindsets.svelte';
+  import Chat from './screens/Chat.svelte';
+  import FromConnect from './screens/FromConnect.svelte';
+  import { listenHere } from './lib/window-events';
+  import { nav, openSettings, wantsSetup } from './lib/nav.svelte';
+  import { edition } from './lib/edition.svelte';
+  import { startupArgs } from './lib/cli';
+  import { engine } from './lib/engine.svelte';
+  import { screenVisit } from './lib/telemetry';
+  import { reportLaunch } from './lib/launch-report';
+  import { chat } from './lib/chat/chat.svelte';
+  import ReportDialog from './lib/report/ReportDialog.svelte';
+
+  onMount(() => {
+    // `--setup` on this launch, or forwarded from a second launch by single-instance.
+    void startupArgs().then((argv) => {
+      if (wantsSetup(argv)) openSettings('apps');
+    });
+    const off = listenHere<string[]>('app://second-instance', (e) => {
+      if (wantsSetup(e.payload)) openSettings('apps');
+    });
+    return () => void off.then((f) => f());
+  });
+
+  // A new tab or Settings section starts at the top.
+  let main: HTMLElement | undefined = $state();
+  $effect(() => {
+    void nav.current;
+    void nav.section;
+    main?.scrollTo(0, 0);
+  });
+
+  // One visit counted each time a screen is shown (Rust keeps only the five screens it lists).
+  $effect(() => {
+    screenVisit(nav.current);
+  });
+
+  // The set-up snapshot goes once, when the engine's start has an outcome. An engine still starting after
+  // 90 seconds counts as timed out.
+  let launchReported = false;
+  function report(outcome: 'ready' | 'error' | 'timed_out') {
+    if (launchReported) return;
+    launchReported = true;
+    void reportLaunch(outcome);
+  }
+  $effect(() => {
+    if (engine.status === 'ready' || engine.status === 'error') report(engine.status);
+  });
+  onMount(() => {
+    const t = setTimeout(() => report('timed_out'), 90_000);
+    return () => clearTimeout(t);
+  });
+
+  // A newer Pro module the engine downloaded loads at its next start: offer that start, never mid-reply.
+  let moduleLater = $state<string | null>(null);
+  let moduleRestarting = $state(false);
+  async function restartForModule() {
+    moduleRestarting = true;
+    try {
+      await engine.restart();
+    } finally {
+      moduleRestarting = false;
+    }
+  }
+
+  // The plan comes from the engine's tools and the license, so it is read once the engine is up.
+  $effect(() => {
+    if (engine.status === 'ready') void edition.refresh();
+  });
+</script>
+
+<div class="flex h-full">
+  <Sidebar current={nav.current} onselect={(id) => (nav.current = id)} />
+  <main bind:this={main} class="flex-1 overflow-y-auto bg-paper p-8">
+    {#if engine.moduleReady && moduleLater !== engine.moduleReady}
+      <div
+        class="mx-auto mb-6 flex max-w-5xl items-center justify-between gap-4 rounded-xl border border-ochre bg-cream p-3 text-sm"
+        data-testid="module-ready"
+      >
+        <span>A new Pro module (v{engine.moduleReady}) is downloaded. Restart the engine to start using it.</span>
+        <div class="flex shrink-0 gap-2">
+          <button
+            type="button"
+            data-testid="module-ready-restart"
+            disabled={chat.busy || moduleRestarting}
+            onclick={() => void restartForModule()}
+            class="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
+          >
+            {moduleRestarting ? 'Restarting...' : chat.busy ? 'Waiting for the reply' : 'Restart engine'}
+          </button>
+          <button
+            type="button"
+            data-testid="module-ready-later"
+            onclick={() => (moduleLater = engine.moduleReady)}
+            class="rounded-lg border border-prompt-border bg-paper px-3 py-1.5 text-xs font-semibold hover:bg-sage"
+          >
+            Later
+          </button>
+        </div>
+      </div>
+    {/if}
+    {#if nav.current === 'chat'}
+      <Chat />
+    {:else}
+      <!-- One page width for every screen but Chat, centred in a large window. -->
+      <div class="mx-auto w-full max-w-5xl" data-testid="page">
+        {#if nav.current === 'home'}
+          <Health />
+        {:else if nav.current === 'settings'}
+          <Settings />
+        {:else if nav.current === 'mindsets'}
+          <Mindsets />
+        {:else if nav.current === 'connect'}
+          <FromConnect />
+        {/if}
+      </div>
+    {/if}
+  </main>
+</div>
+<ReportDialog />

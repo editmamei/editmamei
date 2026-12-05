@@ -30,6 +30,13 @@
  * promote workflow guarantees an untested tool can never accidentally
  * land in a shipped package.
  *
+ * `'beta'` tools ship only in a beta-track module (a downloaded module the delivery
+ * client fetched with `EDITMAMEI_MODULE_TRACK` set). The host never registers one
+ * as a built-in tool in ANY edition, dev included: `isToolAllowedInEdition` refuses
+ * the name, and only a loaded module's registration reaches the registry (its
+ * `acceptTool` filter drops `'none'` and nothing else). Like `'dev'`, a beta name
+ * is never put in a user-facing document.
+ *
  * `'none'` tools are excluded from EVERY edition including dev — the
  * definition + handler stay in source (compiled, tested, lintable) but
  * `isToolAllowedInEdition` filters them out so they're never exposed
@@ -44,7 +51,7 @@
  * fails fast at boot rather than silently leaking into the wrong bundle.
  */
 
-export type Tier = 'community' | 'pro' | 'none' | 'dev';
+export type Tier = 'community' | 'pro' | 'none' | 'dev' | 'beta';
 
 export const TOOL_TIERS: Record<string, Tier> = {
   // server.ts ambient tools
@@ -55,6 +62,8 @@ export const TOOL_TIERS: Record<string, Tier> = {
   // Downloads for bug reports. Ships in both editions so users on the .mcpb
   // can self-serve a report.
   ps_report_problem: 'community',
+  // editor-neutral, read-only folder listing (host-level; registers with either editor)
+  list_folder: 'community',
 
   // action-tools
   ps_list_actions: 'pro',
@@ -367,6 +376,15 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_batch: 'dev',
   gimp_develop_raw: 'dev',
   gimp_mark_up: 'dev',
+
+  // Shipped only in a beta-track module; the host's own surface never carries them. None needs an editor to run.
+  make_graphic: 'beta',
+  make_video: 'beta',
+  make_sound: 'beta',
+  // The names an older beta-track module registers the same tools under.
+  ps_compose: 'beta',
+  gimp_compose: 'beta',
+  ps_make_video: 'beta',
   // Registered by a downloaded module.
   ps_plan_edit: 'pro',
   ps_edit_photo_set: 'pro',
@@ -386,7 +404,7 @@ export function tierOf(toolName: string): Tier {
     throw new Error(
       `Tool '${toolName}' has no entry in src/core/tool-tiers.ts. ` +
         `Every registered tool must be explicitly classified as one of ` +
-        `'community', 'pro', 'dev', or 'none'.`
+        `'community', 'pro', 'dev', 'beta', or 'none'.`
     );
   }
   return tier;
@@ -408,6 +426,8 @@ export function toolsInTier(tier: Tier): string[] {
  * build of the given edition.
  *
  *   tier 'none' → excluded from EVERY edition (including dev)
+ *   tier 'beta' → never a built-in tool in any edition (a beta-track module
+ *                 registers its own; see the 'beta' note at the top)
  *   tier 'dev'  → only registered when edition === 'dev' (local
  *                 development runs); excluded from shipped CE / Pro
  *   tier 'pro'  → registered in 'dev' and 'pro'; excluded from 'community'
@@ -426,7 +446,7 @@ export function toolsInTier(tier: Tier): string[] {
  */
 export function isToolAllowedInEdition(toolName: string, edition: Tier): boolean {
   const tier = TOOL_TIERS[toolName];
-  if (tier === 'none') return false;
+  if (tier === 'none' || tier === 'beta') return false;
   if (tier === 'dev') return edition === 'dev';
   if (edition === 'community') return tier !== 'pro';
   // edition is 'pro' or 'dev' → community + pro tools both pass.

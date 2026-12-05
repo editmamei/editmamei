@@ -1,5 +1,5 @@
 /**
- * Installed-module store under `~/.editmamei/modules/<sku>/`. A downloaded module
+ * Installed-module store under `~/.editmamei/modules/<sku>/` (`modules-<track>/` on a module track). A downloaded module
  * is delivered as an encrypted bundle (zip-of-files: pro-handlers.mjs + per-
  * platform go-core binaries + manifest.json — see bundle.ts). On install the
  * bundle is decrypted + unpacked into `<sku>/<version>/`, and an `installed.json`
@@ -36,6 +36,7 @@ import {
 import { settingsDir } from '../core/settings.js';
 import type { LicenseStoreOptions } from '../license/store.js';
 import { installBundle } from './bundle.js';
+import { moduleTrackFromEnv, validModuleTrack } from './client.js';
 import { sha256Hex } from './crypto.js';
 import {
   verifyModuleSignature,
@@ -116,8 +117,13 @@ export interface InstalledModule {
   installed_at: string;
 }
 
+/**
+ * The module tree for the track in effect: `modules/` for the main track, `modules-<track>/` for a named one, so
+ * installs, loads and prunes on one track never touch another's.
+ */
 export function modulesRoot(opts: LicenseStoreOptions = {}): string {
-  return join(settingsDir(opts), 'modules');
+  const track = opts.track !== undefined ? validModuleTrack(opts.track) : moduleTrackFromEnv();
+  return join(settingsDir(opts), track ? `modules-${track}` : 'modules');
 }
 
 export function installedPath(sku: string, opts: LicenseStoreOptions = {}): string {

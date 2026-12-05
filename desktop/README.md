@@ -1,0 +1,234 @@
+# Editmamei Desktop (prototype, phases D0 to D3)
+
+A Tauri 2 + Svelte 5 desktop shell around the bundled Editmamei MCP engine. The app starts its own engine child over stdio. Nothing listens on a port and no background service is installed.
+
+## Layout
+
+```
+desktop/
+  src/                     Svelte 5 + Tailwind v4 SPA (no router; state-based navigation)
+    lib/transport.ts       MCP Transport: newline-delimited JSON-RPC over a LineIO (unit tested)
+    lib/tauri-io.ts        LineIO over Tauri commands/events
+    lib/engine.svelte.ts   Shared engine session: connect, initialize, tools/list, ps_ping
+    lib/cli.ts             Typed wrappers over the engine CLI (status/license/config/install/updater commands)
+    lib/nav.svelte.ts      Current-screen rune; the `--setup` argv handoff switches it
+    screens/Health.svelte  Engine + Photoshop card, editors and modules, Repair
+    screens/Setup.svelte   Per-AI-app state and "Use Editmamei Desktop", Claude Desktop extension toggle
+    screens/License.svelte Status, activate, deactivate (behind a confirm)
+    screens/Settings.svelte Setting toggles, editor select, AI models, About and updates
+    screens/Chat.svelte    The chat: bring-your-own model (Ollama or Anthropic), engine tools, inline panels
+    lib/chat/              Chat loop, providers, tool selection, safe markdown, settings (unit tested)
+  src-tauri/
+    src/main.rs            App entry, plugins (updater, single-instance), timing log
+    src/engine.rs          engine_start / engine_send / engine_stop, kill on exit
+    src/cli.rs             typed commands that run the launcher once (status_json, license_json, activate,
+                           deactivate, repair, use_desktop, config_list, config_set), launcher_path,
+                           startup_args, claude_desktop_running, set_extension_enabled
+  src-tauri/build.rs       Lists the app's commands (app manifest); capabilities/ grant them per window
+    src/ai.rs              Model providers: Ollama (loopback by default) and Anthropic (key in the OS keychain)
+    src/updater.rs         update_check / update_install over tauri-plugin-updater
+    src/fonts.rs           Puts the bundled compose fonts in ~/.editmamei/fonts before the engine starts
+    src/locate.rs          Engine-folder lookup (used by the launcher; unit tested)
+    src/bin/editmamei-engine.rs   Tiny console launcher (no Tauri code)
+  render-helper/           editmamei-render: renders a page with the OS webview, JSON lines over stdio (own package; see its README)
+    resources/             Staged output, gitignored
+  scripts/stage-engine.mjs Stages node.exe + production node_modules + dist + launcher + render helper (prunes unused wasm)
+  scripts/release-local.mjs Builds a signed installer and writes latest.json
+  scripts/fetch-fonts.mjs  Fetches the compose fonts in fonts.lock into resources/fonts, each checked against its sum
+  tests/                   vitest (transport framing)
+```
+
+## Build and run
+
+Prerequisites: Node 24, Rust stable MSVC (`src-tauri/rust-toolchain.toml` pins it), MSVC Build Tools, WebView2.
+
+```
+npm run build                      # repo root: builds the engine into dist/
+npm --prefix desktop install
+npm --prefix desktop run stage     # stages resources/engine, the launcher and the render helper
+npm --prefix desktop run tauri -- dev
+npm --prefix desktop run tauri:build   # stage + NSIS installer
+```
+
+For a signed updater artifact set `TAURI_SIGNING_PRIVATE_KEY` (path or contents) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` first. The updater endpoint in `tauri.conf.json` is a placeholder; only the public key is committed. The prototype keypair has an empty password and its private key lives outside the repo.
+
+Checks: `npm --prefix desktop run check`, `npm --prefix desktop test`, `cargo +stable-x86_64-pc-windows-msvc test --manifest-path desktop/src-tauri/Cargo.toml` (run cargo from `src-tauri/` and the toolchain file applies automatically).
+
+## Release script (local)
+
+```
+npm run build                          # repo root first
+node scripts/release-local.mjs --key <private-key-path> --out <dir> \
+     [--set-version 0.1.1] [--notes "..."] --base-url <feed address> [--skip-stage]
+```
+
+It stages the engine, runs `tauri build` with the signing key, copies the NSIS installer to `<dir>` and writes
+`<dir>/latest.json` (`version`, `notes`, `pub_date`, `platforms.windows-x86_64.{signature,url}`). Nothing is uploaded.
+Serve `<dir>` with any static server bound to 127.0.0.1 to test installs and updates locally.
+
+`stage-engine.mjs` and `release-local.mjs` take `--engine-source <dir>` (default: this repo's root) to stage `dist/` and the production
+`node_modules` from another built tree. This is a local prototype shortcut (for example an engine built with a downloaded module compiled
+in); the shipped app bundles the public engine and the module it downloads.
+
+## Environment of the app's own engine
+
+An engine the app starts itself (the MCP session and the one-shot launcher calls above) gets two variables that the AI apps'
+configurations never carry: `EDITMAMEI_MODULE_TRACK=desktop-beta` (the engine asks the delivery server for that track's module
+manifest) and `EDITMAMEI_RENDER_HELPER=<absolute path of the bundled editmamei-render>` (see `render-helper/README.md`). The
+launcher binary itself sets neither, so `editmamei-engine` run by Claude Desktop, Claude Code and the rest is unchanged.
+
+## Engine CLI used by the app
+
+The app never reads AI-app configs itself. The webview cannot pass arguments: each Rust command below runs one fixed
+`editmamei-engine.exe` call. `config_set` accepts only six boolean settings and `editor` (`auto|photoshop|gimp`),
+`use_desktop` only the four known client ids (the launcher path is computed in Rust), and `activate` only a key made of
+letters, digits, `-` and `_`.
+
+Security shape: `capabilities/default.json` (main window) lists `allow-<command>` permissions from the app manifest in `build.rs`; no plugin permissions are
+granted (the updater is reached through `update_check` / `update_install`). The CSP in `tauri.conf.json` allows
+`connect-src ipc:` only. `script-src` and `style-src` keep `'unsafe-inline'` (and Tauri's nonce injection is off for those two)
+because a panel's `srcdoc` iframe inherits the parent policy and the panel page carries inline script; the panel's own meta CSP
+and `sandbox="allow-scripts"` (opaque origin, no network) are what contain it.
+
+| Screen | Command |
+| --- | --- |
+| Setup, Health | `status --json` (per-client entry state `none / npx / node-path / desktop-launcher / other`, Claude Desktop extension present/enabled, license summary, module metadata without the content key, Photoshop and GIMP detection) |
+| Setup | `install --entry-command <launcher> --clients <ids> --skip-skill` (macOS and Linux: `--entry-command <shim> --entry-client-arg`, see below) |
+| Settings | `restore --entry-command <shim> --entry-command <launcher>` ("stop using Editmamei Desktop") |
+| (start, macOS and Linux) | `repoint --from <launcher> --to <shim>` |
+| License | `license --json`, `activate <key>`, `deactivate` |
+| Health | `repair` |
+| Settings | `config list`, `config set <key> <value>` |
+
+The Claude Desktop `.mcpb` extension is turned off and on by editing `isEnabled` in
+`%APPDATA%\Claude\Claude Extensions Settings\local.mcpb.editmamei.editmamei.json` (`set_extension_enabled`). It refuses
+with `claude_running` while the Claude Desktop app is open (Claude Code's own `claude.exe` is told apart by path).
+
+`install` from a terminal: `--desktop` downloads the feed in `EDITMAMEI_DESKTOP_FEED` (Tauri `latest.json` shape),
+verifies the minisign signature against the public key pinned in `src/desktop/installer.ts` (same key as
+`tauri.conf.json`), runs the installer silently and starts the app with `--setup`. The installer module is loaded
+only from `install`; `tests/desktop/design-rule.test.ts` fails if the server path can reach it.
+
+## Updates
+
+Settings > About calls `update_check` / `update_install`. `EDITMAMEI_DESKTOP_UPDATE_URL` replaces the configured
+endpoint at runtime (https, or http to a loopback address only). `dangerousInsecureTransportProtocol` is not in
+`tauri.conf.json`: `release-local.mjs` turns it on only for a build whose `--base-url` is plain http (through a throwaway
+`--config` file), so loopback feeds work in local tests; the updater still verifies every artifact's signature.
+On Windows the installer closes the app and starts the new version.
+
+## The launcher
+
+`editmamei-engine.exe` runs `<engine>/node.exe <engine>/dist/index.js <args...>` with inherited stdio, sets `EDITMAMEI_INSTALL_CHANNEL=desktop`, and exits with the child's exit code. It looks for `engine/` beside itself, then `resources/engine`, then the parent's `resources/engine`, then the `src-tauri/resources/engine` dev layout.
+
+Installed path (NSIS, per-user): `%LOCALAPPDATA%\Editmamei Desktop\editmamei-engine.exe`, with `engine\` beside it and the app at `editmamei-desktop.exe`. This is the command an AI app's MCP config should point at on Windows, where the uninstaller runs `restore`.
+
+## The shim (macOS and Linux)
+
+No uninstaller runs when a Mac app is dragged to the Trash or a Linux package is removed, so on those systems the AI apps
+run `~/.editmamei/bin/editmamei-desktop-engine` with `--client <id>` instead of the launcher (`src/shim.rs`). The app
+rewrites this `sh` script at every start, after Setup and after "stop using". It runs the launcher when it is there;
+otherwise the entry that AI app had before Desktop (from `~/.editmamei/desktop-previous-entries.json`); otherwise it prints
+why on stderr and exits 1. An earlier entry's env can hold a license key, so the script is 0700 in a 0700 folder, written
+through a temporary file and a rename; a folder or script that is a link or another user's is refused, never followed.
+A Nix install points it at the profile's link, which follows `nix profile upgrade`. On macOS, a copy running from a disk
+image (`/Volumes/`) or unmoved from Downloads (an `AppTranslocation` folder) never writes its launcher into the shim or
+runs `repoint`. The path is tested in any case and again with links resolved. The shim keeps its last launcher only when
+that one passes the same test; otherwise it is rewritten with none, so the AI apps get their earlier setup or the message.
+The Rust command refuses "use Desktop" there (`app_location`), and Home and Setup say "Move Editmamei Desktop to
+Applications so your AI apps can use it." (`app_location_note`).
+
+At start the app also runs `repoint`, which moves entries an earlier version pointed at exactly this app's launcher onto
+the shim, keeping their env. Each move is logged and kept (when, which app, no paths) in
+`~/.editmamei/desktop-repoints.json`, which the diagnostics list as `desktop_repoints`. If the shim can't be written, the
+app falls back to pointing the AI apps at the launcher.
+
+## App to engine transport
+
+Rust is a dumb pipe. Commands: `engine_start`, `engine_send(line)`, `engine_stop`. Events: `engine://line` (stdout line), `engine://log` (stderr line), `engine://exit`. The webview runs `@modelcontextprotocol/client` over `LineTransport`, which frames one JSON-RPC message per line. The child (and its descendants, via `taskkill /T`) is killed when the app exits.
+
+Timings are appended to `%LOCALAPPDATA%\com.editmamei.desktop\timings.log` (`label,ms since process start`).
+
+## Measurements (Windows 11, Core Ultra 7, Node 24.14, engine 1.11.5)
+
+| Item | Value |
+| --- | --- |
+| NSIS installer | 53.3 MiB |
+| Installed size | 275.7 MB |
+| Staged engine total | 270.5 MB (node.exe 87.2, node_modules 164.2 of which onnxruntime-web 145, dist 19.1) |
+| App exe / launcher | 5.1 MB / 0.28 MB |
+| Silent install | about 7 s |
+| Window mounted, cold (first launch after install) | 883 ms after process start |
+| Window mounted, warm | 250 ms |
+| Engine ready (initialize round trip) | 738 ms cold, 275 ms warm (527 / 1623 ms after process start) |
+| `ps_ping` round trip | 740 to 977 ms (Photoshop running) |
+| Tools listed | 97 |
+
+Direct launcher test: piping `initialize` + `tools/list` into the installed `editmamei-engine.exe` returned valid responses and exit code 0 when stdin closed.
+
+## Panels and mindsets (D2b)
+
+- `lib/PanelHost.svelte` hosts one MCP Apps panel (a `ui://` page from `resources/read`) in an iframe with `sandbox="allow-scripts"` (opaque origin) and a
+  tight CSP (`lib/panel-host.ts`: no network, frames or forms). It speaks the host side of the protocol with `@modelcontextprotocol/ext-apps` (`AppBridge`,
+  pinned to 2.1.0), delivers the tool input and result, proxies the panel's `tools/call` to a callback, and reports `updateModelContext` / `ui/message`
+  through callbacks. The chat uses it to show a tool's panel inline.
+- Mindsets screen: the built-in list and the user's own mindsets through `ps_my_mindset` (or `gimp_my_mindset`); a builder (from scratch, or tuning a
+  built-in) rendered from the engine's `questions` payload. Mindsets are `.mindset` files in `~/.editmamei/mindsets`; "Open folder" shows that folder
+  (importing or sharing is copying a file in or out). An engine without those tools shows that mindsets need the Pro build. Home shows whether panels
+  are available (`resources/list` names the markup panel).
+
+## Chat and model providers (D3)
+
+The Chat screen talks to a model the user brings; the app includes none. All provider HTTP happens in Rust
+(`src-tauri/src/ai.rs`); the webview never sees an API key and never fetches a provider, so `connect-src` stays `ipc:` only.
+
+- **Ollama**: base URL setting, loopback only (`127.0.0.1`, `localhost`, `::1`) unless "Allow another host" is on. Commands:
+  `ollama_list` (`/api/tags`), `ollama_show` (`/api/show` capabilities: `vision`, `tools`, `thinking`), `ollama_chat` (streams
+  `/api/chat`, each NDJSON line is emitted as an `ai://chunk` event), `ai_cancel`. The request body is rebuilt from known fields
+  (`model`, `messages`, `tools`, `think`, `options.num_ctx|temperature`). Images from tool results go to the model only when it
+  reports `vision`; otherwise the tool message carries a short note.
+- **Anthropic**: the key lives in Windows Credential Manager (service `Editmamei Desktop`, account `anthropic`) through the
+  `keyring` crate. Commands only set, clear and report "is set"; none returns the key. `anthropic_chat` posts to the fixed
+  Messages API URL with the key in `x-api-key`, builds the body from known fields, and scrubs the key from any error text.
+  Unit tests run against a mock transport; nothing in the test suite or the live tests calls api.anthropic.com. The Anthropic
+  reply is not streamed (one response per step).
+- **OpenAI-compatible** (`src-tauri/src/providers.rs`): saved providers (address, model, API choice, reasoning effort) with
+  their keys in the keychain. `openai_chat` posts to `{base}/chat/completions`, or to `{base}/responses` when the window asks
+  for the Responses API; each body is rebuilt from known fields, and a Responses request always carries `store: false`.
+  The API choice is Automatic (Chat Completions, moving to Responses when the provider's refusal points there), Chat
+  Completions or Responses; Test connection sends one small request with a tool and keeps the API that answered.
+- **Documents**: PDFs and Word files are read in a separate process (`--extract-document`, killed after 20 s). The text always
+  goes in the message; a model that reads PDFs gets the newest message's PDFs as documents (Claude) or file parts (OpenAI-style,
+  falling back to the text when refused). Saved chats keep the text only.
+- These commands are in the main window's capability manifest.
+
+`lib/chat/`: `loop.ts` runs a turn (model call, tool calls through the window's engine client, repeat, 12-step cap, Stop), `tools.ts`
+picks the tools ("Focused", about 20 core tools, default for local models; "All", default for Anthropic), `ollama.ts` and
+`anthropic.ts` convert the conversation for each API. A tool the model was not offered is refused without reaching the engine.
+Tools that run code or other tools (`ps_execute_script`, `ps_play_action`, `ps_batch`, `ps_sequence`, `gimp_batch`) are never offered in any
+mode and are refused if the model asks for them (`CHAT_DENIED` in `tools.ts`). A tool whose MCP annotations do not say `readOnlyHint: true`
+shows an Allow / Deny card in the conversation before it runs; Deny gives the model "The user declined this action."; "Allow for this chat"
+is offered for non-destructive tools only (`destructiveHint: true` always asks). A panel's `updateModelContext` is kept as context for the
+next message the user sends (shown as a "From the panel" chip); only a panel's `ui/message` starts a turn.
+The conversation is kept in memory only. A tool result whose tool has `_meta.ui.resourceUri` shows that panel inline (the same
+`PanelHost`); the panel's `updateModelContext` or `ui/message` is added to the conversation as a "From the
+panel" message and starts the model's next turn. The chat declares MCP Apps support to the engine, so `ps_mark_up` returns the panel.
+Model text is rendered through a small markdown tree (`markdown.ts`) with Svelte text bindings; there is no `{@html}` anywhere, and
+`tests/chat-render.test.ts` renders hostile replies to prove they stay inert.
+
+## Notes
+
+- Size: onnxruntime-web ships four wasm variants; Node loads only `ort-wasm-simd-threaded.{mjs,wasm}`. Staging now deletes the
+  jsep/asyncify/jspi variants and source maps (140.6 MB to 46.8 MB; staged engine 270.5 MB to 176.7 MB, installer 53.3 to 40.8 MiB).
+  Detection was verified on the pruned engine (`ps_detect` on an open document), and removing the plain pair makes session creation fail.
+- An NSIS update installs over the old folder without deleting files the new version no longer ships, so a machine that was
+  updated from 0.1.0 keeps the pruned wasm variants on disk. Fresh installs are small. Cleaning stale files on update is open.
+- The engine recognizes `EDITMAMEI_INSTALL_CHANNEL=desktop` (update notices say the app updates itself).
+- `claude mcp list` rejects `--scope` on current Claude Code and takes about 8 s (it health-checks every server), so install and
+  uninstall list without it and with a 45 s timeout; the status check uses `claude mcp get editmamei` (one server).
+- Mark of the Web, tested 2026-11-30 against the unsigned NSIS installer:
+  - A file written by Node (`fetch` then `writeFileSync`) has no `Zone.Identifier` stream (only `:$DATA`). Launching it opened the installer directly, with no prompt.
+  - A browser-style download (simulated by adding `Zone.Identifier` with `ZoneId=3`) shows the "Open File - Security Warning" dialog on launch via ShellExecute: "The publisher could not be verified", Publisher: Unknown Publisher, Run / Cancel. The dialog was cancelled. The full SmartScreen "Windows protected your PC" page did not appear in this test (it is reputation-driven and shown by Explorer launches); it should be expected on real browser downloads of an unsigned installer.
+  - Practical consequence: an in-app updater that downloads with its own code gets no MOTW, so the install step is not gated by these prompts.
+- The Photoshop-not-running state was not exercised live (Photoshop was running); the screen renders `ps_ping` rows when connected and an error pill plus the raw text otherwise.
+- macOS: only a minimum system version is configured; nothing is built or tested there.

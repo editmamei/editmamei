@@ -1,0 +1,4 @@
+# Intel Macs' linker doesn't sign binaries by default (Apple Silicon's does). macOS refuses to sign the app bundle while
+# a nested program such as the engine launcher is unsigned, so ad-hoc sign every binary at link time on that target.
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-arg=-Wl,-adhoc_codesign"]

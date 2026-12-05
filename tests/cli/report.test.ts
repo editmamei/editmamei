@@ -26,4 +26,16 @@ describe('runReport (editmamei report)', () => {
     await runReport({ stdout: (s) => out.push(s), collect, write });
     expect(collect).toHaveBeenCalledWith({ note: undefined });
   });
+
+  it('prints the bundle as one line of JSON and writes no file with --json', async () => {
+    const out: string[] = [];
+    const bundle = { schema: 1, install_id: 'abc' } as unknown as DiagnosticBundle;
+    const collect = vi.fn(async () => bundle);
+    const write = vi.fn(async () => ({ path: '/dl/x.json', bytes: 1 }));
+    await runReport({ json: true, stdout: (s) => out.push(s), collect, write });
+    expect(write).not.toHaveBeenCalled();
+    expect(out.join('').trim()).not.toContain('\n');
+    expect(out.join('').endsWith('\n')).toBe(true);
+    expect(JSON.parse(out.join(''))).toEqual(bundle);
+  });
 });

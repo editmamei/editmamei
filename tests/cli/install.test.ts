@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { runInstall, buildEntry } from '@editmamei/cli/install.ts';
+import { runInstall, buildEntry, askConnectedLine } from '@editmamei/cli/install.ts';
 import { runUninstall } from '@editmamei/cli/uninstall.ts';
 import { runStatus } from '@editmamei/cli/status.ts';
 
@@ -562,5 +562,13 @@ describe('runInstall — skill bundle copy', () => {
     expect(out).not.toContain('Upload the editmamei skill');
     // No file created.
     expect(existsSync(join(downloadsDir, 'editmamei-skill.zip'))).toBe(false);
+  });
+});
+
+describe('askConnectedLine', () => {
+  it('points Linux at GIMP, where there is no Photoshop', () => {
+    expect(askConnectedLine('linux')).toContain('gimp_ping');
+    expect(askConnectedLine('darwin')).toContain('ps_ping');
+    expect(askConnectedLine('win32')).toContain('ps_ping');
   });
 });

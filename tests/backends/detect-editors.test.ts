@@ -14,6 +14,8 @@ import {
   detectEditors,
   resolveEditorRegistration,
   resolveBootEditors,
+  moduleToolFitsEditors,
+  EDITOR_NEUTRAL_TOOLS,
   type DetectEditorsResult,
 } from '@editmamei/backends/detect-editors.ts';
 import { detectGimp } from '@editmamei/backends/gimp/detect.ts';
@@ -371,5 +373,30 @@ describe('resolveBootEditors', () => {
       gimpInstall: null,
       gimpDetectionTimedOut: true,
     });
+  });
+});
+
+describe('moduleToolFitsEditors', () => {
+  it('keeps every module tool when the Photoshop surface registers', () => {
+    for (const name of ['ps_compose', 'ps_make_video', 'gimp_compose']) {
+      expect(moduleToolFitsEditors(name, true)).toBe(true);
+    }
+  });
+
+  it('without the Photoshop surface, drops ps_* tools but keeps gimp_* and the editor-neutral ones', () => {
+    expect(moduleToolFitsEditors('ps_compose', false)).toBe(false);
+    expect(moduleToolFitsEditors('ps_plan_edit', false)).toBe(false);
+    expect(moduleToolFitsEditors('gimp_compose', false)).toBe(true);
+    expect(moduleToolFitsEditors('ps_make_video', false)).toBe(true);
+  });
+
+  it('keeps the editor-neutral tools on every boot', () => {
+    for (const name of ['make_graphic', 'make_video', 'make_sound', 'list_folder'])
+      expect(moduleToolFitsEditors(name, false)).toBe(true);
+  });
+
+  it('lists only ps_* names as editor-neutral, starting with the video tool', () => {
+    expect(EDITOR_NEUTRAL_TOOLS.has('ps_make_video')).toBe(true);
+    for (const name of EDITOR_NEUTRAL_TOOLS) expect(name.startsWith('ps_')).toBe(true);
   });
 });

@@ -28,6 +28,18 @@ import { Logger } from '../utils/logger.js';
 const logger = new Logger('DetectEditors');
 
 /**
+ * `ps_*` names that never need Photoshop to run, so a boot without the Photoshop surface keeps them. Only an older
+ * module's name for make_video, which renders a page in the app's own webview; tools named without an editor prefix
+ * need no entry here.
+ */
+export const EDITOR_NEUTRAL_TOOLS: ReadonlySet<string> = new Set(['ps_make_video']);
+
+/** Whether a downloaded module's tool registers on this boot: `ps_*` tools need the Photoshop surface unless editor-neutral. */
+export function moduleToolFitsEditors(name: string, registerPhotoshop: boolean): boolean {
+  return registerPhotoshop || !name.startsWith('ps_') || EDITOR_NEUTRAL_TOOLS.has(name);
+}
+
+/**
  * True when at least one `gimp_*` tool would actually register in the given
  * edition — computed from `TOOL_TIERS` + the tier/edition gate every other
  * built-in tool goes through (`isToolAllowedInEdition`). While the `gimp_*`

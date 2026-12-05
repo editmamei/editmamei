@@ -195,3 +195,48 @@ describe('config set', () => {
     expect(() => runConfig(['set', 'telemetry.usage'], io())).toThrow();
   });
 });
+
+describe('config offline', () => {
+  it('turns offline mode on and everything it covers off', async () => {
+    runConfig(['set', 'telemetry.diagnostics', 'true'], io());
+    runConfig(['set', 'offline', 'true'], io());
+    const raw = JSON.parse(await readFile(settingsPath({ dir }), 'utf8')) as {
+      offline?: boolean;
+      telemetry: { usage: boolean; diagnostics: boolean; features?: boolean };
+      update_check: boolean;
+    };
+    expect(raw.offline).toBe(true);
+    expect(raw.telemetry).toMatchObject({ usage: false, diagnostics: false, features: false });
+    expect(raw.update_check).toBe(false);
+    out = [];
+    runConfig(['get', 'offline'], io());
+    expect(out.join('').trim()).toBe('true');
+  });
+
+  it('refuses to turn on a setting it covers, and says how to turn it off', () => {
+    runConfig(['set', 'offline', 'true'], io());
+    for (const key of [
+      'telemetry.usage',
+      'telemetry.features',
+      'telemetry.diagnostics',
+      'update_check',
+    ]) {
+      err = [];
+      expect(() => runConfig(['set', key, 'true'], io())).toThrow();
+      expect(err.join('')).toContain('editmamei config set offline false');
+      expect(loadSettings({ dir }).settings.update_check).toBe(false);
+    }
+    // Turning one off, or another setting on, still works.
+    runConfig(['set', 'telemetry.usage', 'false'], io());
+    runConfig(['set', 'editor', 'gimp'], io());
+  });
+
+  it('once off, lets each setting be turned back on', () => {
+    runConfig(['set', 'offline', 'true'], io());
+    runConfig(['set', 'offline', 'false'], io());
+    runConfig(['set', 'telemetry.usage', 'true'], io());
+    const { settings } = loadSettings({ dir });
+    expect(settings.offline).toBeUndefined();
+    expect(settings.telemetry.usage).toBe(true);
+  });
+});

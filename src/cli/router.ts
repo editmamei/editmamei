@@ -17,8 +17,10 @@
  * outside the test surface.
  */
 
+import { isAbsolute } from 'node:path';
 import { runInstall, type InstallOptions } from './install.js';
 import { runUninstall } from './uninstall.js';
+import { runRepoint, runRestore } from './desktop-restore.js';
 import { runStatus } from './status.js';
 import { runConfig } from './config.js';
 import { runActivate } from './activate.js';
@@ -61,15 +63,35 @@ export async function routeCli(argv: string[], opts: RouteOptions = {}): Promise
       case 'uninstall':
         await runUninstall();
         return { handled: true, exitCode: 0 };
+      case 'restore': {
+        // `restore --entry-command <launcher> [--entry-command <shim>]`: Editmamei Desktop undoing its own setup.
+        const launchers = restoreLaunchers(argv.slice(1));
+        if (launchers === null) {
+          err(`Usage: editmamei restore --entry-command <absolute path of the launcher> [--entry-command <another>]
+`);
+          return { handled: true, exitCode: 1 };
+        }
+        return { handled: true, exitCode: await runRestore({ launchers }) };
+      }
+      case 'repoint': {
+        // `repoint --from <launcher> --to <shim>`: Editmamei Desktop moving its own entries onto its shim.
+        const paths = repointPaths(argv.slice(1));
+        if (paths === null) {
+          err(`Usage: editmamei repoint --from <absolute path> --to <absolute path>
+`);
+          return { handled: true, exitCode: 1 };
+        }
+        return { handled: true, exitCode: await runRepoint(paths) };
+      }
       case 'status':
-        await runStatus();
+        await runStatus({ json: argv.slice(1).includes('--json') });
         return { handled: true, exitCode: 0 };
       case 'config':
         // Prints results to stdout, errors to stderr; throws on bad usage → exit 1.
         runConfig(argv.slice(1));
         return { handled: true, exitCode: 0 };
       case 'activate':
-        // `activate <license-key>` — throws on missing key → exit 1.
+        // `activate [<license-key>]` (or EDITMAMEI_LICENSE_KEY) — throws on missing key → exit 1.
         await runActivate({ key: argv[1], stderr: err });
         return { handled: true, exitCode: 0 };
       case 'deactivate':
@@ -81,11 +103,15 @@ export async function routeCli(argv: string[], opts: RouteOptions = {}): Promise
         await runRepair({ stderr: err });
         return { handled: true, exitCode: 0 };
       case 'license':
-        await runLicenseStatus();
+        await runLicenseStatus({ json: argv.slice(1).includes('--json') });
         return { handled: true, exitCode: 0 };
       case 'report':
-        // `report [--note "<text>"]` — write an anonymized diagnostic bundle to Downloads.
-        await runReport({ note: parseNoteOpt(argv.slice(1)) });
+        // `report [--note "<text>"] [--json]` — write an anonymized diagnostic bundle to Downloads,
+        // or print it as JSON (Editmamei Desktop's "Report a problem" reads it).
+        await runReport({
+          note: parseNoteOpt(argv.slice(1)),
+          json: argv.slice(1).includes('--json'),
+        });
         return { handled: true, exitCode: 0 };
       case 'help':
       case '--help':
@@ -155,6 +181,32 @@ function parseInstallOpts(args: string[], err: (s: string) => void): InstallOpti
         return null;
       }
       opts.photoshopPath = value;
+    } else if (a === '--entry-command' || a.startsWith('--entry-command=')) {
+      const value = a === '--entry-command' ? args[i + 1] : a.slice('--entry-command='.length);
+      if (!value || value.startsWith('--')) {
+        err(`--entry-command requires an absolute path argument.\n\n`);
+        printHelp(err);
+        return null;
+      }
+      opts.entryCommand = value;
+      if (a === '--entry-command') i++;
+    } else if (a === '--entry-client-arg') {
+      opts.entryClientArg = true;
+    } else if (a === '--clients' || a.startsWith('--clients=')) {
+      const value = a === '--clients' ? args[i + 1] : a.slice('--clients='.length);
+      if (!value || value.startsWith('--')) {
+        err(`--clients requires a comma-separated list.\n\n`);
+        printHelp(err);
+        return null;
+      }
+      opts.clients = value.split(',');
+      if (a === '--clients') i++;
+    } else if (a === '--desktop') {
+      opts.desktop = true;
+    } else if (a === '--engine-only') {
+      opts.engineOnly = true;
+    } else if (a === '--yes' || a === '-y') {
+      opts.yes = true;
     } else if (a === '--skip-skill') {
       // Headless / CI installs that don't need the claude.ai-side skill
       // upload bundled into ~/Downloads.
@@ -166,4 +218,33 @@ function parseInstallOpts(args: string[], err: (s: string) => void): InstallOpti
     }
   }
   return opts;
+}
+
+/** `repoint`'s two absolute paths: exactly `--from <path> --to <path>`, in that order. */
+export function repointPaths(args: string[]): { from: string; to: string } | null {
+  if (args.length !== 4 || args[0] !== '--from' || args[2] !== '--to') return null;
+  const [from, to] = [args[1]!, args[3]!];
+  if (!isAbsolute(from) || !isAbsolute(to) || from === to) return null;
+  return { from, to };
+}
+
+/** The launcher `restore` undoes: `--entry-command <path>` (or `=<path>`), an absolute path, and nothing else. */
+export function restoreLauncher(args: string[]): string | null {
+  const all = restoreLaunchers(args);
+  return all !== null && all.length === 1 ? all[0]! : null;
+}
+
+/** The programs `restore` undoes: one or more `--entry-command <path>` (or `=<path>`), each an absolute path. */
+export function restoreLaunchers(args: string[]): string[] | null {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    let value: string | undefined;
+    if (a === '--entry-command') value = args[++i];
+    else if (a.startsWith('--entry-command=')) value = a.slice('--entry-command='.length);
+    else return null;
+    if (!value || value.startsWith('--') || !isAbsolute(value)) return null;
+    out.push(value);
+  }
+  return out.length > 0 ? out : null;
 }

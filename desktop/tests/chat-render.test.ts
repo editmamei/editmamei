@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { render } from 'svelte/server';
+import Markdown from '../src/lib/chat/Markdown.svelte';
+import ToolCard from '../src/lib/chat/ToolCard.svelte';
+import { parseMarkdown } from '../src/lib/chat/markdown';
+
+const ATTACKS = [
+  '<script>alert(1)</script>',
+  '<img src=x onerror=alert(1)>',
+  '**bold** <b onmouseover=alert(1)>hover</b>',
+  '[click](javascript:alert(1)) ![x](https://evil.example/a.png)',
+  '```\n<script>alert(2)</script>\n```',
+  '- <svg onload=alert(1)>\n- `<iframe src=x>`'
+];
+
+describe('model text renders inert', () => {
+  for (const attack of ATTACKS) {
+    it(`escapes: ${attack.slice(0, 40).replace(/\n/g, ' ')}`, () => {
+      const { body } = render(Markdown, { props: { text: attack } });
+      expect(body).not.toMatch(/<script/i);
+      expect(body).not.toMatch(/<img/i);
+      expect(body).not.toMatch(/<svg/i);
+      expect(body).not.toMatch(/<iframe/i);
+      expect(body).not.toMatch(/<a[\s>]/i);
+      // event handler attributes only count when they sit inside a real tag
+      expect(body).not.toMatch(/<[a-z][^>]*\son\w+=/i);
+    });
+  }
+
+  it('shows the attack as literal text', () => {
+    const { body } = render(Markdown, { props: { text: '<img src=x onerror=alert(1)>' } });
+    expect(body).toContain('&lt;img src=x onerror=alert(1)>');
+  });
+
+  it('keeps a tool result inert in the tool card too', () => {
+    const { body } = render(ToolCard, {
+      props: {
+        call: {
+          role: 'tool',
+          callId: '1',
+          name: 'ps_inspect',
+          args: { note: '<script>alert(1)</script>' },
+          text: '<img src=x onerror=alert(1)>',
+          images: [],
+          isError: false
+        }
+      }
+    });
+    expect(body).not.toMatch(/<script/i);
+    expect(body).not.toMatch(/<img/i);
+    expect(body).toContain('&lt;img');
+  });
+});
+
+describe('markdown tree', () => {
+  it('reads paragraphs, lists, code and emphasis', () => {
+    const blocks = parseMarkdown('Hello **there** and `code`.\n\n- one\n- two\n\n1. first\n\n```\nx < y\n```');
+    expect(blocks.map((b) => b.kind)).toEqual(['paragraph', 'list', 'list', 'code']);
+    const p = blocks[0] as Extract<(typeof blocks)[number], { kind: 'paragraph' }>;
+    expect(p.inline.map((i) => i.kind)).toEqual(['text', 'bold', 'text', 'code', 'text']);
+    expect((blocks[3] as { text: string }).text).toBe('x < y');
+  });
+});

@@ -1,0 +1,824 @@
+// The chat's state: the conversation, the provider status and the turn runner. A finished conversation is saved on this computer (history.ts).
+import { errorText } from '../errors';
+import { engine } from '../engine.svelte';
+import { sanitizeBlocks } from '../panel-host';
+import {
+  anthropicKeyIsSet,
+  anthropicProvider,
+  tauriAnthropicIO
+} from './anthropic';
+import {
+  balanceLabel,
+  capTools,
+  isEditmameiAiBase,
+  EDITMAMEI_AI_MAX_IMAGES,
+  isLocalBase,
+  openaiProvider,
+  providerBalance,
+  providerKeyIsSet,
+  providersList,
+  tauriOpenAIIO,
+  type ModelInfo,
+  type ProviderModel,
+  type SavedProvider
+} from './openai';
+import {
+  choiceValue,
+  configuredModels,
+  effectiveInfo,
+  isConfigured,
+  modelChoices,
+  parseChoice,
+  pickModel,
+  resolveSavedModel,
+  type ModelChoice,
+  type ModelEntry
+} from './models';
+import { COMPACT_NOTICE, ContextBudget } from './compact';
+import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type TurnEnd } from './loop';
+import { HIDDEN_FOR_APP_PLANNING, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, planWithMindset, plannerOf } from './preplan';
+import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
+import { composeMessage, type Attachment } from './attachments';
+import { contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
+import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
+import { systemPrompt } from './prompt';
+import { outcomeFromResult } from './results';
+import { baseName } from './describe';
+import { aiSettings, saveAiSettings } from './settings.svelte';
+import { gatePanelCall, type ToolCard } from './panel-call';
+import { invoke } from '@tauri-apps/api/core';
+import { ApprovalPolicy, type Answer } from './approvals';
+import { nextQueued, type QueuedMessage } from './queue';
+import {
+  folderToGrant,
+  homeAliases,
+  isChatDenied,
+  isLookOnly,
+  isPlanReply,
+  selectTools,
+  toolSpecsForView,
+  toolView,
+  type ApprovalNeed,
+  type ToolsMode,
+  type WorkMode
+} from './tools';
+import { HistoryKeeper, restoreChat } from './history';
+import { chatLoad, chatSave, historyPrefs } from './history.svelte';
+import type { ChatMsg, Provider, ToolCall } from './types';
+import { bump, chatTarget, countRun, lastReplyError, reportRun, type ModelRef } from '../telemetry';
+
+class ChatStore {
+  messages = $state<ChatMsg[]>([]);
+  busy = $state(false);
+  /** Messages the person typed while a turn ran, oldest first: each is sent when a turn ends. */
+  pending = $state<QueuedMessage[]>([]);
+  private nextQueuedId = 1;
+  /** The queued message to send once the turn that "Send now" stopped has ended. */
+  private steerTo: number | null = null;
+  /** Plan: the assistant only looks and proposes (read-only tools). Edit: every offered tool. */
+  workMode = $state<WorkMode>('edit');
+  ollamaModels = $state.raw<OllamaModelInfo[]>([]);
+  ollamaError = $state('');
+  ollamaLoaded = $state(false);
+  keySet = $state(false);
+  /** The saved OpenAI-compatible providers, and which of them have a key. */
+  providers = $state.raw<SavedProvider[]>([]);
+  providerKeys = $state.raw<Record<string, boolean>>({});
+  /** The Editmamei AI balance in dollars by provider id; a provider whose balance could not be read has no entry. */
+  balances = $state.raw<Record<string, number>>({});
+  vision = $state(false);
+  thinking = $state(false);
+  supportsTools = $state(true);
+  /**
+   * What a panel last told the model through updateModelContext. It is context for the NEXT user turn: shown as
+   * a chip and added to the conversation when the user sends, never a turn by itself. A newer update replaces it.
+   */
+  panelContext = $state<{ text: string; images: { data: string; mimeType: string }[] } | null>(null);
+  /** ui/message that arrived while a turn was running; it joins the conversation when the turn ends (no turn of its own). */
+  private queued: ChatMsg[] = [];
+  /** Approval cards for calls a panel made (the model's own calls show their card in the conversation). */
+  panelCards = $state<ToolCard[]>([]);
+  private abort: AbortController | null = null;
+  /** The open approval question of each panel; Stop answers them all no. */
+  private panelPending = new Map<string, AbortController>();
+  /** Prompt size and shortening state of this chat (local models only). */
+  private budget: ContextBudget | null = null;
+  /** Panels shown by the run in progress (for the usage counts). */
+  private runPanels = 0;
+  /** One quiet line when the last save failed; '' otherwise. */
+  historyError = $state('');
+  /** Counts saves, so the list of saved chats knows to read again. */
+  savedTick = $state(0);
+  /** Tokens the conversation filled at the last request, as the provider reported them; null before any. */
+  contextTokens = $state<number | null>(null);
+  /** The model that count came from: a count from another model is not shown against this one's size. */
+  private contextFrom = $state('');
+  /** Saves the conversation on this computer after each finished turn. */
+  private history = new HistoryKeeper({
+    save: chatSave,
+    messages: () => this.messages,
+    busy: () => this.busy,
+    enabled: () => historyPrefs.keep,
+    onSaved: () => {
+      this.historyError = '';
+      this.savedTick++;
+    },
+    onError: (m) => (this.historyError = m)
+  });
+  /** Which calls ask the user, and what "Allow for this chat" covers. */
+  private policy = new ApprovalPolicy(
+    (name) => engine.tools.find((t) => t.name === name),
+    () => aiSettings.approvals,
+    (path) => invoke<string>('real_path', { path }).catch(() => null),
+    async () => ({
+      work: aiSettings.workFolder || null,
+      temp: await chatWorkDir(),
+      home: await userHome(),
+      saves: await chatExportDir(aiSettings.exportDir)
+    }),
+    (path) => invoke<boolean>('path_entry', { path }).catch(() => true)
+  );
+
+  /** The person's home folder once known (for the approval card; the policy asks for it itself). */
+  home = $state<string | null>(null);
+
+  /** The folder "Allow this folder for this chat" would allow for a call, or null. */
+  folderToGrant(name: string, args: Record<string, unknown>): string | null {
+    return folderToGrant(name, args, homeAliases(this.home));
+  }
+
+  /** A visible warning that does not stop the chat, or ''. */
+  get warning(): string {
+    if (aiSettings.provider === 'ollama' && !this.ollamaError && aiSettings.ollamaModel && !this.supportsTools) {
+      return `${aiSettings.ollamaModel} does not support tools, so it can talk but cannot work on your photos. Choose a model that lists tools.`;
+    }
+    if (aiSettings.provider === 'openai-compatible' && this.savedModel && this.savedInfo.tools === false) {
+      return `${this.savedModel.id} is marked as not calling tools, so it can talk but cannot work on your photos. Choose another model, or change that in Settings → AI providers.`;
+    }
+    return '';
+  }
+
+  /** A tool call is waiting for the user's Allow or Deny. */
+  get waitingForApproval(): boolean {
+    return this.panelCards.length > 0 || this.messages.some((m) => m.role === 'tool' && m.approval?.state === 'asking');
+  }
+
+  /** The turn is running and nothing on screen is moving: the model has not answered yet (or the engine is still starting). */
+  get awaitingModel(): boolean {
+    if (!this.busy) return false;
+    const last = this.messages[this.messages.length - 1];
+    return !last || last.role === 'user' || (last.role === 'assistant' && !last.text && !last.error && !last.toolCalls.length);
+  }
+
+  /** The context meter's line and fill (0 to 1, or null when the model's size is not known); null before any count. */
+  get contextMeter(): { text: string; detail: string; share: number | null } | null {
+    if (this.contextTokens === null || this.contextFrom !== this.modelKey) return null;
+    const window = contextWindow(aiSettings.provider, aiSettings.numCtx, this.savedInfo.context_window);
+    return {
+      text: meterText(this.contextTokens, window),
+      detail: meterDetail(this.contextTokens, window),
+      share: meterShare(this.contextTokens, window)
+    };
+  }
+
+  /** The provider and model the chat is set to, as one string. */
+  private get modelKey(): string {
+    return aiSettings.provider === 'ollama' ? `${this.choice}@${aiSettings.numCtx}` : this.choice;
+  }
+
+  /** Whether the chosen model can be shown photos the user attaches. */
+  get canSeeImages(): boolean {
+    if (aiSettings.provider === 'anthropic') return true;
+    if (aiSettings.provider === 'openai-compatible') return this.savedInfo.images !== false;
+    return this.vision;
+  }
+
+  /** The file name of the photo opened most recently in this chat, for plain-words cards. */
+  get lastOpenedName(): string | undefined {
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i];
+      if (m.role === 'tool' && /^(ps|gimp)_open_document$/.test(m.name) && typeof m.args.file_path === 'string') {
+        return baseName(m.args.file_path);
+      }
+    }
+    return undefined;
+  }
+
+  /** Switches the chat to the user's Anthropic key. True when a key is saved, so the chat can send right away. */
+  async useAnthropic(): Promise<boolean> {
+    await this.choose('anthropic');
+    return this.keySet;
+  }
+
+  /** The saved provider the chat is set to, when it is set to one. */
+  get saved(): SavedProvider | undefined {
+    return this.providers.find((p) => p.id === aiSettings.providerId);
+  }
+
+  /** The model of that provider the chat uses: the one chosen, else the provider's first switched-on model. */
+  get savedModel(): ProviderModel | undefined {
+    return resolveSavedModel(this.saved?.models, aiSettings.providerModel);
+  }
+
+  /** What is known about that model (the person's settings over the provider's list). */
+  private get savedInfo(): ModelInfo {
+    return aiSettings.provider === 'openai-compatible' ? effectiveInfo(this.savedModel) : {};
+  }
+
+  /** The saved provider's address with the model the chat uses, for the usage counts. */
+  get savedTarget(): { base_url: string; model: string } | undefined {
+    const p = this.saved;
+    return p ? { base_url: p.base_url, model: this.savedModel?.id ?? '' } : undefined;
+  }
+
+  /** Whether the chat is set to Editmamei AI. */
+  get usingEditmameiAi(): boolean {
+    return aiSettings.provider === 'openai-compatible' && !!this.saved && isEditmameiAiBase(this.saved.base_url);
+  }
+
+  /** The balance line for the chat footer, or '' when it is not known or the chat uses another provider. */
+  get balanceText(): string {
+    const b = this.usingEditmameiAi && this.saved ? this.balances[this.saved.id] : undefined;
+    return b === undefined ? '' : balanceLabel(b);
+  }
+
+  /** Reads the balance of every saved Editmamei AI provider that has a key. A failure leaves nothing to show, never an error. */
+  async refreshBalances(): Promise<void> {
+    const next: Record<string, number> = {};
+    await Promise.all(
+      this.providers
+        .filter((p) => isEditmameiAiBase(p.base_url) && this.providerKeys[p.id])
+        .map(async (p) => {
+          try {
+            const b = await providerBalance(p.id);
+            if (Number.isFinite(b.balance_usd)) next[p.id] = b.balance_usd;
+          } catch {
+            // no balance line
+          }
+        })
+    );
+    this.balances = next;
+  }
+
+  /** Switches the chat to a saved provider (its chosen model, else its first). */
+  async useSaved(id: string): Promise<void> {
+    await this.choose(`saved:${id}`);
+  }
+
+  /** The value the model picker holds for the current choice: `ollama:<model>`, `anthropic:<model>` or `saved:<id>:<model>`. */
+  get choice(): string {
+    const model =
+      aiSettings.provider === 'anthropic'
+        ? aiSettings.anthropicModel
+        : aiSettings.provider === 'ollama'
+          ? aiSettings.ollamaModel
+          : (this.savedModel?.id ?? aiSettings.providerModel);
+    return choiceValue(aiSettings.provider, aiSettings.providerId, model);
+  }
+
+  /** The models that are set up, in the order the cards and pickers list them. */
+  get entries(): ModelEntry[] {
+    return configuredModels({
+      ollamaAdded: aiSettings.ollamaAdded,
+      ollamaChosen: aiSettings.ollamaChosen,
+      ollamaLoaded: this.ollamaLoaded,
+      ollamaError: this.ollamaError,
+      ollamaModelCount: this.ollamaModels.length,
+      keySet: this.keySet,
+      anthropicChosen: aiSettings.anthropicChosen,
+      providers: this.providers,
+      providerKeys: this.providerKeys
+    });
+  }
+
+  /** Every model switched on, for the chat's picker. */
+  get choices(): ModelChoice[] {
+    return modelChoices(this.entries);
+  }
+
+  /** Whether the chat's current choice is a model that is switched on. */
+  get choiceValid(): boolean {
+    return isConfigured(this.choices, this.choice);
+  }
+
+  /** After adding a model: the chat uses it when it had no valid choice (an existing choice is never changed). */
+  async chooseIfNone(value: string): Promise<void> {
+    await this.refresh();
+    if (!this.choiceValid) await this.choose(value);
+  }
+
+  /**
+   * Applies a picker's value: a model (`saved:<id>:<model>`), or a provider alone, which keeps its chosen model when
+   * that is still switched on and otherwise takes its first. Moving to another provider resets Focused/All.
+   */
+  async choose(value: string): Promise<void> {
+    const c = parseChoice(value);
+    if (!c) return;
+    const before = this.providerKey;
+    if (c.kind === 'saved') {
+      const models = this.providers.find((p) => p.id === c.id)?.models?.map((m) => m.id) ?? [];
+      aiSettings.provider = 'openai-compatible';
+      aiSettings.providerId = c.id!;
+      aiSettings.providerModel = pickModel(c.model, aiSettings.providerModel, models);
+    } else if (c.kind === 'anthropic') {
+      aiSettings.provider = 'anthropic';
+      aiSettings.anthropicModel = pickModel(c.model, aiSettings.anthropicModel, aiSettings.anthropicChosen);
+    } else {
+      aiSettings.provider = 'ollama';
+      aiSettings.ollamaModel = pickModel(c.model, aiSettings.ollamaModel, aiSettings.ollamaChosen);
+    }
+    saveAiSettings();
+    await this.refresh();
+  }
+
+  /** The provider card the chat is set to, without the model. */
+  private get providerKey(): string {
+    return aiSettings.provider === 'openai-compatible' ? `saved:${aiSettings.providerId}` : aiSettings.provider;
+  }
+
+  /** Editmamei AI always gets the focused set; every other provider starts focused (Anthropic: all) and can switch. */
+  get toolsMode(): ToolsMode {
+    if (this.usingEditmameiAi) return 'focused';
+    return aiSettings.toolsModes[this.providerKey] ?? (aiSettings.provider === 'anthropic' ? 'all' : 'focused');
+  }
+
+  /** Chooses Focused or All for the provider the chat is set to; remembered for that provider. */
+  setToolsMode(mode: ToolsMode): void {
+    if (this.usingEditmameiAi) return;
+    aiSettings.toolsModes = { ...aiSettings.toolsModes, [this.providerKey]: mode };
+    saveAiSettings();
+  }
+
+  /** Why the chat cannot send yet, or '' when it can. */
+  get blocker(): string {
+    if (!this.choiceValid) {
+      if (!this.entries.length) return 'Add an AI provider in Settings → AI providers.';
+      return this.choices.length ? 'Choose a model.' : 'Switch on a model in Settings → AI providers.';
+    }
+    if (aiSettings.provider === 'anthropic') return this.keySet ? '' : 'Add your Anthropic API key in Settings.';
+    if (aiSettings.provider === 'openai-compatible') {
+      const p = this.saved;
+      if (!p) {
+        return this.providers.length
+          ? 'Choose a provider in Settings → AI providers.'
+          : 'Add a provider in Settings → AI providers.';
+      }
+      if (!this.providerKeys[p.id] && !isLocalBase(p.base_url)) return `Add your ${p.name} key in Settings → AI providers.`;
+      if (!this.savedModel) return `Switch on a ${p.name} model in Settings → AI providers.`;
+      return '';
+    }
+    if (this.ollamaError) return this.ollamaError;
+    if (!this.ollamaLoaded) return 'Looking for Ollama...';
+    if (!this.ollamaModels.length) return 'Ollama has no models yet. Pull one, then refresh.';
+    if (!aiSettings.ollamaModel) return 'Choose a model.';
+    if (!this.ollamaModels.some((m) => m.name === aiSettings.ollamaModel)) {
+      return `${aiSettings.ollamaModel} is not in Ollama any more. Pull it again, or choose another model.`;
+    }
+    return '';
+  }
+
+  /** Counts refreshes, so a slow earlier one (an address that does not answer) cannot overwrite a later result. */
+  private refreshSeq = 0;
+
+  async refresh(): Promise<void> {
+    const seq = ++this.refreshSeq;
+    void userHome().then((h) => (this.home = h));
+    let keySet = false;
+    try {
+      keySet = await anthropicKeyIsSet();
+    } catch {
+      keySet = false;
+    }
+    let providers: SavedProvider[] = [];
+    let providersLoaded = false;
+    const providerKeys: Record<string, boolean> = {};
+    try {
+      providers = await providersList();
+      providersLoaded = true;
+      await Promise.all(
+        providers.map(async (p) => {
+          providerKeys[p.id] = await providerKeyIsSet(p.id).catch(() => false);
+        })
+      );
+    } catch {
+      providers = [];
+    }
+    let models: OllamaModelInfo[] = [];
+    let error = '';
+    try {
+      await setAllowRemote(aiSettings.allowRemote);
+      models = await ollamaList(aiSettings.ollamaUrl);
+    } catch (e) {
+      error = errorText(e);
+    }
+    if (seq !== this.refreshSeq) return;
+    this.keySet = keySet;
+    this.providers = providers;
+    this.providerKeys = providerKeys;
+    // A provider that was removed is un-chosen, never swapped for another one the person didn't pick (that could
+    // send the conversation to a different host). A list that failed to load changes nothing.
+    if (
+      providersLoaded &&
+      aiSettings.provider === 'openai-compatible' &&
+      aiSettings.providerId &&
+      !providers.some((p) => p.id === aiSettings.providerId)
+    ) {
+      aiSettings.providerId = '';
+      saveAiSettings();
+    }
+    this.ollamaModels = models;
+    this.ollamaError = error;
+    if (!error && !models.some((m) => m.name === aiSettings.ollamaModel)) {
+      // No choice yet, or the chosen model is gone: the first switched-on model Ollama has, when there is one.
+      const installed = aiSettings.ollamaChosen.filter((c) => models.some((m) => m.name === c));
+      if (installed.length) aiSettings.ollamaModel = installed[0];
+    }
+    this.ollamaLoaded = true;
+    await this.refreshCapabilities();
+    void this.refreshBalances();
+  }
+
+  async refreshCapabilities(): Promise<void> {
+    this.vision = false;
+    this.thinking = false;
+    this.supportsTools = true;
+    if (aiSettings.provider !== 'ollama' || !aiSettings.ollamaModel || this.ollamaError) return;
+    try {
+      const { capabilities } = await ollamaShow(aiSettings.ollamaUrl, aiSettings.ollamaModel);
+      this.vision = capabilities.includes('vision');
+      this.thinking = capabilities.includes('thinking');
+      this.supportsTools = capabilities.includes('tools');
+    } catch {
+      // an older Ollama without capabilities: assume a text model that can call tools
+    }
+  }
+
+  private provider(): Provider {
+    if (aiSettings.provider === 'openai-compatible') {
+      const p = this.saved;
+      const m = this.savedModel;
+      if (!p || !m) throw new Error('Add a provider in Settings → AI providers.');
+      const images = this.canSeeImages;
+      return openaiProvider(tauriOpenAIIO(), {
+        providerId: p.id,
+        model: m.id,
+        sendsImages: images,
+        // PDFs as files only where they may be read: not a text-only model, Editmamei AI or a model on this computer.
+        sendsFiles: images && !isEditmameiAiBase(p.base_url) && !isLocalBase(p.base_url),
+        // Editmamei AI is Chat Completions only, at its own effort.
+        ...(isEditmameiAiBase(p.base_url) ? {} : { api: m.api ?? 'auto', reasoning: m.effort ?? 'default' }),
+        // Editmamei AI keeps the newest previews in place (cache-friendly, and the model keeps its "before").
+        ...(isEditmameiAiBase(p.base_url) ? { maxImages: EDITMAMEI_AI_MAX_IMAGES } : {})
+      });
+    }
+    if (aiSettings.provider === 'anthropic') {
+      return anthropicProvider(tauriAnthropicIO(), aiSettings.anthropicModel);
+    }
+    if (!this.budget || this.budget.numCtx !== aiSettings.numCtx) this.budget = new ContextBudget(aiSettings.numCtx);
+    return ollamaProvider(tauriOllamaIO(aiSettings.ollamaUrl), {
+      model: aiSettings.ollamaModel,
+      numCtx: aiSettings.numCtx,
+      vision: this.vision,
+      thinking: this.thinking,
+      budget: this.budget,
+      onCompacted: () => this.messages.splice(Math.max(this.messages.length - 1, 0), 0, { role: 'notice', text: COMPACT_NOTICE })
+    });
+  }
+
+  async needsApproval(call: ToolCall): Promise<ApprovalNeed | null> {
+    // The app's own planning tool only reads the photo and plans; it changes nothing.
+    if (call.name === MINDSET_TOOL) return null;
+    return this.policy.check(call);
+  }
+
+  /** The engine's planning tool when the app plans for the model (Editmamei AI with mindsets), else null. */
+  private appPlanner(): string | null {
+    return this.usingEditmameiAi ? plannerOf((n) => engine.hasTool(n)) : null;
+  }
+
+  approve(call: ToolCall, signal: AbortSignal): Promise<boolean> {
+    return this.policy.ask(call, signal);
+  }
+
+  /** The user's answer on an Allow / Deny card. */
+  decide(callId: string, name: string, answer: Answer): void {
+    this.policy.decide(callId, name, answer);
+  }
+
+  /** "Allow all from now on": tools stop asking (Settings > AI providers can turn asking back on) and open questions are answered yes. */
+  allowAllTools(): void {
+    aiSettings.approvals = 'all';
+    saveAiSettings();
+    this.policy.allowAllPending();
+  }
+
+  private async runTool(call: ToolCall, signal: AbortSignal): Promise<ToolRun> {
+    if (isChatDenied(call.name)) throw new Error(`"${call.name}" is not available in the chat.`);
+    if (call.name === MINDSET_TOOL) {
+      const planner = this.appPlanner();
+      if (!planner) throw new Error(`"${call.name}" is not available in the chat.`);
+      return planWithMindset(call.args, planner, (name, args) => engine.proxyCall({ name, arguments: args }, signal));
+    }
+    if (this.workMode === 'plan' && !isLookOnly(engine.tools.find((t) => t.name === call.name))) {
+      throw new Error(
+        `Plan mode is on, so "${call.name}" was not run: it can change the photo. Describe this step in the plan instead; the user switches to Edit to carry it out.`
+      );
+    }
+    const raw = await engine.proxyCall({ name: call.name, arguments: call.args }, signal);
+    const outcome = outcomeFromResult(raw);
+    const panelUri = engine.tools.find((t) => t.name === call.name)?.panelUri;
+    if (!panelUri || outcome.isError) return outcome;
+    this.runPanels++;
+    return {
+      ...outcome,
+      panel: {
+        uri: panelUri,
+        toolName: call.name,
+        input: call.args,
+        result: { content: raw.content as unknown[], structuredContent: raw.structuredContent }
+      }
+    };
+  }
+
+  /** A tool call from a panel: refused when the chat denies it, asked about like a model call, then sent. */
+  async panelToolCall(params: { name: string; arguments?: Record<string, unknown> }, panelId = 'panel') {
+    if (isChatDenied(params.name)) {
+      return { isError: true, content: [{ type: 'text', text: `"${params.name}" is not available in the chat.` }] };
+    }
+    // One open question per panel: a second request while one waits is refused, not stacked.
+    if (this.panelPending.has(panelId)) {
+      return { isError: true, content: [{ type: 'text', text: 'The panel already has a question waiting. Answer it first.' }] };
+    }
+    const call: ToolCall = { id: crypto.randomUUID(), name: params.name, args: params.arguments ?? {} };
+    const asking = new AbortController();
+    this.panelPending.set(panelId, asking);
+    let ok: boolean;
+    try {
+      ok = await gatePanelCall(
+      call,
+      {
+        needsApproval: (c) => this.needsApproval(c),
+        approve: (c, s) => this.approve(c, s),
+        show: (card) => {
+          this.panelCards.push(card);
+          return () => {
+            this.panelCards = this.panelCards.filter((c) => c.callId !== card.callId);
+          };
+        }
+      },
+      asking.signal
+      );
+    } finally {
+      this.panelPending.delete(panelId);
+    }
+    if (!ok) return { isError: true, content: [{ type: 'text', text: 'The user declined this action.' }] };
+    return await engine.proxyCall({ name: params.name, arguments: params.arguments });
+  }
+
+  /** The provider and model the chat is set to, as the usage counts name them. */
+  private target(): ModelRef | null {
+    return chatTarget(aiSettings, this.savedTarget);
+  }
+
+  private async runLoop(): Promise<void> {
+    this.busy = true;
+    const abort = new AbortController();
+    this.abort = abort;
+    const from = this.messages.length;
+    const mode = this.workMode;
+    const target = this.target();
+    const key = this.modelKey;
+    this.runPanels = 0;
+    let end: TurnEnd = 'error';
+    try {
+      await engine.ready();
+      // Which editor's tools to offer depends on whether Photoshop is installed (asked once per engine start).
+      await engine.checkEditors();
+      const provider = this.provider();
+      const hosted = provider.id !== 'ollama';
+      // A model without tool support would answer 400 to a request that lists tools: send none.
+      // Plan mode offers only tools that can't change anything.
+      const offered = selectTools(engine.tools, this.toolsMode, {
+        editmameiAi: this.usingEditmameiAi,
+        photoshopFound: engine.photoshopFound
+      }).filter(
+        (t) => this.workMode === 'edit' || isLookOnly(t)
+      );
+      let tools: ReturnType<typeof toolSpecsForView> = [];
+      if (!this.warning) {
+        const saved = provider.id === 'openai-compatible';
+        const view = toolView(saved ? 'saved' : hosted ? 'hosted' : 'local', this.usingEditmameiAi, aiSettings.editmameiAiLightTools);
+        tools = toolSpecsForView(saved ? capTools(offered) : offered, view);
+      }
+      // Editmamei AI with mindsets: the app plans (one plain tool) in place of the op-based planning tools.
+      const appPlans = !!this.appPlanner() && tools.some((t) => HIDDEN_FOR_APP_PLANNING.has(t.name));
+      if (appPlans) tools = [...tools.filter((t) => !HIDDEN_FOR_APP_PLANNING.has(t.name)), MINDSET_TOOL_SPEC];
+      // Every provider: name a private folder for temporary files, so a model never picks a public one, and the folder
+      // where files the user asks for are saved.
+      const workDir = await chatWorkDir();
+      const saveDir = await chatExportDir(aiSettings.exportDir);
+      end = await runTurn(
+        this.messages,
+        {
+          provider,
+          tools,
+          system: systemPrompt({
+            canSeeImages: provider.sendsImages,
+            editor: engine.hasTool('ps_ping') ? 'Photoshop' : 'GIMP',
+            mode: this.workMode
+          }) + (appPlans ? `
+
+${MINDSET_PROMPT}` : '') + (workDir ? `
+
+${workDirLine(workDir)}` : '') + `
+
+${workFolderLine(aiSettings.workFolder)}` + (saveDir ? `
+
+${exportDirLine(saveDir)}` : ''),
+          thinkingModel: !hosted && this.thinking,
+          // Editmamei AI charges the person's balance per call: a tighter cap, and a pause on a tool that keeps failing.
+          ...(this.usingEditmameiAi ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),
+          runTool: (c, s) => this.runTool(c, s),
+          needsApproval: (c) => this.needsApproval(c),
+          approve: (c, s) => this.approve(c, s),
+          onUsage: (u) => {
+            this.contextTokens = contextUsed(u);
+            this.contextFrom = key;
+          }
+        },
+        abort.signal
+      );
+    } catch (e) {
+      this.messages.push({ role: 'notice', text: errorText(e) });
+    } finally {
+      this.abort = null;
+      this.busy = false;
+      const { steps, toolCalls } = countRun(this.messages, from);
+      reportRun({
+        mode,
+        end,
+        steps,
+        toolCalls,
+        panels: this.runPanels,
+        target,
+        ...(end === 'error' ? { errorMessage: lastReplyError(this.messages, from) } : {})
+      });
+      // A finished Plan-mode turn whose reply lays out a plan is the one "Go ahead" carries out.
+      const last = this.messages.at(-1);
+      if (mode === 'plan' && end === 'done' && last?.role === 'assistant' && isPlanReply(last.text)) last.planned = true;
+      for (const m of this.queued.splice(0)) this.messages.push(m);
+      this.history.turnEnded();
+      if (this.usingEditmameiAi) void this.refreshBalances();
+      const next = nextQueued(this.pending, end, this.steerTo);
+      this.steerTo = null;
+      if (next !== null) void this.sendQueued(next);
+    }
+  }
+
+  /** "Go ahead" shows under the last reply only when it is a plan from a finished Plan-mode turn. */
+  get offersGoAhead(): boolean {
+    const last = this.messages.at(-1);
+    return this.workMode === 'plan' && !this.busy && !this.blocker && last?.role === 'assistant' && last.planned === true;
+  }
+
+  /** After a plan: switch to Edit and ask the assistant to carry the plan out. */
+  async goAhead(): Promise<void> {
+    if (this.busy) return;
+    this.workMode = 'edit';
+    if (!this.blocker) bump({ name: 'go_ahead' });
+    await this.send('Go ahead with that plan.');
+  }
+
+  /** Keeps a message typed while a turn runs; it is sent when the turn ends. */
+  enqueue(text: string, attachments: readonly Attachment[] = []): number | null {
+    const t = text.trim();
+    if (!t && !attachments.length) return null;
+    const id = this.nextQueuedId++;
+    this.pending.push({ id, text: t, attachments: [...attachments] });
+    return id;
+  }
+
+  removeQueued(id: number): void {
+    this.pending = this.pending.filter((m) => m.id !== id);
+    if (this.steerTo === id) this.steerTo = null;
+  }
+
+  /** "Send now": stops the running turn and sends this queued message as soon as it has stopped. */
+  steer(id: number): void {
+    if (!this.pending.some((m) => m.id === id)) return;
+    if (!this.busy) {
+      void this.sendQueued(id);
+      return;
+    }
+    this.steerTo = id;
+    this.stop();
+  }
+
+  /** Sends one queued message, unless a turn runs or the chat cannot send (it then stays queued). */
+  private async sendQueued(id: number): Promise<void> {
+    if (this.busy || this.blocker) return;
+    const i = this.pending.findIndex((m) => m.id === id);
+    if (i < 0) return;
+    const [m] = this.pending.splice(i, 1);
+    await this.send(m.text, m.attachments);
+  }
+
+  /** Sends what the user typed, with any files they attached. */
+  async send(text: string, attachments: readonly Attachment[] = []): Promise<void> {
+    const t = text.trim();
+    if ((!t && !attachments.length) || this.busy || this.blocker) return;
+    const ctx = this.panelContext;
+    this.panelContext = null;
+    if (ctx) this.messages.push({ role: 'user', text: ctx.text, images: ctx.images, fromPanel: true });
+    if (attachments.length) {
+      // The person handed these files over: the model may read each one (only it) without asking again.
+      this.policy.allowFiles(attachments.flatMap((a) => (a.path && !a.pasted ? [a.path] : [])));
+      const m = composeMessage(t, attachments, this.canSeeImages);
+      this.messages.push({
+        role: 'user',
+        text: m.text,
+        ...(m.images.length ? { images: m.images } : {}),
+        ...(m.documents.length ? { documents: m.documents } : {}),
+        shown: t,
+        attachments: m.chips
+      });
+    } else {
+      this.messages.push({ role: 'user', text: t });
+    }
+    await this.runLoop();
+  }
+
+  private blocksOf(content: unknown, fallbackText: string) {
+    const blocks = sanitizeBlocks(content);
+    const text = blocks
+      .map((b) => (b.type === 'text' ? b.text : ''))
+      .filter(Boolean)
+      .join('\n');
+    const images = blocks.flatMap((b) => (b.type === 'image' ? [{ data: b.data, mimeType: b.mimeType }] : []));
+    return { text: text || fallbackText, images };
+  }
+
+  /** updateModelContext: kept for the next user turn (MCP Apps semantics), not a turn by itself. */
+  panelModelContext(content: unknown): void {
+    this.panelContext = this.blocksOf(content, 'The user sent an update from the panel.');
+  }
+
+  /** ui/message: the only panel call that starts a turn (queued, without one, while another turn runs). */
+  async fromPanel(content: unknown, fallbackText: string): Promise<void> {
+    const { text, images } = this.blocksOf(content, fallbackText);
+    const msg: ChatMsg = { role: 'user', text, images, fromPanel: true };
+    if (this.busy) {
+      this.queued.push(msg);
+      return;
+    }
+    if (this.blocker) {
+      this.messages.push(msg);
+      return;
+    }
+    this.messages.push(msg);
+    await this.runLoop();
+  }
+
+  stop(): void {
+    this.abort?.abort();
+    for (const a of this.panelPending.values()) a.abort();
+  }
+
+  /** The saved chat this conversation is, or null. */
+  get savedId(): string | null {
+    return this.history.id;
+  }
+
+  /** Replaces the conversation with a saved chat and continues from there (the provider and model stay as they are). */
+  async openSaved(id: string): Promise<void> {
+    if (this.busy) throw new Error('Wait for the reply to finish, or stop it, before opening another chat.');
+    const messages = restoreChat(await chatLoad(id));
+    if (!messages.length) throw new Error('That chat is empty.');
+    if (this.busy) return;
+    this.clear();
+    this.messages = messages;
+    this.history.adopt(id);
+  }
+
+  /** The saved copy of this conversation was deleted (or every saved chat was): it is not saved again until a new or opened chat. */
+  detachHistory(deletedId?: string): void {
+    if (deletedId === undefined || deletedId === this.history.id) this.history.detach();
+  }
+
+  clear(): void {
+    this.history.reset();
+    this.historyError = '';
+    this.stop();
+    this.queued = [];
+    this.pending = [];
+    this.steerTo = null;
+    this.panelContext = null;
+    this.policy.clear();
+    this.budget = null;
+    this.panelCards = [];
+    this.messages = [];
+    this.contextTokens = null;
+  }
+}
+
+export const chat = new ChatStore();

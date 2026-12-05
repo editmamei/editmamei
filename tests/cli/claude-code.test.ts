@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseListForEntry } from '@editmamei/cli/clients/claude-code.ts';
 
 /**
@@ -25,6 +28,13 @@ another: bar baz
   it('handles --dev style entries', () => {
     const out = 'editmamei: node /path/to/dist/index.js';
     expect(parseListForEntry(out)).toBe('node /path/to/dist/index.js');
+  });
+
+  it('drops the health marker current Claude Code appends', () => {
+    expect(parseListForEntry('editmamei: node /x/index.js - ✔ Connected')).toBe('node /x/index.js');
+    expect(parseListForEntry('editmamei: npx -y editmamei - ✘ Failed to connect')).toBe(
+      'npx -y editmamei'
+    );
   });
 
   it('returns null when editmamei is absent', () => {
@@ -144,52 +154,73 @@ describe('Claude Code adapter (mocked shell)', () => {
     expect(lastAddArgs[lastAddArgs.indexOf('--scope') + 1]).toBe('user');
   });
 
-  it('install: env vars are passed as -e KEY=VALUE flags before the server name', async () => {
-    let lastAddArgs: string[] = [];
+  it('install: an entry with env values is written into ~/.claude.json, never into a command line', async () => {
+    const calls: string[][] = [];
     runCaptureHandler = async (cmd, args) => {
-      if (args[1] === 'list') return { exitCode: 0, stdout: '', stderr: '' };
-      if (args[1] === 'add') lastAddArgs = args;
+      calls.push(args);
       return { exitCode: 0, stdout: '', stderr: '' };
     };
+    const dir = mkdtempSync(join(tmpdir(), 'cc-'));
+    const configPath = join(dir, '.claude.json');
+    writeFileSync(
+      configPath,
+      JSON.stringify({ numStartups: 3, mcpServers: { other: { command: 'x' } } })
+    );
 
     const { installClaudeCode } = await import('@editmamei/cli/clients/claude-code.ts');
-    await installClaudeCode({
-      command: 'npx',
-      args: ['-y', 'editmamei'],
-      env: { PHOTOSHOP_PATH: '/Applications/Photoshop' },
-    });
+    const entry = { command: 'node', args: ['/l.js'], env: { EDITMAMEI_LICENSE_KEY: 'k-secret' } };
+    const r = await installClaudeCode(entry, { configPath });
 
-    // The -e flag appears before the server name 'editmamei'.
-    const eIndex = lastAddArgs.indexOf('-e');
-    const nameIndex = lastAddArgs.indexOf('editmamei');
-    expect(eIndex).toBeGreaterThan(-1);
-    expect(eIndex).toBeLessThan(nameIndex);
-    // And the value is KEY=VALUE format.
-    expect(lastAddArgs[eIndex + 1]).toBe('PHOTOSHOP_PATH=/Applications/Photoshop');
-    // The separator and command still come after the name.
-    const dashDashIndex = lastAddArgs.indexOf('--');
-    expect(dashDashIndex).toBeGreaterThan(nameIndex);
+    expect(r.status).toBe('created');
+    expect(calls).toEqual([]);
+    const saved = JSON.parse(readFileSync(configPath, 'utf8'));
+    expect(saved.numStartups).toBe(3);
+    expect(saved.mcpServers.other).toEqual({ command: 'x' });
+    expect(saved.mcpServers.editmamei).toEqual({ type: 'stdio', ...entry });
+    if (process.platform !== 'win32') expect(statSync(configPath).mode & 0o777).toBe(0o600);
+
+    expect((await installClaudeCode(entry, { configPath })).status).toBe('unchanged');
+    const next = { ...entry, env: { EDITMAMEI_LICENSE_KEY: 'k-other' } };
+    expect((await installClaudeCode(next, { configPath })).status).toBe('updated');
+    expect(calls).toEqual([]);
   });
 
-  it('install: multiple env vars produce multiple -e flags', async () => {
+  it('install: a ~/.claude.json that is not a JSON object is left alone', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cc-'));
+    const configPath = join(dir, '.claude.json');
+    writeFileSync(configPath, '{ not json');
+
+    const { installClaudeCode } = await import('@editmamei/cli/clients/claude-code.ts');
+    const r = await installClaudeCode(
+      { command: 'node', args: [], env: { K: 'v' } },
+      { configPath }
+    );
+
+    expect(r.status).toBe('failed');
+    expect(readFileSync(configPath, 'utf8')).toBe('{ not json');
+  });
+
+  it('install: an entry without env values goes through claude mcp add with no -e flag', async () => {
     let lastAddArgs: string[] = [];
     runCaptureHandler = async (cmd, args) => {
-      if (args[1] === 'list') return { exitCode: 0, stdout: '', stderr: '' };
       if (args[1] === 'add') lastAddArgs = args;
       return { exitCode: 0, stdout: '', stderr: '' };
     };
 
     const { installClaudeCode } = await import('@editmamei/cli/clients/claude-code.ts');
-    await installClaudeCode({
-      command: 'npx',
-      args: ['-y', 'editmamei'],
-      env: { PHOTOSHOP_PATH: '/p', LOG_LEVEL: '0' },
-    });
+    await installClaudeCode({ command: 'npx', args: ['-y', 'editmamei'], env: {} });
 
-    const eCount = lastAddArgs.filter((a) => a === '-e').length;
-    expect(eCount).toBe(2);
-    expect(lastAddArgs.some((a) => a.startsWith('PHOTOSHOP_PATH='))).toBe(true);
-    expect(lastAddArgs.some((a) => a.startsWith('LOG_LEVEL='))).toBe(true);
+    expect(lastAddArgs).toEqual([
+      'mcp',
+      'add',
+      '--scope',
+      'user',
+      'editmamei',
+      '--',
+      'npx',
+      '-y',
+      'editmamei',
+    ]);
   });
 
   it('install: surfaces a failed claude mcp add as failed status', async () => {
@@ -248,18 +279,46 @@ describe('Claude Code adapter (mocked shell)', () => {
   });
 
   it('status: registered with the parsed command on success', async () => {
-    runCaptureHandler = async () => ({
-      exitCode: 0,
-      stdout: 'editmamei: npx -y editmamei',
-      stderr: '',
-    });
+    const calls: string[][] = [];
+    runCaptureHandler = async (_cmd, args) => {
+      calls.push(args);
+      return {
+        exitCode: 0,
+        stdout:
+          'editmamei:\n  Scope: User config\n  Status: \u2714 Connected\n  Type: stdio\n  Command: npx\n  Args: -y editmamei\n  Environment:\n',
+        stderr: '',
+      };
+    };
     const { statusClaudeCode } = await import('@editmamei/cli/clients/claude-code.ts');
     const r = await statusClaudeCode();
     expect(r.status).toBe('registered');
     expect(r.command).toBe('npx -y editmamei');
+    // One server asked about, not the health-checked list of all of them.
+    expect(calls).toEqual([['mcp', 'get', 'editmamei']]);
   });
 
-  it('status: error when claude mcp list fails', async () => {
+  it('status: a launcher entry with no arguments reads as just the command', async () => {
+    runCaptureHandler = async () => ({
+      exitCode: 0,
+      stdout: 'editmamei:\n  Command: C:\\L\\editmamei-engine.exe\n  Args:\n  Environment:\n',
+      stderr: '',
+    });
+    const { statusClaudeCode } = await import('@editmamei/cli/clients/claude-code.ts');
+    const r = await statusClaudeCode();
+    expect(r.command).toBe('C:\\L\\editmamei-engine.exe');
+  });
+
+  it('status: not-registered when claude has no such server', async () => {
+    runCaptureHandler = async () => ({
+      exitCode: 1,
+      stdout: '',
+      stderr: 'No MCP server named "editmamei". Configured servers: a, b',
+    });
+    const { statusClaudeCode } = await import('@editmamei/cli/clients/claude-code.ts');
+    expect((await statusClaudeCode()).status).toBe('not-registered');
+  });
+
+  it('status: error when claude mcp get fails', async () => {
     runCaptureHandler = async () => ({
       exitCode: 1,
       stdout: '',

@@ -24,6 +24,7 @@ import {
   hasUnsupportedForm,
   UNSUPPORTED_DETAIL,
   readTomlDoc,
+  readEntry as readTomlEntry,
   removeEntry,
   renderDoc,
   upsertEntry,
@@ -165,6 +166,14 @@ export async function uninstallCodex(opts: InstallClientOptions = {}): Promise<U
       detail: 'Could not write config.toml.',
     };
   }
+}
+
+/** The registered command and arguments (not its env), null when there is none, undefined when unreadable. */
+export async function readCodexEntry(
+  opts: InstallClientOptions = {}
+): Promise<McpServerEntry | null | undefined> {
+  const r = await read(resolveConfigPath(opts));
+  return r.ok ? readTomlEntry(r.doc) : undefined;
 }
 
 export async function statusCodex(opts: InstallClientOptions = {}): Promise<StatusResult> {

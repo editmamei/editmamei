@@ -23,8 +23,9 @@ import { tierOf, toolsInTier } from '@editmamei/core/tool-tiers.ts';
 import {
   MODULE_FRESH_AFTER_MS,
   MODULE_RETRY_AFTER_FAILURE_MS,
+  hostBuild,
 } from '@editmamei/kernel/module-lifecycle.ts';
-import { updateCheckState } from '@editmamei/license/store.ts';
+import { MAX_MODULE_CHECK_HOST_LENGTH, stampModuleCheck } from '@editmamei/license/store.ts';
 import { makeConnection } from '../fixtures/fake-connection.ts';
 import { makeSnippetClient } from '../fixtures/fake-snippet-client.ts';
 import { groupOf } from '@editmamei/core/tool-groups.ts';
@@ -227,6 +228,7 @@ type SelfHealDelivery = {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   freshAfterMs?: number;
+  host?: string;
 };
 type ServerProbe = {
   toolRegistry: { list(): Array<{ name: string }>; get(name: string): unknown; count(): number };
@@ -387,6 +389,27 @@ describe('fixture sanity — a future host VERSION bump must not silently break 
     // failure with a message pointing straight at the cause.
     expect(compareVersions(MOD_VERSION, VERSION)).toBeLessThan(0);
     expect(compareVersions(FORWARD_MOD_VERSION, VERSION)).toBeGreaterThan(0);
+  });
+});
+
+describe('EditmameiServer.loadModules — beta-tier tools', () => {
+  it('registers a beta-tier tool a loaded module brings, and its tier and group classify it', async () => {
+    buildHome({ names: ['ps_compose'], abi: 1 });
+    const server = new EditmameiServer() as unknown as ServerProbe;
+    expect(names(server)).not.toContain('ps_compose'); // not part of the host's own surface
+
+    await server.loadModules();
+
+    expect(names(server)).toContain('ps_compose');
+    expect(tierOf('ps_compose')).toBe('beta');
+    expect(groupOf('ps_compose')).toBe('document');
+    expect(server.moduleSkipReason).toBeNull();
+  });
+
+  it('the host registers no beta-tier tool of its own before any module loads', () => {
+    buildLicenseOnlyHome({ license: false });
+    const server = new EditmameiServer() as unknown as ServerProbe;
+    for (const name of toolsInTier('beta')) expect(names(server)).not.toContain(name);
   });
 });
 
@@ -1267,13 +1290,13 @@ describe('EditmameiServer.loadModules — explain-only Pro stubs for a lapsed li
     expect(res.content[0].text).toContain('Pro is not unlocking');
   });
 
-  it('never registers a dev- or none-tier name (the cross-surface tier invariant)', async () => {
+  it('never registers a dev-, beta- or none-tier name (the cross-surface tier invariant)', async () => {
     buildLicenseOnlyHome({ ageMs: LAPSED_AGE_MS });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
 
     const registered = names(server);
-    for (const name of [...toolsInTier('dev'), ...toolsInTier('none')]) {
+    for (const name of [...toolsInTier('dev'), ...toolsInTier('beta'), ...toolsInTier('none')]) {
       expect(registered).not.toContain(name);
     }
   });
@@ -1393,7 +1416,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — once a day, not once a b
     buildHome({ names: ['ps_list_actions'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
-    updateCheckState({ module_retry_after: Date.now() + 365 * 24 * 60 * 60 * 1000 });
+    stampModuleCheck(hostBuild(), Date.now() + 365 * 24 * 60 * 60 * 1000);
 
     const fake = fakeDelivery('9.9.10');
     let calls = 0;
@@ -1407,6 +1430,77 @@ describe('EditmameiServer.ensureEntitledModuleFresh — once a day, not once a b
       sleep: async () => {},
     });
     expect(calls).toBeGreaterThan(0);
+  });
+
+  it('a new host build polls at once, then waits like any other', async () => {
+    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    const server = new EditmameiServer() as unknown as ServerProbe;
+    await server.loadModules();
+    const fake = fakeDelivery('9.9.10');
+    let calls = 0;
+    const poll = (host: string) =>
+      server.ensureEntitledModuleFresh({
+        config: cfg,
+        fetchImpl: async (url, init) => {
+          calls++;
+          return fake.fetchImpl(url, init);
+        },
+        signingKeys: [fake.pubB64],
+        sleep: async () => {},
+        host,
+      });
+    await poll('1.0.0+desktop.0.11.13');
+    const before = calls;
+    expect(before).toBeGreaterThan(0);
+    await poll('1.0.0+desktop.0.11.14');
+    expect(calls).toBeGreaterThan(before);
+    const after = calls;
+    await poll('1.0.0+desktop.0.11.14');
+    expect(calls).toBe(after);
+  });
+
+  it('two builds used side by side each keep their own wait', async () => {
+    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    const server = new EditmameiServer() as unknown as ServerProbe;
+    await server.loadModules();
+    const fake = fakeDelivery('9.9.10');
+    let calls = 0;
+    const poll = async (host: string) => {
+      const before = calls;
+      await server.ensureEntitledModuleFresh({
+        config: cfg,
+        fetchImpl: async (url, init) => {
+          calls++;
+          return fake.fetchImpl(url, init);
+        },
+        signingKeys: [fake.pubB64],
+        sleep: async () => {},
+        host,
+      });
+      return calls > before;
+    };
+    expect(await poll('1.0.0+desktop.0.11.14')).toBe(true);
+    expect(await poll('1.0.0')).toBe(true);
+    for (let i = 0; i < 3; i++) {
+      expect(await poll('1.0.0+desktop.0.11.14')).toBe(false);
+      expect(await poll('1.0.0')).toBe(false);
+    }
+  });
+
+  it('the longest host build still fits the marker', () => {
+    const longest = hostBuild({ EDITMAMEI_DESKTOP_VERSION: `9999.9999.9999-${'a'.repeat(32)}` });
+    expect(longest).toContain('+desktop.');
+    expect(longest.length).toBeLessThanOrEqual(MAX_MODULE_CHECK_HOST_LENGTH);
+  });
+
+  it('names the Desktop app in the host build only when its version is well formed', () => {
+    expect(hostBuild({})).toBe(VERSION);
+    expect(hostBuild({ EDITMAMEI_DESKTOP_VERSION: '0.11.14' })).toBe(`${VERSION}+desktop.0.11.14`);
+    expect(hostBuild({ EDITMAMEI_DESKTOP_VERSION: '0.11.14-beta.1' })).toBe(
+      `${VERSION}+desktop.0.11.14-beta.1`
+    );
+    expect(hostBuild({ EDITMAMEI_DESKTOP_VERSION: '../x' })).toBe(VERSION);
+    expect(hostBuild({ EDITMAMEI_DESKTOP_VERSION: '1.2' })).toBe(VERSION);
   });
 
   it('stamps the attempt, so a failing poll does not re-fire on the next boot either', async () => {

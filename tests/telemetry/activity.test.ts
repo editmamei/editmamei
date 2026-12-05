@@ -130,11 +130,12 @@ describe('READ_ONLY_TOOLS / KEPT_WORK_TOOLS', () => {
     }
   });
 
-  it('has exactly 41 entries', () => {
+  it('has exactly 42 entries', () => {
     // A size pin is deliberately brittle: it forces anyone adding an entry to
     // state why that tool does not count as an edit. gimp_mark_up only shows the
-    // photo in a panel; its render goes through gimp_get_preview.
-    expect(READ_ONLY_TOOLS.size).toBe(41);
+    // photo in a panel; its render goes through gimp_get_preview. list_folder lists a folder's
+    // names and touches no document.
+    expect(READ_ONLY_TOOLS.size).toBe(42);
   });
 });
 
@@ -228,6 +229,7 @@ describe('classification mirror', () => {
       'gimp_ping',
       'gimp_plan_edit',
       'gimp_preset_look',
+      'list_folder',
       'ps_batch',
       'ps_compare_regions',
       'ps_detect',

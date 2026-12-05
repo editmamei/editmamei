@@ -168,6 +168,8 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   ps_list_capabilities: 'core',
   // anonymized diagnostic-bundle writer for bug reports (meta tool)
   ps_report_problem: 'core',
+  // what is inside one folder (editor-neutral, read-only)
+  list_folder: 'core',
 
   // inspect (read-only state + previews — never gates)
   ps_inspect: 'inspect',
@@ -187,6 +189,11 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   ps_save_psd: 'document',
   ps_export: 'document',
   ps_place_image: 'document',
+  ps_compose: 'document',
+  ps_make_video: 'document',
+  make_graphic: 'document',
+  make_video: 'document',
+  make_sound: 'document',
   ps_resize_image: 'document',
   ps_crop_document: 'document',
   ps_convert_image_mode: 'document',
@@ -322,6 +329,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   gimp_bake: 'layers',
   gimp_transform_layer: 'layers',
   gimp_create_document: 'document',
+  gimp_compose: 'document',
   // Adds a LAYER to an already-open document (compositing), not a document-lifecycle op --
   // grouped with gimp_layer/gimp_bake, not gimp_open_document/gimp_create_document.
   gimp_place_image: 'layers',

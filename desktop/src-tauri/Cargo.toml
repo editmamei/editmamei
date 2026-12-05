@@ -1,0 +1,52 @@
+[package]
+name = "editmamei-desktop"
+version = "0.11.17"
+description = "Editmamei Desktop"
+edition = "2024"
+default-run = "editmamei-desktop"
+
+[[bin]]
+name = "editmamei-desktop"
+path = "src/main.rs"
+
+# Tiny console launcher with no Tauri code in it: the stable command AI apps point at.
+[[bin]]
+name = "editmamei-engine"
+path = "src/bin/editmamei-engine.rs"
+
+[features]
+# Tests only, never in a release: the panel-isolation check (src/ipc_probe.rs, run by the Desktop workflow).
+ipc-probe = []
+
+[build-dependencies]
+tauri-build = { version = "=2.8.0", features = [] }
+
+[dependencies]
+tauri = { version = "=2.13.0", features = [] }
+tauri-plugin-updater = "=2.14.1"
+tauri-plugin-single-instance = "=2.5.5"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "stream", "rustls"] }
+futures-util = "=0.3.34"
+keyring = "=4.2.0"
+tauri-plugin-opener = "=2.7.3"
+tauri-plugin-dialog = "=2.9.0"
+sha2 = "=0.11.3"
+base64 = "=0.23.1"
+getrandom = "=0.4.3"
+tokio = { version = "=1.54.1", features = ["net", "io-util", "time", "rt", "macros", "sync"] }
+pdf-extract = "=0.12.1"
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
+quick-xml = "=0.42.0"
+
+# The shim's owner check (geteuid). Already in the tree through Tauri.
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
