@@ -5,6 +5,9 @@
 # for these builds (`tauri.ci.conf.json`) because they need a signing key; the macOS jobs pack the app into the archive
 # the updater installs, and the update files are signed later, locally (`desktop/scripts/update-feed.mjs`). The macOS app
 # is ad-hoc signed, not notarized.
+#
+# A run by hand can choose `only: render-helper` to run just the render helper's jobs (no app checks, no installers).
+# Rust builds are cached per job and platform; a cold cache only makes a run slower, never different.
 
 name: Desktop
 
@@ -19,9 +22,16 @@ on:
       - 'package-lock.json'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'Which jobs to run'
+        type: choice
+        options: [all, render-helper]
+        default: all
 
+# A render-helper-only run has its own group, so it never cancels a full build on the same branch.
 concurrency:
-  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ inputs.only || 'all' }}
   cancel-in-progress: true
 
 permissions:
@@ -34,6 +44,7 @@ defaults:
 jobs:
   checks:
     name: checks (windows)
+    if: inputs.only != 'render-helper'
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -64,6 +75,11 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component clippy --component rustfmt
           rustup default stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/src-tauri -> target
+          cache-on-failure: true
 
       # The build reads the files listed under bundle.resources, which a release build stages from the engine.
       # The Rust checks never run the engine, so empty stand-ins are enough here.
@@ -100,6 +116,8 @@ jobs:
             os: macos-15
           - name: macos-x64
             os: macos-15-intel
+            # The Intel Mac skips the poster and large-page captures, which Apple Silicon runs on the same macOS code.
+            skip: --skip captures_poster_sizes_whole --skip captures_large_pages_whole
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -107,6 +125,12 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component clippy --component rustfmt
           rustup default stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop/render-helper -> target
+          key: ${{ matrix.name }}
+          cache-on-failure: true
 
       - name: rustfmt
         run: cargo fmt --manifest-path desktop/render-helper/Cargo.toml --check
@@ -119,7 +143,7 @@ jobs:
         # recording test makes go into the report, to be looked at.
         env:
           EDITMAMEI_RENDER_VIDEO_DIR: ${{ github.workspace }}/render-report/video
-        run: cargo test --manifest-path desktop/render-helper/Cargo.toml --no-fail-fast
+        run: cargo test --manifest-path desktop/render-helper/Cargo.toml --no-fail-fast -- ${{ matrix.skip }}
 
       - name: report against Chrome
         if: runner.os == 'macOS'
@@ -139,6 +163,7 @@ jobs:
 
   build:
     name: build (${{ matrix.name }})
+    if: inputs.only != 'render-helper'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -189,6 +214,14 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+
+      # The render helper and the app (with its launcher), both release builds made during staging and the app build.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            desktop/render-helper -> target
+            desktop/src-tauri -> target
+          key: ${{ matrix.name }}
 
       # The community edition, built the way the npm package is: Pro stripped, telemetry on, only shipped tool tiers.
       # (`npm run build` makes the dev edition, which shows unfinished tools and never sends telemetry.)
