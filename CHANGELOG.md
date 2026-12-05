@@ -10,17 +10,26 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
-## [1.12.1] — 2026-12-05
+## [1.13.0] — 2026-12-05
 
 ### Added
 
-- **Editmamei Desktop (beta).** On a computer without Editmamei, `npx editmamei install` now
-  installs the Editmamei Desktop app, which sets the engine up for your AI apps, keeps itself up to
-  date and has a chat of its own with the AI provider you choose.
-  - Windows (x64), macOS, Debian/Ubuntu and Fedora/RHEL Linux. The download is checked against the app's
-    signing key before anything runs; if the app can't be installed, the engine is set up instead.
-  - `--desktop` installs the app, and `--engine-only` sets up just the engine, as before. A computer
-    that already has Editmamei keeps the engine unless you choose the app.
+- **Editmamei Desktop (beta).** In a terminal, `npx editmamei install` now offers the Editmamei
+  Desktop app, and picks it by default on a computer without Editmamei. The app sets the engine up
+  for your AI apps, keeps itself up to date and has a chat of its own with the AI provider you choose.
+  - Windows (x64), macOS, Debian/Ubuntu and Fedora/RHEL Linux. The download is checked against the
+    app's signing key before anything runs. If the default install fails, the engine is set up
+    instead.
+  - A computer that already has Editmamei keeps the engine unless you choose the app. Without a
+    terminal (an AI app or a script running the command), the engine is set up as before.
+  - `--engine-only` skips the question. `--desktop` installs the app and stops with an error if it
+    can't; from a script, add `--yes`.
+- **Point your AI at a folder.** It can list what is in one folder on this computer (names, kinds,
+  sizes and dates, never file contents), so you can name a folder of logos, photos or fonts instead
+  of each file.
+  - New tool: `list_folder`.
+- **Offline mode.** `editmamei config set offline true` keeps usage statistics, diagnostics and the
+  update check off until you turn it off again.
 - **Export a PDF for print.** `ps_export` and `gimp_export` write a one-page PDF, and both take a
   `ppi` that sets the print size without resampling.
 
@@ -28,8 +37,8 @@ earlier versions are preserved in the archived wiki repository's
 
 - **Photoshop on Windows no longer needs VBScript.** Editmamei reaches Photoshop through its own
   core program, since Windows is phasing VBScript out.
-  - `ps_ping` says when that program is blocked or missing (`core_blocked`, `core_missing`) instead
-    of reporting Photoshop as unresponsive.
+  - `ps_ping` says when that program is blocked or missing, instead of reporting Photoshop as
+    unresponsive.
   - Text outside ASCII comes back intact in results.
 
 ## [1.12.0] — 2026-12-01
