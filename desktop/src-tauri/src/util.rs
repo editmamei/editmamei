@@ -28,10 +28,11 @@ pub fn is_loopback_host(host: Option<&str>) -> bool {
     matches!(host, Some("127.0.0.1" | "localhost" | "[::1]" | "::1"))
 }
 
-/// Whether `path`, as written, is under `/Volumes/` or holds an `/AppTranslocation/` folder, in any case (APFS is
-/// usually case-insensitive, so `/VOLUMES/x` is the same place).
+/// Whether `path`, as written, is under `/Volumes/` (also spelled `/System/Volumes/Data/Volumes/`) or holds an
+/// `/AppTranslocation/` folder, in any case (APFS is usually case-insensitive, so `/VOLUMES/x` is the same place).
 fn looks_transient(path: &str) -> bool {
     let p = path.to_ascii_lowercase();
+    let p = p.strip_prefix("/system/volumes/data").unwrap_or(p.as_str());
     p.starts_with("/volumes/") || p.contains("/apptranslocation/")
 }
 
@@ -54,6 +55,8 @@ mod tests {
             "/Volumes/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
             "/VOLUMES/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
             "/volumes/x/editmamei-engine",
+            "/System/Volumes/Data/Volumes/Editmamei Desktop/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
+            "/system/volumes/data/volumes/x/editmamei-engine",
             "/private/var/folders/xy/abc/T/AppTranslocation/0F1E-4B5A/d/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
             "/private/var/folders/xy/abc/T/apptranslocation/0F1E-4B5A/d/x/editmamei-engine",
             "/private/var/folders/xy/abc/T/APPTRANSLOCATION/0F1E-4B5A/d/x/editmamei-engine",
@@ -65,6 +68,7 @@ mod tests {
             "/Users/a/Applications/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
             "/Users/a/Volumes/x/editmamei-engine",
             "/Users/a/AppTranslocationNotes/editmamei-engine",
+            "/System/Volumes/Data/Users/a/Applications/Editmamei Desktop.app/Contents/MacOS/editmamei-engine",
             "",
         ] {
             assert!(!transient_mac_launcher(stays), "{stays}");
