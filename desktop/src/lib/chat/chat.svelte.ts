@@ -36,6 +36,7 @@ import { aiSettings, saveAiSettings } from './settings.svelte';
 import { gatePanelCall, type ToolCard } from './panel-call';
 import { invoke } from '@tauri-apps/api/core';
 import { ApprovalPolicy, type Answer } from './approvals';
+import { nextQueued, type QueuedMessage } from './queue';
 import {
   isChatDenied,
   isLookOnly,
@@ -54,6 +55,11 @@ import { bump, chatTarget, countRun, lastReplyError, reportRun, type ModelRef } 
 class ChatStore {
   messages = $state<ChatMsg[]>([]);
   busy = $state(false);
+  /** Messages the person typed while a turn ran, oldest first: each is sent when a turn ends. */
+  pending = $state<QueuedMessage[]>([]);
+  private nextQueuedId = 1;
+  /** The queued message to send once the turn that "Send now" stopped has ended. */
+  private steerTo: number | null = null;
   toolsOverride = $state<ToolsMode | null>(null);
   /** Plan: the assistant only looks and proposes (read-only tools). Edit: every offered tool. */
   workMode = $state<WorkMode>('edit');
@@ -573,6 +579,9 @@ ${exportDirLine(saveDir)}` : ''),
       for (const m of this.queued.splice(0)) this.messages.push(m);
       this.history.turnEnded();
       if (this.usingEditmameiAi) void this.refreshBalances();
+      const next = nextQueued(this.pending, end, this.steerTo);
+      this.steerTo = null;
+      if (next !== null) void this.sendQueued(next);
     }
   }
 
@@ -582,6 +591,40 @@ ${exportDirLine(saveDir)}` : ''),
     this.workMode = 'edit';
     if (!this.blocker) bump({ name: 'go_ahead' });
     await this.send('Go ahead with that plan.');
+  }
+
+  /** Keeps a message typed while a turn runs; it is sent when the turn ends. */
+  enqueue(text: string, attachments: readonly Attachment[] = []): number | null {
+    const t = text.trim();
+    if (!t && !attachments.length) return null;
+    const id = this.nextQueuedId++;
+    this.pending.push({ id, text: t, attachments: [...attachments] });
+    return id;
+  }
+
+  removeQueued(id: number): void {
+    this.pending = this.pending.filter((m) => m.id !== id);
+    if (this.steerTo === id) this.steerTo = null;
+  }
+
+  /** "Send now": stops the running turn and sends this queued message as soon as it has stopped. */
+  steer(id: number): void {
+    if (!this.pending.some((m) => m.id === id)) return;
+    if (!this.busy) {
+      void this.sendQueued(id);
+      return;
+    }
+    this.steerTo = id;
+    this.stop();
+  }
+
+  /** Sends one queued message, unless a turn runs or the chat cannot send (it then stays queued). */
+  private async sendQueued(id: number): Promise<void> {
+    if (this.busy || this.blocker) return;
+    const i = this.pending.findIndex((m) => m.id === id);
+    if (i < 0) return;
+    const [m] = this.pending.splice(i, 1);
+    await this.send(m.text, m.attachments);
   }
 
   /** Sends what the user typed, with any files they attached. */
@@ -669,6 +712,8 @@ ${exportDirLine(saveDir)}` : ''),
     this.historyError = '';
     this.stop();
     this.queued = [];
+    this.pending = [];
+    this.steerTo = null;
     this.panelContext = null;
     this.policy.clear();
     this.budget = null;

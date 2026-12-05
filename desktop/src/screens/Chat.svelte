@@ -161,14 +161,34 @@
     };
   });
 
-  async function submit() {
-    const text = draft;
-    if ((!text.trim() && !attached.length) || attaching || chat.busy || chat.blocker) return;
-    const files = attached;
+  /** Empties the box and returns what it held. */
+  function takeDraft() {
+    const out = { text: draft, files: attached };
     draft = '';
     attached = [];
     attachError = '';
+    return out;
+  }
+
+  /** Sends the box, or queues it while the assistant is working. */
+  async function submit() {
+    if ((!draft.trim() && !attached.length) || attaching) return;
+    if (chat.busy) {
+      const { text, files } = takeDraft();
+      chat.enqueue(text, files);
+      return;
+    }
+    if (chat.blocker) return;
+    const { text, files } = takeDraft();
     await chat.send(text, files);
+  }
+
+  /** Steer: stops the assistant and sends the box as soon as it has stopped. */
+  function steerNow() {
+    if ((!draft.trim() && !attached.length) || attaching) return;
+    const { text, files } = takeDraft();
+    const id = chat.enqueue(text, files);
+    if (id !== null) chat.steer(id);
   }
 
   function onKey(e: KeyboardEvent) {
@@ -450,6 +470,27 @@
     {#each chat.panelCards as c (c.callId)}
       <div class="max-w-[85%] space-y-2"><ToolCard call={c} /></div>
     {/each}
+    {#each chat.pending as q (q.id)}
+      <div class="flex flex-col items-end gap-1" data-testid="msg-queued">
+        <div class="max-w-[80%] rounded-2xl border border-dashed border-brand-light bg-white px-4 py-2 text-sm whitespace-pre-wrap text-brand opacity-60">
+          {q.text}{#if q.attachments.length}<span class="ml-1 text-xs">(+{q.attachments.length} {q.attachments.length === 1 ? 'file' : 'files'})</span>{/if}
+        </div>
+        <div class="flex items-center gap-3 text-[11px] text-brand-light">
+          <span>{chat.busy ? 'Queued: sends when the assistant finishes' : 'Queued'}</span>
+          <button
+            type="button"
+            data-testid="queued-send-now"
+            title="Stop the assistant and send this now"
+            disabled={!chat.busy && !!chat.blocker}
+            onclick={() => chat.steer(q.id)}
+            class="font-semibold underline disabled:opacity-40">Send now</button
+          >
+          <button type="button" data-testid="queued-remove" onclick={() => chat.removeQueued(q.id)} class="font-semibold underline"
+            >Remove</button
+          >
+        </div>
+      </div>
+    {/each}
     {#if chat.awaitingModel}
       <div class="text-xs text-brand-light" data-testid="msg-thinking" role="status">
         <div>{thinkingText(elapsed)}</div>
@@ -533,12 +574,34 @@
         onpaste={onPaste}
         rows="2"
         data-testid="chat-input"
-        placeholder={dragging ? 'Drop the files to attach them' : 'Ask for an edit, or ask what is open...'}
+        placeholder={dragging
+          ? 'Drop the files to attach them'
+          : chat.busy
+            ? 'Type a message to queue it for when the assistant finishes...'
+            : 'Ask for an edit, or ask what is open...'}
         class="min-h-[3rem] flex-1 resize-none rounded-xl border bg-white px-3 py-2 text-sm {dragging
           ? 'border-accent ring-2 ring-accent'
           : 'border-prompt-border'}"
       ></textarea>
       {#if chat.busy}
+        {#if draft.trim() || attached.length}
+          <button
+            type="button"
+            onclick={() => void submit()}
+            disabled={attaching > 0}
+            data-testid="chat-queue"
+            title="Send this when the assistant finishes (Enter)"
+            class="rounded-lg border border-prompt-border bg-white px-3 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-40">Queue</button
+          >
+          <button
+            type="button"
+            onclick={steerNow}
+            disabled={attaching > 0}
+            data-testid="chat-steer"
+            title="Stop the assistant and send this now"
+            class="rounded-lg bg-brand px-3 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-40">Steer</button
+          >
+        {/if}
         <button
           type="button"
           onclick={() => chat.stop()}
