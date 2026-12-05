@@ -223,6 +223,11 @@ describe('the draft', () => {
     expect(formProblem(form({ description: words(4985) + ' token=abcdef' }))).toMatch(/under 5,000/);
     expect(formProblem(form({ description: words(5000) }))).toBeNull();
     expect(formProblem(form({ email: 'not an email' }))).toMatch(/email/);
+    // Hidden control and text-direction characters, the set Rust refuses, each get their own sentence.
+    for (const code of [0x01, 0x1f, 0x7f, 0x85, 0x200e, 0x200f, 0x061c, 0x202a, 0x202e, 0x2066, 0x2069]) {
+      const email = `a${String.fromCharCode(code)}b@example.com`;
+      expect(formProblem(form({ email })), code.toString(16)).toMatch(/hidden characters/);
+    }
     expect(formProblem(form({ email: 'me@example.com' }))).toBeNull();
   });
 });

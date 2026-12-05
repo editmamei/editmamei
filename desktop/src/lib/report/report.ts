@@ -146,12 +146,23 @@ export function previewBody(draft: Draft, meta: ReportMeta): Record<string, unkn
   return body;
 }
 
+/**
+ * Control and text-direction characters, which Rust and the server refuse in an email address. Built from
+ * escapes so the source holds no invisible characters.
+ */
+const HIDDEN = new RegExp(
+  '[\\u0000-\\u001F\\u007F-\\u009F\\u200E\\u200F\\u061C\\uFEFF\\u2028\\u2029\\u202A-\\u202E\\u2066-\\u2069]'
+);
+
 /** A plain-English check before sending; null when the form is ready. */
 export function formProblem(form: Form): string | null {
   if (!form.description.trim()) return 'Say what happened first.';
   // Measured after scrubbing, as sent: a removed key can make the text longer.
   if (scrubText(form.description.trim()).length > MAX_DESCRIPTION) return `Keep it under ${MAX_DESCRIPTION.toLocaleString('en-US')} characters.`;
   const email = form.email.trim();
+  if (HIDDEN.test(email)) {
+    return 'That email address has hidden characters in it, often from copying it. Type it in again, or leave it empty.';
+  }
   if (email && !/^[^\s@<>()[\]\\,;:"]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(email)) {
     return 'That email address does not look right. Check it, or leave it empty.';
   }

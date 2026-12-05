@@ -347,6 +347,47 @@ fn a_second_save_in_the_same_second_does_not_overwrite_the_first() {
     );
     assert_eq!(std::fs::read_to_string(&a).unwrap(), "one");
     assert_eq!(std::fs::read_to_string(&b).unwrap(), "two");
+    // Only the three reports are left: no temporary files.
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 3);
+}
+
+#[test]
+fn a_write_that_fails_partway_leaves_no_file() {
+    use std::io::Write;
+    let d = tempdir::Dir::new();
+    let r = write_new_with(d.path(), "editmamei-report-x.json", |f| {
+        f.write_all(b"{\"half\":")?;
+        Err(std::io::Error::other("disk full"))
+    });
+    assert!(r.is_err());
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_save_into_a_missing_folder_fails_cleanly() {
+    let d = tempdir::Dir::new();
+    let gone = d.path().join("not-here");
+    assert!(write_new(&gone, "editmamei-report-x.json", "{}").is_err());
+    assert!(!gone.exists());
+}
+
+#[test]
+fn offline_mode_refuses_to_send_and_says_to_save() {
+    let h = home_with(r#"{"offline":true,"telemetry":{"usage":true}}"#);
+    let err = send_allowed(&read_settings(h.path())).unwrap_err();
+    assert_eq!(err.code, "offline");
+    assert!(err.message.contains("Save the report to a file"));
+    // An unreadable settings file counts as offline too.
+    let h = home_with("{ broken");
+    assert_eq!(
+        send_allowed(&read_settings(h.path())).unwrap_err().code,
+        "offline"
+    );
+    // Offline mode off, or no settings file: sending is allowed.
+    let h = home_with(r#"{"offline":false}"#);
+    assert!(send_allowed(&read_settings(h.path())).is_ok());
+    let empty = tempdir::Dir::new();
+    assert!(send_allowed(&read_settings(empty.path())).is_ok());
 }
 
 #[test]

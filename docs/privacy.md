@@ -861,8 +861,10 @@ the diagnostics, and shortens file paths to the file name. A key in a form it do
 still get through, so read the preview if you have pasted something unusual.
 
 Reports go to a server of their own at `reports.editmamei.com`, run on Cloudflare, separate from the
-usage data. It uses your network address only to limit how often reports can be sent, and does not
-store it, or any other request header, with the report. Only the Editmamei team can read reports.
+usage data. It uses your network address only to limit how often, and how much, can be sent, and
+does not store it, or any other request header. To count how much one address has sent in a day, it
+keeps a one-way fingerprint of the address made with a secret key that changes every day, never the
+address itself, and deletes those counts the next day. Only the Editmamei team can read reports.
 Each one, with its picture and email address, is deleted 90 days after it arrives. After sending,
 the app shows the report's ID (like `R-7F3K2Q`). To have a report deleted sooner, email
 [support@editmamei.com](mailto:support@editmamei.com) with that ID.
