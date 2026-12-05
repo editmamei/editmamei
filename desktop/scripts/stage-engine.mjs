@@ -2,7 +2,7 @@
 // src-tauri/resources/editmamei-engine.exe and the render helper (render-helper/) into src-tauri/resources/editmamei-render.exe.
 // Run after `npm run build` in the repo root.
 //
-//   node scripts/stage-engine.mjs [--engine-source <dir>] [--target win-x64|darwin-arm64|darwin-x64]
+//   node scripts/stage-engine.mjs [--engine-source <dir>] [--target win-x64|darwin-arm64|darwin-x64|linux-x64|linux-arm64]
 //
 // --engine-source stages dist/ and the production node_modules from another built tree (default: this repo's root).
 // It may be an edition package (`packages/ce` from `npm run build:ce`, what npm users get): that has its production
@@ -29,7 +29,9 @@ const out = join(resources, 'engine');
 const TARGETS = {
   'win-x64': { platform: 'win32', arch: 'x64' },
   'darwin-arm64': { platform: 'darwin', arch: 'arm64' },
-  'darwin-x64': { platform: 'darwin', arch: 'x64' }
+  'darwin-x64': { platform: 'darwin', arch: 'x64' },
+  'linux-x64': { platform: 'linux', arch: 'x64' },
+  'linux-arm64': { platform: 'linux', arch: 'arm64' }
 };
 const hostTarget = Object.keys(TARGETS).find((k) => TARGETS[k].platform === process.platform && TARGETS[k].arch === process.arch);
 const targetAt = argv.indexOf('--target');
@@ -79,7 +81,7 @@ function extractNodeBinary(tarball, member, dest) {
 
 async function stageNode(dest) {
   const base = `https://nodejs.org/dist/v${NODE_VERSION}`;
-  // Windows ships the bare executable; macOS ships a tarball that holds bin/node.
+  // Windows ships the bare executable; macOS and Linux ship a tarball that holds bin/node.
   const archive = win ? 'win-x64/node.exe' : `node-v${NODE_VERSION}-${target}.tar.gz`;
   const cache = join(tauri, 'target', 'node-cache', `v${NODE_VERSION}`, target);
   const cached = join(cache, win ? 'node.exe' : 'node');
@@ -175,10 +177,11 @@ cpSync(join(repo, 'dist'), join(out, 'dist'), {
   filter: (src) => !/\.(d\.ts|d\.ts\.map|js\.map)$/.test(src)
 });
 // An edition package carries the Go core for every platform; the app needs only this target's.
+// The core is Photoshop-only, so a Linux build (GIMP only) keeps none.
 const coreDir = join(out, 'dist', 'bin');
 if (existsSync(coreDir)) {
-  const keep = `editmamei-core-${target}${exe}`;
-  if (!existsSync(join(coreDir, keep))) throw new Error(`the engine has no Go core for ${target} (${keep})`);
+  const keep = TARGETS[target].platform === 'linux' ? null : `editmamei-core-${target}${exe}`;
+  if (keep && !existsSync(join(coreDir, keep))) throw new Error(`the engine has no Go core for ${target} (${keep})`);
   for (const f of readdirSync(coreDir)) if (f.startsWith('editmamei-core-') && f !== keep) rmSync(join(coreDir, f));
 }
 const edition = /EDITION\s*=\s*'(\w+)'/.exec(readFileSync(join(out, 'dist', 'edition.js'), 'utf8'))?.[1] ?? 'unknown';

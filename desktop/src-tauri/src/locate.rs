@@ -286,6 +286,22 @@ mod tests {
     }
 
     #[test]
+    fn linux_package_layout_resolves_engine_and_helper() {
+        // A .deb/.rpm puts everything under /usr/lib/<productName>/ (the name has a space), launcher and helper side by
+        // side with one engine/ folder.
+        let root = scratch("linux-pkg").join("Editmamei Desktop");
+        make_engine_with(&root.join("engine"), "node");
+        fs::write(root.join("editmamei-engine"), b"").unwrap();
+        fs::write(root.join(render_helper_name()), b"").unwrap();
+        let exe = root.join("editmamei-engine");
+        assert_eq!(find_engine(&exe), Some(root.join("engine")));
+        assert_eq!(
+            find_render_helper(&exe),
+            Some(root.join(render_helper_name()))
+        );
+    }
+
+    #[test]
     fn current_names_the_engine_and_wins_over_a_newer_folder() {
         let root = scratch("current");
         make_engine(&root.join("engine").join("0.11.8"));

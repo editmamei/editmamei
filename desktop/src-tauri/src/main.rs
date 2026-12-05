@@ -39,6 +39,15 @@ fn main() {
         telemetry::report_uninstall();
         std::process::exit(0);
     }
+    // Known WebKitGTK bug: with the NVIDIA driver the DMA-BUF renderer can leave the window blank. Turning it off
+    // costs nothing visible. Set before any window exists, and only if the user has not chosen a value.
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/proc/driver/nvidia").exists()
+        && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+    {
+        // SAFETY: nothing else is running yet, so no other thread can read the environment.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // The frontend routes argv (e.g. `--setup`) from the event below.
