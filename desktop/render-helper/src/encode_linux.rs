@@ -57,6 +57,8 @@ fn configure(enc: &gst::Element, kind: &str, width: u32, height: u32, fps: u32) 
             enc.set_property("bitrate", kbps);
             enc.set_property_from_str("speed-preset", "medium");
             enc.set_property("key-int-max", fps * 2);
+            // No B-frames, as on Windows and macOS: the first frame stays at time 0, and parts join without reordering.
+            enc.set_property("bframes", 0u32);
         }
         "openh264enc" => {
             set_if(enc, "bitrate", (bps.min(u32::MAX as u64)) as u32);
@@ -65,6 +67,12 @@ fn configure(enc: &gst::Element, kind: &str, width: u32, height: u32, fps: u32) 
         _ => {
             set_if(enc, "bitrate", kbps);
             set_if(enc, "key-int-max", fps * 2);
+            // Set from text, so the value takes whatever integer type the encoder's property has.
+            for name in ["b-frames", "max-bframes"] {
+                if enc.has_property(name) {
+                    enc.set_property_from_str(name, "0");
+                }
+            }
         }
     }
 }

@@ -50,7 +50,9 @@ const FILTER: &str = r#"[
  {"trigger":{"url-filter":"^blob:"},"action":{"type":"ignore-previous-rules"}}
 ]"#;
 
-/// The X server this helper started, if it had to start one.
+/// The X server this helper started, if it had to start one. It goes when the helper does (parent-death signal, and
+/// `-terminate` once its last client is gone), so the helper never stops it on the way out: GTK still holds a connection
+/// then, and losing it would end the process before its last answer is sent.
 static XVFB: Mutex<Option<std::process::Child>> = Mutex::new(None);
 
 /// Runs first, before GTK starts: a fixed device scale (the display's scaling must not leak into the capture), software
@@ -64,6 +66,9 @@ pub fn ensure_display() {
     // The web process runs in WebKit's sandbox. This API version leaves it off by default, and it can only be turned on
     // before a context starts its first process, which wry does inside `build`; WebKit reads this when a context is made.
     std::env::set_var("WEBKIT_FORCE_SANDBOX", "1");
+    // No accessibility bus: the window is never on screen, and without a session bus looking one up stalls start-up
+    // for about 25 seconds.
+    std::env::set_var("NO_AT_BRIDGE", "1");
     let has = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
     if has("DISPLAY") || has("WAYLAND_DISPLAY") {
         return;
@@ -143,7 +148,7 @@ fn start_xvfb() -> Result<String, String> {
 }
 
 /// Stops the X server this helper started, if any. Called on every way out that runs Rust code.
-pub fn stop_xvfb() {
+fn stop_xvfb() {
     if let Some(mut c) = XVFB.lock().unwrap_or_else(|p| p.into_inner()).take() {
         let _ = c.kill();
         let _ = c.wait();
