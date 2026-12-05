@@ -28,8 +28,14 @@ function fs(links: Record<string, string> = {}, missing: string[] = []) {
   return async (p: string) => (missing.includes(p) ? null : (links[p] ?? p));
 }
 const policy = (realPath = fs()) => new ApprovalPolicy((n) => tools[n] as never, () => 'risky', realPath);
-const placed = (places: Partial<Places>, mode: 'all' | 'risky' = 'all', realPath = fs()) =>
-  new ApprovalPolicy((n) => tools[n] as never, () => mode, realPath, async () => ({ work: null, temp: null, home: null, ...places }));
+const placed = (places: Partial<Places>, mode: 'all' | 'risky' = 'all', realPath = fs(), entries: string[] = []) =>
+  new ApprovalPolicy(
+    (n) => tools[n] as never,
+    () => mode,
+    realPath,
+    async () => ({ work: null, temp: null, home: null, ...places }),
+    async (p) => entries.includes(p)
+  );
 /** A read outside every allowed place: asked each time, whatever the mode. */
 const outside = { destructive: false, everyTime: true, outside: true };
 /** A save outside every allowed place: asked each time, whatever the mode. */
@@ -437,6 +443,42 @@ describe('saves (D-1)', () => {
     expect(await all.check(call('ps_export', { output_path: '/Users/me/Shoot/o.png' }))).toBeNull();
   });
 
+  it('the export folder takes saves without asking, never reads, and only when it could be allowed', async () => {
+    const files = [...newFiles, '/Users/me/Downloads/o.png', '/Users/me/o.png', '/Volumes/USB/o.png'];
+    const p = placed({ ...places, saves: '/Users/me/Downloads' }, 'all', fs({}, files));
+    expect(await p.check(call('ps_export', { output_path: '/Users/me/Downloads/o.png' }))).toBeNull();
+    expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Downloads/a.png' }))).toEqual(outside);
+    expect(await p.check(call('ps_export', { output_path: '/Users/me/Downloads/a.png', overwrite: true }))).toEqual({
+      destructive: false,
+      everyTime: true,
+      overwrite: true
+    });
+    for (const saves of ['/Users/me', '/Users', '/', '/Volumes/USB']) {
+      const wide = placed({ ...places, saves }, 'all', fs({}, files));
+      const target = saves === '/Volumes/USB' ? '/Volumes/USB/o.png' : '/Users/me/o.png';
+      expect(await wide.check(call('ps_export', { output_path: target })), saves).toEqual(savesOutside);
+    }
+  });
+
+  it('a dangling link in the working folder is outside: a save would write through it (O-1)', async () => {
+    const dangling = '/Users/me/Work/trap.png';
+    const p = placed(places, 'all', fs({}, [...newFiles, dangling]), [dangling]);
+    expect(await p.check(call('ps_export', { output_path: dangling }))).toEqual(savesOutside);
+    // A path nothing is at still resolves through its folder.
+    expect(await p.check(call('ps_export', { output_path: '/Users/me/Work/o.png' }))).toBeNull();
+    // When the check itself fails, the save asks.
+    const failing = new ApprovalPolicy(
+      (n) => tools[n] as never,
+      () => 'all',
+      fs({}, newFiles),
+      async () => ({ work: '/Users/me/Work', temp: null, home: '/Users/me' }),
+      async () => {
+        throw new Error('no answer');
+      }
+    );
+    expect(await failing.check(call('ps_export', { output_path: '/Users/me/Work/o.png' }))).toEqual(savesOutside);
+  });
+
   it('an attached file is not a place to save to', async () => {
     const p = placed({ home: '/Users/me' }, 'all');
     p.allowFiles(['/Users/me/Desktop/shoot.psd']);
@@ -536,10 +578,10 @@ describe('home folder names and mount points (N-2)', () => {
   });
 
   it('a mount point is never granted, a folder on that disk is', () => {
-    for (const f of ['/Volumes/USB', '/mnt/data', '/media/USB', '/media/me/USB', '/run/media/me/USB', '/System/Volumes/Data']) {
+    for (const f of ['/Volumes/USB', '/mnt/data', '/media/USB', '/media/me/USB', '/run/media/me/USB', '/System/Volumes/Data', '/System/Volumes/Data/Volumes/USB', '/System/Volumes/Data/mnt/data']) {
       expect(grantableFolder(f), f).toBe(false);
     }
-    for (const f of ['/Volumes/USB/Shoot', '/mnt/data/photos', '/media/me/USB/DCIM', '/run/media/me/USB/DCIM', '/Users/me/Shoot']) {
+    for (const f of ['/System/Volumes/Data/Volumes/USB/Shoot', '/Volumes/USB/Shoot', '/mnt/data/photos', '/media/me/USB/DCIM', '/run/media/me/USB/DCIM', '/Users/me/Shoot']) {
       expect(grantableFolder(f, homeAliases('/Users/me')), f).toBe(true);
     }
     expect(folderToGrant('list_folder', { path: '/Volumes/USB' }, null)).toBeNull();

@@ -52,6 +52,7 @@ const APP_COMMANDS: &[&str] = &[
     "open_website",
     "open_chat_path",
     "real_path",
+    "path_entry",
     "read_attachment",
     "read_document",
     "telemetry_launch",

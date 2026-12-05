@@ -23,6 +23,8 @@ import type { ToolCall } from './types';
 export type Answer = 'allow' | 'allow-chat' | 'allow-folder' | 'deny';
 /** The path with its links followed, or null when it is not there or not on this computer's own drives. */
 export type RealPath = (path: string) => Promise<string | null>;
+/** Whether anything is at the path itself, a link included, even one that leads nowhere. */
+export type EntryAt = (path: string) => Promise<boolean>;
 type ToolLike = Partial<Pick<ToolInfo, 'name' | 'annotations' | 'inputSchema'>>;
 /**
  * 'all': nothing asks but a read or a save outside the allowed places, or replacing a file. 'risky': calls that can
@@ -38,6 +40,8 @@ export interface Places {
   work: string | null;
   temp: string | null;
   home: string | null;
+  /** The folder files the person asks for are saved to (Settings, else Downloads): a place to SAVE without asking, not to read. */
+  saves?: string | null;
 }
 
 export class ApprovalPolicy {
@@ -63,7 +67,8 @@ export class ApprovalPolicy {
     private lookup: (name: string) => ToolLike | undefined,
     private mode: () => ApprovalMode = () => 'risky',
     private realPath: RealPath = async () => null,
-    private places: () => Promise<Places> = async () => ({ work: null, temp: null, home: null })
+    private places: () => Promise<Places> = async () => ({ work: null, temp: null, home: null }),
+    private entryAt: EntryAt = async () => false
   ) {}
 
   /**
@@ -110,18 +115,21 @@ export class ApprovalPolicy {
   }
 
   /** The folders a read needs no question for, resolved: the working folder, the temporary folder and those allowed. */
-  private async roots(): Promise<{ roots: string[] }> {
+  private async roots(): Promise<{ roots: string[]; saves: string | null }> {
     await this.granting;
     const p = await this.places().catch((): Places => ({ work: null, temp: null, home: null }));
     const homes = await this.homes(p.home);
     const roots = [...this.folders];
-    for (const dir of [p.work, p.temp]) {
-      if (!dir) continue;
+    const grantable = async (dir: string | null | undefined): Promise<string | null> => {
+      if (!dir) return null;
       const real = await this.realPath(dir).catch(() => null);
-      // The temporary folder is the system's; the working folder must be one that could be allowed.
-      if (real && (dir === p.temp || (grantableFolder(dir, homes) && grantableFolder(real, homes)))) roots.push(real);
-    }
-    return { roots };
+      return real && grantableFolder(dir, homes) && grantableFolder(real, homes) ? real : null;
+    };
+    // The temporary folder is the system's; the working folder must be one that could be allowed.
+    const temp = p.temp ? await this.realPath(p.temp).catch(() => null) : null;
+    const work = await grantable(p.work);
+    for (const real of [work, temp]) if (real) roots.push(real);
+    return { roots, saves: await grantable(p.saves) };
   }
 
   /** Every name of the home folder, its resolved one included (homeAliases). */
@@ -140,17 +148,20 @@ export class ApprovalPolicy {
   }
 
   /**
-   * Whether every file a call saves lies in an allowed place: the file itself when it is there (links followed),
-   * otherwise its folder followed by its name. An attached file is not a place to save to.
+   * Whether every file a call saves lies in an allowed place or the export folder: the file itself when it is there
+   * (links followed), otherwise its folder followed by its name. An attached file is not a place to save to.
    */
   private async allSavedInside(paths: string[]): Promise<boolean> {
-    const { roots } = await this.roots();
+    const { roots: readRoots, saves } = await this.roots();
+    const roots = saves ? [...readRoots, saves] : readRoots;
     for (const path of paths) {
       const name = baseName(path);
       const folder = parentFolder(path);
       if (!name || name === '.' || name === '..' || !folder) return false;
       let real = await this.realPath(path).catch(() => null);
       if (!real) {
+        // Something is there that does not resolve (a link to nowhere): a save would write through it, so it is outside.
+        if (await this.entryAt(path).catch(() => true)) return false;
         const dir = await this.realPath(folder).catch(() => null);
         real = dir ? `${dir.replace(/[\\/]+$/, '')}${/^[A-Za-z]:/.test(dir) ? '\\' : '/'}${name}` : null;
       }

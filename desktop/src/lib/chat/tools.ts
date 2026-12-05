@@ -292,6 +292,8 @@ export function grantableFolder(folder: string, home: string | readonly string[]
   const parts = all.filter(Boolean);
   if (parts.length - (isWindowsPath(folder) ? 1 : 0) < 2) return false;
   if (mountRoot(parts, isWindowsPath(folder))) return false;
+  // The same disk under macOS's data volume: /System/Volumes/Data/Volumes/USB is /Volumes/USB.
+  if (parts.length > 3 && parts[0] === 'System' && parts[1] === 'Volumes' && parts[2] === 'Data' && mountRoot(parts.slice(3), false)) return false;
   const homes = (typeof home === 'string' ? [home] : (home ?? [])).filter(Boolean);
   return !homes.some((h) => samePath(folder, h) || insideFolder(h, folder));
 }
@@ -392,8 +394,11 @@ export function readPaths(name: string, args: Record<string, unknown>): string[]
     : null;
 }
 
-/** Argument names a file is SAVED to, in every tool. */
-export const WRITE_BY_NAME = ['output_path', 'out'];
+/**
+ * Argument names a file is SAVED to, in every tool (a folder a batch writes into counts: its files land inside it). A
+ * test fails on any save-like argument of an engine or Pro tool that is not here or in WRITE_ARGS.
+ */
+export const WRITE_BY_NAME = ['output_path', 'out', 'output_folder', 'destination_folder'];
 /** Per tool, other arguments it saves a file to. */
 export const WRITE_ARGS: Record<string, readonly string[]> = {
   gimp_save_xcf: ['file_path'],

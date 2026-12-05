@@ -123,6 +123,7 @@ fn main() {
             upgrade::open_website,
             files::open_chat_path,
             files::real_path,
+            files::path_entry,
             files::read_attachment,
             documents::read_document,
             telemetry::telemetry_launch,

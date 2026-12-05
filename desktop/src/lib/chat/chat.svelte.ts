@@ -129,7 +129,13 @@ class ChatStore {
     (name) => engine.tools.find((t) => t.name === name),
     () => aiSettings.approvals,
     (path) => invoke<string>('real_path', { path }).catch(() => null),
-    async () => ({ work: aiSettings.workFolder || null, temp: await chatWorkDir(), home: await userHome() })
+    async () => ({
+      work: aiSettings.workFolder || null,
+      temp: await chatWorkDir(),
+      home: await userHome(),
+      saves: await chatExportDir(aiSettings.exportDir)
+    }),
+    (path) => invoke<boolean>('path_entry', { path }).catch(() => true)
   );
 
   /** The person's home folder once known (for the approval card; the policy asks for it itself). */

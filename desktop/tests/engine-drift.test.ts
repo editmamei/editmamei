@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DESCRIBED_ARGS } from '../src/lib/chat/describe';
-import { FOCUSED_GIMP, FOCUSED_PS, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS, PATH_ARGS, READ_ARGS, READ_BY_NAME } from '../src/lib/chat/tools';
+import { FOCUSED_GIMP, FOCUSED_PS, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS, PATH_ARGS, READ_ARGS, READ_BY_NAME, WRITE_ARGS, WRITE_BY_NAME } from '../src/lib/chat/tools';
 import { FACET_TITLES, SAVE_KEYS, WORD_TITLES } from '../src/lib/mindsets';
 import { TOOL_GROUPS } from '../../src/core/tool-groups';
 import { TOOL_TIERS } from '../../src/core/tool-tiers';
@@ -170,8 +170,8 @@ describe('file path arguments', () => {
   it('every argument that can name a file is a read, a write or listed as not a file', async () => {
     const schemas = await allSchemas();
     expect(schemas.size).toBeGreaterThan(60);
-    const writes = new Set(['output_path', 'out']);
     for (const [tool, schema] of schemas) {
+      const writes = new Set([...WRITE_BY_NAME, ...(WRITE_ARGS[tool] ?? [])]);
       for (const [arg, spec] of Object.entries(schema.properties ?? {})) {
         const fileLike = READ_BY_NAME.includes(arg) || writes.has(arg) || /_(path|file)$/.test(arg);
         if (!fileLike) continue;
@@ -194,6 +194,42 @@ describe('file path arguments', () => {
       if (!props) continue;
       for (const a of args) expect(Object.keys(props), `${tool} has no "${a}"`).toContain(a);
     }
+  });
+
+  // A save the chat does not know as one runs unasked in "all" mode, wherever it points. So any argument that names where
+  // a file is saved must be a save the chat checks: by name in every tool (WRITE_BY_NAME), or listed for its tool.
+  const SAVE_NAME = /^out$|^(out|output|dest|destination|target|save|export)_?(path|file|folder|dir|filename)s?$/;
+  const SAVE_WORDS = /(save[sd]?|saving|writes?|written|exports?|exported)/i;
+
+  it('every argument a CE or GIMP tool saves a file through is a save the chat checks', async () => {
+    const schemas = await allSchemas();
+    const missed: string[] = [];
+    for (const [tool, schema] of schemas) {
+      if (isChatDenied(tool)) continue;
+      const writes = new Set([...WRITE_BY_NAME, ...(WRITE_ARGS[tool] ?? [])]);
+      for (const [arg, spec] of Object.entries(schema.properties ?? {})) {
+        const s = spec as { type?: unknown; description?: unknown };
+        const type = Array.isArray(s.type) ? s.type[0] : s.type;
+        if (type === 'boolean' || type === 'number' || type === 'integer') continue;
+        const pathy = /(^|_)(path|file|folder|dir)s?$/.test(arg);
+        const save = SAVE_NAME.test(arg) || (pathy && SAVE_WORDS.test(String(s.description ?? '')));
+        const read = (READ_ARGS[tool] ?? []).includes(arg) || (READ_BY_NAME.includes(arg) && !(NOT_READ_ARGS[tool] ?? []).includes(arg));
+        if (save && !writes.has(arg) && !read) missed.push(`${tool}.${arg}`);
+      }
+    }
+    expect(missed, 'list these in WRITE_BY_NAME or WRITE_ARGS (src/lib/chat/tools.ts)').toEqual([]);
+  });
+
+  it.skipIf(!hasPro)('every save-named argument in the Pro source is a save the chat checks', () => {
+    const names = new Set<string>();
+    for (const dir of ['src/tools', 'src/modules/pro']) {
+      for (const f of sourceFiles(resolve(proRoot, dir), /\.ts$/, /\.test\.ts$/)) {
+        for (const m of readFileSync(f, 'utf8').matchAll(/^\s+([a-z][a-z0-9_]*)\s*:\s*\{/gm)) if (SAVE_NAME.test(m[1])) names.add(m[1]);
+      }
+    }
+    expect(names.size).toBeGreaterThan(0);
+    const listed = new Set([...WRITE_BY_NAME, ...Object.values(WRITE_ARGS).flat()]);
+    expect([...names].filter((n) => !listed.has(n))).toEqual([]);
   });
 
   it('every field the engine checks as a local path is one the chat treats as a path', () => {
