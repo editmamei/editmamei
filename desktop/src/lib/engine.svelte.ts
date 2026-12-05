@@ -7,6 +7,7 @@ import { version } from '../../package.json';
 import { bump } from './telemetry';
 import { getStatus } from './cli';
 import { prefersGimp } from './chat/tools';
+import { moduleUpdateIn } from './module-update';
 
 /** What the chat needs to know about one engine tool. */
 export interface ToolInfo {
@@ -55,6 +56,8 @@ class EngineSession {
    * Photoshop tools even without Photoshop (a missed detection must never take them away), so this says which editor to use.
    */
   photoshopFound = $state<boolean | null>(null);
+  /** The Pro module version this engine downloaded for its next start, or null. A new start loads it and clears this. */
+  moduleReady = $state<string | null>(null);
 
   private client: Client | null = null;
   private logUnsub: (() => void) | null = null;
@@ -67,9 +70,12 @@ class EngineSession {
     if (this.started()) return;
     this.status = 'starting';
     this.error = '';
+    this.moduleReady = null;
     try {
       this.logUnsub ??= await onEngineLog((l) => {
         this.logs = [...this.logs.slice(-499), l];
+        const v = moduleUpdateIn(l);
+        if (v) this.moduleReady = v;
       });
       // The app hosts MCP Apps panels itself, so it says so (capabilities.extensions).
       const client = new Client(

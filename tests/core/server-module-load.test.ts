@@ -23,6 +23,7 @@ import { tierOf, toolsInTier } from '@editmamei/core/tool-tiers.ts';
 import {
   MODULE_FRESH_AFTER_MS,
   MODULE_RETRY_AFTER_FAILURE_MS,
+  hostBuild,
 } from '@editmamei/kernel/module-lifecycle.ts';
 import { updateCheckState } from '@editmamei/license/store.ts';
 import { makeConnection } from '../fixtures/fake-connection.ts';
@@ -227,6 +228,7 @@ type SelfHealDelivery = {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   freshAfterMs?: number;
+  host?: string;
 };
 type ServerProbe = {
   toolRegistry: { list(): Array<{ name: string }>; get(name: string): unknown; count(): number };
@@ -1414,7 +1416,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — once a day, not once a b
     buildHome({ names: ['ps_list_actions'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
-    updateCheckState({ module_retry_after: Date.now() + 365 * 24 * 60 * 60 * 1000 });
+    updateCheckState({ module_retry_after: Date.now() + 365 * 24 * 60 * 60 * 1000, module_checked_by: hostBuild() });
 
     const fake = fakeDelivery('9.9.10');
     let calls = 0;
@@ -1428,6 +1430,41 @@ describe('EditmameiServer.ensureEntitledModuleFresh — once a day, not once a b
       sleep: async () => {},
     });
     expect(calls).toBeGreaterThan(0);
+  });
+
+  it('a new host build polls at once, then waits like any other', async () => {
+    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    const server = new EditmameiServer() as unknown as ServerProbe;
+    await server.loadModules();
+    const fake = fakeDelivery('9.9.10');
+    let calls = 0;
+    const poll = (host: string) =>
+      server.ensureEntitledModuleFresh({
+        config: cfg,
+        fetchImpl: async (url, init) => {
+          calls++;
+          return fake.fetchImpl(url, init);
+        },
+        signingKeys: [fake.pubB64],
+        sleep: async () => {},
+        host,
+      });
+    await poll('1.0.0+desktop.0.11.13');
+    const before = calls;
+    expect(before).toBeGreaterThan(0);
+    await poll('1.0.0+desktop.0.11.14');
+    expect(calls).toBeGreaterThan(before);
+    const after = calls;
+    await poll('1.0.0+desktop.0.11.14');
+    expect(calls).toBe(after);
+  });
+
+  it('names the Desktop app in the host build only when its version is well formed', () => {
+    expect(hostBuild({})).toBe(VERSION);
+    expect(hostBuild({ EDITMAMEI_DESKTOP_VERSION: '0.11.14' })).toBe(`${VERSION}+desktop.0.11.14`);
+    expect(hostBuild({ EDITMAMEI_DESKTOP_VERSION: '0.11.14-beta.1' })).toBe(`${VERSION}+desktop.0.11.14-beta.1`);
+    expect(hostBuild({ EDITMAMEI_DESKTOP_VERSION: '../x' })).toBe(VERSION);
+    expect(hostBuild({ EDITMAMEI_DESKTOP_VERSION: '1.2' })).toBe(VERSION);
   });
 
   it('stamps the attempt, so a failing poll does not re-fire on the next boot either', async () => {

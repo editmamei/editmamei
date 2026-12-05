@@ -175,6 +175,12 @@ export interface LicenseCheckState {
    * that never finished still leaves a bounded wait behind.
    */
   module_retry_after?: number;
+  /**
+   * The host build that wrote `module_retry_after` (see `hostBuild` in module-lifecycle.ts). A different
+   * build ignores the marker and polls at once, so an engine or Desktop app update picks up the module
+   * published alongside it.
+   */
+  module_checked_by?: string;
 }
 
 export function checkStatePath(opts: LicenseStoreOptions = {}): string {
@@ -182,8 +188,8 @@ export function checkStatePath(opts: LicenseStoreOptions = {}): string {
 }
 
 /**
- * Read the check-state sidecar. Never throws, and drops any field that is not a
- * finite number — a hand-edited or truncated file degrades field by field to "no
+ * Read the check-state sidecar. Never throws, and drops any field that is not of
+ * its type (a finite number, or a short string) — a hand-edited or truncated file degrades field by field to "no
  * marker" rather than failing the boot path that reads it.
  */
 export function readCheckState(opts: LicenseStoreOptions = {}): LicenseCheckState {
@@ -207,6 +213,9 @@ export function readCheckState(opts: LicenseStoreOptions = {}): LicenseCheckStat
   if (typeof raw.module_retry_after === 'number' && Number.isFinite(raw.module_retry_after)) {
     out.module_retry_after = raw.module_retry_after;
   }
+  if (typeof raw.module_checked_by === 'string' && raw.module_checked_by.length <= 80) {
+    out.module_checked_by = raw.module_checked_by;
+  }
   return out;
 }
 
@@ -220,13 +229,13 @@ export function readCheckState(opts: LicenseStoreOptions = {}): LicenseCheckStat
  * or a module poll.
  */
 export function updateCheckState(
-  patch: { [K in keyof LicenseCheckState]?: number | null },
+  patch: { [K in keyof LicenseCheckState]?: LicenseCheckState[K] | null },
   opts: LicenseStoreOptions = {}
 ): void {
   const next: LicenseCheckState = { ...readCheckState(opts) };
-  for (const [key, value] of Object.entries(patch) as [keyof LicenseCheckState, number | null][]) {
+  for (const [key, value] of Object.entries(patch) as [keyof LicenseCheckState, unknown][]) {
     if (value === null) delete next[key];
-    else next[key] = value;
+    else (next as Record<string, unknown>)[key] = value;
   }
   const path = checkStatePath(opts);
   const dir = dirname(path);

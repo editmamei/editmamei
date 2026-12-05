@@ -163,6 +163,13 @@ describe('license check-state sidecar', () => {
     expect(readCheckState({ dir })).toEqual({ module_retry_after: 2000 });
   });
 
+  it('keeps the host build that wrote the module marker, and drops one that is not a short string', () => {
+    updateCheckState({ module_retry_after: 2000, module_checked_by: '1.0.0+desktop.0.11.14' }, { dir });
+    expect(readCheckState({ dir })).toEqual({ module_retry_after: 2000, module_checked_by: '1.0.0+desktop.0.11.14' });
+    writeFileSync(checkStatePath({ dir }), JSON.stringify({ module_retry_after: 2000, module_checked_by: 'x'.repeat(81) }));
+    expect(readCheckState({ dir })).toEqual({ module_retry_after: 2000 });
+  });
+
   it('clearLicense drops the sidecar too, so a marker never outlives its record', () => {
     writeLicense(rec, { dir });
     updateCheckState({ validate_retry_after: 1000 }, { dir });

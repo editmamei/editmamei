@@ -35,6 +35,9 @@ fn main() {
     if std::env::var_os("EDITMAMEI_MODULE_TRACK").is_none() {
         cmd.env("EDITMAMEI_MODULE_TRACK", "desktop-beta");
     }
+    if std::env::var_os("EDITMAMEI_DESKTOP_VERSION").is_none() {
+        cmd.env("EDITMAMEI_DESKTOP_VERSION", env!("CARGO_PKG_VERSION"));
+    }
     if std::env::var_os("EDITMAMEI_RENDER_HELPER").is_none()
         && let Some(helper) = locate::find_render_helper(&exe)
         && let Ok(abs) = std::path::absolute(&helper)
