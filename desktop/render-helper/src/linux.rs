@@ -244,9 +244,9 @@ fn rgb_of(surface: &cairo::Surface, w: i32, h: i32) -> Result<Vec<u8>, String> {
     let mut rgb = Vec::with_capacity(w * h * 3);
     for y in 0..h {
         let row = &data[y * stride..y * stride + w * 4];
-        for p in row.chunks_exact(4) {
+        for p in row.as_chunks::<4>().0 {
             // CAIRO_FORMAT_RGB24 is a native-endian 32-bit 0x00RRGGBB.
-            let v = u32::from_ne_bytes([p[0], p[1], p[2], p[3]]);
+            let v = u32::from_ne_bytes(*p);
             rgb.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8]);
         }
     }

@@ -140,7 +140,7 @@ pub fn open(
     height: u32,
     fps: u32,
 ) -> Result<Box<dyn FrameSink>, String> {
-    if width % 2 != 0 || height % 2 != 0 {
+    if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
         return Err("an MP4 needs an even width and height".into());
     }
     gst::init().map_err(|e| format!("GStreamer could not start: {e}"))?;
