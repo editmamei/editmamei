@@ -409,35 +409,41 @@ async function installMacApp(
 }
 
 /**
- * Run as root with `src name sha256 manager-argv...`: copies the package into a new folder only root can write, checks
- * the copy's SHA-256 against the verified bytes, then runs the manager on the copy. A program running as this user can
- * swap a file in the user's own temp folder between the signature check and the install; it cannot touch this copy.
- * The folder is readable by all because apt reads local packages as its own unprivileged user.
+ * Run as root with `src name sha256 size manager-argv...`: copies at most `size` bytes of the package into a new folder
+ * only root can write, checks the copy's SHA-256 against the verified bytes, then runs the manager on the copy. A
+ * program running as this user can swap a file in the user's own temp folder between the signature check and the
+ * install; it cannot touch this copy. The copy stays private until its hash matches (a swapped-in link to a root-only
+ * file is never readable by others), and only then opens up, because apt reads local packages as its own unprivileged
+ * user.
  */
 export const ROOT_COPY_SCRIPT = [
   'set -eu',
-  'src=$1; name=$2; sum=$3; shift 3',
+  'src=$1; name=$2; sum=$3; size=$4; shift 4',
+  'mask=$(umask); umask 077',
   'd=$(mktemp -d /tmp/editmamei-package.XXXXXX)',
   `trap 'rm -rf "$d"' EXIT`,
-  `trap 'exit 130' INT TERM`,
-  'chmod 0755 "$d"',
-  'install -m 0644 "$src" "$d/$name"',
+  `trap 'exit 130' HUP INT TERM`,
+  'head -c "$size" -- "$src" > "$d/$name"',
   'if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$d/$name"); else got=$(shasum -a 256 "$d/$name"); fi',
   'if [ "${got%% *}" != "$sum" ]; then',
   '  echo "The package changed after it was checked, so it was not installed." >&2',
   '  exit 1',
   'fi',
+  'chmod 0644 "$d/$name"',
+  'chmod 0755 "$d"',
+  'umask "$mask"',
   '"$@" "$d/$name"',
 ].join('\n');
 
 /**
- * The command that installs `file` (whose verified bytes hash to `sha256`) as root, through a root-owned copy, and the
- * shorter line shown to the user. Throws when a tool is missing.
+ * The command that installs `file` (whose verified bytes, `size` long, hash to `sha256`) as root, through a root-owned
+ * copy, and the shorter line shown to the user. Throws when a tool is missing.
  */
 function linuxInstallCommand(
   kind: 'deb' | 'rpm',
   file: string,
   sha256: string,
+  size: number,
   opts: { isRoot: boolean; interactive: boolean; pathExists: (p: string) => boolean }
 ): { argv: string[]; shown: string } {
   const find = (candidates: string[], what: string) => {
@@ -466,6 +472,7 @@ function linuxInstallCommand(
       file,
       name,
       sha256,
+      String(size),
       manager,
       ...args,
     ],
@@ -565,13 +572,14 @@ export async function installDesktop(
       appPath = join(app, MAC_APP_EXE_PATH);
     } else {
       const sha256 = createHash('sha256').update(data).digest('hex');
-      const { argv, shown } = linuxInstallCommand(kind, staged.file, sha256, {
+      const { argv, shown } = linuxInstallCommand(kind, staged.file, sha256, data.length, {
         isRoot,
         interactive,
         pathExists: opts.pathExists ?? existsSync,
       });
       out(
-        `Installing with your package manager, from a copy only root can change. Running:\n  ${shown}\n`
+        `Installing with your package manager. A short script run as root copies the package where only root ` +
+          `can change it, checks it again, then runs:\n  ${shown}\n`
       );
       await (opts.runCommand ?? runInTerminal)(argv);
     }

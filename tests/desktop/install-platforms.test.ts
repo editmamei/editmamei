@@ -372,10 +372,17 @@ describe('installDesktop on Linux', () => {
     const argv = seen!.argv;
     expect(argv.slice(0, 5)).toEqual(['/usr/bin/sudo', '/bin/sh', '-c', ROOT_COPY_SCRIPT, 'sh']);
     expect(argv[5]).toMatch(/editmamei-desktop\.deb$/);
-    expect(argv.slice(6)).toEqual(['editmamei-desktop.deb', SHA, '/usr/bin/apt', 'install']);
+    expect(argv.slice(6)).toEqual([
+      'editmamei-desktop.deb',
+      SHA,
+      String(BYTES.length),
+      '/usr/bin/apt',
+      'install',
+    ]);
     expect(seen!.bytes).toBe(BYTES.toString());
     expect(lines.join('')).toContain(
-      `Running:\n  /usr/bin/sudo /usr/bin/apt install editmamei-desktop.deb`
+      `A short script run as root copies the package where only root can change it, checks it again, then runs:\n` +
+        `  /usr/bin/sudo /usr/bin/apt install editmamei-desktop.deb`
     );
     expect(launchApp).toHaveBeenCalledWith('/usr/bin/editmamei-desktop', ['--setup']);
     // The staged file is gone afterwards.
@@ -387,43 +394,76 @@ describe('installDesktop on Linux', () => {
     await run(RPM, setup(RPM), { runCommand });
     const argv = runCommand.mock.calls[0]![0] as string[];
     expect(argv.slice(0, 2)).toEqual(['/usr/bin/sudo', '/bin/sh']);
-    expect(argv.slice(6)).toEqual(['editmamei-desktop.rpm', SHA, '/usr/bin/dnf', 'install']);
+    expect(argv.slice(6)).toEqual([
+      'editmamei-desktop.rpm',
+      SHA,
+      String(BYTES.length),
+      '/usr/bin/dnf',
+      'install',
+    ]);
   });
 
-  it.runIf(process.platform !== 'win32')(
-    'the root-side script installs from its own copy, refuses a changed file and removes the copy',
-    async () => {
+  it('the root-side script opens the copy to others only after its hash matches', () => {
+    const check = ROOT_COPY_SCRIPT.indexOf('if [ "${got%% *}" != "$sum" ]');
+    expect(check).toBeGreaterThan(0);
+    expect(ROOT_COPY_SCRIPT.indexOf('umask 077')).toBeLessThan(ROOT_COPY_SCRIPT.indexOf('mktemp'));
+    expect(ROOT_COPY_SCRIPT.indexOf('chmod 0644')).toBeGreaterThan(check);
+    expect(ROOT_COPY_SCRIPT.indexOf('chmod 0755')).toBeGreaterThan(check);
+  });
+
+  describe.runIf(process.platform !== 'win32')('the root-side script, run for real', () => {
+    const runScript = (src: string, manager: string[]) =>
+      spawnSync(
+        '/bin/sh',
+        [
+          '-c',
+          ROOT_COPY_SCRIPT,
+          'sh',
+          src,
+          'editmamei-desktop.deb',
+          SHA,
+          String(BYTES.length),
+          ...manager,
+        ],
+        { encoding: 'utf8' }
+      );
+    // Stands in for the package manager: prints the path it was given, the folder's and file's modes, and the file.
+    const manager = [
+      '/bin/sh',
+      '-c',
+      'printf "%s\\n" "$0"; ls -ld "$(dirname "$0")" | cut -c1-10; ls -l "$0" | cut -c1-10; cat "$0"',
+    ];
+
+    it('installs from its own readable copy and removes it', () => {
       const src = join(dir, 'editmamei-desktop.deb');
       writeFileSync(src, BYTES);
-      // Stands in for the package manager: prints the path it was given and that file's contents.
-      const manager = ['/bin/sh', '-c', 'printf "%s\\n" "$0"; cat "$0"'];
-      const ok = spawnSync(
-        '/bin/sh',
-        ['-c', ROOT_COPY_SCRIPT, 'sh', src, 'editmamei-desktop.deb', SHA, ...manager],
-        {
-          encoding: 'utf8',
-        }
-      );
+      const ok = runScript(src, manager);
       expect(ok.status).toBe(0);
-      const [copy, ...rest] = ok.stdout.split('\n');
+      const [copy, dirMode, fileMode, ...rest] = ok.stdout.split('\n');
       expect(copy).toMatch(/^\/tmp\/editmamei-package\.[^/]+\/editmamei-desktop\.deb$/);
-      expect(copy).not.toBe(src);
+      expect(dirMode).toBe('drwxr-xr-x');
+      expect(fileMode).toBe('-rw-r--r--');
       expect(rest.join('\n')).toBe(BYTES.toString());
       expect(existsSync(copy!)).toBe(false);
+    });
 
+    it('refuses a changed file before the manager runs', () => {
+      const src = join(dir, 'editmamei-desktop.deb');
       writeFileSync(src, Buffer.from('swapped'));
-      const bad = spawnSync(
-        '/bin/sh',
-        ['-c', ROOT_COPY_SCRIPT, 'sh', src, 'editmamei-desktop.deb', SHA, ...manager],
-        {
-          encoding: 'utf8',
-        }
-      );
+      const bad = runScript(src, manager);
       expect(bad.status).toBe(1);
       expect(bad.stderr).toContain('changed after it was checked');
       expect(bad.stdout).toBe('');
-    }
-  );
+    });
+
+    it("passes on the manager's failure and still removes the copy", () => {
+      const src = join(dir, 'editmamei-desktop.deb');
+      writeFileSync(src, BYTES);
+      const failing = runScript(src, ['/bin/sh', '-c', 'printf "%s" "$0"; exit 100']);
+      expect(failing.status).toBe(100);
+      expect(existsSync(failing.stdout)).toBe(false);
+    });
+  });
 
   it('skips sudo as root, adds -y without a terminal, and never starts the app as root', async () => {
     const runCommand = vi.fn(async (_argv: string[]) => undefined);
