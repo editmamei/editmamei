@@ -136,6 +136,16 @@ mod app {
             {
                 continue;
             }
+            // The temp folder is shared on Linux: only this user's folders are this helper's to remove.
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::unix::fs::MetadataExt;
+                // SAFETY: getuid has no preconditions and cannot fail.
+                let me = unsafe { libc::getuid() };
+                if !e.metadata().is_ok_and(|m| m.uid() == me) {
+                    continue;
+                }
+            }
             let old = e
                 .metadata()
                 .and_then(|m| m.modified())
