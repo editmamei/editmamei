@@ -92,10 +92,13 @@ pub async fn update_check(
     Ok(info)
 }
 
-/// Downloads, verifies and installs the update found by `update_check`. On Windows the
-/// installer closes the app and starts the new version.
+/// Downloads, verifies and installs the update found by `update_check`, then starts the new
+/// version. On Windows the installer closes the app and starts it itself; on macOS the new
+/// bundle replaces the old one in place, so the app restarts here (through the normal exit,
+/// which stops the engine first).
 #[tauri::command]
 pub async fn update_install(
+    app: tauri::AppHandle,
     pending: State<'_, PendingUpdate>,
     telemetry: State<'_, crate::telemetry::Telemetry>,
 ) -> Result<(), AppError> {
@@ -113,7 +116,9 @@ pub async fn update_install(
             AppError::from(
                 "The update could not be installed. Try again, or download the newest installer.",
             )
-        })
+        })?;
+    app.request_restart();
+    Ok(())
 }
 
 #[cfg(test)]
