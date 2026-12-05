@@ -390,6 +390,10 @@ describe('moduleToolFitsEditors', () => {
     expect(moduleToolFitsEditors('ps_make_video', false)).toBe(true);
   });
 
+  it('keeps the editor-neutral tools on every boot', () => {
+    for (const name of ['make_graphic', 'make_video', 'list_folder']) expect(moduleToolFitsEditors(name, false)).toBe(true);
+  });
+
   it('lists only ps_* names as editor-neutral, starting with the video tool', () => {
     expect(EDITOR_NEUTRAL_TOOLS.has('ps_make_video')).toBe(true);
     for (const name of EDITOR_NEUTRAL_TOOLS) expect(name.startsWith('ps_')).toBe(true);

@@ -23,9 +23,12 @@ export const FOCUSED_PS = [
   'ps_layer_mask',
   'ps_plan_edit',
   'ps_my_mindset',
+  'make_graphic',
+  'make_video',
+  'list_folder',
+  // An older module's names for make_graphic and make_video.
   'ps_compose',
   'ps_make_video',
-  'list_folder',
   'ps_select_layer',
   'ps_delete_layer',
   'ps_crop_document',
@@ -50,12 +53,15 @@ export const FOCUSED_GIMP = [
   'gimp_plan_edit',
   'gimp_my_mindset',
   'gimp_mark_up',
-  'gimp_compose',
   'gimp_crop_document',
   'gimp_transform_canvas',
   // editor-neutral: these register without Photoshop
-  'ps_make_video',
-  'list_folder'
+  'make_graphic',
+  'make_video',
+  'list_folder',
+  // An older module's names for make_graphic and make_video.
+  'gimp_compose',
+  'ps_make_video'
 ];
 
 /**
@@ -189,6 +195,12 @@ export const FOLDER_CALLS: Record<string, { reads: readonly string[]; other: rea
   ps_place_image: { reads: ['file_path'], other: ['x', 'y', 'width_percent', 'height_percent'] },
   gimp_place_image: { reads: ['file_path'], other: ['image', 'x', 'y', 'width', 'height', 'name', 'parent_group', 'position'] },
   // The page itself can load only its slots, data: images and pinned fonts (the engine refuses anything else).
+  make_graphic: { reads: ['slots'], other: ['op', 'html', 'width', 'height', 'scale', 'ppi', 'photos', 'live', 'fonts', 'editor'] },
+  make_video: {
+    reads: ['files'],
+    other: ['op', 'html', 'script', 'duration', 'format', 'fps', 'bpm', 'kit', 'sharp', 'motion_blur', 'photos', 'editor', 'data', 'times', 'document']
+  },
+  // An older module's names for the same tools.
   ps_compose: { reads: ['slots'], other: ['op', 'html', 'width', 'height', 'scale', 'ppi', 'photos', 'live', 'fonts'] },
   ps_make_video: {
     reads: ['files'],
@@ -424,6 +436,13 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
     ]
   },
   // Without marks the whole page can arrive as one flat layer, and the cut description loses the sentence that says so.
+  make_graphic: {
+    note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer; a photo goes in through photos (an open document id) or, in Photoshop, slots (a file path), as src="photo:<slot>". Say "editor" when both apps are open.'
+  },
+  // The cut description loses the step that makes a scene work at all.
+  make_video: {
+    note: 'Call op=guide first: it gives the page contract (html plus a script that sets window.seek(t)) and the motion kit. Preview before you render.'
+  },
   ps_compose: {
     note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer (text stays editable type); a photo goes in through slots as src="photo:<slot>".'
   },

@@ -133,6 +133,11 @@ describe('license wording', () => {
       'Unlocked: mindsets (your own editing styles) and layouts (compose a page or a post).'
     );
   });
+  it('names layouts and video under their editor-neutral names', () => {
+    expect(proUnlocked((t) => t === 'make_graphic' || t === 'make_video')).toBe(
+      'Unlocked: layouts (compose a page or a post) and video (make a short video or a GIF).'
+    );
+  });
   it('names video when the video tool is there', () => {
     expect(proUnlocked((t) => t === 'ps_make_video')).toBe('Unlocked: video (make a short video or a GIF).');
   });

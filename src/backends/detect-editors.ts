@@ -28,8 +28,9 @@ import { Logger } from '../utils/logger.js';
 const logger = new Logger('DetectEditors');
 
 /**
- * `ps_*` names that never need Photoshop to run, so a boot without the Photoshop surface keeps them.
- * `ps_make_video` renders a page in the app's own webview; only its optional open-document inputs reach Photoshop.
+ * `ps_*` names that never need Photoshop to run, so a boot without the Photoshop surface keeps them. Only an older
+ * module's name for make_video, which renders a page in the app's own webview; tools named without an editor prefix
+ * need no entry here.
  */
 export const EDITOR_NEUTRAL_TOOLS: ReadonlySet<string> = new Set(['ps_make_video']);
 

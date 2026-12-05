@@ -305,6 +305,13 @@ describe('isToolAllowedInEdition (the registration gate)', () => {
     }
   });
 
+  it('pins make_graphic and make_video at the beta tier, in the document group', () => {
+    for (const name of ['make_graphic', 'make_video']) {
+      expect(tierOf(name)).toBe('beta');
+      expect(TOOL_GROUPS[name]).toBe('document');
+    }
+  });
+
   it('pins ps_compose and gimp_compose at the beta tier, in the document group', () => {
     expect(tierOf('ps_compose')).toBe('beta');
     expect(TOOL_GROUPS.ps_compose).toBe('document');

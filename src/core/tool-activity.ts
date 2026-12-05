@@ -210,10 +210,13 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
 
   // placement / image
   'ps_place_image',
-  // compose: a layout built as layers. Some ops only measure, which a name cannot tell (the same bias as the script tools).
+  // make_graphic: a layout built as layers. Some ops only measure, which a name cannot tell (the same bias as the script tools).
+  'make_graphic',
+  // make_video: renders a video; its preview op only measures (same name-bias).
+  'make_video',
+  // The names an older module registers these under.
   'ps_compose',
   'gimp_compose',
-  // make_video: renders a video from a document's states; its preview op only measures (same name-bias).
   'ps_make_video',
   'ps_resize_image',
   'ps_crop_document',
