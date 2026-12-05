@@ -13,6 +13,7 @@
   import { ollamaShow } from './ollama';
   import { openAiPrivacyPage, openPrivacyPage } from '../telemetry';
   import { newProviderModel, type ModelEntry } from './models';
+  import { kindState, kindsInOrder, type KindId } from './kinds';
   import { invoke } from '@tauri-apps/api/core';
 
   /** On Linux, the file keys were saved to because the system keychain refused them; null when none are there. */
@@ -30,15 +31,8 @@
   let mode = $state<Mode>('idle');
   let area = $state<HTMLElement>();
 
-  const KINDS = [
-    { id: 'editmamei-ai', label: 'Editmamei AI', hint: 'Hosted by Editmamei. Paste your key.' },
-    { id: 'ollama', label: 'Ollama', hint: 'Runs on this computer' },
-    { id: 'anthropic', label: 'Anthropic', hint: 'Your own API key' },
-    { id: 'openai', label: 'OpenAI', hint: 'Your own API key' },
-    { id: 'gemini', label: 'Google Gemini', hint: 'Your own API key' },
-    { id: 'openrouter', label: 'OpenRouter', hint: 'Your own API key' },
-    { id: 'other', label: 'Other', hint: 'Any service that speaks the OpenAI API' }
-  ] as const;
+  const kindContext = $derived({ ollamaAdded: aiSettings.ollamaAdded, anthropicKey: chat.keySet, providers: chat.providers });
+  const kinds = $derived(kindsInOrder(kindContext));
 
   // Anthropic form
   let keyInput = $state('');
@@ -146,7 +140,9 @@
     reveal();
   }
 
-  function pickKind(id: (typeof KINDS)[number]['id']) {
+  function pickKind(id: KindId) {
+    // Only a provider that can be added opens a form: never one already saved, or one not offered yet.
+    if (kindState(id, kindContext) !== 'open') return;
     if (id === 'ollama') openOllama();
     else if (id === 'anthropic') openAnthropic();
     else if (id === 'other') openEditor({ name: '', base_url: '', models: [] });
@@ -346,20 +342,22 @@
         <div class="rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="ai-add-model-list">
           <div class="text-sm font-semibold">Choose a provider</div>
           <div class="mt-3 grid gap-2 sm:grid-cols-2">
-            {#each KINDS as k (k.id)}
-              {@const added =
-                (k.id === 'ollama' && aiSettings.ollamaAdded) ||
-                (k.id === 'anthropic' && chat.keySet) ||
-                (k.id === 'editmamei-ai' && chat.providers.some((p) => isEditmameiAiBase(p.base_url)))}
+            {#each kinds as k (k.id)}
               <button
                 type="button"
-                disabled={added}
+                disabled={k.state !== 'open'}
                 onclick={() => pickKind(k.id)}
                 data-testid="ai-add-model-{k.id}"
-                class="rounded-lg border border-prompt-border bg-cream px-4 py-2.5 text-left hover:bg-sage disabled:opacity-50"
+                data-state={k.state}
+                class="rounded-lg border px-4 py-2.5 text-left {k.state === 'soon'
+                  ? 'cursor-default border-dashed border-prompt-border bg-transparent'
+                  : 'border-prompt-border bg-cream hover:bg-sage disabled:cursor-default disabled:opacity-50 disabled:hover:bg-cream'}"
               >
-                <span class="block text-sm font-semibold">{k.label}</span>
-                <span class="block text-xs text-brand-light">{added ? 'Already added' : k.hint}</span>
+                <span class="flex items-center gap-2 text-sm font-semibold {k.state === 'soon' ? 'text-brand/60' : ''}">
+                  {k.label}
+                  {#if k.state === 'soon'}<span class="rounded-full bg-sage px-2 py-0.5 text-[10px] font-semibold tracking-wide text-brand/70 uppercase">Coming soon</span>{/if}
+                </span>
+                {#if k.state !== 'soon'}<span class="block text-xs text-brand-light">{k.hint}</span>{/if}
               </button>
             {/each}
           </div>
