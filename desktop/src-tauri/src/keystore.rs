@@ -6,6 +6,11 @@
 //! - whether a key is saved is answered from a small list of account names (no secrets) kept beside the settings,
 //!   so showing "key saved" never opens the keychain. An account missing from the list (saved by an older version)
 //!   is read once to fill it in.
+//!
+//! Linux has no keychain everywhere: a desktop without a Secret Service (GNOME Keyring, KWallet), a bare window manager
+//! or a headless box. There, secrets are saved to `keys.json` in the app's settings folder, readable by this user only
+//! (owner decision 2026-12-04: keys must outlast the session). A keychain that works always comes first, and a secret it
+//! takes is removed from the file.
 
 use crate::util::KEY_SERVICE;
 use serde_json::{Map, Value};
@@ -208,17 +213,168 @@ impl<B: Backend> KeyStore<B> {
     }
 }
 
-static INDEX_PATH: OnceLock<PathBuf> = OnceLock::new();
-static STORE: OnceLock<KeyStore<Keyring>> = OnceLock::new();
+/// Secrets in a JSON file only this user can read: the keychain's stand-in where there is none (see the module notes).
+pub struct FileSecrets {
+    path: PathBuf,
+}
 
-/// Sets where the saved-key list lives. Called once at startup, before any key is used.
+const MAX_SECRETS_BYTES: u64 = 256 * 1024;
+
+impl FileSecrets {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    fn load(&self) -> Result<Map<String, Value>, String> {
+        match std::fs::metadata(&self.path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
+            Err(_) => return Err("The saved keys could not be read.".into()),
+            Ok(m) if m.len() > MAX_SECRETS_BYTES => {
+                return Err("The saved keys file is too large.".into());
+            }
+            Ok(_) => {}
+        }
+        let text = std::fs::read_to_string(&self.path)
+            .map_err(|_| "The saved keys could not be read.".to_string())?;
+        match serde_json::from_str(&text) {
+            Ok(Value::Object(map)) => Ok(map),
+            _ => Err("The saved keys file is damaged.".into()),
+        }
+    }
+
+    /// Written whole to a new file (this user only) and renamed over the old one, so a crash never leaves half a file.
+    fn store(&self, map: &Map<String, Value>) -> Result<(), String> {
+        let fail = || "The key could not be saved.".to_string();
+        if map.is_empty() {
+            return match std::fs::remove_file(&self.path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(_) => Err(fail()),
+            };
+        }
+        let bytes = serde_json::to_vec_pretty(&Value::Object(map.clone())).map_err(|_| fail())?;
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir).map_err(|_| fail())?;
+        }
+        let tmp = self.path.with_extension("json.tmp");
+        let _ = std::fs::remove_file(&tmp);
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600);
+        }
+        let written = o.open(&tmp).and_then(|mut f| {
+            use std::io::Write;
+            f.write_all(&bytes)?;
+            f.sync_all()
+        });
+        if written.is_err() || std::fs::rename(&tmp, &self.path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(fail());
+        }
+        Ok(())
+    }
+}
+
+impl Backend for FileSecrets {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        Ok(self
+            .load()?
+            .get(account)
+            .and_then(|v| v.as_str())
+            .map(str::to_string))
+    }
+    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+        let mut map = self.load()?;
+        map.insert(account.to_string(), Value::String(secret.to_string()));
+        self.store(&map)
+    }
+    fn delete(&self, account: &str) -> Result<(), String> {
+        let mut map = self.load()?;
+        if map.remove(account).is_some() {
+            self.store(&map)?;
+        }
+        Ok(())
+    }
+}
+
+/// The keychain first; where it fails (no Secret Service on this Linux), the file. With no file (Windows, macOS) it is
+/// the keychain alone, errors and all.
+pub struct WithFile<K: Backend, F: Backend> {
+    keychain: K,
+    file: Option<F>,
+}
+
+impl<K: Backend, F: Backend> WithFile<K, F> {
+    pub fn new(keychain: K, file: Option<F>) -> Self {
+        Self { keychain, file }
+    }
+}
+
+impl<K: Backend, F: Backend> Backend for WithFile<K, F> {
+    fn get(&self, account: &str) -> Result<Option<String>, String> {
+        let Some(file) = &self.file else {
+            return self.keychain.get(account);
+        };
+        match self.keychain.get(account) {
+            Ok(Some(v)) => Ok(Some(v)),
+            // Saved to the file on a run that had no keychain.
+            Ok(None) | Err(_) => file.get(account),
+        }
+    }
+    fn set(&self, account: &str, secret: &str) -> Result<(), String> {
+        let Some(file) = &self.file else {
+            return self.keychain.set(account, secret);
+        };
+        match self.keychain.set(account, secret) {
+            // In the keychain now: no copy stays in the file.
+            Ok(()) => {
+                let _ = file.delete(account);
+                Ok(())
+            }
+            Err(_) => file.set(account, secret),
+        }
+    }
+    fn delete(&self, account: &str) -> Result<(), String> {
+        let Some(file) = &self.file else {
+            return self.keychain.delete(account);
+        };
+        let from_keychain = self.keychain.delete(account);
+        file.delete(account)?;
+        // A keychain that is not there has nothing to delete; one that refused is still an error.
+        match (from_keychain, self.keychain.get(account)) {
+            (Ok(()), _) | (Err(_), Err(_)) | (Err(_), Ok(None)) => Ok(()),
+            (Err(e), Ok(Some(_))) => Err(e),
+        }
+    }
+}
+
+type AppBackend = WithFile<Keyring, FileSecrets>;
+
+static INDEX_PATH: OnceLock<PathBuf> = OnceLock::new();
+static STORE: OnceLock<KeyStore<AppBackend>> = OnceLock::new();
+
+/// Sets where the saved-key list lives. Called once at startup, before any key is used. On Linux the keychain's
+/// stand-in file goes beside it.
 pub fn init(index_path: PathBuf) {
     let _ = INDEX_PATH.set(index_path);
 }
 
 /// The app's key store.
-pub fn store() -> &'static KeyStore<Keyring> {
-    STORE.get_or_init(|| KeyStore::new(Keyring, INDEX_PATH.get().cloned()))
+pub fn store() -> &'static KeyStore<AppBackend> {
+    STORE.get_or_init(|| {
+        let index = INDEX_PATH.get().cloned();
+        let file = if cfg!(target_os = "linux") {
+            index
+                .as_ref()
+                .map(|p| FileSecrets::new(p.with_file_name("keys.json")))
+        } else {
+            None
+        };
+        KeyStore::new(WithFile::new(Keyring, file), index)
+    })
 }
 
 #[cfg(test)]
@@ -255,6 +411,97 @@ mod tests {
             self.data.lock().unwrap().remove(a);
             Ok(())
         }
+    }
+
+    fn tmp_file(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("em-keyfile-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("keys.json")
+    }
+
+    #[test]
+    fn with_no_keychain_keys_are_saved_to_the_file_and_outlast_the_run() {
+        let path = tmp_file("no-keychain");
+        let none = Fake::default();
+        none.refuse.store(true, Ordering::SeqCst);
+        none.refuse_changes.store(true, Ordering::SeqCst);
+        {
+            let s = KeyStore::new(
+                WithFile::new(&none, Some(FileSecrets::new(path.clone()))),
+                None,
+            );
+            s.write("provider:x", "sk-1").unwrap();
+            assert_eq!(s.read("provider:x").unwrap().as_deref(), Some("sk-1"));
+        }
+        // A new run, still no keychain: the key is still there.
+        let s = KeyStore::new(
+            WithFile::new(&none, Some(FileSecrets::new(path.clone()))),
+            None,
+        );
+        assert_eq!(s.read("provider:x").unwrap().as_deref(), Some("sk-1"));
+        s.delete("provider:x").unwrap();
+        assert!(!path.exists(), "the file goes when its last key does");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_file_is_readable_by_this_user_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = tmp_file("mode");
+        let f = FileSecrets::new(path.clone());
+        f.set("a", "b").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_working_keychain_comes_first_and_takes_the_key_out_of_the_file() {
+        let path = tmp_file("keychain-first");
+        let file = FileSecrets::new(path.clone());
+        file.set("provider:x", "old-from-file").unwrap();
+        let kc = Fake::default();
+        let b = WithFile::new(&kc, Some(FileSecrets::new(path.clone())));
+        // Not in the keychain yet: the file answers.
+        assert_eq!(
+            b.get("provider:x").unwrap().as_deref(),
+            Some("old-from-file")
+        );
+        b.set("provider:x", "new").unwrap();
+        assert_eq!(
+            kc.data
+                .lock()
+                .unwrap()
+                .get("provider:x")
+                .map(String::as_str),
+            Some("new")
+        );
+        assert!(!path.exists(), "no copy is left in the file");
+        assert_eq!(b.get("provider:x").unwrap().as_deref(), Some("new"));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn without_a_file_the_keychain_errors_reach_the_caller() {
+        let kc = Fake::default();
+        kc.refuse_changes.store(true, Ordering::SeqCst);
+        let b: WithFile<&Fake, FileSecrets> = WithFile::new(&kc, None);
+        assert!(b.set("a", "b").is_err());
+    }
+
+    #[test]
+    fn a_damaged_file_is_an_error_not_an_empty_store() {
+        let path = tmp_file("damaged");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "not json").unwrap();
+        let f = FileSecrets::new(path.clone());
+        assert!(f.get("a").is_err());
+        assert!(
+            f.set("a", "b").is_err(),
+            "a damaged file is never overwritten"
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     fn tmp_index(name: &str) -> PathBuf {
