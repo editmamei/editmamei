@@ -9,10 +9,13 @@
 //   Editmamei Desktop_<version>_x64-setup.exe        windows-x86_64 (the NSIS installer itself)
 //   Editmamei-Desktop_<version>_aarch64.app.tar.gz   darwin-aarch64
 //   Editmamei-Desktop_<version>_x64.app.tar.gz       darwin-x86_64
+// and, when the Linux builds are there (optional):
+//   Editmamei Desktop_<version>_amd64.deb / _arm64.deb         linux-x86_64-deb / linux-aarch64-deb (also linux-x86_64 / linux-aarch64)
+//   Editmamei Desktop-<version>-1.x86_64.rpm / .aarch64.rpm    linux-x86_64-rpm / linux-aarch64-rpm
 // Each gets a .sig beside it, and latest.json is written to --dir. The key's password comes from
 // TAURI_SIGNING_PRIVATE_KEY_PASSWORD or --password-file.
 //
-// --upload puts the three update files under desktop/<version>/ in the downloads bucket, then latest.json at
+// --upload puts the update files under desktop/<version>/ in the downloads bucket, then latest.json at
 // desktop/latest.json (last, so the feed never names a file that isn't there yet). Without it nothing leaves this
 // computer.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -20,7 +23,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { REQUIRED_PLATFORMS, buildFeed, pickUpdateFiles } from './update-feed-lib.mjs';
+import { REQUIRED_PLATFORMS, buildFeed, pickUpdateFiles, withDefaultKeys } from './update-feed-lib.mjs';
 
 const BUCKET = 'editmamei-desktop-builds';
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -62,7 +65,7 @@ const picked = pickUpdateFiles(readdirSync(dir));
 const missing = REQUIRED_PLATFORMS.filter((p) => !picked[p]);
 if (missing.length) throw new Error(`no update file for ${missing.join(', ')} in ${dir}`);
 for (const [platform, name] of Object.entries(picked)) {
-  if (!name.includes(`_${version}_`))
+  if (!name.includes(`_${version}_`) && !name.includes(`-${version}-`))
     throw new Error(`${name} (${platform}) is not version ${version}`);
 }
 
@@ -82,11 +85,11 @@ const feed = buildFeed({
   notes: opt('--notes', ''),
   pubDate: new Date().toISOString(),
   baseUrl,
-  files,
+  files: withDefaultKeys(files),
 });
 const feedPath = join(dir, 'latest.json');
 writeFileSync(feedPath, JSON.stringify(feed, null, 2) + '\n');
-console.log(`wrote ${feedPath} for ${version}: ${Object.keys(files).join(', ')}`);
+console.log(`wrote ${feedPath} for ${version}: ${Object.keys(feed.platforms).join(', ')}`);
 
 if (args.includes('--upload')) {
   let wrangler = opt('--wrangler');

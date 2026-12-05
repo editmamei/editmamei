@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain .mjs build script, no types
-import { buildFeed, pickUpdateFiles, platformOf } from '../scripts/update-feed-lib.mjs';
+import { buildFeed, pickUpdateFiles, platformOf, withDefaultKeys } from '../scripts/update-feed-lib.mjs';
 
 describe('update feed', () => {
   it('maps each update file to its Tauri platform and ignores the rest', () => {
@@ -15,6 +15,33 @@ describe('update feed', () => {
     ]) {
       expect(platformOf(other)).toBeNull();
     }
+  });
+
+  it('maps the Linux packages to the updater keys, deb as the default', () => {
+    expect(platformOf('Editmamei Desktop_0.11.8_amd64.deb')).toBe('linux-x86_64-deb');
+    expect(platformOf('Editmamei Desktop_0.11.8_arm64.deb')).toBe('linux-aarch64-deb');
+    expect(platformOf('Editmamei Desktop-0.11.8-1.x86_64.rpm')).toBe('linux-x86_64-rpm');
+    expect(platformOf('Editmamei Desktop-0.11.8-1.aarch64.rpm')).toBe('linux-aarch64-rpm');
+    expect(platformOf('Editmamei Desktop_0.11.8_amd64.deb.sig')).toBeNull();
+    const picked = pickUpdateFiles([
+      'Editmamei Desktop_0.11.8_amd64.deb',
+      'Editmamei Desktop-0.11.8-1.x86_64.rpm',
+      'Editmamei Desktop_0.11.8_arm64.deb',
+    ]);
+    const keys = withDefaultKeys({
+      'linux-x86_64-deb': { name: 'a.deb', signature: 's' },
+      'linux-x86_64-rpm': { name: 'a.rpm', signature: 's' },
+      'linux-aarch64-deb': { name: 'b.deb', signature: 's' },
+    });
+    expect(Object.keys(picked).sort()).toEqual(['linux-aarch64-deb', 'linux-x86_64-deb', 'linux-x86_64-rpm']);
+    expect(Object.keys(keys).sort()).toEqual([
+      'linux-aarch64',
+      'linux-aarch64-deb',
+      'linux-x86_64',
+      'linux-x86_64-deb',
+      'linux-x86_64-rpm',
+    ]);
+    expect(keys['linux-x86_64'].name).toBe('a.deb');
   });
 
   it('accepts the CI names, spaces included, and refuses names with other characters', () => {
