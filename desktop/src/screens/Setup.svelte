@@ -24,16 +24,20 @@
   let extBusy = $state(false);
   let extNote = $state('');
   let waiting = $state(false);
+  let refreshing = $state(false);
   const busy = $derived(setupRun.busy || (extBusy ? 'extension' : ''));
   const result = $derived(setupRun.result);
 
   async function refresh() {
     loadError = '';
+    refreshing = true;
     try {
       launcher = await launcherPath();
       status = await getStatus();
     } catch (e) {
       loadError = errorText(e);
+    } finally {
+      refreshing = false;
     }
   }
   onMount(() => void refresh());
@@ -47,9 +51,12 @@
 
   const clients = $derived(visibleClients(status?.clients ?? [], linux));
 
-  const switchable = $derived(clients.filter((c) => c.detected && !isCurrent(c)));
-
   const ext = $derived(status?.claude_desktop_extension);
+
+  /** Claude Desktop cannot be switched over while the Editmamei extension is on in it: it would run two copies. */
+  const blocked = (c: ClientReport) => c.id === 'claude_desktop' && !!ext?.present && !!ext.enabled;
+
+  const switchable = $derived(clients.filter((c) => c.detected && !isCurrent(c) && !blocked(c)));
 
   async function toggleExtension(enabled: boolean) {
     extNote = '';
@@ -115,14 +122,16 @@
         : 'bg-ochre/25 text-brand';
 </script>
 
-<div class="flex items-center justify-between">
+<div class="flex items-center justify-between gap-3">
   <h2 class="text-xl font-bold tracking-tight">AI apps</h2>
   <button
     type="button"
+    data-testid="apps-refresh"
+    disabled={refreshing}
     onclick={() => void refresh()}
-    class="rounded-lg border border-prompt-border bg-prompt px-4 py-2 text-sm font-semibold hover:bg-cream"
+    class="shrink-0 rounded-lg border border-prompt-border bg-prompt px-4 py-2 text-sm font-semibold hover:bg-cream disabled:cursor-default disabled:text-brand/45"
   >
-    Refresh
+    {refreshing ? 'Checking...' : 'Refresh'}
   </button>
 </div>
 <p class="mt-2 text-sm text-brand-light">
@@ -132,7 +141,7 @@
 {#snippet extensionCard()}
   {#if ext?.present}
     <section class="mt-6 rounded-xl border border-prompt-border bg-cream p-5" data-testid="extension">
-      <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">
+      <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">
         Claude Desktop extension
       </div>
       <p class="mt-2 text-sm">
@@ -190,16 +199,16 @@
   {@render extensionCard()}
 {/if}
 
-<section class="mt-6 flex flex-col gap-3">
+<section class="@container mt-6 flex flex-col gap-3">
   {#each clients as c (c.id)}
     <div
       data-testid="client-{c.id}"
-      class="flex items-center justify-between gap-4 rounded-xl border border-prompt-border bg-prompt p-4"
+      class="flex flex-col items-start gap-3 rounded-xl border border-prompt-border bg-prompt p-4 @lg:flex-row @lg:items-center @lg:justify-between @lg:gap-4"
     >
-      <div class="min-w-0">
+      <div class="min-w-0 @lg:flex-1">
         <div class="font-semibold">{c.name}</div>
         <div class="mt-1 flex items-center gap-2">
-          <span class="rounded-full px-2.5 py-0.5 text-xs font-medium {pillFor(c)}">
+          <span class="rounded-full px-2.5 py-0.5 text-xs font-medium {pillFor(c)}" data-testid="client-{c.id}-state">
             {!c.detected
               ? 'Not found on this computer'
               : c.error
@@ -210,7 +219,13 @@
           </span>
         </div>
         {#if c.configPath}
-          <div class="mt-1 truncate text-xs text-brand-light">{c.configPath}</div>
+          <div class="mt-1 text-xs break-all text-brand-light" title={c.configPath} data-testid="client-{c.id}-path">
+            {c.configPath}
+          </div>
+        {:else if c.id === 'claude_code' && c.detected}
+          <div class="mt-1 text-xs text-brand-light" data-testid="client-{c.id}-path">
+            Set up with Claude Code's own command (claude mcp), not a file this app edits.
+          </div>
         {/if}
         {#if c.id === 'claude_desktop' && ext?.present && ext.enabled}
           <div class="mt-1 text-xs text-terracotta-ink" data-testid="client-extension-warning">
@@ -220,9 +235,10 @@
       </div>
       <button
         type="button"
-        disabled={!c.detected || isCurrent(c) || busy !== ''}
+        data-testid="client-{c.id}-use"
+        disabled={!c.detected || isCurrent(c) || blocked(c) || busy !== ''}
         onclick={() => useDesktop([c.id], c.name)}
-        class="shrink-0 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent transition-colors hover:bg-brand-light disabled:opacity-40"
+        class="shrink-0 rounded-lg border border-brand bg-brand px-4 py-2 text-sm font-semibold text-accent transition-colors hover:bg-brand-light disabled:cursor-default disabled:border-prompt-border disabled:bg-cream disabled:text-brand/45"
       >
         {busy === c.name ? 'Working...' : 'Use Editmamei Desktop'}
       </button>
@@ -240,7 +256,8 @@
           switchable.map((c) => c.id),
           'all'
         )}
-      class="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-brand transition-colors hover:brightness-95 disabled:opacity-40"
+      data-testid="apps-use-all"
+      class="rounded-lg border border-accent bg-accent px-4 py-2 text-sm font-semibold text-brand transition-colors hover:brightness-95 disabled:cursor-default disabled:border-prompt-border disabled:bg-cream disabled:text-brand/45"
     >
       {busy === 'all' ? 'Working...' : 'Use Editmamei Desktop for all apps'}
     </button>
@@ -267,7 +284,7 @@
 
 {#if clients.some(isCurrent)}
   <section class="mt-8 rounded-xl border border-prompt-border bg-cream p-5" data-testid="stop-using">
-    <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Stop using Editmamei Desktop</div>
+    <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Stop using Editmamei Desktop</div>
     <p class="mt-2 text-sm">
       Gives each AI app back the setup it had before it used Editmamei Desktop, and turns the Claude Desktop extension
       back on if this app turned it off. Uninstalling Editmamei Desktop on Windows does this for you. On a Mac or

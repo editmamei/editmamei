@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ClientReport } from '../src/lib/cli';
 import { describeCall, baseName } from '../src/lib/chat/describe';
 import {
+  activationSentence,
   editorConnected,
   engineErrorSentence,
   formatDate,
@@ -55,6 +56,20 @@ describe('engineErrorSentence', () => {
   });
 });
 
+describe('activationSentence (F02)', () => {
+  it("keeps the engine's sentence and drops its log lines", () => {
+    const out =
+      "Activation failed: That isn't an Editmamei license key. Keys look like EDIT-XXXX; copy yours again.\n" +
+      '[2026-12-05T12:28:02.438Z] [ERROR] [CLI] activate failed: invalid_license\n';
+    expect(activationSentence(out)).toBe("That isn't an Editmamei license key. Keys look like EDIT-XXXX; copy yours again.");
+  });
+  it('is null when only log lines or nothing came back', () => {
+    expect(activationSentence('[2026-12-05T12:28:02.438Z] [ERROR] [CLI] activate failed: x\r\n')).toBeNull();
+    expect(activationSentence('')).toBeNull();
+    expect(activationSentence('Activation failed:')).toBeNull();
+  });
+});
+
 describe('gettingStarted', () => {
   it('is all done when everything is set up', () => {
     const steps = gettingStarted(base());
@@ -66,6 +81,12 @@ describe('gettingStarted', () => {
     expect(steps[0].state).toBe('problem');
     expect(steps[0].detail).toContain('Restart engine');
     expect(steps[1].state).toBe('todo');
+  });
+  it('says Restarting while a restart runs, even if the engine still reports ready (F09)', () => {
+    const steps = gettingStarted(base({ engine: { status: 'ready', error: '', restarting: true } }));
+    expect(steps[0]).toMatchObject({ state: 'checking', detail: 'Restarting the editing engine...' });
+    expect(steps[0].action.label).toBe('Restarting...');
+    expect(steps[1]).toMatchObject({ state: 'checking', detail: 'Waiting for the editing engine.' });
   });
   it('reads connected:false from a ping that did not fail (the editor closed or not installed)', () => {
     const closed = gettingStarted(base({ ping: { isError: false, data: { connected: false } } }))[1];

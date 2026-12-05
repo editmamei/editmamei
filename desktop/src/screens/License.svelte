@@ -6,14 +6,15 @@
   import { PRO_ADDS } from '../lib/gating';
   import { chat } from '../lib/chat/chat.svelte';
   import { engine } from '../lib/engine.svelte';
-  import { formatDate, licenseReasonSentence, proUnlocked } from '../lib/guidance';
+  import { activationSentence, formatDate, licenseReasonSentence, proUnlocked } from '../lib/guidance';
 
   let lic = $state<LicenseReport | null>(null);
   let loadError = $state('');
   let key = $state('');
   let busy = $state(false);
   let activating = $state(false);
-  let message = $state<{ ok: boolean; text: string; detail?: string } | null>(null);
+  /** `at`: the section the message belongs to, so it shows next to what the user just did. */
+  let message = $state<{ at: 'activate' | 'deactivate'; ok: boolean; text: string; detail?: string } | null>(null);
   let confirming = $state(false);
 
   let upgradeError = $state('');
@@ -50,6 +51,7 @@
       if (out.code === 0) {
         key = '';
         message = {
+          at: 'activate',
           ok: true,
           text: chat.busy
             ? 'Activated. The engine is restarting to load the Pro tools, so the chat turn that is running will stop.'
@@ -60,19 +62,22 @@
         try {
           await engine.restart();
           if (engine.status !== 'ready') throw new Error('The engine did not start.');
-          message = { ok: true, text: 'Activated. ' + proUnlocked((t) => engine.hasTool(t)) };
+          message = { at: 'activate', ok: true, text: 'Activated. ' + proUnlocked((t) => engine.hasTool(t)) };
         } catch {
-          message = { ok: true, text: "Activated, but the engine didn't restart. Click Restart engine on Home." };
+          message = { at: 'activate', ok: true, text: "Activated, but the engine didn't restart. Click Restart engine on Home." };
         }
       } else {
         message = {
+          at: 'activate',
           ok: false,
-          text: 'The key was not accepted. Check that you pasted all of it, then try again.',
-          detail: (out.stderr || out.stdout).trim()
+          text:
+            activationSentence(out.stderr || out.stdout) ??
+            'The key was not accepted. Check that you pasted all of it, then try again.'
         };
       }
     } catch (err) {
       message = {
+        at: 'activate',
         ok: false,
         text: 'Activation did not finish. Check your internet connection, then try again.',
         detail: errorText(err)
@@ -90,15 +95,35 @@
     try {
       const out = await deactivateLicense();
       message = out.code === 0
-        ? { ok: true, text: 'This computer is deactivated. You can activate it again, or use your key on another computer.' }
-        : { ok: false, text: 'This computer could not be deactivated. Try again in a moment.', detail: (out.stdout + out.stderr).trim() };
+        ? { at: 'deactivate', ok: true, text: 'This computer is deactivated. You can activate it again, or use your key on another computer.' }
+        : { at: 'deactivate', ok: false, text: 'This computer could not be deactivated. Try again in a moment.', detail: (out.stdout + out.stderr).trim() };
     } catch (e) {
-      message = { ok: false, text: 'This computer could not be deactivated. Try again in a moment.', detail: errorText(e) };
+      message = { at: 'deactivate', ok: false, text: 'This computer could not be deactivated. Try again in a moment.', detail: errorText(e) };
     }
     busy = false;
     await refresh();
   }
 </script>
+
+{#snippet note(at: 'activate' | 'deactivate')}
+  {#if message && message.at === at}
+    <div
+      class="mt-3 rounded-lg border p-3 text-sm {message.ok
+        ? 'border-prompt-border bg-sage/50'
+        : 'border-terracotta/40 bg-terracotta/10 text-terracotta-ink'}"
+      role={message.ok ? 'status' : 'alert'}
+      data-testid="license-message"
+    >
+      <p class="font-medium">{message.text}</p>
+      {#if message.detail}
+        <details class="mt-2">
+          <summary class="cursor-pointer text-xs">Details</summary>
+          <pre class="mt-1 max-h-40 overflow-auto text-xs whitespace-pre-wrap">{message.detail}</pre>
+        </details>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
 
 <h2 class="text-xl font-bold tracking-tight">Plan and license</h2>
 <p class="mt-2 text-sm font-medium" data-testid="plan-line">
@@ -106,7 +131,7 @@
 </p>
 
 <section class="mt-4 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="pro-adds">
-  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">What Pro adds</div>
+  <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">What Pro adds</div>
   <ul class="mt-3 space-y-2 text-sm">
     {#each PRO_ADDS as f (f.id)}
       <li><span class="font-semibold">{f.title}.</span> <span class="text-brand-light">{f.text}</span></li>
@@ -135,23 +160,23 @@
 {/if}
 
 <section class="mt-4 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="license-status">
-  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Status</div>
+  <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Status</div>
   {#if !lic}
     <p class="mt-3 text-sm text-brand-light">Checking...</p>
   {:else if !lic.activated}
     <p class="mt-3 text-sm">No license is active on this computer.</p>
   {:else}
-    <dl class="mt-3 grid grid-cols-2 gap-y-1 text-sm">
+    <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
       <dt class="text-brand-light">License</dt>
       <dd class="font-medium">{lic.display_key}</dd>
       <dt class="text-brand-light">Status</dt>
       <dd class="font-medium">{lic.status}</dd>
       <dt class="text-brand-light">Expires</dt>
-      <dd class="font-medium">{lic.expires_at ? formatDate(lic.expires_at) : 'never'}</dd>
+      <dd class="font-medium">{lic.expires_at ? formatDate(lic.expires_at) : 'Never'}</dd>
       <dt class="text-brand-light">Last checked</dt>
       <dd class="font-medium">{formatDate(lic.last_validated_at)}</dd>
       <dt class="text-brand-light">Unlocked</dt>
-      <dd class="font-medium">{lic.entitled ? 'yes' : 'no'}</dd>
+      <dd class="font-medium">{lic.entitled ? 'Yes' : 'No'}</dd>
     </dl>
     {#if !lic.entitled}
       <p class="mt-2 text-sm text-terracotta-ink" data-testid="license-reason">{licenseReasonSentence(lic.reason)}</p>
@@ -163,7 +188,7 @@
 </section>
 
 <form class="mt-4 rounded-xl border border-prompt-border bg-prompt p-5" onsubmit={activate} data-testid="license-form">
-  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Activate</div>
+  <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Activate</div>
   <label for="license-key" class="mt-3 block text-sm font-medium">License key</label>
   <div class="mt-1 flex gap-2">
     <input
@@ -181,21 +206,22 @@
       type="submit"
       data-testid="license-activate"
       disabled={busy || key.trim() === ''}
-      class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-40"
+      class="shrink-0 rounded-lg border border-brand bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:cursor-default disabled:border-prompt-border disabled:bg-cream disabled:text-brand/45"
     >
       {activating ? 'Activating...' : 'Activate'}
     </button>
   </div>
+  {@render note('activate')}
 </form>
 
 <section class="mt-4 rounded-xl border border-prompt-border bg-cream p-5">
-  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Move to another computer</div>
+  <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Move to another computer</div>
   {#if !confirming}
     <button
       type="button"
       disabled={busy || !lic?.activated}
       onclick={() => (confirming = true)}
-      class="mt-3 rounded-lg border border-terracotta/50 bg-prompt px-4 py-2 text-sm font-semibold text-terracotta-ink hover:bg-terracotta/10 disabled:opacity-40"
+      class="mt-3 rounded-lg border border-terracotta/50 bg-prompt px-4 py-2 text-sm font-semibold text-terracotta-ink hover:bg-terracotta/10 disabled:cursor-default disabled:border-prompt-border disabled:bg-cream disabled:text-brand/45"
     >
       Deactivate this computer
     </button>
@@ -220,21 +246,6 @@
       </button>
     </div>
   {/if}
+  {@render note('deactivate')}
 </section>
 
-{#if message}
-  <div
-    class="mt-4 rounded-xl border p-4 text-sm {message.ok
-      ? 'border-prompt-border bg-sage/50'
-      : 'border-terracotta/40 bg-terracotta/10 text-terracotta-ink'}"
-    data-testid="license-message"
-  >
-    <p class="font-medium">{message.text}</p>
-    {#if message.detail}
-      <details class="mt-2">
-        <summary class="cursor-pointer text-xs">Details</summary>
-        <pre class="mt-1 max-h-40 overflow-auto text-xs whitespace-pre-wrap">{message.detail}</pre>
-      </details>
-    {/if}
-  </div>
-{/if}

@@ -201,6 +201,8 @@ export function sendLaunch(info: LaunchInfo): void {
   void invoke('telemetry_launch', { info }).catch(() => {});
 }
 
-/** Opens the privacy policy's section on the app. Rust holds the address; the window sends none. */
-export const openPrivacyPage = () => invoke<void>('open_privacy_page');
+/** A section of editmamei.com/privacy. Rust holds the addresses; the window only names the section. */
+export type PrivacySection = 'usage' | 'problems' | 'chat';
+/** Opens one section of the privacy policy. */
+export const openPrivacyPage = (section: PrivacySection) => invoke<void>('open_privacy_page', { section });
 export const openAiPrivacyPage = () => invoke<void>('open_ai_privacy_page');

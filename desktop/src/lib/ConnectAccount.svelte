@@ -1,15 +1,32 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { connectLinkState as link } from './connect-state.svelte';
   import { engine } from './engine.svelte';
   import { keychainName } from './guidance';
 
   onMount(() => void link.refresh());
   let confirmingUnlink = $state(false);
+  let unlinkButton = $state<HTMLButtonElement>();
+  let keepButton = $state<HTMLButtonElement>();
+
+  /** The question opens on its safe answer; closing it puts the keyboard back on Unlink. */
+  async function ask(on: boolean) {
+    confirmingUnlink = on;
+    await tick();
+    (on ? keepButton : unlinkButton)?.focus();
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented || !confirmingUnlink || link.unlinking) return;
+    e.preventDefault();
+    void ask(false);
+  }
 </script>
 
+<svelte:window onkeydown={onKey} />
+
 <section class="max-w-xl rounded-xl border border-prompt-border bg-prompt p-5" data-testid="account-connect">
-  <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Editmamei Connect</div>
+  <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Editmamei Connect</div>
   {#if link.status === null}
     {#if link.error}
       <p class="mt-2 text-sm text-terracotta-ink" data-testid="account-error">
@@ -27,7 +44,7 @@
       <p class="mt-2 text-sm text-brand-light">Checking...</p>
     {/if}
   {:else if link.status.linked}
-    <p class="mt-2 text-sm font-medium" data-testid="account-linked">Linked.</p>
+    <p class="mt-2 text-sm font-medium" data-testid="account-linked">Linked to your Editmamei Connect account.</p>
     <p class="mt-1 text-sm text-brand-light">
       This app can list your photos on Editmamei Connect and open the edited ones in {engine.editor}. It does not edit or
       export anything there, so it uses none of your credits.
@@ -50,8 +67,10 @@
           </button>
           <button
             type="button"
+            bind:this={keepButton}
+            data-testid="account-unlink-keep"
             disabled={link.unlinking}
-            onclick={() => (confirmingUnlink = false)}
+            onclick={() => void ask(false)}
             class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold disabled:opacity-50">Keep it linked</button
           >
         </div>
@@ -59,8 +78,9 @@
     {:else}
       <button
         type="button"
+        bind:this={unlinkButton}
         data-testid="account-unlink"
-        onclick={() => (confirmingUnlink = true)}
+        onclick={() => void ask(true)}
         class="mt-4 rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage"
       >
         Unlink

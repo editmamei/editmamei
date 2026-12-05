@@ -16,6 +16,18 @@ export interface BuilderQuestion {
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
+/** The file name a mindset is saved under, from the name the person typed: "Golden hour streets" is golden-hour-streets. */
+export function mindsetSlug(name: string): string {
+  return name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '') // accents, once split from their letters
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 40)
+    .replace(/-+$/, '');
+}
+
 export interface Form {
   name: string;
   /** The built-in being tuned, or null for a mindset from scratch. */
@@ -66,7 +78,7 @@ export function saveArgs(
   questions: BuilderQuestion[],
   base?: Record<string, unknown>
 ): Record<string, unknown> {
-  const args: Record<string, unknown> = { op: 'save', name: form.name.trim().toLowerCase() };
+  const args: Record<string, unknown> = { op: 'save', name: mindsetSlug(form.name) };
   if (form.from) args.from = form.from;
   for (const q of questions) {
     const v = form.answers[q.key];
@@ -81,9 +93,7 @@ export function saveArgs(
 /** What is wrong with the form, as sentences; empty when it can be saved. */
 export function formProblems(form: Form, questions: BuilderQuestion[]): string[] {
   const out: string[] = [];
-  const name = form.name.trim().toLowerCase();
-  if (!SLUG_RE.test(name))
-    out.push('Name it with lowercase letters, digits and hyphens (1 to 40 characters), for example street-light.');
+  if (!SLUG_RE.test(mindsetSlug(form.name))) out.push('Give it a name, with at least one letter or digit.');
   for (const q of questions) {
     const v = form.answers[q.key];
     if (q.kind === 'words') {

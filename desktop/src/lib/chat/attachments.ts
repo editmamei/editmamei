@@ -113,7 +113,7 @@ export async function fromFile(file: File): Promise<Attachment> {
     return { id: newId(), name, kind: 'document', text: cut(d.text ?? ''), pdf: d.pdf, pages: d.pages };
   }
   if (EDITOR_EXT.test(file.name)) {
-    throw new Error(`To work on ${name}, drag it onto the chat: the app needs to know where it is on this computer.`);
+    throw new Error(`To work on ${name}, attach it with the paperclip or drag it onto the chat: the app needs to know where it is on this computer.`);
   }
   throw new Error(`${name} can't be attached. Attach photos, PDFs, Word documents, text or Markdown files, or files your editor opens.`);
 }

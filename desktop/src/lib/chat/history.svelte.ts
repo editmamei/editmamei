@@ -20,7 +20,7 @@ function load(): boolean {
   }
 }
 
-/** "Keep chat history on this computer": on unless the person turned it off. */
+/** The "Save chats" switch (Settings, General): on unless the person turned it off. */
 export const historyPrefs = $state({ keep: load() });
 
 export function setKeepHistory(keep: boolean): void {

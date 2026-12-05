@@ -24,7 +24,7 @@ export interface LicenseReport {
 }
 
 export interface SettingsFile {
-  telemetry: { usage: boolean; diagnostics: boolean };
+  telemetry: { usage: boolean; diagnostics: boolean; features?: boolean };
   privacy: { send_previews_to_llm: boolean };
   update_check: boolean;
   /** Offline mode: the engine keeps usage statistics, diagnostics and the update check off while it is on. */
@@ -88,8 +88,8 @@ export const deactivateLicense = () => invoke<CliOutput>('deactivate');
 
 export const entryLabels: Record<EntryState, string> = {
   none: 'Not set up',
-  npx: 'Set up directly, updates separately',
-  'node-path': 'Set up directly, updates separately',
+  npx: 'Set up on its own; this app does not update it',
+  'node-path': 'Set up on its own; this app does not update it',
   'desktop-launcher': 'Using Editmamei Desktop',
   other: 'Set up by hand'
 };

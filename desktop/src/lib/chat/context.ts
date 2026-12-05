@@ -29,11 +29,17 @@ export function formatTokens(n: number): string {
   return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
 }
 
-/** "Context: 12.3k of 200k tokens (6%)", or "Context: 12.3k tokens" when the size is not known. */
+/** "Conversation memory: 6% used", or the size alone when the model's limit is not known. */
 export function meterText(used: number, window: number | null): string {
-  if (!window) return `Context: ${formatTokens(used)} tokens`;
+  if (!window) return `Conversation size: ${formatTokens(used)} tokens`;
   const pct = Math.min(100, Math.round((used / window) * 100));
-  return `Context: ${formatTokens(used)} of ${formatTokens(window)} tokens (${pct}%)`;
+  return `Conversation memory: ${pct}% used`;
+}
+
+/** The exact figures behind the meter, for its tooltip. */
+export function meterDetail(used: number, window: number | null): string {
+  if (!window) return `${formatTokens(used)} tokens so far. This model does not say how much it can keep in mind.`;
+  return `${formatTokens(used)} of the ${formatTokens(window)} tokens this model can keep in mind. Start a new chat when it fills up.`;
 }
 
 /** The share of the window used, 0 to 1, or null when the size is not known. */

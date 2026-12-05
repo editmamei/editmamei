@@ -1,4 +1,5 @@
-// One plain-words line for a tool call, for approval cards. Unknown tools get none (the card still shows the details).
+// One plain-words line for a tool call, for approval cards and the tool cards in the chat. Unknown tools get none
+// here; their cards fall back to the tool's readable name (toolTitle).
 
 const ADJUSTMENTS: Record<string, string> = {
   brightness_contrast: 'Brightness/Contrast',
@@ -35,6 +36,16 @@ const words = (s: string) => {
   const t = s.replace(/_/g, ' ');
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
+
+/** A tool's name for people when no plain line is written for the call: "ps_select_sky" reads "Select sky". */
+export function toolTitle(name: string): string {
+  return words(name.replace(/^(ps|gimp)_/, ''));
+}
+
+/** The label a tool card shows: the call in plain words, or the tool's readable name. */
+export function cardLabel(name: string, args: Record<string, unknown>, ctx: { doc?: string; editor?: 'Photoshop' | 'GIMP' } = {}): string {
+  return describeCall(name, args, ctx) ?? toolTitle(name);
+}
 
 /** The file name at the end of a path. */
 export function baseName(path: string): string {

@@ -230,20 +230,35 @@ mod tests {
         assert!(filter_line("main", &request("ping")).forward.is_some());
     }
 
-    /// The engine's own list: every `name: 'automation'` row of `src/core/tool-groups.ts` is refused by the gate.
+    /// The engine's own list: every `name: 'automation'` row of `src/core/tool-groups.ts` is refused by the gate,
+    /// with or without an editor prefix. A script tool renamed to a neutral name (no `ps_`/`gimp_`) matches no shape
+    /// here, so this fails until DENIED_NAMES lists it.
     #[test]
     fn every_automation_tool_in_the_engine_source_is_denied() {
         let src = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../src/core/tool-groups.ts"
         ));
-        let names: Vec<&str> = src
+        // Only the tool map, not the group definitions above it (which have an `id: 'automation'` row).
+        let map = src
+            .split_once("export const TOOL_GROUPS")
+            .expect("TOOL_GROUPS not found")
+            .1;
+        let map = map
+            .split_once("\n};")
+            .expect("end of TOOL_GROUPS not found")
+            .0;
+        let names: Vec<&str> = map
             .lines()
             .filter_map(|l| {
                 let (name, group) = l.trim().split_once(':')?;
+                let name = name.trim().trim_matches('\'');
                 (group.trim().trim_end_matches(',') == "'automation'"
-                    && (name.starts_with("ps_") || name.starts_with("gimp_")))
-                .then_some(name.trim())
+                    && !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+                .then_some(name)
             })
             .collect();
         assert!(names.len() > 4, "found only {names:?}");

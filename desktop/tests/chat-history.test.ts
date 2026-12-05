@@ -170,6 +170,21 @@ describe('HistoryKeeper', () => {
     expect(off.s.saves).toHaveLength(0);
   });
 
+  it('writes nothing while saving is off, and resumes once it is back on (F39)', async () => {
+    const { s, keeper, fire } = harness();
+    s.enabled = false;
+    keeper.turnEnded();
+    await fire();
+    await keeper.flush();
+    expect(s.saves).toHaveLength(0);
+    s.enabled = true;
+    s.messages = [...s.messages, { role: 'assistant', text: 'hi', toolCalls: [] }];
+    keeper.turnEnded();
+    await fire();
+    expect(s.saves).toHaveLength(1);
+    expect(s.saves[0].title).toBe('hello');
+  });
+
   it('starts a new id after a new chat, and writes the last turn first', async () => {
     const { s, keeper } = harness();
     await keeper.flush();

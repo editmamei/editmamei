@@ -89,6 +89,6 @@
     >
       Report a problem
     </button>
-    <div class="mt-3 px-3 text-xs text-paper/40">v{version} prototype</div>
+    <div class="mt-3 px-3 text-xs text-paper/70" data-testid="app-version">v{version} beta</div>
   </div>
 </nav>

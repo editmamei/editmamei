@@ -6,6 +6,8 @@
   import { chat } from '../lib/chat/chat.svelte';
   import CopyLine from '../lib/chat/CopyLine.svelte';
   import ChatHistory from '../lib/chat/ChatHistory.svelte';
+  import { toolTitle } from '../lib/chat/describe';
+  import { modelLabel } from '../lib/chat/models';
   import { historyPrefs } from '../lib/chat/history.svelte';
   import { aiSettings, saveAiSettings } from '../lib/chat/settings.svelte';
   import { engine } from '../lib/engine.svelte';
@@ -23,6 +25,7 @@
   import ProBadge from '../lib/ProBadge.svelte';
   import UpgradeCard from '../lib/UpgradeCard.svelte';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
+  import { invoke } from '@tauri-apps/api/core';
   import { errorText } from '../lib/errors';
   import {
     fromFile,
@@ -77,7 +80,6 @@
   let attachError = $state('');
   /** A file is being dragged over the window. */
   let dragging = $state(false);
-  let picker: HTMLInputElement;
 
   /** Files still being read; Send waits for them, so none is lost. */
   let attaching = $state(0);
@@ -110,10 +112,15 @@
     }
   }
 
-  function onPick(e: Event & { currentTarget: HTMLInputElement }) {
-    const files = Array.from(e.currentTarget.files ?? []);
-    e.currentTarget.value = '';
-    void addAll(files.map((f) => () => fromFile(f)));
+  /** The paperclip: the system's picker gives real paths, so PSD, TIFF, HEIC and raw files attach like a drop. */
+  async function pickFiles() {
+    attachError = '';
+    try {
+      const paths = await invoke<string[]>('pick_attachments');
+      if (paths.length) await addAll(paths.map((path) => () => fromPath(path)));
+    } catch (e) {
+      attachError = errorText(e);
+    }
   }
 
   function onPaste(e: ClipboardEvent) {
@@ -213,9 +220,23 @@
 </script>
 
 <div class="-m-8 flex h-[calc(100%+4rem)] flex-col" data-testid="chat">
-  <header class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-prompt-border bg-prompt px-6 py-3">
+  <!-- Narrow: the title with Chats and New chat on one row, the model and modes below. Wide: one row, as before. -->
+  <header class="@container border-b border-prompt-border bg-prompt px-6 py-3">
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
     <h1 class="text-xl font-bold tracking-tight">Chat</h1>
-    <div class="ml-auto flex flex-wrap items-center gap-2 text-sm">
+    <div class="ml-auto flex items-center gap-2 text-sm @min-[56rem]:order-last @min-[56rem]:ml-0" data-testid="chat-session-actions">
+      <ChatHistory />
+      <button
+        type="button"
+        onclick={() => chat.clear()}
+        disabled={!chat.messages.length}
+        data-testid="chat-new"
+        class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage disabled:opacity-40"
+      >
+        New chat
+      </button>
+    </div>
+    <div class="flex w-full flex-wrap items-center gap-2 text-sm @min-[56rem]:ml-auto @min-[56rem]:w-auto">
       <select
         aria-label="Model"
         data-testid="chat-model"
@@ -228,7 +249,7 @@
         {#each chat.entries as e (e.value)}
           {#if e.models.length}
             <optgroup label={e.name}>
-              {#each chat.choices.filter((c) => c.provider === e.value) as c (c.value)}<option value={c.value}>{c.model}</option>{/each}
+              {#each chat.choices.filter((c) => c.provider === e.value) as c (c.value)}<option value={c.value} title={c.model}>{modelLabel(c.model)}</option>{/each}
             </optgroup>
           {/if}
         {/each}
@@ -270,7 +291,9 @@
             data-testid={`chat-tools-${mode}`}
             title={mode === 'focused'
               ? 'Focused: the core editing tools, best for local models.'
-              : 'All: every tool.'}
+              : chat.usingEditmameiAi
+                ? 'Editmamei AI always uses the focused tools.'
+                : 'All: every tool.'}
             aria-pressed={chat.toolsMode === mode}
             disabled={chat.busy || (chat.usingEditmameiAi && mode === 'all')}
             onclick={() => chat.setToolsMode(mode)}
@@ -280,31 +303,23 @@
           </button>
         {/each}
       </div>
-      <ChatHistory />
-      <button
-        type="button"
-        onclick={() => chat.clear()}
-        disabled={!chat.messages.length}
-        data-testid="chat-new"
-        class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage disabled:opacity-40"
-      >
-        New chat
-      </button>
+    </div>
     </div>
   </header>
   {#if aiSettings.provider === 'ollama' && chat.thinking && !chat.ollamaError}
     <p class="border-b border-prompt-border bg-sage px-6 py-2 text-xs text-brand" data-testid="chat-thinking-hint">{THINKING_MODEL_HINT}</p>
   {/if}
 
-  <div bind:this={list} class="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4" data-testid="chat-messages">
+  <div bind:this={list} class="min-h-0 flex-1 overflow-y-auto px-6 py-4" data-testid="chat-messages">
+    <!-- One readable column on a wide window; the scroll bar stays at the window's edge. -->
+    <div class="mx-auto w-full max-w-4xl space-y-3" data-testid="chat-column">
     {#if !chat.messages.length}
       {#if chat.blocker && (aiSettings.provider !== 'ollama' || chat.ollamaLoaded)}
         <section class="mx-auto mt-6 max-w-xl rounded-xl border border-prompt-border bg-prompt p-6" data-testid="chat-empty">
           <h2 class="text-lg font-bold tracking-tight">Bring your own model</h2>
           <p class="mt-2 text-sm text-brand-light">
-            Editmamei Desktop does not include an AI model. This chat talks to one you choose: Ollama running on this
-            computer, or your own API key from Anthropic, OpenAI, Google Gemini, OpenRouter or another provider that
-            speaks the OpenAI API. Editmamei provides none of them.
+            This chat works with an AI model you choose: Ollama running on this computer, or your own API key from
+            Anthropic, OpenAI, Google Gemini, OpenRouter or another provider that speaks the OpenAI API.
           </p>
           <p class="mt-3 text-sm text-terracotta-ink" data-testid="chat-blocker">{chat.blocker}</p>
           <p class="mt-2 text-xs text-brand-light" data-testid="chat-subscription-hint">
@@ -434,7 +449,7 @@
         <div class="max-w-[85%] space-y-2">
           <ToolCard call={m} />
           {#if m.panel && m.panelClosed}
-            <p class="text-xs text-brand-light" data-testid="panel-closed">Panel (closed): {m.panel.toolName}</p>
+            <p class="text-xs text-brand-light" data-testid="panel-closed">Panel (closed): {toolTitle(m.panel.toolName)}</p>
           {:else if m.panel}<ChatPanel panel={m.panel} />{/if}
         </div>
       {:else}
@@ -473,9 +488,11 @@
         {/if}
       </div>
     {/if}
+    </div>
   </div>
 
   <footer class="border-t border-prompt-border bg-prompt px-6 py-3">
+    <div class="mx-auto w-full max-w-4xl">
     {#if engine.status === 'error'}
       <p class="mb-2 text-xs text-terracotta-ink">
         {engineErrorSentence(engine.error)}
@@ -494,7 +511,7 @@
         Will be sent with your next message.
       </p>
     {/if}
-    {#if chat.workMode === 'plan' && !chat.busy && chat.messages.at(-1)?.role === 'assistant' && !chat.blocker}
+    {#if chat.offersGoAhead}
       <div class="mb-2">
         <button
           type="button"
@@ -528,13 +545,12 @@
       <p class="mb-2 text-xs text-terracotta-ink" data-testid="chat-attach-error">{attachError}</p>
     {/if}
     <div class="flex items-end gap-2">
-      <input bind:this={picker} type="file" multiple class="hidden" onchange={onPick} data-testid="chat-file-input" />
       <button
         type="button"
-        onclick={() => picker.click()}
+        onclick={() => void pickFiles()}
         disabled={attached.length >= MAX_ATTACHMENTS}
         aria-label="Attach files"
-        title="Attach files: photos, text or Markdown. Drag a PSD, TIFF or raw file onto the chat."
+        title="Attach files: photos, PDFs, documents, text, or files your editor opens (PSD, TIFF, raw). You can also drag them onto the chat."
         data-testid="chat-attach"
         class="rounded-lg border border-prompt-border bg-white p-2 text-brand hover:bg-sage disabled:opacity-40"
       >
@@ -596,7 +612,7 @@
       <p class="mt-1 text-[11px] text-brand-light/80" data-testid="chat-balance">{chat.balanceText}</p>
     {/if}
     {#if chat.contextMeter}
-      <div class="mt-1 flex items-center gap-2 text-[11px] text-brand-light/80" data-testid="chat-context">
+      <div class="mt-1 flex items-center gap-2 text-[11px] text-brand-light/80" data-testid="chat-context" title={chat.contextMeter.detail}>
         {#if chat.contextMeter.share !== null}
           <div class="h-1.5 w-24 overflow-hidden rounded-full bg-prompt-border" aria-hidden="true">
             <div
@@ -614,10 +630,11 @@
         : 'This conversation is not saved and is gone when you close the app.'} {chat.workMode === 'plan'
         ? 'Plan mode: looks and proposes only.'
         : aiSettings.approvals === 'all'
-          ? 'Edit mode: tools run without asking (files outside your working folder ask).'
+          ? 'Edit mode: tools run without asking, except for files outside your working folder and replacing a file.'
           : 'Edit mode: asks before tools that can discard work or use a file.'} Tools: {chat.toolsMode === 'focused'
         ? 'Focused (the core editing tools)'
-        : 'All (every tool)'}.
+        : 'All (every tool)'}.{chat.usingEditmameiAi ? ' Editmamei AI always uses the focused tools.' : ''}
     </p>
+    </div>
   </footer>
 </div>

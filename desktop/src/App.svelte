@@ -79,7 +79,7 @@
   <main bind:this={main} class="flex-1 overflow-y-auto bg-paper p-8">
     {#if engine.moduleReady && moduleLater !== engine.moduleReady}
       <div
-        class="mb-6 flex max-w-3xl items-center justify-between gap-4 rounded-xl border border-ochre bg-cream p-3 text-sm"
+        class="mx-auto mb-6 flex max-w-5xl items-center justify-between gap-4 rounded-xl border border-ochre bg-cream p-3 text-sm"
         data-testid="module-ready"
       >
         <span>A new Pro module (v{engine.moduleReady}) is downloaded. Restart the engine to start using it.</span>
@@ -104,16 +104,21 @@
         </div>
       </div>
     {/if}
-    {#if nav.current === 'home'}
-      <Health />
-    {:else if nav.current === 'settings'}
-      <Settings />
-    {:else if nav.current === 'mindsets'}
-      <Mindsets />
-    {:else if nav.current === 'chat'}
+    {#if nav.current === 'chat'}
       <Chat />
-    {:else if nav.current === 'connect'}
-      <FromConnect />
+    {:else}
+      <!-- One page width for every screen but Chat, centred in a large window. -->
+      <div class="mx-auto w-full max-w-5xl" data-testid="page">
+        {#if nav.current === 'home'}
+          <Health />
+        {:else if nav.current === 'settings'}
+          <Settings />
+        {:else if nav.current === 'mindsets'}
+          <Mindsets />
+        {:else if nav.current === 'connect'}
+          <FromConnect />
+        {/if}
+      </div>
     {/if}
   </main>
 </div>

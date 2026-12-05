@@ -61,6 +61,7 @@ fn the_main_window_has_the_connect_and_mindsets_folder_commands_and_nothing_gene
         "allow-open-website",
         "allow-open-chat-path",
         "allow-read-attachment",
+        "allow-pick-attachments",
         "allow-read-document",
     ] {
         assert!(granted.contains(p), "main window lacks {p}");

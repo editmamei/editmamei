@@ -82,6 +82,38 @@ export function shortLine(text: string): string {
   return cut.slice(0, Math.max(cut.lastIndexOf(' '), 20)).replace(/[,.\s]+$/, '') + '...';
 }
 
+/** One step of a mindset's light: its name, and what it looks at. */
+export interface LightStep {
+  name: string;
+  note: string;
+}
+
+/**
+ * The light answer's steps, one per line. The engine writes them as "Name (what it looks at); Name (...)"; a semicolon
+ * or bracket inside a note is kept. Text that isn't in that form comes back as one step with no note.
+ */
+export function lightSteps(text: string): LightStep[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of text) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ';' && depth === 0) {
+      parts.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  parts.push(cur);
+  return parts
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => {
+      const m = /^([^(]+?)\s*\((.*)\)\s*\.?$/s.exec(p);
+      return m ? { name: m[1].trim(), note: m[2].trim() } : { name: p, note: '' };
+    });
+}
+
 const cache = new Map<string, Promise<string | null>>();
 
 /** A bundled before or after picture as a data URL, or null when it is not there. */

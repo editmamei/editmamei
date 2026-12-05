@@ -2,14 +2,15 @@
   // One tool call: name, arguments, a one-line result summary, and the full result when expanded.
   import { engine } from '../engine.svelte';
   import { chat } from './chat.svelte';
-  import { describeCall } from './describe';
+  import { cardLabel, describeCall } from './describe';
   import { summarize } from './results';
-  import { pathArgLines } from './tools';
+  import { alwaysAsks, pathArgLines } from './tools';
   import type { ChatMsg } from './types';
 
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
   let { call }: { call: Tool } = $props();
   const plain = $derived(describeCall(call.name, call.args, { doc: chat.lastOpenedName, editor: engine.editor }));
+  const label = $derived(cardLabel(call.name, call.args, { doc: chat.lastOpenedName, editor: engine.editor }));
   /**
    * Moves the keyboard to the card when it appears, not to a button, so a stray Enter or Space cannot approve a call.
    * Tab then reaches Details, Allow, Allow for this chat (when offered) and Deny, in that order.
@@ -21,6 +22,10 @@
   const pathLines = $derived(pathArgLines(call.args));
   const grantFolder = $derived(asking ? chat.folderToGrant(call.name, call.args) : null);
   const outside = $derived(call.approval?.outside === true);
+  const writeOutside = $derived(call.approval?.writeOutside === true);
+  const overwrite = $derived(call.approval?.overwrite === true);
+  /** "Allow all" never answers this card, so it is not offered. */
+  const always = $derived(alwaysAsks(call.approval));
 </script>
 
 {#if asking}
@@ -37,13 +42,21 @@
       {#if plain}
         The assistant wants to: {plain}.
       {:else}
-        The assistant wants to run <span class="font-mono">{call.name}</span>.
+        The assistant wants to use the tool "{label}".
       {/if}
       {#if call.approval?.destructive}<span class="text-terracotta-ink"> This can discard work.</span>{/if}
     </p>
-    {#if outside}
+    {#if overwrite}
+      <p class="mt-1 text-xs font-semibold text-terracotta-ink" data-testid="approval-overwrite">It replaces an existing file.</p>
+    {/if}
+    {#if outside || writeOutside}
       <p class="mt-1 text-xs" data-testid="approval-outside">
-        It reads a file outside your working folder. Settings &rarr; General sets the folder the assistant may read without asking.
+        {outside && writeOutside
+          ? 'It opens and saves files outside your working folder.'
+          : outside
+            ? 'It opens a file outside your working folder.'
+            : 'It saves a file outside your working folder.'}
+        Settings &rarr; General sets the folder the assistant may use without asking.
       </p>
     {/if}
     {#if pathLines.length}
@@ -67,7 +80,7 @@
         <button
           type="button"
           data-testid="approval-allow-folder"
-          title={`In this chat, the assistant can then list ${grantFolder} and read its files without asking about each path. A tool that changes your work asks once; saving files, and anything outside the folder, still ask.`}
+          title={`For this chat, ${grantFolder} counts like your working folder: the assistant can list and open its files without asking about each one. Replacing an existing file still asks.`}
           onclick={() => chat.decide(call.callId, call.name, 'allow-folder')}
           class="rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage">Allow this folder for this chat</button
         >
@@ -80,7 +93,7 @@
           class="rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage">Allow for this chat</button
         >
       {/if}
-      {#if !outside}
+      {#if !always}
       <button
         type="button"
         data-testid="approval-allow-all"
@@ -102,7 +115,7 @@
     <span
       class="h-2 w-2 shrink-0 rounded-full {call.pending ? 'animate-pulse bg-ochre' : call.isError ? 'bg-terracotta' : 'bg-celadon'}"
     ></span>
-    <span class="font-mono font-semibold">{call.name}</span>
+    <span class="max-w-[60%] min-w-0 shrink-0 truncate font-semibold" title={label} data-testid="tool-card-label">{label}</span>
     <span class="min-w-0 flex-1 truncate text-brand-light">{summary}</span>
     {#if call.images.length}
       <img
@@ -113,6 +126,7 @@
     {/if}
   </summary>
   <div class="space-y-2 border-t border-prompt-border px-3 py-2">
+    <div class="text-brand-light">Tool: <span class="font-mono">{call.name}</span></div>
     <div>
       <div class="text-[10px] font-semibold tracking-wide text-brand-light uppercase">Arguments</div>
       <pre class="mt-1 overflow-x-auto whitespace-pre-wrap break-all">{argText}</pre>

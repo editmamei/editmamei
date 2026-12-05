@@ -3,7 +3,7 @@
   import MindsetImages from './MindsetImages.svelte';
   import UnlockBar from './UnlockBar.svelte';
   import UpgradeCard from './UpgradeCard.svelte';
-  import { loadTeasers, shortLine, EMPTY_CATALOG, type TeaserCatalog } from './teasers';
+  import { lightSteps, loadTeasers, EMPTY_CATALOG, type TeaserCatalog } from './teasers';
 
   let catalog = $state<TeaserCatalog>(EMPTY_CATALOG);
   let loading = $state(true);
@@ -25,7 +25,16 @@
   }
 
   const fromName = $derived(catalog.mindsets.find((m) => m.id === builder?.from)?.name ?? '');
+
+  /** Escape closes the builder (nothing in it is ever saved). */
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented || !builder) return;
+    e.preventDefault();
+    builder = null;
+  }
 </script>
+
+<svelte:window onkeydown={onKey} />
 
 {#if loading}
   <p class="mt-6 text-sm text-brand-light" data-testid="preview-loading">Loading...</p>
@@ -39,29 +48,30 @@
       id="preview-name"
       data-testid="preview-name"
       bind:value={builder.name}
-      placeholder="street-light"
-      maxlength="40"
+      placeholder="For example: Golden hour streets"
+      maxlength="60"
       class="mt-1 w-full rounded-lg border border-prompt-border bg-white px-3 py-2 text-sm"
     />
 
     <div class="mt-5 text-sm font-medium" data-testid="preview-question">{catalog.eyeQuestion.ask || 'What do you look at first in a photo?'}</div>
-    <div class="mt-2 flex flex-wrap gap-2">
+    <!-- The answer is what you look at; the mindset that looks there is the hint under it. -->
+    <div class="mt-2 grid gap-2 sm:grid-cols-2">
       {#each catalog.eyeQuestion.options as o (o.value)}
+        {@const on = builder.eye === o.value}
         <button
           type="button"
-          title={o.note}
           data-testid="preview-opt-{o.value}"
-          aria-pressed={builder.eye === o.value}
+          aria-pressed={on}
           onclick={() => builder && (builder.eye = o.value)}
-          class="rounded-lg border px-3 py-1.5 text-left text-sm transition-colors {builder.eye === o.value
+          class="rounded-lg border px-3 py-2 text-left transition-colors {on
             ? 'border-brand bg-brand text-accent'
-            : 'border-prompt-border bg-cream hover:bg-sage'}">{o.name}</button
+            : 'border-prompt-border bg-cream hover:bg-sage'}"
         >
+          <span class="block text-sm">{o.note || o.name}</span>
+          {#if o.note}<span class="mt-0.5 block text-xs {on ? 'text-accent/80' : 'text-brand-light'}">{o.name}</span>{/if}
+        </button>
       {/each}
     </div>
-    {#if builder.eye}
-      <p class="mt-2 text-xs text-brand-light">{catalog.eyeQuestion.options.find((o) => o.value === builder!.eye)?.note ?? ''}</p>
-    {/if}
 
     <div class="mt-5 space-y-2 opacity-40 blur-[1.5px]" aria-hidden="true" data-testid="preview-faded">
       {#each [0, 1, 2] as i (i)}
@@ -113,16 +123,23 @@
         <li class="flex flex-col rounded-xl border border-prompt-border bg-prompt p-4" data-testid="preview-card-{m.id}">
           <MindsetImages teaser={m} />
           <h3 class="mt-3 text-base font-bold" data-testid="preview-name-{m.id}">{m.name}</h3>
-          <p class="mt-0.5 text-sm text-brand-light" data-testid="preview-line-{m.id}">{shortLine(m.line)}</p>
           <div class="mt-3 grid gap-2">
             <div class="rounded-lg border border-prompt-border bg-cream p-2.5" data-testid="preview-eye-{m.id}">
-              <div class="text-[11px] font-semibold tracking-wide text-terracotta-ink uppercase">Eye</div>
+              <div class="text-[11px] font-semibold tracking-wide text-brand/70 uppercase">Eye</div>
               <div class="text-sm font-semibold">{m.eye.note || m.eye.name}</div>
             </div>
             <div class="rounded-lg border border-prompt-border bg-cream p-2.5" data-testid="preview-light-{m.id}">
-              <div class="text-[11px] font-semibold tracking-wide text-terracotta-ink uppercase">Light</div>
-              <div class="text-sm font-semibold">{m.light.name}</div>
-              {#if m.light.note}<div class="mt-0.5 text-xs text-brand-light">{m.light.note}</div>{/if}
+              <div class="text-[11px] font-semibold tracking-wide text-brand/70 uppercase">Light</div>
+              <!-- The light answer is named for the mindset itself; its steps are what say something. -->
+              {#if m.light.name && m.light.name !== m.name}<div class="text-sm font-semibold">{m.light.name}</div>{/if}
+              <ul class="mt-0.5 space-y-1">
+                {#each lightSteps(m.light.note) as s, i (i)}
+                  <li data-testid="preview-light-step-{m.id}">
+                    <span class="text-sm font-semibold">{s.name}</span>
+                    {#if s.note}<span class="block text-xs text-brand-light">{s.note}</span>{/if}
+                  </li>
+                {/each}
+              </ul>
             </div>
           </div>
           <!-- The rest is shown faded, with no real content behind the blur. -->

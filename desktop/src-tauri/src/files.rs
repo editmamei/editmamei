@@ -181,6 +181,26 @@ pub async fn real_path(path: String) -> Result<String, AppError> {
         .map_err(AppError::from)
 }
 
+/// Whether anything is at the path itself, a link included, whether or not it leads anywhere. The chat's save check
+/// asks this when a path does not resolve: a dangling link counts as "there", because a save writes through it.
+/// A path that cannot be checked counts as there too (the save then asks).
+fn entry_at(raw: &str) -> bool {
+    match check_raw(raw) {
+        Ok(p) => match std::fs::symlink_metadata(p) {
+            Ok(_) => true,
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        },
+        Err(_) => true,
+    }
+}
+
+#[tauri::command]
+pub async fn path_entry(path: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || entry_at(&path))
+        .await
+        .unwrap_or(true)
+}
+
 /// A file attached to the chat. `kind` is "image" (with `mime` and base64 `data`), "text" (with `text`) or "file"
 /// (only the path, for the editor to open).
 #[derive(Debug, Serialize)]
@@ -353,6 +373,32 @@ pub fn chat_work_dir(app: tauri::AppHandle) -> Result<String, AppError> {
         .map_err(AppError::from)
 }
 
+/// The chat's paperclip: the system's file picker, over the window. It answers only the paths the person chose
+/// (none when they cancel), the same as a drop: each one is then read through `read_attachment` and its rules.
+/// The window takes no argument here, so it cannot steer the picker to a folder or a file.
+#[tauri::command]
+pub async fn pick_attachments(window: tauri::WebviewWindow) -> Result<Vec<String>, AppError> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .file()
+            .set_title("Attach files")
+            .set_parent(&window)
+            .blocking_pick_files()
+    })
+    .await
+    .map_err(|_| AppError::from("The file picker could not be opened."))
+    .map(|picked| {
+        picked
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|p| p.into_path().ok())
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,6 +424,35 @@ mod tests {
         std::fs::write(root.join("file"), b"x").unwrap();
         assert!(private_dir(&root.join("file")).is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_entry_is_there_when_a_file_or_any_link_is() {
+        let dir = std::env::temp_dir().join(format!("em-entry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.png");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(entry_at(&file.to_string_lossy()));
+        assert!(!entry_at(&dir.join("new.png").to_string_lossy()));
+        assert!(
+            entry_at("relative/a.png"),
+            "a path that cannot be checked counts as there"
+        );
+        let link = dir.join("dangling.png");
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(dir.join("missing-target.png"), &link).is_ok();
+        #[cfg(windows)]
+        let made =
+            std::os::windows::fs::symlink_file(dir.join("missing-target.png"), &link).is_ok();
+        if made {
+            assert!(std::fs::canonicalize(&link).is_err());
+            assert!(
+                entry_at(&link.to_string_lossy()),
+                "a dangling link is there"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

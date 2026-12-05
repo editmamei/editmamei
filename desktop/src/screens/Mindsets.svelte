@@ -16,6 +16,7 @@
     formProblems,
     newForm,
     optionName,
+    mindsetSlug,
     chipLabel,
     saveArgs,
     MINDSETS_FOLDER,
@@ -79,6 +80,15 @@
   }
 
   /** Runs `action`, after asking first when it would throw away an unsaved form. */
+  /** Escape backs out one step: the discard or replace question, then the builder (asking first if it has changes). */
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented || !form) return;
+    e.preventDefault();
+    if (pendingDiscard) pendingDiscard = null;
+    else if (replacing) replacing = null;
+    else unlessDirty(() => (form = null));
+  }
+
   function unlessDirty(action: () => void) {
     if (dirty) pendingDiscard = action;
     else action();
@@ -245,7 +255,7 @@
     if (!form) return;
     problems = formProblems(form, questions);
     if (problems.length) return;
-    const slug0 = form.name.trim().toLowerCase();
+    const slug0 = mindsetSlug(form.name);
     if (!confirmed && mine.some((m) => m.slug === slug0)) {
       replacing = slug0;
       return;
@@ -255,7 +265,7 @@
     error = '';
     try {
       const out = await call(saveArgs(form, questions, base));
-      const slug = String(out.data?.saved ?? form.name.trim().toLowerCase());
+      const slug = String(out.data?.saved ?? slug0);
       notice = out.data?.replaced ? `Replaced "${slug}".` : `Saved "${slug}".`;
       form = null;
       await loadList();
@@ -313,6 +323,8 @@
       ? 'border-brand bg-brand text-accent'
       : 'border-prompt-border bg-cream hover:bg-sage');
 </script>
+
+<svelte:window onkeydown={onKey} />
 
 <div class="flex items-center justify-between" bind:this={top}>
   <h1 class="flex items-center gap-3 text-3xl font-bold tracking-tight">Mindsets{#if edition.isFree}<ProBadge />{/if}</h1>
@@ -410,7 +422,7 @@
   {:else}
     <div class="mt-6 space-y-8">
       <section>
-        <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Yours</div>
+        <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Yours</div>
         {#if mine.length === 0}
           <p class="mt-2 text-sm text-brand-light" data-testid="mine-empty">None yet. Tune a built-in mindset below, or build one from scratch.</p>
         {/if}
@@ -461,7 +473,7 @@
       </section>
 
       <section>
-        <div class="text-xs font-semibold tracking-wide text-terracotta-ink uppercase">Built in</div>
+        <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Built in</div>
         <ul class="mt-2 grid gap-5 sm:grid-cols-2 xl:grid-cols-3" data-testid="cast-list">
           {#each cast as c (c.id)}
             {@const example = exampleFor(c.id)}
@@ -483,7 +495,7 @@
                 {/if}
                 {#each castRows[c.id] ?? [] as r (r.key)}
                   <div class="rounded-lg border border-prompt-border bg-cream p-2.5">
-                    <div class="text-[11px] font-semibold tracking-wide text-terracotta-ink uppercase">{r.title}</div>
+                    <div class="text-[11px] font-semibold tracking-wide text-brand/70 uppercase">{r.title}</div>
                     {#if r.items}
                       <ul class="mt-0.5 space-y-0.5 text-sm font-semibold">
                         {#each r.items as item, i (i)}<li>{item}</li>{/each}
@@ -529,10 +541,13 @@
             id="mindset-name"
             data-testid="builder-name"
             bind:value={form.name}
-            placeholder="street-light"
-            maxlength="40"
+            placeholder="For example: Golden hour streets"
+            maxlength="60"
             class="mt-1 w-full rounded-lg border border-prompt-border bg-white px-3 py-2 text-sm"
           />
+          {#if form.name.trim() && mindsetSlug(form.name) && mindsetSlug(form.name) !== form.name.trim()}
+            <p class="mt-1 text-xs text-brand-light" data-testid="builder-slug">Saved as {mindsetSlug(form.name)}</p>
+          {/if}
 
           {#each questions as q (q.key)}
             <div class="mt-5" data-testid="q-{q.key}">

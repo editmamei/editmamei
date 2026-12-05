@@ -39,7 +39,7 @@ import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type Tu
 import { HIDDEN_FOR_APP_PLANNING, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, planWithMindset, plannerOf } from './preplan';
 import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
 import { composeMessage, type Attachment } from './attachments';
-import { contextUsed, contextWindow, meterShare, meterText } from './context';
+import { contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
 import { systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
@@ -51,8 +51,10 @@ import { ApprovalPolicy, type Answer } from './approvals';
 import { nextQueued, type QueuedMessage } from './queue';
 import {
   folderToGrant,
+  homeAliases,
   isChatDenied,
   isLookOnly,
+  isPlanReply,
   selectTools,
   toolSpecsForView,
   toolView,
@@ -128,7 +130,13 @@ class ChatStore {
     (name) => engine.tools.find((t) => t.name === name),
     () => aiSettings.approvals,
     (path) => invoke<string>('real_path', { path }).catch(() => null),
-    async () => ({ work: aiSettings.workFolder || null, temp: await chatWorkDir(), home: await userHome() })
+    async () => ({
+      work: aiSettings.workFolder || null,
+      temp: await chatWorkDir(),
+      home: await userHome(),
+      saves: await chatExportDir(aiSettings.exportDir)
+    }),
+    (path) => invoke<boolean>('path_entry', { path }).catch(() => true)
   );
 
   /** The person's home folder once known (for the approval card; the policy asks for it itself). */
@@ -136,7 +144,7 @@ class ChatStore {
 
   /** The folder "Allow this folder for this chat" would allow for a call, or null. */
   folderToGrant(name: string, args: Record<string, unknown>): string | null {
-    return folderToGrant(name, args, this.home);
+    return folderToGrant(name, args, homeAliases(this.home));
   }
 
   /** A visible warning that does not stop the chat, or ''. */
@@ -163,10 +171,14 @@ class ChatStore {
   }
 
   /** The context meter's line and fill (0 to 1, or null when the model's size is not known); null before any count. */
-  get contextMeter(): { text: string; share: number | null } | null {
+  get contextMeter(): { text: string; detail: string; share: number | null } | null {
     if (this.contextTokens === null || this.contextFrom !== this.modelKey) return null;
     const window = contextWindow(aiSettings.provider, aiSettings.numCtx, this.savedInfo.context_window);
-    return { text: meterText(this.contextTokens, window), share: meterShare(this.contextTokens, window) };
+    return {
+      text: meterText(this.contextTokens, window),
+      detail: meterDetail(this.contextTokens, window),
+      share: meterShare(this.contextTokens, window)
+    };
   }
 
   /** The provider and model the chat is set to, as one string. */
@@ -651,6 +663,9 @@ ${exportDirLine(saveDir)}` : ''),
         target,
         ...(end === 'error' ? { errorMessage: lastReplyError(this.messages, from) } : {})
       });
+      // A finished Plan-mode turn whose reply lays out a plan is the one "Go ahead" carries out.
+      const last = this.messages.at(-1);
+      if (mode === 'plan' && end === 'done' && last?.role === 'assistant' && isPlanReply(last.text)) last.planned = true;
       for (const m of this.queued.splice(0)) this.messages.push(m);
       this.history.turnEnded();
       if (this.usingEditmameiAi) void this.refreshBalances();
@@ -658,6 +673,12 @@ ${exportDirLine(saveDir)}` : ''),
       this.steerTo = null;
       if (next !== null) void this.sendQueued(next);
     }
+  }
+
+  /** "Go ahead" shows under the last reply only when it is a plan from a finished Plan-mode turn. */
+  get offersGoAhead(): boolean {
+    const last = this.messages.at(-1);
+    return this.workMode === 'plan' && !this.busy && !this.blocker && last?.role === 'assistant' && last.planned === true;
   }
 
   /** After a plan: switch to Edit and ask the assistant to carry the plan out. */

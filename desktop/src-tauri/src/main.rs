@@ -10,6 +10,11 @@ mod error;
 mod files;
 mod fonts;
 mod gate;
+#[cfg(feature = "ipc-probe")]
+mod ipc_probe;
+// The probe runs raw IPC tests from inside the app; a release build must never carry it.
+#[cfg(all(feature = "ipc-probe", not(debug_assertions)))]
+compile_error!("ipc-probe is debug-only: it must never be built into a release");
 mod keystore;
 mod mindsets;
 mod nix;
@@ -50,7 +55,7 @@ fn main() {
         // SAFETY: nothing else is running yet, so no other thread can read the environment.
         unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // The frontend routes argv (e.g. `--setup`) from the event below.
             show_main(app);
@@ -58,6 +63,8 @@ fn main() {
             let _ = app.emit("app://second-instance", argv);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // For the paperclip's picker (files::pick_attachments). No window is granted the plugin's own commands.
+        .plugin(tauri_plugin_dialog::init())
         .manage(engine::EngineState::default())
         .manage(ai::AiState::default())
         .manage(connect::ConnectState::default())
@@ -70,9 +77,15 @@ fn main() {
             // The main window starts hidden (tauri.conf.json).
             show_main(app.handle());
             telemetry::start(app.handle());
+            #[cfg(feature = "ipc-probe")]
+            ipc_probe::start(app.handle());
             Ok(())
         })
-        .manage(updater::PendingUpdate::default())
+        .manage(updater::PendingUpdate::default());
+    // Test builds only: the panel-isolation check (ipc_probe.rs).
+    #[cfg(feature = "ipc-probe")]
+    let builder = builder.on_page_load(ipc_probe::on_page_load);
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             engine::engine_start,
             engine::engine_send,
@@ -110,6 +123,7 @@ fn main() {
             providers::provider_key_set,
             providers::provider_key_clear,
             providers::provider_key_is_set,
+            keystore::keys_in_file,
             providers::provider_models,
             providers::provider_balance,
             providers::openai_chat,
@@ -129,7 +143,9 @@ fn main() {
             files::open_chat_path,
             files::real_path,
             files::chat_work_dir,
+            files::path_entry,
             files::read_attachment,
+            files::pick_attachments,
             documents::read_document,
             telemetry::telemetry_launch,
             telemetry::telemetry_bump,

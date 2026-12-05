@@ -10,8 +10,8 @@
 
 <h1 class="text-3xl font-bold tracking-tight">Settings</h1>
 
-<div class="mt-5 grid gap-6 md:grid-cols-[13rem_1fr]">
-  <nav aria-label="Settings sections" class="flex flex-row flex-wrap gap-1 md:flex-col" data-testid="settings-nav">
+<div class="mt-5 grid gap-6 lg:grid-cols-[13rem_1fr]">
+  <nav aria-label="Settings sections" class="flex flex-row flex-wrap gap-1 lg:flex-col" data-testid="settings-nav">
     {#each settingsSections as s (s.id)}
       <button
         type="button"

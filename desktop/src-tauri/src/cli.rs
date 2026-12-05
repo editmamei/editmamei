@@ -216,10 +216,11 @@ pub async fn stop_using_desktop(app: AppHandle) -> Result<CliOutput, AppError> {
         .map_err(AppError::from)
 }
 
-const TOGGLE_KEYS: [&str; 6] = [
+const TOGGLE_KEYS: [&str; 7] = [
     "offline",
     "telemetry.usage",
     "telemetry.diagnostics",
+    "telemetry.features",
     "update_check",
     "privacy.send_previews_to_llm",
     "desktop_offer",
@@ -582,6 +583,11 @@ mod tests {
             );
         }
         assert!(config_set_args("offline", &json!("true")).is_err());
+        // Feature names: offline mode turns it off, so the app must be able to turn it back on.
+        assert_eq!(
+            config_set_args("telemetry.features", &json!(true)).unwrap(),
+            vec!["config", "set", "telemetry.features", "true"]
+        );
         assert!(config_set_args("editor", &json!("gimp")).is_ok());
         assert!(config_set_args("editor", &json!("emacs")).is_err());
         assert!(config_set_args("editor", &json!(true)).is_err());

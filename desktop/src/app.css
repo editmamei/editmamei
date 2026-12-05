@@ -57,3 +57,21 @@ body {
   color: var(--color-brand);
   overflow: hidden;
 }
+
+/* Checkboxes, radios and range sliders in the brand colour, not the browser's blue. */
+:root {
+  accent-color: var(--color-brand);
+}
+
+/* One keyboard focus ring for every control: a lime band inside a dark one, so it shows on the dark sidebar and buttons
+   as well as on paper. Only for keyboard focus (focus-visible), never on a click. */
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--color-accent);
+}
+/* Text fields always sit on paper and show focus on a click too, so they keep only the dark ring. */
+:where(input:not([type='checkbox'], [type='radio'], [type='range']), textarea, select):focus-visible {
+  outline-offset: 1px;
+  box-shadow: none;
+}

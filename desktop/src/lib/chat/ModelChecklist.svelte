@@ -1,7 +1,7 @@
 <script lang="ts">
   // A provider's models as a list to tick: the ticked ones are the chat's choices. Shows what the provider's list said
   // about each one, takes a search when the list is long, and a model the list did not name can be added by its name.
-  import { infoChips } from './models';
+  import { infoChips, modelLabel } from './models';
   import type { ModelListing } from './openai';
 
   let {
@@ -27,7 +27,7 @@
     const ticked = chosen.map((id) => byId.get(id) ?? { id, info: {} });
     const rest = listings.filter((l) => !chosen.includes(l.id));
     const q = search.trim().toLowerCase();
-    const match = (l: ModelListing) => !q || l.id.toLowerCase().includes(q) || (l.name ?? '').toLowerCase().includes(q);
+    const match = (l: ModelListing) => !q || l.id.toLowerCase().includes(q) || modelLabel(l.id, l.name).toLowerCase().includes(q);
     return [...ticked, ...rest.filter(match)];
   });
   const full = $derived(chosen.length >= max);
@@ -56,6 +56,7 @@
     <ul class="mt-2 max-h-72 divide-y divide-prompt-border overflow-y-auto rounded-lg border border-prompt-border bg-white">
       {#each rows as l (l.id)}
         {@const on = chosen.includes(l.id)}
+        {@const label = modelLabel(l.id, l.name)}
         <li>
           <label class="flex cursor-pointer items-start gap-2 px-3 py-2 font-normal hover:bg-sage">
             <input
@@ -67,8 +68,8 @@
               class="mt-0.5"
             />
             <span class="min-w-0 flex-1">
-              <span class="block truncate text-sm {on ? 'font-semibold' : ''}">{l.id}</span>
-              {#if l.name && l.name !== l.id}<span class="block truncate text-xs text-brand-light">{l.name}</span>{/if}
+              <span class="block truncate text-sm {on ? 'font-semibold' : ''}" data-testid="{testid}-label">{label}</span>
+              {#if label !== l.id}<span class="block truncate font-mono text-[11px] text-brand-light">{l.id}</span>{/if}
               {#if infoChips(l.info).length}
                 <span class="mt-0.5 flex flex-wrap gap-1">
                   {#each infoChips(l.info) as c (c)}<span class="rounded bg-cream px-1.5 text-[11px] text-brand-light">{c}</span>{/each}
