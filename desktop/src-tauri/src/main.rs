@@ -88,6 +88,7 @@ fn main() {
             ai::anthropic_key_clear,
             ai::anthropic_key_is_set,
             ai::anthropic_chat,
+            ai::anthropic_models,
             providers::providers_list,
             providers::provider_save,
             providers::provider_remove,

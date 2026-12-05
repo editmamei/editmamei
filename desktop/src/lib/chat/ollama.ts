@@ -107,7 +107,7 @@ export function toOllamaTools(tools: ToolSpec[]) {
 /** Ollama's context-overflow error, in words a person can act on. Other errors pass through unchanged. */
 export function friendlyOllamaError(raw: string): string {
   if (/exceeds the available context size|context length exceeded/i.test(raw)) {
-    return 'This conversation no longer fits in the model\'s memory. Start a new chat, or raise the context size in Settings → AI models.';
+    return 'This conversation no longer fits in the model\'s memory. Start a new chat, or raise the context size in Settings → AI providers (Ollama).';
   }
   return raw;
 }
@@ -233,7 +233,13 @@ export function tauriOllamaIO(baseUrl: string): OllamaIO {
 
 export const ollamaList = (baseUrl: string) => invoke<OllamaModelInfo[]>('ollama_list', { baseUrl });
 
-export const ollamaShow = (baseUrl: string, model: string) => invoke<string[]>('ollama_show', { baseUrl, model });
+/** What Ollama says about a model: its capabilities ("tools", "vision", "thinking") and trained context length. */
+export interface OllamaModelDetails {
+  capabilities: string[];
+  context_length: number | null;
+}
+
+export const ollamaShow = (baseUrl: string, model: string) => invoke<OllamaModelDetails>('ollama_show', { baseUrl, model });
 
 /** Tells Rust whether the Ollama address may be a host other than this computer (kept there, not sent per call). */
 export const setAllowRemote = (allow: boolean) => invoke<void>('ai_set_allow_remote', { allow });

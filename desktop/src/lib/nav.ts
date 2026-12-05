@@ -14,7 +14,7 @@ export type SettingsSection = 'apps' | 'plan' | 'models' | 'general' | 'about';
 export const settingsSections: { id: SettingsSection; label: string }[] = [
   { id: 'apps', label: 'AI apps' },
   { id: 'plan', label: 'Plan and license' },
-  { id: 'models', label: 'AI models' },
+  { id: 'models', label: 'AI providers' },
   { id: 'general', label: 'General' },
   { id: 'about', label: 'Updates and about' }
 ];

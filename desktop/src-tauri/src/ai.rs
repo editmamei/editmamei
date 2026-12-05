@@ -17,10 +17,12 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, State, Url};
 
 use crate::error::AppError;
+use crate::providers::{ModelInfo, ModelListing, hidden_char};
 use crate::util::is_loopback_host;
 
 const KEY_ACCOUNT: &str = "anthropic";
 const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
+const ANTHROPIC_MODELS_URL: &str = "https://api.anthropic.com/v1/models?limit=1000";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const MAX_KEY_LEN: usize = 512;
 const MAX_LINE: usize = 4_000_000;
@@ -203,7 +205,7 @@ pub async fn ollama_show(
     state: State<'_, AiState>,
     base_url: String,
     model: String,
-) -> Result<Vec<String>, AppError> {
+) -> Result<OllamaModelDetails, AppError> {
     let url = ollama_endpoint(&check_ollama_base(&base_url, state.remote())?, "api/show")?;
     let res = client(4, Some(20))?
         .post(url)
@@ -218,14 +220,42 @@ pub async fn ollama_show(
         .json()
         .await
         .map_err(|_| "Ollama sent an unreadable answer.".to_string())?;
-    Ok(v.get("capabilities")
+    Ok(ollama_details(&v))
+}
+
+/// What `/api/show` says about a model: its capabilities ("tools", "vision", "thinking"...) and the longest
+/// context it was trained for, when the model info names one.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct OllamaModelDetails {
+    pub capabilities: Vec<String>,
+    pub context_length: Option<u64>,
+}
+
+fn ollama_details(v: &Value) -> OllamaModelDetails {
+    let capabilities = v
+        .get("capabilities")
         .and_then(Value::as_array)
         .map(|a| {
             a.iter()
-                .filter_map(|c| c.as_str().map(str::to_string))
+                .filter_map(|c| c.as_str().map(|s| truncate(s, 40)))
+                .take(32)
                 .collect()
         })
-        .unwrap_or_default())
+        .unwrap_or_default();
+    // The key is "<architecture>.context_length", e.g. "llama.context_length".
+    let context_length = v
+        .get("model_info")
+        .and_then(Value::as_object)
+        .and_then(|o| {
+            o.iter()
+                .find(|(k, _)| k.ends_with(".context_length"))
+                .and_then(|(_, n)| n.as_u64())
+        })
+        .filter(|n| (1..=100_000_000).contains(n));
+    OllamaModelDetails {
+        capabilities,
+        context_length,
+    }
 }
 
 /// Streams `/api/chat`: each complete NDJSON line is emitted as `ai://chunk` `{ id, line }`.
@@ -468,6 +498,92 @@ async fn anthropic_call<T: Transport>(t: &T, key: &str, body: &Value) -> Result<
     serde_json::from_str(&res.body).map_err(|_| "Anthropic sent an unreadable answer.".to_string())
 }
 
+/// The models the stored Anthropic key can use, from `GET /v1/models`.
+#[tauri::command]
+pub async fn anthropic_models() -> Result<Vec<ModelListing>, AppError> {
+    let key = keychain(|| {
+        crate::keystore::store()
+            .read(KEY_ACCOUNT)
+            .ok()
+            .flatten()
+            .ok_or_else(|| "No Anthropic API key is saved. Add one in Settings.".to_string())
+    })
+    .await?;
+    let res = client(10, Some(30))?
+        .get(ANTHROPIC_MODELS_URL)
+        .header("x-api-key", &key)
+        .header("anthropic-version", ANTHROPIC_VERSION)
+        .send()
+        .await
+        .map_err(|_| "Anthropic did not answer.".to_string())?;
+    let status = res.status().as_u16();
+    if status == 401 || status == 403 {
+        return Err("Anthropic did not accept the API key.".to_string().into());
+    }
+    if status != 200 {
+        return Err(format!("Anthropic answered with status {status}.").into());
+    }
+    let body = res
+        .bytes()
+        .await
+        .map_err(|_| "Anthropic sent an unreadable model list.".to_string())?;
+    if body.len() > MAX_ANTHROPIC_MODELS_BYTES {
+        return Err("Anthropic sent a model list that is too large."
+            .to_string()
+            .into());
+    }
+    let v: Value = serde_json::from_slice(&body)
+        .map_err(|_| "Anthropic sent an unreadable model list.".to_string())?;
+    Ok(anthropic_listings(&v))
+}
+
+const MAX_ANTHROPIC_MODELS_BYTES: usize = 1024 * 1024;
+
+/// Anthropic's model list. Every listed model takes tools and images; a context or output size is kept when the
+/// list reports one.
+fn anthropic_listings(v: &Value) -> Vec<ModelListing> {
+    let size = |m: &Value, k: &str| {
+        m.get(k)
+            .and_then(Value::as_u64)
+            .filter(|n| (1..=100_000_000).contains(n))
+    };
+    let mut out: Vec<ModelListing> = v
+        .get("data")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| {
+                    let id = m.get("id").and_then(Value::as_str)?;
+                    let id = id.trim();
+                    if id.is_empty() || id.len() > 200 || id.chars().any(hidden_char) {
+                        return None;
+                    }
+                    Some(ModelListing {
+                        id: id.to_string(),
+                        name: m
+                            .get("display_name")
+                            .and_then(Value::as_str)
+                            .filter(|n| !n.chars().any(hidden_char))
+                            .map(|n| truncate(n, 120)),
+                        info: ModelInfo {
+                            context_window: size(m, "max_input_tokens"),
+                            max_output: size(m, "max_tokens"),
+                            tools: Some(true),
+                            images: Some(true),
+                            reasoning: None,
+                        },
+                    })
+                })
+                .take(1000)
+                .collect()
+        })
+        .unwrap_or_default();
+    // Anthropic lists newest first; a repeat anywhere in the list is dropped, keeping that order.
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|m| seen.insert(m.id.clone()));
+    out
+}
+
 /// One Messages API call with the stored key. Returns the response JSON.
 #[tauri::command]
 pub async fn anthropic_chat(
@@ -589,6 +705,47 @@ mod tests {
         ] {
             assert!(validate_key(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn anthropic_model_list_keeps_ids_names_and_sizes() {
+        let v = json!({ "data": [
+            { "id": "claude-a", "display_name": "Claude A", "max_input_tokens": 1000000, "max_tokens": 64000 },
+            { "id": "claude-b" },
+            { "id": "" },
+            { "nope": 1 }
+        ] });
+        let l = anthropic_listings(&v);
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].name.as_deref(), Some("Claude A"));
+        assert_eq!(
+            (l[0].info.context_window, l[0].info.max_output),
+            (Some(1000000), Some(64000))
+        );
+        assert_eq!(
+            (l[1].info.context_window, l[1].info.tools, l[1].info.images),
+            (None, Some(true), Some(true))
+        );
+    }
+
+    #[test]
+    fn ollama_details_read_capabilities_and_the_context_length() {
+        let v = json!({ "capabilities": ["completion", "tools", "vision"],
+                        "model_info": { "general.architecture": "llama", "llama.context_length": 131072 } });
+        assert_eq!(
+            ollama_details(&v),
+            OllamaModelDetails {
+                capabilities: vec!["completion".into(), "tools".into(), "vision".into()],
+                context_length: Some(131072)
+            }
+        );
+        assert_eq!(
+            ollama_details(&json!({})),
+            OllamaModelDetails {
+                capabilities: vec![],
+                context_length: None
+            }
+        );
     }
 
     #[test]

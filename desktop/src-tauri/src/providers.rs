@@ -25,7 +25,13 @@ const MAX_NAME: usize = 60;
 const MAX_URL: usize = 300;
 const MAX_MODEL: usize = 200;
 const MAX_MODELS: usize = 1000;
-const MAX_STORE_BYTES: u64 = 256 * 1024;
+/// The most models one provider can have switched on for the chat.
+const MAX_CHOSEN_MODELS: usize = 100;
+/// The largest token count a model setting may hold (a context window or an output limit).
+const MAX_TOKENS_SETTING: u64 = 100_000_000;
+/// The provider file's size limit, for reading and writing alike: the largest list the limits allow (20 providers,
+/// 100 models each, the longest ids and every setting filled) fits with room to spare.
+const MAX_STORE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_MODELS_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CHAT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TOKENS_CAP: u64 = 16_000;
@@ -53,9 +59,54 @@ pub struct Provider {
     /// The reasoning effort asked for: "default" (none sent), or one of REASONING_EFFORTS.
     #[serde(default = "default_reasoning")]
     pub reasoning: String,
+    /// The models switched on for the chat. A file from before there could be several has none: `read_store`
+    /// makes its one `model` the first, with this entry's image, API and effort settings.
+    #[serde(default)]
+    pub models: Vec<ProviderModel>,
 }
 
-/// What the window sends to add or change a provider. `id` is absent for a new one.
+/// What is known about one model: from the provider's model list, or set by the person. Each field is unknown
+/// (None) unless one of them said.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<bool>,
+}
+
+/// A model switched on for the chat: what the provider reported about it, what the person set (which wins), and
+/// the API and reasoning effort its requests use.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderModel {
+    pub id: String,
+    #[serde(default)]
+    pub reported: ModelInfo,
+    #[serde(default)]
+    pub own: ModelInfo,
+    #[serde(default = "default_api")]
+    pub api: String,
+    #[serde(default = "default_reasoning")]
+    pub effort: String,
+}
+
+/// One entry of a provider's model list, with what the list said about it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ModelListing {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub info: ModelInfo,
+}
+
+/// What the window sends to add or change a provider. `id` is absent for a new one. `models`, when present,
+/// replaces the models switched on for the chat.
 #[derive(Debug, Deserialize)]
 pub struct ProviderInput {
     pub id: Option<String>,
@@ -67,6 +118,8 @@ pub struct ProviderInput {
     pub api: String,
     #[serde(default = "default_reasoning")]
     pub reasoning: String,
+    #[serde(default)]
+    pub models: Option<Vec<ProviderModel>>,
 }
 
 const APIS: [&str; 3] = ["auto", "chat", "responses"];
@@ -130,6 +183,67 @@ fn validate_text(label: &str, v: &str, max: usize, required: bool) -> Result<Str
     Ok(v.to_string())
 }
 
+fn valid_info(i: &ModelInfo) -> bool {
+    let tokens_ok = |v: Option<u64>| v.is_none_or(|n| (1..=MAX_TOKENS_SETTING).contains(&n));
+    tokens_ok(i.context_window) && tokens_ok(i.max_output)
+}
+
+fn valid_model(m: &ProviderModel) -> bool {
+    validate_text("model", &m.id, MAX_MODEL, true).is_ok_and(|id| id == m.id)
+        && is_api(&m.api)
+        && is_reasoning_setting(&m.effort)
+        && valid_info(&m.reported)
+        && valid_info(&m.own)
+}
+
+/// The models of a save: each one checked, duplicates refused, at most MAX_CHOSEN_MODELS.
+fn checked_models(models: Vec<ProviderModel>) -> Result<Vec<ProviderModel>, String> {
+    if models.len() > MAX_CHOSEN_MODELS {
+        return Err(format!(
+            "Switch on at most {MAX_CHOSEN_MODELS} models for one provider."
+        ));
+    }
+    let mut out: Vec<ProviderModel> = Vec::with_capacity(models.len());
+    for m in models {
+        if !valid_model(&m) {
+            return Err(format!(
+                "The settings of model \"{}\" are not valid.",
+                truncate(&m.id, 80)
+            ));
+        }
+        if out.iter().any(|o| o.id == m.id) {
+            return Err(format!(
+                "Model \"{}\" is listed twice.",
+                truncate(&m.id, 80)
+            ));
+        }
+        out.push(m);
+    }
+    Ok(out)
+}
+
+/// An entry read from the file, in the current shape: invalid models dropped, and an entry from before a provider
+/// could have several models given its one model as the first.
+fn current_shape(mut p: Provider) -> Provider {
+    p.models.retain(valid_model);
+    let mut seen = std::collections::HashSet::new();
+    p.models.retain(|m| seen.insert(m.id.clone()));
+    p.models.truncate(MAX_CHOSEN_MODELS);
+    if p.models.is_empty() && !p.model.is_empty() {
+        p.models.push(ProviderModel {
+            id: p.model.clone(),
+            reported: ModelInfo::default(),
+            own: ModelInfo {
+                images: Some(p.sends_images),
+                ..ModelInfo::default()
+            },
+            api: p.api.clone(),
+            effort: p.reasoning.clone(),
+        });
+    }
+    p
+}
+
 // --- the file -------------------------------------------------------------------------------
 
 fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -154,7 +268,7 @@ fn read_store(path: &Path) -> Vec<Provider> {
     };
     let raw: Vec<Value> = serde_json::from_str(&text).unwrap_or_default();
     raw.into_iter()
-        .filter_map(|v| serde_json::from_value::<Provider>(v).ok())
+        .filter_map(provider_from)
         .filter(|p| {
             p.kind == KIND
                 && is_valid_id(&p.id)
@@ -164,17 +278,38 @@ fn read_store(path: &Path) -> Vec<Provider> {
                 && is_api(&p.api)
                 && is_reasoning_setting(&p.reasoning)
         })
+        .map(current_shape)
         .take(MAX_PROVIDERS)
         .collect()
 }
 
+/// One entry of the file. A model entry that does not parse is dropped on its own, never the whole provider.
+fn provider_from(mut v: Value) -> Option<Provider> {
+    let models = match v.as_object_mut()?.remove("models") {
+        Some(Value::Array(a)) => a,
+        _ => vec![],
+    };
+    let mut p = serde_json::from_value::<Provider>(v).ok()?;
+    p.models = models
+        .into_iter()
+        .filter_map(|m| serde_json::from_value::<ProviderModel>(m).ok())
+        .collect();
+    Some(p)
+}
+
+/// Writes the list, refusing one larger than `read_store` reads (the old file is then left as it was): a file that
+/// could not be read back would be replaced by the next save, losing every other provider.
 fn write_store(path: &Path, list: &[Provider]) -> Result<(), String> {
     let err = || "The provider list could not be saved.".to_string();
+    let bytes = serde_json::to_vec(list).map_err(|_| err())?;
+    if bytes.len() as u64 > MAX_STORE_BYTES {
+        return Err("The provider list is too large to save. Switch off some models first.".into());
+    }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|_| err())?;
     }
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(list).map_err(|_| err())?).map_err(|_| err())?;
+    std::fs::write(&tmp, bytes).map_err(|_| err())?;
     std::fs::rename(&tmp, path).map_err(|_| err())
 }
 
@@ -204,6 +339,7 @@ fn apply_save(
     if !is_reasoning_setting(&input.reasoning) {
         return Err("Pick a reasoning effort from the list.".into());
     }
+    let models = input.models.map(checked_models).transpose()?;
     match input.id {
         Some(id) => {
             let p = list
@@ -217,6 +353,9 @@ fn apply_save(
             p.sends_images = input.sends_images;
             p.api = input.api;
             p.reasoning = input.reasoning;
+            if let Some(models) = models {
+                p.models = models;
+            }
             Ok((p.clone(), moved))
         }
         None => {
@@ -232,7 +371,9 @@ fn apply_save(
                 sends_images: input.sends_images,
                 api: input.api,
                 reasoning: input.reasoning,
+                models: models.unwrap_or_default(),
             };
+            let p = current_shape(p);
             list.push(p.clone());
             Ok((p, None))
         }
@@ -783,7 +924,7 @@ async fn models_call<T: Http>(
     t: &T,
     p: &Provider,
     key: Option<&str>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<ModelListing>, String> {
     let res = t
         .send(Req {
             post: false,
@@ -799,23 +940,147 @@ async fn models_call<T: Http>(
     }
     let v: Value = serde_json::from_str(&res.body)
         .map_err(|_| format!("{} sent an unreadable model list.", p.name))?;
-    let mut ids: Vec<String> = v
+    let mut out: Vec<ModelListing> = v
         .get("data")
         .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|m| m.get("id").and_then(Value::as_str))
-                // Gemini lists `models/<id>`; its chat endpoint takes the bare id.
-                .map(|id| id.strip_prefix("models/").unwrap_or(id))
-                .filter(|id| !id.is_empty() && id.chars().count() <= MAX_MODEL)
-                .map(str::to_string)
-                .collect()
-        })
+        .map(|a| a.iter().filter_map(listing).collect())
         .unwrap_or_default();
-    ids.sort();
-    ids.dedup();
-    ids.truncate(MAX_MODELS);
-    Ok(ids)
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.dedup_by(|a, b| a.id == b.id);
+    out.truncate(MAX_MODELS);
+    Ok(out)
+}
+
+/// One model list entry. Gateways name the same facts differently; the names below cover OpenRouter, Groq,
+/// Together, Mistral, vLLM, LiteLLM and Gemini. A fact no name reports stays unknown.
+fn listing(m: &Value) -> Option<ModelListing> {
+    let raw = m.get("id").and_then(Value::as_str)?;
+    // Gemini lists `models/<id>`; its chat endpoint takes the bare id.
+    let id = raw.strip_prefix("models/").unwrap_or(raw).trim();
+    if id.is_empty() || id.chars().count() > MAX_MODEL || id.chars().any(hidden_char) {
+        return None;
+    }
+    let name = ["name", "display_name", "displayName"]
+        .iter()
+        .find_map(|k| m.get(*k).and_then(Value::as_str))
+        .filter(|n| !n.is_empty() && *n != raw && !n.chars().any(hidden_char))
+        .map(|n| truncate(n, MAX_NAME * 2));
+    Some(ModelListing {
+        id: id.to_string(),
+        name,
+        info: model_info(m),
+    })
+}
+
+/// A character a model list may not show: control characters, and the invisible ones that can make a name read
+/// as something else (direction overrides, zero-width characters).
+pub(crate) fn hidden_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
+fn tokens_at(m: &Value, pointers: &[&str]) -> Option<u64> {
+    pointers
+        .iter()
+        .find_map(|p| m.pointer(p).and_then(Value::as_u64))
+        .filter(|n| (1..=MAX_TOKENS_SETTING).contains(n))
+}
+
+fn flag_at(m: &Value, pointers: &[&str]) -> Option<bool> {
+    pointers
+        .iter()
+        .find_map(|p| m.pointer(p).and_then(Value::as_bool))
+}
+
+/// Whether a list of words (supported parameters, capabilities, input modalities) holds one of `words`.
+fn listed(m: &Value, pointers: &[&str], words: &[&str]) -> Option<bool> {
+    let lists: Vec<&Vec<Value>> = pointers
+        .iter()
+        .filter_map(|p| m.pointer(p).and_then(Value::as_array))
+        .collect();
+    if lists.is_empty() {
+        return None;
+    }
+    Some(lists.iter().any(|l| {
+        l.iter()
+            .any(|v| v.as_str().is_some_and(|s| words.contains(&s)))
+    }))
+}
+
+fn model_info(m: &Value) -> ModelInfo {
+    ModelInfo {
+        context_window: tokens_at(
+            m,
+            &[
+                "/context_length",
+                "/context_window",
+                "/max_context_length",
+                "/max_model_len",
+                "/max_input_tokens",
+                "/inputTokenLimit",
+                "/top_provider/context_length",
+            ],
+        ),
+        max_output: tokens_at(
+            m,
+            &[
+                "/top_provider/max_completion_tokens",
+                "/max_completion_tokens",
+                "/max_output_tokens",
+                "/outputTokenLimit",
+            ],
+        ),
+        tools: flag_at(
+            m,
+            &[
+                "/capabilities/function_calling",
+                "/capabilities/tools",
+                "/supports_function_calling",
+                "/supports_tools",
+            ],
+        )
+        .or_else(|| {
+            listed(
+                m,
+                &["/supported_parameters", "/capabilities"],
+                &["tools", "tool_choice", "function_calling"],
+            )
+        }),
+        images: flag_at(
+            m,
+            &[
+                "/capabilities/vision",
+                "/supports_vision",
+                "/capabilities/images",
+            ],
+        )
+        .or_else(|| {
+            listed(
+                m,
+                &[
+                    "/architecture/input_modalities",
+                    "/modalities/input",
+                    "/input_modalities",
+                ],
+                &["image"],
+            )
+        }),
+        reasoning: flag_at(
+            m,
+            &[
+                "/capabilities/reasoning",
+                "/supports_reasoning",
+                "/capabilities/thinking",
+            ],
+        )
+        .or_else(|| {
+            listed(
+                m,
+                &["/supported_parameters"],
+                &["reasoning", "include_reasoning", "reasoning_effort"],
+            )
+        }),
+    }
 }
 
 /// What `GET {base}/balance` reports.
@@ -868,7 +1133,7 @@ async fn key_for(app: &AppHandle, p: &Provider) -> Result<Option<String>, String
         )
     {
         return Err(format!(
-            "Add your {} key in Settings \u{2192} AI models.",
+            "Add your {} key in Settings \u{2192} AI providers.",
             p.name
         ));
     }
@@ -963,9 +1228,9 @@ pub async fn provider_key_is_set(app: AppHandle, id: String) -> bool {
         .unwrap_or(false)
 }
 
-/// The model ids a provider lists at `GET {base}/models`.
+/// The models a provider lists at `GET {base}/models`, with what the list says about each.
 #[tauri::command]
-pub async fn provider_models(app: AppHandle, id: String) -> Result<Vec<String>, AppError> {
+pub async fn provider_models(app: AppHandle, id: String) -> Result<Vec<ModelListing>, AppError> {
     let p = find(&app, &id)?;
     let key = key_for(&app, &p).await?;
     models_call(&ReqwestHttp, &p, key.as_deref())
@@ -1039,6 +1304,7 @@ mod tests {
             sends_images: true,
             api: "auto".into(),
             reasoning: "default".into(),
+            models: vec![],
         }
     }
 
@@ -1091,7 +1357,145 @@ mod tests {
             sends_images: false,
             api: "auto".into(),
             reasoning: "default".into(),
+            models: None,
         }
+    }
+
+    fn chosen(id: &str) -> ProviderModel {
+        ProviderModel {
+            id: id.into(),
+            reported: ModelInfo::default(),
+            own: ModelInfo::default(),
+            api: "auto".into(),
+            effort: "default".into(),
+        }
+    }
+
+    #[test]
+    fn a_one_model_entry_becomes_a_provider_with_that_model_switched_on() {
+        let mut old = prov("https://a.example/v1");
+        old.sends_images = false;
+        old.api = "responses".into();
+        old.reasoning = "low".into();
+        let p = current_shape(old);
+        assert_eq!(p.models.len(), 1);
+        assert_eq!(p.models[0].id, "m");
+        assert_eq!(p.models[0].own.images, Some(false));
+        assert_eq!(
+            (p.models[0].api.as_str(), p.models[0].effort.as_str()),
+            ("responses", "low")
+        );
+        // A saved model list is kept as it is; invalid models in it are dropped.
+        let mut newer = prov("https://a.example/v1");
+        let mut bad = chosen("x");
+        bad.api = "nope".into();
+        newer.models = vec![chosen("a"), bad, chosen("b")];
+        let ids: Vec<String> = current_shape(newer)
+            .models
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(ids, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn a_save_replaces_the_models_only_when_it_sends_them_and_refuses_bad_ones() {
+        let mut list = vec![];
+        let mut first = input(None, "https://a.example/v1");
+        first.models = Some(vec![chosen("a"), chosen("b")]);
+        let (p, _) = apply_save(&mut list, first, || Ok("0123456789abcdef".into())).unwrap();
+        assert_eq!(p.models.len(), 2);
+        let (p, _) = apply_save(
+            &mut list,
+            input(Some("0123456789abcdef"), "https://a.example/v1"),
+            || unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(p.models.len(), 2, "a save without models keeps them");
+        for bad in [
+            vec![chosen("a"), chosen("a")],
+            vec![ProviderModel {
+                effort: "max".into(),
+                ..chosen("a")
+            }],
+            vec![ProviderModel {
+                own: ModelInfo {
+                    context_window: Some(0),
+                    ..ModelInfo::default()
+                },
+                ..chosen("a")
+            }],
+            vec![chosen("")],
+            (0..=MAX_CHOSEN_MODELS)
+                .map(|i| chosen(&format!("m{i}")))
+                .collect(),
+        ] {
+            let mut i = input(Some("0123456789abcdef"), "https://a.example/v1");
+            i.models = Some(bad);
+            assert!(apply_save(&mut list, i, || unreachable!()).is_err());
+        }
+    }
+
+    #[test]
+    fn model_lists_report_what_each_gateway_says() {
+        let t = mock(
+            200,
+            json!({ "data": [
+                // OpenRouter
+                { "id": "or/m", "name": "OR M", "context_length": 200000,
+                  "top_provider": { "max_completion_tokens": 8192 },
+                  "architecture": { "input_modalities": ["text", "image"] },
+                  "supported_parameters": ["tools", "reasoning"] },
+                // Groq
+                { "id": "groq-m", "context_window": 131072, "max_completion_tokens": 32768 },
+                // Mistral
+                { "id": "mistral-m", "max_context_length": 32000,
+                  "capabilities": { "function_calling": true, "vision": false } },
+                // Plain OpenAI: nothing beyond the id
+                { "id": "gpt-x", "owned_by": "openai" },
+                // Out of range or the wrong type: unknown, never trusted
+                { "id": "odd", "context_length": -5, "max_output_tokens": "lots", "supports_vision": "yes" }
+            ] }),
+        );
+        let list = block_on(models_call(&t, &prov("https://a.example/v1"), None)).unwrap();
+        let by = |id: &str| list.iter().find(|m| m.id == id).unwrap().clone();
+        let or = by("or/m");
+        assert_eq!(or.name.as_deref(), Some("OR M"));
+        assert_eq!(
+            or.info,
+            ModelInfo {
+                context_window: Some(200000),
+                max_output: Some(8192),
+                tools: Some(true),
+                images: Some(true),
+                reasoning: Some(true)
+            }
+        );
+        assert_eq!(
+            (
+                by("groq-m").info.context_window,
+                by("groq-m").info.max_output
+            ),
+            (Some(131072), Some(32768))
+        );
+        let mi = by("mistral-m").info;
+        assert_eq!(
+            (mi.context_window, mi.tools, mi.images),
+            (Some(32000), Some(true), Some(false))
+        );
+        assert_eq!(by("gpt-x").info, ModelInfo::default());
+        assert_eq!(by("odd").info, ModelInfo::default());
+        // OpenRouter lists parameters without "tools": that is a known no, not unknown.
+        let t = mock(
+            200,
+            json!({ "data": [{ "id": "n", "supported_parameters": ["temperature"] }] }),
+        );
+        assert_eq!(
+            block_on(models_call(&t, &prov("https://a.example/v1"), None)).unwrap()[0]
+                .info
+                .tools,
+            Some(false)
+        );
     }
 
     #[test]
@@ -1161,15 +1565,107 @@ mod tests {
 lines"
             .into();
         write_store(&path, &[good.clone(), http_remote, bad_id, bad_name]).unwrap();
-        assert_eq!(read_store(&path), vec![good.clone()]);
+        // Read back in the current shape: its one model switched on.
+        let upgraded = current_shape(good.clone());
+        assert_eq!(read_store(&path), vec![upgraded.clone()]);
         // A malformed entry (a missing field) is dropped on its own; the others stay.
         let mixed = format!(
             "[{}, {{\"id\": \"cccccccccccccccc\", \"kind\": \"openai-compatible\"}}]",
             serde_json::to_string(&good).unwrap()
         );
         std::fs::write(&path, mixed).unwrap();
+        assert_eq!(read_store(&path), vec![upgraded]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_largest_list_the_limits_allow_saves_and_reads_back() {
+        let dir =
+            std::env::temp_dir().join(format!("editmamei-providers-big-{}", std::process::id()));
+        let path = dir.join(STORE_FILE);
+        let full = ModelInfo {
+            context_window: Some(MAX_TOKENS_SETTING),
+            max_output: Some(MAX_TOKENS_SETTING),
+            tools: Some(true),
+            images: Some(false),
+            reasoning: Some(true),
+        };
+        let list: Vec<Provider> = (0..MAX_PROVIDERS)
+            .map(|i| {
+                let mut p = prov("https://api.openai.com/v1");
+                p.id = format!("{i:016x}");
+                p.name = "n".repeat(MAX_NAME);
+                p.model = "\u{4e00}".repeat(MAX_MODEL);
+                p.models = (0..MAX_CHOSEN_MODELS)
+                    .map(|j| ProviderModel {
+                        id: format!("{j:03}{}", "\u{4e00}".repeat(MAX_MODEL - 3)),
+                        reported: full.clone(),
+                        own: full.clone(),
+                        api: "responses".into(),
+                        effort: "xhigh".into(),
+                    })
+                    .collect();
+                p
+            })
+            .collect();
+        write_store(&path, &list).unwrap();
+        assert_eq!(read_store(&path), list);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_list_too_large_to_read_back_is_not_written() {
+        let dir =
+            std::env::temp_dir().join(format!("editmamei-providers-huge-{}", std::process::id()));
+        let path = dir.join(STORE_FILE);
+        let small = vec![prov("https://api.openai.com/v1")];
+        write_store(&path, &small).unwrap();
+        let mut huge = prov("https://api.openai.com/v1");
+        huge.name = "x".repeat(MAX_STORE_BYTES as usize + 1);
+        assert!(write_store(&path, &[huge]).is_err());
+        assert_eq!(read_store(&path), vec![current_shape(small[0].clone())]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bad_or_repeated_model_in_the_file_is_dropped_on_its_own() {
+        let dir =
+            std::env::temp_dir().join(format!("editmamei-providers-models-{}", std::process::id()));
+        let path = dir.join(STORE_FILE);
+        let mut good = prov("https://api.openai.com/v1");
+        good.models = vec![ProviderModel {
+            id: "a".into(),
+            reported: ModelInfo::default(),
+            own: ModelInfo::default(),
+            api: "auto".into(),
+            effort: "default".into(),
+        }];
+        let mut v = serde_json::to_value(&good).unwrap();
+        let models = v["models"].as_array_mut().unwrap();
+        models.push(serde_json::json!({"id": "b", "reported": {"context_window": -1}, "own": {}, "api": "auto", "effort": "default"}));
+        models.push(serde_json::json!({"id": "c", "reported": {"tools": "yes"}, "own": {}, "api": "auto", "effort": "default"}));
+        models.push(
+            serde_json::json!({"reported": {}, "own": {}, "api": "auto", "effort": "default"}),
+        );
+        models.push(models[0].clone());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, serde_json::to_string(&vec![v]).unwrap()).unwrap();
         assert_eq!(read_store(&path), vec![good]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn model_lists_trim_ids_and_skip_hidden_characters() {
+        let l = listing(&serde_json::json!({"id": "  gpt-x  "})).unwrap();
+        assert_eq!(l.id, "gpt-x");
+        assert!(listing(&serde_json::json!({"id": "gpt\u{202E}x"})).is_none());
+        assert!(listing(&serde_json::json!({"id": "a\u{200B}b"})).is_none());
+        assert_eq!(
+            listing(&serde_json::json!({"id": "m", "name": "m\u{202E}x"}))
+                .unwrap()
+                .name,
+            None
+        );
     }
 
     #[test]
@@ -1442,7 +1938,11 @@ lines"
             200,
             json!({ "data": [{ "id": "b", "secret": "x" }, { "id": "a" }, { "id": "b" }, { "nope": 1 }, { "id": "" }] }),
         );
-        let ids = block_on(models_call(&t, &prov("https://a.example/v1"), None)).unwrap();
+        let ids: Vec<String> = block_on(models_call(&t, &prov("https://a.example/v1"), None))
+            .unwrap()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
         assert_eq!(ids, vec!["a", "b"]);
         assert_eq!(
             t.seen.lock().unwrap()[0],

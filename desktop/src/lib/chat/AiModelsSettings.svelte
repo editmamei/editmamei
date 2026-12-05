@@ -1,17 +1,18 @@
 <script lang="ts">
   import { errorText } from '../errors';
-  // Settings > AI models: where the chat's model comes from. Editmamei provides none. Models are added one at a time;
-  // each configured model is a card, and "Chat uses" picks which one the chat talks to.
+  // Settings > AI providers: where the chat's models come from. Editmamei provides none. Each provider is a card with
+  // one key; the models ticked under it are the choices in the chat's model menu.
   import { onMount, tick } from 'svelte';
   import { chat } from './chat.svelte';
   import { aiSettings, saveAiSettings } from './settings.svelte';
-  import { anthropicKeyClear, anthropicKeySet } from './anthropic';
-  import AnthropicModelPicker from './AnthropicModelPicker.svelte';
-  import { keychainName } from '../guidance';
+  import { ANTHROPIC_MODEL_SUGGESTIONS, anthropicKeyClear, anthropicKeySet, anthropicModels } from './anthropic';
+  import { RECOMMENDED_MODEL, keychainName } from '../guidance';
   import ProviderEditor from './ProviderEditor.svelte';
-  import { PROVIDER_PRESETS, balanceLabel, isEditmameiAiBase, providerRemove, type ApiChoice, type ReasoningSetting } from './openai';
+  import ModelChecklist from './ModelChecklist.svelte';
+  import { PROVIDER_PRESETS, balanceLabel, isEditmameiAiBase, providerRemove, type ModelListing, type ProviderModel } from './openai';
+  import { ollamaShow } from './ollama';
   import { openAiPrivacyPage } from '../telemetry';
-  import type { ModelEntry } from './models';
+  import { newProviderModel, type ModelEntry } from './models';
 
   type Mode = 'idle' | 'pick' | 'ollama' | 'anthropic' | 'provider';
   let mode = $state<Mode>('idle');
@@ -34,15 +35,22 @@
   let keyError = $state('');
   let busy = $state(false);
 
+  // Anthropic form: the models ticked, kept until Save; the list comes from Anthropic once the key is saved.
+  let anthropicDraft = $state<string[]>([]);
+  let anthropicListings = $state<ModelListing[]>([]);
+  let listNote = $state('');
+
   // Ollama form: edits are kept here until Save, so Cancel leaves the saved setting alone.
   let urlDraft = $state('');
-  let modelDraft = $state('');
+  let ollamaDraft = $state<string[]>([]);
+  /** What Ollama says about each installed model, read when the form opens. */
+  let ollamaDetails = $state<Record<string, ModelListing['info']>>({});
   let ctxText = $state('');
   let remoteDraft = $state(false);
   let testing = $state(false);
 
   // Saved-provider form
-  let editing = $state<{ id?: string; name: string; base_url: string; model: string; sends_images: boolean; api?: ApiChoice; reasoning?: ReasoningSetting } | null>(null);
+  let editing = $state<{ id?: string; name: string; base_url: string; models: ProviderModel[] } | null>(null);
   let editorKey = $state(0);
   let removeError = $state('');
 
@@ -54,21 +62,70 @@
 
   function openOllama() {
     urlDraft = aiSettings.ollamaUrl;
-    modelDraft = aiSettings.ollamaModel;
+    ollamaDraft = [...aiSettings.ollamaChosen];
+    if (!aiSettings.ollamaAdded && !ollamaDraft.length) {
+      // Adding Ollama: the recommended model is ticked when it is installed, else the first one.
+      const first = chat.ollamaModels.find((m) => m.name === RECOMMENDED_MODEL) ?? chat.ollamaModels[0];
+      if (first) ollamaDraft = [first.name];
+    }
     ctxText = String(aiSettings.numCtx);
     remoteDraft = aiSettings.allowRemote;
     mode = 'ollama';
     reveal();
+    void readOllamaDetails();
   }
+
+  /** Reads what Ollama says about each installed model (tools, photos, thinking, context). A failure shows nothing. */
+  let detailsSeq = 0;
+  async function readOllamaDetails() {
+    const seq = ++detailsSeq;
+    const next: Record<string, ModelListing['info']> = {};
+    await Promise.all(
+      chat.ollamaModels.slice(0, 100).map(async (m) => {
+        try {
+          const d = await ollamaShow(aiSettings.ollamaUrl, m.name);
+          next[m.name] = {
+            tools: d.capabilities.includes('tools'),
+            images: d.capabilities.includes('vision'),
+            ...(d.capabilities.includes('thinking') ? { reasoning: true } : {}),
+            ...(d.context_length ? { context_window: d.context_length } : {})
+          };
+        } catch {
+          // nothing to show for this one
+        }
+      })
+    );
+    if (seq === detailsSeq) ollamaDetails = next;
+  }
+
+  const ollamaListings = $derived<ModelListing[]>(chat.ollamaModels.map((m) => ({ id: m.name, info: ollamaDetails[m.name] ?? {} })));
 
   function openAnthropic() {
     keyInput = '';
     replacing = false;
     keyNote = '';
     keyError = '';
+    anthropicDraft = [...aiSettings.anthropicChosen];
+    anthropicListings = ANTHROPIC_MODEL_SUGGESTIONS.map((id) => ({ id, info: {} }));
+    listNote = '';
     mode = 'anthropic';
     reveal();
+    if (chat.keySet) void findAnthropicModels();
   }
+
+  /** Anthropic's list of models for the saved key; on a failure the short built-in list stays. */
+  async function findAnthropicModels() {
+    listNote = 'Finding models...';
+    try {
+      const found = await anthropicModels();
+      if (found.length) anthropicListings = found;
+      listNote = `${found.length} model${found.length === 1 ? '' : 's'} found.`;
+    } catch (e) {
+      listNote = `${errorText(e)} You can still add a model by its name.`;
+    }
+  }
+
+  const tick1 = (list: string[], id: string, on: boolean) => (on ? (list.includes(id) ? list : [...list, id]) : list.filter((x) => x !== id));
 
   function openEditor(d: NonNullable<typeof editing>) {
     editing = d;
@@ -80,10 +137,13 @@
   function pickKind(id: (typeof KINDS)[number]['id']) {
     if (id === 'ollama') openOllama();
     else if (id === 'anthropic') openAnthropic();
-    else if (id === 'other') openEditor({ name: '', base_url: '', model: '', sends_images: true });
+    else if (id === 'other') openEditor({ name: '', base_url: '', models: [] });
     else {
       const p = PROVIDER_PRESETS.find((x) => x.id === id);
-      if (p) openEditor({ name: p.name, base_url: p.baseUrl, model: p.model ?? '', sends_images: p.sendsImages ?? true });
+      if (p) {
+        const models = p.model ? [newProviderModel(p.model, p.sendsImages === undefined ? {} : { images: p.sendsImages })] : [];
+        openEditor({ name: p.name, base_url: p.baseUrl, models });
+      }
     }
   }
 
@@ -92,7 +152,7 @@
     else if (e.kind === 'anthropic') openAnthropic();
     else {
       const p = chat.providers.find((x) => x.id === e.id);
-      if (p) openEditor({ id: p.id, name: p.name, base_url: p.base_url, model: p.model, sends_images: p.sends_images, api: p.api, reasoning: p.reasoning });
+      if (p) openEditor({ id: p.id, name: p.name, base_url: p.base_url, models: p.models });
     }
   }
 
@@ -101,11 +161,16 @@
     keyError = '';
     keyNote = '';
     try {
-      if (keyInput.trim()) await anthropicKeySet(keyInput);
+      const newKey = !!keyInput.trim();
+      if (newKey) await anthropicKeySet(keyInput);
       keyInput = ''; // the key is not kept in the page once it is stored
+      aiSettings.anthropicChosen = [...anthropicDraft];
+      if (!anthropicDraft.includes(aiSettings.anthropicModel) && anthropicDraft.length) aiSettings.anthropicModel = anthropicDraft[0];
       saveAiSettings();
       await chat.chooseIfNone('anthropic');
-      if (chat.keySet) mode = 'idle';
+      // A first key: stay open with Anthropic's own list, so more models can be ticked.
+      if (newKey && chat.keySet && anthropicListings.length <= ANTHROPIC_MODEL_SUGGESTIONS.length) void findAnthropicModels();
+      else if (chat.keySet) mode = 'idle';
     } catch (e) {
       keyError = errorText(e);
     }
@@ -132,7 +197,8 @@
     if (Number.isFinite(n) && n >= 2048 && n <= 262144) aiSettings.numCtx = Math.round(n);
     else ctxText = String(aiSettings.numCtx);
     aiSettings.ollamaUrl = urlDraft;
-    aiSettings.ollamaModel = modelDraft;
+    aiSettings.ollamaChosen = [...ollamaDraft];
+    if (!ollamaDraft.includes(aiSettings.ollamaModel) && ollamaDraft.length) aiSettings.ollamaModel = ollamaDraft[0];
     aiSettings.allowRemote = remoteDraft;
     aiSettings.ollamaAdded = true;
     saveAiSettings();
@@ -140,7 +206,8 @@
     await chat.chooseIfNone('ollama');
     saveAiSettings();
     testing = false;
-    if (!chat.ollamaError) mode = 'idle';
+    if (!chat.ollamaError && ollamaDraft.length) mode = 'idle';
+    else if (!chat.ollamaError) void readOllamaDetails();
   }
 
   async function removeModel(e: ModelEntry) {
@@ -178,15 +245,15 @@
   const smallButton = 'rounded-lg border border-prompt-border bg-cream px-3 py-1 text-xs font-semibold hover:bg-sage';
 </script>
 
-<h2 class="text-xl font-bold tracking-tight">AI models</h2>
+<h2 class="text-xl font-bold tracking-tight">AI providers</h2>
 <p class="mt-1 text-sm text-brand-light">
-  The Chat screen uses a model you bring. Editmamei Desktop includes none and sends your conversation only to the one
-  you choose here.
+  The Chat screen uses a model you bring. Add a provider once, with its key, and tick the models you want in the chat's
+  model menu. Editmamei Desktop includes none and sends your conversation only to the model you choose.
 </p>
 
 <div class="mt-4" data-testid="ai-models">
   {#if !chat.ollamaLoaded}
-    <p class="text-sm text-brand-light" role="status">Looking for your AI models...</p>
+    <p class="text-sm text-brand-light" role="status">Looking for your AI providers...</p>
   {:else}
     {#if chat.entries.length}
       <div class="flex items-center gap-3">
@@ -199,7 +266,13 @@
           class="min-w-0 max-w-full rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm"
         >
           {#if !chat.choiceValid}<option value="" disabled>Choose a model</option>{/if}
-          {#each chat.entries as e (e.value)}<option value={e.value}>{e.label}</option>{/each}
+          {#each chat.entries as e (e.value)}
+            {#if e.models.length}
+              <optgroup label={e.name}>
+                {#each chat.choices.filter((c) => c.provider === e.value) as c (c.value)}<option value={c.value}>{c.model}</option>{/each}
+              </optgroup>
+            {/if}
+          {/each}
         </select>
       </div>
       <ul class="mt-3 space-y-3">
@@ -207,7 +280,9 @@
           <li class="flex flex-wrap items-center gap-3 rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="ai-model-card" data-kind={e.kind}>
             <div class="min-w-0 flex-1">
               <div class="text-sm font-semibold">{e.name}</div>
-              <div class="truncate text-xs text-brand-light">{e.model || 'No model chosen'}</div>
+              <div class="truncate text-xs text-brand-light" title={e.models.join(', ')}>
+                {e.models.length ? e.models.join(', ') : 'No models switched on'}
+              </div>
               <div class="mt-0.5 text-xs {e.ok ? 'font-semibold text-brand' : 'text-terracotta-ink'}" data-testid="ai-model-status">{e.status}</div>
               {#if e.id && chat.balances[e.id] !== undefined}
                 <div class="mt-0.5 text-xs text-brand-light" data-testid="ai-model-balance">{balanceLabel(chat.balances[e.id])}</div>
@@ -240,11 +315,11 @@
           class="flex w-full flex-col items-center justify-center rounded-xl border-2 border-dashed border-prompt-border text-brand hover:bg-sage {chat.entries.length ? 'px-6 py-6' : 'px-6 py-14'}"
         >
           <span class="text-4xl leading-none" aria-hidden="true">+</span>
-          <span class="mt-2 text-sm font-semibold">Add an AI model</span>
+          <span class="mt-2 text-sm font-semibold">Add an AI provider</span>
         </button>
       {:else if mode === 'pick'}
         <div class="rounded-xl border border-prompt-border bg-prompt px-5 py-4" data-testid="ai-add-model-list">
-          <div class="text-sm font-semibold">Choose where the model comes from</div>
+          <div class="text-sm font-semibold">Choose a provider</div>
           <div class="mt-3 grid gap-2 sm:grid-cols-2">
             {#each KINDS as k (k.id)}
               {@const added =
@@ -278,15 +353,6 @@
                 <input type="text" bind:value={urlDraft} spellcheck="false" data-testid="ai-ollama-url" class={field} />
               </label>
               <label class="text-xs font-semibold">
-                Model
-                <select bind:value={modelDraft} data-testid="ai-ollama-model" class={field}>
-                  {#if !modelDraft}<option value="">Choose a model</option>{/if}
-                  {#each chat.ollamaModels as m (m.name)}<option value={m.name}>{m.name}</option>{/each}
-                  {#if modelDraft && !chat.ollamaModels.some((m) => m.name === modelDraft)}<option value={modelDraft}>{modelDraft}</option>{/if}
-                  {#if !chat.ollamaModels.length && !modelDraft}<option value="" disabled>No models found</option>{/if}
-                </select>
-              </label>
-              <label class="text-xs font-semibold">
                 Memory for the conversation (context size)
                 <input type="number" min="2048" step="1024" bind:value={ctxText} data-testid="ai-ollama-ctx" aria-describedby="ctx-hint" class={field} />
                 <span id="ctx-hint" class="mt-1 block text-xs font-normal text-brand-light">
@@ -298,6 +364,15 @@
                 <input type="checkbox" bind:checked={remoteDraft} data-testid="ai-ollama-remote" />
                 Allow another computer
               </label>
+            </div>
+            <div class="mt-3 text-xs font-semibold">
+              Models
+              <ModelChecklist
+                testid="ai-ollama-models"
+                listings={ollamaListings}
+                chosen={ollamaDraft}
+                ontoggle={(id, on) => (ollamaDraft = tick1(ollamaDraft, id, on))}
+              />
             </div>
             {#if remoteDraft}
               <p class="mt-2 text-xs text-terracotta-ink">
@@ -346,13 +421,17 @@
                 {/if}
               </div>
               <div class="mt-3 text-xs font-semibold">
-                <div>Model</div>
-                <div class="mt-1 flex flex-wrap items-center gap-2">
-                  <AnthropicModelPicker
-                    testid="ai-anthropic-model"
-                    selectClass="w-full max-w-sm rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-sm font-normal"
-                  />
+                <div class="flex flex-wrap items-center gap-2">
+                  <span>Models</span>
+                  <button type="button" onclick={() => void findAnthropicModels()} disabled={busy || !chat.keySet} data-testid="ai-anthropic-find" class="rounded-lg border border-prompt-border bg-white px-3 py-1 text-xs font-semibold hover:bg-sage disabled:opacity-40">Find models</button>
+                  {#if listNote}<span class="font-normal text-brand-light" data-testid="ai-anthropic-list-note">{listNote}</span>{/if}
                 </div>
+                <ModelChecklist
+                  testid="ai-anthropic-models"
+                  listings={anthropicListings}
+                  chosen={anthropicDraft}
+                  ontoggle={(id, on) => (anthropicDraft = tick1(anthropicDraft, id, on))}
+                />
               </div>
               <div class="mt-3 flex flex-wrap items-center gap-3">
                 <button

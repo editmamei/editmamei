@@ -12,6 +12,7 @@ import {
   type Usage
 } from './types';
 import { newestDocIndex, sendable, textWithoutPdfText } from './documents';
+import type { ModelListing } from './openai';
 
 /** The model chosen when the user has not picked one. Any model id can be typed in Settings. */
 export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5';
@@ -147,3 +148,4 @@ export function tauriAnthropicIO(): AnthropicIO {
 export const anthropicKeySet = (key: string) => invoke<void>('anthropic_key_set', { key });
 export const anthropicKeyClear = () => invoke<void>('anthropic_key_clear');
 export const anthropicKeyIsSet = () => invoke<boolean>('anthropic_key_is_set');
+export const anthropicModels = () => invoke<ModelListing[]>('anthropic_models');

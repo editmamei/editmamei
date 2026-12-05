@@ -4,7 +4,6 @@
   import ToolCard from '../lib/chat/ToolCard.svelte';
   import ChatPanel from '../lib/chat/ChatPanel.svelte';
   import { chat } from '../lib/chat/chat.svelte';
-  import AnthropicModelPicker from '../lib/chat/AnthropicModelPicker.svelte';
   import CopyLine from '../lib/chat/CopyLine.svelte';
   import ChatHistory from '../lib/chat/ChatHistory.svelte';
   import { historyPrefs } from '../lib/chat/history.svelte';
@@ -198,15 +197,6 @@
     }
   }
 
-  async function pickProvider(value: string) {
-    await chat.choose(value);
-  }
-
-  async function pickModel(value: string) {
-    aiSettings.ollamaModel = value;
-    saveAiSettings();
-    await chat.refreshCapabilities();
-  }
 
   const examples = $derived(chatSuggestions(engine.editor));
   /** The Pro suggestion a Free user clicked: the upgrade card shows instead of sending anything. */
@@ -227,40 +217,24 @@
     <h1 class="text-xl font-bold tracking-tight">Chat</h1>
     <div class="ml-auto flex flex-wrap items-center gap-2 text-sm">
       <select
-        aria-label="Provider"
-        data-testid="chat-provider"
+        aria-label="Model"
+        data-testid="chat-model"
         value={chat.choiceValid ? chat.choice : ''}
-        disabled={chat.busy || !chat.entries.length}
-        onchange={(e) => void pickProvider(e.currentTarget.value)}
-        class="rounded-lg border border-prompt-border bg-white px-2 py-1.5"
+        disabled={chat.busy || !chat.choices.length}
+        onchange={(e) => void chat.choose(e.currentTarget.value)}
+        class="max-w-64 rounded-lg border border-prompt-border bg-white px-2 py-1.5"
       >
-        {#if !chat.choiceValid}<option value="" disabled>{chat.entries.length ? 'Choose a model' : 'No AI model'}</option>{/if}
-        {#each chat.entries as e (e.value)}<option value={e.value}>{e.name}</option>{/each}
+        {#if !chat.choiceValid}<option value="" disabled>{chat.choices.length ? 'Choose a model' : 'No AI model'}</option>{/if}
+        {#each chat.entries as e (e.value)}
+          {#if e.models.length}
+            <optgroup label={e.name}>
+              {#each chat.choices.filter((c) => c.provider === e.value) as c (c.value)}<option value={c.value}>{c.model}</option>{/each}
+            </optgroup>
+          {/if}
+        {/each}
       </select>
       {#if !chat.choiceValid}
-        <button type="button" onclick={() => openSettings('models')} data-testid="chat-add-model" class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage">Add an AI model</button>
-      {:else if aiSettings.provider === 'ollama'}
-        <select
-          aria-label="Model"
-          data-testid="chat-model"
-          value={aiSettings.ollamaModel}
-          disabled={chat.busy || !chat.ollamaModels.length}
-          onchange={(e) => void pickModel(e.currentTarget.value)}
-          class="max-w-52 rounded-lg border border-prompt-border bg-white px-2 py-1.5"
-        >
-          {#each chat.ollamaModels as m (m.name)}<option value={m.name}>{m.name}</option>{/each}
-          {#if !chat.ollamaModels.length}<option value="">No models</option>{/if}
-        </select>
-      {:else if aiSettings.provider === 'openai-compatible'}
-        <span class="max-w-52 truncate rounded-lg border border-prompt-border bg-white px-2 py-1.5" data-testid="chat-model" title="Change the model in Settings, AI models.">
-          {chat.saved?.model || 'No model chosen'}
-        </span>
-      {:else}
-        <AnthropicModelPicker
-          testid="chat-model"
-          disabled={chat.busy}
-          selectClass="max-w-52 rounded-lg border border-prompt-border bg-white px-2 py-1.5"
-        />
+        <button type="button" onclick={() => openSettings('models')} data-testid="chat-add-model" class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage">{chat.entries.length ? 'Switch on a model' : 'Add an AI provider'}</button>
       {/if}
       <div
         class="flex overflow-hidden rounded-lg border border-prompt-border text-xs font-semibold"

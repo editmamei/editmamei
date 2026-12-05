@@ -9,14 +9,20 @@ export interface AiSettings {
   provider: ProviderKind;
   /** The saved OpenAI-compatible provider the chat uses when `provider` is 'openai-compatible'. */
   providerId: string;
+  /** The model of that provider the chat uses; '' or one no longer switched on means its first. */
+  providerModel: string;
   ollamaUrl: string;
   ollamaModel: string;
   numCtx: number;
   /** Lets the Ollama address be a host other than this computer. */
   allowRemote: boolean;
-  /** Ollama has been added as a model in Settings > AI models (it is a card there, and a choice in the chat). */
+  /** Ollama has been added in Settings > AI providers (it is a card there, and a choice in the chat). */
   ollamaAdded: boolean;
+  /** The Ollama models switched on for the chat's picker. */
+  ollamaChosen: string[];
   anthropicModel: string;
+  /** The Anthropic models switched on for the chat's picker. */
+  anthropicChosen: string[];
   /**
    * 'all' (the default): every tool the chat is offered runs without asking. 'risky': calls that can discard work,
    * reach the web or name a file ask first. Tools the chat is never offered (scripts, actions, batches) stay out either way.
@@ -28,21 +34,31 @@ export interface AiSettings {
   exportDir: string;
 }
 
-export const DEFAULT_SETTINGS: AiSettings = {
+export const DEFAULT_SETTINGS: Readonly<AiSettings> = {
   provider: 'ollama',
   providerId: '',
+  providerModel: '',
   ollamaUrl: 'http://127.0.0.1:11434',
   ollamaModel: '',
   numCtx: 16384,
   allowRemote: false,
   ollamaAdded: false,
+  ollamaChosen: [],
   anthropicModel: DEFAULT_ANTHROPIC_MODEL,
+  anthropicChosen: [DEFAULT_ANTHROPIC_MODEL],
   approvals: 'all',
   editmameiAiLightTools: true,
   exportDir: ''
 };
 
 const KEY = 'editmamei.ai.settings.v1';
+
+/** A fresh copy of the defaults (the lists are not shared with DEFAULT_SETTINGS). */
+const defaults = (): AiSettings => ({
+  ...DEFAULT_SETTINGS,
+  ollamaChosen: [...DEFAULT_SETTINGS.ollamaChosen],
+  anthropicChosen: [...DEFAULT_SETTINGS.anthropicChosen]
+});
 
 /** An export folder the chat can be told: empty (Downloads), or a full path on one line. */
 export function isExportDir(v: string): boolean {
@@ -54,14 +70,28 @@ export function isExportDir(v: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(t) || t.startsWith('/');
 }
 
+const MAX_CHOSEN = 100;
+
+/** A stored list of model names: strings of a sane length, no repeats, at most MAX_CHOSEN; null when it is not a list. */
+function modelList(v: unknown): string[] | null {
+  if (!Array.isArray(v)) return null;
+  const out: string[] = [];
+  for (const x of v) {
+    if (typeof x !== 'string') continue;
+    const t = x.trim();
+    if (t && t.length < 200 && !out.includes(t)) out.push(t);
+  }
+  return out.slice(0, MAX_CHOSEN);
+}
+
 /** Reads stored settings, keeping only values of the right type. */
 export function parseSettings(raw: string | null): AiSettings {
-  const out = { ...DEFAULT_SETTINGS };
+  const out = defaults();
   if (!raw) return out;
   try {
     const v = JSON.parse(raw) as Record<string, unknown>;
     if (v.provider === 'ollama' || v.provider === 'anthropic' || v.provider === 'openai-compatible') out.provider = v.provider;
-    if (typeof v.providerId === 'string' && /^[0-9a-f]{16}$/.test(v.providerId)) out.providerId = v.providerId;
+    if (typeof v.providerId === 'string' && /^[0-9a-fA-F]{16}$/.test(v.providerId)) out.providerId = v.providerId;
     if (typeof v.ollamaUrl === 'string' && v.ollamaUrl.length < 300) out.ollamaUrl = v.ollamaUrl;
     if (typeof v.ollamaModel === 'string' && v.ollamaModel.length < 200) out.ollamaModel = v.ollamaModel;
     if (typeof v.numCtx === 'number' && v.numCtx >= 2048 && v.numCtx <= 262144) out.numCtx = Math.round(v.numCtx);
@@ -71,6 +101,10 @@ export function parseSettings(raw: string | null): AiSettings {
       typeof v.ollamaAdded === 'boolean' ? v.ollamaAdded : v.provider === 'ollama' || out.ollamaModel !== '';
     if (typeof v.anthropicModel === 'string' && v.anthropicModel.length < 200 && v.anthropicModel.trim())
       out.anthropicModel = v.anthropicModel.trim();
+    if (typeof v.providerModel === 'string' && v.providerModel.length < 200) out.providerModel = v.providerModel;
+    // Settings from before models were switched on one by one: the one model each had in use is switched on.
+    out.ollamaChosen = modelList(v.ollamaChosen) ?? (out.ollamaModel ? [out.ollamaModel] : []);
+    out.anthropicChosen = modelList(v.anthropicChosen) ?? [out.anthropicModel];
     if (v.approvals === 'all' || v.approvals === 'risky') out.approvals = v.approvals;
     if (typeof v.editmameiAiLightTools === 'boolean') out.editmameiAiLightTools = v.editmameiAiLightTools;
     if (typeof v.exportDir === 'string' && isExportDir(v.exportDir)) out.exportDir = v.exportDir.trim();
@@ -84,7 +118,7 @@ function load(): AiSettings {
   try {
     return parseSettings(localStorage.getItem(KEY));
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return defaults();
   }
 }
 

@@ -30,6 +30,7 @@
     "allow-anthropic-key-clear",
     "allow-anthropic-key-is-set",
     "allow-anthropic-chat",
+    "allow-anthropic-models",
     "allow-providers-list",
     "allow-provider-save",
     "allow-provider-remove",

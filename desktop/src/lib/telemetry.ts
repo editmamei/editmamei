@@ -165,14 +165,24 @@ export interface LaunchInput {
   approvals: 'all' | 'risky';
 }
 
+/** Rust counts at most this many models per kind; more than that tells nothing. */
+const LAUNCH_MODELS_PER_KIND = 50;
+
 /** The set-up snapshot sent once per launch: counts, kinds and booleans, plus the model names Rust vets. */
 export function launchInfo(i: LaunchInput): LaunchInfo {
-  const models: ModelRef[] = i.entries.map((e) => {
-    if (e.kind === 'ollama') return { kind: 'ollama', model: e.model };
-    if (e.kind === 'anthropic') return { kind: 'anthropic', model: e.model };
-    const p = i.providers.find((x) => x.id === e.id);
-    return { kind: p ? providerKindOfBase(p.base_url) : 'other', model: e.model };
-  });
+  // One per model switched on, at most as many per kind as Rust counts.
+  const perKind = new Map<string, number>();
+  const models: ModelRef[] = i.entries
+    .flatMap((e) => {
+      const p = e.kind === 'saved' ? i.providers.find((x) => x.id === e.id) : undefined;
+      const kind: ModelRef['kind'] = e.kind === 'saved' ? (p ? providerKindOfBase(p.base_url) : 'other') : e.kind;
+      return e.models.map((model) => ({ kind, model }));
+    })
+    .filter((m) => {
+      const n = (perKind.get(m.kind) ?? 0) + 1;
+      perKind.set(m.kind, n);
+      return n <= LAUNCH_MODELS_PER_KIND;
+    });
   const apps = (i.status?.clients ?? []).filter((c) => c.detected && isCurrentClient(c, i.launcher)).map((c) => c.id);
   return {
     engine: i.engine,

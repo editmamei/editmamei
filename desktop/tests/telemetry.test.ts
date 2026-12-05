@@ -186,10 +186,10 @@ describe('launch snapshot', () => {
     launcher: 'C:\\Apps\\editmamei-engine.exe',
     license: true,
     entries: [
-      { value: 'ollama', kind: 'ollama', name: 'Ollama', model: 'qwen3-vl:4b-instruct', label: '', status: '', ok: true },
-      { value: 'anthropic', kind: 'anthropic', name: 'Anthropic', model: 'claude-sonnet-5-5', label: '', status: '', ok: true },
-      { value: 'saved:a', kind: 'saved', id: 'a', name: 'Acme', model: 'acme-1', label: '', status: '', ok: true },
-      { value: 'saved:b', kind: 'saved', id: 'b', name: 'OpenAI', model: 'gpt-5', label: '', status: '', ok: true }
+      { value: 'ollama', kind: 'ollama', name: 'Ollama', models: ['qwen3-vl:4b-instruct'], status: '', ok: true },
+      { value: 'anthropic', kind: 'anthropic', name: 'Anthropic', models: ['claude-sonnet-5-5'], status: '', ok: true },
+      { value: 'saved:a', kind: 'saved', id: 'a', name: 'Acme', models: ['acme-1'], status: '', ok: true },
+      { value: 'saved:b', kind: 'saved', id: 'b', name: 'OpenAI', models: ['gpt-5', 'gpt-5-mini'], status: '', ok: true }
     ],
     providers: [
       { id: 'a', base_url: 'https://llm.corp.example/v1' },
@@ -205,11 +205,25 @@ describe('launch snapshot', () => {
       { kind: 'ollama', model: 'qwen3-vl:4b-instruct' },
       { kind: 'anthropic', model: 'claude-sonnet-5-5' },
       { kind: 'other', model: 'acme-1' },
-      { kind: 'openai', model: 'gpt-5' }
+      { kind: 'openai', model: 'gpt-5' },
+      { kind: 'openai', model: 'gpt-5-mini' }
     ]);
     expect(info.apps).toEqual(['claude_desktop']);
     expect(info).toMatchObject({ engine: 'ready', engine_ms: 3200, photoshop: true, gimp: false, license: true, approvals: 'risky' });
     expect(info.chat).toEqual({ kind: 'ollama', model: 'qwen3-vl:4b-instruct' });
+  });
+
+  it('sends at most 50 models of each kind', () => {
+    const many = Array.from({ length: 60 }, (_, i) => `m${i}`);
+    const info = launchInfo({
+      ...base,
+      entries: [
+        { value: 'ollama', kind: 'ollama', name: 'Ollama', models: many, status: '', ok: true },
+        { value: 'anthropic', kind: 'anthropic', name: 'Anthropic', models: ['claude-sonnet-5-5'], status: '', ok: true }
+      ]
+    });
+    expect(info.models.filter((m) => m.kind === 'ollama')).toHaveLength(50);
+    expect(info.models.filter((m) => m.kind === 'anthropic')).toHaveLength(1);
   });
 
   it('carries no address, path or provider name', () => {

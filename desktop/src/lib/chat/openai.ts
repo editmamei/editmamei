@@ -29,6 +29,33 @@ export interface SavedProvider {
   sends_images: boolean;
   api: ApiChoice;
   reasoning: ReasoningSetting;
+  /** The models switched on for the chat (Rust gives an older one-model entry its model here). */
+  models: ProviderModel[];
+}
+
+/** What is known about a model. Each fact is absent until the provider's list or the person says. */
+export interface ModelInfo {
+  context_window?: number;
+  max_output?: number;
+  tools?: boolean;
+  images?: boolean;
+  reasoning?: boolean;
+}
+
+/** A model switched on for a saved provider: what the list reported, what the person set (wins), and its API and effort. */
+export interface ProviderModel {
+  id: string;
+  reported: ModelInfo;
+  own: ModelInfo;
+  api: ApiChoice;
+  effort: ReasoningSetting;
+}
+
+/** One entry of a provider's model list, with what the list said about it. */
+export interface ModelListing {
+  id: string;
+  name?: string;
+  info: ModelInfo;
 }
 
 /** Which OpenAI API the chat uses. Automatic starts on Chat Completions and moves to Responses when asked to. */
@@ -503,6 +530,8 @@ export interface ProviderDraft {
   sends_images: boolean;
   api: ApiChoice;
   reasoning: ReasoningSetting;
+  /** When present, replaces the models switched on. */
+  models?: ProviderModel[];
 }
 
 export const providersList = () => invoke<SavedProvider[]>('providers_list');
@@ -511,7 +540,7 @@ export const providerRemove = (id: string) => invoke<void>('provider_remove', { 
 export const providerKeySet = (id: string, key: string) => invoke<void>('provider_key_set', { id, key });
 export const providerKeyClear = (id: string) => invoke<void>('provider_key_clear', { id });
 export const providerKeyIsSet = (id: string) => invoke<boolean>('provider_key_is_set', { id });
-export const providerModels = (id: string) => invoke<string[]>('provider_models', { id });
+export const providerModels = (id: string) => invoke<ModelListing[]>('provider_models', { id });
 
 export interface ProviderBalance {
   balance_usd: number;

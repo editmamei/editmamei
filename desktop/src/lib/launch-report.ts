@@ -28,7 +28,7 @@ export async function reportLaunch(outcome: 'ready' | 'error' | 'timed_out'): Pr
       license: license?.activated ?? false,
       entries: chat.entries,
       providers: chat.providers,
-      chat: chat.choiceValid ? chatTarget(aiSettings, chat.saved) : null,
+      chat: chat.choiceValid ? chatTarget(aiSettings, chat.savedTarget) : null,
       approvals: aiSettings.approvals
     })
   );

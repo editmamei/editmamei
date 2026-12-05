@@ -26,6 +26,7 @@ const APP_COMMANDS: &[&str] = &[
     "anthropic_key_clear",
     "anthropic_key_is_set",
     "anthropic_chat",
+    "anthropic_models",
     "providers_list",
     "provider_save",
     "provider_remove",

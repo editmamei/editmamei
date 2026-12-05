@@ -56,7 +56,7 @@ describe('gettingStarted', () => {
   it('is all done when everything is set up', () => {
     const steps = gettingStarted(base());
     expect(steps.map((s) => s.state)).toEqual(['done', 'done', 'done', 'done']);
-    expect(steps.map((s) => s.action.label)).toEqual(['Restart engine', 'Check again', 'Go to AI apps', 'Go to AI models']);
+    expect(steps.map((s) => s.action.label)).toEqual(['Restart engine', 'Check again', 'Go to AI apps', 'Go to AI providers']);
   });
   it('shows the engine problem in plain words and waits on the editor', () => {
     const steps = gettingStarted(base({ engine: { status: 'error', error: 'The engine process exited.' }, ping: null }));

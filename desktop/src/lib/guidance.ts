@@ -102,7 +102,7 @@ export function gettingStarted(i: StartInput): Step[] {
     }
   }
 
-  const chat: Step = { id: 'chat', title: 'Chat model ready', state: 'todo', detail: '', action: { id: 'models', label: 'Go to AI models' } };
+  const chat: Step = { id: 'chat', title: 'Chat model ready', state: 'todo', detail: '', action: { id: 'models', label: 'Go to AI providers' } };
   if (i.chat.provider === 'ollama' && !i.chat.loaded) {
     chat.state = 'checking';
     chat.detail = 'Looking for Ollama...';
@@ -183,7 +183,7 @@ export const THINKING_MODEL_HINT = `This model thinks before it answers, which i
 /** The error for a reply that stopped at the model's limit. A thinking model also gets the alternative named. */
 export function lengthStopSentence(thinkingModel: boolean): string {
   const base =
-    'The model ran out of room before it answered (its hidden thinking can use a lot of it). Start a new chat, or raise the context size in Settings → AI models.';
+    'The model ran out of room before it answered (its hidden thinking can use a lot of it). Start a new chat, or raise the context size in Settings → AI providers (Ollama).';
   return thinkingModel ? `${base} A model without thinking, such as ${RECOMMENDED_MODEL}, answers faster.` : base;
 }
 

@@ -7,13 +7,13 @@ import type { Usage } from './types';
 export const ANTHROPIC_CONTEXT = 200_000;
 
 /**
- * The model's context size when the app knows it: Anthropic's standard window, and the size the app sets for Ollama.
- * Other providers do not say, so the meter shows only the count for them.
+ * The model's context size when the app knows it: Anthropic's standard window, the size the app sets for Ollama, and
+ * for a saved provider the size its model list reported or the person set. Without one the meter shows only the count.
  */
-export function contextWindow(provider: ProviderKind, numCtx: number): number | null {
+export function contextWindow(provider: ProviderKind, numCtx: number, known?: number): number | null {
   if (provider === 'anthropic') return ANTHROPIC_CONTEXT;
   if (provider === 'ollama') return numCtx;
-  return null;
+  return known && known > 0 ? known : null;
 }
 
 /** What the conversation fills after a request: the prompt the model read plus the reply it wrote. */

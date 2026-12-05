@@ -1,7 +1,6 @@
 // The chat's state: the conversation, the provider status and the turn runner. A finished conversation is saved on this computer (history.ts).
 import { errorText } from '../errors';
 import { engine } from '../engine.svelte';
-import { RECOMMENDED_MODEL } from '../guidance';
 import { sanitizeBlocks } from '../panel-host';
 import {
   anthropicKeyIsSet,
@@ -19,9 +18,22 @@ import {
   providerKeyIsSet,
   providersList,
   tauriOpenAIIO,
+  type ModelInfo,
+  type ProviderModel,
   type SavedProvider
 } from './openai';
-import { choiceValue, configuredModels, isConfigured, type ModelEntry } from './models';
+import {
+  choiceValue,
+  configuredModels,
+  effectiveInfo,
+  isConfigured,
+  modelChoices,
+  parseChoice,
+  pickModel,
+  resolveSavedModel,
+  type ModelChoice,
+  type ModelEntry
+} from './models';
 import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type TurnEnd } from './loop';
 import { HIDDEN_FOR_APP_PLANNING, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, planWithMindset, plannerOf } from './preplan';
@@ -123,6 +135,9 @@ class ChatStore {
     if (aiSettings.provider === 'ollama' && !this.ollamaError && aiSettings.ollamaModel && !this.supportsTools) {
       return `${aiSettings.ollamaModel} does not support tools, so it can talk but cannot work on your photos. Choose a model that lists tools.`;
     }
+    if (aiSettings.provider === 'openai-compatible' && this.savedModel && this.savedInfo.tools === false) {
+      return `${this.savedModel.id} is marked as not calling tools, so it can talk but cannot work on your photos. Choose another model, or change that in Settings → AI providers.`;
+    }
     return '';
   }
 
@@ -141,25 +156,19 @@ class ChatStore {
   /** The context meter's line and fill (0 to 1, or null when the model's size is not known); null before any count. */
   get contextMeter(): { text: string; share: number | null } | null {
     if (this.contextTokens === null || this.contextFrom !== this.modelKey) return null;
-    const window = contextWindow(aiSettings.provider, aiSettings.numCtx);
+    const window = contextWindow(aiSettings.provider, aiSettings.numCtx, this.savedInfo.context_window);
     return { text: meterText(this.contextTokens, window), share: meterShare(this.contextTokens, window) };
   }
 
   /** The provider and model the chat is set to, as one string. */
   private get modelKey(): string {
-    const model =
-      aiSettings.provider === 'anthropic'
-        ? aiSettings.anthropicModel
-        : aiSettings.provider === 'ollama'
-          ? `${aiSettings.ollamaModel}@${aiSettings.numCtx}`
-          : (this.saved?.model ?? '');
-    return `${this.choice}|${model}`;
+    return aiSettings.provider === 'ollama' ? `${this.choice}@${aiSettings.numCtx}` : this.choice;
   }
 
   /** Whether the chosen model can be shown photos the user attaches. */
   get canSeeImages(): boolean {
     if (aiSettings.provider === 'anthropic') return true;
-    if (aiSettings.provider === 'openai-compatible') return !!this.saved?.sends_images;
+    if (aiSettings.provider === 'openai-compatible') return this.savedInfo.images !== false;
     return this.vision;
   }
 
@@ -176,16 +185,29 @@ class ChatStore {
 
   /** Switches the chat to the user's Anthropic key. True when a key is saved, so the chat can send right away. */
   async useAnthropic(): Promise<boolean> {
-    aiSettings.provider = 'anthropic';
-    saveAiSettings();
-    this.toolsOverride = null;
-    await this.refresh();
+    await this.choose('anthropic');
     return this.keySet;
   }
 
   /** The saved provider the chat is set to, when it is set to one. */
   get saved(): SavedProvider | undefined {
     return this.providers.find((p) => p.id === aiSettings.providerId);
+  }
+
+  /** The model of that provider the chat uses: the one chosen, else the provider's first switched-on model. */
+  get savedModel(): ProviderModel | undefined {
+    return resolveSavedModel(this.saved?.models, aiSettings.providerModel);
+  }
+
+  /** What is known about that model (the person's settings over the provider's list). */
+  private get savedInfo(): ModelInfo {
+    return aiSettings.provider === 'openai-compatible' ? effectiveInfo(this.savedModel) : {};
+  }
+
+  /** The saved provider's address with the model the chat uses, for the usage counts. */
+  get savedTarget(): { base_url: string; model: string } | undefined {
+    const p = this.saved;
+    return p ? { base_url: p.base_url, model: this.savedModel?.id ?? '' } : undefined;
   }
 
   /** Whether the chat is set to Editmamei AI. */
@@ -217,38 +239,45 @@ class ChatStore {
     this.balances = next;
   }
 
-  /** Switches the chat to a saved provider. */
+  /** Switches the chat to a saved provider (its chosen model, else its first). */
   async useSaved(id: string): Promise<void> {
-    aiSettings.provider = 'openai-compatible';
-    aiSettings.providerId = id;
-    saveAiSettings();
-    this.toolsOverride = null;
-    await this.refresh();
+    await this.choose(`saved:${id}`);
   }
 
-  /** The value a provider picker holds for the current choice: `ollama`, `anthropic` or `saved:<id>`. */
+  /** The value the model picker holds for the current choice: `ollama:<model>`, `anthropic:<model>` or `saved:<id>:<model>`. */
   get choice(): string {
-    return choiceValue(aiSettings.provider, aiSettings.providerId);
+    const model =
+      aiSettings.provider === 'anthropic'
+        ? aiSettings.anthropicModel
+        : aiSettings.provider === 'ollama'
+          ? aiSettings.ollamaModel
+          : (this.savedModel?.id ?? aiSettings.providerModel);
+    return choiceValue(aiSettings.provider, aiSettings.providerId, model);
   }
 
   /** The models that are set up, in the order the cards and pickers list them. */
   get entries(): ModelEntry[] {
     return configuredModels({
       ollamaAdded: aiSettings.ollamaAdded,
-      ollamaModel: aiSettings.ollamaModel,
+      ollamaChosen: aiSettings.ollamaChosen,
       ollamaLoaded: this.ollamaLoaded,
       ollamaError: this.ollamaError,
       ollamaModelCount: this.ollamaModels.length,
       keySet: this.keySet,
-      anthropicModel: aiSettings.anthropicModel,
+      anthropicChosen: aiSettings.anthropicChosen,
       providers: this.providers,
       providerKeys: this.providerKeys
     });
   }
 
-  /** Whether the chat's current choice is a model that is set up. */
+  /** Every model switched on, for the chat's picker. */
+  get choices(): ModelChoice[] {
+    return modelChoices(this.entries);
+  }
+
+  /** Whether the chat's current choice is a model that is switched on. */
   get choiceValid(): boolean {
-    return isConfigured(this.entries, this.choice);
+    return isConfigured(this.choices, this.choice);
   }
 
   /** After adding a model: the chat uses it when it had no valid choice (an existing choice is never changed). */
@@ -257,13 +286,34 @@ class ChatStore {
     if (!this.choiceValid) await this.choose(value);
   }
 
-  /** Applies a provider picker's value. */
+  /**
+   * Applies a picker's value: a model (`saved:<id>:<model>`), or a provider alone, which keeps its chosen model when
+   * that is still switched on and otherwise takes its first. Moving to another provider resets Focused/All.
+   */
   async choose(value: string): Promise<void> {
-    if (value.startsWith('saved:')) return this.useSaved(value.slice(6));
-    aiSettings.provider = value === 'anthropic' ? 'anthropic' : 'ollama';
+    const c = parseChoice(value);
+    if (!c) return;
+    const before = this.providerKey;
+    if (c.kind === 'saved') {
+      const models = this.providers.find((p) => p.id === c.id)?.models?.map((m) => m.id) ?? [];
+      aiSettings.provider = 'openai-compatible';
+      aiSettings.providerId = c.id!;
+      aiSettings.providerModel = pickModel(c.model, aiSettings.providerModel, models);
+    } else if (c.kind === 'anthropic') {
+      aiSettings.provider = 'anthropic';
+      aiSettings.anthropicModel = pickModel(c.model, aiSettings.anthropicModel, aiSettings.anthropicChosen);
+    } else {
+      aiSettings.provider = 'ollama';
+      aiSettings.ollamaModel = pickModel(c.model, aiSettings.ollamaModel, aiSettings.ollamaChosen);
+    }
     saveAiSettings();
-    this.toolsOverride = null;
+    if (this.providerKey !== before) this.toolsOverride = null;
     await this.refresh();
+  }
+
+  /** The provider card the chat is set to, without the model. */
+  private get providerKey(): string {
+    return aiSettings.provider === 'openai-compatible' ? `saved:${aiSettings.providerId}` : aiSettings.provider;
   }
 
   /** Editmamei AI always gets the focused set; every other provider starts focused (Anthropic: all) and can switch. */
@@ -275,24 +325,28 @@ class ChatStore {
   /** Why the chat cannot send yet, or '' when it can. */
   get blocker(): string {
     if (!this.choiceValid) {
-      return this.entries.length ? 'Choose an AI model in Settings → AI models.' : 'Add an AI model in Settings → AI models.';
+      if (!this.entries.length) return 'Add an AI provider in Settings → AI providers.';
+      return this.choices.length ? 'Choose a model.' : 'Switch on a model in Settings → AI providers.';
     }
     if (aiSettings.provider === 'anthropic') return this.keySet ? '' : 'Add your Anthropic API key in Settings.';
     if (aiSettings.provider === 'openai-compatible') {
       const p = this.saved;
       if (!p) {
         return this.providers.length
-          ? 'Choose a provider in Settings → AI models.'
-          : 'Add a provider in Settings → AI models.';
+          ? 'Choose a provider in Settings → AI providers.'
+          : 'Add a provider in Settings → AI providers.';
       }
-      if (!this.providerKeys[p.id] && !isLocalBase(p.base_url)) return `Add your ${p.name} key in Settings → AI models.`;
-      if (!p.model) return `Choose a ${p.name} model in Settings → AI models.`;
+      if (!this.providerKeys[p.id] && !isLocalBase(p.base_url)) return `Add your ${p.name} key in Settings → AI providers.`;
+      if (!this.savedModel) return `Switch on a ${p.name} model in Settings → AI providers.`;
       return '';
     }
     if (this.ollamaError) return this.ollamaError;
     if (!this.ollamaLoaded) return 'Looking for Ollama...';
     if (!this.ollamaModels.length) return 'Ollama has no models yet. Pull one, then refresh.';
     if (!aiSettings.ollamaModel) return 'Choose a model.';
+    if (!this.ollamaModels.some((m) => m.name === aiSettings.ollamaModel)) {
+      return `${aiSettings.ollamaModel} is not in Ollama any more. Pull it again, or choose another model.`;
+    }
     return '';
   }
 
@@ -347,8 +401,9 @@ class ChatStore {
     this.ollamaModels = models;
     this.ollamaError = error;
     if (!error && !models.some((m) => m.name === aiSettings.ollamaModel)) {
-      // No choice yet, or the chosen model is gone: the recommended model when it is installed, else the first one.
-      aiSettings.ollamaModel = models.find((m) => m.name === RECOMMENDED_MODEL)?.name ?? models[0]?.name ?? '';
+      // No choice yet, or the chosen model is gone: the first switched-on model Ollama has, when there is one.
+      const installed = aiSettings.ollamaChosen.filter((c) => models.some((m) => m.name === c));
+      if (installed.length) aiSettings.ollamaModel = installed[0];
     }
     this.ollamaLoaded = true;
     await this.refreshCapabilities();
@@ -361,10 +416,10 @@ class ChatStore {
     this.supportsTools = true;
     if (aiSettings.provider !== 'ollama' || !aiSettings.ollamaModel || this.ollamaError) return;
     try {
-      const caps = await ollamaShow(aiSettings.ollamaUrl, aiSettings.ollamaModel);
-      this.vision = caps.includes('vision');
-      this.thinking = caps.includes('thinking');
-      this.supportsTools = caps.includes('tools');
+      const { capabilities } = await ollamaShow(aiSettings.ollamaUrl, aiSettings.ollamaModel);
+      this.vision = capabilities.includes('vision');
+      this.thinking = capabilities.includes('thinking');
+      this.supportsTools = capabilities.includes('tools');
     } catch {
       // an older Ollama without capabilities: assume a text model that can call tools
     }
@@ -373,15 +428,17 @@ class ChatStore {
   private provider(): Provider {
     if (aiSettings.provider === 'openai-compatible') {
       const p = this.saved;
-      if (!p) throw new Error('Add a provider in Settings → AI models.');
+      const m = this.savedModel;
+      if (!p || !m) throw new Error('Add a provider in Settings → AI providers.');
+      const images = this.canSeeImages;
       return openaiProvider(tauriOpenAIIO(), {
         providerId: p.id,
-        model: p.model,
-        sendsImages: p.sends_images,
+        model: m.id,
+        sendsImages: images,
         // PDFs as files only where they may be read: not a text-only model, Editmamei AI or a model on this computer.
-        sendsFiles: p.sends_images && !isEditmameiAiBase(p.base_url) && !isLocalBase(p.base_url),
+        sendsFiles: images && !isEditmameiAiBase(p.base_url) && !isLocalBase(p.base_url),
         // Editmamei AI is Chat Completions only, at its own effort.
-        ...(isEditmameiAiBase(p.base_url) ? {} : { api: p.api ?? 'auto', reasoning: p.reasoning ?? 'default' }),
+        ...(isEditmameiAiBase(p.base_url) ? {} : { api: m.api ?? 'auto', reasoning: m.effort ?? 'default' }),
         // Editmamei AI keeps the newest previews in place (cache-friendly, and the model keeps its "before").
         ...(isEditmameiAiBase(p.base_url) ? { maxImages: EDITMAMEI_AI_MAX_IMAGES } : {})
       });
@@ -420,7 +477,7 @@ class ChatStore {
     this.policy.decide(callId, name, answer);
   }
 
-  /** "Allow all from now on": tools stop asking (Settings > AI models can turn asking back on) and open questions are answered yes. */
+  /** "Allow all from now on": tools stop asking (Settings > AI providers can turn asking back on) and open questions are answered yes. */
   allowAllTools(): void {
     aiSettings.approvals = 'all';
     saveAiSettings();
@@ -492,7 +549,7 @@ class ChatStore {
 
   /** The provider and model the chat is set to, as the usage counts name them. */
   private target(): ModelRef | null {
-    return chatTarget(aiSettings, this.saved);
+    return chatTarget(aiSettings, this.savedTarget);
   }
 
   private async runLoop(): Promise<void> {
