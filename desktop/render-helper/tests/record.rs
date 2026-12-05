@@ -1,9 +1,9 @@
 //! The `record` op: a CSS-animated page is recorded as MP4 and as GIF and read back, and the file rules are checked: plain
 //! names only, created new, nothing left behind on failure or timeout. On Windows the MP4's pixels are read through a
-//! Media Foundation source reader; on macOS its structure is read (codec, size, frames, timing) and, when
+//! Media Foundation source reader, on Linux through GStreamer; on macOS its structure is read (codec, size, frames, timing) and, when
 //! EDITMAMEI_RENDER_VIDEO_DIR is set, a copy is kept to look at.
 
-#![cfg(any(windows, target_os = "macos"))]
+#![cfg(any(windows, target_os = "macos", target_os = "linux"))]
 
 mod common;
 
@@ -35,7 +35,7 @@ fn near(a: [u8; 3], b: [u8; 3], tolerance: u8) -> bool {
     a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= tolerance)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn records_an_mp4_the_right_way_up() {
     let _g = serial();
@@ -304,7 +304,7 @@ fn record_with(
     h.answer(id, Duration::from_secs(120))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn downscale_matches_a_box_averaged_reference() {
     let _g = serial();
@@ -444,7 +444,7 @@ fn downscale_must_leave_an_even_mp4_size_and_divide_the_capture() {
 }
 
 /// Pixels in row `y` of `nv12` whose red is between the page gray and the box blue.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn blended_pixels(v: &mf::Video, nv12: &[u8], y: usize) -> usize {
     (0..v.width as usize)
         .filter(|x| {
@@ -454,7 +454,7 @@ fn blended_pixels(v: &mf::Video, nv12: &[u8], y: usize) -> usize {
         .count()
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn subframes_blend_a_moving_box() {
     let _g = serial();
@@ -527,7 +527,7 @@ fn listing(dir: &std::path::Path) -> Vec<String> {
 }
 
 /// Keeps a copy of a recording in the folder the run names (CI uploads it with the report).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn keep(path: &std::path::Path, name: &str) {
     if let Ok(dir) = std::env::var("EDITMAMEI_RENDER_VIDEO_DIR") {
         let dir = PathBuf::from(dir);
@@ -598,4 +598,53 @@ fn records_an_mp4_on_the_mac() {
         ("avc1", 1080, 1920, 30)
     );
     keep(&dir.join("tall.mp4"), "mac-1080x1920.mp4");
+}
+
+/// The MP4's structure on Linux, as on the Mac: H.264, size, frames, exact timing, the index first, and no working file.
+#[cfg(target_os = "linux")]
+#[test]
+fn records_an_mp4_on_linux() {
+    let _g = serial();
+    let dir = temp_dir("linux-mp4");
+    let mut h = Helper::spawn_in(Some(&dir));
+    open_page(&mut h, 160, 96);
+    let r = record(&mut h, "clip.mp4", "mp4", 10, 1.0);
+    assert_eq!(r["ok"], json!(true), "record failed: {r}");
+    eprintln!("linux 160x96, 10 frames: {}", r["result"]);
+    let path = dir.join("clip.mp4");
+    let v = common::mp4::read(&path);
+    assert_eq!(v.codec, "avc1", "H.264");
+    assert_eq!((v.width, v.height, v.frames), (160, 96, 10));
+    assert!(
+        v.steps
+            .iter()
+            .all(|(_, d)| *d as u64 * 10 == v.timescale as u64),
+        "every frame lasts a tenth of a second: {:?} at {}",
+        v.steps,
+        v.timescale
+    );
+    assert!(
+        v.moov_first,
+        "the index comes first, so the file plays while it downloads"
+    );
+    assert_eq!(
+        listing(&dir),
+        vec!["clip.mp4".to_string()],
+        "no working file left"
+    );
+    keep(&path, "linux-160x96.mp4");
+    assert_eq!(h.call(json!({"op": "close"}))["ok"], json!(true));
+
+    let dir = temp_dir("linux-mp4-tall");
+    let mut h = Helper::spawn_in(Some(&dir));
+    open_page(&mut h, 1080, 1920);
+    let r = record(&mut h, "tall.mp4", "mp4", 30, 1.0);
+    assert_eq!(r["ok"], json!(true), "record failed: {r}");
+    eprintln!("linux 1080x1920, 30 frames: {}", r["result"]);
+    let v = common::mp4::read(&dir.join("tall.mp4"));
+    assert_eq!(
+        (v.codec.as_str(), v.width, v.height, v.frames),
+        ("avc1", 1080, 1920, 30)
+    );
+    keep(&dir.join("tall.mp4"), "linux-1080x1920.mp4");
 }

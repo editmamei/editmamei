@@ -1,7 +1,7 @@
 //! The `join` op: parts recorded from the fixture page are joined without re-encoding, read back with Media
-//! Foundation, and the refusals leave nothing behind.
+//! Foundation (GStreamer on Linux), and the refusals leave nothing behind.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "linux"))]
 
 mod common;
 

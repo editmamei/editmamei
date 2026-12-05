@@ -3,6 +3,11 @@
 
 #[cfg(windows)]
 pub mod mf;
+// Linux reads MP4s with GStreamer, under the same name, so the MP4 tests are shared.
+#[cfg(target_os = "linux")]
+pub mod gst;
+#[cfg(target_os = "linux")]
+pub use gst as mf;
 pub mod mp4;
 
 use base64::Engine;

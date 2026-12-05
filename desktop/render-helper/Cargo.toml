@@ -19,9 +19,21 @@ zune-jpeg = "=0.5.15"
 gif = "=0.14.2"
 color_quant = "=2.0.0"
 
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+[target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
 wry = "=0.58.2"
 tao = "=0.38.0"
+
+# Linux: WebKitGTK (the system's webview, the same library the app's own window uses) and GStreamer for MP4, both
+# system libraries linked at run time. The H.264 encoder is the system's own; the helper ships none.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "=3.0.0", features = ["v2_40"] }
+gtk = "0.19"
+glib = "0.22"
+gio = "0.22"
+cairo-rs = { version = "0.22", features = ["png"] }
+gstreamer = "0.25"
+gstreamer-app = "0.25"
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.39.1"
@@ -43,6 +55,10 @@ objc2-av-foundation = { version = "0.3", features = ["objc2-core-media", "objc2-
 
 [dev-dependencies]
 png = "=0.18.1"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gstreamer = "0.25"
+gstreamer-app = "0.25"
 
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Media_MediaFoundation"] }

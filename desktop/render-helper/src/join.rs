@@ -2,7 +2,7 @@
 //! It needs no open page. Names follow the same rule as `record`'s `out` (plain names in the working directory), the
 //! output is created new, and a failed join deletes its partial file.
 
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 
 use crate::record::{valid_out_name, Format};
 use serde_json::Value;
@@ -64,7 +64,25 @@ pub fn run(req: Req, done: Done) {
     });
 }
 
-#[cfg(not(windows))]
+/// Joins on its own thread, like Windows. Shares the one-at-a-time guard with `record`.
+#[cfg(target_os = "linux")]
+pub fn run(req: Req, done: Done) {
+    use crate::record::{begin_exclusive, complete, discard_partial, end_exclusive};
+    if !begin_exclusive() {
+        return done(Err("a recording is already running".into()));
+    }
+    std::thread::spawn(move || {
+        let res = crate::join_linux::join(&req.parts, &req.out);
+        match &res {
+            Ok(_) => complete(),
+            Err(_) => discard_partial(),
+        }
+        end_exclusive();
+        done(res.map(|(frames, bytes)| serde_json::json!({"frames": frames, "bytes": bytes})));
+    });
+}
+
+#[cfg(target_os = "macos")]
 pub fn run(_req: Req, done: Done) {
     done(Err("join is not available on macOS yet".into()));
 }

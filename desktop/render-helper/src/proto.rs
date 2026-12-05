@@ -145,7 +145,7 @@ pub struct Open {
     pub window: String,
     /// Load the page only if it can be sealed off the network below its policy (see `sealed`); for pages that run scripts.
     /// Windows always seals, so only macOS reads it.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
     pub seal: bool,
 }
 
@@ -387,7 +387,7 @@ pub fn swap_origin(text: &str, from: &str, to: &str) -> String {
 
 /// `doc` with the policy also written into it as a `<meta http-equiv>` (right after the opening head tag), for a webview
 /// that might not apply the policy header of a custom-scheme response. The header stays; this is the second layer.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub fn inject_meta_csp(doc: &str, csp: &str) -> String {
     if csp.is_empty() {
         return doc.to_string();

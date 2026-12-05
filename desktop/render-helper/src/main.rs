@@ -1,43 +1,51 @@
 //! editmamei-render: renders one HTML page with the operating system's own webview (WebView2 on Windows, WKWebView on
-//! macOS) and answers JSON lines on stdin/stdout. It holds no application logic: the caller sends the page, the assets it
+//! macOS, WebKitGTK on Linux) and answers JSON lines on stdin/stdout. It holds no application logic: the caller sends the page, the assets it
 //! may load and the scripts to run, and asks for measurements and a PNG. The protocol is in README.md.
 //!
 //! One process renders one page. The page is served from memory on a custom origin; every other request is refused and
 //! recorded. A command that takes longer than its time limit is answered with an error and the process exits. The process
 //! also exits when stdin closes (the caller is gone).
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod join;
 mod proto;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod record;
 
+#[cfg(target_os = "linux")]
+mod encode_linux;
 #[cfg(target_os = "macos")]
 mod encode_mac;
 #[cfg(windows)]
 mod encode_win;
+#[cfg(target_os = "linux")]
+mod join_linux;
 #[cfg(windows)]
 mod join_win;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(windows)]
 mod win;
 
+#[cfg(target_os = "linux")]
+use linux as platform;
 #[cfg(target_os = "macos")]
 use mac as platform;
 #[cfg(windows)]
 use win as platform;
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn main() {
     eprintln!("editmamei-render: this platform has no system webview backend");
     std::process::exit(2);
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use app::main;
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod app {
     use super::platform;
     use super::proto::{self, Content};
@@ -91,7 +99,7 @@ mod app {
     }
 
     /// The profile folder this process made: deleted at exit, and swept up later if the process is killed.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub fn set_profile(dir: PathBuf) {
         *PROFILE.lock().unwrap() = Some(dir);
     }
@@ -103,6 +111,8 @@ mod app {
     fn cleanup_profile() {
         // Every way out of the process passes here: a recording that did not finish leaves no file.
         super::record::discard_partial();
+        #[cfg(target_os = "linux")]
+        super::linux::stop_xvfb();
         let Some(dir) = PROFILE.lock().unwrap().take() else {
             return;
         };
@@ -240,6 +250,8 @@ mod app {
     }
 
     pub fn main() {
+        #[cfg(target_os = "linux")]
+        super::linux::ensure_display();
         sweep_stale_profiles();
         let mut event_loop = EventLoopBuilder::<String>::with_user_event().build();
         platform::configure(&mut event_loop);
@@ -348,7 +360,7 @@ mod app {
                     super::record::run(s.clone(), r, Box::new(move |res| finish(&id, res)));
                 }
                 "join" => {
-                    if !cfg!(windows) {
+                    if cfg!(target_os = "macos") {
                         return reject(&id, "join is not available on macOS yet");
                     }
                     let j = match super::join::parse(&req) {
