@@ -14,6 +14,7 @@ import {
   desktopPlatformKey,
   installDesktop,
   installedDesktopVersion,
+  LINUX_PACKAGE_NAME,
 } from '@editmamei/desktop/installer.ts';
 import {
   desktopAppPath,
@@ -95,6 +96,12 @@ describe('where Desktop lives on macOS and Linux', () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe('the Linux package name', () => {
+  it('is the name dpkg and rpm record for both builds (read from the 0.11.17 .deb control and .rpm header)', () => {
+    expect(LINUX_PACKAGE_NAME).toBe('editmamei-desktop');
   });
 });
 

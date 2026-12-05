@@ -53,6 +53,9 @@ export { DESKTOP_FEED_URL, desktopPlatformKey, resolveDesktopFeedUrl };
 /** Where the builds and the other install options are listed. */
 export const DESKTOP_DOWNLOADS_PAGE = 'https://downloads.editmamei.com/desktop';
 
+/** The package name of both Linux builds, as dpkg and rpm record it. */
+export const LINUX_PACKAGE_NAME = 'editmamei-desktop';
+
 /** Same key as `plugins.updater.pubkey` in desktop/src-tauri/tauri.conf.json. */
 export const DESKTOP_UPDATER_PUBKEY =
   'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEzNzg5NTQ1OTRBNDZFQzkKUldUSmJxU1VSWlY0RXpjdXJaZEZwODNBUjZJeExJK25GMytVZURVcFk2dTJYRnBLZUxqYlNGakEK';
@@ -163,9 +166,10 @@ export async function installedDesktopVersion(
     }
     return null;
   }
+  // Both packages are named editmamei-desktop (the .rpm's file name is capitalised, its package name is not).
   const text = platformKey.endsWith('-deb')
-    ? await runCapture('/usr/bin/dpkg-query', ['-W', '-f', '${Version}', 'editmamei-desktop'])
-    : await runCapture('/usr/bin/rpm', ['-q', '--qf', '%{VERSION}', 'Editmamei-Desktop']);
+    ? await runCapture('/usr/bin/dpkg-query', ['-W', '-f', '${Version}', LINUX_PACKAGE_NAME])
+    : await runCapture('/usr/bin/rpm', ['-q', '--qf', '%{VERSION}', LINUX_PACKAGE_NAME]);
   const m = text === null ? null : /^(\d+\.\d+\.\d+)/.exec(text.trim());
   return m ? m[1]! : null;
 }
