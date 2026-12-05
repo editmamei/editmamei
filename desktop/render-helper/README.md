@@ -8,6 +8,11 @@ page may load, and the scripts to run, and asks for measurements, a PNG, or a re
   background; the device scale is forced to 1 whatever the display's scaling is, and the capture's scale is set by the
   viewport.
 - **macOS**: WKWebView (through `wry`). Output comes from `takeSnapshot` with the web view's background switched off.
+- **Linux**: WebKitGTK 4.1 (through `wry`), in a GTK offscreen window. Output comes from `webkit_web_view_get_snapshot`
+  with a transparent background; the device scale is forced to 1 and the capture's scale is set with page zoom. Rendering
+  is software only. With no display (`DISPLAY` and `WAYLAND_DISPLAY` unset) the helper starts its own `Xvfb`, if
+  installed, and the X server goes away with the helper. The web process runs in WebKit's bubblewrap sandbox; where that
+  cannot start (an unprivileged container), `open` fails and says so.
 - One process renders one page. Start a new process for each page.
 
 Environment: Desktop starts its own engine with `EDITMAMEI_RENDER_HELPER` set to the absolute path of this program. Nothing
@@ -34,20 +39,22 @@ diagnostics only and carries no page content.
   default 1); width x scale by height x scale may not pass 268 million pixels.
 - `document`: the HTML text (at most 8 MiB). It is served at `<origin>/` with the policy in `csp` as a response header.
 - `origin`: `http://host[:port]` or `https://host[:port]`. The document, the policy and the scripts are written with this
-  origin. On Windows the page really runs there. On macOS a web view cannot take over http, so the page runs at a custom
+  origin. On Windows the page really runs there. On macOS and Linux a web view cannot take over http, so the page runs at a custom
   scheme and the helper replaces `origin` with the real one in the document, the policy and every script it is sent, and
   replaces it back in every value it returns. The caller never sees the difference.
 - `csp`: the Content-Security-Policy for the document (at most 4096 bytes, no line breaks). The page's own scripts are
-  expected to be forbidden by it; scripts the caller sends with `evaluate` are not subject to it. On macOS the policy is
-  also written into the document as a `<meta>`.
+  expected to be forbidden by it; scripts the caller sends with `evaluate` are not subject to it. On macOS and Linux the
+  policy is also written into the document as a `<meta>`.
 - `assets`: files the page may load, by URL path exactly as the page requests it (so a percent-encoded name stays
   encoded). `data` is base64; `type` is optional (otherwise sniffed from the bytes, then the extension). At most 512
   assets, 64 MiB each, 256 MiB together. A path may use letters, digits and `/ - . _ ~ %`; no `..`, `//`, query or fragment.
 - `window`: `default`, `hidden`, `offscreen` or `visible` (visible is for debugging). The window is never shown on a
-  display by default: Windows keeps it hidden; macOS parks it off screen (a web view paints only inside a window).
+  display by default: Windows keeps it hidden; macOS parks it off screen (a web view paints only inside a window); Linux
+  uses a GTK offscreen window.
 
-Answer: `{"loaded": true, "backend": "webview2" | "wkwebview", "buildMs": n, "totalMs": n, "profile": path | null}` once the
-page has loaded. `profile` is the helper's own temporary user-data folder (Windows), deleted when the helper exits.
+Answer: `{"loaded": true, "backend": "webview2" | "wkwebview" | "webkitgtk", "buildMs": n, "totalMs": n, "profile": path | null}` once the
+page has loaded. `profile` is the helper's own temporary folder (Windows: the browser's user data; Linux: the compiled content filter),
+deleted when the helper exits.
 
 ### `evaluate`
 
@@ -60,7 +67,7 @@ JavaScript expression and may be a promise (it is awaited). `value` is the JSON-
 `{"id":3,"op":"capture"}` answers `{"png": "<base64>", "width": n, "height": n}`: the page on a transparent background,
 `width x scale` by `height x scale` pixels. It can be called more than once.
 
-### `record` (Windows only)
+### `record` (Windows, macOS, Linux)
 
 ```json
 {"id":7,"op":"record","out":"video.mp4","format":"mp4","fps":30,"from":0,"to":12,
@@ -74,8 +81,10 @@ Steps the open page through the times `from..to` and writes the frames as a vide
   `f` is at `f/fps` seconds.
 - `seek`: a JavaScript expression, awaited like `evaluate`. Every `__T__` in it is replaced by the frame's time in seconds
   before each frame (at most 64 KiB).
-- `format`: `mp4` (H.264 through Media Foundation, hardware where the machine has it; width and height must be even; bitrate
-  about width x height x fps x 0.2 bits a second) or `gif` (256 colors chosen for each frame, delay `round(100/fps)`
+- `format`: `mp4` (H.264: Media Foundation on Windows, hardware where the machine has it; AVFoundation on macOS; on Linux
+  GStreamer with the system's own encoder, the first of `x264enc`, `openh264enc`, `vah264enc`, `vaapih264enc` that starts,
+  and an error naming the package to install when there is none; width and height must be even; bitrate about width x
+  height x fps x 0.2 bits a second) or `gif` (256 colors chosen for each frame, delay `round(100/fps)`
   centiseconds, loops forever).
 - `quality`: JPEG quality of the capture, 1..100 (default 92). Frames are captured with `Page.captureScreenshot`, decoded in
   the helper and passed to the encoder on its own thread; a frame whose size differs from the first frame's is an error.
@@ -92,10 +101,9 @@ Steps the open page through the times `from..to` and writes the frames as a vide
   deletes its partial file.
 
 Answer: `{"frames": n, "bytes": n, "width": n, "height": n, "fps": n, "format": "mp4"|"gif", "captureMs": n, "encodeMs": n,
-"totalMs": n}`. `captureMs` is the time spent seeking and capturing, `encodeMs` the encoder thread's own busy time. On macOS
-it answers the error `record is not available on macOS yet`.
+"totalMs": n}`. `captureMs` is the time spent seeking and capturing, `encodeMs` the encoder thread's own busy time.
 
-### `join` (Windows only)
+### `join` (Windows and Linux)
 
 ```json
 {"id":8,"op":"join","parts":["part-1.mp4","part-2.mp4"],"out":"video.mp4","timeoutMs":120000}
@@ -112,6 +120,8 @@ page, so a helper can be started only to join.
   failed or timed-out join deletes its partial file. A join and a `record` never run at the same time.
 - `timeoutMs`: up to 600000, like `record`.
 
+On Linux the samples are remuxed through GStreamer (`qtdemux`, `concat`, `mp4mux`), with the same checks.
+
 Answer: `{"frames": n, "bytes": n}`. On macOS it answers the error `join is not available on macOS yet`.
 
 ### `blocked`
@@ -125,7 +135,7 @@ Answer: `{"frames": n, "bytes": n}`. On macOS it answers the error `join is not 
 
 ### `cdp` (Windows only)
 
-`{"id":5,"op":"cdp","method":"DOM.getDocument","params":{}}` makes one DevTools call and answers its result. On macOS it
+`{"id":5,"op":"cdp","method":"DOM.getDocument","params":{}}` makes one DevTools call and answers its result. On macOS and Linux it
 answers an error.
 
 ### `close`
@@ -137,7 +147,7 @@ answers an error.
 - Every request outside the page's own origin is refused and recorded; a `data:` image is allowed. A request to the page's
   own origin is served only for the document and the given assets (no query or fragment). On Windows this happens at the
   request level (every request is intercepted), and the browser is also started with no host resolution and a proxy that
-  answers nothing. On macOS the policy is the guard (see below).
+  answers nothing. On macOS the policy is the guard, on Linux a content filter and a dead proxy (see below).
 - The page cannot navigate away, open a window or start a download.
 - The files the helper writes are `record`'s and `join`'s output: a plain name in its working directory, created new (see `record`). `join` also reads its parts by plain name from there.
 - Limits: the request line (384 MiB), the document, the assets, the page size and the capture's pixel count are capped as
@@ -148,7 +158,9 @@ answers an error.
   was killed outright are removed by the next helper that starts, once they are an hour old.
 
 macOS has no request-level interception for http(s): there, the policy (header and `<meta>`), the navigation handler, and the
-custom-scheme handler are the guards. A link hint the policy does not govern (for example a DNS prefetch) is not blocked.
+custom-scheme handler are the guards. On Linux a WebKit content filter blocks every load that is not on the page's own
+scheme, `data:` or `blob:`, and the network process is pointed at a proxy that answers nothing; WebRTC, media capture
+and DNS prefetch are off. A link hint the policy does not govern (for example a DNS prefetch) is not blocked.
 
 ## Tests
 
