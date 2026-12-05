@@ -6,6 +6,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
 import { detectGimp, type GimpInstall } from '@editmamei/backends/gimp/detect.ts';
 import { GimpSession } from '@editmamei/backends/gimp/session.ts';
 import {
@@ -700,6 +701,93 @@ describe.skipIf(!install)('export options, metadata stripping, and .xcf round tr
       expect((await list()).filters.map((f) => f.name)).toEqual(['Lift']);
     } finally {
       await session.call('close', { image });
+    }
+  });
+
+  it('ppi: a .pdf page takes its size from it, and png / psd store it, pixels unchanged', async () => {
+    const opened = await session.call<{ image: number }>('open', { path: rampPath });
+    try {
+      const pdf = await session.call<{
+        bytes: number;
+        ppi: number;
+        print_width_in: number;
+        print_height_in: number;
+      }>('export', { image: opened.image, path: join(workDir, 'page.pdf'), ppi: 32 });
+      expect(pdf).toMatchObject({ ppi: 32, print_width_in: 8, print_height_in: 1 });
+      const raw = readFileSync(join(workDir, 'page.pdf'));
+      expect(raw.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      // cairo puts the page dictionary in a compressed object stream, so inflate every stream.
+      const parts = [raw.toString('latin1')];
+      for (const m of raw.toString('latin1').matchAll(/stream\r?\n([\s\S]*?)endstream/g)) {
+        try {
+          parts.push(inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1'));
+        } catch {
+          // an image stream that is not zlib, or one cut short by the trailing newline
+        }
+      }
+      const text = parts.join('\n');
+      // 256 x 32 px at 32 ppi = 8 x 1 in = 576 x 72 pt.
+      const box = text.match(/\/MediaBox\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\]/);
+      expect(box, 'no MediaBox in the PDF').toBeTruthy();
+      expect(Number(box![3]) - Number(box![1])).toBeCloseTo(576, 0);
+      expect(Number(box![4]) - Number(box![2])).toBeCloseTo(72, 0);
+
+      await session.call('export', {
+        image: opened.image,
+        path: join(workDir, 'ppi.png'),
+        ppi: 150,
+      });
+      const png = readFileSync(join(workDir, 'ppi.png'));
+      const phys = findPngChunks(png).get('pHYs')?.[0];
+      expect(phys, 'no pHYs chunk').toBeTruthy();
+      expect(Math.round(phys!.readUInt32BE(0) * 0.0254)).toBe(150);
+      expect(readPng(join(workDir, 'ppi.png')).width).toBe(256);
+
+      await session.call('export', {
+        image: opened.image,
+        path: join(workDir, 'ppi.psd'),
+        ppi: 240,
+      });
+      const res = findPsdImageResources(readFileSync(join(workDir, 'ppi.psd'))).get(1005)?.[0];
+      expect(res, 'no ResolutionInfo resource').toBeTruthy();
+      expect(res!.readUInt32BE(0) / 65536).toBe(240);
+
+      // JPEG: the JFIF header's density, in dots per inch (units 1).
+      await session.call('export', {
+        image: opened.image,
+        path: join(workDir, 'ppi.jpg'),
+        ppi: 300,
+      });
+      const jpg = readFileSync(join(workDir, 'ppi.jpg'));
+      const jfif = jpg.indexOf(Buffer.from('JFIF\0', 'latin1'));
+      expect(jfif, 'no JFIF header').toBeGreaterThan(0);
+      expect(jpg[jfif + 7]).toBe(1);
+      expect(jpg.readUInt16BE(jfif + 8)).toBe(300);
+    } finally {
+      await session.call('close', { image: opened.image });
+    }
+  });
+
+  it("export refuses a .pdf in 'adobe-rgb', a ppi below 1, and a ppi on a .webp", async () => {
+    const opened = await session.call<{ image: number }>('open', { path: rampPath });
+    try {
+      await expect(
+        session.call('export', {
+          image: opened.image,
+          path: join(workDir, 'wide.pdf'),
+          color_profile: 'adobe-rgb',
+        })
+      ).rejects.toMatchObject({ code: 'invalid_argument' });
+      await expect(
+        session.call('export', { image: opened.image, path: join(workDir, 'zero.pdf'), ppi: 0 })
+      ).rejects.toMatchObject({ code: 'invalid_argument' });
+      await expect(
+        session.call('export', { image: opened.image, path: join(workDir, 'p.webp'), ppi: 300 })
+      ).rejects.toMatchObject({ code: 'invalid_argument' });
+      expect(existsSync(join(workDir, 'wide.pdf'))).toBe(false);
+      expect(existsSync(join(workDir, 'p.webp'))).toBe(false);
+    } finally {
+      await session.call('close', { image: opened.image });
     }
   });
 });

@@ -335,6 +335,76 @@ describe('createGimpDocumentTools', () => {
       }
     });
 
+    it('exports a .pdf with ppi forwarded and reports the print size', async () => {
+      const gimp = makeGimpBackend({
+        result: {
+          path: absPath('poster.pdf'),
+          bytes: 900,
+          ppi: 300,
+          print_width_in: 36,
+          print_height_in: 24,
+        },
+      });
+      const tools = createGimpDocumentTools(gimp.asBackend());
+      const result = await callTool(tools, 'gimp_export', {
+        image: 1,
+        file_path: absPath('poster.pdf'),
+        ppi: 300,
+      });
+      expect(result.isError).toBeFalsy();
+      expect(gimp.lastCall().args).toMatchObject({ path: absPath('poster.pdf'), ppi: 300 });
+      expect(gimp.lastCall().args).not.toHaveProperty('quality');
+      expect(result.structuredContent).toMatchObject({
+        format: 'pdf',
+        ppi: 300,
+        print_width_in: 36,
+        print_height_in: 24,
+      });
+      expect((result.content?.[0] as { text: string }).text).toContain(
+        'Prints 36 x 24 in at 300 ppi'
+      );
+    });
+
+    it('sends no ppi unless asked and refuses a ppi below 1', async () => {
+      const gimp = makeGimpBackend({ result: { path: absPath('out.jpg'), bytes: 500 } });
+      const tools = createGimpDocumentTools(gimp.asBackend());
+      await callTool(tools, 'gimp_export', { image: 1, file_path: absPath('out.jpg') });
+      expect(gimp.lastCall().args).not.toHaveProperty('ppi');
+      const bad = await callTool(tools, 'gimp_export', {
+        image: 1,
+        file_path: absPath('b.jpg'),
+        ppi: 0,
+      });
+      expect(bad.isError).toBe(true);
+    });
+
+    it('refuses ppi for a .webp, which stores no resolution, before reaching the bridge', async () => {
+      const gimp = makeGimpBackend();
+      const tools = createGimpDocumentTools(gimp.asBackend());
+      const result = await callTool(tools, 'gimp_export', {
+        image: 1,
+        file_path: absPath('poster.webp'),
+        ppi: 300,
+      });
+      expect(result.isError).toBe(true);
+      expect((result.content?.[0] as { text: string }).text).toMatch(
+        /\.webp stores no print resolution/
+      );
+      expect(gimp.calls).toHaveLength(0);
+    });
+
+    it("refuses color_profile 'adobe-rgb' for a .pdf before reaching the bridge", async () => {
+      const gimp = makeGimpBackend();
+      const tools = createGimpDocumentTools(gimp.asBackend());
+      const result = await callTool(tools, 'gimp_export', {
+        image: 1,
+        file_path: absPath('poster.pdf'),
+        color_profile: 'adobe-rgb',
+      });
+      expect(result.isError).toBe(true);
+      expect(gimp.calls).toHaveLength(0);
+    });
+
     it('refuses keep_alpha for jpeg and tiff before reaching the bridge', async () => {
       for (const name of ['out.jpg', 'out.jpeg', 'out.tif', 'out.tiff']) {
         const gimp = makeGimpBackend();
@@ -737,6 +807,13 @@ describe('gimp_export schema matches the bridge export options exactly', () => {
     expect(EXPORT_SCHEMA_FOR_TESTS.properties?.color_profile?.enum).toEqual(values);
     expect(EXPORT_SCHEMA_FOR_TESTS.properties?.color_profile?.default).toBe('keep');
     expect(OPS_PY).toMatch(/args\.get\('color_profile', 'keep'\)/);
+  });
+
+  it('ppi bounds match lib.py MIN_PPI / MAX_PPI', () => {
+    expect(LIB_PY).toMatch(/MIN_PPI = 1\.0\n/);
+    expect(LIB_PY).toMatch(/MAX_PPI = 10000\.0\n/);
+    expect(EXPORT_SCHEMA_FOR_TESTS.properties?.ppi?.minimum).toBe(1);
+    expect(EXPORT_SCHEMA_FOR_TESTS.properties?.ppi?.maximum).toBe(10000);
   });
 
   it('lossless is a boolean schema field (webp-only; bridge reads it via a bare bool())', () => {

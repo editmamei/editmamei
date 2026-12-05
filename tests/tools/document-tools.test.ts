@@ -608,6 +608,50 @@ describe('createDocumentTools', () => {
     expect(build.params.transparentBg).toBe(true);
   });
 
+  it('export format=pdf dispatches the PDF pipeline with quality mapped to 0-12 and ppi passed', async () => {
+    const tools = createDocumentTools(conn.asConnection(), snippetClient);
+    const r = await callTool(tools, 'ps_export', {
+      format: 'pdf',
+      output_path: 'C:/out/poster.pdf',
+      ppi: 300,
+    });
+    expect(r.isError).toBeFalsy();
+    const build = snippetClient.lastBuild();
+    expect(build.name).toBe('exportPdfPipeline');
+    expect(build.params.jpegQuality).toBe(11); // default 95 → 11
+    expect(build.params.ppi).toBe(300);
+    expect(build.params.longEdgePx).toBeUndefined();
+  });
+
+  it('export format=pdf refuses a path that is not .pdf', async () => {
+    const tools = createDocumentTools(conn.asConnection(), snippetClient);
+    const r = await callTool(tools, 'ps_export', {
+      format: 'pdf',
+      output_path: 'C:/out/poster.jpg',
+    });
+    expect(r.isError).toBe(true);
+  });
+
+  it('export passes ppi to the jpeg and png pipelines only when given', async () => {
+    const tools = createDocumentTools(conn.asConnection(), snippetClient);
+    await callTool(tools, 'ps_export', { format: 'jpeg', output_path: 'C:/out/a.jpg', ppi: 240 });
+    expect(snippetClient.lastBuild().params.ppi).toBe(240);
+    await callTool(tools, 'ps_export', { format: 'png', output_path: 'C:/out/a.png', ppi: 150 });
+    expect(snippetClient.lastBuild().params.ppi).toBe(150);
+    await callTool(tools, 'ps_export', { format: 'png', output_path: 'C:/out/b.png' });
+    expect(snippetClient.lastBuild().params).not.toHaveProperty('ppi');
+  });
+
+  it('export refuses a ppi below 1', async () => {
+    const tools = createDocumentTools(conn.asConnection(), snippetClient);
+    const r = await callTool(tools, 'ps_export', {
+      format: 'pdf',
+      output_path: 'C:/out/c.pdf',
+      ppi: 0,
+    });
+    expect(r.isError).toBe(true);
+  });
+
   // export quality scale (2026-06-13 session fix), now reached via
   // ps_export(format:'jpeg'): public input is 0-100 (the JPEG dialog
   // scale), normalized to Photoshop's 0-12 JPEGSaveOptions scale before the

@@ -454,7 +454,29 @@ IMAGE_MODES = ('rgb', 'grayscale')
 # through it, and it refuses any other extension outright rather than falling back to a bare,
 # metadata-unaware save.
 EXPORT_FORMATS = {'.jpg': 'jpeg', '.jpeg': 'jpeg', '.png': 'png', '.webp': 'webp',
-                  '.tif': 'tiff', '.tiff': 'tiff'}
+                  '.tif': 'tiff', '.tiff': 'tiff', '.pdf': 'pdf'}
+
+# Print resolution bounds for export's `ppi` (pixels per inch written into the file; pixels unchanged).
+MIN_PPI = 1.0
+MAX_PPI = 10000.0
+
+
+def export_color_target(fmt, color_profile):
+    """The color profile an export of format `fmt` converts to. A PDF page is written in sRGB
+    with no profile (file-pdf-export has no profile option, verified live on GIMP 3.2), so 'keep'
+    becomes 'srgb' there and 'adobe-rgb', which the page could not carry, is refused."""
+    if fmt != 'pdf':
+        return color_profile
+    if color_profile == 'adobe-rgb':
+        raise ValueError("a .pdf is written in sRGB; color_profile 'adobe-rgb' needs .jpg, .png, .tif or .psd")
+    return 'srgb'
+
+
+def validate_ppi(args):
+    """The `ppi` export option as a float, or None when absent."""
+    if args.get('ppi') is None:
+        return None
+    return validate_range('ppi', args['ppi'], MIN_PPI, MAX_PPI)
 
 # Formats `_export_layered` (ops.py) writes with the layer stack kept, instead of a flattened copy.
 LAYERED_EXPORT_FORMATS = {'.psd': 'psd'}

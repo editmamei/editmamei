@@ -161,7 +161,15 @@ async function gimpSaveXcf(
   }
 }
 
-const FLAT_EXPORT_FORMAT_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff'] as const;
+const FLAT_EXPORT_FORMAT_EXTENSIONS = [
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.tif',
+  '.tiff',
+  '.pdf',
+] as const;
 const LAYERED_EXPORT_FORMAT_EXTENSIONS = ['.psd'] as const;
 const EXPORT_FORMAT_EXTENSIONS = [
   ...FLAT_EXPORT_FORMAT_EXTENSIONS,
@@ -175,7 +183,7 @@ const exportSchema: JsonSchemaObject = {
     file_path: {
       type: 'string',
       description:
-        'Absolute path. The extension picks the format: jpg/jpeg, png, webp, tif/tiff (flattened), ' +
+        'Absolute path. The extension picks the format: jpg/jpeg, png, webp, tif/tiff, pdf (flattened), ' +
         "or psd (layered). Refuses .xcf outright — that is gimp_save_xcf's job. Metadata " +
         '(EXIF/XMP/IPTC/GPS, thumbnail) is ALWAYS stripped on export, unconditionally — never ' +
         'carried over from the source.',
@@ -240,7 +248,18 @@ const exportSchema: JsonSchemaObject = {
         "phone's Display P3 photo keeps its full color. 'srgb' converts to sRGB first, the " +
         'safest choice for viewers that ignore profiles, and the file carries an sRGB profile; ' +
         "'adobe-rgb' converts to Adobe RGB (RGB images only). With 'keep', plain sRGB is " +
-        'written with no profile, which viewers assume.',
+        "written with no profile, which viewers assume. A .pdf is always written in sRGB, or gray ('adobe-rgb' " +
+        'is refused there).',
+    },
+    ppi: {
+      type: 'number',
+      minimum: 1,
+      maximum: 10000,
+      description:
+        'Print resolution written into the file, in pixels per inch. Pixels are unchanged; this sets ' +
+        'the printed size (pixels / ppi), e.g. 10800 x 7200 px at 300 ppi prints 36 x 24 in, and a ' +
+        "PDF page takes its size from it. Omit to keep the image's own resolution. Refused for .webp, " +
+        'which stores no resolution.',
     },
   },
   required: ['image', 'file_path'],
@@ -321,6 +340,18 @@ async function gimpExport(
         `"keep_alpha" only works with a .png or .webp file_path, got "${ext}".`
       );
     }
+    if (ext === '.webp' && args.ppi !== undefined) {
+      throw new GimpError(
+        'invalid_argument',
+        '"ppi": a .webp stores no print resolution; use .jpg, .png, .tif, .pdf or .psd for print.'
+      );
+    }
+    if (ext === '.pdf' && args.color_profile === 'adobe-rgb') {
+      throw new GimpError(
+        'invalid_argument',
+        `A .pdf is written in sRGB; "color_profile" 'adobe-rgb' needs a .jpg, .png, .tif or .psd file_path.`
+      );
+    }
     refuseMissingGimpFolder(filePath, existsSync);
     refuseExistingGimpFile(filePath, args.overwrite as boolean | undefined, existsSync);
 
@@ -349,6 +380,7 @@ async function gimpExport(
       bridgeArgs.bit_depth = args.bit_depth;
     }
     if (keepAlpha) bridgeArgs.keep_alpha = true;
+    if (args.ppi !== undefined) bridgeArgs.ppi = args.ppi;
 
     const format = ext.replace('.', '');
     if (ext === '.psd') {
@@ -363,13 +395,21 @@ async function gimpExport(
       bytes: number;
       color_profile?: GimpColorProfile;
       clipping?: { pixels: number; low: number; high: number };
+      ppi?: number;
+      print_width_in?: number;
+      print_height_in?: number;
     }>('export', bridgeArgs);
+    const printText =
+      result.ppi !== undefined && result.print_width_in !== undefined
+        ? `Prints ${result.print_width_in} x ${result.print_height_in} in at ${result.ppi} ppi. `
+        : '';
     return {
       content: [
         {
           type: 'text' as const,
           text:
             `Exported ${result.bytes.toLocaleString()} bytes to ${result.path}. ` +
+            printText +
             (result.color_profile ? `${exportedProfileText(result.color_profile)} ` : '') +
             'Metadata (EXIF/XMP/IPTC/GPS, thumbnail) was stripped.',
         },
@@ -380,6 +420,13 @@ async function gimpExport(
         format,
         ...(result.color_profile ? { color_profile: result.color_profile } : {}),
         ...(result.clipping ? { clipping: result.clipping } : {}),
+        ...(result.ppi !== undefined
+          ? {
+              ppi: result.ppi,
+              print_width_in: result.print_width_in,
+              print_height_in: result.print_height_in,
+            }
+          : {}),
       },
     };
   } catch (error) {
@@ -488,7 +535,7 @@ export function createGimpDocumentTools(gimp: GimpBackend): ToolDefinition[] {
           'Headless GIMP: write a deliverable to disk — every live filter is baked in, and ALL ' +
           'metadata (EXIF/XMP/IPTC/GPS, thumbnail) is stripped unconditionally, never carried ' +
           'over from the source. Format is picked from the file_path extension: jpg/jpeg, png, ' +
-          'webp and tif/tiff write a FLATTENED image; psd writes a LAYERED file for finishing in ' +
+          'webp, tif/tiff and pdf (one sRGB page, for print) write a FLATTENED image; psd writes a LAYERED file for finishing in ' +
           'Photoshop or another editor. In a PSD, layers keep their masks, opacity, blend modes, ' +
           'visibility and groups; filters are baked into each layer; a group with its own filter ' +
           'is merged into one layer; text layers become pixels. Photoshop blends partly ' +
@@ -500,7 +547,8 @@ export function createGimpDocumentTools(gimp: GimpBackend): ToolDefinition[] {
           'true (png or webp only) keeps transparency, so a cut-out exports with a transparent ' +
           'background. The color profile is not metadata and is kept: a wide-gamut photo ' +
           "(an iPhone's Display P3) is written with its profile embedded unless color_profile " +
-          'converts it, and the result reports the space written.',
+          'converts it, and the result reports the space written. ppi sets the print resolution ' +
+          'without resampling (a 10800 x 7200 px poster at 300 ppi prints 36 x 24 in).',
         inputSchema: exportSchema,
         outputSchema: {
           type: 'object',
@@ -536,6 +584,15 @@ export function createGimpDocumentTools(gimp: GimpBackend): ToolDefinition[] {
                 low: { type: 'number' },
                 high: { type: 'number' },
               },
+            },
+            ppi: {
+              type: 'number',
+              description: 'The print resolution written, when ppi was given.',
+            },
+            print_width_in: { type: 'number', description: 'Flat formats: printed width at ppi.' },
+            print_height_in: {
+              type: 'number',
+              description: 'Flat formats: printed height at ppi.',
             },
           },
         },

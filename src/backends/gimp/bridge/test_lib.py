@@ -1819,6 +1819,24 @@ class TestLayeredBakePlan(unittest.TestCase):
         self.assertEqual(lib.LAYERED_EXPORT_FORMATS, {'.psd': 'psd'})
         self.assertFalse(set(lib.LAYERED_EXPORT_FORMATS) & set(lib.EXPORT_FORMATS))
 
+    def test_pdf_is_written_in_srgb(self):
+        self.assertEqual(lib.EXPORT_FORMATS['.pdf'], 'pdf')
+        self.assertEqual(lib.export_color_target('pdf', 'keep'), 'srgb')
+        self.assertEqual(lib.export_color_target('pdf', 'srgb'), 'srgb')
+        with self.assertRaises(ValueError):
+            lib.export_color_target('pdf', 'adobe-rgb')
+        for fmt in ('jpeg', 'png', 'tiff', 'webp'):
+            self.assertEqual(lib.export_color_target(fmt, 'adobe-rgb'), 'adobe-rgb')
+            self.assertEqual(lib.export_color_target(fmt, 'keep'), 'keep')
+
+    def test_validate_ppi(self):
+        self.assertIsNone(lib.validate_ppi({}))
+        self.assertIsNone(lib.validate_ppi({'ppi': None}))
+        self.assertEqual(lib.validate_ppi({'ppi': 300}), 300.0)
+        for bad in (0, -1, 10001):
+            with self.assertRaises(ValueError):
+                lib.validate_ppi({'ppi': bad})
+
 
 # Known user-facing args per type, each field set to a non-default value -- what a model would
 # send, and what `list` must hand back in the same names and units.

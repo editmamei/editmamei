@@ -85,20 +85,33 @@ func buildDocuments(name string, params map[string]any) (string, bool, error) {
 		), true, nil
 	case "exportJpegPipeline":
 		le, hasLE := optNumParam(params, "longEdgePx")
+		ppi, hasPpi := optNumParam(params, "ppi")
 		return exportJpegPipeline(
 			strParam(params, "outputPath", ""),
 			numParam(params, "quality", 11),
 			le, hasLE,
 			boolParam(params, "embedProfile", true),
 			boolParam(params, "convertSrgb", true),
+			ppi, hasPpi,
 		), true, nil
 	case "exportPngPipeline":
 		le, hasLE := optNumParam(params, "longEdgePx")
+		ppi, hasPpi := optNumParam(params, "ppi")
 		return exportPngPipeline(
 			strParam(params, "outputPath", ""),
 			boolParam(params, "transparentBg", false),
 			le, hasLE,
 			numParam(params, "compression", 6),
+			ppi, hasPpi,
+		), true, nil
+	case "exportPdfPipeline":
+		le, hasLE := optNumParam(params, "longEdgePx")
+		ppi, hasPpi := optNumParam(params, "ppi")
+		return exportPdfPipeline(
+			strParam(params, "outputPath", ""),
+			numParam(params, "jpegQuality", 11),
+			le, hasLE,
+			ppi, hasPpi,
 		), true, nil
 	}
 	return "", false, nil
