@@ -23,8 +23,16 @@ export function withDefaultKeys(files) {
   return out;
 }
 
-/** Linux files are optional: a feed without them still serves Windows and macOS. */
-export const REQUIRED_PLATFORMS = ['windows-x86_64', 'darwin-aarch64', 'darwin-x86_64'];
+/** Every Desktop release covers all five platforms, so the feed needs every one (owner, 2026-12-05). */
+export const REQUIRED_PLATFORMS = [
+  'windows-x86_64',
+  'darwin-aarch64',
+  'darwin-x86_64',
+  'linux-x86_64-deb',
+  'linux-aarch64-deb',
+  'linux-x86_64-rpm',
+  'linux-aarch64-rpm'
+];
 
 /** The characters an update file's name may hold (CI names them `Editmamei Desktop_<v>_...`). */
 const SAFE_NAME = /^[A-Za-z0-9 ._-]+$/;

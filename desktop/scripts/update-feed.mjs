@@ -9,7 +9,7 @@
 //   Editmamei Desktop_<version>_x64-setup.exe        windows-x86_64 (the NSIS installer itself)
 //   Editmamei-Desktop_<version>_aarch64.app.tar.gz   darwin-aarch64
 //   Editmamei-Desktop_<version>_x64.app.tar.gz       darwin-x86_64
-// and, when the Linux builds are there (optional):
+// and the Linux packages (required: every release covers all five platforms):
 //   Editmamei Desktop_<version>_amd64.deb / _arm64.deb         linux-x86_64-deb / linux-aarch64-deb (also linux-x86_64 / linux-aarch64)
 //   Editmamei Desktop-<version>-1.x86_64.rpm / .aarch64.rpm    linux-x86_64-rpm / linux-aarch64-rpm
 // Each gets a .sig beside it, and latest.json is written to --dir. The key's password comes from
