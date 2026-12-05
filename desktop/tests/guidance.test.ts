@@ -13,7 +13,7 @@ import {
   proUnlocked,
   thinkingText,
   visibleClients,
-  type StartInput,
+  type StartInput
 } from '../src/lib/guidance';
 
 const client = (id: ClientReport['id'], over: Partial<ClientReport> = {}): ClientReport => ({
@@ -22,7 +22,7 @@ const client = (id: ClientReport['id'], over: Partial<ClientReport> = {}): Clien
   detected: true,
   registered: true,
   entry: 'npx',
-  ...over,
+  ...over
 });
 
 const base = (over: Partial<StartInput> = {}): StartInput => ({
@@ -32,7 +32,7 @@ const base = (over: Partial<StartInput> = {}): StartInput => ({
   clients: [client('claude_desktop', { entry: 'desktop-launcher' })],
   clientIsCurrent: (c) => c.entry === 'desktop-launcher',
   chat: { provider: 'ollama', loaded: true, blocker: '' },
-  ...over,
+  ...over
 });
 
 describe('engineErrorSentence', () => {
@@ -62,24 +62,16 @@ describe('gettingStarted', () => {
     expect(steps.map((s) => s.action.label)).toEqual(['Restart engine', 'Check again', 'Go to AI apps', 'Go to AI providers']);
   });
   it('shows the engine problem in plain words and waits on the editor', () => {
-    const steps = gettingStarted(
-      base({ engine: { status: 'error', error: 'The engine process exited.' }, ping: null })
-    );
+    const steps = gettingStarted(base({ engine: { status: 'error', error: 'The engine process exited.' }, ping: null }));
     expect(steps[0].state).toBe('problem');
     expect(steps[0].detail).toContain('Restart engine');
     expect(steps[1].state).toBe('todo');
   });
   it('reads connected:false from a ping that did not fail (the editor closed or not installed)', () => {
-    const closed = gettingStarted(
-      base({ ping: { isError: false, data: { connected: false } } })
-    )[1];
+    const closed = gettingStarted(base({ ping: { isError: false, data: { connected: false } } }))[1];
     expect(closed.state).toBe('problem');
     expect(closed.detail).toContain('not open');
-    expect(
-      gettingStarted(
-        base({ ping: { isError: false, data: { connected: true, version: '28.0.0' } } })
-      )[1].state
-    ).toBe('done');
+    expect(gettingStarted(base({ ping: { isError: false, data: { connected: true, version: '28.0.0' } } }))[1].state).toBe('done');
     expect(editorConnected({ isError: false, data: { connected: false } })).toBe(false);
     expect(editorConnected({ isError: false, data: null })).toBe(true);
     expect(editorConnected({ isError: true, data: { connected: true } })).toBe(false);
@@ -94,68 +86,37 @@ describe('gettingStarted', () => {
     expect(gimp.detail).not.toContain('Photoshop');
   });
   it('checks while the status loads and is done only when an app uses this one', () => {
-    expect(gettingStarted(base({ clients: null }))[2]).toMatchObject({
-      state: 'checking',
-      detail: 'Checking your AI apps...',
-    });
+    expect(gettingStarted(base({ clients: null }))[2]).toMatchObject({ state: 'checking', detail: 'Checking your AI apps...' });
     const none = gettingStarted(base({ clients: [client('cursor')] }))[2];
     expect(none.state).toBe('todo');
     expect(none.detail).toContain('Settings, then AI apps');
     const two = gettingStarted(
-      base({
-        clients: [
-          client('claude_desktop', { entry: 'desktop-launcher' }),
-          client('cursor', { entry: 'desktop-launcher' }),
-        ],
-      })
+      base({ clients: [client('claude_desktop', { entry: 'desktop-launcher' }), client('cursor', { entry: 'desktop-launcher' })] })
     )[2];
     expect(two.detail).toBe('Claude Desktop and Cursor use Editmamei Desktop.');
   });
   it('ignores an app that is set up but not found on this computer', () => {
-    const steps = gettingStarted(
-      base({ clients: [client('cursor', { entry: 'desktop-launcher', detected: false })] })
-    );
+    const steps = gettingStarted(base({ clients: [client('cursor', { entry: 'desktop-launcher', detected: false })] }));
     expect(steps[2].state).toBe('todo');
   });
   it('reads the chat step from the provider and the blocker', () => {
-    expect(
-      gettingStarted(
-        base({ chat: { provider: 'ollama', loaded: false, blocker: 'Looking for Ollama...' } })
-      )[3].state
-    ).toBe('checking');
-    const blocked = gettingStarted(
-      base({ chat: { provider: 'ollama', loaded: true, blocker: 'Ollama is not running.' } })
-    )[3];
+    expect(gettingStarted(base({ chat: { provider: 'ollama', loaded: false, blocker: 'Looking for Ollama...' } }))[3].state).toBe('checking');
+    const blocked = gettingStarted(base({ chat: { provider: 'ollama', loaded: true, blocker: 'Ollama is not running.' } }))[3];
     expect(blocked.state).toBe('todo');
     expect(blocked.detail).toBe('Ollama is not running.');
-    expect(
-      gettingStarted(base({ chat: { provider: 'anthropic', loaded: false, blocker: '' } }))[3].state
-    ).toBe('done');
+    expect(gettingStarted(base({ chat: { provider: 'anthropic', loaded: false, blocker: '' } }))[3].state).toBe('done');
   });
   it('names Editmamei AI rather than calling it your own provider', () => {
-    const ai = gettingStarted(
-      base({
-        chat: { provider: 'openai-compatible', loaded: true, blocker: '', editmameiAi: true },
-      })
-    )[3];
+    const ai = gettingStarted(base({ chat: { provider: 'openai-compatible', loaded: true, blocker: '', editmameiAi: true } }))[3];
     expect(ai.detail).toBe('Chat is ready, using Editmamei AI.');
-    const own = gettingStarted(
-      base({ chat: { provider: 'openai-compatible', loaded: true, blocker: '' } })
-    )[3];
+    const own = gettingStarted(base({ chat: { provider: 'openai-compatible', loaded: true, blocker: '' } }))[3];
     expect(own.detail).toBe('Chat is set to use your own provider.');
   });
 });
 
 describe('license wording', () => {
   it('turns every known reason into a sentence', () => {
-    for (const r of [
-      'no-license',
-      'revoked',
-      'disabled',
-      'expired',
-      'activation-removed',
-      'grace-expired',
-    ]) {
+    for (const r of ['no-license', 'revoked', 'disabled', 'expired', 'activation-removed', 'grace-expired']) {
       expect(licenseReasonSentence(r)).toMatch(/\.$/);
       expect(licenseReasonSentence(r)).not.toMatch(/[a-z]-[a-z]/);
     }
@@ -168,9 +129,7 @@ describe('license wording', () => {
     expect(proUnlocked(() => false)).toContain('No Pro tools');
   });
   it('names layouts for GIMP compose too', () => {
-    expect(proUnlocked((t) => t === 'gimp_my_mindset' || t === 'gimp_compose')).toContain(
-      'layouts'
-    );
+    expect(proUnlocked((t) => t === 'gimp_my_mindset' || t === 'gimp_compose')).toContain('layouts');
   });
   it('names layouts when compose is there', () => {
     expect(proUnlocked((t) => t === 'ps_my_mindset' || t === 'ps_compose')).toBe(
@@ -188,14 +147,10 @@ describe('license wording', () => {
     );
   });
   it('names video when the video tool is there', () => {
-    expect(proUnlocked((t) => t === 'ps_make_video')).toBe(
-      'Unlocked: video (make a short video or a GIF).'
-    );
+    expect(proUnlocked((t) => t === 'ps_make_video')).toBe('Unlocked: video (make a short video or a GIF).');
   });
   it('formats a date for the viewer and leaves other text alone', () => {
-    expect(formatDate('2026-11-30T10:00:00Z')).toBe(
-      new Date('2026-11-30T10:00:00Z').toLocaleDateString()
-    );
+    expect(formatDate('2026-11-30T10:00:00Z')).toBe(new Date('2026-11-30T10:00:00Z').toLocaleDateString());
     expect(formatDate('not a date')).toBe('not a date');
     expect(formatDate(null)).toBe('');
   });
@@ -207,13 +162,9 @@ describe('small helpers', () => {
     expect(thinkingText(42.6)).toBe('Thinking... 42 s');
   });
   it('names the keychain for the platform', () => {
-    expect(keychainName('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe(
-      'Windows Credential Manager'
-    );
+    expect(keychainName('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe('Windows Credential Manager');
     expect(keychainName('Mozilla/5.0 (Macintosh; Intel Mac OS X)')).toBe('your system keychain');
-    expect(keychainName('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')).toBe(
-      'your keyring or a private file on this computer'
-    );
+    expect(keychainName('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')).toBe('your keyring or a private file on this computer');
   });
 });
 
@@ -229,12 +180,7 @@ describe('Linux', () => {
     expect(visibleClients(all, false)).toHaveLength(2);
   });
   it('tells a Linux user without GIMP how to get GIMP 3', () => {
-    const steps = gettingStarted({
-      ...base(),
-      linuxGimpFound: false,
-      engine: { status: 'ready', error: '' },
-      editor: 'GIMP',
-    });
+    const steps = gettingStarted({ ...base(), linuxGimpFound: false, engine: { status: 'ready', error: '' }, editor: 'GIMP' });
     const editor = steps.find((s) => s.id === 'editor')!;
     expect(editor.state).toBe('problem');
     expect(editor.detail).toBe(GIMP_MISSING_LINE);
@@ -244,37 +190,21 @@ describe('Linux', () => {
 
 describe('describeCall', () => {
   it('describes the common tools in plain words', () => {
-    expect(
-      describeCall(
-        'ps_add_adjustment_layer',
-        { type: 'brightness_contrast' },
-        { doc: 'markup-test.png' }
-      )
-    ).toBe('Add a Brightness/Contrast adjustment layer to markup-test.png');
-    expect(describeCall('ps_plan_edit', { op: 'find', request: 'moody' })).toBe(
-      'Look for a mindset that fits your request'
+    expect(describeCall('ps_add_adjustment_layer', { type: 'brightness_contrast' }, { doc: 'markup-test.png' })).toBe(
+      'Add a Brightness/Contrast adjustment layer to markup-test.png'
     );
-    expect(describeCall('ps_plan_edit', { op: 'review' }, { doc: 'a.jpg' })).toBe(
-      'Review the edit on a.jpg'
+    expect(describeCall('ps_plan_edit', { op: 'find', request: 'moody' })).toBe('Look for a mindset that fits your request');
+    expect(describeCall('ps_plan_edit', { op: 'review' }, { doc: 'a.jpg' })).toBe('Review the edit on a.jpg');
+    expect(describeCall('ps_plan_edit', { op: 'review', ids: [1, 2] })).toBe('Compare the edits on 2 photos side by side');
+    expect(describeCall('ps_plan_edit', { mindset: 'documentarian' }, { doc: 'a.jpg' })).toBe('Plan an edit for a.jpg with the documentarian mindset');
+    expect(describeCall('ps_plan_edit', { op: 'plan', my_mindset: 'street-light' }, { doc: 'a.jpg' })).toBe(
+      'Plan an edit for a.jpg with your mindset street-light'
     );
-    expect(describeCall('ps_plan_edit', { op: 'review', ids: [1, 2] })).toBe(
-      'Compare the edits on 2 photos side by side'
-    );
-    expect(describeCall('ps_plan_edit', { mindset: 'documentarian' }, { doc: 'a.jpg' })).toBe(
-      'Plan an edit for a.jpg with the documentarian mindset'
-    );
-    expect(
-      describeCall('ps_plan_edit', { op: 'plan', my_mindset: 'street-light' }, { doc: 'a.jpg' })
-    ).toBe('Plan an edit for a.jpg with your mindset street-light');
     expect(describeCall('ps_document', { op: 'list' })).toBe('List the open documents');
-    expect(describeCall('ps_open_document', { file_path: 'C:\\photos\\a.jpg' })).toBe(
-      'Open C:\\photos\\a.jpg'
-    );
+    expect(describeCall('ps_open_document', { file_path: 'C:\\photos\\a.jpg' })).toBe('Open C:\\photos\\a.jpg');
     expect(describeCall('ps_undo', {})).toBe('Undo the last step');
     expect(describeCall('ps_undo', { steps: 3 })).toBe('Undo the last 3 steps');
-    expect(
-      describeCall('ps_export', { format: 'jpeg', output_path: 'D:\\out.jpg' }, { doc: 'a.jpg' })
-    ).toBe('Export a.jpg as JPEG to D:\\out.jpg');
+    expect(describeCall('ps_export', { format: 'jpeg', output_path: 'D:\\out.jpg' }, { doc: 'a.jpg' })).toBe('Export a.jpg as JPEG to D:\\out.jpg');
   });
   it('falls back to the open photo, names the editor, and says nothing for an unknown tool', () => {
     expect(describeCall('ps_get_preview', {})).toBe('Take a look at the open photo');
@@ -293,29 +223,19 @@ describe('describeCall', () => {
 
 describe('canvas transform wording', () => {
   it('describes a rotate and a flip in plain words', () => {
-    expect(describeCall('ps_transform_canvas', { op: 'rotate', degrees: 5 })).toBe(
-      'Rotate the image 5° clockwise'
-    );
-    expect(describeCall('ps_transform_canvas', { op: 'rotate', degrees: -2.5 })).toBe(
-      'Rotate the image 2.5° counterclockwise'
-    );
-    expect(describeCall('gimp_transform_canvas', { op: 'flip', orientation: 'horizontal' })).toBe(
-      'Flip the image horizontally'
-    );
-    expect(describeCall('ps_transform_canvas', { op: 'flip', orientation: 'vertical' })).toBe(
-      'Flip the image vertically'
-    );
+    expect(describeCall('ps_transform_canvas', { op: 'rotate', degrees: 5 })).toBe('Rotate the image 5° clockwise');
+    expect(describeCall('ps_transform_canvas', { op: 'rotate', degrees: -2.5 })).toBe('Rotate the image 2.5° counterclockwise');
+    expect(describeCall('gimp_transform_canvas', { op: 'flip', orientation: 'horizontal' })).toBe('Flip the image horizontally');
+    expect(describeCall('ps_transform_canvas', { op: 'flip', orientation: 'vertical' })).toBe('Flip the image vertically');
   });
 });
 
 describe('panelSummary', () => {
   it('shows the first line and keeps the rest for Details', async () => {
     const { panelSummary } = await import('../src/lib/guidance');
-    expect(
-      panelSummary('Saved your mindset "x".\nIt looks first at: light.\nNever call it a persona.')
-    ).toEqual({
+    expect(panelSummary('Saved your mindset "x".\nIt looks first at: light.\nNever call it a persona.')).toEqual({
       first: 'Saved your mindset "x".',
-      rest: 'It looks first at: light.\nNever call it a persona.',
+      rest: 'It looks first at: light.\nNever call it a persona.'
     });
     expect(panelSummary('One line only')).toEqual({ first: 'One line only', rest: '' });
   });
