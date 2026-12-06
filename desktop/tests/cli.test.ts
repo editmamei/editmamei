@@ -3,6 +3,7 @@ import {
   installOutcome,
   isClaudeRunningError,
   isCurrentClient,
+  isLicenseKeyShape,
   parseJsonOutput,
   type CliOutput,
   type ClientReport
@@ -10,6 +11,18 @@ import {
 
 const client = (command: string | undefined, entry: ClientReport['entry'] = 'desktop-launcher') =>
   ({ id: 'cursor', entry, command }) as unknown as ClientReport;
+
+describe('isLicenseKeyShape', () => {
+  it('accepts a well-formed key', () => {
+    expect(isLicenseKeyShape('EDITMAMEI-ABCD-1234_x')).toBe(true);
+  });
+  it('refuses empty, long, spaced, odd and option-like text', () => {
+    for (const bad of ['', 'a'.repeat(201), 'a b', 'a\nb', '<b>html</b>', '\u{1F600}', '--json', '-x']) {
+      expect(isLicenseKeyShape(bad)).toBe(false);
+    }
+    expect(isLicenseKeyShape('a'.repeat(200))).toBe(true);
+  });
+});
 
 describe('isCurrentClient', () => {
   const unix = '/home/u/.editmamei/bin/editmamei-desktop-engine';

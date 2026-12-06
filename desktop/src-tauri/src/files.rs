@@ -201,6 +201,98 @@ pub async fn path_entry(path: String) -> bool {
         .unwrap_or(true)
 }
 
+/// Top-level Unix folders that hold the system, not a person's files. `/var` is judged apart (`/var/home` is a home).
+const SYSTEM_TOP: &[&str] = &[
+    "bin",
+    "boot",
+    "dev",
+    "etc",
+    "lib",
+    "lib32",
+    "lib64",
+    "libx32",
+    "proc",
+    "sbin",
+    "sys",
+    "usr",
+    "system",
+    "library",
+    "applications",
+    "private",
+    "cores",
+];
+
+/// Whether `p` (resolved) is, or is inside, the operating system's own folders.
+fn in_system_folder(p: &Path, windows_roots: &[PathBuf]) -> bool {
+    let low = |s: &Path| s.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+    if cfg!(windows) {
+        let me = low(p);
+        return windows_roots.iter().any(|r| {
+            let r = low(r);
+            let r = r.trim_end_matches('\\');
+            me == r || me.starts_with(&format!("{r}\\"))
+        });
+    }
+    let mut parts = p.components().filter_map(|c| match c {
+        std::path::Component::Normal(n) => Some(n.to_string_lossy().to_ascii_lowercase()),
+        _ => None,
+    });
+    match parts.next().as_deref() {
+        Some("var") => parts.next().as_deref() != Some("home") && p.starts_with("/var"),
+        Some(first) => p.starts_with("/") && SYSTEM_TOP.contains(&first),
+        None => false,
+    }
+}
+
+/// The Windows folders that belong to the system (from the environment, with the usual defaults).
+fn windows_system_roots() -> Vec<PathBuf> {
+    let env = |k: &str, d: &str| PathBuf::from(std::env::var(k).unwrap_or_else(|_| d.to_string()));
+    vec![
+        env("SystemRoot", r"C:\Windows"),
+        env("ProgramFiles", r"C:\Program Files"),
+        env("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+        env("ProgramData", r"C:\ProgramData"),
+    ]
+}
+
+/// Whether a folder can be saved as the working folder or the export folder: its text has no control character, it is
+/// there and is a folder, and it is not a drive or system folder. The reason is a sentence for the person.
+fn check_folder_at(raw: &str, windows_roots: &[PathBuf]) -> Result<(), String> {
+    if raw.chars().any(char::is_control) {
+        return Err(
+            "That path has a line break or another hidden character in it. Type it again.".into(),
+        );
+    }
+    let p = check_raw(raw).map_err(|_| "Type a full folder path.".to_string())?;
+    let meta = std::fs::metadata(p).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "That folder does not exist. Make it first, or pick another.".to_string()
+        } else {
+            "That folder cannot be opened. Pick another.".to_string()
+        }
+    })?;
+    if !meta.is_dir() {
+        return Err("That is a file, not a folder.".into());
+    }
+    let canon = local_path(raw).map_err(|_| "Network folders cannot be used here.".to_string())?;
+    let has_name = canon
+        .components()
+        .any(|c| matches!(c, std::path::Component::Normal(_)));
+    if !has_name || in_system_folder(&canon, windows_roots) {
+        return Err("That is a drive or system folder. Pick one of your own folders.".into());
+    }
+    Ok(())
+}
+
+/// Checks a folder before the window saves it as a setting.
+#[tauri::command]
+pub async fn check_folder(path: String) -> Result<(), AppError> {
+    tauri::async_runtime::spawn_blocking(move || check_folder_at(&path, &windows_system_roots()))
+        .await
+        .map_err(|_| AppError::from("The folder could not be checked.".to_string()))?
+        .map_err(AppError::from)
+}
+
 /// A file attached to the chat. `kind` is "image" (with `mime` and base64 `data`), "text" (with `text`) or "file"
 /// (only the path, for the editor to open).
 #[derive(Debug, Serialize)]
@@ -373,6 +465,15 @@ pub fn chat_work_dir(app: tauri::AppHandle) -> Result<String, AppError> {
         .map_err(AppError::from)
 }
 
+/// The picker's first filter: the photos the model is shown and the ones only the editor opens.
+fn attach_image_exts() -> Vec<&'static str> {
+    IMAGE_TYPES
+        .iter()
+        .map(|(e, _)| *e)
+        .chain(EDITOR_EXTS.iter().copied())
+        .collect()
+}
+
 /// The chat's paperclip: the system's file picker, over the window. It answers only the paths the person chose
 /// (none when they cancel), the same as a drop: each one is then read through `read_attachment` and its rules.
 /// The window takes no argument here, so it cannot steer the picker to a folder or a file.
@@ -384,6 +485,8 @@ pub async fn pick_attachments(window: tauri::WebviewWindow) -> Result<Vec<String
             .dialog()
             .file()
             .set_title("Attach files")
+            .add_filter("Images", &attach_image_exts())
+            .add_filter("All Files", &["*"])
             .set_parent(&window)
             .blocking_pick_files()
     })
@@ -402,6 +505,80 @@ pub async fn pick_attachments(window: tauri::WebviewWindow) -> Result<Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_picker_lists_image_types_first() {
+        let exts = attach_image_exts();
+        for e in ["png", "jpg", "webp", "psd", "heic"] {
+            assert!(exts.contains(&e));
+        }
+        assert!(!exts.contains(&"*"));
+        let mut sorted = exts.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), exts.len());
+    }
+
+    #[test]
+    fn a_folder_setting_must_be_a_real_folder_with_clean_text() {
+        let root = std::env::temp_dir().join(format!("em-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("ok");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = root.join("file.txt");
+        std::fs::write(&file, "x").unwrap();
+        let none: Vec<PathBuf> = vec![];
+        let check = |p: &Path| check_folder_at(&p.to_string_lossy(), &none);
+        assert!(check(&dir).is_ok());
+        assert!(check(&file).unwrap_err().contains("file, not a folder"));
+        assert!(
+            check(&root.join("missing"))
+                .unwrap_err()
+                .contains("does not exist")
+        );
+        // A control character is refused, never turned into a space.
+        let with_newline = format!("{}\n{}", dir.to_string_lossy(), "x");
+        assert!(
+            check_folder_at(&with_newline, &none)
+                .unwrap_err()
+                .contains("hidden character")
+        );
+        assert!(check_folder_at("relative/path", &none).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_drive_root_or_system_folder_is_refused() {
+        let root = std::env::temp_dir().join(format!("em-sysfolder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let sys = root.join("WinLike").join("System32");
+        std::fs::create_dir_all(&sys).unwrap();
+        let roots =
+            vec![strip_verbatim(&std::fs::canonicalize(root.join("WinLike")).unwrap()).unwrap()];
+        if cfg!(windows) {
+            assert!(
+                check_folder_at(&sys.to_string_lossy(), &roots)
+                    .unwrap_err()
+                    .contains("system folder")
+            );
+            assert!(check_folder_at(&root.join("WinLike").to_string_lossy(), &roots).is_err());
+            assert!(
+                check_folder_at("C:\\", &[])
+                    .unwrap_err()
+                    .contains("drive or system folder")
+            );
+        } else {
+            assert!(
+                check_folder_at("/", &[])
+                    .unwrap_err()
+                    .contains("drive or system folder")
+            );
+            assert!(check_folder_at("/usr", &[]).is_err());
+            assert!(check_folder_at("/etc", &[]).is_err());
+        }
+        assert!(!in_system_folder(Path::new("/var/home/me/Pictures"), &[]) || cfg!(windows));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn the_work_folder_is_made_private_and_a_link_is_refused() {

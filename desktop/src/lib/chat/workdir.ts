@@ -27,6 +27,9 @@ export function userHome(resolve: () => Promise<string> = homeDir): Promise<stri
   return cachedHome;
 }
 
+/** Rust's check of a folder before it is saved as a setting: it must exist, be a folder and not be a drive or system folder. Rejects with a sentence. */
+export const checkFolder = (path: string) => invoke<void>('check_folder', { path });
+
 /** For tests: forget the cached folders. */
 export function resetChatWorkDir(): void {
   cached = undefined;

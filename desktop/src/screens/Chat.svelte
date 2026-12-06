@@ -113,13 +113,19 @@
   }
 
   /** The paperclip: the system's picker gives real paths, so PSD, TIFF, HEIC and raw files attach like a drop. */
+  let picking = false;
   async function pickFiles() {
+    // A second click while the picker is open would open a second one.
+    if (picking) return;
+    picking = true;
     attachError = '';
     try {
       const paths = await invoke<string[]>('pick_attachments');
       if (paths.length) await addAll(paths.map((path) => () => fromPath(path)));
     } catch (e) {
       attachError = errorText(e);
+    } finally {
+      picking = false;
     }
   }
 

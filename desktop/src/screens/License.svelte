@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
-  import { activateLicense, deactivateLicense, getLicense, openUpgradePage, type LicenseReport } from '../lib/cli';
+  import { activateLicense, deactivateLicense, getLicense, isLicenseKeyShape, LICENSE_KEY_MAX, openUpgradePage, type LicenseReport } from '../lib/cli';
   import { edition } from '../lib/edition.svelte';
   import { PRO_ADDS } from '../lib/gating';
   import { chat } from '../lib/chat/chat.svelte';
@@ -43,6 +43,10 @@
     e?.preventDefault();
     const k = key.trim();
     if (!k || busy) return;
+    if (!isLicenseKeyShape(k)) {
+      message = { at: 'activate', ok: false, text: "That doesn't look like a license key. Check it and paste it again." };
+      return;
+    }
     busy = true;
     activating = true;
     message = null;
@@ -196,6 +200,7 @@
       data-testid="license-key"
       type="text"
       bind:value={key}
+      maxlength={LICENSE_KEY_MAX}
       placeholder="Paste your license key"
       autocomplete="off"
       spellcheck="false"

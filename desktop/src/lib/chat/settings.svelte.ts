@@ -77,6 +77,12 @@ export function isExportDir(v: string): boolean {
   return /^[A-Za-z]:[\\/]/.test(t) || t.startsWith('/');
 }
 
+/** Whether pasted text, apart from the ends, holds a control character such as a line break (an input would turn it into a space). */
+export function hasHiddenCharacters(text: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  return /[\u0000-\u001f\u007f]/.test(text.trim());
+}
+
 const MAX_CHOSEN = 100;
 
 /** A stored list of model names: strings of a sane length, no repeats, at most MAX_CHOSEN; null when it is not a list. */
