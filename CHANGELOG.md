@@ -10,6 +10,23 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [1.13.2] — 2026-12-06
+
+### Fixed
+
+- **GIMP exports never leave a half-written file.** An export is written next to its destination and moved into place
+  only once it is complete, so a failed export leaves the file you already had untouched.
+  - `gimp_export`. A full disk is reported as a full disk.
+- **A filter on a layer it can't change leaves no copy behind.** A filter on an adjustment layer or a group is refused
+  before anything is copied, instead of after.
+  - `ps_filter`.
+- **GIMP closes when Editmamei does, on Linux.** A GIMP that Editmamei started ends with it instead of running on in the
+  background, from Flathub or a regular install.
+- **A damaged settings file can be reset.** `editmamei config reset` replaces a settings file that can't be read,
+  keeps the old one as a backup, and leaves usage statistics and feature details off.
+- **Older Macs get the engine.** On macOS before 13.5, `install` sets up the engine instead of offering Editmamei
+  Desktop, which needs 13.5; `--desktop` stops before downloading anything.
+
 ## [1.13.1] — 2026-12-05
 
 ### Fixed
