@@ -3,7 +3,12 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runConfig } from '@editmamei/cli/config.ts';
-import { loadSettings, settingsPath } from '@editmamei/core/settings.ts';
+import {
+  loadSettings,
+  resetUnreadableSettings,
+  settingsPath,
+  type Settings,
+} from '@editmamei/core/settings.ts';
 
 let dir: string;
 let out: string[];
@@ -264,5 +269,66 @@ describe('config install.desktop_launched', () => {
     expect(out.join('').trim()).toBe('false');
     runConfig(['set', 'install.desktop_launched', 'true'], io());
     expect(loadSettings({ dir }).settings.install).toEqual({ desktop_launched: true });
+  });
+});
+
+describe('config reset', () => {
+  const ID = 'ab'.repeat(16);
+  const file = () => settingsPath({ dir });
+  const read = async () => JSON.parse(await readFile(file(), 'utf8')) as Settings;
+
+  it('puts the usual settings back with sending off, and keeps the install id', async () => {
+    await writeFile(file(), `{ "telemetry": { "usage": false, "install_id": "${ID}" `);
+    runConfig(['reset'], io());
+    const after = await read();
+    expect(after.telemetry).toEqual({
+      usage: false,
+      diagnostics: false,
+      features: false,
+      install_id: ID,
+    });
+    expect(after.consent?.features).toMatchObject({ answer: 'declined' });
+    // Everything else is at its usual default.
+    expect(after.update_check).toBe(true);
+    expect(after.privacy.send_previews_to_llm).toBe(true);
+    expect(loadSettings({ dir }).degraded).toBeUndefined();
+  });
+
+  it('mints a new id when none can be found, and still leaves sending off', async () => {
+    await writeFile(file(), '{not json at all');
+    runConfig(['reset'], io());
+    const after = await read();
+    expect(after.telemetry.install_id).toMatch(/^[0-9a-f]{32}$/);
+    expect(after.telemetry.usage).toBe(false);
+    expect(after.telemetry.features).toBe(false);
+  });
+
+  it('ignores a malformed id', async () => {
+    await writeFile(file(), '{ "install_id": "short", bad');
+    runConfig(['reset'], io());
+    expect((await read()).telemetry.install_id).not.toBe('short');
+  });
+
+  it('keeps the old file as a backup and never overwrites an earlier one', async () => {
+    await writeFile(file(), '{bad one');
+    resetUnreadableSettings({ dir }, 1000);
+    await writeFile(file(), '{bad two');
+    const second = resetUnreadableSettings({ dir }, 1000);
+    expect(await readFile(`${file()}.broken-1000`, 'utf8')).toBe('{bad one');
+    expect(await readFile(second.backup, 'utf8')).toBe('{bad two');
+    expect(second.backup).not.toBe(`${file()}.broken-1000`);
+  });
+
+  it.each(['', '  \n', '\uFEFF', '{"update_check":false}'])(
+    'refuses a file that can be read (%j)',
+    async (body) => {
+      await writeFile(file(), body);
+      expect(() => runConfig(['reset'], io())).toThrow();
+      expect(await readFile(file(), 'utf8')).toBe(body);
+    }
+  );
+
+  it('refuses when there is no file', () => {
+    expect(() => runConfig(['reset'], io())).toThrow();
   });
 });

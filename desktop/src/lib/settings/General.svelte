@@ -299,7 +299,7 @@
 
 {#if unreadable}
   <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-terracotta/40 bg-terracotta/10 p-3 text-sm text-terracotta-ink" role="alert" data-testid="settings-unreadable">
-    <p class="font-medium">Your settings file can't be read, so every option is off.</p>
+    <p class="font-medium">Your settings file can't be read, so every option is off. Reset puts the usual settings back, with usage statistics and feature details off; you can turn them on in General.</p>
     <button
       type="button"
       onclick={() => void resetSettingsFile()}

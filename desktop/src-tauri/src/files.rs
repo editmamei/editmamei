@@ -218,7 +218,6 @@ const SYSTEM_TOP: &[&str] = &[
     "system",
     "library",
     "applications",
-    "private",
     "cores",
 ];
 
@@ -239,6 +238,12 @@ fn in_system_folder(p: &Path, windows_roots: &[PathBuf]) -> bool {
     });
     match parts.next().as_deref() {
         Some("var") => parts.next().as_deref() != Some("home") && p.starts_with("/var"),
+        // macOS resolves /tmp and /var/folders (where a person's temp files live) under /private.
+        Some("private") if p.starts_with("/") => match parts.next().as_deref() {
+            Some("tmp") => false,
+            Some("var") => parts.next().as_deref() != Some("folders"),
+            _ => true,
+        },
         Some(first) => p.starts_with("/") && SYSTEM_TOP.contains(&first),
         None => false,
     }
@@ -465,15 +470,6 @@ pub fn chat_work_dir(app: tauri::AppHandle) -> Result<String, AppError> {
         .map_err(AppError::from)
 }
 
-/// The picker's first filter: the photos the model is shown and the ones only the editor opens.
-fn attach_image_exts() -> Vec<&'static str> {
-    IMAGE_TYPES
-        .iter()
-        .map(|(e, _)| *e)
-        .chain(EDITOR_EXTS.iter().copied())
-        .collect()
-}
-
 /// The chat's paperclip: the system's file picker, over the window. It answers only the paths the person chose
 /// (none when they cancel), the same as a drop: each one is then read through `read_attachment` and its rules.
 /// The window takes no argument here, so it cannot steer the picker to a folder or a file.
@@ -485,8 +481,6 @@ pub async fn pick_attachments(window: tauri::WebviewWindow) -> Result<Vec<String
             .dialog()
             .file()
             .set_title("Attach files")
-            .add_filter("Images", &attach_image_exts())
-            .add_filter("All Files", &["*"])
             .set_parent(&window)
             .blocking_pick_files()
     })
@@ -505,19 +499,6 @@ pub async fn pick_attachments(window: tauri::WebviewWindow) -> Result<Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_picker_lists_image_types_first() {
-        let exts = attach_image_exts();
-        for e in ["png", "jpg", "webp", "psd", "heic"] {
-            assert!(exts.contains(&e));
-        }
-        assert!(!exts.contains(&"*"));
-        let mut sorted = exts.clone();
-        sorted.sort_unstable();
-        sorted.dedup();
-        assert_eq!(sorted.len(), exts.len());
-    }
 
     #[test]
     fn a_folder_setting_must_be_a_real_folder_with_clean_text() {
@@ -577,6 +558,21 @@ mod tests {
             assert!(check_folder_at("/etc", &[]).is_err());
         }
         assert!(!in_system_folder(Path::new("/var/home/me/Pictures"), &[]) || cfg!(windows));
+        if !cfg!(windows) {
+            // macOS keeps temp files under /private; the system parts of it stay refused.
+            for ok in ["/private/tmp/x", "/private/var/folders/ab/cd/T/x"] {
+                assert!(!in_system_folder(Path::new(ok), &[]), "{ok}");
+            }
+            for bad in [
+                "/private",
+                "/private/etc",
+                "/private/etc/x",
+                "/private/var",
+                "/private/var/db",
+            ] {
+                assert!(in_system_folder(Path::new(bad), &[]), "{bad}");
+            }
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

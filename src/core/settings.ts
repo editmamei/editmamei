@@ -515,6 +515,48 @@ export function loadSettings(opts: LoadSettingsOptions = {}): LoadSettingsResult
   }
 }
 
+/**
+ * Replace an unreadable settings.json with usual defaults, keeping the old file beside it as
+ * `settings.json.broken-<ms>[-n]` (never over an earlier backup). Sending stays off: usage statistics,
+ * feature details and diagnostic detail are all off, whatever a new install would start with. The old
+ * install id is kept when a well-formed one can be found in the text. The new file replaces the old in
+ * one atomic write, so no moment has a missing file (which a loader would read as a new install) or one
+ * with sending on. Refuses a file that can be read, blank included, or one that is not there.
+ */
+export function resetUnreadableSettings(
+  opts: LoadSettingsOptions = {},
+  now: number = Date.now()
+): { backup: string; installId: string; keptInstallId: boolean } {
+  const path = settingsPath(opts);
+  const text = readFileSync(path, 'utf8');
+  const raw = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  let readable = false;
+  try {
+    readable = isPlainObject(raw.trim().length === 0 ? {} : JSON.parse(raw));
+  } catch {
+    /* unreadable */
+  }
+  if (readable) throw new Error('settings.json can be read, so it was left as it is');
+  const salvaged = /"install_id"\s*:\s*"([0-9a-f]{32})"/.exec(raw)?.[1];
+  let backup: string;
+  for (let n = 0; ; n++) {
+    const candidate = `${path}.broken-${now}${n === 0 ? '' : `-${n}`}`;
+    try {
+      writeFileSync(candidate, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      backup = candidate;
+      break;
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'EEXIST') throw err;
+    }
+  }
+  const installId = salvaged ?? mintInstallId();
+  const settings = defaults(installId);
+  settings.telemetry.usage = false;
+  setFeatureDetails(settings, false, 'cli');
+  saveSettings(settings, opts);
+  return { backup, installId, keptInstallId: salvaged !== undefined };
+}
+
 /** Parse a boolean-ish env string. Returns undefined for absent / blank / unrecognized
  * (including an unsubstituted `${...}` token), so a weird value safely means "no override"
  * and the settings-file value stands rather than silently flipping telemetry. */

@@ -127,7 +127,7 @@ pub async fn update_install(
 /// Every platform and package installs through the plugin, except an app installed from the .rpm (see `rpm`).
 async fn install(update: &Update) -> Result<(), ()> {
     #[cfg(target_os = "linux")]
-    if rpm::wanted() {
+    if rpm::wanted().await {
         return rpm::install(update).await;
     }
     update
@@ -189,9 +189,10 @@ mod rpm {
     /// What `pkexec` runs. No option turns the package checks off.
     pub fn pkexec_args(package: &Path) -> Vec<OsString> {
         vec![
-            "dnf".into(),
+            "/usr/bin/dnf".into(),
             "install".into(),
             "-y".into(),
+            "--".into(),
             package.as_os_str().to_owned(),
         ]
     }
@@ -208,7 +209,7 @@ mod rpm {
             Some(BundleType::Rpm) => true,
             Some(_) => false,
             None => std::env::current_exe().is_ok_and(|exe| {
-                std::process::Command::new("rpm")
+                std::process::Command::new("/usr/bin/rpm")
                     .arg("-qf")
                     .arg(exe)
                     .stdout(std::process::Stdio::null())
@@ -220,8 +221,10 @@ mod rpm {
     }
 
     /// An app installed from the .rpm, on a machine that has dnf.
-    pub fn wanted() -> bool {
-        on_path("dnf") && from_rpm()
+    pub async fn wanted() -> bool {
+        tauri::async_runtime::spawn_blocking(|| on_path("dnf") && from_rpm())
+            .await
+            .unwrap_or(false)
     }
 
     pub async fn install(update: &Update) -> Result<(), ()> {
@@ -229,7 +232,7 @@ mod rpm {
         tauri::async_runtime::spawn_blocking(move || {
             let dir = TempDir::new()?;
             let package = write_package(dir.path(), &bytes)?;
-            let status = std::process::Command::new("pkexec")
+            let status = std::process::Command::new("/usr/bin/pkexec")
                 .args(pkexec_args(&package))
                 .status()
                 .map_err(|_| ())?;
@@ -270,7 +273,14 @@ mod rpm {
             let args = pkexec_args(Path::new("/tmp/x/editmamei-desktop.rpm"));
             assert_eq!(
                 args,
-                ["dnf", "install", "-y", "/tmp/x/editmamei-desktop.rpm"].map(OsString::from)
+                [
+                    "/usr/bin/dnf",
+                    "install",
+                    "-y",
+                    "--",
+                    "/tmp/x/editmamei-desktop.rpm"
+                ]
+                .map(OsString::from)
             );
             assert!(
                 !args

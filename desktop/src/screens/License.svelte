@@ -200,7 +200,7 @@
       data-testid="license-key"
       type="text"
       bind:value={key}
-      maxlength={LICENSE_KEY_MAX}
+      maxlength={LICENSE_KEY_MAX * 2}
       placeholder="Paste your license key"
       autocomplete="off"
       spellcheck="false"
