@@ -75,3 +75,28 @@ body {
   outline-offset: 1px;
   box-shadow: none;
 }
+
+/* Windows high contrast removes background colours: keep the switches and the current page visible. */
+@media (forced-colors: active) {
+  [role='switch'] {
+    forced-color-adjust: none;
+    border: 2px solid CanvasText;
+    background: Canvas;
+  }
+  [role='switch'][aria-checked='true'] {
+    border-color: Highlight;
+    background: Highlight;
+  }
+  [role='switch'] > span {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  [role='switch'][aria-checked='true'] > span {
+    background: HighlightText;
+  }
+  [aria-current='page'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+    text-decoration: underline;
+  }
+}
