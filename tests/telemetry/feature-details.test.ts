@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -118,7 +118,12 @@ describe('toFeatureToken', () => {
 
 describe('TelemetryClient feature details', () => {
   const dirs: string[] = [];
+  beforeEach(() => {
+    // CI turns telemetry off with this variable; these tests exercise sending, so they clear it.
+    vi.stubEnv('EDITMAMEI_TELEMETRY_URL', '');
+  });
   afterEach(() => {
+    vi.unstubAllEnvs();
     while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
   });
 
