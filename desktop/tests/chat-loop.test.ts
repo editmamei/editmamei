@@ -258,9 +258,9 @@ describe('runTurn', () => {
 
 describe('tool selection', () => {
   const all = [...FOCUSED_PS, 'ps_execute_script', 'ps_batch', 'gimp_ping'].map((name) => ({ name, description: '', inputSchema: {} }));
-  it('focused is the core set, all is everything', () => {
+  it('focused is the core set, all is everything for the editor', () => {
     expect(selectTools(all, 'focused').map((t) => t.name)).toEqual(FOCUSED_PS);
-    expect(selectTools(all, 'all')).toHaveLength(all.length - 2); // minus ps_execute_script and ps_batch
+    expect(selectTools(all, 'all')).toHaveLength(all.length - 3); // minus ps_execute_script, ps_batch and GIMP's gimp_ping
     expect(FOCUSED_PS.length).toBeGreaterThanOrEqual(15);
     // A small set keeps a local model's prompt short. Two names are an older module's for make_graphic and make_video,
     // and a module registers only one of each pair.
@@ -318,9 +318,10 @@ describe('tool selection', () => {
     expect(selectTools(tools, 'focused', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'make_graphic', 'make_video', 'make_sound']);
     expect(selectTools(tools, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['gimp_ping', 'make_graphic', 'make_video', 'make_sound']);
   });
-  it('"all" lists the core tools first, and in GIMP leaves out the tools that need Photoshop', () => {
+  it('"all" lists the core tools first and leaves out the other editor\'s tools', () => {
     const tools = ['ps_shape', 'gimp_filter', 'ps_ping', 'ps_make_video', 'gimp_ping', 'list_folder'].map((name) => ({ name, description: '', inputSchema: {} }));
-    expect(selectTools(tools, 'all', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'ps_make_video', 'list_folder', 'ps_shape', 'gimp_filter', 'gimp_ping']);
+    expect(selectTools(tools, 'all', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'ps_make_video', 'list_folder', 'ps_shape']);
+    expect(selectTools(tools, 'all', { photoshopFound: null }).map((t) => t.name)).toEqual(['ps_ping', 'ps_make_video', 'list_folder', 'ps_shape']);
     expect(selectTools(tools, 'all', { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_make_video', 'gimp_ping', 'list_folder', 'gimp_filter']);
   });
   it('names GIMP as the editor by the same rule', () => {
