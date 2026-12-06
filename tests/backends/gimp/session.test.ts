@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path';
 import {
   GimpSession,
   resolveOpsPyPath,
+  copyBridgeInto,
   defaultRootDir,
   defaultTreeKill,
   BATCH_LINE,
@@ -365,6 +366,36 @@ describe('resolveOpsPyPath', () => {
     const path = resolveOpsPyPath();
     expect(path.replace(/\\/g, '/')).toMatch(/src\/backends\/gimp\/bridge\/ops\.py$/);
     expect(existsSync(path)).toBe(true);
+  });
+});
+
+describe('copyBridgeInto', () => {
+  const makeDirs = (): { src: string; session: string } => {
+    const base = mkdtempSync(join(tmpdir(), 'em-bridge-copy-'));
+    cleanupFns.push(() => rmSync(base, { recursive: true, force: true }));
+    const src = join(base, 'src');
+    const session = join(base, 'session');
+    mkdirSync(src);
+    mkdirSync(session);
+    return { src, session };
+  };
+
+  it('copies the shipped bridge and its siblings, not their tests, and returns the copied ops.py', () => {
+    const { src, session } = makeDirs();
+    for (const name of ['ops.py', 'lib.py', 'test_lib.py', 'notes.txt']) {
+      writeFileSync(join(src, name), name);
+    }
+    const copied = copyBridgeInto(session, join(src, 'ops.py'));
+    expect(copied).toBe(join(session, 'bridge', 'ops.py'));
+    expect(readdirSync(join(session, 'bridge')).sort()).toEqual(['lib.py', 'ops.py']);
+  });
+
+  it('copies the given script even when its name starts with test_', () => {
+    const { src, session } = makeDirs();
+    writeFileSync(join(src, 'test_ops.py'), 'fixture');
+    const copied = copyBridgeInto(session, join(src, 'test_ops.py'));
+    expect(copied).toBe(join(session, 'bridge', 'test_ops.py'));
+    expect(readFileSync(copied, 'utf8')).toBe('fixture');
   });
 });
 
