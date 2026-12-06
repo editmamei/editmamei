@@ -122,6 +122,7 @@ describe('install fork', () => {
     desktopPlatformSupported: true,
     desktopScreenAvailable: true,
     desktopInstalled: false,
+    macosRelease: undefined as string | undefined,
     ...onlyDesktopClient,
   });
 
@@ -264,6 +265,27 @@ describe('install fork', () => {
     expect(installDesktop).not.toHaveBeenCalled();
     expect(out).toContain('not available for this machine yet');
     expect(JSON.parse(readFileSync(cfg, 'utf8')).mcpServers.editmamei.command).toBe('npx');
+  });
+
+  it('a Mac older than 13.5 is not offered Desktop, with or without a terminal', async () => {
+    const prompt = vi.fn(async (d: 'desktop' | 'engine') => d);
+    const installDesktop = vi.fn();
+    // Darwin 22.5 is macOS 13.4.
+    await runInstall({
+      ...base(),
+      interactive: true,
+      macosRelease: '22.5.0',
+      prompt,
+      installDesktop,
+    });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(installDesktop).not.toHaveBeenCalled();
+    expect(out).toContain('needs macOS 13.5 or later');
+    expect(JSON.parse(readFileSync(cfg, 'utf8')).mcpServers.editmamei.command).toBe('npx');
+    out = '';
+    await runInstall({ ...base(), interactive: false, macosRelease: '21.6.0', installDesktop });
+    expect(out).not.toContain('--desktop');
+    expect(installDesktop).not.toHaveBeenCalled();
   });
 
   it('no TTY and no flag: engine only plus one line naming --desktop', async () => {

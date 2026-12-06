@@ -20,6 +20,7 @@ import {
   LINUX_PACKAGE_NAME,
   ROOT_COPY_SCRIPT,
 } from '@editmamei/desktop/installer.ts';
+import { macosRelease, macosTooOldForDesktop } from '@editmamei/desktop/feed.ts';
 import {
   desktopAppPath,
   desktopLauncherPath,
@@ -67,6 +68,16 @@ describe('desktopPlatformKey', () => {
     ['nix', 'x64', null],
   ] as const)('Linux %s on %s -> %s', (distro, arch, expected) => {
     expect(desktopPlatformKey('linux', arch, OS[distro])).toBe(expected);
+  });
+
+  it('finds a Mac older than macOS 13.5 (Darwin 22.6) too old, and nothing else', () => {
+    for (const r of ['21.6.0', '22.0.0', '22.5.0', '22'])
+      expect(macosTooOldForDesktop(r)).toBe(true);
+    for (const r of ['22.6.0', '23.0.0', '25.1.0']) expect(macosTooOldForDesktop(r)).toBe(false);
+    expect(macosTooOldForDesktop(undefined)).toBe(false);
+    expect(macosTooOldForDesktop('')).toBe(false);
+    expect(macosRelease('win32')).toBeUndefined();
+    expect(macosRelease('linux')).toBeUndefined();
   });
 
   it('is null on Linux for an unreadable or empty os-release, or an unsupported CPU', () => {
@@ -202,6 +213,7 @@ describe('installDesktop on macOS', () => {
       fetchImpl: s.fetchImpl,
       publicKey: s.k.publicKey,
       platformKey: MAC.platformKey,
+      macosRelease: '24.1.0',
       applicationsDirs: apps(),
       installedVersion: async () => null,
       launchApp: vi.fn(),
@@ -211,6 +223,15 @@ describe('installDesktop on macOS', () => {
 
   beforeEach(() => {
     mkdirSync(apps()[0]!, { recursive: true });
+  });
+
+  it('refuses a Mac older than 13.5 before downloading anything', async () => {
+    const s = setup(MAC);
+    await expect(run(s, { macosRelease: '22.5.0' })).rejects.toThrow(
+      /needs macOS 13\.5 or later.*without --desktop/
+    );
+    expect(s.requested).toEqual([]);
+    expect(readdirSync(apps()[0]!)).toEqual([]);
   });
 
   it('unpacks, installs the app into the first writable folder and opens setup', async () => {

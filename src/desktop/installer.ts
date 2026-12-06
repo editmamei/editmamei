@@ -31,7 +31,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, win32 } from 'node:path';
-import { DESKTOP_FEED_URL, desktopPlatformKey, resolveDesktopFeedUrl } from './feed.js';
+import {
+  DESKTOP_FEED_URL,
+  DESKTOP_MIN_MACOS,
+  desktopPlatformKey,
+  macosRelease,
+  macosTooOldForDesktop,
+  resolveDesktopFeedUrl,
+} from './feed.js';
 import { isSecureEndpoint } from '../utils/secure-endpoint.js';
 import {
   parsePublicKey,
@@ -259,6 +266,8 @@ export interface InstallDesktopOptions {
   /** Pinned public key (tests substitute their own). */
   publicKey?: MinisignPublicKey;
   platformKey?: string | null;
+  /** This Mac's Darwin version (os.release()), or undefined off a Mac. Test seam; defaults to this machine. */
+  macosRelease?: string;
   /** Runs the downloaded installer silently (Windows; tests stub it). */
   runInstaller?: (path: string) => Promise<void>;
   /** Unpacks the app archive into a folder (macOS; tests stub it). */
@@ -495,6 +504,14 @@ export async function installDesktop(
     );
   }
   const { kind, ext } = downloadKind(platformKey);
+  if (
+    kind === 'mac' &&
+    macosTooOldForDesktop('macosRelease' in opts ? opts.macosRelease : macosRelease())
+  ) {
+    throw new Error(
+      `Editmamei Desktop needs macOS ${DESKTOP_MIN_MACOS} or later. Run without --desktop to set up the engine on its own.`
+    );
+  }
   const interactive = opts.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
 
   const feedUrl = resolveDesktopFeedUrl(env);

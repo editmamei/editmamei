@@ -5,6 +5,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { release } from 'node:os';
 import { isSecureEndpoint } from '../utils/secure-endpoint.js';
 
 /** The feed's location; override with EDITMAMEI_DESKTOP_FEED. */
@@ -15,6 +16,27 @@ export function resolveDesktopFeedUrl(
 ): string {
   const override = env.EDITMAMEI_DESKTOP_FEED?.trim();
   return override ? override : DESKTOP_FEED_URL;
+}
+
+/** The oldest macOS Desktop runs on: the Node it bundles is built for 13.5. */
+export const DESKTOP_MIN_MACOS = '13.5';
+
+/**
+ * True when `release` (os.release() on a Mac: the Darwin kernel version) is older than macOS 13.5, which is Darwin
+ * 22.6. Any other platform passes `undefined`, which is never too old.
+ */
+export function macosTooOldForDesktop(release: string | undefined): boolean {
+  if (release === undefined) return false;
+  const [major, minor] = release.split('.').map((p) => Number.parseInt(p, 10));
+  if (!Number.isFinite(major)) return false;
+  return major < 22 || (major === 22 && (Number.isFinite(minor) ? minor : 0) < 6);
+}
+
+/** This machine's Darwin version on a Mac, or `undefined` anywhere else. */
+export function macosRelease(
+  platform: typeof process.platform = process.platform
+): string | undefined {
+  return platform === 'darwin' ? release() : undefined;
 }
 
 /** False when the feed address is one the installer would refuse, so the app is not offered before it can be installed. */
