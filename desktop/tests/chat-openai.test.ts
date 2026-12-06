@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_OPENAI_TOOLS,
+  PROMPT_CACHE_KEY,
   asksReasoningOff,
   PROVIDER_PRESETS,
   isLocalBase,
   openaiProvider,
   parseOpenAIReply,
+  promptCacheFor,
   toOpenAIMessages,
   toOpenAITools,
+  withCacheMarks,
   type OpenAIIO
 } from '../src/lib/chat/openai';
 import { runTurn } from '../src/lib/chat/loop';
@@ -172,6 +175,106 @@ describe('OpenAI request', () => {
     expect(body.model).toBe('gpt-x');
     expect(body.tools).toHaveLength(MAX_OPENAI_TOOLS);
     expect(JSON.stringify(body)).not.toMatch(/api[-_]?key|authorization|base_url/i);
+  });
+
+  it('helps each provider cache in its own way, and sends nothing new to the rest', () => {
+    expect(promptCacheFor('https://openrouter.ai/api/v1', 'anthropic/claude-sonnet-5.5')).toEqual({ marks: true });
+    expect(promptCacheFor('https://openrouter.ai/api/v1', 'openai/gpt-5')).toBeUndefined();
+    for (const base of ['https://api.openai.com/v1', 'https://api.x.ai/v1', 'https://api.together.xyz/v1', 'https://api.mistral.ai/v1']) {
+      expect(promptCacheFor(base, 'any')).toEqual({ key: PROMPT_CACHE_KEY });
+    }
+    for (const base of [
+      'https://generativelanguage.googleapis.com/v1beta/openai',
+      'https://api.deepseek.com/v1',
+      'https://ai.editmamei.com/v1',
+      'http://localhost:1234/v1',
+      'https://api.openai.com.evil.example/v1',
+      'not a url'
+    ]) {
+      expect(promptCacheFor(base, 'anthropic/claude')).toBeUndefined();
+    }
+  });
+
+  it('marks the system prompt and the newest user message, and never changes the built messages', () => {
+    const built = toOpenAIMessages('SYS', [...convo.slice(0, 4), { role: 'user', text: 'and warmer' }], true);
+    const before = JSON.stringify(built);
+    const marked = withCacheMarks(built);
+    expect(JSON.stringify(built)).toBe(before);
+    expect(marked[0]).toEqual({ role: 'system', content: [{ type: 'text', text: 'SYS', cache_control: { type: 'ephemeral' } }] });
+    expect(marked[marked.length - 1]).toEqual({ role: 'user', content: [{ type: 'text', text: 'and warmer', cache_control: { type: 'ephemeral' } }] });
+    expect(JSON.stringify(marked).match(/cache_control/g)).toHaveLength(2);
+    // A round that ends in tool results (here with a held preview as the last user message) marks that message's last part.
+    const tools = withCacheMarks(toOpenAIMessages('SYS', convo, true));
+    const last = tools[tools.length - 1] as any;
+    expect(last.content[last.content.length - 1]).toMatchObject({ type: 'image_url', cache_control: { type: 'ephemeral' } });
+    // Results without a picture end on a tool message: only the system prompt is marked.
+    const plain = withCacheMarks(toOpenAIMessages('SYS', convo.slice(0, 3), true));
+    expect(JSON.stringify(plain).match(/cache_control/g)).toHaveLength(1);
+    // Nothing to mark: an empty system prompt, a lone system message.
+    expect(withCacheMarks(toOpenAIMessages('', [], true))).toEqual([{ role: 'system', content: '' }]);
+  });
+
+  it('sends the marks only on Chat Completions for OpenRouter Claude, and the key on both APIs', async () => {
+    const bodies: any[] = [];
+    const io: OpenAIIO = {
+      async chat(_id, _pid, body) {
+        bodies.push(body);
+        return (body as any).input ? { output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] } : { choices: [{ message: { content: 'ok' } }] };
+      }
+    };
+    const req = { system: 'SYS', messages: [{ role: 'user', text: 'hi' }], tools: [], signal: new AbortController().signal, onText: () => {} } as any;
+    await openaiProvider(io, { providerId: 'p', model: 'anthropic/claude', sendsImages: true, cache: { marks: true } }).complete(req);
+    await openaiProvider(io, { providerId: 'p', model: 'gpt', sendsImages: true, api: 'chat', cache: { key: PROMPT_CACHE_KEY } }).complete(req);
+    await openaiProvider(io, { providerId: 'p', model: 'gpt', sendsImages: true, api: 'responses', cache: { key: PROMPT_CACHE_KEY } }).complete(req);
+    await openaiProvider(io, { providerId: 'p', model: 'gpt', sendsImages: true }).complete(req);
+    expect(bodies[0].messages[0].content[0].cache_control).toEqual({ type: 'ephemeral' });
+    expect(bodies[0].prompt_cache_key).toBeUndefined();
+    expect(bodies[1].prompt_cache_key).toBe(PROMPT_CACHE_KEY);
+    expect(JSON.stringify(bodies[1])).not.toContain('cache_control');
+    expect(bodies[2].prompt_cache_key).toBe(PROMPT_CACHE_KEY);
+    expect(JSON.stringify(bodies[3])).not.toMatch(/cache_control|prompt_cache_key/);
+  });
+
+  it('goes on without the cache key when a provider refuses it, and leaves it off from then on', async () => {
+    const bodies: any[] = [];
+    const io: OpenAIIO = {
+      async chat(_id, _pid, body) {
+        bodies.push(body);
+        if ((body as any).prompt_cache_key) throw new Error('Strict answered with status 422. Extra inputs are not permitted');
+        return { choices: [{ message: { content: 'ok' } }] };
+      }
+    };
+    const req = { system: 'SYS', messages: [{ role: 'user', text: 'hi' }], tools: [], signal: new AbortController().signal, onText: () => {} } as any;
+    const p = () => openaiProvider(io, { providerId: 'strict-key', model: 'm', sendsImages: true, api: 'chat', cache: { key: PROMPT_CACHE_KEY } });
+    expect((await p().complete(req)).text).toBe('ok');
+    expect(bodies.map((b) => 'prompt_cache_key' in b)).toEqual([true, false]);
+    await p().complete(req);
+    expect(bodies).toHaveLength(3);
+    expect('prompt_cache_key' in bodies[2]).toBe(false);
+    // Any other refusal still reaches the person: the key is dropped once, not retried forever.
+    const failing: OpenAIIO = {
+      async chat() {
+        throw new Error('X answered with status 400. Bad model');
+      }
+    };
+    await expect(openaiProvider(failing, { providerId: 'bad', model: 'm', sendsImages: true, api: 'chat', cache: { key: PROMPT_CACHE_KEY } }).complete(req)).rejects.toThrow('Bad model');
+  });
+
+  it('keeps the key and drops the marks when Automatic moves to the Responses API', async () => {
+    const bodies: any[] = [];
+    const io: OpenAIIO = {
+      async chat(_id, _pid, body, _s, api) {
+        bodies.push([api, body]);
+        if (api === 'chat') throw new Error('X answered with status 400. Use /v1/responses for this model');
+        return { output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] };
+      }
+    };
+    const req = { system: 'SYS', messages: [{ role: 'user', text: 'hi' }], tools: [], signal: new AbortController().signal, onText: () => {} } as any;
+    await openaiProvider(io, { providerId: 'switch-key', model: 'm', sendsImages: true, api: 'auto', cache: { key: PROMPT_CACHE_KEY, marks: true } }).complete(req);
+    const [api, body] = bodies[bodies.length - 1];
+    expect(api).toBe('responses');
+    expect(body.prompt_cache_key).toBe(PROMPT_CACHE_KEY);
+    expect(JSON.stringify(body)).not.toContain('cache_control');
   });
 
   it('knows the presets and which addresses are this computer', () => {
