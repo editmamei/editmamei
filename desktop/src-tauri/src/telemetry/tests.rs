@@ -835,6 +835,55 @@ fn model_counts_are_capped_at_fifty() {
 }
 
 #[test]
+fn usage_off_keeps_the_launched_flag_so_the_next_launch_is_not_a_first_run() {
+    let h = home("launched");
+    settings(
+        &h,
+        &format!(
+            r#"{{"telemetry":{{"usage":true,"install_id":"{ID}"}},"install":{{"desktop_launched":true}}}}"#
+        ),
+    );
+    // No state file (usage was off, which deletes it): the flag in the settings says it has run before.
+    let t = Telemetry::with_enabled(true);
+    t.init(h.clone(), T0);
+    t.launch(T0, &info());
+    t.close(T0 + 1);
+    let start = pending(&t)
+        .into_iter()
+        .find(|e| e["type"] == "app_start")
+        .unwrap();
+    assert_eq!(start["first_run"], false);
+
+    // Without the flag the same launch is a first run.
+    let h2 = home("launched-none");
+    settings_on(&h2);
+    let t2 = Telemetry::with_enabled(true);
+    t2.init(h2, T0);
+    t2.launch(T0, &info());
+    t2.close(T0 + 1);
+    let start = pending(&t2)
+        .into_iter()
+        .find(|e| e["type"] == "app_start")
+        .unwrap();
+    assert_eq!(start["first_run"], true);
+}
+
+#[test]
+fn turning_usage_off_leaves_the_settings_flag_alone() {
+    let h = home("flagkept");
+    settings(
+        &h,
+        &format!(
+            r#"{{"telemetry":{{"usage":false,"install_id":"{ID}"}},"install":{{"desktop_launched":true}}}}"#
+        ),
+    );
+    let t = Telemetry::with_enabled(true);
+    t.init(h.clone(), T0);
+    assert!(!h.join(".editmamei").join(STATE_FILE).exists());
+    assert!(launched_flag(&h));
+}
+
+#[test]
 fn first_run_and_update_come_from_the_saved_state() {
     let (t, h) = on("update");
     t.launch(T0, &info());
