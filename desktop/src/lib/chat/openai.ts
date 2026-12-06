@@ -128,12 +128,50 @@ export interface OpenAIOptions {
   api?: ApiChoice;
   /** Left out or 'default': no effort is sent. */
   reasoning?: ReasoningSetting;
+  /** How this provider's prompt cache is helped (promptCacheFor); left out, nothing is sent for it. */
+  cache?: PromptCache;
 }
 
-type Part =
+/**
+ * Prompt caching beyond what a provider does on its own. `marks`: cache breakpoints on the system prompt and the newest
+ * user message, for a provider that caches only where told (Claude models through OpenRouter). `key`: a routing hint that
+ * sends a person's requests to the machine that holds their cached prefix, for providers that document the field.
+ */
+export interface PromptCache {
+  marks?: boolean;
+  key?: string;
+}
+
+/** One key for every chat of this app: a person sends far fewer requests than one key's share of a cache machine. */
+export const PROMPT_CACHE_KEY = 'editmamei-desktop';
+
+/** Hosts that document `prompt_cache_key` (OpenAI, xAI, Together, Mistral). Others may refuse a field they don't know. */
+const PROMPT_CACHE_KEY_HOSTS = new Set(['api.openai.com', 'api.x.ai', 'api.together.xyz', 'api.together.ai', 'api.mistral.ai']);
+
+/**
+ * What a saved provider gets for prompt caching. Every other provider (Gemini, DeepSeek, Groq, a local server, Editmamei
+ * AI) caches a repeated prefix on its own or not at all, so it gets nothing new: the request's tools and system prompt
+ * already come first and unchanged on every round.
+ */
+export function promptCacheFor(baseUrl: string, model: string): PromptCache | undefined {
+  let host = '';
+  try {
+    host = new URL(baseUrl).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+  if (host === 'openrouter.ai') return model.toLowerCase().startsWith('anthropic/') ? { marks: true } : undefined;
+  return PROMPT_CACHE_KEY_HOSTS.has(host) ? { key: PROMPT_CACHE_KEY } : undefined;
+}
+
+/** A prompt-cache breakpoint on a content part (Anthropic's form, which OpenRouter passes on for Claude models). */
+const CACHE = { type: 'ephemeral' } as const;
+
+type Part = (
   | { type: 'text'; text: string }
   | { type: 'image_url'; image_url: { url: string } }
-  | { type: 'file'; file: { filename: string; file_data: string } };
+  | { type: 'file'; file: { filename: string; file_data: string } }
+) & { cache_control?: typeof CACHE };
 
 const filePart = (d: DocumentPart): Part => ({
   type: 'file',
@@ -141,7 +179,7 @@ const filePart = (d: DocumentPart): Part => ({
 });
 
 type OMsg =
-  | { role: 'system'; content: string }
+  | { role: 'system'; content: string | Part[] }
   | { role: 'user'; content: string | Part[] }
   | {
       role: 'assistant';
@@ -230,6 +268,28 @@ export function toOpenAIMessages(
     }
   }
   flush();
+  return out;
+}
+
+/**
+ * Adds cache breakpoints to built messages: on the system prompt (which, after the tools, is most of every request) and
+ * on the newest message when it is the person's. A tool result's content is plain text, so a round that ends in tool
+ * results keeps only the system breakpoint. Empty text is never marked (an empty block is refused).
+ */
+export function withCacheMarks(messages: OMsg[]): OMsg[] {
+  const out = messages.map((m) => ({ ...m })) as OMsg[];
+  const sys = out[0];
+  if (sys?.role === 'system' && typeof sys.content === 'string' && sys.content) {
+    sys.content = [{ type: 'text', text: sys.content, cache_control: CACHE }];
+  }
+  const last = out[out.length - 1];
+  if (out.length > 1 && last.role === 'user') {
+    if (typeof last.content === 'string') {
+      if (last.content) last.content = [{ type: 'text', text: last.content, cache_control: CACHE }];
+    } else if (last.content.length) {
+      last.content = [...last.content.slice(0, -1), { ...last.content[last.content.length - 1], cache_control: CACHE }];
+    }
+  }
   return out;
 }
 
@@ -386,6 +446,8 @@ const toResponses = new Set<string>();
 const responsesMissing = new Set<string>();
 /** Refused encrypted reasoning items on the Responses API. */
 const reasoningItemsOff = new Set<string>();
+/** Refused the prompt-cache key: requests go without it. */
+const cacheKeyOff = new Set<string>();
 
 /** An OpenAI-compatible provider; `usedApi` says which API the last request went through. */
 export type OpenAIProvider = Provider & { usedApi(): 'chat' | 'responses' };
@@ -407,16 +469,20 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): OpenAIProvide
       let noReasoning = reasoningOff.has(pair);
       let carryReasoning = !reasoningItemsOff.has(pair);
       let droppedReasoning = false;
+      let cacheKey = opts.cache?.key && !cacheKeyOff.has(pair) ? opts.cache.key : undefined;
+      let droppedKey = false;
       const chosen = opts.reasoning && opts.reasoning !== 'default' ? opts.reasoning : undefined;
       const tools = capTools(req.tools);
       const body = (): Record<string, unknown> => {
         if (api === 'chat') {
           const effort = chosen ?? (noReasoning ? 'none' : undefined);
+          const messages = toOpenAIMessages(req.system, req.messages, opts.sendsImages, opts.providerId, opts.maxImages, files);
           return {
             model: opts.model,
-            messages: toOpenAIMessages(req.system, req.messages, opts.sendsImages, opts.providerId, opts.maxImages, files),
+            messages: opts.cache?.marks ? withCacheMarks(messages) : messages,
             ...(tools.length ? { tools: toOpenAITools(tools) } : {}),
-            ...(effort ? { reasoning_effort: effort } : {})
+            ...(effort ? { reasoning_effort: effort } : {}),
+            ...(cacheKey ? { prompt_cache_key: cacheKey } : {})
           };
         }
         const keptImages = !opts.sendsImages
@@ -430,7 +496,8 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): OpenAIProvide
           input: toResponsesInput(req.messages, { keptImages, sendsImages: opts.sendsImages, providerId: opts.providerId, model: opts.model, sendsFiles: files, carryReasoning }),
           ...(tools.length ? { tools: toResponsesTools(tools) } : {}),
           ...(chosen ? { reasoning: { effort: chosen } } : {}),
-          ...(carryReasoning ? { include: ['reasoning.encrypted_content'] } : {})
+          ...(carryReasoning ? { include: ['reasoning.encrypted_content'] } : {}),
+          ...(cacheKey ? { prompt_cache_key: cacheKey } : {})
         };
       };
       let raw: unknown;
@@ -458,6 +525,10 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): OpenAIProvide
           } else if (files && refusedRequest(msg)) {
             files = false;
             droppedFiles = true;
+          } else if (cacheKey && refusedRequest(msg)) {
+            // A provider that checks fields strictly may not take the key, which is only a hint: go on without it.
+            cacheKey = undefined;
+            droppedKey = true;
           } else {
             throw e;
           }
@@ -466,6 +537,7 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): OpenAIProvide
       // Remembered only once the request without them went through, so an unrelated refusal doesn't turn them off.
       if (droppedFiles) filesOff.add(pair);
       if (droppedReasoning) reasoningItemsOff.add(pair);
+      if (droppedKey) cacheKeyOff.add(pair);
       if (switched) toResponses.add(pair);
       if (missing) responsesMissing.add(pair);
       last = api;

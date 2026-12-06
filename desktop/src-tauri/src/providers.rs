@@ -581,6 +581,22 @@ fn auth_headers(key: Option<&str>, post: bool) -> Vec<(String, String)> {
     h
 }
 
+/// The prompt-cache routing key, kept only as a short plain name (letters, digits, `-`, `_`): it carries no conversation
+/// text and nothing that identifies the person.
+fn keep_cache_key(out: &mut serde_json::Map<String, Value>) {
+    let ok = out
+        .get("prompt_cache_key")
+        .and_then(Value::as_str)
+        .is_some_and(|k| {
+            (1..=64).contains(&k.len())
+                && k.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
+    if !ok {
+        out.remove("prompt_cache_key");
+    }
+}
+
 /// The Chat Completions body from the window's: known fields only, no streaming. The address and key come from
 /// the stored provider, not from the body.
 pub fn build_chat_request(p: &Provider, key: Option<&str>, body: &Value) -> Result<Req, String> {
@@ -595,8 +611,10 @@ pub fn build_chat_request(p: &Provider, key: Option<&str>, body: &Value) -> Resu
             "max_completion_tokens",
             "temperature",
             "reasoning_effort",
+            "prompt_cache_key",
         ],
     );
+    keep_cache_key(&mut out);
     if !out.get("model").is_some_and(Value::is_string)
         || !out.get("messages").is_some_and(Value::is_array)
     {
@@ -639,8 +657,10 @@ pub fn build_responses_request(
             "temperature",
             "reasoning",
             "include",
+            "prompt_cache_key",
         ],
     );
+    keep_cache_key(&mut out);
     if !out.get("model").is_some_and(Value::is_string)
         || !out.get("input").is_some_and(Value::is_array)
     {
@@ -1724,6 +1744,44 @@ lines"
         assert_eq!(sent(json!("high"))["reasoning_effort"], "high");
         assert!(sent(json!("extreme")).get("reasoning_effort").is_none());
         assert!(sent(json!({ "x": 1 })).get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn a_plain_prompt_cache_key_goes_through_on_both_apis_and_anything_else_is_dropped() {
+        let p = prov("https://api.acme.example/v1");
+        let chat = |key: Value| -> Value {
+            let body = json!({ "model": "m", "messages": [], "prompt_cache_key": key });
+            serde_json::from_slice(&build_chat_request(&p, None, &body).unwrap().body).unwrap()
+        };
+        let responses = |key: Value| -> Value {
+            let body = json!({ "model": "m", "input": [], "prompt_cache_key": key });
+            serde_json::from_slice(&build_responses_request(&p, None, &body).unwrap().body).unwrap()
+        };
+        assert_eq!(
+            chat(json!("editmamei-desktop"))["prompt_cache_key"],
+            "editmamei-desktop"
+        );
+        assert_eq!(responses(json!("a_b-1"))["prompt_cache_key"], "a_b-1");
+        for bad in [
+            json!(""),
+            json!("has space"),
+            json!("me@example.com"),
+            json!("x".repeat(65)),
+            json!(7),
+            json!({ "k": "v" }),
+        ] {
+            assert!(chat(bad.clone()).get("prompt_cache_key").is_none(), "{bad}");
+            assert!(
+                responses(bad.clone()).get("prompt_cache_key").is_none(),
+                "{bad}"
+            );
+        }
+        // Cache marks inside the messages pass with the messages.
+        let mark = json!({ "type": "ephemeral" });
+        let body = json!({ "model": "m", "messages": [{ "role": "system", "content": [{ "type": "text", "text": "s", "cache_control": mark }] }] });
+        let sent: Value =
+            serde_json::from_slice(&build_chat_request(&p, None, &body).unwrap().body).unwrap();
+        assert_eq!(sent["messages"][0]["content"][0]["cache_control"], mark);
     }
 
     #[test]

@@ -14,6 +14,7 @@ import {
   EDITMAMEI_AI_MAX_IMAGES,
   isLocalBase,
   openaiProvider,
+  promptCacheFor,
   providerBalance,
   providerKeyIsSet,
   providersList,
@@ -468,7 +469,8 @@ class ChatStore {
         // Editmamei AI is Chat Completions only, at its own effort.
         ...(isEditmameiAiBase(p.base_url) ? {} : { api: m.api ?? 'auto', reasoning: m.effort ?? 'default' }),
         // Editmamei AI keeps the newest previews in place (cache-friendly, and the model keeps its "before").
-        ...(isEditmameiAiBase(p.base_url) ? { maxImages: EDITMAMEI_AI_MAX_IMAGES } : {})
+        ...(isEditmameiAiBase(p.base_url) ? { maxImages: EDITMAMEI_AI_MAX_IMAGES } : {}),
+        cache: promptCacheFor(p.base_url, m.id)
       });
     }
     if (aiSettings.provider === 'anthropic') {
