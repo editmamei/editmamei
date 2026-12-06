@@ -27,6 +27,8 @@ export interface DocumentPart {
 export interface Usage {
   input: number;
   output: number;
+  /** The part of `input` the provider read from its prompt cache, when it reports one (Ollama does not). */
+  cached?: number;
 }
 
 export interface ToolCall {

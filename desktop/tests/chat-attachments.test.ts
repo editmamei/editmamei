@@ -9,7 +9,8 @@ vi.mock('@tauri-apps/api/path', () => ({
 import { render } from 'svelte/server';
 import Markdown from '../src/lib/chat/Markdown.svelte';
 import { cleanName, composeMessage, MAX_TEXT_CHARS, pastedText, type Attachment } from '../src/lib/chat/attachments';
-import { contextUsed, contextWindow, formatTokens, meterDetail, meterShare, meterText } from '../src/lib/chat/context';
+import { cacheNote, contextUsed, contextWindow, formatTokens, meterDetail, meterShare, meterText } from '../src/lib/chat/context';
+import { responsesUsage } from '../src/lib/chat/responses';
 import { parseInline, pathOf, splitPaths } from '../src/lib/chat/markdown';
 import { anthropicUsage, parseAnthropicReply } from '../src/lib/chat/anthropic';
 import { openaiUsage, parseOpenAIReply } from '../src/lib/chat/openai';
@@ -110,7 +111,8 @@ describe('context meter', () => {
   it('reads token counts from each provider', () => {
     expect(anthropicUsage({ input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 5, output_tokens: 7 })).toEqual({
       input: 1015,
-      output: 7
+      output: 7,
+      cached: 1000
     });
     expect(anthropicUsage({})).toBeUndefined();
     expect(openaiUsage({ prompt_tokens: 300, completion_tokens: 20 })).toEqual({ input: 300, output: 20 });
@@ -120,6 +122,36 @@ describe('context meter', () => {
       input: 9,
       output: 1
     });
+  });
+
+  it('reads the cached part of the prompt where the provider reports it', () => {
+    expect(anthropicUsage({ input_tokens: 10, cache_read_input_tokens: 0, output_tokens: 1 })).toEqual({ input: 10, output: 1, cached: 0 });
+    expect(openaiUsage({ prompt_tokens: 300, completion_tokens: 2, prompt_tokens_details: { cached_tokens: 256 } })).toEqual({
+      input: 300,
+      output: 2,
+      cached: 256
+    });
+    // DeepSeek reports its own field.
+    expect(openaiUsage({ prompt_tokens: 300, completion_tokens: 2, prompt_cache_hit_tokens: 200 })).toEqual({ input: 300, output: 2, cached: 200 });
+    // A null details object, a wrong type, or a count larger than the prompt is never trusted as more than the prompt.
+    expect(openaiUsage({ prompt_tokens: 300, prompt_tokens_details: null })).toEqual({ input: 300, output: 0 });
+    expect(openaiUsage({ prompt_tokens: 300, prompt_tokens_details: { cached_tokens: 'x' } })).toEqual({ input: 300, output: 0 });
+    expect(openaiUsage({ prompt_tokens: 300, prompt_tokens_details: { cached_tokens: 900 } })).toEqual({ input: 300, output: 0, cached: 300 });
+    expect(responsesUsage({ input_tokens: 120, output_tokens: 3, input_tokens_details: { cached_tokens: 64 } })).toEqual({
+      input: 120,
+      output: 3,
+      cached: 64
+    });
+    expect(responsesUsage({ input_tokens: 120, output_tokens: 3 })).toEqual({ input: 120, output: 3 });
+  });
+
+  it('says how much of the last request came from the cache, and nothing when the provider gives no figure', () => {
+    expect(cacheNote({ input: 1000 })).toBe('');
+    expect(cacheNote({ input: 0, cached: 0 })).toBe('');
+    expect(cacheNote({ input: 1000, cached: 0 })).toBe(" None of the last request came from the provider's cache.");
+    expect(cacheNote({ input: 1000, cached: 920 })).toBe(" 92% of the last request came from the provider's cache.");
+    expect(cacheNote({ input: 1000, cached: 1000 })).toBe(" 100% of the last request came from the provider's cache.");
+    expect(cacheNote({ input: 100_000, cached: 4 })).toBe(" 1% of the last request came from the provider's cache.");
   });
 
   it('shows the share of a known window, and only the count otherwise', () => {

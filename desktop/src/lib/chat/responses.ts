@@ -133,7 +133,9 @@ export function responsesUsage(u: unknown): Usage | undefined {
   const o = u as Record<string, unknown>;
   const input = tokens(o.input_tokens);
   if (input === undefined) return undefined;
-  return { input, output: tokens(o.output_tokens) ?? 0 };
+  const details = o.input_tokens_details as Record<string, unknown> | null | undefined;
+  const cached = tokens(details && typeof details === 'object' ? details.cached_tokens : undefined);
+  return { input, output: tokens(o.output_tokens) ?? 0, ...(cached !== undefined ? { cached: Math.min(cached, input) } : {}) };
 }
 
 /** Text, tool calls and reasoning to keep out of a Responses answer. */
