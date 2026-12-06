@@ -16,7 +16,7 @@ export function engineErrorSentence(raw: string): string {
 }
 
 export type StepState = 'done' | 'todo' | 'checking' | 'problem';
-export type StepActionId = 'restart' | 'recheck' | 'setup' | 'models';
+export type StepActionId = 'restart' | 'recheck' | 'setup' | 'models' | 'gimp';
 
 export interface Step {
   id: 'engine' | 'editor' | 'apps' | 'chat';
@@ -24,6 +24,8 @@ export interface Step {
   state: StepState;
   detail: string;
   action: { id: StepActionId; label: string };
+  /** A second button, shown before the main one. */
+  secondary?: { id: StepActionId; label: string };
 }
 
 export interface StartInput {
@@ -36,6 +38,8 @@ export interface StartInput {
   clients: ClientReport[] | null;
   /** Linux only: false when no GIMP was found, true or null otherwise. Linux has no Photoshop, so GIMP is the editor. */
   linuxGimpFound?: boolean | null;
+  /** Windows and macOS: true when neither Photoshop nor GIMP 3 was found; false or null otherwise. */
+  noEditorFound?: boolean | null;
   /** True when a client entry points at this app's launcher. */
   clientIsCurrent: (c: ClientReport) => boolean;
   chat: { provider: 'ollama' | 'anthropic' | 'openai-compatible'; loaded: boolean; blocker: string; editmameiAi?: boolean };
@@ -83,6 +87,13 @@ export function gettingStarted(i: StartInput): Step[] {
   } else if (i.linuxGimpFound === false) {
     editor.state = 'problem';
     editor.detail = GIMP_MISSING_LINE;
+    editor.secondary = GET_GIMP;
+  } else if (i.noEditorFound === true && !(i.ping && editorConnected(i.ping))) {
+    // An editor that answers wins over a status report that missed it.
+    editor.state = 'problem';
+    editor.title = 'Photo editor';
+    editor.detail = NO_EDITOR_LINE;
+    editor.secondary = GET_GIMP;
   } else if (!i.ping) {
     editor.state = 'checking';
     editor.detail = `Checking whether ${i.editor} is open...`;
@@ -217,6 +228,13 @@ export function isLinux(userAgent: string = typeof navigator === 'undefined' ? '
 
 /** Shown on Linux where GIMP is not found: GIMP 3 is needed, and the distro packages are still GIMP 2.10. */
 export const GIMP_MISSING_LINE = 'GIMP 3 was not found. Install it with: flatpak install flathub org.gimp.GIMP';
+
+/** Windows and macOS, when neither editor is installed. */
+export const NO_EDITOR_LINE =
+  'No photo editor found. Editmamei works with Photoshop or GIMP 3 (free). If you use Photoshop, open it, then click Check again.';
+
+/** Opens GIMP's download page (Flathub on Linux). */
+export const GET_GIMP = { id: 'gimp', label: 'Get GIMP' } as const;
 
 /** The AI apps this computer can use: Claude Desktop has no Linux build, so it is left out there. */
 export function visibleClients(clients: ClientReport[], linux: boolean): ClientReport[] {

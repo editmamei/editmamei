@@ -26,7 +26,14 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { Logger } from '../utils/logger.js';
 import { loadSettings, saveSettings, type InstallChoice } from '../core/settings.js';
-import { desktopFeedConfigured, desktopHasScreen, desktopPlatformKey } from '../desktop/feed.js';
+import {
+  DESKTOP_MIN_MACOS,
+  desktopFeedConfigured,
+  desktopHasScreen,
+  desktopPlatformKey,
+  macosRelease,
+  macosTooOldForDesktop,
+} from '../desktop/feed.js';
 import { isDesktopInstalled } from '../desktop/state.js';
 import { statusClaudeDesktop } from './clients/claude-desktop.js';
 import { statusCursor } from './clients/cursor.js';
@@ -88,6 +95,8 @@ export interface InstallOptions {
   desktopFeedConfigured?: boolean;
   /** Whether a Desktop build exists for this machine. Test seam; defaults to the platform check. */
   desktopPlatformSupported?: boolean;
+  /** This Mac's Darwin version (os.release()), or undefined off a Mac. Test seam; defaults to this machine. */
+  macosRelease?: string;
   /** Whether the app could open a window here (false on Linux without a display). Test seam. */
   desktopScreenAvailable?: boolean;
   /** Whether stdin/stdout are a terminal. Test seam; defaults to the real TTY state. */
@@ -227,9 +236,13 @@ async function resolveRoute(
   // Explicit engine-shaped requests (the desktop app's own calls, local dev builds) skip the fork.
   if (opts.entryCommand !== undefined || opts.dev) return 'engine';
 
+  const macTooOld = macosTooOldForDesktop(
+    'macosRelease' in opts ? opts.macosRelease : macosRelease()
+  );
   const feedReady =
     (opts.desktopFeedConfigured ?? desktopFeedConfigured()) &&
-    (opts.desktopPlatformSupported ?? desktopPlatformKey() !== null);
+    (opts.desktopPlatformSupported ?? desktopPlatformKey() !== null) &&
+    !macTooOld;
   const hasScreen = opts.desktopScreenAvailable ?? desktopHasScreen();
   const saved = loadSettings({ dir: opts.settingsDir }).settings.install?.choice;
   // Once installed, Desktop owns the apps' setup: a plain run, with or without a terminal, leaves it alone.
@@ -247,6 +260,10 @@ async function resolveRoute(
           `\`npx -y editmamei install --desktop\` in a terminal (or --engine-only to skip this note).\n\n`
       );
     }
+    return 'engine';
+  }
+  if (macTooOld) {
+    out(`Editmamei Desktop needs macOS ${DESKTOP_MIN_MACOS} or later; registering the engine.\n\n`);
     return 'engine';
   }
   if (!feedReady) {

@@ -9,7 +9,7 @@
   import { edition } from '../lib/edition.svelte';
   import { openReport } from '../lib/report/report-ui.svelte';
   import AppLocationNote from '../lib/AppLocationNote.svelte';
-  import { getStatus, isCurrentClient, launcherPath, repair as runRepairCli, type StatusReport } from '../lib/cli';
+  import { getStatus, isCurrentClient, launcherPath, openGimpDownload, repair as runRepairCli, type StatusReport } from '../lib/cli';
   import { editorConnected, engineErrorSentence, gettingStarted, isLinux, visibleClients, type StepActionId } from '../lib/guidance';
 
   const linux = isLinux();
@@ -81,6 +81,7 @@
       ping: engine.ping,
       clients: status ? visibleClients(status.clients, linux) : null,
       linuxGimpFound: linux && status ? status.editors.gimp.found : null,
+      noEditorFound: !linux && status ? !status.editors.photoshop.found && !status.editors.gimp.found : null,
       clientIsCurrent: (c) => isCurrentClient(c, launcher),
       chat: {
         provider: aiSettings.provider,
@@ -91,9 +92,18 @@
     })
   );
 
+  let gimpError = $state('');
+
   function act(id: StepActionId) {
     if (id === 'restart') void restartEngine();
-    else if (id === 'recheck') void recheck();
+    else if (id === 'recheck') {
+      // A new install shows up only in a fresh status report.
+      void loadStatus();
+      void recheck();
+    } else if (id === 'gimp') {
+      gimpError = '';
+      openGimpDownload().catch((e) => (gimpError = errorText(e)));
+    }
     else if (id === 'setup') openSettings('apps');
     else openSettings('models');
   }
@@ -166,8 +176,22 @@
             <span class="ml-1 text-xs font-medium {s.state === 'problem' ? 'text-terracotta-ink' : 'text-brand-light'}">{stateWord(s.state)}</span>
           </div>
           <p class="mt-0.5 text-sm {s.state === 'problem' ? 'text-terracotta-ink' : 'text-brand-light'}" data-testid="step-{s.id}-detail">{s.detail}</p>
+          {#if s.secondary?.id === 'gimp' && gimpError}
+            <p class="mt-1 text-xs text-terracotta-ink" data-testid="gimp-link-error">{gimpError}</p>
+          {/if}
         </div>
       </div>
+      {#if s.secondary}
+        {@const extra = s.secondary}
+        <button
+          type="button"
+          data-testid="step-{s.id}-secondary"
+          onclick={() => act(extra.id)}
+          class="shrink-0 rounded-lg border border-brand bg-brand px-4 py-2 text-sm font-semibold text-accent transition-colors hover:bg-brand-light"
+        >
+          {extra.label}
+        </button>
+      {/if}
       <button
         type="button"
         data-testid="step-{s.id}-action"

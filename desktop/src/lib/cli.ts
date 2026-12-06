@@ -106,6 +106,8 @@ export const claudeDesktopRunning = () => invoke<boolean>('claude_desktop_runnin
 export const openUpgradePage = () => invoke<void>('open_upgrade_page');
 /** Opens editmamei.com in the browser. Rust holds the address; the window sends none. */
 export const openWebsite = () => invoke<void>('open_website');
+/** Opens GIMP's download page (Flathub on Linux); the address is fixed in Rust. */
+export const openGimpDownload = () => invoke<void>('open_gimp_download');
 export const startupArgs = () => invoke<string[]>('startup_args');
 
 export interface UpdateInfo {

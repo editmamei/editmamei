@@ -73,9 +73,43 @@ pub fn open_upgrade_page() -> Result<(), String> {
     })
 }
 
+/// GIMP's own download page, which picks the right download for the computer. Linked when no photo editor is found.
+pub const GIMP_DOWNLOAD_URL: &str = "https://www.gimp.org/downloads/";
+/// GIMP on Flathub, the install the Linux engine finds.
+pub const GIMP_FLATHUB_URL: &str = "https://flathub.org/apps/org.gimp.GIMP";
+
+/// Where Get GIMP leads on this computer.
+pub fn gimp_url() -> &'static str {
+    if cfg!(target_os = "linux") {
+        GIMP_FLATHUB_URL
+    } else {
+        GIMP_DOWNLOAD_URL
+    }
+}
+
+/// Opens GIMP's download page in the default browser.
+#[tauri::command]
+pub fn open_gimp_download() -> Result<(), String> {
+    tauri_plugin_opener::open_url(gimp_url(), None::<&str>)
+        .map_err(|_| "The browser could not be opened. Go to gimp.org yourself.".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn get_gimp_opens_gimps_own_pages_over_https() {
+        assert_eq!(GIMP_DOWNLOAD_URL, "https://www.gimp.org/downloads/");
+        assert_eq!(GIMP_FLATHUB_URL, "https://flathub.org/apps/org.gimp.GIMP");
+        let want = if cfg!(target_os = "linux") {
+            GIMP_FLATHUB_URL
+        } else {
+            GIMP_DOWNLOAD_URL
+        };
+        assert_eq!(gimp_url(), want);
+        let _: fn() -> Result<(), String> = open_gimp_download;
+    }
 
     #[test]
     fn the_address_is_the_pricing_page_over_https() {
