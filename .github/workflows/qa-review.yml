@@ -32,6 +32,13 @@
 # "qa-review" — this file cannot enforce that, so if the context name here
 # ever changes, update the ruleset in the same breath or gating silently
 # lapses.
+#
+# The job is named "evaluate", never "qa-review": a job's check run shares the
+# ruleset's context namespace, and the run from opening the pull request (before
+# any review exists) would otherwise sit on the head commit as a red or
+# cancelled "qa-review" and block the merge after the status turned green. For
+# the same reason the job succeeds when it finds no review; the status carries
+# the verdict.
 
 name: QA review
 
@@ -58,7 +65,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  qa-review:
+  evaluate:
+    name: evaluate
     # Only comments that could plausibly touch the gate start a runner; the
     # `issue.pull_request` guard keeps ordinary issue comments out entirely.
     # Same economics as the CLA workflow's signing-phrase filter. The marker
@@ -101,6 +109,10 @@ jobs:
                 description: description.slice(0, 140),
                 target_url: runUrl,
               });
+
+            // Pending first: a run that dies before its verdict leaves the
+            // head blocked, never holding an earlier green.
+            await setStatus('pending', `Checking for a QA review of ${short}.`);
 
             // Dependabot's grouped minor/patch bumps are already gated twice:
             // CI, and the pinned-majors policy in dependabot.yml. A QA comment
@@ -250,4 +262,4 @@ jobs:
               .write();
 
             await setStatus('failure', description);
-            core.setFailed(description);
+            core.notice(description);

@@ -104,3 +104,7 @@ The workflow reports a commit status named `qa-review`. Blocking merges
 requires that name in the `dev` ruleset's required status checks — the workflow
 file cannot add itself there. If the status name ever changes, update the
 ruleset in the same breath, or the gate silently stops gating.
+
+The workflow's job is named `evaluate` and succeeds whether or not it finds a
+review, so its own check run never shares the `qa-review` name or blocks a merge
+after the status turns green. The status alone is the gate.
