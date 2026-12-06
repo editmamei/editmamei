@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runTurn, type TurnDeps } from '../src/lib/chat/loop';
+import { MAX_CALLS_PER_REPLY, runTurn, type TurnDeps } from '../src/lib/chat/loop';
 import { EDITMAMEI_AI_EXTRA_PS, FOCUSED_PS, approvalNeed, pathArgLines, compactDescription, compactSchema, isChatDenied, lightSchema, prefersGimp, selectTools, toToolSpecs } from '../src/lib/chat/tools';
 import { outcomeFromResult, summarize } from '../src/lib/chat/results';
 import { CancelledError, type ChatMsg, type Provider, type ProviderReply } from '../src/lib/chat/types';
@@ -174,6 +174,33 @@ describe('runTurn', () => {
     const last = history[history.length - 1];
     expect(last).toMatchObject({ role: 'notice' });
     expect((last as { text: string }).text).toContain('same step');
+  });
+
+  it('runs at most 24 calls from one reply, then pauses and asks', async () => {
+    const many = Array.from({ length: 200 }, (_, n) => ({ id: `c${n}`, name: 'ps_ping', args: { n } }));
+    let ran = 0;
+    const seen: ChatMsg[][] = [];
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const end = await runTurn(
+      history,
+      deps(scripted([{ text: '', toolCalls: many }], seen), {
+        runTool: async () => {
+          ran++;
+          return { text: 'pong', images: [], isError: false };
+        }
+      }),
+      new AbortController().signal
+    );
+    expect(end).toBe('stuck');
+    expect(MAX_CALLS_PER_REPLY).toBe(24);
+    expect(ran).toBe(24);
+    expect(history.filter((m) => m.role === 'tool')).toHaveLength(24);
+    // The assistant message keeps only the calls that were answered, so the next request stays valid.
+    expect((history[1] as { toolCalls: unknown[] }).toolCalls).toHaveLength(24);
+    expect(seen).toHaveLength(1);
+    const last = history[history.length - 1] as { role: string; text: string };
+    expect(last.role).toBe('notice');
+    expect(last.text).toContain('200 steps at once');
   });
 
   it('pauses when one tool keeps failing with different arguments, once the step is answered', async () => {
