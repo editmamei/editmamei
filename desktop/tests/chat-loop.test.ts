@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CALLS_PER_REPLY, runTurn, type TurnDeps } from '../src/lib/chat/loop';
+import { CUT_OFF_SENTENCE, HOSTED_LENGTH_SENTENCE, MAX_CALLS_PER_REPLY, REFUSAL_SENTENCE, runTurn, type TurnDeps } from '../src/lib/chat/loop';
 import { EDITMAMEI_AI_EXTRA_PS, FOCUSED_PS, approvalNeed, pathArgLines, compactDescription, compactSchema, isChatDenied, lightSchema, prefersGimp, selectTools, toToolSpecs } from '../src/lib/chat/tools';
 import { outcomeFromResult, summarize } from '../src/lib/chat/results';
 import { CancelledError, type ChatMsg, type Provider, type ProviderReply } from '../src/lib/chat/types';
@@ -48,6 +48,23 @@ describe('runTurn', () => {
     expect((await ran({ text: '', toolCalls: [], stopReason: 'length' })).error).toMatch(/ran out of room/);
     expect((await ran({ text: '  ', toolCalls: [] })).error).toMatch(/finished without an answer/);
     expect((await ran({ text: 'A green rectangle.', toolCalls: [] })).error).toBeUndefined();
+  });
+
+  it('says plainly when a hosted model declined, ran out of room, or was cut off, and shows a provider notice', async () => {
+    const hosted = (r: ProviderReply): Provider => ({ ...scripted([r]), id: 'anthropic' });
+    const run = async (r: ProviderReply) => {
+      const history: ChatMsg[] = [{ role: 'user', text: 'go' }];
+      expect(await runTurn(history, deps(hosted(r)), new AbortController().signal)).toBe('done');
+      return history;
+    };
+    const refused = await run({ text: 'partial', toolCalls: [call('ps_ping')], stopReason: 'refusal' });
+    expect(refused[1]).toMatchObject({ text: '', toolCalls: [], error: REFUSAL_SENTENCE });
+    expect(refused).toHaveLength(2);
+    expect((await run({ text: '', toolCalls: [], stopReason: 'length' }))[1]).toMatchObject({ error: HOSTED_LENGTH_SENTENCE });
+    const cut = await run({ text: 'Half an answ', toolCalls: [], stopReason: 'length' });
+    expect(cut.at(-1)).toEqual({ role: 'notice', text: CUT_OFF_SENTENCE });
+    const noted = await run({ text: 'ok', toolCalls: [], notice: 'Another model answered.' });
+    expect(noted.map((m) => m.role)).toEqual(['user', 'assistant', 'notice']);
   });
 
   it('refuses a tool that was not offered, without running it', async () => {

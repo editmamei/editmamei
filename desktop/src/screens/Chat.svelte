@@ -411,13 +411,13 @@
               >From the panel</span
             >
           {/if}
-          {#if m.fromPanel && panelSummary(m.text).rest}
+          {#if m.fromPanel && panelSummary(m.shown ?? m.text).rest}
             <!-- A panel's message is written for the model; the person sees its first line, the rest on request. -->
             <div class="max-w-[80%] rounded-2xl bg-brand px-4 py-2 text-sm text-paper" data-testid="panel-message">
-              <div class="whitespace-pre-wrap">{panelSummary(m.text).first}</div>
+              <div class="whitespace-pre-wrap">{panelSummary(m.shown ?? m.text).first}</div>
               <details class="mt-1 text-xs opacity-80">
                 <summary class="cursor-pointer">Details</summary>
-                <div class="mt-1 whitespace-pre-wrap">{panelSummary(m.text).rest}</div>
+                <div class="mt-1 whitespace-pre-wrap">{panelSummary(m.shown ?? m.text).rest}</div>
               </details>
             </div>
           {:else if !m.attachments || m.shown}

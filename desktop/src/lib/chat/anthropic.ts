@@ -27,6 +27,87 @@ export interface AnthropicIO {
 const CACHE = { type: 'ephemeral' } as const;
 type CacheMark = { cache_control?: typeof CACHE };
 
+/**
+ * Claude models that take adaptive thinking and the effort setting: Opus and Sonnet 4.6 and later, and every model of
+ * generation 5 or later. Older models get the request the app always sent.
+ */
+export function isCurrentClaude(model: string): boolean {
+  return /^claude-(?:(?:opus|sonnet)-4-[6-9]|(?:opus|sonnet|haiku|fable|mythos)-(?:[5-9]|\d{2,}))(?:-|$)/.test(model);
+}
+
+/**
+ * The optional parts of a request to a current model, each of which a model may refuse (an older or unusual model, a
+ * beta that ended). A refused part is dropped and the request sent again, and the app remembers the refusal for that
+ * model until it restarts, so one model never fails a chat over a field it does not take.
+ * - thinking: adaptive thinking, sent explicitly so the two thinking options below can ride on it.
+ * - display: the model's short notes between tool calls come back readable (Sonnet 5.5 and later put them in
+ *   thinking blocks, empty by default), so the chat can show them.
+ * - binding: if an earlier turn differs from when the model reasoned about it, the API drops that reasoning instead of
+ *   refusing the request.
+ * - replay: the model's own reasoning goes back with the conversation, unchanged, so it keeps its train of thought
+ *   across tool calls.
+ * - effort: medium, the guidance for multi-step tool use (Sonnet 5.5 defaults to high).
+ * - fallbacks: a request the model's safety checks decline is answered by the model Anthropic recommends instead.
+ */
+export type AnthropicFeature = 'thinking' | 'display' | 'binding' | 'replay' | 'effort' | 'fallbacks';
+
+const BETAS: Partial<Record<AnthropicFeature, string>> = {
+  display: 'thinking-display-updates-2026-08-18',
+  binding: 'thinking-binding-controls-2026-08-01',
+  fallbacks: 'server-side-fallback-2026-07-01'
+};
+
+/** How a 400 names each part, checked in this order: the narrowest first, so "thinking.display" drops only display. */
+const REFUSED: [AnthropicFeature, RegExp][] = [
+  ['display', /display/i],
+  ['binding', /block_binding|prefix_mismatch|thinking-binding/i],
+  ['fallbacks', /fallback/i],
+  ['effort', /effort|output_config/i],
+  ['replay', /signature|thinking block|redacted/i],
+  ['thinking', /thinking|adaptive/i]
+];
+
+/** Parts each model has refused since the app started. */
+const refusedBy = new Map<string, Set<AnthropicFeature>>();
+
+/** The parts a request to this model carries. */
+export function featuresFor(model: string): Set<AnthropicFeature> {
+  if (!isCurrentClaude(model)) return new Set();
+  const all: AnthropicFeature[] = ['thinking', 'display', 'binding', 'replay', 'effort'];
+  // Haiku has no fallback model: the field would do nothing there.
+  if (!/^claude-haiku-/.test(model)) all.push('fallbacks');
+  const refused = refusedBy.get(model);
+  return new Set(all.filter((f) => !refused?.has(f)));
+}
+
+/**
+ * The part a 400 refusal names, if the request carried it; undefined for any other error. `replay` counts only when
+ * the request sent reasoning back.
+ */
+export function refusedFeature(e: unknown, features: Set<AnthropicFeature>, replayed: boolean): AnthropicFeature | undefined {
+  const message = e instanceof Error ? e.message : '';
+  const m = /status 400\.?\s*([\s\S]*)$/.exec(message);
+  if (!m) return undefined;
+  for (const [f, re] of REFUSED) {
+    if (!features.has(f) || (f === 'replay' && !replayed)) continue;
+    if (re.test(m[1])) return f;
+  }
+  return undefined;
+}
+
+/** For tests: forget what models refused. */
+export function resetRefusedFeatures(): void {
+  refusedBy.clear();
+}
+
+/** Where an Anthropic reply's content blocks are kept on the assistant message, to go back unchanged. */
+const RAW = 'anthropic_content';
+const RAW_FROM = 'anthropic';
+/** The model that wrote those blocks: they go back only to that model (another model may refuse its reasoning). */
+const RAW_MODEL = 'anthropic_model';
+/** The block types that go back; anything else in a kept reply (or an edited saved chat) is left out. */
+const KEPT_TYPES = new Set(['thinking', 'redacted_thinking', 'text', 'tool_use']);
+
 type Block = (
   | { type: 'text'; text: string }
   | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } }
@@ -45,7 +126,26 @@ const imageBlock = (i: { data: string; mimeType: string }): Block => ({
   source: { type: 'base64', media_type: i.mimeType, data: i.data }
 });
 
-export function toAnthropicMessages(messages: ChatMsg[]): AMsg[] {
+/**
+ * An assistant message's content exactly as Anthropic sent it (thinking included), when it was kept: only the tool
+ * calls the app kept go back (a stuck or oversized step drops some, and each call needs its result). Copies, so a cache
+ * mark never lands on the stored blocks. Null when the message has none, or another model wrote them.
+ */
+function keptBlocks(m: Extract<ChatMsg, { role: 'assistant' }>, model: string): Block[] | null {
+  const raw = m.extraFrom === RAW_FROM && m.extra?.[RAW_MODEL] === model ? m.extra?.[RAW] : undefined;
+  if (!Array.isArray(raw)) return null;
+  const calls = new Set(m.toolCalls.map((c) => c.id));
+  const blocks = raw.filter(
+    (b): b is Record<string, unknown> =>
+      !!b && typeof b === 'object' && KEPT_TYPES.has((b as { type?: unknown }).type as string) && ((b as { type: string }).type !== 'tool_use' || calls.has((b as { id?: unknown }).id as string))
+  );
+  // Reasoning alone is not a turn: rebuild from the text instead.
+  if (!blocks.some((b) => b.type === 'text' || b.type === 'tool_use')) return null;
+  return blocks.map((b) => ({ ...b }) as unknown as Block);
+}
+
+/** `replayTo`: the model the request goes to, when its own earlier replies go back as they arrived. */
+export function toAnthropicMessages(messages: ChatMsg[], replayTo?: string): AMsg[] {
   const out: AMsg[] = [];
   const add = (role: AMsg['role'], blocks: Block[]) => {
     if (!blocks.length) return;
@@ -68,6 +168,11 @@ export function toAnthropicMessages(messages: ChatMsg[]): AMsg[] {
       for (const i of m.images ?? []) if (IMAGE_TYPES.has(i.mimeType)) blocks.push(imageBlock(i));
       add('user', blocks);
     } else if (m.role === 'assistant') {
+      const kept = replayTo ? keptBlocks(m, replayTo) : null;
+      if (kept) {
+        add('assistant', kept);
+        continue;
+      }
       const blocks: Block[] = [];
       if (m.text.trim()) blocks.push({ type: 'text', text: m.text });
       for (const c of m.toolCalls) blocks.push({ type: 'tool_use', id: c.id, name: c.name, input: c.args });
@@ -92,37 +197,84 @@ export function toAnthropicTools(tools: ToolSpec[]) {
  * newest message lets the next round read the conversation so far too. A prefix below the model's minimum is simply
  * not cached.
  */
-export function anthropicBody(model: string, req: Pick<ProviderRequest, 'system' | 'messages' | 'tools'>) {
+export function anthropicBody(
+  model: string,
+  req: Pick<ProviderRequest, 'system' | 'messages' | 'tools'>,
+  features: Set<AnthropicFeature> = new Set()
+) {
   const tools: (ReturnType<typeof toAnthropicTools>[number] & CacheMark)[] = toAnthropicTools(req.tools);
   if (tools.length) tools[tools.length - 1].cache_control = CACHE;
-  const messages = toAnthropicMessages(req.messages);
+  const messages = toAnthropicMessages(req.messages, features.has('replay') ? model : undefined);
   const last = messages[messages.length - 1]?.content;
   if (last?.length) last[last.length - 1].cache_control = CACHE;
+  const thinking = features.has('thinking');
+  const betas = [...features].flatMap((f) => (BETAS[f] && (thinking || (f !== 'display' && f !== 'binding')) ? [BETAS[f]!] : []));
   return {
     model,
-    max_tokens: 4096,
+    // Thinking counts toward the limit, so a current model gets the room the guidance gives a request that doesn't stream.
+    max_tokens: isCurrentClaude(model) ? 16000 : 4096,
     // An empty text block is refused, so an empty prompt stays a plain string.
     system: req.system ? [{ type: 'text' as const, text: req.system, cache_control: CACHE }] : req.system,
     messages,
-    ...(tools.length ? { tools } : {})
+    ...(tools.length ? { tools } : {}),
+    ...(thinking
+      ? {
+          thinking: {
+            type: 'adaptive' as const,
+            ...(features.has('display') ? { display: 'updates' as const } : {}),
+            ...(features.has('binding') ? { block_binding: { prefix_mismatch_behavior: 'drop_block' as const } } : {})
+          }
+        }
+      : {}),
+    ...(features.has('effort') ? { output_config: { effort: 'medium' as const } } : {}),
+    ...(features.has('fallbacks') ? { fallbacks: 'default' as const } : {}),
+    // Not part of the Messages body: Rust sends these as the anthropic-beta header.
+    ...(betas.length ? { betas } : {})
   };
 }
 
-/** Text and tool calls out of a Messages API response. */
+/**
+ * Text and tool calls out of a Messages API response. The short notes a current model writes between tool calls come
+ * back as thinking blocks with text (display "updates"); they are shown in order with the reply's text. The content
+ * blocks are kept as they arrived, to go back unchanged with the next request. A declined request keeps nothing.
+ */
 export function parseAnthropicReply(res: unknown): ProviderReply {
-  const content = (res as { content?: unknown })?.content;
+  const r = res as { content?: unknown; stop_reason?: unknown; usage?: unknown };
+  const content = r?.content;
   if (!Array.isArray(content)) throw new Error('Anthropic sent a reply the app does not understand.');
-  let text = '';
+  const usage = anthropicUsage(r.usage);
+  if (r.stop_reason === 'refusal') return { text: '', toolCalls: [], stopReason: 'refusal', ...(usage ? { usage } : {}) };
+  const parts: string[] = [];
   const toolCalls: ToolCall[] = [];
   for (const b of content as Record<string, unknown>[]) {
-    if (b.type === 'text' && typeof b.text === 'string') text += b.text;
+    if (!b || typeof b !== 'object') continue;
+    if (b.type === 'text' && typeof b.text === 'string') parts.push(b.text);
+    else if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) parts.push(b.thinking.trim());
     else if (b.type === 'tool_use' && typeof b.id === 'string' && typeof b.name === 'string') {
       const input = b.input && typeof b.input === 'object' && !Array.isArray(b.input) ? (b.input as Record<string, unknown>) : {};
       toolCalls.push({ id: b.id, name: b.name, args: input });
     }
   }
-  const usage = anthropicUsage((res as { usage?: unknown }).usage);
-  return { text, toolCalls, ...(usage ? { usage } : {}) };
+  return {
+    text: parts.filter((p) => p.trim()).join('\n\n'),
+    toolCalls,
+    ...(r.stop_reason === 'max_tokens' ? { stopReason: 'length' as const } : {}),
+    extra: { [RAW]: content, ...(typeof (r as { model?: unknown }).model === 'string' ? { [RAW_MODEL]: (r as { model: string }).model } : {}) },
+    extraFrom: RAW_FROM,
+    ...(usage ? { usage } : {})
+  };
+}
+
+/**
+ * The model that answered, when Anthropic's fallback answered for the chosen one (its safety checks declined the
+ * request); undefined when the chosen model answered.
+ */
+export function fallbackModel(res: unknown): string | undefined {
+  const r = res as { model?: unknown; stop_reason?: unknown; usage?: { iterations?: unknown } };
+  if (r?.stop_reason === 'refusal') return undefined;
+  const its = r?.usage?.iterations;
+  const fellBack = Array.isArray(its) && its.some((i) => !!i && typeof i === 'object' && (i as { type?: unknown }).type === 'fallback_message');
+  return fellBack && typeof r.model === 'string' ? r.model : undefined;
 }
 
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
@@ -140,13 +292,45 @@ export function anthropicUsage(u: unknown): Usage | undefined {
 }
 
 export function anthropicProvider(io: AnthropicIO, model: string): Provider {
+  /**
+   * The model that answered last in this turn (the chat makes a provider per turn), so the chat says once per turn
+   * when Anthropic's fallback took over, not on every reply.
+   */
+  let answeredBy = model;
   return {
     id: 'anthropic',
     sendsImages: true,
     async complete(req: ProviderRequest): Promise<ProviderReply> {
-      const reply = parseAnthropicReply(await io.chat(crypto.randomUUID(), anthropicBody(model, req), req.signal));
-      if (reply.text) req.onText(reply.text);
-      return reply;
+      const features = featuresFor(model);
+      for (;;) {
+        const body = anthropicBody(model, req, features);
+        const replayed = body.messages.some((m) => m.role === 'assistant' && m.content.some((b) => /^(redacted_)?thinking$/.test((b as { type: string }).type)));
+        let res: unknown;
+        try {
+          res = await io.chat(crypto.randomUUID(), body, req.signal);
+        } catch (e) {
+          const drop = refusedFeature(e, features, replayed);
+          if (!drop) throw e;
+          features.delete(drop);
+          if (!refusedBy.has(model)) refusedBy.set(model, new Set());
+          refusedBy.get(model)!.add(drop);
+          continue;
+        }
+        const reply = parseAnthropicReply(res);
+        const by = fallbackModel(res) ?? model;
+        // Tagged with the model as the request named it (Anthropic may answer an alias with a dated id), or the fallback
+        // model that answered: only that model gets these blocks back.
+        if (reply.extra) reply.extra[RAW_MODEL] = by;
+        if (by !== answeredBy && reply.stopReason !== 'refusal') {
+          reply.notice =
+            by === model
+              ? `${model} is answering again.`
+              : `${model} declined this request, so ${by} answered it (Anthropic's fallback for requests its safety checks decline).`;
+          answeredBy = by;
+        }
+        if (reply.text) req.onText(reply.text);
+        return reply;
+      }
     }
   };
 }

@@ -9,7 +9,12 @@ import {
 import {
   anthropicBody,
   anthropicProvider,
+  fallbackModel,
+  featuresFor,
+  isCurrentClaude,
   parseAnthropicReply,
+  refusedFeature,
+  resetRefusedFeatures,
   toAnthropicMessages,
   toAnthropicTools,
   type AnthropicIO
@@ -137,7 +142,7 @@ describe('Anthropic messages', () => {
     });
     expect(
       parseAnthropicReply({ content: [{ type: 'text', text: 'ok' }, { type: 'tool_use', id: 't1', name: 'ps_ping', input: { a: 1 } }] })
-    ).toEqual({ text: 'ok', toolCalls: [{ id: 't1', name: 'ps_ping', args: { a: 1 } }] });
+    ).toMatchObject({ text: 'ok', toolCalls: [{ id: 't1', name: 'ps_ping', args: { a: 1 } }] });
     expect(() => parseAnthropicReply({})).toThrow();
   });
   it('sends the request through the injected transport and nothing else', async () => {
@@ -189,6 +194,166 @@ describe('Anthropic messages', () => {
     expect(JSON.stringify(again).match(/cache_control/g)).toHaveLength(3);
     const bare = anthropicBody('m', { system: '', messages: [], tools: [] });
     expect(bare).toEqual({ model: 'm', max_tokens: 4096, system: '', messages: [] });
+  });
+});
+
+describe('Anthropic requests to current models', () => {
+  const raw = [
+    { type: 'thinking', thinking: '', signature: 'sig' },
+    { type: 'text', text: 'Looking first.' },
+    { type: 'tool_use', id: 't1', name: 'ps_ping', input: {} },
+    { type: 'tool_use', id: 't2', name: 'ps_overview', input: {} }
+  ];
+  const withRaw = (toolCalls: string[], from = 'anthropic'): ChatMsg[] => [
+    { role: 'user', text: 'hi' },
+    {
+      role: 'assistant',
+      text: 'Looking first.',
+      toolCalls: toolCalls.map((id) => ({ id, name: id === 't1' ? 'ps_ping' : 'ps_overview', args: {} })),
+      extra: { anthropic_content: raw, anthropic_model: 'claude-sonnet-5-5' },
+      extraFrom: from
+    },
+    ...toolCalls.map((id): ChatMsg => ({ role: 'tool', callId: id, name: 'x', args: {}, text: 'ok', images: [], isError: false }))
+  ];
+
+  it('knows which models take thinking and effort', () => {
+    for (const m of ['claude-sonnet-5-5', 'claude-opus-4-6', 'claude-sonnet-4-6', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-opus-5', 'claude-opus-4-8-20260101'])
+      expect(isCurrentClaude(m), m).toBe(true);
+    for (const m of ['claude-haiku-4-5', 'claude-sonnet-4-5', 'claude-opus-4-5', 'claude-3-5-sonnet-latest', 'some-model', 'claude-sonnet-5x'])
+      expect(isCurrentClaude(m), m).toBe(false);
+  });
+
+  it('gives a current model thinking with readable notes, medium effort, the fallback and room to think', () => {
+    resetRefusedFeatures();
+    const f = featuresFor('claude-sonnet-5-5');
+    expect([...f].sort()).toEqual(['binding', 'display', 'effort', 'fallbacks', 'replay', 'thinking']);
+    expect(featuresFor('claude-haiku-5-5').has('fallbacks')).toBe(false);
+    expect(featuresFor('claude-haiku-4-5').size).toBe(0);
+    const body = anthropicBody('claude-sonnet-5-5', { system: 'S', messages: [{ role: 'user', text: 'hi' }], tools: [] }, f);
+    expect(body).toMatchObject({
+      max_tokens: 16000,
+      thinking: { type: 'adaptive', display: 'updates', block_binding: { prefix_mismatch_behavior: 'drop_block' } },
+      output_config: { effort: 'medium' },
+      fallbacks: 'default'
+    });
+    expect([...body.betas!].sort()).toEqual(['server-side-fallback-2026-07-01', 'thinking-binding-controls-2026-08-01', 'thinking-display-updates-2026-08-18']);
+    // Without thinking, its two options and their betas go too.
+    const noThinking = anthropicBody('claude-sonnet-5-5', { system: 'S', messages: [], tools: [] }, new Set(['display', 'binding', 'fallbacks']));
+    expect(noThinking).not.toHaveProperty('thinking');
+    expect(noThinking.betas).toEqual(['server-side-fallback-2026-07-01']);
+  });
+
+  it('sends the reply back as it arrived, thinking included, without tool calls the app dropped', () => {
+    const before = JSON.stringify(raw);
+    const one = toAnthropicMessages(withRaw(['t1']), 'claude-sonnet-5-5');
+    expect(one[1].content.map((b: any) => b.type + (b.id ? ':' + b.id : ''))).toEqual(['thinking', 'text', 'tool_use:t1']);
+    expect((one[1].content[0] as any).signature).toBe('sig');
+    // The cache mark goes on a copy, never on the kept blocks.
+    anthropicBody('claude-sonnet-5-5', { system: 'S', messages: withRaw(['t1', 't2']).slice(0, 2), tools: [] }, new Set(['replay']));
+    expect(JSON.stringify(raw)).toBe(before);
+    // Without replay, or from another provider, the turn is rebuilt from its text and calls.
+    expect(toAnthropicMessages(withRaw(['t1']))[1].content.map((b: any) => b.type)).toEqual(['text', 'tool_use']);
+    expect(toAnthropicMessages(withRaw(['t1'], 'saved-x'), 'claude-sonnet-5-5')[1].content.map((b: any) => b.type)).toEqual(['text', 'tool_use']);
+    // Another model (a switch in Settings, or the fallback wrote them) gets the turn rebuilt, never the reasoning.
+    expect(toAnthropicMessages(withRaw(['t1']), 'claude-opus-5-5')[1].content.map((b: any) => b.type)).toEqual(['text', 'tool_use']);
+  });
+
+  it('rebuilds a turn whose kept blocks would be reasoning alone', () => {
+    const msgs: ChatMsg[] = [
+      { role: 'user', text: 'hi' },
+      { role: 'assistant', text: '', toolCalls: [], extra: { anthropic_content: [raw[0], raw[2], { type: 'mystery', text: 'x' }], anthropic_model: 'm' }, extraFrom: 'anthropic' },
+      { role: 'user', text: 'again' }
+    ];
+    expect(toAnthropicMessages(msgs, 'm').map((m) => m.role)).toEqual(['user']);
+  });
+
+  it('shows the notes between tool calls, keeps the blocks, and reads refusals and cut-offs', () => {
+    const r = parseAnthropicReply({
+      content: [{ type: 'thinking', thinking: 'Checking the layers first.', signature: 's' }, { type: 'thinking', thinking: '', signature: 't' }, { type: 'text', text: 'Done.' }],
+      stop_reason: 'end_turn',
+      model: 'claude-sonnet-5-5'
+    });
+    expect(r.text).toBe('Checking the layers first.\n\nDone.');
+    expect(r.extraFrom).toBe('anthropic');
+    expect((r.extra as any).anthropic_content).toHaveLength(3);
+    expect((r.extra as any).anthropic_model).toBe('claude-sonnet-5-5');
+    const refused = parseAnthropicReply({ content: [{ type: 'text', text: 'partial' }], stop_reason: 'refusal' });
+    expect(refused).toEqual({ text: '', toolCalls: [], stopReason: 'refusal' });
+    expect(parseAnthropicReply({ content: [{ type: 'text', text: 'long' }], stop_reason: 'max_tokens' }).stopReason).toBe('length');
+  });
+
+  it('names the model that answered when the fallback took over', () => {
+    expect(fallbackModel({ model: 'claude-sonnet-5', usage: { iterations: [{ type: 'message' }, { type: 'fallback_message' }] } })).toBe('claude-sonnet-5');
+    expect(fallbackModel({ model: 'claude-sonnet-5', stop_reason: 'refusal', usage: { iterations: [{ type: 'fallback_message' }] } })).toBeUndefined();
+    expect(fallbackModel({ model: 'claude-sonnet-5-5', usage: { iterations: [{ type: 'message' }] } })).toBeUndefined();
+    expect(fallbackModel({})).toBeUndefined();
+  });
+
+  it('drops a part the model refuses, sends again, and remembers it', async () => {
+    resetRefusedFeatures();
+    const bodies: any[] = [];
+    let fail = true;
+    const io: AnthropicIO = {
+      async chat(_id, body) {
+        bodies.push(body);
+        if (fail) {
+          fail = false;
+          throw new Error('Anthropic answered with status 400. thinking.display: Extra inputs are not permitted');
+        }
+        return { content: [{ type: 'text', text: 'hi' }] };
+      }
+    };
+    const req = { system: 'S', messages: [{ role: 'user', text: 'hi' }] as ChatMsg[], tools: [], signal: new AbortController().signal, onText: () => {} };
+    const p = anthropicProvider(io, 'claude-sonnet-5-5');
+    expect((await p.complete(req)).text).toBe('hi');
+    expect(bodies[0].thinking.display).toBe('updates');
+    expect(bodies[1].thinking).toEqual({ type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } });
+    expect(bodies[1].betas).not.toContain('thinking-display-updates-2026-08-18');
+    await p.complete(req);
+    expect(bodies).toHaveLength(3);
+    expect(bodies[2].thinking).not.toHaveProperty('display');
+    resetRefusedFeatures();
+  });
+
+  it('passes on any other error, and a replay refusal only when reasoning was sent back', async () => {
+    const all = featuresFor('claude-sonnet-5-5');
+    expect(refusedFeature(new Error('Anthropic answered with status 500. thinking broke'), all, true)).toBeUndefined();
+    expect(refusedFeature(new Error('Anthropic answered with status 400. messages: too long'), all, true)).toBeUndefined();
+    expect(refusedFeature(new Error('Anthropic answered with status 400. invalid signature in thinking block'), all, true)).toBe('replay');
+    expect(refusedFeature(new Error('Anthropic answered with status 400. invalid signature in thinking block'), all, false)).toBe('thinking');
+    expect(refusedFeature(new Error('Anthropic answered with status 400. fallbacks: not supported'), all, false)).toBe('fallbacks');
+    const io: AnthropicIO = {
+      async chat() {
+        throw new Error('Anthropic answered with status 400. messages: too long');
+      }
+    };
+    const req = { system: 'S', messages: [{ role: 'user', text: 'hi' }] as ChatMsg[], tools: [], signal: new AbortController().signal, onText: () => {} };
+    await expect(anthropicProvider(io, 'claude-sonnet-5-5').complete(req)).rejects.toThrow('too long');
+  });
+
+  it('tags kept blocks with the model as the request named it, or the fallback model that answered', async () => {
+    resetRefusedFeatures();
+    let answer: unknown = { model: 'claude-sonnet-5-5-20261001', content: [{ type: 'text', text: 'ok' }] };
+    const io: AnthropicIO = { chat: async () => answer };
+    const req = { system: 'S', messages: [{ role: 'user', text: 'hi' }] as ChatMsg[], tools: [], signal: new AbortController().signal, onText: () => {} };
+    expect((await anthropicProvider(io, 'claude-sonnet-5-5').complete(req)).extra).toMatchObject({ anthropic_model: 'claude-sonnet-5-5' });
+    answer = { model: 'claude-sonnet-5', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1, iterations: [{ type: 'fallback_message' }] } };
+    expect((await anthropicProvider(io, 'claude-sonnet-5-5').complete(req)).extra).toMatchObject({ anthropic_model: 'claude-sonnet-5' });
+  });
+
+  it('says once when the fallback model answered', async () => {
+    resetRefusedFeatures();
+    const io: AnthropicIO = {
+      async chat() {
+        return { model: 'claude-sonnet-5', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1, iterations: [{ type: 'fallback_message' }] } };
+      }
+    };
+    const req = { system: 'S', messages: [{ role: 'user', text: 'hi' }] as ChatMsg[], tools: [], signal: new AbortController().signal, onText: () => {} };
+    const p = anthropicProvider(io, 'claude-sonnet-5-5');
+    expect((await p.complete(req)).notice).toBe(
+      "claude-sonnet-5-5 declined this request, so claude-sonnet-5 answered it (Anthropic's fallback for requests its safety checks decline)."
+    );
+    expect((await p.complete(req)).notice).toBeUndefined();
   });
 });
 

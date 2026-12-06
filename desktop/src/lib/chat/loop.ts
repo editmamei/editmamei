@@ -5,6 +5,15 @@ import type { Outcome } from './results';
 import { isChatDenied, type ApprovalNeed } from './tools';
 import { lengthStopSentence } from '../guidance';
 
+/** The provider's safety checks declined the request, and no other model answered it. */
+export const REFUSAL_SENTENCE =
+  "The model declined this request under its provider's usage policies. Try asking in other words, or pick another model in Settings.";
+/** A hosted model used its whole reply limit before it wrote anything (usually on thinking). */
+export const HOSTED_LENGTH_SENTENCE =
+  'The model used up its reply limit before it answered (its thinking can use a lot of it). Try asking again, or for something smaller.';
+/** A reply that stopped at the limit partway through. */
+export const CUT_OFF_SENTENCE = 'The reply was cut off at its length limit. Say "continue" to get the rest.';
+
 /**
  * A backstop against a runaway loop, not a working limit: long jobs (a whole set of photos) take many steps, and the
  * real guard is `STUCK_REPEATS` below. The person can always press Stop.
@@ -104,13 +113,24 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
       msg.extra = reply.extra;
       msg.extraFrom = reply.extraFrom;
     }
+    if (reply.notice) history.push({ role: 'notice', text: reply.notice });
+    if (reply.stopReason === 'refusal') {
+      msg.text = '';
+      msg.toolCalls = [];
+      msg.error = REFUSAL_SENTENCE;
+      return 'done';
+    }
     if (!reply.toolCalls.length) {
       // A reply with nothing in it would otherwise render as nothing at all: say why instead.
       if (!reply.text.trim()) {
         msg.error =
           reply.stopReason === 'length'
-            ? lengthStopSentence(deps.thinkingModel === true)
+            ? deps.provider.id === 'ollama'
+              ? lengthStopSentence(deps.thinkingModel === true)
+              : HOSTED_LENGTH_SENTENCE
             : 'The model finished without an answer. Try asking again, or in other words.';
+      } else if (reply.stopReason === 'length') {
+        history.push({ role: 'notice', text: CUT_OFF_SENTENCE });
       }
       return 'done';
     }

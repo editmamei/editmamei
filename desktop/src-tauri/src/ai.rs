@@ -28,6 +28,14 @@ const MAX_KEY_LEN: usize = 512;
 const MAX_LINE: usize = 4_000_000;
 const DEFAULT_MAX_TOKENS: u64 = 4096;
 const MAX_MAX_TOKENS: u64 = 16_000;
+/// The only beta features a chat request may ask for (as `betas` in the window's body; sent as the `anthropic-beta`
+/// header): readable notes between tool calls, keeping a request when an earlier turn changed, and the fallback model
+/// for a declined request. Anything else is dropped.
+const ANTHROPIC_BETAS: &[&str] = &[
+    "thinking-display-updates-2026-08-18",
+    "thinking-binding-controls-2026-08-01",
+    "server-side-fallback-2026-07-01",
+];
 
 /// In-flight requests by id (so `ai_cancel` can stop one) and the "allow another host" choice.
 /// The choice lives here, set by its own command from Settings; a chat call cannot carry its own.
@@ -449,6 +457,9 @@ pub fn build_anthropic_request(key: &str, body: &Value) -> Result<HttpRequest, S
             "messages",
             "tools",
             "temperature",
+            "thinking",
+            "output_config",
+            "fallbacks",
         ],
     );
     if !out.get("model").is_some_and(Value::is_string)
@@ -463,13 +474,28 @@ pub fn build_anthropic_request(key: &str, body: &Value) -> Result<HttpRequest, S
         .clamp(1, MAX_MAX_TOKENS);
     out.insert("max_tokens".into(), json!(max));
     out.insert("stream".into(), Value::Bool(false));
+    let mut headers = vec![
+        ("x-api-key".into(), key.to_string()),
+        ("anthropic-version".into(), ANTHROPIC_VERSION.into()),
+        ("content-type".into(), "application/json".into()),
+    ];
+    // Only names from the fixed list reach the header, each once, in the list's order.
+    let asked: Vec<&str> = body
+        .get("betas")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let betas: Vec<&str> = ANTHROPIC_BETAS
+        .iter()
+        .copied()
+        .filter(|b| asked.contains(b))
+        .collect();
+    if !betas.is_empty() {
+        headers.push(("anthropic-beta".into(), betas.join(",")));
+    }
     Ok(HttpRequest {
         url: ANTHROPIC_URL.to_string(),
-        headers: vec![
-            ("x-api-key".into(), key.to_string()),
-            ("anthropic-version".into(), ANTHROPIC_VERSION.into()),
-            ("content-type".into(), "application/json".into()),
-        ],
+        headers,
         body: serde_json::to_vec(&Value::Object(out))
             .map_err(|_| "The request could not be encoded.".to_string())?,
     })
@@ -784,6 +810,38 @@ mod tests {
         assert_eq!(sent["system"][0]["cache_control"], mark);
         assert_eq!(sent["messages"][0]["content"][0]["cache_control"], mark);
         assert_eq!(sent["tools"][0]["cache_control"], mark);
+    }
+
+    #[test]
+    fn anthropic_request_carries_thinking_effort_fallbacks_and_only_known_betas() {
+        let body = json!({
+            "model": "m",
+            "messages": [],
+            "thinking": { "type": "adaptive", "display": "updates" },
+            "output_config": { "effort": "medium" },
+            "fallbacks": "default",
+            "betas": ["server-side-fallback-2026-07-01", "evil\r\nx-api-key: stolen", "thinking-display-updates-2026-08-18", 7, "server-side-fallback-2026-07-01"]
+        });
+        let r = build_anthropic_request("k", &body).unwrap();
+        let sent: Value = serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(sent["thinking"]["display"], "updates");
+        assert_eq!(sent["output_config"]["effort"], "medium");
+        assert_eq!(sent["fallbacks"], "default");
+        assert!(
+            sent.get("betas").is_none(),
+            "betas travel as a header, not in the body"
+        );
+        let h: std::collections::HashMap<_, _> = r.headers.iter().cloned().collect();
+        assert_eq!(
+            h["anthropic-beta"],
+            "thinking-display-updates-2026-08-18,server-side-fallback-2026-07-01"
+        );
+        let plain = build_anthropic_request(
+            "k",
+            &json!({ "model": "m", "messages": [], "betas": ["nope"] }),
+        )
+        .unwrap();
+        assert!(!plain.headers.iter().any(|(k, _)| k == "anthropic-beta"));
     }
 
     struct Mock {

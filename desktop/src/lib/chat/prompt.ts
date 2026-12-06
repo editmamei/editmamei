@@ -1,11 +1,42 @@
 // The chat's system prompt: a design studio assistant (photos, graphics, layouts, video) working through the Editmamei tools.
+//
+// The prompt is the same in Plan and Edit mode, and so is the tool list: a provider that caches the start of the request
+// (and Anthropic, which checks that earlier turns are unchanged before it reuses the model's reasoning) needs both to stay
+// put for the whole chat. A mode change travels as a short note on the user's next message instead (modeNote below).
+import type { ChatMsg } from './types';
 
-export function systemPrompt(opts: {
-  canSeeImages: boolean;
-  editor: 'Photoshop' | 'GIMP';
-  mode?: 'plan' | 'edit';
-}): string {
-  const plan = opts.mode === 'plan';
+/** The line added to the model's copy of the user message that starts a turn in a different mode from the last one. */
+export function modeNote(mode: 'plan' | 'edit'): string {
+  return mode === 'plan'
+    ? '(Plan mode is on now: only look and propose a plan. Do not change anything.)'
+    : '(Edit mode is on now: you may change the photo.)';
+}
+
+/** The mode the model was last told about in this conversation: the newest mode note, or Edit (where a chat starts). */
+export function modeInHistory(messages: readonly ChatMsg[]): 'plan' | 'edit' {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role !== 'user') continue;
+    if (m.text.endsWith(modeNote('plan'))) return 'plan';
+    if (m.text.endsWith(modeNote('edit'))) return 'edit';
+  }
+  return 'edit';
+}
+
+/**
+ * Tells the model about a mode change on the user message that starts the turn (the last message), when the mode
+ * differs from the one it was last told about. The person still sees only what they wrote (`shown`). Returns whether a
+ * note was added.
+ */
+export function noteModeChange(messages: ChatMsg[], mode: 'plan' | 'edit'): boolean {
+  const last = messages[messages.length - 1];
+  if (last?.role !== 'user' || modeInHistory(messages) === mode) return false;
+  last.shown ??= last.text;
+  last.text = `${last.text}\n\n${modeNote(mode)}`;
+  return true;
+}
+
+export function systemPrompt(opts: { canSeeImages: boolean; editor: 'Photoshop' | 'GIMP' }): string {
   const lines = [
     `You are the Editmamei Desktop assistant, the user's design studio. You help with design work of every kind by calling the tools you are given: editing and retouching photos in ${opts.editor}, graphic design and layouts (posters, social posts, banners, thumbnails, cards, collages), text and type, videos (reels, slideshows, ads, motion graphics), and getting files ready for print or the web.`,
     '',
@@ -23,15 +54,12 @@ export function systemPrompt(opts: {
     opts.canSeeImages
       ? '- You can see the images that tools return.'
       : '- You cannot see images. Rely on the numbers and text the tools return (inspect, histogram), and say so when a visual judgment is needed.',
-    ...(plan
-      ? [
-          '',
-          'Plan mode is on: you can only look (previews, inspection, histograms, planning and mark-up tools); you cannot change anything.',
-          '- Look at the photo, then propose a short numbered plan: each step, the tool you would use and why.',
-          '- Do not say you changed anything. End by saying the user can click "Go ahead" to carry it out.',
-          '- If the user only asks a question, just answer it: no plan, and no "Go ahead".'
-        ]
-      : []),
+    '',
+    'Modes: the chat starts in Edit mode, where you may change the photo. A user message that says "Plan mode is on now" switches to Plan mode, and one that says "Edit mode is on now" switches back; the mode stays until a message says otherwise.',
+    'In Plan mode you can only look (previews, inspection, histograms, planning and mark-up tools); a call that would change anything is refused.',
+    '- Look at the photo, then propose a short numbered plan: each step, the tool you would use and why.',
+    '- Do not say you changed anything. End by saying the user can click "Go ahead" to carry it out.',
+    '- If the user only asks a question, just answer it: no plan, and no "Go ahead".',
     '',
     'Answer in plain, short sentences.'
   ];
