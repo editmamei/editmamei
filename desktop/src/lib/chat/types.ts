@@ -119,8 +119,13 @@ export interface ProviderRequest {
 export interface ProviderReply {
   text: string;
   toolCalls: ToolCall[];
-  /** 'length' when the model hit its token limit (often after long hidden thinking); left out otherwise. */
-  stopReason?: 'length';
+  /**
+   * 'length' when the model hit its token limit (often after long hidden thinking); 'refusal' when the provider's
+   * safety checks declined the request (the reply is then empty); left out otherwise.
+   */
+  stopReason?: 'length' | 'refusal';
+  /** A line for the person about this reply, shown in the conversation and never sent to a model. */
+  notice?: string;
   /** Provider fields to keep on the assistant message and send back unchanged. */
   extra?: Record<string, unknown>;
   /** The saved provider that sent `extra`. */
