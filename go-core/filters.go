@@ -30,9 +30,12 @@ func filterPrologue(opName string, applyToActiveLayer, trackRasterized, needsHel
 		rasterize = tpl[vault.FiltRastTrk]
 	}
 	kindGuard := tpl[vault.FiltKindNorm]
+	preGuard := tpl[vault.FiltPreNorm]
 	if asSmartFilter {
 		rasterize = tpl[vault.FiltRastSO]
 		kindGuard = tpl[vault.FiltKindSO]
+		// A copy keeps its kind, so the smart-filter guard is exact before the copy too.
+		preGuard = tpl[vault.FiltKindSO]
 	}
 	helpers := ""
 	if needsHelpers {
@@ -42,6 +45,7 @@ func filterPrologue(opName string, applyToActiveLayer, trackRasterized, needsHel
 		tpl[vault.FiltPro],
 		getMinimalContextInfo(),
 		helpers,
+		preGuard,
 		duplicateForOp(opName, applyToActiveLayer),
 		rasterize,
 		kindGuard,

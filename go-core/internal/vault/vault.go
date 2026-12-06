@@ -36,6 +36,7 @@ const (
 	FiltRastSO   = "fp3" // filter prologue's rasterize block, riding a Smart Object instead
 	FiltKindNorm = "fp4" // filter prologue's kind guard — requires a pixel layer
 	FiltKindSO   = "fp5" // filter prologue's kind guard — requires a Smart Object
+	FiltPreNorm  = "fp6" // filter prologue's pre-copy guard — refuses kinds no filter can take
 	GBlur        = "f1"  // applyGaussianBlur skeleton
 	USharp       = "f2"  // applyUnsharpMask skeleton
 	ANoise       = "f3"  // applyAddNoise skeleton
