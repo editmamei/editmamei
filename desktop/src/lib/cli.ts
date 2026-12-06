@@ -35,9 +35,19 @@ export interface SettingsFile {
 
 export const launcherPath = () => invoke<string>('launcher_path');
 
-/** Already pointing at this app's launcher (a launcher entry at another path is stale). */
-export const isCurrentClient = (c: ClientReport, launcher: string): boolean =>
-  c.entry === 'desktop-launcher' && (c.command ?? '').trim().toLowerCase() === launcher.trim().toLowerCase();
+/**
+ * Already pointing at this app's launcher (a launcher entry at another path is stale). On Mac and Linux the
+ * status `command` carries the client args (`<launcher> --client cursor`), so that form counts too.
+ * Windows paths compare case-insensitively; elsewhere the match is exact.
+ */
+export const isCurrentClient = (c: ClientReport, launcher: string): boolean => {
+  if (c.entry !== 'desktop-launcher') return false;
+  const win = /^([A-Za-z]:[\\/]|\\\\)/.test(launcher.trim());
+  const norm = (v: string) => (win ? v.trim().toLowerCase() : v.trim());
+  const command = norm(c.command ?? '');
+  const base = norm(launcher);
+  return command === base || command.startsWith(base + ' --client ');
+};
 
 /** Parse the JSON a CLI command printed, or throw with what it said on stderr. */
 export function parseJsonOutput<T>(out: CliOutput): T {
