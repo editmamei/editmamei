@@ -55,6 +55,8 @@ export class FakeGimpBackend {
    * actually kill. */
   public generation?: number;
   public stillRunning?: { op: string; ms: number };
+  /** Files `discardWhenDone` was asked to remove once the running operation is over. */
+  public discarded: string[] = [];
 
   constructor(opts: FakeGimpBackendOptions = {}) {
     this.stillRunning = opts.stillRunning;
@@ -132,6 +134,10 @@ export class FakeGimpBackend {
   /** Test helper — every op name called, in order. */
   allOps(): string[] {
     return this.calls.map((c) => c.op);
+  }
+
+  discardWhenDone(path: string): void {
+    this.discarded.push(path);
   }
 
   /** Cast helper so tests don't repeat the `as unknown as` dance. */

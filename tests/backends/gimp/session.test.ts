@@ -598,6 +598,29 @@ describe('GimpSession', () => {
       expect(h.spawnCalls).toHaveLength(1); // never restarted
     });
 
+    it('removes a file registered for discard when the request finishes later, and at once when nothing runs', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'gimp-discard-'));
+      try {
+        const late = join(dir, 'late.partial');
+        const idle = join(dir, 'idle.partial');
+        writeFileSync(late, 'x');
+        writeFileSync(idle, 'x');
+        const h = harness({ delayOps: new Map([['export', 60]]) });
+        await h.session.call('open', {});
+        h.session.discardWhenDone(idle);
+        expect(existsSync(idle)).toBe(false);
+        await expect(h.session.call('export', {}, { timeoutMs: 10 })).rejects.toMatchObject({
+          code: 'gimp_still_working',
+        });
+        h.session.discardWhenDone(late);
+        expect(existsSync(late)).toBe(true);
+        await h.session.call('ping', {}, { timeoutMs: 5_000 });
+        expect(existsSync(late)).toBe(false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
     it('reports a late failure with its error text', async () => {
       const responder = (op: string): unknown => {
         if (op === 'ping') return { major: 3, minor: 2, micro: 6 };

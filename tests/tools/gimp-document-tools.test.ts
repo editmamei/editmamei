@@ -1,13 +1,14 @@
 import { describe, it, expect, afterAll } from 'vitest';
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   createGimpDocumentTools,
   EXPORT_SCHEMA_FOR_TESTS,
   EXPORT_FORMAT_EXTENSIONS,
 } from '@editmamei/tools/gimp-document-tools.ts';
+import { GimpError } from '@editmamei/backends/gimp/errors.ts';
 import { makeGimpBackend } from '../fixtures/fake-gimp-session.ts';
 import { callTool, assertToolShape } from '../fixtures/tool-helpers.ts';
 
@@ -30,6 +31,19 @@ afterAll(() => rmSync(scratchDir, { recursive: true, force: true }));
  */
 const absPath = (suffix: string): string =>
   process.platform === 'win32' ? `C:/${suffix}` : `/${suffix}`;
+
+/**
+ * An export is written under a dot-prefixed partial name beside its destination and renamed once
+ * GIMP reports success, so the path sent to the bridge is that partial name.
+ */
+const sentPath = (name: string) => {
+  const dot = name.lastIndexOf('.');
+  const stem = name.slice(name.lastIndexOf('/') + 1, dot);
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return expect.stringMatching(
+    new RegExp(String.raw`[\\/]\.${esc(stem)}\.partial-[0-9a-f]{8}${esc(name.slice(dot))}$`)
+  );
+};
 
 describe('createGimpDocumentTools', () => {
   it('returns 4 well-formed tools with these names', () => {
@@ -213,6 +227,90 @@ describe('createGimpDocumentTools', () => {
     });
   });
 
+  describe('gimp_export writes through a partial file', () => {
+    const folder = (name: string) => {
+      const dir = mkdtempSync(join(scratchDir, `${name}-`));
+      return dir;
+    };
+
+    it('renames the finished file onto the destination and reports that path', async () => {
+      const dir = folder('ok');
+      const dest = join(dir, 'out.jpg');
+      writeFileSync(dest, 'old');
+      const gimp = makeGimpBackend({
+        resultFor: (_op, args) => {
+          writeFileSync(args.path as string, 'new image');
+          return { path: args.path, bytes: 9 };
+        },
+      });
+      const tools = createGimpDocumentTools(gimp.asBackend());
+      const result = await callTool(tools, 'gimp_export', {
+        image: 1,
+        file_path: dest,
+        overwrite: true,
+      });
+      expect(result.isError).toBeFalsy();
+      expect(readFileSync(dest, 'utf8')).toBe('new image');
+      expect(readdirSync(dir)).toEqual(['out.jpg']);
+      expect(result.structuredContent).toMatchObject({ path: dest, format: 'jpg' });
+    });
+
+    it('leaves nothing at the destination when GIMP fails after writing part of the file', async () => {
+      const dir = folder('fail');
+      const dest = join(dir, 'out.png');
+      const gimp = makeGimpBackend({
+        throwFor: (_op, args) => {
+          writeFileSync(args.path as string, 'trunc');
+          return new GimpError(
+            'gimp_op_failed',
+            `could not write ${basename(String(args.path))}: broken`
+          );
+        },
+      });
+      const tools = createGimpDocumentTools(gimp.asBackend());
+      const result = await callTool(tools, 'gimp_export', { image: 1, file_path: dest });
+      expect(result.isError).toBe(true);
+      expect(readdirSync(dir)).toEqual([]);
+      const text = (result.content?.[0] as { text: string }).text;
+      expect(text).toContain('could not write out.png');
+      expect(text).not.toContain('partial');
+    });
+
+    it('says the disk is full, plainly', async () => {
+      const dir = folder('full');
+      const gimp = makeGimpBackend({
+        throwFor: (_op, args) => {
+          writeFileSync(args.path as string, 'trunc');
+          return new GimpError('gimp_op_failed', 'could not write x.jpg: No space left on device');
+        },
+      });
+      const tools = createGimpDocumentTools(gimp.asBackend());
+      const result = await callTool(tools, 'gimp_export', {
+        image: 1,
+        file_path: join(dir, 'x.jpg'),
+      });
+      expect(result.isError).toBe(true);
+      expect((result.content?.[0] as { text: string }).text).toContain('The disk is full');
+      expect(readdirSync(dir)).toEqual([]);
+    });
+
+    it('keeps the partial file for the session to remove when the call stops waiting', async () => {
+      const dir = folder('slow');
+      const gimp = makeGimpBackend({
+        throwFor: () => new GimpError('gimp_still_working', 'export is taking longer than 30 s'),
+      });
+      const tools = createGimpDocumentTools(gimp.asBackend());
+      const result = await callTool(tools, 'gimp_export', {
+        image: 1,
+        file_path: join(dir, 'slow.tif'),
+      });
+      expect(result.isError).toBe(true);
+      expect(gimp.discarded).toHaveLength(1);
+      expect(gimp.discarded[0]).toMatch(/\.slow\.partial-[0-9a-f]{8}\.tif$/);
+      expect(existsSync(join(dir, 'slow.tif'))).toBe(false);
+    });
+  });
+
   describe('gimp_export', () => {
     it('requires file_path (image given alone)', async () => {
       const gimp = makeGimpBackend();
@@ -289,7 +387,7 @@ describe('createGimpDocumentTools', () => {
       });
       expect(gimp.lastCall()).toEqual({
         op: 'export',
-        args: { image: 1, path: absPath('out.jpg'), color_profile: 'keep', quality: 80 },
+        args: { image: 1, path: sentPath('out.jpg'), color_profile: 'keep', quality: 80 },
       });
     });
 
@@ -307,7 +405,7 @@ describe('createGimpDocumentTools', () => {
         op: 'export',
         args: {
           image: 1,
-          path: absPath('out.png'),
+          path: sentPath('out.png'),
           color_profile: 'keep',
           compression: 5,
           bit_depth: 16,
@@ -352,7 +450,7 @@ describe('createGimpDocumentTools', () => {
         ppi: 300,
       });
       expect(result.isError).toBeFalsy();
-      expect(gimp.lastCall().args).toMatchObject({ path: absPath('poster.pdf'), ppi: 300 });
+      expect(gimp.lastCall().args).toMatchObject({ path: sentPath('poster.pdf'), ppi: 300 });
       expect(gimp.lastCall().args).not.toHaveProperty('quality');
       expect(result.structuredContent).toMatchObject({
         format: 'pdf',
@@ -435,7 +533,7 @@ describe('createGimpDocumentTools', () => {
         op: 'export',
         args: {
           image: 1,
-          path: absPath('out.tif'),
+          path: sentPath('out.tif'),
           color_profile: 'keep',
           compression: 'lzw',
           bit_depth: 8,
@@ -456,7 +554,7 @@ describe('createGimpDocumentTools', () => {
         op: 'export',
         args: {
           image: 1,
-          path: absPath('out.webp'),
+          path: sentPath('out.webp'),
           color_profile: 'keep',
           quality: 70,
           lossless: true,
@@ -485,7 +583,7 @@ describe('createGimpDocumentTools', () => {
       });
       expect(gimp.lastCall()).toEqual({
         op: 'export',
-        args: { image: 1, path: absPath('out.psd'), color_profile: 'keep', bit_depth: 16 },
+        args: { image: 1, path: sentPath('out.psd'), color_profile: 'keep', bit_depth: 16 },
       });
     });
 

@@ -198,6 +198,8 @@ interface InFlight {
   respPath: string;
   /** Monotonic ms when the request was written. */
   sentAt: number;
+  /** Files to remove once this request is over, however it ends (an export's partial file, see `discardWhenDone`). */
+  discard?: string[];
 }
 
 /** How a request that outlived its caller's wait ended, for the next caller to report. */
@@ -528,6 +530,30 @@ export class GimpSession {
     return out;
   }
 
+  /**
+   * Remove `path` once the request GIMP is still running is over, whether it finishes later or
+   * GIMP dies or is shut down first: a caller that stopped waiting for an export must not find
+   * its partial file turn up as the real one. Removed now when nothing is running.
+   */
+  discardWhenDone(path: string): void {
+    const f = this.inFlight;
+    if (!f) {
+      this.#discard([path]);
+      return;
+    }
+    (f.discard ??= []).push(path);
+  }
+
+  #discard(paths: readonly string[] | undefined): void {
+    for (const p of paths ?? []) {
+      try {
+        rmSync(p, { force: true });
+      } catch {
+        /* a file that cannot be removed is left where it is */
+      }
+    }
+  }
+
   /** Where the human-follows-along preview lives; refreshed by `copyToLatestPreview`. */
   latestPreviewPath(): string {
     return join(this.rootDir, 'latest-preview.jpg');
@@ -613,7 +639,11 @@ export class GimpSession {
 
   /** Graceful `rpc/shutdown` → wait → tree-kill on timeout → remove the session dir. Idempotent and memoised. */
   async shutdown(): Promise<void> {
-    if (!this.shutdownPromise) this.shutdownPromise = this.#shutdownOnce();
+    if (!this.shutdownPromise) {
+      this.shutdownPromise = this.#shutdownOnce().finally(() => {
+        this.#discard(this.inFlight?.discard);
+      });
+    }
     return this.shutdownPromise;
   }
 
@@ -1137,6 +1167,7 @@ export class GimpSession {
         });
       } finally {
         this.#removeResponse(earlier.respPath);
+        this.#discard(earlier.discard);
       }
     }
 
@@ -1431,6 +1462,7 @@ export class GimpSession {
     this.deadGeneration++;
     // Whatever that process was still running died with it, and what it finished late is gone too:
     // "its change is in the image" would no longer be true.
+    this.#discard(this.inFlight?.discard);
     this.inFlight = undefined;
     this.lateResults = [];
     this.lastFailure = err ?? new GimpError('gimp_session_restarted', RESTARTED_MESSAGE);
