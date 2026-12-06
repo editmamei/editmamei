@@ -22,6 +22,19 @@ import { GimpError } from '@editmamei/backends/gimp/errors.ts';
  */
 export const TEST_OPS_PY = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'test_ops.py');
 
+// A Flatpak session runs a copy of test_ops.py from its session folder, where the relative path to
+// the real ops.py no longer resolves; GIMP inherits this variable and the copy reads it instead.
+process.env.EM_GIMP_TEST_REAL_OPS = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  'src',
+  'backends',
+  'gimp',
+  'bridge',
+  'ops.py'
+);
+
 export interface Ppm {
   width: number;
   height: number;

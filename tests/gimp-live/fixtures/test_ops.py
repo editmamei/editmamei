@@ -7,12 +7,14 @@
 #
 # Exec'd by session.ts's batch line exactly like ops.py, so EM_GIMP_OPS names THIS file. The real
 # ops.py finds its sibling lib.py through EM_GIMP_OPS, so that is repointed before the exec.
+# A Flatpak session runs a copy of this file from the session folder, so the real ops.py comes from
+# EM_GIMP_TEST_REAL_OPS (set by support.ts), falling back to the path relative to this file.
 
 import os
 import time
 
 _here = os.path.dirname(os.path.abspath(os.environ['EM_GIMP_OPS']))
-_real_ops = os.path.normpath(
+_real_ops = os.environ.get('EM_GIMP_TEST_REAL_OPS') or os.path.normpath(
     os.path.join(_here, '..', '..', '..', 'src', 'backends', 'gimp', 'bridge', 'ops.py')
 )
 os.environ['EM_GIMP_OPS'] = _real_ops

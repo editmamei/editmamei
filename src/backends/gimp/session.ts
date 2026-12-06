@@ -252,20 +252,21 @@ export function resolveOpsPyPath(): string {
 }
 
 /**
- * Copies the bridge's Python files (not its tests) into `<sessionDir>/bridge` and returns the copy of `ops.py`. A
- * Flatpak GIMP sees the user's home but never the host's `/usr` or `/opt`, where an installed engine (the Linux Desktop
- * packages) keeps the bridge; the session folder is under the user's cache, which it does see.
+ * Copies the bridge script and its sibling Python files (not their tests) into `<sessionDir>/bridge` and returns the
+ * copy of the script. A Flatpak GIMP sees the user's home but never the host's `/usr` or `/opt`, where an installed
+ * engine (the Linux Desktop packages) keeps the bridge; the session folder is under the user's cache, which it does see.
  */
 export function copyBridgeInto(sessionDir: string, opsPyPath: string): string {
   const from = dirname(opsPyPath);
+  const script = basename(opsPyPath);
   const to = join(sessionDir, 'bridge');
   mkdirSync(to, { recursive: true });
   for (const name of readdirSync(from)) {
-    if (name.endsWith('.py') && !name.startsWith('test_')) {
+    if (name === script || (name.endsWith('.py') && !name.startsWith('test_'))) {
       copyFileSync(join(from, name), join(to, name));
     }
   }
-  return join(to, basename(opsPyPath));
+  return join(to, script);
 }
 
 /** `<per-user private cache dir>/gimp` — never `os.tmpdir()`, which is world-readable/writable on POSIX. */
