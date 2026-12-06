@@ -34,8 +34,8 @@ export function flatpakLaunchSpec(): LaunchSpec {
 
 /**
  * Wrap a launch in `setpriv --pdeathsig KILL` (Linux), so the kernel kills GIMP when the engine
- * that started it dies, however it dies.
+ * that started it dies, however it dies. `setprivPath` is the resolved absolute path, never a bare name.
  */
-export function pdeathsigLaunchSpec(spec: LaunchSpec): LaunchSpec {
-  return { command: 'setpriv', args: ['--pdeathsig', 'KILL', spec.command, ...spec.args] };
+export function pdeathsigLaunchSpec(spec: LaunchSpec, setprivPath: string): LaunchSpec {
+  return { command: setprivPath, args: ['--pdeathsig', 'KILL', spec.command, ...spec.args] };
 }

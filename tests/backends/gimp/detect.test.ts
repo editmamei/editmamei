@@ -198,7 +198,7 @@ describe('detectGimp', () => {
         exists: existsAmong(['/usr/bin/gimp-console-3.2', '/usr/bin/setpriv']),
       });
       expect(install?.launch).toEqual({
-        command: 'setpriv',
+        command: '/usr/bin/setpriv',
         args: ['--pdeathsig', 'KILL', '/usr/bin/gimp-console-3.2'],
       });
     });
@@ -209,7 +209,7 @@ describe('detectGimp', () => {
         env: { EDITMAMEI_GIMP_PATH: '/opt/gimp/bin/gimp-console', PATH: '/usr/bin' },
         exists: existsAmong(['/opt/gimp/bin/gimp-console', '/usr/bin/setpriv']),
       });
-      expect(linux?.launch.command).toBe('setpriv');
+      expect(linux?.launch.command).toBe('/usr/bin/setpriv');
       const mac = await detectGimp({
         platform: 'darwin',
         env: { EDITMAMEI_GIMP_PATH: '/opt/gimp/bin/gimp-console', PATH: '/usr/bin' },

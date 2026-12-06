@@ -55,7 +55,9 @@ export class FakeGimpBackend {
    * actually kill. */
   public generation?: number;
   public stillRunning?: { op: string; ms: number };
-  /** Files `discardWhenDone` was asked to remove once the running operation is over. */
+  /** Partial files calls asked the session to remove should they be abandoned. */
+  public discardRequested: string[] = [];
+  /** Files `discardWhenDone` was asked to remove. */
   public discarded: string[] = [];
 
   constructor(opts: FakeGimpBackendOptions = {}) {
@@ -90,8 +92,14 @@ export class FakeGimpBackend {
     return this.origin;
   }
 
-  async call<T = unknown>(op: string, args: Record<string, unknown> = {}): Promise<T> {
+  async call<T = unknown>(
+    op: string,
+    args: Record<string, unknown> = {},
+    _timeoutMs?: number,
+    opts: { discardIfAbandoned?: string } = {}
+  ): Promise<T> {
     this.calls.push({ op, args });
+    if (opts.discardIfAbandoned) this.discardRequested.push(opts.discardIfAbandoned);
     if (this.throwForFn) {
       const err = this.throwForFn(op, args);
       if (err !== undefined) throw err;

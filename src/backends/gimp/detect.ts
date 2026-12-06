@@ -92,7 +92,7 @@ async function linuxExeLaunch(
     exists
   );
   const direct = exeLaunchSpec(exePath);
-  return setpriv ? pdeathsigLaunchSpec(direct) : direct;
+  return setpriv ? pdeathsigLaunchSpec(direct, setpriv) : direct;
 }
 
 /**

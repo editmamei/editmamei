@@ -14,8 +14,13 @@ describe('gimp launcher specs', () => {
   });
 
   it('pdeathsigLaunchSpec puts the launch under setpriv --pdeathsig KILL', () => {
-    expect(pdeathsigLaunchSpec({ command: '/usr/bin/gimp-console-3.2', args: ['-x'] })).toEqual({
-      command: 'setpriv',
+    expect(
+      pdeathsigLaunchSpec(
+        { command: '/usr/bin/gimp-console-3.2', args: ['-x'] },
+        '/usr/bin/setpriv'
+      )
+    ).toEqual({
+      command: '/usr/bin/setpriv',
       args: ['--pdeathsig', 'KILL', '/usr/bin/gimp-console-3.2', '-x'],
     });
   });

@@ -601,7 +601,7 @@ export class GimpSession {
   async call<T = unknown>(
     op: string,
     args: Record<string, unknown> = {},
-    callOpts: { timeoutMs?: number } = {}
+    callOpts: { timeoutMs?: number; discardIfAbandoned?: string } = {}
   ): Promise<T> {
     // Captured NOW, synchronously, before this call waits its turn: it
     // records "how many crashes had already happened when the caller issued
@@ -627,7 +627,8 @@ export class GimpSession {
         args,
         callOpts.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
         myGeneration,
-        issuedAt
+        issuedAt,
+        callOpts.discardIfAbandoned
       )
     );
     // The shared queue itself must never end up permanently rejected, or
@@ -656,7 +657,8 @@ export class GimpSession {
     args: Record<string, unknown>,
     timeoutMs: number,
     myGeneration: number,
-    issuedAt: number
+    issuedAt: number,
+    discardIfAbandoned?: string
   ): Promise<T> {
     this.#assertOpen();
     if (this.stickyError) {
@@ -675,7 +677,7 @@ export class GimpSession {
       // finished closing while this call was waiting its turn.
       this.#assertOpen();
     }
-    return this.#send<T>(op, args, timeoutMs);
+    return this.#send<T>(op, args, timeoutMs, discardIfAbandoned);
   }
 
   /**
@@ -1128,7 +1130,12 @@ export class GimpSession {
     );
   }
 
-  async #send<T>(op: string, args: Record<string, unknown>, timeoutMs: number): Promise<T> {
+  async #send<T>(
+    op: string,
+    args: Record<string, unknown>,
+    timeoutMs: number,
+    discardIfAbandoned?: string
+  ): Promise<T> {
     const proc = this.proc;
     const rpcDir = this.rpcDir;
     if (!proc || !rpcDir) {
@@ -1183,7 +1190,14 @@ export class GimpSession {
     writeFileSync(`${reqPath}.tmp`, JSON.stringify({ id, op, args }));
     await this.#publishRequest(`${reqPath}.tmp`, reqPath, op);
 
-    const sent: InFlight = { id, op, respPath, sentAt: this.monotonicClock() };
+    // Only a request that was actually sent can leave `discardIfAbandoned` behind; a call refused above never wrote it.
+    const sent: InFlight = {
+      id,
+      op,
+      respPath,
+      sentAt: this.monotonicClock(),
+      ...(discardIfAbandoned ? { discard: [discardIfAbandoned] } : {}),
+    };
     this.inFlight = sent;
     if (!(await this.#waitForAnswer(proc, sent, deadline))) {
       // The wait is over, not the work: GIMP carries on and the next call waits for it.

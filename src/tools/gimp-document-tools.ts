@@ -340,15 +340,25 @@ function freeBytes(folder: string): number | undefined {
  * request GIMP is still running ends (a caller that gave up must not find the file turn up later).
  * A full disk is named as such, from GIMP's own message or from the folder's free space.
  */
+/** Removes a partial file; one that cannot be removed now (still held open) is left to the session. */
+function removePartial(gimp: GimpBackend, partial: string): void {
+  try {
+    rmSync(partial, { force: true });
+  } catch {
+    gimp.discardWhenDone(partial);
+  }
+}
+
 function exportFailure(
   gimp: GimpBackend,
   error: unknown,
   partial: string,
   filePath: string
 ): unknown {
+  // A call that stopped waiting leaves its partial file to the session (the call passed it as
+  // `discardIfAbandoned`, so only a request that was really sent is tagged); anything else is removed here.
   const stillRunning = error instanceof GimpError && error.code === 'gimp_still_working';
-  if (stillRunning) gimp.discardWhenDone(partial);
-  else rmSync(partial, { force: true });
+  if (!stillRunning) removePartial(gimp, partial);
   const text = error instanceof Error ? error.message : String(error);
   const free = freeBytes(dirname(filePath));
   const writeFailed =
@@ -369,13 +379,13 @@ function exportFailure(
 }
 
 /** Puts the finished partial file at the destination, replacing what is there (the caller allowed it). */
-function finishExport(partial: string, filePath: string): void {
+function finishExport(gimp: GimpBackend, partial: string, filePath: string): void {
   // The bridge only answers once the file exists; a stand-in backend that wrote nothing has nothing to move.
   if (!existsSync(partial)) return;
   try {
     renameSync(partial, filePath);
   } catch {
-    rmSync(partial, { force: true });
+    removePartial(gimp, partial);
     throw new GimpError(
       'gimp_op_failed',
       `could not finish writing ${basename(filePath)}: the file could not be moved into place.`
@@ -459,9 +469,9 @@ async function gimpExport(
     const format = ext.replace('.', '');
     if (ext === '.psd') {
       const result = await gimp
-        .call<LayeredExportResult>('export', bridgeArgs)
+        .call<LayeredExportResult>('export', bridgeArgs, undefined, { discardIfAbandoned: partial })
         .then((r) => {
-          finishExport(partial, filePath);
+          finishExport(gimp, partial, filePath);
           return { ...r, path: filePath };
         })
         .catch((e: unknown) => {
@@ -481,9 +491,9 @@ async function gimpExport(
         ppi?: number;
         print_width_in?: number;
         print_height_in?: number;
-      }>('export', bridgeArgs)
+      }>('export', bridgeArgs, undefined, { discardIfAbandoned: partial })
       .then((r) => {
-        finishExport(partial, filePath);
+        finishExport(gimp, partial, filePath);
         return { ...r, path: filePath };
       })
       .catch((e: unknown) => {

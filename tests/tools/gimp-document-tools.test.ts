@@ -305,8 +305,9 @@ describe('createGimpDocumentTools', () => {
         file_path: join(dir, 'slow.tif'),
       });
       expect(result.isError).toBe(true);
-      expect(gimp.discarded).toHaveLength(1);
-      expect(gimp.discarded[0]).toMatch(/\.slow\.partial-[0-9a-f]{8}\.tif$/);
+      expect(gimp.discarded).toEqual([]);
+      expect(gimp.discardRequested).toHaveLength(1);
+      expect(gimp.discardRequested[0]).toMatch(/\.slow\.partial-[0-9a-f]{8}\.tif$/);
       expect(existsSync(join(dir, 'slow.tif'))).toBe(false);
     });
   });

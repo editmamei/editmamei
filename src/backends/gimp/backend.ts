@@ -27,7 +27,7 @@ export function lateResultsNote(results: readonly LateResult[]): string {
     .map((r) => {
       const took = `${Math.max(1, Math.round(r.ms / 1000))} s`;
       // An export that outlived its caller wrote only a partial file, which was removed: nothing is at the destination.
-      if (r.discarded && r.ok) {
+      if (r.op === 'export' && r.discarded && r.ok) {
         return `The earlier export that was still running finished after ${took}, but its caller had stopped waiting, so no file was kept. Export again.`;
       }
       return r.ok
@@ -200,7 +200,8 @@ export class GimpBackend {
   async call<T = unknown>(
     op: string,
     args: Record<string, unknown> = {},
-    timeoutMs?: number
+    timeoutMs?: number,
+    opts: { discardIfAbandoned?: string } = {}
   ): Promise<T> {
     await this.maybeRedetect();
     let effectiveTimeoutMs = timeoutMs;
@@ -218,7 +219,10 @@ export class GimpBackend {
         effectiveTimeoutMs = remaining;
       }
     }
-    return this.ensureSession().call<T>(op, args, { timeoutMs: effectiveTimeoutMs });
+    return this.ensureSession().call<T>(op, args, {
+      timeoutMs: effectiveTimeoutMs,
+      ...opts,
+    });
   }
 
   /**
