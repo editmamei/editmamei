@@ -82,6 +82,8 @@ export interface InstallSettings {
   choice?: InstallChoice;
   /** How many times the update notice has carried the Editmamei Desktop line (see `desktop_offer`). */
   desktop_offer_shown?: number;
+  /** Editmamei Desktop has started on this machine. Not usage data: it keeps a later launch from reading as the first. */
+  desktop_launched?: boolean;
 }
 
 /** Which editor(s) `detectEditors()` + boot registration should honor. `'auto'` (default) is the detection-driven matrix. */
@@ -229,6 +231,15 @@ export function setFeatureDetails(
   now: Date = new Date()
 ): void {
   settings.telemetry.features = enabled;
+  // The answer already stands (offline mode switches the value off and back on without asking): keep its via and date.
+  const current = settings.consent?.features;
+  if (
+    current &&
+    current.version >= FEATURES_QUESTION.version &&
+    (current.answer === 'declined') === !enabled
+  ) {
+    return;
+  }
   settings.consent = {
     ...settings.consent,
     features: {
@@ -380,6 +391,7 @@ function coerceInstall(raw: unknown): InstallSettings | undefined {
   if (Number.isInteger(r.desktop_offer_shown) && (r.desktop_offer_shown as number) >= 0) {
     out.desktop_offer_shown = r.desktop_offer_shown as number;
   }
+  if (r.desktop_launched === true) out.desktop_launched = true;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 

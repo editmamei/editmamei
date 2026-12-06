@@ -150,6 +150,13 @@ const KEYS: Record<string, KeySpec> = {
     },
     coerce: coerceBool,
   },
+  'install.desktop_launched': {
+    get: (s) => s.install?.desktop_launched ?? false,
+    set: (s, v) => {
+      s.install = { ...s.install, desktop_launched: v as boolean };
+    },
+    coerce: coerceBool,
+  },
   editor: {
     get: (s) => s.editor,
     set: (s, v) => {

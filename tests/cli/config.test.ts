@@ -239,4 +239,30 @@ describe('config offline', () => {
     expect(settings.offline).toBeUndefined();
     expect(settings.telemetry.usage).toBe(true);
   });
+
+  it('keeps the original consent record through an offline on and off cycle', () => {
+    const before = loadSettings({ dir }).settings.consent?.features;
+    expect(before?.via).toBe('install');
+    runConfig(['set', 'offline', 'true'], io());
+    runConfig(['set', 'offline', 'false'], io());
+    runConfig(['set', 'telemetry.features', 'true'], io());
+    const { settings } = loadSettings({ dir });
+    expect(settings.telemetry.features).toBe(true);
+    expect(settings.consent?.features).toEqual(before);
+  });
+
+  it('still records a changed answer', () => {
+    runConfig(['set', 'telemetry.features', 'false'], io());
+    const record = loadSettings({ dir }).settings.consent?.features;
+    expect(record).toMatchObject({ answer: 'declined', via: 'cli' });
+  });
+});
+
+describe('config install.desktop_launched', () => {
+  it('records that Desktop has started, and keeps the install choice', () => {
+    runConfig(['get', 'install.desktop_launched'], io());
+    expect(out.join('').trim()).toBe('false');
+    runConfig(['set', 'install.desktop_launched', 'true'], io());
+    expect(loadSettings({ dir }).settings.install).toEqual({ desktop_launched: true });
+  });
 });
