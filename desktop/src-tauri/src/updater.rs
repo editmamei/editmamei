@@ -114,17 +114,171 @@ pub async fn update_install(
         .unwrap()
         .take()
         .ok_or("No update has been found. Check for updates first.")?;
+    install(&update).await.map_err(|_| {
+        telemetry.update_failed(crate::util::now_secs());
+        AppError::from(
+            "The update could not be installed. Try again, or download the newest installer.",
+        )
+    })?;
+    app.request_restart();
+    Ok(())
+}
+
+/// Every platform and package installs through the plugin, except an app installed from the .rpm (see `rpm`).
+async fn install(update: &Update) -> Result<(), ()> {
+    #[cfg(target_os = "linux")]
+    if rpm::wanted() {
+        return rpm::install(update).await;
+    }
     update
         .download_and_install(|_, _| {}, || {})
         .await
-        .map_err(|_| {
-            telemetry.update_failed(crate::util::now_secs());
-            AppError::from(
-                "The update could not be installed. Try again, or download the newest installer.",
-            )
-        })?;
-    app.request_restart();
-    Ok(())
+        .map_err(|_| ())
+}
+
+/// The .rpm path. The plugin installs with `rpm -U`, which rpm 6 (Fedora 43 and later) refuses for a package that
+/// carries no rpm signature. `dnf install` of a local file does not check one, so the update goes through dnf: the
+/// plugin's `download` has already verified the update's own signature against the pinned key.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod rpm {
+    use super::Update;
+    use std::ffi::OsString;
+    use std::path::{Path, PathBuf};
+
+    /// A private folder (0700) for the package, removed when this is dropped, whatever happened.
+    pub struct TempDir(PathBuf);
+
+    impl TempDir {
+        pub fn new() -> Result<Self, ()> {
+            let mut id = [0u8; 8];
+            getrandom::fill(&mut id).map_err(|_| ())?;
+            let name: String = id.iter().map(|b| format!("{b:02x}")).collect();
+            let path = std::env::temp_dir().join(format!("editmamei-update-{name}"));
+            #[cfg_attr(not(unix), allow(unused_mut))]
+            let mut dir = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
+            dir.create(&path).map_err(|_| ())?;
+            Ok(Self(path))
+        }
+
+        pub fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Writes `bytes` to a new file (0600) in `dir`; an existing file is never reused.
+    pub fn write_package(dir: &Path, bytes: &[u8]) -> Result<PathBuf, ()> {
+        use std::io::Write;
+        let path = dir.join("editmamei-desktop.rpm");
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&path).map_err(|_| ())?;
+        file.write_all(bytes).map_err(|_| ())?;
+        Ok(path)
+    }
+
+    /// What `pkexec` runs. No option turns the package checks off.
+    pub fn pkexec_args(package: &Path) -> Vec<OsString> {
+        vec![
+            "dnf".into(),
+            "install".into(),
+            "-y".into(),
+            package.as_os_str().to_owned(),
+        ]
+    }
+
+    fn on_path(program: &str) -> bool {
+        std::env::var_os("PATH")
+            .is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(program).is_file()))
+    }
+
+    /// Whether the running app came from the .rpm: the bundle type Tauri recorded, else the package database.
+    fn from_rpm() -> bool {
+        use tauri::utils::{config::BundleType, platform::bundle_type};
+        match bundle_type() {
+            Some(BundleType::Rpm) => true,
+            Some(_) => false,
+            None => std::env::current_exe().is_ok_and(|exe| {
+                std::process::Command::new("rpm")
+                    .arg("-qf")
+                    .arg(exe)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+            }),
+        }
+    }
+
+    /// An app installed from the .rpm, on a machine that has dnf.
+    pub fn wanted() -> bool {
+        on_path("dnf") && from_rpm()
+    }
+
+    pub async fn install(update: &Update) -> Result<(), ()> {
+        let bytes = update.download(|_, _| {}, || {}).await.map_err(|_| ())?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let dir = TempDir::new()?;
+            let package = write_package(dir.path(), &bytes)?;
+            let status = std::process::Command::new("pkexec")
+                .args(pkexec_args(&package))
+                .status()
+                .map_err(|_| ())?;
+            if status.success() { Ok(()) } else { Err(()) }
+        })
+        .await
+        .map_err(|_| ())?
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_package_goes_to_a_private_folder_that_is_removed_after() {
+            let path;
+            {
+                let dir = TempDir::new().unwrap();
+                path = dir.path().to_path_buf();
+                let file = write_package(dir.path(), b"rpm bytes").unwrap();
+                assert_eq!(std::fs::read(&file).unwrap(), b"rpm bytes");
+                // A second package never lands on the first.
+                assert!(write_package(dir.path(), b"other").is_err());
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode =
+                        |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+                    assert_eq!(mode(dir.path()), 0o700);
+                    assert_eq!(mode(&file), 0o600);
+                }
+            }
+            assert!(!path.exists());
+        }
+
+        #[test]
+        fn dnf_installs_the_local_file_with_no_check_turned_off() {
+            let args = pkexec_args(Path::new("/tmp/x/editmamei-desktop.rpm"));
+            assert_eq!(
+                args,
+                ["dnf", "install", "-y", "/tmp/x/editmamei-desktop.rpm"].map(OsString::from)
+            );
+            assert!(
+                !args
+                    .iter()
+                    .any(|a| a.to_string_lossy().contains("nogpgcheck"))
+            );
+        }
+    }
 }
 
 #[cfg(test)]
