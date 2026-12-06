@@ -13,7 +13,7 @@ import { contextUsed, contextWindow, formatTokens, meterDetail, meterShare, mete
 import { parseInline, pathOf, splitPaths } from '../src/lib/chat/markdown';
 import { anthropicUsage, parseAnthropicReply } from '../src/lib/chat/anthropic';
 import { openaiUsage, parseOpenAIReply } from '../src/lib/chat/openai';
-import { isExportDir, parseSettings } from '../src/lib/chat/settings.svelte';
+import { hasHiddenCharacters, isExportDir, parseSettings } from '../src/lib/chat/settings.svelte';
 import { chatTitle, restoreChat } from '../src/lib/chat/history';
 import { chatExportDir, exportDirLine } from '../src/lib/chat/workdir';
 
@@ -155,6 +155,13 @@ describe('export folder', () => {
     expect(parseSettings(JSON.stringify({ exportDir: ' D:\\Exports ' })).exportDir).toBe('D:\\Exports');
     expect(parseSettings(JSON.stringify({ exportDir: '\\\\server\\x' })).exportDir).toBe('');
     expect(parseSettings(null).exportDir).toBe('');
+  });
+
+  it('spots a pasted line break inside a path, but not one at the ends', () => {
+    expect(hasHiddenCharacters('C:\\a\nC:\\b')).toBe(true);
+    expect(hasHiddenCharacters('/a\tb')).toBe(true);
+    expect(hasHiddenCharacters('  /Users/me/Pictures\n')).toBe(false);
+    expect(hasHiddenCharacters('')).toBe(false);
   });
 });
 

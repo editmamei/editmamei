@@ -198,6 +198,8 @@ interface InFlight {
   respPath: string;
   /** Monotonic ms when the request was written. */
   sentAt: number;
+  /** Files to remove once this request is over, however it ends (an export's partial file, see `discardWhenDone`). */
+  discard?: string[];
 }
 
 /** How a request that outlived its caller's wait ended, for the next caller to report. */
@@ -208,6 +210,8 @@ export interface LateResult {
   error?: string;
   /** How long it ran, ms. */
   ms: number;
+  /** It wrote a file that was removed because its caller had stopped waiting (an export). */
+  discarded?: boolean;
 }
 
 const seconds = (ms: number): string => `${Math.max(1, Math.round(ms / 1000))} s`;
@@ -528,6 +532,30 @@ export class GimpSession {
     return out;
   }
 
+  /**
+   * Remove `path` once the request GIMP is still running is over, whether it finishes later or
+   * GIMP dies or is shut down first: a caller that stopped waiting for an export must not find
+   * its partial file turn up as the real one. Removed now when nothing is running.
+   */
+  discardWhenDone(path: string): void {
+    const f = this.inFlight;
+    if (!f) {
+      this.#discard([path]);
+      return;
+    }
+    (f.discard ??= []).push(path);
+  }
+
+  #discard(paths: readonly string[] | undefined): void {
+    for (const p of paths ?? []) {
+      try {
+        rmSync(p, { force: true });
+      } catch {
+        /* a file that cannot be removed is left where it is */
+      }
+    }
+  }
+
   /** Where the human-follows-along preview lives; refreshed by `copyToLatestPreview`. */
   latestPreviewPath(): string {
     return join(this.rootDir, 'latest-preview.jpg');
@@ -573,7 +601,7 @@ export class GimpSession {
   async call<T = unknown>(
     op: string,
     args: Record<string, unknown> = {},
-    callOpts: { timeoutMs?: number } = {}
+    callOpts: { timeoutMs?: number; discardIfAbandoned?: string } = {}
   ): Promise<T> {
     // Captured NOW, synchronously, before this call waits its turn: it
     // records "how many crashes had already happened when the caller issued
@@ -599,7 +627,8 @@ export class GimpSession {
         args,
         callOpts.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
         myGeneration,
-        issuedAt
+        issuedAt,
+        callOpts.discardIfAbandoned
       )
     );
     // The shared queue itself must never end up permanently rejected, or
@@ -613,7 +642,11 @@ export class GimpSession {
 
   /** Graceful `rpc/shutdown` → wait → tree-kill on timeout → remove the session dir. Idempotent and memoised. */
   async shutdown(): Promise<void> {
-    if (!this.shutdownPromise) this.shutdownPromise = this.#shutdownOnce();
+    if (!this.shutdownPromise) {
+      this.shutdownPromise = this.#shutdownOnce().finally(() => {
+        this.#discard(this.inFlight?.discard);
+      });
+    }
     return this.shutdownPromise;
   }
 
@@ -624,7 +657,8 @@ export class GimpSession {
     args: Record<string, unknown>,
     timeoutMs: number,
     myGeneration: number,
-    issuedAt: number
+    issuedAt: number,
+    discardIfAbandoned?: string
   ): Promise<T> {
     this.#assertOpen();
     if (this.stickyError) {
@@ -643,7 +677,7 @@ export class GimpSession {
       // finished closing while this call was waiting its turn.
       this.#assertOpen();
     }
-    return this.#send<T>(op, args, timeoutMs);
+    return this.#send<T>(op, args, timeoutMs, discardIfAbandoned);
   }
 
   /**
@@ -1096,7 +1130,12 @@ export class GimpSession {
     );
   }
 
-  async #send<T>(op: string, args: Record<string, unknown>, timeoutMs: number): Promise<T> {
+  async #send<T>(
+    op: string,
+    args: Record<string, unknown>,
+    timeoutMs: number,
+    discardIfAbandoned?: string
+  ): Promise<T> {
     const proc = this.proc;
     const rpcDir = this.rpcDir;
     if (!proc || !rpcDir) {
@@ -1126,6 +1165,7 @@ export class GimpSession {
           ok: late.ok,
           ...(late.ok ? {} : { error: this.#redact(late.error ?? `${earlier.op} failed`) }),
           ms,
+          ...(earlier.discard?.length ? { discarded: true } : {}),
         });
       } catch (error) {
         // An unreadable answer is that earlier operation's failure, not this call's.
@@ -1137,6 +1177,7 @@ export class GimpSession {
         });
       } finally {
         this.#removeResponse(earlier.respPath);
+        this.#discard(earlier.discard);
       }
     }
 
@@ -1149,7 +1190,14 @@ export class GimpSession {
     writeFileSync(`${reqPath}.tmp`, JSON.stringify({ id, op, args }));
     await this.#publishRequest(`${reqPath}.tmp`, reqPath, op);
 
-    const sent: InFlight = { id, op, respPath, sentAt: this.monotonicClock() };
+    // Only a request that was actually sent can leave `discardIfAbandoned` behind; a call refused above never wrote it.
+    const sent: InFlight = {
+      id,
+      op,
+      respPath,
+      sentAt: this.monotonicClock(),
+      ...(discardIfAbandoned ? { discard: [discardIfAbandoned] } : {}),
+    };
     this.inFlight = sent;
     if (!(await this.#waitForAnswer(proc, sent, deadline))) {
       // The wait is over, not the work: GIMP carries on and the next call waits for it.
@@ -1431,6 +1479,7 @@ export class GimpSession {
     this.deadGeneration++;
     // Whatever that process was still running died with it, and what it finished late is gone too:
     // "its change is in the image" would no longer be true.
+    this.#discard(this.inFlight?.discard);
     this.inFlight = undefined;
     this.lateResults = [];
     this.lastFailure = err ?? new GimpError('gimp_session_restarted', RESTARTED_MESSAGE);

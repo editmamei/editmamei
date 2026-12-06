@@ -3,7 +3,9 @@
   import { onMount } from 'svelte';
   import {
     getSettings,
+    resetSettings,
     setConfig,
+    settingsUnreadable,
     type SettingsFile
   } from '../cli';
   import { isLinux } from '../guidance';
@@ -11,9 +13,9 @@
   import { chat } from '../chat/chat.svelte';
   import { chatsDeleteAll, chatsList, historyPrefs, setKeepHistory } from '../chat/history.svelte';
   import { afterOfflineNote, rememberBeforeOffline, takeBeforeOffline, type OfflineKey } from './offline';
-  import { aiSettings, isExportDir, saveAiSettings } from '../chat/settings.svelte';
+  import { aiSettings, hasHiddenCharacters, isExportDir, saveAiSettings } from '../chat/settings.svelte';
   import { grantableFolder } from '../chat/tools';
-  import { chatExportDir, userHome } from '../chat/workdir';
+  import { checkFolder, chatExportDir, userHome } from '../chat/workdir';
 
   const linux = isLinux();
 
@@ -59,15 +61,52 @@
 
   let settings = $state<SettingsFile | null>(null);
   let error = $state('');
+  /** What the engine or the log said, shown only behind Details. */
+  let errorDetail = $state('');
   let saving = $state('');
+  let unreadable = $state(false);
+  let resetting = $state(false);
+
+  function fail(e: unknown, plain: string) {
+    error = plain;
+    errorDetail = errorText(e);
+  }
+
+  async function checkUnreadable() {
+    unreadable = await settingsUnreadable().catch(() => false);
+  }
 
   async function load() {
     try {
       settings = await getSettings();
       error = '';
+      errorDetail = '';
     } catch (e) {
-      error = errorText(e);
+      fail(e, 'The settings could not be read. Try again.');
     }
+    await checkUnreadable();
+  }
+
+  async function resetSettingsFile() {
+    resetting = true;
+    try {
+      await resetSettings();
+      await load();
+    } catch (e) {
+      fail(e, 'The settings could not be reset. Try again.');
+    }
+    resetting = false;
+  }
+
+  /** The sentence for a setting that would not change; the raw text goes behind Details. */
+  async function failedChange(e: unknown) {
+    await checkUnreadable();
+    fail(
+      e,
+      unreadable
+        ? "Your settings file can't be read, so nothing could be changed. Use Reset settings above."
+        : 'That setting could not be changed. Try again.'
+    );
   }
   onMount(() => {
     void load();
@@ -149,7 +188,7 @@
       }
       await load();
     } catch (e) {
-      error = errorText(e);
+      await failedChange(e);
     }
     saving = '';
   }
@@ -158,17 +197,37 @@
   let exportDraft = $state(aiSettings.exportDir);
   let exportMsg = $state('');
   let downloads = $state('');
-  const exportValid = $derived(isExportDir(exportDraft));
+  /** The folder was refused by the check (not there, a file, a system folder, a hidden character). */
+  let exportRefused = $state(false);
+  const exportValid = $derived(isExportDir(exportDraft) && !exportRefused);
+  const HIDDEN_TEXT = 'That path has a line break or another hidden character in it. Type it again.';
+
+  function pasteExport(e: ClipboardEvent) {
+    if (!hasHiddenCharacters(e.clipboardData?.getData('text/plain') ?? '')) return;
+    e.preventDefault();
+    exportRefused = true;
+    exportMsg = HIDDEN_TEXT;
+  }
 
   onMount(() => {
     void chatExportDir('').then((d) => (downloads = d ?? ''));
   });
 
-  function saveExportDir(value: string) {
+  async function saveExportDir(value: string) {
     exportDraft = value;
+    exportRefused = false;
     if (!isExportDir(value)) {
       exportMsg = 'Type a full folder path, like C:\\Users\\you\\Pictures or /Users/you/Pictures.';
       return;
+    }
+    if (value.trim()) {
+      try {
+        await checkFolder(value.trim());
+      } catch (e) {
+        exportRefused = true;
+        exportMsg = errorText(e);
+        return;
+      }
     }
     aiSettings.exportDir = value.trim();
     saveAiSettings();
@@ -179,14 +238,23 @@
   let workDraft = $state(aiSettings.workFolder);
   let workMsg = $state('');
   let home = $state<string | null>(null);
-  const workValid = $derived(!workDraft.trim() || (isExportDir(workDraft) && grantableFolder(workDraft.trim(), home)));
+  let workRefused = $state(false);
+  const workValid = $derived(!workRefused && (!workDraft.trim() || (isExportDir(workDraft) && grantableFolder(workDraft.trim(), home))));
+
+  function pasteWork(e: ClipboardEvent) {
+    if (!hasHiddenCharacters(e.clipboardData?.getData('text/plain') ?? '')) return;
+    e.preventDefault();
+    workRefused = true;
+    workMsg = HIDDEN_TEXT;
+  }
 
   onMount(() => {
     void userHome().then((h) => (home = h));
   });
 
-  function saveWorkFolder(value: string) {
+  async function saveWorkFolder(value: string) {
     workDraft = value;
+    workRefused = false;
     const v = value.trim();
     if (v && !isExportDir(v)) {
       workMsg = 'Type a full folder path, like C:\\Users\\you\\Pictures\\Editing or /Users/you/Pictures/Editing.';
@@ -195,6 +263,15 @@
     if (v && !grantableFolder(v, home)) {
       workMsg = 'Pick a folder inside your home folder, like Pictures or a project folder. Your whole home folder, a drive or a folder above them is too wide.';
       return;
+    }
+    if (v) {
+      try {
+        await checkFolder(v);
+      } catch (e) {
+        workRefused = true;
+        workMsg = errorText(e);
+        return;
+      }
     }
     aiSettings.workFolder = v;
     saveAiSettings();
@@ -220,7 +297,30 @@
   Saved on this computer. The editing engine follows them too, here and in your AI apps.
 </p>
 
-{#if error}<p class="mt-4 text-sm text-terracotta-ink">{error}</p>{/if}
+{#if unreadable}
+  <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-terracotta/40 bg-terracotta/10 p-3 text-sm text-terracotta-ink" role="alert" data-testid="settings-unreadable">
+    <p class="font-medium">Your settings file can't be read, so every option is off. Reset puts the usual settings back, with usage statistics and feature details off; you can turn them on in General.</p>
+    <button
+      type="button"
+      onclick={() => void resetSettingsFile()}
+      disabled={resetting}
+      data-testid="settings-reset"
+      class="shrink-0 rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage disabled:opacity-40"
+      >Reset settings</button
+    >
+  </div>
+{/if}
+{#if error}
+  <div class="mt-4 text-sm text-terracotta-ink" role="alert" data-testid="settings-error">
+    <p>{error}</p>
+    {#if errorDetail}
+      <details class="mt-1">
+        <summary class="cursor-pointer text-xs">Details</summary>
+        <pre class="mt-1 max-h-40 overflow-auto text-xs whitespace-pre-wrap">{errorDetail}</pre>
+      </details>
+    {/if}
+  </div>
+{/if}
 
 <section class="mt-6 rounded-xl border border-prompt-border bg-prompt" data-testid="settings-list">
   {#if settings}
@@ -351,8 +451,9 @@
       spellcheck="false"
       value={exportDraft}
       placeholder={downloads || 'Downloads'}
-      oninput={(e) => ((exportDraft = e.currentTarget.value), (exportMsg = ''))}
-      onchange={(e) => saveExportDir(e.currentTarget.value)}
+      oninput={(e) => ((exportDraft = e.currentTarget.value), (exportMsg = ''), (exportRefused = false))}
+      onchange={(e) => void saveExportDir(e.currentTarget.value)}
+      onpaste={pasteExport}
       data-testid="export-dir"
       class="min-w-0 flex-1 rounded-lg border bg-white px-3 py-1.5 font-mono text-xs {exportValid
         ? 'border-prompt-border'
@@ -360,7 +461,7 @@
     />
     <button
       type="button"
-      onclick={() => saveExportDir('')}
+      onclick={() => void saveExportDir('')}
       disabled={!aiSettings.exportDir && !exportDraft}
       data-testid="export-dir-reset"
       class="shrink-0 rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage disabled:opacity-40"
@@ -384,8 +485,9 @@
       spellcheck="false"
       value={workDraft}
       placeholder="None"
-      oninput={(e) => ((workDraft = e.currentTarget.value), (workMsg = ''))}
-      onchange={(e) => saveWorkFolder(e.currentTarget.value)}
+      oninput={(e) => ((workDraft = e.currentTarget.value), (workMsg = ''), (workRefused = false))}
+      onchange={(e) => void saveWorkFolder(e.currentTarget.value)}
+      onpaste={pasteWork}
       data-testid="work-folder"
       class="min-w-0 flex-1 rounded-lg border bg-white px-3 py-1.5 font-mono text-xs {workValid
         ? 'border-prompt-border'
@@ -393,7 +495,7 @@
     />
     <button
       type="button"
-      onclick={() => saveWorkFolder('')}
+      onclick={() => void saveWorkFolder('')}
       disabled={!aiSettings.workFolder && !workDraft}
       data-testid="work-folder-clear"
       class="shrink-0 rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage disabled:opacity-40"

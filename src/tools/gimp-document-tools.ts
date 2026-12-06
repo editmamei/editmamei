@@ -1,5 +1,6 @@
-import { existsSync } from 'node:fs';
-import { basename, extname } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { existsSync, renameSync, rmSync, statfsSync } from 'node:fs';
+import { basename, dirname, extname, join } from 'node:path';
 import { ToolDefinition, ToolResult } from '../core/tool-registry.js';
 import type { GimpBackend } from '../backends/gimp/backend.js';
 import { validateArgs, type JsonSchemaObject } from '../utils/validate.js';
@@ -310,6 +311,88 @@ function layeredExportText(result: LayeredExportResult): string {
   return parts.join(' ');
 }
 
+/**
+ * Where an export is written first: a dot-prefixed name in the destination's own folder, so the
+ * rename onto the real name is atomic and a half-written file never sits at the destination. The
+ * extension stays last because GIMP picks the format from it.
+ */
+function partialExportPath(filePath: string): string {
+  const ext = extname(filePath);
+  const stem = basename(filePath, ext);
+  return join(dirname(filePath), `.${stem}.partial-${randomBytes(4).toString('hex')}${ext}`);
+}
+
+/** Free space under which a failed or stalled export is reported as a full disk. */
+const LOW_DISK_BYTES = 16 * 1024 * 1024;
+const NO_SPACE_RE = /no space left|ENOSPC|disk (?:is )?full|not enough (?:disk )?space/i;
+
+function freeBytes(folder: string): number | undefined {
+  try {
+    const s = statfsSync(folder);
+    return Number(s.bavail) * Number(s.bsize);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What a failed export says, after its partial file is dealt with: removed now, or when the
+ * request GIMP is still running ends (a caller that gave up must not find the file turn up later).
+ * A full disk is named as such, from GIMP's own message or from the folder's free space.
+ */
+/** Removes a partial file; one that cannot be removed now (still held open) is left to the session. */
+function removePartial(gimp: GimpBackend, partial: string): void {
+  try {
+    rmSync(partial, { force: true });
+  } catch {
+    gimp.discardWhenDone(partial);
+  }
+}
+
+function exportFailure(
+  gimp: GimpBackend,
+  error: unknown,
+  partial: string,
+  filePath: string
+): unknown {
+  // A call that stopped waiting leaves its partial file to the session (the call passed it as
+  // `discardIfAbandoned`, so only a request that was really sent is tagged); anything else is removed here.
+  const stillRunning = error instanceof GimpError && error.code === 'gimp_still_working';
+  if (!stillRunning) removePartial(gimp, partial);
+  const text = error instanceof Error ? error.message : String(error);
+  const free = freeBytes(dirname(filePath));
+  const writeFailed =
+    !(error instanceof GimpError) ||
+    ['gimp_op_failed', 'gimp_still_working', 'gimp_timeout'].includes(error.code);
+  if (NO_SPACE_RE.test(text) || (writeFailed && free !== undefined && free < LOW_DISK_BYTES)) {
+    return new GimpError(
+      'gimp_op_failed',
+      `The disk is full, so "${basename(filePath)}" was not written. Free some space or export to another drive, then try again.`
+    );
+  }
+  if (error instanceof GimpError) {
+    // GIMP names the partial file; the caller asked for the real one.
+    const sentence = error.message.slice(error.code.length + 2);
+    return new GimpError(error.code, sentence.split(basename(partial)).join(basename(filePath)));
+  }
+  return error;
+}
+
+/** Puts the finished partial file at the destination, replacing what is there (the caller allowed it). */
+function finishExport(gimp: GimpBackend, partial: string, filePath: string): void {
+  // The bridge only answers once the file exists; a stand-in backend that wrote nothing has nothing to move.
+  if (!existsSync(partial)) return;
+  try {
+    renameSync(partial, filePath);
+  } catch {
+    removePartial(gimp, partial);
+    throw new GimpError(
+      'gimp_op_failed',
+      `could not finish writing ${basename(filePath)}: the file could not be moved into place.`
+    );
+  }
+}
+
 async function gimpExport(
   gimp: GimpBackend,
   rawArgs: Record<string, unknown>
@@ -360,9 +443,10 @@ async function gimpExport(
     // png, a string enum for tiff) depends on the format it's exporting,
     // so the two tool-level fields (png_compression / tiff_compression)
     // are never sent together.
+    const partial = partialExportPath(filePath);
     const bridgeArgs: Record<string, unknown> = {
       image: args.image,
-      path: filePath,
+      path: partial,
       color_profile: args.color_profile,
     };
     if (ext === '.jpg' || ext === '.jpeg') {
@@ -384,21 +468,37 @@ async function gimpExport(
 
     const format = ext.replace('.', '');
     if (ext === '.psd') {
-      const result = await gimp.call<LayeredExportResult>('export', bridgeArgs);
+      const result = await gimp
+        .call<LayeredExportResult>('export', bridgeArgs, undefined, { discardIfAbandoned: partial })
+        .then((r) => {
+          finishExport(gimp, partial, filePath);
+          return { ...r, path: filePath };
+        })
+        .catch((e: unknown) => {
+          throw exportFailure(gimp, e, partial, filePath);
+        });
       return {
         content: [{ type: 'text' as const, text: layeredExportText(result) }],
         structuredContent: { ...result, format },
       };
     }
-    const result = await gimp.call<{
-      path: string;
-      bytes: number;
-      color_profile?: GimpColorProfile;
-      clipping?: { pixels: number; low: number; high: number };
-      ppi?: number;
-      print_width_in?: number;
-      print_height_in?: number;
-    }>('export', bridgeArgs);
+    const result = await gimp
+      .call<{
+        path: string;
+        bytes: number;
+        color_profile?: GimpColorProfile;
+        clipping?: { pixels: number; low: number; high: number };
+        ppi?: number;
+        print_width_in?: number;
+        print_height_in?: number;
+      }>('export', bridgeArgs, undefined, { discardIfAbandoned: partial })
+      .then((r) => {
+        finishExport(gimp, partial, filePath);
+        return { ...r, path: filePath };
+      })
+      .catch((e: unknown) => {
+        throw exportFailure(gimp, e, partial, filePath);
+      });
     const printText =
       result.ppi !== undefined && result.print_width_in !== undefined
         ? `Prints ${result.print_width_in} x ${result.print_height_in} in at ${result.ppi} ppi. `

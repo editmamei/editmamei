@@ -82,6 +82,8 @@ export interface InstallSettings {
   choice?: InstallChoice;
   /** How many times the update notice has carried the Editmamei Desktop line (see `desktop_offer`). */
   desktop_offer_shown?: number;
+  /** Editmamei Desktop has started on this machine. Not usage data: it keeps a later launch from reading as the first. */
+  desktop_launched?: boolean;
 }
 
 /** Which editor(s) `detectEditors()` + boot registration should honor. `'auto'` (default) is the detection-driven matrix. */
@@ -229,6 +231,15 @@ export function setFeatureDetails(
   now: Date = new Date()
 ): void {
   settings.telemetry.features = enabled;
+  // The answer already stands (offline mode switches the value off and back on without asking): keep its via and date.
+  const current = settings.consent?.features;
+  if (
+    current &&
+    current.version >= FEATURES_QUESTION.version &&
+    (current.answer === 'declined') === !enabled
+  ) {
+    return;
+  }
   settings.consent = {
     ...settings.consent,
     features: {
@@ -380,6 +391,7 @@ function coerceInstall(raw: unknown): InstallSettings | undefined {
   if (Number.isInteger(r.desktop_offer_shown) && (r.desktop_offer_shown as number) >= 0) {
     out.desktop_offer_shown = r.desktop_offer_shown as number;
   }
+  if (r.desktop_launched === true) out.desktop_launched = true;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -501,6 +513,48 @@ export function loadSettings(opts: LoadSettingsOptions = {}): LoadSettingsResult
     );
     return { settings: lockedDown(mintInstallId()), created: false, degraded: true };
   }
+}
+
+/**
+ * Replace an unreadable settings.json with usual defaults, keeping the old file beside it as
+ * `settings.json.broken-<ms>[-n]` (never over an earlier backup). Sending stays off: usage statistics,
+ * feature details and diagnostic detail are all off, whatever a new install would start with. The old
+ * install id is kept when a well-formed one can be found in the text. The new file replaces the old in
+ * one atomic write, so no moment has a missing file (which a loader would read as a new install) or one
+ * with sending on. Refuses a file that can be read, blank included, or one that is not there.
+ */
+export function resetUnreadableSettings(
+  opts: LoadSettingsOptions = {},
+  now: number = Date.now()
+): { backup: string; installId: string; keptInstallId: boolean } {
+  const path = settingsPath(opts);
+  const text = readFileSync(path, 'utf8');
+  const raw = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  let readable = false;
+  try {
+    readable = isPlainObject(raw.trim().length === 0 ? {} : JSON.parse(raw));
+  } catch {
+    /* unreadable */
+  }
+  if (readable) throw new Error('settings.json can be read, so it was left as it is');
+  const salvaged = /"install_id"\s*:\s*"([0-9a-f]{32})"/.exec(raw)?.[1];
+  let backup: string;
+  for (let n = 0; ; n++) {
+    const candidate = `${path}.broken-${now}${n === 0 ? '' : `-${n}`}`;
+    try {
+      writeFileSync(candidate, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      backup = candidate;
+      break;
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'EEXIST') throw err;
+    }
+  }
+  const installId = salvaged ?? mintInstallId();
+  const settings = defaults(installId);
+  settings.telemetry.usage = false;
+  setFeatureDetails(settings, false, 'cli');
+  saveSettings(settings, opts);
+  return { backup, installId, keptInstallId: salvaged !== undefined };
 }
 
 /** Parse a boolean-ish env string. Returns undefined for absent / blank / unrecognized

@@ -12,6 +12,8 @@ import { lengthStopSentence } from '../guidance';
 export const DEFAULT_MAX_STEPS = 500;
 /** The same tool calls this many steps in a row mean the model is stuck: pause instead of running them again. */
 export const STUCK_REPEATS = 3;
+/** One reply may ask for this many tool calls; the rest are dropped and the turn pauses, as for a repeat. */
+export const MAX_CALLS_PER_REPLY = 24;
 /**
  * For a provider that charges per call (Editmamei AI): a lower step cap, and a pause when one tool fails this many
  * times in a row, since a model can loop on a failing tool with different arguments each time.
@@ -126,7 +128,9 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
       return 'stuck';
     }
 
-    for (const call of reply.toolCalls) {
+    const tooMany = reply.toolCalls.length > MAX_CALLS_PER_REPLY;
+    if (tooMany) msg.toolCalls = reply.toolCalls.slice(0, MAX_CALLS_PER_REPLY);
+    for (const call of msg.toolCalls) {
       history.push({
         role: 'tool',
         callId: call.id,
@@ -199,6 +203,13 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
     if (signal.aborted) {
       history.push({ role: 'notice', text: 'Stopped.' });
       return 'stopped';
+    }
+    if (tooMany) {
+      history.push({
+        role: 'notice',
+        text: `The assistant asked for ${reply.toolCalls.length} steps at once, so it ran the first ${MAX_CALLS_PER_REPLY} and paused. Say "continue" to let it carry on, or tell it what to do differently.`
+      });
+      return 'stuck';
     }
     const failing = deps.maxFailures ? [...failures].find(([, n]) => n >= deps.maxFailures!) : undefined;
     if (failing) {

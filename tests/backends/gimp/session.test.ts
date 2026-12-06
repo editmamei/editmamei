@@ -28,6 +28,7 @@ import {
   type GimpSessionOptions,
 } from '@editmamei/backends/gimp/session.ts';
 import type { GimpInstall } from '@editmamei/backends/gimp/detect.ts';
+import { lateResultsNote } from '@editmamei/backends/gimp/backend.ts';
 import { GimpError } from '@editmamei/backends/gimp/errors.ts';
 import { Logger } from '@editmamei/utils/logger.ts';
 import { userOwnedTempRoot } from '@editmamei/utils/temp.ts';
@@ -596,6 +597,58 @@ describe('GimpSession', () => {
       expect(h.session.takeLateResults()).toEqual([]);
       expect(h.session.stillRunning).toBeUndefined();
       expect(h.spawnCalls).toHaveLength(1); // never restarted
+    });
+
+    it('removes a file registered for discard when the request finishes later, and at once when nothing runs', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'gimp-discard-'));
+      try {
+        const late = join(dir, 'late.partial');
+        const idle = join(dir, 'idle.partial');
+        writeFileSync(late, 'x');
+        writeFileSync(idle, 'x');
+        const h = harness({ delayOps: new Map([['export', 60]]) });
+        await h.session.call('open', {});
+        h.session.discardWhenDone(idle);
+        expect(existsSync(idle)).toBe(false);
+        await expect(
+          h.session.call('export', {}, { timeoutMs: 10, discardIfAbandoned: late })
+        ).rejects.toMatchObject({
+          code: 'gimp_still_working',
+        });
+        expect(existsSync(late)).toBe(true);
+        await h.session.call('ping', {}, { timeoutMs: 5_000 });
+        expect(existsSync(late)).toBe(false);
+        expect(h.session.takeLateResults()).toEqual([
+          expect.objectContaining({ op: 'export', ok: true, discarded: true }),
+        ]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('an export refused behind an earlier edit tags nothing, and the edit keeps its own late note', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'gimp-refused-'));
+      try {
+        const partial = join(dir, 'p.partial');
+        writeFileSync(partial, 'x');
+        const h = harness({ delayOps: new Map([['curves', 80]]) });
+        await h.session.call('open', {});
+        await expect(h.session.call('curves', {}, { timeoutMs: 10 })).rejects.toMatchObject({
+          code: 'gimp_still_working',
+        });
+        await expect(
+          h.session.call('export', {}, { timeoutMs: 10, discardIfAbandoned: partial })
+        ).rejects.toMatchObject({ code: 'gimp_still_working' });
+        await h.session.call('ping', {}, { timeoutMs: 5_000 });
+        const late = h.session.takeLateResults();
+        expect(late).toEqual([expect.objectContaining({ op: 'curves', ok: true })]);
+        expect(late[0]).not.toHaveProperty('discarded');
+        expect(lateResultsNote(late)).toContain('an edit it made is in the image');
+        // The refused export was never sent, so nothing of it is removed or reported.
+        expect(existsSync(partial)).toBe(true);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     it('reports a late failure with its error text', async () => {

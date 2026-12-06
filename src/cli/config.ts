@@ -8,15 +8,18 @@
  *   editmamei config set telemetry.usage false
  *   editmamei config set offline true
  *   editmamei config set editor gimp
+ *   editmamei config reset   (an unreadable file only; sending stays off)
  *   editmamei config set gimp_path "C:/Program Files/GIMP 3/bin/gimp-console-3.2.exe"
  */
 
+import { basename } from 'node:path';
 import {
   isOffline,
   loadSettings,
   OFFLINE_KEYS,
   saveSettings,
   setFeatureDetails,
+  resetUnreadableSettings,
   setOffline,
   settingsPath,
   type Settings,
@@ -150,6 +153,13 @@ const KEYS: Record<string, KeySpec> = {
     },
     coerce: coerceBool,
   },
+  'install.desktop_launched': {
+    get: (s) => s.install?.desktop_launched ?? false,
+    set: (s, v) => {
+      s.install = { ...s.install, desktop_launched: v as boolean };
+    },
+    coerce: coerceBool,
+  },
   editor: {
     get: (s) => s.editor,
     set: (s, v) => {
@@ -184,6 +194,18 @@ export function runConfig(args: string[], io: ConfigIo & LoadSettingsOptions = {
   if (action === 'list' || action === undefined) {
     const { settings } = loadSettings(io);
     out(JSON.stringify(settings, null, 2) + '\n');
+    return;
+  }
+
+  if (action === 'reset') {
+    // For an unreadable file only; sending is left off (the Desktop app's "Reset settings").
+    try {
+      const { backup } = resetUnreadableSettings(io);
+      out(`Settings reset. The old file is kept as ${basename(backup)}.\n`);
+    } catch (e) {
+      err(`${e instanceof Error ? e.message : String(e)}\n`);
+      throw new Error('config reset: not done', { cause: e });
+    }
     return;
   }
 

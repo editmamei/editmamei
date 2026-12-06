@@ -1,5 +1,51 @@
 import { describe, expect, it } from 'vitest';
-import { installOutcome, isClaudeRunningError, parseJsonOutput, type CliOutput } from '../src/lib/cli';
+import {
+  installOutcome,
+  isClaudeRunningError,
+  isCurrentClient,
+  isLicenseKeyShape,
+  parseJsonOutput,
+  type CliOutput,
+  type ClientReport
+} from '../src/lib/cli';
+
+const client = (command: string | undefined, entry: ClientReport['entry'] = 'desktop-launcher') =>
+  ({ id: 'cursor', entry, command }) as unknown as ClientReport;
+
+describe('isLicenseKeyShape', () => {
+  it('accepts a well-formed key', () => {
+    expect(isLicenseKeyShape('EDITMAMEI-ABCD-1234_x')).toBe(true);
+  });
+  it('refuses empty, long, spaced, odd and option-like text', () => {
+    for (const bad of ['', 'a'.repeat(201), 'a b', 'a\nb', '<b>html</b>', '\u{1F600}', '--json', '-x']) {
+      expect(isLicenseKeyShape(bad)).toBe(false);
+    }
+    expect(isLicenseKeyShape('a'.repeat(200))).toBe(true);
+  });
+});
+
+describe('isCurrentClient', () => {
+  const unix = '/home/u/.editmamei/bin/editmamei-desktop-engine';
+  const win = 'C:\\Users\\u\\.editmamei\\bin\\editmamei-desktop-engine.exe';
+  it('matches the bare launcher and the launcher with --client', () => {
+    expect(isCurrentClient(client(unix), unix)).toBe(true);
+    expect(isCurrentClient(client(`${unix} --client cursor`), unix)).toBe(true);
+  });
+  it('is exact on Mac and Linux', () => {
+    expect(isCurrentClient(client(unix.toUpperCase()), unix)).toBe(false);
+  });
+  it('ignores case on Windows', () => {
+    expect(isCurrentClient(client(win.toLowerCase()), win)).toBe(true);
+    expect(isCurrentClient(client(`${win.toUpperCase()} --client cursor`), win)).toBe(true);
+  });
+  it('rejects another path, other args, other entries and a missing command', () => {
+    expect(isCurrentClient(client('/opt/other --client cursor'), unix)).toBe(false);
+    expect(isCurrentClient(client(`${unix}2 --client cursor`), unix)).toBe(false);
+    expect(isCurrentClient(client(`${unix} --other`), unix)).toBe(false);
+    expect(isCurrentClient(client(unix, 'npx'), unix)).toBe(false);
+    expect(isCurrentClient(client(undefined), unix)).toBe(false);
+  });
+});
 
 const out = (code: number, stdout = '', stderr = ''): CliOutput => ({ code, stdout, stderr });
 

@@ -26,6 +26,10 @@ export function lateResultsNote(results: readonly LateResult[]): string {
   return results
     .map((r) => {
       const took = `${Math.max(1, Math.round(r.ms / 1000))} s`;
+      // An export that outlived its caller wrote only a partial file, which was removed: nothing is at the destination.
+      if (r.op === 'export' && r.discarded && r.ok) {
+        return `The earlier export that was still running finished after ${took}, but its caller had stopped waiting, so no file was kept. Export again.`;
+      }
       return r.ok
         ? `The earlier ${r.op} that was still running has finished (it took ${took}), but its answer was ` +
             'not returned: an edit it made is in the image; for an open or anything it read, check with ' +
@@ -133,6 +137,11 @@ export class GimpBackend {
     return this.session?.stillRunning;
   }
 
+  /** Removes `path` when the operation still running is over (see `GimpSession.discardWhenDone`). */
+  discardWhenDone(path: string): void {
+    this.session?.discardWhenDone(path);
+  }
+
   /** Operations that finished after their caller stopped waiting, each reported once (`GimpSession.takeLateResults`). */
   takeLateResults(): LateResult[] {
     return this.session?.takeLateResults() ?? [];
@@ -191,7 +200,8 @@ export class GimpBackend {
   async call<T = unknown>(
     op: string,
     args: Record<string, unknown> = {},
-    timeoutMs?: number
+    timeoutMs?: number,
+    opts: { discardIfAbandoned?: string } = {}
   ): Promise<T> {
     await this.maybeRedetect();
     let effectiveTimeoutMs = timeoutMs;
@@ -209,7 +219,10 @@ export class GimpBackend {
         effectiveTimeoutMs = remaining;
       }
     }
-    return this.ensureSession().call<T>(op, args, { timeoutMs: effectiveTimeoutMs });
+    return this.ensureSession().call<T>(op, args, {
+      timeoutMs: effectiveTimeoutMs,
+      ...opts,
+    });
   }
 
   /**

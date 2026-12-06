@@ -413,6 +413,20 @@ fn read_gate(home: &Path) -> Gate {
     }
 }
 
+/// Whether the engine's settings say Desktop has started here before (`install.desktop_launched`). It lives there,
+/// not in the usage state, so turning usage statistics off (which deletes that state) does not make the next launch
+/// read as the first.
+fn launched_flag(home: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(home.join(".editmamei").join("settings.json")) else {
+        return false;
+    };
+    let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    serde_json::from_slice::<Value>(body).ok().and_then(|v| {
+        v.pointer("/install/desktop_launched")
+            .and_then(Value::as_bool)
+    }) == Some(true)
+}
+
 /// The ingest address: `EDITMAMEI_TELEMETRY_URL` when it is https (or http to this machine), else the default.
 /// An override that is neither gives `None`: nothing is sent, rather than quietly sending to the default.
 fn resolve_endpoint(override_url: Option<String>) -> Option<String> {
@@ -995,7 +1009,7 @@ impl Telemetry {
         } else {
             "none"
         };
-        inner.first_run = !inner.state.launched_before;
+        inner.first_run = !inner.state.launched_before && !launched_flag(&home);
         inner.state.start_session(now);
         inner.dirty = true;
         Self::write(&mut inner);
@@ -1401,9 +1415,29 @@ pub fn on_exit(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub async fn telemetry_launch(state: State<'_, Telemetry>, info: LaunchInfo) -> Result<(), String> {
+pub async fn telemetry_launch(
+    app: AppHandle,
+    state: State<'_, Telemetry>,
+    info: LaunchInfo,
+) -> Result<(), String> {
     state.launch(now_secs(), &info);
     state.flush(SEND_TIMEOUT).await;
+    // Whatever the usage setting says: the flag is not usage data, and it must outlive turning statistics off.
+    if state.enabled
+        && let Ok(home) = app.path().home_dir()
+        && !launched_flag(&home)
+    {
+        let _ = crate::cli::run_launcher(
+            &app,
+            vec![
+                "config".into(),
+                "set".into(),
+                "install.desktop_launched".into(),
+                "true".into(),
+            ],
+        )
+        .await;
+    }
     Ok(())
 }
 

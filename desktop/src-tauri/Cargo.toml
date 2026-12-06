@@ -44,6 +44,10 @@ quick-xml = "=0.42.0"
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.191"
 
+# The display check before Tauri starts (main.rs). Already in the tree through Tauri, at this version.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "=0.19.0"
+
 [profile.release]
 opt-level = "s"
 lto = true

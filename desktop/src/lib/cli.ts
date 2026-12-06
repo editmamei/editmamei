@@ -35,9 +35,19 @@ export interface SettingsFile {
 
 export const launcherPath = () => invoke<string>('launcher_path');
 
-/** Already pointing at this app's launcher (a launcher entry at another path is stale). */
-export const isCurrentClient = (c: ClientReport, launcher: string): boolean =>
-  c.entry === 'desktop-launcher' && (c.command ?? '').trim().toLowerCase() === launcher.trim().toLowerCase();
+/**
+ * Already pointing at this app's launcher (a launcher entry at another path is stale). On Mac and Linux the
+ * status `command` carries the client args (`<launcher> --client cursor`), so that form counts too.
+ * Windows paths compare case-insensitively; elsewhere the match is exact.
+ */
+export const isCurrentClient = (c: ClientReport, launcher: string): boolean => {
+  if (c.entry !== 'desktop-launcher') return false;
+  const win = /^([A-Za-z]:[\\/]|\\\\)/.test(launcher.trim());
+  const norm = (v: string) => (win ? v.trim().toLowerCase() : v.trim());
+  const command = norm(c.command ?? '');
+  const base = norm(launcher);
+  return command === base || command.startsWith(base + ' --client ');
+};
 
 /** Parse the JSON a CLI command printed, or throw with what it said on stderr. */
 export function parseJsonOutput<T>(out: CliOutput): T {
@@ -63,6 +73,11 @@ export async function getSettings(): Promise<SettingsFile> {
   return parseJsonOutput<SettingsFile>(await invoke<CliOutput>('config_list'));
 }
 
+/** Whether `~/.editmamei/settings.json` exists but cannot be read (the engine then runs with every optional setting off). */
+export const settingsUnreadable = () => invoke<boolean>('settings_unreadable');
+/** Sets the unreadable settings file aside and has the engine write fresh defaults. */
+export const resetSettings = () => invoke<void>('reset_settings');
+
 /** Toggles are booleans and `editor` is one of three words; Rust refuses any other key or value. */
 export async function setConfig(key: string, value: boolean | SettingsFile['editor']): Promise<void> {
   const out = await invoke<CliOutput>('config_set', { key, value });
@@ -83,6 +98,11 @@ export function installOutcome(out: CliOutput): 'ok' | 'partial' | 'failed' {
   return /^\s*\u2717/m.test(out.stdout + '\n' + out.stderr) ? 'partial' : 'ok';
 }
 export const repair = () => invoke<CliOutput>('repair');
+/** The longest a license key can be (Rust refuses more). */
+export const LICENSE_KEY_MAX = 200;
+/** Whether text has the shape of a license key, as Rust checks it: letters, digits, dashes and underscores, never starting with a dash. */
+export const isLicenseKeyShape = (key: string): boolean =>
+  key.length > 0 && key.length <= LICENSE_KEY_MAX && /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(key);
 export const activateLicense = (key: string) => invoke<CliOutput>('activate', { key });
 export const deactivateLicense = () => invoke<CliOutput>('deactivate');
 
