@@ -616,6 +616,9 @@ describe('GimpSession', () => {
         expect(existsSync(late)).toBe(true);
         await h.session.call('ping', {}, { timeoutMs: 5_000 });
         expect(existsSync(late)).toBe(false);
+        expect(h.session.takeLateResults()).toEqual([
+          expect.objectContaining({ op: 'export', ok: true, discarded: true }),
+        ]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

@@ -210,6 +210,8 @@ export interface LateResult {
   error?: string;
   /** How long it ran, ms. */
   ms: number;
+  /** It wrote a file that was removed because its caller had stopped waiting (an export). */
+  discarded?: boolean;
 }
 
 const seconds = (ms: number): string => `${Math.max(1, Math.round(ms / 1000))} s`;
@@ -1156,6 +1158,7 @@ export class GimpSession {
           ok: late.ok,
           ...(late.ok ? {} : { error: this.#redact(late.error ?? `${earlier.op} failed`) }),
           ms,
+          ...(earlier.discard?.length ? { discarded: true } : {}),
         });
       } catch (error) {
         // An unreadable answer is that earlier operation's failure, not this call's.

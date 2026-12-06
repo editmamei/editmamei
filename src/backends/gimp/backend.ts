@@ -27,7 +27,7 @@ export function lateResultsNote(results: readonly LateResult[]): string {
     .map((r) => {
       const took = `${Math.max(1, Math.round(r.ms / 1000))} s`;
       // An export that outlived its caller wrote only a partial file, which was removed: nothing is at the destination.
-      if (r.op === 'export' && r.ok) {
+      if (r.discarded && r.ok) {
         return `The earlier export that was still running finished after ${took}, but its caller had stopped waiting, so no file was kept. Export again.`;
       }
       return r.ok
