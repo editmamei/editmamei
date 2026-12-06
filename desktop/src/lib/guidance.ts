@@ -88,7 +88,8 @@ export function gettingStarted(i: StartInput): Step[] {
     editor.state = 'problem';
     editor.detail = GIMP_MISSING_LINE;
     editor.secondary = GET_GIMP;
-  } else if (i.noEditorFound === true) {
+  } else if (i.noEditorFound === true && !(i.ping && editorConnected(i.ping))) {
+    // An editor that answers wins over a status report that missed it.
     editor.state = 'problem';
     editor.title = 'Photo editor';
     editor.detail = NO_EDITOR_LINE;

@@ -210,8 +210,16 @@ describe('Linux', () => {
     expect(editor.secondary).toEqual({ id: 'gimp', label: 'Get GIMP' });
     expect(editor.action.id).toBe('recheck');
   });
+});
+
+describe('no photo editor (Windows and macOS)', () => {
   it('offers GIMP when no editor is installed, and keeps Check again', () => {
-    const steps = gettingStarted({ ...base(), noEditorFound: true, engine: { status: 'ready', error: '' } });
+    const notConnected = { isError: false, data: { connected: false } };
+    for (const ping of [null, notConnected]) {
+      const steps = gettingStarted({ ...base(), noEditorFound: true, ping, engine: { status: 'ready', error: '' } });
+      expect(steps.find((s) => s.id === 'editor')!.detail).toBe(NO_EDITOR_LINE);
+    }
+    const steps = gettingStarted({ ...base(), noEditorFound: true, ping: notConnected, engine: { status: 'ready', error: '' } });
     const editor = steps.find((s) => s.id === 'editor')!;
     expect(editor.state).toBe('problem');
     expect(editor.detail).toBe(NO_EDITOR_LINE);
@@ -226,6 +234,17 @@ describe('Linux', () => {
       const steps = gettingStarted({ ...base(), noEditorFound, engine: { status: 'ready', error: '' } });
       expect(steps.find((s) => s.id === 'editor')!.secondary).toBeUndefined();
     }
+  });
+  it('trusts an editor that answers over a status report that missed it', () => {
+    const steps = gettingStarted({
+      ...base(),
+      noEditorFound: true,
+      engine: { status: 'ready', error: '' },
+      ping: { isError: false, data: { connected: true } }
+    });
+    const editor = steps.find((s) => s.id === 'editor')!;
+    expect(editor.state).toBe('done');
+    expect(editor.secondary).toBeUndefined();
   });
 });
 
