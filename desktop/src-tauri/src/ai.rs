@@ -770,6 +770,22 @@ mod tests {
         assert!(build_anthropic_request("k", &json!({ "model": "m" })).is_err());
     }
 
+    #[test]
+    fn anthropic_request_keeps_the_cache_marks_inside_the_known_fields() {
+        let mark = json!({ "type": "ephemeral" });
+        let body = json!({
+            "model": "m",
+            "system": [{ "type": "text", "text": "s", "cache_control": mark }],
+            "messages": [{ "role": "user", "content": [{ "type": "text", "text": "hi", "cache_control": mark }] }],
+            "tools": [{ "name": "t", "input_schema": { "type": "object" }, "cache_control": mark }]
+        });
+        let r = build_anthropic_request("k", &body).unwrap();
+        let sent: Value = serde_json::from_slice(&r.body).unwrap();
+        assert_eq!(sent["system"][0]["cache_control"], mark);
+        assert_eq!(sent["messages"][0]["content"][0]["cache_control"], mark);
+        assert_eq!(sent["tools"][0]["cache_control"], mark);
+    }
+
     struct Mock {
         status: u16,
         body: String,

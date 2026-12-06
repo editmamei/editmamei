@@ -23,12 +23,18 @@ export interface AnthropicIO {
   chat(id: string, body: unknown, signal: AbortSignal): Promise<unknown>;
 }
 
-type Block =
+/** A prompt-cache breakpoint: the request up to and including this block is cached (for five minutes, renewed on each hit). */
+const CACHE = { type: 'ephemeral' } as const;
+type CacheMark = { cache_control?: typeof CACHE };
+
+type Block = (
   | { type: 'text'; text: string }
   | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } }
   | { type: 'document'; source: { type: 'base64'; media_type: 'application/pdf'; data: string }; title: string }
   | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
-  | { type: 'tool_result'; tool_use_id: string; content: Block[]; is_error?: boolean };
+  | { type: 'tool_result'; tool_use_id: string; content: Block[]; is_error?: boolean }
+) &
+  CacheMark;
 
 type AMsg = { role: 'user' | 'assistant'; content: Block[] };
 
@@ -79,6 +85,29 @@ export function toAnthropicTools(tools: ToolSpec[]) {
   return tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
 }
 
+/**
+ * The Messages request body, with three prompt-cache breakpoints: after the tools, after the system prompt, and on the
+ * newest message's last block. The tools and system prompt are the same on every round of a turn, and the tools are
+ * most of the request, so each later round reads them from the cache instead of paying for them again; the mark on the
+ * newest message lets the next round read the conversation so far too. A prefix below the model's minimum is simply
+ * not cached.
+ */
+export function anthropicBody(model: string, req: Pick<ProviderRequest, 'system' | 'messages' | 'tools'>) {
+  const tools: (ReturnType<typeof toAnthropicTools>[number] & CacheMark)[] = toAnthropicTools(req.tools);
+  if (tools.length) tools[tools.length - 1].cache_control = CACHE;
+  const messages = toAnthropicMessages(req.messages);
+  const last = messages[messages.length - 1]?.content;
+  if (last?.length) last[last.length - 1].cache_control = CACHE;
+  return {
+    model,
+    max_tokens: 4096,
+    // An empty text block is refused, so an empty prompt stays a plain string.
+    system: req.system ? [{ type: 'text' as const, text: req.system, cache_control: CACHE }] : req.system,
+    messages,
+    ...(tools.length ? { tools } : {})
+  };
+}
+
 /** Text and tool calls out of a Messages API response. */
 export function parseAnthropicReply(res: unknown): ProviderReply {
   const content = (res as { content?: unknown })?.content;
@@ -114,14 +143,7 @@ export function anthropicProvider(io: AnthropicIO, model: string): Provider {
     id: 'anthropic',
     sendsImages: true,
     async complete(req: ProviderRequest): Promise<ProviderReply> {
-      const body = {
-        model,
-        max_tokens: 4096,
-        system: req.system,
-        messages: toAnthropicMessages(req.messages),
-        ...(req.tools.length ? { tools: toAnthropicTools(req.tools) } : {})
-      };
-      const reply = parseAnthropicReply(await io.chat(crypto.randomUUID(), body, req.signal));
+      const reply = parseAnthropicReply(await io.chat(crypto.randomUUID(), anthropicBody(model, req), req.signal));
       if (reply.text) req.onText(reply.text);
       return reply;
     }

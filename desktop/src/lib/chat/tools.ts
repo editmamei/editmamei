@@ -137,8 +137,8 @@ export function prefersGimp(toolNames: readonly string[], photoshopFound: boolea
 
 /**
  * The tools for a mode. Names the engine does not have are skipped, so an older engine still works. "all" lists the
- * core set first, so a provider's cap on tools per request drops the rarer ones, and when the chat works in GIMP it
- * leaves out the Photoshop tools that need Photoshop.
+ * core set first, so a provider's cap on tools per request drops the rarer ones, and leaves out the other editor's
+ * tools: GIMP's when the chat works in Photoshop, and the Photoshop tools that need Photoshop when it works in GIMP.
  */
 export function selectTools(
   all: ToolInfo[],
@@ -152,7 +152,7 @@ export function selectTools(
   );
   if (mode === 'all') {
     const core = new Set(gimp ? FOCUSED_GIMP : FOCUSED_PS);
-    const fits = gimp ? allowed.filter((t) => !t.name.startsWith('ps_') || core.has(t.name)) : allowed;
+    const fits = allowed.filter((t) => (gimp ? !t.name.startsWith('ps_') || core.has(t.name) : !t.name.startsWith('gimp_')));
     return [...fits.filter((t) => core.has(t.name)), ...fits.filter((t) => !core.has(t.name))];
   }
   const wanted = new Set(gimp ? FOCUSED_GIMP : [...FOCUSED_PS, ...(opts.editmameiAi ? EDITMAMEI_AI_EXTRA_PS : [])]);

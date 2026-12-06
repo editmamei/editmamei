@@ -7,6 +7,7 @@ import {
   type OllamaIO
 } from '../src/lib/chat/ollama';
 import {
+  anthropicBody,
   anthropicProvider,
   parseAnthropicReply,
   toAnthropicMessages,
@@ -158,8 +159,36 @@ describe('Anthropic messages', () => {
     expect(reply.text).toBe('hi');
     expect(texts).toEqual(['hi']);
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ model: 'some-model', system: 'SYS', messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] });
+    expect(calls[0]).toMatchObject({
+      model: 'some-model',
+      system: [{ type: 'text', text: 'SYS' }],
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }]
+    });
     expect(JSON.stringify(calls[0])).not.toMatch(/api[-_]?key|x-api-key/i);
+  });
+  it('marks the cache after the tools, the system prompt and the newest message, and nowhere else', () => {
+    const tools = ['a', 'b', 'c'].map((name) => ({ name, description: 'd', inputSchema: { type: 'object' } }));
+    const body = anthropicBody('m', { system: 'SYS', messages: convo, tools });
+    const marked = (x: any) => x.cache_control?.type === 'ephemeral';
+    expect(body.tools!.map(marked)).toEqual([false, false, true]);
+    expect(body.system).toEqual([{ type: 'text', text: 'SYS', cache_control: { type: 'ephemeral' } }]);
+    const blocks = body.messages.flatMap((m) => m.content);
+    expect(blocks.map(marked)).toEqual(blocks.map((_, i) => i === blocks.length - 1));
+    // Every breakpoint the API allows is four; this uses three.
+    expect(JSON.stringify(body).match(/cache_control/g)).toHaveLength(3);
+  });
+  it('builds the same cached prefix on every round, and no mark when there is nothing to mark', () => {
+    const tools = [{ name: 'a', description: 'd', inputSchema: { type: 'object' } }];
+    const one = anthropicBody('m', { system: 'SYS', messages: convo.slice(0, 1), tools });
+    const two = anthropicBody('m', { system: 'SYS', messages: convo, tools });
+    expect(JSON.stringify([one.tools, one.system])).toBe(JSON.stringify([two.tools, two.system]));
+    // The marks go on copies: the chat's own messages and tool specs are untouched, so a second round adds no extra mark.
+    const before = JSON.stringify([convo, tools]);
+    const again = anthropicBody('m', { system: 'SYS', messages: convo, tools });
+    expect(JSON.stringify([convo, tools])).toBe(before);
+    expect(JSON.stringify(again).match(/cache_control/g)).toHaveLength(3);
+    const bare = anthropicBody('m', { system: '', messages: [], tools: [] });
+    expect(bare).toEqual({ model: 'm', max_tokens: 4096, system: '', messages: [] });
   });
 });
 
