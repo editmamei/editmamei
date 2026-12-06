@@ -155,7 +155,7 @@ pub fn launcher_path(app: AppHandle) -> Result<String, AppError> {
 /// Runs the launcher once with fixed `args` and returns its output. A fresh process every time, so
 /// no engine state is shared with the MCP session the Health screen holds. Private on purpose: the
 /// webview can only reach the typed commands below, never an arbitrary argument list.
-async fn run_launcher(app: &AppHandle, args: Vec<String>) -> Result<CliOutput, String> {
+pub(crate) async fn run_launcher(app: &AppHandle, args: Vec<String>) -> Result<CliOutput, String> {
     run_launcher_env(app, args, vec![]).await
 }
 
@@ -362,7 +362,7 @@ pub async fn stop_using_desktop(app: AppHandle) -> Result<CliOutput, AppError> {
     Ok(out)
 }
 
-const TOGGLE_KEYS: [&str; 7] = [
+const TOGGLE_KEYS: [&str; 8] = [
     "offline",
     "telemetry.usage",
     "telemetry.diagnostics",
@@ -370,6 +370,7 @@ const TOGGLE_KEYS: [&str; 7] = [
     "update_check",
     "privacy.send_previews_to_llm",
     "desktop_offer",
+    "install.desktop_launched",
 ];
 const EDITORS: [&str; 3] = ["auto", "photoshop", "gimp"];
 
@@ -400,6 +401,60 @@ pub async fn config_set(
     run_launcher(&app, config_set_args(&key, &value)?)
         .await
         .map_err(AppError::from)
+}
+
+fn settings_file(home: &std::path::Path) -> PathBuf {
+    home.join(".editmamei").join("settings.json")
+}
+
+/// Whether `~/.editmamei/settings.json` is there but is not a JSON object, which is when the engine runs with every
+/// optional setting off. A missing file is fine (the engine writes one).
+fn settings_unreadable_in(home: &std::path::Path) -> bool {
+    let Ok(bytes) = std::fs::read(settings_file(home)) else {
+        return settings_file(home).exists();
+    };
+    let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    !serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| v.is_object())
+}
+
+/// Moves an unreadable settings file aside as `settings.json.broken-<unix seconds>`. A file that reads fine is left alone.
+fn set_settings_aside(home: &std::path::Path, now: u64) -> Result<PathBuf, String> {
+    if !settings_unreadable_in(home) {
+        return Err("The settings file can be read, so it was left as it is.".into());
+    }
+    let from = settings_file(home);
+    let to = from.with_file_name(format!("settings.json.broken-{now}"));
+    std::fs::rename(&from, &to).map_err(|_| {
+        "The settings file could not be set aside. Check that its folder can be written."
+            .to_string()
+    })?;
+    Ok(to)
+}
+
+/// Whether the engine's settings file cannot be read (the window then offers a reset).
+#[tauri::command]
+pub fn settings_unreadable(app: AppHandle) -> bool {
+    app.path()
+        .home_dir()
+        .is_ok_and(|home| settings_unreadable_in(&home))
+}
+
+/// Sets an unreadable settings file aside, then has the engine write a fresh one with its defaults.
+#[tauri::command]
+pub async fn reset_settings(app: AppHandle) -> Result<(), AppError> {
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|_| AppError::from("Your home folder could not be found.".to_string()))?;
+    set_settings_aside(&home, crate::util::now_secs())?;
+    let out = run_launcher(&app, vec!["config".into(), "list".into()]).await?;
+    if out.code != 0 {
+        return Err(AppError::from(
+            "The settings were set aside, but new ones could not be written. Restart the app."
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Process arguments after the executable, for the `--setup` handoff on first launch.
@@ -807,6 +862,30 @@ mod tests {
         assert!(config_set_args("editor", &json!(true)).is_err());
         assert!(config_set_args("install_choice", &json!("engine")).is_err());
         assert!(config_set_args("--help", &json!(true)).is_err());
+    }
+
+    #[test]
+    fn a_broken_settings_file_is_set_aside_and_a_good_one_is_left() {
+        let home = std::env::temp_dir().join(format!("em-reset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join(".editmamei")).unwrap();
+        assert!(!settings_unreadable_in(&home));
+        let file = settings_file(&home);
+        std::fs::write(&file, "{not json").unwrap();
+        assert!(settings_unreadable_in(&home));
+        std::fs::write(&file, "[1]").unwrap();
+        assert!(settings_unreadable_in(&home));
+        std::fs::write(&file, r#"{"update_check":true}"#).unwrap();
+        assert!(!settings_unreadable_in(&home));
+        assert!(set_settings_aside(&home, 5).is_err());
+        assert!(file.exists());
+        std::fs::write(&file, "{not json").unwrap();
+        let moved = set_settings_aside(&home, 1234).unwrap();
+        assert!(moved.ends_with("settings.json.broken-1234"));
+        assert_eq!(std::fs::read_to_string(&moved).unwrap(), "{not json");
+        assert!(!file.exists());
+        assert!(!settings_unreadable_in(&home));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

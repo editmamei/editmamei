@@ -57,6 +57,13 @@ fn main() {
         // SAFETY: nothing else is running yet, so no other thread can read the environment.
         unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
+    // No usable display (no desktop session, a wrong DISPLAY): GTK would panic and abort inside Tauri, leaving a core
+    // dump and a crash report. Check first, say so in one line, and leave.
+    #[cfg(target_os = "linux")]
+    if gtk::init().is_err() {
+        eprintln!("Editmamei Desktop needs a desktop session (no display found).");
+        std::process::exit(1);
+    }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // The frontend routes argv (e.g. `--setup`) from the event below.
@@ -99,6 +106,8 @@ fn main() {
             cli::license_json,
             cli::config_list,
             cli::config_set,
+            cli::settings_unreadable,
+            cli::reset_settings,
             cli::repair,
             cli::activate,
             cli::deactivate,
@@ -151,6 +160,7 @@ fn main() {
             files::real_path,
             files::chat_work_dir,
             files::path_entry,
+            files::check_folder,
             files::read_attachment,
             files::pick_attachments,
             documents::read_document,
