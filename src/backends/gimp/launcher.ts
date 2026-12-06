@@ -25,5 +25,17 @@ export function exeLaunchSpec(exePath: string): LaunchSpec {
  * than silently, which is the safer failure shape for an unverified path.
  */
 export function flatpakLaunchSpec(): LaunchSpec {
-  return { command: 'flatpak', args: ['run', '--command=gimp-console-3.2', 'org.gimp.GIMP'] };
+  // `--die-with-parent` ends GIMP's sandbox when the engine goes, instead of leaving it running.
+  return {
+    command: 'flatpak',
+    args: ['run', '--die-with-parent', '--command=gimp-console-3.2', 'org.gimp.GIMP'],
+  };
+}
+
+/**
+ * Wrap a launch in `setpriv --pdeathsig KILL` (Linux), so the kernel kills GIMP when the engine
+ * that started it dies, however it dies.
+ */
+export function pdeathsigLaunchSpec(spec: LaunchSpec): LaunchSpec {
+  return { command: 'setpriv', args: ['--pdeathsig', 'KILL', spec.command, ...spec.args] };
 }

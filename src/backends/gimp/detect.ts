@@ -17,7 +17,12 @@
 import { platform as osPlatform, homedir as osHomedir } from 'node:os';
 import { posix as pathPosix, win32 as pathWin32 } from 'node:path';
 import { stat } from 'node:fs/promises';
-import { exeLaunchSpec, flatpakLaunchSpec, type LaunchSpec } from './launcher.js';
+import {
+  exeLaunchSpec,
+  flatpakLaunchSpec,
+  pdeathsigLaunchSpec,
+  type LaunchSpec,
+} from './launcher.js';
 import { localPathProblem } from '../../utils/local-path.js';
 import { Logger } from '../../utils/logger.js';
 
@@ -74,6 +79,20 @@ async function firstExisting(
     if (await exists(candidate)) return candidate;
   }
   return null;
+}
+
+/** A Linux GIMP binary's launch: under `setpriv --pdeathsig KILL` when `setpriv` is on PATH, else direct. */
+async function linuxExeLaunch(
+  exePath: string,
+  env: Record<string, string | undefined>,
+  exists: PathExists
+): Promise<LaunchSpec> {
+  const setpriv = await firstExisting(
+    splitPath(env, 'linux').map((dir) => pathPosix.join(dir, 'setpriv')),
+    exists
+  );
+  const direct = exeLaunchSpec(exePath);
+  return setpriv ? pdeathsigLaunchSpec(direct) : direct;
 }
 
 /**
@@ -139,7 +158,9 @@ async function detectLinux(
       dirs.map((dir) => pathPosix.join(dir, name)),
       exists
     );
-    if (found) return { source: 'path', path: found, launch: exeLaunchSpec(found) };
+    if (found) {
+      return { source: 'path', path: found, launch: await linuxExeLaunch(found, env, exists) };
+    }
   }
 
   const flatpakDirs = [
@@ -182,7 +203,11 @@ export async function detectGimp(opts: DetectGimpOptions = {}): Promise<GimpInst
           'searching the usual install locations'
       );
     } else if (await exists(override)) {
-      return { source: 'env', path: override, launch: exeLaunchSpec(override) };
+      const launch =
+        platform === 'linux'
+          ? await linuxExeLaunch(override, env, exists)
+          : exeLaunchSpec(override);
+      return { source: 'env', path: override, launch };
     }
   }
 

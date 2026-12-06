@@ -41,7 +41,7 @@ describe('detectGimp', () => {
         path: 'flatpak',
         launch: {
           command: 'flatpak',
-          args: ['run', '--command=gimp-console-3.2', 'org.gimp.GIMP'],
+          args: ['run', '--die-with-parent', '--command=gimp-console-3.2', 'org.gimp.GIMP'],
         },
       });
     });
@@ -190,6 +190,34 @@ describe('detectGimp', () => {
       });
     });
 
+    it('runs a PATH binary under setpriv --pdeathsig KILL when setpriv is on PATH', async () => {
+      const install = await detectGimp({
+        platform: 'linux',
+        env: { PATH: '/usr/bin' },
+        homedir: '/home/alex',
+        exists: existsAmong(['/usr/bin/gimp-console-3.2', '/usr/bin/setpriv']),
+      });
+      expect(install?.launch).toEqual({
+        command: 'setpriv',
+        args: ['--pdeathsig', 'KILL', '/usr/bin/gimp-console-3.2'],
+      });
+    });
+
+    it('runs an override binary the same way on Linux, and directly elsewhere', async () => {
+      const linux = await detectGimp({
+        platform: 'linux',
+        env: { EDITMAMEI_GIMP_PATH: '/opt/gimp/bin/gimp-console', PATH: '/usr/bin' },
+        exists: existsAmong(['/opt/gimp/bin/gimp-console', '/usr/bin/setpriv']),
+      });
+      expect(linux?.launch.command).toBe('setpriv');
+      const mac = await detectGimp({
+        platform: 'darwin',
+        env: { EDITMAMEI_GIMP_PATH: '/opt/gimp/bin/gimp-console', PATH: '/usr/bin' },
+        exists: existsAmong(['/opt/gimp/bin/gimp-console', '/usr/bin/setpriv']),
+      });
+      expect(mac?.launch).toEqual({ command: '/opt/gimp/bin/gimp-console', args: [] });
+    });
+
     it('falls back to the system Flatpak install when nothing is on PATH', async () => {
       const install = await detectGimp({
         platform: 'linux',
@@ -202,7 +230,7 @@ describe('detectGimp', () => {
         path: '/var/lib/flatpak/app/org.gimp.GIMP',
         launch: {
           command: 'flatpak',
-          args: ['run', '--command=gimp-console-3.2', 'org.gimp.GIMP'],
+          args: ['run', '--die-with-parent', '--command=gimp-console-3.2', 'org.gimp.GIMP'],
         },
       });
     });

@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { exeLaunchSpec, flatpakLaunchSpec } from '@editmamei/backends/gimp/launcher.ts';
+import {
+  exeLaunchSpec,
+  flatpakLaunchSpec,
+  pdeathsigLaunchSpec,
+} from '@editmamei/backends/gimp/launcher.ts';
 
 describe('gimp launcher specs', () => {
   it('exeLaunchSpec runs the exe directly with no extra args', () => {
@@ -9,10 +13,17 @@ describe('gimp launcher specs', () => {
     });
   });
 
+  it('pdeathsigLaunchSpec puts the launch under setpriv --pdeathsig KILL', () => {
+    expect(pdeathsigLaunchSpec({ command: '/usr/bin/gimp-console-3.2', args: ['-x'] })).toEqual({
+      command: 'setpriv',
+      args: ['--pdeathsig', 'KILL', '/usr/bin/gimp-console-3.2', '-x'],
+    });
+  });
+
   it('flatpakLaunchSpec runs gimp-console-3.2 through flatpak run', () => {
     expect(flatpakLaunchSpec()).toEqual({
       command: 'flatpak',
-      args: ['run', '--command=gimp-console-3.2', 'org.gimp.GIMP'],
+      args: ['run', '--die-with-parent', '--command=gimp-console-3.2', 'org.gimp.GIMP'],
     });
   });
 });
