@@ -2,7 +2,7 @@
 
 An MCP server that lets your AI app edit photos in GIMP 3.2 on your computer, with live filters and layers you can keep editing.
 
-This package starts [Editmamei](https://github.com/editmamei/editmamei) with its GIMP tools. It depends on the exact `editmamei` release it was published with, so `npx` always runs a matching pair.
+This package starts [Editmamei Engine](https://github.com/editmamei/editmamei) with its GIMP tools. It depends on the exact `editmamei` release it was published with, so `npx` always runs a matching pair.
 
 ## Use it
 

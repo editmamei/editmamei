@@ -33,7 +33,7 @@ export const WRAPPERS: readonly Wrapper[] = [
     dir: 'photoshop-mcp',
     editor: 'photoshop',
     description:
-      'MCP server for AI photo editing in Adobe Photoshop: your AI app edits in layers and masks you can keep editing. Runs Editmamei with its Photoshop tools.',
+      'MCP server for AI photo editing in Adobe Photoshop: your AI app edits in layers and masks you can keep editing. Runs Editmamei Engine with its Photoshop tools.',
     keywords: [
       'photoshop',
       'photoshop-mcp',
@@ -48,7 +48,7 @@ export const WRAPPERS: readonly Wrapper[] = [
     dir: 'gimp-mcp',
     editor: 'gimp',
     description:
-      'MCP server for AI photo editing in GIMP: your AI app edits with live filters and layers you can keep editing. Runs Editmamei with its GIMP tools.',
+      'MCP server for AI photo editing in GIMP: your AI app edits with live filters and layers you can keep editing. Runs Editmamei Engine with its GIMP tools.',
     keywords: ['gimp', 'gimp-mcp', 'mcp', 'mcp-server', 'photo-editing', 'ai', 'editmamei'],
   },
 ];

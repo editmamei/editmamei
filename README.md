@@ -2,14 +2,14 @@
   <a href="https://editmamei.com"><img src="https://raw.githubusercontent.com/editmamei/editmamei/dev/docs/media/logo.webp" width="96" height="96" alt="Editmamei logo"></a>
 </p>
 
-<h1 align="center">Editmamei</h1>
+<h1 align="center">Editmamei Engine</h1>
 
 <p align="center">
   <strong>AI photo editing in Photoshop and GIMP.</strong>
 </p>
 
 <p align="center">
-  Let AI do the parts of the edit you don't want to, and keep your favorite parts for yourself. It works in Photoshop or GIMP with real tools, layer by layer, so every step stays editable and the final touches are yours. A desktop MCP server for Claude, ChatGPT, Cursor and other MCP-compatible AI apps.
+  Let AI do the parts of the edit you don't want to, and keep your favorite parts for yourself. It works in Photoshop or GIMP with real tools, layer by layer, so every step stays editable and the final touches are yours. Editmamei Engine is the MCP server that brings this to Claude, ChatGPT, Cursor and other MCP-compatible AI apps on your computer.
 </p>
 
 <p align="center">
@@ -110,7 +110,7 @@ Then restart your AI app and ask it: _"Is Photoshop connected?"_ In the ChatGPT 
 
 **Editmamei Desktop (beta)**
 
-`npx -y editmamei install` in a terminal first offers Editmamei Desktop: an app that sets Editmamei up for your AI apps, keeps it updated, and has a chat of its own that works with the AI provider you choose. On a computer that doesn't have Editmamei yet, Enter installs it; where Editmamei is already set up, Enter keeps the engine. It runs on Windows (x64), macOS, and Ubuntu, Debian or Fedora Linux. `--desktop` installs it straight away and `--engine-only` skips it. Every download is checked against Editmamei's signing key before anything runs.
+`npx -y editmamei install` in a terminal first offers Editmamei Desktop: an app that sets the Engine up for your AI apps, keeps it updated, and has a chat of its own that works with the AI provider you choose. On a computer where the Engine isn't set up yet, Enter installs Desktop; where it already is, Enter keeps the Engine on its own. Desktop runs on Windows (x64), macOS, and Ubuntu, Debian or Fedora Linux. `--desktop` installs Desktop straight away and `--engine-only` skips it. Every download is checked against Editmamei's signing key before anything runs.
 
 **Other MCP apps**
 
@@ -132,7 +132,7 @@ npx skills add editmamei/editmamei
 
 **What to expect**
 
-A first edit takes a while. The three requests above took 4 to 8 minutes, because your AI looks, plans, and checks at every step. Editmamei ships no chat model of its own, so every edit spends your AI app's tokens, and [we measured what an edit costs](https://editmamei.com/blog/what-an-edit-costs).
+A first edit takes a while. The three requests above took 4 to 8 minutes, because your AI looks, plans, and checks at every step. The Engine ships no chat model of its own, so every edit spends your AI app's tokens, and [we measured what an edit costs](https://editmamei.com/blog/what-an-edit-costs).
 
 If it works for you, a ⭐ helps other photographers find it.
 
@@ -150,7 +150,7 @@ Connect is a separate product, and its source isn't in this repository. It edits
 
 Your AI app decides each step and calls Editmamei's tools. Editmamei carries the step out in your editor and reports back with structured results and, when your AI needs to look, a preview. Your AI reads those and decides what to do next. Editmamei also sends content-free usage telemetry and checks npm for updates; see [Privacy](#privacy).
 
-- **Real edits.** Photoshop or GIMP does the pixel work with its own engine. Editmamei generates nothing itself; when an edit uses an AI feature built into the editor, like Sky Replacement, that's the editor's own tool at work.
+- **Real edits.** Photoshop or GIMP does the pixel work itself. Editmamei generates nothing; when an edit uses an AI feature built into the editor, like Sky Replacement, that's the editor's own tool at work.
 - **Reversible.** In Photoshop, adjustments land as adjustment layers and destructive pixel operations run on an automatic duplicate. In GIMP, adjustments stay live filters, and checkpoints stand in for undo.
 - **Checked, not assumed.** Histograms, region comparisons, and selection previews let your AI measure its own work.
 - **On-device vision.** In Photoshop, face, object, and scene detection run locally on bundled ONNX models, so your AI can target "the person on the left" without a cloud vision call.
@@ -185,7 +185,7 @@ This repository holds the Community source. Pro is a separately licensed module 
 
 ## Privacy
 
-Editmamei runs on your computer and edits in your desktop editor. No image content or file paths are sent to Editmamei's servers.
+The Engine runs on your computer and edits in your desktop editor. No image content or file paths are sent to Editmamei's servers.
 
 | What | Where it goes | Setting |
 | --- | --- | --- |
@@ -203,7 +203,7 @@ Every field is documented in [privacy.md](docs/privacy.md), including [your righ
 
 ## For developers
 
-Editmamei is a stdio MCP server. In any MCP client, add a server that runs `npx -y editmamei`. `@editmamei/photoshop-mcp` and `@editmamei/gimp-mcp` are launchers that set `EDITMAMEI_EDITOR` and depend on the same release; their source is in [wrappers/](wrappers/). The [MCP reference](docs/mcp-reference.md) covers client config, architecture, the MCP surface, settings and environment variables, and each network request the server makes.
+Editmamei Engine is a stdio MCP server. In any MCP client, add a server that runs `npx -y editmamei`. `@editmamei/photoshop-mcp` and `@editmamei/gimp-mcp` are launchers that set `EDITMAMEI_EDITOR` and depend on the same release; their source is in [wrappers/](wrappers/). The [MCP reference](docs/mcp-reference.md) covers client config, architecture, the MCP surface, settings and environment variables, and each network request the server makes.
 
 The discovery chain is `ps_ping` (liveness), then `ps_overview` (the working method and capability map), then `tools/list` (the full schema-typed inventory). Every tool declares an `outputSchema` and returns typed JSON.
 

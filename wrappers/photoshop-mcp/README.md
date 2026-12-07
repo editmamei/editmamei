@@ -2,7 +2,7 @@
 
 An MCP server that lets your AI app edit photos in Adobe Photoshop on your computer, in layers and masks you can keep editing.
 
-This package starts [Editmamei](https://github.com/editmamei/editmamei) with its Photoshop tools. It depends on the exact `editmamei` release it was published with, so `npx` always runs a matching pair.
+This package starts [Editmamei Engine](https://github.com/editmamei/editmamei) with its Photoshop tools. It depends on the exact `editmamei` release it was published with, so `npx` always runs a matching pair.
 
 ## Use it
 
