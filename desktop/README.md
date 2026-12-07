@@ -202,8 +202,11 @@ The Chat screen talks to a model the user brings; the app includes none. All pro
 - These commands are in the main window's capability manifest.
 
 `lib/chat/`: `loop.ts` runs a turn (model call, tool calls through the window's engine client, repeat, 12-step cap, Stop), `tools.ts`
-picks the tools ("Focused", about 20 core tools, default for local models; "All", default for Anthropic), `ollama.ts` and
-`anthropic.ts` convert the conversation for each API. A tool the model was not offered is refused without reaching the engine.
+picks the editor's tools, and `families.ts` sorts them into a small core and families the model loads with `load_tools` (the system
+prompt lists every family and tool name; a call to a tool whose family is not loaded loads it and asks the model to call again; a load
+is kept on its tool message, so a reopened chat has the same tools). On Anthropic models that take tool changes in the conversation,
+every tool is declared up front and the unloaded ones are deferred, so the cached start of the request never changes. `ollama.ts`
+and `anthropic.ts` convert the conversation for each API. A tool the chat does not have is refused without reaching the engine.
 Tools that run code or other tools (`ps_execute_script`, `ps_play_action`, `ps_batch`, `ps_sequence`, `gimp_batch`) are never offered in any
 mode and are refused if the model asks for them (`CHAT_DENIED` in `tools.ts`). A tool whose MCP annotations do not say `readOnlyHint: true`
 shows an Allow / Deny card in the conversation before it runs; Deny gives the model "The user declined this action."; "Allow for this chat"

@@ -3,63 +3,7 @@ import type { ToolInfo } from '../engine.svelte';
 import type { ToolSpec } from './types';
 import { TOOL_GROUPS } from '../../../../src/core/tool-groups';
 import { ESCAPE_HATCHES } from '../../../../src/verbs/verb-names';
-import { isVerbSurface, selectVerbTools } from './verbs';
-
-export type ToolsMode = 'focused' | 'all';
-
-/** Core Photoshop tools: look, open, adjust non-destructively, select, plan and review (ps_plan_edit ops), mark up, export, undo. */
-export const FOCUSED_PS = [
-  'ps_ping',
-  'ps_document',
-  'ps_overview',
-  'ps_open_document',
-  'ps_close_document',
-  'ps_get_preview',
-  'ps_inspect',
-  'ps_get_histogram',
-  'ps_export',
-  'ps_undo',
-  'ps_add_adjustment_layer',
-  'ps_set_layer',
-  'ps_select_subject',
-  'ps_layer_mask',
-  'ps_plan_edit',
-  'ps_my_mindset',
-  'make_graphic',
-  'make_video',
-  'make_sound',
-  'list_folder',
-  'ps_select_layer',
-  'ps_delete_layer',
-  'ps_crop_document',
-  'ps_filter',
-  'ps_transform_canvas',
-];
-
-/** The same idea for GIMP, used only when the engine has no Photoshop tools. */
-export const FOCUSED_GIMP = [
-  'gimp_ping',
-  'gimp_overview',
-  'gimp_open_document',
-  'gimp_close_document',
-  'gimp_get_preview',
-  'gimp_inspect',
-  'gimp_get_histogram',
-  'gimp_export',
-  'gimp_add_adjustment',
-  'gimp_layer',
-  'gimp_select',
-  'gimp_layer_mask',
-  'gimp_plan_edit',
-  'gimp_my_mindset',
-  'gimp_crop_document',
-  'gimp_transform_canvas',
-  // editor-neutral: these register without Photoshop
-  'make_graphic',
-  'make_video',
-  'make_sound',
-  'list_folder',
-];
+import { isVerbSurface, verbTools } from './verbs';
 
 /**
  * Tools that run code or other tools (the "automation" group). The chat never offers them in any mode and
@@ -137,20 +81,6 @@ export function planRefuses(
 }
 
 /**
- * What Editmamei AI is offered on top of the focused Photoshop tools: the ones a mindset's plan calls for (selections,
- * the sky, Camera Raw, retouching). Its model has a long context and caches the tool list, so the extra size is cheap;
- * local models keep the short list.
- */
-export const EDITMAMEI_AI_EXTRA_PS = [
-  'ps_select',
-  'ps_modify_selection',
-  'ps_select_sky',
-  'ps_apply_camera_raw',
-  'ps_retouch',
-  'ps_redo',
-];
-
-/**
  * Whether GIMP is the editor to drive. Photoshop is driven when its connection tool is there (a few ps_ utilities register
  * for every editor and must not decide it), unless GIMP's tools are there too and Photoshop is known not to be installed:
  * in Auto the engine registers Photoshop's tools without checking. Unknown (null) keeps Photoshop first.
@@ -163,34 +93,25 @@ export function prefersGimp(
   return !toolNames.includes('ps_ping') || photoshopFound === false;
 }
 
+/** A Photoshop-prefixed name that is editor-neutral: an older module's name for make_video, registered without Photoshop. */
+export const NEUTRAL_PS = new Set(['ps_make_video']);
+
 /**
- * The tools for a mode. Names the engine does not have are skipped, so an older engine still works. "all" lists the
- * core set first, so a provider's cap on tools per request drops the rarer ones, and leaves out the other editor's
- * tools: GIMP's when the chat works in Photoshop, and the Photoshop tools that need Photoshop when it works in GIMP.
+ * Every tool the chat can offer, in the engine's order (families.ts sorts them into core and families): none the chat
+ * denies, and only the editor the chat drives. GIMP's tools are left out when it works in Photoshop, and the Photoshop
+ * tools that need Photoshop when it works in GIMP.
  */
-export function selectTools(
-  all: ToolInfo[],
-  mode: ToolsMode,
-  opts: { editmameiAi?: boolean; photoshopFound?: boolean | null } = {}
-): ToolInfo[] {
+export function chatTools(all: ToolInfo[], opts: { photoshopFound?: boolean | null } = {}): ToolInfo[] {
   const allowed = all.filter((t) => !isChatDenied(t.name));
-  // On the verb surface the engine picks the editor: choose by family, not by editor.
-  if (isVerbSurface(all)) return selectVerbTools(allowed, mode, opts);
+  // On the verb surface the engine picks the editor: every verb, and none of the per-editor leftovers.
+  if (isVerbSurface(all)) return verbTools(allowed);
   const gimp = prefersGimp(
     all.map((t) => t.name),
     opts.photoshopFound
   );
-  if (mode === 'all') {
-    const core = new Set(gimp ? FOCUSED_GIMP : FOCUSED_PS);
-    const fits = allowed.filter((t) =>
-      gimp ? !t.name.startsWith('ps_') || core.has(t.name) : !t.name.startsWith('gimp_')
-    );
-    return [...fits.filter((t) => core.has(t.name)), ...fits.filter((t) => !core.has(t.name))];
-  }
-  const wanted = new Set(
-    gimp ? FOCUSED_GIMP : [...FOCUSED_PS, ...(opts.editmameiAi ? EDITMAMEI_AI_EXTRA_PS : [])]
+  return allowed.filter((t) =>
+    gimp ? !t.name.startsWith('ps_') || NEUTRAL_PS.has(t.name) : !t.name.startsWith('gimp_')
   );
-  return allowed.filter((t) => wanted.has(t.name));
 }
 
 export interface ApprovalNeed {
@@ -803,8 +724,7 @@ export function lightSchema(
 
 /**
  * `maxFieldDescription`, when given (local models), shortens the descriptions inside each tool's input schema and
- * shows the light view of the largest tools. The full schemas of the focused set are about 13K tokens, most of a 16K
- * context.
+ * shows the light view of the largest tools. Full schemas for a few families would fill most of a 16K context.
  */
 /** Local models get shorter tool descriptions (their context is small); hosted ones get the full text. */
 export const LOCAL_DESCRIPTION_CHARS = 360;

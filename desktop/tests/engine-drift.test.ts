@@ -3,7 +3,9 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DESCRIBED_ARGS } from '../src/lib/chat/describe';
-import { FOCUSED_GIMP, FOCUSED_PS, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS, PATH_ARGS, READ_ARGS, READ_BY_NAME, WRITE_ARGS, WRITE_BY_NAME } from '../src/lib/chat/tools';
+import { isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS, PATH_ARGS, READ_ARGS, READ_BY_NAME, WRITE_ARGS, WRITE_BY_NAME } from '../src/lib/chat/tools';
+import { CORE_GIMP, CORE_PS, FAMILY_OVERRIDES, familyOf } from '../src/lib/chat/families';
+import { HIDDEN_FOR_APP_PLANNING } from '../src/lib/chat/preplan';
 import { FACET_TITLES, SAVE_KEYS, WORD_TITLES } from '../src/lib/mindsets';
 import { TOOL_GROUPS } from '../../src/core/tool-groups';
 import { TOOL_TIERS } from '../../src/core/tool-tiers';
@@ -71,17 +73,31 @@ function sourceFiles(dir: string, pattern: RegExp, skip?: RegExp): string[] {
   return out;
 }
 
-describe('the focused tool lists', () => {
+describe('tool families', () => {
   const known = (n: string) => n in TOOL_TIERS || PRO_ONLY.has(n);
-  it.each([...FOCUSED_PS, ...FOCUSED_GIMP])('%s is a tool the engine has', (name) => {
+  it.each([...CORE_PS, ...CORE_GIMP, ...Object.keys(FAMILY_OVERRIDES)])('%s is a tool the engine has', (name) => {
     expect(known(name)).toBe(true);
+  });
+
+  /** Tools the chat files under More on purpose: they help the engine's own users more than a chat. */
+  const MORE_BY_CHOICE = new Set(['ps_list_capabilities', 'ps_report_problem']);
+
+  // The guard that keeps tools from going missing: a new engine tool lands in More (listed, but under "every other
+  // tool") until it is given a family, and this fails until it is.
+  it('every engine tool the chat may offer is core or in a named family', () => {
+    const names = new Set([...Object.keys(TOOL_TIERS), ...Object.keys(TOOL_GROUPS), ...PRO_ONLY]);
+    if (hasPro) {
+      const pro = readFileSync(resolve(proRoot, 'src/core/tool-tiers.ts'), 'utf8');
+      for (const m of pro.matchAll(/^\s*'?((?:ps|gimp|make)_[a-z0-9_]+)'?\s*:/gm)) names.add(m[1]);
+    }
+    const core = new Set([...CORE_PS, ...CORE_GIMP]);
+    const unsorted = [...names].filter((n) => !isChatDenied(n) && !core.has(n) && familyOf(n) === 'more' && !MORE_BY_CHOICE.has(n));
+    expect(unsorted, 'give these a family in src/lib/chat/families.ts (FAMILY_OVERRIDES), or the engine group they sit in one').toEqual([]);
   });
 
   it.skipIf(!hasPro)('the Pro-only names the app relies on are in the Pro tier table', () => {
     const src = readFileSync(resolve(proRoot, 'src/core/tool-tiers.ts'), 'utf8');
-    for (const n of [...FOCUSED_PS, ...FOCUSED_GIMP].filter((x) => PRO_ONLY.has(x))) {
-      if (n.startsWith('ps_')) expect(src).toContain(`${n}:`);
-    }
+    for (const n of [...HIDDEN_FOR_APP_PLANNING].filter((x) => x.startsWith('ps_'))) expect(src).toContain(`${n}:`);
   });
 });
 

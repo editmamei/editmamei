@@ -3,6 +3,7 @@ import { errorText } from '../errors';
 import { CancelledError, type ChatMsg, type PanelRef, type Provider, type ToolCall, type ToolSpec, type Usage } from './types';
 import type { Outcome } from './results';
 import { isChatDenied, type ApprovalNeed } from './tools';
+import { autoLoad, LOAD_TOOLS, loadedTools, runLoadTools, toolsNow, unknownToolText, type ToolCatalog } from './families';
 import { lengthStopSentence } from '../guidance';
 
 /** The provider's safety checks declined the request, and no other model answered it. */
@@ -37,8 +38,13 @@ export interface ToolRun extends Outcome {
 export interface TurnDeps {
   provider: Provider;
   system: string;
-  /** The tools offered to the model; a call to any other name is refused without touching the engine. */
+  /** The tools offered to the model; a call to any other name is refused without touching the engine. Unused with `catalog`. */
   tools: ToolSpec[];
+  /**
+   * Tools load by family: the model is offered the core and the families loaded so far in this conversation, loads
+   * more with load_tools (answered here, never by runTool), and a call to a tool whose family is not loaded loads it.
+   */
+  catalog?: ToolCatalog;
   runTool: (call: ToolCall, signal: AbortSignal) => Promise<ToolRun>;
   /** Whether a call needs the user's yes first (not read-only, not already allowed for this chat). Left out: none do. */
   needsApproval?: (call: ToolCall) => ApprovalNeed | null | Promise<ApprovalNeed | null>;
@@ -74,7 +80,8 @@ const isAbort = (e: unknown, signal: AbortSignal) =>
  */
 export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortSignal): Promise<TurnEnd> {
   const maxSteps = deps.maxSteps ?? DEFAULT_MAX_STEPS;
-  const offered = new Set(deps.tools.map((t) => t.name));
+  const catalog = deps.catalog;
+  const toolSet = catalog ? { all: catalog.specs, deferred: new Set(catalog.specs.map((s) => s.name).filter((n) => !catalog.core.has(n))) } : undefined;
   let lastCalls = '';
   let repeats = 0;
   const failures = new Map<string, number>();
@@ -86,12 +93,17 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
   for (let step = 0; step < maxSteps; step++) {
     history.push({ role: 'assistant', text: '', toolCalls: [] });
     const msg = history[history.length - 1] as Assistant; // the reactive proxy, so streamed text shows up
+    // What is loaded comes from the conversation itself, so it holds across turns and in a reopened chat.
+    const loaded = catalog ? loadedTools(history, catalog) : new Set<string>();
+    const tools = catalog ? toolsNow(catalog, loaded) : deps.tools;
+    const offered = new Set(tools.map((t) => t.name));
     let reply;
     try {
       reply = await deps.provider.complete({
         system: deps.system,
         messages: modelView(history.slice(0, -1)),
-        tools: deps.tools,
+        tools,
+        ...(toolSet ? { toolSet } : {}),
         signal,
         onText: (d) => {
           msg.text += d;
@@ -171,8 +183,32 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
         tally(call.name, true);
         continue;
       }
+      if (catalog && call.name === LOAD_TOOLS) {
+        // The app's own tool: it only changes which tools the model sees, so it is never asked about, in either mode.
+        const run = runLoadTools(call.args, catalog, loaded);
+        finish(card, run);
+        if (run.loaded?.length) {
+          card.loaded = run.loaded;
+          for (const n of run.loaded) loaded.add(n);
+        }
+        tally(call.name, run.isError);
+        continue;
+      }
       if (!offered.has(call.name)) {
-        finish(card, { text: `Unknown tool "${call.name}". Use one of the tools you were given.`, images: [], isError: true });
+        // A tool the chat has, whose family is not loaded: load it and have the model call again (it never saw the
+        // tool's settings). Not a failure: the next call goes through.
+        const load = catalog ? autoLoad(call.name, catalog, loaded) : null;
+        if (load) {
+          finish(card, load);
+          if (load.loaded?.length) card.loaded = load.loaded;
+          for (const n of load.loaded ?? []) loaded.add(n);
+          continue;
+        }
+        finish(card, {
+          text: catalog ? unknownToolText(call.name, catalog) : `Unknown tool "${call.name}". Use one of the tools you were given.`,
+          images: [],
+          isError: true
+        });
         tally(call.name, true);
         continue;
       }

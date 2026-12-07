@@ -9,7 +9,6 @@ import {
 } from './anthropic';
 import {
   balanceLabel,
-  capTools,
   isEditmameiAiBase,
   EDITMAMEI_AI_MAX_IMAGES,
   isLocalBase,
@@ -51,18 +50,19 @@ import { invoke } from '@tauri-apps/api/core';
 import { ApprovalPolicy, type Answer } from './approvals';
 import { nextQueued, type QueuedMessage } from './queue';
 import {
+  chatTools,
   folderToGrant,
   homeAliases,
   isChatDenied,
   planRefuses,
   isPlanReply,
-  selectTools,
+  prefersGimp,
   toolSpecsForView,
   toolView,
   type ApprovalNeed,
-  type ToolsMode,
   type WorkMode
 } from './tools';
+import { buildCatalog, catalogText, verbFamilies, type ToolCatalog } from './families';
 import { HistoryKeeper, restoreChat } from './history';
 import { chatLoad, chatSave, historyPrefs } from './history.svelte';
 import type { ChatMsg, Provider, ToolCall, Usage } from './types';
@@ -312,12 +312,11 @@ class ChatStore {
 
   /**
    * Applies a picker's value: a model (`saved:<id>:<model>`), or a provider alone, which keeps its chosen model when
-   * that is still switched on and otherwise takes its first. Moving to another provider resets Focused/All.
+   * that is still switched on and otherwise takes its first.
    */
   async choose(value: string): Promise<void> {
     const c = parseChoice(value);
     if (!c) return;
-    const before = this.providerKey;
     if (c.kind === 'saved') {
       const models = this.providers.find((p) => p.id === c.id)?.models?.map((m) => m.id) ?? [];
       aiSettings.provider = 'openai-compatible';
@@ -332,24 +331,6 @@ class ChatStore {
     }
     saveAiSettings();
     await this.refresh();
-  }
-
-  /** The provider card the chat is set to, without the model. */
-  private get providerKey(): string {
-    return aiSettings.provider === 'openai-compatible' ? `saved:${aiSettings.providerId}` : aiSettings.provider;
-  }
-
-  /** Editmamei AI always gets the focused set; every other provider starts focused (Anthropic: all) and can switch. */
-  get toolsMode(): ToolsMode {
-    if (this.usingEditmameiAi) return 'focused';
-    return aiSettings.toolsModes[this.providerKey] ?? (aiSettings.provider === 'anthropic' ? 'all' : 'focused');
-  }
-
-  /** Chooses Focused or All for the provider the chat is set to; remembered for that provider. */
-  setToolsMode(mode: ToolsMode): void {
-    if (this.usingEditmameiAi) return;
-    aiSettings.toolsModes = { ...aiSettings.toolsModes, [this.providerKey]: mode };
-    saveAiSettings();
   }
 
   /** Why the chat cannot send yet, or '' when it can. */
@@ -609,26 +590,33 @@ class ChatStore {
       await engine.checkEditors();
       const provider = this.provider();
       const hosted = provider.id !== 'ollama';
-      // A model without tool support would answer 400 to a request that lists tools: send none.
       // The same tools in Plan and Edit mode, so the start of the request stays the same for the whole chat (prompt
       // caching, and Anthropic's reuse of earlier reasoning); runTool refuses a call that could change the photo in Plan mode.
-      const offered = selectTools(engine.tools, this.toolsMode, {
-        editmameiAi: this.usingEditmameiAi,
-        photoshopFound: engine.photoshopFound
-      });
+      // They load by family: the model starts with the core and loads the rest as a request needs them (families.ts).
+      const offered = chatTools(engine.tools, { photoshopFound: engine.photoshopFound });
       noteModeChange(this.messages, mode);
-      let tools: ReturnType<typeof toolSpecsForView> = [];
+      let catalog: ToolCatalog | undefined;
+      let appPlans = false;
+      // A model without tool support would answer 400 to a request that lists tools: send none.
       if (!this.warning) {
         const saved = provider.id === 'openai-compatible';
         const view = toolView(saved ? 'saved' : hosted ? 'hosted' : 'local', this.usingEditmameiAi, aiSettings.editmameiAiLightTools);
-        tools = toolSpecsForView(saved ? capTools(offered) : offered, view);
+        let specs = toolSpecsForView(offered, view);
+        // Editmamei AI with mindsets: the app plans (one plain tool, always loaded) in place of the op-based planning tools.
+        appPlans = !!this.appPlanner() && specs.some((t) => HIDDEN_FOR_APP_PLANNING.has(t.name));
+        if (appPlans) specs = [
+          ...specs.filter((t) => !HIDDEN_FOR_APP_PLANNING.has(t.name)),
+          this.appPlanner() === PLAN_VERB ? MINDSET_TOOL_SPEC_VERBS : MINDSET_TOOL_SPEC
+        ];
+        catalog = buildCatalog(specs, {
+          gimp: prefersGimp(
+            engine.tools.map((t) => t.name),
+            engine.photoshopFound
+          ),
+          extraCore: appPlans ? [MINDSET_TOOL] : [],
+          verbFamilies: engine.verbSurface ? verbFamilies(engine.tools) : undefined
+        });
       }
-      // Editmamei AI with mindsets: the app plans (one plain tool) in place of the op-based planning tools.
-      const appPlans = !!this.appPlanner() && tools.some((t) => HIDDEN_FOR_APP_PLANNING.has(t.name));
-      if (appPlans) tools = [
-        ...tools.filter((t) => !HIDDEN_FOR_APP_PLANNING.has(t.name)),
-        this.appPlanner() === PLAN_VERB ? MINDSET_TOOL_SPEC_VERBS : MINDSET_TOOL_SPEC
-      ];
       // Every provider: name a private folder for temporary files, so a model never picks a public one, and the folder
       // where files the user asks for are saved.
       const workDir = await chatWorkDir();
@@ -637,11 +625,14 @@ class ChatStore {
         this.messages,
         {
           provider,
-          tools,
+          tools: [],
+          ...(catalog ? { catalog } : {}),
           system: systemPrompt({
             canSeeImages: provider.sendsImages,
             editor: engine.verbSurface ? null : engine.hasTool('ps_ping') ? 'Photoshop' : 'GIMP'
-          }) + (appPlans ? `
+          }) + (catalog ? `
+
+${catalogText(catalog)}` : '') + (appPlans ? `
 
 ${MINDSET_PROMPT}` : '') + (workDir ? `
 

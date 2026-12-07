@@ -48,17 +48,22 @@ export function isCurrentClaude(model: string): boolean {
  *   across tool calls.
  * - effort: medium, the guidance for multi-step tool use (Sonnet 5.5 defaults to high).
  * - fallbacks: a request the model's safety checks decline is answered by the model Anthropic recommends instead.
+ * - inline: with tools that load by family, every tool is declared up front and the unloaded ones are deferred; a load
+ *   surfaces its tools with a message in the conversation, so the start of the request (and its cache) never changes.
+ *   Without it, the loaded tools are simply added to the list.
  */
-export type AnthropicFeature = 'thinking' | 'display' | 'binding' | 'replay' | 'effort' | 'fallbacks';
+export type AnthropicFeature = 'thinking' | 'display' | 'binding' | 'replay' | 'effort' | 'fallbacks' | 'inline';
 
 const BETAS: Partial<Record<AnthropicFeature, string>> = {
   display: 'thinking-display-updates-2026-08-18',
   binding: 'thinking-binding-controls-2026-08-01',
-  fallbacks: 'server-side-fallback-2026-07-01'
+  fallbacks: 'server-side-fallback-2026-07-01',
+  inline: 'inline-tools-2026-09-15'
 };
 
 /** How a 400 names each part, checked in this order: the narrowest first, so "thinking.display" drops only display. */
 const REFUSED: [AnthropicFeature, RegExp][] = [
+  ['inline', /tool_addition|tool_reference|defer_loading|inline-tools/i],
   ['display', /display/i],
   ['binding', /block_binding|prefix_mismatch|thinking-binding/i],
   ['fallbacks', /fallback/i],
@@ -70,12 +75,21 @@ const REFUSED: [AnthropicFeature, RegExp][] = [
 /** Parts each model has refused since the app started. */
 const refusedBy = new Map<string, Set<AnthropicFeature>>();
 
+/**
+ * Models that take tool changes in the conversation (inline-tools): Opus 4.8, Opus 5 and later, Sonnet 5.5, Haiku 5.5,
+ * Fable and Mythos, and any later generation. Not Sonnet 5.
+ */
+export function takesInlineTools(model: string): boolean {
+  return /^claude-(?:opus-4-8|opus-5|sonnet-5-5|haiku-5-5|fable|mythos|(?:opus|sonnet|haiku)-(?:[6-9]|\d{2,}))(?:-|$)/.test(model);
+}
+
 /** The parts a request to this model carries. */
 export function featuresFor(model: string): Set<AnthropicFeature> {
   if (!isCurrentClaude(model)) return new Set();
   const all: AnthropicFeature[] = ['thinking', 'display', 'binding', 'replay', 'effort'];
   // Haiku has no fallback model: the field would do nothing there.
   if (!/^claude-haiku-/.test(model)) all.push('fallbacks');
+  if (takesInlineTools(model)) all.push('inline');
   const refused = refusedBy.get(model);
   return new Set(all.filter((f) => !refused?.has(f)));
 }
@@ -114,10 +128,12 @@ type Block = (
   | { type: 'document'; source: { type: 'base64'; media_type: 'application/pdf'; data: string }; title: string }
   | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
   | { type: 'tool_result'; tool_use_id: string; content: Block[]; is_error?: boolean }
+  | { type: 'tool_addition'; tool: { type: 'tool_reference'; name: string } }
 ) &
   CacheMark;
 
-type AMsg = { role: 'user' | 'assistant'; content: Block[] };
+/** A `system` message in the conversation carries tool additions (inline-tools); it is never a prompt. */
+type AMsg = { role: 'user' | 'assistant' | 'system'; content: Block[] };
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
@@ -144,14 +160,26 @@ function keptBlocks(m: Extract<ChatMsg, { role: 'assistant' }>, model: string): 
   return blocks.map((b) => ({ ...b }) as unknown as Block);
 }
 
-/** `replayTo`: the model the request goes to, when its own earlier replies go back as they arrived. */
-export function toAnthropicMessages(messages: ChatMsg[], replayTo?: string): AMsg[] {
+/**
+ * `replayTo`: the model the request goes to, when its own earlier replies go back as they arrived. `deferred`: the
+ * tools declared up front but hidden (inline-tools); each load in the conversation surfaces its tools with a
+ * `tool_addition` message right after the tool results of that step, at the same place in every later request.
+ */
+export function toAnthropicMessages(messages: ChatMsg[], replayTo?: string, deferred?: ReadonlySet<string>): AMsg[] {
   const out: AMsg[] = [];
   const add = (role: AMsg['role'], blocks: Block[]) => {
     if (!blocks.length) return;
     const last = out[out.length - 1];
     if (last && last.role === role) last.content.push(...blocks);
     else out.push({ role, content: [...blocks] });
+  };
+  const surfaced = new Set<string>();
+  let waiting: string[] = [];
+  // After the whole user turn that holds the load's result: every tool result must sit right after its tool call.
+  const flush = () => {
+    if (!waiting.length) return;
+    out.push({ role: 'system', content: waiting.map((name) => ({ type: 'tool_addition' as const, tool: { type: 'tool_reference' as const, name } })) });
+    waiting = [];
   };
   // Only the newest message's PDFs go as documents; earlier ones stay as their text.
   const docsAt = newestDocIndex(messages);
@@ -168,6 +196,7 @@ export function toAnthropicMessages(messages: ChatMsg[], replayTo?: string): AMs
       for (const i of m.images ?? []) if (IMAGE_TYPES.has(i.mimeType)) blocks.push(imageBlock(i));
       add('user', blocks);
     } else if (m.role === 'assistant') {
+      flush();
       const kept = replayTo ? keptBlocks(m, replayTo) : null;
       if (kept) {
         add('assistant', kept);
@@ -181,8 +210,14 @@ export function toAnthropicMessages(messages: ChatMsg[], replayTo?: string): AMs
       const content: Block[] = [{ type: 'text', text: m.text || '(no output)' }];
       for (const i of m.images) if (IMAGE_TYPES.has(i.mimeType)) content.push(imageBlock(i));
       add('user', [{ type: 'tool_result', tool_use_id: m.callId, content, ...(m.isError ? { is_error: true } : {}) }]);
+      for (const name of m.loaded ?? []) {
+        if (!deferred?.has(name) || surfaced.has(name)) continue;
+        surfaced.add(name);
+        waiting.push(name);
+      }
     }
   }
+  flush();
   return out;
 }
 
@@ -199,16 +234,24 @@ export function toAnthropicTools(tools: ToolSpec[]) {
  */
 export function anthropicBody(
   model: string,
-  req: Pick<ProviderRequest, 'system' | 'messages' | 'tools'>,
+  req: Pick<ProviderRequest, 'system' | 'messages' | 'tools' | 'toolSet'>,
   features: Set<AnthropicFeature> = new Set()
 ) {
-  const tools: (ReturnType<typeof toAnthropicTools>[number] & CacheMark)[] = toAnthropicTools(req.tools);
-  if (tools.length) tools[tools.length - 1].cache_control = CACHE;
-  const messages = toAnthropicMessages(req.messages, features.has('replay') ? model : undefined);
-  const last = messages[messages.length - 1]?.content;
+  // Tools that load by family: all declared, the unloaded ones deferred (the list never changes during the chat).
+  const deferred = features.has('inline') && req.toolSet?.deferred.size ? req.toolSet.deferred : undefined;
+  const tools: (ReturnType<typeof toAnthropicTools>[number] & CacheMark & { defer_loading?: true })[] = deferred
+    ? toAnthropicTools(req.toolSet!.all).map((t) => (deferred.has(t.name) ? { ...t, defer_loading: true as const } : t))
+    : toAnthropicTools(req.tools);
+  // With deferred tools the last one is hidden: the system prompt's breakpoint caches the tools instead.
+  if (tools.length && !deferred) tools[tools.length - 1].cache_control = CACHE;
+  const messages = toAnthropicMessages(req.messages, features.has('replay') ? model : undefined, deferred);
+  // The newest user or assistant message: a tool addition at the end is not a place for a breakpoint.
+  const last = [...messages].reverse().find((m) => m.role !== 'system')?.content;
   if (last?.length) last[last.length - 1].cache_control = CACHE;
   const thinking = features.has('thinking');
-  const betas = [...features].flatMap((f) => (BETAS[f] && (thinking || (f !== 'display' && f !== 'binding')) ? [BETAS[f]!] : []));
+  const betas = [...features].flatMap((f) =>
+    BETAS[f] && (thinking || (f !== 'display' && f !== 'binding')) && (f !== 'inline' || deferred) ? [BETAS[f]!] : []
+  );
   return {
     model,
     // Thinking counts toward the limit, so a current model gets the room the guidance gives a request that doesn't stream.
