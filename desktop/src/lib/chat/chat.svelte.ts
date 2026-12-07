@@ -590,9 +590,8 @@ class ChatStore {
       await engine.checkEditors();
       const provider = this.provider();
       const hosted = provider.id !== 'ollama';
-      // The same tools in Plan and Edit mode, so the start of the request stays the same for the whole chat (prompt
-      // caching, and Anthropic's reuse of earlier reasoning); runTool refuses a call that could change the photo in Plan mode.
-      // They load by family: the model starts with the core and loads the rest as a request needs them (families.ts).
+      // The same tools in Plan and Edit mode; runTool refuses a call that could change the photo in Plan mode. They load
+      // by family: the model starts with the core and loads the rest as a request needs them (families.ts).
       const offered = chatTools(engine.tools, { photoshopFound: engine.photoshopFound });
       noteModeChange(this.messages, mode);
       let catalog: ToolCatalog | undefined;

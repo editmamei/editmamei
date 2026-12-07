@@ -82,7 +82,7 @@ export const FAMILIES: readonly FamilyInfo[] = [
   {
     id: 'mindsets',
     label: 'Mindsets',
-    purpose: "Plan and review an edit the way a professional editor would; the user's own mindsets; a mark-up panel where the user points at a region."
+    purpose: "Plan and review an edit with a mindset; the user's own mindsets; a mark-up panel where the user points at a region."
   },
   { id: 'more', label: 'More', purpose: 'Every other tool: the list of capabilities, a problem report, and any tool not sorted into a family.' }
 ];

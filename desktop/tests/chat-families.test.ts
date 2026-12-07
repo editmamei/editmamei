@@ -264,5 +264,6 @@ describe('Anthropic requests with families', () => {
     const f = featuresFor('claude-sonnet-5-5');
     expect(refusedFeature(new Error('Anthropic answered with status 400. tools.2.defer_loading: Extra inputs are not permitted'), f, false)).toBe('inline');
     expect(refusedFeature(new Error('Anthropic answered with status 400. messages.3.content.0: unknown type tool_addition'), f, false)).toBe('inline');
+    expect(refusedFeature(new Error("Anthropic answered with status 400. messages.4.role: Input should be 'user' or 'assistant', not 'system'"), f, false)).toBe('inline');
   });
 });

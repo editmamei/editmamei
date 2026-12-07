@@ -63,7 +63,7 @@ const BETAS: Partial<Record<AnthropicFeature, string>> = {
 
 /** How a 400 names each part, checked in this order: the narrowest first, so "thinking.display" drops only display. */
 const REFUSED: [AnthropicFeature, RegExp][] = [
-  ['inline', /tool_addition|tool_reference|defer_loading|inline-tools/i],
+  ['inline', /tool_addition|tool_reference|defer_loading|inline-tools|role.{0,80}system|system.{0,80}role/i],
   ['display', /display/i],
   ['binding', /block_binding|prefix_mismatch|thinking-binding/i],
   ['fallbacks', /fallback/i],
@@ -210,7 +210,7 @@ export function toAnthropicMessages(messages: ChatMsg[], replayTo?: string, defe
       const content: Block[] = [{ type: 'text', text: m.text || '(no output)' }];
       for (const i of m.images) if (IMAGE_TYPES.has(i.mimeType)) content.push(imageBlock(i));
       add('user', [{ type: 'tool_result', tool_use_id: m.callId, content, ...(m.isError ? { is_error: true } : {}) }]);
-      for (const name of m.loaded ?? []) {
+      for (const name of Array.isArray(m.loaded) ? m.loaded : []) {
         if (!deferred?.has(name) || surfaced.has(name)) continue;
         surfaced.add(name);
         waiting.push(name);

@@ -240,7 +240,7 @@ describe('what is known about a model', () => {
   });
 });
 
-describe('working folder and per-provider tools mode', () => {
+describe('working folder', () => {
   it('keeps a full-path working folder and drops anything else', () => {
     expect(parseSettings(JSON.stringify({ workFolder: ' /Users/me/Work ' })).workFolder).toBe('/Users/me/Work');
     expect(parseSettings(JSON.stringify({ workFolder: 'relative' })).workFolder).toBe('');

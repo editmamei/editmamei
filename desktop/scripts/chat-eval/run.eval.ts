@@ -4,7 +4,7 @@
 // EVAL_PHASE=tools  lists the core and each family, with their sizes (no network).
 // EVAL_PHASE=ps     opens, exports and closes a copy of the photo (no model).
 // EVAL_PHASE=count  Anthropic only: the first request's size, from the free token counter.
-// EVAL_PHASE=live   runs the requests; spends money, capped by EVAL_BUDGET dollars across reruns (ledger.json).
+// EVAL_PHASE=live   runs the requests against the provider, capped by EVAL_BUDGET dollars across reruns (ledger.json).
 import { it } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotocol/client/stdio';
@@ -144,7 +144,7 @@ async function emaiBalance(): Promise<number> {
   return json.balance_usd;
 }
 
-/** Editmamei AI bills by its own meter: the balance it reports is the truth, list price only a stand-in between checks. */
+/** For Editmamei AI the balance it reports is the measure; the price table is only a stand-in between checks. */
 async function syncSpent(): Promise<void> {
   if (!EMAI) return;
   const now = await emaiBalance();
