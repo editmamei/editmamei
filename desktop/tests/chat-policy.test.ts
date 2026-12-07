@@ -180,12 +180,28 @@ describe('plan mode', () => {
     expect(isLookOnly(undefined)).toBe(false);
   });
 
-  it('tells the assistant to look and propose, and only in plan mode', async () => {
-    const { systemPrompt } = await import('../src/lib/chat/prompt');
-    const plan = systemPrompt({ canSeeImages: true, editor: 'Photoshop', mode: 'plan' });
-    expect(plan).toContain('Plan mode is on');
-    expect(plan).toContain('Go ahead');
-    expect(systemPrompt({ canSeeImages: true, editor: 'Photoshop', mode: 'edit' })).not.toContain('Plan mode');
+  it('refuses a changing call when the turn is in Plan mode or the person switched to it, and never a look-only one', async () => {
+    const { planRefuses } = await import('../src/lib/chat/tools');
+    const change = tools.ps_set_layer as never;
+    const look = tools.ps_get_preview as never;
+    expect(planRefuses(change, 'plan', 'plan')).toBe(true);
+    expect(planRefuses(change, 'edit', 'plan')).toBe(true);
+    expect(planRefuses(change, 'plan', 'edit')).toBe(true);
+    expect(planRefuses(change, 'edit', 'edit')).toBe(false);
+    expect(planRefuses(look, 'plan', 'plan')).toBe(false);
+    expect(planRefuses({ name: 'ps_plan_edit' }, 'plan', 'plan')).toBe(false);
+    // A tool the engine doesn't list is treated as one that could change the photo.
+    expect(planRefuses(undefined, 'plan', 'plan')).toBe(true);
+  });
+
+  it('tells the assistant to look and propose in plan mode, which a note on the user message switches on', async () => {
+    const { systemPrompt, modeNote } = await import('../src/lib/chat/prompt');
+    const p = systemPrompt({ canSeeImages: true, editor: 'Photoshop' });
+    expect(p).toContain('In Plan mode you can only look');
+    expect(p).toContain('Go ahead');
+    expect(p).toContain('the chat starts in Edit mode');
+    expect(modeNote('plan')).toContain('Plan mode is on now');
+    expect(modeNote('edit')).toContain('Edit mode is on now');
   });
 
   it('scopes the assistant to design of every kind, video and layouts included, and declines only non-design requests', async () => {

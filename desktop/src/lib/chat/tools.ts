@@ -104,11 +104,24 @@ export function isPlanReply(text: string): boolean {
  */
 const PLAN_TOOLS = new Set(['ps_document', 'ps_plan_edit', 'gimp_plan_edit']);
 
-/** A tool that can't change the photo: marked read-only and not destructive, or one of PLAN_TOOLS. Plan mode offers only these. */
+/** A tool that can't change the photo: marked read-only and not destructive, or one of PLAN_TOOLS. Plan mode runs only these. */
 export function isLookOnly(tool: Partial<Pick<ToolInfo, 'name' | 'annotations'>> | undefined): boolean {
   const a = tool?.annotations;
   if (a?.destructiveHint === true) return false;
   return a?.readOnlyHint === true || (!!tool?.name && PLAN_TOOLS.has(tool.name));
+}
+
+/**
+ * Whether Plan mode refuses this call: the turn started in Plan mode, or the person switched to it since, and the tool
+ * could change the photo. Every tool is offered in both modes (one tool list for the whole chat), so this check is what
+ * keeps Plan mode look-only. A refused call is never asked about.
+ */
+export function planRefuses(
+  tool: Partial<Pick<ToolInfo, 'name' | 'annotations'>> | undefined,
+  runMode: WorkMode,
+  currentMode: WorkMode
+): boolean {
+  return (runMode === 'plan' || currentMode === 'plan') && !isLookOnly(tool);
 }
 
 /**

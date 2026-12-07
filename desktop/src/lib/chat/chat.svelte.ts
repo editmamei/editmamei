@@ -42,7 +42,7 @@ import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workF
 import { composeMessage, type Attachment } from './attachments';
 import { cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
-import { systemPrompt } from './prompt';
+import { noteModeChange, systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
 import { baseName } from './describe';
 import { aiSettings, saveAiSettings } from './settings.svelte';
@@ -54,7 +54,7 @@ import {
   folderToGrant,
   homeAliases,
   isChatDenied,
-  isLookOnly,
+  planRefuses,
   isPlanReply,
   selectTools,
   toolSpecsForView,
@@ -516,14 +516,16 @@ class ChatStore {
     this.policy.allowAllPending();
   }
 
-  private async runTool(call: ToolCall, signal: AbortSignal): Promise<ToolRun> {
+  private async runTool(call: ToolCall, signal: AbortSignal, runMode: WorkMode = this.workMode): Promise<ToolRun> {
     if (isChatDenied(call.name)) throw new Error(`"${call.name}" is not available in the chat.`);
     if (call.name === MINDSET_TOOL) {
       const planner = this.appPlanner();
       if (!planner) throw new Error(`"${call.name}" is not available in the chat.`);
       return planWithMindset(call.args, planner, (name, args) => engine.proxyCall({ name, arguments: args }, signal));
     }
-    if (this.workMode === 'plan' && !isLookOnly(engine.tools.find((t) => t.name === call.name))) {
+    // The turn's own mode, or Plan if the person switched to it mid-turn: every tool is offered in both modes, so this
+    // is what keeps Plan mode look-only.
+    if (planRefuses(engine.tools.find((t) => t.name === call.name), runMode, this.workMode)) {
       throw new Error(
         `Plan mode is on, so "${call.name}" was not run: it can change the photo. Describe this step in the plan instead; the user switches to Edit to carry it out.`
       );
@@ -548,6 +550,9 @@ class ChatStore {
   async panelToolCall(params: { name: string; arguments?: Record<string, unknown> }, panelId = 'panel') {
     if (isChatDenied(params.name)) {
       return { isError: true, content: [{ type: 'text', text: `"${params.name}" is not available in the chat.` }] };
+    }
+    if (planRefuses(engine.tools.find((t) => t.name === params.name), this.workMode, this.workMode)) {
+      return { isError: true, content: [{ type: 'text', text: `Plan mode is on, so "${params.name}" was not run: it can change the photo.` }] };
     }
     // One open question per panel: a second request while one waits is refused, not stacked.
     if (this.panelPending.has(panelId)) {
@@ -576,6 +581,10 @@ class ChatStore {
       this.panelPending.delete(panelId);
     }
     if (!ok) return { isError: true, content: [{ type: 'text', text: 'The user declined this action.' }] };
+    // The person may have switched to Plan mode while the card was open.
+    if (planRefuses(engine.tools.find((t) => t.name === params.name), this.workMode, this.workMode)) {
+      return { isError: true, content: [{ type: 'text', text: `Plan mode is on, so "${params.name}" was not run: it can change the photo.` }] };
+    }
     return await engine.proxyCall({ name: params.name, arguments: params.arguments });
   }
 
@@ -601,13 +610,13 @@ class ChatStore {
       const provider = this.provider();
       const hosted = provider.id !== 'ollama';
       // A model without tool support would answer 400 to a request that lists tools: send none.
-      // Plan mode offers only tools that can't change anything.
+      // The same tools in Plan and Edit mode, so the start of the request stays the same for the whole chat (prompt
+      // caching, and Anthropic's reuse of earlier reasoning); runTool refuses a call that could change the photo in Plan mode.
       const offered = selectTools(engine.tools, this.toolsMode, {
         editmameiAi: this.usingEditmameiAi,
         photoshopFound: engine.photoshopFound
-      }).filter(
-        (t) => this.workMode === 'edit' || isLookOnly(t)
-      );
+      });
+      noteModeChange(this.messages, mode);
       let tools: ReturnType<typeof toolSpecsForView> = [];
       if (!this.warning) {
         const saved = provider.id === 'openai-compatible';
@@ -628,8 +637,7 @@ class ChatStore {
           tools,
           system: systemPrompt({
             canSeeImages: provider.sendsImages,
-            editor: engine.hasTool('ps_ping') ? 'Photoshop' : 'GIMP',
-            mode: this.workMode
+            editor: engine.hasTool('ps_ping') ? 'Photoshop' : 'GIMP'
           }) + (appPlans ? `
 
 ${MINDSET_PROMPT}` : '') + (workDir ? `
@@ -642,8 +650,10 @@ ${exportDirLine(saveDir)}` : ''),
           thinkingModel: !hosted && this.thinking,
           // Editmamei AI charges the person's balance per call: a tighter cap, and a pause on a tool that keeps failing.
           ...(this.usingEditmameiAi ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),
-          runTool: (c, s) => this.runTool(c, s),
-          needsApproval: (c) => this.needsApproval(c),
+          runTool: (c, s) => this.runTool(c, s, mode),
+          // A call Plan mode refuses is never asked about: runTool turns it down straight away.
+          needsApproval: (c) =>
+            c.name !== MINDSET_TOOL && planRefuses(engine.tools.find((t) => t.name === c.name), mode, this.workMode) ? null : this.needsApproval(c),
           approve: (c, s) => this.approve(c, s),
           onUsage: (u) => {
             this.contextTokens = contextUsed(u);
