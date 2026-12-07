@@ -1,0 +1,78 @@
+# MCP registry — publish this server's listing (server.json) to
+# registry.modelcontextprotocol.io.
+#
+# Holds no secrets. The registry accepts this workflow's GitHub OIDC identity
+# for the io.github.editmamei/ namespace, because the workflow runs in a
+# repository the organization owns. A login from a person's machine needs an
+# organization role the interactive login can't read, so publish from here.
+#
+# Called by release.yml after the npm publish (the registry checks the
+# package's mcpName on npm, so it waits for npm to serve the version first),
+# or run by hand to publish the listing of an already released version.
+
+name: MCP registry
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  id-token: write # the registry's GitHub OIDC login
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Any branch may run this, but only a released version's listing goes
+      # up: server.json must match the one at that version's release tag.
+      - name: Guard — publish only a released listing
+        run: |
+          VERSION=$(jq -r .version server.json)
+          if ! git fetch --quiet --depth=1 origin "refs/tags/v$VERSION:refs/tags/v$VERSION"; then
+            echo "::error::v$VERSION is not a release tag"
+            exit 1
+          fi
+          if ! git diff --quiet "v$VERSION" -- server.json; then
+            echo "::error::server.json differs from the v$VERSION release"
+            exit 1
+          fi
+
+      - name: Wait for npm to serve this version
+        run: |
+          NAME=$(jq -r .name package.json)
+          VERSION=$(jq -r .version package.json)
+          for _ in $(seq 1 60); do
+            if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+              echo "$NAME@$VERSION is on npm."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::$NAME@$VERSION is not on npm after 30 minutes. Re-run this workflow once it is."
+          exit 1
+
+      # Pinned and checksum-verified: this job holds id-token: write.
+      - name: Install mcp-publisher
+        env:
+          PUBLISHER_VERSION: v1.8.23
+          PUBLISHER_SHA256: d338561760933e87af6dfce4673b0b9e76d2bb7b954f8d090a9285a77a2d449c
+        run: |
+          curl -fsSL -o mcp-publisher.tar.gz \
+            "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
+          echo "$PUBLISHER_SHA256  mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf mcp-publisher.tar.gz mcp-publisher
+
+      - name: Publish the listing
+        run: |
+          ./mcp-publisher validate server.json
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish server.json
