@@ -36,7 +36,7 @@ describe('MCP registry identity sync', () => {
 
   it('server.json has a display title', () => {
     // Without one, registry listings show the raw io.github name.
-    expect(serverJson.title).toBe('Editmamei Desktop');
+    expect(serverJson.title).toBe('Editmamei Engine');
   });
 
   it('server.json description fits the registry limit', () => {
