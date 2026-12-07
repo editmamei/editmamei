@@ -26,6 +26,11 @@ permissions:
   contents: read
   actions: read
 
+env:
+  # Test runs send no telemetry (anything but an https URL turns it off, in the engine and the
+  # app). A test of telemetry itself sets its own value.
+  EDITMAMEI_TELEMETRY_URL: 'off'
+
 jobs:
   nix:
     name: nix (${{ matrix.name }})

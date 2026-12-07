@@ -22,9 +22,12 @@ import {
 let dir: string;
 
 beforeEach(async () => {
+  // CI turns telemetry off with this variable; these tests exercise sending, so they clear it.
+  vi.stubEnv('EDITMAMEI_TELEMETRY_URL', '');
   dir = await mkdtemp(join(tmpdir(), 'editmamei-consent-'));
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await rm(dir, { recursive: true, force: true });
 });
 
