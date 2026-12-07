@@ -398,13 +398,18 @@ export function parseOpenAIReply(res: unknown): ProviderReply {
 
 const tokens = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
 
-/** Chat Completions usage: prompt_tokens and completion_tokens. */
+/**
+ * Chat Completions usage: prompt_tokens and completion_tokens, and the cached part of the prompt where the provider
+ * reports it (`prompt_tokens_details.cached_tokens`; DeepSeek's `prompt_cache_hit_tokens`).
+ */
 export function openaiUsage(u: unknown): Usage | undefined {
   if (!u || typeof u !== 'object') return undefined;
   const o = u as Record<string, unknown>;
   const input = tokens(o.prompt_tokens);
   if (input === undefined) return undefined;
-  return { input, output: tokens(o.completion_tokens) ?? 0 };
+  const details = o.prompt_tokens_details as Record<string, unknown> | null | undefined;
+  const cached = tokens(details && typeof details === 'object' ? details.cached_tokens : undefined) ?? tokens(o.prompt_cache_hit_tokens);
+  return { input, output: tokens(o.completion_tokens) ?? 0, ...(cached !== undefined ? { cached: Math.min(cached, input) } : {}) };
 }
 
 /**

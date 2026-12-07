@@ -40,7 +40,7 @@ import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type Tu
 import { HIDDEN_FOR_APP_PLANNING, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, planWithMindset, plannerOf } from './preplan';
 import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
 import { composeMessage, type Attachment } from './attachments';
-import { contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
+import { cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
 import { systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
@@ -65,7 +65,7 @@ import {
 } from './tools';
 import { HistoryKeeper, restoreChat } from './history';
 import { chatLoad, chatSave, historyPrefs } from './history.svelte';
-import type { ChatMsg, Provider, ToolCall } from './types';
+import type { ChatMsg, Provider, ToolCall, Usage } from './types';
 import { bump, chatTarget, countRun, lastReplyError, reportRun, type ModelRef } from '../telemetry';
 
 class ChatStore {
@@ -114,6 +114,8 @@ class ChatStore {
   contextTokens = $state<number | null>(null);
   /** The model that count came from: a count from another model is not shown against this one's size. */
   private contextFrom = $state('');
+  /** The last request's prompt and the part of it the provider read from its cache, for the meter's tooltip. */
+  private lastCache = $state<Pick<Usage, 'input' | 'cached'> | null>(null);
   /** Saves the conversation on this computer after each finished turn. */
   private history = new HistoryKeeper({
     save: chatSave,
@@ -177,7 +179,7 @@ class ChatStore {
     const window = contextWindow(aiSettings.provider, aiSettings.numCtx, this.savedInfo.context_window);
     return {
       text: meterText(this.contextTokens, window),
-      detail: meterDetail(this.contextTokens, window),
+      detail: meterDetail(this.contextTokens, window) + (this.lastCache ? cacheNote(this.lastCache) : ''),
       share: meterShare(this.contextTokens, window)
     };
   }
@@ -646,6 +648,7 @@ ${exportDirLine(saveDir)}` : ''),
           onUsage: (u) => {
             this.contextTokens = contextUsed(u);
             this.contextFrom = key;
+            this.lastCache = { input: u.input, ...(u.cached !== undefined ? { cached: u.cached } : {}) };
           }
         },
         abort.signal
@@ -820,6 +823,7 @@ ${exportDirLine(saveDir)}` : ''),
     this.panelCards = [];
     this.messages = [];
     this.contextTokens = null;
+    this.lastCache = null;
   }
 }
 

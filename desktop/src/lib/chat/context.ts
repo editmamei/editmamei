@@ -42,6 +42,17 @@ export function meterDetail(used: number, window: number | null): string {
   return `${formatTokens(used)} of the ${formatTokens(window)} tokens this model can keep in mind. Start a new chat when it fills up.`;
 }
 
+/**
+ * " 92% of the last request came from the provider's cache.", or '' when the provider reported no cache
+ * figure. Shown after the meter's detail, so a person can see caching at work.
+ */
+export function cacheNote(u: Pick<Usage, 'input' | 'cached'>): string {
+  if (u.cached === undefined || u.input <= 0) return '';
+  if (u.cached <= 0) return " None of the last request came from the provider's cache.";
+  const pct = Math.min(100, Math.max(1, Math.round((u.cached / u.input) * 100)));
+  return ` ${pct}% of the last request came from the provider's cache.`;
+}
+
 /** The share of the window used, 0 to 1, or null when the size is not known. */
 export function meterShare(used: number, window: number | null): number | null {
   return window ? Math.min(1, used / window) : null;

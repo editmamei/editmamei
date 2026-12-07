@@ -134,7 +134,8 @@ export function anthropicUsage(u: unknown): Usage | undefined {
   if (typeof o.input_tokens !== 'number') return undefined;
   return {
     input: count(o.input_tokens) + count(o.cache_creation_input_tokens) + count(o.cache_read_input_tokens),
-    output: count(o.output_tokens)
+    output: count(o.output_tokens),
+    ...(typeof o.cache_read_input_tokens === 'number' ? { cached: count(o.cache_read_input_tokens) } : {})
   };
 }
 
