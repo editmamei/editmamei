@@ -266,8 +266,11 @@ describe('execRunner (the real one, on Node itself)', () => {
     expect(ran.code).toBe(3);
     expect(ran.timedOut).toBe(false);
     expect(ran.stderr).toBe('e');
-    // realpath: on macOS the temp folder is a symlink (/var -> /private/var) the child resolves.
-    expect(ran.stdout.toLowerCase()).toBe(realpathSync.native(cwd).toLowerCase());
+    // realpath both sides: on macOS the temp folder is a symlink (/var -> /private/var), and on
+    // Windows either side may carry the short 8.3 name (RUNNER~1).
+    expect(realpathSync.native(ran.stdout).toLowerCase()).toBe(
+      realpathSync.native(cwd).toLowerCase()
+    );
     // A shell would expand this; execFile hands it over as one literal argument.
     const literal = await execRunner(
       node,
