@@ -122,6 +122,7 @@ describe('developerReport', () => {
     expect(r.text).toContain('Raw developer: RawTherapee 5.11');
     expect(r.text).toContain('applied /p/a.nef.pp3');
     expect(r.text).toContain('darktable was passed over');
+    expect(r.text).toContain('the first developer here that takes the settings given');
     expect(r.text).toContain('developer=<darktable|libraw>');
     expect(r.text).toMatch(/Tell the user which raw developer was used\.$/);
     expect(r.record).toMatchObject({
@@ -135,7 +136,9 @@ describe('developerReport', () => {
 
   it('leaves out the alternatives line when there are none', () => {
     const pick = pickDeveloper(input({ available: new Set(['libraw']) }));
-    expect(developerReport(pick, 'LibRaw', undefined).text).not.toContain('Also available');
+    const text = developerReport(pick, 'LibRaw', undefined).text;
+    expect(text).not.toContain('Also available');
+    expect(text).toContain('no other raw developer is installed');
   });
 });
 

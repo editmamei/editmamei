@@ -176,6 +176,13 @@ const REASON_TEXT: Record<PickReason, string> = {
   built_in: 'no other raw developer is installed',
 };
 
+/** Why it ran. A developer reached after others were passed over is named for that. */
+function reasonText(pick: Pick): string {
+  if (pick.passedOver.length && pick.reason !== 'asked' && pick.reason !== 'editor')
+    return 'it is the first developer here that takes the settings given';
+  return REASON_TEXT[pick.reason];
+}
+
 /** What a raw result says about its developer: the line for the text, and the structured record. */
 export function developerReport(
   pick: Pick,
@@ -188,7 +195,7 @@ export function developerReport(
       `${DEVELOPER_LABEL[p.developer]} was passed over: it doesn't take ${p.settings.join(', ')}.`
   );
   const text =
-    `Raw developer: ${label}, chosen because ${REASON_TEXT[pick.reason]}` +
+    `Raw developer: ${label}, chosen because ${reasonText(pick)}` +
     (sidecarApplied ? ` (applied ${sidecarApplied})` : '') +
     '. ' +
     passed.join(' ') +
