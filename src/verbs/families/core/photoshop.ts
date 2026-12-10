@@ -66,6 +66,7 @@ import { SIDECAR_DEVELOPABLE_EXTENSIONS } from '../../../utils/xmp-crs.js';
 import { requireLocalPath } from '../../../utils/local-path.js';
 import { readRawIso } from '../../../utils/exif-reader.js';
 import { js } from '../text/photoshop.js';
+import { withCameraRawReport } from '../../raw-develop.js';
 import { describePsLayer, readLayerScript, type PsLayerRead } from './ps-layer.js';
 
 const E = 'photoshop' as const;
@@ -1466,7 +1467,7 @@ export function startingPass(iso: number | undefined): {
  * file has none (a new .xmp beside it, never over another file's), then open the raw as a 16-bit
  * raw smart object. A file already open returns its document.
  */
-async function openRaw(a: Record<string, unknown>, ctx: BindContext): Promise<ToolResult> {
+export async function openRaw(a: Record<string, unknown>, ctx: BindContext): Promise<ToolResult> {
   const path = rawFilePath(a.file_path);
   const list = sc(await must(ctx, 'ps_document', { op: 'list' }));
   const docs = (list.documents as ListedDoc[]) ?? [];
@@ -1556,7 +1557,7 @@ export const photoshopCore: AdapterBindings = {
           a.suppress_dialogs !== false &&
           ctx.has('ps_develop_raw')
         ) {
-          return openRaw(a, ctx);
+          return withCameraRawReport(await openRaw(a, ctx));
         }
         const r = await ctx.invoke(
           'ps_open_document',

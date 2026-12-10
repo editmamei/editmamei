@@ -347,7 +347,6 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   gimp_retouch: 'layers',
   gimp_fill: 'layers',
   gimp_batch: 'automation',
-  gimp_develop_raw: 'filter',
   gimp_mark_up: 'verify',
   pc_ping: 'core',
   pc_open_document: 'document',

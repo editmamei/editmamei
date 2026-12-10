@@ -29,6 +29,14 @@ import {
 import { useSessionLogSandbox } from '../fixtures/session-log-sandbox.ts';
 import { NOT_YET_IN_NEW_FORM } from './pending.ts';
 import { realSpecs } from './real-specs.ts';
+import { setRawMachine } from '@editmamei/verbs/raw-develop.ts';
+
+// What raw developers this machine has must not change the result.
+setRawMachine(() => ({
+  discover: { platform: 'linux', env: {}, isFile: () => false, readDir: () => [] },
+  libraw: undefined,
+}));
+afterAll(() => setRawMachine(undefined));
 
 useSessionLogSandbox();
 
@@ -97,6 +105,10 @@ async function runChecked(
  * fails until it is looked at and listed here.
  */
 const EXPECTED_THROWS = new Set([
+  // No raw developer on this fake machine (raw-develop.test.ts runs one); Camera Raw's document
+  // id comes from Photoshop's reply.
+  'develop open_raw gimp',
+  'develop open_raw photoshop',
   // The new channel's name, from Photoshop's reply, is needed to rename it.
   'apply_image calculations photoshop',
   'close_photo default photocraft',

@@ -3,6 +3,7 @@
  * channel (adapters/gimp-state.ts): each select writes a fresh one, and adjustments and masks made
  * while it is current are confined to it, the way Photoshop confines them to its live selection.
  */
+import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
 import { brightnessContrastPoints, colorBalanceCurves } from '../../adapters/tone-curves.js';
 import { extOf, must, ok, pick, refuseFields, sc, withFields } from '../../adapters/util.js';
@@ -16,6 +17,9 @@ import {
 } from '../../adapters/gimp-state.js';
 import { BW_DEFAULTS } from '../fields.js';
 import { describeGimpLayer, flattenGimpLayers } from './gimp-read.js';
+import { developAndOpen } from '../../raw-develop.js';
+import { rawExtension } from '../../../raw/libraw.js';
+import { RAW_DEVELOP_CALL_BUDGET_MS } from '../../../utils/operation-timeouts.js';
 
 const E = 'gimp' as const;
 
@@ -881,18 +885,51 @@ export function gimpPreviewSize(maxPx: unknown): number {
   return [512, 1024, 2048].find((s) => s >= want) ?? 2048;
 }
 
+/** Open a file GIMP reads itself, and name its document. */
+async function gimpOpen(ctx: BindContext, file: unknown, bits?: unknown): Promise<ToolResult> {
+  const r = await ctx.invoke('gimp_open_document', {
+    file_path: file,
+    ...(bits === 16 || bits === 32 ? { precision: String(bits) } : {}),
+  });
+  if (r.isError) return r;
+  const id = sc(r).image;
+  return typeof id === 'number' ? withFields(r, { document: `gimp:${id}` }) : r;
+}
+
+/**
+ * Develop a raw file and open it in GIMP. GIMP's own raw loader hands the file to darktable's
+ * window when darktable is installed, which a session without a screen waits on, so raw files
+ * always go through a raw developer's command line instead.
+ */
+export async function gimpRawOpen(
+  a: Record<string, unknown>,
+  ctx: BindContext
+): Promise<ToolResult> {
+  if (a.bit_depth === 32) {
+    throw new VerbError(
+      'A raw file develops at 8 or 16 bits: use bit_depth 8 or 16.',
+      'bad_input',
+      {
+        fields: ['bit_depth'],
+      }
+    );
+  }
+  return developAndOpen(a, E, { openTiff: (tiff) => gimpOpen(ctx, tiff) });
+}
+
 export const gimpCore: AdapterBindings = {
   open_photo: {
-    default: bind('gimp_open_document', async (a, ctx) => {
-      refuseFields(E, 'open_photo', a, ['file_path', 'bit_depth']);
-      const r = await ctx.invoke('gimp_open_document', {
-        file_path: a.file_path,
-        ...(a.bit_depth === 16 || a.bit_depth === 32 ? { precision: String(a.bit_depth) } : {}),
-      });
-      if (r.isError) return r;
-      const id = sc(r).image;
-      return typeof id === 'number' ? withFields(r, { document: `gimp:${id}` }) : r;
-    }),
+    default: bind(
+      'gimp_open_document',
+      async (a, ctx) => {
+        refuseFields(E, 'open_photo', a, ['file_path', 'bit_depth']);
+        if (typeof a.file_path === 'string' && rawExtension(a.file_path) !== undefined) {
+          return gimpRawOpen(pick(a, 'file_path', 'bit_depth'), ctx);
+        }
+        return gimpOpen(ctx, a.file_path, a.bit_depth);
+      },
+      { budgetMs: RAW_DEVELOP_CALL_BUDGET_MS }
+    ),
   },
   close_photo: {
     default: bind('gimp_close_document', async (a, ctx) => {

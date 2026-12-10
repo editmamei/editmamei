@@ -68,7 +68,7 @@ describe('itemsFromResult', () => {
           ['ps_develop_raw', true],
           ['ps_create_document', true],
           ['gimp_open_document', true],
-          ['gimp_develop_raw', true]
+          ['gimp_create_document', true]
         )
       )
     ).toBe(4);
@@ -648,11 +648,6 @@ describe('classification of the orchestration wrappers and raw develop', () => {
     // nothing. Documented in activity.ts rather than silently shipped.
     expect(MUTATING_TOOLS.has('ps_develop_raw')).toBe(true);
     expect(KEPT_WORK_TOOLS.has('ps_develop_raw')).toBe(false);
-  });
-
-  it('counts gimp_develop_raw as mutating, like ps_develop_raw', () => {
-    expect(MUTATING_TOOLS.has('gimp_develop_raw')).toBe(true);
-    expect(READ_ONLY_TOOLS.has('gimp_develop_raw')).toBe(false);
   });
 });
 

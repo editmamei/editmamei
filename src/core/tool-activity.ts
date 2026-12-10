@@ -58,7 +58,6 @@ const DOCUMENT_OPENING_STEPS: ReadonlySet<string> = new Set([
   'ps_develop_raw',
   'gimp_open_document',
   'gimp_create_document',
-  'gimp_develop_raw',
 ]);
 
 /**
@@ -345,8 +344,6 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   'gimp_retouch',
   // gimp_fill: adds a new solid / gradient fill layer (optionally masked) to the document.
   'gimp_fill',
-  // gimp_develop_raw: develops a raw file and opens it, the same class as ps_develop_raw.
-  'gimp_develop_raw',
   // pc_* (PhotoCraft). Spike: all counted as edits for now. pc_ping/pc_inspect/pc_get_preview/
   // pc_list_commands belong in READ_ONLY_TOOLS and pc_export in KEPT_WORK_TOOLS, but those sets
   // are mirrored by the aggregation service and move together with it.

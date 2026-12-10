@@ -21,6 +21,8 @@ export interface OpImpl {
   run(args: Record<string, unknown>, ctx: BindContext): Promise<ToolResult>;
   /** Registered tools the op needs; it is offered only while all of them are registered. */
   needs?: string[];
+  /** How long the op may take, when longer than the default tool budget. */
+  budgetMs?: number;
 }
 
 export interface OpProvider {

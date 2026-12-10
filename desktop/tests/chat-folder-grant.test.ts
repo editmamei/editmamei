@@ -261,7 +261,7 @@ describe('working folder', () => {
       outside
     );
     expect(await p.check(call('ps_edit_photo_set', { op: 'start', sources: ['/Users/me/Work/a.jpg'] }))).toBeNull();
-    expect(await p.check(call('gimp_develop_raw', { file_path: '/Users/me/Documents/a.dng' }))).toEqual(outside);
+    expect(await p.check(call('develop', { op: 'open_raw', file_path: '/Users/me/Documents/a.dng' }))).toEqual(outside);
     expect(await p.check(call('ps_develop_raw', { file_path: '/Users/me/Work/a.dng', preset: '/Users/me/Documents/p.xmp' }))).toEqual(outside);
     // A preset or LUT named without a folder is the editor's own, not a file the chat picked.
     expect(await p.check(call('ps_develop_raw', { file_path: '/Users/me/Work/a.dng', preset: 'Vivid' }))).toBeNull();

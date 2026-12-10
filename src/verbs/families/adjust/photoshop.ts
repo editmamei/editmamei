@@ -19,12 +19,15 @@ import { hexToRgb, must, ok, pick, refuseFields, sc, withFields } from '../../ad
 import { sameSettings } from '../../adapters/ps-descriptor.js';
 import {
   editAdjustment,
+  openRaw,
   rawDocumentOf,
   rawFilePath,
   readPsLayer,
   rememberedRaw,
   samePath,
 } from '../core/photoshop.js';
+import { developAndOpen, givenSettings } from '../../raw-develop.js';
+import { RAW_DEVELOP_CALL_BUDGET_MS } from '../../../utils/operation-timeouts.js';
 import { js } from '../text/photoshop.js';
 import { describeFilter } from '../core/ps-layer.js';
 import { EFFECT_STYLES } from './spec.js';
@@ -1438,7 +1441,64 @@ async function redevelopOpenRaw(
   );
 }
 
+/**
+ * develop open_raw with Camera Raw: the call's settings go into the raw's sidecar first (as
+ * adjust_file writes them), then the raw opens as open_photo opens it, a 16-bit raw smart object.
+ */
+async function cameraRawOpen(a: Args, ctx: BindContext): Promise<ToolResult> {
+  if (givenSettings(a).length) {
+    const w = await ctx.invoke(
+      'ps_develop_raw',
+      developFileArgs({
+        ...pick(a, 'file_path', 'white_balance', 'exposure', 'lens_profile'),
+        open_after: false,
+      })
+    );
+    if (w.isError) return w;
+  }
+  const r = await openRaw(pick(a, 'file_path', 'bit_depth'), ctx);
+  if (sc(r).already_open !== true || !givenSettings(a).length) return r;
+  return withFields(r, {
+    note: 'It was already open, so the open document is unchanged. The settings are in its sidecar: develop op=adjust_file develops the open document again.',
+  });
+}
+
+/** Open a developed TIFF and find its document id by its path. */
+async function openDevelopedTiff(
+  ctx: BindContext,
+  tiff: string,
+  bits: 8 | 16
+): Promise<ToolResult> {
+  const r = await ctx.invoke('ps_open_document', { file_path: tiff, bit_depth: bits });
+  if (r.isError) return r;
+  const list = sc(await must(ctx, 'ps_document', { op: 'list' }));
+  const docs = (list.documents as { id: number; path?: string }[] | undefined) ?? [];
+  const opened = docs.find((d) => d.path && samePath(d.path, tiff));
+  return opened ? withFields(r, { document: `ps:${opened.id}` }) : r;
+}
+
 const developOps: Record<string, Binding> = {
+  open_raw: bind(
+    'ps_open_document',
+    async (a, ctx) => {
+      if (a.bit_depth === 32) {
+        throw new VerbError(
+          'A developed raw opens at 8 or 16 bits: use bit_depth 8 or 16.',
+          'unsupported_field',
+          {
+            editor: E,
+            fields: ['bit_depth'],
+          }
+        );
+      }
+      const bits = a.bit_depth === 8 ? 8 : 16;
+      return developAndOpen(a, E, {
+        ...(ctx.has('ps_develop_raw') ? { cameraRaw: (x: Args) => cameraRawOpen(x, ctx) } : {}),
+        openTiff: (tiff) => openDevelopedTiff(ctx, tiff, bits),
+      });
+    },
+    { needs: ['ps_document'], budgetMs: RAW_DEVELOP_CALL_BUDGET_MS }
+  ),
   read_file: bind('ps_develop_raw', (a, ctx) =>
     ctx.invoke('ps_develop_raw', { mode: 'read', file_path: a.file_path })
   ),

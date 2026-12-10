@@ -25,7 +25,6 @@ export const MODULE_PENDING_TOOLS: ReadonlySet<string> = new Set([
  */
 export const MODULE_ONLY_GIMP_TOOLS: ReadonlySet<string> = new Set([
   'gimp_batch',
-  'gimp_develop_raw',
   'gimp_mark_up',
   'gimp_plan_edit',
   'gimp_edit_photo_set',

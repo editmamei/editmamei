@@ -1240,8 +1240,8 @@ export const develop = defineVerb({
     },
   },
   family: 'adjust',
-  title: 'Develop with Camera Raw',
-  what: 'Camera Raw in Photoshop, the whole look in one editable call: white balance (temperature, tint), exposure, highlights, shadows, whites, blacks, texture, clarity, dehaze, vibrance, HSL per color, color grading, sharpening, noise reduction, grain, vignette. adjust_layer works on any photo, a JPEG too, as an editable Camera Raw filter. The *_file ops set a raw file’s own settings in its sidecar.',
+  title: 'Develop with Camera Raw or a raw developer',
+  what: 'Camera Raw in Photoshop, the whole look in one editable call: white balance, exposure, highlights, shadows, whites, blacks, texture, clarity, dehaze, vibrance, HSL per color, color grading, sharpening, noise reduction, grain, vignette. adjust_layer works on any photo, a JPEG too. The *_file ops set a raw file’s own sidecar. open_raw develops a raw into a new document in any editor with the best raw developer here (Camera Raw, darktable, RawTherapee or the built-in one) and names it.',
   when: 'Prefer it to a stack of separate adjustments for global tone and color: one call holds the look and stays editable. Settings left out keep their values.',
   opField: 'op',
   ops: [
@@ -1299,6 +1299,25 @@ export const develop = defineVerb({
       },
     },
     {
+      name: 'open_raw',
+      consistency: 'intent',
+      scope: 'opens',
+      summary:
+        'Develop the raw file at file_path into a new document in an editor. The developer: the one named, else Camera Raw in Photoshop, else the one whose own edits sit beside the photo, then darktable, RawTherapee and the built-in LibRaw. A developer that can’t take a setting given is passed over. The result names the developer and the others installed: tell the user which ran.',
+      fields: [
+        'file_path',
+        'developer',
+        'white_balance',
+        'exposure',
+        'highlight_recovery',
+        'lens_profile',
+        'use_sidecar',
+        'bit_depth',
+      ],
+      requires: ['file_path'],
+      example: { op: 'open_raw', file_path: 'C:/Raw/harbor.NEF', exposure: 0.5 },
+    },
+    {
       name: 'list_presets',
       consistency: 'n/a',
       scope: 'none',
@@ -1317,6 +1336,23 @@ export const develop = defineVerb({
       },
       layer: { ...LAYER, description: 'The layer, by name. Default: the selected layer.' },
       open_after: { type: 'boolean', description: 'Open the file afterwards. Default true.' },
+      developer: {
+        type: 'string',
+        enum: ['auto', 'camera_raw', 'darktable', 'rawtherapee', 'libraw'],
+        description:
+          'open_raw: the raw developer. Default auto. camera_raw is Photoshop only; darktable and RawTherapee are the user’s own installs; libraw is built in.',
+      },
+      highlight_recovery: {
+        type: 'string',
+        enum: ['clip', 'blend', 'rebuild'],
+        description:
+          'open_raw, RawTherapee and LibRaw: blown highlights clipped, blended (default) or rebuilt.',
+      },
+      use_sidecar: {
+        type: 'boolean',
+        description:
+          'open_raw: apply the developer’s own edits beside the photo (darktable .xmp, RawTherapee .pp3), read, never written. Default true when there are some.',
+      },
       bit_depth: {
         type: 'integer',
         enum: [8, 16],
@@ -1345,7 +1381,8 @@ export const develop = defineVerb({
           'fluorescent',
           'flash',
         ],
-        description: 'A white balance preset. Use temperature_kelvin for your own.',
+        description:
+          'A white balance preset. Use temperature_kelvin for your own. open_raw with a developer other than Camera Raw: as_shot or auto.',
       },
       temperature_kelvin: {
         type: 'number',
@@ -1359,7 +1396,8 @@ export const develop = defineVerb({
         type: 'number',
         minimum: -5,
         maximum: 5,
-        description: 'Stops, -5 to 5.',
+        description:
+          'Stops, -5 to 5. open_raw with RawTherapee or LibRaw: -2 to 3; darktable takes none.',
       },
       contrast: slider('-100 to 100.'),
       highlights: slider('-100 to 100: negative recovers bright areas.'),
@@ -1488,7 +1526,8 @@ export const develop = defineVerb({
       },
       lens_profile: {
         type: 'boolean',
-        description: 'Correct the lens\u2019s distortion and vignetting by its profile.',
+        description:
+          'Correct the lens’s distortion and vignetting by its profile. open_raw: Camera Raw and RawTherapee.',
       },
       sharpening: {
         type: 'object',

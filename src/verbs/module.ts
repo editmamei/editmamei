@@ -25,6 +25,9 @@ import { withNativeOps } from './native.js';
 import { normalizeCall } from './check-args.js';
 import { runSteps } from './steps.js';
 import { defaultEditorSetting } from './router.js';
+import { rawDevelopersHere } from './raw-develop.js';
+import { DEVELOPER_LABEL, type RawDeveloperId } from '../raw/developers.js';
+import { DEFAULT_SCRIPT_TIMEOUT_MS, TOOL_TIMEOUT_BUDGETS_MS } from '../utils/operation-timeouts.js';
 import {
   EDITORS,
   EDITOR_LABEL,
@@ -123,6 +126,43 @@ export interface VerbsModule extends EditmameiModule {
   engine(): VerbEngine | undefined;
 }
 
+/** The raw developers status lists; a failed look at this machine lists none rather than failing. */
+function rawDevelopersListed(photoshop: boolean): RawDeveloperId[] {
+  try {
+    return rawDevelopersHere(photoshop);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * A verb's time budget: the longest any of its ops may take, across editors and host ops. An op
+ * takes as long as the slowest tool it runs, or its own `budgetMs` when that is longer. Undefined
+ * when nothing beats the default, so the verb gets the default script budget. Nested tool calls
+ * still stop at their own budget; this only keeps the verb from cutting them short.
+ */
+export function verbBudgetMs(
+  adapters: readonly EditorAdapter[],
+  hostOps: Record<string, { budgetMs?: number }> | undefined,
+  verb: string
+): number | undefined {
+  let longest = DEFAULT_SCRIPT_TIMEOUT_MS;
+  const consider = (ms: number | undefined) => {
+    if (ms !== undefined && ms > longest) longest = ms;
+  };
+  for (const a of adapters) {
+    for (const b of Object.values(a.bindings[verb] ?? {})) {
+      if (!b) continue;
+      consider(b.budgetMs);
+      for (const t of [b.tool, ...(b.needs ?? []), ...(b.alsoTools ?? [])]) {
+        if (Object.hasOwn(TOOL_TIMEOUT_BUDGETS_MS, t)) consider(TOOL_TIMEOUT_BUDGETS_MS[t]);
+      }
+    }
+  }
+  for (const impl of Object.values(hostOps ?? {})) consider(impl.budgetMs);
+  return longest > DEFAULT_SCRIPT_TIMEOUT_MS ? longest : undefined;
+}
+
 /** Each adapter's own bindings, plus the generated verbs' bindings merged in at registration. */
 function cloneAdapters(adapters: readonly EditorAdapter[]): EditorAdapter[] {
   return adapters.map((a) => ({
@@ -212,6 +252,10 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       tool,
       handler: handler ?? ((args) => engine!.call(verb, args)),
       ...(viaEngine ? { checksRequiredArgs: true } : {}),
+      // Read at each call: a module may add ops (and their budgets) after the verb is defined.
+      get budgetMs() {
+        return verbBudgetMs(adapters, hostOps.get(verb.name), verb.name);
+      },
     };
     host!.registerTools([def]);
     registered.add(verb.name);
@@ -376,6 +420,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     ]);
     // One update notice per server: the first ping carries it.
     const notice = editors.find((e) => e.update_notice)?.update_notice;
+    const raw = rawDevelopersListed(loaded.includes('photoshop') && has('ps_develop_raw'));
     return {
       content: [
         {
@@ -384,6 +429,9 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
             (notice ? `${notice}\n\n` : '') +
             `Editors: ${editors.map(label).join(', ')}.\n` +
             (extra.length ? `${extra.join('\n')}\n` : '') +
+            (raw.length
+              ? `Raw developers: ${raw.map((d) => DEVELOPER_LABEL[d]).join(', ')} (develop op=open_raw).\n`
+              : '') +
             `${(docs.content?.[0] as { text: string }).text}\n\n${lines.join('\n')}`,
         },
       ],
@@ -394,6 +442,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         documents: (docs.structuredContent as { documents: unknown }).documents,
         unreachable: (docs.structuredContent as { unreachable: string[] }).unreachable,
         families,
+        raw_developers: raw,
       },
     };
   }
@@ -472,6 +521,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           tool: `provider:${p.moduleId}`,
           provided: true,
           needs: impl.needs,
+          ...(impl.budgetMs !== undefined ? { budgetMs: impl.budgetMs } : {}),
           run: (args, ctx) => impl.run(args, ctx),
         };
       } else {
