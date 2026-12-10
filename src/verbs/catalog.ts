@@ -325,7 +325,7 @@ const GENERATED_ALL: GeneratedVerb[] = [
     name: 'develop',
     family: 'adjust',
     title: 'Develop raw',
-    from: { photoshop: 'ps_develop_raw', gimp: 'gimp_develop_raw' },
+    from: { photoshop: 'ps_develop_raw' },
     alsoReplaces: ['ps_apply_camera_raw'],
     activity: 'mutate',
     consistency: 'intent',
@@ -511,15 +511,12 @@ export const OWN_NAME_TOOLS: readonly string[] = ['make_graphic', 'make_video', 
 
 /**
  * Old names folded into a verb or an own-name tool for migration hints only: no binding runs them
- * yet, so they stay callable. The beta-track module's older names, and two GIMP tools a Pro
- * module registers (raw develop, the mark-up panel's tool).
+ * yet, so they stay callable: the beta-track module's older names.
  */
 export const HINT_RENAMES: Readonly<Record<string, string>> = {
   ps_compose: 'make_graphic',
   gimp_compose: 'make_graphic',
   ps_make_video: 'make_video',
-  gimp_develop_raw: 'develop',
-  gimp_mark_up: 'mark_up',
 };
 
 /**

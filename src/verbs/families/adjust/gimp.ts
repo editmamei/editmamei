@@ -10,7 +10,8 @@ import {
   gimpSelection,
   markChannelUsed,
 } from '../../adapters/gimp-state.js';
-import { GIMP_BLEND } from '../core/gimp.js';
+import { GIMP_BLEND, gimpRawOpen } from '../core/gimp.js';
+import { RAW_DEVELOP_CALL_BUDGET_MS } from '../../../utils/operation-timeouts.js';
 import { checkStops, type Stop } from './photoshop.js';
 import {
   clockwise,
@@ -689,6 +690,11 @@ export const gimpAdjust: AdapterBindings = {
           'edge_feather_px'
         ),
       });
+    }),
+  },
+  develop: {
+    open_raw: bind('gimp_open_document', (a, ctx) => gimpRawOpen(a, ctx), {
+      budgetMs: RAW_DEVELOP_CALL_BUDGET_MS,
     }),
   },
 };

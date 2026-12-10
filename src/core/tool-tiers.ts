@@ -374,10 +374,8 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_match_layer: 'dev',
   gimp_retouch: 'dev',
   gimp_fill: 'dev',
-  // Registered by a downloaded module, not by src/modules/gimp. A folder batch and raw develop.
+  // Registered by a downloaded module, not by src/modules/gimp. A folder batch.
   gimp_batch: 'dev',
-  gimp_develop_raw: 'dev',
-  gimp_mark_up: 'dev',
   // pc_* — PhotoCraft through its own MCP server (src/modules/photocraft), opt-in by
   // EDITMAMEI_PHOTOCRAFT. All 'dev'.
   pc_ping: 'dev',

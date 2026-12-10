@@ -21,6 +21,8 @@ export interface OpImpl {
   run(args: Record<string, unknown>, ctx: BindContext): Promise<ToolResult>;
   /** Registered tools the op needs; it is offered only while all of them are registered. */
   needs?: string[];
+  /** How long the op may take, when longer than the default tool budget. */
+  budgetMs?: number;
 }
 
 export interface OpProvider {
@@ -38,6 +40,8 @@ export interface OpProvider {
   opField?: string;
   /** Host-only verbs only: one line for tools/list. */
   description?: string;
+  /** Host-only verbs only: the tool's `_meta`, such as the MCP Apps panel its result shows in. */
+  meta?: Record<string, unknown>;
   readOnly?: boolean;
   destructive?: boolean;
 }
@@ -105,7 +109,7 @@ export class OpRegistry {
     if (hostOnly && !p.input && !this.providers.some((q) => q.verb === p.verb && q.input)) {
       throw new OpProviderError(`${where}: a host-only verb's first provider gives its input.`);
     }
-    if (!hostOnly && (p.input || p.opField || p.description)) {
+    if (!hostOnly && (p.input || p.opField || p.description || p.meta)) {
       throw new OpProviderError(
         `${where}: the engine owns this verb's schema; a provider supplies ops only.`
       );

@@ -66,6 +66,7 @@ import { SIDECAR_DEVELOPABLE_EXTENSIONS } from '../../../utils/xmp-crs.js';
 import { requireLocalPath } from '../../../utils/local-path.js';
 import { readRawIso } from '../../../utils/exif-reader.js';
 import { js } from '../text/photoshop.js';
+import { withCameraRawReport } from '../../raw-develop.js';
 import { describePsLayer, readLayerScript, type PsLayerRead } from './ps-layer.js';
 
 const E = 'photoshop' as const;
@@ -1465,8 +1466,15 @@ export function startingPass(iso: number | undefined): {
  * The raw default: keep the sidecar's settings, or write a starting pass into a new one when the
  * file has none (a new .xmp beside it, never over another file's), then open the raw as a 16-bit
  * raw smart object. A file already open returns its document.
+ *
+ * `settings`: ps_develop_raw adjust args (develop open_raw's own settings) merged into the sidecar
+ * after the starting pass, so they sit on top of it. The merge keeps every other value.
  */
-async function openRaw(a: Record<string, unknown>, ctx: BindContext): Promise<ToolResult> {
+export async function openRaw(
+  a: Record<string, unknown>,
+  ctx: BindContext,
+  settings?: Record<string, unknown>
+): Promise<ToolResult> {
   const path = rawFilePath(a.file_path);
   const list = sc(await must(ctx, 'ps_document', { op: 'list' }));
   const docs = (list.documents as ListedDoc[]) ?? [];
@@ -1485,11 +1493,11 @@ async function openRaw(a: Record<string, unknown>, ctx: BindContext): Promise<To
   if (read.isError) return read;
   // ps_develop_raw read warns when no sidecar exists. One that exists is someone's work: kept.
   const hasSidecar = sc(read).warning === undefined;
-  let settings: string;
+  let used: string;
   let note: string | undefined;
   let pass: Args | undefined;
   if (hasSidecar) {
-    settings = 'its sidecar';
+    used = 'its sidecar';
   } else {
     const start = startingPass(await readRawIso(path));
     const wrote = await ctx.invoke('ps_develop_raw', {
@@ -1499,16 +1507,25 @@ async function openRaw(a: Record<string, unknown>, ctx: BindContext): Promise<To
       open_after: false,
     });
     if (wrote.isError) {
-      settings = 'Camera Raw defaults';
+      used = 'Camera Raw defaults';
       note = 'A sidecar could not be written beside it, so the starting pass was not applied.';
     } else {
-      settings =
+      used =
         'a starting pass saved in a new sidecar: Camera Raw Auto, the lens profile, capture sharpening' +
         (typeof start.summary.iso === 'number'
           ? ` and noise reduction for ISO ${start.summary.iso}`
           : ' and color noise reduction (the ISO could not be read)');
       pass = start.summary;
     }
+  }
+  if (settings) {
+    const w = await ctx.invoke('ps_develop_raw', {
+      ...settings,
+      file_path: path,
+      open_after: false,
+    });
+    if (w.isError) return w;
+    used += ', with the settings asked for on top';
   }
   const bits = a.bit_depth === 8 ? 8 : 16;
   const got = (await script(ctx, openRawScript(path, bits))) as
@@ -1521,7 +1538,7 @@ async function openRaw(a: Record<string, unknown>, ctx: BindContext): Promise<To
   }
   if (got.smart) RAW_DOCS.set(path, { id: got.id, name: got.name });
   return ok(
-    `Opened ${got.name} as a ${bits}-bit ${got.smart ? 'raw smart object' : 'layer'}, developed with ${settings}.` +
+    `Opened ${got.name} as a ${bits}-bit ${got.smart ? 'raw smart object' : 'layer'}, developed with ${used}.` +
       (note ? ` ${note}` : ''),
     {
       document: `ps:${got.id}`,
@@ -1529,7 +1546,7 @@ async function openRaw(a: Record<string, unknown>, ctx: BindContext): Promise<To
       raw: {
         smart_object: got.smart === true,
         bit_depth: bits,
-        settings,
+        settings: used,
         layer: got.layer,
         ...(pass ? { starting_pass: pass } : {}),
       },
@@ -1556,7 +1573,7 @@ export const photoshopCore: AdapterBindings = {
           a.suppress_dialogs !== false &&
           ctx.has('ps_develop_raw')
         ) {
-          return openRaw(a, ctx);
+          return withCameraRawReport(await openRaw(a, ctx));
         }
         const r = await ctx.invoke(
           'ps_open_document',

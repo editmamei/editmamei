@@ -99,6 +99,11 @@ export interface Binding {
   alsoTools?: string[];
   /** Fields of the verb's schema this editor ignores or can't honour, named in the catalog. */
   unsupportedFields?: string[];
+  /**
+   * How long the op may take, when that is longer than its tools' own budgets (a raw develop runs
+   * a program before the editor opens the result). The verb's budget is the longest of its ops.
+   */
+  budgetMs?: number;
   run(args: Record<string, unknown>, ctx: BindContext): Promise<ToolResult>;
 }
 
