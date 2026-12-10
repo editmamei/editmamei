@@ -402,9 +402,9 @@ describe('Repo-config invariants for the build pipeline', () => {
   // gutted/emptied, independent of any build run.
   // -----------------------------------------------------------------------
   proIt('src/tools/*-pro.ts files contain the real Pro implementations', () => {
-    // Every real Pro implementation registers at least one tool: a 'ps_*' or 'gimp_*' name, or
-    // one named without a prefix (execute_script).
-    const REAL_MARKER = /\b(?:ps|gimp)_[a-z]|\bname: '[a-z]+_[a-z_]+'/;
+    // Every real Pro implementation registers at least one tool (a 'ps_*' or 'gimp_*' name, or
+    // one named without a prefix such as execute_script) or supplies a verb's ops.
+    const REAL_MARKER = /\b(?:ps|gimp)_[a-z]|\bname: '[a-z]+_[a-z_]+'|\bverb: [A-Za-z_']+/;
     for (const rel of PRO_SOURCE_FILES) {
       const path = join(REPO_ROOT, rel);
       expect(existsSync(path), `expected Pro source at ${rel}`).toBe(true);
