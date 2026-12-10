@@ -215,7 +215,7 @@ describe('tool_guide', () => {
     const { registered } = surface((name) => (name === 'report_problem' ? report : undefined));
     const r = await registered.get('status')!.handler({});
     const text = r.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
-    expect(text).toContain('Core: status, tool_guide, report_problem');
+    expect(text).toContain('Help: status, tool_guide, report_problem');
     // One not served is left out of its family.
     expect(text).not.toContain('list_folder');
   });

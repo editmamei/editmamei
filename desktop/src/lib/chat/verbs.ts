@@ -9,7 +9,7 @@ import type { ToolInfo } from '../engine.svelte';
  */
 export const VERB_FOCUS = {
   /** Status and the tool guide; plan and review with a mindset. */
-  families: ['core', 'mindsets'],
+  families: ['help', 'mindsets'],
   /** Enough for most edits: open, look, select, adjust, mask, export, step back, crop, rotate or flip, effects, mark up. */
   verbs: [
     'open_photo',

@@ -51,7 +51,7 @@ const legacy = (name: string, props: string[] = []): ToolInfo =>
   };
 
 const VERBS: ToolInfo[] = [
-  verb('status', 'core', [], { readOnlyHint: true }),
+  verb('status', 'help', [], { readOnlyHint: true }),
   verb('open_photo', 'document', ['file_path', 'bit_depth', 'editor', 'editor_options']),
   verb('inspect', 'look', ['what', 'document'], { readOnlyHint: true }),
   verb('preview', 'look', ['max_px', 'document'], { readOnlyHint: true }),

@@ -1,5 +1,5 @@
 /**
- * The everyday verbs, written and bound together here: status and tool_guide (family core), open,
+ * The everyday verbs, written and bound together here: status and tool_guide (family help), open,
  * close, export and history (document), inspect and preview (look), select (selection),
  * add_adjustment (adjust), layer and layer_mask (layers). Each verb is written by hand in the new form (define.ts): what it does, when to use it, one line
  * per op, the fields each op takes and an example the contract test runs through every editor.
@@ -59,7 +59,7 @@ const INK = {
 
 export const status = defineVerb({
   name: 'status',
-  family: 'core',
+  family: 'help',
   title: 'Status and catalog',
   what: 'Which editors are connected (each with its version, update notice and working notes), which documents are open in each, and the catalog: every family, its verbs, and which editors can run each op.',
   when: 'Call it first in a session, and whenever you need to know what is possible. Read-only.',
@@ -82,7 +82,7 @@ export const status = defineVerb({
 
 export const toolGuide = defineVerb({
   name: 'tool_guide',
-  family: 'core',
+  family: 'help',
   title: 'How to call a tool',
   what: 'How to call a tool: every field with its full meaning, range and default, which editors run each op, an example call and a sample result. Or find the tool for a job, or for an old tool name.',
   when: 'Call it before the first use of a tool whose description points here, or when a call is refused for its fields. Read-only.',

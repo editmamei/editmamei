@@ -371,7 +371,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
 
 function verbGroups(): Record<string, ToolGroup> {
   const familyToGroup: Record<FamilyId, ToolGroup> = {
-    core: 'core',
+    help: 'core',
     document: 'document',
     look: 'verify',
     adjust: 'adjust',

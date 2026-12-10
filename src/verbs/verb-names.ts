@@ -11,8 +11,8 @@ export const VERB_FAMILIES: readonly (readonly [string, FamilyId])[] = [
   ['my_mindset', 'mindsets'],
   ['edit_set', 'mindsets'],
   ['warp_layer', 'layers'],
-  ['status', 'core'],
-  ['tool_guide', 'core'],
+  ['status', 'help'],
+  ['tool_guide', 'help'],
   ['open_photo', 'document'],
   ['close_photo', 'document'],
   ['inspect', 'look'],
@@ -88,7 +88,7 @@ export const ESCAPE_HATCHES: readonly string[] = [
 
 /** The family of each tool served under its own name, so every tool on the surface sits in one. */
 export const TOOL_FAMILIES: Readonly<Record<string, FamilyId>> = {
-  report_problem: 'core',
+  report_problem: 'help',
   list_folder: 'document',
   execute_script: 'automation',
   pc_run_steps: 'automation',

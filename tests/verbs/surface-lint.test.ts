@@ -26,7 +26,7 @@ describe('surface lint', () => {
 /** A small verb in the new form, for the lint's and the check's own tests. */
 const tone = defineVerb({
   name: 'tone',
-  family: 'core',
+  family: 'help',
   title: 'Tone',
   what: 'Change the tone.',
   when: 'Use it for tone; use select first to confine it.',

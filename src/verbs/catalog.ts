@@ -22,14 +22,15 @@ import { guidePointer } from './guide-text.js';
 import type { EditorId, FamilyId, FamilyInfo, OpSpec, VerbGuide, VerbSpec } from './types.js';
 
 /**
- * Each tool sits in the family of what it works on, the way an editor's menus split. Core holds
- * only what the server needs to work (status, the tool guide, problem reports), never an edit.
+ * Each tool sits in the family of what it works on, the way an editor's menus split, and a family
+ * holds everything on its subject, its main tool included. Help holds only what the server needs
+ * to work (status, the tool guide, problem reports), never an edit.
  */
 export const FAMILIES: Record<FamilyId, FamilyInfo> = {
-  core: {
-    id: 'core',
-    title: 'Core',
-    purpose: 'Status, the tool guide and problem reports: what the server needs to work.',
+  help: {
+    id: 'help',
+    title: 'Help',
+    purpose: 'Status, how to call a tool, and reporting a problem: what the server needs to work.',
   },
   document: {
     id: 'document',

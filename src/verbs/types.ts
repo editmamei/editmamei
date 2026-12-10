@@ -49,7 +49,7 @@ export type ConsistencyClass = 'exact' | 'calibrated' | 'intent' | 'mindset' | '
 
 /** The verb families: how the surface is grouped for discovery (plan section 4). */
 export type FamilyId =
-  | 'core'
+  | 'help'
   | 'document'
   | 'look'
   | 'adjust'

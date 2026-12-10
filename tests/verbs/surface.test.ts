@@ -55,15 +55,33 @@ describe('catalog', () => {
     for (const h of HOST_ONLY) expect(FAMILIES[h.family], h.name).toBeDefined();
   });
 
-  it('keeps core to what the server needs to work, and gives every own-name tool a family', () => {
+  it('keeps help to what the server needs to work, and gives every own-name tool a family', () => {
     const inCore = [
-      ...[...CORE_VERBS, ...GENERATED, ...HOST_ONLY].filter((v) => v.family === 'core'),
+      ...[...CORE_VERBS, ...GENERATED, ...HOST_ONLY].filter((v) => v.family === 'help'),
     ].map((v) => v.name);
     expect(inCore.sort()).toEqual(['status', 'tool_guide']);
-    expect(Object.keys(TOOL_FAMILIES).filter((n) => TOOL_FAMILIES[n] === 'core')).toEqual([
+    expect(Object.keys(TOOL_FAMILIES).filter((n) => TOOL_FAMILIES[n] === 'help')).toEqual([
       'report_problem',
     ]);
     for (const name of ESCAPE_HATCHES) expect(FAMILIES[TOOL_FAMILIES[name]], name).toBeDefined();
+    // A family holds its subject's main tool, not only the tools around it.
+    const familyOf = new Map(
+      [...CORE_VERBS, ...GENERATED, ...HOST_ONLY].map((v) => [v.name, v.family] as const)
+    );
+    for (const [name, family] of [
+      ['open_photo', 'document'],
+      ['export_photo', 'document'],
+      ['inspect', 'look'],
+      ['select', 'selection'],
+      ['layer', 'layers'],
+      ['layer_mask', 'layers'],
+      ['add_adjustment', 'adjust'],
+      ['add_effect', 'effects'],
+      ['retouch', 'retouch'],
+      ['text', 'text'],
+    ] as const) {
+      expect(familyOf.get(name), name).toBe(family);
+    }
   });
 
   it("lists each core verb's op field in its schema with the same ops", () => {
@@ -474,8 +492,8 @@ describe('verbs module', () => {
       // Every listed tool sits in a family, a tool served under its own name too.
       for (const t of tools) expect(t._meta?.['editmamei/family'], t.name).toBeDefined();
       expect(tools.find((t) => t.name === 'report_problem')?._meta).toMatchObject({
-        'editmamei/family': 'core',
-        'editmamei/family_title': 'Core',
+        'editmamei/family': 'help',
+        'editmamei/family_title': 'Help',
       });
       for (const name of listed) expect((await guide(name)).isError, name).toBeUndefined();
       expect((await guide('report_problem')).text).toMatch(/^# report_problem/);
@@ -582,7 +600,7 @@ describe('native ops and editor_options', () => {
   const MODES = ['all', 'none', 'invert', 'rectangle', 'subject'];
   const select: VerbSpec = {
     name: 'select',
-    family: 'core',
+    family: 'selection',
     title: 'Select',
     description: 'test verb',
     opField: 'mode',
