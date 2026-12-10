@@ -57,6 +57,15 @@ describe('the op registry', () => {
       ],
       [{ verb: 'my_photos', ops: { default: { run } } }, /gives its input/],
       [{ verb: 'select', editor: 'gimp', ops: {} }, /no ops/],
+      [
+        {
+          verb: 'select',
+          editor: 'gimp',
+          ops: { subject: { run } },
+          meta: { ui: { resourceUri: 'ui://x' } },
+        },
+        /owns this verb's schema/,
+      ],
     ];
     for (const [p, why] of bad) {
       expect(() => reg.register('pro', [p])).toThrow(why);
@@ -154,6 +163,24 @@ describe('providers in the verbs module', () => {
     ]);
     expect(enumOf(registered, 'my_photos', 'op')).toEqual(['list', 'pick']);
     expect(textOf(await call(registered, 'my_photos', { op: 'pick' }))).toBe('picked');
+  });
+
+  it("puts a host-only verb's _meta on its tool, beside the family", () => {
+    const ops = new OpRegistry();
+    const { h, registered } = host([]);
+    createVerbsModule({ spec: () => undefined, ops }).register(h);
+    const panel = { ui: { resourceUri: 'ui://editmamei/markup-panel.html' } };
+    ops.register('pro', [
+      {
+        verb: 'mark_up',
+        input: { type: 'object', properties: {} },
+        readOnly: true,
+        meta: panel,
+        ops: { default: { run: async () => text('shown') } },
+      },
+    ]);
+    const tool = registered.get('mark_up')!.tool as ToolSpec & { _meta?: Record<string, unknown> };
+    expect(tool._meta).toMatchObject({ ...panel, 'editmamei/family': 'mindsets' });
   });
 
   it('a host op whose tools are missing refuses instead of running', async () => {

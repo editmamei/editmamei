@@ -511,14 +511,12 @@ export const OWN_NAME_TOOLS: readonly string[] = ['make_graphic', 'make_video', 
 
 /**
  * Old names folded into a verb or an own-name tool for migration hints only: no binding runs them
- * yet, so they stay callable. The beta-track module's older names, and the GIMP tool the mark-up
- * panel runs.
+ * yet, so they stay callable: the beta-track module's older names.
  */
 export const HINT_RENAMES: Readonly<Record<string, string>> = {
   ps_compose: 'make_graphic',
   gimp_compose: 'make_graphic',
   ps_make_video: 'make_video',
-  gimp_mark_up: 'mark_up',
 };
 
 /**

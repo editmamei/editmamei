@@ -55,7 +55,6 @@ export const FOCUSED_GIMP = [
   'gimp_layer_mask',
   'gimp_plan_edit',
   'gimp_my_mindset',
-  'gimp_mark_up',
   'gimp_crop_document',
   'gimp_transform_canvas',
   // editor-neutral: these register without Photoshop

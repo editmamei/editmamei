@@ -134,12 +134,11 @@ describe('READ_ONLY_TOOLS / KEPT_WORK_TOOLS', () => {
     }
   });
 
-  it('has exactly 42 entries', () => {
+  it('has exactly 41 entries', () => {
     // A size pin is deliberately brittle: it forces anyone adding an entry to
-    // state why that tool does not count as an edit. gimp_mark_up only shows the
-    // photo in a panel; its render goes through gimp_get_preview. list_folder lists a folder's
+    // state why that tool does not count as an edit. list_folder lists a folder's
     // names and touches no document.
-    expect([...READ_ONLY_TOOLS].filter((t) => !VERBS.has(t)).length).toBe(42);
+    expect([...READ_ONLY_TOOLS].filter((t) => !VERBS.has(t)).length).toBe(41);
   });
 
   it('counts every Engine 2 verb as a wrapper: its inner tool calls are what count', () => {
@@ -308,7 +307,6 @@ describe('classification mirror', () => {
       'gimp_get_selection_preview',
       'gimp_inspect',
       'gimp_look',
-      'gimp_mark_up',
       'gimp_my_mindset',
       'gimp_overview',
       'gimp_ping',

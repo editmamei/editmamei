@@ -179,6 +179,8 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   const verbs = new Map<string, VerbSpec>();
   /** The registered tool spec of each verb, kept to update its op list in place. */
   const specs = new Map<string, ToolSpec>();
+  /** A host-only verb's `_meta` from its first provider (an MCP Apps panel's address). */
+  const hostMeta = new Map<string, Record<string, unknown>>();
   /** Host ops (no editor) modules supplied, by verb then op. */
   const hostOps = new Map<string, Record<string, OpImpl>>();
   /** Providers for engine verbs not registered yet (their tools load later): tried on refresh. */
@@ -233,6 +235,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         ...(verb.destructive ? { destructiveHint: true } : {}),
       },
       _meta: {
+        ...(hostMeta.get(verb.name) ?? {}),
         'editmamei/family': verb.family,
         'editmamei/family_title': FAMILIES[verb.family].title,
       },
@@ -530,6 +533,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         hostOps.set(p.verb, ops);
       }
     }
+    if (isNew && p.meta) hostMeta.set(verb.name, p.meta);
     if (isNew) define(verb, hostVerbHandler(verb));
     else refreshOps(verb.name);
     return true;
