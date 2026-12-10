@@ -36,7 +36,7 @@ export const ALIGNMENTS = ['left', 'center', 'right', 'justify'] as const;
 
 export const text = defineVerb({
   name: 'text',
-  family: 'text',
+  family: 'design',
   title: 'Text',
   what: 'Add a live text layer, or change one: its words, font, size, color and alignment in one call. The text stays editable in the editor.',
   when: 'size_px is the type size in document pixels, the same in every editor. at is where the top-left corner of the text layer goes; set keeps that corner where it is. inspect what=fonts lists the installed fonts.',
@@ -129,7 +129,7 @@ export const text = defineVerb({
 
 export const shape = defineVerb({
   name: 'shape',
-  family: 'text',
+  family: 'design',
   title: 'Shapes',
   what: 'Draw a vector shape layer: a rectangle (optionally with rounded corners), an ellipse, or a straight line. It stays sharp and editable in Photoshop.',
   when: 'Coordinates are document pixels. Check the result with preview.',
@@ -234,7 +234,7 @@ export const PAINT_TOOLS = [
 
 export const path = defineVerb({
   name: 'path',
-  family: 'text',
+  family: 'design',
   title: 'Paths',
   what: 'Make and use vector paths: from points you give or from the selection, back into a selection, stroked with a brush, or filled.',
   when: 'stroke and fill paint onto a new layer above layer, so nothing is baked into the photo; the result names it. They work inside the current selection. Leave out path to use the unsaved work path.',
@@ -400,7 +400,7 @@ export const path = defineVerb({
 
 export const guides = defineVerb({
   name: 'guides',
-  family: 'text',
+  family: 'design',
   title: 'Guides',
   what: 'Add or clear guides: layout marks for a person who opens the document in Photoshop.',
   when: 'Guides never show in preview or in an export, so they don’t help you check a layout; use them when the person wants marks to work against.',
@@ -495,7 +495,7 @@ const PAINT_COMMON = [
 
 export const paint = defineVerb({
   name: 'paint',
-  family: 'text',
+  family: 'design',
   title: 'Brush strokes',
   what: 'Paint one brush stroke along points with a Photoshop brush tool.',
   when: 'It works on a copy of layer unless in_place is true, and the result names the layer it painted. It works inside the current selection. Many points make a smooth curve; jitter_px makes a clean line look hand-drawn.',

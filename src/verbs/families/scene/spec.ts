@@ -1,5 +1,5 @@
 /**
- * The scene family (v2 design, section 4, "Scene"): measure the photo, relight it, replace its
+ * The scene verbs (Editing family): measure the photo, relight it, replace its
  * sky. Each verb is written by hand in the new form (define.ts); the contract test runs every
  * example through every editor that binds it.
  */
@@ -37,7 +37,7 @@ const LIGHT = {
 
 export const readScene = defineVerb({
   name: 'read_scene',
-  family: 'scene',
+  family: 'editing',
   title: 'Read the scene',
   what: 'Measure the photo: the boxes of its objects and faces, where the horizon is, and how its tones split into shadows, midtones and highlights.',
   when: 'Use it before an edit that depends on where things are or how dark the photo is. Read-only; computed on this computer, in document pixels. The horizon is found only where sky meets ground in a clear step in brightness; otherwise the result says why it is missing. For boxes alone, find_objects is quicker.',
@@ -83,7 +83,7 @@ const LIGHTING = ['lights', 'original_light_pct'] as const;
 
 export const relight = defineVerb({
   name: 'relight',
-  family: 'scene',
+  family: 'editing',
   title: 'Relight',
   what: 'Add one to three lights to a photo with Photoshop’s Relight: a warm key from the left, a rim light behind the subject, a colored gel.',
   when: 'Use it only when the person asks for Relight by name, or said yes after you offered it; for "golden hour" or "more dramatic light", edit with add_adjustment first. op=preview is free. op=render renders in Adobe’s cloud, spends 30 Adobe Firefly credits and asks the person first: never render again to explore, preview instead. A render lights the whole layer, so it is refused while something is selected. Needs Photoshop 28 or later, signed in and online. It adds light; it can’t remove a shadow.',
@@ -153,7 +153,7 @@ export const relight = defineVerb({
 
 export const replaceSky = defineVerb({
   name: 'replace_sky',
-  family: 'scene',
+  family: 'editing',
   title: 'Replace the sky',
   what: 'Replace the sky with Photoshop’s Sky Replacement: a built-in sky by name, or any image file. The foreground is relit to match, and everything lands in an editable group above the photo.',
   when: 'It finds the sky itself and works on the whole image, so op=replace is refused while something is selected. If the result looks pasted on, raise harmonize_pct and foreground_light_pct. It fails on a photo with no sky it can find (indoors, closed scenes); if it fails on a clear sky, restart Photoshop, whose sky model can stop partway through a session.',

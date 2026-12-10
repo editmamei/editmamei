@@ -22,9 +22,9 @@ import { guidePointer } from './guide-text.js';
 import type { EditorId, FamilyId, FamilyInfo, OpSpec, VerbGuide, VerbSpec } from './types.js';
 
 /**
- * Each tool sits in the family of what it works on, the way an editor's menus split, and a family
- * holds everything on its subject, its main tool included. Help holds only what the server needs
- * to work (status, the tool guide, problem reports), never an edit.
+ * A few broad families, split by the kind of work: working with a photo, editing it, design,
+ * video and sound. A family holds everything on its subject, its main tool included. Help holds
+ * only what the server needs to work (status, the tool guide, problem reports), never an edit.
  */
 export const FAMILIES: Record<FamilyId, FamilyInfo> = {
   help: {
@@ -32,65 +32,34 @@ export const FAMILIES: Record<FamilyId, FamilyInfo> = {
     title: 'Help',
     purpose: 'Status, how to call a tool, and reporting a problem: what the server needs to work.',
   },
-  document: {
-    id: 'document',
-    title: 'Photo and canvas',
+  photos: {
+    id: 'photos',
+    title: 'Photos',
     purpose:
-      'Open, close, export; new canvas, crop, resize, canvas size, rotate or flip, color mode; undo and checkpoints.',
+      'Open, view, size and save a photo: open, close, export, folders, undo and checkpoints; new canvas, crop, resize, canvas size, rotate or flip, color mode; inspect, preview, histograms, before/after, mark a spot.',
   },
-  look: {
-    id: 'look',
-    title: 'Look and check',
+  editing: {
+    id: 'editing',
+    title: 'Editing',
     purpose:
-      'Inspect documents and layers, preview, histograms, before/after, see the selection, mark a spot.',
+      'Change what is in the photo: selections, layers and masks, adjustments and raw development, filters and effects, retouching and objects, relighting and sky replacement.',
   },
-  selection: {
-    id: 'selection',
-    title: 'Selection',
+  design: {
+    id: 'design',
+    title: 'Design',
     purpose:
-      'Select by shape, color, subject or sky; grow, shrink, feather, smooth; saved selections.',
+      'Text, shapes, paths, guides, brush strokes and fills; graphics and social formats built from photos.',
   },
-  layers: {
-    id: 'layers',
-    title: 'Layers and masks',
-    purpose:
-      'Create, arrange and merge layers; masks, styles, smart objects; move, scale or warp; place images; channel blends.',
-  },
-  adjust: {
-    id: 'adjust',
-    title: 'Tone and color',
-    purpose: 'Adjustment layers, Camera Raw and raw development, matching a layer to its scene.',
-  },
-  effects: {
-    id: 'effects',
-    title: 'Filters and effects',
-    purpose:
-      'Blur, sharpen, noise, grain, stylize and other filters; live filter stacks; baking them in.',
-  },
-  retouch: {
-    id: 'retouch',
-    title: 'Retouch and objects',
-    purpose: 'Heal, clone and remove; recolor objects; find objects.',
-  },
-  text: {
-    id: 'text',
-    title: 'Text and drawing',
-    purpose: 'Text, shapes, paths, guides, brush strokes and fills.',
-  },
-  scene: {
-    id: 'scene',
-    title: 'Scene understanding',
-    purpose: 'Read the scene, find landmarks, place things in it, relight, replace the sky.',
+  video: {
+    id: 'video',
+    title: 'Video and sound',
+    purpose: 'Videos and soundtracks made from photos.',
   },
   mindsets: {
     id: 'mindsets',
-    title: 'Mindsets',
-    purpose: 'Plan and review an edit the way a chosen kind of editor would.',
-  },
-  recipes: {
-    id: 'recipes',
-    title: 'Recipes',
-    purpose: 'Saved looks, social formats, product shots and listing checks.',
+    title: 'Mindsets and looks',
+    purpose:
+      'Plan and review an edit the way a chosen kind of editor would; edit a set of photos alike; saved looks.',
   },
   automation: {
     id: 'automation',
@@ -176,7 +145,7 @@ const CORE: VerbSpec[] = [
   },
   {
     name: 'warp_layer',
-    family: 'layers',
+    family: 'editing',
     title: 'Warp a layer',
     description: 'Needs Editmamei Pro. ' + WARP_LAYER_DESCRIPTION + guidePointer('warp_layer'),
     guide: {},
@@ -223,17 +192,17 @@ export interface GeneratedVerb {
 }
 
 const GENERATED_ALL: GeneratedVerb[] = [
-  // Photo and canvas
+  // Photos: open, size and save
   {
     name: 'new_canvas',
-    family: 'document',
+    family: 'photos',
     title: 'New canvas',
     from: { gimp: 'gimp_create_document', photoshop: 'ps_create_document' },
     activity: 'mutate',
   },
   {
     name: 'crop',
-    family: 'document',
+    family: 'photos',
     title: 'Crop',
     from: { gimp: 'gimp_crop_document', photoshop: 'ps_crop_document' },
     activity: 'mutate',
@@ -241,7 +210,7 @@ const GENERATED_ALL: GeneratedVerb[] = [
   },
   {
     name: 'resize',
-    family: 'document',
+    family: 'photos',
     title: 'Resize',
     from: { gimp: 'gimp_resize_image', photoshop: 'ps_resize_image' },
     activity: 'mutate',
@@ -249,7 +218,7 @@ const GENERATED_ALL: GeneratedVerb[] = [
   },
   {
     name: 'canvas_size',
-    family: 'document',
+    family: 'photos',
     title: 'Canvas size',
     from: { gimp: 'gimp_canvas' },
     activity: 'mutate',
@@ -257,7 +226,7 @@ const GENERATED_ALL: GeneratedVerb[] = [
   },
   {
     name: 'transform_image',
-    family: 'document',
+    family: 'photos',
     title: 'Rotate or flip the image',
     from: { gimp: 'gimp_transform_canvas', photoshop: 'ps_transform_canvas' },
     activity: 'mutate',
@@ -265,22 +234,22 @@ const GENERATED_ALL: GeneratedVerb[] = [
   },
   {
     name: 'convert_mode',
-    family: 'document',
+    family: 'photos',
     title: 'Color mode and profile',
     from: { gimp: 'gimp_convert_image_mode', photoshop: 'ps_convert_image_mode' },
     activity: 'mutate',
   },
-  // Look and check
+  // Photos: view and measure (selection_preview sits in Editing, by select)
   {
     name: 'get_histogram',
-    family: 'look',
+    family: 'photos',
     title: 'Histogram',
     from: { gimp: 'gimp_get_histogram', photoshop: 'ps_get_histogram' },
     activity: 'read',
   },
   {
     name: 'compare',
-    family: 'look',
+    family: 'photos',
     title: 'Compare',
     from: { gimp: 'gimp_compare', photoshop: 'ps_compare_regions' },
     alsoReplaces: ['ps_get_layer_bounds_diff'],
@@ -288,15 +257,15 @@ const GENERATED_ALL: GeneratedVerb[] = [
   },
   {
     name: 'selection_preview',
-    family: 'look',
+    family: 'editing',
     title: 'See the selection',
     from: { gimp: 'gimp_get_selection_preview', photoshop: 'ps_get_selection_preview' },
     activity: 'read',
   },
-  // Filters and effects, fills, tone and color
+  // Editing: filters, effects and tone; Design: fills
   {
     name: 'add_effect',
-    family: 'effects',
+    family: 'editing',
     title: 'Add an effect',
     from: { gimp: 'gimp_add_effect', photoshop: 'ps_filter' },
     opFields: { gimp: 'type', photoshop: 'kind' },
@@ -305,21 +274,21 @@ const GENERATED_ALL: GeneratedVerb[] = [
   },
   {
     name: 'manage_filters',
-    family: 'effects',
+    family: 'editing',
     title: 'Live filters',
     from: { gimp: 'gimp_filter' },
     activity: 'mutate',
   },
   {
     name: 'bake',
-    family: 'effects',
+    family: 'editing',
     title: 'Bake',
     from: { gimp: 'gimp_bake', photoshop: 'ps_bake_layer' },
     activity: 'mutate',
   },
   {
     name: 'fill',
-    family: 'text',
+    family: 'design',
     title: 'Fill',
     // A new fill layer in both: Photoshop's ps_fill_layer paints the active layer's pixels instead,
     // a different meaning, so it stays a tool of its own.
@@ -330,7 +299,7 @@ const GENERATED_ALL: GeneratedVerb[] = [
   },
   {
     name: 'match_layer',
-    family: 'adjust',
+    family: 'editing',
     title: 'Match colors',
     from: { gimp: 'gimp_match_layer' },
     activity: 'mutate',
@@ -338,31 +307,31 @@ const GENERATED_ALL: GeneratedVerb[] = [
   },
   {
     name: 'develop',
-    family: 'adjust',
+    family: 'editing',
     title: 'Develop raw',
     from: { photoshop: 'ps_develop_raw' },
     alsoReplaces: ['ps_apply_camera_raw'],
     activity: 'mutate',
     consistency: 'intent',
   },
-  // Layers and masks
+  // Editing: layers and masks
   {
     name: 'layer_style',
-    family: 'layers',
+    family: 'editing',
     title: 'Layer style',
     from: { photoshop: 'ps_add_layer_style' },
     activity: 'mutate',
   },
   {
     name: 'smart_object',
-    family: 'layers',
+    family: 'editing',
     title: 'Smart object',
     from: { photoshop: 'ps_convert_to_smart_object' },
     activity: 'mutate',
   },
   {
     name: 'transform_layer',
-    family: 'layers',
+    family: 'editing',
     title: 'Move, scale or rotate a layer',
     from: { gimp: 'gimp_transform_layer', photoshop: 'ps_transform_layer' },
     activity: 'mutate',
@@ -370,14 +339,14 @@ const GENERATED_ALL: GeneratedVerb[] = [
   },
   {
     name: 'place_image',
-    family: 'layers',
+    family: 'editing',
     title: 'Place an image',
     from: { gimp: 'gimp_place_image', photoshop: 'ps_place_image' },
     activity: 'mutate',
   },
   {
     name: 'apply_image',
-    family: 'layers',
+    family: 'editing',
     title: 'Apply image',
     from: { photoshop: 'ps_apply_image' },
     alsoReplaces: ['ps_calculations'],
@@ -386,7 +355,7 @@ const GENERATED_ALL: GeneratedVerb[] = [
   // Selection
   {
     name: 'modify_selection',
-    family: 'selection',
+    family: 'editing',
     title: 'Modify the selection',
     from: { gimp: 'gimp_modify_selection', photoshop: 'ps_modify_selection' },
     activity: 'mutate',
@@ -395,7 +364,7 @@ const GENERATED_ALL: GeneratedVerb[] = [
   // Retouch
   {
     name: 'edit_object',
-    family: 'retouch',
+    family: 'editing',
     title: 'Remove, isolate or spotlight an object',
     from: { photoshop: 'ps_edit_object' },
     activity: 'mutate',
@@ -403,7 +372,7 @@ const GENERATED_ALL: GeneratedVerb[] = [
   },
   {
     name: 'retouch',
-    family: 'retouch',
+    family: 'editing',
     title: 'Retouch',
     from: { gimp: 'gimp_retouch', photoshop: 'ps_retouch' },
     alsoReplaces: ['ps_portrait_touchup'],
@@ -412,73 +381,73 @@ const GENERATED_ALL: GeneratedVerb[] = [
   },
   {
     name: 'find_objects',
-    family: 'retouch',
+    family: 'editing',
     title: 'Find objects',
     from: { photoshop: 'ps_detect' },
     activity: 'read',
   },
-  // Text and drawing
+  // Design: text and drawing
   {
     name: 'text',
-    family: 'text',
+    family: 'design',
     title: 'Text',
     from: { gimp: 'gimp_text', photoshop: 'ps_text' },
     activity: 'mutate',
   },
   {
     name: 'shape',
-    family: 'text',
+    family: 'design',
     title: 'Shapes',
     from: { photoshop: 'ps_shape' },
     activity: 'mutate',
   },
   {
     name: 'path',
-    family: 'text',
+    family: 'design',
     title: 'Paths',
     from: { photoshop: 'ps_path' },
     activity: 'mutate',
   },
   {
     name: 'guides',
-    family: 'text',
+    family: 'design',
     title: 'Guides',
     from: { photoshop: 'ps_guides' },
     activity: 'mutate',
   },
   {
     name: 'text_on_object',
-    family: 'text',
+    family: 'design',
     title: 'Text on an object',
     from: { photoshop: 'ps_add_text_to_object' },
     activity: 'mutate',
   },
   {
     name: 'paint',
-    family: 'text',
+    family: 'design',
     title: 'Brush strokes',
     from: { photoshop: 'ps_apply_brush_stroke' },
     alsoReplaces: ['ps_stroke_face_contour'],
     activity: 'mutate',
   },
-  // Scene understanding
+  // Editing: the scene, relighting and the sky
   {
     name: 'read_scene',
-    family: 'scene',
+    family: 'editing',
     title: 'Read the scene',
     from: { photoshop: 'ps_read_scene' },
     activity: 'read',
   },
   {
     name: 'relight',
-    family: 'scene',
+    family: 'editing',
     title: 'Relight',
     from: { photoshop: 'ps_relight' },
     activity: 'mutate',
   },
   {
     name: 'replace_sky',
-    family: 'scene',
+    family: 'editing',
     title: 'Replace the sky',
     from: { photoshop: 'ps_replace_sky' },
     activity: 'mutate',
@@ -545,19 +514,19 @@ export const HOST_ONLY: { name: string; family: FamilyId; title: string }[] = [
   { name: 'check_job', family: 'hosting', title: 'Check a background job' },
   { name: 'find_mindset', family: 'mindsets', title: 'Find a mindset' },
   { name: 'review_edit', family: 'mindsets', title: 'Review an edit' },
-  { name: 'mark_up', family: 'look', title: 'Mark up a photo' },
-  { name: 'apply_look', family: 'recipes', title: 'Apply a look' },
-  { name: 'my_looks', family: 'recipes', title: 'Your looks' },
+  { name: 'mark_up', family: 'photos', title: 'Mark up a photo' },
+  { name: 'apply_look', family: 'mindsets', title: 'Apply a look' },
+  { name: 'my_looks', family: 'mindsets', title: 'Your looks' },
   {
     name: 'make',
-    family: 'recipes',
+    family: 'design',
     title: 'Make a format (meme, story, grid, carousel, sticker)',
   },
-  { name: 'crop_for_platform', family: 'recipes', title: 'Crop for a platform' },
-  { name: 'product_shot', family: 'recipes', title: 'Product shot' },
-  { name: 'check_listing', family: 'recipes', title: 'Check a listing photo' },
-  { name: 'remove_object', family: 'retouch', title: 'Remove an object' },
-  { name: 'recolor', family: 'retouch', title: 'Recolor an object' },
+  { name: 'crop_for_platform', family: 'design', title: 'Crop for a platform' },
+  { name: 'product_shot', family: 'design', title: 'Product shot' },
+  { name: 'check_listing', family: 'design', title: 'Check a listing photo' },
+  { name: 'remove_object', family: 'editing', title: 'Remove an object' },
+  { name: 'recolor', family: 'editing', title: 'Recolor an object' },
 ];
 
 /** Every hand-written verb: the new-form families, then the rest not yet moved to one. */

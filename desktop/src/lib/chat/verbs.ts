@@ -30,7 +30,7 @@ export const VERB_FOCUS = {
   ],
   /** Editmamei AI is offered these on top: its plans call for them (selections, the sky, raw, retouching). */
   editmameiAiExtra: ['modify_selection', 'replace_sky', 'develop', 'retouch'],
-  /** Editor-neutral tools that carry no family: layouts, video, sound, folder listing. */
+  /** Editor-neutral tools served under their own names: layouts, video, sound, folder listing. */
   neutral: ['make_graphic', 'make_video', 'make_sound', 'list_folder'],
 } as const;
 

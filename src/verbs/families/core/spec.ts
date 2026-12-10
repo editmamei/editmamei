@@ -118,7 +118,7 @@ export const toolGuide = defineVerb({
 
 export const openPhoto = defineVerb({
   name: 'open_photo',
-  family: 'document',
+  family: 'photos',
   title: 'Open a photo',
   what: 'Open an image file from this computer in an editor and get its document id (like "ps:1234"), which every other verb takes.',
   when: 'Use it before editing a photo the user names by path. Pass editor to choose one; otherwise your default editor, then the best one connected. In Photoshop, a file that is already open returns its existing document.',
@@ -165,7 +165,7 @@ export const openPhoto = defineVerb({
 
 export const closePhoto = defineVerb({
   name: 'close_photo',
-  family: 'document',
+  family: 'photos',
   title: 'Close a photo',
   what: 'Close a document. Unsaved changes are discarded.',
   when: 'Use export_photo first to keep the result.',
@@ -201,7 +201,7 @@ export const closePhoto = defineVerb({
 
 export const inspect = defineVerb({
   name: 'inspect',
-  family: 'look',
+  family: 'photos',
   title: 'Inspect',
   what: 'Read the state of a document, or the list of open documents, without changing anything.',
   when: 'Use it to find document ids, layer names and the selection before acting on them.',
@@ -373,7 +373,7 @@ const ANNOTATION = {
 
 export const preview = defineVerb({
   name: 'preview',
-  family: 'look',
+  family: 'photos',
   title: 'Preview',
   what: 'See the document as it looks now: a JPEG of the whole image, or of one region of it.',
   when: 'Use it after each edit to check the result by eye. Read-only.',
@@ -423,7 +423,7 @@ const SHAPE = ['combine', 'feather_px', 'invert'] as const;
 export const select = defineVerb({
   name: 'select',
   guide: {},
-  family: 'selection',
+  family: 'editing',
   title: 'Select',
   what: 'Make a selection. Every later adjustment, mask and effect is confined to it, in every editor, until it changes.',
   when: 'Select first, then add_adjustment or layer_mask op=create. Photoshop\u2019s own AI does subject, sky, object and named_object. For a thing (trees, a building, a car), mode=object with a region boxing it beats a color_range, which leaks into reflections and matching colors. Water, ground or haze is a zone: a feathered rectangle or polygon fits it better.',
@@ -819,7 +819,7 @@ function prepareAdjustment(op: string, a: Record<string, unknown>): Record<strin
 export const addAdjustment = defineVerb({
   name: 'add_adjustment',
   guide: {},
-  family: 'adjust',
+  family: 'editing',
   title: 'Add an adjustment',
   what: 'Add one editable tonal or color adjustment, confined to the selection if there is one, or re-tune one added earlier (edit). Photoshop: an adjustment layer above layer; GIMP: a live filter on layer; both stay editable in their own files.',
   when: 'One type per call. Use select first to confine a new one. White balance, haze or a color cast over the whole photo: develop op=adjust_layer sets Camera Raw’s sliders in one editable call (Photoshop), instead of a stack of these.',
@@ -1240,7 +1240,7 @@ export const addAdjustment = defineVerb({
 
 export const layer = defineVerb({
   name: 'layer',
-  family: 'layers',
+  family: 'editing',
   title: 'Layers',
   what: 'Create, change, order, merge and group layers.',
   when: 'Each op names its layer; the default is the selected layer.',
@@ -1468,7 +1468,7 @@ function prepareMask(op: string, a: Record<string, unknown>): Record<string, unk
 
 export const layerMask = defineVerb({
   name: 'layer_mask',
-  family: 'layers',
+  family: 'editing',
   title: 'Layer masks',
   what: 'A mask hides part of a layer without erasing it: white shows, black hides.',
   when: 'For a masked adjustment, add_adjustment with a selection is enough; use this to mask any layer, or to change a mask later.',
@@ -1602,7 +1602,7 @@ export const layerMask = defineVerb({
 
 export const exportPhoto = defineVerb({
   name: 'export_photo',
-  family: 'document',
+  family: 'photos',
   title: 'Export or save',
   what: 'Write the document to a file. The open document is not changed. The format comes from the extension of file_path: Photoshop writes .jpg, .png, .pdf and .psd; GIMP .jpg, .png, .webp, .tif, .pdf, .psd and its own .xcf; PhotoCraft .jpg, .png, .webp, .tif and .psd, inside its output folder.',
   when: 'GIMP keeps its filters editable only in .xcf; every other format bakes them into the pixels.',
@@ -1712,7 +1712,7 @@ export const exportPhoto = defineVerb({
 
 export const history = defineVerb({
   name: 'history',
-  family: 'document',
+  family: 'photos',
   title: 'History',
   what: 'Step back through your own verb calls, or keep a restore point.',
   when: 'undo counts whole verb calls, so one step undoes one call however many states it made. GIMP has no undo here: take a checkpoint before a risky step.',

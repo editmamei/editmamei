@@ -32,7 +32,7 @@ const STYLE_SETTINGS = Object.keys(STYLE_FIELDS);
 
 export const layerStyle = defineVerb({
   name: 'layer_style',
-  family: 'layers',
+  family: 'editing',
   title: 'Layer styles',
   what: 'Add, change or remove layer styles: drop and inner shadows, outer and inner glows, a stroke and a color overlay. Styles stay editable, and every other style on the layer is kept.',
   when: 'For depth on text and cut-outs, a border, or a flat color. A layer has one of each style: add on a style it already has replaces that one.',
@@ -146,7 +146,7 @@ export const layerStyle = defineVerb({
 
 export const smartObject = defineVerb({
   name: 'smart_object',
-  family: 'layers',
+  family: 'editing',
   title: 'Smart objects',
   what: 'Wrap a layer in a smart object, so filters added to it later stay editable and scaling it never loses detail.',
   when: 'Before a filter that should stay editable, or before scaling a layer down and back up.',
@@ -183,7 +183,7 @@ export const smartObject = defineVerb({
 
 export const transformLayer = defineVerb({
   name: 'transform_layer',
-  family: 'layers',
+  family: 'editing',
   title: 'Move, scale or reshape a layer',
   what: 'Move, scale, fit, rotate, flip, skew or distort one whole layer, in document pixels, percent and degrees. The rest of the document is unchanged.',
   when: 'It changes one layer; the whole image turns or flips with its own verb. anchor names the point that stays put (or, for move, the point that lands on to).',
@@ -361,7 +361,7 @@ export const transformLayer = defineVerb({
 
 export const placeImage = defineVerb({
   name: 'place_image',
-  family: 'layers',
+  family: 'editing',
   title: 'Place an image',
   what: 'Add an image file to the document as a new layer above the selected one: a smart object in Photoshop, so it scales without losing detail.',
   when: 'For a logo, a texture or a second photo. To cut a subject onto a new background, place the photo, select mode=subject, then layer_mask op=create: no exported cutout needed. Use open_photo to edit the file on its own.',
@@ -437,7 +437,7 @@ export const CHANNEL_BLENDS = [
 
 export const applyImage = defineVerb({
   name: 'apply_image',
-  family: 'layers',
+  family: 'editing',
   title: 'Apply image and calculations',
   what: 'Blend one channel of a layer, or of everything visible, into a layer (apply) or with a second channel into a new saved selection (calculations). Photoshop\u2019s Apply Image and Calculations.',
   when: 'For luminosity blends, rejoining a frequency separation, or a mask built from channel math. apply bakes into pixels, so it works on a copy of layer unless in_place is true.',

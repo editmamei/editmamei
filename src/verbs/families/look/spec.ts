@@ -1,5 +1,5 @@
 /**
- * Part of the look family ("Look and check"): reading the image by numbers and seeing the
+ * Part of the Photos family (selection_preview: Editing): reading the image by numbers and seeing the
  * selection. Every verb here is read-only: the selection, the active layer and the
  * history are left exactly as they were.
  */
@@ -10,7 +10,7 @@ import { CHANNELS } from './stats.js';
 
 export const getHistogram = defineVerb({
   name: 'get_histogram',
-  family: 'look',
+  family: 'photos',
   title: 'Histogram',
   what: 'Measure the tones of the image as it looks now, every visible layer counted: for each channel its mean, spread, median, percentiles, the share clipped at 0 and at 255, and the 256-value histogram.',
   when: 'Use it to check clipping and exposure by numbers before and after an edit. Read-only, and the selection does not limit it. The result names the weights the editor uses for luminance; Photoshop and GIMP use different ones.',
@@ -54,7 +54,7 @@ export const getHistogram = defineVerb({
 
 export const compare = defineVerb({
   name: 'compare',
-  family: 'look',
+  family: 'photos',
   title: 'Compare',
   what: 'Measure parts of the image against each other by numbers, on the image as it looks now.',
   when: 'Read-only: the selection and the active layer stay as they were. Use it when judging by eye is not enough: do two areas match in tone or color, what did the live filters change, did a layer land where it should.',
@@ -143,7 +143,7 @@ export const compare = defineVerb({
 
 export const selectionPreview = defineVerb({
   name: 'selection_preview',
-  family: 'look',
+  family: 'editing',
   title: 'See the selection',
   what: 'See the current selection as an image.',
   when: 'Use it to check a selection before you edit through it. Read-only.',

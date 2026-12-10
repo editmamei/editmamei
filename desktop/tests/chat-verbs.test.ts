@@ -52,34 +52,34 @@ const legacy = (name: string, props: string[] = []): ToolInfo =>
 
 const VERBS: ToolInfo[] = [
   verb('status', 'help', [], { readOnlyHint: true }),
-  verb('open_photo', 'document', ['file_path', 'bit_depth', 'editor', 'editor_options']),
-  verb('inspect', 'look', ['what', 'document'], { readOnlyHint: true }),
-  verb('preview', 'look', ['max_px', 'document'], { readOnlyHint: true }),
-  verb('select', 'selection', ['mode', 'region', 'document']),
-  verb('add_adjustment', 'adjust', ['type', 'cl_lut_name', 'document']),
-  verb('layer', 'layers', ['op', 'document']),
-  verb('layer_mask', 'layers', ['op', 'source', 'document']),
-  verb('export_photo', 'document', ['file_path', 'overwrite', 'document'], {}),
-  verb('history', 'document', ['op', 'steps', 'document']),
+  verb('open_photo', 'photos', ['file_path', 'bit_depth', 'editor', 'editor_options']),
+  verb('inspect', 'photos', ['what', 'document'], { readOnlyHint: true }),
+  verb('preview', 'photos', ['max_px', 'document'], { readOnlyHint: true }),
+  verb('select', 'editing', ['mode', 'region', 'document']),
+  verb('add_adjustment', 'editing', ['type', 'cl_lut_name', 'document']),
+  verb('layer', 'editing', ['op', 'document']),
+  verb('layer_mask', 'editing', ['op', 'source', 'document']),
+  verb('export_photo', 'photos', ['file_path', 'overwrite', 'document'], {}),
+  verb('history', 'photos', ['op', 'steps', 'document']),
   verb('run_steps', 'automation', ['steps']),
   verb('actions', 'automation', ['op']),
   verb('batch', 'automation', ['recipe']),
-  verb('close_photo', 'document', ['save', 'document'], { destructiveHint: true }),
-  verb('crop', 'document', ['left'], { destructiveHint: true }),
-  verb('transform_image', 'document', ['op'], { destructiveHint: true }),
-  verb('new_canvas', 'document', ['width']),
-  verb('get_histogram', 'look', [], { readOnlyHint: true }),
-  verb('mark_up', 'look', ['document', 'regions'], { readOnlyHint: true }),
-  verb('add_effect', 'effects', ['type', 'map_path']),
-  verb('place_image', 'layers', ['file_path', 'x', 'document']),
-  verb('develop', 'adjust', ['file_path', 'preset'], { destructiveHint: true }),
-  verb('replace_sky', 'scene', ['sky_file']),
-  verb('retouch', 'retouch', ['op', 'offset_px'], { destructiveHint: true }),
-  verb('modify_selection', 'selection', ['op'], { destructiveHint: true }),
-  verb('text', 'text', ['text']),
+  verb('close_photo', 'photos', ['save', 'document'], { destructiveHint: true }),
+  verb('crop', 'photos', ['left'], { destructiveHint: true }),
+  verb('transform_image', 'photos', ['op'], { destructiveHint: true }),
+  verb('new_canvas', 'photos', ['width']),
+  verb('get_histogram', 'photos', [], { readOnlyHint: true }),
+  verb('mark_up', 'photos', ['document', 'regions'], { readOnlyHint: true }),
+  verb('add_effect', 'editing', ['type', 'map_path']),
+  verb('place_image', 'editing', ['file_path', 'x', 'document']),
+  verb('develop', 'editing', ['file_path', 'preset'], { destructiveHint: true }),
+  verb('replace_sky', 'editing', ['sky_file']),
+  verb('retouch', 'editing', ['op', 'offset_px'], { destructiveHint: true }),
+  verb('modify_selection', 'editing', ['op'], { destructiveHint: true }),
+  verb('text', 'design', ['text']),
   verb('plan_edit', 'mindsets', ['op', 'document']),
   verb('my_mindset', 'mindsets', ['op']),
-  verb('apply_look', 'recipes', ['look']),
+  verb('apply_look', 'mindsets', ['look']),
   legacy('make_graphic', ['html']),
   legacy('list_folder', ['path']),
   legacy('ps_fill_layer'),
@@ -173,8 +173,8 @@ describe('what the chat never offers or runs', () => {
       expect(isChatDenied(n), n).toBe(true);
     }
     expect(isChatDenied('list_folder')).toBe(false);
-    // Recipes are in the engine's automation group.
-    expect(isChatDenied('apply_look')).toBe(true);
+    // Recipe verbs are in the engine's automation group, whatever their family.
+    for (const n of ['apply_look', 'make', 'product_shot']) expect(isChatDenied(n), n).toBe(true);
   });
 
   it("keeps them out of both lists, and out of the approval policy's reach in every mode", () => {

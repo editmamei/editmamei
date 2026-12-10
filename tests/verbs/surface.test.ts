@@ -65,23 +65,47 @@ describe('catalog', () => {
     ]);
     for (const name of ESCAPE_HATCHES) expect(FAMILIES[TOOL_FAMILIES[name]], name).toBeDefined();
     // A family holds its subject's main tool, not only the tools around it.
-    const familyOf = new Map(
-      [...CORE_VERBS, ...GENERATED, ...HOST_ONLY].map((v) => [v.name, v.family] as const)
-    );
+    const familyOf = new Map<string, string>([
+      ...[...CORE_VERBS, ...GENERATED, ...HOST_ONLY].map((v) => [v.name, v.family] as const),
+      ...Object.entries(TOOL_FAMILIES),
+    ]);
     for (const [name, family] of [
-      ['open_photo', 'document'],
-      ['export_photo', 'document'],
-      ['inspect', 'look'],
-      ['select', 'selection'],
-      ['layer', 'layers'],
-      ['layer_mask', 'layers'],
-      ['add_adjustment', 'adjust'],
-      ['add_effect', 'effects'],
-      ['retouch', 'retouch'],
-      ['text', 'text'],
+      ['open_photo', 'photos'],
+      ['export_photo', 'photos'],
+      ['inspect', 'photos'],
+      ['preview', 'photos'],
+      ['list_folder', 'photos'],
+      ['select', 'editing'],
+      ['selection_preview', 'editing'],
+      ['layer', 'editing'],
+      ['layer_mask', 'editing'],
+      ['add_adjustment', 'editing'],
+      ['add_effect', 'editing'],
+      ['retouch', 'editing'],
+      ['relight', 'editing'],
+      ['text', 'design'],
+      ['make_graphic', 'design'],
+      ['make', 'design'],
+      ['make_video', 'video'],
+      ['make_sound', 'video'],
+      ['plan_edit', 'mindsets'],
+      ['apply_look', 'mindsets'],
     ] as const) {
       expect(familyOf.get(name), name).toBe(family);
     }
+  });
+
+  it('keeps the families few and broad', () => {
+    expect(Object.keys(FAMILIES)).toEqual([
+      'help',
+      'photos',
+      'editing',
+      'design',
+      'video',
+      'mindsets',
+      'automation',
+      'hosting',
+    ]);
   });
 
   it("lists each core verb's op field in its schema with the same ops", () => {
@@ -170,7 +194,7 @@ const spec = (name: string, inputSchema: ToolSpec['inputSchema'], description = 
 // crop and resize are written in the new form now; their old generated entries stay as fixtures.
 const CROP: GeneratedVerb = {
   name: 'crop',
-  family: 'document',
+  family: 'photos',
   title: 'Crop',
   from: { gimp: 'gimp_crop_document', photoshop: 'ps_crop_document' },
   activity: 'mutate',
@@ -178,7 +202,7 @@ const CROP: GeneratedVerb = {
 };
 const RESIZE: GeneratedVerb = {
   name: 'resize',
-  family: 'document',
+  family: 'photos',
   title: 'Resize',
   from: { gimp: 'gimp_resize_image', photoshop: 'ps_resize_image' },
   activity: 'mutate',
@@ -273,7 +297,7 @@ describe('generated verbs', () => {
     const built = buildGenerated(
       {
         name: 'add_effect',
-        family: 'adjust',
+        family: 'editing',
         title: 'Add an effect',
         from: { gimp: 'gimp_add_effect', photoshop: 'ps_filter' },
         opFields: { gimp: 'type', photoshop: 'kind' },
@@ -538,7 +562,7 @@ describe('verbs module', () => {
     const sel = registered.get('select')!.tool;
     expect(sel.inputSchema.properties).toHaveProperty('document');
     expect((sel as { _meta?: Record<string, unknown> })._meta?.['editmamei/family']).toBe(
-      'selection'
+      'editing'
     );
     const actions = registered.get('actions')!.tool;
     // play needs a document, list doesn't: both fields are offered.
@@ -600,7 +624,7 @@ describe('native ops and editor_options', () => {
   const MODES = ['all', 'none', 'invert', 'rectangle', 'subject'];
   const select: VerbSpec = {
     name: 'select',
-    family: 'selection',
+    family: 'editing',
     title: 'Select',
     description: 'test verb',
     opField: 'mode',

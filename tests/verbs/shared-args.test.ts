@@ -98,7 +98,7 @@ function harness(editor: EditorId, id = '1') {
 const FIXTURES: GeneratedVerb[] = [
   {
     name: 'transform_image',
-    family: 'document',
+    family: 'photos',
     title: 'Rotate or flip the image',
     from: { gimp: 'gimp_transform_canvas', photoshop: 'ps_transform_canvas' },
     activity: 'mutate',
@@ -106,7 +106,7 @@ const FIXTURES: GeneratedVerb[] = [
   },
   {
     name: 'get_histogram',
-    family: 'look',
+    family: 'photos',
     title: 'Histogram',
     from: { gimp: 'gimp_get_histogram', photoshop: 'ps_get_histogram' },
     activity: 'read',
@@ -115,7 +115,7 @@ const FIXTURES: GeneratedVerb[] = [
   // generated verb joins two editors whose op fields have different names.
   {
     name: 'fill',
-    family: 'adjust',
+    family: 'editing',
     title: 'Fill',
     from: { gimp: 'gimp_fill', photoshop: 'ps_add_fill_layer' },
     opFields: { gimp: 'op', photoshop: 'fill_type' },
