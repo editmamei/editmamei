@@ -1,4 +1,4 @@
-import { open, FileHandle } from 'node:fs/promises';
+import { open, type FileHandle } from 'node:fs/promises';
 import { extname } from 'node:path';
 
 /**
@@ -88,6 +88,29 @@ export async function readExif(filePath: string): Promise<ExifReaderResult> {
       return parseStandaloneTiff(head);
     }
     return null;
+  } finally {
+    await fh?.close().catch(() => undefined);
+  }
+}
+
+/**
+ * The ISO of a TIFF-structured camera raw (NEF, CR2, ARW, PEF, DNG and others), read from the
+ * same first 256 KB. Raws in other containers (CR3, RAF, ORF, RW2) and unreadable files give
+ * undefined: it never throws.
+ */
+export async function readRawIso(filePath: string): Promise<number | undefined> {
+  let fh: FileHandle | undefined;
+  try {
+    fh = await open(filePath, 'r');
+    const { bytesRead, buffer } = await fh.read({
+      buffer: Buffer.alloc(READ_BYTES),
+      length: READ_BYTES,
+    });
+    const iso = parseStandaloneTiff(buffer.subarray(0, bytesRead))?.ISO;
+    const n = Array.isArray(iso) ? iso[0] : iso;
+    return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : undefined;
+  } catch {
+    return undefined;
   } finally {
     await fh?.close().catch(() => undefined);
   }

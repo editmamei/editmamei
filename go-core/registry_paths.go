@@ -58,6 +58,12 @@ func buildPaths(name string, params map[string]any) (string, bool, error) {
 		}
 		flat, hasFlat := optNumParam(params, "flatness")
 		return setClippingPath(name, flat, hasFlat), true, nil
+	case "readSelectionOutline":
+		tol := numParam(params, "tolerance", 1.0)
+		if tol < 0.5 || tol > 10 {
+			return "", true, fmt.Errorf("readSelectionOutline: tolerance must be 0.5-10 (got %v)", tol)
+		}
+		return readSelectionOutline(tol), true, nil
 	case "createPathFromPoints":
 		name := strParam(params, "name", "")
 		if name == "" {

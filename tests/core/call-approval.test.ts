@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   approvalChannelFor,
+  delegateApprovalTo,
+  isNestedCall,
   requestApproval,
   runWithCallApproval,
   type ApprovalChannelInput,
@@ -87,6 +89,28 @@ describe('requestApproval', () => {
   it('refuses a tool the client did not call', async () => {
     const { result } = await runWithCallApproval(formChannel, 'ps_sequence', () => ask());
     expect(result).toBe('nested');
+  });
+
+  it('lets the verb the client called hand its one question to the tool its binding runs', async () => {
+    const { result } = await runWithCallApproval(formChannel, 'relight', async () => {
+      delegateApprovalTo('relight', 'ps_relight');
+      return [isNestedCall('ps_relight'), await ask(), await ask()];
+    });
+    expect(result).toEqual([false, 'approved', 'nested']);
+  });
+
+  it('never hands it on for a verb reached inside another call, or to a second tool', async () => {
+    const inSteps = await runWithCallApproval(formChannel, 'run_steps', async () => {
+      delegateApprovalTo('relight', 'ps_relight');
+      return ask();
+    });
+    expect(inSteps.result).toBe('nested');
+    const second = await runWithCallApproval(formChannel, 'relight', async () => {
+      delegateApprovalTo('relight', 'ps_relight');
+      delegateApprovalTo('relight', 'ps_other');
+      return ask('ps_other');
+    });
+    expect(second.result).toBe('nested');
   });
 
   it('does not leak between calls', async () => {

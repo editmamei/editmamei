@@ -57,6 +57,11 @@ export interface ToolDefinition {
    * `automation.allow_adobe_generative_credits` is off.
    */
   spendsAdobeCredits?: boolean;
+  /**
+   * The handler checks `required` itself, after it has normalized the call (a field under
+   * another name, a default op), so the registry's own check would refuse calls it accepts.
+   */
+  checksRequiredArgs?: boolean;
 }
 
 /**
@@ -191,7 +196,9 @@ export class ToolRegistry {
     let error: string | undefined;
     let result: ToolResult | undefined;
     try {
-      const missing = missingRequiredArg(definition.tool.inputSchema, args);
+      const missing = definition.checksRequiredArgs
+        ? undefined
+        : missingRequiredArg(definition.tool.inputSchema, args);
       // Every script the handler runs — however many — is bounded by this
       // call's deadline, computed once here. A nested Kernel.invokeTool call
       // re-enters this same method while still inside the outer context, so

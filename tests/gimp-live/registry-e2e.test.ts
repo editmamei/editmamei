@@ -153,7 +153,7 @@ describe.skipIf(!install)('gimp_* tools through the real server registry', () =>
     expect(expectedGimp.length).toBeGreaterThanOrEqual(24);
     expect(names.filter((n) => n.startsWith('gimp_')).sort()).toEqual(expectedGimp);
     expect(names).toContain('ps_list_capabilities');
-    expect(names).toContain('ps_report_problem');
+    expect(names).toContain('report_problem');
     expect(names).not.toContain('ps_ping');
   });
 

@@ -28,6 +28,7 @@ import { runDeactivate } from './deactivate.js';
 import { runRepair } from './repair.js';
 import { runLicenseStatus } from './license.js';
 import { runReport } from './report.js';
+import { runMigrate } from './migrate.js';
 import { printHelp } from './help.js';
 import { Logger } from '../utils/logger.js';
 
@@ -113,6 +114,14 @@ export async function routeCli(argv: string[], opts: RouteOptions = {}): Promise
           json: argv.slice(1).includes('--json'),
         });
         return { handled: true, exitCode: 0 };
+      case 'migrate': {
+        const m = parseMigrateOpts(argv.slice(1));
+        if (m === null) {
+          err('Usage: editmamei migrate --scan <file or folder> [...] [--json]\n');
+          return { handled: true, exitCode: 1 };
+        }
+        return { handled: true, exitCode: await runMigrate(m) };
+      }
       case 'help':
       case '--help':
       case '-h':
@@ -130,6 +139,21 @@ export async function routeCli(argv: string[], opts: RouteOptions = {}): Promise
     logger.error(`${subcommand} failed: ${msg}`);
     return { handled: true, exitCode: 1 };
   }
+}
+
+/** Parse `migrate` flags; null on an unknown flag or a missing value. */
+function parseMigrateOpts(args: string[]): { json: boolean; scan: string[] } | null {
+  const out = { json: false, scan: [] as string[] };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--json') out.json = true;
+    else if (a === '--scan') {
+      const p = args[++i];
+      if (!p) return null;
+      out.scan.push(p);
+    } else return null;
+  }
+  return out;
 }
 
 /**

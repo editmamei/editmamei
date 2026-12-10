@@ -4,7 +4,7 @@ import type { SnippetClient } from '../api/snippet-client.js';
 import { collectDiagnostics, writeDiagnosticBundle, ISSUES_URL } from '../diagnostics/collect.js';
 
 /**
- * ps_report_problem — collect an anonymized diagnostic bundle and write it
+ * report_problem — collect an anonymized diagnostic bundle and write it
  * to the user's Downloads folder so they can attach it to a bug report.
  *
  * Meta/diagnostic tool: it does NOT touch Photoshop. The factory signature is the
@@ -40,7 +40,7 @@ export function createDiagnosticsTools(
   return [
     {
       tool: {
-        name: 'ps_report_problem',
+        name: 'report_problem',
         description:
           "Collect an ANONYMIZED diagnostic bundle and write it to the user's Downloads folder so they can attach it to a bug report — use when Editmamei misbehaves (won't connect, a tool keeps failing, unexpected results). The bundle holds recent server logs, system info (Editmamei/OS/Photoshop versions), and a content-free summary of recent tool calls (name, success, duration, error class). It contains NO image content, the tool-call summary carries NO tool arguments, and file paths are reduced to basenames; log lines can still quote a layer name or a value from an error message. Does not touch Photoshop; writes one JSON file. After calling, tell the user the file path and that they can attach it to a new issue at " +
           ISSUES_URL +

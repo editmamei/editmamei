@@ -752,5 +752,87 @@
       "maximum": 100,
       "default": 8
     }
+  ],
+  "gegl:invert-gamma": [],
+  "gimp:desaturate": [
+    {
+      "name": "mode",
+      "type": "GimpDesaturateMode",
+      "minimum": null,
+      "maximum": null,
+      "default": "luminance"
+    }
+  ],
+  "gegl:channel-mixer": [
+    {
+      "name": "preserve-luminosity",
+      "type": "gboolean",
+      "minimum": null,
+      "maximum": null,
+      "default": false
+    },
+    {
+      "name": "rr-gain",
+      "type": "gdouble",
+      "minimum": -2,
+      "maximum": 2,
+      "default": 1
+    },
+    {
+      "name": "rg-gain",
+      "type": "gdouble",
+      "minimum": -2,
+      "maximum": 2,
+      "default": 0
+    },
+    {
+      "name": "rb-gain",
+      "type": "gdouble",
+      "minimum": -2,
+      "maximum": 2,
+      "default": 0
+    },
+    {
+      "name": "gr-gain",
+      "type": "gdouble",
+      "minimum": -2,
+      "maximum": 2,
+      "default": 0
+    },
+    {
+      "name": "gg-gain",
+      "type": "gdouble",
+      "minimum": -2,
+      "maximum": 2,
+      "default": 1
+    },
+    {
+      "name": "gb-gain",
+      "type": "gdouble",
+      "minimum": -2,
+      "maximum": 2,
+      "default": 0
+    },
+    {
+      "name": "br-gain",
+      "type": "gdouble",
+      "minimum": -2,
+      "maximum": 2,
+      "default": 0
+    },
+    {
+      "name": "bg-gain",
+      "type": "gdouble",
+      "minimum": -2,
+      "maximum": 2,
+      "default": 0
+    },
+    {
+      "name": "bb-gain",
+      "type": "gdouble",
+      "minimum": -2,
+      "maximum": 2,
+      "default": 1
+    }
   ]
 }

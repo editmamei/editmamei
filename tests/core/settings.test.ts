@@ -11,6 +11,7 @@ import {
   applyDesktopToggles,
   applyEditorEnvOverride,
   featureDetailsEnabled,
+  readDefaultEditor,
   setFeatureDetails,
   isOffline,
   setOffline,
@@ -803,5 +804,27 @@ describe('offline mode', () => {
     expect(raw.telemetry.usage).toBe(false);
     expect(raw.telemetry.diagnostics).toBe(false);
     expect(raw.update_check).toBe(false);
+  });
+});
+
+describe('default_editor', () => {
+  it('is absent by default, kept when valid and dropped when not', async () => {
+    expect(loadSettings({ dir }).settings.default_editor).toBeUndefined();
+    const { settings } = loadSettings({ dir });
+    saveSettings({ ...settings, default_editor: 'photocraft' }, { dir });
+    expect(loadSettings({ dir }).settings.default_editor).toBe('photocraft');
+    await writeFile(settingsPath({ dir }), JSON.stringify({ default_editor: 'lightroom' }));
+    expect(loadSettings({ dir }).settings.default_editor).toBeUndefined();
+  });
+
+  it('readDefaultEditor reads the file live without touching it', async () => {
+    expect(readDefaultEditor({ dir })).toBeUndefined();
+    expect(existsSync(settingsPath({ dir }))).toBe(false);
+    await writeFile(settingsPath({ dir }), JSON.stringify({ default_editor: 'gimp' }));
+    expect(readDefaultEditor({ dir })).toBe('gimp');
+    await writeFile(settingsPath({ dir }), JSON.stringify({ default_editor: 'gimp2' }));
+    expect(readDefaultEditor({ dir })).toBeUndefined();
+    await writeFile(settingsPath({ dir }), '{not json');
+    expect(readDefaultEditor({ dir })).toBeUndefined();
   });
 });

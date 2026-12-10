@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TOOL_TIERS } from '@editmamei/core/tool-tiers.ts';
+import { ALL_VERB_NAMES } from '@editmamei/verbs/catalog.ts';
 import { OVERVIEW_MARKDOWN } from '@editmamei/tools/overview-tools.ts';
 import { GIMP_OVERVIEW_MARKDOWN } from '@editmamei/tools/gimp-core-tools.ts';
 import { HYDRATED_OVERLAY } from '../helpers/overlay-tree.ts';
@@ -34,9 +35,16 @@ function listFilesRecursive(start: string): string[] {
  */
 function containsToolName(content: string, name: string): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Engine 2 verb names are ordinary words that are also today's op and parameter values
+  // (`select`, `layer`, `text`), so a name scan can't tell a verb from a value. While the verbs
+  // are dev-only they are skipped here; at the 2.0 cut they become shipped names and the
+  // per-op enum check in the verb registry takes over.
+  if (VERB_NAMES.has(name)) return false;
   const re = new RegExp(escaped + '(?![A-Za-z0-9_])');
   return re.test(content);
 }
+
+const VERB_NAMES = new Set(ALL_VERB_NAMES);
 
 /**
  * Every leak assertion in this file lives or dies on `containsToolName`, so the
@@ -865,7 +873,7 @@ describe('CE tool surface leak guard', () => {
   // rather than through a ceFactories entry) live in the server source, not
   // as importable ToolDefinition values — `EditmameiServer` builds them
   // inline inside its constructor. ps_ping and ps_list_capabilities are the
-  // two: `toolsInTier('community')` names a third, ps_report_problem, but
+  // two: `toolsInTier('community')` names a third, report_problem, but
   // that one IS wired through `createDiagnosticsTools` in ceFactories, so it
   // needs no special-casing here.
   const serverSrc = readFileSync(join(REPO_ROOT, 'src', 'core', 'server.ts'), 'utf8');

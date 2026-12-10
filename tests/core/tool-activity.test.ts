@@ -18,6 +18,7 @@ describe('core/tool-activity exports', () => {
       'READ_ONLY_TOOLS',
       'RECIPE_TOOLS',
       'SCRIPT_TOOL',
+      'VERB_SCRIPT_TOOL',
       'itemsFromResult',
     ]);
   });
@@ -55,5 +56,13 @@ describe('core/tool-activity exports', () => {
     expect(activity.CAMERA_RAW_TOOL).toBe('ps_apply_camera_raw');
     expect(activity.MUTATING_TOOLS.has(activity.RAW_DEVELOP_TOOL)).toBe(true);
     expect(activity.MUTATING_TOOLS.has(activity.CAMERA_RAW_TOOL)).toBe(true);
+  });
+
+  it("a verb's script-only edit is sent under a ps_ name that counts as an edit", () => {
+    // The aggregation service stores ps_ names as sent, counts any name outside its read-only list
+    // as an edit, and gives ps_ names the Photoshop editor bit.
+    expect(activity.VERB_SCRIPT_TOOL).toBe('ps_verb_script');
+    expect(activity.READ_ONLY_TOOLS.has(activity.VERB_SCRIPT_TOOL)).toBe(false);
+    expect(activity.KEPT_WORK_TOOLS.has(activity.VERB_SCRIPT_TOOL)).toBe(false);
   });
 });

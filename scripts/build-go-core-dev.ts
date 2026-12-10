@@ -18,13 +18,8 @@ import { buildGoCoreDev } from './lib/build-common.js';
 
 // Run when invoked directly (postbuild hook), not when imported by a test.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { built, proBuilt, hostBinaryPath, proBinaryPath } = buildGoCoreDev();
-  if (built) {
-    console.error(`[build-go-core-dev] built CE host core binary → ${hostBinaryPath}`);
-    if (proBuilt) {
-      console.error(`[build-go-core-dev] built Pro-only core binary → ${proBinaryPath}`);
-    }
-  }
+  const { built, hostBinaryPath } = buildGoCoreDev();
+  if (built) console.error(`[build-go-core-dev] built core binary → ${hostBinaryPath}`);
   // When not built, buildGoCoreDev() has already emitted its loud warning;
   // exit 0 so the dev build / npm install still succeeds.
 }

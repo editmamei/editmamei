@@ -101,23 +101,17 @@ integration('GoSnippetClient ⇄ editmamei-core (live binary)', () => {
   });
 });
 
-// Edition topology: `npm run build` emits TWO host binaries — a
-// CE-only host at dist/bin/ (community snippets, NO Pro IP) and a Pro-only binary
-// at dist/modules/pro/bin/ (Pro snippets only). The kernel's composite client
-// routes Pro names to the Pro binary and community names to the host binary.
-// These pin the divergence end-to-end through the same binaries the live dev MCP
-// spawns. Skip cleanly when the binaries aren't built.
+// The dev core binary `npm run build` emits at dist/bin/ — the one every
+// edition and module uses. Skip cleanly when it isn't built.
 const hostBinary = join(here, '..', '..', 'dist', 'bin', coreBinaryName());
-const proBinary = join(here, '..', '..', 'dist', 'modules', 'pro', 'bin', coreBinaryName());
 
 const hostIntegration = existsSync(hostBinary) ? describe : describe.skip;
-hostIntegration('GoSnippetClient ⇄ dev CE host binary (community-only)', () => {
-  it('refuses a Pro snippet — the CE host binary carries no Pro IP', async () => {
-    // listActions is Pro (registry_pro.go, //go:build pro). selectSubject used to be
-    // the probe here but is community tier — the host binary now BUILDS
-    // it (see the community selectSubject test below).
+hostIntegration('GoSnippetClient ⇄ dev core binary', () => {
+  it('builds listActions JSX — the getContextInfo and getDescName helper slots resolve', async () => {
     const client = new GoSnippetClient({ binaryPath: hostBinary });
-    await expect(client.build('listActions', {})).rejects.toThrow(/unknown snippet/);
+    const jsx = await client.build('listActions', {});
+    expect(jsx).toContain('function getContextInfo(');
+    expect(jsx).toContain('function getDescName(');
   });
 
   it('builds a community snippet (it is the community binary)', async () => {
@@ -138,38 +132,6 @@ hostIntegration('GoSnippetClient ⇄ dev CE host binary (community-only)', () =>
     expect(jsx).toContain("executeAction(stringIDToTypeID('autoCutout')");
     expect(jsx).toContain('function mapSelType(');
     expect(jsx).toContain('function getSelectionInfo(');
-  });
-});
-
-const proBinIntegration = existsSync(proBinary) ? describe : describe.skip;
-proBinIntegration('GoSnippetClient ⇄ dev Pro-only binary', () => {
-  it('does NOT carry selectSubject — Sensei re-tiered to community (host binary emits it now)', async () => {
-    // selectSubject's fragment left the pro-only blob (it's community
-    // now). Even though `-tags pro` compiles the community dispatch, tpl[SelSubject] is
-    // absent from the pro-only blob, so this binary can't emit the autoCutout body —
-    // the composite client routes selectSubject to the host binary instead.
-    const client = new GoSnippetClient({ binaryPath: proBinary });
-    const jsx = await client.build('selectSubject', {
-      sampleAllLayers: true,
-      selectionType: 'replace',
-    });
-    expect(jsx).not.toContain("executeAction(stringIDToTypeID('autoCutout')");
-  });
-
-  it('builds listActions JSX — exercises the getContextInfo (Ctx) helper dep', async () => {
-    const client = new GoSnippetClient({ binaryPath: proBinary });
-    const jsx = await client.build('listActions', {});
-    // The context helper the listActions emitter prepends must not be an empty slot.
-    expect(jsx).toContain('function getContextInfo(');
-  });
-
-  it('refuses a bulk community snippet — the Pro binary carries no community surface', async () => {
-    // applyGaussianBlur is community-tier; the Pro binary compiles the emitter
-    // but its fragment is NOT in the pro-only blob, so it cannot emit a body.
-    const client = new GoSnippetClient({ binaryPath: proBinary });
-    const jsx = await client.build('applyGaussianBlur', { radius: 2 });
-    // The interpolated radius can't appear without the fragment body.
-    expect(jsx).not.toContain('layer.applyGaussianBlur(2);');
   });
 });
 

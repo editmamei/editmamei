@@ -277,7 +277,7 @@ describe.skipIf(!bundlesBuilt)('Pro bundle composition', () => {
     const expectedInFile: Record<string, string[]> = {
       // selection-tools-pro.js is GONE (Sensei select_subject/select_sky
       // moved to community selection-tools.ts); the camera-raw tools did the same.
-      'tools/action-tools-pro.js': ['ps_list_actions', 'ps_play_action', 'ps_execute_script'],
+      'tools/action-tools-pro.js': ['execute_script'],
     };
     for (const [file, names] of Object.entries(expectedInFile)) {
       const contents = readFileSync(join(PRO_DIST, file), 'utf8');
@@ -402,8 +402,9 @@ describe('Repo-config invariants for the build pipeline', () => {
   // gutted/emptied, independent of any build run.
   // -----------------------------------------------------------------------
   proIt('src/tools/*-pro.ts files contain the real Pro implementations', () => {
-    // Every real Pro implementation registers at least one 'ps_*' or 'gimp_*' tool.
-    const REAL_MARKER = /\b(?:ps|gimp)_[a-z]/;
+    // Every real Pro implementation registers at least one tool: a 'ps_*' or 'gimp_*' name, or
+    // one named without a prefix (execute_script).
+    const REAL_MARKER = /\b(?:ps|gimp)_[a-z]|\bname: '[a-z]+_[a-z_]+'/;
     for (const rel of PRO_SOURCE_FILES) {
       const path = join(REPO_ROOT, rel);
       expect(existsSync(path), `expected Pro source at ${rel}`).toBe(true);

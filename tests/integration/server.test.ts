@@ -167,7 +167,7 @@ describe('EditmameiServer construction', () => {
       expect(names).not.toContain('ps_ping');
       for (const n of PS_SAMPLE_NAMES) expect(names).not.toContain(n);
       expect(names).toContain('ps_list_capabilities');
-      expect(names).toContain('ps_report_problem');
+      expect(names).toContain('report_problem');
     });
 
     it("pin 'gimp' with NO install found still registers gimp_* (every call fails cleanly with gimp_not_installed instead of the surface silently vanishing)", () => {
@@ -1372,13 +1372,13 @@ describe('telemetry: feature details', () => {
       },
       handler,
     });
-    server.toolRegistry.register('ps_execute_script', {
-      tool: { name: 'ps_execute_script', inputSchema: { type: 'object', properties: {} } },
+    server.toolRegistry.register('execute_script', {
+      tool: { name: 'execute_script', inputSchema: { type: 'object', properties: {} } },
       handler,
     });
 
     await server.toolRegistry.execute('ps_fake_filter', { type: 'median' });
-    await server.toolRegistry.execute('ps_execute_script', {
+    await server.toolRegistry.execute('execute_script', {
       code: "app.activeDocument.resizeCanvas(10, 10); new File('C:/Users/someone/wedding.psd');",
     });
 
@@ -1387,8 +1387,8 @@ describe('telemetry: feature details', () => {
       { kind: 'option', tool: 'ps_fake_filter', name: 'type', value: 'median' },
     ]);
     expect(second).toEqual([
-      { kind: 'script_operation', tool: 'ps_execute_script', name: 'resizeCanvas' },
-      { kind: 'script_capability', tool: 'ps_execute_script', name: 'File' },
+      { kind: 'script_operation', tool: 'execute_script', name: 'resizeCanvas' },
+      { kind: 'script_capability', tool: 'execute_script', name: 'File' },
       { kind: 'script_before', tool: 'ps_fake_filter', name: 'success' },
     ]);
   });

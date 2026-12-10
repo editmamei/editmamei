@@ -153,6 +153,12 @@ export const RELIGHT_TIMEOUT_MS = 180_000;
  */
 export const RELIGHT_CALL_BUDGET_MS = 5 * 60_000 + RELIGHT_TIMEOUT_MS;
 
+/**
+ * `ps_play_action`: a recorded action's length can't be known, so it gets the
+ * long budget, passed explicitly at its `runScript` call so it always wins.
+ */
+export const PLAY_ACTION_TIMEOUT_MS = 120_000;
+
 /** `ps_get_preview` with annotations — pre-existing inline literal, centralized. */
 export const ANNOTATED_PREVIEW_TIMEOUT_MS = 90_000;
 
@@ -227,6 +233,7 @@ export const TOOL_TIMEOUT_BUDGETS_MS: Record<string, number> = {
   ps_apply_camera_raw: CAMERA_RAW_FILTER_TIMEOUT_MS,
   ps_develop_raw: RAW_DEVELOP_CALL_BUDGET_MS,
   ps_save_psd: SAVE_PSD_TIMEOUT_MS,
+  ps_play_action: PLAY_ACTION_TIMEOUT_MS,
 
   // DELIBERATE EXCEPTION to the derivation rule above: measured max_clean
   // (33893ms, with 2 calls censored at the old ceiling) would put this well
@@ -249,6 +256,7 @@ export const TOOL_TIMEOUT_BUDGETS_MS: Record<string, number> = {
 
   // At the minimum.
   ps_get_histogram: PHOTOSHOP_MIN_BUDGET_MS,
+  ps_list_actions: PHOTOSHOP_MIN_BUDGET_MS,
   ps_create_document: PHOTOSHOP_MIN_BUDGET_MS,
   ps_detect: PHOTOSHOP_MIN_BUDGET_MS,
   ps_get_preview: PHOTOSHOP_MIN_BUDGET_MS,
@@ -457,7 +465,7 @@ export const TOOL_TIMEOUT_BUDGETS_MS: Record<string, number> = {
  * unrecognized name.
  */
 export const TOOLS_WITHOUT_A_BUDGET: Record<string, string> = {
-  ps_report_problem: 'n=3 measured calls',
+  report_problem: 'n=3 measured calls',
   ps_calculations: 'n=8 measured calls',
   list_folder: 'no measured calls yet; reads one folder listing, no editor call',
 };

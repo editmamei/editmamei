@@ -108,7 +108,7 @@ export interface SessionLogOptions {
    *  Takes priority over the `EDITMAMEI_SESSION_LOG_DIR` env var below. */
   dir?: string;
   /**
-   * Per-string-arg cap before truncation. The `ps_execute_script`
+   * Per-string-arg cap before truncation. The `execute_script`
    * tool can ship multi-kilobyte code bodies; without a cap, the NDJSON
    * grows unboundedly. Default 2048 chars per arg field. Set 0 to disable.
    */
@@ -863,7 +863,7 @@ export class SessionLog {
     this.seq += 1;
 
     // Sanitized once, reused for both the retry key and the logged `args`
-    // field below. `ps_execute_script` bodies can run to multi-KB — since
+    // field below. `execute_script` bodies can run to multi-KB — since
     // sanitizeArgs already caps every string field at maxArgStringLen (2048
     // by default), keying retry-detection off the sanitized args caps this
     // stringify too, instead of JSON.stringify-ing the raw, unbounded args
@@ -1070,7 +1070,7 @@ export class SessionLog {
    *
    *   2. **Length truncation.** Strings over `maxArgStringLen` get the
    *      tail dropped and a `[truncated:N→M]` marker appended. The
-   *      `ps_execute_script` `code` field is the worst offender
+   *      `execute_script` `code` field is the worst offender
    *      at the top level; nested template / metadata blobs are the
    *      worst offenders inside objects.
    *

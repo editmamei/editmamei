@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
+import { ALL_VERB_NAMES } from '@editmamei/verbs/catalog.ts';
 import {
   READ_ONLY_TOOLS,
   KEPT_WORK_TOOLS,
@@ -15,6 +16,7 @@ import {
   nodeMajor,
   archToken,
   osMajor,
+  verbCallFacts,
 } from '@editmamei/telemetry/activity.ts';
 import { TOOL_TIERS } from '@editmamei/core/tool-tiers.ts';
 
@@ -106,6 +108,8 @@ describe('itemsFromResult', () => {
   });
 });
 
+const VERBS = new Set(ALL_VERB_NAMES);
+
 describe('READ_ONLY_TOOLS / KEPT_WORK_TOOLS', () => {
   it('is a fixed, disjoint pair of sets', () => {
     expect(READ_ONLY_TOOLS.has('ps_ping')).toBe(true);
@@ -135,7 +139,11 @@ describe('READ_ONLY_TOOLS / KEPT_WORK_TOOLS', () => {
     // state why that tool does not count as an edit. gimp_mark_up only shows the
     // photo in a panel; its render goes through gimp_get_preview. list_folder lists a folder's
     // names and touches no document.
-    expect(READ_ONLY_TOOLS.size).toBe(42);
+    expect([...READ_ONLY_TOOLS].filter((t) => !VERBS.has(t)).length).toBe(42);
+  });
+
+  it('counts every Engine 2 verb as a wrapper: its inner tool calls are what count', () => {
+    for (const verb of ALL_VERB_NAMES) expect(READ_ONLY_TOOLS.has(verb)).toBe(true);
   });
 });
 
@@ -213,8 +221,85 @@ describe('classification mirror', () => {
   // service in the same breath — not to re-bless the list. MUTATING_TOOLS is deliberately
   // not pinned; it is the fail-open default on both sides, so a new tool lands in it
   // automatically and the two stay in step without an edit.
+  // The Engine 2 verbs are left out of this pin: they are dev-only and unseen by the service
+  // until the 2.0 cut, when the service reads the generated export instead of a hand copy.
+  // The telemetry service stores these by name (its src/verb-tools.ts) and folds any other
+  // unprefixed name into 'other'. Update its list, and its matching pin, when this fails.
+  it('pins the verb names (update the aggregation service when this fails)', () => {
+    expect([...ALL_VERB_NAMES].sort()).toEqual([
+      'actions',
+      'add_adjustment',
+      'add_effect',
+      'apply_image',
+      'apply_look',
+      'bake',
+      'batch',
+      'canvas_size',
+      'check_job',
+      'check_listing',
+      'close_photo',
+      'compare',
+      'convert_mode',
+      'crop',
+      'crop_for_platform',
+      'develop',
+      'edit_object',
+      'edit_set',
+      'export_photo',
+      'fill',
+      'find_mindset',
+      'find_objects',
+      'get_histogram',
+      'guides',
+      'history',
+      'inspect',
+      'layer',
+      'layer_mask',
+      'layer_style',
+      'make',
+      'manage_filters',
+      'mark_up',
+      'match_layer',
+      'modify_selection',
+      'my_looks',
+      'my_mindset',
+      'my_photos',
+      'new_canvas',
+      'open_photo',
+      'paint',
+      'path',
+      'place_image',
+      'plan_edit',
+      'preview',
+      'product_shot',
+      'read_scene',
+      'recolor',
+      'relight',
+      'remove_object',
+      'replace_sky',
+      'request_upload',
+      'resize',
+      'retouch',
+      'review_edit',
+      'run_steps',
+      'saved_selection',
+      'select',
+      'selection_preview',
+      'shape',
+      'share_edit',
+      'smart_object',
+      'status',
+      'text',
+      'text_on_object',
+      'tool_guide',
+      'transform_image',
+      'transform_layer',
+      'warp_layer',
+    ]);
+  });
+
   it('pins READ_ONLY_TOOLS membership (update the aggregation service when this fails)', () => {
-    expect([...READ_ONLY_TOOLS].sort()).toEqual([
+    expect([...READ_ONLY_TOOLS].filter((t) => !VERBS.has(t)).sort()).toEqual([
       'gimp_batch',
       'gimp_compare',
       'gimp_edit_photo_set',
@@ -248,7 +333,6 @@ describe('classification mirror', () => {
       'ps_ping',
       'ps_plan_edit',
       'ps_read_scene',
-      'ps_report_problem',
       'ps_resolve_placement',
       'ps_sequence',
       'ps_template_create_evidence',
@@ -257,6 +341,7 @@ describe('classification mirror', () => {
       'ps_template_recall',
       'ps_template_save',
       'ps_template_verify',
+      'report_problem',
     ]);
   });
 
@@ -568,5 +653,26 @@ describe('classification of the orchestration wrappers and raw develop', () => {
   it('counts gimp_develop_raw as mutating, like ps_develop_raw', () => {
     expect(MUTATING_TOOLS.has('gimp_develop_raw')).toBe(true);
     expect(READ_ONLY_TOOLS.has('gimp_develop_raw')).toBe(false);
+  });
+});
+
+describe('verbCallFacts', () => {
+  it('reads the routed editor and a refusal code from a verb’s result', () => {
+    expect(verbCallFacts('add_adjustment', { structuredContent: { editor: 'photoshop' } })).toEqual(
+      { editor: 'photoshop' }
+    );
+    expect(
+      verbCallFacts('add_adjustment', { structuredContent: { code: 'unsupported_field' } })
+    ).toEqual({ error_class: 'unsupported_field' });
+  });
+
+  it('keeps only the fixed values, and nothing for a tool that isn’t a verb', () => {
+    expect(
+      verbCallFacts('add_adjustment', { structuredContent: { editor: 'C:/x', code: 'my text' } })
+    ).toEqual({});
+    expect(
+      verbCallFacts('ps_add_adjustment_layer', { structuredContent: { editor: 'gimp' } })
+    ).toEqual({});
+    expect(verbCallFacts('add_adjustment', undefined)).toEqual({});
   });
 });

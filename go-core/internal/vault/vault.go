@@ -168,15 +168,16 @@ const (
 	NotFound  = "hnf"  // notFoundMessageHelper (name-miss error that lists the available names)
 
 	// path-interchange family
-	PathCreate  = "pa1" // createPathFromSelection (DOM makeWorkPath; clears selection)
-	PathSave    = "pa2" // savePath (AM make named path from work path; verified live 2026-06-24)
-	PathList    = "pa3" // listPaths (DOM pathItems iteration; read-only)
-	PathDelete  = "pa4" // deletePath (DOM pathItem.remove)
-	PathLoadSel = "pa5" // loadPathAsSelection (DOM PathItem.makeSelection)
-	PathStroke  = "pa6" // strokePath (DOM PathItem.strokePath; auto-duplicate-first)
-	PathFill    = "pa7" // fillPath (DOM PathItem.fillPath; auto-duplicate-first)
-	PathClip    = "pa8" // setClippingPath (DOM PathItem.makeClippingPath)
-	PathFromPts = "pa9" // createPathFromPoints (grounded pen: named path from a resolved polyline)
+	PathCreate  = "pa1"  // createPathFromSelection (DOM makeWorkPath; clears selection)
+	PathSave    = "pa2"  // savePath (AM make named path from work path; verified live 2026-06-24)
+	PathList    = "pa3"  // listPaths (DOM pathItems iteration; read-only)
+	PathDelete  = "pa4"  // deletePath (DOM pathItem.remove)
+	PathLoadSel = "pa5"  // loadPathAsSelection (DOM PathItem.makeSelection)
+	PathStroke  = "pa6"  // strokePath (DOM PathItem.strokePath; auto-duplicate-first)
+	PathFill    = "pa7"  // fillPath (DOM PathItem.fillPath; auto-duplicate-first)
+	PathClip    = "pa8"  // setClippingPath (DOM PathItem.makeClippingPath)
+	PathFromPts = "pa9"  // createPathFromPoints (grounded pen: named path from a resolved polyline)
+	PathOutline = "pa10" // readSelectionOutline (selection edge as path anchors; read-only: history-reverted)
 
 	// vector-mask family (AM; add/delete/link/unlink verified live 2026-06-24)
 	VMAdd    = "vm1" // addVectorMask (Mk path At=vectorMask Usng=active path)
@@ -353,11 +354,8 @@ const (
 	BrushDynRst   = "br10" // dynamics restore block (no slots)
 	BrushPoint    = "br11" // one PathPointInfo construction (slots: i, i, kind, i, ax, ay, i, lx, ly, i, rx, ry)
 
-	// Pro-tier snippet bodies (//go:build pro). The KEYS are opaque codes and
-	// live here in the always-compiled vault — they are not IP. The FRAGMENT
-	// BODIES they map to are defined only in the pro-tagged
-	// cmd/buildtemplates/fragments_pro.go, so a CE-built templates.enc never
-	// contains them and the CE binary's registry can't dispatch them.
+	// The "pro" codes are historical: these snippets were once Pro-only. Every
+	// body is a community fragment now; the codes stay so no key is renumbered.
 	SelSubject = "pro1" // selectSubject (AM autoCutout + selectionTypeHelpers)
 	SelSky     = "pro2" // selectSky (AM selectSky + selectionTypeHelpers)
 
@@ -372,10 +370,11 @@ const (
 	RtPatch = "pro8" // applyPatch (AM patchSelection)
 	RtCAM   = "pro9" // applyContentAwareMove (AM recomposeSelection)
 
-	// action Pro family (list / play). executeCustomScript is NOT here — it
-	// transforms user code (no IP) and lives in TS (src/api/custom-script.ts).
-	ActList = "pro10" // listActions (getContextInfo + ASet/Actn iteration)
-	ActPlay = "pro11" // playAction (app.doAction)
+	// The Actions palette (list / play). executeCustomScript is NOT here — it
+	// transforms user code and lives in TS (src/api/custom-script.ts).
+	ActList       = "pro10" // listActions (getContextInfo + ASet/Actn iteration)
+	ActPlay       = "pro11" // playAction (name pre-flight + app.doAction)
+	ActNameHelper = "pro13" // getDescName, shared by listActions and playAction
 
 	// camera-raw Pro family (re-editable Camera Raw Smart Filter).
 	// One fragment, three modes (apply / adjust_existing / read); the emitter

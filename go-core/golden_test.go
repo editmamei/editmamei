@@ -190,6 +190,8 @@ func TestGaussianBlurGolden(t *testing.T) {
 			applyLensBlur(15, "hexagon", 5, 45, 10, 200, 8, "uniform", false, "none", 0, false, false, false)},
 		{`applyLensBlur(20,"octagon",0,0,0,255,12,"gaussian",true,"none",5,true,true)`,
 			applyLensBlur(20, "octagon", 0, 0, 0, 255, 12, "gaussian", true, "none", 5, true, true, false)},
+		{`applyLensBlur(30,"hexagon",0,0,0,255,0,"uniform",false,"transparency",128,false)`,
+			applyLensBlur(30, "hexagon", 0, 0, 0, 255, 0, "uniform", false, "transparency", 128, false, false, false)},
 		{`applySmartSharpen(100,1.5,10,"gaussianBlur",0,20,50,30,10,50,30)`,
 			applySmartSharpen(100, 1.5, 10, "gaussianBlur", 0, 20, 50, 30, 10, 50, 30, false, false)},
 		{`applySmartSharpen(150,2,15,"motionBlur",45,0,50,30,0,50,30,true)`,
@@ -235,6 +237,8 @@ func TestGaussianBlurGolden(t *testing.T) {
 		// Sensei selections - community tier (moved from golden_pro_test.go).
 		{`selectSubject(true,"replace")`, selectSubject(true, "replace")},
 		{`selectSubject(false,"add")`, selectSubject(false, "add")},
+		{`listActions()`, listActions()},
+		{`playAction("Vignette","My Set")`, playAction("Vignette", "My Set")},
 		{`selectSky(true,"replace")`, selectSky(true, "replace")},
 		{`selectSky(false,"subtract")`, selectSky(false, "subtract")},
 		// Native-AI additions (2026-08-15). replaceSky is covered here because it

@@ -158,6 +158,21 @@ describe('buildUsageEvent', () => {
     expect(e.ps_version).toBe(PS_VERSION_UNKNOWN);
   });
 
+  it('carries a verb call’s editor, and omits it when there is none', () => {
+    const verb = buildUsageEvent(
+      dims('2026'),
+      { tool: 'add_adjustment', success: true, duration_ms: 5, error_class: null, editor: 'gimp' },
+      NOW
+    );
+    expect(verb.editor).toBe('gimp');
+    const other = buildUsageEvent(
+      dims('2026'),
+      { tool: 'ps_ping', success: true, duration_ms: 5, error_class: null },
+      NOW
+    );
+    expect('editor' in other).toBe(false);
+  });
+
   it('omits result_bytes when the caller does not pass it', () => {
     const e = buildUsageEvent(
       dims('2026'),

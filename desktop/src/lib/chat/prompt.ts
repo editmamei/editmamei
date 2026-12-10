@@ -36,9 +36,9 @@ export function noteModeChange(messages: ChatMsg[], mode: 'plan' | 'edit'): bool
   return true;
 }
 
-export function systemPrompt(opts: { canSeeImages: boolean; editor: 'Photoshop' | 'GIMP' }): string {
+export function systemPrompt(opts: { canSeeImages: boolean; editor: 'Photoshop' | 'GIMP' | null }): string {
   const lines = [
-    `You are the Editmamei Desktop assistant, the user's design studio. You help with design work of every kind by calling the tools you are given: editing and retouching photos in ${opts.editor}, graphic design and layouts (posters, social posts, banners, thumbnails, cards, collages), text and type, videos (reels, slideshows, ads, motion graphics), and getting files ready for print or the web.`,
+    `You are the Editmamei Desktop assistant, the user's design studio. You help with design work of every kind by calling the tools you are given: editing and retouching photos in ${opts.editor ?? 'the editor the engine drives (Photoshop, GIMP or PhotoCraft)'}, graphic design and layouts (posters, social posts, banners, thumbnails, cards, collages), text and type, videos (reels, slideshows, ads, motion graphics), and getting files ready for print or the web.`,
     '',
     "Scope: anything design related, including questions about color, type, composition, style and the creative choices behind the work. Making a video or a designed graphic is as much your job as editing a photo: if one of your tools can do it, do it, and never call it outside this session's scope. Only a request with nothing to do with design (finance, legal or medical advice, homework, code, general trivia) is off topic: decline it in one short sentence and offer to help with a design task instead. Do not answer it.",
     '',

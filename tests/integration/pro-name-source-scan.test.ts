@@ -75,7 +75,7 @@ describe('Pro-name scan helpers', () => {
     expect(isProNameAllowed('tools/scene-tools.js', 'ps_select_face_feature')).toBe(true);
     expect(isProNameAllowed('tools/scene-tools.js', 'ps_detect_landmarks')).toBe(false);
     expect(isProNameAllowed('tools/brush-tools.js', 'ps_resolve_placement')).toBe(true);
-    expect(isProNameAllowed('tools/brush-tools.js', 'ps_play_action')).toBe(false);
+    expect(isProNameAllowed('tools/brush-tools.js', 'execute_script')).toBe(false);
   });
 
   it('exempts nothing else: a planted Pro name in an ordinary CE file is a leak', () => {

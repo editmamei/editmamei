@@ -1,0 +1,39 @@
+// The "Default editor" choice in Settings: which loaded editor a verb call goes to (Engine 2). Pure, so it is unit tested.
+import type { DefaultEditorSetting } from './cli';
+
+export interface EditorOption {
+  value: DefaultEditorSetting;
+  label: string;
+}
+
+const LABEL: Record<DefaultEditorSetting, string> = {
+  auto: 'Automatic',
+  photoshop: 'Photoshop',
+  gimp: 'GIMP',
+  photocraft: 'PhotoCraft'
+};
+
+/**
+ * Automatic, then each editor that is present. An editor already saved as the default stays in the list when it is
+ * missing now, marked, so the choice never shows blank and the person can see what is saved.
+ */
+export function defaultEditorOptions(i: {
+  photoshopFound: boolean | null;
+  gimpFound: boolean | null;
+  /** Editors the engine has loaded (the status verb's list), and whether the per-editor PhotoCraft tool is there. */
+  loadedEditors: readonly string[];
+  hasPhotocraftTool: boolean;
+  saved: DefaultEditorSetting;
+}): EditorOption[] {
+  const present: Record<Exclude<DefaultEditorSetting, 'auto'>, boolean> = {
+    photoshop: i.photoshopFound === true,
+    gimp: i.gimpFound === true,
+    photocraft: i.hasPhotocraftTool || i.loadedEditors.includes('photocraft')
+  };
+  const out: EditorOption[] = [{ value: 'auto', label: LABEL.auto }];
+  for (const e of ['photoshop', 'gimp', 'photocraft'] as const) {
+    if (present[e]) out.push({ value: e, label: LABEL[e] });
+    else if (i.saved === e) out.push({ value: e, label: `${LABEL[e]} (not found)` });
+  }
+  return out;
+}

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readExif } from '@editmamei/utils/exif-reader.ts';
+import { readExif, readRawIso } from '@editmamei/utils/exif-reader.ts';
 
 /**
  * Direct tests against the vendored EXIF reader. We build minimal but
@@ -64,6 +64,41 @@ function wrapJpegAppOneExif(tiff: Buffer): Buffer {
   const sos = Buffer.from([0xff, 0xda, 0x00, 0x02]); // minimal SOS marker
   return Buffer.concat([soi, segHeader, segPayload, sos]);
 }
+
+/** A little-endian TIFF whose IFD0 points to an Exif IFD holding ISO (0x8827, SHORT). */
+function buildIsoTiff(iso: number): Buffer {
+  const buf = Buffer.alloc(0x30, 0);
+  buf.writeUInt16LE(0x4949, 0);
+  buf.writeUInt16LE(0x002a, 2);
+  buf.writeUInt32LE(8, 4);
+  // IFD0 at 8: one entry, ExifIFD pointer (0x8769, LONG) → 0x1a.
+  buf.writeUInt16LE(1, 8);
+  buf.writeUInt16LE(0x8769, 10);
+  buf.writeUInt16LE(4, 12);
+  buf.writeUInt32LE(1, 14);
+  buf.writeUInt32LE(0x1a, 18);
+  buf.writeUInt32LE(0, 22);
+  // Exif IFD at 0x1a: one entry, ISO (SHORT, inline value).
+  buf.writeUInt16LE(1, 0x1a);
+  buf.writeUInt16LE(0x8827, 0x1c);
+  buf.writeUInt16LE(3, 0x1e);
+  buf.writeUInt32LE(1, 0x20);
+  buf.writeUInt16LE(iso, 0x24);
+  buf.writeUInt32LE(0, 0x28);
+  return buf;
+}
+
+describe('readRawIso', () => {
+  it('reads the ISO from a TIFF-structured raw, whatever its extension', async () => {
+    expect(await withTempFile('shot.NEF', buildIsoTiff(1600), readRawIso)).toBe(1600);
+  });
+
+  it('gives undefined for a non-TIFF raw, a TIFF without an ISO, or a missing file', async () => {
+    expect(await withTempFile('shot.cr3', Buffer.from('....ftypcrx '), readRawIso)).toBeUndefined();
+    expect(await withTempFile('shot.dng', buildTinyTiff(), readRawIso)).toBeUndefined();
+    expect(await readRawIso(join(tmpdir(), 'editmamei-no-such-file.NEF'))).toBeUndefined();
+  });
+});
 
 describe('exif-reader', () => {
   it('returns null for unsupported extensions (.psd, .png, .heic, .cr3)', async () => {

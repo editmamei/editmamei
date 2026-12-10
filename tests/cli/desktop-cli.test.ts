@@ -399,6 +399,7 @@ describe('status --json', () => {
       skipCodex: true,
       skipEditors: true,
     });
+    expect(['dev', 'community', 'pro']).toContain(report.edition);
     expect(report.clients).toHaveLength(1);
     expect(report.clients[0]).toMatchObject({
       id: 'claude_desktop',

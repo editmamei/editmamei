@@ -2,6 +2,7 @@
   import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
+  import { hasMindsets } from '../lib/tool-names';
   import { chat } from '../lib/chat/chat.svelte';
   import { aiSettings } from '../lib/chat/settings.svelte';
   import { isEditmameiAiBase } from '../lib/chat/openai';
@@ -139,7 +140,7 @@
   const proTools = $derived(
     engine.status !== 'ready'
       ? 'Not checked yet'
-      : engine.hasTool('ps_my_mindset') || engine.hasTool('gimp_my_mindset')
+      : hasMindsets((n) => engine.hasTool(n))
         ? 'Unlocked'
         : edition.isFree
           ? 'Locked (Free plan)'

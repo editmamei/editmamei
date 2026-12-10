@@ -54,13 +54,13 @@ function fakeBundle(over: Partial<DiagnosticBundle> = {}): DiagnosticBundle {
 }
 
 describe('createDiagnosticsTools', () => {
-  it('returns one well-formed ps_report_problem tool', () => {
+  it('returns one well-formed report_problem tool', () => {
     const conn = makeConnection();
     const tools = createDiagnosticsTools(conn.asConnection(), makeSnippetClient());
     assertToolShape(tools);
     expect(tools).toHaveLength(1);
     const def = tools[0];
-    expect(def.tool.name).toBe('ps_report_problem');
+    expect(def.tool.name).toBe('report_problem');
     // Writes a file → not read-only, touches the filesystem (open world).
     expect(def.tool.annotations?.readOnlyHint).toBe(false);
     expect(def.tool.annotations?.openWorldHint).toBe(true);

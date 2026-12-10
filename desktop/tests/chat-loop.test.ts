@@ -380,7 +380,7 @@ describe('tool selection', () => {
     expect(selectTools(g, 'focused').map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
   });
   it('never offers a code-running tool in any mode, and reads annotations for approval', () => {
-    for (const n of ['ps_execute_script', 'ps_play_action', 'ps_batch', 'ps_sequence', 'gimp_batch']) expect(isChatDenied(n)).toBe(true);
+    for (const n of ['execute_script', 'ps_execute_script', 'ps_play_action', 'ps_batch', 'ps_sequence', 'gimp_batch', 'report_problem']) expect(isChatDenied(n)).toBe(true);
     expect(isChatDenied('ps_get_preview')).toBe(false);
     expect(selectTools(all, 'all').map((t) => t.name)).not.toContain('ps_execute_script');
     expect(selectTools(all, 'all').map((t) => t.name)).not.toContain('ps_batch');

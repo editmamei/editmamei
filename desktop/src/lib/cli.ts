@@ -31,7 +31,12 @@ export interface SettingsFile {
   offline?: boolean;
   desktop_offer?: boolean;
   editor: 'auto' | 'photoshop' | 'gimp';
+  /** Which loaded editor a verb call goes to (Engine 2). Absent reads as 'auto'. */
+  default_editor?: 'photoshop' | 'gimp' | 'photocraft';
 }
+
+/** The default editor as the app sets it: 'auto' removes the setting. */
+export type DefaultEditorSetting = 'auto' | 'photoshop' | 'gimp' | 'photocraft';
 
 export const launcherPath = () => invoke<string>('launcher_path');
 
@@ -78,8 +83,8 @@ export const settingsUnreadable = () => invoke<boolean>('settings_unreadable');
 /** Sets the unreadable settings file aside and has the engine write fresh defaults. */
 export const resetSettings = () => invoke<void>('reset_settings');
 
-/** Toggles are booleans and `editor` is one of three words; Rust refuses any other key or value. */
-export async function setConfig(key: string, value: boolean | SettingsFile['editor']): Promise<void> {
+/** Toggles are booleans, `editor` is one of three words and `default_editor` one of four; Rust refuses any other key or value. */
+export async function setConfig(key: string, value: boolean | SettingsFile['editor'] | DefaultEditorSetting): Promise<void> {
   const out = await invoke<CliOutput>('config_set', { key, value });
   if (out.code !== 0) throw new Error(out.stderr.trim() || `config set ${key} failed`);
 }

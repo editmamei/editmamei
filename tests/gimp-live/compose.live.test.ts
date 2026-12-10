@@ -672,7 +672,11 @@ describe.skipIf(!install)(
         }
       });
 
-      it('a raw-extension file with no loader is refused as gimp_unsupported_file, not a generic failure', async () => {
+      it('a raw-extension file with no loader is refused as gimp_unsupported_file, not a generic failure', async (ctx) => {
+        // With darktable or RawTherapee installed GIMP opens that editor's own window for a raw
+        // file, which a headless session waits on: the no-loader case cannot run there.
+        const { loaders } = await backend.call<{ loaders: string[] }>('test_raw_loaders', {});
+        if (loaders.length > 0) ctx.skip();
         const fakeRaw = join(workDir, 'not-really-raw.dng');
         writeFileSync(fakeRaw, Buffer.from([0, 1, 2, 3, 4]));
         const opened = await callTool(tools, 'gimp_create_document', { width: 10, height: 10 });

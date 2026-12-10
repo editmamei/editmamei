@@ -15,7 +15,7 @@
   let error = $state('');
 
   // A panel may ask the engine for tools; only its own tool and read-only looks are allowed.
-  const ALLOWED = new Set(['ps_get_preview', 'ps_inspect', 'gimp_get_preview', 'gimp_inspect']);
+  const ALLOWED = new Set(['ps_get_preview', 'ps_inspect', 'gimp_get_preview', 'gimp_inspect', 'preview', 'inspect']);
 
   onMount(async () => {
     try {

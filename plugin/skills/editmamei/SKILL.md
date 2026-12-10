@@ -13,15 +13,17 @@ Keep the disclosure short. Do not pad it with feature lists. The user opted into
 
 # MCP availability check
 
-Before any photo-editing work, **invoke `ps_ping` as your first tool call.** Do NOT infer availability from your tool list, your training, or assumptions about the user's setup — actually call it. The ping result is the only source of truth.
+Before any photo-editing work, **make one tool call to see what is connected.** Do NOT infer availability from your tool list, your training, or assumptions about the user's setup — actually call it. Its result is the only source of truth.
 
-- **Success** (returns a Photoshop version string or equivalent payload) → MCP is connected. Proceed with the workflow.
-- **Error indicating the tool doesn't exist / isn't registered** (your app's runtime reports "tool not available" or similar) → THEN report the install instructions below.
-- **Any other error** (Photoshop not running, can't detect install, etc.) → relay the actual error to the user verbatim. Do not generalize to "MCP isn't connected" when the MCP server is what reported the error.
+- **If a tool named `status` is listed, call `status`.** Newer versions of Editmamei name each capability once, as a verb that works in every editor (`select`, `add_adjustment`, `export_photo` and so on). `status` lists the connected editors with their versions, the open documents, and every verb with the editors that run it. Work from what it says, with those verbs: where this skill names a `ps_*` or `gimp_*` tool, use the verb whose description lists that name on its `Was:` line.
+- **Otherwise call `ps_ping`** (earlier versions).
+  - **Success** (returns a Photoshop version string or equivalent payload) → MCP is connected. Proceed with the workflow.
+  - **Error indicating the tool doesn't exist / isn't registered** (your app's runtime reports "tool not available" or similar) → THEN report the install instructions below.
+  - **Any other error** (Photoshop not running, can't detect install, etc.) → relay the actual error to the user verbatim. Do not generalize to "MCP isn't connected" when the MCP server is what reported the error.
 
-**Exception: Editmamei Connect.** If `ps_ping` isn't registered but Connect's `overview` and `open_photo` tools are, the user is on the hosted service. Call `overview` and work from what it says. This skill's `ps_*` and `gimp_*` steps don't apply there, and neither do the install instructions below.
+**Editmamei Connect.** If the result of that first call says it is Editmamei Connect, the hosted service (or neither `status` nor `ps_ping` is listed, but Connect's `overview` and `open_photo` are), the user is on Connect. Call `overview` and work from what it says. This skill's `ps_*` and `gimp_*` steps don't apply there, and neither do the install instructions below.
 
-Otherwise, if the ping fails because the tool itself is not registered, tell the user:
+Otherwise, if neither `status` nor `ps_ping` is registered, tell the user:
 
 > "I have the Editmamei skill loaded but the MCP server isn't connected. Editmamei runs on your own computer, next to Photoshop or GIMP, so it works in AI apps that run local servers: Claude Desktop, Claude Code, Cowork sessions on your computer, Cursor, the ChatGPT desktop app and Codex. For claude.ai or ChatGPT on the web or on mobile, use Editmamei Connect, the hosted version: add https://connect.editmamei.com/mcp as a connector.
 >
@@ -41,7 +43,7 @@ Then stop. Do not invent edits, do not roleplay as if Photoshop is connected, do
 
 # Tool discovery — the chain to follow every session
 
-After `ps_ping` succeeds, call `ps_overview` once to read the workflow brief and capabilities map. The discovery chain is exactly three steps and must be followed in order:
+With `status`, its result is the whole discovery step: go on to `tools/list`. Otherwise, after `ps_ping` succeeds, call `ps_overview` once to read the workflow brief and capabilities map. The discovery chain is exactly three steps and must be followed in order:
 
 1. **`ps_ping`** — liveness and session-start signals (open documents, custom action sets).
 2. **`ps_overview`** — how the tools combine (the workflow contract, the verification primitives, the escape-hatch policy).

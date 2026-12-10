@@ -37,10 +37,28 @@ describe.skipIf(!goCoreBinaryAvailable)('spec: filters/lens-blur', () => {
     expect(ids.has('lensBlur')).toBe(false);
   });
 
-  it('emits the depth group (BkDi/BkDc/BkDp/BkDs) with the captured defaults', () => {
-    expect(ids.has('BkDi')).toBe(true);
-    expect(ids.has('BtDi')).toBe(true);
-    expect(ids.has('BeIt')).toBe(true);
+  it('with no depth map, omits BkDi so the blur is even across the layer', () => {
+    // BkDi BeIt makes the layer's transparency the depth map: an opaque layer then sits at one
+    // depth, and focal distance 0 leaves it sharp.
+    expect(ids.has('BkDi')).toBe(false);
+    expect(ids.has('BeIt')).toBe(false);
+  });
+
+  it('with depth from transparency, emits BkDi BeIt', async () => {
+    const t = extractCalledTypeIDs(
+      await goBuild('applyLensBlur', {
+        radius: 25,
+        irisShape: 'hexagon',
+        depthSource: 'transparency',
+        focalDistance: 128,
+      })
+    );
+    expect(t.has('BkDi')).toBe(true);
+    expect(t.has('BtDi')).toBe(true);
+    expect(t.has('BeIt')).toBe(true);
+  });
+
+  it('emits the rest of the depth group (BkDc/BkDp/BkDs) with the captured defaults', () => {
     expect(ids.has('BkDc')).toBe(true);
     expect(ids.has('BtDc')).toBe(true);
     expect(ids.has('BeCm')).toBe(true);

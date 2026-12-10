@@ -1,0 +1,322 @@
+/**
+ * Photoshop helpers shared by the adapter and the family bindings (verbs/families): the script
+ * runner, the Action Manager scripts no ps_* tool covers, and the shared lookup tables.
+ */
+import { VerbError, type BindContext } from '../types.js';
+import { must } from './util.js';
+import { kelvinToRgb, toLinear, toSrgb } from '../reference/ops.js';
+
+export async function script(ctx: BindContext, body: string): Promise<unknown> {
+  if (!ctx.executeScript) {
+    throw new VerbError('Photoshop scripting is not available on this host.', 'not_on_this_host');
+  }
+  return ctx.executeScript(body);
+}
+
+/**
+ * True when the active document has a selection, as an ExtendScript expression. Reading
+ * `selection.bounds` with nothing selected throws error 1302, which Photoshop 2024+ cannot catch
+ * through COM; the fsel probe never throws.
+ */
+export const HAS_SELECTION =
+  "(function(){var r=new ActionReference();r.putProperty(charIDToTypeID('Prpr'),charIDToTypeID('fsel'));" +
+  "r.putEnumerated(charIDToTypeID('Dcmn'),charIDToTypeID('Ordn'),charIDToTypeID('Trgt'));" +
+  "return executeActionGet(r).hasKey(charIDToTypeID('fsel'));})()";
+
+/** A script body that reports whether the active document has a selection. */
+export const SELECTION_NOW = `return {selected:${HAS_SELECTION}};`;
+
+/** Action Manager prelude shared by the scripts below. */
+export const AM =
+  'function c(s){return charIDToTypeID(s);} function t(s){return stringIDToTypeID(s);}';
+
+/** Curves adjustment layer with custom points on one channel. */
+export function curvesScript(points: [number, number][], channel: string, name?: string): string {
+  return curvesLayerScript([{ channel, points }], name);
+}
+
+/** One Curves adjustment layer holding a curve for each channel given. */
+export function curvesLayerScript(
+  curves: { channel: string; points: [number, number][] }[],
+  name?: string
+): string {
+  const CHAN: Record<string, string> = { value: 'Cmps', red: 'Rd  ', green: 'Grn ', blue: 'Bl  ' };
+  const each = curves
+    .map(({ channel, points }) => {
+      const pts = points
+        .map(
+          ([x, y]) =>
+            `var p=new ActionDescriptor();p.putDouble(c('Hrzn'),${x});p.putDouble(c('Vrtc'),${y});pl.putObject(c('Pnt '),p);`
+        )
+        .join('');
+      return `var d4=new ActionDescriptor();var r4=new ActionReference();
+r4.putEnumerated(c('Chnl'),c('Chnl'),c('${CHAN[channel] ?? 'Cmps'}'));d4.putReference(c('Chnl'),r4);
+var pl=new ActionList();${pts}d4.putList(c('Crv '),pl);l.putObject(c('CrvA'),d4);`;
+    })
+    .join('\n');
+  return `${AM}
+var d=new ActionDescriptor();var r=new ActionReference();r.putClass(c('AdjL'));d.putReference(c('null'),r);
+var d2=new ActionDescriptor();${name ? `d2.putString(c('Nm  '),${JSON.stringify(name)});` : ''}
+var d3=new ActionDescriptor();d3.putEnumerated(t('presetKind'),t('presetKindType'),t('presetKindCustom'));
+var l=new ActionList();${each}d3.putList(c('Adjs'),l);
+d2.putObject(c('Type'),c('Crvs'),d3);d.putObject(c('Usng'),c('AdjL'),d2);
+executeAction(c('Mk  '),d,DialogModes.NO);
+return {layer: app.activeDocument.activeLayer.name};`;
+}
+
+/**
+ * The shared saturation `scale` (1 = unchanged, 0 = gray) as Hue/Saturation's Saturation slider.
+ * Matched by eye against GIMP's Saturation on two photos: 0.4 reads as about -54, 1.6 as +45. The
+ * match depends on the photo, because the slider moves muted colors less than GIMP's scale does:
+ * a beach of strong blues matched near -45, a castle of muted stone and palm near -65.
+ */
+export function saturationSlider(scale: number): number {
+  const v = scale < 1 ? -100 * (1 - Math.max(0, scale)) ** 1.2 : (scale - 1) * 75;
+  return Math.max(-100, Math.min(100, Math.round(v)));
+}
+
+/**
+ * Photoshop's Warming Filter (85) and Cooling Filter (82) colors. Cooling (82) over (80): GIMP's
+ * Color Temperature cools toward cyan, and (80)'s deeper blue read lavender on warm stone.
+ */
+export const WARMING_FILTER = '#EC8A00';
+export const COOLING_FILTER = '#00B5FF';
+
+// Measured in Photoshop 27 on a mid-gray patch, Preserve Luminosity on: Photo Filter density
+// against ln(R/B) in linear light, for each of the two filters.
+const WARM_STEPS: [number, number][] = [
+  [0, 0],
+  [5, 0.051],
+  [10, 0.084],
+  [20, 0.187],
+  [30, 0.289],
+  [40, 0.391],
+  [60, 0.666],
+  [80, 1.059],
+  [100, 2.414],
+];
+const COOL_STEPS: [number, number][] = [
+  [0, 0],
+  [5, 0.051],
+  [10, 0.118],
+  [20, 0.251],
+  [30, 0.334],
+  [40, 0.45],
+  [60, 0.743],
+  [80, 1.2],
+  [100, 2.401],
+];
+
+/**
+ * How much of the reference's shift the filter carries. The full shift read stronger than GIMP's
+ * Color Temperature by eye (one photo, 6500 K to 4500 K and to 9000 K); three quarters matched.
+ */
+const GIMP_MATCH = 0.75;
+
+/** ln(R/B) in linear light that the shared color_temperature gives from one Kelvin to another. */
+function temperatureShift(fromKelvin: number, toKelvin: number): number {
+  const from = kelvinToRgb(fromKelvin);
+  const to = kelvinToRgb(toKelvin);
+  return Math.log(from[0] / to[0] / (from[2] / to[2]));
+}
+
+function along(steps: [number, number][], x: number, from: 0 | 1): number {
+  const to = from === 0 ? 1 : 0;
+  for (let i = 1; i < steps.length; i++) {
+    const [a, b] = [steps[i - 1], steps[i]];
+    if (x <= b[from]) return a[to] + ((b[to] - a[to]) * (x - a[from])) / (b[from] - a[from]);
+  }
+  return steps[steps.length - 1][to];
+}
+
+/**
+ * The shared color_temperature as Photoshop's own Warming (85) or Cooling (82) Photo Filter,
+ * Preserve Luminosity on: the density gives GIMP_MATCH of the reference's red-to-blue shift on
+ * mid-gray. `clipped` when that is past what density 100 reaches.
+ */
+export function temperatureFilter(
+  fromKelvin: number,
+  toKelvin: number
+): { color: string; density: number; clipped: boolean } {
+  const shift = temperatureShift(fromKelvin, toKelvin) * GIMP_MATCH;
+  const warm = shift >= 0;
+  const steps = warm ? WARM_STEPS : COOL_STEPS;
+  const size = Math.abs(shift);
+  return {
+    color: warm ? WARMING_FILTER : COOLING_FILTER,
+    density: Math.round(along(steps, size, 1)),
+    clipped: size > steps[steps.length - 1][1],
+  };
+}
+
+/**
+ * The to_kelvin a Warming (85) or Cooling (82) Photo Filter at `density` stands for, from
+ * `fromKelvin`; undefined for any other filter color.
+ */
+export function temperatureOfFilter(
+  color: string,
+  density: number,
+  fromKelvin = 6500
+): number | undefined {
+  const hex = color.toUpperCase();
+  if (hex !== WARMING_FILTER && hex !== COOLING_FILTER) return undefined;
+  const warm = hex === WARMING_FILTER;
+  const want = ((warm ? 1 : -1) * along(warm ? WARM_STEPS : COOL_STEPS, density, 0)) / GIMP_MATCH;
+  // The shift rises as to_kelvin rises: bisect on it.
+  let lo = 1000;
+  let hi = 40000;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (temperatureShift(fromKelvin, mid) < want) lo = mid;
+    else hi = mid;
+  }
+  return Math.round((lo + hi) / 2 / 50) * 50;
+}
+
+/**
+ * The shared color_temperature: a gain on each channel in linear light (the reference's
+ * definition), drawn as one Curves layer with a red, green and blue curve. Exact up to the
+ * curve's fit between its points. New layers use temperatureFilter; this re-tunes the Curves
+ * layers earlier builds made.
+ */
+export function temperatureCurves(
+  fromKelvin: number,
+  toKelvin: number
+): { channel: string; points: [number, number][] }[] {
+  const from = kelvinToRgb(fromKelvin);
+  const to = kelvinToRgb(toKelvin);
+  const gain = from.map((f, i) => f / to[i]);
+  const g3 = gain.map((x) => x / gain[1]);
+  const xs = [0, 16, 40, 72, 112, 160, 208, 255];
+  return (['red', 'green', 'blue'] as const).map((channel, i) => ({
+    channel,
+    points: xs.map((x): [number, number] => [
+      x,
+      Math.min(255, Math.round(toSrgb(toLinear(x) * g3[i]))),
+    ]),
+  }));
+}
+
+/** Levels adjustment layer with input and output ranges on one channel. */
+export function levelsScript(a: Record<string, unknown>, channel: string, name?: string): string {
+  const chan = { value: 'Cmps', red: 'Rd  ', green: 'Grn ', blue: 'Bl  ' }[channel] ?? 'Cmps';
+  const n = (v: unknown, d: number) => (v === undefined ? d : Number(v));
+  return `${AM}
+var d=new ActionDescriptor();var r=new ActionReference();r.putClass(c('AdjL'));d.putReference(c('null'),r);
+var d2=new ActionDescriptor();${name ? `d2.putString(c('Nm  '),${JSON.stringify(name)});` : ''}
+var d3=new ActionDescriptor();d3.putEnumerated(t('presetKind'),t('presetKindType'),t('presetKindCustom'));
+var l=new ActionList();var d4=new ActionDescriptor();var r4=new ActionReference();
+r4.putEnumerated(c('Chnl'),c('Chnl'),c('${chan}'));d4.putReference(c('Chnl'),r4);
+var i=new ActionList();i.putInteger(${Math.round(n(a.in_low, 0))});i.putInteger(${Math.round(n(a.in_high, 255))});d4.putList(c('Inpt'),i);
+d4.putDouble(c('Gmm '),${n(a.gamma, 1)});
+var o=new ActionList();o.putInteger(${Math.round(n(a.out_low, 0))});o.putInteger(${Math.round(n(a.out_high, 255))});d4.putList(c('Otpt'),o);
+l.putObject(c('LvlA'),d4);d3.putList(c('Adjs'),l);
+d2.putObject(c('Type'),c('Lvls'),d3);d.putObject(c('Usng'),c('AdjL'),d2);
+executeAction(c('Mk  '),d,DialogModes.NO);
+return {layer: app.activeDocument.activeLayer.name};`;
+}
+
+/**
+ * Target the layer's pixels (the composite channel) again. While its mask is targeted, a filter,
+ * fill or retouch lands in the mask and reports success, and Photoshop leaves the mask targeted
+ * after making or editing one. Needs AM's c(); never throws.
+ */
+export const TARGET_PIXELS_BODY = `try{var pk={'DocumentMode.RGB':'RGB ','DocumentMode.CMYK':'CMYK','DocumentMode.LAB':'Lab ','DocumentMode.GRAYSCALE':'Blck'}[String(app.activeDocument.mode)];
+if(pk){var pr=new ActionReference();pr.putEnumerated(c('Chnl'),c('Chnl'),c(pk));
+var pd=new ActionDescriptor();pd.putReference(c('null'),pr);pd.putBoolean(c('MkVs'),false);
+executeAction(c('slct'),pd,DialogModes.NO);}}catch(e){}`;
+
+export const TARGET_PIXELS = `${AM}
+${TARGET_PIXELS_BODY}
+return {pixels: true};`;
+
+export const INVERT_MASK = `${AM}
+var r=new ActionReference();r.putEnumerated(c('Chnl'),c('Chnl'),c('Msk '));
+var d=new ActionDescriptor();d.putReference(c('null'),r);d.putBoolean(c('MkVs'),false);
+executeAction(c('slct'),d,DialogModes.NO);
+executeAction(c('Invr'),undefined,DialogModes.NO);
+${TARGET_PIXELS_BODY}
+return {inverted: true};`;
+
+export function snapshotScript(name: string): string {
+  return `${AM}
+var d=new ActionDescriptor();var r=new ActionReference();r.putClass(c('SnpS'));d.putReference(c('null'),r);
+var r2=new ActionReference();r2.putProperty(c('HstS'),c('CrnH'));d.putReference(c('From'),r2);
+d.putString(c('Nm  '),${JSON.stringify(name)});d.putEnumerated(c('Usng'),c('HstS'),c('FllD'));
+executeAction(c('Mk  '),d,DialogModes.NO);
+return {checkpoint_id: ${JSON.stringify(name)}};`;
+}
+
+export function restoreScript(name: string): string {
+  return `${AM}
+var r=new ActionReference();r.putName(c('SnpS'),${JSON.stringify(name)});
+var d=new ActionDescriptor();d.putReference(c('null'),r);
+try{executeAction(c('slct'),d,DialogModes.NO);}catch(e){return {missing: true};}
+return {restored: ${JSON.stringify(name)}};`;
+}
+
+export function deleteSnapshotScript(name: string): string {
+  return `${AM}
+var r=new ActionReference();r.putName(c('SnpS'),${JSON.stringify(name)});
+var d=new ActionDescriptor();d.putReference(c('null'),r);
+try{executeAction(c('Dlt '),d,DialogModes.NO);}catch(e){return {missing: true};}
+return {deleted: ${JSON.stringify(name)}};`;
+}
+
+/** Select the named layer first, when the call names one. */
+export async function targetLayer(ctx: BindContext, args: Record<string, unknown>): Promise<void> {
+  if (typeof args.layer === 'string' && args.layer) {
+    await must(ctx, 'ps_select_layer', { name: args.layer });
+  }
+}
+
+/** The shared blend modes in Photoshop's names. pass_through (groups only) is set separately. */
+export const BLEND: Record<string, string> = {
+  normal: 'NORMAL',
+  dissolve: 'DISSOLVE',
+  darken: 'DARKEN',
+  multiply: 'MULTIPLY',
+  color_burn: 'COLORBURN',
+  linear_burn: 'LINEARBURN',
+  darker_color: 'DARKERCOLOR',
+  lighten: 'LIGHTEN',
+  screen: 'SCREEN',
+  color_dodge: 'COLORDODGE',
+  linear_dodge: 'LINEARDODGE',
+  lighter_color: 'LIGHTERCOLOR',
+  overlay: 'OVERLAY',
+  soft_light: 'SOFTLIGHT',
+  hard_light: 'HARDLIGHT',
+  vivid_light: 'VIVIDLIGHT',
+  linear_light: 'LINEARLIGHT',
+  pin_light: 'PINLIGHT',
+  hard_mix: 'HARDMIX',
+  difference: 'DIFFERENCE',
+  exclusion: 'EXCLUSION',
+  subtract: 'SUBTRACT',
+  divide: 'DIVIDE',
+  hue: 'HUE',
+  saturation: 'SATURATION',
+  color: 'COLORBLEND',
+  luminosity: 'LUMINOSITY',
+};
+
+export const COMBINE: Record<string, string> = {
+  replace: 'replace',
+  add: 'add',
+  subtract: 'subtract',
+  intersect: 'intersect',
+};
+
+/**
+ * Photoshop Black & White weights that give Rec. 709 luminance for each pure hue: the hue's
+ * linear-light luminance, encoded to sRGB, as a percentage.
+ */
+export const BW_LUMINANCE = {
+  bw_reds: 50,
+  bw_yellows: 97,
+  bw_greens: 86,
+  bw_cyans: 90,
+  bw_blues: 30,
+  bw_magentas: 57,
+} as const;

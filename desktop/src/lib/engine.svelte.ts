@@ -5,8 +5,10 @@ import { onEngineLog, tauriIO } from './tauri-io';
 import { MCP_APPS_EXTENSION, hasPanel, panelHtml } from './panel-host';
 import { version } from '../../package.json';
 import { bump } from './telemetry';
-import { getStatus } from './cli';
+import { getSettings, getStatus, setConfig, type DefaultEditorSetting } from './cli';
 import { prefersGimp } from './chat/tools';
+import { isVerbSurface } from './chat/verbs';
+import { pingFromStatus, pingTool } from './tool-names';
 import { moduleUpdateIn } from './module-update';
 
 /** What the chat needs to know about one engine tool. */
@@ -17,6 +19,8 @@ export interface ToolInfo {
   /** `_meta.ui.resourceUri` (or the flat `ui/resourceUri`): the panel page this tool's result is drawn in. */
   panelUri?: string;
   /** The tool's MCP annotations as the engine lists them (a missing flag is not the same as false). */
+  /** `_meta['editmamei/family']`: set on a verb of the engine's verb surface (Engine 2), absent on a per-editor tool. */
+  family?: string;
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint?: boolean };
 }
 
@@ -56,6 +60,14 @@ class EngineSession {
    * Photoshop tools even without Photoshop (a missed detection must never take them away), so this says which editor to use.
    */
   photoshopFound = $state<boolean | null>(null);
+  /** null until the status report has answered; then whether GIMP is installed. */
+  gimpFound = $state<boolean | null>(null);
+  /** The engine build's edition from the status report ('dev' shows tools still being built); null when unknown or an older engine. */
+  engineEdition = $state<string | null>(null);
+  /** The editors whose tools the engine has loaded, as the last `status` verb call reported them (verb surface only). */
+  loadedEditors = $state<string[]>([]);
+  /** The saved `default_editor` setting: which loaded editor a verb call goes to when nothing else decides it. */
+  defaultEditor = $state<DefaultEditorSetting>('auto');
   /** The Pro module version this engine downloaded for its next start, or null. A new start loads it and clears this. */
   moduleReady = $state<string | null>(null);
 
@@ -111,6 +123,7 @@ class EngineSession {
           description: t.description ?? '',
           inputSchema: (t.inputSchema ?? { type: 'object' }) as Record<string, unknown>,
           ...(typeof uri === 'string' ? { panelUri: uri } : {}),
+          ...(typeof meta['editmamei/family'] === 'string' ? { family: meta['editmamei/family'] } : {}),
           annotations: {
             readOnlyHint: t.annotations?.readOnlyHint,
             destructiveHint: t.annotations?.destructiveHint,
@@ -133,9 +146,34 @@ class EngineSession {
     return this.toolNames.includes(name);
   }
 
-  /** The editor the engine drives: GIMP when it has GIMP tools and either no Photoshop ones or no Photoshop installed. */
+  /** Whether the engine's tools are the verb surface (Engine 2): one tool per capability, the engine picks the editor. */
+  get verbSurface(): boolean {
+    return isVerbSurface(this.tools);
+  }
+
+  /** A development build of the engine: the only one that has the verb surface to preview. */
+  get devEdition(): boolean {
+    return this.engineEdition === 'dev' || this.verbSurface;
+  }
+
+  /**
+   * The editor the engine drives. Per-editor tools: GIMP when it has GIMP tools and either no Photoshop ones or no
+   * Photoshop installed. Verb surface: the saved default editor when it is one of these two, else Photoshop unless it
+   * is known to be missing and GIMP is there.
+   */
   get editor(): 'Photoshop' | 'GIMP' {
+    if (this.verbSurface) {
+      if (this.defaultEditor === 'gimp') return 'GIMP';
+      if (this.defaultEditor === 'photoshop') return 'Photoshop';
+      return this.photoshopFound === false && this.gimpFound === true ? 'GIMP' : 'Photoshop';
+    }
     return prefersGimp(this.toolNames, this.photoshopFound) ? 'GIMP' : 'Photoshop';
+  }
+
+  /** Saves the default editor to the engine's settings file (`config set default_editor`) and takes it as the driven one. */
+  async setDefaultEditor(value: DefaultEditorSetting): Promise<void> {
+    await setConfig('default_editor', value);
+    this.defaultEditor = value;
   }
 
   private editorsCheck: Promise<void> | null = null;
@@ -146,8 +184,11 @@ class EngineSession {
    */
   checkEditors(): Promise<void> {
     this.editorsCheck ??= getStatus().then(
-      (s) => {
+      async (s) => {
         this.photoshopFound = s.editors.photoshop.found;
+        this.gimpFound = s.editors.gimp.found;
+        this.engineEdition = s.edition ?? null;
+        this.defaultEditor = (await getSettings().catch(() => null))?.default_editor ?? 'auto';
       },
       () => {
         this.photoshopFound = null;
@@ -208,7 +249,8 @@ class EngineSession {
     if (!this.client) return;
     const t0 = performance.now();
     try {
-      const res = await this.client.callTool({ name: this.editor === 'GIMP' ? 'gimp_ping' : 'ps_ping', arguments: {} });
+      const tool = pingTool((n) => this.hasTool(n), this.editor);
+      const res = await this.client.callTool({ name: tool, arguments: {} });
       const content = Array.isArray(res.content) ? res.content : [];
       const text = content
         .map((c) => (c.type === 'text' ? c.text : ''))
@@ -222,7 +264,14 @@ class EngineSession {
           data = null;
         }
       }
-      this.ping = { isError: !!res.isError, text, data };
+      if (tool === 'status') {
+        // The verb surface has no per-editor ping: the status verb says which editors are loaded and answering.
+        this.ping = pingFromStatus({ isError: !!res.isError, text, data: (res.structuredContent ?? null) as Record<string, unknown> | null }, this.editor);
+        const editors = (res.structuredContent as { editors?: { editor: string; loaded: boolean }[] } | undefined)?.editors;
+        if (editors) this.loadedEditors = editors.filter((e) => e.loaded).map((e) => e.editor);
+      } else {
+        this.ping = { isError: !!res.isError, text, data };
+      }
     } catch (e) {
       this.ping = { isError: true, text: errorText(e), data: null };
     }

@@ -46,6 +46,7 @@ import { createCameraRawTools } from '../../tools/camera-raw-tools.js';
 import { createRawDevelopTools } from '../../tools/raw-develop-tools.js';
 import { createSequenceTools } from '../../tools/sequence-tools.js';
 import { createFolderTools } from '../../tools/folder-tools.js';
+import { createActionTools } from '../../tools/action-tools.js';
 
 // CE-tier factories; each takes (connection, snippetClient). Exported so the
 // leak-guard test (tests/integration/readme-leak-guard.test.ts) can derive
@@ -73,7 +74,7 @@ export const ceFactories = [
   // get_layer_bounds_diff/get_selection_preview) stay separate, named tools.
   createInspectTools,
   createOverviewTools,
-  // ps_report_problem — writes an anonymized diagnostic bundle to Downloads
+  // report_problem — writes an anonymized diagnostic bundle to Downloads
   // for bug reports. Meta tool; does not touch Photoshop.
   createDiagnosticsTools,
   // list_folder — names what is inside one folder; reads no editor and no file contents.
@@ -99,6 +100,9 @@ export const ceFactories = [
   // Channel-compose — ps_apply_image + ps_calculations (AM Apply Image /
   // Calculations; channel math for blends + advanced masks).
   createChannelComposeTools,
+  // The Actions palette — ps_list_actions + ps_play_action. Play honors the
+  // user's code-execution switch, because an action can contain a script step.
+  createActionTools,
   // Shape layers — ps_shape (vector rectangle/ellipse/line, coordinate-baking).
   // Aiming goes through the grounded `placement` path.
   createShapeTools,

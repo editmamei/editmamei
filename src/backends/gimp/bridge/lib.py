@@ -78,6 +78,11 @@ ADJUST_OPERATIONS = {
     'gaussian_blur': 'gegl:gaussian-blur',
     # Composited by the filter's own Overlay blend mode (FILTER_BLEND_MODES), see build_clarity_params.
     'clarity': 'gegl:high-pass',
+    # Shared ops that must look the same in every editor (see build_photo_filter_params for why
+    # each GEGL operation was picked).
+    'invert': 'gegl:invert-gamma',
+    'black_and_white': 'gimp:desaturate',
+    'photo_filter': 'gegl:channel-mixer',
 }
 
 # A filter type whose result is composited onto its input by a blend mode other than Normal: the
@@ -122,6 +127,7 @@ INT_SPATIAL_SCALE_PROPS = {
 POINT_OPERATIONS = frozenset((
     'gimp:curves', 'gimp:levels', 'gimp:brightness-contrast', 'gimp:color-balance', 'gimp:hue-saturation',
     'gegl:exposure', 'gegl:color-temperature', 'gegl:saturation', 'gegl:vibrance', 'gegl:mono-mixer',
+    'gegl:invert-gamma', 'gimp:desaturate', 'gegl:channel-mixer',
 ))
 
 
@@ -243,6 +249,12 @@ BLEND_SPACES = {
     'linear': 'RGB_LINEAR',
     'perceptual': 'RGB_PERCEPTUAL',
 }
+
+# The blend space every layer the bridge adds to a document starts with. Photoshop blends and
+# composites in gamma-encoded values; GIMP's own default is linear light, which makes a partly
+# transparent or masked layer read much brighter over dark pixels (50% grey at 50% opacity over
+# black: 92 linear, 64 perceptual and in Photoshop).
+NEW_LAYER_BLEND_SPACE = 'perceptual'
 
 
 def validate_blend_space(value):
@@ -1332,6 +1344,73 @@ def build_clarity_params(args, defaults):
     }
 
 
+def build_invert_params(args, defaults):
+    # gegl:invert-gamma inverts the sRGB-encoded values (255 minus v), as Photoshop does;
+    # gegl:invert-linear would invert in linear light and come out visibly different.
+    return {}
+
+
+def build_black_and_white_params(args, defaults):
+    # gimp:desaturate mode=luminance: Rec. 709 luminance computed in linear light, then encoded.
+    # No fields: the mode is fixed in ops.py, so every black_and_white filter means the same thing.
+    return {}
+
+
+HEX_COLOR = re.compile(r'^#?([0-9a-fA-F]{6})$')
+
+
+def _hex_color(value):
+    m = HEX_COLOR.match(value) if isinstance(value, str) else None
+    if not m:
+        raise ValueError('color must be "#rrggbb"')
+    return '#' + m.group(1).lower()
+
+
+def srgb_to_linear(c):
+    """One 8-bit sRGB value (0..255) -> linear light 0..1."""
+    v = c / 255.0
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+
+CHANNEL_MIXER_MAX_GAIN = 2.0
+
+
+def photo_filter_gains(color, density, preserve_luminosity):
+    """The per-channel linear-light gain a photo filter applies: 1 - d + d * tint, the tint colour
+    taken in linear light. With luminosity preserved the gains are divided by their own Rec. 709
+    luminance, which restores the brightness of a neutral pixel exactly (a strongly coloured pixel
+    lands a little off, since GEGL has no per-pixel luminance restore in a single operation)."""
+    d = density / 100.0
+    h = color.lstrip('#')
+    tint = [srgb_to_linear(int(h[i:i + 2], 16)) for i in (0, 2, 4)]
+    gains = [1 - d + d * t for t in tint]
+    if preserve_luminosity:
+        luma = 0.2126 * gains[0] + 0.7152 * gains[1] + 0.0722 * gains[2]
+        if luma > 0:
+            gains = [g / luma for g in gains]
+    # gegl:channel-mixer takes gains up to 2. Only a dense, saturated tint with luminosity kept goes
+    # past that; scaling all three together keeps its hue and gives up a little brightness.
+    top = max(gains)
+    if top > CHANNEL_MIXER_MAX_GAIN:
+        gains = [g * CHANNEL_MIXER_MAX_GAIN / top for g in gains]
+    return gains
+
+
+def build_photo_filter_params(args, defaults):
+    # One gegl:channel-mixer carrying only the diagonal gains (red-red, green-green, blue-blue),
+    # which GEGL applies in linear light, the space the shared meaning defines the filter in. It
+    # stays one non-destructive filter, so it keeps the selection mask and is re-editable.
+    return {
+        'color': resolve_field(args, 'color', defaults, 'color', _hex_color),
+        'density': resolve_field(
+            args, 'density', defaults, 'density', lambda v: validate_range('density', v, 0.0, 100.0)
+        ),
+        'preserve-luminosity': resolve_field(
+            args, 'preserve_luminosity', defaults, 'preserve-luminosity', bool
+        ),
+    }
+
+
 def validate_levels(params):
     """Cross-field checks for a resolved levels record (user units, 0-255 levels). The setter
     range-checks each level on its own; these are the relationships it can't see: gamma within
@@ -1358,6 +1437,9 @@ ADJUST_PARAM_BUILDERS = {
     'noise_reduction': build_noise_reduction_params,
     'gaussian_blur': build_gaussian_blur_params,
     'clarity': build_clarity_params,
+    'invert': build_invert_params,
+    'black_and_white': build_black_and_white_params,
+    'photo_filter': build_photo_filter_params,
 }
 
 # Creation-time defaults, already in GEGL-property units -- the `defaults` a builder receives
@@ -1383,6 +1465,9 @@ ADJUST_CREATE_DEFAULTS = {
     'gaussian_blur': {'std-dev-x': 1.5, 'std-dev-y': 1.5},
     # About 1% of a 12 MP photo's long edge; clarity +25.
     'clarity': {'std-dev': 40.0, 'contrast': 0.5},
+    'invert': {},
+    'black_and_white': {},
+    'photo_filter': {'color': '#ec8a00', 'density': 25.0, 'preserve-luminosity': True},
 }
 
 
@@ -1479,6 +1564,12 @@ def build_vignette_params(args, defaults):
         ),
         'gamma': resolve_field(
             args, 'gamma', defaults, 'gamma', lambda val: validate_range('gamma', val, 0.1, 10.0)
+        ),
+        # How dark the vignette gets: the filter's own opacity (0..1), not a GEGL property, so
+        # the shape (radius, softness, gamma) and the strength are set apart, as Photoshop does.
+        'strength': resolve_field(
+            args, 'strength', defaults, 'strength',
+            lambda val: validate_range('strength', val, 0.0, 1.0),
         ),
         'x': resolve_field(
             args, 'center_x', defaults, 'x', lambda val: validate_range('center_x', val, 0.0, 1.0)
@@ -1694,7 +1785,7 @@ EFFECT_PARAM_BUILDERS = {
 # renders the corners black, so these are chosen for a subtle vignette (corners about a quarter
 # darker, measured on real photos).
 EFFECT_CREATE_DEFAULTS = {
-    'vignette': {'radius': 2.0, 'softness': 1.0, 'gamma': 2.0, 'x': 0.5, 'y': 0.5},
+    'vignette': {'radius': 2.0, 'softness': 1.0, 'gamma': 2.0, 'strength': 1.0, 'x': 0.5, 'y': 0.5},
     'black_white': {'red': 0.333, 'green': 0.333, 'blue': 0.333, 'preserve-luminosity': False},
     'motion_blur': {'length': 10.0, 'angle': 0.0},
     'lens_blur': {'blur-radius': 25.0, 'highlight-factor': 0.0},
@@ -1774,11 +1865,19 @@ USER_FIELDS = {
         ('radius', 'std-dev', _same),
         ('clarity', 'contrast', _scaled(CLARITY_CONTRAST_DIVISOR)),
     ),
+    'invert': (),
+    'black_and_white': (),
+    'photo_filter': (
+        ('color', 'color', _same),
+        ('density', 'density', _same),
+        ('preserve_luminosity', 'preserve-luminosity', _same),
+    ),
     # ---- gimp_add_effect's effects (EFFECT_OPERATIONS, not ADJUST_OPERATIONS) ------------------
     'vignette': (
         ('radius', 'radius', _same),
         ('softness', 'softness', _same),
         ('gamma', 'gamma', _same),
+        ('strength', 'strength', _same),
         ('center_x', 'x', _same),
         ('center_y', 'y', _same),
     ),
@@ -3244,7 +3343,13 @@ TEXT_MAX_FONT_PT = 1296
 TEXT_DEFAULT_FONT_PT = 24
 TEXT_FONT_LIST_CAP = 200
 FONT_SUGGESTION_LIMIT = 8
-DEFAULT_TEXT_FONT = 'Sans-serif'
+# The font a text layer gets when none is named, the first installed: Photoshop's own default
+# first, then each platform's regular sans. GIMP's generic 'Sans-serif' comes last: fontconfig
+# can resolve it to a serif or monospaced face (seen on Windows).
+DEFAULT_TEXT_FONTS = (
+    'Myriad Pro', 'Segoe UI', 'Helvetica Neue', 'Arial', 'Noto Sans', 'DejaVu Sans',
+    'Liberation Sans', 'Sans-serif',
+)
 DEFAULT_RESOLUTION_PPI = 72.0
 
 # gimp_text's `alignment` enum is ps_text's. GIMP's own justification has only left / right /
@@ -3416,12 +3521,16 @@ def resolve_font(query, names):
 
 
 def pick_default_font(names):
-    """The font a text layer gets when none is named: GIMP's built-in generic sans if listed,
-    else the first installed name (None when there are none)."""
+    """The font a text layer gets when none is named: the regular face of the first installed
+    family in DEFAULT_TEXT_FONTS, else the first installed name (None when there are none)."""
     ordered = sorted(set(names), key=lambda n: n.lower())
-    for n in ordered:
-        if _font_key(n) == _font_key(DEFAULT_TEXT_FONT):
-            return n
+    for family in DEFAULT_TEXT_FONTS:
+        try:
+            name, how = resolve_font(family, ordered)
+        except ValueError:
+            continue
+        if how != 'family':  # the family's own name or its regular face, never a bold or light
+            return name
     return ordered[0] if ordered else None
 
 

@@ -22,6 +22,7 @@
 import { detectGimp, type GimpInstall, type DetectGimpOptions } from './gimp/detect.js';
 import { applyEditorEnvOverride, type EditorPin, type Settings } from '../core/settings.js';
 import { TOOL_TIERS, isToolAllowedInEdition, type Tier } from '../core/tool-tiers.js';
+import { SCRIPT_TOOL } from '../core/tool-activity.js';
 import { EDITION } from '../edition.js';
 import { Logger } from '../utils/logger.js';
 
@@ -34,9 +35,13 @@ const logger = new Logger('DetectEditors');
  */
 export const EDITOR_NEUTRAL_TOOLS: ReadonlySet<string> = new Set(['ps_make_video']);
 
-/** Whether a downloaded module's tool registers on this boot: `ps_*` tools need the Photoshop surface unless editor-neutral. */
+/** Tools named without an editor prefix that still run only in Photoshop, today. */
+export const PHOTOSHOP_ONLY_TOOLS: ReadonlySet<string> = new Set([SCRIPT_TOOL]);
+
+/** Whether a downloaded module's tool registers on this boot: Photoshop's tools need the Photoshop surface unless editor-neutral. */
 export function moduleToolFitsEditors(name: string, registerPhotoshop: boolean): boolean {
-  return registerPhotoshop || !name.startsWith('ps_') || EDITOR_NEUTRAL_TOOLS.has(name);
+  if (registerPhotoshop || EDITOR_NEUTRAL_TOOLS.has(name)) return true;
+  return !name.startsWith('ps_') && !PHOTOSHOP_ONLY_TOOLS.has(name);
 }
 
 /**

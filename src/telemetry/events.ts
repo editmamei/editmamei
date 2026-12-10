@@ -11,7 +11,7 @@
  * known fact, not an absent one).
  */
 
-import { mapClientName, parseMajor, boundMajor } from './activity.js';
+import { mapClientName, parseMajor, boundMajor, type TelemetryEditor } from './activity.js';
 
 /** Schema version — must match the server's `v` field. */
 export const TELEMETRY_SCHEMA_VERSION = 2;
@@ -77,6 +77,10 @@ export interface UsageEvent {
   /** Documents a ps_batch or ps_sequence call processed (activity.ts's itemsFromResult). Read
    *  from the result, never the arguments, and omitted for every other tool. */
   items?: number;
+  /** The editor a verb call was routed to (activity.ts's verbCallFacts). Verb names name no
+   *  editor, so without it a Photoshop call and a GIMP call look the same. Omitted for every
+   *  other tool and for a verb refused before it was routed. */
+  editor?: TelemetryEditor;
 }
 
 export interface SessionSummaryEvent {
@@ -374,6 +378,7 @@ export function buildUsageEvent(
     error_class: string | null;
     result_bytes?: number;
     items?: number;
+    editor?: TelemetryEditor;
   },
   now: Date
 ): UsageEvent {
@@ -394,6 +399,7 @@ export function buildUsageEvent(
       ? { result_bytes: Math.min(call.result_bytes, MAX_RESULT_BYTES) }
       : {}),
     ...(call.items !== undefined ? { items: call.items } : {}),
+    ...(call.editor !== undefined ? { editor: call.editor } : {}),
   };
 }
 

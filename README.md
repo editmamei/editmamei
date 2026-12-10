@@ -173,11 +173,12 @@ When GIMP 3.2 is detected on your machine, a `gimp_*` tool set registers next to
 | Previews, histograms, and comparisons | ✓ | ✓ |
 | GIMP tools | ✓ | ✓ |
 | Camera Raw as a re-editable filter, and raw files developed before they open | ✓ | ✓ |
+| Your recorded Photoshop Actions | ✓ | ✓ |
 | Mindsets: edits planned the way a kind of photographer would work, including your own | | ✓ |
 | Folder batch, including many raw files at once | | ✓ |
 | Warp, named-object masks, and precision placement | | ✓ |
 | Subject-instance and face-mesh targeting | | ✓ |
-| Photoshop Actions and the scripting escape hatch | | ✓ |
+| The scripting escape hatch | | ✓ |
 
 Pro is a Photoshop upgrade; in GIMP it adds mindsets only. The split is detailed in [pro-features.md](docs/pro-features.md), and pricing is at [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing).
 

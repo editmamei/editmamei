@@ -1,0 +1,210 @@
+/**
+ * Guided verbs (decision 97): a lean served description and schema, `tool_guide` for the rest,
+ * and a refused call that says where to look.
+ */
+import { describe, expect, it } from 'vitest';
+import type { ToolDefinition, ToolSpec } from '@editmamei/core/tool-registry.ts';
+import type { HostApi } from '@editmamei/kernel/host-api.ts';
+import { CORE_VERBS, GENERATED } from '@editmamei/verbs/catalog.ts';
+import { buildGenerated } from '@editmamei/verbs/generate.ts';
+import { teach } from '@editmamei/verbs/engine.ts';
+import {
+  leadSentences,
+  guidePointer,
+  searchGuides,
+  servedProperties,
+} from '@editmamei/verbs/guide.ts';
+import { createVerbsModule } from '@editmamei/verbs/module.ts';
+import { VerbError, type VerbSpec } from '@editmamei/verbs/types.ts';
+
+function surface() {
+  const registered = new Map<string, ToolDefinition>();
+  const h = {
+    abi: 2,
+    registerTools: (defs: ToolDefinition[]) => {
+      for (const d of defs) registered.set(d.tool.name, d);
+    },
+    invokeTool: async () => ({ content: [] }),
+    executeScript: async () => undefined,
+    hasTool: (n: string) => registered.has(n),
+  } as unknown as HostApi;
+  createVerbsModule({ spec: () => undefined }).register(h);
+  const guide = async (args: Record<string, unknown>) => {
+    const r = await registered.get('tool_guide')!.handler(args);
+    const text = (r.content[0] as { text: string }).text;
+    return { ...r, text };
+  };
+  return { registered, guide };
+}
+
+const verb = (name: string) => CORE_VERBS.find((v) => v.name === name)!;
+
+describe('guided descriptions', () => {
+  it('serves the top verbs guided, each ending with its pointer', () => {
+    const { registered } = surface();
+    for (const name of [
+      'add_effect',
+      'add_adjustment',
+      'develop',
+      'warp_layer',
+      'retouch',
+      'plan_edit',
+      'select',
+      'my_mindset',
+      'fill',
+    ]) {
+      const desc = registered.get(name)!.tool.description ?? '';
+      expect(desc.endsWith(guidePointer(name)), name).toBe(true);
+      expect(desc.length, name).toBeLessThanOrEqual(800);
+    }
+  });
+
+  it('lists op names alone when one line per op would pass the cap', () => {
+    const desc = verb('add_effect').description;
+    expect(desc).toContain('\ntype: gaussian_blur, motion_blur,');
+    expect(desc).not.toContain('- gaussian_blur:');
+    // A verb whose op lines fit keeps them.
+    expect(verb('fill').description).toContain('\n- color_layer: ');
+  });
+
+  it('cuts each served field to one short line, and keeps the full text for the guide', () => {
+    const select = verb('select');
+    const full = (select.input.properties as Record<string, { description: string }>).region;
+    const served = servedProperties(select, { ...select.input.properties }) as Record<
+      string,
+      { description: string }
+    >;
+    expect(served.region.description.length).toBeLessThanOrEqual(200);
+    expect(full.description.startsWith(served.region.description.replace(/…$/, ''))).toBe(true);
+    // An unguided verb is served as written.
+    const plain = { ...select, guide: undefined } as VerbSpec;
+    expect(servedProperties(plain, { region: full })).toEqual({ region: full });
+  });
+
+  it('takes a short line when the spec gives one', () => {
+    const v = { guide: { short: { x: 'Short.' } } } as Pick<VerbSpec, 'guide'>;
+    expect(servedProperties(v, { x: { type: 'string', description: 'Long. And more.' } })).toEqual({
+      x: { type: 'string', description: 'Short.' },
+    });
+  });
+
+  it('keeps the whole sentences that fit, and cuts a long first one at a word', () => {
+    expect(leadSentences('Photoshop. false bakes it.')).toBe('Photoshop. false bakes it.');
+    expect(leadSentences('One. Two. Three.', 9)).toBe('One. Two.');
+    expect(leadSentences('One. Two', 7)).toBe('One.');
+    const cut = leadSentences(`${'word '.repeat(60)}end.`, 50);
+    expect(cut.length).toBeLessThanOrEqual(50);
+    expect(cut.endsWith('word…')).toBe(true);
+  });
+
+  it('moves a generated verb’s own description into its guide', () => {
+    const g = GENERATED.find((x) => x.name === 'batch')!;
+    const long = `Batch-process many files with ps_batch. ${'More detail. '.repeat(200)}`;
+    const spec = (tool: string): ToolSpec | undefined =>
+      tool === 'ps_batch'
+        ? {
+            name: 'ps_batch',
+            description: long,
+            inputSchema: {
+              type: 'object',
+              properties: {
+                op: { type: 'string', enum: ['preview', 'export_action', 'run'] },
+                recipe: { type: 'object', description: `The recipe. ${'Detail. '.repeat(50)}` },
+              },
+              required: ['op'],
+            },
+          }
+        : undefined;
+    const built = buildGenerated(g, spec)!.verb;
+    expect(built.description.length).toBeLessThanOrEqual(800);
+    expect(built.description.endsWith(guidePointer('batch'))).toBe(true);
+    expect(built.guide?.notes?.[0]).toContain('More detail.');
+  });
+});
+
+describe('tool_guide', () => {
+  it('gives one tool’s guide: each op, its fields in full, editors, example and old names', async () => {
+    const { guide } = surface();
+    const r = await guide({ tool: 'select' });
+    expect(r.isError).toBeUndefined();
+    expect(r.text).toContain('# select: ');
+    expect(r.text).toContain('## mode=subject');
+    expect(r.text).toContain('Runs in: ');
+    expect(r.text).toContain('Example: {"mode":');
+    expect(r.text).toContain('Replaces the old tools: ');
+    expect(r.text).toContain('ps_select_subject');
+    expect(r.text).not.toContain('tool_guide tool=select.');
+    const s = r.structuredContent as { tool: string; op_field: string; ops: unknown[] };
+    expect(s.tool).toBe('select');
+    expect(s.op_field).toBe('mode');
+    expect(s.ops).toHaveLength(verb('select').ops.length);
+  });
+
+  it('narrows to one op', async () => {
+    const { guide } = surface();
+    const r = await guide({ tool: 'select', op: 'subject' });
+    expect(r.text).toContain('## mode=subject');
+    expect(r.text).not.toContain('## mode=sky');
+    expect((r.structuredContent as { ops: unknown[] }).ops).toHaveLength(1);
+  });
+
+  it('carries a Pro verb’s full text as a note', async () => {
+    const { guide } = surface();
+    const r = await guide({ tool: 'plan_edit', op: 'find' });
+    expect(r.text).toContain('op=find (needs `request`)');
+  });
+
+  it('refuses an unknown tool or op, naming what there is', async () => {
+    const { guide } = surface();
+    const bad = await guide({ tool: 'nope' });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toMatch(/^There is no tool named nope\./);
+    const badOp = await guide({ tool: 'select', op: 'nope' });
+    expect(badOp.isError).toBe(true);
+    expect(badOp.text).toContain('select has no mode nope. It has: all, none,');
+    const empty = await guide({});
+    expect(empty.isError).toBe(true);
+  });
+
+  it('finds the verb for an old tool name first, and verbs and ops for words', async () => {
+    const { guide } = surface();
+    const old = await guide({ query: 'ps_select_subject' });
+    const matches = (old.structuredContent as { matches: { tool: string; why: string }[] }).matches;
+    // An old name finds its verb alone: its words would match half the surface.
+    expect(matches).toEqual([{ tool: 'select', why: 'ps_select_subject is now select' }]);
+    expect(old.text).toContain('Then: tool_guide tool=<name>');
+    const words = await guide({ query: 'gaussian blur' });
+    expect(words.text).toContain('- add_effect op gaussian_blur: ');
+    // Filler words don't count, and a word finds its stem ("wires" finds "wire").
+    const job = searchGuides(CORE_VERBS, 'remove the wires');
+    expect(job.slice(0, 3).map((m) => m.tool)).toContain('retouch');
+    const none = await guide({ query: 'zzzz' });
+    expect(none.text).toBe('Nothing matches "zzzz". status lists every tool.');
+  });
+
+  it('ranks by name, op and title, and drops matches far below the best', () => {
+    const m = searchGuides(CORE_VERBS, 'retouch');
+    expect(m[0].tool).toBe('retouch');
+    expect(m.length).toBeLessThan(10);
+  });
+});
+
+describe('a refused call to a guided verb', () => {
+  it('says where to look, with the op when it is one the verb has', () => {
+    const select = verb('select');
+    const e = teach(select, { mode: 'subject' }, new VerbError('No.', 'unsupported_field'));
+    expect(e.message).toBe('No. How to call it: tool_guide tool=select op=subject.');
+    expect(e.extra.guide).toEqual({ tool: 'select', op: 'subject' });
+    const noOp = teach(select, { mode: 'nope' }, new VerbError('No.', 'bad_input'));
+    expect(noOp.message).toBe('No. How to call it: tool_guide tool=select.');
+  });
+
+  it('leaves other refusals and unguided verbs as they were', () => {
+    const select = verb('select');
+    const pro = new VerbError('Pro.', 'needs_pro');
+    expect(teach(select, {}, pro)).toBe(pro);
+    const plain = { ...select, guide: undefined } as VerbSpec;
+    const bad = new VerbError('No.', 'bad_input');
+    expect(teach(plain, {}, bad)).toBe(bad);
+  });
+});

@@ -29,7 +29,16 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   plan_edit: ['op', 'mindset', 'my_mindset', 'ids'],
   my_mindset: ['op', 'name'],
   transform_canvas: ['op', 'degrees', 'orientation'],
-  list_folder: ['path']
+  list_folder: ['path'],
+  // The verb surface's names.
+  status: [],
+  open_photo: ['file_path'],
+  close_photo: ['save'],
+  preview: [],
+  export_photo: ['file_path'],
+  history: ['op', 'steps'],
+  select: ['mode'],
+  transform_image: ['op', 'degrees', 'orientation']
 };
 
 const words = (s: string) => {
@@ -74,24 +83,36 @@ export function describeCall(
       if (op === 'list') return 'List the open documents';
       if (op === 'activate') return `Switch to ${str(args.name) ?? 'another open document'}`;
       return 'Look at the open documents';
+    case 'status':
+      return 'Check which editors are connected';
     case 'overview':
       return `Look at what is open in ${editor}`;
+    case 'open_photo':
     case 'open_document': {
       const p = str(args.file_path);
       return p ? `Open ${p}` : 'Open a file';
     }
+    case 'close_photo':
     case 'close_document':
       return args.save === true ? 'Close the document and save it first' : 'Close the document without saving it';
+    case 'preview':
     case 'get_preview':
       return `Take a look at ${doc}`;
     case 'inspect':
       return `Read the details of ${doc}`;
     case 'get_histogram':
       return `Read the brightness histogram of ${doc}`;
+    case 'export_photo':
     case 'export': {
       const fmt = str(args.format)?.toUpperCase();
-      const out = str(args.output_path);
+      const out = str(args.output_path) ?? str(args.file_path);
       return `Export ${doc}${fmt ? ' as ' + fmt : ''}${out ? ' to ' + out : ''}`;
+    }
+    case 'history': {
+      // The verb surface's undo and redo are ops of one verb; a checkpoint is a restore point, not a step back.
+      if (op !== 'undo' && op !== 'redo') return op === 'checkpoint' ? 'Save a restore point' : 'Step back or forward in the history';
+      const n = typeof args.steps === 'number' && args.steps > 1 ? `${args.steps} steps` : 'step';
+      return `${op === 'undo' ? 'Undo' : 'Redo'} the last ${n}`;
     }
     case 'undo':
     case 'redo': {
@@ -112,6 +133,8 @@ export function describeCall(
     }
     case 'select_subject':
       return `Select the main subject of ${doc}`;
+    case 'select':
+      return str(args.mode) === 'subject' ? `Select the main subject of ${doc}` : 'Change the selection';
     case 'layer_mask':
       return op === 'delete'
         ? 'Remove the layer mask'
@@ -139,6 +162,7 @@ export function describeCall(
         : op === 'show' && str(args.name)
           ? `Show your mindset ${str(args.name)}`
           : 'Look at your mindsets';
+    case 'transform_image':
     case 'transform_canvas': {
       if (op === 'flip') {
         const o = str(args.orientation);

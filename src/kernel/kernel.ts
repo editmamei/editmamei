@@ -28,6 +28,7 @@ import {
 import type { GimpBackend } from '../backends/gimp/backend.js';
 import type { PanelDefinition, PanelRegistry } from '../core/panels.js';
 import { currentClientCapabilities } from '../core/client-capabilities.js';
+import { OpProviderError, OpRegistry } from '../verbs/providers.js';
 
 /**
  * Resolves a module's OWN go-core snippet client — the binary that emits the
@@ -102,6 +103,8 @@ export class Kernel {
   }> = [];
   /** Modules whose load has finished; a later `interceptTools` from one is refused. */
   private readonly settledModules = new Set<string>();
+  /** Ops modules supplied for the engine's verbs (ABI 3); the verbs module reads them. */
+  readonly ops = new OpRegistry();
 
   constructor(deps: KernelDeps) {
     this.registry = deps.registry;
@@ -152,6 +155,16 @@ export class Kernel {
         this.interceptors.push({ moduleId: manifest.id, downloaded, interceptor });
       },
       hasTool: (name) => this.registry.get(name) !== undefined,
+      registerOps: (providers) => {
+        try {
+          this.ops.register(manifest.id, providers);
+          return true;
+        } catch (e) {
+          if (!(e instanceof OpProviderError)) throw e;
+          this.logger.error(`module '${manifest.id}': ops refused: ${e.message}`);
+          return false;
+        }
+      },
       clientCapabilities: () => currentClientCapabilities(),
       connection: this.connection,
       executeScript: (innerBody, timeoutMs) => runScript(this.connection, innerBody, timeoutMs),

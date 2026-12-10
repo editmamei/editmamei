@@ -545,7 +545,17 @@ def op_test_drop_proxies(args):
     return {'dropped': True}
 
 
+def op_test_raw_loaders(args):
+    """The installed raw-develop loaders GIMP registered (darktable, RawTherapee): with one, GIMP
+    hands a raw file to that editor's own window, which a headless session cannot close."""
+    names = Gimp.get_pdb().query_procedures(
+        '^file-(darktable|rawtherapee)-.*-load$', '', '', '', '', '', '', ''
+    )
+    return {'loaders': sorted(names)}
+
+
 OPS.update({
+    'test_raw_loaders': op_test_raw_loaders,
     'test_drop_proxies': op_test_drop_proxies,
     'test_proxy_filter_count': op_test_proxy_filter_count,
     'test_proxy_ids': op_test_proxy_ids,

@@ -63,6 +63,12 @@ const createDocumentSchema: JsonSchemaObject = {
       type: 'string',
       description: "The background layer's name. Defaults to 'Background'.",
     },
+    ppi: {
+      type: 'number',
+      minimum: 1,
+      maximum: 2400,
+      description: 'Print resolution, in pixels per inch. Default: GIMP’s own (72).',
+    },
   },
   required: ['width', 'height'],
 };

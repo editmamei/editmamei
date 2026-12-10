@@ -351,6 +351,12 @@ describe('folder helpers', () => {
     // A preset's own name is not a file the chat chose; a path is.
     expect(readPaths('ps_add_adjustment_layer', { type: 'color_lookup', cl_lut_name: 'Moonlight.3DL' })).toEqual([]);
     expect(readPaths('ps_apply_adjustment', { cl_lut_name: 'C:\\LUTs\\film.cube' })).toEqual(['C:\\LUTs\\film.cube']);
+    // The verbs take the LUT as lut: a path is read and checked, a listed name is not.
+    expect(readPaths('add_adjustment', { type: 'color_lookup', lut: 'Moonlight.3DL' })).toEqual([]);
+    expect(readPaths('add_adjustment', { type: 'color_lookup', lut: 'C:\\LUTs\\film.cube' })).toEqual(['C:\\LUTs\\film.cube']);
+    expect(readPaths('add_effect', { type: 'color_lookup', lut: '/x/film.3dl' })).toEqual(['/x/film.3dl']);
+    expect(readPaths('add_effect', { type: 'displace', file_path: '/x/map.psd' })).toEqual(['/x/map.psd']);
+    expect(readPaths('add_adjustment', { type: 'curves', preset: 's_curve_light' })).toEqual([]);
   });
 
   it('parentFolder and folderToGrant', () => {

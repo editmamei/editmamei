@@ -41,7 +41,7 @@ to its own cloud, not Editmamei. See [Your AI assistant is a cloud service](#you
 
 ## Diagnostic reports (you generate, you share)
 
-When something breaks, you, or your assistant, via the `ps_report_problem` tool or the
+When something breaks, you, or your assistant, via the `report_problem` tool or the
 `editmamei report` command, can generate a **diagnostic bundle**: a single
 `editmamei-diagnostics-<id>.json` file saved to your **Downloads** folder. Editmamei never
 uploads it. You review the file and attach it to a bug report yourself.
@@ -132,7 +132,7 @@ editmamei config set offline true              # offline mode: everything above 
 
 Boolean values accept `true`/`false`, `on`/`off`, `yes`/`no`, or `1`/`0`.
 
-`automation.allow_execute_script` (default `true`): set to `false` to make every tool that runs code refuse: arbitrary scripts (`ps_execute_script`) and recorded Actions (`ps_play_action`), since an Action can contain a script step.
+`automation.allow_execute_script` (default `true`): set to `false` to make every tool that runs code refuse: arbitrary scripts (`execute_script`) and recorded Actions (`ps_play_action`), since an Action can contain a script step.
 
 **In Claude Desktop.** The one-click extension has no terminal, so the same switches appear in
 the extension's own settings (Settings → Desktop app → Manage (next to Extensions) → Editmamei): **Share usage stats**
@@ -213,12 +213,13 @@ serving datacenter that the network edge derives from the connection. See *Proce
 | `edition` | `community` or `pro`. |
 | `platform` | Operating system only (`win32`, `darwin`, `linux`). |
 | `ps_version` | Your Photoshop version (e.g. `27.8.0`), or `unknown`. |
-| `tool` | The tool name that ran (e.g. `ps_add_adjustment_layer`). |
+| `tool` | The tool name that ran (e.g. `ps_add_adjustment_layer`). A Photoshop edit a tool makes by script alone, without running another tool, is sent as `ps_verb_script`. |
 | `success` | Whether the call succeeded. |
 | `error_class` | On failure, a short error **category** (e.g. `wrong_layer_kind`), never a message or free text. `null` on success. |
 | `duration_ms` | How long the call took, in milliseconds. |
 | `result_bytes` | The **size** of the tool's response, in bytes — never its content. `0` when the tool returned nothing, and omitted entirely if the size wasn't measured. |
 | `items` | Sent only for `ps_batch` and `ps_sequence`: how many documents the call processed, up to 10,000. A count read from the tool's response, never its arguments, and nothing about which documents they were. Omitted when the call failed or processed none. |
+| `editor` | Sent only for a tool whose name doesn't say which editor it works in (such as `add_adjustment`): `photoshop`, `gimp` or `photocraft`, the editor that ran the call. Omitted for every other tool, and when the call was refused before an editor was chosen. |
 
 ### Session start: once when Editmamei launches (on by default)
 

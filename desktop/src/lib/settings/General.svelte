@@ -9,6 +9,7 @@
     type SettingsFile
   } from '../cli';
   import { isLinux } from '../guidance';
+  import EngineTwo from './EngineTwo.svelte';
   import { openPrivacyPage } from '../telemetry';
   import { chat } from '../chat/chat.svelte';
   import { chatsDeleteAll, chatsList, historyPrefs, setKeepHistory } from '../chat/history.svelte';
@@ -387,6 +388,8 @@
 {#if offlineNote}
   <p class="mt-2 text-sm text-brand-light" role="status" data-testid="offline-note">{offlineNote}</p>
 {/if}
+
+<EngineTwo />
 
 <section class="mt-6 rounded-xl border border-prompt-border bg-prompt" data-testid="settings-chat-history">
   <div class="flex items-center justify-between gap-4 border-b border-prompt-border px-5 py-4">

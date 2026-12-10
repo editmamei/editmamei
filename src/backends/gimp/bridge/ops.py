@@ -944,6 +944,21 @@ def _set_clarity(cfg, params):
     cfg.set_property('contrast', params['contrast'])
 
 
+def _set_invert(cfg, params):
+    pass  # no properties: the operation inverts the sRGB-encoded values as they are
+
+
+def _set_desaturate(cfg, params):
+    cfg.set_property('mode', Gimp.DesaturateMode.LUMINANCE)
+
+
+def _set_photo_filter(cfg, params):
+    gains = lib.photo_filter_gains(params['color'], params['density'], params['preserve-luminosity'])
+    cfg.set_property('rr-gain', gains[0])
+    cfg.set_property('gg-gain', gains[1])
+    cfg.set_property('bb-gain', gains[2])
+
+
 # ---- gimp_add_effect setters (lib.EFFECT_OPERATIONS' parallel table to the adjust ones
 # above) -- SETTERS itself is one shared dict below: an operation name is an operation name
 # regardless of which tool (gimp_add_adjustment's `adjust` or gimp_add_effect's `effect`) created
@@ -970,6 +985,12 @@ def _configure_filter(cfg, operation, params, drawable):
     SETTERS[operation](cfg, params)
     if operation == 'gegl:vignette':
         cfg.set_property('radius', _vignette_radius_for(cfg, params['radius'], drawable))
+
+
+def _set_filter_strength(f, operation, params):
+    """A vignette's strength is its filter's own opacity, the control GIMP's filter dialog shows."""
+    if operation == 'gegl:vignette':
+        f.set_opacity(params.get('strength', 1.0))  # a filter's opacity is 0..1, a layer's 0..100
 
 
 def _refit_vignettes(img):
@@ -1079,6 +1100,9 @@ SETTERS = {
     'gegl:noise-reduction': _set_noise_reduction,
     'gegl:gaussian-blur': _set_gaussian_blur,
     'gegl:high-pass': _set_clarity,
+    'gegl:invert-gamma': _set_invert,
+    'gimp:desaturate': _set_desaturate,
+    'gegl:channel-mixer': _set_photo_filter,
     'gegl:vignette': _set_vignette,
     'gegl:mono-mixer': _set_black_white,
     'gegl:motion-blur-linear': _set_motion_blur,
@@ -1154,11 +1178,13 @@ def _apply_filter(img, args, operation, params, default_name, type_=None, tag=No
         params['mask'] = filters.get(f.get_name(), {}).get('params', {}).get('mask')
         owner, _f = _find_filter(img, f.get_id())
         _configure_filter(f.get_config(), operation, params, owner)
+        _set_filter_strength(f, operation, params)
         f.update()
     else:
         layer = _layer(img, args)
         f = Gimp.DrawableFilter.new(layer, operation, _unique_name(img, args.get('name', default_name)))
         _configure_filter(f.get_config(), operation, params, layer)
+        _set_filter_strength(f, operation, params)
         blend_mode = lib.FILTER_BLEND_MODES.get(type_)
         if blend_mode:
             f.set_blend_mode(getattr(Gimp.LayerMode, blend_mode))
@@ -1923,6 +1949,7 @@ def _retouch_make_layer(img, layer):
         position = _sibling_index(layer, parent)
         img.insert_layer(copy, parent, position if position is not None else 0)
         _assert_layer_attached(img, copy, 'the retouch layer')
+        _blend_like_photoshop(copy)
         copy.add_mask(copy.create_mask(Gimp.AddMaskType.BLACK))
         copy.attach_parasite(Gimp.Parasite.new(
             lib.RETOUCH_TAG, Gimp.PARASITE_PERSISTENT, ('t:%d' % layer.get_tattoo()).encode('ascii')
@@ -2262,6 +2289,8 @@ def _layer_node_shallow(layer):
         'composite_space': _color_space_name(layer.get_composite_space()),
         'visible': layer.get_visible(),
         'offsets': {'x': off_x, 'y': off_y} if ok else {'x': None, 'y': None},
+        'width': layer.get_width(),
+        'height': layer.get_height(),
         'has_alpha': layer.has_alpha(),
         'is_group': layer.is_group(),
         'is_text_layer': layer.is_text_layer(),
@@ -4097,6 +4126,7 @@ def _op_layer_create(img, args):
     try:
         img.insert_layer(layer, parent, position)
         _assert_layer_attached(img, layer, 'the new layer')
+        _blend_like_photoshop(layer)
         _fill_new_layer(layer, fill)
     except Exception:
         _discard_layer(img, layer)
@@ -4114,6 +4144,7 @@ def _op_layer_create_group(img, args):
     try:
         img.insert_layer(group, parent, position)
         _assert_layer_attached(img, group, 'the new group')
+        _blend_like_photoshop(group)
     except Exception:
         _discard_layer(img, group)
         raise
@@ -4188,6 +4219,21 @@ def _set_blend_space(layer, value):
     layer.set_blend_space(space)
 
 
+def _blend_like_photoshop(layer):
+    """Give a layer the bridge adds to a document the default blend space. Call it after the
+    layer's mode is set: GIMP resets both spaces when the mode changes."""
+    _set_blend_space(layer, lib.NEW_LAYER_BLEND_SPACE)
+
+
+def _set_mode_keeping_space(layer, mode):
+    """Change a layer's mode without GIMP's side effect of resetting its blend and composite
+    spaces to auto, which would silently switch a perceptual layer to linear blending."""
+    kept = layer.get_composite_space()
+    layer.set_mode(mode)
+    if kept != Gimp.LayerColorSpace.AUTO and layer.set_composite_space(kept):
+        layer.set_blend_space(kept)
+
+
 def _op_layer_set(img, args):
     layer = _layer(img, args)
     # Every field is validated FIRST, before any setter runs at all: a later field failing
@@ -4204,7 +4250,7 @@ def _op_layer_set(img, args):
             if field == 'opacity':
                 layer.set_opacity(value)
             elif field == 'mode':
-                layer.set_mode(getattr(Gimp.LayerMode, lib.LAYER_MODES[value]))
+                _set_mode_keeping_space(layer, getattr(Gimp.LayerMode, lib.LAYER_MODES[value]))
             elif field == 'blend_space':
                 _set_blend_space(layer, value)
             elif field == 'visible':
@@ -4316,6 +4362,7 @@ def _flatten_document(img):
         cover.set_visible(True)
         cover.set_opacity(100.0)
         cover.set_mode(Gimp.LayerMode.NORMAL)
+        _blend_like_photoshop(cover)
     except Exception:
         # Nothing of the document has changed yet but the cover itself: take it off again.
         if inserted:
@@ -4602,14 +4649,24 @@ def _text_line_metrics(layer):
     return one, max(1.0, (many - one) / (n - 1) + layer.get_line_spacing())
 
 
-def _text_ink_extent(layer):
-    """(index of the last layer row holding any ink, -1 for a blank layer; whether the last
-    column holds any ink)."""
+def _text_ink_bottom(layer):
+    """The index of the last layer row holding any ink, -1 for a blank layer."""
     w, h = layer.get_width(), layer.get_height()
     data = bytes(layer.get_buffer().get(Gegl.Rectangle.new(0, 0, w, h), 1.0, 'A u8', Gegl.AbyssPolicy.NONE))
     trimmed = data.rstrip(b'\x00')
-    bottom = (len(trimmed) - 1) // w if trimmed else -1
-    return bottom, any(data[w - 1::w])
+    return (len(trimmed) - 1) // w if trimmed else -1
+
+
+_GLYPH_PROBE_PX = 100
+
+
+def _widest_glyph_px(layer):
+    """The widest single character of the layer's text at `_GLYPH_PROBE_PX`, from GIMP's own
+    extents. Wrapping breaks inside a word when it must, so only a character wider than the box
+    can overflow it sideways; a line that merely ends flush with the box edge does not."""
+    font, text = layer.get_font(), layer.get_text()
+    widths = [float(_text_extents(font, _GLYPH_PROBE_PX, ch).width) for ch in set(text) if not ch.isspace()]
+    return max(widths, default=0.0)
 
 
 def _text_set_box(layer, width, height):
@@ -4650,10 +4707,8 @@ def _text_wrapped_lines(layer, width, precision, limit_h=None):
     the box is made tall enough that nothing clips and the last inked row gives the line count
     (GIMP renders text synchronously, so the pixels are current right after the resize). With
     `limit_h` the box is only a little taller than that limit, enough to tell whether the text
-    fits; a probe cut short by the scan cap, a glyph inked in the last column, or text that
-    renders blank (a glyph wider than the box), reports `lib.TEXT_OVERFLOW_LINES` (the caller
-    probes with left alignment, so only a glyph that does not fit reaches the last column).
-    Leaves the layer's box at the probe height; callers set the final box."""
+    fits; a probe cut short by the scan cap, or text that renders blank (a glyph wider than the
+    box), reports `lib.TEXT_OVERFLOW_LINES`. Leaves the layer's box at the probe height; callers set the final box."""
     single, pitch = _text_line_metrics(layer)
     text = layer.get_text()
     explicit = text.count('\n') + 1
@@ -4665,10 +4720,10 @@ def _text_wrapped_lines(layer, width, precision, limit_h=None):
         scan_h = min(cap, int(math.ceil((explicit + 2 * math.ceil(unwrapped / width) + 1) * pitch)))
     while True:
         _text_set_box(layer, width, scan_h)
-        bottom, right_ink = _text_ink_extent(layer)
+        bottom = _text_ink_bottom(layer)
         if limit_h is not None:
             blank = bottom < 0 and bool(text.strip())  # GIMP draws nothing when no glyph fits
-            if right_ink or blank or lib.fit_probe_overflows(bottom, scan_h, clamped):
+            if blank or lib.fit_probe_overflows(bottom, scan_h, clamped):
                 return lib.TEXT_OVERFLOW_LINES
             return lib.wrapped_line_count(bottom, pitch, explicit)
         # Ink on the probe's last row means it may be clipped: the probe grows until the text
@@ -4700,7 +4755,11 @@ def _text_fit(layer, width, height, max_px, min_px, precision):
 
     Probes run left-aligned: right, centered and filled lines legitimately end at the box's right
     edge, which would read as overflow, and alignment does not change where lines break."""
+    widest = _widest_glyph_px(layer)
+
     def fits(size):
+        if widest * size / _GLYPH_PROBE_PX > width:
+            return False
         layer.set_font_size(size, Gimp.Unit.pixel())
         single, pitch = _text_line_metrics(layer)
         lines = _text_wrapped_lines(layer, width, precision, limit_h=height)
@@ -4782,6 +4841,7 @@ def _op_text_create(img, args):
     try:
         img.insert_layer(layer, None, 0)
         _assert_layer_attached(img, layer, 'the new text layer')
+        _blend_like_photoshop(layer)
         # Colour and justification only take effect once the layer is in the image.
         if rgb is not None:
             _set_text_color(layer, rgb)
@@ -5129,9 +5189,12 @@ def op_create_document(args):
     fill = lib.validate_choice('fill', args.get('fill', 'white'), lib.LAYER_FILLS)
     mode = lib.validate_choice('mode', args.get('mode', 'rgb'), lib.IMAGE_MODES)
     name = args.get('name') or 'Background'
+    ppi = lib.validate_ppi(args)
     base_type = Gimp.ImageBaseType.RGB if mode == 'rgb' else Gimp.ImageBaseType.GRAY
     img = Gimp.Image.new(width, height, base_type)
     try:
+        if ppi is not None:
+            img.set_resolution(ppi, ppi)
         if precision is not None:
             if not img.convert_precision(_PRECISION_ENUM[precision]):
                 raise lib.OpError(
@@ -5141,13 +5204,16 @@ def op_create_document(args):
         layer = Gimp.Layer.new(img, name, width, height, _layer_type_for(img), 100.0, Gimp.LayerMode.NORMAL)
         img.insert_layer(layer, None, 0)
         _assert_layer_attached(img, layer, 'the background layer')
+        _blend_like_photoshop(layer)
         _fill_new_layer(layer, fill)
         Gimp.Selection.none(img)
         _proxy(img, 1024)  # see op_open: build the default preview proxy up front too
     except Exception:
         img.delete()
         raise
-    return _describe(img)
+    out = _describe(img)
+    out['ppi'] = img.get_resolution()[1]
+    return out
 
 
 def _path_free_detail(detail):
@@ -5257,6 +5323,7 @@ def op_place_image(args):
         loaded.set_name(name)
         img.insert_layer(loaded, parent, position)
         _assert_layer_attached(img, loaded, 'the placed layer')
+        _blend_like_photoshop(loaded)
 
         if (width, height) != (w0, h0):
             if not loaded.scale(width, height, False):
@@ -5368,6 +5435,7 @@ def op_canvas(args):
             try:
                 img.insert_layer(layer, None, len(img.get_layers()))  # bottom of the top-level stack
                 _assert_layer_attached(img, layer, 'the canvas fill layer')
+                _blend_like_photoshop(layer)
                 _fill_canvas_layer(layer, fill)
             except Exception as e:
                 _discard_layer(img, layer)
@@ -6248,6 +6316,19 @@ def op_modify_mask(args):
         Gimp.Selection.none(img)
 
 
+def _copy_channel_to_mask(ch, mask, layer):
+    """Copy a canvas-sized channel into a layer's attached mask, value for value: the mask covers
+    the layer, so the channel is read at the layer's own offsets (outside the canvas reads as
+    unselected). The same format on both sides keeps the values unchanged at any precision."""
+    _ok, ox, oy = layer.get_offsets()
+    w, h = layer.get_width(), layer.get_height()
+    data = ch.get_buffer().get(Gegl.Rectangle.new(ox, oy, w, h), 1.0, 'Y float', Gegl.AbyssPolicy.NONE)
+    buf = mask.get_buffer()
+    buf.set(Gegl.Rectangle.new(0, 0, w, h), 'Y float', data)
+    buf.flush()
+    mask.update(0, 0, w, h)
+
+
 _LAYER_MASK_SOURCES = {
     'white': Gimp.AddMaskType.WHITE, 'black': Gimp.AddMaskType.BLACK,
     'alpha': Gimp.AddMaskType.ALPHA, 'grayscale': Gimp.AddMaskType.COPY,
@@ -6266,13 +6347,13 @@ def op_layer_mask(args):
         # hand-tuned mask already in place. The new mask is built in full -- `create_mask` (a
         # candidate GimpLayerMask object, not yet attached) succeeds independently of whatever
         # mask the layer currently has -- and only once that succeeds is the old one discarded.
+        ch = None
         if source == 'channel':
             ch = _require_channel(img, lib.require(args, 'channel'))
-            img.select_item(Gimp.ChannelOps.REPLACE, ch)
-            try:
-                new = layer.create_mask(Gimp.AddMaskType.SELECTION)
-            finally:
-                Gimp.Selection.none(img)
+            # The channel's values are copied in after the mask is attached: GIMP's own
+            # selection-to-mask route re-encodes them, so a 50% channel would show the layer at
+            # about 73%.
+            new = layer.create_mask(Gimp.AddMaskType.BLACK)
         elif source in _LAYER_MASK_SOURCES:
             new = layer.create_mask(_LAYER_MASK_SOURCES[source])
         else:
@@ -6288,6 +6369,8 @@ def op_layer_mask(args):
             raise lib.OpError(
                 'gimp_op_failed', 'GIMP could not attach the new mask to layer %r' % layer.get_name()
             )
+        if ch is not None:
+            _copy_channel_to_mask(ch, new, layer)
         # `invert` runs AFTER add_mask -- verified live that inverting the mask object before it is
         # attached to the layer has no visible effect (the invert is silently lost).
         if lib.optional_bool(args, 'invert', False):
@@ -6305,6 +6388,44 @@ def op_layer_mask(args):
     _drop_proxies(img.get_id())
     return {'layer': layer.get_name(), 'layer_id': layer.get_id(), 'op': how,
             'has_mask': layer.get_mask() is not None}
+
+
+def op_paint_color(args):
+    """Paint a solid `color` into an existing layer's own pixels: the part inside `mask` (a
+    channel, the verbs' selection), or the whole layer when there is none. The image's own
+    selection is put back afterwards."""
+    img = _image(args)
+    layer = _layer(img, args)
+    if layer.is_group():
+        raise ValueError('cannot paint a group layer -- name a layer inside it')
+    if layer.is_text_layer():
+        raise ValueError('cannot paint a text layer -- its color is a text setting')
+    rgb = lib.parse_hex_color('color', args.get('color'))
+    mask = _require_channel(img, args['mask']) if args.get('mask') else None
+    try:
+        with _PreservedSelection(img):
+            if mask is not None:
+                img.select_item(Gimp.ChannelOps.REPLACE, mask)
+            else:
+                Gimp.Selection.none(img)
+            Gimp.context_push()
+            try:
+                Gimp.context_set_foreground(_fill_color(rgb))
+                Gimp.context_set_opacity(100.0)
+                Gimp.context_set_paint_mode(Gimp.LayerMode.NORMAL)
+                ok = layer.edit_fill(Gimp.FillType.FOREGROUND)
+            finally:
+                Gimp.context_pop()
+            if not ok:
+                raise lib.OpError('gimp_op_failed', 'GIMP could not paint the layer')
+    finally:
+        _drop_proxies(img.get_id())
+    return {
+        'layer_id': layer.get_id(),
+        'layer_name': layer.get_name(),
+        'op': 'paint',
+        'masked': mask is not None,
+    }
 
 
 def _fill_color(rgb, alpha=1.0):
@@ -6353,7 +6474,10 @@ def op_fill(args):
     custom gradient (one linear RGB segment per pair of stops, interpolated in perceptual sRGB
     -- see the context set-up below) that is deleted again; the gradient context is pushed and
     popped. The selection is saved, cleared while painting (it would clip the fill) and restored.
-    `mask` names a channel that becomes the new layer's layer mask (white where selected)."""
+    `mask` names a channel that becomes the new layer's layer mask (white where selected).
+    op 'paint' instead paints the color into the target layer's own pixels (op_paint_color)."""
+    if args.get('op') == 'paint':
+        return op_paint_color(args)
     img = _image(args)
     if img.get_base_type() == Gimp.ImageBaseType.INDEXED:
         raise ValueError('cannot fill on an indexed image: convert it to RGB first (gimp_convert_image_mode)')
@@ -6408,12 +6532,13 @@ def op_fill(args):
                 finally:
                     Gimp.context_pop()
             if mask_channel is not None:
-                img.select_item(Gimp.ChannelOps.REPLACE, mask_channel)
-                mask = layer.create_mask(Gimp.AddMaskType.SELECTION)
+                mask = layer.create_mask(Gimp.AddMaskType.BLACK)
                 if not layer.add_mask(mask):
                     mask.delete()  # never attached, so nothing else would free it
                     raise lib.OpError('gimp_op_failed', 'GIMP could not attach the mask to the new layer')
+                _copy_channel_to_mask(mask_channel, mask, layer)
         layer.set_mode(getattr(Gimp.LayerMode, lib.FILL_MODES[opts['mode']]))
+        _blend_like_photoshop(layer)
         layer.set_opacity(opts['opacity'])
     except Exception:
         _discard_layer(img, layer)

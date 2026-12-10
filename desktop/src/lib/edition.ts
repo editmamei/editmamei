@@ -4,7 +4,7 @@ import type { LicenseReport } from './cli';
 export type Edition = 'free' | 'pro';
 
 /** The tools only the Pro module has. Any one of them means the engine carries Pro. */
-export const PRO_TOOL_MARKERS = ['ps_my_mindset', 'gimp_my_mindset', 'ps_plan_edit', 'gimp_plan_edit'] as const;
+export const PRO_TOOL_MARKERS = ['ps_my_mindset', 'gimp_my_mindset', 'ps_plan_edit', 'gimp_plan_edit', 'my_mindset', 'plan_edit'] as const;
 
 export function proToolsPresent(toolNames: readonly string[]): boolean {
   return PRO_TOOL_MARKERS.some((t) => toolNames.includes(t));

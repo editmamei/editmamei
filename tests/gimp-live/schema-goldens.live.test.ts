@@ -58,6 +58,9 @@ describe.skipIf(!install)('GEGL/GIMP operation schema goldens', () => {
     'gegl:noise-reduction',
     'gegl:gaussian-blur',
     'gegl:high-pass',
+    'gegl:invert-gamma',
+    'gimp:desaturate',
+    'gegl:channel-mixer',
   ];
 
   it("covers exactly lib.py's ADJUST_OPERATIONS (a new adjust type needs its golden)", () => {

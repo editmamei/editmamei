@@ -373,6 +373,7 @@ const TOGGLE_KEYS: [&str; 8] = [
     "install.desktop_launched",
 ];
 const EDITORS: [&str; 3] = ["auto", "photoshop", "gimp"];
+const DEFAULT_EDITORS: [&str; 4] = ["auto", "photoshop", "gimp", "photocraft"];
 
 /// `config set` arguments for an allowlisted key: booleans for the toggles, one of three words for `editor`.
 pub fn config_set_args(key: &str, value: &serde_json::Value) -> Result<Vec<String>, String> {
@@ -385,6 +386,11 @@ pub fn config_set_args(key: &str, value: &serde_json::Value) -> Result<Vec<Strin
         match value.as_str() {
             Some(v) if EDITORS.contains(&v) => v.to_string(),
             _ => return Err("editor must be auto, photoshop or gimp".into()),
+        }
+    } else if key == "default_editor" {
+        match value.as_str() {
+            Some(v) if DEFAULT_EDITORS.contains(&v) => v.to_string(),
+            _ => return Err("default_editor must be auto, photoshop, gimp or photocraft".into()),
         }
     } else {
         return Err(format!("{key} is not a setting the app changes"));
@@ -855,6 +861,13 @@ mod tests {
         assert!(config_set_args("editor", &json!("gimp")).is_ok());
         assert!(config_set_args("editor", &json!("emacs")).is_err());
         assert!(config_set_args("editor", &json!(true)).is_err());
+        assert_eq!(
+            config_set_args("default_editor", &json!("photocraft")).unwrap(),
+            vec!["config", "set", "default_editor", "photocraft"]
+        );
+        assert!(config_set_args("default_editor", &json!("auto")).is_ok());
+        assert!(config_set_args("default_editor", &json!("lightroom")).is_err());
+        assert!(config_set_args("default_editor", &json!(true)).is_err());
         assert!(config_set_args("install_choice", &json!("engine")).is_err());
         assert!(config_set_args("--help", &json!(true)).is_err());
     }

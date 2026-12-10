@@ -13,8 +13,9 @@
  * The server sets up one context per tools/call (runWithCallApproval), bound to the tool the
  * client called. Only that tool may ask, and only once per call: a tool reached through another
  * (ps_sequence, a kernel invokeTool) gets 'nested', so a single answer can never cover a second
- * render or a retried batch of other edits. With no context at all (a direct handler call, a
- * script) the answer is 'unsupported'.
+ * render or a retried batch of other edits. The one exception: a verb the client called hands
+ * its approval to the tool its binding runs (delegateApprovalTo). With no context at all (a
+ * direct handler call, a script) the answer is 'unsupported'.
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -130,6 +131,11 @@ interface CallApprovalState {
   channel: CallApprovalChannel;
   /** The tool the client called. */
   tool: string;
+  /**
+   * The one tool the called verb's binding runs (delegateApprovalTo). It may ask in the verb's
+   * place, still only once per call.
+   */
+  delegate?: string;
   /** Set once a question has been asked in this call. */
   asked: boolean;
   /** Set when a 2026-07-28 question has to go back with the result. */
@@ -179,14 +185,25 @@ function readAnswer(action: string, content: Record<string, unknown> | undefined
  */
 export function isNestedCall(tool: string): boolean {
   const state = storage.getStore();
-  return state !== undefined && state.tool !== tool;
+  return state !== undefined && state.tool !== tool && state.delegate !== tool;
+}
+
+/**
+ * A verb the client called runs its work through one per-editor tool (`relight` through
+ * ps_relight). Let that tool ask in the verb's place. Only the verb the client called may hand
+ * on its approval, and only to one tool: a verb reached through run_steps is not the called tool,
+ * so its tool still gets 'nested', and one answer never covers a batch.
+ */
+export function delegateApprovalTo(verb: string, tool: string): void {
+  const state = storage.getStore();
+  if (state && state.tool === verb && state.delegate === undefined) state.delegate = tool;
 }
 
 /** Ask the person in this call's client. Never throws. */
 export async function requestApproval(req: ApprovalRequest): Promise<ApprovalOutcome> {
   const state = storage.getStore();
   if (!state) return 'unsupported';
-  if (state.tool !== req.tool || state.asked) return 'nested';
+  if ((state.tool !== req.tool && state.delegate !== req.tool) || state.asked) return 'nested';
   state.asked = true;
   const { channel } = state;
   if (!channel.supportsForm) return 'unsupported';

@@ -9,12 +9,13 @@ import {
   type Transport,
 } from '@modelcontextprotocol/server';
 import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
+import { VERBS_INSTRUCTIONS } from '../verbs/instructions.js';
 import { Logger } from '../utils/logger.js';
 import { ToolRegistry, type ToolResult } from './tool-registry.js';
 import { MCP_APPS_EXTENSION, PanelRegistry } from './panels.js';
 import { TOOL_TIERS, tierOf } from './tool-tiers.js';
 import { groupOf, GROUPS, type ToolGroup } from './tool-groups.js';
-import { CAMERA_RAW_TOOL, RAW_DEVELOP_TOOL } from './tool-activity.js';
+import { CAMERA_RAW_TOOL, RAW_DEVELOP_TOOL, VERB_SCRIPT_TOOL } from './tool-activity.js';
 import { hasImageContent, withholdImages } from './preview-privacy.js';
 import { EDITION } from '../edition.js';
 import { VERSION } from '../version.js';
@@ -27,7 +28,7 @@ import {
 } from '../utils/session-log.js';
 import { loadSettings, applyDesktopToggles, type Settings } from './settings.js';
 import { takeDesktopOffer } from '../desktop/offer.js';
-import { itemsFromResult } from '../telemetry/activity.js';
+import { itemsFromResult, verbCallFacts } from '../telemetry/activity.js';
 import { clientSupportsForm, runConsentPrompt } from './consent.js';
 import { approvalChannelFor, runWithCallApproval } from './call-approval.js';
 import { runWithClientCapabilities } from './client-capabilities.js';
@@ -59,6 +60,17 @@ import { hostDetectionRuntime } from '../detection/runtime.js';
 import { ModuleLifecycle, classifyModuleOutcome } from '../kernel/module-lifecycle.js';
 import { unsupportedHostReason } from '../platform/host-platform.js';
 import { gimpModule } from '../modules/gimp/index.js';
+import { createPhotoCraftModule } from '../modules/photocraft/index.js';
+import {
+  createVerbsModule,
+  surfaceModeFromEnv,
+  VERBS_SURFACE_EXTRAS,
+  type SurfaceMode,
+  type VerbsModule,
+} from '../verbs/module.js';
+import { coveringVerb, oldCall } from '../verbs/legacy.js';
+import { RENAMED_TOOLS } from '../verbs/catalog.js';
+import { photoCraftConfigFromEnv, type PhotoCraftBackend } from '../backends/photocraft/backend.js';
 import { GimpBackend, lateResultsNote } from '../backends/gimp/backend.js';
 import { withLateNote } from '../tools/gimp-shared.js';
 import {
@@ -239,6 +251,12 @@ export class EditmameiServer {
   private readonly editorOpts: EditorRegistrationDecision;
   /** Set only when `editorOpts.registerGimp` — the GIMP surface's session-owning backend. */
   private gimpBackend: GimpBackend | undefined;
+  /** Set only when EDITMAMEI_PHOTOCRAFT is on — the pc_* surface's MCP link to PhotoCraft. */
+  private photoCraftBackend: PhotoCraftBackend | undefined;
+  /** Which tool surface this session shows: today's tools, the Engine 2 verbs, or both. */
+  private readonly surfaceMode: SurfaceMode = surfaceModeFromEnv();
+  /** The verbs module, when the surface includes verbs. */
+  private verbsModule: VerbsModule | undefined;
   /** Last GIMP version this session has logged to the session-log meta line — avoids a redundant re-emit per gimp_* call. */
   private lastLoggedGimpVersion: string | undefined;
   /** The kernel — owns the registry, module loader, and invokeTool broker. Set in registerTools(). */
@@ -604,7 +622,11 @@ export class EditmameiServer {
         const isPingDowngrade =
           entry.tool === 'ps_ping' && !telemetrySuccess && entry.error === undefined;
         const pingFailure = isPingDowngrade ? this.lastPingFailure : null;
+        // A verb's own refusal carries a fixed code, which names the failure better than its
+        // message text; a verb call also names the editor it ran in.
+        const verb = verbCallFacts(entry.tool, entry.result);
         const errorClass =
+          (!telemetrySuccess ? verb.error_class : undefined) ??
           classifyError(entry.error) ??
           (telemetrySuccess
             ? null
@@ -641,6 +663,7 @@ export class EditmameiServer {
           ...(items !== undefined ? { items } : {}),
           retry: isTelemetryRetry,
           nested: this.kernel.isNestedCall(),
+          ...(verb.editor ? { editor: verb.editor } : {}),
         });
         // Gate on the signal telemetry actually recorded, not the registry's raw
         // flag. Keying these two branches off different notions of failure is
@@ -730,7 +753,7 @@ export class EditmameiServer {
   private registerTools() {
     // ps_ping only registers when the ps_* set does (GIMP-only sessions get
     // gimp_ping, a real twin, instead — see gimp-core-tools.ts). The shared
-    // meta tools below (ps_list_capabilities, and ps_report_problem further
+    // meta tools below (ps_list_capabilities, and report_problem further
     // down) register in EVERY matrix outcome — see the decision recorded in
     // detect-editors.ts's resolveEditorRegistration doc comment.
     if (this.editorOpts.registerPhotoshop)
@@ -850,9 +873,12 @@ export class EditmameiServer {
     // stubs, are dropped here because nothing on this machine could run them, except
     // the editor-neutral ones (EDITOR_NEUTRAL_TOOLS).
     // A tier-'none' name is excluded from every edition; an older downloaded module may
-    // still register removed tools, so they are dropped here rather than exposed.
+    // still register removed tools, or a renamed tool under its old name (RENAMED_TOOLS),
+    // so they are dropped here rather than exposed or failing the module load.
     const acceptTool = (name: string): boolean =>
-      TOOL_TIERS[name] !== 'none' && moduleToolFitsEditors(name, this.editorOpts.registerPhotoshop);
+      !Object.hasOwn(RENAMED_TOOLS, name) &&
+      TOOL_TIERS[name] !== 'none' &&
+      moduleToolFitsEditors(name, this.editorOpts.registerPhotoshop);
     this.moduleLifecycle = new ModuleLifecycle({
       toolRegistry: this.toolRegistry,
       logger: this.logger,
@@ -904,10 +930,27 @@ export class EditmameiServer {
     const builtins: EditmameiModule[] = [];
     if (this.editorOpts.registerPhotoshop) builtins.push(ceModule);
     if (this.editorOpts.registerGimp) builtins.push(gimpModule);
+    // PhotoCraft (pc_*): opt-in by EDITMAMEI_PHOTOCRAFT, beside whichever editors load.
+    const photoCraft = photoCraftConfigFromEnv();
+    if (photoCraft) {
+      const m = createPhotoCraftModule(photoCraft);
+      this.photoCraftBackend = m.backend;
+      builtins.push(m);
+    }
+    // Engine 2 verbs (src/verbs): opt-in by EDITMAMEI_SURFACE while they are built. Loaded last so
+    // the editor tools whose schemas the generated verbs reuse are registered first.
+    if (this.surfaceMode !== 'tools') {
+      this.verbsModule = createVerbsModule({
+        spec: (name) => this.toolRegistry.get(name)?.tool,
+        ops: this.kernel.ops,
+        onScriptWork: (editor) => this.recordVerbScriptWork(editor),
+      });
+      builtins.push(this.verbsModule);
+    }
     this.kernel.loadBuiltins(builtins);
     this.assertToolsClassified();
 
-    // ps_report_problem normally rides in via ceModule (createDiagnosticsTools,
+    // report_problem normally rides in via ceModule (createDiagnosticsTools,
     // part of ceFactories) — when Photoshop isn't registering (a GIMP-only
     // session), re-add it directly so problem reporting stays available.
     // It's editor-agnostic (does not touch Photoshop) and this factory is a
@@ -918,7 +961,7 @@ export class EditmameiServer {
       const diagnosticsDefs = createDiagnosticsTools(
         this.session.getConnection(),
         this.snippetClient
-      ).filter((def) => def.tool.name === 'ps_report_problem');
+      ).filter((def) => def.tool.name === 'report_problem');
       this.toolRegistry.registerAll(diagnosticsDefs);
       // list_folder rides in via ceFactories too, and touches no editor.
       this.toolRegistry.registerAll(createFolderTools());
@@ -1076,6 +1119,8 @@ export class EditmameiServer {
         capabilities: panelled
           ? { tools: {}, resources: {}, extensions: { [MCP_APPS_EXTENSION]: {} } }
           : { tools: {} },
+        // The verbs surface tells the AI the names changed and how to find the new ones.
+        ...(this.surfaceMode === 'verbs' ? { instructions: VERBS_INSTRUCTIONS } : {}),
       }
     );
 
@@ -1123,7 +1168,7 @@ export class EditmameiServer {
     server.setRequestHandler('tools/list', async (_request, ctx) => {
       if (era === 'modern') this.noteModernClient(ctx.mcpReq.envelope);
       this.logger.debug('Reporting the registered tool surface');
-      return { tools: this.kernel.advertise(this.toolRegistry.list()) };
+      return { tools: this.kernel.advertise(this.advertisedTools()) };
     });
 
     server.setRequestHandler('tools/call', async (request, ctx) => {
@@ -1213,7 +1258,55 @@ export class EditmameiServer {
    * clean `{ isError: true }` result instead of propagating out and tearing down
    * the long-lived stdio server. @internal — exercised directly by server tests.
    */
+  /**
+   * The tools tools/list shows. On the verbs surface: the verbs and the raw escape hatches only;
+   * the per-editor tools stay registered because the verbs run them.
+   */
+  private advertisedTools(): ReturnType<ToolRegistry['list']> {
+    const all = this.toolRegistry.list();
+    if (this.surfaceMode !== 'verbs' || !this.verbsModule) return all;
+    const verbs = this.verbsModule.registered;
+    // A per-editor tool is hidden only when the verb that replaces it is registered here; one no
+    // verb covers yet stays listed rather than vanishing.
+    return all.filter((t) => {
+      if (verbs.has(t.name) || VERBS_SURFACE_EXTRAS.has(t.name)) return true;
+      const replacement = coveringVerb(t.name);
+      return !replacement || !verbs.has(replacement);
+    });
+  }
+
   private async handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    // On the verbs surface a client's own call to an old per-editor name is refused with the verb
+    // to call. Steps inside run_steps, and the verbs' own calls, never come through here. Only
+    // when that verb is registered in this session: otherwise the old name still runs, so no
+    // workflow is left with nothing to call. A renamed tool's old name is refused on any surface
+    // once the new name is registered (module loading drops the old name, see acceptTool).
+    const replacement = coveringVerb(name);
+    const renamedTo = Object.hasOwn(RENAMED_TOOLS, name) ? RENAMED_TOOLS[name] : undefined;
+    if (
+      (this.surfaceMode === 'verbs' &&
+        this.verbsModule &&
+        replacement &&
+        this.verbsModule.registered.has(replacement)) ||
+      (renamedTo && this.toolRegistry.get(renamedTo))
+    ) {
+      const props = this.toolRegistry.get(name)?.tool.inputSchema.properties as
+        Record<string, { enum?: unknown[] }> | undefined;
+      const decision = oldCall(name, args, props);
+      if (!decision.run) {
+        const refused: ToolResult = {
+          content: [{ type: 'text', text: decision.message }],
+          isError: true,
+          structuredContent: {
+            code: 'renamed',
+            message: decision.message,
+            ...(decision.suggested_call ? { suggested_call: decision.suggested_call } : {}),
+          },
+        };
+        this.recordRefusedOldCall(name, args, refused, decision.message);
+        return refused;
+      }
+    }
     try {
       const result = await this.kernel.callTool(name, args);
       // Update session activity
@@ -1225,6 +1318,57 @@ export class EditmameiServer {
       this.logger.error(`Tool execution failed: ${name}`, error);
       return toolErrorResult('Error', error);
     }
+  }
+
+  /**
+   * A changing Photoshop verb call made only of direct scripts reaches no ps_ tool, so no inner
+   * usage event records its work. Record one, nested like the inner calls a verb usually makes,
+   * under a fixed name: edits_ok and the editor reached then count it like any other edit.
+   */
+  private recordVerbScriptWork(editor: string): void {
+    if (editor !== 'photoshop') return;
+    try {
+      this.telemetry.recordCall({
+        tool: VERB_SCRIPT_TOOL,
+        success: true,
+        duration_ms: 0,
+        error_class: null,
+        retry: false,
+        nested: true,
+      });
+    } catch (err) {
+      this.logger.debug(`verb script telemetry failed: ${String(err)}`);
+    }
+  }
+
+  /**
+   * A refused old-name call never reaches the registry, so its onCall hook doesn't see it. Record
+   * it here, under the old name with error class `renamed` (transition step A1), so the session
+   * log and telemetry show who is still calling old names, and which ones.
+   */
+  private recordRefusedOldCall(
+    name: string,
+    args: Record<string, unknown>,
+    result: ToolResult,
+    message: string
+  ): void {
+    const resultBytes = computeResultBytes(result);
+    void this.sessionLog
+      .append(
+        { tool: name, args, success: false, duration_ms: 0, error: message },
+        result,
+        resultBytes
+      )
+      .catch((err) => this.logger.debug(`session log append failed: ${String(err)}`));
+    this.telemetry.recordCall({
+      tool: name,
+      success: false,
+      duration_ms: 0,
+      error_class: 'renamed',
+      result_bytes: resultBytes,
+      retry: false,
+      nested: false,
+    });
   }
 
   /**
@@ -1841,6 +1985,8 @@ export class EditmameiServer {
     // This is filesystem + crypto work bounded in milliseconds; it never talks to
     // Photoshop, so it is safe to await ahead of the handshake.
     await this.loadModules();
+    // Verbs whose tools a downloaded module just registered (Pro) become available now.
+    this.verbsModule?.refresh();
 
     // Connect the transport FIRST so the MCP `initialize` handshake answers
     // immediately. The Photoshop warmup below MUST NOT gate this: session.initialize()
@@ -1931,11 +2077,13 @@ export class EditmameiServer {
     // stop(), which SIGTERM/SIGINT in index.ts awaits) is safe — whichever
     // runs first does the real work, the other just awaits the same promise.
     if (this.gimpBackend) void this.gimpBackend.shutdown();
+    if (this.photoCraftBackend) void this.photoCraftBackend.close();
   }
 
   async stop() {
     await this.telemetry.shutdown();
     if (this.gimpBackend) await this.gimpBackend.shutdown();
+    if (this.photoCraftBackend) await this.photoCraftBackend.close();
     await this.session.disconnect();
     // Release the session log's held append handle (opened lazily on first
     // write; harmless if never opened). After close, late fire-and-forget

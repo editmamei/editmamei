@@ -444,11 +444,26 @@ func init() {
 
 		// color_lookup post-Mk note (no slots — static comment only).
 		vault.AdjCLNote: `
-    // color_lookup AdjL via DoJavaScript scripting is
-    // BLOCKED at the Photoshop level. The empty Color Lookup adjustment
-    // layer IS created (Mk uses putClass per the AdjL ground-truth shape).
-    // The artist can hand-pick a LUT in Properties, or record a Photoshop
-    // Action and invoke it via ps_play_action.`,
+    // Load the LUT into the new layer by path, the way Photoshop's own Libraries panel does:
+    // Photoshop reads the file and builds the profile it renders from. Raw file bytes are
+    // stored but never rendered. On failure, remove the empty layer rather than leave it.
+    mark('apply_lut');
+    try {
+      var __lutSet = new ActionDescriptor();
+      var __lutRef = new ActionReference();
+      __lutRef.putEnumerated(sTID('adjustmentLayer'), sTID('ordinal'), sTID('targetEnum'));
+      __lutSet.putReference(sTID('null'), __lutRef);
+      var __look = new ActionDescriptor();
+      __look.putString(sTID('name'), __lutLeaf);
+      __look.putPath(sTID('from'), __lutFile);
+      __lutSet.putObject(sTID('to'), sTID('colorLookup'), __look);
+      executeAction(sTID('set'), __lutSet, DialogModes.NO);
+    } catch (eLut) {
+      try { newLayer.remove(); } catch (eRm) {}
+      if (__lutTemp) { try { __lutFile.remove(); } catch (eT) {} }
+      throw new Error('Color Lookup: Photoshop could not load ' + __lutLeaf + ': ' + eLut.message);
+    }
+    if (__lutTemp) { try { __lutFile.remove(); } catch (eT2) {} }`,
 
 		// levels post-Mk setd (PS 27.x Bug A workaround).
 		// Slots: blackPoint, whitePoint, gamma (3 numeric).

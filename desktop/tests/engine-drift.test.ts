@@ -7,6 +7,9 @@ import { FOCUSED_GIMP, FOCUSED_PS, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema,
 import { FACET_TITLES, SAVE_KEYS, WORD_TITLES } from '../src/lib/mindsets';
 import { TOOL_GROUPS } from '../../src/core/tool-groups';
 import { TOOL_TIERS } from '../../src/core/tool-tiers';
+import { ALL_VERB_NAMES, FAMILIES } from '../../src/verbs/catalog';
+import { createVerbsModule } from '../../src/verbs/module';
+import { VERB_FOCUS } from '../src/lib/chat/verbs';
 
 const root = resolve(__dirname, '../..');
 /** The Pro module source, when it sits next to this checkout or EDITMAMEI_PRO_SRC points at it. The Pro tools are defined only there. */
@@ -39,6 +42,25 @@ async function allSchemas(): Promise<Map<string, Schema>> {
   return out;
 }
 
+/** Every verb the engine registers from the CE and GIMP tools (the Pro-supplied verbs have no source here), as tools/list shows it. */
+async function verbSchemas(): Promise<Map<string, Schema & { _meta?: Record<string, unknown> }>> {
+  const tools = await allSchemas();
+  const specs = new Map([...tools].map(([name, inputSchema]) => [name, { name, description: name, inputSchema }]));
+  const out = new Map<string, Schema & { _meta?: Record<string, unknown> }>();
+  const host = {
+    registerTools: (defs: { tool: { name: string; inputSchema: Schema; _meta?: Record<string, unknown> } }[]) => {
+      for (const d of defs) out.set(d.tool.name, { ...d.tool.inputSchema, _meta: d.tool._meta });
+    },
+    hasTool: (n: string) => specs.has(n),
+    invokeTool: async () => ({ content: [] }),
+    executeScript: async () => ({})
+  };
+  const mod = createVerbsModule({ spec: (n) => specs.get(n) as never });
+  mod.register(host as never);
+  mod.refresh();
+  return out;
+}
+
 function sourceFiles(dir: string, pattern: RegExp, skip?: RegExp): string[] {
   const out: string[] = [];
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -60,6 +82,20 @@ describe('the focused tool lists', () => {
     for (const n of [...FOCUSED_PS, ...FOCUSED_GIMP].filter((x) => PRO_ONLY.has(x))) {
       if (n.startsWith('ps_')) expect(src).toContain(`${n}:`);
     }
+  });
+});
+
+describe('the verb surface lists', () => {
+  const known = new Set(ALL_VERB_NAMES);
+  it('every verb the focused list names is a verb the engine defines, in a family it defines', () => {
+    for (const n of [...VERB_FOCUS.verbs, ...VERB_FOCUS.editmameiAiExtra]) expect(known.has(n), `${n} is not an engine verb`).toBe(true);
+    for (const f of VERB_FOCUS.families) expect(Object.keys(FAMILIES), f).toContain(f);
+  });
+
+  it('the engine puts a family on each verb it lists, which is how the app tells the surface', async () => {
+    const verbs = await verbSchemas();
+    expect(verbs.size).toBeGreaterThan(30);
+    for (const [name, spec] of verbs) expect(spec._meta?.['editmamei/family'], name).toBeTruthy();
   });
 });
 
@@ -167,6 +203,39 @@ describe('the app command list', () => {
 });
 
 describe('file path arguments', () => {
+  it('every verb argument that can name a file is a read, a write or listed as not a file', async () => {
+    const verbs = await verbSchemas();
+    expect(verbs.size).toBeGreaterThan(30);
+    for (const [tool, schema] of verbs) {
+      const writes = new Set([...WRITE_BY_NAME, ...(WRITE_ARGS[tool] ?? [])]);
+      for (const [arg, spec] of Object.entries(schema.properties ?? {})) {
+        if (arg === 'editor_options') continue; // read through effectiveArgs
+        const fileLike = READ_BY_NAME.includes(arg) || writes.has(arg) || /_(path|file)$/.test(arg);
+        if (!fileLike) continue;
+        const classified = (READ_ARGS[tool] ?? []).includes(arg) || writes.has(arg) || (NOT_READ_ARGS[tool] ?? []).includes(arg) || READ_BY_NAME.includes(arg);
+        expect(classified, `${tool}.${arg} is not classified`).toBe(true);
+        const type = (spec as { type?: unknown }).type;
+        if (READ_BY_NAME.includes(arg) && !(NOT_READ_ARGS[tool] ?? []).includes(arg)) {
+          expect(['string', 'array', 'object', undefined], `${tool}.${arg} is read as a path but is a ${String(type)}`).toContain(Array.isArray(type) ? type[0] : type);
+          expect((spec as { enum?: unknown }).enum, `${tool}.${arg} is a fixed choice, not a file`).toBeUndefined();
+        }
+      }
+    }
+    // The verbs that save a file say so, and the ones that read one name it.
+    expect(WRITE_ARGS.export_photo).toContain('file_path');
+    expect(verbs.get('export_photo')?.properties).toHaveProperty('file_path');
+    for (const [tool, arg] of [['open_photo', 'file_path'], ['place_image', 'file_path'], ['develop', 'file_path'], ['replace_sky', 'sky_file'], ['add_effect', 'file_path'], ['add_effect', 'lut'], ['add_adjustment', 'lut']]) {
+      // develop and replace_sky come from tools the public source may not carry.
+      if (!verbs.has(tool) && ['develop', 'replace_sky'].includes(tool)) continue;
+      expect(verbs.get(tool)?.properties, `${tool} has no ${arg}`).toHaveProperty(arg);
+    }
+    for (const [tool, args] of Object.entries(NOT_READ_ARGS)) {
+      const props = verbs.get(tool)?.properties;
+      if (!props) continue;
+      for (const a of args) expect(Object.keys(props), `${tool} has no "${a}"`).toContain(a);
+    }
+  });
+
   it('every argument that can name a file is a read, a write or listed as not a file', async () => {
     const schemas = await allSchemas();
     expect(schemas.size).toBeGreaterThan(60);
@@ -203,7 +272,9 @@ describe('file path arguments', () => {
   const SAVE_WORDS = /\b(save[sd]?|saving|writes?|written|exports?|exported)\b/i;
   // Arguments the pattern matches that name no file, each pinned to its one tool (or Pro source file), with the reason.
   const NOT_SAVES: Record<string, string> = {
-    'gimp_modify_selection.output': 'the name of a saved selection (a channel) inside the open image, not a file'
+    'gimp_modify_selection.output': 'the name of a saved selection (a channel) inside the open image, not a file',
+    'modify_selection.output': 'the verb form of gimp_modify_selection.output: a saved selection name, not a file',
+    'modify_selection.save_as': 'the saved selection the result goes to, by name: a channel in the open image, not a file'
   };
   const PRO_NOT_SAVES: Record<string, string> = {
     'src/tools/gimp-selection-tools.ts:output': 'hydrated copy of the CE gimp_modify_selection.output above',
@@ -220,6 +291,25 @@ describe('file path arguments', () => {
     expect(SAVE_WORDS.test('Where the PNG is saved.')).toBe(true);
     expect(SAVE_WORDS.test('Writes the result to this file.')).toBe(true);
     expect(SAVE_WORDS.test('The picture to open.')).toBe(false);
+  });
+
+  it('every argument a verb saves a file through is a save the chat checks', async () => {
+    const verbs = await verbSchemas();
+    const missed: string[] = [];
+    for (const [tool, schema] of verbs) {
+      if (isChatDenied(tool)) continue;
+      const writes = new Set([...WRITE_BY_NAME, ...(WRITE_ARGS[tool] ?? [])]);
+      for (const [arg, spec] of Object.entries(schema.properties ?? {})) {
+        const s = spec as { type?: unknown; description?: unknown };
+        const type = Array.isArray(s.type) ? s.type[0] : s.type;
+        if (type === 'boolean' || type === 'number' || type === 'integer') continue;
+        const pathy = /(^|_)(path|file|folder|dir)s?$/.test(arg);
+        const save = SAVE_NAME.test(arg) || (pathy && SAVE_WORDS.test(String(s.description ?? '')));
+        const read = (READ_ARGS[tool] ?? []).includes(arg) || (READ_BY_NAME.includes(arg) && !(NOT_READ_ARGS[tool] ?? []).includes(arg));
+        if (save && !writes.has(arg) && !read && !NOT_SAVES[`${tool}.${arg}`]) missed.push(`${tool}.${arg}`);
+      }
+    }
+    expect(missed, 'list these in WRITE_BY_NAME or WRITE_ARGS (src/lib/chat/tools.ts)').toEqual([]);
   });
 
   it('every argument a CE or GIMP tool saves a file through is a save the chat checks', async () => {

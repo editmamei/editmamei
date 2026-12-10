@@ -9,8 +9,6 @@ import {
   goCoreTargets,
   devCoreOutName,
   devCoreBinDir,
-  devProBinDir,
-  devProCoreOutPath,
   copyModels,
   copyProModels,
   copyGimpBridge,
@@ -169,13 +167,7 @@ describe('build pipeline scaffolding', () => {
     }
   });
 
-  it('dev Pro-only binary is emitted where the runtime composite resolves it', () => {
-    // Same build-emit == runtime-lookup contract as the host binary, but for the
-    // Pro module's own binary: buildGoCoreDev writes devProCoreOutPath() and the
-    // kernel's composite client spawns resolveProBinaryPath(). Pin the equality.
-    expect(devProBinDir()).toBe(join(REPO_ROOT, 'dist', 'modules', 'pro', 'bin'));
-    expect(basename(devProCoreOutPath())).toBe(devCoreOutName());
-
+  it("a module's own binary resolves inside the in-tree module's bin folder", () => {
     const saved = process.env.EDITMAMEI_PRO_CORE_BIN;
     delete process.env.EDITMAMEI_PRO_CORE_BIN;
     try {

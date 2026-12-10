@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { TOOL_TIERS } from '@editmamei/core/tool-tiers.js';
+import { RENAMED_TOOLS } from '@editmamei/verbs/catalog.js';
 import { HYDRATED_OVERLAY } from '../helpers/overlay-tree.ts';
 import { trackedFiles } from '../helpers/tracked-files.ts';
 
@@ -33,7 +34,7 @@ const PS_NAME = /\bps_[a-z0-9_]+\b/g;
 // ps_*-shaped identifiers that are legitimately not tools: settings keys and
 // telemetry-event field names the privacy doc documents. Anything added here
 // needs the same justification.
-const NON_TOOL_PS_NAMES = new Set(['ps_version', 'ps_path', 'ps_locale']);
+const NON_TOOL_PS_NAMES = new Set(['ps_version', 'ps_path', 'ps_locale', 'ps_verb_script']);
 
 function docFiles(dir: string): string[] {
   return trackedFiles(ROOT, relative(ROOT, dir)).filter((f) => f.endsWith('.md'));
@@ -54,7 +55,8 @@ describe('docs tier drift guard', () => {
         for (const name of source.match(PS_NAME) ?? []) {
           if (NON_TOOL_PS_NAMES.has(name)) continue;
           totalNames += 1;
-          const tier = TOOL_TIERS[name];
+          // A renamed tool's 1.x name (the old-name map lists it) shipped with its new name's tier.
+          const tier = TOOL_TIERS[RENAMED_TOOLS[name] ?? name];
           if (tier !== 'community' && tier !== 'pro') {
             offenders.push(`${file}: ${name} (tier: ${tier ?? 'UNKNOWN'})`);
           }

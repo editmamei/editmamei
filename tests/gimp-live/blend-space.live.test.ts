@@ -2,14 +2,18 @@
  * gimp_layer set's `blend_space` against real headless GIMP, driven through the tool handlers.
  *
  * Pins:
+ *  - Every layer the bridge adds (new layer, group, placed image, fill, text, a new document's
+ *    background) starts `perceptual`, blending like Photoshop.
  *  - 50% grey at 50% opacity over black exports ~64 with `perceptual` (the browser/Photoshop
  *    result) and ~92 with `auto` (GIMP's linear default), for a layer and for a group.
  *  - Anti-aliased dark text on white exports darker with `perceptual`; a fully opaque layer is
  *    byte-identical either way.
  *  - A bad value refuses the whole set, leaving an opacity sent alongside it unapplied.
  *  - The setting survives an XCF save, close and reopen, is reported by gimp_inspect, is kept by
- *    duplicate, and is reset to auto by a mode change (as GIMP does).
+ *    duplicate, and is kept across a mode change (GIMP itself would reset it to auto).
  *  - The layered PSD export still works, and its may_blend_differently list ignores the setting.
+ *  - A layer mask made from a gradient channel shows the layer in step with the ramp (64/128/192
+ *    at the quarter points over black, as Photoshop draws it).
  *  - gimp_modify_selection op=delete removes a saved selection.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
@@ -24,6 +28,8 @@ import { createGimpInspectTools } from '@editmamei/tools/gimp-inspect-tools.ts';
 import { createGimpSelectionTools } from '@editmamei/tools/gimp-selection-tools.ts';
 import { createGimpLayerTools } from '@editmamei/tools/gimp-layer-tools.ts';
 import { createGimpComposeTools } from '@editmamei/tools/gimp-compose-tools.ts';
+import { createGimpFillTools } from '@editmamei/tools/gimp-fill-tools.ts';
+import { createGimpTextTools } from '@editmamei/tools/gimp-text-tools.ts';
 import type { ToolDefinition, ToolResult } from '@editmamei/core/tool-registry.ts';
 import { callTool } from '../fixtures/tool-helpers.ts';
 import {
@@ -96,6 +102,8 @@ describe.skipIf(!install)('gimp_layer blend_space against real headless GIMP', (
       ...createGimpSelectionTools(backend),
       ...createGimpLayerTools(backend),
       ...createGimpComposeTools(backend),
+      ...createGimpFillTools(backend),
+      ...createGimpTextTools(backend),
     ];
     await readyGimpRegistry(call);
     blackPath = join(workDir, 'black.png');
@@ -138,19 +146,12 @@ describe.skipIf(!install)('gimp_layer blend_space against real headless GIMP', (
     return placed.layer_id as number;
   }
 
-  it('grey check on a layer: perceptual reads ~64, auto ~92', async () => {
+  it('grey check on a layer: perceptual (the default) reads ~64, auto ~92', async () => {
     const image = await open(blackPath);
     try {
       const grey = await greyOverBlack(image);
       ok(await call('gimp_layer', { image, op: 'set', layer_id: grey, opacity: 50 }));
-      const auto = pixelAt(await exportPng(image, 'layer-auto'), 16, 16)[0];
-      expect(Math.abs(auto - 92)).toBeLessThanOrEqual(2);
-
-      const set = ok(
-        await call('gimp_layer', { image, op: 'set', layer_id: grey, blend_space: 'perceptual' })
-      );
-      expect(set.blend_space).toBe('perceptual');
-      const perceptual = pixelAt(await exportPng(image, 'layer-perceptual'), 16, 16)[0];
+      const perceptual = pixelAt(await exportPng(image, 'layer-default'), 16, 16)[0];
       expect(Math.abs(perceptual - 64)).toBeLessThanOrEqual(2);
 
       const node = findNode(await layers(image), grey)!;
@@ -158,31 +159,36 @@ describe.skipIf(!install)('gimp_layer blend_space against real headless GIMP', (
       // Normal mode fixes its blend space; the composite space alone gives the 64.
       expect(node.blend_space).toBe('auto');
 
-      ok(await call('gimp_layer', { image, op: 'set', layer_id: grey, blend_space: 'auto' }));
-      const back = pixelAt(await exportPng(image, 'layer-auto-again'), 16, 16)[0];
-      expect(back).toBe(auto);
+      const set = ok(
+        await call('gimp_layer', { image, op: 'set', layer_id: grey, blend_space: 'auto' })
+      );
+      expect(set.blend_space).toBe('auto');
+      const auto = pixelAt(await exportPng(image, 'layer-auto'), 16, 16)[0];
+      expect(Math.abs(auto - 92)).toBeLessThanOrEqual(2);
       expect(findNode(await layers(image), grey)!.composite_space).toBe('auto');
+
+      ok(await call('gimp_layer', { image, op: 'set', layer_id: grey, blend_space: 'perceptual' }));
+      const back = pixelAt(await exportPng(image, 'layer-perceptual-again'), 16, 16)[0];
+      expect(back).toBe(perceptual);
     } finally {
       await call('gimp_close_document', { image });
     }
   });
 
-  it('grey check on a group: perceptual reads ~64, auto ~92', async () => {
+  it('grey check on a group: perceptual (the default) reads ~64, auto ~92', async () => {
     const image = await open(blackPath);
     try {
       const group = ok(await call('gimp_layer', { image, op: 'create_group', name: 'G' }))
         .layer_id as number;
       await greyOverBlack(image, group);
       ok(await call('gimp_layer', { image, op: 'set', layer_id: group, opacity: 50 }));
-      const auto = pixelAt(await exportPng(image, 'group-auto'), 16, 16)[0];
-      expect(Math.abs(auto - 92)).toBeLessThanOrEqual(2);
-
-      ok(
-        await call('gimp_layer', { image, op: 'set', layer_id: group, blend_space: 'perceptual' })
-      );
-      const perceptual = pixelAt(await exportPng(image, 'group-perceptual'), 16, 16)[0];
+      const perceptual = pixelAt(await exportPng(image, 'group-default'), 16, 16)[0];
       expect(Math.abs(perceptual - 64)).toBeLessThanOrEqual(2);
       expect(findNode(await layers(image), group)!.composite_space).toBe('perceptual');
+
+      ok(await call('gimp_layer', { image, op: 'set', layer_id: group, blend_space: 'auto' }));
+      const auto = pixelAt(await exportPng(image, 'group-auto'), 16, 16)[0];
+      expect(Math.abs(auto - 92)).toBeLessThanOrEqual(2);
     } finally {
       await call('gimp_close_document', { image });
     }
@@ -232,18 +238,59 @@ describe.skipIf(!install)('gimp_layer blend_space against real headless GIMP', (
     const flat = await open(blackPath);
     try {
       const grey = await greyOverBlack(flat);
-      const autoPng = await exportPng(flat, 'opaque-auto');
-      ok(
-        await call('gimp_layer', {
-          image: flat,
-          op: 'set',
-          layer_id: grey,
-          blend_space: 'perceptual',
-        })
-      );
-      expect(maxAbsDiff(autoPng, await exportPng(flat, 'opaque-perceptual'))).toBe(0);
+      const perceptualPng = await exportPng(flat, 'opaque-perceptual');
+      ok(await call('gimp_layer', { image: flat, op: 'set', layer_id: grey, blend_space: 'auto' }));
+      expect(maxAbsDiff(perceptualPng, await exportPng(flat, 'opaque-auto'))).toBe(0);
     } finally {
       await call('gimp_close_document', { image: flat });
+    }
+  });
+
+  it('every layer the bridge adds starts perceptual; a duplicate keeps its source', async () => {
+    const created = ok(await call('gimp_create_document', { width: 32, height: 32 }));
+    const fresh = created.image as number;
+    try {
+      const background = (await layers(fresh))[0];
+      expect(background.composite_space).toBe('perceptual');
+    } finally {
+      await call('gimp_close_document', { image: fresh });
+    }
+
+    const image = await open(blackPath);
+    try {
+      const opened = (await layers(image))[0];
+      // A layer the document already had is left as it was.
+      expect(opened.composite_space).toBe('auto');
+      const made: Record<string, number> = {
+        create: ok(await call('gimp_layer', { image, op: 'create', name: 'New' }))
+          .layer_id as number,
+        group: ok(await call('gimp_layer', { image, op: 'create_group', name: 'G' }))
+          .layer_id as number,
+        place: await greyOverBlack(image),
+        fill: ok(
+          await call('gimp_fill', {
+            image,
+            op: 'solid',
+            color: '#808080',
+            mode: 'multiply',
+            opacity: 50,
+          })
+        ).layer_id as number,
+        text: ok(await call('gimp_text', { image, op: 'create', text: 'Hi' })).layer_id as number,
+      };
+      const tree = await layers(image);
+      for (const [what, id] of Object.entries(made)) {
+        expect(findNode(tree, id)?.composite_space, what).toBe('perceptual');
+      }
+      // The fill's mode is set before its space, so multiply keeps a perceptual blend space.
+      expect(findNode(tree, made.fill)!.blend_space).toBe('perceptual');
+
+      const dup = ok(
+        await call('gimp_layer', { image, op: 'duplicate', layer_id: opened.layer_id })
+      );
+      expect(findNode(await layers(image), dup.layer_id as number)!.composite_space).toBe('auto');
+    } finally {
+      await call('gimp_close_document', { image });
     }
   });
 
@@ -263,20 +310,30 @@ describe.skipIf(!install)('gimp_layer blend_space against real headless GIMP', (
       ).rejects.toThrow(/blend_space/);
       const node = findNode(await layers(image), grey)!;
       expect(node.opacity).toBe(100);
-      expect(node.composite_space).toBe('auto');
+      expect(node.composite_space).toBe('perceptual');
     } finally {
       await call('gimp_close_document', { image });
     }
   });
 
-  it('a mode change resets blend_space to auto; mode and blend_space in one call keeps both', async () => {
+  it('a mode change keeps the blend space; mode and blend_space in one call sets both', async () => {
     const image = await open(blackPath);
     try {
       const grey = await greyOverBlack(image);
-      ok(await call('gimp_layer', { image, op: 'set', layer_id: grey, blend_space: 'perceptual' }));
       ok(await call('gimp_layer', { image, op: 'set', layer_id: grey, mode: 'multiply' }));
-      const reset = findNode(await layers(image), grey)!;
-      expect([reset.blend_space, reset.composite_space]).toEqual(['auto', 'auto']);
+      const kept = findNode(await layers(image), grey)!;
+      // Multiply takes a blend space, so the perceptual composite space carries into it.
+      expect([kept.blend_space, kept.composite_space]).toEqual(['perceptual', 'perceptual']);
+
+      ok(await call('gimp_layer', { image, op: 'set', layer_id: grey, blend_space: 'linear' }));
+      ok(await call('gimp_layer', { image, op: 'set', layer_id: grey, mode: 'screen' }));
+      const linear = findNode(await layers(image), grey)!;
+      expect([linear.blend_space, linear.composite_space]).toEqual(['linear', 'linear']);
+
+      ok(await call('gimp_layer', { image, op: 'set', layer_id: grey, blend_space: 'auto' }));
+      ok(await call('gimp_layer', { image, op: 'set', layer_id: grey, mode: 'overlay' }));
+      const auto = findNode(await layers(image), grey)!;
+      expect([auto.blend_space, auto.composite_space]).toEqual(['auto', 'auto']);
 
       ok(
         await call('gimp_layer', {
@@ -362,10 +419,48 @@ describe.skipIf(!install)('gimp_layer blend_space against real headless GIMP', (
       const before = ok(
         await call('gimp_export', { image, file_path: join(workDir, 'before.psd') })
       );
-      ok(await call('gimp_layer', { image, op: 'set', layer_id: grey, blend_space: 'perceptual' }));
+      ok(await call('gimp_layer', { image, op: 'set', layer_id: grey, blend_space: 'auto' }));
       const after = ok(await call('gimp_export', { image, file_path: join(workDir, 'after.psd') }));
       expect(after.may_blend_differently).toEqual(before.may_blend_differently);
       expect(after.layers).toBe(before.layers);
+    } finally {
+      await call('gimp_close_document', { image });
+    }
+  });
+
+  it('a mask from a gradient channel shows the layer in step with it, as in Photoshop', async () => {
+    const created = ok(
+      await call('gimp_create_document', { width: 200, height: 10, fill: 'black' })
+    );
+    const image = created.image as number;
+    try {
+      ok(await call('gimp_layer', { image, op: 'create', name: 'Glow', fill: 'white' }));
+      ok(
+        await call('gimp_select', {
+          image,
+          mode: 'gradient_linear',
+          name: 'Ramp',
+          x1: 0,
+          y1: 0,
+          x2: 200,
+          y2: 0,
+        })
+      );
+      ok(
+        await call('gimp_layer_mask', {
+          image,
+          op: 'create',
+          layer: 'Glow',
+          source: 'channel',
+          channel: 'Ramp',
+        })
+      );
+      const png = await exportPng(image, 'ramp-mask');
+      // Photoshop: 64, 128, 192. Through GIMP's selection-to-mask route the middle read 188.
+      const read = [50, 100, 150].map((x) => pixelAt(png, x, 5)[0]);
+      [64, 128, 192].forEach((want, i) =>
+        expect(Math.abs(read[i] - want), String(read)).toBeLessThanOrEqual(3)
+      );
     } finally {
       await call('gimp_close_document', { image });
     }

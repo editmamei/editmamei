@@ -8,12 +8,14 @@
  *   editmamei config set telemetry.usage false
  *   editmamei config set offline true
  *   editmamei config set editor gimp
+ *   editmamei config set default_editor photoshop   (auto to unset)
  *   editmamei config reset   (an unreadable file only; sending stays off)
  *   editmamei config set gimp_path "C:/Program Files/GIMP 3/bin/gimp-console-3.2.exe"
  */
 
 import { basename } from 'node:path';
 import {
+  DEFAULT_EDITORS,
   isOffline,
   loadSettings,
   OFFLINE_KEYS,
@@ -22,6 +24,7 @@ import {
   resetUnreadableSettings,
   setOffline,
   settingsPath,
+  type DefaultEditor,
   type Settings,
   type LoadSettingsOptions,
 } from '../core/settings.js';
@@ -73,6 +76,13 @@ function coerceEditorPin(raw: string): 'auto' | 'photoshop' | 'gimp' {
   const v = raw.trim().toLowerCase();
   if (v === 'auto' || v === 'photoshop' || v === 'gimp') return v;
   throw new Error(`expected one of auto|photoshop|gimp, got "${raw}"`);
+}
+
+function coerceDefaultEditor(raw: string): string | null {
+  const v = raw.trim().toLowerCase();
+  if (v === '' || v === 'null' || v === 'auto' || v === 'automatic') return null;
+  if (DEFAULT_EDITORS.includes(v as DefaultEditor)) return v;
+  throw new Error(`expected one of auto|photoshop|gimp|photocraft, got "${raw}"`);
 }
 
 /** The settable / readable surface. Dotted keys map to the nested settings shape. */
@@ -166,6 +176,14 @@ const KEYS: Record<string, KeySpec> = {
       s.editor = v as Settings['editor'];
     },
     coerce: coerceEditorPin,
+  },
+  default_editor: {
+    get: (s) => s.default_editor ?? null,
+    set: (s, v) => {
+      if (v === null) delete s.default_editor;
+      else s.default_editor = v as DefaultEditor;
+    },
+    coerce: coerceDefaultEditor,
   },
   gimp_path: {
     get: (s) => s.gimp_path,

@@ -1383,7 +1383,7 @@ describe('SessionLog', () => {
     const log = new SessionLog('trunc-test', { dir, maxArgStringLen: 32 });
     const big = 'A'.repeat(500);
     await log.append({
-      tool: 'ps_execute_script',
+      tool: 'execute_script',
       args: { code: big, other: 'short' },
       success: true,
       duration_ms: 1,
@@ -1424,7 +1424,7 @@ describe('SessionLog', () => {
     const log = new SessionLog('no-trunc', { dir, maxArgStringLen: 0 });
     const big = 'B'.repeat(5000);
     await log.append({
-      tool: 'ps_execute_script',
+      tool: 'execute_script',
       args: { code: big },
       success: true,
       duration_ms: 1,
@@ -1690,7 +1690,7 @@ describe('SessionLog', () => {
   // Retry-detection key (capped, not raw, args)
   // ──────────────────────────────────────────────────────────────────────────
 
-  it('known: retry_signal is keyed on sanitized (capped) args, so two different ps_execute_script calls whose code shares the same first 32 chars AND overall length read as a retry', async () => {
+  it('known: retry_signal is keyed on sanitized (capped) args, so two different execute_script calls whose code shares the same first 32 chars AND overall length read as a retry', async () => {
     const log = new SessionLog('retry-capped', { dir, maxArgStringLen: 32 });
     const prefix = 'A'.repeat(32);
     // Same prefix (survives the cap) and same total length (so the
@@ -1698,13 +1698,13 @@ describe('SessionLog', () => {
     // the two sanitized strings come out byte-identical even though the
     // raw args differ.
     await log.append({
-      tool: 'ps_execute_script',
+      tool: 'execute_script',
       args: { code: prefix + 'X'.repeat(8) },
       success: true,
       duration_ms: 1,
     });
     await log.append({
-      tool: 'ps_execute_script',
+      tool: 'execute_script',
       args: { code: prefix + 'Y'.repeat(8) },
       success: true,
       duration_ms: 1,
@@ -1721,13 +1721,13 @@ describe('SessionLog', () => {
   it('retry_signal still tells apart short args that differ well within the cap', async () => {
     const log = new SessionLog('retry-uncapped-short', { dir });
     await log.append({
-      tool: 'ps_execute_script',
+      tool: 'execute_script',
       args: { code: 'doThing(1)' },
       success: true,
       duration_ms: 1,
     });
     await log.append({
-      tool: 'ps_execute_script',
+      tool: 'execute_script',
       args: { code: 'doThing(2)' },
       success: true,
       duration_ms: 1,

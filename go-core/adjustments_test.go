@@ -240,3 +240,37 @@ func TestAddAdjustmentLayerPhotoFilterBareAndDensityOnlyAgree(t *testing.T) {
 		t.Errorf("density-only call does not match warming_85")
 	}
 }
+
+// Color Lookup: Photoshop renders a LUT only from the profile it builds while reading the file
+// itself, so the LUT goes in by path ('from') after Mk. Raw file bytes (LUT3DFileData) are
+// stored but never rendered: that shipped as a silent empty layer. Verified live, 2026-12-08.
+func TestAddAdjustmentLayerColorLookupLoadsByPath(t *testing.T) {
+	out, err := addAdjustmentLayer("color_lookup", false, "", false, map[string]any{
+		"cl_lut_name": "Moonlight.3DL",
+	}, false, false, false)
+	if err != nil {
+		t.Fatalf("addAdjustmentLayer(color_lookup) returned error: %v", err)
+	}
+	wants := []string{
+		"__look.putPath(sTID('from'), __lutFile);",
+		"__lutSet.putObject(sTID('to'), sTID('colorLookup'), __look);",
+		"executeAction(sTID('set'), __lutSet, DialogModes.NO);",
+		// .3dl becomes a .cube first, blue varying fastest in the source.
+		"var __k = ((__r * __n + __g) * __n + __b) * 3;",
+		"is a .look file",
+		// A failed load removes the empty layer.
+		"try { newLayer.remove(); } catch (eRm) {}",
+	}
+	for _, w := range wants {
+		if !strings.Contains(out, w) {
+			t.Errorf("color_lookup script is missing %q", w)
+		}
+	}
+	if strings.Contains(out, "LUT3DFileData") {
+		t.Error("color_lookup script must not send raw LUT bytes: Photoshop stores them but renders nothing")
+	}
+	// The load runs after the layer exists.
+	if strings.Index(out, "executeAction(cTID('Mk  ')") > strings.Index(out, "executeAction(sTID('set'), __lutSet") {
+		t.Error("the LUT must be loaded after Mk")
+	}
+}

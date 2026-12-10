@@ -165,10 +165,9 @@ const layerSchema: JsonSchemaObject = {
       description:
         "set only. The color space this layer blends and composites in (sets GIMP's composite " +
         'space, and its blend space where the mode has one to set); works on groups too. ' +
-        'perceptual matches how browsers and ' +
-        "Photoshop blend partly transparent pixels; GIMP's default is linear. auto restores " +
-        "GIMP's default for the layer's mode. Changing mode resets it to auto, so send both " +
-        'in one call (mode is applied first).',
+        'perceptual matches how browsers and Photoshop blend partly transparent pixels, and ' +
+        "is what layers Editmamei adds start with; GIMP's own default is linear. auto restores " +
+        "GIMP's default for the layer's mode. Changing mode keeps the layer's setting.",
     },
     visible: {
       type: 'boolean',

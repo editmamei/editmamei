@@ -3,19 +3,25 @@
 // only decides whether an edit should be planned, and the app finds the mindset and makes the plan itself.
 import { outcomeFromResult, type Outcome } from './results';
 import type { ToolSpec } from './types';
+import { MINDSET_VERBS } from './verbs';
 
 export const MINDSET_TOOL = 'plan_with_mindset';
 
 /** The planning tools the model doesn't see while the app plans for it. */
-export const HIDDEN_FOR_APP_PLANNING = new Set(['ps_plan_edit', 'ps_my_mindset', 'gimp_plan_edit', 'gimp_my_mindset']);
+export const HIDDEN_FOR_APP_PLANNING = new Set(['ps_plan_edit', 'ps_my_mindset', 'gimp_plan_edit', 'gimp_my_mindset', ...MINDSET_VERBS]);
+
+/** The planning verb of the engine's verb surface: it routes to an editor itself. */
+export const PLAN_VERB = 'plan_edit';
 
 const DEFAULT_MINDSET = { mindset: 'family_photographer', name: 'The Family Photographer' };
 
 /**
- * The planning tool of the editor the engine drives, or null when it has none (no Pro module). Photoshop only when
- * ps_ping is there, the rule the tool lists use: a GIMP-only engine can still register a few ps_ tools.
+ * The planning tool: the plan_edit verb when the engine has verbs, else that of the editor the engine drives, or null
+ * when it has none (no Pro module). Photoshop only when ps_ping is there, the rule the tool lists use: a GIMP-only
+ * engine can still register a few ps_ tools.
  */
 export function plannerOf(has: (name: string) => boolean): string | null {
+  if (has(PLAN_VERB)) return PLAN_VERB;
   if (has('ps_ping')) return has('ps_plan_edit') ? 'ps_plan_edit' : null;
   return has('gimp_plan_edit') ? 'gimp_plan_edit' : null;
 }
@@ -40,6 +46,24 @@ export const MINDSET_TOOL_SPEC: ToolSpec = {
         type: 'integer',
         description:
           'GIMP only, and needed there: the image id, as gimp_overview or the open result shows it. Photoshop plans the active document.'
+      }
+    },
+    required: ['request']
+  }
+};
+
+/** The same tool on the verb surface: a document (not a GIMP image id) says which photo, when more than one editor has one open. */
+const SPEC_PROPS = MINDSET_TOOL_SPEC.inputSchema.properties as Record<string, unknown>;
+export const MINDSET_TOOL_SPEC_VERBS: ToolSpec = {
+  ...MINDSET_TOOL_SPEC,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      request: SPEC_PROPS.request,
+      sees: SPEC_PROPS.sees,
+      document: {
+        type: 'string',
+        description: 'Optional: the id of the photo to plan, as inspect with what=documents lists it (like "ps:1234"). Leave out when only one is open.'
       }
     },
     required: ['request']
@@ -81,7 +105,9 @@ export async function planWithMindset(args: Record<string, unknown>, planner: st
     return { text: '"request" is needed: the user\'s own words about the edit.', images: [], isError: true };
   }
   // GIMP has no active image: the plan needs the one to edit, checked before anything runs.
+  const verb = planner === PLAN_VERB;
   const gimp = planner.startsWith('gimp_');
+  const document = verb && str(args.document) ? str(args.document)!.slice(0, 80) : undefined;
   const image = Number.isInteger(args.image) && (args.image as number) > 0 ? (args.image as number) : undefined;
   if (gimp && image === undefined) {
     return {
@@ -101,6 +127,7 @@ export async function planWithMindset(args: Record<string, unknown>, planner: st
 
   const planArgs: Record<string, unknown> = { op: 'plan', mindset: pick.mindset };
   if (gimp) planArgs.image = image;
+  if (document) planArgs.document = document;
   if ('style' in pick && pick.style) planArgs.style = pick.style;
   if ('job' in pick && pick.job) planArgs.job = pick.job;
   const raw = await call(planner, planArgs);

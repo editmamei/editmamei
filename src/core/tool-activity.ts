@@ -24,8 +24,16 @@
  * the three.
  */
 
+import { wrapperVerbs } from '../verbs/catalog.js';
+
 /** The tool that runs a whole script, whose code Feature details reads names from. */
-export const SCRIPT_TOOL = 'ps_execute_script';
+export const SCRIPT_TOOL = 'execute_script';
+
+/**
+ * The usage event's tool name for a changing Photoshop verb call made only of direct scripts (no
+ * ps_ tool ran, so nothing else records the work). Not a registered tool; counts as an edit.
+ */
+export const VERB_SCRIPT_TOOL = 'ps_verb_script';
 
 /**
  * Tools that run a saved recipe (a batch, sequence, or recorded Action). An overlay,
@@ -97,6 +105,9 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   // wrapper entry, or the session summary and the server-side rollups disagree.
   'ps_sequence',
   'ps_batch',
+  // Engine 2 verbs: wrappers in the same sense. A verb runs the editor's own tools through
+  // invokeTool, and those inner calls are what count. Generated from the verb catalog.
+  ...wrapperVerbs(),
   'ps_ping',
   'ps_overview',
   'ps_list_capabilities',
@@ -108,7 +119,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'ps_compare_regions',
   'ps_get_layer_bounds_diff',
   'ps_list_actions',
-  'ps_report_problem',
+  'report_problem',
   'list_folder',
   'ps_detect',
   'ps_detect_landmarks',
@@ -178,7 +189,7 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   // these run caller-supplied work, so a script or action that only reads still counts as
   // an edit. Name-shaped classification cannot see inside them.
   'ps_play_action',
-  'ps_execute_script',
+  'execute_script',
 
   // adjustment
   'ps_add_adjustment_layer',
@@ -196,7 +207,7 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   'ps_develop_raw',
 
   // filter / group / clipping. ps_filter also has a read-only `list` op — SAME KNOWN BIAS
-  // as ps_play_action/ps_execute_script above: classification is per tool NAME, so a
+  // as ps_play_action/execute_script above: classification is per tool NAME, so a
   // list-only call still counts as an edit.
   'ps_filter',
   'ps_group',
@@ -336,6 +347,19 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   'gimp_fill',
   // gimp_develop_raw: develops a raw file and opens it, the same class as ps_develop_raw.
   'gimp_develop_raw',
+  // pc_* (PhotoCraft). Spike: all counted as edits for now. pc_ping/pc_inspect/pc_get_preview/
+  // pc_list_commands belong in READ_ONLY_TOOLS and pc_export in KEPT_WORK_TOOLS, but those sets
+  // are mirrored by the aggregation service and move together with it.
+  'pc_ping',
+  'pc_inspect',
+  'pc_get_preview',
+  'pc_list_commands',
+  'pc_export',
+  'pc_open_document',
+  'pc_close_document',
+  'pc_select',
+  'pc_add_adjustment_layer',
+  'pc_run_steps',
 ]);
 
 /*

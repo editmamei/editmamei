@@ -1,0 +1,857 @@
+{
+  "_size": {
+    "width": 800,
+    "height": 600
+  },
+  "gaussian_blur": {
+    "type": "gaussian_blur",
+    "args": {
+      "radius_px": 3.5
+    },
+    "cls": "gaussianBlur",
+    "settings": {
+      "radius": {
+        "t": "u",
+        "u": "pixelsUnit",
+        "v": 3.5
+      }
+    }
+  },
+  "motion_blur": {
+    "type": "motion_blur",
+    "args": {
+      "length_px": 25,
+      "angle_degrees": 30
+    },
+    "cls": "motionBlur",
+    "settings": {
+      "angle": {
+        "t": "i",
+        "v": 30
+      },
+      "distance": {
+        "t": "u",
+        "u": "pixelsUnit",
+        "v": 25
+      }
+    }
+  },
+  "radial_blur": {
+    "type": "radial_blur",
+    "args": {
+      "style": "zoom",
+      "amount": 20,
+      "center": [
+        300,
+        200
+      ]
+    },
+    "cls": "radialBlur",
+    "settings": {
+      "amount": {
+        "t": "i",
+        "v": 20
+      },
+      "blurMethod": {
+        "t": "e",
+        "e": "blurMethod",
+        "v": "zoom"
+      },
+      "blurQuality": {
+        "t": "e",
+        "e": "blurQuality",
+        "v": "good"
+      },
+      "center": {
+        "t": "o",
+        "c": "paint",
+        "v": {
+          "horizontal": {
+            "t": "d",
+            "v": 0.375
+          },
+          "vertical": {
+            "t": "d",
+            "v": 0.33333333333333
+          }
+        }
+      }
+    }
+  },
+  "surface_blur": {
+    "type": "surface_blur",
+    "args": {
+      "radius_px": 4,
+      "threshold": 12
+    },
+    "cls": "surfaceBlur",
+    "settings": {
+      "radius": {
+        "t": "u",
+        "u": "pixelsUnit",
+        "v": 4
+      },
+      "threshold": {
+        "t": "i",
+        "v": 12
+      }
+    }
+  },
+  "box_blur": {
+    "type": "box_blur",
+    "args": {
+      "radius_px": 6
+    },
+    "cls": "boxblur",
+    "settings": {
+      "radius": {
+        "t": "u",
+        "u": "pixelsUnit",
+        "v": 6
+      }
+    }
+  },
+  "average": {
+    "type": "average",
+    "args": {},
+    "fid": "Avrg"
+  },
+  "sharpen": {
+    "type": "sharpen",
+    "args": {
+      "amount": 80,
+      "radius_px": 1.5,
+      "threshold": 3
+    },
+    "cls": "unsharpMask",
+    "settings": {
+      "amount": {
+        "t": "u",
+        "u": "percentUnit",
+        "v": 80
+      },
+      "radius": {
+        "t": "u",
+        "u": "pixelsUnit",
+        "v": 1.5
+      },
+      "threshold": {
+        "t": "i",
+        "v": 3
+      }
+    }
+  },
+  "smart_sharpen": {
+    "type": "smart_sharpen",
+    "args": {
+      "amount": 120,
+      "radius_px": 1.2,
+      "remove_blur": "gaussian"
+    },
+    "cls": "smartSharpen",
+    "settings": {
+      "presetKind": {
+        "t": "e",
+        "e": "presetKindType",
+        "v": "presetKindCustom"
+      },
+      "useLegacy": {
+        "t": "b",
+        "v": false
+      },
+      "amount": {
+        "t": "u",
+        "u": "percentUnit",
+        "v": 120
+      },
+      "radius": {
+        "t": "u",
+        "u": "pixelsUnit",
+        "v": 1.2
+      },
+      "noiseReduction": {
+        "t": "u",
+        "u": "percentUnit",
+        "v": 10
+      },
+      "blur": {
+        "t": "e",
+        "e": "blurType",
+        "v": "gaussianBlur"
+      },
+      "shadowMode": {
+        "t": "o",
+        "c": "adaptCorrectTones",
+        "v": {
+          "amount": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 0
+          },
+          "width": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 50
+          },
+          "radius": {
+            "t": "i",
+            "v": 30
+          }
+        }
+      },
+      "highlightMode": {
+        "t": "o",
+        "c": "adaptCorrectTones",
+        "v": {
+          "amount": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 0
+          },
+          "width": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 50
+          },
+          "radius": {
+            "t": "i",
+            "v": 30
+          }
+        }
+      }
+    }
+  },
+  "high_pass": {
+    "type": "high_pass",
+    "args": {
+      "radius_px": 3
+    },
+    "cls": "highPass",
+    "settings": {
+      "radius": {
+        "t": "u",
+        "u": "pixelsUnit",
+        "v": 3
+      }
+    }
+  },
+  "add_noise": {
+    "type": "add_noise",
+    "args": {
+      "amount": 3.5,
+      "distribution": "gaussian",
+      "monochrome": true
+    },
+    "cls": "addNoise",
+    "settings": {
+      "distort": {
+        "t": "e",
+        "e": "distort",
+        "v": "gaussianDistribution"
+      },
+      "noise": {
+        "t": "u",
+        "u": "percentUnit",
+        "v": 3.5
+      },
+      "monochromatic": {
+        "t": "b",
+        "v": true
+      }
+    }
+  },
+  "noise_reduction": {
+    "type": "noise_reduction",
+    "args": {
+      "strength": 6,
+      "preserve_details": 40,
+      "color_noise": 30
+    },
+    "cls": "denoise",
+    "settings": {
+      "channelDenoise": {
+        "t": "l",
+        "v": [
+          {
+            "t": "o",
+            "c": "channelDenoiseParams",
+            "v": {
+              "channel": {
+                "t": "r",
+                "v": [
+                  {
+                    "f": "e",
+                    "c": "channel",
+                    "e": "channel",
+                    "v": "composite"
+                  }
+                ]
+              },
+              "amount": {
+                "t": "i",
+                "v": 6
+              },
+              "edgeFidelity": {
+                "t": "i",
+                "v": 40
+              }
+            }
+          }
+        ]
+      },
+      "colorNoise": {
+        "t": "u",
+        "u": "percentUnit",
+        "v": 30
+      },
+      "sharpen": {
+        "t": "u",
+        "u": "percentUnit",
+        "v": 25
+      },
+      "removeJPEGArtifact": {
+        "t": "b",
+        "v": false
+      },
+      "preset": {
+        "t": "s",
+        "v": "Default"
+      }
+    }
+  },
+  "median": {
+    "type": "median",
+    "args": {
+      "radius_px": 2
+    },
+    "cls": "median",
+    "settings": {
+      "radius": {
+        "t": "u",
+        "u": "pixelsUnit",
+        "v": 2
+      }
+    }
+  },
+  "dust_and_scratches": {
+    "type": "dust_and_scratches",
+    "args": {
+      "radius_px": 2,
+      "threshold": 12
+    },
+    "cls": "dustAndScratches",
+    "settings": {
+      "radius": {
+        "t": "i",
+        "v": 2
+      },
+      "threshold": {
+        "t": "i",
+        "v": 12
+      }
+    }
+  },
+  "despeckle": {
+    "type": "despeckle",
+    "args": {},
+    "fid": "Dspc"
+  },
+  "pixelate_color_halftone": {
+    "type": "pixelate",
+    "args": {
+      "style": "color_halftone",
+      "cell_size_px": 8
+    },
+    "cls": "colorHalftone",
+    "settings": {
+      "radius": {
+        "t": "i",
+        "v": 8
+      },
+      "angle1": {
+        "t": "i",
+        "v": 108
+      },
+      "angle2": {
+        "t": "i",
+        "v": 162
+      },
+      "angle3": {
+        "t": "i",
+        "v": 90
+      },
+      "angle4": {
+        "t": "i",
+        "v": 45
+      }
+    }
+  },
+  "pixelate_mosaic": {
+    "type": "pixelate",
+    "args": {
+      "style": "mosaic",
+      "cell_size_px": 12
+    },
+    "cls": "mosaic",
+    "settings": {
+      "cellSize": {
+        "t": "u",
+        "u": "pixelsUnit",
+        "v": 12
+      }
+    }
+  },
+  "pixelate_crystallize": {
+    "type": "pixelate",
+    "args": {
+      "style": "crystallize",
+      "cell_size_px": 10
+    },
+    "cls": "crystallize",
+    "settings": {
+      "cellSize": {
+        "t": "i",
+        "v": 10
+      }
+    }
+  },
+  "pixelate_pointillize": {
+    "type": "pixelate",
+    "args": {
+      "style": "pointillize",
+      "cell_size_px": 6
+    },
+    "cls": "pointillize",
+    "settings": {
+      "cellSize": {
+        "t": "i",
+        "v": 6
+      }
+    }
+  },
+  "pixelate_facet": {
+    "type": "pixelate",
+    "args": {
+      "style": "facet"
+    },
+    "fid": "Fct "
+  },
+  "pixelate_fragment": {
+    "type": "pixelate",
+    "args": {
+      "style": "fragment"
+    },
+    "fid": "Frgm"
+  },
+  "distort_twirl": {
+    "type": "distort",
+    "args": {
+      "style": "twirl",
+      "angle_degrees": 60
+    },
+    "cls": "twirl",
+    "settings": {
+      "angle": {
+        "t": "i",
+        "v": 60
+      }
+    }
+  },
+  "distort_ripple": {
+    "type": "distort",
+    "args": {
+      "style": "ripple",
+      "amount": 150
+    },
+    "cls": "ripple",
+    "settings": {
+      "amount": {
+        "t": "i",
+        "v": 150
+      },
+      "rippleSize": {
+        "t": "e",
+        "e": "rippleSize",
+        "v": "mediumQuality"
+      }
+    }
+  },
+  "distort_polar": {
+    "type": "distort",
+    "args": {
+      "style": "polar"
+    },
+    "cls": "polar",
+    "settings": {
+      "convert": {
+        "t": "e",
+        "e": "convert",
+        "v": "rectToPolar"
+      }
+    }
+  },
+  "distort_wave": {
+    "type": "distort",
+    "args": {
+      "style": "wave"
+    },
+    "cls": "wave",
+    "settings": {
+      "waveType": {
+        "t": "e",
+        "e": "waveType",
+        "v": "waveSine"
+      },
+      "numberOfGenerators": {
+        "t": "i",
+        "v": 5
+      },
+      "wavelengthMin": {
+        "t": "i",
+        "v": 10
+      },
+      "wavelengthMax": {
+        "t": "i",
+        "v": 120
+      },
+      "amplitudeMin": {
+        "t": "i",
+        "v": 5
+      },
+      "amplitudeMax": {
+        "t": "i",
+        "v": 35
+      },
+      "scaleHorizontal": {
+        "t": "i",
+        "v": 100
+      },
+      "scaleVertical": {
+        "t": "i",
+        "v": 100
+      },
+      "undefinedArea": {
+        "t": "e",
+        "e": "undefinedArea",
+        "v": "repeatEdgePixels"
+      },
+      "randomSeed": {
+        "t": "i",
+        "v": 12345
+      }
+    }
+  },
+  "distort_pinch": {
+    "type": "distort",
+    "args": {
+      "style": "pinch",
+      "amount": 40
+    },
+    "cls": "pinch",
+    "settings": {
+      "amount": {
+        "t": "i",
+        "v": 40
+      }
+    }
+  },
+  "distort_spherize": {
+    "type": "distort",
+    "args": {
+      "style": "spherize",
+      "amount": 50
+    },
+    "cls": "spherize",
+    "settings": {
+      "amount": {
+        "t": "i",
+        "v": 50
+      },
+      "spherizeMode": {
+        "t": "e",
+        "e": "spherizeMode",
+        "v": "normal"
+      }
+    }
+  },
+  "distort_zigzag": {
+    "type": "distort",
+    "args": {
+      "style": "zigzag",
+      "amount": 20
+    },
+    "cls": "zigZag",
+    "settings": {
+      "amount": {
+        "t": "i",
+        "v": 20
+      },
+      "numberOfRipples": {
+        "t": "i",
+        "v": 5
+      },
+      "zigZagType": {
+        "t": "e",
+        "e": "zigZagType",
+        "v": "pondRipples"
+      }
+    }
+  },
+  "stylize_emboss": {
+    "type": "stylize",
+    "args": {
+      "style": "emboss",
+      "angle_degrees": 45,
+      "amount": 120
+    },
+    "cls": "emboss",
+    "settings": {
+      "angle": {
+        "t": "i",
+        "v": 45
+      },
+      "height": {
+        "t": "i",
+        "v": 3
+      },
+      "amount": {
+        "t": "i",
+        "v": 120
+      }
+    }
+  },
+  "stylize_find_edges": {
+    "type": "stylize",
+    "args": {
+      "style": "find_edges"
+    },
+    "fid": "FndE"
+  },
+  "stylize_solarize": {
+    "type": "stylize",
+    "args": {
+      "style": "solarize"
+    },
+    "fid": "Slrz"
+  },
+  "stylize_wind": {
+    "type": "stylize",
+    "args": {
+      "style": "wind"
+    },
+    "cls": "wind",
+    "settings": {
+      "windMethod": {
+        "t": "e",
+        "e": "windMethod",
+        "v": "wind"
+      },
+      "direction": {
+        "t": "e",
+        "e": "direction",
+        "v": "left"
+      }
+    }
+  },
+  "stylize_trace_contour": {
+    "type": "stylize",
+    "args": {
+      "style": "trace_contour"
+    },
+    "cls": "traceContour",
+    "settings": {
+      "level": {
+        "t": "i",
+        "v": 128
+      },
+      "edge": {
+        "t": "e",
+        "e": "contourEdge",
+        "v": "lower"
+      }
+    }
+  },
+  "stylize_tiles": {
+    "type": "stylize",
+    "args": {
+      "style": "tiles"
+    },
+    "cls": "tiles",
+    "settings": {
+      "tileNumber": {
+        "t": "i",
+        "v": 10
+      },
+      "tileOffset": {
+        "t": "i",
+        "v": 10
+      },
+      "fillColor": {
+        "t": "e",
+        "e": "fillColor",
+        "v": "fillBack"
+      }
+    }
+  },
+  "render_clouds": {
+    "type": "render",
+    "args": {
+      "style": "clouds"
+    },
+    "fid": "Clds"
+  },
+  "render_difference_clouds": {
+    "type": "render",
+    "args": {
+      "style": "difference_clouds"
+    },
+    "fid": "DfrC"
+  },
+  "render_fibers": {
+    "type": "render",
+    "args": {
+      "style": "fibers"
+    },
+    "cls": "#Fbrs",
+    "settings": {
+      "#Vrnc": {
+        "t": "i",
+        "v": 16
+      },
+      "strengthPlugin": {
+        "t": "i",
+        "v": 4
+      },
+      "randomSeed": {
+        "t": "i",
+        "v": 12345
+      }
+    }
+  },
+  "maximum": {
+    "type": "maximum",
+    "args": {
+      "radius_px": 2
+    },
+    "cls": "maximum",
+    "settings": {
+      "radius": {
+        "t": "u",
+        "u": "pixelsUnit",
+        "v": 2
+      },
+      "preserveShape": {
+        "t": "e",
+        "e": "preserveShape",
+        "v": "roundness"
+      }
+    }
+  },
+  "minimum": {
+    "type": "minimum",
+    "args": {
+      "radius_px": 3
+    },
+    "cls": "minimum",
+    "settings": {
+      "radius": {
+        "t": "u",
+        "u": "pixelsUnit",
+        "v": 3
+      },
+      "preserveShape": {
+        "t": "e",
+        "e": "preserveShape",
+        "v": "roundness"
+      }
+    }
+  },
+  "offset": {
+    "type": "offset",
+    "args": {
+      "shift_px": [
+        50,
+        20
+      ]
+    },
+    "cls": "offset",
+    "settings": {
+      "horizontal": {
+        "t": "i",
+        "v": 50
+      },
+      "vertical": {
+        "t": "i",
+        "v": 20
+      },
+      "fill": {
+        "t": "e",
+        "e": "fillMode",
+        "v": "wrap"
+      }
+    }
+  },
+  "oil_paint": {
+    "type": "oil_paint",
+    "args": {
+      "stylization": 4,
+      "cleanliness": 3
+    },
+    "cls": "oilPaint",
+    "settings": {
+      "lightingOn": {
+        "t": "b",
+        "v": true
+      },
+      "stylization": {
+        "t": "d",
+        "v": 4
+      },
+      "cleanliness": {
+        "t": "d",
+        "v": 3
+      },
+      "brushScale": {
+        "t": "d",
+        "v": 0.8
+      },
+      "microBrush": {
+        "t": "d",
+        "v": 10
+      },
+      "lightDirection": {
+        "t": "i",
+        "v": -60
+      },
+      "specularity": {
+        "t": "d",
+        "v": 1.3
+      }
+    }
+  },
+  "vignette": {
+    "type": "vignette",
+    "args": {
+      "amount": 30
+    },
+    "cls": "Adobe Camera Raw Filter",
+    "settings": {
+      "#CrVe": {
+        "t": "s",
+        "v": "18.2.2"
+      },
+      "#PrVN": {
+        "t": "i",
+        "v": 6
+      },
+      "#PrVe": {
+        "t": "i",
+        "v": 251920384
+      },
+      "#PCVA": {
+        "t": "i",
+        "v": -30
+      }
+    }
+  }
+}

@@ -1,7 +1,7 @@
 /**
  * Escape-hatch script wrapping — `wrapCustomScript`.
  *
- * This is the transform behind `ps_execute_script`: it takes the
+ * This is the transform behind `execute_script`: it takes the
  * caller's ARBITRARY ExtendScript and normalizes its return value so the
  * `wrapInErrorHandling` wrapper in photoshop-api.ts can capture it.
  *
