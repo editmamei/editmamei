@@ -80,12 +80,13 @@ const VERBS: ToolInfo[] = [
   verb('plan_edit', 'mindsets', ['op', 'document']),
   verb('my_mindset', 'mindsets', ['op']),
   verb('apply_look', 'mindsets', ['look']),
-  legacy('make_graphic', ['html']),
-  legacy('list_folder', ['path']),
+  // Tools served under their own names carry a family on the verb surface, as the server stamps it.
+  verb('make_graphic', 'design', ['html']),
+  verb('list_folder', 'photos', ['path']),
   legacy('ps_fill_layer'),
   legacy('ps_execute_script', ['script']),
-  legacy('pc_run_steps', ['steps']),
-  legacy('pc_list_commands'),
+  verb('pc_run_steps', 'automation', ['steps']),
+  verb('pc_list_commands', 'automation'),
   legacy('ps_report_problem'),
 ];
 const names = (t: ToolInfo[]) => t.map((x) => x.name);
@@ -174,7 +175,16 @@ describe('what the chat never offers or runs', () => {
     }
     expect(isChatDenied('list_folder')).toBe(false);
     // Recipe verbs are in the engine's automation group, whatever their family.
-    for (const n of ['apply_look', 'make', 'product_shot']) expect(isChatDenied(n), n).toBe(true);
+    for (const n of [
+      'apply_look',
+      'my_looks',
+      'make',
+      'crop_for_platform',
+      'product_shot',
+      'check_listing',
+    ]) {
+      expect(isChatDenied(n), n).toBe(true);
+    }
   });
 
   it("keeps them out of both lists, and out of the approval policy's reach in every mode", () => {

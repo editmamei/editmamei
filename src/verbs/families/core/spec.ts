@@ -1,7 +1,7 @@
 /**
- * The everyday verbs, written and bound together here: status and tool_guide (family help), open,
- * close, export and history (document), inspect and preview (look), select (selection),
- * add_adjustment (adjust), layer and layer_mask (layers). Each verb is written by hand in the new form (define.ts): what it does, when to use it, one line
+ * The everyday verbs, written and bound together here: status and tool_guide (family Help); open,
+ * close, export, history, inspect and preview (Photos); select, add_adjustment, layer and
+ * layer_mask (Editing). Each verb is written by hand in the new form (define.ts): what it does, when to use it, one line
  * per op, the fields each op takes and an example the contract test runs through every editor.
  */
 import { defineVerb } from '../../define.js';

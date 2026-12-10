@@ -56,10 +56,10 @@ describe('catalog', () => {
   });
 
   it('keeps help to what the server needs to work, and gives every own-name tool a family', () => {
-    const inCore = [
+    const inHelp = [
       ...[...CORE_VERBS, ...GENERATED, ...HOST_ONLY].filter((v) => v.family === 'help'),
     ].map((v) => v.name);
-    expect(inCore.sort()).toEqual(['status', 'tool_guide']);
+    expect(inHelp.sort()).toEqual(['status', 'tool_guide']);
     expect(Object.keys(TOOL_FAMILIES).filter((n) => TOOL_FAMILIES[n] === 'help')).toEqual([
       'report_problem',
     ]);

@@ -1,6 +1,6 @@
 /**
- * Effects, their live filter stacks and baking (family effects); fills (text); matching a layer to
- * its scene and Camera Raw development (adjust). Each verb is written by hand in the new form
+ * Effects, their live filter stacks and baking, matching a layer to its scene and Camera Raw
+ * development (family Editing); fills (Design). Each verb is written by hand in the new form
  * (define.ts).
  */
 import { defineVerb } from '../../define.js';

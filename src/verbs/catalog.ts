@@ -352,7 +352,7 @@ const GENERATED_ALL: GeneratedVerb[] = [
     alsoReplaces: ['ps_calculations'],
     activity: 'mutate',
   },
-  // Selection
+  // Editing: selection
   {
     name: 'modify_selection',
     family: 'editing',
@@ -361,7 +361,7 @@ const GENERATED_ALL: GeneratedVerb[] = [
     activity: 'mutate',
     consistency: 'calibrated',
   },
-  // Retouch
+  // Editing: retouch
   {
     name: 'edit_object',
     family: 'editing',
