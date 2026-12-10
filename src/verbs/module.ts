@@ -15,7 +15,14 @@ import { KERNEL_ABI, type EditmameiModule, type HostApi } from '../kernel/host-a
 import { photoshopAdapter } from './adapters/photoshop.js';
 import { gimpAdapter } from './adapters/gimp.js';
 import { photocraftAdapter } from './adapters/photocraft.js';
-import { CORE_VERBS, ESCAPE_HATCHES, FAMILIES, GENERATED, HOST_ONLY } from './catalog.js';
+import {
+  CORE_VERBS,
+  ESCAPE_HATCHES,
+  FAMILIES,
+  GENERATED,
+  HOST_ONLY,
+  TOOL_FAMILIES,
+} from './catalog.js';
 import type { OpImpl, OpRegistry, RegisteredProvider } from './providers.js';
 import { documentField, editorField, formatDoc } from './documents.js';
 import { VerbEngine, errorResult } from './engine.js';
@@ -411,10 +418,13 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           })),
         })),
       host_only: HOST_ONLY.filter((h) => h.family === f.id).map((h) => h.name),
+      tools: Object.keys(TOOL_FAMILIES).filter(
+        (name) => TOOL_FAMILIES[name] === f.id && opts.served?.(name) !== undefined
+      ),
     }));
     const lines = families
-      .filter((f) => f.verbs.length)
-      .map((f) => `${f.title}: ${f.verbs.map((v) => v.verb).join(', ')}`);
+      .filter((f) => f.verbs.length || f.tools.length)
+      .map((f) => `${f.title}: ${[...f.verbs.map((v) => v.verb), ...f.tools].join(', ')}`);
     const editors = EDITORS.map((e) => ({
       editor: e,
       loaded: loaded.includes(e),

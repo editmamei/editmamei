@@ -1,6 +1,6 @@
 /**
- * The look family (v2 design, section 4, "Look and measure"): reading the image by numbers and
- * seeing the selection. Every verb here is read-only: the selection, the active layer and the
+ * Part of the look family ("Look and check"): reading the image by numbers and seeing the
+ * selection. Every verb here is read-only: the selection, the active layer and the
  * history are left exactly as they were.
  */
 import { defineVerb } from '../../define.js';

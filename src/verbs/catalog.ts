@@ -21,36 +21,50 @@ import {
 import { guidePointer } from './guide-text.js';
 import type { EditorId, FamilyId, FamilyInfo, OpSpec, VerbGuide, VerbSpec } from './types.js';
 
+/**
+ * Each tool sits in the family of what it works on, the way an editor's menus split. Core holds
+ * only what the server needs to work (status, the tool guide, problem reports), never an edit.
+ */
 export const FAMILIES: Record<FamilyId, FamilyInfo> = {
   core: {
     id: 'core',
     title: 'Core',
-    purpose: 'Open, look, select, adjust, mask, export and step back: enough for most edits.',
+    purpose: 'Status, the tool guide and problem reports: what the server needs to work.',
   },
   document: {
     id: 'document',
-    title: 'Document and canvas',
-    purpose: 'New, close, crop, resize, canvas size, rotate or flip the image, color mode.',
+    title: 'Photo and canvas',
+    purpose:
+      'Open, close, export; new canvas, crop, resize, canvas size, rotate or flip, color mode; undo and checkpoints.',
   },
   look: {
     id: 'look',
-    title: 'Look and measure',
-    purpose: 'Histograms and before/after comparison.',
-  },
-  adjust: {
-    id: 'adjust',
-    title: 'Adjust and effects',
-    purpose: 'Filters and effects, live filter stacks, fills, color matching, raw development.',
-  },
-  layers: {
-    id: 'layers',
-    title: 'Layers and masks',
-    purpose: 'Layer styles, smart objects, move/scale/warp layers, place images, channel blends.',
+    title: 'Look and check',
+    purpose:
+      'Inspect documents and layers, preview, histograms, before/after, see the selection, mark a spot.',
   },
   selection: {
     id: 'selection',
     title: 'Selection',
-    purpose: 'Grow, shrink, feather and smooth selections; AI selections of named things.',
+    purpose:
+      'Select by shape, color, subject or sky; grow, shrink, feather, smooth; saved selections.',
+  },
+  layers: {
+    id: 'layers',
+    title: 'Layers and masks',
+    purpose:
+      'Create, arrange and merge layers; masks, styles, smart objects; move, scale or warp; place images; channel blends.',
+  },
+  adjust: {
+    id: 'adjust',
+    title: 'Tone and color',
+    purpose: 'Adjustment layers, Camera Raw and raw development, matching a layer to its scene.',
+  },
+  effects: {
+    id: 'effects',
+    title: 'Filters and effects',
+    purpose:
+      'Blur, sharpen, noise, grain, stylize and other filters; live filter stacks; baking them in.',
   },
   retouch: {
     id: 'retouch',
@@ -60,7 +74,7 @@ export const FAMILIES: Record<FamilyId, FamilyInfo> = {
   text: {
     id: 'text',
     title: 'Text and drawing',
-    purpose: 'Text, shapes, paths, guides and brush strokes.',
+    purpose: 'Text, shapes, paths, guides, brush strokes and fills.',
   },
   scene: {
     id: 'scene',
@@ -208,7 +222,7 @@ export interface GeneratedVerb {
 }
 
 const GENERATED_ALL: GeneratedVerb[] = [
-  // Document and canvas
+  // Photo and canvas
   {
     name: 'new_canvas',
     family: 'document',
@@ -255,7 +269,7 @@ const GENERATED_ALL: GeneratedVerb[] = [
     from: { gimp: 'gimp_convert_image_mode', photoshop: 'ps_convert_image_mode' },
     activity: 'mutate',
   },
-  // Look and measure
+  // Look and check
   {
     name: 'get_histogram',
     family: 'look',
@@ -278,10 +292,10 @@ const GENERATED_ALL: GeneratedVerb[] = [
     from: { gimp: 'gimp_get_selection_preview', photoshop: 'ps_get_selection_preview' },
     activity: 'read',
   },
-  // Adjust and effects
+  // Filters and effects, fills, tone and color
   {
     name: 'add_effect',
-    family: 'adjust',
+    family: 'effects',
     title: 'Add an effect',
     from: { gimp: 'gimp_add_effect', photoshop: 'ps_filter' },
     opFields: { gimp: 'type', photoshop: 'kind' },
@@ -290,21 +304,21 @@ const GENERATED_ALL: GeneratedVerb[] = [
   },
   {
     name: 'manage_filters',
-    family: 'adjust',
+    family: 'effects',
     title: 'Live filters',
     from: { gimp: 'gimp_filter' },
     activity: 'mutate',
   },
   {
     name: 'bake',
-    family: 'adjust',
+    family: 'effects',
     title: 'Bake',
     from: { gimp: 'gimp_bake', photoshop: 'ps_bake_layer' },
     activity: 'mutate',
   },
   {
     name: 'fill',
-    family: 'adjust',
+    family: 'text',
     title: 'Fill',
     // A new fill layer in both: Photoshop's ps_fill_layer paints the active layer's pixels instead,
     // a different meaning, so it stays a tool of its own.
@@ -501,7 +515,7 @@ export const RENAMED_TOOLS: Readonly<Record<string, string>> = {
   ps_report_problem: 'report_problem',
 };
 
-export { ESCAPE_HATCHES } from './verb-names.js';
+export { ESCAPE_HATCHES, TOOL_FAMILIES } from './verb-names.js';
 
 /**
  * Tools that need no editor and already carry a verb's name (Pro, beta track): they stay under
@@ -530,7 +544,7 @@ export const HOST_ONLY: { name: string; family: FamilyId; title: string }[] = [
   { name: 'check_job', family: 'hosting', title: 'Check a background job' },
   { name: 'find_mindset', family: 'mindsets', title: 'Find a mindset' },
   { name: 'review_edit', family: 'mindsets', title: 'Review an edit' },
-  { name: 'mark_up', family: 'mindsets', title: 'Mark up a photo' },
+  { name: 'mark_up', family: 'look', title: 'Mark up a photo' },
   { name: 'apply_look', family: 'recipes', title: 'Apply a look' },
   { name: 'my_looks', family: 'recipes', title: 'Your looks' },
   {

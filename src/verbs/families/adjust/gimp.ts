@@ -1,6 +1,6 @@
 /**
- * The adjust family in GIMP. Every effect is a live filter on its layer; the current selection (a
- * saved channel, adapters/gimp-state.ts) becomes its mask, as it does for the core family's
+ * The verbs of adjust/spec.ts in GIMP. Every effect is a live filter on its layer; the current selection (a
+ * saved channel, adapters/gimp-state.ts) becomes its mask, as it does for add_adjustment's
  * adjustments, so a selection confines effects and fills here the way Photoshop's does.
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';

@@ -1,5 +1,5 @@
 /**
- * The document family (v2 design, section 4, "Document and canvas"): new canvases and changes to
+ * Part of the document family ("Photo and canvas"): new canvases and changes to
  * the whole document: crop, resize, canvas size, rotate or flip, and color mode. Each acts on
  * every layer at once; a selection doesn't confine them, in any editor.
  */

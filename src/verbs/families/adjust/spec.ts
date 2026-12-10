@@ -1,7 +1,7 @@
 /**
- * The adjust family (v2 design, section 4, "Adjust and effects"): effects and their live filter
- * stacks, baking, fills, matching a layer to its scene, and Camera Raw development. Each verb is
- * written by hand in the new form (define.ts).
+ * Effects, their live filter stacks and baking (family effects); fills (text); matching a layer to
+ * its scene and Camera Raw development (adjust). Each verb is written by hand in the new form
+ * (define.ts).
  */
 import { defineVerb } from '../../define.js';
 import type { VerbSpec } from '../../types.js';
@@ -33,7 +33,7 @@ const slider = (description: string) => ({
 export const addEffect = defineVerb({
   name: 'add_effect',
   guide: {},
-  family: 'adjust',
+  family: 'effects',
   title: 'Add an effect',
   what: 'Add one effect to a layer: a blur, sharpening, noise, a stylize, distort, pixelate or render filter, a vignette, or a one-shot tone fix. A selection confines it. Photoshop keeps it editable as a Smart Filter (smart); GIMP adds a live filter on the layer.',
   when: 'One type per call; edit re-tunes one. For tone and color use add_adjustment; manage_filters lists, hides or removes them.',
@@ -792,7 +792,7 @@ export const addEffect = defineVerb({
 
 export const manageFilters = defineVerb({
   name: 'manage_filters',
-  family: 'adjust',
+  family: 'effects',
   title: 'Live filters',
   what: 'List, show, hide or remove the editable effects on a layer: Photoshop Smart Filters, GIMP live filters (adjustments and effects).',
   when: 'list first: each filter comes with the filter_id the other ops take.',
@@ -876,7 +876,7 @@ export const manageFilters = defineVerb({
 
 export const bake = defineVerb({
   name: 'bake',
-  family: 'adjust',
+  family: 'effects',
   title: 'Bake',
   what: 'Turn a layer\u2019s live effects into plain pixels.',
   when: 'Use it when a later step needs real pixels. It can\u2019t be taken back in GIMP: history op=checkpoint first.',
@@ -920,7 +920,7 @@ export const bake = defineVerb({
 export const fill = defineVerb({
   name: 'fill',
   guide: {},
-  family: 'adjust',
+  family: 'text',
   title: 'Fill',
   what: 'Paint a color into a layer\u2019s pixels, or add an editable color or gradient fill layer. A selection confines it: the pixels inside it, or the fill layer\u2019s mask.',
   when: 'Use color_layer or gradient_layer to keep it editable; color changes a pixel layer’s pixels.',

@@ -69,7 +69,7 @@ import {
   type VerbsModule,
 } from '../verbs/module.js';
 import { coveringVerb, oldCall } from '../verbs/legacy.js';
-import { RENAMED_TOOLS } from '../verbs/catalog.js';
+import { FAMILIES, RENAMED_TOOLS, TOOL_FAMILIES } from '../verbs/catalog.js';
 import { photoCraftConfigFromEnv, type PhotoCraftBackend } from '../backends/photocraft/backend.js';
 import { GimpBackend, lateResultsNote } from '../backends/gimp/backend.js';
 import { withLateNote } from '../tools/gimp-shared.js';
@@ -1270,11 +1270,25 @@ export class EditmameiServer {
     const verbs = this.verbsModule.registered;
     // A per-editor tool is hidden only when the verb that replaces it is registered here; one no
     // verb covers yet stays listed rather than vanishing.
-    return all.filter((t) => {
-      if (verbs.has(t.name) || VERBS_SURFACE_EXTRAS.has(t.name)) return true;
-      const replacement = coveringVerb(t.name);
-      return !replacement || !verbs.has(replacement);
-    });
+    return all
+      .filter((t) => {
+        if (verbs.has(t.name) || VERBS_SURFACE_EXTRAS.has(t.name)) return true;
+        const replacement = coveringVerb(t.name);
+        return !replacement || !verbs.has(replacement);
+      })
+      .map((t) => {
+        // A tool served under its own name carries its family as a verb does.
+        if (!Object.hasOwn(TOOL_FAMILIES, t.name)) return t;
+        const family = TOOL_FAMILIES[t.name];
+        return {
+          ...t,
+          _meta: {
+            ...(t._meta ?? {}),
+            'editmamei/family': family,
+            'editmamei/family_title': FAMILIES[family].title,
+          },
+        };
+      });
   }
 
   private async handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {

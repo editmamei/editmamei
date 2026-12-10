@@ -375,6 +375,7 @@ function verbGroups(): Record<string, ToolGroup> {
     document: 'document',
     look: 'verify',
     adjust: 'adjust',
+    effects: 'adjust',
     layers: 'layers',
     selection: 'select',
     retouch: 'retouch',

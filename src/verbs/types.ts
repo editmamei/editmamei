@@ -53,6 +53,7 @@ export type FamilyId =
   | 'document'
   | 'look'
   | 'adjust'
+  | 'effects'
   | 'layers'
   | 'selection'
   | 'retouch'

@@ -13,6 +13,7 @@ import {
   CORE_VERBS,
   ESCAPE_HATCHES,
   FAMILIES,
+  TOOL_FAMILIES,
   GENERATED,
   HOST_ONLY,
   OWN_NAME_TOOLS,
@@ -52,6 +53,17 @@ describe('catalog', () => {
     for (const v of CORE_VERBS) expect(FAMILIES[v.family], v.name).toBeDefined();
     for (const g of GENERATED) expect(FAMILIES[g.family], g.name).toBeDefined();
     for (const h of HOST_ONLY) expect(FAMILIES[h.family], h.name).toBeDefined();
+  });
+
+  it('keeps core to what the server needs to work, and gives every own-name tool a family', () => {
+    const inCore = [
+      ...[...CORE_VERBS, ...GENERATED, ...HOST_ONLY].filter((v) => v.family === 'core'),
+    ].map((v) => v.name);
+    expect(inCore.sort()).toEqual(['status', 'tool_guide']);
+    expect(Object.keys(TOOL_FAMILIES).filter((n) => TOOL_FAMILIES[n] === 'core')).toEqual([
+      'report_problem',
+    ]);
+    for (const name of ESCAPE_HATCHES) expect(FAMILIES[TOOL_FAMILIES[name]], name).toBeDefined();
   });
 
   it("lists each core verb's op field in its schema with the same ops", () => {
@@ -456,8 +468,15 @@ describe('verbs module', () => {
         const r = await s.toolRegistry.get('tool_guide').handler({ tool });
         return { isError: r.isError, text: (r.content[0] as { text: string }).text };
       };
-      const listed = s.advertisedTools().map((t) => t.name);
+      const tools = s.advertisedTools() as { name: string; _meta?: Record<string, unknown> }[];
+      const listed = tools.map((t) => t.name);
       expect(listed).toContain('report_problem');
+      // Every listed tool sits in a family, a tool served under its own name too.
+      for (const t of tools) expect(t._meta?.['editmamei/family'], t.name).toBeDefined();
+      expect(tools.find((t) => t.name === 'report_problem')?._meta).toMatchObject({
+        'editmamei/family': 'core',
+        'editmamei/family_title': 'Core',
+      });
       for (const name of listed) expect((await guide(name)).isError, name).toBeUndefined();
       expect((await guide('report_problem')).text).toMatch(/^# report_problem/);
       expect(listed).not.toContain('ps_select_subject');
@@ -500,7 +519,9 @@ describe('verbs module', () => {
     for (const v of CORE_VERBS) expect(m.registered.has(v.name), v.name).toBe(true);
     const sel = registered.get('select')!.tool;
     expect(sel.inputSchema.properties).toHaveProperty('document');
-    expect((sel as { _meta?: Record<string, unknown> })._meta?.['editmamei/family']).toBe('core');
+    expect((sel as { _meta?: Record<string, unknown> })._meta?.['editmamei/family']).toBe(
+      'selection'
+    );
     const actions = registered.get('actions')!.tool;
     // play needs a document, list doesn't: both fields are offered.
     expect(actions.inputSchema.properties).toHaveProperty('document');

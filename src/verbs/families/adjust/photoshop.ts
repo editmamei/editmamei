@@ -1,5 +1,5 @@
 /**
- * The adjust family in Photoshop. Effects run through ps_filter, applied to the layer itself: as a
+ * The verbs of adjust/spec.ts in Photoshop. Effects run through ps_filter, applied to the layer itself: as a
  * Smart Filter by default (the layer made a Smart Object first when it isn't one), or baked when
  * smart is false. Photoshop confines a filter to the live selection itself, as a baked edit or as
  * the Smart Filter's mask.

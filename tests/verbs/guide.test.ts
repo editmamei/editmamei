@@ -210,6 +210,16 @@ describe('tool_guide', () => {
     expect((await guide({ tool: 'select' })).text).toMatch(/^# select: /);
   });
 
+  it('lists a served own-name tool in its family in status', async () => {
+    const report: PlainTool = { name: 'report_problem', inputSchema: {} };
+    const { registered } = surface((name) => (name === 'report_problem' ? report : undefined));
+    const r = await registered.get('status')!.handler({});
+    const text = r.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
+    expect(text).toContain('Core: status, tool_guide, report_problem');
+    // One not served is left out of its family.
+    expect(text).not.toContain('list_folder');
+  });
+
   it('finds the verb for an old tool name first, and verbs and ops for words', async () => {
     const { guide } = surface();
     const old = await guide({ query: 'ps_select_subject' });

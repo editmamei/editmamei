@@ -1,5 +1,5 @@
 /**
- * The core family in Photoshop. Photoshop's own tools act on the active document (the adapter's
+ * The verbs of core/spec.ts in Photoshop. Photoshop's own tools act on the active document (the adapter's
  * `focus` makes the target active first). Custom curves, full levels, Object
  * Selection by box and explicit masks run small Action Manager scripts, because no ps_* tool
  * covers them.

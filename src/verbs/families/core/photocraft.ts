@@ -1,5 +1,5 @@
 /**
- * The core family in PhotoCraft, over its own MCP server (the spike's pc_* tools). Documents are
+ * The verbs of core/spec.ts in PhotoCraft, over its own MCP server (the spike's pc_* tools). Documents are
  * addressed by index. An adjustment is confined to the selection when this session made one in
  * that document. No layer, mask or history ops yet: PhotoCraft's server has no tools for them.
  */
