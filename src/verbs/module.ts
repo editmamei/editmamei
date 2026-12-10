@@ -21,6 +21,7 @@ import { documentField, editorField, formatDoc } from './documents.js';
 import { VerbEngine, errorResult } from './engine.js';
 import { buildGenerated } from './generate.js';
 import { renderGuide, searchGuides, servedProperties } from './guide.js';
+import { listsOpFields, opsTaking } from './define.js';
 import { withNativeOps } from './native.js';
 import { normalizeCall } from './check-args.js';
 import { runSteps } from './steps.js';
@@ -155,7 +156,62 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       return b !== undefined && (b.provided === true || isToolAllowedInEdition(b.tool, EDITION));
     }) || hostOps.get(verb)?.[op] !== undefined;
 
-  function toolSpec(verb: VerbSpec): ToolSpec {
+  /**
+   * The verb as this edition serves it. An op no editor here may run, and that is not Pro's to
+   * unlock, is left out: its description line, its guide section and the fields only it takes.
+   */
+  function served(verb: VerbSpec): VerbSpec {
+    if (!verb.opField) return verb;
+    const gone = verb.ops
+      .filter((o) => o.tier !== 'pro' && !opOffered(verb.name, o.name))
+      .map((o) => o.name);
+    if (gone.length === 0 || gone.length === verb.ops.length) return verb;
+    const ops = verb.ops.filter((o) => !gone.includes(o.name));
+    const properties: Record<string, unknown> = { ...(verb.input.properties ?? {}) };
+    for (const [field, value] of Object.entries(properties)) {
+      if (field === verb.opField || !listsOpFields(verb)) continue;
+      const users = opsTaking(verb, field).map((o) => o.name);
+      const keep = users.filter((u) => !gone.includes(u));
+      if (keep.length === users.length) continue;
+      if (keep.length === 0) {
+        delete properties[field];
+        continue;
+      }
+      const p = value as Record<string, unknown>;
+      const prefix = `${users.join(', ')}: `;
+      const desc = typeof p.description === 'string' ? p.description : '';
+      if (desc.startsWith(prefix)) {
+        const rest = desc.slice(prefix.length);
+        properties[field] = {
+          ...p,
+          description: keep.length === ops.length ? rest : `${keep.join(', ')}: ${rest}`,
+        };
+      }
+    }
+    const opList = `${verb.opField}: `;
+    const description = verb.description
+      .split('\n')
+      .filter((l) => !gone.some((g) => l.startsWith(`- ${g}: `) || l.startsWith(`- ${g} (`)))
+      .map((l) =>
+        l.startsWith(opList) && l.endsWith('.')
+          ? `${opList}${l
+              .slice(opList.length, -1)
+              .split(', ')
+              .filter((n) => !gone.includes(n))
+              .join(', ')}.`
+          : l
+      )
+      .join('\n');
+    // The tools behind the ops left out aren't old names anyone used here.
+    const hidden = new Set(
+      adapters.flatMap((a) => gone.map((g) => a.bindings[verb.name]?.[g]?.tool ?? ''))
+    );
+    const replaces = verb.replaces.filter((t) => !hidden.has(t));
+    return { ...verb, ops, description, replaces, input: { ...verb.input, properties } };
+  }
+
+  function toolSpec(whole: VerbSpec): ToolSpec {
+    const verb = served(whole);
     const properties: Record<string, unknown> = servedProperties(verb, {
       ...(verb.input.properties ?? {}),
     });
@@ -233,7 +289,8 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     const refuse = (message: string, code = 'bad_input') =>
       errorResult(new VerbError(message, code as VerbError['code']));
     if (typeof args.tool === 'string') {
-      const verb = verbs.get(args.tool);
+      const found = verbs.get(args.tool);
+      const verb = found && served(found);
       if (!verb) {
         const near = searchGuides(verbs.values(), args.tool).map((m) => m.tool);
         return refuse(
@@ -246,11 +303,12 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           `${verb.name} has no ${verb.opField ?? 'op'} ${op}. It has: ${verb.ops.map((o) => o.name).join(', ')}.`
         );
       }
-      const g = renderGuide(verb, { editorsFor }, op);
+      const hidden = new Set(found!.replaces.filter((t) => !verb.replaces.includes(t)));
+      const g = renderGuide(verb, { editorsFor, hidden }, op);
       return { content: [{ type: 'text', text: g.text }], structuredContent: g.structured };
     }
     if (typeof args.query === 'string' && args.query.trim()) {
-      const matches = searchGuides(verbs.values(), args.query);
+      const matches = searchGuides([...verbs.values()].map(served), args.query);
       const text = matches.length
         ? matches.map((m) => `- ${m.tool}${m.op ? ` op ${m.op}` : ''}: ${m.why}`).join('\n') +
           '\nThen: tool_guide tool=<name> for how to call it.'

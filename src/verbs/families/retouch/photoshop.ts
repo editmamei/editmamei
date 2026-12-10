@@ -9,8 +9,13 @@ import { VerbError, type AdapterBindings, type BindContext, type Binding } from 
 import { AM, script, targetLayer } from '../../adapters/photoshop-lib.js';
 import { sc, withFields } from '../../adapters/util.js';
 import type { ToolResult } from '../../../core/tool-registry.js';
-import { ltrb } from '../core/photoshop.js';
-import { labelKey } from '../core/named-object.js';
+import { ltrb, objectSelectionScript } from '../core/photoshop.js';
+import {
+  findNamedObject,
+  labelKey,
+  type Found as NamedFound,
+  type NamedObject,
+} from '../core/named-object.js';
 
 type Args = Record<string, unknown>;
 type Box = { x: number; y: number; width: number; height: number };
@@ -91,6 +96,141 @@ async function useArea(ctx: BindContext, a: Args): Promise<boolean> {
   return true;
 }
 
+// ── an object by name ───────────────────────────────────────────────────────
+
+/** Save the selection there is, for RESTORE_AREA. */
+const SET_AREA_ASIDE = `${AM}
+${SELECTION_PROBE}
+var __d=app.activeDocument;
+try{__d.channels.getByName('${AREA_CHANNEL}').remove();}catch(e){}
+if(executeActionGet(__sr).hasKey(c('fsel'))){var __ach=__d.channels.add();__ach.name='${AREA_CHANNEL}';__d.selection.store(__ach);__d.activeChannels=__d.componentChannels;}
+return {saved:true};`;
+
+/** Select boxes: the first replaces the selection, the rest add to it. */
+function rectsScript(rs: Box[]): string {
+  return rs
+    .map((r, i) => {
+      const { left, top, right, bottom } = ltrb(r);
+      return `var d=new ActionDescriptor();var s=new ActionReference();s.putProperty(c('Chnl'),c('fsel'));d.putReference(c('null'),s);
+var b=new ActionDescriptor();b.putUnitDouble(c('Top '),c('#Pxl'),${top});b.putUnitDouble(c('Left'),c('#Pxl'),${left});
+b.putUnitDouble(c('Btom'),c('#Pxl'),${bottom});b.putUnitDouble(c('Rght'),c('#Pxl'),${right});
+d.putObject(c('T   '),c('Rctn'),b);executeAction(c('${i === 0 ? 'setd' : 'AddT'}'),d,DialogModes.NO);`;
+    })
+    .join('\n');
+}
+
+/** Grow the selection by px, the way Select > Modify > Expand does. */
+const growScript = (px: number) =>
+  `var g=new ActionDescriptor();g.putUnitDouble(c('By  '),c('#Pxl'),${px});executeAction(c('Expn'),g,DialogModes.NO);`;
+
+/** How far to grow an outline before filling: a few pixels, more on a big object. */
+export function growFor(rs: Box[]): number {
+  const side = Math.min(...rs.map((r) => Math.min(r.width, r.height)));
+  return Math.min(30, Math.max(4, Math.round(side * 0.02)));
+}
+
+/** The share of `b` that `a` covers, 0-1. */
+function coverage(a: NamedFound['bbox'], b: Box): number {
+  const x = Math.max(0, Math.min(a[2], b.x + b.width) - Math.max(a[0], b.x));
+  const y = Math.max(0, Math.min(a[3], b.y + b.height) - Math.max(a[1], b.y));
+  return (x * y) / Math.max(1, b.width * b.height);
+}
+
+/** Above this share of a box, another object counts as something the box would wipe out. */
+export const OVERLAP_SHARE = 0.05;
+/** The share of box `a` that lies inside box `b`, 0-1. */
+function inside(a: NamedFound['bbox'], b: NamedFound['bbox']): number {
+  const x = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]));
+  const y = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  return (x * y) / Math.max(1, (a[2] - a[0]) * (a[3] - a[1]));
+}
+
+/** Above this share inside an object being removed, another find is part of it (or the same one). */
+export const PART_OF_SHARE = 0.8;
+
+/**
+ * Another found object, not one being removed, that covers part of a box being removed: something
+ * the box would wipe out. A find lying mostly inside an object being removed is part of it, or the
+ * finder seeing the same thing twice, and goes with it.
+ */
+export function overlapping(o: NamedObject): NamedFound | undefined {
+  return o.all.find(
+    (f) =>
+      !o.picked.includes(f) &&
+      !o.picked.some((p) => inside(f.bbox, p.bbox) > PART_OF_SHARE) &&
+      o.regions.some((r) => coverage(f.bbox, r) > OVERLAP_SHARE)
+  );
+}
+
+export type Around = 'box' | 'outline';
+
+/** What useObject selected, for the result. */
+export interface ObjectTarget {
+  around: Around;
+  why: string;
+  label: string;
+  count: number;
+  boxes: Box[];
+}
+
+/**
+ * Select the object `a.object` names (or every one, with which=all), as its box or its outline
+ * grown a little, after saving the selection there was for RESTORE_AREA. Says which it used and
+ * why.
+ */
+export async function useObject(ctx: BindContext, a: Args): Promise<ObjectTarget> {
+  if (a.region !== undefined) {
+    throw new VerbError('Give object or region, not both.', 'bad_input');
+  }
+  const want = String(a.around ?? 'auto');
+  const o = await findNamedObject(
+    a.object as Args,
+    ctx,
+    'object.label',
+    'look at a preview and give a region around it instead',
+    true
+  );
+  const rs = o.regions;
+  const its = rs.length > 1 ? 'their' : 'its';
+  const other = want === 'auto' ? overlapping(o) : undefined;
+  await script(ctx, SET_AREA_ASIDE);
+  try {
+    // auto: the box, unless it would take another found object with it. Then the outline.
+    let around: Around = want === 'box' || (want === 'auto' && !other) ? 'box' : 'outline';
+    let why =
+      want !== 'auto'
+        ? `around=${want}`
+        : other
+          ? `a ${other.label} overlaps ${its} box`
+          : `nothing else found overlaps ${its} box`;
+    if (around === 'outline') {
+      let cut = true;
+      for (let i = 0; i < rs.length && cut; i++) {
+        const r = (await script(ctx, objectSelectionScript(rs[i], i === 0 ? 'replace' : 'add'))) as
+          { selected?: boolean; grew?: boolean } | undefined;
+        // After the first box the selection is there already: a box counts only if it added to it.
+        cut = r?.selected === true && (i === 0 || r.grew === true);
+      }
+      if (!cut) {
+        if (want === 'outline') {
+          throw new VerbError(
+            `Object Selection found no edge in a ${o.label}’s box. Try around=box.`,
+            'edit_failed'
+          );
+        }
+        around = 'box';
+        why = `Object Selection found no edge in ${rs.length > 1 ? 'one of their boxes' : 'its box'}`;
+      }
+    }
+    if (around === 'box') await script(ctx, `${AM}\n${rectsScript(rs)}\nreturn {selected:true};`);
+    else await script(ctx, `${AM}\n${growScript(growFor(rs))}\nreturn {selected:true};`);
+    return { around, why, label: o.label, count: rs.length, boxes: rs };
+  } catch (e) {
+    await script(ctx, RESTORE_AREA).catch(() => undefined);
+    throw e;
+  }
+}
+
 /** The layer the editor painted, under the shared key. */
 export function namedLayer(r: ToolResult, key: string): ToolResult {
   if (r.isError) return r;
@@ -114,11 +254,47 @@ const sliders = (a: Args) => ({
   ...(a.respect_transparency !== undefined ? { transparent: a.respect_transparency } : {}),
 });
 
-/** One content-aware command on the area. */
+/** What an object call removed, for the result. */
+function removedNote(r: ToolResult, t: ObjectTarget) {
+  if (r.isError) return r;
+  const what = t.count > 1 ? `${t.count} ${t.label} objects` : `the ${t.label}`;
+  const part =
+    t.around === 'box'
+      ? t.count > 1
+        ? 'their whole boxes'
+        : 'its whole box'
+      : t.count > 1
+        ? 'their outlines'
+        : 'its outline';
+  const text = `Removed ${what}, replacing ${part}${t.why ? ` (${t.why})` : ''}.`;
+  return {
+    ...r,
+    content: [
+      { type: 'text' as const, text },
+      ...(r.content ?? []).filter((c) => c.type !== 'text'),
+    ],
+    structuredContent: {
+      ...sc(r),
+      object: t.label,
+      count: t.count,
+      around: t.around,
+      boxes: t.boxes,
+    },
+  };
+}
+
+/** One content-aware command on the area: region, the selection, or an object by name. */
 const contentAware = (method: string, args: (a: Args) => Args): Binding =>
   bind('ps_retouch', async (a, ctx) => {
+    if (a.object === undefined && a.around !== undefined) {
+      throw new VerbError(
+        'around goes with object: leave it out, or name the object.',
+        'bad_input'
+      );
+    }
     await targetLayer(ctx, a);
-    const area = await useArea(ctx, a);
+    const target = a.object !== undefined ? await useObject(ctx, a) : undefined;
+    const area = target ? true : await useArea(ctx, a);
     let r: ToolResult;
     try {
       r = await ctx.invoke('ps_retouch', { method, ...args(a), ...inPlace(a) });
@@ -127,8 +303,47 @@ const contentAware = (method: string, args: (a: Args) => Args): Binding =>
       throw e;
     }
     if (area) await script(ctx, RESTORE_AREA);
-    return namedLayer(r, 'target_layer_name');
+    const named = namedLayer(r, 'target_layer_name');
+    return target ? removedNote(named, target) : named;
   });
+
+/** The internal tool that asks the person and runs Photoshop's generative Remove. */
+export const GENERATIVE_REMOVE_TOOL = 'ps_generative_remove';
+
+/**
+ * Photoshop's generative Remove on the area. The tool asks the person before it spends their
+ * Adobe credits, and is not registered while they have Adobe generative features turned off.
+ */
+const generativeRemove = bind(GENERATIVE_REMOVE_TOOL, async (a, ctx) => {
+  if (a.object === undefined && a.around !== undefined) {
+    throw new VerbError('around goes with object: leave it out, or name the object.', 'bad_input');
+  }
+  await targetLayer(ctx, a);
+  const target = a.object !== undefined ? await useObject(ctx, a) : undefined;
+  const area = target ? true : await useArea(ctx, a);
+  if (!area) {
+    const r = (await script(ctx, HAS_SELECTION)) as { has_selection?: boolean } | undefined;
+    if (r?.has_selection !== true) {
+      throw new VerbError(
+        'generative_remove needs something to remove: give object or region, or select it first.',
+        'bad_input'
+      );
+    }
+  }
+  let r: ToolResult;
+  try {
+    r = await ctx.invoke(GENERATIVE_REMOVE_TOOL, {
+      ...(a.confirm_adobe_credits !== undefined
+        ? { confirm_adobe_credits: a.confirm_adobe_credits }
+        : {}),
+    });
+  } catch (e) {
+    if (area) await script(ctx, RESTORE_AREA).catch(() => undefined);
+    throw e;
+  }
+  if (area) await script(ctx, RESTORE_AREA);
+  return target && sc(r).removed === true ? removedNote(r, target) : r;
+});
 
 /**
  * A stroke as Photoshop's path anchors. A one-point stroke becomes a one-pixel stroke, because a
@@ -282,6 +497,7 @@ export const photoshopRetouch: AdapterBindings = {
       ...sliders(a),
       ...(a.reshuffle !== undefined ? { reshuffle: a.reshuffle } : {}),
     })),
+    generative_remove: generativeRemove,
     heal: stroke('healing_brush'),
     clone: stroke('clone_stamp'),
   },

@@ -42,6 +42,7 @@ import { createChannelComposeTools } from '../../tools/channel-compose-tools.js'
 import { createShapeTools } from '../../tools/shape-tools.js';
 import { createSkyTools } from '../../tools/sky-tools.js';
 import { createRelightTools } from '../../tools/relight-tools.js';
+import { createGenerativeRemoveTools } from '../../tools/generative-remove-tools.js';
 import { createCameraRawTools } from '../../tools/camera-raw-tools.js';
 import { createRawDevelopTools } from '../../tools/raw-develop-tools.js';
 import { createSequenceTools } from '../../tools/sequence-tools.js';
@@ -90,8 +91,8 @@ export const ceFactories = [
   // ONNX).
   createDetectionTools,
   // Detection-driven orchestration — ps_portrait_touchup (dodge_face /
-  // soften_skin). ps_edit_object + ps_add_text_to_object are Pro, registered by
-  // the Pro module.
+  // soften_skin). Removing, isolating and labelling a named object are verb ops
+  // (retouch, select, text) built on ps_detect.
   createPortraitTools,
   // Path-interchange surface + vector masks — ps_path (selection↔path
   // round-trip + stroke/fill/clip) and ps_vector_mask (path → vector mask).
@@ -113,6 +114,10 @@ export const ceFactories = [
   // Relight — ps_relight (Photoshop 28's Relight layer, a cloud render that spends
   // the person's Adobe Firefly credits; asks for approval through elicitation).
   createRelightTools,
+  // Generative Remove — ps_generative_remove (Photoshop's Remove button on the
+  // selection, a cloud render that spends Adobe Firefly credits; asks every time).
+  // Reached through retouch op=generative_remove.
+  createGenerativeRemoveTools,
   // Camera Raw Filter — ps_apply_camera_raw (apply, re-tune or read a re-editable Smart Filter).
   createCameraRawTools,
   // Smart filters (2026-08-08) — reading and managing the re-editable filter

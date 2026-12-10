@@ -180,24 +180,22 @@ describe('providers in the verbs module', () => {
     m.register(h);
     ops.register('pro', [
       {
-        verb: 'text_on_object',
+        verb: 'batch',
         editor: 'gimp',
-        ops: { default: { run: async () => text('gimp text on object') } },
+        ops: { default: { run: async () => text('gimp batch') } },
       },
     ]);
-    expect(registered.has('text_on_object')).toBe(false);
+    expect(registered.has('batch')).toBe(false);
     // Photoshop's tool registers (a module that loaded later): the verb appears with it.
     const tool: ToolSpec = {
-      name: 'ps_add_text_to_object',
-      description: 'Put text on an object.',
-      inputSchema: { type: 'object', properties: { label: { type: 'string' } } },
+      name: 'ps_batch',
+      description: 'Run a recipe over many files.',
+      inputSchema: { type: 'object', properties: { sky: { type: 'string' } } },
     } as ToolSpec;
-    specs.set('ps_add_text_to_object', tool);
-    add('ps_add_text_to_object', tool);
+    specs.set('ps_batch', tool);
+    add('ps_batch', tool);
     m.refresh();
-    expect(registered.has('text_on_object')).toBe(true);
-    expect(textOf(await call(registered, 'text_on_object', { document: 'gimp:1' }))).toContain(
-      'gimp text on object'
-    );
+    expect(registered.has('batch')).toBe(true);
+    expect(textOf(await call(registered, 'batch', { document: 'gimp:1' }))).toContain('gimp batch');
   });
 });

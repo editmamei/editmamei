@@ -83,10 +83,24 @@ function boxArgs(a: Args): Args {
   };
 }
 
+/** Refuse the Photoshop-only text fields: GIMP has no object finder and no Warp Text. */
+function photoshopOnly(a: Args): void {
+  const fields = ['on_object', 'warp'].filter((k) => a[k] !== undefined);
+  if (fields.length) {
+    throw new VerbError(
+      `${fields.join(' and ')} ${fields.length > 1 ? 'are' : 'is'} Photoshop only: leave ${fields.length > 1 ? 'them' : 'it'} out in GIMP${a.on_object !== undefined ? ', and give at' : ''}.`,
+      'unsupported_field',
+      { editor: 'gimp', fields }
+    );
+  }
+}
+
 const textOps: Record<string, Binding> = {
   create: bind(
     'gimp_text',
     async (a, ctx) => {
+      photoshopOnly(a);
+      if (a.at === undefined) throw new VerbError('text create needs at.', 'bad_input');
       const img = image(ctx);
       const [x, y] = (a.at as number[]).map((v) => Math.round(v));
       const pt = pointsAt(Number(a.size_px ?? 48), await imagePpi(ctx, img));
@@ -104,11 +118,12 @@ const textOps: Record<string, Binding> = {
       });
       return r.isError ? r : named(r);
     },
-    { needs: ['gimp_inspect'] }
+    { needs: ['gimp_inspect'], unsupportedFields: ['on_object', 'warp'] }
   ),
   set: bind(
     'gimp_text',
     async (a, ctx) => {
+      photoshopOnly(a);
       const img = image(ctx);
       const target: Args = {
         image: img,

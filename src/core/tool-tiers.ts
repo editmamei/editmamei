@@ -55,6 +55,15 @@ import { ALL_VERB_NAMES } from '../verbs/catalog.js';
 
 export type Tier = 'community' | 'pro' | 'none' | 'dev' | 'beta';
 
+/**
+ * Tools that shipped in 1.x and are tier 'none' now because a verb op does their job: the tier
+ * they shipped at, so the old-name map (docs/old-tool-names.md) still lists them.
+ */
+export const SHIPPED_BEFORE_RETIRING: Readonly<Record<string, Tier>> = {
+  ps_edit_object: 'pro',
+  ps_add_text_to_object: 'pro',
+};
+
 export const TOOL_TIERS: Record<string, Tier> = {
   // server.ts ambient tools
   ps_ping: 'community',
@@ -167,6 +176,11 @@ export const TOOL_TIERS: Record<string, Tier> = {
   ps_template_delete: 'none',
   gimp_look: 'none',
   gimp_preset_look: 'none',
+  // Removing, isolating and labelling a named object became verb ops (retouch
+  // op=fill with object, select mode=named_object, text create with on_object);
+  // an older downloaded Pro module still registers these two.
+  ps_edit_object: 'none',
+  ps_add_text_to_object: 'none',
 
   // transform / warp / canvas / guides — raw-AM tools. transform_layer also
   // covers op=skew / op=free (matrix Trnf), which ride the existing 'community'
@@ -234,10 +248,8 @@ export const TOOL_TIERS: Record<string, Tier> = {
   // D-FINE-S COCO-80 objects): semantic scene awareness + real coordinates.
   ps_detect: 'community',
 
-  // detection-driven orchestrations (box-only; precise cutout / landmarks = Pro).
-  ps_edit_object: 'pro',
+  // A detection-driven orchestration (box-only).
   ps_portrait_touchup: 'dev',
-  ps_add_text_to_object: 'pro',
 
   // Face-mesh perception — the MediaPipe FaceMesh model run via ONNX on the
   // headless onnxruntime-web seam (the MODEL, not the DOM-bound JS Tasks runtime
@@ -292,6 +304,9 @@ export const TOOL_TIERS: Record<string, Tier> = {
   // Photoshop 28 Relight (AM lightshop). Generative: every render spends the
   // person's Adobe Firefly credits, behind an approval prompt.
   ps_relight: 'community',
+  // Photoshop's generative Remove on the selection (retouch op=generative_remove).
+  // Generative: spends the person's Adobe Firefly credits, behind an approval prompt.
+  ps_generative_remove: 'dev',
   ps_modify_selection: 'community',
   // get_selection_info → ps_inspect
   ps_get_selection_preview: 'community',

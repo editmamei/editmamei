@@ -141,7 +141,7 @@ describe('transform_layer in Photoshop', () => {
     });
   });
 
-  it('distorts by four corners as a non-affine transform', async () => {
+  it('distorts by four corners as a projective custom warp', async () => {
     const { scripts, ctx } = harness('photoshop');
     const corners = [
       [0, 0],
@@ -151,8 +151,15 @@ describe('transform_layer in Photoshop', () => {
     ];
     await ps.transform_layer!.distort!.run({ op: 'distort', corners }, ctx);
     const t = scripts.find((s) => s.includes("c('Trnf')"))!;
-    expect(t).toContain("t('nonAffineTransform')");
-    expect(t).toContain('q.putDouble(100);q.putDouble(90);');
+    expect(t).toContain("wd('warpCustom')");
+    expect(t).toContain('LayerKind.TEXT');
+    // The mesh runs row-major from the top-left corner to the bottom-right one.
+    const grid = JSON.parse(/var G=(\[\[.*?\]\]);/.exec(t)![1]) as number[][];
+    expect(grid).toHaveLength(13 * 13);
+    expect(grid[0]).toEqual([0, 0]);
+    expect(grid[12]).toEqual([100, 10]);
+    expect(grid[13 * 13 - 1]).toEqual([100, 90]);
+    expect(grid[13 * 12]).toEqual([0, 100]);
   });
 
   it('free-transforms scale, angle and move in one Trnf', async () => {

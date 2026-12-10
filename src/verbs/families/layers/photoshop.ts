@@ -10,6 +10,13 @@ import { AM, HAS_SELECTION, script, targetLayer } from '../../adapters/photoshop
 import { hexToRgb, must, ok, pick, sc, withFields } from '../../adapters/util.js';
 import { anchorFraction, scalePercents, freeParts } from './fields.js';
 import { STYLE_FIELDS } from './spec.js';
+import {
+  READ_SELECTION_OUTLINE,
+  homographyAt,
+  meshFromSurface,
+  selectionCorners,
+  type OutlineRead,
+} from '../../../perception/selection-outline.js';
 
 type Args = Record<string, unknown>;
 type Box = { x: number; y: number; width: number; height: number };
@@ -344,7 +351,7 @@ return {bounds:{x:nb[0].as('px'),y:nb[1].as('px'),width:nb[2].as('px')-nb[0].as(
 
 /**
  * One Free Transform of the active layer around an anchor: scale (percent, negative mirrors),
- * rotate and skew, or four free corners (`corners`, Photoshop's non-affine transform).
+ * rotate and skew.
  */
 export function transformScript(t: {
   anchor?: string;
@@ -353,7 +360,6 @@ export function transformScript(t: {
   angle_degrees?: number;
   horizontal_degrees?: number;
   vertical_degrees?: number;
-  corners?: number[][];
   /** A move [dx, dy] in pixels, in the same transform. */
   offset?: [number, number];
   /** The Intp char id; default bicubic. */
@@ -363,17 +369,56 @@ export function transformScript(t: {
     t.horizontal_degrees !== undefined || t.vertical_degrees !== undefined
       ? `var s=new ActionDescriptor();s.putUnitDouble(c('Hrzn'),c('#Ang'),${t.horizontal_degrees ?? 0});s.putUnitDouble(c('Vrtc'),c('#Ang'),${t.vertical_degrees ?? 0});d.putObject(c('Skew'),c('Pnt '),s);`
       : '';
-  const corners = t.corners
-    ? `var q=new ActionList();${t.corners.map(([x, y]) => `q.putDouble(${x});q.putDouble(${y});`).join('')}d.putList(t('nonAffineTransform'),q);`
-    : '';
   return `${AM}
 ${PROMOTE}
 var d=new ActionDescriptor();var r=new ActionReference();r.putEnumerated(c('Lyr '),c('Ordn'),c('Trgt'));d.putReference(c('null'),r);
 d.putEnumerated(c('FTcs'),c('QCSt'),c('${QCS[t.anchor ?? 'center'] ?? 'Qcsa'}'));
 var o=new ActionDescriptor();o.putUnitDouble(c('Hrzn'),c('#Pxl'),${t.offset?.[0] ?? 0});o.putUnitDouble(c('Vrtc'),c('#Pxl'),${t.offset?.[1] ?? 0});d.putObject(c('Ofst'),c('Ofst'),o);
 d.putUnitDouble(c('Wdth'),c('#Prc'),${t.width_percent ?? 100});d.putUnitDouble(c('Hght'),c('#Prc'),${t.height_percent ?? 100});
-${skew}d.putUnitDouble(c('Angl'),c('#Ang'),${t.angle_degrees ?? 0});${corners}
+${skew}d.putUnitDouble(c('Angl'),c('#Ang'),${t.angle_degrees ?? 0});
 d.putEnumerated(c('Intr'),c('Intp'),c('${t.interpolation ?? 'Bcbc'}'));
+executeAction(c('Trnf'),d,DialogModes.NO);
+${RESULT_BOX}`;
+}
+
+/** Cells each way in the distort's mesh: a projective map is smooth, so a few are exact enough. */
+const QUAD_CELLS = 4;
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Pull the active layer's four corners onto `corners` (top-left, top-right, bottom-right,
+ * bottom-left). Photoshop's Trnf takes no free corners from a script, so this is a custom warp:
+ * a projective mesh from the layer's box onto the corners, which keeps straight lines straight.
+ * Live type can't be warped this way, so it is refused with the way round.
+ */
+export function quadWarpScript(corners: number[][], interpolation = 'Bcbc'): string {
+  const [tl, tr, br, bl] = corners.map(([x, y]) => ({ x, y }));
+  const mesh = meshFromSurface(
+    (u, v) => homographyAt({ tl, tr, br, bl }, u, v),
+    QUAD_CELLS,
+    QUAD_CELLS
+  );
+  const grid = JSON.stringify(mesh.map((p) => [r2(p.x), r2(p.y)]));
+  return `${AM}
+${PROMOTE}
+if(L.kind==LayerKind.TEXT)throw new Error("Photoshop can't distort live text. Convert the layer with smart_object op=convert (the text stays editable inside), then distort it.");
+var mb=L.boundsNoEffects!==undefined?L.boundsNoEffects:L.bounds;var X0=mb[0].as('px'),Y0=mb[1].as('px'),X1=mb[2].as('px'),Y1=mb[3].as('px');
+if(X1<=X0||Y1<=Y0)throw new Error('The layer is empty: nothing to distort.');
+var G=${grid};var N=${QUAD_CELLS};
+var ml=new ActionList();for(var k=0;k<G.length;k++){var mp=new ActionDescriptor();mp.putUnitDouble(c('Hrzn'),c('#Pxl'),G[k][0]);mp.putUnitDouble(c('Vrtc'),c('#Pxl'),G[k][1]);ml.putObject(t('rationalPoint'),mp);}
+var sx=new ActionList(),sy=new ActionList();
+for(var i=0;i<=N;i++){var a=new ActionDescriptor();a.putUnitDouble(t('quiltSliceX'),c('#Pxl'),X0+(X1-X0)*i/N);sx.putObject(c('UntF'),a);
+var e=new ActionDescriptor();e.putUnitDouble(t('quiltSliceY'),c('#Pxl'),Y0+(Y1-Y0)*i/N);sy.putObject(c('UntF'),e);}
+var env=new ActionDescriptor();env.putList(t('quiltSliceX'),sx);env.putList(t('quiltSliceY'),sy);env.putList(t('meshPoints'),ml);
+function fr(){var f=new ActionDescriptor();f.putDouble(c('Top '),Y0);f.putDouble(c('Left'),X0);f.putDouble(c('Btom'),Y1);f.putDouble(c('Rght'),X1);return f;}
+function wd(style){var w=new ActionDescriptor();w.putEnumerated(t('warpStyle'),t('warpStyle'),t(style));w.putDouble(t('warpValue'),0);w.putDouble(t('warpPerspective'),0);w.putDouble(t('warpPerspectiveOther'),0);w.putEnumerated(t('warpRotate'),c('Ornt'),c('Hrzn'));w.putObject(t('bounds'),t('classFloatRect'),fr());w.putInteger(t('uOrder'),4);w.putInteger(t('vOrder'),4);return w;}
+var q=wd('warpCustom');q.putInteger(t('deformNumRows'),3*N+1);q.putInteger(t('deformNumCols'),3*N+1);q.putObject(t('customEnvelopeWarp'),t('customEnvelopeWarp'),env);
+var d=new ActionDescriptor();var r=new ActionReference();r.putEnumerated(c('Lyr '),c('Ordn'),c('Trgt'));d.putReference(c('null'),r);
+d.putEnumerated(c('FTcs'),c('QCSt'),c('Qcsa'));
+var o=new ActionDescriptor();o.putUnitDouble(c('Hrzn'),c('#Pxl'),0);o.putUnitDouble(c('Vrtc'),c('#Pxl'),0);d.putObject(c('Ofst'),c('Ofst'),o);
+d.putBoolean(c('Lnkd'),true);d.putObject(t('quiltWarp'),t('quiltWarp'),q);d.putObject(t('warp'),t('warp'),wd('warpNone'));
+d.putEnumerated(c('Intr'),c('Intp'),c('${interpolation}'));
 executeAction(c('Trnf'),d,DialogModes.NO);
 ${RESULT_BOX}`;
 }
@@ -584,15 +629,40 @@ const transformOps: Record<string, Binding> = {
       return ok(`Skewed the layer around its ${String(a.anchor ?? 'center')}.`, r as Args);
     })
   ),
-  distort: resampling((a, ctx) =>
-    wholeLayer(ctx, a, async () => {
-      const r = await run(
-        ctx,
-        transformScript({ corners: a.corners as number[][], interpolation: resampleId(a) })
+  distort: resampling(async (a, ctx) => {
+    const fromSelection = a.from_selection === true;
+    if (fromSelection === (a.corners !== undefined)) {
+      throw new VerbError(
+        'distort takes corners, or from_selection true: one of them.',
+        'bad_input'
       );
-      return ok('Moved the layer’s corners.', r as Args);
-    })
-  ),
+    }
+    let corners = a.corners as number[][];
+    let ignored = 0;
+    if (fromSelection) {
+      try {
+        ({ corners, ignored } = selectionCorners(
+          (await run(ctx, READ_SELECTION_OUTLINE)) as OutlineRead
+        ));
+      } catch (e) {
+        throw new VerbError(
+          `Couldn’t take corners from the selection: ${(e as Error).message.replace(/\.$/, '')}.`,
+          'edit_failed'
+        );
+      }
+    }
+    return wholeLayer(ctx, a, async () => {
+      const r = await run(ctx, quadWarpScript(corners, resampleId(a)));
+      if (!fromSelection) return ok('Moved the layer’s corners.', r as Args);
+      const note = ignored
+        ? ` The selection had ${ignored + 1} parts; only the largest was used.`
+        : '';
+      return ok(`Moved the layer’s corners onto the selection’s.${note}`, {
+        ...(r as Args),
+        corners,
+      });
+    });
+  }),
   free: resampling((a, ctx) =>
     wholeLayer(ctx, a, async () => {
       const f = freeParts(a);

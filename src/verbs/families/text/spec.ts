@@ -34,21 +34,53 @@ const HANDLES = {
 
 export const ALIGNMENTS = ['left', 'center', 'right', 'justify'] as const;
 
+/** Photoshop's Warp Text styles. */
+export const TEXT_WARPS = [
+  'none',
+  'arc',
+  'arc_lower',
+  'arc_upper',
+  'arch',
+  'bulge',
+  'shell_lower',
+  'shell_upper',
+  'flag',
+  'wave',
+  'fish',
+  'rise',
+  'fisheye',
+  'inflate',
+  'squeeze',
+  'twist',
+] as const;
+
 export const text = defineVerb({
   name: 'text',
   family: 'text',
   title: 'Text',
   what: 'Add a live text layer, or change one: its words, font, size, color and alignment in one call. The text stays editable in the editor.',
-  when: 'size_px is the type size in document pixels, the same in every editor. at is where the top-left corner of the text layer goes; set keeps that corner where it is. inspect what=fonts lists the installed fonts.',
+  when: 'size_px is the type size in document pixels, the same in every editor. at is where the top-left corner of the text layer goes; set keeps that corner where it is. on_object puts the text over a thing by name instead, sized to its width. inspect what=fonts lists the installed fonts.',
   opField: 'op',
   ops: [
     {
       name: 'create',
       consistency: 'intent',
       summary:
-        'A new text layer: text at at, with font, size_px, color and align. Defaults: the editor’s own font, 48 px, black, left. box wraps it in a fixed box; fit shrinks it to fill the box (GIMP).',
-      fields: ['text', 'at', 'font', 'size_px', 'color', 'align', 'box', 'fit', 'min_size_px'],
-      requires: ['text', 'at'],
+        'A new text layer: text at at, with font, size_px, color and align. Defaults: the editor’s own font, 48 px, black, left. box wraps it in a fixed box; fit shrinks it to fill the box (GIMP). on_object, in place of at, centers it on a thing by name and sizes it to its width (Photoshop); warp bends it (Photoshop).',
+      fields: [
+        'text',
+        'at',
+        'on_object',
+        'font',
+        'size_px',
+        'color',
+        'align',
+        'box',
+        'fit',
+        'min_size_px',
+        'warp',
+      ],
+      requires: ['text'],
       example: {
         op: 'create',
         text: 'Summer Sale',
@@ -63,7 +95,18 @@ export const text = defineVerb({
       consistency: 'intent',
       summary:
         'Change the text layer named layer: text replaces its words; font, size_px, color and align restyle it; box resizes or adds its fixed box, fit and min_size_px as for create. What you leave out stays.',
-      fields: ['layer', 'text', 'font', 'size_px', 'color', 'align', 'box', 'fit', 'min_size_px'],
+      fields: [
+        'layer',
+        'text',
+        'font',
+        'size_px',
+        'color',
+        'align',
+        'box',
+        'fit',
+        'min_size_px',
+        'warp',
+      ],
       example: { op: 'set', layer: 'Summer Sale', size_px: 120, color: '#ffd400' },
     },
   ],
@@ -78,7 +121,62 @@ export const text = defineVerb({
       },
       at: {
         ...POINT,
-        description: 'Where the top-left corner of the text layer goes: [x, y] in document pixels.',
+        description:
+          'Where the top-left corner of the text layer goes: [x, y] in document pixels. create needs at or on_object.',
+      },
+      on_object: {
+        type: 'object',
+        description:
+          'create, Photoshop: in place of at, center the text on a thing the object finder locates by name, sized so it spans width_share of the thing’s width (size_px is then ignored). The text stays editable.',
+        properties: {
+          label: {
+            type: 'string',
+            description:
+              'A common object name the finder knows, like person, dog, car or bottle. find_objects lists what is in the photo.',
+          },
+          which: {
+            type: 'string',
+            description:
+              'Which one when several match: best (the surest, default), leftmost, rightmost, topmost, bottommost, largest, smallest, or a left-to-right index ("0" is leftmost).',
+          },
+          width_share: {
+            type: 'number',
+            minimum: 0.1,
+            maximum: 1,
+            description: 'How much of the thing’s width the text spans, 0.1-1. Default 0.9.',
+          },
+          min_confidence: {
+            type: 'number',
+            minimum: 0,
+            maximum: 1,
+            description: 'Ignore finds below this confidence, 0-1. Default 0.4.',
+          },
+          max_px: {
+            type: 'integer',
+            minimum: 256,
+            maximum: 4096,
+            description:
+              'The long edge, in pixels, of the image the finder looks at, 256-4096. Larger finds smaller things. Default 1024.',
+          },
+        },
+        required: ['label'],
+        additionalProperties: false,
+      },
+      warp: {
+        type: 'object',
+        description:
+          'Photoshop only: bend the text with Warp Text. It stays editable, and style none takes a warp off.',
+        properties: {
+          style: { type: 'string', enum: TEXT_WARPS, description: 'The warp shape.' },
+          bend: {
+            type: 'number',
+            minimum: -100,
+            maximum: 100,
+            description: 'How far it bends, -100 to 100; negative bends the other way. Default 30.',
+          },
+        },
+        required: ['style'],
+        additionalProperties: false,
       },
       font: {
         type: 'string',
@@ -124,7 +222,7 @@ export const text = defineVerb({
   },
   scope: 'document',
   activity: 'mutate',
-  replaces: ['ps_text', 'gimp_text'],
+  replaces: ['ps_text', 'gimp_text', 'ps_add_text_to_object'],
 });
 
 export const shape = defineVerb({

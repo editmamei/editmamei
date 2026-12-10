@@ -30,6 +30,37 @@ export const textFamily: Family = {
       field: 'offset_px',
       note: 'heal and clone take where to sample as an offset from the stroke’s first point; source_point on another layer is source_layer.',
     },
+    'ps_add_text_to_object.label': {
+      verb: 'text',
+      field: 'on_object',
+      note: 'on_object.label, with op=create.',
+    },
+    'ps_add_text_to_object.fill': {
+      verb: 'text',
+      field: 'on_object',
+      note: 'on_object.width_share.',
+    },
+    'ps_add_text_to_object.object_threshold': {
+      verb: 'text',
+      field: 'on_object',
+      note: 'on_object.min_confidence.',
+    },
+    'ps_add_text_to_object.max_dimension': {
+      verb: 'text',
+      field: 'on_object',
+      note: 'on_object.max_px.',
+    },
+    'ps_add_text_to_object.warp_style': {
+      verb: 'text',
+      field: 'warp',
+      note: 'warp.style: warpArc is arc, warpArcLower is arc_lower, and so on. Leaving it out no longer arcs the text.',
+    },
+    'ps_add_text_to_object.bend': { verb: 'text', field: 'warp', note: 'warp.bend.' },
+    'ps_add_text_to_object.color': {
+      verb: 'text',
+      field: 'color',
+      note: 'One "#rrggbb" string.',
+    },
     'ps_path.apply_to_active_layer': { verb: 'path', field: 'in_place' },
     'ps_path.mode': { verb: 'path', field: 'blend_mode', note: 'fill only.' },
     'ps_path.closed': {

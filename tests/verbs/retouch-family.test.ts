@@ -259,7 +259,7 @@ describe('the retouch verb', () => {
         offset_px: [1, 1],
         region: { x: 0, y: 0, width: 1, height: 1 },
       })
-    ).toThrow(/region is for op=fill or patch or move/);
+    ).toThrow(/op=heal doesn.t take region/);
     expect(() => checkVerbArgs(retouch, 'patch', { op: 'patch' })).toThrow(/needs offset_px/);
   });
 });
