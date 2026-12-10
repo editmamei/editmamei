@@ -130,7 +130,10 @@ describe.skipIf(!install)('gimp_add_effect: allow-listed GEGL effect filters', (
   // gimp_add_adjustment's types.
 
   const LIST_ROUND_TRIP_ARGS: Array<[string, Record<string, unknown>]> = [
-    ['vignette', { radius: 1.5, softness: 0.5, gamma: 1.8, center_x: 0.4, center_y: 0.6 }],
+    [
+      'vignette',
+      { radius: 1.5, softness: 0.5, gamma: 1.8, center_x: 0.4, center_y: 0.6, strength: 0.6 },
+    ],
     [
       'black_white',
       { red_weight: 0.6, green_weight: 1.2, blue_weight: 0.2, preserve_luminosity: true },
@@ -918,6 +921,7 @@ describe.skipIf(!install)('gimp_add_effect: allow-listed GEGL effect filters', (
         gamma: 1.5,
         center_x: 0.3,
         center_y: 0.7,
+        strength: 0.8,
       });
       await session.call('effect', {
         image: opened.image,
@@ -935,6 +939,7 @@ describe.skipIf(!install)('gimp_add_effect: allow-listed GEGL effect filters', (
         gamma: 1.5,
         center_x: 0.3,
         center_y: 0.7,
+        strength: 0.8,
       });
     } finally {
       await session.call('close', { image: opened.image });

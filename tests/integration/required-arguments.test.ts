@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { EditmameiServer } from '@editmamei/core/server.ts';
 import { ToolRegistry } from '@editmamei/core/tool-registry.ts';
 import { useSessionLogSandbox } from '../fixtures/session-log-sandbox.ts';
@@ -37,6 +37,22 @@ describe('required arguments', () => {
       const result = await toolRegistry.execute(tool.name, {});
       expect(result.isError, tool.name).toBe(true);
       expect(result.content[0]?.text, tool.name).toBe(`Missing required argument: ${first}`);
+    }
+  });
+
+  it('lets a verb take its op under another name or by default, end to end', async () => {
+    vi.stubEnv('EDITMAMEI_SURFACE', 'verbs');
+    try {
+      const { toolRegistry } = new EditmameiServer() as unknown as Internals;
+      const textOf = async (name: string, args: Record<string, unknown>) =>
+        (await toolRegistry.execute(name, args)).content.map((c) => c.text ?? '').join(' ');
+      // inspect's op field is `what`: `op` is taken for it, and no op at all means its default.
+      expect(await textOf('inspect', { op: 'layers' })).not.toMatch(/Missing required argument/);
+      expect(await textOf('inspect', {})).not.toMatch(/Missing required argument/);
+      // A verb without a default op still names the missing field.
+      expect(await textOf('layer', {})).toMatch(/Missing required argument: op/);
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 

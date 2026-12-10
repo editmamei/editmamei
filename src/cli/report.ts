@@ -1,7 +1,7 @@
 /**
  * `editmamei report` — write an anonymized diagnostic bundle to Downloads.
  *
- * The terminal equivalent of the `ps_report_problem` MCP tool, for users
+ * The terminal equivalent of the `report_problem` MCP tool, for users
  * on the npm/CLI install path (the .mcpb / Claude Desktop path uses the tool).
  * Because this runs as a short-lived CLI process, its own in-memory log ring
  * buffer is nearly empty — the value here is the system info, recent session

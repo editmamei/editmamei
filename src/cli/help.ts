@@ -30,6 +30,9 @@ Usage:
   editmamei license          Show the current license + whether Pro is unlocked (--json for JSON)
   editmamei report           Write an anonymized diagnostic bundle to Downloads for a bug report
                              (--json prints it instead of writing a file)
+  editmamei migrate --scan <file or folder>
+                             List the old tool names in your files with the verbs that replace
+                             them, permission rules first (--json for JSON). Reads only.
   editmamei help, --help     Print this help
 
 Install options:

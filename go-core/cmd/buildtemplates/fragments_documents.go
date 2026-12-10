@@ -70,7 +70,11 @@ func init() {
   `,
 
 		// closeDocument. Slots: 1=getContextInfo, 2=resolution block (sets `doc` —
-		// either the active document or a name/id match), 3=save option (literal).
+		// either the active document or a name/id match), 3=save (true/false).
+		// Saving goes through doc.save() with dialogs off before the close:
+		// close(SAVECHANGES) on a file whose format can't hold the document
+		// (a layered PNG or JPEG) opens a modal "Save changes?" prompt that
+		// blocks Photoshop, where save() throws instead.
 		vault.CloseDoc: `
     %s
 
@@ -79,7 +83,18 @@ func init() {
     }
     %s
     var closedName = doc.name;
-    doc.close(%s);
+    if (%s) {
+      var prevDialogs = app.displayDialogs;
+      app.displayDialogs = DialogModes.NO;
+      try {
+        doc.save();
+      } catch (saveErr) {
+        throw new Error('Could not save "' + closedName + '" (' + (saveErr.message || saveErr) + '): the document is still open. A document never saved has no file to save to, and a PNG or JPEG keeps no layers: save it as a PSD or export a flattened copy first, then close without saving.');
+      } finally {
+        app.displayDialogs = prevDialogs;
+      }
+    }
+    doc.close(SaveOptions.DONOTSAVECHANGES);
 
     // After close, app.activeDocument may be a different doc or undefined.
     // getContextInfo() safely returns { hasDocument: false } when nothing is open.

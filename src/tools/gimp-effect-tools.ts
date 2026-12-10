@@ -151,6 +151,14 @@ const effectSchema: JsonSchemaObject = {
         'centre and deepens it; higher confines it to the corners and weakens it. Default (when ' +
         'creating): 2.0.',
     },
+    strength: {
+      type: 'number',
+      minimum: 0,
+      maximum: 1,
+      description:
+        "vignette only. How dark it gets, as the filter's own opacity: 0 none, 1 full. Default " +
+        '(when creating): 1.',
+    },
     center_x: {
       type: 'number',
       minimum: 0,

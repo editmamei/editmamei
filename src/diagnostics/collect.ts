@@ -4,7 +4,7 @@
  * Assembles a content-free, user-shareable bundle when Editmamei misbehaves:
  * recent server logs (from the in-memory ring buffer), system info, a best-effort
  * tail of Claude Desktop's own MCP log, and a summary of recent tool calls. The
- * `ps_report_problem` tool and `editmamei report` CLI write it to the
+ * `report_problem` tool and `editmamei report` CLI write it to the
  * user's Downloads folder so they can attach it to a bug report.
  *
  * Privacy contract (see docs/privacy.md, "Diagnostic reports" — same hard line as telemetry):

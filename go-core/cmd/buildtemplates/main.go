@@ -27,25 +27,7 @@ import (
 const outPath = "templates.enc"
 
 func main() {
-	// `-pro-only` emits a Pro-fragments-ONLY blob — the source for the Pro
-	// module's go-core, which carries no community JSX (one go-core per module).
-	// Default emits the package's `fragments` map: community-only with no tag,
-	// community+Pro under `-tags pro` (fragments_pro.go's init() merges Pro in).
-	proOnly := false
-	for _, a := range os.Args[1:] {
-		if a == "-pro-only" || a == "--pro-only" {
-			proOnly = true
-		}
-	}
-
 	out := fragments
-	if proOnly {
-		out = proOnlyFragments()
-		if out == nil {
-			fail("-pro-only requires `-tags pro`",
-				fmt.Errorf("the Pro fragments are build-tagged out of a no-tag generator run"))
-		}
-	}
 
 	// Guard against the stray-% gotcha: the emitters fmt.Sprintf over these
 	// fragments, so any '%' that isn't part of a '%s' verb or an escaped '%%'
@@ -89,16 +71,7 @@ func main() {
 	if err := os.WriteFile(outPath, blob, 0o644); err != nil {
 		fail("write "+outPath, err)
 	}
-	// Accurate mode label: pro-only emits just Pro; otherwise the set depends on
-	// the build tag — proOnlyFragments() is non-nil only under `-tags pro`, which
-	// is exactly when `fragments` carries the community+Pro superset.
-	mode := "community"
-	if proOnly {
-		mode = "pro-only"
-	} else if proOnlyFragments() != nil {
-		mode = "community+pro"
-	}
-	fmt.Printf("buildtemplates: wrote %s (%s, %d fragments, %d bytes)\n", outPath, mode, len(out), len(blob))
+	fmt.Printf("buildtemplates: wrote %s (%d fragments, %d bytes)\n", outPath, len(out), len(blob))
 }
 
 // strayPercent returns the byte offset of the first '%' that is not part of a

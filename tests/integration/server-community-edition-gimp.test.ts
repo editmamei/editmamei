@@ -39,7 +39,7 @@ describe('community edition, GIMP detected, unpinned', () => {
 
     expect(names).toContain('ps_ping');
     expect(names).toContain('ps_list_capabilities');
-    expect(names).toContain('ps_report_problem');
+    expect(names).toContain('report_problem');
     for (const n of ['ps_select', 'ps_add_adjustment_layer', 'ps_export', 'ps_filter']) {
       expect(names).toContain(n);
     }

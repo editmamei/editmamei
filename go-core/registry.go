@@ -8,25 +8,17 @@ import "fmt"
 //
 // The dispatch is split into per-family buildX functions (registry_<family>.go,
 // Tier-3 S2 part 2) — each returns (jsx, handled, err); handled=false means
-// "not my family", so build() tries the next one in order. Pro-tier snippets
-// fall through to proBuild after every community family has passed.
+// "not my family", so build() tries the next one in order.
 func build(name string, params map[string]any) (string, error) {
 	for _, fn := range []func(string, map[string]any) (string, bool, error){
 		buildFilters, buildAdjustments, buildLayerProperties, buildText, buildSelections,
 		buildDocuments, buildGroups, buildLayers, buildShapes, buildHistory, buildMetadata,
 		buildMasks, buildLayerTransform, buildBrushes, buildGuides, buildRetouch, buildPaths,
-		buildSmartObject,
+		buildSmartObject, buildActions,
 	} {
 		if out, ok, err := fn(name, params); ok {
 			return out, err
 		}
-	}
-	// Pro-tier snippets dispatch here. In a Pro/dev build (-tags pro)
-	// proBuild handles selectSubject/selectSky/…; in a CE build the
-	// stub returns handled=false and we fall through to the error —
-	// the edition gate that keeps Pro IP out of the CE binary.
-	if s, ok, err := proBuild(name, params); ok || err != nil {
-		return s, err
 	}
 	return "", fmt.Errorf("unknown snippet: %s", name)
 }

@@ -37,7 +37,7 @@ import {
 } from './models';
 import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type TurnEnd } from './loop';
-import { HIDDEN_FOR_APP_PLANNING, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, planWithMindset, plannerOf } from './preplan';
+import { HIDDEN_FOR_APP_PLANNING, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS, PLAN_VERB, planWithMindset, plannerOf } from './preplan';
 import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
 import { composeMessage, type Attachment } from './attachments';
 import { cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
@@ -200,7 +200,7 @@ class ChatStore {
   get lastOpenedName(): string | undefined {
     for (let i = this.messages.length - 1; i >= 0; i--) {
       const m = this.messages[i];
-      if (m.role === 'tool' && /^(ps|gimp)_open_document$/.test(m.name) && typeof m.args.file_path === 'string') {
+      if (m.role === 'tool' && /^((ps|gimp)_open_document|open_photo)$/.test(m.name) && typeof m.args.file_path === 'string') {
         return baseName(m.args.file_path);
       }
     }
@@ -625,7 +625,10 @@ class ChatStore {
       }
       // Editmamei AI with mindsets: the app plans (one plain tool) in place of the op-based planning tools.
       const appPlans = !!this.appPlanner() && tools.some((t) => HIDDEN_FOR_APP_PLANNING.has(t.name));
-      if (appPlans) tools = [...tools.filter((t) => !HIDDEN_FOR_APP_PLANNING.has(t.name)), MINDSET_TOOL_SPEC];
+      if (appPlans) tools = [
+        ...tools.filter((t) => !HIDDEN_FOR_APP_PLANNING.has(t.name)),
+        this.appPlanner() === PLAN_VERB ? MINDSET_TOOL_SPEC_VERBS : MINDSET_TOOL_SPEC
+      ];
       // Every provider: name a private folder for temporary files, so a model never picks a public one, and the folder
       // where files the user asks for are saved.
       const workDir = await chatWorkDir();
@@ -637,7 +640,7 @@ class ChatStore {
           tools,
           system: systemPrompt({
             canSeeImages: provider.sendsImages,
-            editor: engine.hasTool('ps_ping') ? 'Photoshop' : 'GIMP'
+            editor: engine.verbSurface ? null : engine.hasTool('ps_ping') ? 'Photoshop' : 'GIMP'
           }) + (appPlans ? `
 
 ${MINDSET_PROMPT}` : '') + (workDir ? `

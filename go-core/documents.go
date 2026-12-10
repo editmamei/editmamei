@@ -175,11 +175,7 @@ func activateDocument(t DocTarget) string {
 }
 
 func closeDocument(save bool, t DocTarget) string {
-	opt := "SaveOptions.DONOTSAVECHANGES"
-	if save {
-		opt = "SaveOptions.SAVECHANGES"
-	}
-	return fmt.Sprintf(tpl[vault.CloseDoc], getContextInfo(), documentResolutionBlock(t), opt)
+	return fmt.Sprintf(tpl[vault.CloseDoc], getContextInfo(), documentResolutionBlock(t), jsBool(save))
 }
 
 func resizeImage(width, height float64) string {

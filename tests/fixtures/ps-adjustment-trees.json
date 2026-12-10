@@ -1,0 +1,1476 @@
+{
+  "curves": {
+    "cls": "curves",
+    "settings": {
+      "transferFunction": {
+        "t": "i",
+        "v": 0
+      },
+      "presetKind": {
+        "t": "e",
+        "e": "presetKindType",
+        "v": "presetKindCustom"
+      },
+      "adjustment": {
+        "t": "l",
+        "v": [
+          {
+            "t": "o",
+            "c": "curvesAdjustment",
+            "v": {
+              "channel": {
+                "t": "r",
+                "v": [
+                  {
+                    "f": "e",
+                    "c": "channel",
+                    "e": "channel",
+                    "v": "composite"
+                  }
+                ]
+              },
+              "curve": {
+                "t": "l",
+                "v": [
+                  {
+                    "t": "o",
+                    "c": "paint",
+                    "v": {
+                      "horizontal": {
+                        "t": "d",
+                        "v": 0
+                      },
+                      "vertical": {
+                        "t": "d",
+                        "v": 0
+                      }
+                    }
+                  },
+                  {
+                    "t": "o",
+                    "c": "paint",
+                    "v": {
+                      "horizontal": {
+                        "t": "d",
+                        "v": 64
+                      },
+                      "vertical": {
+                        "t": "d",
+                        "v": 80
+                      }
+                    }
+                  },
+                  {
+                    "t": "o",
+                    "c": "paint",
+                    "v": {
+                      "horizontal": {
+                        "t": "d",
+                        "v": 192
+                      },
+                      "vertical": {
+                        "t": "d",
+                        "v": 205
+                      }
+                    }
+                  },
+                  {
+                    "t": "o",
+                    "c": "paint",
+                    "v": {
+                      "horizontal": {
+                        "t": "d",
+                        "v": 255
+                      },
+                      "vertical": {
+                        "t": "d",
+                        "v": 255
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "curvesAdjustment",
+            "v": {
+              "channel": {
+                "t": "r",
+                "v": [
+                  {
+                    "f": "e",
+                    "c": "channel",
+                    "e": "channel",
+                    "v": "red"
+                  }
+                ]
+              },
+              "curve": {
+                "t": "l",
+                "v": [
+                  {
+                    "t": "o",
+                    "c": "paint",
+                    "v": {
+                      "horizontal": {
+                        "t": "d",
+                        "v": 0
+                      },
+                      "vertical": {
+                        "t": "d",
+                        "v": 0
+                      }
+                    }
+                  },
+                  {
+                    "t": "o",
+                    "c": "paint",
+                    "v": {
+                      "horizontal": {
+                        "t": "d",
+                        "v": 128
+                      },
+                      "vertical": {
+                        "t": "d",
+                        "v": 140
+                      }
+                    }
+                  },
+                  {
+                    "t": "o",
+                    "c": "paint",
+                    "v": {
+                      "horizontal": {
+                        "t": "d",
+                        "v": 255
+                      },
+                      "vertical": {
+                        "t": "d",
+                        "v": 255
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "levels": {
+    "cls": "levels",
+    "settings": {
+      "presetKind": {
+        "t": "e",
+        "e": "presetKindType",
+        "v": "presetKindCustom"
+      },
+      "adjustment": {
+        "t": "l",
+        "v": [
+          {
+            "t": "o",
+            "c": "levelsAdjustment",
+            "v": {
+              "channel": {
+                "t": "r",
+                "v": [
+                  {
+                    "f": "e",
+                    "c": "channel",
+                    "e": "channel",
+                    "v": "composite"
+                  }
+                ]
+              },
+              "input": {
+                "t": "l",
+                "v": [
+                  {
+                    "t": "i",
+                    "v": 12
+                  },
+                  {
+                    "t": "i",
+                    "v": 240
+                  }
+                ]
+              },
+              "gamma": {
+                "t": "d",
+                "v": 1.1
+              },
+              "output": {
+                "t": "l",
+                "v": [
+                  {
+                    "t": "i",
+                    "v": 3
+                  },
+                  {
+                    "t": "i",
+                    "v": 250
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "exposure": {
+    "cls": "exposure",
+    "settings": {
+      "presetKind": {
+        "t": "e",
+        "e": "presetKindType",
+        "v": "presetKindCustom"
+      },
+      "exposure": {
+        "t": "d",
+        "v": 0.5
+      },
+      "offset": {
+        "t": "d",
+        "v": -0.00999999977648
+      },
+      "gammaCorrection": {
+        "t": "d",
+        "v": 0.94999998807907
+      }
+    }
+  },
+  "brightness_contrast": {
+    "cls": "brightnessEvent",
+    "settings": {
+      "brightness": {
+        "t": "i",
+        "v": 20
+      },
+      "center": {
+        "t": "i",
+        "v": 10
+      },
+      "brightnessMode": {
+        "t": "e",
+        "e": "brightnessModeType",
+        "v": "brightnessModeModern"
+      },
+      "useLegacy": {
+        "t": "b",
+        "v": false
+      }
+    }
+  },
+  "hue_saturation": {
+    "cls": "hueSaturation",
+    "settings": {
+      "presetKind": {
+        "t": "e",
+        "e": "presetKindType",
+        "v": "presetKindCustom"
+      },
+      "GeneratedPreset": {
+        "t": "b",
+        "v": false
+      },
+      "colorize": {
+        "t": "b",
+        "v": false
+      },
+      "OriginalColors": {
+        "t": "l",
+        "v": [
+          {
+            "t": "o",
+            "c": "OriginalColor",
+            "v": {
+              "hue": {
+                "t": "i",
+                "v": 0
+              },
+              "saturation": {
+                "t": "i",
+                "v": 100
+              },
+              "lightness": {
+                "t": "i",
+                "v": 50
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "OriginalColor",
+            "v": {
+              "hue": {
+                "t": "i",
+                "v": 60
+              },
+              "saturation": {
+                "t": "i",
+                "v": 100
+              },
+              "lightness": {
+                "t": "i",
+                "v": 50
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "OriginalColor",
+            "v": {
+              "hue": {
+                "t": "i",
+                "v": 120
+              },
+              "saturation": {
+                "t": "i",
+                "v": 100
+              },
+              "lightness": {
+                "t": "i",
+                "v": 50
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "OriginalColor",
+            "v": {
+              "hue": {
+                "t": "i",
+                "v": 180
+              },
+              "saturation": {
+                "t": "i",
+                "v": 100
+              },
+              "lightness": {
+                "t": "i",
+                "v": 50
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "OriginalColor",
+            "v": {
+              "hue": {
+                "t": "i",
+                "v": 240
+              },
+              "saturation": {
+                "t": "i",
+                "v": 100
+              },
+              "lightness": {
+                "t": "i",
+                "v": 50
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "OriginalColor",
+            "v": {
+              "hue": {
+                "t": "i",
+                "v": 300
+              },
+              "saturation": {
+                "t": "i",
+                "v": 100
+              },
+              "lightness": {
+                "t": "i",
+                "v": 50
+              }
+            }
+          }
+        ]
+      },
+      "adjustment": {
+        "t": "l",
+        "v": [
+          {
+            "t": "o",
+            "c": "hueSatAdjustmentV2",
+            "v": {
+              "hue": {
+                "t": "i",
+                "v": 10
+              },
+              "saturation": {
+                "t": "i",
+                "v": -30
+              },
+              "lightness": {
+                "t": "i",
+                "v": 5
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "color_balance": {
+    "cls": "colorBalance",
+    "settings": {
+      "shadowLevels": {
+        "t": "l",
+        "v": [
+          {
+            "t": "i",
+            "v": -5
+          },
+          {
+            "t": "i",
+            "v": 0
+          },
+          {
+            "t": "i",
+            "v": 0
+          }
+        ]
+      },
+      "midtoneLevels": {
+        "t": "l",
+        "v": [
+          {
+            "t": "i",
+            "v": 8
+          },
+          {
+            "t": "i",
+            "v": 0
+          },
+          {
+            "t": "i",
+            "v": -10
+          }
+        ]
+      },
+      "highlightLevels": {
+        "t": "l",
+        "v": [
+          {
+            "t": "i",
+            "v": 0
+          },
+          {
+            "t": "i",
+            "v": 4
+          },
+          {
+            "t": "i",
+            "v": 0
+          }
+        ]
+      },
+      "preserveLuminosity": {
+        "t": "b",
+        "v": true
+      }
+    }
+  },
+  "vibrance": {
+    "cls": "vibrance",
+    "settings": {
+      "vibrance": {
+        "t": "i",
+        "v": 25
+      },
+      "saturation": {
+        "t": "i",
+        "v": 5
+      }
+    }
+  },
+  "photo_filter": {
+    "cls": "photoFilter",
+    "settings": {
+      "color": {
+        "t": "o",
+        "c": "RGBColor",
+        "v": {
+          "red": {
+            "t": "d",
+            "v": 236.000001132488
+          },
+          "grain": {
+            "t": "d",
+            "v": 138.000006973743
+          },
+          "blue": {
+            "t": "d",
+            "v": 0
+          }
+        }
+      },
+      "density": {
+        "t": "i",
+        "v": 30
+      },
+      "preserveLuminosity": {
+        "t": "b",
+        "v": true
+      }
+    }
+  },
+  "black_and_white": {
+    "cls": "blackAndWhite",
+    "settings": {
+      "presetKind": {
+        "t": "e",
+        "e": "presetKindType",
+        "v": "presetKindCustom"
+      },
+      "red": {
+        "t": "i",
+        "v": 50
+      },
+      "yellow": {
+        "t": "i",
+        "v": 97
+      },
+      "grain": {
+        "t": "i",
+        "v": 86
+      },
+      "cyan": {
+        "t": "i",
+        "v": 90
+      },
+      "blue": {
+        "t": "i",
+        "v": 30
+      },
+      "magenta": {
+        "t": "i",
+        "v": 57
+      },
+      "useTint": {
+        "t": "b",
+        "v": false
+      },
+      "tintColor": {
+        "t": "o",
+        "c": "RGBColor",
+        "v": {
+          "red": {
+            "t": "d",
+            "v": 225.000457763672
+          },
+          "grain": {
+            "t": "d",
+            "v": 211.000671386719
+          },
+          "blue": {
+            "t": "d",
+            "v": 179.001159667969
+          }
+        }
+      }
+    }
+  },
+  "channel_mixer": {
+    "cls": "channelMixer",
+    "settings": {
+      "presetKind": {
+        "t": "e",
+        "e": "presetKindType",
+        "v": "presetKindCustom"
+      },
+      "monochromatic": {
+        "t": "b",
+        "v": false
+      },
+      "red": {
+        "t": "o",
+        "c": "channelMatrix",
+        "v": {
+          "red": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 90
+          },
+          "grain": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 10
+          },
+          "blue": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 0
+          },
+          "constant": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 0
+          }
+        }
+      },
+      "grain": {
+        "t": "o",
+        "c": "channelMatrix",
+        "v": {
+          "red": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 0
+          },
+          "grain": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 100
+          },
+          "blue": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 0
+          },
+          "constant": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 0
+          }
+        }
+      },
+      "blue": {
+        "t": "o",
+        "c": "channelMatrix",
+        "v": {
+          "red": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 0
+          },
+          "grain": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 0
+          },
+          "blue": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 100
+          },
+          "constant": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 0
+          }
+        }
+      }
+    }
+  },
+  "selective_color": {
+    "cls": "selectiveColor",
+    "settings": {
+      "presetKind": {
+        "t": "e",
+        "e": "presetKindType",
+        "v": "presetKindCustom"
+      },
+      "method": {
+        "t": "e",
+        "e": "correctionMethod",
+        "v": "relative"
+      },
+      "colorCorrection": {
+        "t": "l",
+        "v": [
+          {
+            "t": "o",
+            "c": "colorCorrection",
+            "v": {
+              "colors": {
+                "t": "e",
+                "e": "colors",
+                "v": "radius"
+              },
+              "cyan": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": -10
+              },
+              "magenta": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "yellowColor": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 5
+              },
+              "black": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "gradient_map": {
+    "cls": "gradientMapClass",
+    "settings": {
+      "reverse": {
+        "t": "b",
+        "v": false
+      },
+      "dither": {
+        "t": "b",
+        "v": false
+      },
+      "gradientsInterpolationMethod": {
+        "t": "e",
+        "e": "gradientInterpolationMethodType",
+        "v": "classic"
+      },
+      "gradient": {
+        "t": "o",
+        "c": "gradientClassEvent",
+        "v": {
+          "name": {
+            "t": "s",
+            "v": "editmamei_custom"
+          },
+          "gradientForm": {
+            "t": "e",
+            "e": "gradientForm",
+            "v": "customStops"
+          },
+          "interfaceIconFrameDimmed": {
+            "t": "d",
+            "v": 4096
+          },
+          "colors": {
+            "t": "l",
+            "v": [
+              {
+                "t": "o",
+                "c": "colorStop",
+                "v": {
+                  "color": {
+                    "t": "o",
+                    "c": "RGBColor",
+                    "v": {
+                      "red": {
+                        "t": "d",
+                        "v": 29.0000001713634
+                      },
+                      "grain": {
+                        "t": "d",
+                        "v": 42.000001296401
+                      },
+                      "blue": {
+                        "t": "d",
+                        "v": 68.0000035464764
+                      }
+                    }
+                  },
+                  "type": {
+                    "t": "e",
+                    "e": "colorStopType",
+                    "v": "userStop"
+                  },
+                  "location": {
+                    "t": "i",
+                    "v": 0
+                  },
+                  "midpoint": {
+                    "t": "i",
+                    "v": 50
+                  }
+                }
+              },
+              {
+                "t": "o",
+                "c": "colorStop",
+                "v": {
+                  "color": {
+                    "t": "o",
+                    "c": "RGBColor",
+                    "v": {
+                      "red": {
+                        "t": "d",
+                        "v": 242.00000077486
+                      },
+                      "grain": {
+                        "t": "d",
+                        "v": 195.000003576279
+                      },
+                      "blue": {
+                        "t": "d",
+                        "v": 139.000006914139
+                      }
+                    }
+                  },
+                  "type": {
+                    "t": "e",
+                    "e": "colorStopType",
+                    "v": "userStop"
+                  },
+                  "location": {
+                    "t": "i",
+                    "v": 4096
+                  },
+                  "midpoint": {
+                    "t": "i",
+                    "v": 50
+                  }
+                }
+              }
+            ]
+          },
+          "transparency": {
+            "t": "l",
+            "v": [
+              {
+                "t": "o",
+                "c": "transferSpec",
+                "v": {
+                  "opacity": {
+                    "t": "u",
+                    "u": "percentUnit",
+                    "v": 100
+                  },
+                  "location": {
+                    "t": "i",
+                    "v": 0
+                  },
+                  "midpoint": {
+                    "t": "i",
+                    "v": 50
+                  }
+                }
+              },
+              {
+                "t": "o",
+                "c": "transferSpec",
+                "v": {
+                  "opacity": {
+                    "t": "u",
+                    "u": "percentUnit",
+                    "v": 100
+                  },
+                  "location": {
+                    "t": "i",
+                    "v": 4096
+                  },
+                  "midpoint": {
+                    "t": "i",
+                    "v": 50
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "posterize": {
+    "cls": "posterization",
+    "settings": {
+      "levels": {
+        "t": "i",
+        "v": 6
+      }
+    }
+  },
+  "threshold": {
+    "cls": "thresholdClassEvent",
+    "settings": {
+      "level": {
+        "t": "i",
+        "v": 128
+      }
+    }
+  },
+  "invert": {
+    "cls": "invert",
+    "settings": {}
+  },
+  "clarity_dehaze": {
+    "cls": "clarity",
+    "settings": {
+      "clarity": {
+        "t": "i",
+        "v": 25
+      },
+      "dehaze": {
+        "t": "i",
+        "v": 10
+      }
+    }
+  },
+  "grain": {
+    "cls": "grainAdjustment",
+    "settings": {
+      "grainAmount": {
+        "t": "i",
+        "v": 20
+      },
+      "grainSize": {
+        "t": "i",
+        "v": 25
+      },
+      "grainRoughness": {
+        "t": "i",
+        "v": 50
+      },
+      "grainSeed": {
+        "t": "i",
+        "v": 425907739
+      }
+    }
+  },
+  "selective_color_all": {
+    "cls": "selectiveColor",
+    "settings": {
+      "presetKind": {
+        "t": "e",
+        "e": "presetKindType",
+        "v": "presetKindCustom"
+      },
+      "method": {
+        "t": "e",
+        "e": "correctionMethod",
+        "v": "relative"
+      },
+      "colorCorrection": {
+        "t": "l",
+        "v": [
+          {
+            "t": "o",
+            "c": "colorCorrection",
+            "v": {
+              "colors": {
+                "t": "e",
+                "e": "colors",
+                "v": "radius"
+              },
+              "cyan": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 1
+              },
+              "magenta": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "yellowColor": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "black": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "colorCorrection",
+            "v": {
+              "colors": {
+                "t": "e",
+                "e": "colors",
+                "v": "yellows"
+              },
+              "cyan": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 2
+              },
+              "magenta": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "yellowColor": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "black": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "colorCorrection",
+            "v": {
+              "colors": {
+                "t": "e",
+                "e": "colors",
+                "v": "graininess"
+              },
+              "cyan": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 3
+              },
+              "magenta": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "yellowColor": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "black": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "colorCorrection",
+            "v": {
+              "colors": {
+                "t": "e",
+                "e": "colors",
+                "v": "cyans"
+              },
+              "cyan": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 4
+              },
+              "magenta": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "yellowColor": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "black": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "colorCorrection",
+            "v": {
+              "colors": {
+                "t": "e",
+                "e": "colors",
+                "v": "blues"
+              },
+              "cyan": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 5
+              },
+              "magenta": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "yellowColor": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "black": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "colorCorrection",
+            "v": {
+              "colors": {
+                "t": "e",
+                "e": "colors",
+                "v": "magenta"
+              },
+              "cyan": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 6
+              },
+              "magenta": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "yellowColor": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "black": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "colorCorrection",
+            "v": {
+              "colors": {
+                "t": "e",
+                "e": "colors",
+                "v": "whites"
+              },
+              "cyan": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 7
+              },
+              "magenta": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "yellowColor": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "black": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "colorCorrection",
+            "v": {
+              "colors": {
+                "t": "e",
+                "e": "colors",
+                "v": "neutrals"
+              },
+              "cyan": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 8
+              },
+              "magenta": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "yellowColor": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              },
+              "black": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 0
+              }
+            }
+          },
+          {
+            "t": "o",
+            "c": "colorCorrection",
+            "v": {
+              "colors": {
+                "t": "e",
+                "e": "colors",
+                "v": "blacks"
+              },
+              "cyan": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 9
+              },
+              "magenta": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 1
+              },
+              "yellowColor": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 2
+              },
+              "black": {
+                "t": "u",
+                "u": "percentUnit",
+                "v": 3
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "channel_mixer_mono": {
+    "cls": "channelMixer",
+    "settings": {
+      "presetKind": {
+        "t": "e",
+        "e": "presetKindType",
+        "v": "presetKindCustom"
+      },
+      "monochromatic": {
+        "t": "b",
+        "v": true
+      },
+      "gray": {
+        "t": "o",
+        "c": "channelMatrix",
+        "v": {
+          "red": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 30
+          },
+          "grain": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 60
+          },
+          "blue": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 10
+          },
+          "constant": {
+            "t": "u",
+            "u": "percentUnit",
+            "v": 2
+          }
+        }
+      }
+    }
+  },
+  "gradient_map3": {
+    "cls": "gradientMapClass",
+    "settings": {
+      "reverse": {
+        "t": "b",
+        "v": false
+      },
+      "dither": {
+        "t": "b",
+        "v": false
+      },
+      "gradientsInterpolationMethod": {
+        "t": "e",
+        "e": "gradientInterpolationMethodType",
+        "v": "classic"
+      },
+      "gradient": {
+        "t": "o",
+        "c": "gradientClassEvent",
+        "v": {
+          "name": {
+            "t": "s",
+            "v": "editmamei_custom"
+          },
+          "gradientForm": {
+            "t": "e",
+            "e": "gradientForm",
+            "v": "customStops"
+          },
+          "interfaceIconFrameDimmed": {
+            "t": "d",
+            "v": 4096
+          },
+          "colors": {
+            "t": "l",
+            "v": [
+              {
+                "t": "o",
+                "c": "colorStop",
+                "v": {
+                  "color": {
+                    "t": "o",
+                    "c": "RGBColor",
+                    "v": {
+                      "red": {
+                        "t": "d",
+                        "v": 0
+                      },
+                      "grain": {
+                        "t": "d",
+                        "v": 0
+                      },
+                      "blue": {
+                        "t": "d",
+                        "v": 0
+                      }
+                    }
+                  },
+                  "type": {
+                    "t": "e",
+                    "e": "colorStopType",
+                    "v": "userStop"
+                  },
+                  "location": {
+                    "t": "i",
+                    "v": 0
+                  },
+                  "midpoint": {
+                    "t": "i",
+                    "v": 50
+                  }
+                }
+              },
+              {
+                "t": "o",
+                "c": "colorStop",
+                "v": {
+                  "color": {
+                    "t": "o",
+                    "c": "RGBColor",
+                    "v": {
+                      "red": {
+                        "t": "d",
+                        "v": 200.000003278255
+                      },
+                      "grain": {
+                        "t": "d",
+                        "v": 30.0000001117587
+                      },
+                      "blue": {
+                        "t": "d",
+                        "v": 40.0000014156103
+                      }
+                    }
+                  },
+                  "type": {
+                    "t": "e",
+                    "e": "colorStopType",
+                    "v": "userStop"
+                  },
+                  "location": {
+                    "t": "i",
+                    "v": 1638
+                  },
+                  "midpoint": {
+                    "t": "i",
+                    "v": 50
+                  }
+                }
+              },
+              {
+                "t": "o",
+                "c": "colorStop",
+                "v": {
+                  "color": {
+                    "t": "o",
+                    "c": "RGBColor",
+                    "v": {
+                      "red": {
+                        "t": "d",
+                        "v": 255
+                      },
+                      "grain": {
+                        "t": "d",
+                        "v": 255
+                      },
+                      "blue": {
+                        "t": "d",
+                        "v": 255
+                      }
+                    }
+                  },
+                  "type": {
+                    "t": "e",
+                    "e": "colorStopType",
+                    "v": "userStop"
+                  },
+                  "location": {
+                    "t": "i",
+                    "v": 4096
+                  },
+                  "midpoint": {
+                    "t": "i",
+                    "v": 50
+                  }
+                }
+              }
+            ]
+          },
+          "transparency": {
+            "t": "l",
+            "v": [
+              {
+                "t": "o",
+                "c": "transferSpec",
+                "v": {
+                  "opacity": {
+                    "t": "u",
+                    "u": "percentUnit",
+                    "v": 100
+                  },
+                  "location": {
+                    "t": "i",
+                    "v": 0
+                  },
+                  "midpoint": {
+                    "t": "i",
+                    "v": 50
+                  }
+                }
+              },
+              {
+                "t": "o",
+                "c": "transferSpec",
+                "v": {
+                  "opacity": {
+                    "t": "u",
+                    "u": "percentUnit",
+                    "v": 100
+                  },
+                  "location": {
+                    "t": "i",
+                    "v": 4096
+                  },
+                  "midpoint": {
+                    "t": "i",
+                    "v": 50
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

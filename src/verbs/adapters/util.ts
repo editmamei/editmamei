@@ -1,0 +1,90 @@
+/** Small helpers shared by the editor adapters. */
+import type { ToolResult } from '../../core/tool-registry.js';
+import { EDITOR_LABEL, VerbError, type BindContext, type EditorId } from '../types.js';
+
+export function sc(result: ToolResult): Record<string, unknown> {
+  return (result.structuredContent ?? {}) as Record<string, unknown>;
+}
+
+export function ok(text: string, structured: Record<string, unknown> = {}): ToolResult {
+  return { content: [{ type: 'text', text }], structuredContent: structured };
+}
+
+/** Copy a result, setting fields on its structured content. */
+export function withFields(result: ToolResult, fields: Record<string, unknown>): ToolResult {
+  return { ...result, structuredContent: { ...sc(result), ...fields } };
+}
+
+/** Throw if the call sets a field this editor can't honour. Silent drops make wrong edits. */
+export function refuseFields(
+  editor: EditorId,
+  verb: string,
+  args: Record<string, unknown>,
+  allowed: readonly string[]
+): void {
+  const extra = Object.keys(args).filter((k) => args[k] !== undefined && !allowed.includes(k));
+  if (extra.length) {
+    throw new VerbError(
+      `${EDITOR_LABEL[editor]} can't honour ${extra.join(', ')} on ${verb}. Leave ${extra.length === 1 ? 'it' : 'them'} out, or use another editor.`,
+      'unsupported_field',
+      { editor, fields: extra }
+    );
+  }
+}
+
+/** Run a tool and throw its failure as a VerbError, so a multi-step binding stops at the first. */
+export async function must(
+  ctx: BindContext,
+  tool: string,
+  args: Record<string, unknown>
+): Promise<ToolResult> {
+  const r = await ctx.invoke(tool, args);
+  if (r.isError) {
+    const text = r.content?.find((c) => c.type === 'text');
+    const message = text && 'text' in text ? String(text.text) : `${tool} failed.`;
+    throw new VerbError(message, 'edit_failed', { tool, ...sc(r) });
+  }
+  return r;
+}
+
+export function pick(args: Record<string, unknown>, ...keys: string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of keys) if (args[k] !== undefined) out[k] = args[k];
+  return out;
+}
+
+export function extOf(path: string): string {
+  const m = /\.([a-z0-9]+)$/i.exec(path);
+  return m ? m[1].toLowerCase() : '';
+}
+
+/** Parse "#rrggbb" into [r, g, b]. */
+export function hexToRgb(hex: unknown): [number, number, number] {
+  const m = typeof hex === 'string' ? /^#?([0-9a-f]{6})$/i.exec(hex.trim()) : null;
+  if (!m) throw new VerbError('color must be "#rrggbb".', 'bad_input');
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** Validate curve points: [in, out] pairs, 0-255, ascending input, at least two. */
+export function curvePoints(value: unknown): [number, number][] {
+  if (!Array.isArray(value) || value.length < 2) {
+    throw new VerbError('curves needs points: at least two [input, output] pairs.', 'bad_input');
+  }
+  const pts = value.map((p) => {
+    if (!Array.isArray(p) || p.length !== 2) {
+      throw new VerbError('Each curve point is [input, output].', 'bad_input');
+    }
+    const [x, y] = p.map(Number);
+    if (![x, y].every((v) => Number.isFinite(v) && v >= 0 && v <= 255)) {
+      throw new VerbError('Curve values run from 0 to 255.', 'bad_input');
+    }
+    return [x, y] as [number, number];
+  });
+  for (let i = 1; i < pts.length; i++) {
+    if (pts[i][0] <= pts[i - 1][0]) {
+      throw new VerbError('Curve points need strictly ascending input values.', 'bad_input');
+    }
+  }
+  return pts;
+}

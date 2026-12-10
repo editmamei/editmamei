@@ -2,6 +2,7 @@
   import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
   import { engine } from '../lib/engine.svelte';
+  import { mindsetTool } from '../lib/tool-names';
   import { openSettings } from '../lib/nav.svelte';
   import { edition } from '../lib/edition.svelte';
   import ProBadge from '../lib/ProBadge.svelte';
@@ -47,9 +48,7 @@
     builtIn?: string;
   }
 
-  const tool = $derived(
-    engine.hasTool('ps_my_mindset') ? 'ps_my_mindset' : engine.hasTool('gimp_my_mindset') ? 'gimp_my_mindset' : null
-  );
+  const tool = $derived(mindsetTool((n) => engine.hasTool(n)));
 
   let loading = $state(true);
   let error = $state('');

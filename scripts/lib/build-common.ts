@@ -612,7 +612,7 @@ export function goCoreTargets(): GoTarget[] {
  * the re-sign only does anything on a real macOS build host — elsewhere the
  * codesign tool is simply absent and it's skipped.
  *
- * Shared by `buildGoCore` / `buildProModuleBinaries` (cross-compile: `goos`/
+ * Shared by `buildGoCore` (cross-compile: `goos`/
  * `goarch` set, `isDarwin` = `goos === 'darwin'`) and `buildGoCoreDev`
  * (host-only build: `goos`/`goarch` unset so `go build` uses host defaults,
  * `isDarwin` = `process.platform === 'darwin'`). `label` prefixes every log
@@ -687,15 +687,9 @@ export function buildGoCore(edition: Edition): void {
     throw new Error(`buildGoCore: go-core/ not found at ${goCoreDir}`);
   }
 
-  // The Pro edition compiles the `//go:build pro`-tagged files (Pro snippet
-  // emitters/fragments). The SAME tag must be passed to the generator so the
-  // Pro fragments land in templates.enc, and to `go build` so the emitters +
-  // registry dispatch compile in. CE passes no tag → Pro IP is excluded from
-  // both the blob and the binary.
-  const proTag = edition === 'pro' ? ['-tags', 'pro'] : [];
-
+  // Every edition ships the same core: there are no edition-only snippets.
   // 1. Regenerate the encrypted template blob (templates.enc) before compiling.
-  const gen = spawnSync('go', ['run', ...proTag, './cmd/buildtemplates'], {
+  const gen = spawnSync('go', ['run', './cmd/buildtemplates'], {
     cwd: goCoreDir,
     stdio: 'inherit',
   });
@@ -715,53 +709,13 @@ export function buildGoCore(edition: Edition): void {
       goos: t.goos,
       goarch: t.goarch,
       out: join(binDir, t.out),
-      buildArgs: [...proTag, '-trimpath', '-ldflags=-s -w'],
+      buildArgs: ['-trimpath', '-ldflags=-s -w'],
       cwd: goCoreDir,
       label: 'buildGoCore',
       target: `${t.goos}/${t.goarch}`,
       isDarwin: t.goos === 'darwin',
     });
   }
-}
-
-/**
- * Cross-compile the Pro module's go-core binary for every target platform into
- * `outBinDir`, using the generator's `-pro-only` blob (Pro fragments + their
- * community-helper deps, NO bulk community surface). This is the binary set the
- * downloaded Pro module artifact carries — one per platform so the install step
- * can pick the host's. Restores the community+Pro superset resting blob after.
- *
- * Fail-loud like `buildGoCore` (we never ship a Pro module missing a binary).
- * Go's linker ad-hoc-signs the darwin binaries (CGO_ENABLED=0), so they run on
- * Apple Silicon; the codesign re-sign below is redundant belt-and-suspenders.
- */
-export function buildProModuleBinaries(outBinDir: string): void {
-  const goCoreDir = join(REPO_ROOT, 'go-core');
-  if (!existsSync(goCoreDir)) {
-    throw new Error(`buildProModuleBinaries: go-core/ not found at ${goCoreDir}`);
-  }
-  const proTag = ['-tags', 'pro'];
-
-  // 1. Pro-only blob (Pro fragments + helper deps only).
-  genGoCoreBlob(goCoreDir, proTag, true);
-
-  // 2. Cross-compile each target into outBinDir.
-  mkdirSync(outBinDir, { recursive: true });
-  for (const t of goCoreTargets()) {
-    compileGoTarget({
-      goos: t.goos,
-      goarch: t.goarch,
-      out: join(outBinDir, t.out),
-      buildArgs: [...proTag, '-trimpath', '-ldflags=-s -w'],
-      cwd: goCoreDir,
-      label: 'buildProModuleBinaries',
-      target: `${t.goos}/${t.goarch}`,
-      isDarwin: t.goos === 'darwin',
-    });
-  }
-
-  // 3. Restore the community+Pro superset resting blob (so `go test -tags pro` works).
-  genGoCoreBlob(goCoreDir, proTag, false);
 }
 
 /**
@@ -786,26 +740,12 @@ export function devCoreOutPath(): string {
   return join(devCoreBinDir(), devCoreOutName());
 }
 
-/**
- * Where the dev build drops the Pro module's OWN go-core binary:
- * <repo>/dist/modules/pro/bin/. A sibling tree to dist/bin so the in-tree dev
- * Pro module mirrors a downloaded module's layout (`<install>/bin/`). Must equal
- * resolveProBinaryPath() in src/api/snippet-client.ts so the composite client
- * spawns the right binary; the build-pipeline test pins the equality.
- */
-export function devProBinDir(): string {
-  return join(REPO_ROOT, 'dist', 'modules', 'pro', 'bin');
-}
-
-/** Full path the dev build emits for the Pro-only binary. */
-export function devProCoreOutPath(): string {
-  return join(devProBinDir(), devCoreOutName());
-}
-
-/** Regenerate go-core/templates.enc for the given tags + pro-only flag. */
-function genGoCoreBlob(goCoreDir: string, tags: string[], proOnly: boolean): void {
-  const args = ['run', ...tags, './cmd/buildtemplates', ...(proOnly ? ['-pro-only'] : [])];
-  const gen = spawnSync('go', args, { cwd: goCoreDir, stdio: 'inherit' });
+/** Regenerate go-core/templates.enc. */
+function genGoCoreBlob(goCoreDir: string): void {
+  const gen = spawnSync('go', ['run', './cmd/buildtemplates'], {
+    cwd: goCoreDir,
+    stdio: 'inherit',
+  });
   if (gen.error || gen.status !== 0) {
     throw new Error(
       `buildGoCoreDev: template generation failed` +
@@ -815,32 +755,17 @@ function genGoCoreBlob(goCoreDir: string, tags: string[], proOnly: boolean): voi
 }
 
 /**
- * Build the dev go-core binaries for the HOST platform so `npm run build`
- * produces what the live MCP server (`node dist/index.js`) spawns. Two binaries,
- * one per module (the target "one go-core per module" topology):
- *
- *  - **CE host** (community-only blob, no tag) → `dist/bin/` — the host/community
- *    binary the CE tools + the Pro module's composite fallback spawn.
- *  - **Pro-only** (`-tags pro` + pro-only blob) → `dist/modules/pro/bin/` — the
- *    binary the Pro module's composite client spawns for its own snippets.
- *
- * Then it leaves `templates.enc` as the community+Pro superset so a subsequent
- * `go test -tags pro ./...` works without regenerating (and a no-tag binary, even
- * with that blob embedded, still can't emit Pro IP — it has no proBuild dispatch).
+ * Build the dev go-core binary for the HOST platform into `dist/bin/`, so
+ * `npm run build` produces what the live MCP server (`node dist/index.js`)
+ * spawns. Every edition and module uses this one core.
  *
  * Unlike the release `buildGoCore()` (fail-loud cross-compile of all targets),
  * the dev build is host-only (fast) and **warns instead of failing when the Go
  * toolchain is absent** — so test-only contributors and `npm install` aren't
  * blocked. Release builds keep the strict guarantee.
  */
-export function buildGoCoreDev(): {
-  built: boolean;
-  proBuilt: boolean;
-  hostBinaryPath: string;
-  proBinaryPath: string;
-} {
+export function buildGoCoreDev(): { built: boolean; hostBinaryPath: string } {
   const hostBinaryPath = devCoreOutPath();
-  const proBinaryPath = devProCoreOutPath();
   const goCoreDir = join(REPO_ROOT, 'go-core');
   if (!existsSync(goCoreDir)) {
     throw new Error(`buildGoCoreDev: go-core/ not found at ${goCoreDir}`);
@@ -854,62 +779,22 @@ export function buildGoCoreDev(): {
         `Photoshop edit tools will fail at runtime until you install Go and re-run ` +
         `\`npm run build\`, or set EDITMAMEI_CORE_BIN to a prebuilt binary.`
     );
-    return { built: false, proBuilt: false, hostBinaryPath, proBinaryPath };
+    return { built: false, hostBinaryPath };
   }
 
-  const proTag = ['-tags', 'pro'];
-
-  // The Pro side only exists in the private monorepo. In the fair-source
-  // public tree the `//go:build pro` files are absent by construction
-  // (allowlist export), and `-tags pro` there would drop registry_nonpro.go
-  // (`//go:build !pro`) with nothing left defining proBuild — an unbuildable
-  // combination. Presence is DERIVED from the pro dispatch file (never an
-  // edition flag) so this same script works unchanged in both trees.
-  const proSidePresent = existsSync(join(goCoreDir, 'registry_pro.go'));
-
-  // ORDERING IS LOAD-BEARING FOR THE IP BOUNDARY. Each `go build` embeds the
-  // templates.enc on disk AT THAT MOMENT (//go:embed), so each blob generation
-  // must immediately precede the build that consumes it. Do NOT hoist the blob
-  // generations or parallelize the builds — that would embed the wrong blob
-  // (e.g. the Pro-only/superset blob into the CE binary, leaking Pro JSX into a
-  // binary a non-payer can `strings`). The no-tag CE generator also structurally
-  // excludes proFragments, so step 1's blob is community-only by construction.
-
-  // 1. CE host binary: community-only blob, no build tag → no Pro IP, no proBuild.
-  genGoCoreBlob(goCoreDir, [], false);
+  // The blob is embedded at `go build` time (//go:embed), so generate it first.
+  genGoCoreBlob(goCoreDir);
   mkdirSync(dirname(hostBinaryPath), { recursive: true });
   compileGoTarget({
     out: hostBinaryPath,
     buildArgs: ['-trimpath', '-ldflags=-s -w'],
     cwd: goCoreDir,
     label: 'buildGoCoreDev',
-    target: '(CE host)',
+    target: '(host)',
     isDarwin: process.platform === 'darwin',
   });
 
-  if (proSidePresent) {
-    // 2. Pro-only binary: pro-only blob + `-tags pro` → carries ONLY Pro JSX + helper deps.
-    genGoCoreBlob(goCoreDir, proTag, true);
-    mkdirSync(dirname(proBinaryPath), { recursive: true });
-    compileGoTarget({
-      out: proBinaryPath,
-      buildArgs: [...proTag, '-trimpath', '-ldflags=-s -w'],
-      cwd: goCoreDir,
-      label: 'buildGoCoreDev',
-      target: '(Pro)',
-      isDarwin: process.platform === 'darwin',
-    });
-
-    // 3. Resting blob: community+Pro superset so `go test -tags pro ./...` passes
-    //    without a manual regen. (templates.enc is gitignored, rebuilt per build.)
-    genGoCoreBlob(goCoreDir, proTag, false);
-  } else {
-    console.error(
-      '[buildGoCoreDev] no go-core/registry_pro.go found (public/CE tree?) — built the CE host binary only.'
-    );
-  }
-
-  return { built: true, proBuilt: proSidePresent, hostBinaryPath, proBinaryPath };
+  return { built: true, hostBinaryPath };
 }
 
 function walk(dir: string, visit: (file: string) => void): void {

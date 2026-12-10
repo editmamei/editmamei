@@ -46,11 +46,40 @@ const ENUMERATES_EVERY_PRO_NAME = new Set([
   'core/tool-tiers.js',
   'core/tool-groups.js',
   'core/tool-activity.js',
+  // Engine 2: the verb catalog names the per-editor tools each verb replaces (Pro ones
+  // included), and the legacy-name map is built from it. Inventory by construction, like the
+  // three above; neither carries an implementation.
+  'verbs/catalog.js',
+  // The catalog's verb list and escape hatches as plain data, for the Desktop's webview.
+  'verbs/verb-names.js',
+  'verbs/legacy.js',
+  'verbs/old-values.js',
 ]);
+
+/**
+ * Engine 2: every file under this folder is a verb family, whose spec lists the old tools each
+ * verb replaces and whose ledger (`old-values.ts`) and conversions name them, Pro ones included.
+ * Inventory by construction; a Pro op's code is supplied by the module, not held here.
+ */
+const FAMILIES_DIR = 'verbs/families/';
 
 /** Per-name: file → the exact Pro names it may reference, and no others. */
 const ALLOWED_PRO_NAMES: Record<string, string[]> = {
   'tools/scene-tools.js': ['ps_select_subject_instance', 'ps_select_face_feature'],
+  // Engine 2: migration rewrites an old call to the verb that replaced it, the Pro selection tools
+  // included (select mode=named_object); a name-to-verb mapping, no implementation.
+  'verbs/convert.js': [
+    'ps_select_object',
+    'ps_select_subject_instance',
+    'ps_select_face_feature',
+    'ps_plan_edit',
+    'gimp_plan_edit',
+    'ps_my_mindset',
+    'gimp_my_mindset',
+    'ps_edit_photo_set',
+    'gimp_edit_photo_set',
+    'ps_warp_layer',
+  ],
   'perception/grounding-locate.js': ['ps_resolve_placement'],
   'tools/brush-tools.js': ['ps_resolve_placement'],
   'tools/image-tools.js': ['ps_resolve_placement'],
@@ -63,6 +92,7 @@ const ALLOWED_PRO_NAMES: Record<string, string[]> = {
 export function isProNameAllowed(rel: string, tool: string): boolean {
   const norm = rel.replace(/\\/g, '/');
   if (ENUMERATES_EVERY_PRO_NAME.has(norm) || norm.startsWith('spec/')) return true;
+  if (norm.startsWith(FAMILIES_DIR)) return true;
   return ALLOWED_PRO_NAMES[norm]?.includes(tool) ?? false;
 }
 

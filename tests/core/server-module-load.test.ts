@@ -256,12 +256,12 @@ describe('EditmameiServer.loadModules — degrade-to-CE nets', () => {
 
   it('skips a module whose abi is below HOST_MIN_ABI, before importing it', async () => {
     // abi 0 < HOST_MIN_ABI (1); a VALID pro name proves the skip is pre-import.
-    buildHome({ names: ['ps_list_actions'], abi: 0 });
+    buildHome({ names: ['execute_script'], abi: 0 });
     const server = new EditmameiServer() as unknown as ServerProbe;
 
     await expect(server.loadModules()).resolves.toBeUndefined();
 
-    expect(names(server)).not.toContain('ps_list_actions');
+    expect(names(server)).not.toContain('execute_script');
     expect(names(server)).toContain('ps_ping');
     expect(server.moduleSkipReason).toBe('incompatible');
   });
@@ -271,12 +271,12 @@ describe('EditmameiServer.loadModules — degrade-to-CE nets', () => {
     // kernel refuses a too-new module WITHOUT throwing, so an ungated boot kept a
     // resolved module + a null skip reason and told telemetry 'loaded' while zero
     // Pro tools existed. A VALID pro name proves the skip is pre-import.
-    buildHome({ names: ['ps_list_actions'], abi: KERNEL_ABI + 1 });
+    buildHome({ names: ['execute_script'], abi: KERNEL_ABI + 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
 
     await expect(server.loadModules()).resolves.toBeUndefined();
 
-    expect(names(server)).not.toContain('ps_list_actions');
+    expect(names(server)).not.toContain('execute_script');
     expect(names(server)).toContain('ps_ping');
     expect(server.moduleSkipReason).toBe('incompatible');
     // The reason the gate exists — the outcome must not read as success.
@@ -290,24 +290,24 @@ describe('EditmameiServer.loadModules — degrade-to-CE nets', () => {
     // abi to slip past the pointer gate — makes them disagree, the pointer gate
     // passes and the kernel then refuses the module SILENTLY, registering nothing.
     // Without the kernel reporting that refusal back, this boots as a success.
-    buildHome({ names: ['ps_list_actions'], abi: 1, bundleAbi: KERNEL_ABI + 1 });
+    buildHome({ names: ['execute_script'], abi: 1, bundleAbi: KERNEL_ABI + 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
 
     await expect(server.loadModules()).resolves.toBeUndefined();
 
-    expect(names(server)).not.toContain('ps_list_actions'); // zero Pro tools…
+    expect(names(server)).not.toContain('execute_script'); // zero Pro tools…
     expect(names(server)).toContain('ps_ping'); // …CE surface intact
     expect(server.moduleSkipReason).toBe('incompatible');
     expect(server.computeModuleStatus()?.outcome).toBe('skipped_incompatible');
   });
 
   it('leaves the reason null + registers the tool for a compatible module (control)', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
 
     await server.loadModules();
 
-    expect(names(server)).toContain('ps_list_actions');
+    expect(names(server)).toContain('execute_script');
     expect(server.moduleSkipReason).toBeNull();
   });
 
@@ -324,7 +324,7 @@ describe('EditmameiServer.loadModules — degrade-to-CE nets', () => {
       });
 
     (globalThis as { __interceptorRuns?: number }).__interceptorRuns = 0;
-    buildHome({ names: ['ps_list_actions'], abi: 1, interceptor: true });
+    buildHome({ names: ['execute_script'], abi: 1, interceptor: true });
     const loaded = new EditmameiServer() as unknown as ServerProbe;
     await loaded.loadModules();
     probe(loaded);
@@ -377,6 +377,17 @@ describe('EditmameiServer.loadModules — degrade-to-CE nets', () => {
     expect(server.toolRegistry.get('ps_apply_camera_raw')).not.toBe(ceCameraRaw);
     expect(server.toolRegistry.get('ps_develop_raw')).not.toBe(ceDevelopRaw);
   });
+
+  it('a module that registers a renamed tool under its old name loads without it', async () => {
+    buildHome({ names: ['ps_execute_script', 'execute_script'], abi: 1 });
+    const server = new EditmameiServer() as unknown as ServerProbe;
+
+    await server.loadModules();
+
+    expect(server.moduleSkipReason).toBeNull();
+    expect(names(server)).toContain('execute_script');
+    expect(names(server)).not.toContain('ps_execute_script');
+  });
 });
 
 describe('fixture sanity — a future host VERSION bump must not silently break these fixtures', () => {
@@ -422,7 +433,7 @@ describe('EditmameiServer.loadModules — forward-compat per-tool degrade', () =
 
   it('keeps a classifiable tool and drops only the unknown one from a FORWARD module', async () => {
     buildHome({
-      names: ['ps_list_actions', 'ps_future_tool_never_heard_of'],
+      names: ['execute_script', 'ps_future_tool_never_heard_of'],
       abi: 1,
       version: FORWARD_MOD_VERSION,
     });
@@ -431,7 +442,7 @@ describe('EditmameiServer.loadModules — forward-compat per-tool degrade', () =
     await expect(server.loadModules()).resolves.toBeUndefined();
 
     expect(names(server)).not.toContain('ps_future_tool_never_heard_of');
-    expect(names(server)).toContain('ps_list_actions'); // the rest of the module loaded
+    expect(names(server)).toContain('execute_script'); // the rest of the module loaded
     expect(names(server)).toContain('ps_ping'); // CE surface intact
     expect(server.moduleSkipReason).toBeNull(); // the module IS loaded — no re-provision
   });
@@ -497,7 +508,7 @@ describe('EditmameiServer.loadModules — forward-compat per-tool degrade', () =
 
   it('logs the per-tool warn naming exactly the dropped tool', async () => {
     buildHome({
-      names: ['ps_list_actions', 'ps_future_tool_never_heard_of'],
+      names: ['execute_script', 'ps_future_tool_never_heard_of'],
       abi: 1,
       version: FORWARD_MOD_VERSION,
     });
@@ -525,7 +536,7 @@ describe('EditmameiServer.loadModules — forward-compat per-tool degrade', () =
 
   it('after a degraded load, module_status reports "loaded" and the self-heal never runs', async () => {
     buildHome({
-      names: ['ps_list_actions', 'ps_future_tool_never_heard_of'],
+      names: ['execute_script', 'ps_future_tool_never_heard_of'],
       abi: 1,
       version: FORWARD_MOD_VERSION,
     });
@@ -557,7 +568,7 @@ describe('EditmameiServer.loadModules — forward-compat per-tool degrade', () =
     // arbitrary far-future version like FORWARD_MOD_VERSION. Derived from the live
     // VERSION so this never hardcodes a version literal that a future bump stales.
     buildHome({
-      names: ['ps_list_actions', 'ps_future_tool_never_heard_of'],
+      names: ['execute_script', 'ps_future_tool_never_heard_of'],
       abi: 1,
       version: bumpPatch(VERSION),
     });
@@ -566,7 +577,7 @@ describe('EditmameiServer.loadModules — forward-compat per-tool degrade', () =
     await server.loadModules();
 
     expect(names(server)).not.toContain('ps_future_tool_never_heard_of');
-    expect(names(server)).toContain('ps_list_actions');
+    expect(names(server)).toContain('execute_script');
     expect(server.moduleSkipReason).toBeNull();
   });
 });
@@ -626,7 +637,7 @@ describe('ModuleLifecycle.loadModules — a version:null module never enters the
 
 describe('EditmameiServer — corrupt on-disk module detection', () => {
   it('flags a corrupt artifact as "corrupt", keeps CE, and force-re-verifies on self-heal', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     // Flip a byte in the retained artifact so boot re-verification (sha256) fails.
     const artifact = moduleArtifactPath(PRO_SKU, MOD_VERSION, { dir: dirOf(fx.home) });
     const bytes = readFileSync(artifact);
@@ -637,7 +648,7 @@ describe('EditmameiServer — corrupt on-disk module detection', () => {
     await server.loadModules();
 
     expect(names(server)).toContain('ps_ping'); // CE intact — no crash
-    expect(names(server)).not.toContain('ps_list_actions'); // corrupt module didn't load
+    expect(names(server)).not.toContain('execute_script'); // corrupt module didn't load
     expect(server.moduleSkipReason).toBe('corrupt');
 
     // Self-heal force-re-downloads the SAME version → the install re-verifies.
@@ -654,7 +665,7 @@ describe('EditmameiServer — corrupt on-disk module detection', () => {
   });
 
   it('treats a legacy pointer missing `abi` as corrupt and self-heals into a fresh pointer', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const dir = dirOf(fx.home);
     // Rewrite installed.json WITHOUT the abi field → readInstalledModule's shape
     // check rejects it → loadVerifiedModule null → corrupt.
@@ -703,7 +714,7 @@ describe('EditmameiServer — background self-heal policy', () => {
     // skip. That must stay a cheap no-op every boot rather than re-downloading the
     // artifact forever: provisionModules refuses the too-new manifest entry before
     // any fetch, so nothing is installed and nothing is pruned.
-    buildHome({ names: ['ps_list_actions'], abi: KERNEL_ABI + 1 });
+    buildHome({ names: ['execute_script'], abi: KERNEL_ABI + 1 });
     const dir = dirOf(fx.home);
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
@@ -740,7 +751,7 @@ describe('EditmameiServer — background self-heal policy', () => {
     // it would surface as the raw "could not re-provision" line — true but useless,
     // since nothing is broken and no lever the user has will change the outcome.
     // The honest guidance is the same one an 'incompatible' skip gets.
-    buildHome({ names: ['ps_list_actions'], abi: KERNEL_ABI + 1 });
+    buildHome({ names: ['execute_script'], abi: KERNEL_ABI + 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
     expect(server.moduleSkipReason).toBe('incompatible');
@@ -821,7 +832,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — healthy-path auto-update
   // user, mutually exclusive with the self-heal.
 
   it('pulls a NEWER published module when the installed one loaded fine (Bug A)', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 }); // compatible → loads, reason null
+    buildHome({ names: ['execute_script'], abi: 1 }); // compatible → loads, reason null
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
     expect(server.moduleSkipReason).toBeNull();
@@ -842,7 +853,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — healthy-path auto-update
     // on disk loaded FINE this boot, and the only "problem" is that something
     // newer exists. Logging a failure-shaped warning on the healthy path, every
     // boot, forever, teaches the reader to ignore the channel.
-    buildHome({ names: ['ps_list_actions'], abi: 1 }); // compatible → loads, reason null
+    buildHome({ names: ['execute_script'], abi: 1 }); // compatible → loads, reason null
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
     expect(server.moduleSkipReason).toBeNull();
@@ -881,7 +892,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — healthy-path auto-update
   });
 
   it('is a cheap no-op when already latest — fetches the manifest but NOT the artifact', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
 
@@ -905,7 +916,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — healthy-path auto-update
   });
 
   it('provisions the module when entitled but NONE is installed (first-unlock / npm safety net, Bug B)', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const dir = dirOf(fx.home);
     // Remove the installed module entirely → entitled, nothing on disk, reason stays null
     // (no pointer = not 'corrupt'). This is the .mcpb slow-first-install fallback + the npm
@@ -928,7 +939,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — healthy-path auto-update
   });
 
   it('stays on the installed module without crashing when provisioning errors', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const dir = dirOf(fx.home);
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
@@ -970,7 +981,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — healthy-path auto-update
   });
 
   it('does NOT provision when the device is no longer entitled (no cached license)', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const dir = dirOf(fx.home);
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
@@ -1049,7 +1060,7 @@ describe('module_update telemetry wiring', () => {
   });
 
   it('reprovisionIfModuleSkipped: errors with nothing installed (abi-too-new) → "failed"', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: KERNEL_ABI + 1 });
+    buildHome({ names: ['execute_script'], abi: KERNEL_ABI + 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
     expect(server.moduleSkipReason).toBe('incompatible');
@@ -1081,7 +1092,7 @@ describe('module_update telemetry wiring', () => {
   });
 
   it('ensureEntitledModuleFresh: success installs a module → "updated"', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 }); // compatible → loads, reason null
+    buildHome({ names: ['execute_script'], abi: 1 }); // compatible → loads, reason null
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
     expect(server.moduleSkipReason).toBeNull();
@@ -1102,7 +1113,7 @@ describe('module_update telemetry wiring', () => {
   });
 
   it('ensureEntitledModuleFresh: a thrown fetch → "failed"', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
     expect(server.moduleSkipReason).toBeNull();
@@ -1126,7 +1137,7 @@ describe('module_update telemetry wiring', () => {
   });
 
   it('ensureEntitledModuleFresh: errors with nothing installed (delivery 500s) → "failed"', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
 
@@ -1350,7 +1361,7 @@ describe('EditmameiServer.loadModules — explain-only Pro stubs for a lapsed li
  */
 describe('EditmameiServer.ensureEntitledModuleFresh — once a day, not once a boot', () => {
   it('polls the first time and no-ops on a restart inside the interval', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
 
@@ -1384,7 +1395,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — once a day, not once a b
   });
 
   it('polls again once the interval has passed', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
 
@@ -1413,7 +1424,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — once a day, not once a b
   it('a marker from the future does not park the poll — it polls and restamps', async () => {
     // A clock that jumped forward and back would otherwise leave a marker no
     // present time can ever pass.
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
     stampModuleCheck(hostBuild(), Date.now() + 365 * 24 * 60 * 60 * 1000);
@@ -1433,7 +1444,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — once a day, not once a b
   });
 
   it('a new host build polls at once, then waits like any other', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
     const fake = fakeDelivery('9.9.10');
@@ -1460,7 +1471,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — once a day, not once a b
   });
 
   it('two builds used side by side each keep their own wait', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
     const fake = fakeDelivery('9.9.10');
@@ -1504,7 +1515,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — once a day, not once a b
   });
 
   it('stamps the attempt, so a failing poll does not re-fire on the next boot either', async () => {
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -1552,7 +1563,7 @@ describe('Pro failure visibility — the wiring between the pieces', () => {
     // The flag is set by the module lifecycle and read by the advisory source.
     // Nothing else observes it, so without this the whole chain could be deleted
     // and every other test would still pass.
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const server = new EditmameiServer({
       licenseAdvisory: ({ moduleUpdateFailed }) => (moduleUpdateFailed ? 'MODULE-FAILED' : null),
     }) as unknown as PingProbe;
@@ -1615,11 +1626,11 @@ describe('Pro failure visibility — the wiring between the pieces', () => {
     // Structurally guaranteed by the branch the stubs live on, but it is the
     // invariant that would hurt most if it broke: a stub over a working handler
     // would take Pro away from a paying, entitled user.
-    buildHome({ names: ['ps_list_actions'], abi: 1 });
+    buildHome({ names: ['execute_script'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
 
-    const def = server.toolRegistry.get('ps_list_actions') as {
+    const def = server.toolRegistry.get('execute_script') as {
       tool: { description: string };
       handler: () => Promise<{ content: Array<{ text: string }>; isError?: boolean }>;
     };
@@ -1689,30 +1700,30 @@ describe('EditmameiServer.loadModules — a boot without the Photoshop surface',
   const gimpOnly = () => resolveEditorRegistration({ gimp: null, timedOut: false }, 'gimp');
 
   it('loads the module, keeps its gimp_* tools and drops its ps_* ones', async () => {
-    buildHome({ names: ['ps_list_actions', 'gimp_batch'], abi: 1 });
+    buildHome({ names: ['execute_script', 'gimp_batch'], abi: 1 });
     const server = new EditmameiServer({ editors: gimpOnly() }) as unknown as ServerProbe;
     await server.loadModules();
 
     expect(names(server)).toContain('gimp_batch');
-    expect(names(server)).not.toContain('ps_list_actions');
+    expect(names(server)).not.toContain('execute_script');
     expect(names(server)).not.toContain('ps_ping'); // no Photoshop surface at all
     expect(server.moduleSkipReason).toBeNull();
     expect(server.computeModuleStatus()?.outcome).toBe('loaded');
   });
 
   it('keeps both when Photoshop registers (control)', async () => {
-    buildHome({ names: ['ps_list_actions', 'gimp_batch'], abi: 1 });
+    buildHome({ names: ['execute_script', 'gimp_batch'], abi: 1 });
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
 
     expect(names(server)).toContain('gimp_batch');
-    expect(names(server)).toContain('ps_list_actions');
+    expect(names(server)).toContain('execute_script');
   });
 
   it('an older module that still registers the removed tools loads with the rest of its tools', async () => {
     buildHome({
       names: [
-        'ps_list_actions',
+        'execute_script',
         'ps_template_save',
         'ps_template_apply',
         'gimp_look',
@@ -1723,7 +1734,7 @@ describe('EditmameiServer.loadModules — a boot without the Photoshop surface',
     const server = new EditmameiServer() as unknown as ServerProbe;
     await server.loadModules();
 
-    expect(names(server)).toContain('ps_list_actions');
+    expect(names(server)).toContain('execute_script');
     for (const removed of [
       'ps_template_save',
       'ps_template_apply',

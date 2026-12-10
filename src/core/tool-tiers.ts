@@ -51,6 +51,8 @@
  * fails fast at boot rather than silently leaking into the wrong bundle.
  */
 
+import { ALL_VERB_NAMES } from '../verbs/catalog.js';
+
 export type Tier = 'community' | 'pro' | 'none' | 'dev' | 'beta';
 
 export const TOOL_TIERS: Record<string, Tier> = {
@@ -61,14 +63,14 @@ export const TOOL_TIERS: Record<string, Tier> = {
   // diagnostic-bundle meta-tool — writes an anonymized logs+system bundle to
   // Downloads for bug reports. Ships in both editions so users on the .mcpb
   // can self-serve a report.
-  ps_report_problem: 'community',
+  report_problem: 'community',
   // editor-neutral, read-only folder listing (host-level; registers with either editor)
   list_folder: 'community',
 
   // action-tools
-  ps_list_actions: 'pro',
-  ps_play_action: 'pro',
-  ps_execute_script: 'pro',
+  ps_list_actions: 'community',
+  ps_play_action: 'community',
+  execute_script: 'pro',
 
   // batch-tools — runs a recipe over many files as ONE Photoshop batch rather
   // than a round trip per file, so the per-call overhead is paid once for the
@@ -376,6 +378,18 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_batch: 'dev',
   gimp_develop_raw: 'dev',
   gimp_mark_up: 'dev',
+  // pc_* — PhotoCraft through its own MCP server (src/modules/photocraft), opt-in by
+  // EDITMAMEI_PHOTOCRAFT. All 'dev'.
+  pc_ping: 'dev',
+  pc_open_document: 'dev',
+  pc_inspect: 'dev',
+  pc_select: 'dev',
+  pc_add_adjustment_layer: 'dev',
+  pc_get_preview: 'dev',
+  pc_run_steps: 'dev',
+  pc_list_commands: 'dev',
+  pc_export: 'dev',
+  pc_close_document: 'dev',
 
   // Shipped only in a beta-track module; the host's own surface never carries them. None needs an editor to run.
   make_graphic: 'beta',
@@ -392,6 +406,9 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_plan_edit: 'pro',
   gimp_edit_photo_set: 'pro',
   gimp_my_mindset: 'pro',
+  // Engine 2 verbs: generated from the verb catalog (src/verbs/catalog.ts), never hand-kept.
+  // Tier dev until the 2.0 cut; per-op tiers come from each binding's own tool.
+  ...Object.fromEntries(ALL_VERB_NAMES.map((name) => [name, 'dev' as Tier])),
 };
 
 /**

@@ -109,10 +109,11 @@ func init() {
     // order matches the capture exactly.
     var lbDesc = new ActionDescriptor();
 
-    // Depth source group (1-4 in capture order). Capture only confirms
-    // the default-depth-map values BeIt + BeCm — alternate depth modes
-    // are unverified and currently fall back to the safe default.
-    lbDesc.putEnumerated(cTID('BkDi'), cTID('BtDi'), cTID('BeIt'));
+    // Depth source group (1-4 in capture order). BkDi BeIt is the layer's
+    // transparency as the depth map: on an opaque layer every pixel sits at
+    // one depth, so focal distance 0 leaves it sharp. No BkDi is no depth
+    // map, a uniform blur (verified live 2026-12-08).
+    %s
     lbDesc.putEnumerated(cTID('BkDc'), cTID('BtDc'), cTID('BeCm'));
     lbDesc.putInteger(cTID('BkDp'), %s);
     lbDesc.putBoolean(cTID('BkDs'), %s);

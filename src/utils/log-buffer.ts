@@ -5,7 +5,7 @@
  * MCP stdio client swallows, so the user never sees it. To let a user hand us
  * those lines when something breaks, `Logger.log()` ALSO tees each formatted line
  * here (after the level gate, so the buffer mirrors exactly what reached stderr).
- * The `ps_report_problem` tool and `editmamei report` CLI snapshot this
+ * The `report_problem` tool and `editmamei report` CLI snapshot this
  * buffer into a sanitized diagnostic bundle.
  *
  * Bounded (default 1000 lines) so a long-lived server can't grow it without

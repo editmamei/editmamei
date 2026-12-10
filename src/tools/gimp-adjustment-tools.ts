@@ -63,6 +63,9 @@ const ADJUST_TYPES = [
   'noise_reduction',
   'gaussian_blur',
   'clarity',
+  'invert',
+  'black_and_white',
+  'photo_filter',
 ] as const;
 
 /** No `default` here for the re-edit-merge reason in the file doc comment above. */
@@ -267,7 +270,25 @@ const adjustSchema: JsonSchemaObject = {
     },
     preserve_luminosity: {
       type: 'boolean',
-      description: 'color_balance only. Default (when creating): true.',
+      description:
+        'color_balance, photo_filter. Keep the brightness (color_balance: of the photo; ' +
+        'photo_filter: of each neutral tone). Default (when creating): true.',
+    },
+    // ---- photo_filter ----
+    color: {
+      type: 'string',
+      pattern: '^#?[0-9a-fA-F]{6}$',
+      description:
+        'photo_filter only. The filter color as #rrggbb, e.g. #ec8a00 for a warming filter. ' +
+        'Default (when creating): #ec8a00.',
+    },
+    density: {
+      type: 'number',
+      minimum: 0,
+      maximum: 100,
+      description:
+        'photo_filter only. How strongly the color tints the photo, 0..100 percent. Default ' +
+        '(when creating): 25.',
     },
     // ---- color_temperature ----
     from_kelvin: {
@@ -456,7 +477,7 @@ export function createGimpAdjustmentTools(gimp: GimpBackend): ToolDefinition[] {
           'gimp_export, and gimp_filter op=delete removes it again. `type` picks the adjustment: ' +
           'curves, levels, exposure, brightness_contrast, hue_saturation, color_balance, ' +
           'color_temperature, shadows_highlights, saturation, vibrance, sharpen, noise_reduction, ' +
-          "gaussian_blur, clarity. A field another type uses is refused, naming this type's own fields. A " +
+          "gaussian_blur, clarity, invert, black_and_white, photo_filter. A field another type uses is refused, naming this type's own fields. A " +
           'filter applies to ONE layer (`layer_id` or `layer`, else the selected or top layer), ' +
           'not to the flattened image — on a multi-layer document, say which layer. For type ' +
           'vibrance, the knob is the `vibrance` field — `saturation` on that type is a separate ' +
@@ -466,7 +487,9 @@ export function createGimpAdjustmentTools(gimp: GimpBackend): ToolDefinition[] {
           'carry ONE `range` per filter. gaussian_blur: radius in pixels at full resolution; ' +
           'combine with a saved-selection mask for soft-focus or background-blur effects. ' +
           'clarity: midtone local contrast (the `clarity` field, 0..100); reach for it instead ' +
-          'of a large-radius sharpen. A ' +
+          'of a large-radius sharpen. invert flips every color (no fields); black_and_white turns the ' +
+          'photo gray by its luminance (no fields); photo_filter tints it (`color`, `density`, ' +
+          '`preserve_luminosity`). A ' +
           "re-edit (filter_id) MERGES: any field you omit keeps the filter's existing value, so " +
           "re-editing {contrast: 50} on a brightness_contrast filter doesn't reset brightness. Only " +
           'filters Editmamei created can be re-edited; one added in the GIMP GUI is refused (delete ' +

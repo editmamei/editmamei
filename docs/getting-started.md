@@ -112,7 +112,7 @@ Your MCP client didn't pick up the Editmamei registration. Check:
 
 ### When no specific tool covers what you need: the escape hatch (Pro)
 
-If you hit a Photoshop operation Editmamei doesn't have a dedicated tool for, Pro's `ps_execute_script` can send an ExtendScript snippet directly to Photoshop and return the result. This is the safety valve for edge cases the dedicated tool surface hasn't grown into yet; whether the AI reaches for it on its own depends on the AI client, so if the AI seems stuck on "no tool for this," ask it to use `ps_execute_script` explicitly. On Community, ask the AI to run `ps_list_capabilities` to see what is available, and [open an issue](https://github.com/editmamei/editmamei/issues) for the tool you're missing.
+If you hit a Photoshop operation Editmamei doesn't have a dedicated tool for, Pro's `execute_script` can send an ExtendScript snippet directly to Photoshop and return the result. This is the safety valve for edge cases the dedicated tool surface hasn't grown into yet; whether the AI reaches for it on its own depends on the AI client, so if the AI seems stuck on "no tool for this," ask it to use `execute_script` explicitly. On Community, ask the AI to run `ps_list_capabilities` to see what is available, and [open an issue](https://github.com/editmamei/editmamei/issues) for the tool you're missing.
 
 ### Photoshop version support
 

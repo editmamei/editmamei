@@ -1,0 +1,252 @@
+/**
+ * plan_edit, my_mindset, edit_set and warp_layer: core verbs with their own schemas, every op a Pro
+ * op that a module's op provider supplies. Without one, each is refused with needs_pro.
+ */
+import { describe, expect, it } from 'vitest';
+import type { ToolDefinition, ToolResult, ToolSpec } from '@editmamei/core/tool-registry.ts';
+import type { HostApi } from '@editmamei/kernel/host-api.ts';
+import { KERNEL_ABI } from '@editmamei/kernel/host-api.ts';
+import { CORE_VERBS, GENERATED } from '@editmamei/verbs/catalog.ts';
+import { convertCall } from '@editmamei/verbs/convert.ts';
+import { coveringVerb, legacyToVerb } from '@editmamei/verbs/legacy.ts';
+import { createVerbsModule } from '@editmamei/verbs/module.ts';
+import { OpRegistry } from '@editmamei/verbs/providers.ts';
+
+const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] });
+const textOf = (res: ToolResult) =>
+  (res.content ?? []).map((c) => (c as { text?: string }).text).join(' ');
+
+/** verb, its op field, its ops, the tools it replaces, and a call that names one op. */
+const VERBS = [
+  {
+    name: 'plan_edit',
+    field: 'op',
+    ops: ['find', 'plan', 'review'],
+    replaces: ['ps_plan_edit', 'gimp_plan_edit'],
+    call: { op: 'plan', mindset: 'retoucher', document: 'ps:7' },
+  },
+  {
+    name: 'my_mindset',
+    field: 'op',
+    ops: ['questions', 'build', 'save', 'list', 'show', 'delete'],
+    replaces: ['ps_my_mindset', 'gimp_my_mindset'],
+    call: { op: 'list' },
+  },
+  {
+    name: 'edit_set',
+    field: 'op',
+    ops: ['start', 'refit', 'review', 'status'],
+    replaces: ['ps_edit_photo_set', 'gimp_edit_photo_set'],
+    call: { op: 'status', set: 'abc' },
+  },
+  {
+    name: 'warp_layer',
+    field: 'mode',
+    ops: ['style', 'mesh', 'outline'],
+    replaces: ['ps_warp_layer'],
+    call: { mode: 'style', warp_style: 'warpArc', document: 'ps:7' },
+  },
+] as const;
+
+function host(toolNames: string[]) {
+  const registered = new Map<string, ToolDefinition>();
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  for (const name of toolNames) {
+    registered.set(name, {
+      tool: { name, description: '', inputSchema: { type: 'object', properties: {} } },
+      handler: async () => text(name),
+    } as ToolDefinition);
+  }
+  const h = {
+    abi: KERNEL_ABI,
+    registerTools: (defs: ToolDefinition[]) => {
+      for (const d of defs) registered.set(d.tool.name, d);
+    },
+    invokeTool: async (name: string, args: Record<string, unknown>) => {
+      calls.push({ name, args });
+      return text(`${name} ran`);
+    },
+    executeScript: async () => undefined,
+    hasTool: (n: string) => registered.has(n),
+  } as unknown as HostApi;
+  return { h, registered, calls };
+}
+
+const enumOf = (registered: Map<string, ToolDefinition>, verb: string, field: string) =>
+  (
+    (registered.get(verb)!.tool.inputSchema.properties ?? {})[field] as {
+      enum?: string[];
+    }
+  ).enum;
+
+describe('Pro verbs: schema', () => {
+  for (const v of VERBS) {
+    const spec = CORE_VERBS.find((c) => c.name === v.name)!;
+    it(`${v.name} is a core verb whose ops are all Pro`, () => {
+      expect(GENERATED.some((g) => g.name === v.name)).toBe(false);
+      expect(spec.opField).toBe(v.field);
+      expect(spec.input.required).toEqual([v.field]);
+      expect(spec.ops.map((o) => o.name)).toEqual(v.ops);
+      expect(spec.ops.every((o) => o.tier === 'pro')).toBe(true);
+      expect(Object.keys(spec.input.properties ?? {})).toContain(v.field);
+    });
+
+    it(`${v.name} replaces its per-editor tools, now covered by the verb`, () => {
+      for (const t of v.replaces) {
+        expect(legacyToVerb(t)).toBe(v.name);
+        expect(coveringVerb(t)).toBe(v.name);
+      }
+    });
+  }
+
+  it('plan_edit names photos as documents, not id/image', () => {
+    const props = Object.keys(CORE_VERBS.find((c) => c.name === 'plan_edit')!.input.properties!);
+    expect(props).toContain('documents');
+    for (const f of ['id', 'ids', 'image', 'images']) expect(props).not.toContain(f);
+    const find = CORE_VERBS.find((c) => c.name === 'plan_edit')!.ops.find((o) => o.name === 'find');
+    expect(find?.scope).toBe('none');
+  });
+
+  it('keeps the tool text neutral: no per-editor tool names', () => {
+    for (const v of VERBS) {
+      const spec = CORE_VERBS.find((c) => c.name === v.name)!;
+      expect(spec.description + JSON.stringify(spec.input)).not.toMatch(/\b(ps|gimp|pc)_[a-z]/);
+    }
+  });
+});
+
+describe('Pro verbs in the verbs module', () => {
+  const specs = new Map<string, ToolSpec>();
+
+  it('lists every op while no module supplies any, so the schema reads the same', () => {
+    const { h, registered } = host(['ps_ping']);
+    createVerbsModule({ spec: (n) => specs.get(n), ops: new OpRegistry() }).register(h);
+    for (const v of VERBS) expect(enumOf(registered, v.name, v.field)).toEqual(v.ops);
+  });
+
+  for (const v of VERBS) {
+    it(`${v.name}: refuses with needs_pro before touching an editor`, async () => {
+      const { h, registered, calls } = host(['ps_ping']);
+      createVerbsModule({ spec: (n) => specs.get(n), ops: new OpRegistry() }).register(h);
+      const res = (await registered.get(v.name)!.handler({ ...v.call })) as ToolResult;
+      expect(res.isError).toBe(true);
+      expect(res.structuredContent).toMatchObject({ code: 'needs_pro' });
+      expect(textOf(res)).toContain('needs Editmamei Pro.');
+      expect(calls).toEqual([]);
+    });
+  }
+
+  it('runs an op once a module provides it, and lists only the ops supplied', async () => {
+    const ops = new OpRegistry();
+    const { h, registered } = host(['ps_ping']);
+    createVerbsModule({ spec: (n) => specs.get(n), ops }).register(h);
+    ops.register('pro', [
+      {
+        verb: 'plan_edit',
+        editor: 'photoshop',
+        ops: {
+          find: { run: async (a) => text(`find ${JSON.stringify(a)}`) },
+          plan: { run: async (a) => text(`plan ${JSON.stringify(a)}`) },
+        },
+      },
+      {
+        verb: 'warp_layer',
+        editor: 'photoshop',
+        ops: { style: { run: async (a) => text(`warp ${JSON.stringify(a)}`) } },
+      },
+    ]);
+    expect(enumOf(registered, 'plan_edit', 'op')).toEqual(['find', 'plan']);
+    expect(enumOf(registered, 'warp_layer', 'mode')).toEqual(['style']);
+    // the verbs nothing supplied keep their full list
+    expect(enumOf(registered, 'edit_set', 'op')).toEqual(['start', 'refit', 'review', 'status']);
+    const res = (await registered
+      .get('plan_edit')!
+      .handler({ op: 'plan', mindset: 'retoucher', document: 'ps:3' })) as ToolResult;
+    expect(res.isError).toBeFalsy();
+    expect(textOf(res)).toContain('plan {"op":"plan","mindset":"retoucher"}');
+    // an op the module left out is still refused
+    const review = (await registered
+      .get('plan_edit')!
+      .handler({ op: 'review', document: 'ps:3' })) as ToolResult;
+    expect(review.structuredContent).toMatchObject({ code: 'needs_pro' });
+  });
+
+  it('plan_edit op=find needs no document', async () => {
+    const ops = new OpRegistry();
+    const { h, registered } = host(['ps_ping']);
+    createVerbsModule({ spec: (n) => specs.get(n), ops }).register(h);
+    ops.register('pro', [
+      {
+        verb: 'plan_edit',
+        editor: 'photoshop',
+        ops: { find: { run: async () => text('found') } },
+      },
+    ]);
+    const res = (await registered
+      .get('plan_edit')!
+      .handler({ op: 'find', request: 'moody street' })) as ToolResult;
+    expect(res.isError).toBeFalsy();
+    expect(textOf(res)).toContain('found');
+  });
+});
+
+describe('Pro verbs: legacy mapping', () => {
+  it('converts ps_plan_edit: op defaults to plan, id and ids become documents', () => {
+    expect(convertCall('ps_plan_edit', { mindset: 'retoucher', id: 12 })).toEqual({
+      verb: 'plan_edit',
+      exact: true,
+      args: { op: 'plan', mindset: 'retoucher', document: 'ps:12' },
+    });
+    expect(convertCall('ps_plan_edit', { op: 'review', ids: [3, 4] })).toEqual({
+      verb: 'plan_edit',
+      exact: true,
+      args: { op: 'review', documents: ['ps:3', 'ps:4'] },
+    });
+    expect(convertCall('ps_plan_edit', { op: 'find', request: 'wedding' })).toEqual({
+      verb: 'plan_edit',
+      exact: true,
+      args: { op: 'find', request: 'wedding' },
+    });
+    // the tool refuses a photo for op=find: the call stays as it is
+    expect(convertCall('ps_plan_edit', { op: 'find', request: 'x', id: 1 }).exact).toBe(false);
+  });
+
+  it('converts gimp_plan_edit with image and images', () => {
+    expect(convertCall('gimp_plan_edit', { op: 'plan', mindset: 'romantic', image: 2 })).toEqual({
+      verb: 'plan_edit',
+      exact: true,
+      args: { op: 'plan', mindset: 'romantic', document: 'gimp:2' },
+    });
+    expect(convertCall('gimp_plan_edit', { op: 'review', images: [1, 2] })).toEqual({
+      verb: 'plan_edit',
+      exact: true,
+      args: { op: 'review', documents: ['gimp:1', 'gimp:2'] },
+    });
+  });
+
+  it('converts my_mindset, edit_set and warp_layer as they are', () => {
+    expect(convertCall('ps_my_mindset', { op: 'list' })).toEqual({
+      verb: 'my_mindset',
+      exact: true,
+      args: { op: 'list' },
+    });
+    expect(convertCall('gimp_my_mindset', { op: 'show', name: 'street-light' })).toEqual({
+      verb: 'my_mindset',
+      exact: true,
+      args: { op: 'show', name: 'street-light' },
+    });
+    // a set opens photos in one editor: the old name's editor stays the call's editor
+    expect(convertCall('gimp_edit_photo_set', { op: 'status', set: 'abc' })).toEqual({
+      verb: 'edit_set',
+      exact: true,
+      args: { op: 'status', set: 'abc', editor: 'gimp' },
+    });
+    expect(convertCall('ps_warp_layer', { mode: 'style', warp_style: 'warpArc' })).toEqual({
+      verb: 'warp_layer',
+      exact: true,
+      args: { mode: 'style', warp_style: 'warpArc' },
+    });
+    expect(convertCall('ps_warp_layer', {}).exact).toBe(false);
+    expect(convertCall('ps_warp_layer', { mode: 'along' }).exact).toBe(false);
+  });
+});

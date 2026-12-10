@@ -35,7 +35,7 @@ describe('readSessionLog', () => {
       duration_ms: 42,
     });
     await log.append({
-      tool: 'ps_execute_script',
+      tool: 'execute_script',
       args: { code: 'app.activeDocument.name' },
       success: false,
       duration_ms: 100,

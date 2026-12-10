@@ -14,7 +14,7 @@
  *      user dismissed the dialog — including health-check pings.
  *
  *   2. `execAsync`'s default `maxBuffer` is 1 MB. A large
- *      `ps_execute_script` return (deep layer trees, big JSON
+ *      `execute_script` return (deep layer trees, big JSON
  *      payloads) would blow that and reject with an unactionable
  *      "stdout maxBuffer length exceeded."
  *

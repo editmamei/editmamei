@@ -157,7 +157,7 @@ func init() {
 		// selective_color. Slots: scMethodEnum ("absolute"/"relative"), scEntriesJs.
 		vault.AdjSCTd: `
       typeDesc.putEnumerated(
-        sTID('Mthd'),
+        cTID('Mthd'),
         sTID('correctionMethod'),
         sTID(%s)
       );
@@ -243,9 +243,9 @@ func init() {
       typeDesc.putDouble(sTID('offset'), %s);
       typeDesc.putDouble(sTID('gammaCorrection'), %s);`,
 
-		// color_lookup — 3DLUT path-resolution code. Slot: jsLit(clLutName).
-		// After Mk, PS creates an empty Color Lookup layer; the setd with profile
-		// data is blocked at the scripting level (see color_lookup limitation doc).
+		// color_lookup — 3DLUT path resolution (and .3dl → .cube) before Mk.
+		// Slot: jsLit(clLutName). Mk makes an empty Color Lookup layer; AdjCLNote
+		// then loads the file into it by path.
 		vault.AdjCLTd: `
       // Color Lookup AdjL uses a two-step Mk + setd pattern.
       // This branch only does path resolution and stores resolvedLutPath.
@@ -280,6 +280,52 @@ func init() {
 
       if (resolvedLutPath === null) {
         throw new Error('Color Lookup: LUT not found: ' + requestedLut + '. Pass an absolute path, or a leaf name matching a file in ' + String(app.path) + '/Presets/3DLUTs/ (extension-agnostic match).');
+      }
+
+      // Photoshop renders a LUT only from the profile it builds while reading the file, and
+      // a script reaches that reader only by handing it a path ('from'), which takes .cube.
+      // A .3dl is rewritten as a .cube in the temp folder first; a .look can't be read.
+      var __lutLeaf = decodeURI(new File(resolvedLutPath).name);
+      var __lutFile = new File(resolvedLutPath);
+      var __lutTemp = false;
+      if (/\.look$/i.test(resolvedLutPath)) {
+        throw new Error('Color Lookup: ' + __lutLeaf + ' is a .look file, which Photoshop loads only through its own panel. Use a .cube or .3dl LUT; Photoshop\'s own .cube and .3DL presets all load.');
+      }
+      if (/\.3dl$/i.test(resolvedLutPath)) {
+        // .3dl: a shaper line (the grid's input positions), then one "r g b" integer line per
+        // grid point with blue varying fastest; output depth from "Mesh <in> <out>", else 12-bit.
+        __lutFile.encoding = 'UTF-8';
+        if (!__lutFile.open('r')) throw new Error('Color Lookup: could not open ' + resolvedLutPath);
+        var __lines = __lutFile.read().split(/\r?\n/);
+        __lutFile.close();
+        var __n = 0, __depth = 4095, __vals = [];
+        for (var __i = 0; __i < __lines.length; __i++) {
+          var __ln = __lines[__i].replace(/^\s+|\s+$/g, '');
+          if (__ln === '' || __ln.charAt(0) === '#') continue;
+          var __mesh = /^Mesh\s+(\d+)\s+(\d+)/i.exec(__ln);
+          if (__mesh) { __depth = Math.pow(2, Number(__mesh[2])) - 1; continue; }
+          if (!/^[\d\s.]+$/.test(__ln)) continue;
+          var __t = __ln.split(/\s+/);
+          if (__t.length === 3 && __n > 0) __vals.push(Number(__t[0]), Number(__t[1]), Number(__t[2]));
+          else if (__t.length > 3 && __n === 0) __n = __t.length;
+        }
+        if (__n < 2 || __vals.length !== __n * __n * __n * 3) {
+          throw new Error('Color Lookup: ' + __lutLeaf + ' is not a 3D LUT this reader understands (grid ' + __n + ', ' + (__vals.length / 3) + ' entries).');
+        }
+        var __out = ['TITLE "' + __lutLeaf.replace(/"/g, '') + '"', 'LUT_3D_SIZE ' + __n];
+        for (var __b = 0; __b < __n; __b++) for (var __g = 0; __g < __n; __g++) for (var __r = 0; __r < __n; __r++) {
+          var __k = ((__r * __n + __g) * __n + __b) * 3;
+          __out.push((__vals[__k] / __depth).toFixed(6) + ' ' + (__vals[__k + 1] / __depth).toFixed(6) + ' ' + (__vals[__k + 2] / __depth).toFixed(6));
+        }
+        __lutFile = new File(Folder.temp + '/editmamei-lut-' + __lutLeaf.replace(/[^\w.-]/g, '_') + '.cube');
+        __lutFile.encoding = 'UTF-8';
+        __lutFile.lineFeed = 'Unix';
+        if (!__lutFile.open('w')) throw new Error('Color Lookup: could not write a temporary .cube for ' + __lutLeaf);
+        __lutFile.write(__out.join('\n') + '\n');
+        __lutFile.close();
+        __lutTemp = true;
+      } else if (!/\.cube$/i.test(resolvedLutPath)) {
+        throw new Error('Color Lookup: ' + __lutLeaf + ' is not a .cube or .3dl LUT.');
       }`,
 
 		// posterize. Slot: posLevels (1 numeric).

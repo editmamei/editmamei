@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { VERSION } from '../version.js';
+import { EDITION } from '../edition.js';
 import { resolveInstallChannel } from '../install-channel.js';
 import { loadSettings, settingsDir } from '../core/settings.js';
 import { readLicense } from '../license/store.js';
@@ -72,6 +73,8 @@ export interface ExtensionReport {
 
 export interface StatusReport {
   version: string;
+  /** The build's edition. Only a development build reads 'dev' (it shows tools still being built). */
+  edition: 'dev' | 'community' | 'pro';
   channel: string;
   settings: { install_choice: string | null; desktop_offer: boolean };
   desktop: { installed: boolean; launcher_path: string | null };
@@ -230,6 +233,7 @@ export async function buildStatusReport(opts: StatusReportOptions = {}): Promise
 
   return {
     version: VERSION,
+    edition: EDITION,
     channel: resolveInstallChannel(),
     settings: {
       install_choice: settings.install?.choice ?? null,

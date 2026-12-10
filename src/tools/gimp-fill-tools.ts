@@ -19,7 +19,7 @@ import {
 /** Mirrors lib.py's FILL_MIN_STOPS / FILL_MAX_STOPS; a drift test pins them. */
 export const FILL_MIN_STOPS = 2;
 export const FILL_MAX_STOPS = 8;
-const OPS = ['solid', 'linear_gradient', 'radial_gradient'] as const;
+const OPS = ['solid', 'linear_gradient', 'radial_gradient', 'paint'] as const;
 /** Mirrors lib.py's FILL_MODES (gimp_layer's blend modes plus lch_color); a drift test pins them. */
 export const FILL_MODE_NAMES = [
   'normal',
@@ -70,7 +70,8 @@ const fillSchema: JsonSchemaObject = {
       enum: OPS,
       description:
         "'solid': one flat color. 'linear_gradient': a ramp from start to end. " +
-        "'radial_gradient': a ramp from a center out to a radius.",
+        "'radial_gradient': a ramp from a center out to a radius. 'paint': no new layer: paint " +
+        'color into the target layer itself, inside mask when given, else all of it.',
     },
     layer: {
       ...GIMP_LAYER_PROP,
@@ -194,6 +195,13 @@ export function validateFillArgs(args: Record<string, unknown>): void {
   const only = (keys: string[], why: string): void => {
     for (const k of keys) if (args[k] !== undefined) bad(`${k} does not apply to ${why}`);
   };
+  if (op === 'paint') {
+    if (typeof args['color'] !== 'string' || !HEX.test(args['color'])) {
+      bad('color must be a color like #rrggbb for op paint');
+    }
+    only(['name', 'stops', 'start', 'end', 'center', 'radius'], 'op paint');
+    return;
+  }
   if (op === 'solid') {
     if (typeof args['color'] !== 'string' || !HEX.test(args['color'])) {
       bad('color must be a color like #rrggbb for op solid');
@@ -286,6 +294,9 @@ export function createGimpFillTools(gimp: GimpBackend): ToolDefinition[] {
           },
           successText: (result) => {
             const r = result as unknown as FillResult;
+            if (r.op === 'paint') {
+              return `Painted layer "${r.layer_name}" (layer ${r.layer_id})${r.masked ? ' inside the mask' : ''}.`;
+            }
             return (
               `Fill: ${r.op.replace('_', ' ')} on new layer "${r.layer_name}" (layer ${r.layer_id}), ` +
               `${r.mode} at ${r.opacity}%${r.masked ? ', masked' : ''}.`

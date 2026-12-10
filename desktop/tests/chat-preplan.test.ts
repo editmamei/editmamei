@@ -115,9 +115,11 @@ describe('app-side mindset planning', () => {
     // A GIMP-only engine still registers a few ps_ tools, even a Photoshop planner: GIMP's is the one.
     expect(plannerOf(has('ps_list_capabilities', 'ps_plan_edit', 'gimp_plan_edit'))).toBe('gimp_plan_edit');
     expect(plannerOf(has('ps_ping'))).toBeNull();
+    // The verb surface: one planner for every editor, ahead of the per-editor ones.
+    expect(plannerOf(has('plan_edit', 'my_mindset', 'status'))).toBe('plan_edit');
     expect(plannerOf(() => false)).toBeNull();
     expect(MINDSET_TOOL_SPEC.name).toBe(MINDSET_TOOL);
     expect(isChatDenied(MINDSET_TOOL)).toBe(false);
-    expect([...HIDDEN_FOR_APP_PLANNING]).toEqual(['ps_plan_edit', 'ps_my_mindset', 'gimp_plan_edit', 'gimp_my_mindset']);
+    expect([...HIDDEN_FOR_APP_PLANNING]).toEqual(['ps_plan_edit', 'ps_my_mindset', 'gimp_plan_edit', 'gimp_my_mindset', 'plan_edit', 'my_mindset']);
   });
 });

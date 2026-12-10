@@ -22,8 +22,7 @@ import (
 
 // snippetNamesFromBuild parses the case labels across every community
 // registry*.go file (registry.go's dispatcher plus each per-family
-// registry_<family>.go), excluding registry_pro.go/registry_nonpro.go and
-// test files. After the Tier-3 S2 part 2 registry split, the case labels no
+// registry_<family>.go), excluding test files. After the Tier-3 S2 part 2 registry split, the case labels no
 // longer live inside build() itself — they live in the per-family buildX
 // functions build() dispatches to — so this scans all of them instead of
 // brace-matching a single function body. A new case in any buildX function
@@ -42,7 +41,7 @@ func snippetNamesFromBuild(t *testing.T) []string {
 		if !strings.HasPrefix(n, "registry") || !strings.HasSuffix(n, ".go") {
 			continue
 		}
-		if strings.HasSuffix(n, "_test.go") || n == "registry_pro.go" || n == "registry_nonpro.go" {
+		if strings.HasSuffix(n, "_test.go") {
 			continue
 		}
 		src, err := os.ReadFile(n)
@@ -73,8 +72,8 @@ func safeBuild(name string, params map[string]any) (out string, err error) {
 // arityNeedsParams: build() cases that can't reach their Sprintf with an empty
 // param map — they require an enum mode, a required name/path, or structured
 // input (e.g. the mode-dispatched filter families, addAdjustmentLayer, the path
-// creators). Their arity is exercised where they appear in golden_test.go /
-// golden_pro_test.go and by `npm run live-smoke`; the 100+ default-buildable
+// creators). Their arity is exercised where they appear in golden_test.go
+// and by `npm run live-smoke`; the 100+ default-buildable
 // snippets are hard-checked on every run below.
 //
 // This is a burn-down list (fails on a NEW unbuildable name AND on a stale one):

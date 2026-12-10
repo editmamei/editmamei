@@ -1,0 +1,242 @@
+/**
+ * run_steps: several calls in one round trip, in any editor. Steps name verbs or old per-editor
+ * tools; an old name runs exactly as before (saved step lists keep working) and the result names
+ * the verb that replaces it, so the step list can be updated when convenient.
+ *
+ * on_error=rollback is Photoshop's history rollback: it hands the list to ps_sequence, and only
+ * when nothing in it can move the history cursor or switch documents behind rollback's back.
+ */
+import type { ToolResult } from '../core/tool-registry.js';
+import { RENAMED_TOOLS } from './catalog.js';
+import { coveringVerb } from './legacy.js';
+import { VerbError } from './types.js';
+
+export const MAX_STEPS = 25;
+
+/** Steps never run inside run_steps: nesting, and tools that ask the person to approve. */
+const REFUSED_STEPS = new Set(['run_steps', 'ps_sequence', 'relight', 'ps_relight']);
+
+/** Steps that open or create the document the rest of the list works on. */
+const OPENING_STEPS = new Set([
+  'open_photo',
+  'new_canvas',
+  'ps_open_document',
+  'ps_create_document',
+  'gimp_open_document',
+  'gimp_create_document',
+  'pc_open_document',
+]);
+
+/** Verbs that move or leave the document in ways Photoshop's history can't undo. */
+const ROLLBACK_UNSAFE_VERBS = new Set([
+  'open_photo',
+  'new_canvas',
+  'close_photo',
+  'export_photo',
+  'history',
+  'batch',
+  'edit_set',
+  'actions',
+]);
+
+export interface StepsDeps {
+  invoke(name: string, args: Record<string, unknown>): Promise<ToolResult>;
+  has(name: string): boolean;
+  /** Editors loaded now, for deciding whether a verb list is Photoshop-only. */
+  loadedEditors(): string[];
+}
+
+const PLACEHOLDER = /\{([a-z_]+)\}/g;
+
+/** Fill {name} placeholders in every string; refuse one left unfilled. */
+function fill(value: unknown, vars: Record<string, string>, missing: Set<string>): unknown {
+  if (typeof value === 'string') {
+    return value.replace(PLACEHOLDER, (whole, key: string) => {
+      if (key in vars) return vars[key];
+      missing.add(key);
+      return whole;
+    });
+  }
+  if (Array.isArray(value)) return value.map((v) => fill(v, vars, missing));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fill(v, vars, missing)]));
+  }
+  return value;
+}
+
+interface Step {
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+function parseSteps(value: unknown, has: (n: string) => boolean): Step[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_STEPS) {
+    throw new VerbError(`steps must be a list of 1 to ${MAX_STEPS} calls.`, 'bad_input');
+  }
+  return value.map((raw, i) => {
+    const n = i + 1;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new VerbError(`step ${n}: expected {tool, args}.`, 'bad_input');
+    }
+    const { tool, args } = raw as { tool?: unknown; args?: unknown };
+    if (typeof tool !== 'string' || !tool) {
+      throw new VerbError(`step ${n}: tool must be a name.`, 'bad_input');
+    }
+    if (REFUSED_STEPS.has(tool)) {
+      throw new VerbError(
+        `step ${n}: ${tool} can't run inside run_steps (it nests, or asks for approval). Call it on its own.`,
+        'bad_input'
+      );
+    }
+    if (!has(tool) && Object.hasOwn(RENAMED_TOOLS, tool)) {
+      throw new VerbError(
+        `step ${n}: ${tool} is now ${RENAMED_TOOLS[tool]}; use that name.`,
+        'bad_input'
+      );
+    }
+    if (!has(tool)) {
+      throw new VerbError(`step ${n}: ${tool} isn't available in this session.`, 'bad_input');
+    }
+    if (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args))) {
+      throw new VerbError(`step ${n}: args must be an object.`, 'bad_input');
+    }
+    return { tool, args: (args as Record<string, unknown> | undefined) ?? {} };
+  });
+}
+
+function firstLine(r: ToolResult): string {
+  const t = r.content?.find((c) => c.type === 'text');
+  const text = t && 'text' in t ? String(t.text) : '';
+  return text.split('\n')[0].slice(0, 300);
+}
+
+/** Old names in the list and the verb that replaces each. */
+function legacyHints(steps: Step[]): { step: number; tool: string; verb: string }[] {
+  const out: { step: number; tool: string; verb: string }[] = [];
+  steps.forEach((s, i) => {
+    const verb = coveringVerb(s.tool);
+    if (verb) out.push({ step: i + 1, tool: s.tool, verb });
+  });
+  return out;
+}
+
+export async function runSteps(
+  deps: StepsDeps,
+  args: Record<string, unknown>
+): Promise<ToolResult> {
+  let raw = args.steps;
+  if (args.vars !== undefined) {
+    if (!args.vars || typeof args.vars !== 'object' || Array.isArray(args.vars)) {
+      throw new VerbError(
+        'vars is an object of name: text, like {"input": "C:/photos/a.jpg"}.',
+        'bad_input'
+      );
+    }
+  }
+  const vars = Object.fromEntries(
+    Object.entries((args.vars as Record<string, unknown>) ?? {}).map(([k, v]) => [k, String(v)])
+  );
+  const missing = new Set<string>();
+  raw = fill(raw, vars, missing);
+  const steps = parseSteps(raw, deps.has);
+  if (missing.size) {
+    throw new VerbError(
+      `Fill these in with vars before running: ${[...missing].join(', ')}.`,
+      'bad_input',
+      { missing: [...missing] }
+    );
+  }
+  const onError = (args.on_error as string | undefined) ?? 'stop';
+  if (!['stop', 'continue', 'rollback'].includes(onError)) {
+    throw new VerbError('on_error is stop, continue or rollback.', 'bad_input');
+  }
+  const hints = legacyHints(steps);
+  const hintText = hints.length
+    ? `\nOld names in this list (they still run): ${hints.map((h) => `step ${h.step} ${h.tool} is now ${h.verb}`).join('; ')}.`
+    : '';
+
+  if (onError === 'rollback') {
+    const photoshopOnly = deps.loadedEditors().every((e) => e === 'photoshop');
+    steps.forEach((s, i) => {
+      const verb = !/^(ps|gimp|pc)_/.test(s.tool);
+      if (verb && ROLLBACK_UNSAFE_VERBS.has(s.tool)) {
+        throw new VerbError(
+          `step ${i + 1}: rollback can't undo ${s.tool}. Use on_error stop or continue, or drop that step.`,
+          'bad_input'
+        );
+      }
+      if (verb && (s.args.document !== undefined || s.args.editor !== undefined)) {
+        throw new VerbError(
+          `step ${i + 1}: rollback steps act on the current document only; leave out document and editor.`,
+          'bad_input'
+        );
+      }
+      if ((verb && !photoshopOnly) || /^(gimp|pc)_/.test(s.tool)) {
+        throw new VerbError(
+          'on_error rollback is Photoshop history rollback: it needs a Photoshop-only session and step list.',
+          'bad_input'
+        );
+      }
+    });
+    if (!deps.has('ps_sequence')) {
+      throw new VerbError(
+        'Rollback needs Photoshop, which isn’t available here.',
+        'not_on_this_host'
+      );
+    }
+    const r = await deps.invoke('ps_sequence', {
+      steps,
+      on_error: 'rollback',
+      ...(args.return !== undefined ? { return: args.return } : {}),
+    });
+    return hints.length
+      ? {
+          ...r,
+          content: [...(r.content ?? []), { type: 'text', text: hintText.trim() }],
+          structuredContent: { ...(r.structuredContent ?? {}), legacy_names: hints },
+        }
+      : r;
+  }
+
+  const results: { step: number; tool: string; ok: boolean; message: string }[] = [];
+  const full: ToolResult['content'] = [];
+  for (const [i, s] of steps.entries()) {
+    let r: ToolResult;
+    try {
+      r = await deps.invoke(s.tool, s.args);
+    } catch (e) {
+      r = {
+        content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }],
+        isError: true,
+      };
+    }
+    results.push({ step: i + 1, tool: s.tool, ok: !r.isError, message: firstLine(r) });
+    if (args.return === 'full') full.push(...(r.content ?? []));
+    // A failed open always stops: the steps after it would otherwise land on whatever document
+    // happens to be active.
+    if (r.isError && (onError === 'stop' || OPENING_STEPS.has(s.tool))) break;
+  }
+  const failed = results.filter((r) => !r.ok).length;
+  const lines = results.map((r) => `${r.ok ? 'ok' : 'FAILED'} ${r.step}. ${r.tool}: ${r.message}`);
+  const stopped = results.length < steps.length;
+  return {
+    content: [
+      {
+        type: 'text',
+        text:
+          `${results.length - failed} of ${steps.length} steps ran${failed ? `, ${failed} failed` : ''}${stopped ? '; stopped at the first failure' : ''}.\n` +
+          lines.join('\n') +
+          hintText,
+      },
+      ...full,
+    ],
+    ...(failed ? { isError: true } : {}),
+    structuredContent: {
+      steps: results,
+      completed: results.length - failed,
+      failed,
+      stopped,
+      ...(hints.length ? { legacy_names: hints } : {}),
+    },
+  };
+}

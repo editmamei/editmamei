@@ -121,6 +121,13 @@ func setClippingPath(name string, flatness float64, hasFlatness bool) string {
 	return fmt.Sprintf(tpl[vault.PathClip], getPathInfo(), jsLit(name), flatExpr)
 }
 
+// readSelectionOutline — the active selection's edge as path anchors (with
+// direction handles), for warp mode=outline. Steps the history back after
+// reading, so the selection and the document's earlier work path survive.
+func readSelectionOutline(tolerance float64) string {
+	return fmt.Sprintf(tpl[vault.PathOutline], jsNum(tolerance), jsNum(tolerance))
+}
+
 // createPathFromPoints — the grounded pen: build a NAMED editable vector path
 // directly from a resolved polyline curve (ps_path create_from_placement, backed
 // by the spatial-grounding resolver). Each point becomes a CORNER PathPointInfo

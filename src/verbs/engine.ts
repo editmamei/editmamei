@@ -1,0 +1,324 @@
+/**
+ * The verb layer: every verb call goes through `VerbEngine.call`, in this order:
+ *   check   the op is one of the verb's, and every field is one that op takes, of the right
+ *           type (check-args.ts);
+ *   resolve the document (editor-tagged id, or the session's recent one, or the editor's active);
+ *   route   to an editor (router.ts) and its binding;
+ *   focus   the document, for editors whose own tools act on the active one;
+ *   run     the binding;
+ *   wrap    the result in one envelope: the editor, the document, and why that editor.
+ */
+import { delegateApprovalTo } from '../core/call-approval.js';
+import type { ToolResult, ToolSpec } from '../core/tool-registry.js';
+import { checkVerbArgs, LAYER_FIELDS, normalizeCall } from './check-args.js';
+import { formatDoc, parseDoc } from './documents.js';
+import { guideHint } from './guide-text.js';
+import { rewriteLegacyNames } from './legacy.js';
+import { parseEditor, Router } from './router.js';
+import {
+  EDITOR_LABEL,
+  VerbError,
+  type BindContext,
+  type Binding,
+  type DocRef,
+  type EditorAdapter,
+  type EditorId,
+  type VerbSpec,
+  scopeOf,
+} from './types.js';
+
+export interface VerbEngineDeps {
+  adapters: readonly EditorAdapter[];
+  invoke(name: string, args: Record<string, unknown>): Promise<ToolResult>;
+  has(name: string): boolean;
+  executeScript?(body: string, timeoutMs?: number): Promise<unknown>;
+  defaultEditor?: () => EditorId | undefined;
+  /** A registered tool's spec, for checking editor_options against the tool they reach. */
+  spec?(name: string): ToolSpec | undefined;
+  /**
+   * A successful changing call whose binding ran direct scripts and no editor tool. Nothing else
+   * records that work (inner tool calls are what telemetry counts), so the host records it.
+   */
+  onScriptWork?(editor: EditorId): void;
+}
+
+/** Fields editor_options may never set: the verb layer owns which document a call reaches. */
+const DOCUMENT_KEYS = new Set(['image', 'document', 'id']);
+
+export class VerbEngine {
+  readonly router: Router;
+  /** The document this session last worked on, for calls that don't name one. */
+  private recent: DocRef | undefined;
+  /** The editor this session last worked in. Closing a document leaves it: the user is still there. */
+  private recentEditor: EditorId | undefined;
+
+  constructor(private readonly deps: VerbEngineDeps) {
+    this.router = new Router(deps.adapters, deps.has, deps.defaultEditor);
+  }
+
+  get recentDocument(): DocRef | undefined {
+    return this.recent;
+  }
+
+  /** Forget a document (after it is closed). */
+  forget(doc: DocRef): void {
+    if (this.recent && this.recent.editor === doc.editor && this.recent.id === doc.id) {
+      this.recent = undefined;
+    }
+  }
+
+  remember(doc: DocRef): void {
+    this.recent = doc;
+    this.recentEditor = doc.editor;
+  }
+
+  context(doc?: DocRef): BindContext {
+    return {
+      doc,
+      invoke: this.deps.invoke,
+      has: this.deps.has,
+      executeScript: this.deps.executeScript,
+    };
+  }
+
+  async call(verb: VerbSpec, args: Record<string, unknown>): Promise<ToolResult> {
+    try {
+      return await this.callUnsafe(verb, args);
+    } catch (e) {
+      if (e instanceof VerbError) return errorResult(teach(verb, args, e));
+      throw e;
+    }
+  }
+
+  private async callUnsafe(verb: VerbSpec, given: Record<string, unknown>): Promise<ToolResult> {
+    const raw = normalizeCall(verb, given);
+    const op = this.opOf(verb, raw);
+    const missing = (verb.input.required ?? []).find(
+      (k) => k !== verb.opField && (raw[k] === undefined || raw[k] === null)
+    );
+    if (missing) throw new VerbError(`Missing required argument: ${missing}`, 'bad_input');
+    const checked = checkVerbArgs(verb, op, raw);
+    const args = verb.prepare ? verb.prepare(op, checked) : checked;
+    const editor = parseEditor(args.editor);
+    let doc = parseDoc(args.document, this.router.loaded());
+    const route = this.router.route(verb, op, {
+      doc,
+      editor,
+      recent: this.recent,
+      recentEditor: this.recentEditor,
+    });
+
+    if (scopeOf(verb, op) === 'document' && !doc) {
+      doc =
+        this.recent && this.recent.editor === route.editor
+          ? this.recent
+          : await this.activeDocument(route.adapter);
+    }
+    const inner: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(args)) if (!LAYER_FIELDS.has(k)) inner[k] = v;
+
+    const options = this.editorOptions(args.editor_options, route.binding, route.editor);
+    const ctx = this.context(doc);
+    const unused = new Set(options ? Object.keys(options) : []);
+    if (options) {
+      const reach = new Set([
+        route.binding.tool,
+        ...(route.binding.needs ?? []),
+        ...(route.binding.alsoTools ?? []),
+      ]);
+      const invoke = ctx.invoke;
+      ctx.invoke = (tool, a) => {
+        if (!reach.has(tool)) return invoke(tool, a);
+        const accepts = this.fieldsOf(tool);
+        const extra: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(options)) {
+          // What the binding sets itself wins: an option never changes a normalized field.
+          if (accepts.has(k) && !(k in a)) {
+            extra[k] = v;
+            unused.delete(k);
+          }
+        }
+        return invoke(tool, { ...a, ...extra });
+      };
+    }
+
+    // Count what a changing call does to the editor's history, so undo can take back whole calls.
+    // Not around close_photo: the document is gone after it, and its record with it.
+    const tracker =
+      doc &&
+      !verb.readOnly &&
+      verb.name !== 'history' &&
+      verb.name !== 'close_photo' &&
+      scopeOf(verb, op) === 'document'
+        ? route.adapter.history
+        : undefined;
+    // Focus, then the history before the call: one round trip where the editor can do both.
+    let mark: unknown;
+    if (doc && tracker?.focusAndBefore) {
+      mark = await tracker.focusAndBefore(doc, this.context(doc));
+    } else {
+      if (doc && route.adapter.focus) await route.adapter.focus(doc, this.context(doc));
+      if (tracker) mark = await tracker.before(doc!, ctx);
+    }
+    // A tool that asks the person first (relight spends Adobe credits) may ask in this verb's
+    // place, when the client called this verb itself.
+    delegateApprovalTo(verb.name, route.binding.tool);
+    // Count what the binding itself runs (not the history reads around it): a changing call made
+    // only of direct scripts reaches no editor tool, so onScriptWork records its work.
+    let invoked = 0;
+    let scripted = 0;
+    const run = ctx.executeScript;
+    const runCtx: BindContext = {
+      ...ctx,
+      invoke: (tool, a) => {
+        invoked += 1;
+        return ctx.invoke(tool, a);
+      },
+      ...(run
+        ? {
+            executeScript: (body: string, timeoutMs?: number) => {
+              scripted += 1;
+              return run(body, timeoutMs);
+            },
+          }
+        : {}),
+    };
+    let result: ToolResult;
+    try {
+      result = await route.binding.run(inner, runCtx);
+    } finally {
+      if (tracker) await tracker.after(doc!, ctx, mark);
+    }
+    if (!result.isError && verb.activity === 'mutate' && scripted > 0 && invoked === 0) {
+      this.deps.onScriptWork?.(route.editor);
+    }
+    if (unused.size) {
+      const list = [...unused];
+      result = {
+        ...result,
+        content: [
+          ...(result.content ?? []),
+          { type: 'text', text: `editor_options not used on this path: ${list.join(', ')}.` },
+        ],
+        structuredContent: { ...(result.structuredContent ?? {}), editor_options_unused: list },
+      };
+    }
+
+    // A binding that opened or created a document reports it in `document`; remember it.
+    const sc = (result.structuredContent ?? {}) as Record<string, unknown>;
+    const produced = typeof sc.document === 'string' ? parseDoc(sc.document, [route.editor]) : doc;
+    if (!result.isError && produced) {
+      if (verb.name === 'close_photo') {
+        this.forget(produced);
+        route.adapter.history?.forget(produced);
+      } else this.remember(produced);
+    }
+    return envelope(result, route.editor, produced, route.why);
+  }
+
+  private fieldsOf(tool: string): Set<string> {
+    return new Set(Object.keys(this.deps.spec?.(tool)?.inputSchema.properties ?? {}));
+  }
+
+  /**
+   * Check editor_options before anything runs: a plain object whose every key some tool this
+   * binding may run accepts. A key no tool takes is refused, never dropped.
+   */
+  private editorOptions(
+    value: unknown,
+    binding: Binding,
+    editor: EditorId
+  ): Record<string, unknown> | undefined {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== 'object' || Array.isArray(value)) {
+      throw new VerbError('editor_options must be an object of field: value.', 'bad_input');
+    }
+    const options = value as Record<string, unknown>;
+    const tools = [binding.tool, ...(binding.needs ?? []), ...(binding.alsoTools ?? [])];
+    const known = new Set(tools.flatMap((t) => [...this.fieldsOf(t)]));
+    const bad = Object.keys(options).filter((k) => DOCUMENT_KEYS.has(k) || !known.has(k));
+    if (bad.length) {
+      throw new VerbError(
+        `${EDITOR_LABEL[editor]}'s tool for this call doesn't take ${bad.join(', ')}.`,
+        'unsupported_field',
+        { editor, fields: bad }
+      );
+    }
+    return Object.keys(options).length ? options : undefined;
+  }
+
+  private opOf(verb: VerbSpec, args: Record<string, unknown>): string {
+    if (!verb.opField) return 'default';
+    const v = args[verb.opField];
+    if (v === undefined) {
+      throw new VerbError(`Missing required argument: ${verb.opField}`, 'bad_input');
+    }
+    if (typeof v !== 'string' || !verb.ops.some((o) => o.name === v)) {
+      throw new VerbError(
+        `${verb.opField} must be one of: ${verb.ops.map((o) => o.name).join(', ')}.`,
+        'bad_input'
+      );
+    }
+    return v;
+  }
+
+  private async activeDocument(adapter: EditorAdapter): Promise<DocRef> {
+    const docs = await adapter.listDocuments(this.context());
+    const active = docs.find((d) => d.active) ?? (docs.length === 1 ? docs[0] : undefined);
+    if (!active) {
+      throw new VerbError(
+        docs.length === 0
+          ? `No document is open in ${EDITOR_LABEL[adapter.editor]}. Open one with open_photo.`
+          : `Several documents are open in ${EDITOR_LABEL[adapter.editor]} and none is active. Say which with document.`,
+        docs.length === 0 ? 'no_document' : 'ambiguous_document'
+      );
+    }
+    return { editor: adapter.editor, id: active.id };
+  }
+}
+
+/** Refusals a guided verb's guide answers: the call's own fields or op. */
+const TEACHABLE = new Set(['bad_input', 'unsupported_field', 'unsupported_op']);
+
+/** A refusal of a call to a guided verb, ending with where to read how to call it. */
+export function teach(verb: VerbSpec, args: Record<string, unknown>, e: VerbError): VerbError {
+  if (!verb.guide || !TEACHABLE.has(e.code)) return e;
+  const op = verb.opField ? args[verb.opField] : undefined;
+  const known = typeof op === 'string' && verb.ops.some((o) => o.name === op);
+  return new VerbError(e.message + guideHint(verb.name, known ? op : undefined), e.code, {
+    ...e.extra,
+    guide: { tool: verb.name, ...(known ? { op } : {}) },
+  });
+}
+
+export function errorResult(e: VerbError): ToolResult {
+  return {
+    content: [{ type: 'text', text: e.message }],
+    isError: true,
+    structuredContent: { code: e.code, message: e.message, ...e.extra },
+  };
+}
+
+/** Add the editor, document and routing reason to a binding's result. */
+export function envelope(
+  result: ToolResult,
+  editor: EditorId,
+  doc: DocRef | undefined,
+  why: string
+): ToolResult {
+  const where = `${EDITOR_LABEL[editor]}${doc ? ` ${formatDoc(doc)}` : ''}`;
+  const head = { type: 'text' as const, text: `[${where}] (${why})` };
+  const content = (result.content ?? []).map((c) =>
+    c.type === 'text' ? { ...c, text: rewriteLegacyNames(c.text) } : c
+  );
+  return {
+    ...result,
+    content: [head, ...content],
+    structuredContent: {
+      ...(result.structuredContent ?? {}),
+      editor,
+      ...(doc ? { document: formatDoc(doc) } : {}),
+      routed_because: why,
+    },
+  };
+}

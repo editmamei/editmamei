@@ -795,7 +795,16 @@ class TestEffectParamBuilders(unittest.TestCase):
 
     def test_build_vignette_params_defaults(self):
         params = lib.build_vignette_params({}, _effect_create_defaults('vignette'))
-        self.assertEqual(params, {'radius': 2.0, 'softness': 1.0, 'gamma': 2.0, 'x': 0.5, 'y': 0.5})
+        self.assertEqual(
+            params,
+            {'radius': 2.0, 'softness': 1.0, 'gamma': 2.0, 'strength': 1.0, 'x': 0.5, 'y': 0.5},
+        )
+
+    def test_build_vignette_params_strength_is_0_to_1(self):
+        defaults = _effect_create_defaults('vignette')
+        self.assertEqual(lib.build_vignette_params({'strength': 0.4}, defaults)['strength'], 0.4)
+        with self.assertRaises(ValueError):
+            lib.build_vignette_params({'strength': 1.5}, defaults)
 
     def test_build_vignette_params_maps_center_x_y_to_x_y(self):
         params = lib.build_vignette_params(
@@ -1859,6 +1868,9 @@ USER_ARGS_BY_TYPE = {
     'noise_reduction': {'strength': 7},
     'gaussian_blur': {'radius': 4.0},
     'clarity': {'radius': 55.0, 'clarity': 35},
+    'invert': {},
+    'black_and_white': {},
+    'photo_filter': {'color': '#336699', 'density': 40.0, 'preserve_luminosity': False},
 }
 
 
@@ -1925,7 +1937,9 @@ class TestUserParams(unittest.TestCase):
 # Known user-facing args per gimp_add_effect effect, each field set to a non-default value --
 # the same round-trip contract USER_ARGS_BY_TYPE pins for gimp_add_adjustment's types above.
 EFFECT_USER_ARGS_BY_TYPE = {
-    'vignette': {'radius': 1.5, 'softness': 0.5, 'gamma': 1.8, 'center_x': 0.4, 'center_y': 0.6},
+    'vignette': {
+        'radius': 1.5, 'softness': 0.5, 'gamma': 1.8, 'strength': 0.6, 'center_x': 0.4, 'center_y': 0.6,
+    },
     'black_white': {
         'red_weight': 0.6, 'green_weight': 1.2, 'blue_weight': 0.2, 'preserve_luminosity': True,
     },
@@ -2760,6 +2774,62 @@ class TestClarity(unittest.TestCase):
         self.assertEqual(lib.type_fields('clarity'), ('radius', 'clarity'))
 
 
+class TestSharedLookOps(unittest.TestCase):
+    """invert, black_and_white and photo_filter: ops whose meaning the reference renderer defines."""
+
+    def test_operations(self):
+        # invert in sRGB-encoded values (not gegl:invert-linear); luminance in linear light.
+        self.assertEqual(lib.ADJUST_OPERATIONS['invert'], 'gegl:invert-gamma')
+        self.assertEqual(lib.ADJUST_OPERATIONS['black_and_white'], 'gimp:desaturate')
+        self.assertEqual(lib.ADJUST_OPERATIONS['photo_filter'], 'gegl:channel-mixer')
+        for type_ in ('invert', 'black_and_white'):
+            self.assertEqual(lib.type_fields(type_), ())
+            self.assertEqual(lib.ADJUST_PARAM_BUILDERS[type_]({}, lib.ADJUST_CREATE_DEFAULTS[type_]), {})
+        with self.assertRaises(ValueError):
+            lib.reject_foreign_fields('invert', {'type': 'invert', 'density': 5})
+
+    def test_photo_filter_defaults_and_validation(self):
+        defaults = lib.ADJUST_CREATE_DEFAULTS['photo_filter']
+        self.assertEqual(
+            lib.build_photo_filter_params({}, defaults),
+            {'color': '#ec8a00', 'density': 25.0, 'preserve-luminosity': True},
+        )
+        self.assertEqual(lib.build_photo_filter_params({'color': 'AABBCC'}, defaults)['color'], '#aabbcc')
+        for bad in ({'color': 'red'}, {'color': '#12345'}, {'density': -1}, {'density': 101}):
+            with self.subTest(args=bad), self.assertRaises(ValueError):
+                lib.build_photo_filter_params(bad, defaults)
+
+    def test_photo_filter_gains_follow_the_reference(self):
+        # 1 - d + d * tint, in linear light: a white tint changes nothing, black at 100% blocks all.
+        self.assertEqual(lib.photo_filter_gains('#ffffff', 40, False), [1.0, 1.0, 1.0])
+        self.assertEqual(lib.photo_filter_gains('#000000', 100, False), [0.0, 0.0, 0.0])
+        self.assertEqual(lib.photo_filter_gains('#ec8a00', 0, True), [1.0, 1.0, 1.0])
+        raw = lib.photo_filter_gains('#ec8a00', 40, False)
+        self.assertAlmostEqual(raw[0], 0.6 + 0.4 * lib.srgb_to_linear(0xec))
+        self.assertAlmostEqual(raw[2], 0.6)
+        # Luminosity kept: the gains' Rec. 709 luminance is 1, so a neutral pixel keeps its brightness.
+        kept = lib.photo_filter_gains('#ec8a00', 40, True)
+        self.assertAlmostEqual(0.2126 * kept[0] + 0.7152 * kept[1] + 0.0722 * kept[2], 1.0)
+
+    def test_photo_filter_gains_stay_within_the_mixer_range(self):
+        # A dense, saturated red with luminosity kept would need a gain near 4.7.
+        gains = lib.photo_filter_gains('#ff0000', 100, True)
+        self.assertAlmostEqual(max(gains), 2.0)
+        self.assertEqual(gains[1], 0.0)
+
+    def test_srgb_to_linear(self):
+        self.assertEqual(lib.srgb_to_linear(0), 0.0)
+        self.assertAlmostEqual(lib.srgb_to_linear(255), 1.0)
+        self.assertAlmostEqual(lib.srgb_to_linear(128), 0.2158605, places=6)
+
+    def test_a_re_edit_keeps_the_fields_it_does_not_name(self):
+        existing = {'color': '#112233', 'density': 60.0, 'preserve-luminosity': False, 'mask': None}
+        self.assertEqual(
+            lib.build_photo_filter_params({'density': 10}, existing),
+            {'color': '#112233', 'density': 10.0, 'preserve-luminosity': False},
+        )
+
+
 class TestUniqueName(unittest.TestCase):
     def test_returns_base_when_free(self):
         self.assertEqual(lib.unique_name({'Other'}, 'Layer'), 'Layer')
@@ -2823,6 +2893,9 @@ class TestLayerSetFields(unittest.TestCase):
             lib.BLEND_SPACES,
             {'auto': 'AUTO', 'linear': 'RGB_LINEAR', 'perceptual': 'RGB_PERCEPTUAL'},
         )
+
+    def test_new_layers_blend_like_photoshop(self):
+        self.assertEqual(lib.NEW_LAYER_BLEND_SPACE, 'perceptual')
 
     def test_blend_space_alone_is_enough(self):
         self.assertEqual(lib.layer_set_fields({'blend_space': 'perceptual'}), [('blend_space', 'perceptual')])
@@ -3113,8 +3186,14 @@ class TestResolveFont(unittest.TestCase):
 
 
 class TestDefaultFontAndList(unittest.TestCase):
-    def test_default_prefers_the_generic_sans(self):
-        self.assertEqual(lib.pick_default_font(FONT_NAMES), 'Sans-serif')
+    def test_default_prefers_a_real_regular_sans(self):
+        self.assertEqual(lib.pick_default_font(FONT_NAMES), 'Arial Regular')
+        self.assertEqual(
+            lib.pick_default_font(['Sans-serif', 'Segoe UI', 'Segoe UI Bold', 'Arial']), 'Segoe UI'
+        )
+        self.assertEqual(lib.pick_default_font(['Sans-serif', 'Serif']), 'Sans-serif')
+        # A family with no regular face is passed over.
+        self.assertEqual(lib.pick_default_font(['Arial Bold', 'DejaVu Sans']), 'DejaVu Sans')
 
     def test_default_falls_back_to_the_first_sorted_name(self):
         self.assertEqual(lib.pick_default_font(['Zed', 'alpha', 'Beta']), 'alpha')

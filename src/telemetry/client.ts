@@ -39,6 +39,7 @@ import {
   osMajor,
   boundMajor,
   type ClientToken,
+  type TelemetryEditor,
 } from './activity.js';
 import type { FeatureName } from './feature-details.js';
 import {
@@ -106,6 +107,8 @@ export interface RecordedCall {
   /** A step run by another tool (Kernel.isNestedCall). Its result goes to that tool rather than
    *  the AI client, so it stays out of the session's result_bytes. Never sent. */
   nested?: boolean;
+  /** The editor a verb call was routed to — see UsageEvent.editor. */
+  editor?: TelemetryEditor;
 }
 
 export interface RecordedDiagnostic {

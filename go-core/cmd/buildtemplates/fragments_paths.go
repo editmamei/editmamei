@@ -341,5 +341,74 @@ func init() {
       path_info: getPathInfo()
     };
   `,
+
+		// readSelectionOutline — the selection's edge as path anchors, for warp
+		// mode=outline. makeWorkPath turns the selection into a work path; the
+		// anchors (with their direction handles) are read through the DOM, then the
+		// history is stepped back (in finally, so a failed read does it too), which
+		// restores the selection and leaves the earlier work path untouched. Slots: 1=tolerance(call), 2=tolerance(result).
+		vault.PathOutline: `
+    if (app.documents.length === 0) {
+      throw new Error('No document is open in Photoshop');
+    }
+    var doc = app.activeDocument;
+
+    var __selRef = new ActionReference();
+    __selRef.putProperty(app.charIDToTypeID('Prpr'), app.charIDToTypeID('fsel'));
+    __selRef.putEnumerated(app.charIDToTypeID('Dcmn'), app.charIDToTypeID('Ordn'), app.charIDToTypeID('Trgt'));
+    if (!app.executeActionGet(__selRef).hasKey(app.charIDToTypeID('fsel'))) {
+      throw new Error('No active selection. Select the area the layer should fill first (a marquee, a lasso, or select mode=object).');
+    }
+
+    var __before = doc.activeHistoryState;
+    var __made = false;
+    var __done = false;
+    var __units = app.preferences.rulerUnits;
+    app.preferences.rulerUnits = Units.PIXELS;
+    var __out;
+    try {
+      var __sb = doc.selection.bounds;
+      var __lb = doc.activeLayer.bounds;
+      __made = true;
+      doc.selection.makeWorkPath(%s);
+      var __wp = null;
+      for (var __wi = 0; __wi < doc.pathItems.length; __wi++) {
+        if (doc.pathItems[__wi].kind == PathKind.WORKPATH) { __wp = doc.pathItems[__wi]; break; }
+      }
+      if (!__wp) {
+        throw new Error('Photoshop made no work path from the selection.');
+      }
+      var __subs = [];
+      for (var __si = 0; __si < __wp.subPathItems.length; __si++) {
+        var __sp = __wp.subPathItems[__si];
+        var __pts = [];
+        for (var __pi = 0; __pi < __sp.pathPoints.length; __pi++) {
+          var __pp = __sp.pathPoints[__pi];
+          __pts.push([__pp.anchor[0], __pp.anchor[1], __pp.leftDirection[0], __pp.leftDirection[1], __pp.rightDirection[0], __pp.rightDirection[1]]);
+        }
+        __subs.push({ closed: __sp.closed, points: __pts });
+      }
+      __out = {
+        subpaths: __subs,
+        selection_bounds: { left: __sb[0].as('px'), top: __sb[1].as('px'), right: __sb[2].as('px'), bottom: __sb[3].as('px') },
+        layer_bounds: { left: __lb[0].as('px'), top: __lb[1].as('px'), right: __lb[2].as('px'), bottom: __lb[3].as('px') },
+        resolution: doc.resolution,
+        tolerance: %s
+      };
+      __done = true;
+    } finally {
+      app.preferences.rulerUnits = __units;
+      if (__made) {
+        try {
+          doc.activeHistoryState = __before;
+        } catch (__re) {
+          // On a failed read the first error is the one to report; after a good read the lost
+          // selection is.
+          if (__done) throw new Error('Read the outline, but could not step the history back: the selection is gone. Undo once in Photoshop to get it back.');
+        }
+      }
+    }
+    return __out;
+  `,
 	})
 }

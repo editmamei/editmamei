@@ -18,8 +18,9 @@ pub struct Filtered {
 
 /// The same set and shape as `CHAT_DENIED` / `DENIED_SHAPE` in `src/lib/chat/tools.ts`: the engine's automation
 /// group (`src/core/tool-groups.ts`) plus a few GIMP names the group does not list.
-const DENIED_NAMES: [&str; 18] = [
+const DENIED_NAMES: [&str; 32] = [
     "ps_execute_script",
+    "execute_script",
     "ps_play_action",
     "ps_list_actions",
     "ps_batch",
@@ -37,13 +38,29 @@ const DENIED_NAMES: [&str; 18] = [
     "gimp_execute_script",
     "gimp_run_script",
     "gimp_play_action",
+    // The engine's verb surface: its runners, and the raw escape hatches (all but `list_folder`, the chat's own folder listing).
+    "run_steps",
+    "actions",
+    "batch",
+    "pc_run_steps",
+    "pc_list_commands",
+    "ps_report_problem",
+    "report_problem",
+    // Verbs whose family the engine groups as automation (src/core/tool-groups.ts, verbGroups: recipes).
+    "apply_look",
+    "my_looks",
+    "make",
+    "crop_for_platform",
+    "product_shot",
+    "check_listing",
 ];
-const DENIED_PARTS: [&str; 5] = [
+const DENIED_PARTS: [&str; 6] = [
     "execute_script",
     "run_script",
     "play_action",
     "batch",
     "sequence",
+    "run_steps",
 ];
 
 pub fn is_denied_tool(name: &str) -> bool {
@@ -51,7 +68,7 @@ pub fn is_denied_tool(name: &str) -> bool {
     if DENIED_NAMES.contains(&n.as_str()) {
         return true;
     }
-    ["ps_", "gimp_"]
+    ["ps_", "gimp_", "pc_"]
         .iter()
         .find_map(|p| n.strip_prefix(p))
         .is_some_and(|rest| DENIED_PARTS.iter().any(|d| rest.contains(d)))
@@ -203,6 +220,17 @@ mod tests {
             "gimp_play_action",
             "ps_run_batch_now",
             "gimp_sequence_x",
+            "run_steps",
+            "actions",
+            "batch",
+            "Run_Steps",
+            "pc_run_steps",
+            "pc_list_commands",
+            "ps_report_problem",
+            "report_problem",
+            "execute_script",
+            "apply_look",
+            "make",
         ] {
             assert!(is_denied_tool(n), "{n}");
         }
@@ -211,8 +239,11 @@ mod tests {
             "ps_get_preview",
             "ps_document",
             "gimp_inspect",
-            "batch",
-            "execute_script",
+            "open_photo",
+            "export_photo",
+            "preview",
+            "status",
+            "list_folder",
         ] {
             assert!(!is_denied_tool(n), "{n}");
         }

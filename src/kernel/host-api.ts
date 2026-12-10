@@ -27,8 +27,14 @@ import type { PanelDefinition } from '../core/panels.js';
  * already-configured ONNX runtime + CE-model dir instead of resolving their own
  * from the relocated bundle (which can't `require.resolve('onnxruntime-web')` and
  * ships no weights).
+ *
+ * ABI 3 (Engine 2): added `HostApi.registerOps` — a module supplies ops for verbs the engine
+ * defines (src/verbs/providers.ts) instead of tools of its own. A module that relies on it
+ * declares `abi: 3`; an ABI 2 module still loads and keeps registering tools. At the 2.0 cut
+ * `HOST_MIN_ABI` goes to 3, so a module built for the old surface is refused with an "update
+ * Editmamei Pro" message rather than loading tools the verb surface no longer shows.
  */
-export const KERNEL_ABI = 2;
+export const KERNEL_ABI = 3;
 
 /**
  * The OLDEST module ABI this host will run. A downloaded module whose
@@ -60,6 +66,9 @@ export const HOST_MIN_ABI = 1;
  * Pro-only weights ship in its bundle; the shared CE weights (Ultraface, D-FINE)
  * live in `ceModelsDir`.
  */
+import type { OpProvider } from '../verbs/providers.js';
+export type { OpImpl, OpProvider } from '../verbs/providers.js';
+
 export interface HostDetection {
   /** Create (and host-cache) an inference session for an absolute model path. */
   loadModel(absPath: string): Promise<ort.InferenceSession>;
@@ -232,6 +241,14 @@ export interface HostApi {
    * leaves out the panel and any tool that needs one.
    */
   registerPanels?(panels: PanelDefinition[]): void;
+
+  /**
+   * Supply ops for verbs the engine defines (ABI 3, src/verbs/providers.ts): ops for one editor
+   * on an engine verb, or a host-only verb's ops. The engine owns each verb's name, family and
+   * (for every engine verb) schema. A batch with any provider the engine refuses is refused
+   * whole, logged, and returns false. Call it from `register()`; a later call still applies.
+   */
+  registerOps?(providers: OpProvider[]): boolean;
 }
 
 /** A module's self-description. */

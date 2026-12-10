@@ -21,12 +21,12 @@ The [pro-features page](pro-features.md) explains what each edition includes.
 | **Type** | Community | `text` |
 | **Perception** | Community | `detect` · `read_scene` · `select_by_reference` |
 | **AI selection** | Community | `select_subject` · `select_sky` · `replace_sky` |
-| **Automation** | Community | `sequence` |
+| **Automation** | Community | `sequence` · `list_actions` · `play_action` |
 | **AI selection** | Pro | `select_subject_instance` · `select_object` |
 | **Layers (warp)** | Pro | `warp_layer` |
 | **Perception** | Pro | `edit_object` · `add_text_to_object` · `resolve_placement` |
 | **Face mesh** | Pro | `detect_landmarks` · `select_face_feature` |
-| **Automation** | Pro | `list_actions` · `play_action` · `execute_script` · `batch` |
+| **Automation** | Pro | `execute_script` · `batch` |
 | **Mindsets** | Pro | `plan_edit` · `edit_photo_set` · `my_mindset` |
 
 ## GIMP

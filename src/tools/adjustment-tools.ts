@@ -560,7 +560,7 @@ const addAdjustmentLayerSchema: JsonSchemaObject = {
     cl_lut_name: {
       type: 'string',
       description:
-        'For type=color_lookup. The LUT file name as Photoshop sees it. Common built-in 3DLUT presets: "3Strip.look", "Bleach Bypass.look", "Candlelight.CUBE", "Crisp_Warm.look", "Crisp_Winter.look", "DropBlues.3DL", "EdgyAmber.3DL", "FoggyNight.3DL", "FuturisticBleak.3DL", "Horror Blue.3DL", "LateSunset.3DL", "Moonlight.3DL", "NightFromDay.CUBE", "Soft_Warming.look", "TealMagentaGold.look", "TealOrangePlusContrast.3DL". For custom files, pass the absolute path.',
+        'For type=color_lookup. A .cube or .3dl LUT: the file name as Photoshop lists it, or an absolute path. Built-in examples: "Candlelight.CUBE", "NightFromDay.CUBE", "Kodak 5218 Kodak 2383 (by Adobe).cube", "DropBlues.3DL", "EdgyAmber.3DL", "FoggyNight.3DL", "HorrorBlue.3DL", "LateSunset.3DL", "Moonlight.3DL", "TealOrangePlusContrast.3DL". .look files are refused: Photoshop loads those only through its own panel.',
     },
     cl_lut_type: {
       type: 'string',

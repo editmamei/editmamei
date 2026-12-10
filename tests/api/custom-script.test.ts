@@ -5,7 +5,7 @@ import {
   stripLeadingCommentsAndWhitespace,
 } from '@editmamei/api/custom-script.ts';
 
-// wrapCustomScript is the escape-hatch (ps_execute_script) transform —
+// wrapCustomScript is the escape-hatch (execute_script) transform —
 // relocated out of ExtendScriptSnippets in Go sidecar Phase 3 because it
 // transforms USER code and carries no snippet IP. These cases moved verbatim
 // from tests/unit/extendscript.test.ts.

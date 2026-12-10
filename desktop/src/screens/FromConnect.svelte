@@ -2,6 +2,7 @@
   import { errorText } from '../lib/errors';
   import { onMount, untrack } from 'svelte';
   import { engine } from '../lib/engine.svelte';
+  import { openTool } from '../lib/tool-names';
   import {
     connectDownload,
     expiryLabel,
@@ -64,7 +65,7 @@
       const path = await connectDownload(d.url);
       await engine.ready();
       const editor = engine.editor;
-      const out = await engine.callTool(editor === 'GIMP' ? 'gimp_open_document' : 'ps_open_document', { file_path: path });
+      const out = await engine.callTool(openTool((n) => engine.hasTool(n), editor), { file_path: path });
       if (out.isError) throw new Error(out.text || `${editor} could not open the photo. Make sure it is open, then try again.`);
       notice = `Opened ${d.name} in ${editor}. It is saved at ${path}.`;
     } catch (e) {

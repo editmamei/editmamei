@@ -1,0 +1,277 @@
+/**
+ * Engine 2: one verb surface over many editors.
+ *
+ * A verb is one tool the AI sees (`add_adjustment`, `layer_mask`), the same in every editor. Its
+ * ops are the discriminator values (`type: curves`, `op: create`). Each editor adapter binds the
+ * ops it can run to that editor's own machinery; the verb layer validates the call, works out
+ * which document and editor it is for, checks the op's tier, runs the binding and wraps the
+ * result in one envelope.
+ *
+ * Everything a verb needs is declared here once: its schema, its family, its ops and their
+ * consistency class, and the old per-editor tool names it replaces. Tiers, groups, activity
+ * classes, the catalog `status` returns and the legacy-name map are all generated from it.
+ */
+import type { ObjectSchema, ToolResult } from '../core/tool-registry.js';
+import type { Tier } from '../core/tool-tiers.js';
+
+/** The editors the engine can drive. */
+export type EditorId = 'photoshop' | 'gimp' | 'photocraft';
+
+export const EDITORS: readonly EditorId[] = ['photoshop', 'gimp', 'photocraft'];
+
+/** The prefix an editor's document ids carry (`ps:1234`), and its legacy tool prefix. */
+export const EDITOR_PREFIX: Record<EditorId, string> = {
+  photoshop: 'ps',
+  gimp: 'gimp',
+  photocraft: 'pc',
+};
+
+export const EDITOR_LABEL: Record<EditorId, string> = {
+  photoshop: 'Photoshop',
+  gimp: 'GIMP',
+  photocraft: 'PhotoCraft',
+};
+
+/** A document in one editor. `id` is that editor's own id, kept as a string. */
+export interface DocRef {
+  editor: EditorId;
+  id: string;
+}
+
+/**
+ * How closely an op's result must match across editors (plan section 8).
+ * - exact: same pixels within rounding (curves, levels, invert).
+ * - calibrated: same visible result after a per-editor calibration table (brightness, exposure).
+ * - intent: the same kind of change, judged by eye (color temperature, clarity).
+ * - mindset: whole-edit consistency of approach and intensity.
+ */
+export type ConsistencyClass = 'exact' | 'calibrated' | 'intent' | 'mindset' | 'n/a';
+
+/** The verb families: how the surface is grouped for discovery (plan section 4). */
+export type FamilyId =
+  | 'core'
+  | 'document'
+  | 'look'
+  | 'adjust'
+  | 'layers'
+  | 'selection'
+  | 'retouch'
+  | 'text'
+  | 'scene'
+  | 'mindsets'
+  | 'recipes'
+  | 'automation'
+  | 'hosting';
+
+export interface FamilyInfo {
+  id: FamilyId;
+  title: string;
+  purpose: string;
+}
+
+/** What a binding gets besides the verb's own arguments. */
+export interface BindContext {
+  /** The target document, when the verb takes one and it was resolved. */
+  doc?: DocRef;
+  /** Run any registered tool (the kernel's invokeTool broker). */
+  invoke(name: string, args: Record<string, unknown>): Promise<ToolResult>;
+  /** Whether a tool is registered right now. */
+  has(name: string): boolean;
+  /** Run an ExtendScript body in Photoshop through the host wrapper (Photoshop adapter only). */
+  executeScript?(body: string, timeoutMs?: number): Promise<unknown>;
+}
+
+/**
+ * One op, run in one editor. `run` returns the editor's result; the verb layer adds the envelope.
+ * Throw a `VerbError` to refuse with one of the shared codes.
+ */
+export interface Binding {
+  /**
+   * The legacy tool this binding mostly runs, used for the tier check and the catalog. For an op a
+   * module provides (providers.ts), `provider:<module id>`: no tool of that name is registered.
+   */
+  tool: string;
+  /** Supplied by a module's op provider: offered while that module is loaded, whatever `tool`. */
+  provided?: boolean;
+  /** Extra tools it needs, all of which must be registered for the op to be offered. */
+  needs?: string[];
+  /** Other tools it may run with the caller's editor_options (Photoshop export: ps_save_psd). */
+  alsoTools?: string[];
+  /** Fields of the verb's schema this editor ignores or can't honour, named in the catalog. */
+  unsupportedFields?: string[];
+  run(args: Record<string, unknown>, ctx: BindContext): Promise<ToolResult>;
+}
+
+export interface OpSpec {
+  /** The discriminator value, or 'default' for a verb with no discriminator. */
+  name: string;
+  consistency: ConsistencyClass;
+  /**
+   * One line: what this op does and the fields it takes, by name. It becomes this op's line in
+   * the verb's description (define.ts), so it never carries an example: `example` does.
+   */
+  summary?: string;
+  /**
+   * The verb's fields this op takes besides the verb's `common` ones. When any op of a verb lists
+   * its fields, a call that passes a field its op doesn't take is refused, naming the ops that do.
+   */
+  fields?: readonly string[];
+  /** Fields this op can't run without (beyond the op field itself). */
+  requires?: readonly string[];
+  /**
+   * Never picked for a call that leaves out the op: it overlaps narrower ops (free covers scale,
+   * rotate and move), so it runs only when named.
+   */
+  namedOnly?: boolean;
+  /**
+   * A valid call to this op (without `document`). The lint checks it against the schema, the
+   * contract test runs it through every editor's binding, and the first one is shown to the AI.
+   */
+  example?: Record<string, unknown>;
+  /** This op's scope, when it differs from the verb's (actions: list needs no document). */
+  scope?: VerbSpec['scope'];
+  /** Runs an editor's own tool with that tool's fields: no shared meaning across editors. */
+  native?: boolean;
+  /**
+   * A Pro op: declared here, so the schema is the engine's, but its code comes from a module's op
+   * provider. Left out of tools/list while no provider supplies it; a call to it is then refused
+   * with `needs_pro`.
+   */
+  tier?: 'pro';
+}
+
+export interface VerbSpec {
+  name: string;
+  family: FamilyId;
+  title: string;
+  description: string;
+  /** The discriminator field (`op`, `type`, `mode`), when the verb has several ops. */
+  opField?: string;
+  /** The op a call that names none and gives no field runs (inspect: the document). */
+  defaultOp?: string;
+  ops: OpSpec[];
+  /** Fields every op of this verb takes (`layer`, `name`), when its ops list their own. */
+  common?: readonly string[];
+  /**
+   * The field that names something this verb made earlier, to re-tune it in place. When a call
+   * gives it, the op's `requires` don't apply: the fields left out keep their values.
+   */
+  editField?: string;
+  /**
+   * Rewrites a checked call before any editor sees it, the same for every editor: a curves preset
+   * becomes the points it stands for. Throws a VerbError to refuse.
+   */
+  prepare?(op: string, args: Record<string, unknown>): Record<string, unknown>;
+  /**
+   * The verb's own fields. The verb layer adds `document` (when `scope` is 'document') and
+   * `editor` (when the verb can create or open something, or the AI may want to choose).
+   */
+  input: ObjectSchema;
+  /** 'document': acts on one open document. 'none': takes none. 'opens': makes a new one. */
+  scope: 'document' | 'none' | 'opens';
+  readOnly?: boolean;
+  destructive?: boolean;
+  /** Activity class for telemetry and the session summary. */
+  activity: 'read' | 'mutate' | 'kept_work' | 'meta';
+  /** The per-editor tools this verb replaces: the legacy-name map is built from these. */
+  replaces: string[];
+  /**
+   * Editor-native ops: the values of a replaced tool's own discriminator that the verb doesn't
+   * normalize, offered as ops that run that tool with its own fields (native.ts).
+   */
+  native?: NativeSource[];
+  /**
+   * The verb's guide (decision 97). A verb with one is served lean: its description says when to
+   * pick it, and each field shows one short line; `tool_guide` gives the rest.
+   */
+  guide?: VerbGuide;
+}
+
+/** What `tool_guide` adds to a verb beyond its own spec (guide.ts). */
+export interface VerbGuide {
+  /** Notes on the whole verb: how its ops relate, editor differences, common mistakes. */
+  notes?: readonly string[];
+  /** Per op: notes, and a sample result recorded from a live run. */
+  ops?: Readonly<Record<string, { notes?: readonly string[]; result?: Record<string, unknown> }>>;
+  /** A field's short line for the schema, where its first sentence won't do. */
+  short?: Readonly<Record<string, string>>;
+}
+
+/** Where a verb's editor-native ops come from. */
+export interface NativeSource {
+  editor: EditorId;
+  tool: string;
+  /** The tool's own discriminator. Absent for a whole tool mapped to the single op `op`. */
+  field?: string;
+  /** The op name for a whole tool (no field). */
+  op?: string;
+  /** Put before each value to make the op name (ps_group's delete becomes group_delete). */
+  prefix?: string;
+  /** Values the verb already covers under its own ops. */
+  exclude?: string[];
+  /** camelCase values become snake_case op names (PhotoCraft's channelMixer: channel_mixer). */
+  snake?: boolean;
+}
+
+/** The scope one op of a verb runs with. */
+export function scopeOf(verb: VerbSpec, op: string): VerbSpec['scope'] {
+  return verb.ops.find((o) => o.name === op)?.scope ?? verb.scope;
+}
+
+/** An adapter: the ops one editor can run, keyed by verb then op. */
+export type AdapterBindings = Partial<Record<string, Partial<Record<string, Binding>>>>;
+
+export interface EditorAdapter {
+  editor: EditorId;
+  /** The ping tool whose registration says this editor's surface is loaded. */
+  presenceTool: string;
+  bindings: AdapterBindings;
+  /** List the editor's open documents (id, name, active). */
+  listDocuments(ctx: BindContext): Promise<{ id: string; name: string; active: boolean }[]>;
+  /** Make `doc` the one the editor's own tools act on, when they act on the active document. */
+  focus?(doc: DocRef, ctx: BindContext): Promise<void>;
+  /** Counts the editor's history in verb calls, so `history op=undo` undoes whole calls. */
+  history?: HistoryTracker;
+}
+
+/**
+ * Notes what each changing verb call did to an editor's own history. The engine calls `before`
+ * and `after` around every changing call on a document. Neither may fail the call: a tracker that
+ * can't read the history forgets that document's record, and undo then says so.
+ */
+export interface HistoryTracker {
+  before(doc: DocRef, ctx: BindContext): Promise<unknown>;
+  /**
+   * The adapter's focus and `before` in one round trip, where the editor can do both at once. The
+   * engine then skips `focus`. Fails only as focus does (the document isn't open).
+   */
+  focusAndBefore?(doc: DocRef, ctx: BindContext): Promise<unknown>;
+  after(doc: DocRef, ctx: BindContext, mark: unknown): Promise<void>;
+  forget(doc: DocRef): void;
+}
+
+/** The shared error codes (Connect's public set, plus the engine's own). */
+export type VerbErrorCode =
+  | 'bad_input'
+  | 'needs_pro'
+  | 'not_on_this_host'
+  | 'editor_unavailable'
+  | 'unsupported_op'
+  | 'unsupported_field'
+  | 'no_document'
+  | 'ambiguous_document'
+  | 'edit_failed'
+  | 'renamed';
+
+export class VerbError extends Error {
+  constructor(
+    message: string,
+    readonly code: VerbErrorCode,
+    readonly extra: Record<string, unknown> = {}
+  ) {
+    super(message);
+    this.name = 'VerbError';
+  }
+}
+
+export type { Tier };

@@ -186,6 +186,17 @@ describe('config set', () => {
     expect(() => runConfig(['set', 'editor', 'nonsense'], io())).toThrow();
   });
 
+  it('sets and clears default_editor, separate from the editor pin', () => {
+    runConfig(['set', 'default_editor', 'GIMP'], io());
+    expect(loadSettings({ dir }).settings.default_editor).toBe('gimp');
+    expect(loadSettings({ dir }).settings.editor).toBe('auto');
+    runConfig(['set', 'default_editor', 'photocraft'], io());
+    expect(loadSettings({ dir }).settings.default_editor).toBe('photocraft');
+    runConfig(['set', 'default_editor', 'auto'], io());
+    expect(loadSettings({ dir }).settings.default_editor).toBeUndefined();
+    expect(() => runConfig(['set', 'default_editor', 'lightroom'], io())).toThrow();
+  });
+
   it('rejects a non-boolean value for a boolean key', () => {
     expect(() => runConfig(['set', 'telemetry.usage', 'maybe'], io())).toThrow();
     expect(err.join('')).toContain('Invalid value');

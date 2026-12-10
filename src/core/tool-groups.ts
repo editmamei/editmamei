@@ -30,6 +30,9 @@
  * § "Tool consolidation — the altitude rule".
  */
 
+import { VERB_FAMILIES } from '../verbs/verb-names.js';
+import type { FamilyId } from '../verbs/types.js';
+
 export type ToolGroup =
   | 'core'
   | 'inspect'
@@ -167,7 +170,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   // live "what exists" map over this taxonomy (read-only)
   ps_list_capabilities: 'core',
   // anonymized diagnostic-bundle writer for bug reports (meta tool)
-  ps_report_problem: 'core',
+  report_problem: 'core',
   // what is inside one folder (editor-neutral, read-only)
   list_folder: 'core',
 
@@ -300,7 +303,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   ps_sequence: 'automation',
   ps_list_actions: 'automation',
   ps_play_action: 'automation',
-  ps_execute_script: 'automation',
+  execute_script: 'automation',
   ps_batch: 'automation',
 
   // gimp_* — reuses the SAME capability groups as their ps_* counterparts,
@@ -346,6 +349,16 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   gimp_batch: 'automation',
   gimp_develop_raw: 'filter',
   gimp_mark_up: 'verify',
+  pc_ping: 'core',
+  pc_open_document: 'document',
+  pc_inspect: 'inspect',
+  pc_select: 'select_ai',
+  pc_add_adjustment_layer: 'adjust',
+  pc_get_preview: 'verify',
+  pc_run_steps: 'automation',
+  pc_list_commands: 'core',
+  pc_export: 'document',
+  pc_close_document: 'document',
 
   // mindsets (registered by a downloaded module)
   ps_plan_edit: 'mindsets',
@@ -354,7 +367,28 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   gimp_plan_edit: 'mindsets',
   gimp_edit_photo_set: 'mindsets',
   gimp_my_mindset: 'mindsets',
+  // Engine 2 verbs: each verb's family mapped onto the nearest group, generated from the catalog.
+  ...verbGroups(),
 };
+
+function verbGroups(): Record<string, ToolGroup> {
+  const familyToGroup: Record<FamilyId, ToolGroup> = {
+    core: 'core',
+    document: 'document',
+    look: 'verify',
+    adjust: 'adjust',
+    layers: 'layers',
+    selection: 'select',
+    retouch: 'retouch',
+    text: 'type',
+    scene: 'perception',
+    mindsets: 'mindsets',
+    recipes: 'automation',
+    automation: 'automation',
+    hosting: 'core',
+  };
+  return Object.fromEntries(VERB_FAMILIES.map(([name, family]) => [name, familyToGroup[family]]));
+}
 
 /**
  * Throws if the name is not grouped. Used at server boot (alongside `tierOf`)

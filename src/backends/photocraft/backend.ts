@@ -1,0 +1,471 @@
+/**
+ * PhotoCraft as an editor behind Editmamei, reached through PhotoCraft's OWN MCP server.
+ *
+ * Editmamei is the MCP server the AI talks to; this backend is an MCP *client* one level
+ * down, speaking to `photocraft-cli mcp` over stdio. Two ways in:
+ *
+ *  - bridge:   `photocraft-cli mcp --bridge 127.0.0.1:<port> --control-token-file <file>`,
+ *              driving the PhotoCraft window the person has open (`photocraft --control <port>`).
+ *  - headless: `photocraft-cli mcp --headless` with explicit read/write roots, no window.
+ *
+ * PhotoCraft exposes ~900 engine commands behind one generic `command_run`. The verbs in
+ * `tools/photocraft-tools.ts` map onto a small, pinned set of those ids; `connect()` checks
+ * every one of them against the live `command_list` and the verbs refuse with a clear message
+ * on a mismatch instead of sending a guess.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { Logger } from '../../utils/logger.js';
+
+const logger = new Logger('PhotoCraft');
+
+export class PhotoCraftError extends Error {
+  constructor(
+    message: string,
+    readonly code:
+      | 'not_configured'
+      | 'not_connected'
+      | 'contract'
+      | 'dialog_open'
+      | 'command_failed'
+      | 'bad_input' = 'command_failed'
+  ) {
+    super(message);
+    this.name = 'PhotoCraftError';
+  }
+}
+
+export type PhotoCraftMode = 'bridge' | 'headless';
+
+export interface PhotoCraftConfig {
+  cli: string;
+  mode: PhotoCraftMode;
+  /** Bridge: the app's control port. */
+  port?: number;
+  /** Bridge: the token file the app was started with. */
+  tokenFile?: string;
+  /**
+   * Where this engine writes files PhotoCraft must open (AI masks) and where exports go.
+   * PhotoCraft must also be allowed to READ it (one of its read roots).
+   */
+  writeRoot: string;
+  /** Headless: the read roots granted to the engine session. */
+  readRoots: string[];
+}
+
+/**
+ * The PhotoCraft command ids the verbs depend on, pinned. `connect()` reads `command_list` and
+ * records which of these are missing; a verb that needs a missing id refuses.
+ */
+export const ADJUSTMENT_KINDS = [
+  'brightnessContrast',
+  'levels',
+  'curves',
+  'exposure',
+  'vibrance',
+  'hueSaturation',
+  'colorBalance',
+  'blackWhite',
+  'photoFilter',
+  'channelMixer',
+  'gradientMap',
+  'selectiveColor',
+  'colorLookup',
+  'invert',
+  'posterize',
+  'threshold',
+] as const;
+export type AdjustmentKind = (typeof ADJUSTMENT_KINDS)[number];
+
+export const PINNED_COMMANDS = [
+  'history.newSnapshot',
+  'history.selectSnapshot',
+  'select.loadSelection',
+  'select.modify.feather',
+  'select.inverse',
+  'select.deselect',
+  'select.all',
+  'select.sky',
+  'select.subject',
+  'file.close',
+  ...ADJUSTMENT_KINDS.map((k) => `layer.newAdjustmentLayer.${k}`),
+] as const;
+
+/** Read the configuration from the environment. Null when PhotoCraft is not switched on. */
+export function photoCraftConfigFromEnv(
+  env: typeof process.env = process.env
+): PhotoCraftConfig | null {
+  const modeRaw = (env.EDITMAMEI_PHOTOCRAFT ?? '').trim().toLowerCase();
+  if (!modeRaw || modeRaw === '0' || modeRaw === 'off' || modeRaw === 'false') return null;
+  const mode: PhotoCraftMode = modeRaw === 'headless' ? 'headless' : 'bridge';
+  const cli = env.EDITMAMEI_PHOTOCRAFT_CLI?.trim() || defaultCliPath(env);
+  const writeRoot = env.EDITMAMEI_PHOTOCRAFT_WRITE_ROOT?.trim() ?? '';
+  const readRoots = (env.EDITMAMEI_PHOTOCRAFT_READ_ROOTS ?? '')
+    .split(delimiter)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const port = Number(env.EDITMAMEI_PHOTOCRAFT_PORT ?? 0) || undefined;
+  return {
+    cli,
+    mode,
+    port,
+    tokenFile: env.EDITMAMEI_PHOTOCRAFT_TOKEN_FILE?.trim() || undefined,
+    writeRoot,
+    readRoots,
+  };
+}
+
+function defaultCliPath(env: typeof process.env): string {
+  const exe = process.platform === 'win32' ? 'photocraft-cli.exe' : 'photocraft-cli';
+  if (process.platform === 'win32' && env.LOCALAPPDATA) {
+    const msi = join(env.LOCALAPPDATA, 'Programs', 'ArtCraft', 'PhotoCraft', exe);
+    if (existsSync(msi)) return msi;
+  }
+  return exe; // on PATH (Linux packages install /usr/bin/photocraft-cli)
+}
+
+/** A document as PhotoCraft's session lists it. */
+export interface PhotoCraftDocument {
+  index: number;
+  name: string;
+  width: number;
+  height: number;
+  dirty: boolean;
+  path: string | null;
+}
+
+/** What a tool call returned, decoded. */
+export interface CallOutcome<T = unknown> {
+  data: T;
+  images: Array<{ data: string; mimeType: string }>;
+}
+
+/** The narrow surface the verbs need: lets tests inject a fake without a PhotoCraft install. */
+export interface PhotoCraftLink {
+  callTool(name: string, args: Record<string, unknown>): Promise<CallOutcome>;
+  close(): Promise<void>;
+  serverVersion(): string | null;
+}
+
+export interface PhotoCraftBackendDeps {
+  /** Opens the MCP link (default: spawn `photocraft-cli mcp …` over stdio). */
+  openLink?: (config: PhotoCraftConfig) => Promise<PhotoCraftLink>;
+}
+
+export class PhotoCraftBackend {
+  readonly config: PhotoCraftConfig;
+  private readonly openLink: (config: PhotoCraftConfig) => Promise<PhotoCraftLink>;
+  private link: PhotoCraftLink | null = null;
+  private connecting: Promise<PhotoCraftLink> | null = null;
+  /** Every command id PhotoCraft listed at connect time. */
+  private known = new Set<string>();
+  /** Pinned ids PhotoCraft did not list (a version drift). */
+  missing: string[] = [];
+  /** Calls are serialized: one editor, one queue (as the Photoshop and GIMP paths do). */
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(config: PhotoCraftConfig, deps: PhotoCraftBackendDeps = {}) {
+    this.config = config;
+    this.openLink = deps.openLink ?? openStdioLink;
+  }
+
+  get connected(): boolean {
+    return this.link !== null;
+  }
+
+  get version(): string | null {
+    return this.link?.serverVersion() ?? null;
+  }
+
+  /** Connect (once) and run the command-id contract check. */
+  async connect(): Promise<PhotoCraftLink> {
+    if (this.link) return this.link;
+    if (!this.connecting) {
+      this.connecting = (async () => {
+        const link = await this.openLink(this.config);
+        try {
+          const listed = await link.callTool('command_list', { compact: true });
+          const rows = Array.isArray(listed.data) ? (listed.data as Array<{ id?: string }>) : [];
+          this.known = new Set(rows.map((r) => String(r.id)));
+          this.missing = PINNED_COMMANDS.filter((id) => !this.known.has(id));
+          if (this.missing.length) {
+            logger.warn(`PhotoCraft lacks pinned commands: ${this.missing.join(', ')}`);
+          }
+        } catch (e) {
+          await link.close().catch(() => undefined);
+          throw e;
+        }
+        this.link = link;
+        return link;
+      })().finally(() => {
+        this.connecting = null;
+      });
+    }
+    return this.connecting;
+  }
+
+  async close(): Promise<void> {
+    const l = this.link;
+    this.link = null;
+    if (l) await l.close().catch(() => undefined);
+  }
+
+  hasCommand(id: string): boolean {
+    return this.known.has(id);
+  }
+
+  /** Refuse when a pinned id this verb needs is missing from the running PhotoCraft. */
+  requireCommands(ids: readonly string[]): void {
+    const absent = ids.filter((id) => this.link && !this.known.has(id));
+    if (absent.length) {
+      throw new PhotoCraftError(
+        `This PhotoCraft (${this.version ?? 'unknown version'}) has no ${absent.join(', ')}; ` +
+          'the verb was written for a version that had it. Nothing was changed.',
+        'contract'
+      );
+    }
+  }
+
+  /** Call one PhotoCraft MCP tool, serialized behind every earlier call. */
+  call<T = unknown>(tool: string, args: Record<string, unknown> = {}): Promise<CallOutcome<T>> {
+    const run = async (): Promise<CallOutcome<T>> => {
+      const link = await this.connect();
+      try {
+        return (await link.callTool(tool, args)) as CallOutcome<T>;
+      } catch (e) {
+        if (e instanceof PhotoCraftError) throw e;
+        // A broken pipe means PhotoCraft (or its CLI) went away: drop the link so the next call
+        // reconnects instead of failing forever.
+        const msg = e instanceof Error ? e.message : String(e);
+        if (/closed|EPIPE|not connected|ECONNRESET|exited/i.test(msg)) {
+          this.link = null;
+          throw new PhotoCraftError(`Lost the connection to PhotoCraft: ${msg}`, 'not_connected');
+        }
+        throw e;
+      }
+    };
+    const p = this.queue.then(run, run);
+    this.queue = p.catch(() => undefined);
+    return p;
+  }
+
+  /** Run one engine command by id. */
+  async command<T = unknown>(id: string, params: Record<string, unknown> = {}): Promise<T> {
+    return (await this.call<T>('command_run', { id, params })).data;
+  }
+
+  /** The open documents and which is active. */
+  async session(): Promise<{ active: number | null; documents: PhotoCraftDocument[] }> {
+    if (this.config.mode === 'bridge') {
+      const ui = (
+        await this.call<{ session?: SessionShape }>('control_call', { method: 'ui.inspect' })
+      ).data;
+      return normalizeSession(ui?.session);
+    }
+    return normalizeSession((await this.call<SessionShape>('session_list', {})).data);
+  }
+
+  /**
+   * Bridge only: refuse to act while a dialog is up in the person's window. Answering a dialog
+   * the person may be reading (an unsaved-changes prompt, say) is theirs to do, not ours.
+   */
+  async ensureNoDialog(): Promise<void> {
+    if (this.config.mode !== 'bridge') return;
+    const ui = (
+      await this.call<{ dialogs?: Array<{ id: string; key: string | null }> }>('control_call', {
+        method: 'ui.inspect',
+      })
+    ).data;
+    const open = ui?.dialogs ?? [];
+    if (open.length) {
+      const names = open.map((d) => d.key ?? `dialog ${d.id}`).join(', ');
+      throw new PhotoCraftError(
+        `A dialog is open in PhotoCraft (${names}). Ask the person to close it, then try again. Nothing was changed.`,
+        'dialog_open'
+      );
+    }
+  }
+
+  /** Make `index` the active document (the tab in the window; the session headless). */
+  async activate(index: number): Promise<void> {
+    if (this.config.mode === 'bridge') {
+      await this.call('ui_menu_invoke', { id: `window.document.${index}` });
+    } else {
+      await this.call('doc_select', { index });
+    }
+  }
+
+  /**
+   * Resolve a `document` argument (index, name, or omitted = active) to an index and make it
+   * active, so every following command lands on it.
+   */
+  async target(document: unknown): Promise<PhotoCraftDocument> {
+    const s = await this.session();
+    if (!s.documents.length) {
+      throw new PhotoCraftError(
+        'No document is open in PhotoCraft. Open one with pc_open_document.',
+        'bad_input'
+      );
+    }
+    let doc: PhotoCraftDocument | undefined;
+    if (document === undefined || document === null || document === '') {
+      doc = s.documents.find((d) => d.index === s.active) ?? s.documents[s.documents.length - 1];
+    } else if (typeof document === 'number') {
+      doc = s.documents.find((d) => d.index === document);
+    } else {
+      const want = String(document).toLowerCase();
+      doc = s.documents.find((d) => d.name.toLowerCase() === want);
+    }
+    if (!doc) {
+      throw new PhotoCraftError(
+        `No open document matches ${JSON.stringify(document)}. Open: ${s.documents.map((d) => `${d.index}: ${d.name}`).join('; ')}`,
+        'bad_input'
+      );
+    }
+    if (s.active !== doc.index) await this.activate(doc.index);
+    return doc;
+  }
+
+  /** A path under the engine's write root (created by the caller as needed). */
+  writePath(...parts: string[]): string {
+    if (!this.config.writeRoot) {
+      throw new PhotoCraftError(
+        'EDITMAMEI_PHOTOCRAFT_WRITE_ROOT is not set: the engine needs a folder it writes and PhotoCraft reads.',
+        'not_configured'
+      );
+    }
+    return join(this.config.writeRoot, ...parts);
+  }
+
+  /** True when `p` resolves inside the write root (exports may only go there). */
+  insideWriteRoot(p: string): boolean {
+    if (!this.config.writeRoot) return false;
+    const root = resolve(this.config.writeRoot).toLowerCase();
+    const full = resolve(isAbsolute(p) ? p : join(this.config.writeRoot, p)).toLowerCase();
+    return full === root || full.startsWith(root + (process.platform === 'win32' ? '\\' : '/'));
+  }
+}
+
+interface SessionShape {
+  active?: number | null;
+  documents?: Array<Partial<PhotoCraftDocument>>;
+}
+
+function normalizeSession(s: SessionShape | undefined): {
+  active: number | null;
+  documents: PhotoCraftDocument[];
+} {
+  const documents = (s?.documents ?? []).map((d) => ({
+    index: Number(d.index),
+    name: String(d.name ?? ''),
+    width: Number(d.width ?? 0),
+    height: Number(d.height ?? 0),
+    dirty: Boolean(d.dirty),
+    path: (d.path as string | null | undefined) ?? null,
+  }));
+  return { active: typeof s?.active === 'number' ? s.active : null, documents };
+}
+
+/** Spawn `photocraft-cli mcp …` and connect an MCP client to it over stdio. */
+async function openStdioLink(config: PhotoCraftConfig): Promise<PhotoCraftLink> {
+  if (config.mode === 'bridge' && !config.port) {
+    throw new PhotoCraftError(
+      'EDITMAMEI_PHOTOCRAFT_PORT is not set: bridge mode needs the port PhotoCraft was started with (photocraft --control <port>).',
+      'not_configured'
+    );
+  }
+  if (isAbsolute(config.cli) && !existsSync(config.cli)) {
+    throw new PhotoCraftError(`photocraft-cli was not found at ${config.cli}.`, 'not_configured');
+  }
+  if (!isAbsolute(config.cli)) {
+    const probe = spawnSync(config.cli, ['--version'], { encoding: 'utf8', timeout: 10_000 });
+    if (probe.error) {
+      throw new PhotoCraftError(
+        'photocraft-cli is not on PATH; set EDITMAMEI_PHOTOCRAFT_CLI to its full path.',
+        'not_configured'
+      );
+    }
+  }
+  const args =
+    config.mode === 'bridge'
+      ? [
+          'mcp',
+          '--bridge',
+          `127.0.0.1:${config.port}`,
+          ...(config.tokenFile ? ['--control-token-file', config.tokenFile] : []),
+        ]
+      : [
+          'mcp',
+          '--headless',
+          '--no-gpu',
+          ...config.readRoots.flatMap((r) => ['--automation-read-root', r]),
+          ...(config.writeRoot ? ['--automation-read-root', config.writeRoot] : []),
+          ...(config.writeRoot ? ['--automation-write-root', config.writeRoot] : []),
+        ];
+  // Only what the CLI needs: never hand PhotoCraft the engine's whole environment.
+  const env: Record<string, string> = {};
+  for (const k of [
+    'PATH',
+    'SYSTEMROOT',
+    'WINDIR',
+    'TEMP',
+    'TMP',
+    'HOME',
+    'USERPROFILE',
+    'LOCALAPPDATA',
+    'APPDATA',
+  ]) {
+    if (process.env[k]) env[k] = process.env[k] as string;
+  }
+  const transport = new StdioClientTransport({ command: config.cli, args, env, stderr: 'pipe' });
+  transport.stderr?.on('data', (d: Buffer) => logger.debug(`photocraft-cli: ${String(d).trim()}`));
+  const client = new Client({ name: 'editmamei', version: '0' });
+  try {
+    await client.connect(transport);
+  } catch (e) {
+    throw new PhotoCraftError(
+      `Could not reach PhotoCraft (${config.mode}): ${e instanceof Error ? e.message : String(e)}`,
+      'not_connected'
+    );
+  }
+  return {
+    async callTool(name, args) {
+      const r = await client.callTool({ name, arguments: args });
+      const content = (r.content ?? []) as Array<{
+        type: string;
+        text?: string;
+        data?: string;
+        mimeType?: string;
+      }>;
+      const texts = content.filter((c) => c.type === 'text').map((c) => c.text ?? '');
+      const images = content
+        .filter((c) => c.type === 'image' && c.data)
+        .map((c) => ({ data: c.data as string, mimeType: c.mimeType ?? 'image/png' }));
+      let data: unknown = (r as { structuredContent?: unknown }).structuredContent ?? null;
+      if (data === null || data === undefined) {
+        if (texts.length === 1) {
+          try {
+            data = JSON.parse(texts[0]);
+          } catch {
+            data = texts[0];
+          }
+        } else data = texts;
+      }
+      if (r.isError) {
+        const detail = typeof data === 'string' ? data : JSON.stringify(data);
+        throw new PhotoCraftError(`PhotoCraft refused ${name}: ${detail}`, 'command_failed');
+      }
+      return { data, images };
+    },
+    async close() {
+      await client.close();
+    },
+    serverVersion() {
+      const v = client.getServerVersion?.();
+      return v ? `${v.name} ${v.version}` : null;
+    },
+  };
+}

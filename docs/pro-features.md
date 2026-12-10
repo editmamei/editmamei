@@ -47,7 +47,8 @@ The Community edition covers the core editing surface most photographers need da
 - **Channel compositing:** `ps_apply_image` and `ps_calculations` for luminosity blends and channel-math masks, plus save / load / duplicate / delete of selection channels
 - **Canvas and guides:** rotate and flip the canvas, add guides and guide layouts, and skew / free-transform layers
 - **Folders of material:** `list_folder` lists what is in one folder (names, kinds, sizes; never file contents), so you can point your assistant at a folder of logos, photos or fonts instead of naming each file
-- **One-step diagnostics:** `ps_report_problem` writes an anonymized, content-free bug-report bundle to your Downloads
+- **Your recorded Actions:** `ps_list_actions` lists the Actions palette and `ps_play_action` plays one by name. Playing follows the same allow-code setting as scripts, because an Action can hold a script step
+- **One-step diagnostics:** `report_problem` writes an anonymized, content-free bug-report bundle to your Downloads
 - **Camera Raw and raw files:** `ps_apply_camera_raw` (Camera Raw as a re-editable Smart Filter) and `ps_develop_raw` (a raw file developed through Camera Raw before it opens), described below
 
 This is enough to drive a full landscape or product editing workflow in conversation with your AI.
@@ -78,7 +79,7 @@ Developing many raw files at once, as a folder batch, stays in Pro.
 
 ## What Pro adds to Editmamei
 
-Pro adds mindsets, folder batch (including many raw files at once), precise placement and warp, named-object and face selections, subject-instance targeting, detection-driven object edits and text placement, and Photoshop Actions and scripting.
+Pro adds mindsets, folder batch (including many raw files at once), precise placement and warp, named-object and face selections, subject-instance targeting, detection-driven object edits and text placement, and the scripting escape hatch.
 
 ### Mindsets
 
@@ -126,10 +127,9 @@ Both use box-level detection that runs on your machine. For a precise cutout of 
 - `mode=region`: bulge or pinch around a named point or region.
 - `mode=to`: pin one edge and reach the far end to a named target.
 
-### Actions and scripting
+### Scripting
 
-- `ps_list_actions` and `ps_play_action`: enumerate and play your recorded Photoshop Actions
-- `ps_execute_script`: the escape hatch, arbitrary ExtendScript for when no specific tool fits
+- `execute_script`: the escape hatch, arbitrary ExtendScript for when no specific tool fits
 
 ### Batch
 

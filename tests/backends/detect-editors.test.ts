@@ -388,6 +388,9 @@ describe('moduleToolFitsEditors', () => {
     expect(moduleToolFitsEditors('ps_plan_edit', false)).toBe(false);
     expect(moduleToolFitsEditors('gimp_compose', false)).toBe(true);
     expect(moduleToolFitsEditors('ps_make_video', false)).toBe(true);
+    // Named without a prefix, but it runs only in Photoshop.
+    expect(moduleToolFitsEditors('execute_script', false)).toBe(false);
+    expect(moduleToolFitsEditors('execute_script', true)).toBe(true);
   });
 
   it('keeps the editor-neutral tools on every boot', () => {

@@ -188,9 +188,9 @@ const lensBlurSchema: JsonSchemaObject = {
     },
     depth_source: {
       type: 'string',
-      enum: ['none', 'transparency', 'layerMask'],
+      enum: ['none', 'transparency'],
       description:
-        'Depth map source for selective focus. "none" = uniform blur across the whole layer. "transparency" = use the layer alpha channel as depth (foreground sharper). "layerMask" = use the layer mask. PS default none.',
+        'Depth map source for selective focus. "none" = uniform blur across the whole layer. "transparency" = use the layer alpha channel as depth (foreground sharper). PS default none.',
       default: 'none',
     },
     focal_distance: {
@@ -1086,6 +1086,26 @@ const FILTER_INPUT_SCHEMA: JsonSchemaObject = {
     angle: {
       type: 'number',
       description: 'Angle in degrees. Used by motion_blur (−360–360) and distort/twirl (−999–999).',
+    },
+    // Seven types define `mode`; spreading them kept only the last one's values, so the schema
+    // refused every pixelate, distort, stylize, render, other and denoise mode the handler takes.
+    mode: {
+      type: 'string',
+      enum: [
+        ...new Set(
+          [
+            pixelateSchema,
+            distortSchema,
+            stylizeSchema,
+            renderSchema,
+            otherSchema,
+            denoiseSchema,
+            blurAdvSchema,
+          ].flatMap((s) => (s.properties?.mode as { enum: string[] }).enum)
+        ),
+      ],
+      description:
+        'The variant, for pixelate, distort, stylize, render, other, denoise and blur; see `type` for which modes each takes.',
     },
     apply_to_active_layer: applyToActiveLayerProp('the filter'),
     as_smart_filter: asSmartFilterProp(),

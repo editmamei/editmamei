@@ -7,6 +7,7 @@ import { TOOL_TIERS, isToolAllowedInEdition, tierOf } from '@editmamei/core/tool
 import { TOOL_GROUPS } from '@editmamei/core/tool-groups.ts';
 import type { GimpInstall } from '@editmamei/backends/gimp/detect.ts';
 import { useSessionLogSandbox } from '../fixtures/session-log-sandbox.ts';
+import { ALL_VERB_NAMES } from '@editmamei/verbs/catalog.ts';
 import { MODULE_ONLY_GIMP_TOOLS, MODULE_PENDING_TOOLS } from '../helpers/module-only-tools.ts';
 
 /**
@@ -83,6 +84,13 @@ const TRANSITION_ORPHANS = new Set([
 ]);
 
 /**
+ * Names registered only on an opt-in surface, so this server (the default surface, no PhotoCraft)
+ * never registers them: the engine's verbs (`EDITMAMEI_SURFACE`) and PhotoCraft's `pc_*` tools.
+ */
+const OPT_IN_SURFACE_NAMES: ReadonlySet<string> = new Set(ALL_VERB_NAMES);
+const isOptInSurface = (name: string) => OPT_IN_SURFACE_NAMES.has(name) || name.startsWith('pc_');
+
+/**
  * Pins the contract between the live tool surface and the tier-classification
  * table. The classification is the single source of truth for which tools
  * end up in each build bundle — drift here would silently leak tools into
@@ -130,7 +138,8 @@ describe('TOOL_TIERS classification table', () => {
           (name) =>
             !registered.has(name) &&
             !TRANSITION_ORPHANS.has(name) &&
-            !MODULE_PENDING_TOOLS.has(name)
+            !MODULE_PENDING_TOOLS.has(name) &&
+            !isOptInSurface(name)
         );
         expect(orphans, `Orphan TOOL_TIERS entries: ${orphans.join(', ')}`).toEqual([]);
       } finally {

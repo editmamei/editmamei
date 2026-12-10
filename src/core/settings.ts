@@ -89,6 +89,9 @@ export interface InstallSettings {
 /** Which editor(s) `detectEditors()` + boot registration should honor. `'auto'` (default) is the detection-driven matrix. */
 export type EditorPin = 'auto' | 'photoshop' | 'gimp';
 
+/** Which loaded editor a verb call goes to when nothing else decides it (Engine 2). */
+export type DefaultEditor = 'photoshop' | 'gimp' | 'photocraft';
+
 export interface Settings {
   telemetry: TelemetrySettings;
   privacy: PrivacySettings;
@@ -121,6 +124,12 @@ export interface Settings {
   editor: EditorPin;
   /** Absolute path to the `gimp-console` binary; null = auto-detect. `EDITMAMEI_GIMP_PATH` wins over this for the current process — the same override `detectGimp()` reads directly. */
   gimp_path: string | null;
+  /**
+   * The editor a verb call goes to when the call and its document don't decide it. Separate from
+   * `editor`: that pin decides which editors load, this one decides which loaded editor a verb
+   * uses. `EDITMAMEI_DEFAULT_EDITOR` wins for the current process. Absent = automatic.
+   */
+  default_editor?: DefaultEditor;
   /** Absent until the first launch from Claude Desktop. */
   desktop_toggles?: DesktopTogglesSeen;
   /** Absent until a question has an answer. */
@@ -164,6 +173,28 @@ export function isInstallId(v: unknown): v is string {
 }
 
 const EDITOR_PINS: readonly EditorPin[] = ['auto', 'photoshop', 'gimp'];
+export const DEFAULT_EDITORS: readonly DefaultEditor[] = ['photoshop', 'gimp', 'photocraft'];
+
+/** The `default_editor` value in `raw`, or undefined for anything else. */
+export function coerceDefaultEditor(raw: unknown): DefaultEditor | undefined {
+  return typeof raw === 'string' && (DEFAULT_EDITORS as readonly string[]).includes(raw)
+    ? (raw as DefaultEditor)
+    : undefined;
+}
+
+/**
+ * The saved `default_editor`, read straight from the file on each call so a change applies
+ * without a restart. No side effects (unlike `loadSettings`, it never creates or repairs the
+ * file); a missing or unreadable file reads as unset.
+ */
+export function readDefaultEditor(opts: LoadSettingsOptions = {}): DefaultEditor | undefined {
+  try {
+    const raw = JSON.parse(readFileSync(settingsPath(opts), 'utf8')) as unknown;
+    return isPlainObject(raw) ? coerceDefaultEditor(raw.default_editor) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 const CONSENT_ANSWERS: readonly string[] = ['accepted', 'declined', 'install_default'];
 const CONSENT_VIAS: readonly string[] = ['elicitation', 'install', 'cli', 'desktop'];
 
@@ -375,6 +406,9 @@ function coerce(raw: unknown, installId: string): Settings {
         ? (r.editor as EditorPin)
         : base.editor,
     gimp_path: coerceGimpPath(r.gimp_path),
+    ...(coerceDefaultEditor(r.default_editor)
+      ? { default_editor: coerceDefaultEditor(r.default_editor) }
+      : {}),
     ...(desktopToggles ? { desktop_toggles: desktopToggles } : {}),
     ...(consent ? { consent } : {}),
     ...(dismissals ? { consent_dismissals: dismissals } : {}),

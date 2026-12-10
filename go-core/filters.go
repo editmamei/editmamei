@@ -131,9 +131,15 @@ func applyLensBlur(radius float64, irisShape string, irisBladeCurvature, irisRot
 	na := jsNum(noiseAmount)
 	fd := jsNum(focalDistance)
 	mono, inv := jsBool(noiseMonochromatic), jsBool(invertDepth)
+	// Only the transparency source has a verified BkDi value; none omits the key.
+	depthLine := ""
+	if depthSource == "transparency" {
+		depthLine = "lbDesc.putEnumerated(cTID('BkDi'), cTID('BtDi'), cTID('BeIt'));"
+	}
 	return fmt.Sprintf(
 		tpl[vault.LensBlur],
 		filterPrologue("Lens Blur", applyToActiveLayer, false, true, asSmartFilter),
+		depthLine,
 		fd, inv, // BkDp / BkDs
 		irisCharID, rad, bld, rot, // iris group
 		sb, st, // specular group

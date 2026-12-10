@@ -90,7 +90,7 @@ That said: when running batch operations across many files, ask the AI to dry-ru
 
 ### Can the AI delete files?
 
-The current Community tool surface does not include a file-deletion tool. The AI can write new files (save / export) but cannot delete existing files outside the document scope. One Pro caveat: `ps_execute_script` runs arbitrary ExtendScript and is not so constrained; treat it with the same care as any script you'd run yourself.
+The current Community tool surface does not include a file-deletion tool. The AI can write new files (save / export) but cannot delete existing files outside the document scope. One Pro caveat: `execute_script` runs arbitrary ExtendScript and is not so constrained; treat it with the same care as any script you'd run yourself.
 
 ### Can it batch edit a whole shoot?
 
@@ -127,7 +127,7 @@ This is a property of the AI client, not of Editmamei or Photoshop. Two things h
 
 ### What's the difference between Community and Pro?
 
-See the full breakdown in [pro-features.md](pro-features.md). Short version: Community covers the full working-photographer editing surface: documents, layers, layer transforms and straightening, non-destructive adjustment layers, filters, content-aware retouch, layer styles, masks, selections (including Photoshop's Select Subject and Select Sky), shape layers and pen paths, channel compositing, on-device scene awareness, per-channel histograms and visual verification, history, text, and image placement. Camera Raw as a re-editable Smart Filter and raw files developed before they open are free too. Pro adds **mindsets** (edits planned the way a kind of photographer would work, in Photoshop and GIMP), **photo sets** edited as one, and the precision toolkit: **folder batch**, **precision placement** (name a location, get verified geometry), **named-object masks**, **face-mesh perception**, **subject-instance targeting**, **warp**, and **Photoshop Actions + ExtendScript scripting**. The [main README](../README.md#free-and-pro) carries the same split at a glance; [pro-features.md](pro-features.md) is the canonical version.
+See the full breakdown in [pro-features.md](pro-features.md). Short version: Community covers the full working-photographer editing surface: documents, layers, layer transforms and straightening, non-destructive adjustment layers, filters, content-aware retouch, layer styles, masks, selections (including Photoshop's Select Subject and Select Sky), shape layers and pen paths, channel compositing, on-device scene awareness, per-channel histograms and visual verification, history, text, image placement, and your recorded Photoshop Actions. Camera Raw as a re-editable Smart Filter and raw files developed before they open are free too. Pro adds **mindsets** (edits planned the way a kind of photographer would work, in Photoshop and GIMP), **photo sets** edited as one, and the precision toolkit: **folder batch**, **precision placement** (name a location, get verified geometry), **named-object masks**, **face-mesh perception**, **subject-instance targeting**, **warp**, and **ExtendScript scripting**. The [main README](../README.md#free-and-pro) carries the same split at a glance; [pro-features.md](pro-features.md) is the canonical version.
 
 ### Can it drive Camera Raw?
 

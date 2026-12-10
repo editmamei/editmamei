@@ -50,7 +50,7 @@ import { EditmameiServer } from '@editmamei/core/server.ts';
 const MOD_VERSION = '9.9.9';
 
 // The downloaded module: a minimal EditmameiModule that registers one tool. Its
-// name (ps_list_actions) is a classified 'pro' tool NOT provided by the CE module,
+// name (execute_script) is a classified 'pro' tool NOT provided by the CE module,
 // so assertToolsClassified passes and there's no duplicate-registration clash. (The
 // ps_select_subject is community tier, so the CE module registers it
 // now — using that name here would collide.) No goCoreSnippets → the kernel uses the
@@ -60,7 +60,7 @@ const HANDLERS_SRC = [
   "  manifest: { id: 'pro', name: 'Pro (fixture)', abi: 1 },",
   '  register(host) {',
   '    host.registerTools([{',
-  "      tool: { name: 'ps_list_actions', description: 'fixture',",
+  "      tool: { name: 'execute_script', description: 'fixture',",
   "        inputSchema: { type: 'object', properties: {} } },",
   "      handler: async () => ({ content: [{ type: 'text', text: 'ok' }] }),",
   '    }]);',
@@ -144,6 +144,6 @@ describe('CE host loads an entitled downloaded module', () => {
     };
     await server.loadModules();
     const names = server.toolRegistry.list().map((t) => t.name);
-    expect(names).toContain('ps_list_actions');
+    expect(names).toContain('execute_script');
   });
 });

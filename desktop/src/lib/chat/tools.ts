@@ -2,6 +2,8 @@
 import type { ToolInfo } from '../engine.svelte';
 import type { ToolSpec } from './types';
 import { TOOL_GROUPS } from '../../../../src/core/tool-groups';
+import { ESCAPE_HATCHES } from '../../../../src/verbs/verb-names';
+import { isVerbSurface, selectVerbTools } from './verbs';
 
 export type ToolsMode = 'focused' | 'all';
 
@@ -34,7 +36,7 @@ export const FOCUSED_PS = [
   'ps_delete_layer',
   'ps_crop_document',
   'ps_filter',
-  'ps_transform_canvas'
+  'ps_transform_canvas',
 ];
 
 /** The same idea for GIMP, used only when the engine has no Photoshop tools. */
@@ -63,7 +65,7 @@ export const FOCUSED_GIMP = [
   'list_folder',
   // An older module's names for make_graphic and make_video.
   'gimp_compose',
-  'ps_make_video'
+  'ps_make_video',
 ];
 
 /**
@@ -76,11 +78,20 @@ export const CHAT_DENIED = new Set([
     .filter(([, group]) => group === 'automation')
     .map(([name]) => name),
   // names the group does not list yet, kept as a precaution
+  'execute_script',
   'gimp_execute_script',
   'gimp_run_script',
-  'gimp_play_action'
+  'gimp_play_action',
+  // The verb surface's runners, by name as well as through the group.
+  'run_steps',
+  'actions',
+  'batch',
+  // The engine's raw escape hatches stay out of the chat. list_folder is one on the engine's list but the chat's own
+  // folder listing (it has its approval card and its folder grant), so it is the one that stays.
+  ...ESCAPE_HATCHES.filter((n) => n !== 'list_folder'),
 ]);
-const DENIED_SHAPE = /^(ps|gimp)_.*(execute_script|run_script|play_action|batch|sequence)/;
+const DENIED_SHAPE =
+  /^(ps|gimp|pc)_.*(execute_script|run_script|play_action|batch|sequence|run_steps)/;
 
 export function isChatDenied(name: string): boolean {
   return CHAT_DENIED.has(name) || DENIED_SHAPE.test(name);
@@ -102,10 +113,18 @@ export function isPlanReply(text: string): boolean {
  * Tools plan mode needs that aren't marked read-only: listing (or switching) the open documents, and the mindset
  * planner. Neither changes a photo.
  */
-const PLAN_TOOLS = new Set(['ps_document', 'ps_plan_edit', 'gimp_plan_edit']);
+const PLAN_TOOLS = new Set([
+  'ps_document',
+  'ps_plan_edit',
+  'gimp_plan_edit',
+  'plan_edit',
+  'my_mindset',
+]);
 
 /** A tool that can't change the photo: marked read-only and not destructive, or one of PLAN_TOOLS. Plan mode runs only these. */
-export function isLookOnly(tool: Partial<Pick<ToolInfo, 'name' | 'annotations'>> | undefined): boolean {
+export function isLookOnly(
+  tool: Partial<Pick<ToolInfo, 'name' | 'annotations'>> | undefined
+): boolean {
   const a = tool?.annotations;
   if (a?.destructiveHint === true) return false;
   return a?.readOnlyHint === true || (!!tool?.name && PLAN_TOOLS.has(tool.name));
@@ -135,7 +154,7 @@ export const EDITMAMEI_AI_EXTRA_PS = [
   'ps_select_sky',
   'ps_apply_camera_raw',
   'ps_retouch',
-  'ps_redo'
+  'ps_redo',
 ];
 
 /**
@@ -143,7 +162,10 @@ export const EDITMAMEI_AI_EXTRA_PS = [
  * for every editor and must not decide it), unless GIMP's tools are there too and Photoshop is known not to be installed:
  * in Auto the engine registers Photoshop's tools without checking. Unknown (null) keeps Photoshop first.
  */
-export function prefersGimp(toolNames: readonly string[], photoshopFound: boolean | null | undefined): boolean {
+export function prefersGimp(
+  toolNames: readonly string[],
+  photoshopFound: boolean | null | undefined
+): boolean {
   if (!toolNames.includes('gimp_ping')) return false;
   return !toolNames.includes('ps_ping') || photoshopFound === false;
 }
@@ -159,16 +181,22 @@ export function selectTools(
   opts: { editmameiAi?: boolean; photoshopFound?: boolean | null } = {}
 ): ToolInfo[] {
   const allowed = all.filter((t) => !isChatDenied(t.name));
+  // On the verb surface the engine picks the editor: choose by family, not by editor.
+  if (isVerbSurface(all)) return selectVerbTools(allowed, mode, opts);
   const gimp = prefersGimp(
     all.map((t) => t.name),
     opts.photoshopFound
   );
   if (mode === 'all') {
     const core = new Set(gimp ? FOCUSED_GIMP : FOCUSED_PS);
-    const fits = allowed.filter((t) => (gimp ? !t.name.startsWith('ps_') || core.has(t.name) : !t.name.startsWith('gimp_')));
+    const fits = allowed.filter((t) =>
+      gimp ? !t.name.startsWith('ps_') || core.has(t.name) : !t.name.startsWith('gimp_')
+    );
     return [...fits.filter((t) => core.has(t.name)), ...fits.filter((t) => !core.has(t.name))];
   }
-  const wanted = new Set(gimp ? FOCUSED_GIMP : [...FOCUSED_PS, ...(opts.editmameiAi ? EDITMAMEI_AI_EXTRA_PS : [])]);
+  const wanted = new Set(
+    gimp ? FOCUSED_GIMP : [...FOCUSED_PS, ...(opts.editmameiAi ? EDITMAMEI_AI_EXTRA_PS : [])]
+  );
   return allowed.filter((t) => wanted.has(t.name));
 }
 
@@ -186,7 +214,9 @@ export interface ApprovalNeed {
 }
 
 /** A question "Allow all" never answers: a read or a save outside the allowed places, or replacing a file. */
-export const alwaysAsks = (need: Pick<ApprovalNeed, 'outside' | 'writeOutside' | 'overwrite'> | null | undefined): boolean =>
+export const alwaysAsks = (
+  need: Pick<ApprovalNeed, 'outside' | 'writeOutside' | 'overwrite'> | null | undefined
+): boolean =>
   !!need && (need.outside === true || need.writeOutside === true || need.overwrite === true);
 
 /**
@@ -206,7 +236,7 @@ export const PATH_ARGS = [
   'sky_file',
   'preset',
   'files',
-  'audio'
+  'audio',
 ];
 
 /** The names a tool takes only to point at a file (its whole job): a tool whose schema has one always asks. */
@@ -221,26 +251,84 @@ export const LIST_FOLDER_TOOL = 'list_folder';
  * argument it carries is one of these and every file it reads lies in an allowed folder, so an argument added to a tool
  * later, an output path, or a tool not listed here still asks.
  */
-export const FOLDER_CALLS: Record<string, { reads: readonly string[]; other: readonly string[] }> = {
-  [LIST_FOLDER_TOOL]: { reads: ['path'], other: ['kind'] },
-  ps_open_document: { reads: ['file_path'], other: ['suppress_dialogs', 'bit_depth'] },
-  gimp_open_document: { reads: ['file_path'], other: ['precision'] },
-  ps_place_image: { reads: ['file_path'], other: ['x', 'y', 'width_percent', 'height_percent'] },
-  gimp_place_image: { reads: ['file_path'], other: ['image', 'x', 'y', 'width', 'height', 'name', 'parent_group', 'position'] },
-  // The page itself can load only its slots, data: images and pinned fonts (the engine refuses anything else).
-  make_graphic: { reads: ['slots'], other: ['op', 'html', 'width', 'height', 'scale', 'ppi', 'photos', 'live', 'fonts', 'editor'] },
-  // `audio` is a list of tracks, each {file, start, volume, ...}: its `file` is read.
-  make_video: {
-    reads: ['files', 'audio'],
-    other: ['op', 'html', 'script', 'duration', 'format', 'fps', 'bpm', 'kit', 'sharp', 'motion_blur', 'photos', 'editor', 'data', 'times', 'document']
-  },
-  // An older module's names for the same tools.
-  ps_compose: { reads: ['slots'], other: ['op', 'html', 'width', 'height', 'scale', 'ppi', 'photos', 'live', 'fonts'] },
-  ps_make_video: {
-    reads: ['files', 'audio'],
-    other: ['op', 'html', 'script', 'duration', 'format', 'fps', 'bpm', 'kit', 'sharp', 'motion_blur', 'photos', 'editor', 'data', 'times']
-  }
-};
+export const FOLDER_CALLS: Record<string, { reads: readonly string[]; other: readonly string[] }> =
+  {
+    [LIST_FOLDER_TOOL]: { reads: ['path'], other: ['kind'] },
+    // The verb surface's names. `editor_options` is in none of these: a call that carries it asks.
+    open_photo: { reads: ['file_path'], other: ['bit_depth', 'editor'] },
+    place_image: {
+      reads: ['file_path'],
+      other: [
+        'x',
+        'y',
+        'width',
+        'height',
+        'width_percent',
+        'height_percent',
+        'name',
+        'parent_group',
+        'position',
+        'document',
+      ],
+    },
+    ps_open_document: { reads: ['file_path'], other: ['suppress_dialogs', 'bit_depth'] },
+    gimp_open_document: { reads: ['file_path'], other: ['precision'] },
+    ps_place_image: { reads: ['file_path'], other: ['x', 'y', 'width_percent', 'height_percent'] },
+    gimp_place_image: {
+      reads: ['file_path'],
+      other: ['image', 'x', 'y', 'width', 'height', 'name', 'parent_group', 'position'],
+    },
+    // The page itself can load only its slots, data: images and pinned fonts (the engine refuses anything else).
+    make_graphic: {
+      reads: ['slots'],
+      other: ['op', 'html', 'width', 'height', 'scale', 'ppi', 'photos', 'live', 'fonts', 'editor'],
+    },
+    // `audio` is a list of tracks, each {file, start, volume, ...}: its `file` is read.
+    make_video: {
+      reads: ['files', 'audio'],
+      other: [
+        'op',
+        'html',
+        'script',
+        'duration',
+        'format',
+        'fps',
+        'bpm',
+        'kit',
+        'sharp',
+        'motion_blur',
+        'photos',
+        'editor',
+        'data',
+        'times',
+        'document',
+      ],
+    },
+    // An older module's names for the same tools.
+    ps_compose: {
+      reads: ['slots'],
+      other: ['op', 'html', 'width', 'height', 'scale', 'ppi', 'photos', 'live', 'fonts'],
+    },
+    ps_make_video: {
+      reads: ['files', 'audio'],
+      other: [
+        'op',
+        'html',
+        'script',
+        'duration',
+        'format',
+        'fps',
+        'bpm',
+        'kit',
+        'sharp',
+        'motion_blur',
+        'photos',
+        'editor',
+        'data',
+        'times',
+      ],
+    },
+  };
 
 /**
  * The file paths a call reads, when a folder grant could cover it: null when the tool is not in FOLDER_CALLS, the call
@@ -249,9 +337,14 @@ export const FOLDER_CALLS: Record<string, { reads: readonly string[]; other: rea
 export function folderReadPaths(name: string, args: Record<string, unknown>): string[] | null {
   const spec = FOLDER_CALLS[name];
   if (!spec) return null;
-  if (Object.keys(args).some((k) => !spec.reads.includes(k) && !spec.other.includes(k))) return null;
+  if (Object.keys(args).some((k) => !spec.reads.includes(k) && !spec.other.includes(k)))
+    return null;
   const out: string[] = [];
-  return spec.reads.every((n) => typeof args[n] === 'number' || typeof args[n] === 'boolean' || collectPaths(args[n], out)) ? out : null;
+  return spec.reads.every(
+    (n) => typeof args[n] === 'number' || typeof args[n] === 'boolean' || collectPaths(args[n], out)
+  )
+    ? out
+    : null;
 }
 
 /**
@@ -268,7 +361,9 @@ function collectPaths(v: unknown, out: string[]): boolean {
     if (x === undefined || x === null) return true;
     if (typeof x !== 'object' || Array.isArray(x) || !Array.isArray(v)) return false;
     return Object.entries(x).every(([k, y]) =>
-      k === 'file' ? typeof y === 'string' && out.push(y) > 0 : y === null || typeof y === 'number' || typeof y === 'boolean'
+      k === 'file'
+        ? typeof y === 'string' && out.push(y) > 0
+        : y === null || typeof y === 'number' || typeof y === 'boolean'
     );
   });
 }
@@ -307,7 +402,10 @@ export function samePath(a: string, b: string): boolean {
  * folder or a folder above it, under any of its names (homeAliases). So never a whole drive, C:/Users or the home
  * folder itself.
  */
-export function grantableFolder(folder: string, home: string | readonly string[] | null = null): boolean {
+export function grantableFolder(
+  folder: string,
+  home: string | readonly string[] | null = null
+): boolean {
   if (!isWindowsPath(folder) && !folder.startsWith('/')) return false;
   const all = folder.split(/[\\/]/);
   if (all.some((part) => part === '..' || part === '.')) return false;
@@ -315,7 +413,14 @@ export function grantableFolder(folder: string, home: string | readonly string[]
   if (parts.length - (isWindowsPath(folder) ? 1 : 0) < 2) return false;
   if (mountRoot(parts, isWindowsPath(folder))) return false;
   // The same disk under macOS's data volume: /System/Volumes/Data/Volumes/USB is /Volumes/USB.
-  if (parts.length > 3 && parts[0] === 'System' && parts[1] === 'Volumes' && parts[2] === 'Data' && mountRoot(parts.slice(3), false)) return false;
+  if (
+    parts.length > 3 &&
+    parts[0] === 'System' &&
+    parts[1] === 'Volumes' &&
+    parts[2] === 'Data' &&
+    mountRoot(parts.slice(3), false)
+  )
+    return false;
   const homes = (typeof home === 'string' ? [home] : (home ?? [])).filter(Boolean);
   return !homes.some((h) => samePath(folder, h) || insideFolder(h, folder));
 }
@@ -370,7 +475,12 @@ export const READ_ARGS: Record<string, readonly string[]> = {
   ps_develop_raw: ['file_path'],
   ps_replace_sky: ['sky_file'],
   ps_add_adjustment_layer: ['cl_lut_name'],
-  ps_apply_adjustment: ['cl_lut_name']
+  ps_apply_adjustment: ['cl_lut_name'],
+  // The verb surface (open_photo and place_image come from FOLDER_CALLS).
+  develop: ['file_path'],
+  replace_sky: ['sky_file'],
+  add_adjustment: ['cl_lut_name'],
+  add_effect: ['map_path'],
 };
 
 /**
@@ -378,7 +488,21 @@ export const READ_ARGS: Record<string, readonly string[]> = {
  * tool. This fails closed: a tool the app does not know that takes one of these asks before reading outside the
  * working folder. Writes (output_path, out) are not here.
  */
-export const READ_BY_NAME = ['file_path', 'path', 'source', 'sources', 'files', 'slots', 'map_path', 'sky_file', 'preset', 'cl_lut_name', 'file', 'audio'];
+export const READ_BY_NAME = [
+  'file_path',
+  'path',
+  'source',
+  'sources',
+  'files',
+  'slots',
+  'map_path',
+  'sky_file',
+  'preset',
+  'cl_lut_name',
+  'lut',
+  'file',
+  'audio',
+];
 
 /** Per tool, the READ_BY_NAME arguments that are not reads: a file it writes, or not a file at all. A test checks the engine's tools against this. */
 export const NOT_READ_ARGS: Record<string, readonly string[]> = {
@@ -388,14 +512,30 @@ export const NOT_READ_ARGS: Record<string, readonly string[]> = {
   ps_vector_mask: ['source'], // what the mask is made from
   gimp_select: ['source'], // a saved selection's name
   gimp_layer_mask: ['source'], // what the mask is made from
-  gimp_retouch: ['source'] // a point in the image
+  gimp_retouch: ['source'], // a point in the image
+  export_photo: ['file_path'], // writes
+  layer_mask: ['source'], // what the mask is made from: the selection, white or black
+  add_adjustment: ['preset'], // a curves preset's name from a fixed list
 };
 
 /** Arguments that take either a preset's own name (no folder in it, not a file the chat chose) or a file's path. */
-const NAME_OR_PATH = new Set(['cl_lut_name', 'preset']);
+const NAME_OR_PATH = new Set(['cl_lut_name', 'lut', 'preset']);
+
+/**
+ * A verb call's arguments with `editor_options` folded in. That field carries extra arguments for the editor's own tool
+ * behind the verb, so a path can ride in it (a LUT, a displacement map, an output file): the path checks read it as if
+ * it were a top-level argument. A top-level argument wins over one of the same name inside.
+ */
+export function effectiveArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const { editor_options: extra, ...rest } = args;
+  return extra && typeof extra === 'object' && !Array.isArray(extra)
+    ? { ...(extra as Record<string, unknown>), ...rest }
+    : rest;
+}
 
 /** The arguments a call reads files through: its READ_ARGS, and every READ_BY_NAME argument it carries, less its NOT_READ_ARGS. */
 function readArgNames(name: string, args: Record<string, unknown>): string[] {
+  args = effectiveArgs(args);
   const skip = NOT_READ_ARGS[name] ?? [];
   const names = new Set([...(READ_ARGS[name] ?? []), ...READ_BY_NAME.filter((n) => n in args)]);
   return [...names].filter((n) => !skip.includes(n));
@@ -406,11 +546,14 @@ function readArgNames(name: string, args: Record<string, unknown>): string[] {
  * list or map of paths (so it cannot be checked, and asks).
  */
 export function readPaths(name: string, args: Record<string, unknown>): string[] | null {
+  args = effectiveArgs(args);
   const names = readArgNames(name, args);
   if (!names.length) return [];
   const out: string[] = [];
   return names.every((n) =>
-    NAME_OR_PATH.has(n) && typeof args[n] === 'string' && !/[\\/]/.test(args[n] as string) ? true : collectPaths(args[n], out)
+    NAME_OR_PATH.has(n) && typeof args[n] === 'string' && !/[\\/]/.test(args[n] as string)
+      ? true
+      : collectPaths(args[n], out)
   )
     ? out
     : null;
@@ -424,7 +567,8 @@ export const WRITE_BY_NAME = ['output_path', 'out', 'output_folder', 'destinatio
 /** Per tool, other arguments it saves a file to. */
 export const WRITE_ARGS: Record<string, readonly string[]> = {
   gimp_save_xcf: ['file_path'],
-  gimp_export: ['file_path']
+  gimp_export: ['file_path'],
+  export_photo: ['file_path'],
 };
 
 /**
@@ -432,6 +576,7 @@ export const WRITE_ARGS: Record<string, readonly string[]> = {
  * checked, and asks).
  */
 export function writePaths(name: string, args: Record<string, unknown>): string[] | null {
+  args = effectiveArgs(args);
   const out: string[] = [];
   for (const n of new Set([...WRITE_BY_NAME, ...(WRITE_ARGS[name] ?? [])])) {
     const v = args[n];
@@ -460,7 +605,11 @@ export function parentFolder(path: string): string | null {
  * The folder "Allow this folder for this chat" would allow for a call: a listing's own folder, or the one folder every
  * file the call reads or saves is in. Null when there is none or it may not be allowed (grantableFolder).
  */
-export function folderToGrant(name: string, args: Record<string, unknown>, home: string | readonly string[] | null): string | null {
+export function folderToGrant(
+  name: string,
+  args: Record<string, unknown>,
+  home: string | readonly string[] | null
+): string | null {
   let folder: string | null = null;
   if (name === LIST_FOLDER_TOOL) folder = typeof args.path === 'string' ? args.path : null;
   else {
@@ -472,23 +621,43 @@ export function folderToGrant(name: string, args: Record<string, unknown>, home:
 }
 
 /** Tools that change every pixel of the photo: asked about on every call, never "allow for this chat". */
-export const ASK_EVERY_TIME = new Set(['ps_transform_canvas', 'gimp_transform_canvas']);
+export const ASK_EVERY_TIME = new Set([
+  'ps_transform_canvas',
+  'gimp_transform_canvas',
+  'transform_image',
+]);
 
 /** The path-like arguments a tool's input schema declares. */
-export function pathArgNames(tool: Partial<Pick<ToolInfo, 'inputSchema'>> | undefined): string[] {
+export function pathArgNames(
+  tool: Partial<Pick<ToolInfo, 'name' | 'inputSchema'>> | undefined
+): string[] {
   const props = tool?.inputSchema?.properties;
   if (!props || typeof props !== 'object') return [];
-  return SCHEMA_PATH_ARGS.filter((n) => n in props);
+  // A verb's `source` (a saved selection, what a mask is made from) or `path` (a brush stroke's points) names no file:
+  // it is listed as not a read, and not a write, so it does not make every call ask. The per-editor tools keep asking.
+  const verb = !!tool?.name && !/^(ps|gimp|pc)_/.test(tool.name);
+  const notFile = (n: string) =>
+    verb &&
+    (NOT_READ_ARGS[tool!.name!] ?? []).includes(n) &&
+    !(WRITE_ARGS[tool!.name!] ?? []).includes(n);
+  return SCHEMA_PATH_ARGS.filter((n) => n in props && !notFile(n));
 }
 
 /** The path-like values of a call, as plain text lines for an approval card. */
 export function pathArgLines(args: Record<string, unknown>): string[] {
+  args = effectiveArgs(args);
   const one = (x: unknown): string =>
-    typeof x === 'string' ? x : x && typeof x === 'object' && typeof (x as { file?: unknown }).file === 'string' ? (x as { file: string }).file : JSON.stringify(x);
-  return PATH_ARGS.filter((n) => args[n] !== undefined && args[n] !== null && args[n] !== '').map((n) => {
-    const v = args[n];
-    return `${n}: ${Array.isArray(v) ? v.map(one).join(', ') : typeof v === 'string' ? v : JSON.stringify(v)}`;
-  });
+    typeof x === 'string'
+      ? x
+      : x && typeof x === 'object' && typeof (x as { file?: unknown }).file === 'string'
+        ? (x as { file: string }).file
+        : JSON.stringify(x);
+  return PATH_ARGS.filter((n) => args[n] !== undefined && args[n] !== null && args[n] !== '').map(
+    (n) => {
+      const v = args[n];
+      return `${n}: ${Array.isArray(v) ? v.map(one).join(', ') : typeof v === 'string' ? v : JSON.stringify(v)}`;
+    }
+  );
 }
 
 /**
@@ -504,14 +673,25 @@ export function approvalNeed(
 ): ApprovalNeed | null {
   const a = tool?.annotations;
   const destructive = a?.destructiveHint === true;
-  const reaches = a?.openWorldHint === true || pathArgNames(tool).length > 0 || (!!args && pathArgLines(args).length > 0) || (!!tool?.name && ASK_EVERY_TIME.has(tool.name));
+  // `editor_options` hands the editor's own tool arguments this app has not checked: a call with any asks every time.
+  const options = args?.editor_options;
+  const hasOptions = !!options && typeof options === 'object' && Object.keys(options).length > 0;
+  const reaches =
+    a?.openWorldHint === true ||
+    pathArgNames(tool).length > 0 ||
+    (!!args && pathArgLines(args).length > 0) ||
+    hasOptions ||
+    (!!tool?.name && ASK_EVERY_TIME.has(tool.name));
   if (a?.readOnlyHint === true && !destructive && !reaches) return null;
   return { destructive, everyTime: destructive || reaches };
 }
 
 /** The first paragraph, cut to `max` characters at a word boundary. */
 export function compactDescription(text: string, max: number): string {
-  const first = text.trim().split(/\n\s*\n/)[0].replace(/\s+/g, ' ');
+  const first = text
+    .trim()
+    .split(/\n\s*\n/)[0]
+    .replace(/\s+/g, ' ');
   if (first.length <= max) return first;
   const cut = first.slice(0, max);
   return cut.slice(0, Math.max(cut.lastIndexOf(' '), max - 20)).trimEnd() + '...';
@@ -526,7 +706,10 @@ export function compactSchema<T>(schema: T, max: number): T {
   if (!schema || typeof schema !== 'object') return schema;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
-    out[k] = k === 'description' && typeof v === 'string' ? compactDescription(v, max) : compactSchema(v, max);
+    out[k] =
+      k === 'description' && typeof v === 'string'
+        ? compactDescription(v, max)
+        : compactSchema(v, max);
   }
   return out as T;
 }
@@ -551,9 +734,19 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
   // black-and-white mixing stay with hosted models and the full tool list.
   ps_add_adjustment_layer: {
     keep: {
-      type: ['curves', 'levels', 'hue_saturation', 'brightness_contrast', 'color_balance', 'photo_filter', 'vibrance', 'exposure', 'clarity_dehaze']
+      type: [
+        'curves',
+        'levels',
+        'hue_saturation',
+        'brightness_contrast',
+        'color_balance',
+        'photo_filter',
+        'vibrance',
+        'exposure',
+        'clarity_dehaze',
+      ],
     },
-    drop: ['bw_', 'cm_', 'sc_', 'gm_', 'cl_', 'pos_', 'thr_', 'grain_', 'into_active_group']
+    drop: ['bw_', 'cm_', 'sc_', 'gm_', 'cl_', 'pos_', 'thr_', 'grain_', 'into_active_group'],
   },
   // The everyday filters (blur, sharpen, noise, high pass) and only the fields they take; the distort, stylize and
   // render families, lens blur and the filter-mask operations stay with the full tool list.
@@ -561,7 +754,15 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
     note: 'Sharpen and smart_sharpen need amount and radius, and every filter runs on a pixel layer: select one with ps_select_layer first.',
     keep: {
       op: ['apply', 'list', 'remove'],
-      type: ['gaussian_blur', 'sharpen', 'smart_sharpen', 'noise', 'reduce_noise', 'high_pass', 'denoise']
+      type: [
+        'gaussian_blur',
+        'sharpen',
+        'smart_sharpen',
+        'noise',
+        'reduce_noise',
+        'high_pass',
+        'denoise',
+      ],
     },
     only: [
       'op',
@@ -576,59 +777,68 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
       'sharpen_details',
       'apply_to_active_layer',
       'as_smart_filter',
-      'index'
-    ]
+      'index',
+    ],
   },
   // Without marks the whole page can arrive as one flat layer, and the cut description loses the sentence that says so.
   make_graphic: {
-    note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer; a photo goes in through photos (an open document id) or, in Photoshop, slots (a file path), as src="photo:<slot>". Say "editor" when both apps are open.'
+    note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer; a photo goes in through photos (an open document id) or, in Photoshop, slots (a file path), as src="photo:<slot>". Say "editor" when both apps are open.',
   },
   // The cut description loses the step that makes a scene work at all.
   make_video: {
-    note: 'Call op=guide first: it gives the page contract (html plus a script that sets window.seek(t)) and the motion kit. Preview before you render.'
+    note: 'Call op=guide first: it gives the page contract (html plus a script that sets window.seek(t)) and the motion kit. Preview before you render.',
   },
   make_sound: {
-    note: 'Call op=guide first: it gives the track contract (a Tone.js script), the kit and style recipes. Preview before you render.'
+    note: 'Call op=guide first: it gives the track contract (a Tone.js script), the kit and style recipes. Preview before you render.',
   },
   ps_compose: {
-    note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer (text stays editable type); a photo goes in through slots as src="photo:<slot>".'
+    note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer (text stays editable type); a photo goes in through slots as src="photo:<slot>".',
   },
   // The cut description loses the step that makes a scene work at all.
   ps_make_video: {
-    note: 'Call op=guide first: it gives the page contract (html plus a script that sets window.seek(t)) and the motion kit. Preview before you render.'
+    note: 'Call op=guide first: it gives the page contract (html plus a script that sets window.seek(t)) and the motion kit. Preview before you render.',
   },
   // Image and layer ids are both small numbers, and a compose build reports a new image's id.
   gimp_add_adjustment: {
-    note: '`image` is the image id and `layer_id` a layer inside it (gimp_inspect lists the layers); they are different numbers.'
+    note: '`image` is the image id and `layer_id` a layer inside it (gimp_inspect lists the layers); they are different numbers.',
   },
   gimp_compose: {
-    note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer; a photo goes in through slots as src="photo:<slot>".'
+    note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer; a photo goes in through slots as src="photo:<slot>".',
   },
   // The whole schema stays; the cut description just loses the rule a call most often misses.
   ps_select: {
-    note: 'Rectangle and ellipse need all four of left, top, right and bottom (pixels); none clears the selection.'
+    note: 'Rectangle and ellipse need all four of left, top, right and bottom (pixels); none clears the selection.',
   },
   // Drawing annotations on a preview is rarely needed in a chat and is the bulk of the schema.
   ps_get_preview: { drop: ['annotations'] },
   // The chat reads the user's mindsets; building one happens on the Mindsets screen.
   ps_my_mindset: {
     keep: { op: ['list', 'show'] },
-    only: ['op', 'name']
-  }
+    only: ['op', 'name'],
+  },
 };
 
-const dropped = (field: string, drop: string[]) => drop.some((d) => (d.endsWith('_') ? field.startsWith(d) : field === d));
+const dropped = (field: string, drop: string[]) =>
+  drop.some((d) => (d.endsWith('_') ? field.startsWith(d) : field === d));
 
-export function lightSchema(schema: Record<string, unknown>, view: LightView): Record<string, unknown> {
+export function lightSchema(
+  schema: Record<string, unknown>,
+  view: LightView
+): Record<string, unknown> {
   const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
   const out: Record<string, Record<string, unknown>> = {};
   for (const [k, v] of Object.entries(props)) {
     if (view.only && !view.only.includes(k)) continue;
     if (dropped(k, view.drop ?? [])) continue;
     const keep = view.keep?.[k];
-    out[k] = keep && Array.isArray(v.enum) ? { ...v, enum: (v.enum as unknown[]).filter((e) => keep.includes(String(e))) } : v;
+    out[k] =
+      keep && Array.isArray(v.enum)
+        ? { ...v, enum: (v.enum as unknown[]).filter((e) => keep.includes(String(e))) }
+        : v;
   }
-  const required = Array.isArray(schema.required) ? (schema.required as string[]).filter((r) => r in out) : undefined;
+  const required = Array.isArray(schema.required)
+    ? (schema.required as string[]).filter((r) => r in out)
+    : undefined;
   return { ...schema, properties: out, ...(required ? { required } : {}) };
 }
 
@@ -646,7 +856,11 @@ export const LOCAL_FIELD_CHARS = 80;
 export type ToolView = 'full' | 'light';
 
 /** Local models always get the light view; Editmamei AI gets it while its setting is on; every other provider the full one. */
-export function toolView(kind: 'local' | 'saved' | 'hosted', editmameiAi: boolean, lightSetting: boolean): ToolView {
+export function toolView(
+  kind: 'local' | 'saved' | 'hosted',
+  editmameiAi: boolean,
+  lightSetting: boolean
+): ToolView {
   if (kind === 'local') return 'light';
   return kind === 'saved' && editmameiAi && lightSetting ? 'light' : 'full';
 }
@@ -656,16 +870,25 @@ export const toolSpecsForView = (tools: ToolInfo[], view: ToolView): ToolSpec[] 
     ? toToolSpecs(tools, LOCAL_DESCRIPTION_CHARS, LOCAL_FIELD_CHARS)
     : toToolSpecs(tools, HOSTED_DESCRIPTION_CHARS);
 
-export function toToolSpecs(tools: ToolInfo[], maxDescription: number, maxFieldDescription?: number): ToolSpec[] {
+export function toToolSpecs(
+  tools: ToolInfo[],
+  maxDescription: number,
+  maxFieldDescription?: number
+): ToolSpec[] {
   return tools.map((t) => {
-    if (!maxFieldDescription) return { name: t.name, description: compactDescription(t.description, maxDescription), inputSchema: t.inputSchema };
+    if (!maxFieldDescription)
+      return {
+        name: t.name,
+        description: compactDescription(t.description, maxDescription),
+        inputSchema: t.inputSchema,
+      };
     const view = LOCAL_LIGHT_VIEWS[t.name];
     const schema = view ? lightSchema(t.inputSchema, view) : t.inputSchema;
     const description = compactDescription(t.description, maxDescription);
     return {
       name: t.name,
       description: view?.note ? `${description} ${view.note}` : description,
-      inputSchema: compactSchema(schema, maxFieldDescription)
+      inputSchema: compactSchema(schema, maxFieldDescription),
     };
   });
 }
