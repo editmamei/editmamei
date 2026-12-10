@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TOOL_TIERS } from '@editmamei/core/tool-tiers.ts';
+import { SHIPPED_BEFORE_RETIRING, TOOL_TIERS } from '@editmamei/core/tool-tiers.ts';
 import { ALL_VERB_NAMES } from '@editmamei/verbs/catalog.ts';
 import { OVERVIEW_MARKDOWN } from '@editmamei/tools/overview-tools.ts';
 import { GIMP_OVERVIEW_MARKDOWN } from '@editmamei/tools/gimp-core-tools.ts';
@@ -341,7 +341,10 @@ describe.skipIf(HYDRATED_OVERLAY)('docs/ leak guard', () => {
     const leaks: string[] = [];
     for (const file of docFiles) {
       const content = readFileSync(file, 'utf8');
+      // The old-name map lists tools that shipped in 1.x and are retired now: that is its job.
+      const oldNameMap = file.endsWith('old-tool-names.md');
       for (const name of noneTools) {
+        if (oldNameMap && Object.hasOwn(SHIPPED_BEFORE_RETIRING, name)) continue;
         if (containsToolName(content, name)) leaks.push(`${file}: ${name}`);
       }
     }

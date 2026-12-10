@@ -81,6 +81,8 @@ const TRANSITION_ORPHANS = new Set([
   'ps_template_delete',
   'gimp_look',
   'gimp_preset_look',
+  'ps_edit_object',
+  'ps_add_text_to_object',
 ]);
 
 /**

@@ -8,7 +8,7 @@
  */
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { TOOL_TIERS } from '../src/core/tool-tiers.ts';
+import { SHIPPED_BEFORE_RETIRING, TOOL_TIERS } from '../src/core/tool-tiers.ts';
 import { CORE_VERBS, ESCAPE_HATCHES, RENAMED_TOOLS } from '../src/verbs/catalog.ts';
 import { convertCall } from '../src/verbs/convert.ts';
 import { coveringVerb, legacyNames, legacyToVerb } from '../src/verbs/legacy.ts';
@@ -18,8 +18,9 @@ export const OLD_TOOL_NAMES_DOC = fileURLToPath(
   new URL('../docs/old-tool-names.md', import.meta.url)
 );
 
-// A renamed tool's old name shipped with the tier its new name has.
-const tierOf = (tool: string) => TOOL_TIERS[RENAMED_TOOLS[tool] ?? tool];
+// A renamed tool's old name shipped with the tier its new name has; a retired one with its own.
+const tierOf = (tool: string) =>
+  SHIPPED_BEFORE_RETIRING[tool] ?? TOOL_TIERS[RENAMED_TOOLS[tool] ?? tool];
 const shipped = (tool: string) => tierOf(tool) === 'community' || tierOf(tool) === 'pro';
 const byName = (a: string, b: string) => a.localeCompare(b, 'en');
 const code = (s: string) => `\`${s}\``;

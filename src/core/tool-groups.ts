@@ -218,6 +218,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   ps_replace_sky: 'select_ai',
   // A non-destructive Relight layer, so it sits with the other lighting and tone layers.
   ps_relight: 'adjust',
+  ps_generative_remove: 'retouch',
 
   // adjustments
   ps_add_adjustment_layer: 'adjust',
@@ -277,9 +278,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   ps_detect: 'perception',
   ps_read_scene: 'perception',
   ps_select_by_reference: 'perception',
-  ps_edit_object: 'perception',
   ps_portrait_touchup: 'perception',
-  ps_add_text_to_object: 'perception',
   ps_resolve_placement: 'perception',
 
   // face mesh (Pro perception)
@@ -298,6 +297,8 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   ps_template_delete: 'automation',
   gimp_look: 'automation',
   gimp_preset_look: 'automation',
+  ps_edit_object: 'perception',
+  ps_add_text_to_object: 'perception',
 
   // automation — ps_sequence is community; the rest are pro (see tool-tiers.ts)
   ps_sequence: 'automation',

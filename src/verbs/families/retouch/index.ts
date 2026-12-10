@@ -55,6 +55,23 @@ export const retouchFamily: Family = {
       field: 'offset_px',
       note: 'offset_px is [dx, dy]; offset_y is its second number.',
     },
+    'ps_edit_object.label': {
+      verb: 'retouch',
+      field: 'object',
+      note: 'object.label; remove is op=fill with object, and around=box replaces the box as remove did.',
+    },
+    'ps_edit_object.all': { verb: 'retouch', field: 'object', note: 'all is object.which=all.' },
+    'ps_edit_object.object_threshold': {
+      verb: 'retouch',
+      field: 'object',
+      note: 'object.min_confidence.',
+    },
+    'ps_edit_object.max_dimension': { verb: 'retouch', field: 'object', note: 'object.max_px.' },
+    'ps_edit_object.amount': {
+      verb: 'add_effect',
+      field: 'radius_px',
+      note: 'blur_background’s blur is add_effect type=gaussian_blur on the inverted named-object selection; spotlight’s darkening is an add_adjustment there.',
+    },
     'ps_retouch.patch_color': { verb: 'retouch', field: 'color_amount' },
     'ps_retouch.heal_smooth_factor': { verb: 'retouch', field: 'smoothing' },
     'ps_retouch.transparent': { verb: 'retouch', field: 'respect_transparency' },

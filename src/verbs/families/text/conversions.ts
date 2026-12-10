@@ -74,7 +74,48 @@ function psSampledStroke(a: Args) {
   });
 }
 
+/** The old text-on-object warp styles as the text verb's: warpArcLower is arc_lower. */
+const OLD_WARP: Record<string, string> = {
+  warpArc: 'arc',
+  warpArcUpper: 'arc_upper',
+  warpArcLower: 'arc_lower',
+  warpArch: 'arch',
+  warpFlag: 'flag',
+  warpWave: 'wave',
+  warpRise: 'rise',
+  warpBulge: 'bulge',
+  warpInflate: 'inflate',
+};
+
+/**
+ * The old text-on-object tool: text create on the object by name, sized to a share of its width
+ * and warped (warpArc with bend 30 unless it said otherwise).
+ */
+function psAddTextToObject(a: Args) {
+  const finder = ['object_threshold', 'max_dimension'];
+  const own = ['text', 'label', 'warp_style', 'bend', 'fill', 'font', 'color', ...finder];
+  if (!only(a, own) || typeof a.text !== 'string' || typeof a.label !== 'string') return undefined;
+  const style = (a.warp_style as string | undefined) ?? 'warpArc';
+  if (style !== 'none' && !OLD_WARP[style]) return undefined;
+  const color = a.color === undefined ? undefined : hex(a.color, RED_GREEN_BLUE);
+  if (a.color !== undefined && !color) return undefined;
+  return to('text', {
+    op: 'create',
+    text: a.text,
+    on_object: {
+      label: a.label,
+      ...(a.fill !== undefined ? { width_share: a.fill } : {}),
+      ...(a.object_threshold !== undefined ? { min_confidence: a.object_threshold } : {}),
+      ...(a.max_dimension !== undefined ? { max_px: a.max_dimension } : {}),
+    },
+    ...(style !== 'none' ? { warp: { style: OLD_WARP[style], bend: a.bend ?? 30 } } : {}),
+    ...(a.font !== undefined ? { font: a.font } : {}),
+    ...(color ? { color } : {}),
+  });
+}
+
 export const TEXT_CONVERSIONS: Record<string, Conversion> = {
+  ps_add_text_to_object: psAddTextToObject,
   ps_text(a) {
     // Only a color change leaves the layer where it was in both forms.
     if (a.op !== 'set_color' || !only(a, ['op', 'red', 'green', 'blue'])) return undefined;

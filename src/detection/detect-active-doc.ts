@@ -2,7 +2,7 @@
  * Shared "export the active doc, detect, map to document pixels" step.
  *
  * Both the perception tool (ps_detect) and the detection-driven
- * orchestrations (ps_portrait_touchup, ps_edit_object) need the same
+ * orchestrations (ps_portrait_touchup) need the same
  * front half: render a bounded JPEG of the active document, run the local
  * detectors on it (EXPORT-pixel space), then lift the boxes to DOCUMENT pixels.
  * Centralizing it keeps the coordinate-frame discipline in one place.

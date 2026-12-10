@@ -11,13 +11,13 @@ import { must, ok, sc } from '../../adapters/util.js';
 import { VerbError, type BindContext } from '../../types.js';
 import { objectSelectionScript } from './photoshop.js';
 
-type Box = [number, number, number, number];
-interface Found {
+export type Box = [number, number, number, number];
+export interface Found {
   label: string;
   bbox: Box;
   confidence: number;
 }
-type Region = { x: number; y: number; width: number; height: number };
+export type Region = { x: number; y: number; width: number; height: number };
 
 export const NAMED_OBJECT_PICKS = [
   'best',
@@ -78,20 +78,57 @@ export function labelKey(label: unknown): string {
     .replace(/[^a-z0-9]/g, '');
 }
 
-export async function selectNamedObject(
-  a: Record<string, unknown>,
-  ctx: BindContext
-): Promise<ToolResult> {
+/** The object a call names, as the finder saw it, and the padded box Object Selection gets. */
+export interface NamedObject {
+  label: string;
+  which: string;
+  chosen: Found;
+  /** The objects the call is about: the chosen one, or with which=all every one of that label. */
+  picked: Found[];
+  /** Every object of that label. */
+  found: Found[];
+  /** Every object the finder saw, of any label. */
+  all: Found[];
+  /** The chosen object's box, padded for Object Selection. */
+  region: Region;
+  /** Each picked object's padded box. */
+  regions: Region[];
+  image?: { width?: number; height?: number };
+}
+
+/** How the finder looks: its confidence floor and the size of the image it looks at. */
+export interface FinderOptions {
+  min_confidence?: unknown;
+  max_px?: unknown;
+}
+
+/**
+ * Find the object `label` names (and `which` picks), with the finder. `field` names the argument
+ * in messages (label for select, object.label where it sits inside an object), and `elsewise`
+ * says what to do for a thing the finder doesn't know.
+ */
+export async function findNamedObject(
+  a: { label?: unknown; which?: unknown } & FinderOptions,
+  ctx: BindContext,
+  field = 'label',
+  elsewise = 'look at a preview and give a region around it instead',
+  allowAll = false
+): Promise<NamedObject> {
   const label = typeof a.label === 'string' ? a.label.trim().toLowerCase() : '';
-  if (!label) throw new VerbError('mode=named_object needs label, like "dog".', 'bad_input');
+  if (!label) throw new VerbError(`${field} names the object, like "dog".`, 'bad_input');
   const which = a.which === undefined ? 'best' : String(a.which);
-  if (!(NAMED_OBJECT_PICKS as readonly string[]).includes(which) && !/^\d+$/.test(which)) {
+  const all_ = allowAll && which === 'all';
+  if (!all_ && !(NAMED_OBJECT_PICKS as readonly string[]).includes(which) && !/^\d+$/.test(which)) {
     throw new VerbError(
-      `which is ${NAMED_OBJECT_PICKS.join(', ')}, or a left-to-right index like "0"; got "${which}".`,
+      `which is ${NAMED_OBJECT_PICKS.join(', ')}${allowAll ? ', all' : ''}, or a left-to-right index like "0"; got "${which}".`,
       'bad_input'
     );
   }
-  const r = await must(ctx, 'ps_detect', { target: 'objects' });
+  const r = await must(ctx, 'ps_detect', {
+    target: 'objects',
+    ...(a.min_confidence !== undefined ? { object_threshold: a.min_confidence } : {}),
+    ...(a.max_px !== undefined ? { max_dimension: a.max_px } : {}),
+  });
   const all = ((sc(r).objects as Found[] | undefined) ?? []).filter(
     (o) => Array.isArray(o.bbox) && o.bbox.length === 4
   );
@@ -103,18 +140,45 @@ export async function selectNamedObject(
         (seen.length
           ? ` The finder saw: ${seen.join(', ')}.`
           : ' The finder saw nothing it knows.') +
-        ' For something it doesn’t know, look at a preview and use mode=object with a region around it.',
+        ` For something it doesn’t know, ${elsewise}.`,
       'edit_failed'
     );
   }
-  const chosen = pickObject(found, which);
+  const chosen = pickObject(found, all_ ? 'best' : which);
   if (!chosen) {
     throw new VerbError(
       `which="${which}" is past the last ${label}: ${found.length} found, numbered from 0.`,
       'bad_input'
     );
   }
-  const region = paddedRegion(chosen.bbox, sc(r).image as { width?: number; height?: number });
+  const image = sc(r).image as { width?: number; height?: number } | undefined;
+  const picked = all_ ? found : [chosen];
+  return {
+    label,
+    which,
+    chosen,
+    picked,
+    found,
+    all,
+    region: paddedRegion(chosen.bbox, image),
+    regions: picked.map((f) => paddedRegion(f.bbox, image)),
+    image,
+  };
+}
+
+export async function selectNamedObject(
+  a: Record<string, unknown>,
+  ctx: BindContext
+): Promise<ToolResult> {
+  if (typeof a.label !== 'string' || !a.label.trim()) {
+    throw new VerbError('mode=named_object needs label, like "dog".', 'bad_input');
+  }
+  const { label, which, found, region } = await findNamedObject(
+    a,
+    ctx,
+    'label',
+    'look at a preview and use mode=object with a region around it'
+  );
   const cut = (await script(ctx, objectSelectionScript(region, String(a.combine ?? 'replace')))) as
     { selected?: boolean; bounds?: Region } | undefined;
   if (!cut?.selected) {

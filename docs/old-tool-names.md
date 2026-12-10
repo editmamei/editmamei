@@ -62,7 +62,7 @@ option that does it.
 | `ps_add_adjustment_layer` | `add_adjustment` |
 | `ps_add_fill_layer` | `fill` |
 | `ps_add_layer_style` | `layer_style` |
-| `ps_add_text_to_object` | `text_on_object` |
+| `ps_add_text_to_object` | `text` |
 | `ps_apply_adjustment` | `add_effect` |
 | `ps_apply_camera_raw` | `develop` |
 | `ps_apply_image` | `apply_image` |
@@ -84,7 +84,7 @@ option that does it.
 | `ps_develop_raw` | `develop` |
 | `ps_document` | `inspect` |
 | `ps_duplicate_layer` | `layer op=duplicate` |
-| `ps_edit_object` | `edit_object` |
+| `ps_edit_object` | `retouch` |
 | `ps_edit_photo_set` | `edit_set editor=photoshop` |
 | `ps_execute_script` | `execute_script` |
 | `ps_export` | `export_photo` |
@@ -320,6 +320,13 @@ A field keeps its name in the 2.0 tool unless it is listed here or below.
 | `ps_add_fill_layer offset_x` | `fill offset_percent` |  |
 | `ps_add_fill_layer offset_y` | `fill offset_percent` |  |
 | `ps_add_fill_layer scale` | `fill scale_percent` |  |
+| `ps_add_text_to_object bend` | `text warp` | warp.bend. |
+| `ps_add_text_to_object color` | `text color` | One "#rrggbb" string. |
+| `ps_add_text_to_object fill` | `text on_object` | on_object.width_share. |
+| `ps_add_text_to_object label` | `text on_object` | on_object.label, with op=create. |
+| `ps_add_text_to_object max_dimension` | `text on_object` | on_object.max_px. |
+| `ps_add_text_to_object object_threshold` | `text on_object` | on_object.min_confidence. |
+| `ps_add_text_to_object warp_style` | `text warp` | warp.style: warpArc is arc, warpArcLower is arc_lower, and so on. Leaving it out no longer arcs the text. |
 | `ps_apply_adjustment apply_to_active_layer` | `add_effect on_copy` |  |
 | `ps_apply_adjustment black_clip` | `add_effect black_clip_percent` |  |
 | `ps_apply_adjustment cl_lut_name` | `add_effect lut` |  |
@@ -347,6 +354,11 @@ A field keeps its name in the 2.0 tool unless it is listed here or below.
 | `ps_develop_raw lens` | `develop lens` | lens_profile_enable is lens_profile; lens takes distortion and the defringe amounts. |
 | `ps_develop_raw profile` | `develop camera_profile` | The profile by name. |
 | `ps_develop_raw split_tone` | `develop color_grade` | shadow and highlight hue and saturation, and balance. |
+| `ps_edit_object all` | `retouch object` | all is object.which=all. |
+| `ps_edit_object amount` | `add_effect radius_px` | blur_background’s blur is add_effect type=gaussian_blur on the inverted named-object selection; spotlight’s darkening is an add_adjustment there. |
+| `ps_edit_object label` | `retouch object` | object.label; remove is op=fill with object, and around=box replaces the box as remove did. |
+| `ps_edit_object max_dimension` | `retouch object` | object.max_px. |
+| `ps_edit_object object_threshold` | `retouch object` | object.min_confidence. |
 | `ps_export compression` | `export_photo png_compression` | .png only, 0-9. |
 | `ps_filter angle_1` | `add_effect screen_angles_degrees` |  |
 | `ps_filter angle_2` | `add_effect screen_angles_degrees` |  |
@@ -419,6 +431,7 @@ A field keeps its name in the 2.0 tool unless it is listed here or below.
 | `gimp_layer op=select` | Every verb call names its layer; none acts on "the selected one". |
 | `ps_detect_landmarks`, any call the 2.0 tool can't take | Face landmarks came from the removed face mesh. find_objects gives a box around each face. |
 | `ps_document op=activate` | Every verb call names its document; none acts on "the active one". |
+| `ps_edit_object`, any call the 2.0 tool can't take | remove is retouch op=fill with object. blur_background and spotlight are two calls: select mode=named_object with the label and invert true, then add_effect type=gaussian_blur (blur_background) or a darker add_adjustment (spotlight). |
 | `ps_path op=create_from_placement` | placement went with the removed local models; path create takes points read from a preview or a find_objects box. |
 | `ps_path op=save` | A path the verb makes is saved under its name as it is made, and stroke, fill and to_selection use the unsaved work path when no path is named, so nothing needs saving first. |
 | `ps_resolve_placement`, any call the 2.0 tool can't take | Placement by named anchors is retired. Give points or a box directly: read them from a preview, or take a box from find_objects. |

@@ -243,7 +243,19 @@ const COMBINE_EVENT: Record<string, string> = {
   intersect: 'IntW',
 };
 
-/** Photoshop's Object Selection, given a box: it finds the object inside and cuts it out. */
+/**
+ * Defines __count(): the selected pixels, summed from the composite histogram of the selection, or
+ * -1 where Photoshop keeps no histogram (Grayscale, Lab and 32-bit documents).
+ */
+const HISTOGRAM_COUNT = `function __count(){try{var h=app.activeDocument.histogram,n=0;for(var i=0;i<256;i++)n+=h[i];return n;}catch(e){return -1;}}`;
+
+/**
+ * Photoshop's Object Selection, given a box: it finds the object inside and cuts it out. It sees
+ * only the active layer, so unless that is a picture covering the canvas (the photo, or a
+ * retouched copy of it) it looks at the bottom visible picture layer instead, then makes the
+ * active layer active again with both layers' visibility as it was: text, a logo or an adjustment
+ * on top would hide the object. With combine=add, `grew` says whether the box added anything.
+ */
 export function objectSelectionScript(r: Region, combine: string): string {
   const { left, top, right, bottom } = ltrb(r);
   return `${AM}
@@ -251,10 +263,19 @@ var d=new ActionDescriptor();var r=new ActionReference();r.putProperty(c('Chnl')
 var b=new ActionDescriptor();b.putUnitDouble(c('Top '),c('#Pxl'),${top});b.putUnitDouble(c('Left'),c('#Pxl'),${left});
 b.putUnitDouble(c('Btom'),c('#Pxl'),${bottom});b.putUnitDouble(c('Rght'),c('#Pxl'),${right});
 d.putObject(c('T   '),c('Rctn'),b);d.putBoolean(t('deepSelect'),true);
-try{executeAction(c('${COMBINE_EVENT[combine] ?? 'setd'}'),d,DialogModes.NO);}
+var __doc=app.activeDocument;var __al=__doc.activeLayer;var __to=null,__alVis=__al.visible,__toVis=true;
+${HISTOGRAM_COUNT}
+var __n0=${combine === 'add' ? `(${HAS_SELECTION})?__count():0` : '0'};
+try{
+function __px(l){return l.typename=='ArtLayer'&&(l.kind==LayerKind.NORMAL||l.kind==LayerKind.SMARTOBJECT);}
+function __whole(l){var b=l.bounds;return (b[2].as('px')-b[0].as('px'))*(b[3].as('px')-b[1].as('px'))>=0.98*__doc.width.as('px')*__doc.height.as('px');}
+if(!(__px(__al)&&__whole(__al))){var __ls=__doc.layers;for(var __i=__ls.length-1;__i>=0;__i--){if(__px(__ls[__i])&&__ls[__i].visible){__to=__ls[__i];__toVis=__to.visible;__doc.activeLayer=__to;break;}}}
+executeAction(c('${COMBINE_EVENT[combine] ?? 'setd'}'),d,DialogModes.NO);}
 catch(e){var m=String(e.message||e);if(/model/i.test(m))throw new Error("Photoshop's Object Selection model isn't loaded. Use the Object Selection tool once in Photoshop, then try again.");throw e;}
+finally{if(__to){__doc.activeLayer=__al;__al.visible=__alVis;__to.visible=__toVis;}}
 if(!${HAS_SELECTION})return {selected:false};
-try{var bd=app.activeDocument.selection.bounds;return {selected:true,bounds:{x:bd[0].as('px'),y:bd[1].as('px'),width:bd[2].as('px')-bd[0].as('px'),height:bd[3].as('px')-bd[1].as('px')}};}
+var __grew=${combine === 'add' ? '(function(){var n1=__count();return __n0<0||n1<0||n1>__n0;})()' : 'true'};
+try{var bd=app.activeDocument.selection.bounds;return {selected:true,grew:__grew,bounds:{x:bd[0].as('px'),y:bd[1].as('px'),width:bd[2].as('px')-bd[0].as('px'),height:bd[3].as('px')-bd[1].as('px')}};}
 catch(e2){return {selected:false};}`;
 }
 

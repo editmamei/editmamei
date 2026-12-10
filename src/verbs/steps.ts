@@ -14,7 +14,13 @@ import { VerbError } from './types.js';
 export const MAX_STEPS = 25;
 
 /** Steps never run inside run_steps: nesting, and tools that ask the person to approve. */
-const REFUSED_STEPS = new Set(['run_steps', 'ps_sequence', 'relight', 'ps_relight']);
+const REFUSED_STEPS = new Set([
+  'run_steps',
+  'ps_sequence',
+  'relight',
+  'ps_relight',
+  'ps_generative_remove',
+]);
 
 /** Steps that open or create the document the rest of the list works on. */
 const OPENING_STEPS = new Set([
