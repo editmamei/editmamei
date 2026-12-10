@@ -335,7 +335,11 @@ mod tests {
             vec![("EDITMAMEI_SURFACE", OsString::from("verbs"))]
         );
         // The base environment never carries it: it is added to this app's own engine at start, nowhere else.
-        assert!(engine_env(None).iter().all(|(k, _)| *k != "EDITMAMEI_SURFACE"));
+        assert!(
+            engine_env(None)
+                .iter()
+                .all(|(k, _)| *k != "EDITMAMEI_SURFACE")
+        );
     }
 
     #[test]

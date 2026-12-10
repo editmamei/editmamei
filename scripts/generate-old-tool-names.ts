@@ -23,7 +23,7 @@ const tierOf = (tool: string) => TOOL_TIERS[RENAMED_TOOLS[tool] ?? tool];
 const shipped = (tool: string) => tierOf(tool) === 'community' || tierOf(tool) === 'pro';
 const byName = (a: string, b: string) => a.localeCompare(b, 'en');
 const code = (s: string) => `\`${s}\``;
-const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+const cell = (s: string) => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 const opFieldOf = new Map(CORE_VERBS.map((v) => [v.name, v.opField]));
 
 function table(head: string[], rows: string[][]): string {
