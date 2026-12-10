@@ -3,7 +3,7 @@
  * rule that picks one. The first verb backend that is not an editor: Photoshop's Camera Raw (only
  * with Photoshop), the user's own darktable or RawTherapee, and the built-in LibRaw, used last.
  *
- * The rule, decided by the owner (2026-12-10):
+ * The rule:
  *   - the developer the call names, or a refusal saying why it can't run;
  *   - working in Photoshop: Camera Raw;
  *   - otherwise the photo decides: the developer whose own edits sit beside it (darktable's

@@ -908,10 +908,8 @@ export async function gimpRawOpen(
   if (a.bit_depth === 32) {
     throw new VerbError(
       'A raw file develops at 8 or 16 bits: use bit_depth 8 or 16.',
-      'bad_input',
-      {
-        fields: ['bit_depth'],
-      }
+      'unsupported_field',
+      { editor: E, fields: ['bit_depth'] }
     );
   }
   return developAndOpen(a, E, { openTiff: (tiff) => gimpOpen(ctx, tiff) });

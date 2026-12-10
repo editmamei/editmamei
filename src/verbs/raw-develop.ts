@@ -7,7 +7,7 @@
  * which the editor opens before the folder is removed. Every result names the developer that ran
  * and what else is installed.
  */
-import { rename } from 'node:fs/promises';
+import { realpath, rename } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import type { ToolResult } from '../core/tool-registry.js';
 import { PathArgumentError, requireLocalPath } from '../utils/local-path.js';
@@ -153,8 +153,10 @@ export async function developAndOpen(
       bits === 16,
       async (out, camera, developed) => {
         // The editor names the document after its file: the photo's name, not the developer's.
-        const tiff = join(dirname(out), `${basename(path, extname(path))}${extname(out)}`);
-        await rename(out, tiff);
+        const named = join(dirname(out), `${basename(path, extname(path))}${extname(out)}`);
+        await rename(out, named);
+        // The editor reports the path it resolved (macOS's /private/var, Windows' long names).
+        const tiff = await realpath(named);
         const opened = await hooks.openTiff(tiff);
         if (opened.isError) return opened;
         const report = developerReport(

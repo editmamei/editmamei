@@ -11,7 +11,9 @@ import {
   setRawMachine,
   withCameraRawReport,
 } from '@editmamei/verbs/raw-develop.ts';
-import { verbBudgetMs } from '@editmamei/verbs/module.ts';
+import { createVerbsModule, verbBudgetMs } from '@editmamei/verbs/module.ts';
+import type { ToolDefinition } from '@editmamei/core/tool-registry.ts';
+import type { HostApi } from '@editmamei/kernel/host-api.ts';
 import { photoshopAdapter } from '@editmamei/verbs/adapters/photoshop.ts';
 import { gimpAdapter } from '@editmamei/verbs/adapters/gimp.ts';
 import { VerbError, type BindContext } from '@editmamei/verbs/types.ts';
@@ -273,6 +275,28 @@ describe('the bindings', () => {
     expect(dev(r).used).toBe('darktable');
   });
 
+  it('Photoshop finds the opened TIFF by name when its reported path differs, or says it can’t', async () => {
+    machine();
+    for (const [docs, want] of [
+      [
+        [{ id: 12, name: 'harbor.tif', path: '/private/elsewhere/harbor.tif', active: true }],
+        'ps:12',
+      ],
+      [[{ id: 13, name: 'other.psd', active: true }], undefined],
+    ] as const) {
+      const ctx: BindContext = {
+        has: (n) => n !== 'ps_develop_raw',
+        invoke: async (tool) =>
+          tool === 'ps_document'
+            ? { content: [], structuredContent: { documents: docs } }
+            : { content: [], structuredContent: { document_name: 'harbor.tif' } },
+      };
+      const r = await photoshopAdapter.bindings.develop!.open_raw!.run({ file_path: photo() }, ctx);
+      expect(sc(r).document).toBe(want);
+      if (!want) expect(String(sc(r).document_note)).toContain('inspect what=documents');
+    }
+  });
+
   it('both refuse 32 bits', async () => {
     machine();
     const { ctx } = brokerCtx({}, []);
@@ -281,11 +305,119 @@ describe('the bindings', () => {
     ).rejects.toMatchObject({ code: 'unsupported_field' });
     await expect(
       gimpAdapter.bindings.develop!.open_raw!.run({ file_path: photo(), bit_depth: 32 }, ctx)
-    ).rejects.toMatchObject({ code: 'bad_input' });
+    ).rejects.toMatchObject({ code: 'unsupported_field' });
+  });
+});
+
+/** Photoshop answering openRaw: documents open, whether the raw has a sidecar, the open script. */
+function cameraRawCtx(opts: {
+  sidecar: boolean;
+  docs?: { id: number; name: string; path?: string }[];
+  failSettings?: boolean;
+}) {
+  const sent: { tool: string; args: Record<string, unknown> }[] = [];
+  let scripts = 0;
+  const ctx: BindContext = {
+    has: () => true,
+    invoke: async (tool, args) => {
+      sent.push({ tool, args });
+      if (tool === 'ps_document')
+        return { content: [], structuredContent: { documents: opts.docs ?? [] } };
+      if (tool === 'ps_develop_raw' && args.mode === 'read')
+        return {
+          content: [],
+          structuredContent: opts.sidecar ? {} : { warning: 'no sidecar beside the file' },
+        };
+      if (tool === 'ps_develop_raw' && opts.failSettings && !('auto' in args))
+        return { content: [{ type: 'text', text: 'Error: write failed' }], isError: true };
+      return { content: [], structuredContent: {} };
+    },
+    executeScript: async () => {
+      scripts++;
+      return { id: 31, name: 'harbor', layer: 'harbor', smart: true };
+    },
+  };
+  const writes = () => sent.filter((x) => x.tool === 'ps_develop_raw' && x.args.mode === 'adjust');
+  return { ctx, sent, writes, scripts: () => scripts };
+}
+
+describe('develop open_raw with Camera Raw', () => {
+  const run = (a: Record<string, unknown>, ctx: BindContext) =>
+    photoshopAdapter.bindings.develop!.open_raw!.run(a, ctx);
+
+  it('writes the starting pass, then the call’s settings on top, then opens', async () => {
+    machine();
+    const c = cameraRawCtx({ sidecar: false });
+    const r = await run({ file_path: photo(), exposure: 0.5 }, c.ctx);
+    const w = c.writes();
+    expect(w).toHaveLength(2);
+    expect(w[0].args).toMatchObject({ open_after: false, auto: expect.anything() });
+    expect(w[1].args.open_after).toBe(false);
+    expect(JSON.stringify(w[1].args)).toContain('"exposure":0.5');
+    expect(JSON.stringify(w[1].args)).not.toMatch(/white_balance|lens_profile|auto/);
+    expect(sc(r)).toMatchObject({ document: 'ps:31' });
+    expect(String((sc(r).raw as Record<string, unknown>).settings)).toContain('starting pass');
+    expect(String((sc(r).raw as Record<string, unknown>).settings)).toContain('on top');
+    expect(dev(r).used).toBe('camera_raw');
+  });
+
+  it('says when a slider replaced Camera Raw Auto’s own value', async () => {
+    machine();
+    const c = cameraRawCtx({ sidecar: false });
+    c.ctx.executeScript = async () => ({ id: 31, name: 'harbor', layer: 'harbor', smart: true });
+    const r = await run({ file_path: photo(), exposure: 0.5 }, c.ctx);
+    const pass = (sc(r).raw as Record<string, unknown>).starting_pass as Record<string, unknown>;
+    if (pass?.auto_tone === true) {
+      expect(String(sc(r).note)).toContain('Camera Raw Auto is on: exposure');
+      expect(text(r)).toContain('auto_tone false');
+    }
+    expect(pass?.auto_tone).toBe(true);
+  });
+
+  it('keeps an existing sidecar and merges only the settings', async () => {
+    machine();
+    const c = cameraRawCtx({ sidecar: true });
+    await run({ file_path: photo(), lens_profile: true }, c.ctx);
+    expect(c.writes()).toHaveLength(1);
+    expect(JSON.stringify(c.writes()[0].args)).toContain('lens_profile_enable');
+  });
+
+  it('writes nothing for a raw already open, and says how to change it', async () => {
+    machine();
+    const p = photo();
+    const c = cameraRawCtx({ sidecar: false, docs: [{ id: 5, name: 'harbor.NEF', path: p }] });
+    const r = await run({ file_path: p, exposure: 1 }, c.ctx);
+    expect(c.writes()).toHaveLength(0);
+    expect(sc(r)).toMatchObject({ already_open: true });
+    expect(String(sc(r).note)).toContain('adjust_file');
+  });
+
+  it('stops before opening when the settings can’t be written', async () => {
+    machine();
+    const c = cameraRawCtx({ sidecar: true, failSettings: true });
+    const r = await run({ file_path: photo(), exposure: 1 }, c.ctx);
+    expect(r.isError).toBe(true);
+    expect(c.scripts()).toBe(0);
   });
 });
 
 describe('verb budgets', () => {
+  it('reaches the registered verbs, read at each call', () => {
+    const registered = new Map<string, ToolDefinition>();
+    const h = {
+      abi: 3,
+      registerTools: (defs: ToolDefinition[]) => {
+        for (const d of defs) registered.set(d.tool.name, d);
+      },
+      invokeTool: async () => ({ content: [] }),
+      executeScript: async () => undefined,
+      hasTool: () => true,
+    } as unknown as HostApi;
+    createVerbsModule({ spec: () => undefined }).register(h);
+    for (const name of ['develop', 'open_photo'])
+      expect(registered.get(name)?.budgetMs).toBeGreaterThanOrEqual(RAW_DEVELOP_CALL_BUDGET_MS);
+  });
+
   it('gives develop and open_photo the raw develop budget', () => {
     const adapters = [photoshopAdapter, gimpAdapter];
     expect(verbBudgetMs(adapters, undefined, 'develop')).toBeGreaterThanOrEqual(

@@ -1442,25 +1442,29 @@ async function redevelopOpenRaw(
 }
 
 /**
- * develop open_raw with Camera Raw: the call's settings go into the raw's sidecar first (as
- * adjust_file writes them), then the raw opens as open_photo opens it, a 16-bit raw smart object.
+ * develop open_raw with Camera Raw: opens the raw as open_photo does (its sidecar, or a starting
+ * pass in a new one), with the call's settings merged into the sidecar on top.
  */
 async function cameraRawOpen(a: Args, ctx: BindContext): Promise<ToolResult> {
-  if (givenSettings(a).length) {
-    const w = await ctx.invoke(
-      'ps_develop_raw',
-      developFileArgs({
-        ...pick(a, 'file_path', 'white_balance', 'exposure', 'lens_profile'),
-        open_after: false,
-      })
-    );
-    if (w.isError) return w;
+  const given = givenSettings(a).length > 0;
+  const settings = given
+    ? developFileArgs(pick(a, 'file_path', 'white_balance', 'exposure', 'lens_profile'))
+    : undefined;
+  const r = await openRaw(pick(a, 'file_path', 'bit_depth'), ctx, settings);
+  if (r.isError || !given) return r;
+  if (sc(r).already_open === true) {
+    return withFields(r, {
+      note: 'It was already open, so nothing was changed. develop op=adjust_file develops the open document again with these settings.',
+    });
   }
-  const r = await openRaw(pick(a, 'file_path', 'bit_depth'), ctx);
-  if (sc(r).already_open !== true || !givenSettings(a).length) return r;
-  return withFields(r, {
-    note: 'It was already open, so the open document is unchanged. The settings are in its sidecar: develop op=adjust_file develops the open document again.',
-  });
+  const pass = (sc(r).raw as Args | undefined)?.starting_pass as Args | undefined;
+  const set = AUTO_TONE_SLIDERS.filter((k) => a[k] !== undefined);
+  if (pass?.auto_tone !== true || !set.length) return r;
+  const note = `Camera Raw Auto is on: ${set.join(', ')} replaced Auto’s own value rather than adding to it. Check it in a preview; develop op=adjust_file with auto_tone false keeps only your values.`;
+  return {
+    ...withFields(r, { note }),
+    content: [...(r.content ?? []), { type: 'text', text: note }],
+  };
 }
 
 /** Open a developed TIFF and find its document id by its path. */
@@ -1472,9 +1476,17 @@ async function openDevelopedTiff(
   const r = await ctx.invoke('ps_open_document', { file_path: tiff, bit_depth: bits });
   if (r.isError) return r;
   const list = sc(await must(ctx, 'ps_document', { op: 'list' }));
-  const docs = (list.documents as { id: number; path?: string }[] | undefined) ?? [];
-  const opened = docs.find((d) => d.path && samePath(d.path, tiff));
-  return opened ? withFields(r, { document: `ps:${opened.id}` }) : r;
+  const docs =
+    (list.documents as { id: number; name: string; path?: string; active?: boolean }[]) ?? [];
+  const opened =
+    docs.find((d) => d.path && samePath(d.path, tiff)) ??
+    docs.find((d) => d.active && d.name === sc(r).document_name);
+  if (!opened) {
+    return withFields(r, {
+      document_note: 'Opened, but its document id is unclear. inspect what=documents lists them.',
+    });
+  }
+  return withFields(r, { document: `ps:${opened.id}` });
 }
 
 const developOps: Record<string, Binding> = {
