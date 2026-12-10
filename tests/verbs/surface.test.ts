@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EditmameiServer } from '@editmamei/core/server.ts';
 import { VERBS_INSTRUCTIONS } from '@editmamei/verbs/instructions.ts';
-import type { ToolDefinition, ToolSpec } from '@editmamei/core/tool-registry.ts';
+import type { ToolDefinition, ToolResult, ToolSpec } from '@editmamei/core/tool-registry.ts';
 import { TOOL_TIERS } from '@editmamei/core/tool-tiers.ts';
 import { TOOL_GROUPS } from '@editmamei/core/tool-groups.ts';
 import {
@@ -438,6 +438,30 @@ describe('verbs module', () => {
       expect(recordCall).toHaveBeenCalledWith(
         expect.objectContaining({ tool: 'ps_select_subject', error_class: 'renamed' })
       );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('guides every tool tools/list shows on the verbs surface, and none it hides', async () => {
+    vi.stubEnv('EDITMAMEI_SURFACE', 'verbs');
+    try {
+      const s = new EditmameiServer() as unknown as {
+        toolRegistry: {
+          get(name: string): { handler(a: Record<string, unknown>): Promise<ToolResult> };
+        };
+        advertisedTools(): { name: string }[];
+      };
+      const guide = async (tool: string) => {
+        const r = await s.toolRegistry.get('tool_guide').handler({ tool });
+        return { isError: r.isError, text: (r.content[0] as { text: string }).text };
+      };
+      const listed = s.advertisedTools().map((t) => t.name);
+      expect(listed).toContain('report_problem');
+      for (const name of listed) expect((await guide(name)).isError, name).toBeUndefined();
+      expect((await guide('report_problem')).text).toMatch(/^# report_problem/);
+      expect(listed).not.toContain('ps_select_subject');
+      expect((await guide('ps_select_subject')).isError).toBe(true);
     } finally {
       vi.unstubAllEnvs();
     }

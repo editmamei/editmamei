@@ -20,7 +20,13 @@ import type { OpImpl, OpRegistry, RegisteredProvider } from './providers.js';
 import { documentField, editorField, formatDoc } from './documents.js';
 import { VerbEngine, errorResult } from './engine.js';
 import { buildGenerated } from './generate.js';
-import { renderGuide, searchGuides, servedProperties } from './guide.js';
+import {
+  renderGuide,
+  renderToolGuide,
+  searchGuides,
+  servedProperties,
+  type PlainTool,
+} from './guide.js';
 import { withNativeOps } from './native.js';
 import { normalizeCall } from './check-args.js';
 import { runSteps } from './steps.js';
@@ -116,6 +122,8 @@ export interface VerbsModuleOptions {
   ops?: OpRegistry;
   /** See VerbEngineDeps.onScriptWork. */
   onScriptWork?(editor: EditorId): void;
+  /** A tool tools/list shows that isn't a verb, so tool_guide can answer for it. */
+  served?(name: string): PlainTool | undefined;
 }
 
 export interface VerbsModule extends EditmameiModule {
@@ -281,6 +289,12 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       errorResult(new VerbError(message, code as VerbError['code']));
     if (typeof args.tool === 'string') {
       const verb = verbs.get(args.tool);
+      const plain = verb ? undefined : opts.served?.(args.tool);
+      if (plain) {
+        if (typeof args.op === 'string') return refuse(`${plain.name} has no ops.`);
+        const g = renderToolGuide(plain);
+        return { content: [{ type: 'text', text: g.text }], structuredContent: g.structured };
+      }
       if (!verb) {
         const near = searchGuides(verbs.values(), args.tool).map((m) => m.tool);
         return refuse(

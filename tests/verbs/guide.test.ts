@@ -15,9 +15,10 @@ import {
   servedProperties,
 } from '@editmamei/verbs/guide.ts';
 import { createVerbsModule } from '@editmamei/verbs/module.ts';
+import type { PlainTool } from '@editmamei/verbs/guide.ts';
 import { VerbError, type VerbSpec } from '@editmamei/verbs/types.ts';
 
-function surface() {
+function surface(served?: (name: string) => PlainTool | undefined) {
   const registered = new Map<string, ToolDefinition>();
   const h = {
     abi: 2,
@@ -28,7 +29,7 @@ function surface() {
     executeScript: async () => undefined,
     hasTool: (n: string) => registered.has(n),
   } as unknown as HostApi;
-  createVerbsModule({ spec: () => undefined }).register(h);
+  createVerbsModule({ spec: () => undefined, served }).register(h);
   const guide = async (args: Record<string, unknown>) => {
     const r = await registered.get('tool_guide')!.handler(args);
     const text = (r.content[0] as { text: string }).text;
@@ -164,6 +165,49 @@ describe('tool_guide', () => {
     expect(badOp.text).toContain('select has no mode nope. It has: all, none,');
     const empty = await guide({});
     expect(empty.isError).toBe(true);
+  });
+
+  it('answers for a served tool that is not a verb, from its own schema, and only for one served', async () => {
+    const listFolder: PlainTool = {
+      name: 'list_folder',
+      title: 'List a folder',
+      description: 'Lists the photos in a folder.',
+      inputSchema: {
+        properties: {
+          folder: { type: 'string', description: 'The folder to list.' },
+          limit: { type: 'integer', minimum: 1, maximum: 500, description: 'How many to list.' },
+        },
+        required: ['folder'],
+      },
+    };
+    const { guide } = surface((name) => (name === 'list_folder' ? listFolder : undefined));
+    const r = await guide({ tool: 'list_folder' });
+    expect(r.isError).toBeUndefined();
+    expect(r.text).toBe(
+      [
+        '# list_folder: List a folder',
+        '',
+        'Lists the photos in a folder.',
+        '',
+        '## Fields',
+        '- `folder` (required) (string): The folder to list.',
+        '- `limit` (integer; 1 to 500): How many to list.',
+      ].join('\n')
+    );
+    expect(r.structuredContent).toEqual({
+      tool: 'list_folder',
+      fields: ['folder', 'limit'],
+      required: ['folder'],
+    });
+    const op = await guide({ tool: 'list_folder', op: 'x' });
+    expect(op.isError).toBe(true);
+    expect(op.text).toBe('list_folder has no ops.');
+    // A tool the surface hides (an old per-editor name) is still unknown to the guide.
+    const hidden = await guide({ tool: 'ps_select_subject' });
+    expect(hidden.isError).toBe(true);
+    expect(hidden.text).toMatch(/^There is no tool named ps_select_subject\./);
+    // A verb still gets its own guide, not the plain one.
+    expect((await guide({ tool: 'select' })).text).toMatch(/^# select: /);
   });
 
   it('finds the verb for an old tool name first, and verbs and ops for words', async () => {

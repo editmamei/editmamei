@@ -944,6 +944,8 @@ export class EditmameiServer {
         spec: (name) => this.toolRegistry.get(name)?.tool,
         ops: this.kernel.ops,
         onScriptWork: (editor) => this.recordVerbScriptWork(editor),
+        // Only what tools/list shows, so the guide never describes a tool the surface hides.
+        served: (name) => this.advertisedTools().find((t) => t.name === name),
       });
       builtins.push(this.verbsModule);
     }
