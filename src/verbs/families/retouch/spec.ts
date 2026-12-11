@@ -25,6 +25,8 @@ const SPOT = {
 } as const;
 
 const AREA = ['region'] as const;
+/** An object by name instead of a region: the finder locates it, around sets what is replaced. */
+const TARGET = ['object', 'around'] as const;
 const SLIDERS = ['structure', 'color_amount'] as const;
 const FILL_BLENDS = [
   'normal',
@@ -57,8 +59,16 @@ export const retouch = defineVerb({
   guide: {
     notes: [
       'fill, patch and move work on region, or on the selection when region is left out; given both, only where they overlap. heal, clone and spot_heal paint where you say; Photoshop confines them to the selection, and GIMP refuses them while something is selected.',
+      'To remove a thing by name, give object instead of a region: fill finds it and replaces it, and the selection is put back afterwards. around=box replaces its whole box, which also takes its shadow, reflection and blur; around=outline replaces only the thing, for when its box covers something to keep (a person beside another, a spoon across a cup). auto (the default) picks box unless another found object overlaps it; pass around=outline for a sharp object on busy ground, where a box fill would invent texture.',
       'Each op paints a copy of the layer unless in_place is true, so layer op=set can fade the repair with opacity. Check it with preview and a region at full size: a repair that looks clean small can be wrong up close.',
     ],
+    ops: {
+      generative_remove: {
+        notes: [
+          'For a big object on a busy background that fill smears. It renders in Adobe’s cloud and spends Adobe Firefly credits from the person’s Adobe account, so it asks the person every time; try fill first.',
+        ],
+      },
+    },
   },
   family: 'editing',
   title: 'Retouch',
@@ -71,9 +81,26 @@ export const retouch = defineVerb({
       name: 'fill',
       consistency: 'intent',
       summary:
-        'Content-aware fill: replace the area with texture made from its surroundings, to remove wires, spots or small objects. color_adaptation, rotate, scale and mirror widen what it may sample; opacity and blend_mode set how it sits.',
-      fields: [...AREA, 'color_adaptation', 'rotate', 'scale', 'mirror', 'opacity', 'blend_mode'],
+        'Content-aware fill: replace the area with texture made from its surroundings, to remove wires, spots or objects. object names a thing to remove instead of an area, and around sets how much of it goes. color_adaptation, rotate, scale and mirror widen what it may sample; opacity and blend_mode set how it sits.',
+      fields: [
+        ...AREA,
+        ...TARGET,
+        'color_adaptation',
+        'rotate',
+        'scale',
+        'mirror',
+        'opacity',
+        'blend_mode',
+      ],
       example: { op: 'fill', region: { x: 1210, y: 380, width: 90, height: 140 } },
+    },
+    {
+      name: 'generative_remove',
+      consistency: 'intent',
+      summary:
+        'Photoshop’s generative Remove: rebuild the area, or the object, with Adobe’s generative AI. Spends Adobe Firefly credits and asks the person first, every time; use fill first. confirm_adobe_credits is only for apps that can’t show the question.',
+      fields: [...AREA, ...TARGET, 'confirm_adobe_credits'],
+      example: { op: 'generative_remove', object: { label: 'car' } },
     },
     {
       name: 'patch',
@@ -167,7 +194,50 @@ export const retouch = defineVerb({
       region: {
         ...REGION,
         description:
-          'The rectangle to repair, in document pixels: all of it is replaced. For an object, select it instead (select mode=object) and leave region out. With a selection too, only their overlap is repaired.',
+          'The rectangle to repair, in document pixels: all of it is replaced. For a thing the finder knows, give object instead. With a selection too, only their overlap is repaired.',
+      },
+      object: {
+        type: 'object',
+        description:
+          'fill, generative_remove: the thing to remove, by name, in place of region or the selection. The object finder locates it.',
+        properties: {
+          label: {
+            type: 'string',
+            description:
+              'A common object name the finder knows, like person, car, bottle or chair. find_objects lists what is in the photo.',
+          },
+          which: {
+            type: 'string',
+            description:
+              'Which one when several match: best (the surest, default), leftmost, rightmost, topmost, bottommost, largest, smallest, a left-to-right index ("0" is leftmost), or all of them.',
+          },
+          min_confidence: {
+            type: 'number',
+            minimum: 0,
+            maximum: 1,
+            description: 'Ignore finds below this confidence, 0-1. Default 0.4.',
+          },
+          max_px: {
+            type: 'integer',
+            minimum: 256,
+            maximum: 4096,
+            description:
+              'The long edge, in pixels, of the image the finder looks at, 256-4096. Larger finds smaller things. Default 1024.',
+          },
+        },
+        required: ['label'],
+        additionalProperties: false,
+      },
+      around: {
+        type: 'string',
+        enum: ['auto', 'box', 'outline'],
+        description:
+          'With object: box replaces its whole box, so its shadow, reflection and soft edges go too; outline replaces only the thing itself, a little grown, and keeps what else is in the box. auto picks for the photo. Default auto.',
+      },
+      confirm_adobe_credits: {
+        type: 'boolean',
+        description:
+          'generative_remove: only for apps that can’t show the approval question. true after the person said yes in the chat to spending the Adobe Firefly credits. Default false.',
       },
       color_adaptation: {
         type: 'boolean',
@@ -291,7 +361,13 @@ export const retouch = defineVerb({
   },
   scope: 'document',
   activity: 'mutate',
-  replaces: ['ps_retouch', 'gimp_retouch', 'ps_portrait_touchup'],
+  replaces: [
+    'ps_retouch',
+    'gimp_retouch',
+    'ps_portrait_touchup',
+    'ps_edit_object',
+    'ps_generative_remove',
+  ],
 });
 
 export const findObjects = defineVerb({

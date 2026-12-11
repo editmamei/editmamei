@@ -9,6 +9,7 @@ import { VerbError, type AdapterBindings, type BindContext, type Binding } from 
 import { AM, script, targetLayer } from '../../adapters/photoshop-lib.js';
 import { hexToRgb, must, ok, pick, sc, withFields } from '../../adapters/util.js';
 import { PAINT_TOOLS } from './spec.js';
+import { findNamedObject } from '../core/named-object.js';
 
 type Args = Record<string, unknown>;
 type Region = { x: number; y: number; width: number; height: number };
@@ -64,12 +65,23 @@ for(var j=0;j<app.fonts.length&&near.length<10&&words.length;j++){var g=app.font
 if(!seen[fm]&&fm.toLowerCase().indexOf(words[0])>=0){seen[fm]=true;near.push(fm+' ('+g.postScriptName+')');}}
 throw new Error('No installed font matches "'+want+'".'+(near.length?' Closest: '+near.join('; ')+'.':'')+' inspect what=fonts with a filter lists them all.');}`;
 
+/** Where on_object puts the text: centered on (cx, cy), `width` pixels wide. */
+export interface TextFit {
+  cx: number;
+  cy: number;
+  width: number;
+}
+
+/** Photoshop's WarpStyle name for a warp style: arc_lower is ARCLOWER. */
+export const warpStyleName = (style: unknown) => String(style).replace(/_/g, '').toUpperCase();
+
 /**
  * Create a text layer, or restyle the active one, with every style field at once. Size is set in
  * points from pixels at the document's ppi (the script runner pins type units to points). The
- * layer's top-left corner is then put at `at` (create), or back where it was (set).
+ * layer's top-left corner is then put at `at` (create), or back where it was (set). With `fit`
+ * the text is sized to the fit's width instead, and centered on its point.
  */
-export function textScript(a: Args, create: boolean): string {
+export function textScript(a: Args, create: boolean, fit?: TextFit): string {
   const lines: string[] = [];
   const box = a.box as { width: number; height?: number } | undefined;
   if (a.text !== undefined) lines.push(`T.contents=${js(String(a.text).replace(/\r?\n/g, '\r'))};`);
@@ -92,7 +104,19 @@ export function textScript(a: Args, create: boolean): string {
       box.height !== undefined ? `T.height=new UnitValue(${Number(box.height)},'px');` : ''
     );
   }
-  const [x, y] = create ? (a.at as number[]) : [0, 0];
+  const warp = a.warp as { style: string; bend?: number } | undefined;
+  const warpLines = warp
+    ? `T.warpStyle=WarpStyle.${warpStyleName(warp.style)};${warp.style === 'none' ? '' : `T.warpBend=${Number(warp.bend ?? 30)};`}`
+    : '';
+  // Warp, measure, size to the width (a warp scales with the type; Photoshop caps type at
+  // 1296 pt), then center.
+  const fitLines = fit
+    ? `${warpLines}
+var fb=L.bounds;var fw=fb[2].as('px')-fb[0].as('px');
+if(fw>0){var ns=T.size.as('pt')*${fit.width}/fw;T.size=Math.max(1,Math.min(1296,ns));}
+var cb=L.bounds;L.translate(${fit.cx}-(cb[0].as('px')+cb[2].as('px'))/2,${fit.cy}-(cb[1].as('px')+cb[3].as('px'))/2);`
+    : '';
+  const [x, y] = fit ? [fit.cx, fit.cy] : create ? (a.at as number[]) : [0, 0];
   return `${FONT_LOOKUP}
 var doc=app.activeDocument;var res=doc.resolution;
 var ps=${a.font !== undefined ? `findFont(${js(a.font)})` : 'null'};
@@ -107,7 +131,7 @@ var T=L.textItem;var b0=L.bounds;var x=b0[0].as('px'),y=b0[1].as('px');`
 }
 ${lines.join('\n')}
 ${create ? 'T.position=[x,y];' : ''}
-${box ? 'var b=L.bounds;' : "var b=L.bounds;L.translate(x-b[0].as('px'),y-b[1].as('px'));b=L.bounds;"}
+${fit ? `${fitLines}var b=L.bounds;` : `${warpLines}${box ? 'var b=L.bounds;' : "var b=L.bounds;L.translate(x-b[0].as('px'),y-b[1].as('px'));b=L.bounds;"}`}
 var out={layer:L.name,font:T.font,size_px:Math.round(T.size.as('pt')*res/72*100)/100,bounds:{x:b[0].as('px'),y:b[1].as('px'),width:b[2].as('px')-b[0].as('px'),height:b[3].as('px')-b[1].as('px')}};
 if(T.kind==TextType.PARAGRAPHTEXT)out.box={width:Math.round(T.width.as('px')),height:Math.round(T.height.as('px'))};
 return out;`;
@@ -133,19 +157,54 @@ function checkBox(a: Args, mustHaveHeight: boolean): void {
   }
 }
 
+/** Where on_object puts the text, from the finder. */
+async function fitOnObject(a: Args, ctx: BindContext): Promise<{ fit: TextFit; label: string }> {
+  const on = a.on_object as { label?: unknown; which?: unknown; width_share?: unknown };
+  const o = await findNamedObject(on, ctx, 'on_object.label');
+  const [l, t, r, b] = o.chosen.bbox;
+  const share = on.width_share === undefined ? 0.9 : Number(on.width_share);
+  return {
+    fit: {
+      cx: Math.round((l + r) / 2),
+      cy: Math.round((t + b) / 2),
+      width: Math.round((r - l) * share),
+    },
+    label: o.label,
+  };
+}
+
 const textOps: Record<string, Binding> = {
   create: bind('ps_text', async (a, ctx) => {
     checkBox(a, true);
+    if ((a.at === undefined) === (a.on_object === undefined)) {
+      throw new VerbError('text create takes at or on_object: one of them.', 'bad_input');
+    }
+    if (a.on_object !== undefined && a.box !== undefined) {
+      throw new VerbError(
+        'on_object sizes the text to the thing: leave out box, or give at instead.',
+        'bad_input'
+      );
+    }
+    const on = a.on_object !== undefined ? await fitOnObject(a, ctx) : undefined;
+    // On an object the size is measured and scaled, so the starting size only needs to be large.
+    const start = on ? { size_px: 200 } : { size_px: 48 };
     const r = (await script(
       ctx,
-      textScript({ size_px: 48, color: '#000000', align: 'left', ...a }, true)
+      textScript({ ...start, color: '#000000', align: on ? 'center' : 'left', ...a }, true, on?.fit)
     )) as Args;
-    return ok(`Added the text layer "${String(r?.layer ?? '')}".`, r ?? {});
+    return ok(
+      on
+        ? `Added the text layer "${String(r?.layer ?? '')}" on the ${on.label}.`
+        : `Added the text layer "${String(r?.layer ?? '')}".`,
+      { ...(r ?? {}), ...(on ? { on_object: on.label } : {}) }
+    );
   }),
   set: bind('ps_text', async (a, ctx) => {
-    if (!['text', 'font', 'size_px', 'color', 'align', 'box'].some((k) => a[k] !== undefined)) {
+    if (
+      !['text', 'font', 'size_px', 'color', 'align', 'box', 'warp'].some((k) => a[k] !== undefined)
+    ) {
       throw new VerbError(
-        'text set needs something to change: text, font, size_px, color, align or box.',
+        'text set needs something to change: text, font, size_px, color, align, box or warp.',
         'bad_input'
       );
     }

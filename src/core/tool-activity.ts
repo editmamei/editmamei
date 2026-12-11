@@ -262,13 +262,12 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   // retouch / brush / detection-driven edits
   'ps_retouch',
   'ps_apply_brush_stroke',
-  'ps_edit_object',
   'ps_portrait_touchup',
-  'ps_add_text_to_object',
   'ps_select_face_feature',
   'ps_stroke_face_contour',
   // Relight adds a new Relight layer above the source.
   'ps_relight',
+  'ps_generative_remove',
 
   // selection tools — every ps_select* variant, plus modify/save-load-channel and layer
   // masks, changes the document's selection state even when nothing else about the
@@ -292,8 +291,10 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   'ps_calculations',
   'ps_shape',
 
-  // Transition row, delete next release (see tool-tiers.ts). Never registered: tier 'none'.
+  // Transition rows, delete next release (see tool-tiers.ts). Never registered: tier 'none'.
   'ps_template_apply',
+  'ps_edit_object',
+  'ps_add_text_to_object',
 
   // text
   'ps_text',

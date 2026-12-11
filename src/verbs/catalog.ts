@@ -363,14 +363,6 @@ const GENERATED_ALL: GeneratedVerb[] = [
   },
   // Editing: retouch
   {
-    name: 'edit_object',
-    family: 'editing',
-    title: 'Remove, isolate or spotlight an object',
-    from: { photoshop: 'ps_edit_object' },
-    activity: 'mutate',
-    consistency: 'intent',
-  },
-  {
     name: 'retouch',
     family: 'editing',
     title: 'Retouch',
@@ -413,13 +405,6 @@ const GENERATED_ALL: GeneratedVerb[] = [
     family: 'design',
     title: 'Guides',
     from: { photoshop: 'ps_guides' },
-    activity: 'mutate',
-  },
-  {
-    name: 'text_on_object',
-    family: 'design',
-    title: 'Text on an object',
-    from: { photoshop: 'ps_add_text_to_object' },
     activity: 'mutate',
   },
   {

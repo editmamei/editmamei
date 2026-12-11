@@ -60,6 +60,8 @@ function fieldLine(name: string, s: Schema): string {
 export interface GuideContext {
   /** The editors that run `op` of `verb` in this session. */
   editorsFor(verb: string, op: string): EditorId[];
+  /** Old tool names not to list: the tools behind ops this edition leaves out. */
+  hidden?: ReadonlySet<string>;
 }
 
 /** The guide for one verb (or one of its ops), as markdown and as structured content. */
@@ -111,7 +113,7 @@ export function renderGuide(
   if (!only && ops.length === 0) {
     for (const [f, s] of Object.entries(props)) lines.push(fieldLine(f, s));
   }
-  const was = namesReplacedBy(verb.name);
+  const was = namesReplacedBy(verb.name).filter((n) => !ctx.hidden?.has(n));
   if (was.length) lines.push('', `Replaces the old tools: ${was.join(', ')}.`);
   return {
     text: lines.join('\n'),

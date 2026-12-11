@@ -528,7 +528,7 @@ export const EDIT_SET_INPUT: ObjectSchema = {
 };
 
 export const WARP_LAYER_DESCRIPTION =
-  'Warp the active layer. mode=style bends it with a named preset (Arc, Flag, Wave, Fisheye, …). mode=mesh holds one edge (pin_edge) and lifts, bends and tapers the far end: describe the bend with lift, bend_at, bend_sharpness and taper rather than typing a grid. mode=outline gives the layer the shape of the current selection: select the target first (a marquee, a lasso, or select mode=object), then fit=shape follows its sides and fit=perspective maps the layer onto its four corners. The background layer is turned into a normal layer first.';
+  'Warp the active layer. mode=style bends it with a named preset (Arc, Flag, Wave, Fisheye, …). mode=mesh holds one edge (pin_edge) and lifts, bends and tapers the far end: describe the bend with lift, bend_at, bend_sharpness and taper rather than typing a grid. mode=outline gives the layer the shape of the current selection, each edge following the matching side of the selection: select the target first (a marquee, a lasso, or select mode=object). To pin a flat picture onto a sign or a screen in perspective, use transform_layer op=distort with from_selection instead. The background layer is turned into a normal layer first.';
 
 export const WARP_LAYER_INPUT: ObjectSchema = {
   type: 'object',
@@ -652,19 +652,12 @@ export const WARP_LAYER_INPUT: ObjectSchema = {
         maxItems: 2,
       },
     },
-    fit: {
-      type: 'string',
-      enum: ['shape', 'perspective'],
-      default: 'shape',
-      description:
-        "mode=outline: shape (default) bends the layer so each edge follows the selection's matching side; perspective maps the layer's corners onto the selection's four corners and keeps straight lines straight.",
-    },
     cells: {
       type: 'integer',
       minimum: 2,
       maximum: 12,
       description:
-        'mode=outline: mesh cells each way (default 6 for shape, 4 for perspective). More cells follow a wigglier outline more closely.',
+        'mode=outline: mesh cells each way (default 6). More cells follow a wigglier outline more closely.',
     },
   },
   required: ['mode'],

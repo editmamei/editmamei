@@ -143,6 +143,8 @@ const EXPECTED_THROWS = new Set([
   'retouch spot_heal gimp',
   'select invert gimp',
   'select layer_pixels photoshop',
+  // generative_remove needs a selection there, and this document has none.
+  'retouch generative_remove photoshop',
   // Picking one object needs the object finder's real reply.
   'select named_object photoshop',
   'select object photoshop',

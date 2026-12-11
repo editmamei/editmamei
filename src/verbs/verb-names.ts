@@ -57,8 +57,6 @@ export const VERB_FAMILIES: readonly (readonly [string, FamilyId])[] = [
   ['fill', 'design'],
   ['match_layer', 'editing'],
   ['develop', 'editing'],
-  ['edit_object', 'editing'],
-  ['text_on_object', 'design'],
   ['batch', 'automation'],
   ['request_upload', 'hosting'],
   ['my_photos', 'hosting'],

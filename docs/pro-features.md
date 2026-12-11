@@ -33,12 +33,12 @@ The Community edition covers the core editing surface most photographers need da
 - **Selections:** Magic Wand, Rectangle, color range, luminance range, Select All, Deselect, Invert, Feather, refine edge. Every selection returns rich feedback (area, edge complexity, pixel counts) plus a selection preview
 - **Layer masks:** create from selection, apply, delete
 - **Layer styles:** drop shadow, stroke, outer glow
-- **Layer transforms and straightening:** move, scale, rotate, and fit-to-document on the active layer; background layers auto-promote instead of erroring, so you can straighten a tilted phone shot in one step
-- **Content-aware retouch:** Content-Aware Fill, Patch, and Content-Aware Move, each driven against a selection the AI can verify first. Erase a distraction or repair a blemish without leaving the conversation
+- **Layer transforms and straightening:** move, scale, rotate, and fit-to-document on the active layer, or distort it onto the corners of a selection (a poster onto a wall, a screen in a photo); background layers auto-promote instead of erroring, so you can straighten a tilted phone shot in one step
+- **Content-aware retouch:** Content-Aware Fill, Patch, and Content-Aware Move, each driven against a selection the AI can verify first. Erase a distraction or repair a blemish without leaving the conversation, or name the thing to remove ("the person on the right") and it's found on your machine and filled, its whole box or just its outline, whichever suits the photo
 - **History:** undo, redo, inspect history states
 - **Visual verification:** preview JPEGs returned inline, layer-bounds diffs, region comparison, and 256-bin per-channel histograms with mean, stdev, and median
 - **Document insight:** camera metadata (make, model, lens, ISO, focal length, GPS), ACR develop settings, full layer tree as JSON, capability overview, plus `ps_document` to list the open documents and switch which one is active
-- **Text:** create text layers, set font, size, color, and alignment, update content
+- **Text:** create text layers, set font, size, color, and alignment, update content, warp it, or set it on a named object, sized to its width
 - **Image placement:** place image files into the document
 - **Scene awareness, on your machine:** `ps_detect` finds faces and objects on-device; `ps_read_scene` reads the scene; `ps_select_by_reference` turns a named thing ("the sky", "the person on the left") into a real selection
 - **AI selections and sky replacement:** `ps_select_subject` and `ps_select_sky` (Photoshop's Sensei selections), each returning the same rich feedback bundle as every other selection so the AI can verify before committing, plus `ps_replace_sky` to swap a sky from a preset or your own file
@@ -79,7 +79,7 @@ Developing many raw files at once, as a folder batch, stays in Pro.
 
 ## What Pro adds to Editmamei
 
-Pro adds mindsets, folder batch (including many raw files at once), precise placement and warp, named-object and face selections, subject-instance targeting, detection-driven object edits and text placement, and the scripting escape hatch.
+Pro adds mindsets, folder batch (including many raw files at once), precise placement and warp, named-object and face selections, subject-instance targeting, and the scripting escape hatch.
 
 ### Mindsets
 
@@ -96,13 +96,6 @@ Ask for something open, like "make it better," and your AI edits the way a parti
 `ps_resolve_placement` is how the AI stops guessing coordinates. It names a location the way you would ("under the left eye", "along the roofline", "halfway between the two boats"). Local computer vision finds the anchors (faces, objects, edges, corners), a deterministic resolver turns the phrase into exact document pixels, and an objective geometric check runs before anything is applied. The AI then reviews a zoomed crop of the placement, not the full frame, because that's the judgment it can actually make reliably. Placements are measured, not eyeballed.
 
 It's the locator behind the precision workflow: name a place, get verified geometry, then drive the warps and named-object selection from it.
-
-### Detection-driven object edits
-
-- `ps_edit_object`: finds an object with the on-device detector and removes it, blurs the background behind it, or spotlights it.
-- `ps_add_text_to_object`: finds an object with the on-device detector and adds text relative to it.
-
-Both use box-level detection that runs on your machine. For a precise cutout of an object, use named-object selection below.
 
 ### Named-object selection
 

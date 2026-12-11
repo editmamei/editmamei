@@ -3,7 +3,7 @@
  * returns undefined when the verb would do something else: a field it has no place for (a named
  * placement, a fill opacity), or a value other than the old default for a setting it leaves out.
  */
-import { only, to, withDocument, type Conversion } from '../../convert-util.js';
+import { keep, only, to, withDocument, type Conversion } from '../../convert-util.js';
 
 type Args = Record<string, unknown>;
 
@@ -99,8 +99,41 @@ function psDetect(a: Args) {
   });
 }
 
+/** Why blur_background and spotlight have no one-call home: each is two verb calls now. */
+export const EDIT_OBJECT_TWO_STEPS: Record<string, string> = {
+  blur_background:
+    'blur_background is two calls now: select mode=named_object with the label and invert true, then add_effect type=gaussian_blur on that selection',
+  spotlight:
+    'spotlight is two calls now: select mode=named_object with the label and invert true, then add_adjustment (curves or exposure, darker) on that selection',
+};
+
+/**
+ * The old object tool. remove is retouch fill on the object by name (it filled the object's box);
+ * blur_background and spotlight are a named-object selection plus an effect or an adjustment.
+ */
+function psEditObject(a: Args) {
+  if (typeof a.op === 'string' && Object.hasOwn(EDIT_OBJECT_TWO_STEPS, a.op)) {
+    return keep('ps_edit_object', EDIT_OBJECT_TWO_STEPS[a.op]);
+  }
+  if (a.op !== 'remove' || typeof a.label !== 'string') return undefined;
+  if (!only(a, ['op', 'label', 'all', 'amount', 'object_threshold', 'max_dimension'])) {
+    return undefined;
+  }
+  return to('retouch', {
+    op: 'fill',
+    object: {
+      label: a.label,
+      ...(a.all === true ? { which: 'all' } : {}),
+      ...(a.object_threshold !== undefined ? { min_confidence: a.object_threshold } : {}),
+      ...(a.max_dimension !== undefined ? { max_px: a.max_dimension } : {}),
+    },
+    around: 'box',
+  });
+}
+
 export const RETOUCH_CONVERSIONS: Record<string, Conversion> = {
   ps_retouch: psRetouch,
+  ps_edit_object: psEditObject,
   gimp_retouch: gimpRetouch,
   ps_detect: psDetect,
 };
