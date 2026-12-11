@@ -3,13 +3,15 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DESCRIBED_ARGS } from '../src/lib/chat/describe';
-import { FOCUSED_GIMP, FOCUSED_PS, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS, PATH_ARGS, READ_ARGS, READ_BY_NAME, WRITE_ARGS, WRITE_BY_NAME } from '../src/lib/chat/tools';
+import { chatTools, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS, PATH_ARGS, READ_ARGS, READ_BY_NAME, WRITE_ARGS, WRITE_BY_NAME } from '../src/lib/chat/tools';
+import { buildCatalog, CORE_VERBS, EDITING_PARTS, VERB_FAMILY_INFO, verbFamilies } from '../src/lib/chat/families';
+import { VERB_FAMILIES as VERB_FAMILY_LIST } from '../../src/verbs/verb-names';
+import { HIDDEN_FOR_APP_PLANNING } from '../src/lib/chat/preplan';
 import { FACET_TITLES, SAVE_KEYS, WORD_TITLES } from '../src/lib/mindsets';
 import { TOOL_GROUPS } from '../../src/core/tool-groups';
 import { TOOL_TIERS } from '../../src/core/tool-tiers';
 import { ALL_VERB_NAMES, FAMILIES } from '../../src/verbs/catalog';
 import { createVerbsModule } from '../../src/verbs/module';
-import { VERB_FOCUS } from '../src/lib/chat/verbs';
 
 const root = resolve(__dirname, '../..');
 /** The Pro module source, when it sits next to this checkout or EDITMAMEI_PRO_SRC points at it. The Pro tools are defined only there. */
@@ -71,25 +73,49 @@ function sourceFiles(dir: string, pattern: RegExp, skip?: RegExp): string[] {
   return out;
 }
 
-describe('the focused tool lists', () => {
-  const known = (n: string) => n in TOOL_TIERS || PRO_ONLY.has(n);
-  it.each([...FOCUSED_PS, ...FOCUSED_GIMP])('%s is a tool the engine has', (name) => {
-    expect(known(name)).toBe(true);
+describe('tool families', () => {
+  // The guard that keeps tools from going missing: every verb the engine serves and the chat may offer is core or in a
+  // family the chat lists, so the model always sees it in the catalog.
+  it('every engine verb the chat may offer is core or in a family it lists', async () => {
+    const verbs = await verbSchemas();
+    const tools = [...verbs].map(([name, spec]) => ({
+      name,
+      description: '',
+      inputSchema: {},
+      family: spec._meta?.['editmamei/family'] as string | undefined,
+    }));
+    const catalog = buildCatalog(chatTools(tools), { verbFamilies: verbFamilies(tools) });
+    const missing = chatTools(tools)
+      .map((t) => t.name)
+      .filter((n) => !catalog.core.has(n) && !catalog.familyOf.has(n));
+    expect(missing).toEqual([]);
+    expect(catalog.families.map((f) => f.id)).toEqual(expect.arrayContaining(['photos', 'adjustments', 'selections', 'design', 'mindsets']));
+  });
+
+  it('gives every Editing verb a part, host-only verbs included, so none loads under "More editing"', () => {
+    const parted = new Set(EDITING_PARTS.flatMap((p) => p.verbs));
+    const editing = VERB_FAMILY_LIST.filter(([, f]) => f === 'editing').map(([n]) => n);
+    expect(editing.filter((n) => !parted.has(n)), 'give these a part in EDITING_PARTS (families.ts)').toEqual([]);
+    for (const n of parted) expect(editing, `${n} is not an Editing verb`).toContain(n);
+  });
+
+  it("lists the engine's families with the engine's titles and purposes, in its order", () => {
+    expect(VERB_FAMILY_INFO.map(({ id, title, purpose }) => ({ id, title, purpose }))).toEqual(
+      Object.values(FAMILIES).map(({ id, title, purpose }) => ({ id, title, purpose }))
+    );
   });
 
   it.skipIf(!hasPro)('the Pro-only names the app relies on are in the Pro tier table', () => {
     const src = readFileSync(resolve(proRoot, 'src/core/tool-tiers.ts'), 'utf8');
-    for (const n of [...FOCUSED_PS, ...FOCUSED_GIMP].filter((x) => PRO_ONLY.has(x))) {
-      if (n.startsWith('ps_')) expect(src).toContain(`${n}:`);
-    }
+    for (const n of [...HIDDEN_FOR_APP_PLANNING].filter((x) => x.startsWith('ps_'))) expect(src).toContain(`${n}:`);
   });
 });
 
 describe('the verb surface lists', () => {
   const known = new Set(ALL_VERB_NAMES);
-  it('every verb the focused list names is a verb the engine defines, in a family it defines', () => {
-    for (const n of [...VERB_FOCUS.verbs, ...VERB_FOCUS.editmameiAiExtra]) expect(known.has(n), `${n} is not an engine verb`).toBe(true);
-    for (const f of VERB_FOCUS.families) expect(Object.keys(FAMILIES), f).toContain(f);
+  it('every core verb the chat always loads is a verb the engine defines, and Help is a family it defines', () => {
+    for (const n of CORE_VERBS.filter((x) => x !== 'list_folder')) expect(known.has(n), `${n} is not an engine verb`).toBe(true);
+    expect(Object.keys(FAMILIES)).toContain('help');
   });
 
   it('the engine puts a family on each verb it lists, which is how the app tells the surface', async () => {

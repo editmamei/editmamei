@@ -240,7 +240,7 @@ describe('what is known about a model', () => {
   });
 });
 
-describe('working folder and per-provider tools mode', () => {
+describe('working folder', () => {
   it('keeps a full-path working folder and drops anything else', () => {
     expect(parseSettings(JSON.stringify({ workFolder: ' /Users/me/Work ' })).workFolder).toBe('/Users/me/Work');
     expect(parseSettings(JSON.stringify({ workFolder: 'relative' })).workFolder).toBe('');
@@ -248,18 +248,8 @@ describe('working folder and per-provider tools mode', () => {
     expect(parseSettings(null).workFolder).toBe('');
   });
 
-  it('keeps Focused/All only for known provider keys and the two modes', () => {
-    const s = parseSettings(
-      JSON.stringify({
-        toolsModes: { ollama: 'all', anthropic: 'focused', 'saved:0123456789abcdef': 'all', 'saved:xyz': 'all', other: 'all', ollama2: 'all' }
-      })
-    );
-    expect(s.toolsModes).toEqual({ ollama: 'all', anthropic: 'focused', 'saved:0123456789abcdef': 'all' });
-    expect(parseSettings(JSON.stringify({ toolsModes: { ollama: 'everything' } })).toolsModes).toEqual({});
-    expect(parseSettings(JSON.stringify({ toolsModes: ['all'] })).toolsModes).toEqual({});
-    const a = parseSettings(null);
-    a.toolsModes.ollama = 'all';
-    expect(parseSettings(null).toolsModes).toEqual({});
+  it('drops the Focused/All choice older versions saved (tools now load by family)', () => {
+    expect('toolsModes' in parseSettings(JSON.stringify({ toolsModes: { ollama: 'all' } }))).toBe(false);
   });
 });
 
