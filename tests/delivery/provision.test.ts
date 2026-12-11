@@ -102,7 +102,7 @@ function fakeDelivery(
     modules: {
       pro: {
         latest: version,
-        abi: 1,
+        abi: 3,
         versions: {
           [version]: {
             object: `modules/pro/${version}.enc`,
@@ -120,7 +120,7 @@ function fakeDelivery(
   const calls: string[] = [];
   const fetchImpl: DeliveryFetch = async (url) => {
     calls.push(url);
-    if (url.endsWith('/v1/modules/manifest')) return jsonRes(200, manifest);
+    if (url.includes('/v1/modules/manifest')) return jsonRes(200, manifest);
     if (url.endsWith('/v1/modules/pro/key'))
       return jsonRes(200, { alg: 'AES-256-GCM', key: key.toString('base64') });
     if (url.endsWith(`/v1/modules/pro/${version}`)) return bytesRes(blob);
@@ -158,7 +158,7 @@ describe('provisionModules', () => {
       expect(installed?.version).toBe('0.17.0');
       expect(installed?.sha256).toBe(fake.sha256);
       expect(installed?.content_key).toBe(fake.keyB64);
-      expect(installed?.abi).toBe(1);
+      expect(installed?.abi).toBe(3);
       // The bundle was decrypted + unpacked — the handler entry is on disk.
       expect(existsSync(moduleHandlersPath('pro', '0.17.0', { dir }))).toBe(true);
     } finally {
@@ -256,7 +256,7 @@ describe('provisionModules', () => {
   it('rejects a manifest version that is not valid semver (no fetch, no install)', async () => {
     const dir = tmpDir();
     const fetchImpl: DeliveryFetch = async (url) => {
-      if (url.endsWith('/v1/modules/manifest'))
+      if (url.includes('/v1/modules/manifest'))
         return jsonRes(200, {
           generated_at: 'x',
           modules: { pro: { latest: 'not-semver', abi: 1, versions: {} } },
@@ -276,7 +276,7 @@ describe('provisionModules', () => {
   it('rejects a manifest sku with an invalid format (no fetch, no install)', async () => {
     const dir = tmpDir();
     const fetchImpl: DeliveryFetch = async (url) => {
-      if (url.endsWith('/v1/modules/manifest'))
+      if (url.includes('/v1/modules/manifest'))
         return jsonRes(200, {
           generated_at: 'x',
           modules: { 'bad sku!': { latest: '0.17.0', abi: 1, versions: {} } },
@@ -298,7 +298,7 @@ describe('provisionModules', () => {
     const fake = fakeDelivery('0.17.0');
     const fetchImpl: DeliveryFetch = async (url, init) => {
       const res = await fake.fetchImpl(url, init);
-      if (url.endsWith('/v1/modules/manifest')) {
+      if (url.includes('/v1/modules/manifest')) {
         const m = JSON.parse(await res.text());
         m.modules.pro.versions['0.17.0'].size = 1024 * 1024 * 1024; // 1 GB ≫ 64 MB cap
         return jsonRes(200, m);
@@ -326,7 +326,7 @@ describe('provisionModules', () => {
     // Corrupt the manifest hash so the downloaded bytes fail verification.
     const fetchImpl: DeliveryFetch = async (url, init) => {
       const res = await fake.fetchImpl(url, init);
-      if (url.endsWith('/v1/modules/manifest')) {
+      if (url.includes('/v1/modules/manifest')) {
         const m = JSON.parse(await res.text());
         m.modules.pro.versions['0.17.0'].sha256 = 'tampered';
         return jsonRes(200, m);
@@ -662,7 +662,7 @@ describe('provisionModules — manifest abi validation', () => {
   function withAbi(fake: ReturnType<typeof fakeDelivery>, abi: unknown): DeliveryFetch {
     return async (url, init) => {
       const res = await fake.fetchImpl(url, init);
-      if (!url.endsWith('/v1/modules/manifest')) return res;
+      if (!url.includes('/v1/modules/manifest')) return res;
       const m = JSON.parse(await res.text()) as { modules: { pro: Record<string, unknown> } };
       if (abi === undefined) delete m.modules.pro.abi;
       else m.modules.pro.abi = abi;
@@ -679,10 +679,10 @@ describe('provisionModules — manifest abi validation', () => {
   function withRawAbi(fake: ReturnType<typeof fakeDelivery>, token: string): DeliveryFetch {
     return async (url, init) => {
       const res = await fake.fetchImpl(url, init);
-      if (!url.endsWith('/v1/modules/manifest')) return res;
+      if (!url.includes('/v1/modules/manifest')) return res;
       const original = await res.text();
-      const text = original.replace('"abi":1,', `"abi":${token},`);
-      if (text === original) throw new Error('fixture drift: no `"abi":1,` in the fake manifest');
+      const text = original.replace('"abi":3,', `"abi":${token},`);
+      if (text === original) throw new Error('fixture drift: no `"abi":3,` in the fake manifest');
       return {
         ok: true,
         status: 200,
@@ -692,7 +692,7 @@ describe('provisionModules — manifest abi validation', () => {
     };
   }
 
-  const MANIFEST_URL = `${cfg.baseUrl}/v1/modules/manifest`;
+  const MANIFEST_URL = `${cfg.baseUrl}/v1/modules/manifest?abi=${KERNEL_ABI}`;
 
   // Every one of these used to sail past provisioning into installed.json — and
   // through installModule's prune, which deletes the version that was working.
@@ -863,7 +863,7 @@ describe('provisionModules — manifest abi validation', () => {
         signingKeys: [good.pubB64],
       });
       const before = readInstalledModule('pro', { dir });
-      expect(before?.abi).toBe(1);
+      expect(before?.abi).toBe(3);
 
       const res = await provisionModules('K', {
         dir,
@@ -1014,7 +1014,7 @@ describe('provisionModules — v2 fast-boot fields (2026-07-29)', () => {
     const fake = fakeDelivery('0.20.0', { v2: 'valid' });
     const fetchImpl: DeliveryFetch = async (url, init) => {
       const res = await fake.fetchImpl(url, init);
-      if (url.endsWith('/v1/modules/manifest')) {
+      if (url.includes('/v1/modules/manifest')) {
         const m = JSON.parse(await res.text());
         delete m.modules.pro.versions['0.20.0'].sig_v2; // files present, sig_v2 stripped
         return jsonRes(200, m);
@@ -1043,7 +1043,7 @@ describe('provisionModules — v2 fast-boot fields (2026-07-29)', () => {
     const fake = fakeDelivery('0.20.1', { v2: 'valid' });
     const fetchImpl: DeliveryFetch = async (url, init) => {
       const res = await fake.fetchImpl(url, init);
-      if (url.endsWith('/v1/modules/manifest')) {
+      if (url.includes('/v1/modules/manifest')) {
         const m = JSON.parse(await res.text());
         delete m.modules.pro.versions['0.20.1'].files; // sig_v2 present, files stripped
         return jsonRes(200, m);

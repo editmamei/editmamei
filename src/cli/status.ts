@@ -8,6 +8,7 @@ import { statusCursor } from './clients/cursor.js';
 import { statusClaudeCode } from './clients/claude-code.js';
 import { statusCodex } from './clients/codex.js';
 import { buildStatusReport } from './status-json.js';
+import { renderDepsStatus, type RenderDepsRunner } from './render-deps-step.js';
 import type { ClientOptions, InstallClientOptions, StatusResult } from './clients/types.js';
 
 export interface StatusOptions {
@@ -21,6 +22,8 @@ export interface StatusOptions {
   skipCursor?: boolean;
   skipClaudeCode?: boolean;
   skipCodex?: boolean;
+  /** The render helper's system check (tests). */
+  renderDeps?: RenderDepsRunner;
 }
 
 export async function runStatus(opts: StatusOptions = {}): Promise<void> {
@@ -73,6 +76,8 @@ export async function runStatus(opts: StatusOptions = {}): Promise<void> {
         break;
     }
   }
+
+  await renderDepsStatus(out, opts.renderDeps);
 
   out(`\n  To install or update across all detected clients: editmamei install\n`);
 }

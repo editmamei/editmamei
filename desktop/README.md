@@ -72,9 +72,8 @@ in); the shipped app bundles the public engine and the module it downloads.
 
 ## Environment of the app's own engine
 
-An engine the app starts itself (the MCP session and the one-shot launcher calls above) gets two variables that the AI apps'
-configurations never carry: `EDITMAMEI_MODULE_TRACK=desktop-beta` (the engine asks the delivery server for that track's module
-manifest) and `EDITMAMEI_RENDER_HELPER=<absolute path of the bundled editmamei-render>` (see `render-helper/README.md`). The
+An engine the app starts itself (the MCP session and the one-shot launcher calls above) gets variables that the AI apps'
+configurations never carry: `EDITMAMEI_DESKTOP_VERSION` and `EDITMAMEI_RENDER_HELPER=<absolute path of the bundled editmamei-render>` (see `render-helper/README.md`). The
 launcher binary itself sets neither, so `editmamei-engine` run by Claude Desktop, Claude Code and the rest is unchanged.
 
 ## Engine CLI used by the app

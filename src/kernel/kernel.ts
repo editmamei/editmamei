@@ -68,6 +68,10 @@ export interface KernelDeps {
   acceptTool?: (name: string) => boolean;
   /** Where modules' MCP Apps panels go. Absent: `HostApi.registerPanels` is left off. */
   panels?: PanelRegistry;
+  /** Handed to modules as `HostApi.renderHelper`. */
+  renderHelper?: () => string | undefined;
+  /** Handed to modules as `HostApi.renderHelperReady`. */
+  renderHelperReady?: () => Promise<string | undefined>;
   sessionId: string;
   logger: Logger;
 }
@@ -81,6 +85,8 @@ export class Kernel {
   private readonly gimp?: GimpBackend;
   private readonly acceptTool: (name: string) => boolean;
   private readonly panels?: PanelRegistry;
+  private readonly renderHelper?: () => string | undefined;
+  private readonly renderHelperReady?: () => Promise<string | undefined>;
   private readonly sessionId: string;
   private readonly logger: Logger;
 
@@ -115,6 +121,8 @@ export class Kernel {
     this.gimp = deps.gimp;
     this.acceptTool = deps.acceptTool ?? (() => true);
     this.panels = deps.panels;
+    this.renderHelper = deps.renderHelper;
+    this.renderHelperReady = deps.renderHelperReady;
     this.sessionId = deps.sessionId;
     this.logger = deps.logger;
   }
@@ -166,6 +174,8 @@ export class Kernel {
         }
       },
       clientCapabilities: () => currentClientCapabilities(),
+      ...(this.renderHelper ? { renderHelper: this.renderHelper } : {}),
+      ...(this.renderHelperReady ? { renderHelperReady: this.renderHelperReady } : {}),
       connection: this.connection,
       executeScript: (innerBody, timeoutMs) => runScript(this.connection, innerBody, timeoutMs),
       snippet: this.snippetFor(manifest),

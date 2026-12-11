@@ -65,7 +65,7 @@ export function fakeDelivery(version: string): FakeDelivery {
     modules: {
       pro: {
         latest: version,
-        abi: 1,
+        abi: 3,
         versions: {
           [version]: { object: `modules/pro/${version}.enc`, sha256, size: blob.length, sig },
         },
@@ -74,7 +74,7 @@ export function fakeDelivery(version: string): FakeDelivery {
     license: { status: 'granted', expires_at: null },
   };
   const fetchImpl: DeliveryFetch = async (url) => {
-    if (url.endsWith('/v1/modules/manifest')) return jsonRes(200, manifest);
+    if (url.includes('/v1/modules/manifest')) return jsonRes(200, manifest);
     if (url.endsWith('/v1/modules/pro/key'))
       return jsonRes(200, { alg: 'AES-256-GCM', key: key.toString('base64') });
     if (url.endsWith(`/v1/modules/pro/${version}`)) return bytesRes(blob);

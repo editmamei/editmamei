@@ -599,7 +599,7 @@ fn sandbox_ready() -> Result<(), String> {
                 Err(e) => e,
             };
             Err(format!(
-                "WebKit's page sandbox cannot start on this system ({why}). On Ubuntu 24.04 or later, reinstall Editmamei Desktop so its AppArmor profile is loaded; in a container, run it in a VM or on the desktop instead"
+                "WebKit's page sandbox cannot start on this system ({why}). On Ubuntu 24.04 or later it needs an AppArmor profile: `editmamei status` prints the commands that load one (Editmamei Desktop's package loads its own); in a container, run it in a VM or on the desktop instead"
             ))
         })
         .clone()

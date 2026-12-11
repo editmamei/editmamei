@@ -6,6 +6,7 @@
 import { activate, type LicenseOps } from '../license/entitlement.js';
 import { PolarLicenseError } from '../license/polar-client.js';
 import { provisionModules, type ProvisionOptions } from '../delivery/provision.js';
+import { renderDepsStep, type RenderDepsRunner } from './render-deps-step.js';
 
 export interface ActivateOptions extends LicenseOps {
   key?: string;
@@ -15,6 +16,8 @@ export interface ActivateOptions extends LicenseOps {
   stderr?: (s: string) => void;
   /** Override the delivery config/fetch (tests / localhost wrangler dev). */
   delivery?: Pick<ProvisionOptions, 'config' | 'fetchImpl'>;
+  /** The render helper's system check (tests). */
+  renderDeps?: RenderDepsRunner;
 }
 
 export async function runActivate(opts: ActivateOptions = {}): Promise<void> {
@@ -49,6 +52,7 @@ export async function runActivate(opts: ActivateOptions = {}): Promise<void> {
     for (const e of prov.errors) {
       err(`  Warning: could not provision the ${e.sku} module: ${e.message}\n`);
     }
+    await renderDepsStep(out, err, opts.renderDeps);
 
     out(`\nRestart your MCP client (Claude Desktop / Claude Code) to load Pro tools.\n`);
   } catch (e) {

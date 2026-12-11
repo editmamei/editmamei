@@ -161,7 +161,7 @@ describe('plugin README', () => {
 
   it("names no 'dev' or 'none'-tier tool", () => {
     const hidden = Object.entries(TOOL_TIERS)
-      .filter(([, tier]) => tier === 'dev' || tier === 'beta' || tier === 'none')
+      .filter(([, tier]) => tier === 'dev' || tier === 'none')
       .map(([name]) => name);
     // Engine 2 verb names are ordinary words that are also op and parameter values, so a name
     // scan can't tell them apart; they are skipped while the verbs are dev-only.

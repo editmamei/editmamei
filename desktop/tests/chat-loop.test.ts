@@ -306,9 +306,8 @@ describe('tool selection', () => {
     expect(selectTools(all, 'focused').map((t) => t.name)).toEqual(FOCUSED_PS);
     expect(selectTools(all, 'all')).toHaveLength(all.length - 3); // minus ps_execute_script, ps_batch and GIMP's gimp_ping
     expect(FOCUSED_PS.length).toBeGreaterThanOrEqual(15);
-    // A small set keeps a local model's prompt short. Two names are an older module's for make_graphic and make_video,
-    // and a module registers only one of each pair.
-    expect(FOCUSED_PS.filter((n) => n !== 'ps_compose' && n !== 'ps_make_video').length).toBeLessThanOrEqual(25);
+    // A small set keeps a local model's prompt short.
+    expect(FOCUSED_PS.length).toBeLessThanOrEqual(25);
     expect(FOCUSED_PS).not.toContain('ps_execute_script');
   });
   it('Editmamei AI also gets the tools a mindset plan calls for; local models keep the short list', () => {
@@ -325,11 +324,11 @@ describe('tool selection', () => {
     expect(Object.keys((spec.inputSchema as { properties: object }).properties)).toEqual(['shape', 'bottom']);
   });
   it('the compose light view says how to get separate, editable layers', () => {
-    const [spec] = toToolSpecs([{ name: 'ps_compose', description: 'Lay out a page.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
+    const [spec] = toToolSpecs([{ name: 'make_graphic', description: 'Lay out a page.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
     expect(spec.description).toContain('data-layer');
   });
   it('the video light view says to read the guide first', () => {
-    const [spec] = toToolSpecs([{ name: 'ps_make_video', description: 'Make a video.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
+    const [spec] = toToolSpecs([{ name: 'make_video', description: 'Make a video.', inputSchema: { type: 'object', properties: {} } }], 360, 80);
     expect(spec.description).toContain('op=guide');
   });
   it('an approval card lists the files a video reads', () => {
@@ -346,16 +345,16 @@ describe('tool selection', () => {
     expect(selectTools(g, 'focused', { editmameiAi: true }).map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
   });
   it('in Auto with both tool sets, GIMP is offered when Photoshop is known not to be installed', () => {
-    const both = ['ps_ping', 'ps_document', 'ps_make_video', 'gimp_ping', 'gimp_overview'].map((name) => ({ name, description: '', inputSchema: {} }));
+    const both = ['ps_ping', 'ps_document', 'gimp_ping', 'gimp_overview'].map((name) => ({ name, description: '', inputSchema: {} }));
     // Like a Mac with only GIMP: the engine registers Photoshop's tools anyway.
-    expect(selectTools(both, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_make_video', 'gimp_ping', 'gimp_overview']);
+    expect(selectTools(both, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
     // Installed, or not known yet (the check failed or has not answered): Photoshop first, as before.
-    expect(selectTools(both, 'focused', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
-    expect(selectTools(both, 'focused', { photoshopFound: null }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
-    expect(selectTools(both, 'focused').map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
+    expect(selectTools(both, 'focused', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document']);
+    expect(selectTools(both, 'focused', { photoshopFound: null }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document']);
+    expect(selectTools(both, 'focused').map((t) => t.name)).toEqual(['ps_ping', 'ps_document']);
     // Without GIMP's tools, a missing Photoshop changes nothing: there is no other editor to offer.
     const psOnly = both.filter((t) => !t.name.startsWith('gimp_'));
-    expect(selectTools(psOnly, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
+    expect(selectTools(psOnly, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document']);
   });
   it('offers make_graphic, make_video and make_sound in Focused for either editor', () => {
     const tools = ['ps_ping', 'gimp_ping', 'make_graphic', 'make_video', 'make_sound'].map((name) => ({ name, description: '', inputSchema: {} }));
@@ -363,10 +362,10 @@ describe('tool selection', () => {
     expect(selectTools(tools, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['gimp_ping', 'make_graphic', 'make_video', 'make_sound']);
   });
   it('"all" lists the core tools first and leaves out the other editor\'s tools', () => {
-    const tools = ['ps_shape', 'gimp_filter', 'ps_ping', 'ps_make_video', 'gimp_ping', 'list_folder'].map((name) => ({ name, description: '', inputSchema: {} }));
-    expect(selectTools(tools, 'all', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'ps_make_video', 'list_folder', 'ps_shape']);
-    expect(selectTools(tools, 'all', { photoshopFound: null }).map((t) => t.name)).toEqual(['ps_ping', 'ps_make_video', 'list_folder', 'ps_shape']);
-    expect(selectTools(tools, 'all', { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_make_video', 'gimp_ping', 'list_folder', 'gimp_filter']);
+    const tools = ['ps_shape', 'gimp_filter', 'ps_ping', 'gimp_ping', 'list_folder'].map((name) => ({ name, description: '', inputSchema: {} }));
+    expect(selectTools(tools, 'all', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'list_folder', 'ps_shape']);
+    expect(selectTools(tools, 'all', { photoshopFound: null }).map((t) => t.name)).toEqual(['ps_ping', 'list_folder', 'ps_shape']);
+    expect(selectTools(tools, 'all', { photoshopFound: false }).map((t) => t.name)).toEqual(['gimp_ping', 'list_folder', 'gimp_filter']);
   });
   it('names GIMP as the editor by the same rule', () => {
     expect(prefersGimp(['ps_ping', 'gimp_ping'], false)).toBe(true);
