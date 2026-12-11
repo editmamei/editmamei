@@ -227,7 +227,7 @@ export function buildGenerated(
   // schema doesn't change with the editors that happen to be loaded.
   let required = input.required;
   for (const [editor, shared] of Object.entries(SHARED_ARGS[g.name] ?? {})) {
-    if (!bindings[editor as EditorId]) continue;
+    if (!shared || !bindings[editor as EditorId]) continue;
     for (const [k, v] of Object.entries(shared.accepts)) if (!(k in properties)) properties[k] = v;
     if (required && shared.optional)
       required = required.filter((r) => !shared.optional!.includes(r));

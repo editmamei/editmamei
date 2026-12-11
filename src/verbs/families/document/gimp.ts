@@ -5,7 +5,7 @@
  * longer line up); those refusals come back as GIMP words them.
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
-import { must, pick, refuseFields, sc, withFields } from '../../adapters/util.js';
+import { docIdFor, must, pick, refuseFields, sc, withFields } from '../../adapters/util.js';
 import {
   aspectFrame,
   checkConvert,
@@ -70,7 +70,7 @@ const newCanvas = bind('gimp_create_document', async (a, ctx) => {
   });
   if (r.isError) return r;
   const id = sc(r).image;
-  return typeof id === 'number' ? withFields(r, { document: `gimp:${id}` }) : r;
+  return typeof id === 'number' ? withFields(r, { document: docIdFor(ctx, 'gimp', id) }) : r;
 });
 
 const crop = bind(

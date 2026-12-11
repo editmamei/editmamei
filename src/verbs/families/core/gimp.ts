@@ -6,7 +6,16 @@
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
 import { brightnessContrastPoints, colorBalanceCurves } from '../../adapters/tone-curves.js';
-import { extOf, must, ok, pick, refuseFields, sc, withFields } from '../../adapters/util.js';
+import {
+  docIdFor,
+  extOf,
+  must,
+  ok,
+  pick,
+  refuseFields,
+  sc,
+  withFields,
+} from '../../adapters/util.js';
 import {
   channelUsed,
   freshSelectionChannel,
@@ -893,7 +902,7 @@ async function gimpOpen(ctx: BindContext, file: unknown, bits?: unknown): Promis
   });
   if (r.isError) return r;
   const id = sc(r).image;
-  return typeof id === 'number' ? withFields(r, { document: `gimp:${id}` }) : r;
+  return typeof id === 'number' ? withFields(r, { document: docIdFor(ctx, 'gimp', id) }) : r;
 }
 
 /**
@@ -1055,7 +1064,7 @@ export const gimpCore: AdapterBindings = {
       if (r.isError || typeof id !== 'number') return r;
       // The restored image is a new document: the selection moves with it.
       if (ctx.doc) moveGimpImage(ctx.doc.id, String(id));
-      return withFields(r, { document: `gimp:${id}` });
+      return withFields(r, { document: docIdFor(ctx, 'gimp', id) });
     }),
     delete: bind('gimp_checkpoint', (a, ctx) =>
       ctx.invoke('gimp_checkpoint', { op: 'delete', ...pick(a, 'checkpoint_id') })

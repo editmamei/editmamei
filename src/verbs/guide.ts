@@ -10,7 +10,8 @@ import { listsOpFields, opsTaking } from './define.js';
 import { guidePointer, leadSentences } from './guide-text.js';
 export * from './guide-text.js';
 import type { Schema } from './schema-check.js';
-import { EDITOR_LABEL, type EditorId, type VerbSpec } from './types.js';
+import { labelOf } from './editors.js';
+import type { EditorId, VerbSpec } from './types.js';
 
 /** A schema with every description, at any depth, cut to its first sentence. */
 function shortenDeep(s: Schema, top?: string): Schema {
@@ -93,7 +94,7 @@ export function renderGuide(
     lines.push('', verb.opField ? `## ${verb.opField}=${o.name}` : '## Fields');
     if (o.summary) lines.push(o.summary);
     lines.push(
-      `Runs in: ${editors.length ? editors.map((e) => EDITOR_LABEL[e]).join(', ') : 'no editor connected now'}${o.tier === 'pro' ? ' (Pro)' : ''}${o.native ? '; one editor’s own op' : ''}.`
+      `Runs in: ${editors.length ? editors.map((e) => labelOf(e)).join(', ') : 'no editor connected now'}${o.tier === 'pro' ? ' (Pro)' : ''}${o.native ? '; one editor’s own op' : ''}.`
     );
     if (o.requires?.length) lines.push(`Needs: ${o.requires.join(', ')}.`);
     for (const f of fields) lines.push(fieldLine(f, props[f]));

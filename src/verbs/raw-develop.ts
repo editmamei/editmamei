@@ -33,7 +33,8 @@ import {
   type Runner,
 } from '../raw/libraw.js';
 import { sc } from './adapters/util.js';
-import { EDITOR_LABEL, VerbError, type EditorId } from './types.js';
+import { labelOf } from './editors.js';
+import { VerbError, type EditorId } from './types.js';
 
 type Args = Record<string, unknown>;
 
@@ -170,7 +171,7 @@ export async function developAndOpen(
           content: [
             {
               type: 'text',
-              text: `Developed ${cam ? `the ${cam} raw` : 'the raw'} at ${bits} bits and opened it in ${EDITOR_LABEL[editor]}${doc ? ` as ${doc}` : ''}.`,
+              text: `Developed ${cam ? `the ${cam} raw` : 'the raw'} at ${bits} bits and opened it in ${labelOf(editor)}${doc ? ` as ${doc}` : ''}.`,
             },
           ],
           structuredContent: {

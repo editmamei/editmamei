@@ -12,11 +12,11 @@ import { delegateApprovalTo } from '../core/call-approval.js';
 import type { ToolResult, ToolSpec } from '../core/tool-registry.js';
 import { checkVerbArgs, LAYER_FIELDS, normalizeCall } from './check-args.js';
 import { formatDoc, parseDoc } from './documents.js';
+import { BUILTIN_EDITORS, type EditorSet } from './editors.js';
 import { guideHint } from './guide-text.js';
 import { rewriteLegacyNames } from './legacy.js';
 import { parseEditor, Router } from './router.js';
 import {
-  EDITOR_LABEL,
   VerbError,
   type BindContext,
   type Binding,
@@ -72,9 +72,13 @@ export class VerbEngine {
     this.recentEditor = doc.editor;
   }
 
-  context(doc?: DocRef): BindContext {
+  context(doc?: DocRef, editor?: EditorId): BindContext {
+    const described = editor ?? doc?.editor;
     return {
       doc,
+      ...(described !== undefined && this.router.editors.has(described)
+        ? { editor: this.router.editors.get(described) }
+        : {}),
       invoke: this.deps.invoke,
       has: this.deps.has,
       executeScript: this.deps.executeScript,
@@ -99,8 +103,8 @@ export class VerbEngine {
     if (missing) throw new VerbError(`Missing required argument: ${missing}`, 'bad_input');
     const checked = checkVerbArgs(verb, op, raw);
     const args = verb.prepare ? verb.prepare(op, checked) : checked;
-    const editor = parseEditor(args.editor);
-    let doc = parseDoc(args.document, this.router.loaded());
+    const editor = parseEditor(args.editor, this.router.editors);
+    let doc = parseDoc(args.document, this.router.loaded(), this.router.editors);
     const route = this.router.route(verb, op, {
       doc,
       editor,
@@ -118,7 +122,7 @@ export class VerbEngine {
     for (const [k, v] of Object.entries(args)) if (!LAYER_FIELDS.has(k)) inner[k] = v;
 
     const options = this.editorOptions(args.editor_options, route.binding, route.editor);
-    const ctx = this.context(doc);
+    const ctx = this.context(doc, route.editor);
     const unused = new Set(options ? Object.keys(options) : []);
     if (options) {
       const reach = new Set([
@@ -157,7 +161,9 @@ export class VerbEngine {
     if (doc && tracker?.focusAndBefore) {
       mark = await tracker.focusAndBefore(doc, this.context(doc));
     } else {
-      if (doc && route.adapter.focus) await route.adapter.focus(doc, this.context(doc));
+      if (doc && route.adapter.focus) {
+        await route.adapter.focus(doc, this.context(doc, route.editor));
+      }
       if (tracker) mark = await tracker.before(doc!, ctx);
     }
     // A tool that asks the person first (relight spends Adobe credits) may ask in this verb's
@@ -206,14 +212,17 @@ export class VerbEngine {
 
     // A binding that opened or created a document reports it in `document`; remember it.
     const sc = (result.structuredContent ?? {}) as Record<string, unknown>;
-    const produced = typeof sc.document === 'string' ? parseDoc(sc.document, [route.editor]) : doc;
+    const produced =
+      typeof sc.document === 'string'
+        ? parseDoc(sc.document, [route.editor], this.router.editors)
+        : doc;
     if (!result.isError && produced) {
       if (verb.name === 'close_photo') {
         this.forget(produced);
         route.adapter.history?.forget(produced);
       } else this.remember(produced);
     }
-    return envelope(result, route.editor, produced, route.why);
+    return envelope(result, route.editor, produced, route.why, this.router.editors);
   }
 
   private fieldsOf(tool: string): Set<string> {
@@ -239,7 +248,7 @@ export class VerbEngine {
     const bad = Object.keys(options).filter((k) => DOCUMENT_KEYS.has(k) || !known.has(k));
     if (bad.length) {
       throw new VerbError(
-        `${EDITOR_LABEL[editor]}'s tool for this call doesn't take ${bad.join(', ')}.`,
+        `${this.router.editors.label(editor)}'s tool for this call doesn't take ${bad.join(', ')}.`,
         'unsupported_field',
         { editor, fields: bad }
       );
@@ -263,13 +272,14 @@ export class VerbEngine {
   }
 
   private async activeDocument(adapter: EditorAdapter): Promise<DocRef> {
-    const docs = await adapter.listDocuments(this.context());
+    const docs = await adapter.listDocuments(this.context(undefined, adapter.editor));
+    const label = this.router.editors.label(adapter.editor);
     const active = docs.find((d) => d.active) ?? (docs.length === 1 ? docs[0] : undefined);
     if (!active) {
       throw new VerbError(
         docs.length === 0
-          ? `No document is open in ${EDITOR_LABEL[adapter.editor]}. Open one with open_photo.`
-          : `Several documents are open in ${EDITOR_LABEL[adapter.editor]} and none is active. Say which with document.`,
+          ? `No document is open in ${label}. Open one with open_photo.`
+          : `Several documents are open in ${label} and none is active. Say which with document.`,
         docs.length === 0 ? 'no_document' : 'ambiguous_document'
       );
     }
@@ -304,9 +314,10 @@ export function envelope(
   result: ToolResult,
   editor: EditorId,
   doc: DocRef | undefined,
-  why: string
+  why: string,
+  editors: EditorSet = BUILTIN_EDITORS
 ): ToolResult {
-  const where = `${EDITOR_LABEL[editor]}${doc ? ` ${formatDoc(doc)}` : ''}`;
+  const where = `${editors.label(editor)}${doc ? ` ${formatDoc(doc, editors)}` : ''}`;
   const head = { type: 'text' as const, text: `[${where}] (${why})` };
   const content = (result.content ?? []).map((c) =>
     c.type === 'text' ? { ...c, text: rewriteLegacyNames(c.text) } : c
@@ -317,7 +328,7 @@ export function envelope(
     structuredContent: {
       ...(result.structuredContent ?? {}),
       editor,
-      ...(doc ? { document: formatDoc(doc) } : {}),
+      ...(doc ? { document: formatDoc(doc, editors) } : {}),
       routed_because: why,
     },
   };
