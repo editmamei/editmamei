@@ -1,8 +1,8 @@
 //! Launcher: runs `<engine>/node[.exe] <engine>/dist/index.js <args...>` with inherited stdio.
 //! This exe is the stable command AI apps point at. No Tauri code here.
 //! On Unix it replaces itself with Node (`exec`), so signals reach Node and there is one process, not two.
-//! Every engine started through it, the app's own and any AI app pointed at it, is on the Desktop beta module track
-//! and gets the bundled render helper, unless the caller already set those.
+//! Every engine started through it, the app's own and any AI app pointed at it, gets the bundled render helper
+//! and this app's version, unless the caller already set those.
 //! On Windows it also removes engine folders that earlier versions left and nothing runs any more (see `locate.rs`).
 
 #[path = "../locate.rs"]
@@ -34,9 +34,6 @@ fn main() {
     cmd.arg(engine.join("dist").join("index.js"))
         .args(std::env::args_os().skip(1))
         .env("EDITMAMEI_INSTALL_CHANNEL", "desktop");
-    if std::env::var_os("EDITMAMEI_MODULE_TRACK").is_none() {
-        cmd.env("EDITMAMEI_MODULE_TRACK", "desktop-beta");
-    }
     if std::env::var_os("EDITMAMEI_DESKTOP_VERSION").is_none() {
         cmd.env("EDITMAMEI_DESKTOP_VERSION", env!("CARGO_PKG_VERSION"));
     }
