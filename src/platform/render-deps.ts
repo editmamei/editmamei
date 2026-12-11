@@ -249,6 +249,15 @@ const LIB_DIRS = [
   '/usr/lib',
 ];
 const WEBKIT_LIB = 'libwebkit2gtk-4.1.so.0';
+/**
+ * The GStreamer plugins MP4 video needs, each satisfied by any one file: a software H.264 encoder
+ * (x264enc, openh264enc), h264parse and mp4mux.
+ */
+const MP4_PLUGINS: Record<'h264' | 'h264parse' | 'mp4mux', string[]> = {
+  h264: ['libgstx264.so', 'libgstopenh264.so'],
+  h264parse: ['libgstvideoparsersbad.so'],
+  mp4mux: ['libgstisomp4.so'],
+};
 
 /** Where Desktop's packages put their helper, with a profile at /etc/apparmor.d/editmamei-render. */
 export const DESKTOP_LINUX_HELPER = '/usr/lib/Editmamei Desktop/editmamei-render';
@@ -272,9 +281,30 @@ function distro(sys: RenderDepsSystem): Distro {
 }
 
 const PACKAGES: Record<Exclude<Distro, 'other'>, Record<string, string>> = {
-  debian: { webkit: 'libwebkit2gtk-4.1-0', bwrap: 'bubblewrap', xvfb: 'xvfb' },
-  fedora: { webkit: 'webkit2gtk4.1', bwrap: 'bubblewrap', xvfb: 'xorg-x11-server-Xvfb' },
-  arch: { webkit: 'webkit2gtk-4.1', bwrap: 'bubblewrap', xvfb: 'xorg-server-xvfb' },
+  debian: {
+    webkit: 'libwebkit2gtk-4.1-0',
+    bwrap: 'bubblewrap',
+    xvfb: 'xvfb',
+    h264: 'gstreamer1.0-plugins-ugly',
+    h264parse: 'gstreamer1.0-plugins-bad',
+    mp4mux: 'gstreamer1.0-plugins-good',
+  },
+  fedora: {
+    webkit: 'webkit2gtk4.1',
+    bwrap: 'bubblewrap',
+    xvfb: 'xorg-x11-server-Xvfb',
+    h264: 'gstreamer1-plugin-openh264',
+    h264parse: 'gstreamer1-plugins-bad-free',
+    mp4mux: 'gstreamer1-plugins-good',
+  },
+  arch: {
+    webkit: 'webkit2gtk-4.1',
+    bwrap: 'bubblewrap',
+    xvfb: 'xorg-server-xvfb',
+    h264: 'gst-plugins-ugly',
+    h264parse: 'gst-plugins-bad',
+    mp4mux: 'gst-plugins-good',
+  },
 };
 const INSTALL: Record<Exclude<Distro, 'other'>, string> = {
   debian: 'sudo apt install',
@@ -285,6 +315,9 @@ const NAMES: Record<string, string> = {
   webkit: 'WebKitGTK 4.1',
   bwrap: 'bubblewrap',
   xvfb: 'Xvfb (needed when there is no desktop session)',
+  h264: 'an H.264 encoder for GStreamer (needed for MP4 video)',
+  h264parse: "GStreamer's H.264 parser (needed for MP4 video)",
+  mp4mux: "GStreamer's MP4 muxer (needed for MP4 video)",
 };
 
 /** Quotes a path for a POSIX shell command the person will paste. */
@@ -299,6 +332,11 @@ function linuxProblems(sys: RenderDepsSystem, helper: string | undefined): Rende
   if (!sys.exists('/usr/bin/bwrap')) missing.push('bwrap');
   const display = Boolean(sys.env.DISPLAY || sys.env.WAYLAND_DISPLAY);
   if (!display && !sys.exists('/usr/bin/Xvfb')) missing.push('xvfb');
+  for (const [part, files] of Object.entries(MP4_PLUGINS)) {
+    if (!LIB_DIRS.some((d) => files.some((p) => sys.exists(`${d}/gstreamer-1.0/${p}`)))) {
+      missing.push(part);
+    }
+  }
   if (missing.length) {
     const d = distro(sys);
     problems.push({
