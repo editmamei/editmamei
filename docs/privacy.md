@@ -72,9 +72,9 @@ run. These are the keys:
 | `telemetry.features` | boolean | `true` (on) for a new install | The names of editing features and tool options used: values a tool's schema declares, and script operations from a [published list](feature-names.md), with no install ID. Only sent while `telemetry.usage` is on. On an install from before this setting existed, it is absent, which means off, until you answer. |
 | `telemetry.diagnostics` | boolean | `false` (off) | Extra sanitized error detail for bug-hunting. The opt-in tier. |
 | `telemetry.install_id` | string | random | A random ID, minted once, so installs can be counted without knowing who you are. It is not derived from anything about you, but it is stable, so it is still personal data and you have rights over it — see [Your rights, and the legal basis](#your-rights-and-the-legal-basis). **Read-only**: you can see it, but it isn't something you set. |
-| `privacy.send_previews_to_llm` | boolean | `true` | A control over sending images to your AI assistant. When `false`, no tool returns image bytes to the model: Photoshop previews (`ps_get_preview`, selection previews, annotated detection images) and GIMP previews (`gimp_get_preview`, `gimp_compare`, see [docs/gimp.md](gimp.md)) come back as text only, with dimensions, numbers and a note that the image was withheld. This includes an image inside another tool's result, such as the last step of `ps_sequence`. GIMP's `latest-preview.jpg`, written on your own disk, is unaffected. |
+| `privacy.send_previews_to_llm` | boolean | `true` | A control over sending images to your AI assistant. When `false`, no tool returns image bytes to the model: previews from `preview`, `selection_preview`, `find_objects` and `read_scene` (annotated images), and `compare` (before/after images; see [docs/gimp.md](gimp.md) for GIMP) come back as text only, with dimensions, numbers and a note that the image was withheld. This includes an image inside another tool's result, such as the last step of `run_steps`. GIMP's `latest-preview.jpg`, written on your own disk, is unaffected. |
 | `update_check` | boolean | `true` (on) | Check the public npm registry at startup for a newer version (see "Update check" below). The opt-out tier. |
-| `offline` | boolean | absent (off) | Offline mode. While it is on, `telemetry.usage`, `telemetry.features`, `telemetry.diagnostics` and `update_check` are off, and turning one of them on is refused until offline mode is off again. Turning it off leaves them off, to turn back on one by one. A Claude Desktop extension switch moved to on while it is on is overridden instead, and stays off until it is moved again. A value other than `false` reads as on. It also turns off the Editmamei Desktop app's own events. An engine that is already running follows it from its next start. Anything you set up yourself, such as an online AI model, Connect or a Pro license, still connects. |
+| `offline` | boolean | absent (off) | Offline mode. While it is on, `telemetry.usage`, `telemetry.features`, `telemetry.diagnostics` and `update_check` are off, and turning one of them on is refused until offline mode is off again. Turning it off leaves them off, to turn back on one by one. A Claude Desktop extension switch moved to on while it is on is overridden instead, and stays off until it is moved again. A value other than `false` reads as on. It also turns off the Editmamei Desktop app's own events. An engine that is already running follows it from its next start. It also stops the downloads described under [Render helper](#render-helper-the-windows-runtime-download) and [Pro](#pro). Anything you set up yourself, such as an online AI model, Connect or a Pro license, still connects. |
 | `editor` | string | `"auto"` | Pin which editor(s) register at boot: `auto`, `photoshop`, or `gimp`. The `EDITMAMEI_EDITOR` env var still wins if set. See [docs/gimp.md](gimp.md#pinning-the-editor). |
 | `gimp_path` | string \| null | `null` | Pin a specific GIMP binary (an absolute path; `EDITMAMEI_GIMP_PATH=flatpak` is the way to use Flatpak). `null` = auto-detect (the `EDITMAMEI_GIMP_PATH` env var still wins if set). See [docs/gimp.md](gimp.md#pointing-at-a-custom-install). |
 | `desktop_toggles` | object | absent | The Claude Desktop extension's toggle values at its last launch, so Editmamei can tell when one was changed. Written by Editmamei, and never sent anywhere. |
@@ -132,7 +132,7 @@ editmamei config set offline true              # offline mode: everything above 
 
 Boolean values accept `true`/`false`, `on`/`off`, `yes`/`no`, or `1`/`0`.
 
-`automation.allow_execute_script` (default `true`): set to `false` to make every tool that runs code refuse: arbitrary scripts (`execute_script`) and recorded Actions (`ps_play_action`), since an Action can contain a script step.
+`automation.allow_execute_script` (default `true`): set to `false` to make every tool that runs code refuse: arbitrary scripts (`execute_script`) and recorded Actions (`actions` with `op=play`), since an Action can contain a script step.
 
 **In Claude Desktop.** The one-click extension has no terminal, so the same switches appear in
 the extension's own settings (Settings → Desktop app → Manage (next to Extensions) → Editmamei): **Share usage stats**
@@ -568,6 +568,17 @@ public data `npm` itself reads.
 
 ---
 
+## Render helper: the Windows runtime download
+
+Pro's graphics, video and sound are drawn by a small render helper that ships with Editmamei. On Windows it needs Microsoft's WebView2 Runtime. When that runtime is missing, Editmamei can install it. This happens only when:
+
+- you run `editmamei repair` or `editmamei activate`, or
+- a graphics, video or sound tool first needs the helper in a session, once per run of the server.
+
+Each time, Editmamei downloads Microsoft's installer from `go.microsoft.com` (which redirects to Microsoft's download servers). It refuses the file unless the final address is on `microsoft.com`, then checks that the file carries a valid Microsoft signature before it runs it silently. Nothing is downloaded when the runtime is already installed, on macOS and Linux, or while offline mode is on (it then tells you where to get the runtime yourself). `npx editmamei status` only checks, and never installs. The request carries no data about you or your photos. On Linux, Editmamei downloads nothing for the helper. It prints the commands you would run to install what is missing.
+
+---
+
 ## Local session logs
 
 Separately from telemetry, Editmamei keeps a richer local log of each session at
@@ -603,6 +614,13 @@ two devices per license) to the licensing service, a third-party licensing provi
 an activation ID to that device. About once a day, revalidation sends the license key and activation
 ID (plus the store's organization ID) to the same service, without the hashed device identifier.
 Neither request carries document, image, or path data.
+
+Two Pro tools download files the first time they need them, and not while [offline mode](#what-you-control) is on:
+
+- **Fonts.** Pro's graphics download each pinned Google Font the first time a page names it, from `raw.githubusercontent.com` (the `google/fonts` repository, at a fixed commit).
+- **Recorded instruments.** `make_sound` downloads recorded-instrument files the first time one is used, from `downloads.editmamei.com/instruments/`.
+
+Nothing about you or your photos is sent in either request.
 
 On every Pro startup, Editmamei also asks its own delivery endpoint whether a newer Pro module
 exists, and downloads the signed, encrypted module if so. That request carries your license key and

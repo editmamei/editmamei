@@ -5,15 +5,15 @@ GIMP carries it out with its own real filters and tools. This page covers what's
 the GIMP side: it runs headless, it's newer, and today it covers a smaller slice of editing than
 the Photoshop surface does.
 
-The `gimp_*` tools joined Community in 1.6.0, and the surface is still growing. If something behaves oddly, [open an issue](https://github.com/editmamei/editmamei/issues).
+GIMP joined Community in 1.6.0, and its coverage is still growing. Since 2.0 it uses the same tools as Photoshop (the [tools list](tools.md) says which options are Photoshop-only or GIMP-only); the old `gimp_*` names are mapped in [old-tool-names.md](old-tool-names.md). If something behaves oddly, [open an issue](https://github.com/editmamei/editmamei/issues).
 
 ---
 
 ## What it is
 
 A second, independent editor backend alongside Photoshop. When GIMP is detected on your machine (or
-you've pinned Editmamei to it), the server registers a `gimp_*` tool set next to (or instead of) the
-`ps_*` one. Which set the AI reaches for depends on what you asked for: use GIMP when you say so, or
+you've pinned Editmamei to it), the server can edit in it. The tools are the same ones Photoshop uses,
+and each call's `document` id (such as `gimp:3`) says which editor it is for. The AI uses GIMP when you say so, or
 when Photoshop isn't available.
 
 Unlike Photoshop, there's no visible window. Editmamei starts a background `gimp-console` process and
@@ -46,8 +46,8 @@ Editmamei looks for GIMP in the conventional install locations for your OS:
 | **macOS**   | `/Applications/GIMP.app/Contents/MacOS` and `~/Applications/GIMP.app/Contents/MacOS`, for `gimp-console-3.2`, `gimp-console-3`, or `gimp-console` |
 | **Linux**   | Your `PATH`, for `gimp-console-3.2`, `gimp-console-3`, or `gimp-console`, then a Flatpak install of `org.gimp.GIMP`                               |
 
-If none of those match, `gimp_*` tools won't register, unless you've pinned the editor to `gimp`:
-see [Pinning the editor](#pinning-the-editor) below, in which case they register anyway and every
+If none of those match, GIMP won't be offered, unless you've pinned the editor to `gimp`:
+see [Pinning the editor](#pinning-the-editor) below, in which case it is offered anyway and every
 call fails with a clear `gimp_not_installed` error instead of the surface silently not existing.
 
 ### Pointing at a custom install
@@ -82,14 +82,14 @@ path falls back to the normal auto-detect search rather than failing outright.
 
 ### Pinning the editor
 
-By default (`editor: "auto"` in settings, or no `EDITMAMEI_EDITOR` env var), Editmamei registers
-Photoshop tools always, and adds GIMP tools too if GIMP is found. To force one editor:
+By default (`editor: "auto"` in settings, or no `EDITMAMEI_EDITOR` env var), Editmamei offers
+Photoshop always, and adds GIMP too if GIMP is found. To force one editor:
 
-- `editmamei config set editor gimp` (or `EDITMAMEI_EDITOR=gimp`): register only `gimp_*` tools, even
+- `editmamei config set editor gimp` (or `EDITMAMEI_EDITOR=gimp`): use only GIMP, even
   if Photoshop is also installed. If GIMP isn't found, the tools still register and report
   `gimp_not_installed` on every call, rather than vanishing.
-- `editmamei config set editor photoshop` (or `EDITMAMEI_EDITOR=photoshop`): register only `ps_*`
-  tools, regardless of what's installed.
+- `editmamei config set editor photoshop` (or `EDITMAMEI_EDITOR=photoshop`): use only Photoshop,
+  regardless of what's installed.
 
 The env var wins over the settings file for the current run, same as `gimp_path`.
 
@@ -97,19 +97,19 @@ The env var wins over the settings file for the current run, same as `gimp_path`
 
 ## Headless: no window, previews instead
 
-There's nothing to watch. `gimp_get_preview` renders the current state and returns it inline in the
+There's nothing to watch. `preview` renders the current state and returns it inline in the
 conversation as a JPEG; it also writes the same render to `latest-preview.jpg` in the session's temp
-folder, so a person following along can keep that file open and refresh it. `gimp_get_histogram` and
-`gimp_compare` are the numeric checks alongside it.
+folder, so a person following along can keep that file open and refresh it. `get_histogram` and
+`compare` are the numeric checks alongside it.
 
-`gimp_get_preview` and `gimp_compare`'s optional before/after previews both respect the
+`preview` and `compare`'s optional before/after previews both respect the
 `privacy.send_previews_to_llm` setting: when it's off, no image bytes go to the model, only the
 numbers. `latest-preview.jpg` is still written on your own disk. See
 [privacy.md](privacy.md#what-you-control).
 
-When you're done, `gimp_save_xcf` writes a `.xcf` you can open in the real GIMP application to see the
+When you're done, `export_photo` with a `.xcf` file path writes a `.xcf` you can open in the real GIMP application to see the
 result directly, with every filter still live and re-editable there too. The `.xcf` keeps the photo's original
-metadata (including any GPS location); only `gimp_export` removes it.
+metadata (including any GPS location); exporting to another format removes it.
 
 ---
 
@@ -124,42 +124,42 @@ metadata (including any GPS location); only `gimp_export` removes it.
   pixels). Photoshop blends partly transparent layers and blend modes in gamma space, so those can
   look slightly different there; the export result lists them.
   Convert between color and grayscale. JPEG photos tagged with an EXIF
-  orientation (phone portraits, for example) are rotated upright on open and on `gimp_place_image`;
+  orientation (phone portraits, for example) are rotated upright on open and on `place_image`;
   other formats keep whatever orientation their own loader applies.
 - **Layers:** create, delete, duplicate, group, reorder, rename, set opacity, blend mode and
-  visibility, merge down, flatten (`gimp_layer`). A layer or group can also blend in perceptual
+  visibility, merge down, flatten (`layer`). A layer or group can also blend in perceptual
   space, the way browsers and Photoshop mix partly transparent pixels, so flat exports match a
   design laid out elsewhere (GIMP's default is linear). Place another photo into the document as a new
-  layer (`gimp_place_image`) to build a composite, and extend the canvas for borders and frames
-  (`gimp_canvas`).
-- **Non-destructive adjustments** (`gimp_add_adjustment`), 14 types: curves, levels, exposure,
-  brightness/contrast, hue/saturation, color balance, color temperature, shadows/highlights,
-  saturation, vibrance, sharpen, noise reduction, gaussian blur, clarity (midtone local
-  contrast). Each stays live and re-editable by its `filter_id`; exporting writes a copy and
+  layer (`place_image`) to build a composite, and extend the canvas for borders and frames
+  (`canvas_size`).
+- **Non-destructive adjustments** (`add_adjustment`): curves, levels, exposure,
+  brightness/contrast, hue/saturation, color balance, color temperature, saturation, vibrance,
+  black and white, photo filter, invert, channel mixer and clarity (midtone local
+  contrast). Each stays live and re-editable (`edit` takes its `filter_id`); exporting writes a copy and
   leaves the live document as it was.
-- **Effects** (`gimp_add_effect`): vignette, black and white, motion blur, lens blur, noise, drop
-  shadow, outline, outer glow and surface blur (an edge-preserving blur), live and re-editable the
-  same way. Outline width and glow spread go up to 50 px. `gimp_bake` merges a layer's live filters
+- **Effects** (`add_effect`): gaussian, motion, lens and surface blur (an edge-preserving blur),
+  sharpen, noise, noise reduction, vignette and shadows/highlights, live and re-editable the
+  same way. A drop shadow, outline or outer glow is a `layer_style`, which GIMP applies as an
+  editable filter on the layer. Outline width and glow spread go up to 50 px. `bake` merges a layer's live filters
   into its pixels when you want them fixed. Layers also take the grain extract and grain merge
   blend modes.
 - **Selections and masks:** build a selection from a rectangle, ellipse, polygon, color range, magic
-  wand, a layer's opaque pixels or a gradient, and save it under a name (`gimp_select`). Expand,
-  contract, feather, border, invert, harden, smooth or delete a saved selection
-  (`gimp_modify_selection`). Attach one as a layer mask, or remove, apply or invert a mask
-  (`gimp_layer_mask`), and check the result
-  in a rendered preview (`gimp_get_selection_preview`). A saved selection also confines a filter
-  when you pass its name as `mask`.
+  wand or a layer's opaque pixels (`select`), and keep it under a name (`saved_selection`). Expand,
+  contract, feather, border, harden or smooth it (`modify_selection`). Attach one as a layer mask, add a gradient mask, or remove, apply or invert a mask
+  (`layer_mask`), and check the result
+  in a rendered preview (`selection_preview`). A selection confines an adjustment or effect
+  when you make it first, or when you pass `mask_from_selection`.
 - **Text:** live text layers you can create and restyle later, with content, font, color and
-  alignment (`gimp_text`). Give a layer a box and its text wraps inside it; with `fit`, the size
+  alignment (`text`). Give a layer a box and its text wraps inside it; with `fit`, the size
   is the largest that fits the box.
 - **Moving and transforming layers:** fit, scale, move, rotate, flip, skew or free-transform a single
-  layer (`gimp_transform_layer`). Moving a layer used to be a `gimp_layer` operation; it lives here
-  now.
-- **Geometry:** crop, resize, rotate (arbitrary angle, for straightening), flip.
+  layer (`transform_layer`).
+- **Geometry:** crop, resize, rotate (arbitrary angle, for straightening), flip (`crop`, `resize`, `transform_image`).
 - **Verification:** preview render, per-channel histogram (mean, median, percentiles, full 256-bin
   histogram), before/after and region comparison.
-- **Filter-stack management:** list, toggle visibility, delete.
-- **Checkpoints** (`gimp_checkpoint`): save the image's current state and restore it later.
+- **Fills and matching:** solid and gradient fills (`fill`), and `match_layer`, which pulls a pasted layer's color and tone toward its surroundings (GIMP only).
+- **Filter-stack management** (`manage_filters`): list, show, hide, remove.
+- **Checkpoints** (`history`): save the image's current state and restore it later.
 
 ---
 
@@ -168,23 +168,21 @@ metadata (including any GPS location); only `gimp_export` removes it.
 - No heal, clone, or content-aware retouch.
 - No AI-backed selection (subject, sky, object): GIMP has no Sensei-equivalent built in, so selections are geometric, color-based or gradient.
 - No step-by-step undo: use checkpoints instead (see below).
-- Raw camera files (DNG, CR2, CR3, NEF, ARW, and the like) need a raw-develop plug-in installed in
-  GIMP (darktable, RawTherapee, or ART). Without one, opening a raw file is refused with a message
-  pointing at those plug-ins; develop it externally first and open the resulting JPEG/TIFF/PNG here.
+- Raw camera files (DNG, CR2, CR3, NEF, ARW, and the like) open through `develop` with `op=open_raw`, which uses the best raw developer found on the computer (darktable, RawTherapee or the built-in one). Camera Raw's own develop options are Photoshop-only.
 
 ---
 
 ## Checkpoints instead of undo, live filters for everything else
 
 GIMP has no undo when it runs headless, so crop, resize, rotate, flip, merging and flattening can't
-be stepped back one at a time. Instead, `gimp_checkpoint` saves the image's current state, every live
+be stepped back one at a time. Instead, `history` with `op=checkpoint` saves the image's current state, every live
 filter included, and restores it later: restoring replaces the open image with the saved state and
-reports a new image id to use from then on. `gimp_checkpoint` op=list shows the checkpoints you have. Make one before anything you
+reports a new image id to use from then on. `inspect` with `what=history` shows the checkpoints you have. Make one before anything you
 might want to take back. Each image keeps up to 5 checkpoints (20 in all); they're deleted when
 Editmamei exits, so save a `.xcf` for anything you want to keep.
 
-Adjustments are the opposite: reversible any time. `gimp_filter` (op=delete) removes one, or several
-at once with `filter_ids`, and passing its `filter_id` back to `gimp_add_adjustment` re-edits it in place rather than stacking a second
+Adjustments are the opposite: reversible any time. `manage_filters` (`op=remove`) removes one, or several
+at once with `filter_ids`, and passing its `filter_id` back as `edit` to `add_adjustment` re-edits it in place rather than stacking a second
 correction on top.
 
 One ordering rule ties the two together: straighten, flip, and resize the canvas **before** adding any
@@ -207,15 +205,15 @@ after changing either one; the server reads them once at startup.
 ### `gimp_starting`
 
 The very first GIMP launch on a machine can take a few minutes: GIMP builds its font cache and scans
-plug-ins on that first run. `gimp_ping` reports `starting: true` rather than failing while this is in
+plug-ins on that first run. `status` reports `starting: true` rather than failing while this is in
 progress; call it again in about 30 seconds. Every launch after that first one is fast, usually a
 few seconds (around 10 seconds on macOS).
 
 ### "The session restarted" / unsaved work is gone
 
 If a call times out, or GIMP crashes, the session restarts and every open image and unsaved filter is
-lost. Checkpoints survive this: `gimp_checkpoint` op=restore reopens one by its id (op=list shows them). Make one,
-or save with `gimp_save_xcf`, before a large or slow operation (an exact histogram or a resize/rotate
+lost. Checkpoints survive this: `history` with `op=restore` reopens one by its id (`inspect what=history` shows them). Make one,
+or save with `export_photo` to a `.xcf`, before a large or slow operation (an exact histogram or a resize/rotate
 on a big document, for example), so a restart only costs you the last few steps rather than the
 whole session.
 
@@ -232,6 +230,5 @@ Reinstall GIMP with Python support enabled (`python-fu-eval` must be available).
 
 ### What Pro adds here
 
-In GIMP, Pro adds mindsets only: `gimp_plan_edit`, `gimp_edit_photo_set` and `gimp_my_mindset`.
-Pro's other tools (precision placement, named-object masks, face-mesh, warp, Actions and
-scripting) are Photoshop-only. See [pro-features.md](pro-features.md).
+In GIMP, Pro adds mindsets (`plan_edit`, `my_mindset`), photo sets (`edit_set` with `editor=gimp`) and
+folder batch (`batch`). Pro's warp and scripting are Photoshop-only. See [pro-features.md](pro-features.md).

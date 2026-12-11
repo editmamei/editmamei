@@ -4,7 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { SHIPPED_BEFORE_RETIRING, TOOL_TIERS } from '@editmamei/core/tool-tiers.js';
-import { RENAMED_TOOLS } from '@editmamei/verbs/catalog.js';
+import {
+  ALL_VERB_NAMES,
+  ESCAPE_HATCHES,
+  OWN_NAME_TOOLS,
+  RENAMED_TOOLS,
+} from '@editmamei/verbs/catalog.js';
 import { HYDRATED_OVERLAY } from '../helpers/overlay-tree.ts';
 import { trackedFiles } from '../helpers/tracked-files.ts';
 
@@ -35,6 +40,24 @@ const PS_NAME = /\bps_[a-z0-9_]+\b/g;
 // telemetry-event field names the privacy doc documents. Anything added here
 // needs the same justification.
 const NON_TOOL_PS_NAMES = new Set(['ps_version', 'ps_path', 'ps_locale', 'ps_verb_script']);
+
+// 2.0 tools carry no ps_ prefix, so the section check reads backticked tool names. Pro is exactly
+// this list: the Pro module's tools (which this repo declares no schema for) plus the verbs whose
+// every op is Pro. Everything else shipped is Community.
+const PRO_TOOLS = new Set([
+  'plan_edit',
+  'my_mindset',
+  'edit_set',
+  'batch',
+  'make_graphic',
+  'make_video',
+  'make_sound',
+  'mark_up',
+  'warp_layer',
+  'execute_script',
+]);
+const SHIPPED_TOOLS = new Set([...ALL_VERB_NAMES, ...OWN_NAME_TOOLS, ...ESCAPE_HATCHES]);
+const BACKTICKED_NAME = /`([a-z][a-z0-9_]*)`/g;
 
 function docFiles(dir: string): string[] {
   return trackedFiles(ROOT, relative(ROOT, dir)).filter((f) => f.endsWith('.md'));
@@ -74,7 +97,7 @@ describe('docs tier drift guard', () => {
   // there at all, and only the overlay can legitimately be missing it; here its
   // absence is itself the regression, so the read stays unguarded.
   it.skipIf(HYDRATED_OVERLAY && !existsSync(PRO_FEATURES))(
-    'pro-features.md lists each tool under the section matching its tier',
+    'pro-features.md lists each tool under the section matching its edition',
     () => {
       const source = readFileSync(PRO_FEATURES, 'utf8');
       const offenders: string[] = [];
@@ -85,13 +108,12 @@ describe('docs tier drift guard', () => {
         else if (/^## What Pro adds\b/.test(line)) expected = 'pro';
         else if (/^## /.test(line)) expected = null;
         if (!expected) continue;
-        for (const name of line.match(PS_NAME) ?? []) {
-          if (NON_TOOL_PS_NAMES.has(name)) continue;
+        for (const [, name] of line.matchAll(BACKTICKED_NAME)) {
+          if (!SHIPPED_TOOLS.has(name)) continue;
           seen[expected] += 1;
-          if (TOOL_TIERS[name] !== expected) {
-            offenders.push(
-              `${name} listed under the ${expected} section but is ${TOOL_TIERS[name]}`
-            );
+          const actual = PRO_TOOLS.has(name) ? 'pro' : 'community';
+          if (actual !== expected) {
+            offenders.push(`${name} listed under the ${expected} section but is ${actual}`);
           }
         }
       }
@@ -100,7 +122,14 @@ describe('docs tier drift guard', () => {
       // `expected` forever null and this test checking nothing. Each section
       // must have been entered and contributed at least one tool.
       expect(seen.community).toBeGreaterThan(0);
-      expect(seen.pro).toBeGreaterThan(0);
+      // Every Pro tool is described under the Pro section.
+      const described = new Set<string>();
+      let inPro = false;
+      for (const line of source.split('\n')) {
+        if (/^## /.test(line)) inPro = /^## What Pro adds\b/.test(line);
+        if (inPro) for (const [, name] of line.matchAll(BACKTICKED_NAME)) described.add(name);
+      }
+      expect([...PRO_TOOLS].filter((t) => !described.has(t))).toEqual([]);
     }
   );
 });

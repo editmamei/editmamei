@@ -166,8 +166,8 @@ own. Download the current
 install it with the [same steps](installation.md#one-click-install-claude-desktop) to replace the
 installed one, then restart Claude Desktop. Afterwards, check your **Pro license key** field is still populated.
 
-To see what you're actually running, ask your assistant to run `ps_ping`, which reports the
-Editmamei version along with the Photoshop connection.
+To see what you're actually running, ask your assistant to run `status`, which reports the
+Editmamei version along with the connected editors.
 
 ---
 
@@ -190,6 +190,24 @@ the npm side thinks, and check the **Pro license key** field for what the extens
 
 ---
 
+## Graphics, video or sound don't render
+
+Run:
+
+```bash
+npx editmamei status
+```
+
+Its **Render helper** section says whether the helper is ready. If it isn't, the section names what is missing and gives the command that fixes it.
+
+- **Windows:** the Microsoft Edge WebView2 Runtime. `editmamei repair` installs it, unless offline mode is on; see [Privacy](privacy.md#render-helper-the-windows-runtime-download).
+- **macOS:** nothing extra is needed.
+- **Linux:** the section prints the install command for your distribution (`apt`, `dnf` or `pacman`). It may list WebKitGTK 4.1, bubblewrap, Xvfb (only when there is no desktop session), and, for MP4 video, GStreamer's H.264 encoder, H.264 parser and MP4 muxer. On systems that restrict user namespaces (Ubuntu 24.04 and later) it also prints the commands that add an AppArmor profile for the helper. These need `sudo`, so Editmamei prints them instead of running them.
+
+Run the commands it prints, then run `npx editmamei status` again to confirm it says ready.
+
+---
+
 ## GIMP
 
 A few common ones; the full list lives in [docs/gimp.md](gimp.md#troubleshooting).
@@ -198,11 +216,11 @@ A few common ones; the full list lives in [docs/gimp.md](gimp.md#troubleshooting
   [conventional locations](gimp.md#detection). If it's somewhere else, point at it with
   `EDITMAMEI_GIMP_PATH` or the `gimp_path` setting, and restart your AI client.
 - **`gimp_starting` keeps coming back.** The very first launch on a machine can take a few minutes
-  (font cache, plug-in scan): call `gimp_ping` again in about 30 seconds. Every launch after that is
+  (font cache, plug-in scan): call `status` again in about 30 seconds. Every launch after that is
   fast.
 - **"The session restarted" and unsaved work is gone.** A timed-out or crashed call restarts the
   GIMP process and loses every open image and unsaved filter. A checkpoint survives it:
-  `gimp_checkpoint` op=restore reopens one by its id (op=list shows them). Make a checkpoint, or save with `gimp_save_xcf`,
+  `history` with `op=restore` reopens one by its id (`inspect what=history` shows them). Make a checkpoint, or save with `export_photo` to a `.xcf`,
   before a large or slow operation next time.
 - **Flatpak on Linux.** A Flatpak-packaged GIMP runs in its own process namespace, so an abrupt
   Editmamei shutdown can leave it orphaned until the next session's cleanup or a reboot.
