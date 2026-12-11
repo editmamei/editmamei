@@ -20,7 +20,11 @@ const CLOUD: EditorAdapter = {
   listDocuments: async () => [{ id: '7', name: 'boat.jpg', active: true }],
 };
 
-function host(adapters: EditorAdapter[] | undefined, ops?: OpRegistry) {
+function host(
+  adapters: EditorAdapter[] | undefined,
+  ops?: OpRegistry,
+  extra: { stepsServedOnly?: boolean; stepsRefused?: string[] } = {}
+) {
   const registered = new Map<string, ToolDefinition>();
   const calls: string[] = [];
   const h = {
@@ -39,7 +43,7 @@ function host(adapters: EditorAdapter[] | undefined, ops?: OpRegistry) {
     // GIMP's tools are registered underneath, as on Connect; the host's presence tool too.
     hasTool: (n: string) => registered.has(n) || n.startsWith('gimp_') || n === 'cloud_ping',
   } as unknown as HostApi;
-  const m = createVerbsModule({ spec: () => undefined, adapters, ops });
+  const m = createVerbsModule({ spec: () => undefined, adapters, ops, ...extra });
   m.register(h);
   return { registered, calls, m };
 }
@@ -187,5 +191,41 @@ describe('EditorSet', () => {
     );
     const { description: _d, ...bare } = CLOUD;
     expect(() => EditorSet.of([bare])).toThrow(/needs a description/);
+  });
+});
+
+describe('run_steps on a host that serves only verbs', () => {
+  const steps = (r: ToolResult) => text(r);
+  const run = (served: boolean, list: unknown[], refused?: string[]) => {
+    const { registered } = host([CLOUD], undefined, {
+      stepsServedOnly: served,
+      ...(refused ? { stepsRefused: refused } : {}),
+    });
+    return registered.get('run_steps')!.handler({ steps: list });
+  };
+
+  it('runs a served verb', async () => {
+    const r = await run(true, [{ tool: 'open_photo', args: { file_path: 'a.jpg' } }]);
+    expect(r.isError).toBeFalsy();
+    expect(steps(r)).toContain('1 of 1 steps ran');
+  });
+
+  it('refuses an old name with the verb to use, and a tool underneath that no verb covers', async () => {
+    const old = await run(true, [{ tool: 'gimp_open_document', args: { file_path: 'a.jpg' } }]);
+    expect(old.isError).toBe(true);
+    expect(steps(old)).toContain('step 1: gimp_open_document is an old name; use open_photo.');
+    const under = await run(true, [{ tool: 'gimp_internal_thing', args: {} }]);
+    expect(steps(under)).toContain("step 1: gimp_internal_thing isn't available here.");
+  });
+
+  it('refuses the host’s own refused verbs', async () => {
+    const r = await run(true, [{ tool: 'export_photo', args: {} }], ['export_photo']);
+    expect(steps(r)).toContain("export_photo can't run inside run_steps");
+  });
+
+  it('keeps old names working where the host leaves the option off', async () => {
+    const r = await run(false, [{ tool: 'gimp_open_document', args: { file_path: 'a.jpg' } }]);
+    expect(r.isError).toBeFalsy();
+    expect(steps(r)).toContain('step 1 gimp_open_document is now open_photo');
   });
 });

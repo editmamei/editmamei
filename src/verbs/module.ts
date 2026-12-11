@@ -135,6 +135,13 @@ export interface VerbsModuleOptions {
   onScriptWork?(editor: EditorId): void;
   /** A tool tools/list shows that isn't a verb, so tool_guide can answer for it. */
   served?(name: string): PlainTool | undefined;
+  /**
+   * run_steps names this instance's verbs only: old names are refused with the verb to use, and
+   * the tools registered underneath can't be reached through a step. Desktop leaves it off.
+   */
+  stepsServedOnly?: boolean;
+  /** Verbs this host never runs as a step (with stepsServedOnly: its own unbilled or nesting ones). */
+  stepsRefused?: readonly string[];
 }
 
 export interface VerbsModule extends EditmameiModule {
@@ -844,6 +851,10 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
                   invoke: (name, a) => h.invokeTool(name, a),
                   has,
                   loadedEditors: () => engine!.router.loaded(),
+                  ...(opts.stepsServedOnly
+                    ? { served: (name: string) => registered.has(name) && has(name) }
+                    : {}),
+                  ...(opts.stepsRefused?.length ? { refused: new Set(opts.stepsRefused) } : {}),
                 },
                 args
               );
