@@ -32,9 +32,9 @@ on:
         type: choice
         options: ['true', 'false']
 
+# Read-only by default; only the release job, which builds nothing from crates, gets the write scopes.
 permissions:
-  contents: write # create the Release and upload its assets
-  id-token: write # OIDC trusted publishing + provenance
+  contents: read
 
 defaults:
   run:
@@ -47,6 +47,9 @@ jobs:
     name: render helper (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    # cargo runs every crate's build script here, so this job holds no write scope and no OIDC token.
+    permissions:
+      contents: read
     strategy:
       fail-fast: true
       matrix:
@@ -73,6 +76,8 @@ jobs:
             file: editmamei-render-linux-arm64
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: system libraries
         if: runner.os == 'Linux'
@@ -80,11 +85,11 @@ jobs:
 
       - name: Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
 
       - name: Build
-        run: cargo build --release --manifest-path desktop/render-helper/Cargo.toml
+        run: cargo build --release --locked --manifest-path desktop/render-helper/Cargo.toml
 
       - name: Name the binary for its platform
         env:
@@ -102,6 +107,9 @@ jobs:
 
   release:
     needs: render-helper
+    permissions:
+      contents: write # create the Release and upload its assets
+      id-token: write # OIDC trusted publishing + provenance
     # Same runner as CI, for the same reason: parts of the CLI resolve
     # platform paths that have no Linux equivalent.
     runs-on: windows-latest
@@ -179,13 +187,14 @@ jobs:
             [ -f "$f" ] || { echo "::error::missing render helper: $f"; exit 1; }
           done
 
-      # The tarball build:ce packed has no helpers, so pack it again and refresh its line in SHA256SUMS.
+      # The tarball build:ce packed has no helpers, so pack it again; SHA256SUMS gains the helpers and the new tarball.
       - name: Pack the tarball again with the helpers
         working-directory: packages/ce
         run: |
           rm -f ./*.tgz
           TARBALL=$(npm pack --pack-destination . | tail -n 1)
-          grep -v '\.tgz$' SHA256SUMS > SHA256SUMS.new
+          grep -v '\.tgz$' SHA256SUMS | grep -v '  dist/bin/editmamei-render-' > SHA256SUMS.new
+          sha256sum dist/bin/editmamei-render-* >> SHA256SUMS.new
           sha256sum "$TARBALL" >> SHA256SUMS.new
           mv SHA256SUMS.new SHA256SUMS
 
@@ -312,4 +321,7 @@ jobs:
   registry:
     needs: release
     if: inputs.dry_run == 'false'
+    permissions:
+      contents: read
+      id-token: write # the registry's GitHub OIDC login
     uses: ./.github/workflows/registry.yml

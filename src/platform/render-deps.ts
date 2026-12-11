@@ -11,7 +11,15 @@
  * - macOS: nothing; WKWebView is part of the system.
  */
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runChildWithTimeout } from './run-child.js';
@@ -36,6 +44,8 @@ export interface RenderDepsSystem {
   platform: string;
   env: Record<string, string | undefined>;
   exists(path: string): boolean;
+  /** True when this process may run the file. */
+  executable(path: string): boolean;
   /** File contents as text, or undefined when it cannot be read. */
   readText(path: string): string | undefined;
   run(
@@ -56,6 +66,14 @@ export const realSystem: RenderDepsSystem = {
   exists: (path) => {
     try {
       statSync(path);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  executable: (path) => {
+    try {
+      accessSync(path, constants.X_OK);
       return true;
     } catch {
       return false;
@@ -199,6 +217,11 @@ export async function installWebView2(sys: RenderDepsSystem = realSystem): Promi
       ],
       { timeout: 60_000, env: { ...sys.env, EDITMAMEI_WEBVIEW2_SETUP: setup } }
     );
+    if (!/^[A-Za-z]+\|/.test(check.stdout.trim())) {
+      throw new Error(
+        "Windows could not check the downloaded installer's signature, so it was not run"
+      );
+    }
     if (!isMicrosoftSignature(check.stdout)) {
       throw new Error('the downloaded installer is not signed by Microsoft, so it was not run');
     }
@@ -294,9 +317,12 @@ function linuxProblems(sys: RenderDepsSystem, helper: string | undefined): Rende
       (helper === DESKTOP_LINUX_HELPER && sys.exists('/etc/apparmor.d/editmamei-render')) ||
       (helper === SYSTEM_LINUX_HELPER && sys.exists(SYSTEM_PROFILE));
     if (!covered) {
-      const copy = `sudo install -D -m 755 ${shellQuote(helper)} ${SYSTEM_LINUX_HELPER}`;
+      const copy =
+        helper === SYSTEM_LINUX_HELPER
+          ? undefined
+          : `sudo install -D -m 755 ${shellQuote(helper)} ${SYSTEM_LINUX_HELPER}`;
       problems.push(
-        sys.exists(SYSTEM_PROFILE)
+        copy && sys.exists(SYSTEM_PROFILE)
           ? {
               what: `The copy of the render helper in ${SYSTEM_LINUX_HELPER} is from another Editmamei version.`,
               fix: copy,
@@ -304,7 +330,7 @@ function linuxProblems(sys: RenderDepsSystem, helper: string | undefined): Rende
           : {
               what: "This system restricts user namespaces, which WebKit's page sandbox needs, so the render helper needs an AppArmor profile.",
               fix: [
-                copy,
+                ...(copy ? [copy] : []),
                 `printf '%s\\n' 'abi <abi/4.0>,' 'include <tunables/global>' 'profile editmamei-render-engine ${SYSTEM_LINUX_HELPER} flags=(unconfined) {' '  userns,' '}' | sudo tee ${SYSTEM_PROFILE} >/dev/null`,
                 `sudo apparmor_parser -r ${SYSTEM_PROFILE}`,
               ].join('\n'),
@@ -324,6 +350,18 @@ export async function checkRenderDeps(
   helper: string | undefined,
   sys: RenderDepsSystem = realSystem
 ): Promise<RenderDepsReport> {
+  if (sys.platform !== 'win32' && helper && !sys.executable(helper)) {
+    return {
+      problems: [
+        {
+          what: 'The render helper is installed without permission to run.',
+          fix: `sudo chmod 755 ${shellQuote(helper)}`,
+        },
+        ...(sys.platform === 'linux' ? linuxProblems(sys, helper) : []),
+      ],
+      installable: false,
+    };
+  }
   if (sys.platform === 'win32') {
     if (await webView2Version(sys)) return { problems: [], installable: false };
     return {
@@ -344,6 +382,8 @@ export interface EnsureOptions {
   /** Whether the engine may download what it can install (false when offline mode is on). */
   online: boolean;
   sys?: RenderDepsSystem;
+  /** False to check only, never install (default true). */
+  install?: boolean;
   /** Called just before the engine starts installing something. */
   onInstalling?: (what: string) => void;
 }
@@ -359,6 +399,7 @@ export async function ensureRenderDeps(
   const sys = opts.sys ?? realSystem;
   const report = await checkRenderDeps(helper, sys);
   if (!report.installable || report.problems.length === 0) return report.problems;
+  if (opts.install === false) return report.problems;
   if (!opts.online) {
     return [
       {
@@ -426,17 +467,32 @@ export function preferSystemCopy(
  * a message saying what is missing and how to fix it. Installs what it can first. Once ready it
  * stays ready for the life of the process; concurrent calls share one check.
  */
+/** The readiness answer when this build carries no render helper. */
+export const NO_HELPER =
+  'This install of Editmamei has no render helper; update Editmamei to the newest version.';
+
 export function makeRenderHelperReady(
   resolve: () => string | undefined,
   online: () => boolean,
   sys: RenderDepsSystem = realSystem
 ): () => Promise<string | undefined> {
   let ready = false;
+  // One install attempt per process: after it, only check (a manual install still turns it ready).
+  let tried = false;
   let inflight: Promise<string | undefined> | undefined;
   return () => {
     if (ready) return Promise.resolve(undefined);
     inflight ??= (async () => {
-      const problems = await ensureRenderDeps(resolve(), { online: online(), sys });
+      const helper = resolve();
+      if (!helper) return NO_HELPER;
+      const problems = await ensureRenderDeps(helper, {
+        online: online(),
+        install: !tried,
+        sys,
+        onInstalling: () => {
+          tried = true;
+        },
+      });
       if (problems.length === 0) {
         ready = true;
         return undefined;

@@ -8,6 +8,7 @@ import {
   isMicrosoftDownload,
   isMicrosoftSignature,
   makeRenderHelperReady,
+  NO_HELPER,
   preferSystemCopy,
   SYSTEM_LINUX_HELPER,
   WEBVIEW2_BOOTSTRAPPER_URL,
@@ -30,6 +31,10 @@ interface FakeOptions {
   platform?: string;
   env?: Record<string, string | undefined>;
   files?: string[];
+  /** Files this process may not run. */
+  noExec?: string[];
+  /** The PowerShell signature check throws instead of answering. */
+  psThrows?: boolean;
   texts?: Record<string, string>;
   /** reg.exe answers, in order; the last repeats. */
   reg?: { stdout: string; exitCode: number }[];
@@ -52,6 +57,7 @@ function fakeSystem(o: FakeOptions = {}) {
     platform: o.platform ?? 'win32',
     env: o.env ?? { SystemRoot: 'C:\\Windows' },
     exists: (p) => (o.files ?? []).includes(p),
+    executable: (p) => !(o.noExec ?? []).includes(p),
     readText: (p) => o.texts?.[p],
     run: async (command, args, opts) => {
       calls.push({ command, args, env: opts.env });
@@ -61,6 +67,7 @@ function fakeSystem(o: FakeOptions = {}) {
         const a = answers[Math.min(regIndex++, answers.length - 1)]!;
         return a;
       }
+      if (command.endsWith('powershell.exe') && o.psThrows) throw new Error('spawn failed');
       if (command.endsWith('powershell.exe')) return { stdout: o.signature ?? MS_SIG, exitCode: 0 };
       if (o.setupInstalls ?? true) installed = (o.setupExit ?? 0) === 0;
       return { stdout: '', exitCode: o.setupExit ?? 0 };
@@ -208,6 +215,24 @@ describe('installWebView2', () => {
     expect(failed.removed).toEqual(['T:\\tmp\\wv2']);
   });
 
+  it('removes the download when the signature check cannot start', async () => {
+    const { sys, calls, removed } = fakeSystem({ psThrows: true });
+    await expect(installWebView2(sys)).rejects.toThrow(/spawn failed/);
+    expect(calls.some((c) => c.args.includes('/install'))).toBe(false);
+    expect(removed).toEqual(['T:\\tmp\\wv2']);
+  });
+
+  it('says the signature could not be checked when PowerShell answers nothing usable', async () => {
+    const { sys, calls } = fakeSystem({
+      signature:
+        'Cannot invoke method. Method invocation is supported only on core types in this language mode.',
+    });
+    await expect(installWebView2(sys)).rejects.toThrow(
+      /could not check the downloaded installer's signature/
+    );
+    expect(calls.some((c) => c.args.includes('/install'))).toBe(false);
+  });
+
   it('fails when the installer exits cleanly but the runtime is still missing', async () => {
     const { sys } = fakeSystem({ setupInstalls: false });
     await expect(installWebView2(sys)).rejects.toThrow(/still not installed/);
@@ -324,6 +349,16 @@ describe('checkRenderDeps on Linux', () => {
     expect(system.problems).toEqual([]);
   });
 
+  it('does not copy the root-owned helper onto itself when only the profile is missing', async () => {
+    const r = await checkRenderDeps(
+      SYSTEM_LINUX_HELPER,
+      linux({ files: ALL, texts: { ...ubuntu, ...RESTRICTED } })
+    );
+    const lines = r.problems[0]!.fix.split('\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('sudo tee /etc/apparmor.d/editmamei-render-engine');
+  });
+
   it('asks only for a fresh copy when the profile exists but the copy is from another version', async () => {
     const r = await checkRenderDeps(
       HELPER,
@@ -334,6 +369,22 @@ describe('checkRenderDeps on Linux', () => {
     );
     expect(r.problems[0]!.what).toMatch(/from another Editmamei version/);
     expect(r.problems[0]!.fix.split('\n')).toHaveLength(1);
+  });
+});
+
+describe('the helper must be runnable', () => {
+  it('asks for chmod on a helper this process cannot run, with the path quoted', async () => {
+    const helper = '/opt/my npm/editmamei-render-darwin-arm64';
+    const r = await checkRenderDeps(
+      helper,
+      fakeSystem({ platform: 'darwin', noExec: [helper] }).sys
+    );
+    expect(r.problems).toEqual([
+      {
+        what: 'The render helper is installed without permission to run.',
+        fix: `sudo chmod 755 '${helper}'`,
+      },
+    ]);
   });
 });
 
@@ -368,6 +419,41 @@ describe('makeRenderHelperReady', () => {
     const settled = calls.length;
     expect(await ready()).toBeUndefined();
     expect(calls.length).toBe(settled);
+  });
+});
+
+describe('makeRenderHelperReady, more', () => {
+  it('answers that there is no helper without checking or installing anything', async () => {
+    const { sys, calls, fetched } = fakeSystem();
+    const ready = makeRenderHelperReady(
+      () => undefined,
+      () => true,
+      sys
+    );
+    expect(await ready()).toBe(NO_HELPER);
+    expect(calls).toEqual([]);
+    expect(fetched).toEqual([]);
+  });
+
+  it('tries the install once per process, then only checks until the runtime appears', async () => {
+    let reg = { stdout: '', exitCode: 1 };
+    const fake = fakeSystem({ signature: 'NotSigned||' });
+    const run = fake.sys.run;
+    fake.sys.run = async (command, args, opts) =>
+      command.endsWith('reg.exe') ? reg : run(command, args, opts);
+    const ready = makeRenderHelperReady(
+      () => 'C:\\h.exe',
+      () => true,
+      fake.sys
+    );
+
+    expect(await ready()).toMatch(/installing it failed/);
+    expect(fake.fetched).toHaveLength(1);
+    expect(await ready()).toMatch(/editmamei repair/);
+    expect(fake.fetched).toHaveLength(1);
+
+    reg = { stdout: REG_FOUND, exitCode: 0 };
+    expect(await ready()).toBeUndefined();
   });
 });
 

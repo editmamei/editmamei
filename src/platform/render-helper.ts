@@ -46,7 +46,7 @@ export function resolveRenderHelper(
   const override = env.EDITMAMEI_RENDER_HELPER;
   if (override && isAbsolute(override) && fs.isFile(override)) {
     fs.ensureExecutable(override);
-    return override;
+    return platform() === 'linux' ? preferSystemCopy(override) : override;
   }
   const bundled = join(binDir, renderHelperName());
   if (fs.isFile(bundled)) {
