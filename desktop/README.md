@@ -202,7 +202,9 @@ The Chat screen talks to a model the user brings; the app includes none. All pro
 - These commands are in the main window's capability manifest.
 
 `lib/chat/`: `loop.ts` runs a turn (model call, tool calls through the window's engine client, repeat, 12-step cap, Stop), `tools.ts`
-picks the editor's tools, and `families.ts` sorts them into a small core and families the model loads with `load_tools` (the system
+picks the tools the chat may offer, and `families.ts` sorts them into a small core and families the model loads with `load_tools`. On
+the engine's verb surface these are the engine's own families, except Editing, which the chat loads in smaller parts (`EDITING_PARTS`):
+whole, it is most of every tool schema. The core is the Help family and open, close, inspect, preview, history and folder listing (the system
 prompt lists every family and tool name; a call to a tool whose family is not loaded loads it and asks the model to call again; a load
 is kept on its tool message, so a reopened chat has the same tools). On Anthropic models that take tool changes in the conversation,
 every tool is declared up front and the unloaded ones are deferred, so the cached start of the request never changes. `ollama.ts`
