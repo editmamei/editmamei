@@ -126,6 +126,36 @@ export function renderGuide(
   };
 }
 
+/** A served tool that isn't a verb. */
+export interface PlainTool {
+  name: string;
+  title?: string;
+  description?: string;
+  inputSchema: { properties?: Record<string, unknown>; required?: string[] };
+}
+
+/** The guide for a served tool that isn't a verb: its own description and every field. */
+export function renderToolGuide(tool: PlainTool): {
+  text: string;
+  structured: Record<string, unknown>;
+} {
+  const props = (tool.inputSchema.properties ?? {}) as Record<string, Schema>;
+  const required = tool.inputSchema.required ?? [];
+  const lines = [`# ${tool.name}${tool.title ? `: ${tool.title}` : ''}`];
+  if (tool.description) lines.push('', tool.description.trim());
+  const fields = Object.keys(props);
+  lines.push('', '## Fields');
+  if (!fields.length) lines.push('None.');
+  for (const f of fields) {
+    const line = fieldLine(f, props[f]);
+    lines.push(required.includes(f) ? line.replace(/^- `[^`]+`/, '$& (required)') : line);
+  }
+  return {
+    text: lines.join('\n'),
+    structured: { tool: tool.name, fields, required },
+  };
+}
+
 export interface GuideMatch {
   tool: string;
   op?: string;

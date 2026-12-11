@@ -1,5 +1,5 @@
 /**
- * The core family in GIMP. GIMP's tools take the image id directly, and a selection is a saved
+ * The verbs of core/spec.ts in GIMP. GIMP's tools take the image id directly, and a selection is a saved
  * channel (adapters/gimp-state.ts): each select writes a fresh one, and adjustments and masks made
  * while it is current are confined to it, the way Photoshop confines them to its live selection.
  */

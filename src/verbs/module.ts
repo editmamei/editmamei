@@ -15,12 +15,25 @@ import { KERNEL_ABI, type EditmameiModule, type HostApi } from '../kernel/host-a
 import { photoshopAdapter } from './adapters/photoshop.js';
 import { gimpAdapter } from './adapters/gimp.js';
 import { photocraftAdapter } from './adapters/photocraft.js';
-import { CORE_VERBS, ESCAPE_HATCHES, FAMILIES, GENERATED, HOST_ONLY } from './catalog.js';
+import {
+  CORE_VERBS,
+  ESCAPE_HATCHES,
+  FAMILIES,
+  GENERATED,
+  HOST_ONLY,
+  TOOL_FAMILIES,
+} from './catalog.js';
 import type { OpImpl, OpRegistry, RegisteredProvider } from './providers.js';
 import { documentField, editorField, formatDoc } from './documents.js';
 import { VerbEngine, errorResult } from './engine.js';
 import { buildGenerated } from './generate.js';
-import { renderGuide, searchGuides, servedProperties } from './guide.js';
+import {
+  renderGuide,
+  renderToolGuide,
+  searchGuides,
+  servedProperties,
+  type PlainTool,
+} from './guide.js';
 import { listsOpFields, opsTaking } from './define.js';
 import { withNativeOps } from './native.js';
 import { normalizeCall } from './check-args.js';
@@ -117,6 +130,8 @@ export interface VerbsModuleOptions {
   ops?: OpRegistry;
   /** See VerbEngineDeps.onScriptWork. */
   onScriptWork?(editor: EditorId): void;
+  /** A tool tools/list shows that isn't a verb, so tool_guide can answer for it. */
+  served?(name: string): PlainTool | undefined;
 }
 
 export interface VerbsModule extends EditmameiModule {
@@ -338,6 +353,12 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     if (typeof args.tool === 'string') {
       const found = verbs.get(args.tool);
       const verb = found && served(found);
+      const plain = found ? undefined : opts.served?.(args.tool);
+      if (plain) {
+        if (typeof args.op === 'string') return refuse(`${plain.name} has no ops.`);
+        const g = renderToolGuide(plain);
+        return { content: [{ type: 'text', text: g.text }], structuredContent: g.structured };
+      }
       if (!verb) {
         const near = searchGuides(verbs.values(), args.tool).map((m) => m.tool);
         return refuse(
@@ -455,10 +476,13 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           })),
         })),
       host_only: HOST_ONLY.filter((h) => h.family === f.id).map((h) => h.name),
+      tools: Object.keys(TOOL_FAMILIES).filter(
+        (name) => TOOL_FAMILIES[name] === f.id && opts.served?.(name) !== undefined
+      ),
     }));
     const lines = families
-      .filter((f) => f.verbs.length)
-      .map((f) => `${f.title}: ${f.verbs.map((v) => v.verb).join(', ')}`);
+      .filter((f) => f.verbs.length || f.tools.length)
+      .map((f) => `${f.title}: ${[...f.verbs.map((v) => v.verb), ...f.tools].join(', ')}`);
     const editors = EDITORS.map((e) => ({
       editor: e,
       loaded: loaded.includes(e),

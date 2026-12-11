@@ -1,5 +1,5 @@
 /**
- * The document family (v2 design, section 4, "Document and canvas"): new canvases and changes to
+ * Part of the Photos family: new canvases and changes to
  * the whole document: crop, resize, canvas size, rotate or flip, and color mode. Each acts on
  * every layer at once; a selection doesn't confine them, in any editor.
  */
@@ -36,7 +36,7 @@ export const ANCHORS = [
 
 export const newCanvas = defineVerb({
   name: 'new_canvas',
-  family: 'document',
+  family: 'photos',
   title: 'New canvas',
   what: 'Make a new, empty document and get its document id, which every other verb takes.',
   when: 'Use it to start a design or composition from nothing; open_photo opens a file instead. Later calls that leave out document go to the new canvas.',
@@ -91,7 +91,7 @@ export const newCanvas = defineVerb({
 
 export const crop = defineVerb({
   name: 'crop',
-  family: 'document',
+  family: 'photos',
   title: 'Crop',
   what: 'Crop the document to a rectangle: everything outside it is cut away, in every layer.',
   when: 'Use it to reframe. For a ratio (a 4:5 post, a 16:9 banner) give aspect and keep, and the frame is worked out for you. resize changes the pixel size instead. GIMP has no undo here: take a checkpoint with history first.',
@@ -132,7 +132,7 @@ export const crop = defineVerb({
 
 export const resize = defineVerb({
   name: 'resize',
-  family: 'document',
+  family: 'photos',
   title: 'Resize',
   what: 'Resample the whole document to a new pixel size, every layer with it.',
   when: 'Use it to downsize for delivery or to upsize for print. export_photo long_edge_px downsizes only the exported copy and leaves the document alone. GIMP refuses while a live filter is masked: resize before masking.',
@@ -174,7 +174,7 @@ export const resize = defineVerb({
 
 export const canvasSize = defineVerb({
   name: 'canvas_size',
-  family: 'document',
+  family: 'photos',
   title: 'Canvas size',
   what: 'Change the canvas size without scaling the image: a larger canvas adds space around it, a smaller one cuts it off.',
   when: 'Use it to add a border or room for text. crop cuts to an exact rectangle instead. GIMP only enlarges.',
@@ -219,7 +219,7 @@ export const canvasSize = defineVerb({
 
 export const transformImage = defineVerb({
   name: 'transform_image',
-  family: 'document',
+  family: 'photos',
   title: 'Rotate or flip the image',
   what: 'Rotate or flip the whole document, every layer with it.',
   when: 'Use a small angle to straighten a horizon. GIMP refuses while a live filter is masked: rotate before masking.',
@@ -272,7 +272,7 @@ export const transformImage = defineVerb({
 
 export const convertMode = defineVerb({
   name: 'convert_mode',
-  family: 'document',
+  family: 'photos',
   title: 'Color mode and bit depth',
   what: 'Change the color mode of the document, its bits per channel, or both.',
   when: 'What happens to the layers: in Photoshop, bitmap always flattens to one layer; rgb, grayscale, cmyk and lab keep the layers unless the new mode lacks a layer’s blend mode or adjustment, when Photoshop merges them. GIMP converts between rgb and grayscale only, keeps every layer, and refuses while any layer has a live filter. The result says whether it flattened. grayscale discards color for good.',

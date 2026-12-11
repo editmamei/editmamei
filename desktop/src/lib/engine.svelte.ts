@@ -19,7 +19,7 @@ export interface ToolInfo {
   /** `_meta.ui.resourceUri` (or the flat `ui/resourceUri`): the panel page this tool's result is drawn in. */
   panelUri?: string;
   /** The tool's MCP annotations as the engine lists them (a missing flag is not the same as false). */
-  /** `_meta['editmamei/family']`: set on a verb of the engine's verb surface (Engine 2), absent on a per-editor tool. */
+  /** `_meta['editmamei/family']`: set on every tool of the engine's verb surface (Engine 2), absent on the per-editor surface. */
   family?: string;
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint?: boolean };
 }

@@ -10,7 +10,7 @@ const PX_OPS = ['feather', 'expand', 'contract', 'border', 'smooth'] as const;
 
 export const modifySelection = defineVerb({
   name: 'modify_selection',
-  family: 'selection',
+  family: 'editing',
   title: 'Change the selection',
   what: 'Change the current selection: soften, grow or shrink its edge, keep only a band around it, round it off, refine it around hair, or add similar colors. Every later edit is confined to the result, unless save_as keeps the result under a name and leaves the current selection alone.',
   when: 'After select. To start a new selection or invert it, use select.',
@@ -204,7 +204,7 @@ export const modifySelection = defineVerb({
 
 export const savedSelection = defineVerb({
   name: 'saved_selection',
-  family: 'selection',
+  family: 'editing',
   title: 'Saved selections',
   what: 'Keep the current selection under a name and load it again later, in this document. A saved selection survives other selections, so a hard one (hair, a sky edge) is made once.',
   when: 'Save after a selection you will need again; load it, alone or combined with the current one, before the next edit.',
