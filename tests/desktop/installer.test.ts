@@ -28,7 +28,7 @@ function fakeFetch(feed: unknown, body: Buffer): typeof fetch {
   return (async (url: string | URL | Request) => {
     const u = String(url);
     if (u === FEED) return new Response(JSON.stringify(feed));
-    if (u === URL_) return new Response(body);
+    if (u === URL_) return new Response(new Uint8Array(body));
     return new Response('nope', { status: 404 });
   }) as typeof fetch;
 }
