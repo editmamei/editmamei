@@ -1,12 +1,13 @@
 /**
  * The verbs module: registers the verb surface beside (or instead of) the per-editor tools.
  *
- * Opt-in while Engine 2 is built (every verb is tier dev): `EDITMAMEI_SURFACE`
- *   tools  (default) only today's per-editor tools;
- *   both   the verbs as well, for side-by-side testing;
- *   verbs  the 2.0 shape: tools/list shows the verbs and the raw escape hatches only, and a
- *          top-level call to an old name is refused with the verb to call. The per-editor tools
- *          stay registered underneath, because the adapters run them.
+ * The verbs are the default surface: tools/list shows the verbs and the raw escape hatches only,
+ * and a top-level call to an old name is refused with the verb to call. The per-editor tools stay
+ * registered underneath, because the adapters run them. In a development build only,
+ * `EDITMAMEI_SURFACE` picks another surface:
+ *   verbs  (default) as above;
+ *   tools  only the per-editor tools;
+ *   both   the verbs as well, for side-by-side testing.
  */
 import { EDITION } from '../edition.js';
 import type { ToolDefinition, ToolResult, ToolSpec } from '../core/tool-registry.js';
@@ -57,8 +58,9 @@ export type SurfaceMode = 'tools' | 'both' | 'verbs';
 export function surfaceModeFromEnv(
   env: Record<string, string | undefined> = process.env
 ): SurfaceMode {
+  if (EDITION !== 'dev') return 'verbs';
   const v = env.EDITMAMEI_SURFACE?.trim().toLowerCase();
-  return v === 'both' || v === 'verbs' ? v : 'tools';
+  return v === 'both' || v === 'tools' ? v : 'verbs';
 }
 
 /** Extra fields for the editor's own tool, on any verb the engine runs through a binding. */
@@ -199,6 +201,8 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   const hostMeta = new Map<string, Record<string, unknown>>();
   /** Host ops (no editor) modules supplied, by verb then op. */
   const hostOps = new Map<string, Record<string, OpImpl>>();
+  /** Built-in verbs left out at register time because nothing offered them: tried on refresh. */
+  let hidden: VerbSpec[] = [];
   /** Providers for engine verbs not registered yet (their tools load later): tried on refresh. */
   let pending: RegisteredProvider[] = [];
   let host: HostApi | undefined;
@@ -206,16 +210,26 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
 
   const has = (name: string) => host?.hasTool?.(name) ?? false;
 
-  /** Whether some editor declares a binding for (verb, op) that this edition may run. */
+  /**
+   * Whether some editor declares a binding for (verb, op) that this edition may run, or whose
+   * tool a loaded module registered.
+   */
   const opOffered = (verb: string, op: string) =>
     adapters.some((a) => {
       const b = a.bindings[verb]?.[op];
-      return b !== undefined && (b.provided === true || isToolAllowedInEdition(b.tool, EDITION));
+      return (
+        b !== undefined &&
+        (b.provided === true || isToolAllowedInEdition(b.tool, EDITION) || has(b.tool))
+      );
     }) || hostOps.get(verb)?.[op] !== undefined;
 
+  /** A verb whose every op is one no editor here may run, and none is tiered pro. */
+  const offeredNowhere = (verb: VerbSpec) =>
+    verb.ops.length > 0 && verb.ops.every((o) => o.tier !== 'pro' && !opOffered(verb.name, o.name));
+
   /**
-   * The verb as this edition serves it. An op no editor here may run, and that is not Pro's to
-   * unlock, is left out: its description line, its guide section and the fields only it takes.
+   * The verb as this edition serves it. An op no editor here may run, and that is not tiered
+   * pro, is left out: its description line, its guide section and the fields only it takes.
    */
   function served(verb: VerbSpec): VerbSpec {
     if (!verb.opField) return verb;
@@ -639,6 +653,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         const a = adapters.find((x) => x.editor === editor);
         if (a) a.bindings[g.name] = { ...ops, ...(a.bindings[g.name] ?? {}) };
       }
+      if (offeredNowhere(built.verb)) continue;
       define(built.verb);
     }
   }
@@ -704,8 +719,10 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
                 : engine!.call(verb, args),
             true
           );
-        } else {
+        } else if (!offeredNowhere(verb)) {
           define(verb);
+        } else {
+          hidden.push(verb);
         }
       }
       registerGenerated();
@@ -720,6 +737,11 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     },
     refresh(): void {
       if (!host) return;
+      hidden = hidden.filter((verb) => {
+        if (offeredNowhere(verb)) return true;
+        define(verb);
+        return false;
+      });
       registerGenerated();
       applyPending();
     },

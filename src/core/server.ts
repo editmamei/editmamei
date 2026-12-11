@@ -944,8 +944,9 @@ export class EditmameiServer {
       this.photoCraftBackend = m.backend;
       builtins.push(m);
     }
-    // Engine 2 verbs (src/verbs): opt-in by EDITMAMEI_SURFACE while they are built. Loaded last so
-    // the editor tools whose schemas the generated verbs reuse are registered first.
+    // Engine 2 verbs (src/verbs): the default surface; EDITMAMEI_SURFACE=tools opts out in a
+    // development build only. Loaded last so the editor tools whose schemas the generated verbs
+    // reuse are registered first.
     if (this.surfaceMode !== 'tools') {
       this.verbsModule = createVerbsModule({
         spec: (name) => this.toolRegistry.get(name)?.tool,

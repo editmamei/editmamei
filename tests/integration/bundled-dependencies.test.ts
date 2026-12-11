@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { builtinModules } from 'node:module';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -66,6 +67,36 @@ describe('bundled dependencies', () => {
       });
     expect(packages.length).toBeGreaterThan(0);
     expect(checkBundledLicenses(packages, notices)).toEqual([]);
+  });
+});
+
+describe('static imports', () => {
+  it('src statically imports only runtime dependencies and Node built-ins', () => {
+    // An install carries only `dependencies`: a static import of anything else fails at startup.
+    const allowed = new Set([...Object.keys(pkg.dependencies), ...builtinModules]);
+    const bad: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (e.name.endsWith('.ts') && !e.name.endsWith('.d.ts')) {
+          const src = readFileSync(p, 'utf8');
+          for (const m of src.matchAll(
+            /^\s*(?:import|export)\s+(?!type\b)[^;]*?\bfrom\s+'([^'.][^']*)'/gm
+          )) {
+            const spec = m[1].replace(/^node:/, '');
+            const name = spec.startsWith('@')
+              ? spec.split('/').slice(0, 2).join('/')
+              : spec.split('/')[0];
+            if (!allowed.has(name) && !spec.startsWith('@editmamei/')) {
+              bad.push(`${relative(ROOT, p)}: ${spec}`);
+            }
+          }
+        }
+      }
+    };
+    walk(join(ROOT, 'src'));
+    expect(bad).toEqual([]);
   });
 });
 

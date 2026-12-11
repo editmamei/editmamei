@@ -76,7 +76,7 @@ describe('boot on an unsupported OS', () => {
     const listed = await client.listTools();
 
     expect(listed.tools.length).toBeGreaterThan(0);
-    expect(listed.tools.map((t) => t.name)).toContain('ps_ping');
+    expect(listed.tools.map((t) => t.name)).toContain('status');
     await client.close();
   });
 

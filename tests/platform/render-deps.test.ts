@@ -284,6 +284,9 @@ describe('checkRenderDeps on Linux', () => {
     '/usr/lib/x86_64-linux-gnu/libwebkit2gtk-4.1.so.0',
     '/usr/bin/bwrap',
     '/usr/bin/Xvfb',
+    '/usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstx264.so',
+    '/usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstvideoparsersbad.so',
+    '/usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstisomp4.so',
   ];
   const ubuntu = { '/etc/os-release': 'NAME="Ubuntu"\nID=ubuntu\nID_LIKE=debian\n' };
   const linux = (o: FakeOptions) => fakeSystem({ platform: 'linux', env: {}, ...o }).sys;
@@ -297,13 +300,15 @@ describe('checkRenderDeps on Linux', () => {
 
   it('names the packages for the distribution', async () => {
     const deb = await checkRenderDeps(HELPER, linux({ files: [], texts: ubuntu }));
-    expect(deb.problems[0]!.fix).toBe('sudo apt install libwebkit2gtk-4.1-0 bubblewrap xvfb');
+    expect(deb.problems[0]!.fix).toBe(
+      'sudo apt install libwebkit2gtk-4.1-0 bubblewrap xvfb gstreamer1.0-plugins-ugly gstreamer1.0-plugins-bad gstreamer1.0-plugins-good'
+    );
     const fedora = await checkRenderDeps(
       HELPER,
       linux({ files: [], texts: { '/etc/os-release': 'ID=fedora\n' } })
     );
     expect(fedora.problems[0]!.fix).toBe(
-      'sudo dnf install webkit2gtk4.1 bubblewrap xorg-x11-server-Xvfb'
+      'sudo dnf install webkit2gtk4.1 bubblewrap xorg-x11-server-Xvfb gstreamer1-plugin-openh264 gstreamer1-plugins-bad-free gstreamer1-plugins-good'
     );
     const other = await checkRenderDeps(HELPER, linux({ files: [] }));
     expect(other.problems[0]!.fix).toMatch(/your system's package manager/);
@@ -313,9 +318,40 @@ describe('checkRenderDeps on Linux', () => {
   it('does not ask for Xvfb inside a desktop session', async () => {
     const r = await checkRenderDeps(
       HELPER,
-      linux({ env: { WAYLAND_DISPLAY: 'wayland-0' }, files: ALL.slice(0, 2), texts: ubuntu })
+      linux({
+        env: { WAYLAND_DISPLAY: 'wayland-0' },
+        files: ALL.filter((f) => f !== '/usr/bin/Xvfb'),
+        texts: ubuntu,
+      })
     );
     expect(r.problems).toEqual([]);
+  });
+
+  it('asks for an H.264 encoder when GStreamer has none, and takes openh264 as one', async () => {
+    const files = ALL.filter((f) => !f.endsWith('x264.so'));
+    const none = await checkRenderDeps(HELPER, linux({ files, texts: ubuntu }));
+    expect(none.problems).toEqual([
+      {
+        what: 'The render helper needs an H.264 encoder for GStreamer (needed for MP4 video).',
+        fix: 'sudo apt install gstreamer1.0-plugins-ugly',
+      },
+    ]);
+    const openh264 = await checkRenderDeps(
+      HELPER,
+      linux({ files: [...files, '/usr/lib64/gstreamer-1.0/libgstopenh264.so'], texts: ubuntu })
+    );
+    expect(openh264.problems).toEqual([]);
+  });
+
+  it("asks for GStreamer's H.264 parser and MP4 muxer when they are missing", async () => {
+    const files = ALL.filter((f) => !/videoparsersbad|isomp4/.test(f));
+    const r = await checkRenderDeps(HELPER, linux({ files, texts: ubuntu }));
+    expect(r.problems).toEqual([
+      {
+        what: "The render helper needs GStreamer's H.264 parser (needed for MP4 video), GStreamer's MP4 muxer (needed for MP4 video).",
+        fix: 'sudo apt install gstreamer1.0-plugins-bad gstreamer1.0-plugins-good',
+      },
+    ]);
   });
 
   it('prints the AppArmor commands with the helper path quoted', async () => {

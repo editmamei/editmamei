@@ -86,8 +86,8 @@ const TRANSITION_ORPHANS = new Set([
 ]);
 
 /**
- * Names registered only on an opt-in surface, so this server (the default surface, no PhotoCraft)
- * never registers them: the engine's verbs (`EDITMAMEI_SURFACE`) and PhotoCraft's `pc_*` tools.
+ * Names this server may not register: a verb with no op offered here (it is left out of
+ * tools/list) and PhotoCraft's `pc_*` tools (opt-in, off in this server).
  */
 const OPT_IN_SURFACE_NAMES: ReadonlySet<string> = new Set(ALL_VERB_NAMES);
 const isOptInSurface = (name: string) => OPT_IN_SURFACE_NAMES.has(name) || name.startsWith('pc_');
@@ -238,6 +238,28 @@ describe('TOOL_TIERS classification table', () => {
   it('keeps the user-authorized promotions at community tier', () => {
     expect(tierOf('ps_document')).toBe('community');
     expect(tierOf('ps_replace_sky')).toBe('community');
+  });
+
+  it('ships every verb at community tier; an op follows its binding tool', () => {
+    for (const name of ALL_VERB_NAMES) expect(tierOf(name), name).toBe('community');
+  });
+
+  it('pins the shipped tiers of verb-backed tools and the rows held at dev', () => {
+    expect(tierOf('ps_generative_remove')).toBe('community');
+    expect(tierOf('gimp_fill')).toBe('community');
+    expect(tierOf('gimp_match_layer')).toBe('community');
+    expect(tierOf('gimp_batch')).toBe('pro');
+    for (const name of [
+      'ps_apply_brush_stroke',
+      'gimp_retouch',
+      'ps_portrait_touchup',
+      'ps_stroke_face_contour',
+    ]) {
+      expect(tierOf(name), name).toBe('dev');
+    }
+    const pc = Object.entries(TOOL_TIERS).filter(([n]) => n.startsWith('pc_'));
+    expect(pc.length).toBeGreaterThan(0);
+    for (const [name, tier] of pc) expect(tier, name).toBe('dev');
   });
 
   // Folded into ps_select as mode=focus_area — no standalone tool exists for

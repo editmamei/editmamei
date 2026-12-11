@@ -24,6 +24,8 @@ describe('required arguments', () => {
   it('every tool refuses a call missing a required argument, and names it', async () => {
     const { toolRegistry } = new EditmameiServer() as unknown as Internals;
     const tools = toolRegistry.list().filter((t) => {
+      // inspect with no op lists the open documents: covered by the end-to-end case below.
+      if (t.name === 'inspect') return false;
       const props = t.inputSchema.properties ?? {};
       return (t.inputSchema.required ?? []).some((key) => props[key]?.default === undefined);
     });
@@ -36,7 +38,10 @@ describe('required arguments', () => {
       );
       const result = await toolRegistry.execute(tool.name, {});
       expect(result.isError, tool.name).toBe(true);
-      expect(result.content[0]?.text, tool.name).toBe(`Missing required argument: ${first}`);
+      // A verb adds a pointer to its guide after the field name.
+      expect(result.content[0]?.text, tool.name).toMatch(
+        new RegExp(`^Missing required argument: ${first}( How to call it: tool_guide tool=.+)?$`)
+      );
     }
   });
 

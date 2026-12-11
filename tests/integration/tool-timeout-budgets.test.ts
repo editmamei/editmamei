@@ -15,6 +15,7 @@ import {
   SELECT_FOCUS_AREA_TIMEOUT_MS,
   SKY_REPLACEMENT_TIMEOUT_MS,
 } from '@editmamei/utils/operation-timeouts.ts';
+import { ALL_VERB_NAMES } from '@editmamei/verbs/catalog.ts';
 import { runScript } from '@editmamei/utils/run-script.ts';
 import { makeConnection } from '../fixtures/fake-connection.ts';
 
@@ -39,6 +40,8 @@ describe('getToolTimeoutMs — table completeness (community)', () => {
     const missing: string[] = [];
     for (const [name, tier] of Object.entries(TOOL_TIERS)) {
       if (tier !== 'community') continue;
+      // A verb's budget comes from its bindings (verbBudgetMs), set on its definition.
+      if (ALL_VERB_NAMES.includes(name)) continue;
       const hasEntry = Object.hasOwn(TOOL_TIMEOUT_BUDGETS_MS, name);
       const hasReason =
         Object.hasOwn(TOOLS_WITHOUT_A_BUDGET, name) &&

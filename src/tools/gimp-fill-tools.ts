@@ -259,8 +259,8 @@ export function createGimpFillTools(gimp: GimpBackend): ToolDefinition[] {
           'the usual choice for recoloring. Pass mask (a channel name) to confine the fill to ' +
           'that channel: it becomes the layer mask. Gradients blend in sRGB, are not dithered, ' +
           'and use image pixels for every point. The current selection is kept and does not clip ' +
-          'the fill. Do NOT use for painting strokes or touching up pixels; use gimp_retouch ' +
-          'for that. Returns layer_id, layer_name, op, mode, opacity and masked.',
+          'the fill. Do NOT use for painting strokes or touching up pixels. ' +
+          'Returns layer_id, layer_name, op, mode, opacity and masked.',
         inputSchema: fillSchema,
         outputSchema: {
           type: 'object',

@@ -43,8 +43,8 @@ describe('createGimpMatchTools', () => {
     expect(tools[0]!.tool.description).toMatch(/^Headless GIMP: /);
   });
 
-  it('is registered at tier dev, group layers, with a timeout budget', () => {
-    expect(TOOL_TIERS['gimp_match_layer']).toBe('dev');
+  it('is registered at tier community, group layers, with a timeout budget', () => {
+    expect(TOOL_TIERS['gimp_match_layer']).toBe('community');
     expect(TOOL_GROUPS['gimp_match_layer']).toBe('layers');
     expect(TOOL_TIMEOUT_BUDGETS_MS['gimp_match_layer']).toBeGreaterThanOrEqual(60_000);
   });

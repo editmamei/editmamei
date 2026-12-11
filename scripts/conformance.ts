@@ -123,7 +123,6 @@ async function main(): Promise<void> {
       ? { USERPROFILE: dirs.home, GIMP3_DIRECTORY: join(dirs.home, 'gimp-profile') }
       : { USERPROFILE: dirs.home, HOME: dirs.home }),
     EDITMAMEI_TELEMETRY_URL: 'off',
-    EDITMAMEI_SURFACE: 'verbs',
     EDITMAMEI_EDITOR: o.editor,
     ...(o.verbose ? { EDITMAMEI_VERBOSE_LOGGING: '1' } : {}),
   });
