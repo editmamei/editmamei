@@ -1,13 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listenHere } from './window-events';
 import type { LineIO } from './transport';
-import { enginePreview } from './engine-preview.svelte';
 
 /** LineIO over the Rust pipe: commands engine_start/send/stop, events engine://line|exit|log. */
 export const tauriIO: LineIO = {
   async start() {
-    // `preview` starts this app's own engine on the verb surface; Rust sets the one fixed variable.
-    await invoke('engine_start', { preview: enginePreview.on });
+    await invoke('engine_start');
   },
   async send(line) {
     await invoke('engine_send', { line });

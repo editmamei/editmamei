@@ -115,16 +115,6 @@ pub(crate) fn engine_env(helper: Option<&Path>) -> Vec<(&'static str, OsString)>
     env
 }
 
-/// The one variable the "Engine 2 preview" switch adds to the engine this app starts: the verb surface. Only the app's
-/// own engine gets it; the entries Setup writes for other AI apps and the shared settings file never do.
-pub(crate) fn preview_env(preview: bool) -> Vec<(&'static str, OsString)> {
-    if preview {
-        vec![("EDITMAMEI_SURFACE", OsString::from("verbs"))]
-    } else {
-        vec![]
-    }
-}
-
 /// `engine_env` for this install: the helper is looked up where the app keeps its staged programs.
 pub(crate) fn engine_env_for(app: &AppHandle) -> Vec<(&'static str, OsString)> {
     let helper = find_bundled(app, render_helper_name()).and_then(|p| std::path::absolute(p).ok());
@@ -175,7 +165,6 @@ pub fn engine_start(
     app: AppHandle,
     window: tauri::WebviewWindow,
     state: State<EngineState>,
-    preview: Option<bool>,
 ) -> Result<String, AppError> {
     let label = window.label().to_string();
     let mut guard = state.0.lock().unwrap();
@@ -197,7 +186,6 @@ pub fn engine_start(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     cmd.envs(engine_env_for(&app));
-    cmd.envs(preview_env(preview == Some(true)));
     no_window(&mut cmd);
     #[cfg(unix)]
     {
@@ -317,21 +305,6 @@ mod tests {
                 "EDITMAMEI_DESKTOP_VERSION",
                 OsString::from(env!("CARGO_PKG_VERSION"))
             ),]
-        );
-    }
-
-    #[test]
-    fn the_preview_switch_adds_only_the_verb_surface() {
-        assert!(preview_env(false).is_empty());
-        assert_eq!(
-            preview_env(true),
-            vec![("EDITMAMEI_SURFACE", OsString::from("verbs"))]
-        );
-        // The base environment never carries it: it is added to this app's own engine at start, nowhere else.
-        assert!(
-            engine_env(None)
-                .iter()
-                .all(|(k, _)| *k != "EDITMAMEI_SURFACE")
         );
     }
 

@@ -18,7 +18,6 @@ import {
 } from '../src/lib/chat/tools';
 import { VERB_FOCUS, isVerbSurface, selectVerbTools } from '../src/lib/chat/verbs';
 import { defaultEditorOptions } from '../src/lib/default-editor';
-import { parsePreview } from '../src/lib/engine-preview.svelte';
 import {
   hasMindsets,
   mindsetTool,
@@ -522,12 +521,5 @@ describe('Settings: the default editor and the preview switch', () => {
       value: 'gimp',
       label: 'GIMP (not found)',
     });
-  });
-
-  it('reads the preview switch as on only for an explicit true', () => {
-    expect(parsePreview(null)).toBe(false);
-    expect(parsePreview('junk')).toBe(false);
-    expect(parsePreview('{"on":"yes"}')).toBe(false);
-    expect(parsePreview('{"on":true}')).toBe(true);
   });
 });

@@ -151,11 +151,6 @@ class EngineSession {
     return isVerbSurface(this.tools);
   }
 
-  /** A development build of the engine: the only one that has the verb surface to preview. */
-  get devEdition(): boolean {
-    return this.engineEdition === 'dev' || this.verbSurface;
-  }
-
   /**
    * The editor the engine drives. Per-editor tools: GIMP when it has GIMP tools and either no Photoshop ones or no
    * Photoshop installed. Verb surface: the saved default editor when it is one of these two, else Photoshop unless it
