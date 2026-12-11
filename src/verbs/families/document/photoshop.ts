@@ -17,6 +17,7 @@ import {
   parseAspect,
   type Box,
 } from './shared.js';
+import { platformOf, platformReport, platformScale, scaleAfterCrop } from './platforms.js';
 
 const E = 'photoshop' as const;
 
@@ -94,12 +95,17 @@ const newCanvas = bind('ps_create_document', async (a, ctx) => {
 
 const crop = bind('ps_crop_document', async (a, ctx) => {
   checkCropForm(a);
+  const platform = a.platform !== undefined ? platformOf(a.platform) : undefined;
+  const framed = a.aspect !== undefined || platform !== undefined;
   let r = a.region as Region;
-  if (a.aspect !== undefined) {
-    const ratio = parseAspect(a.aspect);
+  if (framed) {
+    const ratio = platform ? platform.aspect : parseAspect(a.aspect);
     const size = (await script(ctx, SIZE)) as { width?: number; height?: number } | undefined;
     if (!size?.width || !size.height) {
-      throw new VerbError("Couldn't read the document size for aspect.", 'edit_failed');
+      throw new VerbError(
+        `Couldn't read the document size for ${platform ? 'platform' : 'aspect'}.`,
+        'edit_failed'
+      );
     }
     r = aspectFrame({ width: size.width, height: size.height }, ratio, a.keep as Box[]);
   }
@@ -112,6 +118,16 @@ const crop = bind('ps_crop_document', async (a, ctx) => {
   });
   if (res.isError) return res;
   const s = sc(res);
+  if (platform) {
+    let final = { width: r.width, height: r.height };
+    const to = platformScale(final, platform);
+    if (to) {
+      await scaleAfterCrop(r, to, () => script(ctx, resizeScript(to)));
+      final = to;
+    }
+    const report = platformReport(platform, final);
+    return ok(report.text, { ...report.fields, region: r });
+  }
   return withFields(res, {
     width: s.newWidth,
     height: s.newHeight,

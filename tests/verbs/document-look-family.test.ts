@@ -392,6 +392,102 @@ describe('crop and resize', () => {
     }
   });
 
+  it('crops for a platform: its shape, then down to its size, in both editors', async () => {
+    // 4000×3000 to Instagram portrait: a 2400×3000 frame, scaled down to 1080×1350.
+    const g = harness('gimp', '4', (tool) => ({
+      content: [],
+      structuredContent: tool === 'gimp_inspect' ? { width: 4000, height: 3000 } : {},
+    }));
+    const r = await gimpDocument.crop!.default!.run({ platform: 'instagram_portrait' }, g.ctx);
+    expect(g.calls.map((c) => c.tool)).toEqual([
+      'gimp_inspect',
+      'gimp_crop_document',
+      'gimp_resize_image',
+    ]);
+    expect(g.calls[1].args).toEqual({ image: 4, left: 800, top: 0, width: 2400, height: 3000 });
+    expect(g.calls[2].args).toEqual({ image: 4, width: 1080, height: 1350 });
+    expect(sc(r)).toMatchObject({ platform: 'instagram_portrait', width: 1080, height: 1350 });
+    expect(sc(r).kept_smaller).toBeUndefined();
+
+    const ps = harness(
+      'photoshop',
+      '1',
+      () => ({ content: [], structuredContent: { newWidth: 1688, newHeight: 3000 } }),
+      [
+        { width: 4000, height: 3000 },
+        { width: 1080, height: 1920 },
+      ]
+    );
+    const s = await photoshopDocument.crop!.default!.run({ platform: 'story_reel' }, ps.ctx);
+    expect(ps.bodies[1]).toContain('TW=1080,TH=1920');
+    expect(sc(s)).toMatchObject({
+      width: 1080,
+      height: 1920,
+      safe_band: { top: 260, bottom: 1680 },
+    });
+    expect(s.content[0]).toMatchObject({
+      text: expect.stringContaining('between rows 260 and 1680'),
+    });
+  });
+
+  it('never scales a platform crop up, and scales the safe rows with it', async () => {
+    const g = harness('gimp', '4', (tool) => ({
+      content: [],
+      structuredContent: tool === 'gimp_inspect' ? { width: 1000, height: 800 } : {},
+    }));
+    const r = await gimpDocument.crop!.default!.run({ platform: 'story_reel' }, g.ctx);
+    expect(g.calls.map((c) => c.tool)).not.toContain('gimp_resize_image');
+    // An 800-tall frame at 9:16 is 450×800; the safe rows scale by 800/1920.
+    expect(sc(r)).toMatchObject({
+      width: 450,
+      height: 800,
+      kept_smaller: true,
+      safe_band: { top: 108, bottom: 700 },
+    });
+    // A shape with no size only crops.
+    const w = harness('gimp', '4', (tool) => ({
+      content: [],
+      structuredContent: tool === 'gimp_inspect' ? { width: 4000, height: 3000 } : {},
+    }));
+    const c = await gimpDocument.crop!.default!.run({ platform: 'cinema_wide' }, w.ctx);
+    expect(w.calls.map((x) => x.tool)).not.toContain('gimp_resize_image');
+    expect(sc(c)).toMatchObject({ platform: 'cinema_wide', width: 4000, height: 1673 });
+    expect(sc(c).kept_smaller).toBeUndefined();
+  });
+
+  it('refuses an unknown platform, a platform with region or aspect, and says a failed scale left the crop', async () => {
+    const g = harness('gimp', '4', (tool) => ({
+      content: [],
+      structuredContent: tool === 'gimp_inspect' ? { width: 4000, height: 3000 } : {},
+    }));
+    for (const a of [
+      { platform: 'myspace' },
+      { platform: 'x_post', aspect: '16:9' },
+      { platform: 'x_post', region },
+    ]) {
+      await expect(async () => gimpDocument.crop!.default!.run(a, g.ctx)).rejects.toMatchObject({
+        code: 'bad_input',
+      });
+    }
+    expect(g.calls.map((c) => c.tool)).not.toContain('gimp_crop_document');
+    const f = harness('gimp', '4', (tool) =>
+      tool === 'gimp_resize_image'
+        ? { content: [{ type: 'text', text: 'out of memory' }], isError: true }
+        : {
+            content: [],
+            structuredContent: tool === 'gimp_inspect' ? { width: 4000, height: 3000 } : {},
+          }
+    );
+    await expect(async () =>
+      gimpDocument.crop!.default!.run({ platform: 'x_post' }, f.ctx)
+    ).rejects.toMatchObject({
+      code: 'edit_failed',
+      message: expect.stringMatching(
+        /^Cropped to 4000x2250, but scaling it to 1600x900 failed: out of memory\. The crop stands/
+      ),
+    });
+  });
+
   it('resizes by the long edge or the sides, never both', async () => {
     const ps = harness('photoshop', '1', undefined, [{ width: 2048, height: 1365 }]);
     const r = await photoshopDocument.resize!.default!.run(

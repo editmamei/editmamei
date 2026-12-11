@@ -9,6 +9,7 @@ import {
   docIdFor,
   editorLabelFor,
   must,
+  ok,
   pick,
   refuseFields,
   sc,
@@ -23,6 +24,7 @@ import {
   parseAspect,
   type Box,
 } from './shared.js';
+import { platformOf, platformReport, platformScale, scaleAfterCrop } from './platforms.js';
 
 const E = 'gimp' as const;
 
@@ -89,14 +91,19 @@ const crop = bind(
   'gimp_crop_document',
   async (a, ctx) => {
     checkCropForm(a);
+    const platform = a.platform !== undefined ? platformOf(a.platform) : undefined;
+    const framed = a.aspect !== undefined || platform !== undefined;
     let r = a.region as Region;
-    if (a.aspect !== undefined) {
-      const ratio = parseAspect(a.aspect);
+    if (framed) {
+      const ratio = platform ? platform.aspect : parseAspect(a.aspect);
       const doc = sc(await must(ctx, 'gimp_inspect', { what: 'document', image: image(ctx) }));
       const width = Number(doc.width);
       const height = Number(doc.height);
       if (!(width > 0 && height > 0)) {
-        throw new VerbError("Couldn't read the image size for aspect.", 'edit_failed');
+        throw new VerbError(
+          `Couldn't read the image size for ${platform ? 'platform' : 'aspect'}.`,
+          'edit_failed'
+        );
       }
       r = aspectFrame({ width, height }, ratio, a.keep as Box[]);
     }
@@ -108,7 +115,18 @@ const crop = bind(
       width: r.width,
       height: r.height,
     });
-    return a.aspect !== undefined && !res.isError ? withFields(res, { region: r }) : res;
+    if (res.isError || !framed) return res;
+    if (!platform) return withFields(res, { region: r });
+    let final = { width: r.width, height: r.height };
+    const to = platformScale(final, platform);
+    if (to) {
+      await scaleAfterCrop(r, to, () =>
+        must(ctx, 'gimp_resize_image', { image: image(ctx), ...to })
+      );
+      final = to;
+    }
+    const report = platformReport(platform, final);
+    return ok(report.text, { ...report.fields, region: r });
   },
   { needs: ['gimp_inspect'] }
 );
