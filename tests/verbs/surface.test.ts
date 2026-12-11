@@ -43,9 +43,9 @@ describe('catalog', () => {
     for (const n of ALL_VERB_NAMES) expect(n, n).not.toMatch(/^(ps|gimp|pc)_/);
   });
 
-  it('classifies every verb as dev and into a capability group', () => {
+  it('classifies every verb as community and into a capability group', () => {
     for (const n of ALL_VERB_NAMES) {
-      expect(TOOL_TIERS[n], n).toBe('dev');
+      expect(TOOL_TIERS[n], n).toBe('community');
       expect(TOOL_GROUPS[n], n).toBeDefined();
     }
   });
@@ -427,10 +427,12 @@ describe('verbs module', () => {
     return { h, registered };
   }
 
-  it("reads the surface mode, defaulting to today's tools", () => {
-    expect(surfaceModeFromEnv({})).toBe('tools');
+  it('reads the surface mode, defaulting to the verbs; a development build can opt out', () => {
+    expect(surfaceModeFromEnv({})).toBe('verbs');
     expect(surfaceModeFromEnv({ EDITMAMEI_SURFACE: 'Verbs' })).toBe('verbs');
-    expect(surfaceModeFromEnv({ EDITMAMEI_SURFACE: 'x' })).toBe('tools');
+    expect(surfaceModeFromEnv({ EDITMAMEI_SURFACE: 'x' })).toBe('verbs');
+    expect(surfaceModeFromEnv({ EDITMAMEI_SURFACE: ' Tools ' })).toBe('tools');
+    expect(surfaceModeFromEnv({ EDITMAMEI_SURFACE: 'both' })).toBe('both');
   });
 
   it('serves every description within its cap, a guided one short and pointing at its guide', () => {
@@ -455,6 +457,7 @@ describe('verbs module', () => {
   });
 
   it('sends server instructions on the verbs surface only', () => {
+    // verbs is the default; only an explicit opt-out drops them.
     type Built = { _instructions?: string };
     const make = (surface: string | undefined) => {
       vi.stubEnv('EDITMAMEI_SURFACE', surface ?? '');
@@ -466,7 +469,8 @@ describe('verbs module', () => {
       }
     };
     expect(make('verbs')).toBe(VERBS_INSTRUCTIONS);
-    expect(make(undefined)).toBeUndefined();
+    expect(make(undefined)).toBe(VERBS_INSTRUCTIONS);
+    expect(make('tools')).toBeUndefined();
     expect(VERBS_INSTRUCTIONS.length).toBeLessThan(1024);
   });
 

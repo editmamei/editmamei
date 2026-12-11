@@ -30,6 +30,7 @@ option that does it.
 | `gimp_add_adjustment` | `add_adjustment` |
 | `gimp_add_effect` | `add_effect` |
 | `gimp_bake` | `bake op=in_place` |
+| `gimp_batch` | `batch` |
 | `gimp_canvas` | `canvas_size` |
 | `gimp_checkpoint` | `history` |
 | `gimp_close_document` | `close_photo` |
@@ -39,6 +40,7 @@ option that does it.
 | `gimp_crop_document` | `crop` |
 | `gimp_edit_photo_set` | `edit_set editor=gimp` |
 | `gimp_export` | `export_photo` |
+| `gimp_fill` | `fill` |
 | `gimp_filter` | `manage_filters` |
 | `gimp_get_histogram` | `get_histogram` |
 | `gimp_get_preview` | `preview` |
@@ -46,6 +48,7 @@ option that does it.
 | `gimp_inspect` | `inspect` |
 | `gimp_layer` | `layer` |
 | `gimp_layer_mask` | `layer_mask` |
+| `gimp_match_layer` | `match_layer` |
 | `gimp_modify_selection` | `modify_selection` |
 | `gimp_my_mindset` | `my_mindset` |
 | `gimp_open_document` | `open_photo` |
@@ -90,6 +93,7 @@ option that does it.
 | `ps_export` | `export_photo` |
 | `ps_fill_layer` | `fill` |
 | `ps_filter` | `add_effect` |
+| `ps_generative_remove` | `retouch` |
 | `ps_get_histogram` | `get_histogram` |
 | `ps_get_layer_bounds_diff` | `compare` |
 | `ps_get_preview` | `preview` |
@@ -161,6 +165,10 @@ it may have a new name: `tool_guide` shows it.
 | `gimp_add_effect type=outline` | `layer_style op=add` |
 | `gimp_checkpoint op=create` | `history op=checkpoint` |
 | `gimp_checkpoint op=list` | `inspect what=history` |
+| `gimp_fill op=linear_gradient` | `fill op=gradient_layer` |
+| `gimp_fill op=paint` | `fill op=color` |
+| `gimp_fill op=radial_gradient` | `fill op=gradient_layer` |
+| `gimp_fill op=solid` | `fill op=color_layer` |
 | `gimp_filter op=delete` | `manage_filters op=remove` |
 | `gimp_filter op=set_visibility` | `manage_filters op=show` |
 | `gimp_inspect what=channels` | `saved_selection op=list` |
@@ -276,6 +284,7 @@ A field keeps its name in the 2.0 tool unless it is listed here or below.
 | `gimp_compare region_a` | `compare a` | The same rectangle, as {x, y, width, height}. |
 | `gimp_compare region_b` | `compare b` | The same rectangle, as {x, y, width, height}. |
 | `gimp_create_document precision` | `new_canvas bit_depth` | precision "16" and "32" are bit_depth 16 and 32; left out it is 8. |
+| `gimp_fill mask` | `fill mask_from_selection` | The selection is the mask, not a channel named by the call: saved_selection load the one you want first. invert_mask masks the rest. |
 | `gimp_filter visible` | `manage_filters op` | show or hide. |
 | `gimp_get_histogram exact` | `get_histogram region` | Built in: the verb always reads at full resolution, region included, as exact true did. |
 | `gimp_get_histogram mask` | `get_histogram selected_only` | It measures the current selection, not a channel named by the call: saved_selection load the one you want first. |

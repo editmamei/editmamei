@@ -299,7 +299,7 @@ export const TOOL_TIERS: Record<string, Tier> = {
   ps_relight: 'community',
   // Photoshop's generative Remove on the selection (retouch op=generative_remove).
   // Generative: spends the person's Adobe Firefly credits, behind an approval prompt.
-  ps_generative_remove: 'dev',
+  ps_generative_remove: 'community',
   ps_modify_selection: 'community',
   // get_selection_info → ps_inspect
   ps_get_selection_preview: 'community',
@@ -378,12 +378,12 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_modify_selection: 'community',
   gimp_layer_mask: 'community',
   gimp_get_selection_preview: 'community',
-  // New tools start at 'dev'; promotion is the owner's call.
-  gimp_match_layer: 'dev',
+  gimp_match_layer: 'community',
+  gimp_fill: 'community',
+  // Held back at 'dev': the GIMP brush tool is being reworked.
   gimp_retouch: 'dev',
-  gimp_fill: 'dev',
   // Registered by a downloaded module, not by src/modules/gimp. A folder batch.
-  gimp_batch: 'dev',
+  gimp_batch: 'pro',
   // pc_* — PhotoCraft through its own MCP server (src/modules/photocraft), opt-in by
   // EDITMAMEI_PHOTOCRAFT. All 'dev'.
   pc_ping: 'dev',
@@ -408,8 +408,8 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_edit_photo_set: 'pro',
   gimp_my_mindset: 'pro',
   // Engine 2 verbs: generated from the verb catalog (src/verbs/catalog.ts), never hand-kept.
-  // Tier dev until the 2.0 cut; per-op tiers come from each binding's own tool.
-  ...Object.fromEntries(ALL_VERB_NAMES.map((name) => [name, 'dev' as Tier])),
+  // An op is offered only where its binding's own tool is, so Pro-only ops stay Pro's.
+  ...Object.fromEntries(ALL_VERB_NAMES.map((name) => [name, 'community' as Tier])),
 };
 
 /**

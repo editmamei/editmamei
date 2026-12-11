@@ -28,6 +28,14 @@ import type { Transport } from '@modelcontextprotocol/server';
 // ~/.editmamei/sessions/.
 useSessionLogSandbox();
 
+// This file exercises the per-editor tools, which a development build serves when asked.
+beforeEach(() => {
+  vi.stubEnv('EDITMAMEI_SURFACE', 'tools');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..', '..');
 // Pro tool sources aren't part of every checkout of this repo (Pro ships as

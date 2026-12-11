@@ -47,8 +47,8 @@ describe('createGimpFillTools', () => {
     expect(tools[0]!.tool.description).toContain('Do NOT use for painting strokes');
   });
 
-  it('is registered at tier dev, group layers, mutating, with a timeout budget', () => {
-    expect(TOOL_TIERS['gimp_fill']).toBe('dev');
+  it('is registered at tier community, group layers, mutating, with a timeout budget', () => {
+    expect(TOOL_TIERS['gimp_fill']).toBe('community');
     expect(TOOL_GROUPS['gimp_fill']).toBe('layers');
     expect(MUTATING_TOOLS.has('gimp_fill')).toBe(true);
     expect(TOOL_TIMEOUT_BUDGETS_MS['gimp_fill']).toBeGreaterThanOrEqual(30_000);

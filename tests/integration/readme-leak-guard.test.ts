@@ -36,9 +36,8 @@ function listFilesRecursive(start: string): string[] {
 function containsToolName(content: string, name: string): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // Engine 2 verb names are ordinary words that are also today's op and parameter values
-  // (`select`, `layer`, `text`), so a name scan can't tell a verb from a value. While the verbs
-  // are dev-only they are skipped here; at the 2.0 cut they become shipped names and the
-  // per-op enum check in the verb registry takes over.
+  // (`select`, `layer`, `text`), so a name scan can't tell a verb from a value. They are skipped
+  // here; the per-op enum check in the verb registry covers what a shipped verb may list.
   if (VERB_NAMES.has(name)) return false;
   const re = new RegExp(escaped + '(?![A-Za-z0-9_])');
   return re.test(content);
@@ -975,7 +974,10 @@ describe('CE tool surface leak guard', () => {
       ...AMBIENT_TOOL_NAMES,
     ]);
     const communityNames = toolsInTier('community');
-    const missing = communityNames.filter((name) => !reachableNames.has(name));
+    // The verbs are registered by the verbs module, not a CE factory.
+    const missing = communityNames.filter(
+      (name) => !reachableNames.has(name) && !VERB_NAMES.has(name)
+    );
     expect(
       missing,
       `community-tier tools missing from the CE leak-guard scan: ${missing.join(', ')} — ` +
