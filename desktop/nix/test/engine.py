@@ -54,9 +54,9 @@ while True:
     if time.time() > deadline:
         sys.exit("GIMP did not start")
     time.sleep(15)
-opened = tool("open_photo", {"file_path": src})
-found = re.search(r"gimp:\d+", opened["_text"])
-document = opened.get("document") if isinstance(opened.get("document"), str) else (found.group(0) if found else None)
+opened = tool("open_photo", {"editor": "gimp", "file_path": src})
+found = re.search(r"as image (\d+)", opened["_text"])
+document = opened.get("document") if isinstance(opened.get("document"), str) else (f"gimp:{found.group(1)}" if found else None)
 if document is None:
     sys.exit("no document id")
 tool("add_adjustment", {"document": document, "type": "exposure", "exposure": 1})
