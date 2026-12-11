@@ -120,7 +120,7 @@ export const openPhoto = defineVerb({
   name: 'open_photo',
   family: 'photos',
   title: 'Open a photo',
-  what: 'Open an image file from this computer in an editor and get its document id (like "ps:1234"), which every other verb takes.',
+  what: '⟦desktop|Open an image file from this computer in an editor and get its document id (like "ps:1234")⟧⟦hosted|Open a photo and get its document id (like "cloud:3")⟧, which every other verb takes.',
   when: 'Use it before editing a photo the user names by path. Pass editor to choose one; otherwise your default editor, then the best one connected. In Photoshop, a file that is already open returns its existing document.',
   ops: [
     {
@@ -130,7 +130,7 @@ export const openPhoto = defineVerb({
         'file_path is required. In Photoshop a camera raw file opens as a 16-bit raw smart object, developed from its .xmp sidecar, or with a starting pass saved in a new sidecar when it has none (Camera Raw Auto, the lens profile, capture sharpening, noise reduction for the ISO) (raw_setup false, or suppress_dialogs false for Camera Raw’s dialog, opts out). bit_depth sets bits per channel (GIMP converts on open); suppress_dialogs keeps Photoshop\u2019s dialogs from stopping the open.',
       fields: ['file_path', 'bit_depth', 'suppress_dialogs', 'raw_setup'],
       requires: ['file_path'],
-      example: { file_path: 'C:/Photos/harbor.jpg' },
+      example: { file_path: '⟦desktop|C:/Photos/harbor.jpg⟧⟦hosted|harbor.jpg⟧' },
     },
   ],
   input: {
@@ -138,7 +138,8 @@ export const openPhoto = defineVerb({
     properties: {
       file_path: {
         ...FILE_PATH,
-        description: 'The image file, as an absolute path on this computer.',
+        description:
+          '⟦desktop|The image file, as an absolute path on this computer.⟧⟦hosted|The photo: "upload:<id>" as request_upload or my_photos gives it, an upload’s name, or an https:// image link.⟧',
       },
       bit_depth: {
         type: 'integer',
@@ -1604,8 +1605,7 @@ export const exportPhoto = defineVerb({
   name: 'export_photo',
   family: 'photos',
   title: 'Export or save',
-  what: 'Write the document to a file. The open document is not changed. The format comes from the extension of file_path: Photoshop writes .jpg, .png, .pdf and .psd; GIMP .jpg, .png, .webp, .tif, .pdf, .psd and its own .xcf; PhotoCraft .jpg, .png, .webp, .tif and .psd, inside its output folder.',
-  when: 'GIMP keeps its filters editable only in .xcf; every other format bakes them into the pixels.',
+  what: 'Write the document to a file. The open document is not changed. The format comes from the extension of file_path: ⟦desktop|Photoshop writes .jpg, .png, .pdf and .psd; GIMP .jpg, .png, .webp, .tif, .pdf, .psd and its own .xcf; PhotoCraft .jpg, .png, .webp, .tif and .psd, inside its output folder. GIMP keeps its filters editable only in .xcf; every other format bakes them into the pixels.⟧⟦hosted|.jpg, .png, .webp, .tif, .pdf or .psd.⟧',
   ops: [
     {
       name: 'default',
@@ -1628,7 +1628,11 @@ export const exportPhoto = defineVerb({
         'overwrite',
       ],
       requires: ['file_path'],
-      example: { file_path: 'C:/Photos/out/harbor-web.jpg', quality: 85, color_profile: 'srgb' },
+      example: {
+        file_path: '⟦desktop|C:/Photos/out/⟧harbor-web.jpg',
+        quality: 85,
+        color_profile: 'srgb',
+      },
     },
   ],
   input: {
@@ -1636,7 +1640,8 @@ export const exportPhoto = defineVerb({
     properties: {
       file_path: {
         ...FILE_PATH,
-        description: 'The file to write, as an absolute path, with its extension.',
+        description:
+          '⟦desktop|The file to write, as an absolute path, with its extension.⟧⟦hosted|The file name to write, with its extension (not .xcf). The answer is a download link.⟧',
       },
       quality: {
         type: 'integer',

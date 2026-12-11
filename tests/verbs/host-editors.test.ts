@@ -11,6 +11,9 @@ import { OpRegistry } from '@editmamei/verbs/providers.ts';
 import { EditorSet } from '@editmamei/verbs/editors.ts';
 import type { EditorAdapter } from '@editmamei/verbs/types.ts';
 import { MAX_REMEMBERED_SESSIONS, VerbEngine } from '@editmamei/verbs/engine.ts';
+import { EDITOR_NOTES } from '@editmamei/verbs/module.ts';
+import { VERBS_INSTRUCTIONS, verbsInstructions } from '@editmamei/verbs/instructions.ts';
+import { forPlaces } from '@editmamei/verbs/places.ts';
 
 const CLOUD: EditorAdapter = {
   editor: 'cloud',
@@ -351,5 +354,60 @@ describe('refusals through a host editor derived from GIMP', () => {
     });
     expect(message).toContain('Editmamei Cloud has no dissolve blend mode here');
     expect(message).not.toContain('GIMP');
+  });
+});
+
+describe('text for where the editors run', () => {
+  const all = (registered: Map<string, ToolDefinition>) =>
+    JSON.stringify([...registered.values()].map((d) => d.tool));
+
+  it('resolves every mark, on both surfaces', () => {
+    expect(all(host(undefined).registered)).not.toContain('⟦');
+    const cloud = all(host([CLOUD]).registered);
+    expect(cloud).not.toContain('⟦');
+    expect(cloud).not.toMatch(/\bGIMP\b|Needs Editmamei Pro|darktable/);
+  });
+
+  it('asks a hosted editor for a photo, and a desktop one for a path', () => {
+    const file = (r: Map<string, ToolDefinition>) =>
+      props(r.get('open_photo')).file_path?.description ?? '';
+    expect(file(host([CLOUD]).registered)).toContain('request_upload');
+    expect(file(host([CLOUD]).registered)).not.toContain('absolute path');
+    expect(file(host(undefined).registered)).toBe(
+      'The image file, as an absolute path on this computer.'
+    );
+  });
+
+  it('leaves out a field whose whole description is for another place', () => {
+    expect(props(host(undefined).registered.get('develop')).developer).toBeDefined();
+    const cloud = host([CLOUD]).registered.get('develop');
+    expect(cloud).toBeDefined();
+    expect(props(cloud).developer).toBeUndefined();
+    expect(props(cloud).use_sidecar).toBeUndefined();
+  });
+
+  it('keeps a mark’s text for a place that is loaded and drops it for one that is not', () => {
+    const text = 'Open ⟦desktop|a file⟧⟦hosted|a photo⟧ now.';
+    expect(forPlaces(text, { places: new Set(['desktop']) })).toBe('Open a file now.');
+    expect(forPlaces(text, { places: new Set(['hosted']) })).toBe('Open a photo now.');
+    expect(forPlaces('GIMP’s mixer', { places: new Set(), renames: [['GIMP', 'Cloud']] })).toBe(
+      'Cloud’s mixer'
+    );
+  });
+
+  it('gives a derived editor its base’s notes in status', async () => {
+    const r = await host([CLOUD]).registered.get('status')!.handler({});
+    const editors = (r.structuredContent as { editors: { editor: string; notes: string[] }[] })
+      .editors;
+    expect(editors[0]!.notes).toEqual(EDITOR_NOTES.gimp);
+  });
+
+  it('writes the server instructions for the host’s editors, and the built-in ones as before', () => {
+    const cloud = verbsInstructions(EditorSet.of([CLOUD]));
+    expect(cloud).toContain('Editmamei Cloud');
+    expect(cloud).toContain('"cloud:3"');
+    expect(cloud).not.toMatch(/ps_|gimp_|Photoshop/);
+    expect(verbsInstructions()).toBe(VERBS_INSTRUCTIONS);
+    expect(VERBS_INSTRUCTIONS).toContain('(Photoshop, GIMP, PhotoCraft)');
   });
 });

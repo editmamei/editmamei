@@ -42,6 +42,7 @@ import { normalizeCall } from './check-args.js';
 import { runSteps } from './steps.js';
 import { defaultEditorSetting } from './router.js';
 import { rawDevelopersHere } from './raw-develop.js';
+import { hasPlaceMarks, resolvePlaces, type Place, type SurfaceText } from './places.js';
 import { DEVELOPER_LABEL, type RawDeveloperId } from '../raw/developers.js';
 import { DEFAULT_SCRIPT_TIMEOUT_MS, TOOL_TIMEOUT_BUDGETS_MS } from '../utils/operation-timeouts.js';
 import {
@@ -103,8 +104,15 @@ export interface EditorDetail {
   starting?: boolean;
 }
 
-/** Read an editor's ping result into what status reports. */
-export function editorDetail(editor: EditorId, ping: ToolResult | undefined): EditorDetail {
+/**
+ * Read an editor's ping result into what status reports. An editor derived from another (`base`)
+ * works the way that one does, so it takes the base's notes unless it has its own.
+ */
+export function editorDetail(
+  editor: EditorId,
+  ping: ToolResult | undefined,
+  base?: EditorId
+): EditorDetail {
   const s = (ping?.structuredContent ?? {}) as Record<string, unknown>;
   const text = (ping?.content ?? [])
     .map((c) => ('text' in c && typeof c.text === 'string' ? c.text : ''))
@@ -118,7 +126,7 @@ export function editorDetail(editor: EditorId, ping: ToolResult | undefined): Ed
     update_available: s.update_available ?? null,
     ...(notice ? { update_notice: notice } : {}),
     ...(s.starting === true ? { starting: true } : {}),
-    notes: EDITOR_NOTES[editor] ?? [],
+    notes: EDITOR_NOTES[editor] ?? (base !== undefined ? EDITOR_NOTES[base] : undefined) ?? [],
   };
 }
 
@@ -354,10 +362,68 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     verb.ops.length > 0 && verb.ops.every((o) => o.tier !== 'pro' && !opOffered(verb.name, o.name));
 
   /**
+   * How this host's surface reads (places.ts): the spec text marked for the places its editors
+   * run in, and a base editor it took bindings from without loading named as the editor that did.
+   */
+  const surface: SurfaceText = {
+    places: new Set<Place>(editorSet.ids.map((id) => editorSet.get(id)!.place)),
+    renames: derived
+      .filter(
+        (d) =>
+          !adapters.some((a) => a.editor === d.from) &&
+          derived.filter((x) => x.from === d.from).length === 1
+      )
+      .map((d) => [editorSet.label(d.from), editorSet.label(d.adapter.editor)] as const),
+  };
+  const marked = new WeakMap<VerbSpec, boolean>();
+
+  /**
    * The verb as this edition serves it. An op no editor here may run, and that is not tiered
    * pro, is left out: its description line, its guide section and the fields only it takes.
+   * Text marked for a place none of this host's editors run in is left out too.
    */
   function served(verb: VerbSpec): VerbSpec {
+    let marks = marked.get(verb);
+    if (marks === undefined) marked.set(verb, (marks = hasPlaceMarks(verb)));
+    const trimmed = withoutUnoffered(verb);
+    return marks || surface.renames!.length
+      ? withoutEmptied(resolvePlaces(trimmed, surface))
+      : trimmed;
+  }
+
+  /** A field whose whole description was for another place isn't this surface's to offer. */
+  function withoutEmptied(verb: VerbSpec): VerbSpec {
+    const props = verb.input.properties ?? {};
+    // Emptied: nothing left, or only the ops it is for ("open_raw: ").
+    const gone = Object.keys(props).filter((k) => {
+      const d = (props[k] as { description?: unknown }).description;
+      return typeof d === 'string' && /^([a-z_]+(, [a-z_]+)*: ?)?$/.test(d.trim());
+    });
+    if (gone.length === 0) return verb;
+    const keep = (names: readonly string[] | undefined) =>
+      names && names.filter((n) => !gone.includes(n));
+    const properties = Object.fromEntries(Object.entries(props).filter(([k]) => !gone.includes(k)));
+    const ops = verb.ops.map((o) => ({
+      ...o,
+      ...(o.fields ? { fields: keep(o.fields) } : {}),
+      ...(o.requires ? { requires: keep(o.requires) } : {}),
+      ...(o.example
+        ? {
+            example: Object.fromEntries(
+              Object.entries(o.example).filter(([k]) => !gone.includes(k))
+            ),
+          }
+        : {}),
+    }));
+    const required = keep(verb.input.required);
+    return {
+      ...verb,
+      ops,
+      input: { ...verb.input, properties, ...(required ? { required } : {}) },
+    };
+  }
+
+  function withoutUnoffered(verb: VerbSpec): VerbSpec {
     if (!verb.opField) return verb;
     const gone = verb.ops
       .filter((o) => o.tier !== 'pro' && !opOffered(verb.name, o.name))
@@ -583,8 +649,13 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       );
     await Promise.all(
       loaded.map(async (editor) => {
-        const ping = await ask(engine!.router.adapter(editor)!.presenceTool);
-        const detail = editorDetail(editor, ping && !ping.isError ? ping : undefined);
+        const adapter = engine!.router.adapter(editor)!;
+        const ping = await ask(adapter.presenceTool);
+        const detail = editorDetail(
+          editor,
+          ping && !ping.isError ? ping : undefined,
+          adapter.derive?.from
+        );
         if (editor === 'photoshop' && ctx.has('ps_list_capabilities')) {
           const caps = await ask('ps_list_capabilities');
           const off = (caps?.structuredContent as { adobe_credit_tools_off?: unknown } | undefined)
