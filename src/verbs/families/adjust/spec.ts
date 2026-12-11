@@ -1,7 +1,7 @@
 /**
- * The adjust family (v2 design, section 4, "Adjust and effects"): effects and their live filter
- * stacks, baking, fills, matching a layer to its scene, and Camera Raw development. Each verb is
- * written by hand in the new form (define.ts).
+ * Effects, their live filter stacks and baking, matching a layer to its scene and Camera Raw
+ * development (family Editing); fills (Design). Each verb is written by hand in the new form
+ * (define.ts).
  */
 import { defineVerb } from '../../define.js';
 import type { VerbSpec } from '../../types.js';
@@ -33,7 +33,7 @@ const slider = (description: string) => ({
 export const addEffect = defineVerb({
   name: 'add_effect',
   guide: {},
-  family: 'adjust',
+  family: 'editing',
   title: 'Add an effect',
   what: 'Add one effect to a layer: a blur, sharpening, noise, a stylize, distort, pixelate or render filter, a vignette, or a one-shot tone fix. A selection confines it. Photoshop keeps it editable as a Smart Filter (smart); GIMP adds a live filter on the layer.',
   when: 'One type per call; edit re-tunes one. For tone and color use add_adjustment; manage_filters lists, hides or removes them.',
@@ -792,7 +792,7 @@ export const addEffect = defineVerb({
 
 export const manageFilters = defineVerb({
   name: 'manage_filters',
-  family: 'adjust',
+  family: 'editing',
   title: 'Live filters',
   what: 'List, show, hide or remove the editable effects on a layer: Photoshop Smart Filters, GIMP live filters (adjustments and effects).',
   when: 'list first: each filter comes with the filter_id the other ops take.',
@@ -876,7 +876,7 @@ export const manageFilters = defineVerb({
 
 export const bake = defineVerb({
   name: 'bake',
-  family: 'adjust',
+  family: 'editing',
   title: 'Bake',
   what: 'Turn a layer\u2019s live effects into plain pixels.',
   when: 'Use it when a later step needs real pixels. It can\u2019t be taken back in GIMP: history op=checkpoint first.',
@@ -920,7 +920,7 @@ export const bake = defineVerb({
 export const fill = defineVerb({
   name: 'fill',
   guide: {},
-  family: 'adjust',
+  family: 'design',
   title: 'Fill',
   what: 'Paint a color into a layer\u2019s pixels, or add an editable color or gradient fill layer. A selection confines it: the pixels inside it, or the fill layer\u2019s mask.',
   when: 'Use color_layer or gradient_layer to keep it editable; color changes a pixel layer’s pixels.',
@@ -1112,7 +1112,7 @@ export const fill = defineVerb({
 
 export const matchLayer = defineVerb({
   name: 'match_layer',
-  family: 'adjust',
+  family: 'editing',
   title: 'Match a layer to its scene',
   what: 'Pull a pasted layer\u2019s color and tone toward the pixels around or below it, with editable curves filters. Calling it again replaces the earlier match.',
   when: 'Use it after placing, cutting out and moving the layer. GIMP only.',
@@ -1239,7 +1239,7 @@ export const develop = defineVerb({
       list_presets: { notes: ['Each comes back by the name `preset` takes.'] },
     },
   },
-  family: 'adjust',
+  family: 'editing',
   title: 'Develop with Camera Raw or a raw developer',
   what: 'Camera Raw in Photoshop, the whole look in one editable call: white balance, exposure, highlights, shadows, whites, blacks, texture, clarity, dehaze, vibrance, HSL per color, color grading, sharpening, noise reduction, grain, vignette. adjust_layer works on any photo, a JPEG too. The *_file ops set a raw file’s own sidecar. open_raw develops a raw into a new document in any editor with the best raw developer here (Camera Raw, darktable, RawTherapee or the built-in one) and names it.',
   when: 'Prefer it to a stack of separate adjustments for global tone and color: one call holds the look and stays editable. Settings left out keep their values.',

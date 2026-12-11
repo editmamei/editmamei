@@ -16,7 +16,7 @@ import { fakeAdapter } from './helpers.ts';
 
 const docVerb: VerbSpec = {
   name: 'paint_it',
-  family: 'adjust',
+  family: 'editing',
   title: 't',
   description: 'd',
   opField: 'op',

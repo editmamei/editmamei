@@ -157,6 +157,19 @@ export const GROUPS: Record<ToolGroup, GroupInfo> = {
 };
 
 /**
+ * Verbs that run a stored recipe of other tools: in the automation group whatever their family,
+ * since what that group holds stays out of the Desktop chat.
+ */
+const RECIPE_VERBS: readonly string[] = [
+  'apply_look',
+  'my_looks',
+  'make',
+  'crop_for_platform',
+  'product_shot',
+  'check_listing',
+];
+
+/**
  * Tool name → group. Every name MUST also appear in `TOOL_TIERS`; the boot
  * assertion + the drift-guard test enforce both directions. Keep this grouped
  * by group id (mirrors the order of `GROUPS`) for scan-ability.
@@ -192,8 +205,6 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   ps_save_psd: 'document',
   ps_export: 'document',
   ps_place_image: 'document',
-  ps_compose: 'document',
-  ps_make_video: 'document',
   make_graphic: 'document',
   make_video: 'document',
   make_sound: 'document',
@@ -333,7 +344,6 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   gimp_bake: 'layers',
   gimp_transform_layer: 'layers',
   gimp_create_document: 'document',
-  gimp_compose: 'document',
   // Adds a LAYER to an already-open document (compositing), not a document-lifecycle op --
   // grouped with gimp_layer/gimp_bake, not gimp_open_document/gimp_create_document.
   gimp_place_image: 'layers',
@@ -372,21 +382,21 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
 
 function verbGroups(): Record<string, ToolGroup> {
   const familyToGroup: Record<FamilyId, ToolGroup> = {
-    core: 'core',
-    document: 'document',
-    look: 'verify',
-    adjust: 'adjust',
-    layers: 'layers',
-    selection: 'select',
-    retouch: 'retouch',
-    text: 'type',
-    scene: 'perception',
+    help: 'core',
+    photos: 'document',
+    editing: 'adjust',
+    design: 'type',
+    video: 'document',
     mindsets: 'mindsets',
-    recipes: 'automation',
     automation: 'automation',
     hosting: 'core',
   };
-  return Object.fromEntries(VERB_FAMILIES.map(([name, family]) => [name, familyToGroup[family]]));
+  return Object.fromEntries(
+    VERB_FAMILIES.map(([name, family]) => [
+      name,
+      RECIPE_VERBS.includes(name) ? 'automation' : familyToGroup[family],
+    ])
+  );
 }
 
 /**

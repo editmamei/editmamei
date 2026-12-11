@@ -26,7 +26,7 @@ import {
   computeResultBytes,
   NO_ERROR_TEXT_CLASS,
 } from '../utils/session-log.js';
-import { loadSettings, applyDesktopToggles, type Settings } from './settings.js';
+import { loadSettings, applyDesktopToggles, readOffline, type Settings } from './settings.js';
 import { takeDesktopOffer } from '../desktop/offer.js';
 import { itemsFromResult, verbCallFacts } from '../telemetry/activity.js';
 import { clientSupportsForm, runConsentPrompt } from './consent.js';
@@ -58,6 +58,8 @@ import { markRawOpened, clearPendingRawDevelop } from './raw-develop-state.js';
 import { ceModule } from '../modules/ce/index.js';
 import { hostDetectionRuntime } from '../detection/runtime.js';
 import { ModuleLifecycle, classifyModuleOutcome } from '../kernel/module-lifecycle.js';
+import { resolveRenderHelper } from '../platform/render-helper.js';
+import { makeRenderHelperReady } from '../platform/render-deps.js';
 import { unsupportedHostReason } from '../platform/host-platform.js';
 import { gimpModule } from '../modules/gimp/index.js';
 import { createPhotoCraftModule } from '../modules/photocraft/index.js';
@@ -69,7 +71,7 @@ import {
   type VerbsModule,
 } from '../verbs/module.js';
 import { coveringVerb, oldCall } from '../verbs/legacy.js';
-import { RENAMED_TOOLS } from '../verbs/catalog.js';
+import { FAMILIES, RENAMED_TOOLS, TOOL_FAMILIES } from '../verbs/catalog.js';
 import { photoCraftConfigFromEnv, type PhotoCraftBackend } from '../backends/photocraft/backend.js';
 import { GimpBackend, lateResultsNote } from '../backends/gimp/backend.js';
 import { withLateNote } from '../tools/gimp-shared.js';
@@ -907,6 +909,11 @@ export class EditmameiServer {
       gimp: this.gimpBackend,
       acceptTool,
       panels: this.panels,
+      renderHelper: () => resolveRenderHelper(),
+      renderHelperReady: makeRenderHelperReady(
+        () => resolveRenderHelper(),
+        () => !readOffline()
+      ),
       // A module that declares its own go-core snippets (the Pro module) is
       // built by its OWN binary; the kernel composes that with the host binary
       // for the community snippets its handlers also build. The Pro binary
@@ -944,6 +951,8 @@ export class EditmameiServer {
         spec: (name) => this.toolRegistry.get(name)?.tool,
         ops: this.kernel.ops,
         onScriptWork: (editor) => this.recordVerbScriptWork(editor),
+        // Only what tools/list shows, so the guide never describes a tool the surface hides.
+        served: (name) => this.advertisedTools().find((t) => t.name === name),
       });
       builtins.push(this.verbsModule);
     }
@@ -1268,11 +1277,25 @@ export class EditmameiServer {
     const verbs = this.verbsModule.registered;
     // A per-editor tool is hidden only when the verb that replaces it is registered here; one no
     // verb covers yet stays listed rather than vanishing.
-    return all.filter((t) => {
-      if (verbs.has(t.name) || VERBS_SURFACE_EXTRAS.has(t.name)) return true;
-      const replacement = coveringVerb(t.name);
-      return !replacement || !verbs.has(replacement);
-    });
+    return all
+      .filter((t) => {
+        if (verbs.has(t.name) || VERBS_SURFACE_EXTRAS.has(t.name)) return true;
+        const replacement = coveringVerb(t.name);
+        return !replacement || !verbs.has(replacement);
+      })
+      .map((t) => {
+        // A tool served under its own name carries its family as a verb does.
+        if (!Object.hasOwn(TOOL_FAMILIES, t.name)) return t;
+        const family = TOOL_FAMILIES[t.name];
+        return {
+          ...t,
+          _meta: {
+            ...(t._meta ?? {}),
+            'editmamei/family': family,
+            'editmamei/family_title': FAMILIES[family].title,
+          },
+        };
+      });
   }
 
   private async handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {

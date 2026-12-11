@@ -47,21 +47,9 @@ export interface DocRef {
  */
 export type ConsistencyClass = 'exact' | 'calibrated' | 'intent' | 'mindset' | 'n/a';
 
-/** The verb families: how the surface is grouped for discovery (plan section 4). */
+/** The verb families: how the surface is grouped for discovery. */
 export type FamilyId =
-  | 'core'
-  | 'document'
-  | 'look'
-  | 'adjust'
-  | 'layers'
-  | 'selection'
-  | 'retouch'
-  | 'text'
-  | 'scene'
-  | 'mindsets'
-  | 'recipes'
-  | 'automation'
-  | 'hosting';
+  'help' | 'photos' | 'editing' | 'design' | 'video' | 'mindsets' | 'automation' | 'hosting';
 
 export interface FamilyInfo {
   id: FamilyId;

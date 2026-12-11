@@ -1,11 +1,11 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   DeliveryClient,
   DeliveryError,
   type DeliveryFetch,
   type DeliveryResponse,
-  moduleTrackFromEnv,
 } from '@editmamei/delivery/client.ts';
+import { KERNEL_ABI } from '@editmamei/kernel/host-api.ts';
 
 const cfg = { baseUrl: 'http://localhost:8787' };
 
@@ -83,7 +83,7 @@ describe('DeliveryClient', () => {
     const client = new DeliveryClient({ config: cfg, fetchImpl });
     await client.fetchManifest('LICENSE-KEY-123');
 
-    expect(seen[0].url).toBe('http://localhost:8787/v1/modules/manifest');
+    expect(seen[0].url).toBe(`http://localhost:8787/v1/modules/manifest?abi=${KERNEL_ABI}`);
     expect(seen[0].headers['x-editmamei-license-key']).toBe('LICENSE-KEY-123');
     expect(seen[0].url).not.toContain('LICENSE-KEY-123');
   });
@@ -102,73 +102,24 @@ describe('DeliveryClient', () => {
     expect(seen).toEqual(['error']);
   });
 
-  describe('module track', () => {
-    afterEach(() => vi.unstubAllEnvs());
-
-    const manifestUrls = async (client: DeliveryClient): Promise<string[]> => {
-      return client.fetchManifest('K').then(() => seen);
-    };
-    let seen: string[] = [];
-    const fetchImpl: DeliveryFetch = async (url) => {
-      seen.push(url);
+  it('sends the engine ABI on the manifest request only', async () => {
+    const urls: string[] = [];
+    const f: DeliveryFetch = async (url) => {
+      urls.push(url);
       return jsonRes(200, {
         generated_at: 't',
         modules: {},
         license: { status: 'granted', expires_at: null },
+        key: 'k',
       });
     };
-    const make = (extra: { track?: string } = {}) => {
-      seen = [];
-      return new DeliveryClient({ config: cfg, fetchImpl, ...extra });
-    };
-
-    it('sends no track when EDITMAMEI_MODULE_TRACK is unset', async () => {
-      vi.stubEnv('EDITMAMEI_MODULE_TRACK', undefined as unknown as string);
-      expect(await manifestUrls(make())).toEqual(['http://localhost:8787/v1/modules/manifest']);
-    });
-
-    it('sends the track from the environment on the manifest request', async () => {
-      vi.stubEnv('EDITMAMEI_MODULE_TRACK', 'desktop-beta');
-      expect(await manifestUrls(make())).toEqual([
-        'http://localhost:8787/v1/modules/manifest?track=desktop-beta',
-      ]);
-    });
-
-    it('ignores a malformed track (uppercase, spaces, separators, too long, empty)', async () => {
-      for (const bad of ['Desktop-Beta', 'a b', 'a/b', 'a&b=1', 'x'.repeat(33), '']) {
-        vi.stubEnv('EDITMAMEI_MODULE_TRACK', bad);
-        expect(await manifestUrls(make()), JSON.stringify(bad)).toEqual([
-          'http://localhost:8787/v1/modules/manifest',
-        ]);
-      }
-    });
-
-    it('takes an explicit track over the environment, and validates it too', async () => {
-      vi.stubEnv('EDITMAMEI_MODULE_TRACK', 'desktop-beta');
-      expect(await manifestUrls(make({ track: 'other-1' }))).toEqual([
-        'http://localhost:8787/v1/modules/manifest?track=other-1',
-      ]);
-      expect(await manifestUrls(make({ track: 'Bad Track' }))).toEqual([
-        'http://localhost:8787/v1/modules/manifest',
-      ]);
-    });
-
-    it('moduleTrackFromEnv accepts only a well-formed token', () => {
-      expect(moduleTrackFromEnv({ EDITMAMEI_MODULE_TRACK: 'a-1' })).toBe('a-1');
-      expect(moduleTrackFromEnv({ EDITMAMEI_MODULE_TRACK: 'A' })).toBeUndefined();
-      expect(moduleTrackFromEnv({})).toBeUndefined();
-    });
-
-    it('does not put the track on the key or artifact requests', async () => {
-      vi.stubEnv('EDITMAMEI_MODULE_TRACK', 'desktop-beta');
-      const urls: string[] = [];
-      const f: DeliveryFetch = async (url) => {
-        urls.push(url);
-        return jsonRes(200, { key: 'k', iv_length: 12 });
-      };
-      await new DeliveryClient({ config: cfg, fetchImpl: f }).fetchKey('K', 'pro');
-      expect(urls).toEqual(['http://localhost:8787/v1/modules/pro/key']);
-    });
+    const client = new DeliveryClient({ config: cfg, fetchImpl: f });
+    await client.fetchManifest('K');
+    await client.fetchKey('K', 'pro');
+    expect(urls).toEqual([
+      `http://localhost:8787/v1/modules/manifest?abi=${KERNEL_ABI}`,
+      'http://localhost:8787/v1/modules/pro/key',
+    ]);
   });
 
   it('sends this device activation id when it has one, and no header when it does not', async () => {

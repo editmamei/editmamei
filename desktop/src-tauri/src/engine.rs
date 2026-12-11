@@ -101,17 +101,14 @@ pub(crate) fn find_launcher(app: &AppHandle) -> Result<PathBuf, String> {
         .ok_or_else(|| "The editing engine was not found. Reinstall Editmamei Desktop.".to_string())
 }
 
-/// The environment for an engine this app starts itself: the beta module track, this app's version (a new version makes
+/// The environment for an engine this app starts itself: this app's version (a new version makes
 /// the engine look for a newer Pro module at once), and the bundled render helper when it is there. The AI apps'
 /// configurations run the engine through the `editmamei-engine` launcher, which sets the same variables.
 pub(crate) fn engine_env(helper: Option<&Path>) -> Vec<(&'static str, OsString)> {
-    let mut env = vec![
-        ("EDITMAMEI_MODULE_TRACK", OsString::from("desktop-beta")),
-        (
-            "EDITMAMEI_DESKTOP_VERSION",
-            OsString::from(env!("CARGO_PKG_VERSION")),
-        ),
-    ];
+    let mut env = vec![(
+        "EDITMAMEI_DESKTOP_VERSION",
+        OsString::from(env!("CARGO_PKG_VERSION")),
+    )];
     if let Some(h) = helper {
         env.push(("EDITMAMEI_RENDER_HELPER", h.as_os_str().to_owned()));
     }
@@ -294,12 +291,11 @@ mod tests {
     use std::io::Cursor;
 
     #[test]
-    fn the_engine_env_names_the_track_and_the_helper() {
+    fn the_engine_env_names_the_version_and_the_helper() {
         let env = engine_env(Some(Path::new("/app/editmamei-render")));
         assert_eq!(
             env,
             vec![
-                ("EDITMAMEI_MODULE_TRACK", OsString::from("desktop-beta")),
                 (
                     "EDITMAMEI_DESKTOP_VERSION",
                     OsString::from(env!("CARGO_PKG_VERSION"))
@@ -313,17 +309,14 @@ mod tests {
     }
 
     #[test]
-    fn without_a_helper_only_the_track_and_version_are_set() {
+    fn without_a_helper_only_the_version_is_set() {
         let env = engine_env(None);
         assert_eq!(
             env,
-            vec![
-                ("EDITMAMEI_MODULE_TRACK", OsString::from("desktop-beta")),
-                (
-                    "EDITMAMEI_DESKTOP_VERSION",
-                    OsString::from(env!("CARGO_PKG_VERSION"))
-                ),
-            ]
+            vec![(
+                "EDITMAMEI_DESKTOP_VERSION",
+                OsString::from(env!("CARGO_PKG_VERSION"))
+            ),]
         );
     }
 

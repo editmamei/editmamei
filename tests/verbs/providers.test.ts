@@ -180,7 +180,7 @@ describe('providers in the verbs module', () => {
       },
     ]);
     const tool = registered.get('mark_up')!.tool as ToolSpec & { _meta?: Record<string, unknown> };
-    expect(tool._meta).toMatchObject({ ...panel, 'editmamei/family': 'mindsets' });
+    expect(tool._meta).toMatchObject({ ...panel, 'editmamei/family': 'photos' });
   });
 
   it('a host op whose tools are missing refuses instead of running', async () => {

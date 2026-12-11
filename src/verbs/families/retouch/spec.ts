@@ -1,5 +1,5 @@
 /**
- * The retouch family (v2 design, section 4, "Retouch and objects"): repair part of a photo from
+ * The retouch verbs (Editing family): repair part of a photo from
  * its own pixels, and find the things in it. Each verb is written by hand in the new form
  * (define.ts); the contract test runs every example through every editor that binds it.
  */
@@ -70,7 +70,7 @@ export const retouch = defineVerb({
       },
     },
   },
-  family: 'retouch',
+  family: 'editing',
   title: 'Retouch',
   what: 'Repair part of a photo from its own pixels: fill an area from its surroundings, patch it from a clean area nearby, move something and fill the hole, or heal and clone along a brush stroke.',
   when: 'Use it to remove wires, spots, blemishes, dust or small objects. Each op paints a copy of the layer unless in_place is true. Check the repair with preview at full size.',
@@ -372,7 +372,7 @@ export const retouch = defineVerb({
 
 export const findObjects = defineVerb({
   name: 'find_objects',
-  family: 'retouch',
+  family: 'editing',
   title: 'Find objects',
   what: 'Find faces and everyday objects (person, dog, car, chair and 76 more kinds; not sky or scenery) and give each one’s box in document pixels.',
   when: 'Use it to aim an edit at a thing instead of reading coordinates off a preview: pass a box as region to select mode=object, or to crop. It finds faces that look toward the camera. Read-only; computed on this computer. read_scene adds the horizon and the tonal zones.',

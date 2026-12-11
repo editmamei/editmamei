@@ -218,6 +218,19 @@ export function isOffline(settings: Settings): boolean {
 }
 
 /**
+ * Whether offline mode is on, read straight from the file with no side effects (like
+ * `readDefaultEditor`). A missing or unreadable file reads as off.
+ */
+export function readOffline(opts: LoadSettingsOptions = {}): boolean {
+  try {
+    const raw = JSON.parse(readFileSync(settingsPath(opts), 'utf8')) as unknown;
+    return isPlainObject(raw) && raw.offline === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Turn offline mode on or off. Mutates `settings`; the caller saves. Turning it on also turns
  * off everything it covers, so the file says what happens; turning it off leaves them off for
  * the person to turn back on one by one.

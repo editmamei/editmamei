@@ -57,7 +57,7 @@ const MOD_VERSION = '9.9.9';
 // community client (no Pro binary spawn needed for registration).
 const HANDLERS_SRC = [
   'export default {',
-  "  manifest: { id: 'pro', name: 'Pro (fixture)', abi: 1 },",
+  "  manifest: { id: 'pro', name: 'Pro (fixture)', abi: 3 },",
   '  register(host) {',
   '    host.registerTools([{',
   "      tool: { name: 'execute_script', description: 'fixture',",
@@ -99,7 +99,7 @@ beforeAll(() => {
     { name: 'pro-handlers.mjs', data: Buffer.from(HANDLERS_SRC) },
     {
       name: 'manifest.json',
-      data: Buffer.from(JSON.stringify({ sku: 'pro', version: MOD_VERSION, abi: 1 })),
+      data: Buffer.from(JSON.stringify({ sku: 'pro', version: MOD_VERSION, abi: 3 })),
     },
   ];
   const blob = packBundle(files, contentKey);
@@ -115,14 +115,14 @@ beforeAll(() => {
   writeFileSync(join(modDir, 'artifact.enc'), Buffer.from(blob), { mode: 0o600 });
   writeFileSync(
     join(modDir, 'manifest.json'),
-    JSON.stringify({ sku: 'pro', version: MOD_VERSION, abi: 1 })
+    JSON.stringify({ sku: 'pro', version: MOD_VERSION, abi: 3 })
   );
   writeFileSync(
     join(dir, 'modules', 'pro', 'installed.json'),
     JSON.stringify({
       sku: 'pro',
       version: MOD_VERSION,
-      abi: 1,
+      abi: 3,
       sha256,
       alg: 'AES-256-GCM',
       content_key: contentKey,
