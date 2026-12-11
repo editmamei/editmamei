@@ -462,15 +462,15 @@ export function preferSystemCopy(
  * The engine's readiness check, handed to modules as `HostApi.renderHelperReady`.
  * ------------------------------------------------------------------------- */
 
-/**
- * A readiness check for the render helper: resolves to undefined when it can run, otherwise to
- * a message saying what is missing and how to fix it. Installs what it can first. Once ready it
- * stays ready for the life of the process; concurrent calls share one check.
- */
 /** The readiness answer when this build carries no render helper. */
 export const NO_HELPER =
   'This install of Editmamei has no render helper; update Editmamei to the newest version.';
 
+/**
+ * A readiness check for the render helper: resolves to undefined when it can run, otherwise to
+ * a message saying what is missing and how to fix it. Installs what it can first, once per
+ * process. Once ready it stays ready; concurrent calls share one check.
+ */
 export function makeRenderHelperReady(
   resolve: () => string | undefined,
   online: () => boolean,

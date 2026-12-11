@@ -124,6 +124,8 @@ jobs:
           fi
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -194,7 +196,7 @@ jobs:
           rm -f ./*.tgz
           TARBALL=$(npm pack --pack-destination . | tail -n 1)
           grep -v '\.tgz$' SHA256SUMS | grep -v '  dist/bin/editmamei-render-' > SHA256SUMS.new
-          sha256sum dist/bin/editmamei-render-* >> SHA256SUMS.new
+          sha256sum -t dist/bin/editmamei-render-* >> SHA256SUMS.new
           sha256sum "$TARBALL" >> SHA256SUMS.new
           mv SHA256SUMS.new SHA256SUMS
 
