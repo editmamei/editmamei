@@ -38,7 +38,7 @@ interface Reverse {
   verb: 'add_adjustment' | 'add_effect' | 'layer_style';
   type: string;
   settings?: (p: Args) => Args;
-  note?: string;
+  note?: (label: string) => string;
 }
 
 /** By the bridge's own type. */
@@ -91,17 +91,20 @@ const REVERSE: Record<string, Reverse> = {
   black_white: {
     verb: 'add_adjustment',
     type: 'black_and_white',
-    note: "GIMP's mono mixer holds three channel weights, so Photoshop's six can't be read back; a re-tune takes all six.",
+    note: (label) =>
+      `${label}'s mono mixer holds three channel weights, so Photoshop's six can't be read back; a re-tune takes all six.`,
   },
   brightness_contrast: {
     verb: 'add_adjustment',
     type: 'brightness_contrast',
-    note: "GIMP's own brightness/contrast, made by the old tool: add_adjustment makes it as a curve now, and can't re-tune this one.",
+    note: (label) =>
+      `${label}'s own brightness/contrast, made by the old tool: add_adjustment makes it as a curve now, and can't re-tune this one.`,
   },
   color_balance: {
     verb: 'add_adjustment',
     type: 'color_balance',
-    note: "GIMP's own color balance, made by the old tool: add_adjustment makes it as curves now, and can't re-tune this one.",
+    note: (label) =>
+      `${label}'s own color balance, made by the old tool: add_adjustment makes it as curves now, and can't re-tune this one.`,
   },
   gaussian_blur: {
     verb: 'add_effect',
@@ -249,7 +252,7 @@ const REVERSE: Record<string, Reverse> = {
 };
 
 /** One filter from gimp_filter list, as manage_filters and the verbs name it. */
-export function describeGimpFilter(f: Args): Args {
+export function describeGimpFilter(f: Args, label = 'GIMP'): Args {
   const params = (f.params ?? {}) as Args;
   const rev = f.source === 'editmamei' && typeof f.type === 'string' ? REVERSE[f.type] : undefined;
   const base: Args = {
@@ -291,7 +294,7 @@ export function describeGimpFilter(f: Args): Args {
     verb: rev.verb,
     type: rev.type,
     ...(settings ? { settings } : {}),
-    ...(rev.note ? { note: rev.note } : {}),
+    ...(rev.note ? { note: rev.note(label) } : {}),
   };
 }
 
@@ -368,7 +371,7 @@ function gimpText(node: Args, ppi: number): Args | undefined {
 }
 
 /** A GIMP layer and its filters in the verbs' terms; `ppi` sizes a text layer's type. */
-export function describeGimpLayer(node: Args, filters: Args[], ppi = 72): Args {
+export function describeGimpLayer(node: Args, filters: Args[], ppi = 72, label = 'GIMP'): Args {
   const text = gimpText(node, ppi);
   return {
     layer: node.name,
@@ -378,7 +381,9 @@ export function describeGimpLayer(node: Args, filters: Args[], ppi = 72): Args {
     opacity: typeof node.opacity === 'number' ? round(node.opacity, 1) : node.opacity,
     blend_mode: gimpBlendName(node.mode),
     ...(typeof node.blend_space === 'string' ? { blend_space: node.blend_space } : {}),
-    filters: filters.filter((f) => f.layer_id === node.layer_id).map(describeGimpFilter),
+    filters: filters
+      .filter((f) => f.layer_id === node.layer_id)
+      .map((f) => describeGimpFilter(f, label)),
     ...(text ? { text } : {}),
   };
 }

@@ -4,7 +4,7 @@
  * adjustments, so a selection confines effects and fills here the way Photoshop's does.
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
-import { must, pick, refuseFields, sc, withFields } from '../../adapters/util.js';
+import { editorLabelFor, must, pick, refuseFields, sc, withFields } from '../../adapters/util.js';
 import {
   freshSelectionChannel,
   gimpSelection,
@@ -36,7 +36,7 @@ const bind = (tool: string, run: Binding['run'], extra: Partial<Binding> = {}): 
 });
 
 function image(ctx: BindContext): number {
-  if (!ctx.doc) throw new VerbError('No GIMP document.', 'no_document');
+  if (!ctx.doc) throw new VerbError(`No ${editorLabelFor(ctx, 'GIMP')} document.`, 'no_document');
   return Number(ctx.doc.id);
 }
 
@@ -65,10 +65,17 @@ const layerOf = (r: { structuredContent?: unknown }): Args => {
 /** The GIMP field for each effect field, scaled to GIMP's range. */
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-function inRange(a: Args, field: string, lo: number, hi: number, what: string): void {
+function inRange(
+  a: Args,
+  field: string,
+  lo: number,
+  hi: number,
+  what: string,
+  label: string
+): void {
   const v = a[field];
   if (v !== undefined && !(Number(v) >= lo && Number(v) <= hi)) {
-    throw new VerbError(`GIMP takes ${field} from ${lo} to ${hi} for ${what}.`, 'bad_input', {
+    throw new VerbError(`${label} takes ${field} from ${lo} to ${hi} for ${what}.`, 'bad_input', {
       editor: E,
       fields: [field],
     });
@@ -84,23 +91,23 @@ const opt = (a: Args, from: string, to: string, f: (v: unknown) => unknown = (v)
  * sends only the fields the call gives: the bridge keeps the rest at the filter's own values, so a
  * default filled in here would overwrite them.
  */
-export function gimpEffectArgs(a: Args): { tool: string; args: Args } {
-  const r = gimpEffectBody(a);
+export function gimpEffectArgs(a: Args, label = 'GIMP'): { tool: string; args: Args } {
+  const r = gimpEffectBody(a, label);
   return a.name === undefined ? r : { ...r, args: { ...r.args, name: a.name } };
 }
 
 /** Fields of the effect's own that GIMP has no control for. */
-function refuseUnavailable(a: Args, type: string, fields: string[]): void {
+function refuseUnavailable(a: Args, type: string, fields: string[], label: string): void {
   const no = fields.filter((k) => a[k] !== undefined);
   if (no.length) {
     throw unsupported(
-      `GIMP's ${type} has no ${no.join(' or ')}: it isn't available through Editmamei yet.`,
+      `${label}'s ${type} has no ${no.join(' or ')}: it isn't available through Editmamei yet.`,
       no
     );
   }
 }
 
-function gimpEffectBody(a: Args): { tool: string; args: Args } {
+function gimpEffectBody(a: Args, label: string): { tool: string; args: Args } {
   const adj = (args: Args) => ({ tool: 'gimp_add_adjustment', args });
   const eff = (args: Args) => ({ tool: 'gimp_add_effect', args });
   const editing = a.edit !== undefined;
@@ -127,7 +134,7 @@ function gimpEffectBody(a: Args): { tool: string; args: Args } {
         ].some((k) => a[k] !== undefined)
       ) {
         throw unsupported(
-          "GIMP's noise_reduction takes strength only.",
+          `${label}'s noise_reduction takes strength only.`,
           [
             'preserve_details',
             'color_noise',
@@ -149,7 +156,7 @@ function gimpEffectBody(a: Args): { tool: string; args: Args } {
       );
       if (no.length) {
         throw unsupported(
-          `GIMP's shadows_highlights has no ${no.join(' or ')}: it isn't available through Editmamei yet.`,
+          `${label}'s shadows_highlights has no ${no.join(' or ')}: it isn't available through Editmamei yet.`,
           no
         );
       }
@@ -158,7 +165,7 @@ function gimpEffectBody(a: Args): { tool: string; args: Args } {
         const given = fields.filter((k) => a[k] !== undefined);
         if (given.length === 2 && a[given[0]] !== a[given[1]]) {
           throw unsupported(
-            `GIMP has one ${what} for shadows and highlights: give both the same.`,
+            `${label} has one ${what} for shadows and highlights: give both the same.`,
             given
           );
         }
@@ -185,19 +192,24 @@ function gimpEffectBody(a: Args): { tool: string; args: Args } {
         ...opt(a, 'angle_degrees', 'angle', (d) => clockwise(Number(d))),
       });
     case 'lens_blur':
-      refuseUnavailable(a, 'lens_blur', [
-        'iris_shape',
-        'iris_curvature',
-        'iris_rotation_degrees',
-        'specular_threshold',
-        'amount',
-        'distribution',
-        'monochrome',
-        'depth_source',
-        'focal_distance',
-        'invert_depth',
-      ]);
-      inRange(a, 'radius_px', 0, 150, 'lens_blur');
+      refuseUnavailable(
+        a,
+        'lens_blur',
+        [
+          'iris_shape',
+          'iris_curvature',
+          'iris_rotation_degrees',
+          'specular_threshold',
+          'amount',
+          'distribution',
+          'monochrome',
+          'depth_source',
+          'focal_distance',
+          'invert_depth',
+        ],
+        label
+      );
+      inRange(a, 'radius_px', 0, 150, 'lens_blur', label);
       return eff({
         type: 'lens_blur',
         ...opt(a, 'radius_px', 'radius'),
@@ -206,7 +218,7 @@ function gimpEffectBody(a: Args): { tool: string; args: Args } {
     case 'add_noise':
       if (a.distribution !== undefined || a.monochrome !== undefined) {
         throw unsupported(
-          "GIMP's add_noise takes amount, alpha_noise and seed only.",
+          `${label}'s add_noise takes amount, alpha_noise and seed only.`,
           ['distribution', 'monochrome'].filter((k) => a[k] !== undefined)
         );
       }
@@ -217,7 +229,7 @@ function gimpEffectBody(a: Args): { tool: string; args: Args } {
         ...opt(a, 'seed', 'seed'),
       });
     case 'surface_blur':
-      inRange(a, 'radius_px', 1, 6, 'surface_blur');
+      inRange(a, 'radius_px', 1, 6, 'surface_blur', label);
       return eff({
         type: 'surface_blur',
         ...(a.radius_px !== undefined ? { radius: a.radius_px } : {}),
@@ -236,7 +248,9 @@ function gimpEffectBody(a: Args): { tool: string; args: Args } {
       });
     }
   }
-  throw new VerbError(`GIMP can't add ${String(a.type)} here.`, 'unsupported_op', { editor: E });
+  throw new VerbError(`${label} can't add ${String(a.type)} here.`, 'unsupported_op', {
+    editor: E,
+  });
 }
 
 export const GIMP_EFFECTS = [
@@ -273,22 +287,23 @@ const stripUndefined = (a: Args) =>
 
 const effect = (tool: string): Binding =>
   bind(tool, async (a, ctx) => {
+    const label = editorLabelFor(ctx, 'GIMP');
     if (a.smart === false) {
       throw unsupported(
-        'GIMP effects are always live filters; bake op=in_place turns them into pixels.',
+        `${label} effects are always live filters; bake op=in_place turns them into pixels.`,
         ['smart']
       );
     }
     if (a.opacity !== undefined) {
-      throw unsupported("GIMP's effects have no opacity of their own.", ['opacity']);
+      throw unsupported(`${label}'s effects have no opacity of their own.`, ['opacity']);
     }
     if (a.on_copy === true) {
       throw unsupported(
-        "GIMP's effects are live filters on the layer; layer op=duplicate first to keep the original.",
+        `${label}'s effects are live filters on the layer; layer op=duplicate first to keep the original.`,
         ['on_copy']
       );
     }
-    const { tool: t, args } = gimpEffectArgs(await vignetteNow(a, ctx));
+    const { tool: t, args } = gimpEffectArgs(await vignetteNow(a, ctx), label);
     const r =
       a.edit !== undefined
         ? await editEffect(t, args, a, ctx)
@@ -303,10 +318,11 @@ const effect = (tool: string): Binding =>
  * given must be the one the filter is on.
  */
 async function editEffect(tool: string, args: Args, a: Args, ctx: BindContext) {
+  const label = editorLabelFor(ctx, 'GIMP');
   const id = Number(a.edit);
   if (!Number.isInteger(id) || id < 1) {
     throw new VerbError(
-      "In GIMP, edit is the filter's filter_id, as manage_filters list gives it.",
+      `In ${label}, edit is the filter's filter_id, as manage_filters list gives it.`,
       'bad_input'
     );
   }
@@ -344,7 +360,10 @@ const manageOps: Record<string, Binding> = {
       )
       .map((f) => ({
         layer: f.layer,
-        ...describeGimpFilter({ ...f, filter_id: f.filter_id ?? f.id }),
+        ...describeGimpFilter(
+          { ...f, filter_id: f.filter_id ?? f.id },
+          editorLabelFor(ctx, 'GIMP')
+        ),
         ...(f.mask ? { mask: f.mask } : {}),
       }));
     if (a.filter_id !== undefined && !filters.length) {
@@ -357,7 +376,7 @@ const manageOps: Record<string, Binding> = {
     return withFields(r, { filters, count: filters.length });
   }),
   show: bind('gimp_filter', async (a, ctx) => {
-    refuseFields(E, 'manage_filters show', a, ['op', 'filter_id']);
+    refuseFields([E, editorLabelFor(ctx, 'GIMP')], 'manage_filters show', a, ['op', 'filter_id']);
     return ctx.invoke('gimp_filter', {
       image: image(ctx),
       op: 'set_visibility',
@@ -366,7 +385,7 @@ const manageOps: Record<string, Binding> = {
     });
   }),
   hide: bind('gimp_filter', async (a, ctx) => {
-    refuseFields(E, 'manage_filters hide', a, ['op', 'filter_id']);
+    refuseFields([E, editorLabelFor(ctx, 'GIMP')], 'manage_filters hide', a, ['op', 'filter_id']);
     return ctx.invoke('gimp_filter', {
       image: image(ctx),
       op: 'set_visibility',
@@ -375,7 +394,11 @@ const manageOps: Record<string, Binding> = {
     });
   }),
   remove: bind('gimp_filter', async (a, ctx) => {
-    refuseFields(E, 'manage_filters remove', a, ['op', 'filter_id', 'filter_ids']);
+    refuseFields([E, editorLabelFor(ctx, 'GIMP')], 'manage_filters remove', a, [
+      'op',
+      'filter_id',
+      'filter_ids',
+    ]);
     if ((a.filter_id === undefined) === (a.filter_ids === undefined)) {
       throw new VerbError('Give filter_id or filter_ids, one of them.', 'bad_input', {
         fields: ['filter_id', 'filter_ids'],
@@ -391,15 +414,18 @@ const manageOps: Record<string, Binding> = {
 
 // ── fill ────────────────────────────────────────────────────────────────────
 
-function gimpBlend(mode: unknown): string {
+function gimpBlend(mode: unknown, ctx: BindContext): string {
   const m = GIMP_BLEND[String(mode)];
-  if (!m) throw unsupported(`GIMP has no ${String(mode)} blend mode here.`, ['blend_mode']);
+  if (!m)
+    throw unsupported(`${editorLabelFor(ctx, 'GIMP')} has no ${String(mode)} blend mode here.`, [
+      'blend_mode',
+    ]);
   return m;
 }
 
-const fillLayerFields = (a: Args): Args => ({
+const fillLayerFields = (a: Args, ctx: BindContext): Args => ({
   ...pick(a, 'name', 'opacity'),
-  ...(a.blend_mode !== undefined ? { mode: gimpBlend(a.blend_mode) } : {}),
+  ...(a.blend_mode !== undefined ? { mode: gimpBlend(a.blend_mode, ctx) } : {}),
 });
 
 const gimpStops = (stops: Stop[], reverse: boolean) => {
@@ -436,16 +462,17 @@ export function linearEnds(
 }
 
 async function gradientArgs(a: Args, ctx: BindContext): Promise<Args> {
+  const label = editorLabelFor(ctx, 'GIMP');
   const lacking = ['dither', 'opacity_stops'].filter((k) => a[k] !== undefined);
   if (lacking.length) {
-    throw unsupported(`GIMP's gradient has no ${lacking.join(', ')}.`, lacking);
+    throw unsupported(`${label}'s gradient has no ${lacking.join(', ')}.`, lacking);
   }
   const given = checkStops(a.stops);
   // Reversed, the ramp mirrors: the last stop comes first, at the opposite end.
   const stops = a.reverse === true ? given.map((s) => ({ ...s, at: 100 - s.at })).reverse() : given;
   const style = String(a.style ?? 'linear');
   if (style !== 'radial' && style !== 'linear') {
-    throw unsupported(`GIMP draws linear and radial gradients, not ${style}.`, ['style']);
+    throw unsupported(`${label} draws linear and radial gradients, not ${style}.`, ['style']);
   }
   const radial = style === 'radial';
   // Absolute geometry, in image pixels, replaces the percent-based placement.
@@ -494,7 +521,7 @@ async function gradientArgs(a: Args, ctx: BindContext): Promise<Args> {
         };
   }
   if (radial && a.angle_degrees !== undefined) {
-    throw unsupported('A radial gradient in GIMP has no angle_degrees.', ['angle_degrees']);
+    throw unsupported(`A radial gradient in ${label} has no angle_degrees.`, ['angle_degrees']);
   }
   const angle = Number(a.angle_degrees ?? 90);
   const moved = a.scale_percent !== undefined || a.offset_percent !== undefined;
@@ -607,7 +634,7 @@ const fillOps: Record<string, Binding> = {
   color_layer: bind(
     'gimp_fill',
     async (a, ctx) => {
-      const set = fillLayerFields(a);
+      const set = fillLayerFields(a, ctx);
       const group = await groupId(ctx, a.group);
       const m = await fillMask(a, ctx);
       let r;
@@ -625,7 +652,7 @@ const fillOps: Record<string, Binding> = {
   gradient_layer: bind(
     'gimp_fill',
     async (a, ctx) => {
-      const set = fillLayerFields(a);
+      const set = fillLayerFields(a, ctx);
       const g = await gradientArgs(a, ctx);
       const group = await groupId(ctx, a.group);
       const m = await fillMask(a, ctx);

@@ -18,15 +18,17 @@ export function withFields(result: ToolResult, fields: Record<string, unknown>):
 
 /** Throw if the call sets a field this editor can't honour. Silent drops make wrong edits. */
 export function refuseFields(
-  editor: EditorId,
+  /** The editor, or the editor and the name this call's text gives it (editorLabelFor). */
+  who: EditorId | readonly [EditorId, string],
   verb: string,
   args: Record<string, unknown>,
   allowed: readonly string[]
 ): void {
+  const [editor, label] = typeof who === 'string' ? [who, labelOf(who)] : who;
   const extra = Object.keys(args).filter((k) => args[k] !== undefined && !allowed.includes(k));
   if (extra.length) {
     throw new VerbError(
-      `${labelOf(editor)} can't honour ${extra.join(', ')} on ${verb}. Leave ${extra.length === 1 ? 'it' : 'them'} out, or use another editor.`,
+      `${label} can't honour ${extra.join(', ')} on ${verb}. Leave ${extra.length === 1 ? 'it' : 'them'} out, or use another editor.`,
       'unsupported_field',
       { editor, fields: extra }
     );

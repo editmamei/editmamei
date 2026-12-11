@@ -317,3 +317,39 @@ describe('the last-used document, per conversation', () => {
     expect(e.recentDocument).toEqual({ editor: 'cloud', id: String(MAX_REMEMBERED_SESSIONS) });
   });
 });
+
+describe('refusals through a host editor derived from GIMP', () => {
+  const refused = async (verb: string, args: Record<string, unknown>) => {
+    const { registered, calls } = host([CLOUD]);
+    const r = await registered.get(verb)!.handler({ document: 'cloud:7', ...args });
+    expect(r.isError).toBe(true);
+    expect(calls).toEqual([]);
+    return text(r);
+  };
+
+  it('names the host editor when a selection mode is refused', async () => {
+    const message = await refused('select', {
+      mode: 'magic_wand',
+      point: [10, 10],
+      contiguous: false,
+    });
+    expect(message).toContain("Editmamei Cloud's magic wand takes connected pixels only");
+    expect(message).not.toContain('GIMP');
+  });
+
+  it('names the host editor when an adjustment field is refused', async () => {
+    const message = await refused('add_adjustment', { type: 'exposure', exposure: 1, gamma: 1.2 });
+    expect(message).toContain('Editmamei Cloud has no gamma for exposure');
+    expect(message).not.toContain('GIMP');
+  });
+
+  it('names the host editor when a blend mode is refused', async () => {
+    const message = await refused('layer', {
+      op: 'set',
+      layer: 'Layer 1',
+      blend_mode: 'dissolve',
+    });
+    expect(message).toContain('Editmamei Cloud has no dissolve blend mode here');
+    expect(message).not.toContain('GIMP');
+  });
+});

@@ -5,7 +5,15 @@
  * longer line up); those refusals come back as GIMP words them.
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
-import { docIdFor, must, pick, refuseFields, sc, withFields } from '../../adapters/util.js';
+import {
+  docIdFor,
+  editorLabelFor,
+  must,
+  pick,
+  refuseFields,
+  sc,
+  withFields,
+} from '../../adapters/util.js';
 import {
   aspectFrame,
   checkConvert,
@@ -27,7 +35,7 @@ const bind = (tool: string, run: Binding['run'], extra: Partial<Binding> = {}): 
 });
 
 function image(ctx: BindContext): number {
-  if (!ctx.doc) throw new VerbError('No GIMP document.', 'no_document');
+  if (!ctx.doc) throw new VerbError(`No ${editorLabelFor(ctx, 'GIMP')} document.`, 'no_document');
   return Number(ctx.doc.id);
 }
 
@@ -41,21 +49,25 @@ const NEW_FILL: Record<string, string> = {
 const newCanvas = bind('gimp_create_document', async (a, ctx) => {
   if (a.name !== undefined) {
     throw new VerbError(
-      'GIMP names a new image only when it is saved: leave out name, and give the file name to export_photo.',
+      `${editorLabelFor(ctx, 'GIMP')} names a new image only when it is saved: leave out name, and give the file name to export_photo.`,
       'unsupported_field',
       { editor: E, fields: ['name'] }
     );
   }
   if (a.color_mode !== undefined && !['rgb', 'grayscale'].includes(String(a.color_mode))) {
-    throw new VerbError('GIMP makes rgb or grayscale images only.', 'unsupported_field', {
-      editor: E,
-      fields: ['color_mode'],
-    });
+    throw new VerbError(
+      `${editorLabelFor(ctx, 'GIMP')} makes rgb or grayscale images only.`,
+      'unsupported_field',
+      {
+        editor: E,
+        fields: ['color_mode'],
+      }
+    );
   }
   const fill = NEW_FILL[String(a.fill ?? '#ffffff').toLowerCase()];
   if (!fill) {
     throw new VerbError(
-      'GIMP starts a new image white ("#ffffff"), black ("#000000") or transparent only.',
+      `${editorLabelFor(ctx, 'GIMP')} starts a new image white ("#ffffff"), black ("#000000") or transparent only.`,
       'unsupported_field',
       { editor: E, fields: ['fill'] }
     );
@@ -104,7 +116,11 @@ const crop = bind(
 const resize = bind(
   'gimp_resize_image',
   (a, ctx) => {
-    refuseFields(E, 'resize', a, ['long_edge_px', 'width', 'height']);
+    refuseFields([E, editorLabelFor(ctx, 'GIMP')], 'resize', a, [
+      'long_edge_px',
+      'width',
+      'height',
+    ]);
     checkResize(a);
     return ctx.invoke('gimp_resize_image', {
       image: image(ctx),
@@ -166,16 +182,20 @@ const convertMode = bind(
     checkConvert(a);
     if (a.bit_depth !== undefined) {
       throw new VerbError(
-        'GIMP can’t change bits per channel here. Open the photo with open_photo bit_depth 16 instead.',
+        `${editorLabelFor(ctx, 'GIMP')} can’t change bits per channel here. Open the photo with open_photo bit_depth 16 instead.`,
         'unsupported_field',
         { editor: E, fields: ['bit_depth'] }
       );
     }
     if (!['rgb', 'grayscale'].includes(String(a.color_mode))) {
-      throw new VerbError('GIMP converts between rgb and grayscale only.', 'unsupported_field', {
-        editor: E,
-        fields: ['color_mode'],
-      });
+      throw new VerbError(
+        `${editorLabelFor(ctx, 'GIMP')} converts between rgb and grayscale only.`,
+        'unsupported_field',
+        {
+          editor: E,
+          fields: ['color_mode'],
+        }
+      );
     }
     const r = await ctx.invoke('gimp_convert_image_mode', {
       image: image(ctx),
