@@ -253,6 +253,13 @@ export interface HostApi {
    * (does not raise `KERNEL_ABI`): a module checks for the method before calling it.
    */
   renderHelper?(): string | undefined;
+
+  /**
+   * Whether the render helper can run here: undefined when it can, otherwise a message saying what
+   * the system is missing and how to fix it. Installs what the engine can first (the WebView2
+   * runtime on Windows). Additive-optional like `renderHelper?`; call it before the first render.
+   */
+  renderHelperReady?(): Promise<string | undefined>;
 }
 
 /** A module's self-description. */

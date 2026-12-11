@@ -7,6 +7,7 @@ import { arch, platform } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { coreBinaryName, ensureExecutable } from './core-binary.js';
+import { preferSystemCopy } from './render-deps.js';
 
 /** The file operations `resolveRenderHelper` needs; tests inject their own. */
 export interface RenderHelperFs {
@@ -50,7 +51,8 @@ export function resolveRenderHelper(
   const bundled = join(binDir, renderHelperName());
   if (fs.isFile(bundled)) {
     fs.ensureExecutable(bundled);
-    return bundled;
+    // On Linux, the root-owned copy the AppArmor commands make, while it matches this version.
+    return platform() === 'linux' ? preferSystemCopy(bundled) : bundled;
   }
   return undefined;
 }

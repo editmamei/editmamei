@@ -13,6 +13,7 @@
 
 import { readLicense, type LicenseStoreOptions } from '../license/store.js';
 import { provisionModules, type ProvisionOptions } from '../delivery/provision.js';
+import { renderDepsStep, type RenderDepsRunner } from './render-deps-step.js';
 
 export interface RepairOptions extends LicenseStoreOptions {
   stdout?: (s: string) => void;
@@ -21,6 +22,8 @@ export interface RepairOptions extends LicenseStoreOptions {
   now?: () => number;
   /** Override the delivery config/fetch (tests / localhost wrangler dev). */
   delivery?: Pick<ProvisionOptions, 'config' | 'fetchImpl' | 'signingKeys' | 'sleep'>;
+  /** The render helper's system check (tests). */
+  renderDeps?: RenderDepsRunner;
 }
 
 export async function runRepair(opts: RepairOptions = {}): Promise<void> {
@@ -73,6 +76,7 @@ export async function runRepair(opts: RepairOptions = {}): Promise<void> {
   for (const e of failures) {
     err(`  Error: could not provision the ${e.sku} module: ${e.message}\n`);
   }
+  await renderDepsStep(out, err, opts.renderDeps);
 
   // A support script needs a real signal: genuine provisioning errors → non-zero
   // exit. The router maps a thrown subcommand to exit 1 (like the no-license path

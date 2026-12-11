@@ -26,7 +26,7 @@ import {
   computeResultBytes,
   NO_ERROR_TEXT_CLASS,
 } from '../utils/session-log.js';
-import { loadSettings, applyDesktopToggles, type Settings } from './settings.js';
+import { loadSettings, applyDesktopToggles, readOffline, type Settings } from './settings.js';
 import { takeDesktopOffer } from '../desktop/offer.js';
 import { itemsFromResult, verbCallFacts } from '../telemetry/activity.js';
 import { clientSupportsForm, runConsentPrompt } from './consent.js';
@@ -59,6 +59,7 @@ import { ceModule } from '../modules/ce/index.js';
 import { hostDetectionRuntime } from '../detection/runtime.js';
 import { ModuleLifecycle, classifyModuleOutcome } from '../kernel/module-lifecycle.js';
 import { resolveRenderHelper } from '../platform/render-helper.js';
+import { makeRenderHelperReady } from '../platform/render-deps.js';
 import { unsupportedHostReason } from '../platform/host-platform.js';
 import { gimpModule } from '../modules/gimp/index.js';
 import { createPhotoCraftModule } from '../modules/photocraft/index.js';
@@ -909,6 +910,10 @@ export class EditmameiServer {
       acceptTool,
       panels: this.panels,
       renderHelper: () => resolveRenderHelper(),
+      renderHelperReady: makeRenderHelperReady(
+        () => resolveRenderHelper(),
+        () => !readOffline()
+      ),
       // A module that declares its own go-core snippets (the Pro module) is
       // built by its OWN binary; the kernel composes that with the host binary
       // for the community snippets its handlers also build. The Pro binary

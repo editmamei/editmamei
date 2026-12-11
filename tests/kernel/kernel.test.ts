@@ -465,13 +465,17 @@ describe('Kernel panels', () => {
 });
 
 describe('Kernel renderHelper', () => {
-  const load = (renderHelper?: () => string | undefined): HostApi | undefined => {
+  const load = (
+    renderHelper?: () => string | undefined,
+    renderHelperReady?: () => Promise<string | undefined>
+  ): HostApi | undefined => {
     const kernel = new Kernel({
       registry: new ToolRegistry(),
       connection: makeConnection().asConnection(),
       snippet: makeSnippetClient(),
       detection: makeFakeDetection(),
       renderHelper,
+      renderHelperReady,
       sessionId: 'test-session',
       logger: new Logger('test-kernel'),
     });
@@ -493,6 +497,12 @@ describe('Kernel renderHelper', () => {
 
   it('leaves renderHelper off when the host has none', () => {
     expect(load()?.renderHelper).toBeUndefined();
+  });
+
+  it('hands modules the readiness check when the host has one, and leaves it off otherwise', async () => {
+    const ready = () => Promise.resolve('needs WebView2');
+    expect(await load(undefined, ready)?.renderHelperReady?.()).toBe('needs WebView2');
+    expect(load()?.renderHelperReady).toBeUndefined();
   });
 });
 
