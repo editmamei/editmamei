@@ -4,7 +4,8 @@ import { relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DESCRIBED_ARGS } from '../src/lib/chat/describe';
 import { chatTools, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS, PATH_ARGS, READ_ARGS, READ_BY_NAME, WRITE_ARGS, WRITE_BY_NAME } from '../src/lib/chat/tools';
-import { buildCatalog, CORE_VERBS, verbFamilies } from '../src/lib/chat/families';
+import { buildCatalog, CORE_VERBS, EDITING_PARTS, VERB_FAMILY_INFO, verbFamilies } from '../src/lib/chat/families';
+import { VERB_FAMILIES as VERB_FAMILY_LIST } from '../../src/verbs/verb-names';
 import { HIDDEN_FOR_APP_PLANNING } from '../src/lib/chat/preplan';
 import { FACET_TITLES, SAVE_KEYS, WORD_TITLES } from '../src/lib/mindsets';
 import { TOOL_GROUPS } from '../../src/core/tool-groups';
@@ -89,8 +90,19 @@ describe('tool families', () => {
       .filter((n) => !catalog.core.has(n) && !catalog.familyOf.has(n));
     expect(missing).toEqual([]);
     expect(catalog.families.map((f) => f.id)).toEqual(expect.arrayContaining(['photos', 'adjustments', 'selections', 'design', 'mindsets']));
-    // A new Editing verb loads with "More editing" until EDITING_PARTS gives it a part.
-    expect(catalog.families.find((f) => f.id === 'editing')?.tools ?? [], 'give these a part in EDITING_PARTS (families.ts)').toEqual([]);
+  });
+
+  it('gives every Editing verb a part, host-only verbs included, so none loads under "More editing"', () => {
+    const parted = new Set(EDITING_PARTS.flatMap((p) => p.verbs));
+    const editing = VERB_FAMILY_LIST.filter(([, f]) => f === 'editing').map(([n]) => n);
+    expect(editing.filter((n) => !parted.has(n)), 'give these a part in EDITING_PARTS (families.ts)').toEqual([]);
+    for (const n of parted) expect(editing, `${n} is not an Editing verb`).toContain(n);
+  });
+
+  it("lists the engine's families with the engine's titles and purposes, in its order", () => {
+    expect(VERB_FAMILY_INFO.map(({ id, title, purpose }) => ({ id, title, purpose }))).toEqual(
+      Object.values(FAMILIES).map(({ id, title, purpose }) => ({ id, title, purpose }))
+    );
   });
 
   it.skipIf(!hasPro)('the Pro-only names the app relies on are in the Pro tier table', () => {

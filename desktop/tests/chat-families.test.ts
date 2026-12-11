@@ -31,7 +31,7 @@ describe('the family catalog', () => {
     for (const n of gimp ? CORE_GIMP : CORE_PS) expect(catalog.core.has(n), n).toBe(true);
   });
 
-  it('files the tools the baseline missed where a request would look for them', () => {
+  it('files each tool where a request would look for it', () => {
     const catalog = buildCatalog(engineTools(false), { gimp: false });
     expect(catalog.familyOf.get('ps_replace_sky')?.id).toBe('select');
     expect(catalog.familyOf.get('ps_filter')?.id).toBe('filter');

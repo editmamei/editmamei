@@ -149,6 +149,15 @@ describe('the verb surface', () => {
     expect(text).not.toContain('run_steps');
   });
 
+  it('never offers a verb of a family the chat leaves out, even one CHAT_DENIED does not name', () => {
+    const tools = [...VERBS, verb('new_runner', 'automation'), verb('upload', 'hosting')];
+    const catalog = buildCatalog(toolSpecsForView(tools, toolView('hosted', false, false)), { verbFamilies: verbFamilies(tools) });
+    for (const n of ['new_runner', 'upload']) {
+      expect(catalog.specs.map((s) => s.name), n).not.toContain(n);
+      expect(catalog.familyOf.has(n), n).toBe(false);
+    }
+  });
+
   it('files an Editing verb with no part under More editing, so it is never lost', () => {
     const catalog = catalogOf([...VERBS, verb('new_editing_verb', 'editing')]);
     expect(catalog.familyOf.get('new_editing_verb')?.label).toBe('More editing');

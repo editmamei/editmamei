@@ -1,6 +1,6 @@
 // The chat on the engine's verb surface (Engine 2): one tool per capability, the same in every editor, grouped into
-// families. The engine routes a call to an editor itself, so the chat names neither editor's tools. An engine without
-// verbs keeps the per-editor lists in tools.ts.
+// families. The engine routes a call to an editor itself, so the chat names neither editor's tools; families.ts sorts the
+// verbs into what the chat loads.
 import type { ToolInfo } from '../engine.svelte';
 
 /** The tools that plan and review an edit with a mindset; the planner of Editmamei AI hides these (preplan.ts). */

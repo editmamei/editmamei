@@ -5,7 +5,6 @@
 // What is loaded is read from the conversation itself: each load is kept on its tool message (`loaded`). So a saved chat
 // reopens with the same tools, and the request a provider caches does not change shape between rounds.
 import { TOOL_GROUPS, type ToolGroup } from '../../../../src/core/tool-groups';
-import { FAMILIES as VERB_FAMILIES } from '../../../../src/verbs/catalog';
 import type { ToolInfo } from '../engine.svelte';
 import type { Outcome } from './results';
 import type { ChatMsg, ToolSpec } from './types';
@@ -99,6 +98,37 @@ export const CORE_GIMP = ['gimp_ping', 'gimp_overview', 'gimp_inspect', 'gimp_ge
  * engine's own families sort every other verb.
  */
 export const CORE_VERBS = ['open_photo', 'close_photo', 'inspect', 'preview', 'history', 'list_folder'];
+/**
+ * The engine's families as the chat lists them, in the engine's order: its titles and purposes, kept here as plain data
+ * because the engine's catalog brings Node's modules into the webview (the engine-drift test holds them equal). Editing
+ * is loaded in parts (EDITING_PARTS); automation and hosting are never offered.
+ */
+export const VERB_FAMILY_INFO: readonly { id: string; title: string; purpose: string }[] = [
+  { id: 'help', title: 'Help', purpose: 'Status, how to call a tool, and reporting a problem: what the server needs to work.' },
+  {
+    id: 'photos',
+    title: 'Photos',
+    purpose:
+      'Open, view, size and save a photo: open, close, export, folders, undo and checkpoints; new canvas, crop, resize, canvas size, rotate or flip, color mode; inspect, preview, histograms, before/after, mark a spot.'
+  },
+  {
+    id: 'editing',
+    title: 'Editing',
+    purpose:
+      'Change what is in the photo: selections, layers and masks, adjustments and raw development, filters and effects, retouching and objects, relighting and sky replacement.'
+  },
+  { id: 'design', title: 'Design', purpose: 'Text, shapes, paths, guides, brush strokes and fills; graphics and social formats built from photos.' },
+  { id: 'video', title: 'Video and sound', purpose: 'Videos and soundtracks made from photos.' },
+  {
+    id: 'mindsets',
+    title: 'Mindsets and looks',
+    purpose: 'Plan and review an edit the way a chosen kind of editor would; edit a set of photos alike; saved looks.'
+  },
+  { id: 'automation', title: 'Automation', purpose: 'Run several steps in one call, run a recipe over many files, play recorded actions.' },
+  { id: 'hosting', title: 'Hosting', purpose: 'Uploads, your photos, sharing and background jobs, where a host offers them.' }
+];
+const VERB_FAMILY_BY_ID = new Map(VERB_FAMILY_INFO.map((f) => [f.id, f]));
+
 /** The engine's families the chat never offers: its runners (CHAT_DENIED), and hosting, which only Connect serves. */
 const NOT_IN_CHAT = new Set(['automation', 'hosting']);
 
@@ -141,8 +171,8 @@ export const EDITING_PARTS: readonly (Omit<CatalogFamily, 'tools'> & { verbs: re
   {
     id: 'retouch',
     label: 'Retouch and objects',
-    purpose: 'Remove, heal or move things, and find the objects in a photo and read its scene with real coordinates.',
-    verbs: ['retouch', 'find_objects', 'read_scene']
+    purpose: 'Remove, heal, recolor or move things, and find the objects in a photo and read its scene with real coordinates.',
+    verbs: ['retouch', 'remove_object', 'recolor', 'find_objects', 'read_scene']
   }
 ];
 const EDITING_REST = { id: 'editing', label: 'More editing', purpose: 'Other editing tools.' };
@@ -250,7 +280,7 @@ export interface CatalogOptions {
 /** The engine's family for a verb, as the chat files it; null for a family the chat never offers. */
 function verbFamily(id: string): Omit<CatalogFamily, 'tools'> | null {
   if (NOT_IN_CHAT.has(id)) return null;
-  const info = (VERB_FAMILIES as Record<string, { title: string; purpose: string } | undefined>)[id];
+  const info = VERB_FAMILY_BY_ID.get(id);
   return { id, label: info?.title ?? id, purpose: info?.purpose ?? '' };
 }
 
@@ -265,7 +295,7 @@ export function buildCatalog(specs: readonly ToolSpec[], opts: CatalogOptions = 
   const isCore = (name: string) => coreNames.has(name) || verbs?.get(name) === 'help';
   const core = specs.filter((s) => isCore(s.name));
   const order: Omit<CatalogFamily, 'tools'>[] = verbs
-    ? Object.keys(VERB_FAMILIES).flatMap((id) =>
+    ? VERB_FAMILY_INFO.map((f) => f.id).flatMap((id) =>
         id === 'editing' ? [...EDITING_PARTS.map(({ id, label, purpose }) => ({ id, label, purpose })), EDITING_REST] : (verbFamily(id) ?? [])
       )
     : FAMILIES.map((f) => ({ id: f.id, label: f.label, purpose: f.purpose }));
@@ -384,5 +414,5 @@ export function unknownToolText(name: string, catalog: ToolCatalog): string {
 /** A family's label by id, for the chat's tool card; undefined for an id the app does not know. */
 export const familyLabel = (id: string): string | undefined =>
   EDITING_PARTS.find((p) => p.id === id)?.label ??
-  (VERB_FAMILIES as Record<string, { title: string } | undefined>)[id]?.title ??
+  (id === EDITING_REST.id ? EDITING_REST.label : VERB_FAMILY_BY_ID.get(id)?.title) ??
   FAMILY_BY_ID.get(id as FamilyId)?.label;
