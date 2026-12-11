@@ -105,12 +105,10 @@ pub(crate) fn find_launcher(app: &AppHandle) -> Result<PathBuf, String> {
 /// the engine look for a newer Pro module at once), and the bundled render helper when it is there. The AI apps'
 /// configurations run the engine through the `editmamei-engine` launcher, which sets the same variables.
 pub(crate) fn engine_env(helper: Option<&Path>) -> Vec<(&'static str, OsString)> {
-    let mut env = vec![
-        (
-            "EDITMAMEI_DESKTOP_VERSION",
-            OsString::from(env!("CARGO_PKG_VERSION")),
-        ),
-    ];
+    let mut env = vec![(
+        "EDITMAMEI_DESKTOP_VERSION",
+        OsString::from(env!("CARGO_PKG_VERSION")),
+    )];
     if let Some(h) = helper {
         env.push(("EDITMAMEI_RENDER_HELPER", h.as_os_str().to_owned()));
     }
@@ -315,12 +313,10 @@ mod tests {
         let env = engine_env(None);
         assert_eq!(
             env,
-            vec![
-                (
-                    "EDITMAMEI_DESKTOP_VERSION",
-                    OsString::from(env!("CARGO_PKG_VERSION"))
-                ),
-            ]
+            vec![(
+                "EDITMAMEI_DESKTOP_VERSION",
+                OsString::from(env!("CARGO_PKG_VERSION"))
+            ),]
         );
     }
 
