@@ -52,6 +52,10 @@ describe('ABI acceptance window', () => {
     expect(HOST_MIN_ABI).toBeLessThanOrEqual(KERNEL_ABI);
     expect(HOST_MIN_ABI).toBeGreaterThanOrEqual(1);
   });
+
+  it('accepts modules from ABI 3 (the verb surface) up', () => {
+    expect(HOST_MIN_ABI).toBe(3);
+  });
 });
 
 describe('Kernel.loadBuiltins', () => {
@@ -457,6 +461,38 @@ describe('Kernel panels', () => {
     ]);
     expect(seen).toBeDefined();
     expect(seen?.registerPanels).toBeUndefined();
+  });
+});
+
+describe('Kernel renderHelper', () => {
+  const load = (renderHelper?: () => string | undefined): HostApi | undefined => {
+    const kernel = new Kernel({
+      registry: new ToolRegistry(),
+      connection: makeConnection().asConnection(),
+      snippet: makeSnippetClient(),
+      detection: makeFakeDetection(),
+      renderHelper,
+      sessionId: 'test-session',
+      logger: new Logger('test-kernel'),
+    });
+    let seen: HostApi | undefined;
+    kernel.loadBuiltins([
+      {
+        manifest: { id: 'm', name: 'M', abi: KERNEL_ABI },
+        register(host) {
+          seen = host;
+        },
+      },
+    ]);
+    return seen;
+  };
+
+  it('hands modules the helper lookup when the host has one', () => {
+    expect(load(() => '/x/editmamei-render')?.renderHelper?.()).toBe('/x/editmamei-render');
+  });
+
+  it('leaves renderHelper off when the host has none', () => {
+    expect(load()?.renderHelper).toBeUndefined();
   });
 });
 
