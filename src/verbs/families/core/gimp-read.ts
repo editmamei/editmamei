@@ -363,7 +363,7 @@ function gimpText(node: Args, ppi: number): Args | undefined {
         .padStart(2, '0');
     out.color = `#${hex(c.red)}${hex(c.green)}${hex(c.blue)}`;
   }
-  if (typeof node.alignment === 'string') out.align = node.alignment;
+  if (typeof node.alignment === 'string') out.align = node.alignment.toLowerCase();
   return out;
 }
 

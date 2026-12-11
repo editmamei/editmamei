@@ -203,7 +203,7 @@ describe('layer set: fill_opacity and blend_space', () => {
       font: 'Segoe UI',
       font_size: 36,
       color: { red: 255, green: 128, blue: 0 },
-      alignment: 'center',
+      alignment: 'CENTER',
     };
     expect(describeGimpLayer(node, [], 300).text).toEqual({
       text: 'Hello',
