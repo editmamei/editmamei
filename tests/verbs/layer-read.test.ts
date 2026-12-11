@@ -505,6 +505,43 @@ describe('the GIMP filter read', () => {
     });
   });
 
+  it('inspect what=layer reads a text layer at 72 ppi when the document read fails', async () => {
+    const { calls, ctx } = harness('gimp', {
+      'gimp_inspect layers': {
+        layers: [
+          {
+            layer_id: 5,
+            name: 'Title',
+            is_text_layer: true,
+            text: 'Long',
+            text_truncated: true,
+            text_length: 5000,
+            font: 'Arial',
+            font_size: 24,
+            color: { red: 300, green: -4, blue: 128 },
+            alignment: 'CENTER',
+            children: [],
+          },
+        ],
+      },
+      'gimp_filter list': { filters: [] },
+    });
+    const invoke = ctx.invoke;
+    ctx.invoke = async (tool, args) =>
+      tool === 'gimp_inspect' && args.what === 'document'
+        ? { isError: true, content: [{ type: 'text', text: 'ERROR: no image' }] }
+        : invoke(tool, args);
+    const r = await run(gimpCore.inspect!.layer, { what: 'layer', layer: 'Title' }, ctx);
+    expect(calls.map((c) => c.tool)).toEqual(['gimp_inspect', 'gimp_filter']);
+    expect((r.structuredContent as Record<string, unknown>).text).toMatchObject({
+      text: 'Long',
+      text_length: 5000,
+      size_px: 24,
+      color: '#ff0080',
+      align: 'center',
+    });
+  });
+
   it('asks for a layer name when the image has more than one', async () => {
     const { ctx } = harness('gimp', {
       'gimp_inspect layers': { layers: [{ name: 'A' }, { name: 'B' }] },
