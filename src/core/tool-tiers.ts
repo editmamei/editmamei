@@ -44,7 +44,7 @@
  * fails fast at boot rather than silently leaking into the wrong bundle.
  */
 
-import { ALL_VERB_NAMES } from '../verbs/catalog.js';
+import { VERB_FAMILIES } from '../verbs/verb-names.js';
 
 export type Tier = 'community' | 'pro' | 'none' | 'dev';
 
@@ -407,9 +407,10 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_plan_edit: 'pro',
   gimp_edit_photo_set: 'pro',
   gimp_my_mindset: 'pro',
-  // Engine 2 verbs: generated from the verb catalog (src/verbs/catalog.ts), never hand-kept.
+  // Engine 2 verbs: the catalog's names as plain data (src/verbs/verb-names.ts, checked against the
+  // catalog by its test), so importing the tiers does not pull in every editor binding.
   // An op is offered only where its binding's own tool is, so an op bound to a pro tool stays pro.
-  ...Object.fromEntries(ALL_VERB_NAMES.map((name) => [name, 'community' as Tier])),
+  ...Object.fromEntries(VERB_FAMILIES.map(([name]) => [name, 'community' as Tier])),
 };
 
 /**
