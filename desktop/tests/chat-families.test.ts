@@ -18,7 +18,7 @@ const engineTools = (gimp: boolean) =>
 describe('the family catalog', () => {
   it.each([false, true])('puts every tool in core or exactly one family (GIMP: %s), and load_tools in core', (gimp) => {
     const specs = engineTools(gimp);
-    const catalog = buildCatalog(specs, gimp);
+    const catalog = buildCatalog(specs, { gimp });
     const placed = new Map<string, number>();
     for (const n of catalog.core) placed.set(n, (placed.get(n) ?? 0) + 1);
     for (const f of catalog.families) for (const n of f.tools) placed.set(n, (placed.get(n) ?? 0) + 1);
@@ -32,7 +32,7 @@ describe('the family catalog', () => {
   });
 
   it('files the tools the baseline missed where a request would look for them', () => {
-    const catalog = buildCatalog(engineTools(false), false);
+    const catalog = buildCatalog(engineTools(false), { gimp: false });
     expect(catalog.familyOf.get('ps_replace_sky')?.id).toBe('select');
     expect(catalog.familyOf.get('ps_filter')?.id).toBe('filter');
     expect(catalog.familyOf.get('ps_apply_camera_raw')?.id).toBe('camera_raw');
@@ -41,7 +41,7 @@ describe('the family catalog', () => {
   });
 
   it('the catalog text names every family and every tool, and how loading works', () => {
-    const catalog = buildCatalog(engineTools(false), false);
+    const catalog = buildCatalog(engineTools(false), { gimp: false });
     const text = catalogText(catalog);
     for (const f of catalog.families) {
       expect(text).toContain(`- ${f.id}: `);
@@ -52,12 +52,12 @@ describe('the family catalog', () => {
   });
 
   it('the app planner is always loaded when it is offered', () => {
-    const catalog = buildCatalog([spec('ps_ping'), spec('plan_with_mindset'), spec('ps_filter')], false, ['plan_with_mindset']);
+    const catalog = buildCatalog([spec('ps_ping'), spec('plan_with_mindset'), spec('ps_filter')], { gimp: false, extraCore: ['plan_with_mindset'] });
     expect(toolsNow(catalog, new Set()).map((s) => s.name)).toEqual(['ps_ping', 'plan_with_mindset', LOAD_TOOLS]);
   });
 
   it('load_tools offers only the families this chat has', () => {
-    const catalog = buildCatalog([spec('ps_ping'), spec('ps_filter'), spec('ps_replace_sky')], false);
+    const catalog = buildCatalog([spec('ps_ping'), spec('ps_filter'), spec('ps_replace_sky')], { gimp: false });
     const load = catalog.specs.find((s) => s.name === LOAD_TOOLS)!;
     const items = (load.inputSchema as { properties: { families: { items: { enum: string[] } } } }).properties.families.items;
     expect(items.enum).toEqual(['filter', 'select']);
@@ -83,7 +83,7 @@ function scripted(replies: ProviderReply[], seen: ProviderRequest[]): Provider {
 }
 
 describe('runTurn with families', () => {
-  const catalog = buildCatalog(['ps_ping', 'ps_document', 'ps_get_preview', 'ps_add_adjustment_layer', 'ps_replace_sky', 'ps_select_sky'].map(spec), false);
+  const catalog = buildCatalog(['ps_ping', 'ps_document', 'ps_get_preview', 'ps_add_adjustment_layer', 'ps_replace_sky', 'ps_select_sky'].map(spec), { gimp: false });
   const go = (replies: ProviderReply[], extra: Partial<TurnDeps> = {}, history: ChatMsg[] = [{ role: 'user', text: 'Replace the sky.' }]) => {
     const seen: ProviderRequest[] = [];
     const ran: string[] = [];
@@ -193,7 +193,7 @@ describe('runTurn with families', () => {
 });
 
 describe('Anthropic requests with families', () => {
-  const catalog = buildCatalog(['ps_ping', 'ps_add_adjustment_layer', 'ps_replace_sky', 'ps_select_sky'].map(spec), false);
+  const catalog = buildCatalog(['ps_ping', 'ps_add_adjustment_layer', 'ps_replace_sky', 'ps_select_sky'].map(spec), { gimp: false });
   const toolSet = { all: catalog.specs, deferred: new Set(catalog.specs.map((s) => s.name).filter((n) => !catalog.core.has(n))) };
   const start: ChatMsg[] = [
     { role: 'user', text: 'Replace the sky.' },

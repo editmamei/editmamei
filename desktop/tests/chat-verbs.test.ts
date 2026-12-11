@@ -12,11 +12,14 @@ import {
   isLookOnly,
   pathArgLines,
   planRefuses,
+  chatTools,
   readPaths,
-  selectTools,
+  toolSpecsForView,
+  toolView,
   writePaths,
 } from '../src/lib/chat/tools';
-import { VERB_FOCUS, isVerbSurface, selectVerbTools } from '../src/lib/chat/verbs';
+import { isVerbSurface, verbTools } from '../src/lib/chat/verbs';
+import { CORE_VERBS, buildCatalog, catalogText, verbFamilies } from '../src/lib/chat/families';
 import { defaultEditorOptions } from '../src/lib/default-editor';
 import {
   hasMindsets,
@@ -96,50 +99,41 @@ describe('the verb surface', () => {
     expect(isVerbSurface([legacy('ps_ping'), legacy('gimp_ping')])).toBe(false);
   });
 
-  it('offers a short set chosen from named families and verbs, never a per-editor name', () => {
-    const focused = names(selectTools(VERBS, 'focused'));
-    for (const n of [
-      'status',
-      'open_photo',
-      'inspect',
-      'preview',
-      'select',
-      'add_adjustment',
-      'layer',
-      'layer_mask',
-      'export_photo',
-      'history',
-    ]) {
-      expect(focused, n).toContain(n);
-    }
-    for (const n of VERB_FOCUS.verbs) expect(focused, n).toContain(n);
-    expect(focused).toEqual(
-      expect.arrayContaining(['plan_edit', 'my_mindset', 'make_graphic', 'list_folder'])
+  const catalogOf = (tools: ToolInfo[]) =>
+    buildCatalog(toolSpecsForView(chatTools(tools), toolView('hosted', false, false)), {
+      verbFamilies: verbFamilies(tools),
+    });
+
+  it('offers every verb, never a leftover per-editor name', () => {
+    const offered = names(chatTools(VERBS));
+    for (const n of ['status', 'open_photo', 'select', 'new_canvas', 'place_image', 'text', 'develop', 'make_graphic'])
+      expect(offered, n).toContain(n);
+    expect(offered.some((n) => /^(ps|gimp|pc)_/.test(n))).toBe(false);
+  });
+
+  it("starts with the Help family and the core verbs loaded, and files the rest in the engine's families", () => {
+    const catalog = catalogOf(VERBS);
+    expect([...catalog.core].sort()).toEqual(
+      ['status', 'load_tools', ...CORE_VERBS.filter((n) => VERBS.some((v) => v.name === n))].sort()
     );
-    // What a short list leaves out: other families, the rest of the surface, leftover per-editor tools.
-    for (const n of [
-      'new_canvas',
-      'place_image',
-      'text',
-      'develop',
-      'replace_sky',
-      'ps_fill_layer',
-    ])
-      expect(focused, n).not.toContain(n);
-    expect(focused.some((n) => /^(ps|gimp|pc)_/.test(n))).toBe(false);
+    expect(catalog.families.map((f) => f.id)).toEqual(['photos', 'editing', 'design', 'mindsets']);
+    expect(catalog.families.map((f) => f.label)).toEqual(['Photos', 'Editing', 'Design', 'Mindsets and looks']);
+    expect(catalog.familyOf.get('add_adjustment')?.id).toBe('editing');
+    expect(catalog.familyOf.get('crop')?.id).toBe('photos');
+    expect(catalog.familyOf.get('text')?.id).toBe('design');
+    expect(catalog.familyOf.get('plan_edit')?.id).toBe('mindsets');
+    // Every tool the chat offers is core or in exactly one family.
+    for (const n of names(chatTools(VERBS)))
+      expect(catalog.core.has(n) !== catalog.familyOf.has(n), n).toBe(true);
   });
 
-  it('adds what plans call for when the model is Editmamei AI', () => {
-    const focused = names(selectTools(VERBS, 'focused', { editmameiAi: true }));
-    for (const n of VERB_FOCUS.editmameiAiExtra) expect(focused, n).toContain(n);
-  });
-
-  it('"all" lists the focused verbs first, then the rest of the verbs, and no leftover per-editor tool', () => {
-    const all = names(selectTools(VERBS, 'all'));
-    const focused = names(selectTools(VERBS, 'focused'));
-    expect(all.slice(0, focused.length)).toEqual(focused);
-    expect(all).toEqual(expect.arrayContaining(['new_canvas', 'place_image', 'text', 'develop']));
-    expect(all).not.toContain('ps_fill_layer');
+  it('never makes a family of the runners, and lists every family with its tools for the model', () => {
+    const catalog = catalogOf(VERBS);
+    expect(catalog.families.some((f) => f.id === 'automation' || f.id === 'hosting')).toBe(false);
+    const text = catalogText(catalog);
+    expect(text).toContain('- editing: ');
+    expect(text).toContain('add_adjustment');
+    expect(text).not.toContain('run_steps');
   });
 
   it('keeps the per-editor path for an engine without verbs', () => {
@@ -150,15 +144,9 @@ describe('the verb surface', () => {
       legacy('gimp_open_document', ['file_path']),
       legacy('ps_fill_layer'),
     ];
-    expect(names(selectTools(old, 'focused', { photoshopFound: true }))).toEqual([
-      'ps_ping',
-      'ps_open_document',
-    ]);
-    expect(names(selectTools(old, 'focused', { photoshopFound: false }))).toEqual([
-      'gimp_ping',
-      'gimp_open_document',
-    ]);
-    expect(selectVerbTools(old, 'focused')).toEqual([]);
+    expect(names(chatTools(old, { photoshopFound: true }))).toEqual(['ps_ping', 'ps_open_document', 'ps_fill_layer']);
+    expect(names(chatTools(old, { photoshopFound: false }))).toEqual(['gimp_ping', 'gimp_open_document']);
+    expect(verbTools(old)).toEqual([]);
   });
 });
 
@@ -187,8 +175,8 @@ describe('what the chat never offers or runs', () => {
   });
 
   it("keeps them out of both lists, and out of the approval policy's reach in every mode", () => {
-    for (const mode of ['focused', 'all'] as const) {
-      const offered = names(selectTools(VERBS, mode, { editmameiAi: true }));
+    {
+      const offered = names(chatTools(VERBS));
       for (const n of [
         'run_steps',
         'actions',
@@ -199,7 +187,7 @@ describe('what the chat never offers or runs', () => {
         'ps_report_problem',
         'apply_look',
       ]) {
-        expect(offered, `${mode}: ${n}`).not.toContain(n);
+        expect(offered, n).not.toContain(n);
       }
     }
     const p = new ApprovalPolicy(

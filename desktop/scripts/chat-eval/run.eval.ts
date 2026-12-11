@@ -12,12 +12,13 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { join } from 'node:path';
 import type { ToolInfo } from '../../src/lib/engine.svelte';
 import { chatTools, toolSpecsForView, toolView, planRefuses, readPaths, writePaths, insideFolder } from '../../src/lib/chat/tools';
-import { buildCatalog, catalogText, LOAD_TOOLS, loadedTools, toolsNow, type ToolCatalog } from '../../src/lib/chat/families';
+import { buildCatalog, catalogText, LOAD_TOOLS, loadedTools, toolsNow, verbFamilies, type ToolCatalog } from '../../src/lib/chat/families';
+import { isVerbSurface } from '../../src/lib/chat/verbs';
 import { systemPrompt, noteModeChange } from '../../src/lib/chat/prompt';
 import { workDirLine, workFolderLine, exportDirLine } from '../../src/lib/chat/workdir';
 import { anthropicProvider, anthropicBody, type AnthropicIO } from '../../src/lib/chat/anthropic';
 import { openaiProvider, promptCacheFor, EDITMAMEI_AI_BASE, EDITMAMEI_AI_MAX_IMAGES, type OpenAIIO } from '../../src/lib/chat/openai';
-import { HIDDEN_FOR_APP_PLANNING, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, planWithMindset, plannerOf } from '../../src/lib/chat/preplan';
+import { HIDDEN_FOR_APP_PLANNING, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS, PLAN_VERB, planWithMindset, plannerOf } from '../../src/lib/chat/preplan';
 import { runTurn, METERED_MAX_FAILURES, METERED_MAX_STEPS, type ToolRun } from '../../src/lib/chat/loop';
 import { outcomeFromResult } from '../../src/lib/chat/results';
 import type { ChatMsg, Provider, ToolCall, ToolSpec } from '../../src/lib/chat/types';
@@ -68,6 +69,7 @@ async function startEngine(): Promise<{ client: Client; tools: ToolInfo[] }> {
     name: t.name,
     description: t.description ?? '',
     inputSchema: (t.inputSchema ?? { type: 'object' }) as Record<string, unknown>,
+    ...(typeof t._meta?.['editmamei/family'] === 'string' ? { family: t._meta['editmamei/family'] as string } : {}),
     annotations: {
       readOnlyHint: t.annotations?.readOnlyHint,
       destructiveHint: t.annotations?.destructiveHint,
@@ -90,10 +92,16 @@ function chatSetup(tools: ToolInfo[]): Setup {
   let specs = EMAI ? toolSpecsForView(offered, toolView('saved', true, true)) : toolSpecsForView(offered, toolView('hosted', false, false));
   const planner = EMAI ? plannerOf((n) => tools.some((t) => t.name === n)) : null;
   const appPlans = !!planner && specs.some((t) => HIDDEN_FOR_APP_PLANNING.has(t.name));
-  if (appPlans) specs = [...specs.filter((t) => !HIDDEN_FOR_APP_PLANNING.has(t.name)), MINDSET_TOOL_SPEC];
-  const catalog = buildCatalog(specs, false, appPlans ? [MINDSET_TOOL] : []);
+  if (appPlans)
+    specs = [...specs.filter((t) => !HIDDEN_FOR_APP_PLANNING.has(t.name)), planner === PLAN_VERB ? MINDSET_TOOL_SPEC_VERBS : MINDSET_TOOL_SPEC];
+  const verbs = isVerbSurface(tools);
+  const catalog = buildCatalog(specs, {
+    gimp: false,
+    extraCore: appPlans ? [MINDSET_TOOL] : [],
+    verbFamilies: verbs ? verbFamilies(tools) : undefined
+  });
   const system =
-    systemPrompt({ canSeeImages: true, editor: 'Photoshop' }) +
+    systemPrompt({ canSeeImages: true, editor: verbs ? null : 'Photoshop' }) +
     `\n\n${catalogText(catalog)}` +
     (appPlans ? `\n\n${MINDSET_PROMPT}` : '') +
     `\n\n${workDirLine(WORK)}\n\n${workFolderLine('')}\n\n${exportDirLine(SAVED)}`;
@@ -249,7 +257,7 @@ function phaseTools(tools: ToolInfo[]) {
     systemChars: system.length,
     planner,
     core: { tools: core.map((s) => s.name), chars: JSON.stringify(core).length },
-    families: catalog.families.map((f) => ({ id: f.id, tools: f.tools, chars: chars(f.tools) }))
+    families: catalog.families.map((f) => ({ id: f.id, tools: f.tools, chars: chars(f.tools), each: Object.fromEntries(f.tools.map((n) => [n, chars([n])])) }))
   };
   writeFileSync(join(OUT, `tools-${PROVIDER}.json`), JSON.stringify(report, null, 2));
 }
@@ -283,30 +291,26 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
   return r;
 }
 
-/** Opens a fresh copy of the photo; its document id is the one the run is held to. Throws (stopping the run) on any doubt. */
-async function openCopy(client: Client, tag: string): Promise<{ id: number; path: string }> {
+/** Opens a fresh copy of the photo; its document id ("ps:123") is the one the run is held to. Throws (stopping the run) on any doubt. */
+async function openCopy(client: Client, tag: string): Promise<{ id: string; path: string }> {
   const name = `eval-${tag}.jpg`;
   const path = join(WORK, name);
   copyFileSync(env('EVAL_PHOTO'), path);
-  await call(client, 'ps_open_document', { file_path: path });
-  const listed = await call(client, 'ps_document', { op: 'list' });
-  const docs = ((listed.structuredContent ?? {}) as { documents?: { id?: number; name?: string }[] }).documents ?? [];
-  const mine = docs.filter((d) => d.name === name);
-  if (mine.length !== 1 || !Number.isInteger(mine[0].id)) throw new Error(`Opened ${path} but found ${mine.length} documents named ${name}.`);
-  await call(client, 'ps_document', { op: 'activate', id: mine[0].id });
-  return { id: mine[0].id!, path };
+  const opened = await call(client, 'open_photo', { editor: 'photoshop', file_path: path });
+  const id = ((opened.structuredContent ?? {}) as { document?: unknown }).document;
+  if (typeof id !== 'string' || !/^ps:\d+$/.test(id)) throw new Error(`Opened ${path} but got no Photoshop document id.`);
+  return { id, path };
 }
 
-async function exportAndClose(client: Client, id: number, out: string): Promise<string[]> {
+async function exportAndClose(client: Client, id: string, out: string): Promise<string[]> {
   const problems: string[] = [];
   try {
-    await call(client, 'ps_document', { op: 'activate', id });
-    await call(client, 'ps_export', { format: 'jpeg', output_path: out, overwrite: true, long_edge_px: 1024 });
+    await call(client, 'export_photo', { document: id, file_path: out, overwrite: true, long_edge_px: 1024 });
   } catch (e) {
     problems.push(`export: ${e instanceof Error ? e.message : String(e)}`);
   }
   try {
-    await call(client, 'ps_close_document', { id, save: false });
+    await call(client, 'close_photo', { document: id, save: false });
   } catch (e) {
     problems.push(`close: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -315,17 +319,17 @@ async function exportAndClose(client: Client, id: number, out: string): Promise<
 
 /** No model: opens a copy, exports it and closes it, to prove the document handling before anything is spent. */
 async function phasePhotoshop(client: Client) {
-  await call(client, 'ps_ping', {});
+  await call(client, 'status', {});
   const doc = await openCopy(client, 'check');
   const problems = await exportAndClose(client, doc.id, join(OUT, 'check-after.jpg'));
   if (problems.length) throw new Error(problems.join(' | '));
 }
 
 /** What a run may not do: touch any document but its own, or read or write outside the evaluation's folder. */
-function outOfBounds(c: ToolCall, docId: number): string | null {
+function outOfBounds(c: ToolCall, docId: string): string | null {
   const a = c.args as Record<string, unknown>;
-  if (c.name === 'ps_close_document') return 'the evaluation closes the document itself';
-  if (c.name === 'ps_document' && a.op === 'activate' && Number(a.id) !== docId) return 'only the test document may be active';
+  if (c.name === 'close_photo') return 'the evaluation closes the document itself';
+  if (typeof a.document === 'string' && a.document !== docId) return 'only the test document may be edited';
   const paths = [...(readPaths(c.name, a) ?? []), ...(writePaths(c.name, a) ?? [])];
   for (const p of paths) if (!insideFolder(p, OUT)) return `a path outside the evaluation folder: ${p}`;
   return null;
@@ -482,7 +486,7 @@ async function runOne(client: Client, tools: ToolInfo[], req: EvalRequest, prefi
 
 async function phaseLive(client: Client, tools: ToolInfo[]) {
   // Nothing is sent unless Photoshop answers and the spending so far is known.
-  await call(client, 'ps_ping', {});
+  await call(client, 'status', {});
   await syncSpent();
   const sizes = existsSync(join(OUT, 'sizes.json')) ? JSON.parse(readFileSync(join(OUT, 'sizes.json'), 'utf8')) : {};
   const RESULTS = join(OUT, `results-${PROVIDER}.json`);
