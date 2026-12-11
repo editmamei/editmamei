@@ -142,6 +142,8 @@ export interface VerbsModuleOptions {
   stepsServedOnly?: boolean;
   /** Verbs this host never runs as a step (with stepsServedOnly: its own unbilled or nesting ones). */
   stepsRefused?: readonly string[];
+  /** See VerbEngineDeps.sessionKey: the conversation the current call belongs to. */
+  sessionKey?(): string | undefined;
 }
 
 export interface VerbsModule extends EditmameiModule {
@@ -821,6 +823,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         executeScript: (body, timeoutMs) => h.executeScript(body, timeoutMs),
         defaultEditor: () => defaultEditorSetting(),
         onScriptWork: opts.onScriptWork,
+        ...(opts.sessionKey ? { sessionKey: opts.sessionKey } : {}),
       });
       for (const base of CORE_VERBS) {
         if (!isToolAllowedInEdition(base.name, EDITION)) continue;

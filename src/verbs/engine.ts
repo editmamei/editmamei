@@ -40,6 +40,22 @@ export interface VerbEngineDeps {
    * records that work (inner tool calls are what telemetry counts), so the host records it.
    */
   onScriptWork?(editor: EditorId): void;
+  /**
+   * The conversation the current call belongs to, where one engine serves several (Connect: one
+   * per chat). The last-used document is kept per conversation, so a call that names none never
+   * lands on another chat's photo. Absent: one conversation, as on Desktop.
+   */
+  sessionKey?(): string | undefined;
+}
+
+/** How many conversations' last-used documents are kept; the longest unused go first. */
+export const MAX_REMEMBERED_SESSIONS = 500;
+
+interface Recent {
+  /** The document this conversation last worked on, for calls that don't name one. */
+  doc?: DocRef;
+  /** The editor it last worked in. Closing a document leaves it: the user is still there. */
+  editor?: EditorId;
 }
 
 /** Fields editor_options may never set: the verb layer owns which document a call reaches. */
@@ -47,29 +63,64 @@ const DOCUMENT_KEYS = new Set(['image', 'document', 'id']);
 
 export class VerbEngine {
   readonly router: Router;
-  /** The document this session last worked on, for calls that don't name one. */
-  private recent: DocRef | undefined;
-  /** The editor this session last worked in. Closing a document leaves it: the user is still there. */
-  private recentEditor: EditorId | undefined;
+  /** Each conversation's last-used document and editor, by session key ('' on Desktop). */
+  private readonly sessions = new Map<string, Recent>();
 
   constructor(private readonly deps: VerbEngineDeps) {
     this.router = new Router(deps.adapters, deps.has, deps.defaultEditor);
+  }
+
+  private get key(): string {
+    return this.deps.sessionKey?.() ?? '';
+  }
+
+  private get current(): Recent {
+    return this.sessions.get(this.key) ?? {};
+  }
+
+  private get recent(): DocRef | undefined {
+    return this.current.doc;
+  }
+
+  private get recentEditor(): EditorId | undefined {
+    return this.current.editor;
   }
 
   get recentDocument(): DocRef | undefined {
     return this.recent;
   }
 
-  /** Forget a document (after it is closed). */
+  /** Forget a document (after it is closed), in every conversation that last used it. */
   forget(doc: DocRef): void {
-    if (this.recent && this.recent.editor === doc.editor && this.recent.id === doc.id) {
-      this.recent = undefined;
+    for (const r of this.sessions.values()) {
+      if (r.doc && r.doc.editor === doc.editor && r.doc.id === doc.id) r.doc = undefined;
     }
   }
 
+  /**
+   * A document took a new id (a host renumbered it: a reopen after the editor stopped, a restored
+   * checkpoint), or is gone (`to` absent). Every conversation that last used it follows.
+   */
+  moveDocument(from: DocRef, to?: DocRef): void {
+    if (!to) return this.forget(from);
+    for (const r of this.sessions.values()) {
+      if (r.doc && r.doc.editor === from.editor && r.doc.id === from.id) r.doc = to;
+    }
+  }
+
+  /** A conversation ended: drop what it last used. */
+  endSession(key: string): void {
+    this.sessions.delete(key);
+  }
+
   remember(doc: DocRef): void {
-    this.recent = doc;
-    this.recentEditor = doc.editor;
+    const key = this.key;
+    // Re-inserted, so the map's order is least recently used first.
+    this.sessions.delete(key);
+    this.sessions.set(key, { doc, editor: doc.editor });
+    while (this.sessions.size > MAX_REMEMBERED_SESSIONS) {
+      this.sessions.delete(this.sessions.keys().next().value as string);
+    }
   }
 
   context(doc?: DocRef, editor?: EditorId): BindContext {
@@ -113,10 +164,14 @@ export class VerbEngine {
     });
 
     if (scopeOf(verb, op) === 'document' && !doc) {
-      doc =
-        this.recent && this.recent.editor === route.editor
-          ? this.recent
-          : await this.activeDocument(route.adapter);
+      if (this.recent && this.recent.editor === route.editor) doc = this.recent;
+      else if (this.deps.sessionKey) {
+        // The editor's active document may be another conversation's: name one instead.
+        throw new VerbError(
+          `This conversation has no document open in ${this.router.editors.label(route.editor)}. Open one with open_photo, or say which with document.`,
+          'no_document'
+        );
+      } else doc = await this.activeDocument(route.adapter);
     }
     const inner: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(args)) if (!LAYER_FIELDS.has(k)) inner[k] = v;

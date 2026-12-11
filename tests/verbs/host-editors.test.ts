@@ -10,6 +10,7 @@ import { createVerbsModule } from '@editmamei/verbs/module.ts';
 import { OpRegistry } from '@editmamei/verbs/providers.ts';
 import { EditorSet } from '@editmamei/verbs/editors.ts';
 import type { EditorAdapter } from '@editmamei/verbs/types.ts';
+import { MAX_REMEMBERED_SESSIONS, VerbEngine } from '@editmamei/verbs/engine.ts';
 
 const CLOUD: EditorAdapter = {
   editor: 'cloud',
@@ -23,7 +24,11 @@ const CLOUD: EditorAdapter = {
 function host(
   adapters: EditorAdapter[] | undefined,
   ops?: OpRegistry,
-  extra: { stepsServedOnly?: boolean; stepsRefused?: string[] } = {}
+  extra: {
+    stepsServedOnly?: boolean;
+    stepsRefused?: string[];
+    sessionKey?: () => string | undefined;
+  } = {}
 ) {
   const registered = new Map<string, ToolDefinition>();
   const calls: string[] = [];
@@ -227,5 +232,88 @@ describe('run_steps on a host that serves only verbs', () => {
     const r = await run(false, [{ tool: 'gimp_open_document', args: { file_path: 'a.jpg' } }]);
     expect(r.isError).toBeFalsy();
     expect(steps(r)).toContain('step 1 gimp_open_document is now open_photo');
+  });
+});
+
+describe('the last-used document, per conversation', () => {
+  it('reaches the document this conversation opened, and never another conversation’s', async () => {
+    let chat = 'a';
+    const { registered, calls } = host([CLOUD], undefined, { sessionKey: () => chat });
+    await registered.get('open_photo')!.handler({ file_path: 'boat.jpg' });
+
+    chat = 'b';
+    const other = await registered.get('add_adjustment')!.handler({ type: 'invert' });
+    expect(other.isError).toBe(true);
+    expect(text(other)).toContain('This conversation has no document open in Editmamei Cloud');
+    expect(calls).not.toContain('gimp_add_adjustment');
+
+    chat = 'a';
+    const own = await registered.get('add_adjustment')!.handler({ type: 'invert' });
+    expect(own.isError).toBeFalsy();
+    expect(text(own)).toMatch(/^\[Editmamei Cloud cloud:7\]/);
+  });
+
+  it('falls back to the active document where the host keeps one conversation', async () => {
+    const { registered } = host([CLOUD]);
+    const r = await registered.get('add_adjustment')!.handler({ type: 'invert' });
+    expect(r.isError).toBeFalsy();
+    expect(text(r)).toMatch(/^\[Editmamei Cloud cloud:7\]/);
+  });
+
+  function engine() {
+    let key = '';
+    const e = new VerbEngine({
+      adapters: [],
+      invoke: async () => ({ content: [] }),
+      has: () => false,
+      sessionKey: () => key,
+    });
+    return { e, at: (k: string) => (key = k) };
+  }
+
+  it('follows a moved or closed document in every conversation, and drops an ended one', () => {
+    const { e, at } = engine();
+    for (const k of ['a', 'b']) {
+      at(k);
+      e.remember({ editor: 'cloud', id: '7' });
+    }
+    at('c');
+    e.remember({ editor: 'cloud', id: '9' });
+
+    e.moveDocument({ editor: 'cloud', id: '7' }, { editor: 'cloud', id: '12' });
+    at('a');
+    expect(e.recentDocument).toEqual({ editor: 'cloud', id: '12' });
+    at('b');
+    expect(e.recentDocument).toEqual({ editor: 'cloud', id: '12' });
+
+    e.moveDocument({ editor: 'cloud', id: '12' });
+    expect(e.recentDocument).toBeUndefined();
+    at('c');
+    expect(e.recentDocument).toEqual({ editor: 'cloud', id: '9' });
+
+    e.forget({ editor: 'cloud', id: '9' });
+    expect(e.recentDocument).toBeUndefined();
+
+    e.remember({ editor: 'cloud', id: '3' });
+    e.endSession('c');
+    expect(e.recentDocument).toBeUndefined();
+  });
+
+  it('keeps the most recently used conversations past the limit', () => {
+    const { e, at } = engine();
+    for (let i = 0; i <= MAX_REMEMBERED_SESSIONS; i++) {
+      at(`chat-${i}`);
+      e.remember({ editor: 'cloud', id: String(i) });
+      if (i === 0) continue;
+      // chat-1 is used again each time, so chat-0 is the one that goes.
+      at('chat-1');
+      e.remember({ editor: 'cloud', id: '1' });
+    }
+    at('chat-0');
+    expect(e.recentDocument).toBeUndefined();
+    at('chat-1');
+    expect(e.recentDocument).toEqual({ editor: 'cloud', id: '1' });
+    at(`chat-${MAX_REMEMBERED_SESSIONS}`);
+    expect(e.recentDocument).toEqual({ editor: 'cloud', id: String(MAX_REMEMBERED_SESSIONS) });
   });
 });
