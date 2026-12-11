@@ -18,6 +18,7 @@ import {
   OWN_NAME_TOOLS,
   type GeneratedVerb,
   RENAMED_TOOLS,
+  HINT_RENAMES,
 } from '@editmamei/verbs/catalog.ts';
 import { wholeToolHome } from '@editmamei/verbs/old-values.ts';
 import {
@@ -119,7 +120,8 @@ describe('legacy names', () => {
 
   it('maps only tools the engine knows', () => {
     // A renamed tool's old name is gone from the tier table; its new name stands for it.
-    for (const n of legacyNames()) expect(TOOL_TIERS[RENAMED_TOOLS[n] ?? n], n).toBeDefined();
+    for (const n of legacyNames())
+      expect(TOOL_TIERS[RENAMED_TOOLS[n] ?? HINT_RENAMES[n] ?? n], n).toBeDefined();
   });
 
   it('gives every tool the engine knows a destination', () => {

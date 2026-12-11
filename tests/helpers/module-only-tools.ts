@@ -1,16 +1,12 @@
 /**
- * Dev- and beta-tier tools with tier and group rows whose downloaded module does not always register
- * them yet (`make_graphic`, `make_video` and `make_sound`, and the names an older module gave them,
- * are registered only by a beta-track module). Exempt from the orphan check; tool-tiers.test.ts pins their
+ * Tools with tier and group rows that a downloaded module registers, never a built-in one
+ * (`make_graphic`, `make_video` and `make_sound`). Exempt from the orphan check; tool-tiers.test.ts pins their
  * rows.
  */
 export const MODULE_PENDING_TOOLS: ReadonlySet<string> = new Set([
   'make_graphic',
   'make_video',
   'make_sound',
-  'ps_compose',
-  'gimp_compose',
-  'ps_make_video',
 ]);
 
 /**

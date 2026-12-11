@@ -489,14 +489,14 @@ export const RENAMED_TOOLS: Readonly<Record<string, string>> = {
 export { ESCAPE_HATCHES } from './verb-names.js';
 
 /**
- * Tools that need no editor and already carry a verb's name (Pro, beta track): they stay under
+ * Tools that need no editor and already carry a verb's name (Pro): they stay under
  * their own names on the verbs surface.
  */
 export const OWN_NAME_TOOLS: readonly string[] = ['make_graphic', 'make_video', 'make_sound'];
 
 /**
  * Old names folded into a verb or an own-name tool for migration hints only: no binding runs them
- * yet, so they stay callable: the beta-track module's older names.
+ * yet, so they stay callable.
  */
 export const HINT_RENAMES: Readonly<Record<string, string>> = {
   ps_compose: 'make_graphic',
