@@ -16,8 +16,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
-import { Client } from '@modelcontextprotocol/client';
-import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { Logger } from '../../utils/logger.js';
 
 const logger = new Logger('PhotoCraft');
@@ -420,6 +418,9 @@ async function openStdioLink(config: PhotoCraftConfig): Promise<PhotoCraftLink> 
   ]) {
     if (process.env[k]) env[k] = process.env[k] as string;
   }
+  // A development dependency: loaded only when PhotoCraft is switched on.
+  const { Client } = await import('@modelcontextprotocol/client');
+  const { StdioClientTransport } = await import('@modelcontextprotocol/client/stdio');
   const transport = new StdioClientTransport({ command: config.cli, args, env, stderr: 'pipe' });
   transport.stderr?.on('data', (d: Buffer) => logger.debug(`photocraft-cli: ${String(d).trim()}`));
   const client = new Client({ name: 'editmamei', version: '0' });
