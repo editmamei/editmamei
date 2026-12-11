@@ -1,6 +1,6 @@
 # Installation
 
-Editmamei is an MCP server that drives desktop Adobe Photoshop. It installs two ways: a one-click `.mcpb` extension for Claude Desktop (no terminal, no Node), or the `editmamei` npm package for Claude Code, Cursor, the ChatGPT desktop app, Codex, and any other MCP client. Both deliver the same tools. On the npm path, the `editmamei install` subcommand detects your MCP clients and writes each one's config in a single pass; manual configuration is documented below as a fallback.
+Editmamei is an MCP server that drives desktop Adobe Photoshop and GIMP. It installs two ways: a one-click `.mcpb` extension for Claude Desktop (no terminal, no Node), or the `editmamei` npm package for Claude Code, Cursor, the ChatGPT desktop app, Codex, and any other MCP client. Both deliver the same tools. On the npm path, the `editmamei install` subcommand detects your MCP clients and writes each one's config in a single pass; manual configuration is documented below as a fallback.
 
 ---
 
@@ -222,8 +222,8 @@ If you have Pro, check **Settings → Desktop app → Manage (next to Extensions
 your key back if the field came up empty. Your stored license keeps Pro working for a while even
 when that field is blank, so a missing key doesn't show up until days later.
 
-**Check what you're running.** Ask your assistant to run `ps_ping`. It reports the Editmamei
-version alongside the Photoshop connection.
+**Check what you're running.** Ask your assistant to run `status`. It reports the Editmamei
+version alongside the connected editors.
 
 Your session logs, license and any older saved template files at `~/.editmamei/` are preserved across every upgrade path.
 Problems after an upgrade are covered in [troubleshooting.md](troubleshooting.md).
@@ -243,8 +243,8 @@ The `uninstall` subcommand removes Editmamei from your MCP client configs. If yo
 ## GIMP
 
 Editmamei can also drive GIMP, headless, as a second editor. Nothing extra to install on the
-Editmamei side: if GIMP 3.2 is found in its usual install location, the `gimp_*` tools
-register automatically alongside the Photoshop ones the next time your AI client starts. If GIMP is
+Editmamei side: if GIMP 3.2 is found in its usual install location, it
+becomes available automatically alongside Photoshop the next time your AI client starts. If GIMP is
 installed somewhere non-standard, point at it with the `EDITMAMEI_GIMP_PATH` env var or the
 `gimp_path` setting; to force one editor over the other, pin `editor` to `photoshop` or `gimp`. Full
 requirements, detection locations, and troubleshooting: [docs/gimp.md](gimp.md).

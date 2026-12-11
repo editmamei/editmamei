@@ -151,36 +151,38 @@ Connect is a separate product, and its source isn't in this repository. It edits
 Your AI app decides each step and calls Editmamei's tools. Editmamei carries the step out in your editor and reports back with structured results and, when your AI needs to look, a preview. Your AI reads those and decides what to do next. Editmamei also sends content-free usage telemetry and checks npm for updates; see [Privacy](#privacy).
 
 - **Real edits.** Photoshop or GIMP does the pixel work itself. Editmamei generates nothing; when an edit uses an AI feature built into the editor, like Sky Replacement, that's the editor's own tool at work.
-- **Reversible.** In Photoshop, adjustments land as adjustment layers and destructive pixel operations run on an automatic duplicate. In GIMP, adjustments stay live filters, and checkpoints stand in for undo.
+- **Reversible.** In Photoshop, adjustments land as adjustment layers and destructive pixel operations run on an automatic duplicate. In GIMP, adjustments stay live filters, and checkpoints (`history`) stand in for undo.
 - **Checked, not assumed.** Histograms, region comparisons, and selection previews let your AI measure its own work.
 - **On-device vision.** In Photoshop, face, object, and scene detection run locally on bundled ONNX models, so your AI can target "the person on the left" without a cloud vision call.
 - **Only verified tools ship.** A new tool stays out of the tool list until it has passed live sessions against real Photoshop or GIMP.
 
-**111 tools:** 79 for Photoshop (64 Community, 15 Pro) and 32 for GIMP (29 Community, 3 Pro). The full list is in [docs/tools.md](docs/tools.md).
+**57 tools, the same set for both editors:** 47 in Community and 10 in Pro. The full list is in [docs/tools.md](docs/tools.md). If you used the `ps_*` or `gimp_*` names from earlier versions, [docs/old-tool-names.md](docs/old-tool-names.md) maps each one to its tool.
 
 ### GIMP
 
-When GIMP 3.2 is detected on your machine, a `gimp_*` tool set registers next to the `ps_*` one, for when you ask for GIMP or Photoshop isn't available. Edits happen in a background `gimp-console` process with no visible window, and you follow along through previews in the conversation. GIMP doesn't yet cover heal/clone or AI subject and sky selection. Details and troubleshooting, including Linux, are in [docs/gimp.md](docs/gimp.md).
+When GIMP 3.2 is detected on your machine, the same tools can edit in it, for when you ask for GIMP or Photoshop isn't available. Edits happen in a background `gimp-console` process with no visible window, and you follow along through previews in the conversation. GIMP doesn't yet cover heal/clone or AI subject and sky selection. Details and troubleshooting, including Linux, are in [docs/gimp.md](docs/gimp.md).
 
 ## Free and Pro
 
 | | Community (free) | Pro |
 | --- | :---: | :---: |
-| Documents, layers, masks, type, filters, and retouching | ✓ | ✓ |
+| Documents, layers, masks, type, filters, and retouching, including removing a named object and text on an object | ✓ | ✓ |
 | Non-destructive adjustments | ✓ | ✓ |
-| AI Select Subject and Select Sky | ✓ | ✓ |
-| On-device perception | ✓ | ✓ |
+| AI Select Subject and Select Sky, and selecting a named object | ✓ | ✓ |
+| On-device object and scene detection | ✓ | ✓ |
 | Previews, histograms, and comparisons | ✓ | ✓ |
-| GIMP tools | ✓ | ✓ |
+| GIMP editing | ✓ | ✓ |
 | Camera Raw as a re-editable filter, and raw files developed before they open | ✓ | ✓ |
 | Your recorded Photoshop Actions | ✓ | ✓ |
 | Mindsets: edits planned the way a kind of photographer would work, including your own | | ✓ |
-| Folder batch, including many raw files at once | | ✓ |
-| Warp, named-object masks, and precision placement | | ✓ |
-| Subject-instance and face-mesh targeting | | ✓ |
+| Photo sets edited as one | | ✓ |
+| A whole folder in one pass, in Photoshop or GIMP | | ✓ |
+| Graphics, videos and sound | | ✓ |
+| Mark up the photo, in AI apps that show interactive panels | | ✓ |
+| Warp | | ✓ |
 | The scripting escape hatch | | ✓ |
 
-Pro is a Photoshop upgrade; in GIMP it adds mindsets only. The split is detailed in [pro-features.md](docs/pro-features.md), and pricing is at [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing).
+Pro works in Photoshop and GIMP; warp and scripting are Photoshop-only, and graphics, videos and sound need no editor. The split is detailed in [pro-features.md](docs/pro-features.md), and pricing is at [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing).
 
 This repository holds the Community source. Pro is a separately licensed module and its source is not published here. Community never imports it, so this tree builds and runs on its own.
 
@@ -206,7 +208,7 @@ Every field is documented in [privacy.md](docs/privacy.md), including [your righ
 
 Editmamei Engine is a stdio MCP server. In any MCP client, add a server that runs `npx -y editmamei`. `@editmamei/photoshop-mcp` and `@editmamei/gimp-mcp` are launchers that set `EDITMAMEI_EDITOR` and depend on the same release; their source is in [wrappers/](wrappers/). The [MCP reference](docs/mcp-reference.md) covers client config, architecture, the MCP surface, settings and environment variables, and each network request the server makes.
 
-The discovery chain is `ps_ping` (liveness), then `ps_overview` (the working method and capability map), then `tools/list` (the full schema-typed inventory). Every tool declares an `outputSchema` and returns typed JSON.
+The discovery chain is `status` (liveness, connected editors, open documents and the tool catalog), then `tool_guide` (one tool's fields and an example), then `tools/list` (the full schema-typed inventory). Every tool declares an `outputSchema` and returns typed JSON.
 
 ### Build from source
 
@@ -231,7 +233,7 @@ Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the CLA, th
 | [Installation](docs/installation.md) | Every install route, updates, and Photoshop detection |
 | [Getting started](docs/getting-started.md) | Your first session and how to get good results |
 | [AI apps](docs/clients.md) | Setup for each client, and known limits |
-| [Tools](docs/tools.md) | Every tool, by group and edition |
+| [Tools](docs/tools.md) | Every tool, by family and edition |
 | [GIMP](docs/gimp.md) | Requirements, coverage, and troubleshooting |
 | [Pro features](docs/pro-features.md) | What Pro adds, and how to activate it |
 | [MCP reference](docs/mcp-reference.md) | Architecture, settings, and network requests |

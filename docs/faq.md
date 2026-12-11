@@ -60,7 +60,7 @@ Not with Photoshop. Editmamei drives Photoshop through Windows COM automation or
 
 ### Does Editmamei work with GIMP?
 
-Yes. Editmamei can drive GIMP headless as a second editor, on Windows, macOS, or Linux, with GIMP 3.2. Use it when you ask for GIMP, or when Photoshop isn't available. It covers a smaller slice of editing than the Photoshop side today: documents, layers and composites, 13 non-destructive adjustment types and nine effects, geometric masks, crop/resize/rotate/flip, checkpoints, and the same kind of preview/histogram verification. See [docs/gimp.md](gimp.md) for requirements, detection, and what it can't do yet. In GIMP, Pro adds mindsets only; everything else Pro adds is Photoshop-only.
+Yes. Editmamei can drive GIMP headless as a second editor, on Windows, macOS, or Linux, with GIMP 3.2. Use it when you ask for GIMP, or when Photoshop isn't available. It covers a smaller slice of editing than the Photoshop side today: documents, layers and composites, non-destructive adjustments and effects, geometric masks, crop/resize/rotate/flip, checkpoints, and the same kind of preview/histogram verification. The tools have the same names in both editors; a few options only exist in one (the [tools list](tools.md) says which). See [docs/gimp.md](gimp.md) for requirements, detection, and what it can't do yet. In GIMP, Pro adds mindsets, photo sets and folder batch; the rest of Pro is Photoshop-only or works without an editor.
 
 ### Does it need an internet connection?
 
@@ -82,7 +82,7 @@ No. Photoshop Elements does not expose the same scripting interface that full Ph
 
 ### Can the AI mess up my files?
 
-The AI works on the open document in Photoshop, the same way you would. Standard Photoshop undo/redo applies; `ps_undo` and `ps_redo` are exposed as tools, and the AI uses them. You can also revert at any point through Photoshop's File → Revert.
+The AI works on the open document in Photoshop, the same way you would. Standard Photoshop undo/redo applies; `history` is exposed as a tool (`op=undo` and `op=redo`), and the AI uses it. You can also revert at any point through Photoshop's File → Revert.
 
 The AI will not save over your original files unless you explicitly ask it to. Save and export tools all take explicit file paths.
 
@@ -94,15 +94,15 @@ The current Community tool surface does not include a file-deletion tool. The AI
 
 ### Can it batch edit a whole shoot?
 
-Yes. Pro batch (`ps_batch`) runs the crop, resize and export across the folder as one Photoshop pass. Long many-image sessions are where a client with room for a long conversation helps; see [Which AI client should I use?](#which-ai-client-should-i-use)
+Yes. Pro `batch` runs the crop, resize and export across a folder in one pass, in Photoshop or GIMP. Long many-image sessions are where a client with room for a long conversation helps; see [Which AI client should I use?](#which-ai-client-should-i-use)
 
 ### How does the AI know what the image looks like?
 
-Through `ps_get_preview`, which returns a preview JPEG of the current document state. The AI calls this when it needs to verify its own work or judge an aesthetic outcome. It can also call `ps_get_histogram` for per-channel pixel distributions and `ps_inspect` for dimensions, color mode, and embedded profile.
+Through `preview`, which returns a preview JPEG of the current document state. The AI calls this when it needs to verify its own work or judge an aesthetic outcome. It can also call `get_histogram` for per-channel pixel distributions and `inspect` for dimensions, color mode, and embedded profile.
 
 ### Does the AI see my photos? Where do the vision models run?
 
-Editmamei bundles small computer-vision models that run entirely on your machine. They find faces, objects, and edges so the AI can select and place things by name. No image content is uploaded by Editmamei. Separately, when you ask your AI assistant to look at a preview, that preview goes to the assistant the same way any image you paste into the chat does.
+Editmamei bundles small computer-vision models that run entirely on your machine. They find faces and objects so the AI can select and edit things by name. No image content is uploaded by Editmamei. Separately, when you ask your AI assistant to look at a preview, that preview goes to the assistant the same way any image you paste into the chat does.
 
 ### Does Editmamei collect any data about my edits?
 
@@ -127,11 +127,11 @@ This is a property of the AI client, not of Editmamei or Photoshop. Two things h
 
 ### What's the difference between Community and Pro?
 
-See the full breakdown in [pro-features.md](pro-features.md). Short version: Community covers the full working-photographer editing surface: documents, layers, layer transforms and straightening, non-destructive adjustment layers, filters, content-aware retouch, layer styles, masks, selections (including Photoshop's Select Subject and Select Sky), shape layers and pen paths, channel compositing, on-device scene awareness, per-channel histograms and visual verification, history, text, image placement, and your recorded Photoshop Actions. Camera Raw as a re-editable Smart Filter and raw files developed before they open are free too. Pro adds **mindsets** (edits planned the way a kind of photographer would work, in Photoshop and GIMP), **photo sets** edited as one, and the precision toolkit: **folder batch**, **precision placement** (name a location, get verified geometry), **named-object masks**, **face-mesh perception**, **subject-instance targeting**, **warp**, and **ExtendScript scripting**. The [main README](../README.md#free-and-pro) carries the same split at a glance; [pro-features.md](pro-features.md) is the canonical version.
+See the full breakdown in [pro-features.md](pro-features.md). Short version: Community covers the full working-photographer editing surface: documents, layers, layer transforms and straightening, non-destructive adjustment layers, filters, content-aware retouch, layer styles, masks, selections (including Photoshop's Select Subject and Select Sky), shape layers and pen paths, channel compositing, on-device scene awareness, per-channel histograms and visual verification, history, text, image placement, and your recorded Photoshop Actions. Camera Raw as a re-editable Smart Filter and raw files developed before they open are free too. Placement, object edits, removing a named object, text on an object and named-object selection are all free. Pro adds **mindsets** (edits planned the way a kind of photographer would work, in Photoshop and GIMP), **photo sets** edited as one, **folder batch** in Photoshop or GIMP, **graphics, videos and sound**, **mark up** the photo, **warp**, and **ExtendScript scripting**. The [main README](../README.md#free-and-pro) carries the same split at a glance; [pro-features.md](pro-features.md) is the canonical version.
 
 ### Can it drive Camera Raw?
 
-Yes, in Community, two ways. The Camera Raw Filter applies to a Smart Object layer as a re-editable Smart Filter, so the develop settings stay live and individually adjustable later. Raw-file develop (`ps_develop_raw`) writes Camera Raw's settings file, so Upright, lens and crop corrections apply before the file opens. Camera Raw's local masks are outside what Photoshop exposes to scripting here.
+Yes, in Community, two ways. The Camera Raw Filter applies to a Smart Object layer as a re-editable Smart Filter, so the develop settings stay live and individually adjustable later. Raw-file develop (`develop` with the `*_file` ops) writes Camera Raw's settings file, so Upright, lens and crop corrections apply before the file opens. Camera Raw's local masks are outside what Photoshop exposes to scripting here.
 
 ### What does "precision placement" actually do?
 

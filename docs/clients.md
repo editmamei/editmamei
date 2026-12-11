@@ -43,13 +43,13 @@ Not supported: LM Studio (the model does not receive images that tools return, s
 
 ## Known limits across clients
 
-**Tool count.** Editmamei registers up to 64 tools for Photoshop in Community, 79 with Pro. When GIMP 3.2 is detected, its tools register too, which brings the totals to 93 and 111. Some clients cap the number of tools:
+**Tool count.** Editmamei registers 47 tools in Community and 57 with Pro. The same tools serve Photoshop and GIMP. Some clients cap the number of tools:
 
 - Cursor: commonly reported as 40. This figure is not in Cursor's documentation.
 - Windsurf / Devin Desktop: 100 ([docs](https://docs.devin.ai/desktop/cascade/mcp)).
 - VS Code: 128 per request, shared with built-in tools.
 
-If your client truncates the list, set `EDITMAMEI_EDITOR=photoshop` in the server's `env` block to register only the Photoshop tools (or `gimp` for only the GIMP tools). See [gimp.md](gimp.md#pinning-the-editor). Most clients also let you switch off individual tools.
+If your client truncates the list, most clients let you switch off individual tools.
 
 **Timeouts.** Some operations take longer than a minute, such as AI selection and large scene reads. The ChatGPT desktop app and Codex document a 60-second default per tool call ([docs](https://learn.chatgpt.com/docs/extend/mcp)), and Cline's default is reported as 60 seconds. Raise those limits where the client section below says so.
 
@@ -100,7 +100,7 @@ The same link in Cursor's own scheme, for pasting into a browser address bar (th
 cursor://anysphere.cursor-deeplink/mcp/install?name=editmamei&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImVkaXRtYW1laSJdfQ==
 ```
 
-If tools are missing, you may be over Cursor's tool limit. Set `EDITMAMEI_EDITOR=photoshop` and switch off tools you don't use. Config reference: [cursor.com/docs/context/mcp](https://cursor.com/docs/context/mcp).
+If tools are missing, you may be over Cursor's tool limit. Switch off tools you don't use. Config reference: [cursor.com/docs/context/mcp](https://cursor.com/docs/context/mcp).
 
 ## VS Code (Copilot agent mode)
 
@@ -187,7 +187,7 @@ Edit `mcp_config.json`:
 }
 ```
 
-Docs: [docs.devin.ai/desktop/cascade/mcp](https://docs.devin.ai/desktop/cascade/mcp). The product was renamed from Windsurf and Cognition's other pages may still name an older path, so check the file location in your install. The 100-tool limit applies: use `EDITMAMEI_EDITOR=photoshop` if you are over it.
+Docs: [docs.devin.ai/desktop/cascade/mcp](https://docs.devin.ai/desktop/cascade/mcp). The product was renamed from Windsurf and Cognition's other pages may still name an older path, so check the file location in your install. The 100-tool limit applies: switch off tools you don't use if you are over it.
 
 ## Warp
 

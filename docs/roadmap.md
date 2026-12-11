@@ -28,7 +28,7 @@ Face-aware skin cleanup driven from the detected face, so the AI can work a port
 
 ### Face-aware contouring
 
-Dodge, burn, or brush along a named facial contour (jawline, cheekbones, nose bridge, under-eye), following the local face mesh's real geometry. Builds on the Pro face-mesh perception already in the current build.
+Dodge, burn, or brush along a named facial contour (jawline, cheekbones, nose bridge, under-eye), following the local face mesh's real geometry.
 
 ---
 
