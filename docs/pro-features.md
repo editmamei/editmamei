@@ -105,15 +105,17 @@ Mindsets work in Photoshop and GIMP.
 
 ### Graphics, videos and sound
 
-- `make_graphic`: makes graphics.
-- `make_video`: makes videos.
-- `make_sound`: makes sound.
+Your AI writes each piece as a page and Editmamei renders it on your computer.
 
-None of the three needs Photoshop or GIMP. Fonts and recorded instruments are downloaded the first time they are needed, and not in offline mode; see [privacy.md](privacy.md#pro). They are drawn by a render helper that needs a few system parts, which `npx editmamei status` checks; see [troubleshooting](troubleshooting.md#graphics-video-or-sound-dont-render).
+- `make_graphic`: posters, social posts, title cards and thumbnails. `op=preview` shows the layout; `op=build` makes it a new layered document in Photoshop or GIMP, with photos from your open documents and, in Photoshop, live text where it can.
+- `make_video`: short videos and GIFs, such as an ad, a launch reel or a photo story, rendered frame by frame to MP4 or GIF, with sound tracks mixed in. Its photos can come from Photoshop or GIMP, and it also works with no editor at all.
+- `make_sound`: music beds, jingles and sound effects, played on recorded instruments or synthesizers, evened out for loudness and written as a WAV file. It needs no editor.
+
+Fonts and recorded instruments are downloaded the first time they are needed, and not in offline mode; see [privacy.md](privacy.md#pro). They are drawn by a render helper that needs a few system parts, which `npx editmamei status` checks; see [troubleshooting](troubleshooting.md#graphics-video-or-sound-dont-render).
 
 ### Mark up
 
-`mark_up` marks up the photo, in AI apps that show interactive panels.
+`mark_up` opens the photo in a panel where you box an area or tap a spot, so "brighten this bit" means exactly the bit you mean. It needs an AI app that shows interactive panels.
 
 ### Warp
 
