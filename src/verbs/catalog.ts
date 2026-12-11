@@ -497,8 +497,6 @@ export const HOST_ONLY: { name: string; family: FamilyId; title: string }[] = [
   { name: 'my_photos', family: 'hosting', title: 'Your photos' },
   { name: 'share_edit', family: 'hosting', title: 'Share an edit' },
   { name: 'check_job', family: 'hosting', title: 'Check a background job' },
-  { name: 'find_mindset', family: 'mindsets', title: 'Find a mindset' },
-  { name: 'review_edit', family: 'mindsets', title: 'Review an edit' },
   { name: 'mark_up', family: 'photos', title: 'Mark up a photo' },
   { name: 'apply_look', family: 'mindsets', title: 'Apply a look' },
   { name: 'my_looks', family: 'mindsets', title: 'Your looks' },
