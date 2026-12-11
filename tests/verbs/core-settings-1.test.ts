@@ -189,6 +189,37 @@ describe('layer set: fill_opacity and blend_space', () => {
     ).toMatchObject({ exact: true, args: { blend_mode: 'color_burn', blend_space: 'auto' } });
   });
 
+  it('inspect reads a GIMP text layer the way it reads a Photoshop one', () => {
+    const node = {
+      name: 'Title',
+      layer_id: 4,
+      mode: 'normal',
+      opacity: 100,
+      is_text_layer: true,
+      text: 'Hello',
+      text_length: 5,
+      text_truncated: false,
+      has_markup: false,
+      font: 'Segoe UI',
+      font_size: 36,
+      color: { red: 255, green: 128, blue: 0 },
+      alignment: 'CENTER',
+    };
+    expect(describeGimpLayer(node, [], 300).text).toEqual({
+      text: 'Hello',
+      font: 'Segoe UI',
+      size_px: 150,
+      color: '#ff8000',
+      align: 'center',
+    });
+    expect(describeGimpLayer(node, []).text).toMatchObject({ size_px: 36 });
+    expect(describeGimpLayer({ ...node, text: '', has_markup: true }, [], 72).text).toMatchObject({
+      text: '',
+      has_markup: true,
+    });
+    expect(describeGimpLayer({ ...node, is_text_layer: false }, []).text).toBeUndefined();
+  });
+
   it('inspect reads a GIMP layer blend_space back', () => {
     const d = describeGimpLayer(
       { name: 'Glow', layer_id: 1, mode: 'multiply', blend_space: 'perceptual', opacity: 100 },

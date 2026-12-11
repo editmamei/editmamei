@@ -981,7 +981,14 @@ export const gimpCore: AdapterBindings = {
           );
         }
         const listed = sc(await must(ctx, 'gimp_filter', { image: img, op: 'list' }));
-        const d = describeGimpLayer(node, (listed.filters ?? []) as Args[]);
+        let ppi = 72;
+        if (node.is_text_layer) {
+          // The type size reads at 72 ppi when the document read fails.
+          const r = await ctx.invoke('gimp_inspect', { what: 'document', image: img });
+          const y = r.isError ? undefined : (sc(r).resolution as { y?: unknown } | undefined)?.y;
+          if (typeof y === 'number' && y > 0) ppi = y;
+        }
+        const d = describeGimpLayer(node, (listed.filters ?? []) as Args[], ppi);
         return ok(`Layer "${String(d.layer)}": ${String(d.kind)}.`, d);
       },
       { needs: ['gimp_filter'] }
