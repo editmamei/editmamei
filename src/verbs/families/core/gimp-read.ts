@@ -341,8 +341,35 @@ function gimpBounds(node: Args): Args {
   return { bounds: { left, top, width, height } };
 }
 
-/** A GIMP layer and its filters in the verbs' terms. */
-export function describeGimpLayer(node: Args, filters: Args[]): Args {
+/**
+ * A GIMP text layer's type in the keys inspect gives for a Photoshop one: size in pixels at the
+ * image's ppi (GIMP stores points), the color as hex. Text kept as markup has no plain text.
+ */
+function gimpText(node: Args, ppi: number): Args | undefined {
+  if (!node.is_text_layer) return undefined;
+  const out: Args = {};
+  if (typeof node.text === 'string') out.text = node.text;
+  if (node.text_truncated === true && typeof node.text_length === 'number') {
+    out.text_length = node.text_length;
+  }
+  if (node.has_markup === true) out.has_markup = true;
+  if (typeof node.font === 'string') out.font = node.font;
+  if (typeof node.font_size === 'number') out.size_px = round((node.font_size * ppi) / 72, 1);
+  const c = node.color as { red?: unknown; green?: unknown; blue?: unknown } | undefined;
+  if (c && [c.red, c.green, c.blue].every((v) => typeof v === 'number')) {
+    const hex = (v: unknown) =>
+      Math.max(0, Math.min(255, Math.round(v as number)))
+        .toString(16)
+        .padStart(2, '0');
+    out.color = `#${hex(c.red)}${hex(c.green)}${hex(c.blue)}`;
+  }
+  if (typeof node.alignment === 'string') out.align = node.alignment;
+  return out;
+}
+
+/** A GIMP layer and its filters in the verbs' terms; `ppi` sizes a text layer's type. */
+export function describeGimpLayer(node: Args, filters: Args[], ppi = 72): Args {
+  const text = gimpText(node, ppi);
   return {
     layer: node.name,
     kind: node.is_group ? 'group' : node.is_text_layer ? 'text' : 'pixel',
@@ -352,5 +379,6 @@ export function describeGimpLayer(node: Args, filters: Args[]): Args {
     blend_mode: gimpBlendName(node.mode),
     ...(typeof node.blend_space === 'string' ? { blend_space: node.blend_space } : {}),
     filters: filters.filter((f) => f.layer_id === node.layer_id).map(describeGimpFilter),
+    ...(text ? { text } : {}),
   };
 }
