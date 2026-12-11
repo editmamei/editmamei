@@ -116,9 +116,22 @@ describe('the verb surface', () => {
     expect([...catalog.core].sort()).toEqual(
       ['status', 'load_tools', ...CORE_VERBS.filter((n) => VERBS.some((v) => v.name === n))].sort()
     );
-    expect(catalog.families.map((f) => f.id)).toEqual(['photos', 'editing', 'design', 'mindsets']);
-    expect(catalog.families.map((f) => f.label)).toEqual(['Photos', 'Editing', 'Design', 'Mindsets and looks']);
-    expect(catalog.familyOf.get('add_adjustment')?.id).toBe('editing');
+    // Editing loads in parts; the other families are the engine's own.
+    expect(catalog.families.map((f) => f.id)).toEqual([
+      'photos',
+      'adjustments',
+      'effects',
+      'raw',
+      'selections',
+      'layers',
+      'retouch',
+      'design',
+      'mindsets',
+    ]);
+    expect(catalog.families.map((f) => f.label)).toContain('Mindsets and looks');
+    expect(catalog.familyOf.get('add_adjustment')?.id).toBe('adjustments');
+    expect(catalog.familyOf.get('layer_mask')?.id).toBe('selections');
+    expect(catalog.familyOf.get('develop')?.id).toBe('raw');
     expect(catalog.familyOf.get('crop')?.id).toBe('photos');
     expect(catalog.familyOf.get('text')?.id).toBe('design');
     expect(catalog.familyOf.get('plan_edit')?.id).toBe('mindsets');
@@ -131,9 +144,14 @@ describe('the verb surface', () => {
     const catalog = catalogOf(VERBS);
     expect(catalog.families.some((f) => f.id === 'automation' || f.id === 'hosting')).toBe(false);
     const text = catalogText(catalog);
-    expect(text).toContain('- editing: ');
+    expect(text).toContain('- adjustments: ');
     expect(text).toContain('add_adjustment');
     expect(text).not.toContain('run_steps');
+  });
+
+  it('files an Editing verb with no part under More editing, so it is never lost', () => {
+    const catalog = catalogOf([...VERBS, verb('new_editing_verb', 'editing')]);
+    expect(catalog.familyOf.get('new_editing_verb')?.label).toBe('More editing');
   });
 
   it('keeps the per-editor path for an engine without verbs', () => {

@@ -88,7 +88,9 @@ describe('tool families', () => {
       .map((t) => t.name)
       .filter((n) => !catalog.core.has(n) && !catalog.familyOf.has(n));
     expect(missing).toEqual([]);
-    expect(catalog.families.map((f) => f.id)).toEqual(expect.arrayContaining(['photos', 'editing', 'design', 'mindsets']));
+    expect(catalog.families.map((f) => f.id)).toEqual(expect.arrayContaining(['photos', 'adjustments', 'selections', 'design', 'mindsets']));
+    // A new Editing verb loads with "More editing" until EDITING_PARTS gives it a part.
+    expect(catalog.families.find((f) => f.id === 'editing')?.tools ?? [], 'give these a part in EDITING_PARTS (families.ts)').toEqual([]);
   });
 
   it.skipIf(!hasPro)('the Pro-only names the app relies on are in the Pro tier table', () => {

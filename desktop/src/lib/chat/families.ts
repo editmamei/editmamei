@@ -102,6 +102,52 @@ export const CORE_VERBS = ['open_photo', 'close_photo', 'inspect', 'preview', 'h
 /** The engine's families the chat never offers: its runners (CHAT_DENIED), and hosting, which only Connect serves. */
 const NOT_IN_CHAT = new Set(['automation', 'hosting']);
 
+/**
+ * The engine's Editing family, loaded in parts: whole, it is most of every tool schema, more than a small local model's
+ * context holds. Only the chat splits it; status and the engine keep one Editing family. A new Editing verb with no part
+ * here loads with "More editing" until it is given one (the engine-drift test fails until then).
+ */
+export const EDITING_PARTS: readonly (Omit<CatalogFamily, 'tools'> & { verbs: readonly string[] })[] = [
+  {
+    id: 'adjustments',
+    label: 'Adjustments',
+    purpose: 'Adjustment layers (curves, levels, exposure, hue/saturation, color balance and more), relighting, matching one layer to another, and baking an edit into pixels.',
+    verbs: ['add_adjustment', 'relight', 'match_layer', 'bake']
+  },
+  {
+    id: 'effects',
+    label: 'Filters and effects',
+    purpose: 'Blur, sharpen, noise and other filters and effects, smart filters, and managing the filters on a layer.',
+    verbs: ['add_effect', 'manage_filters']
+  },
+  {
+    id: 'raw',
+    label: 'Raw development',
+    purpose: 'Develop a raw file, and raw-style settings (white balance, texture, clarity, dehaze) on a layer.',
+    verbs: ['develop']
+  },
+  {
+    id: 'selections',
+    label: 'Selections and masks',
+    purpose: 'Select the subject, the sky or a region; refine, save and preview selections; layer masks, channel math, and sky replacement.',
+    verbs: ['select', 'modify_selection', 'saved_selection', 'selection_preview', 'layer_mask', 'apply_image', 'replace_sky']
+  },
+  {
+    id: 'layers',
+    label: 'Layers',
+    purpose: 'Create, arrange, transform and warp layers; layer styles, smart objects, and placing another image.',
+    verbs: ['layer', 'transform_layer', 'warp_layer', 'layer_style', 'smart_object', 'place_image']
+  },
+  {
+    id: 'retouch',
+    label: 'Retouch and objects',
+    purpose: 'Remove, heal or move things, and find the objects in a photo and read its scene with real coordinates.',
+    verbs: ['retouch', 'find_objects', 'read_scene']
+  }
+];
+const EDITING_REST = { id: 'editing', label: 'More editing', purpose: 'Other editing tools.' };
+const PART_OF = new Map(EDITING_PARTS.flatMap((p) => p.verbs.map((v) => [v, p.id] as const)));
+
 /** The family the engine gives each tool, by name; only the verb surface's tools carry one. */
 export function verbFamilies(tools: readonly Pick<ToolInfo, 'name' | 'family'>[]): Map<string, string> {
   return new Map(tools.flatMap((t) => (t.family ? [[t.name, t.family] as [string, string]] : [])));
@@ -219,13 +265,16 @@ export function buildCatalog(specs: readonly ToolSpec[], opts: CatalogOptions = 
   const isCore = (name: string) => coreNames.has(name) || verbs?.get(name) === 'help';
   const core = specs.filter((s) => isCore(s.name));
   const order: Omit<CatalogFamily, 'tools'>[] = verbs
-    ? Object.keys(VERB_FAMILIES).flatMap((id) => verbFamily(id) ?? [])
+    ? Object.keys(VERB_FAMILIES).flatMap((id) =>
+        id === 'editing' ? [...EDITING_PARTS.map(({ id, label, purpose }) => ({ id, label, purpose })), EDITING_REST] : (verbFamily(id) ?? [])
+      )
     : FAMILIES.map((f) => ({ id: f.id, label: f.label, purpose: f.purpose }));
   const rest = new Map<string, ToolSpec[]>();
   for (const s of specs) {
     if (isCore(s.name) || s.name === LOAD_TOOLS) continue;
     // A verb with a family the chat does not know goes to the last family listed, so it is never lost.
-    const id = verbs ? verbFamily(verbs.get(s.name) ?? '')?.id : familyOf(s.name);
+    const engineFamily = verbs?.get(s.name) ?? '';
+    const id = verbs ? (engineFamily === 'editing' ? (PART_OF.get(s.name) ?? 'editing') : verbFamily(engineFamily)?.id) : familyOf(s.name);
     if (verbs && verbs.has(s.name) && !id) continue;
     const at = id && order.some((f) => f.id === id) ? id : order[order.length - 1].id;
     rest.set(at, [...(rest.get(at) ?? []), s]);
@@ -334,4 +383,6 @@ export function unknownToolText(name: string, catalog: ToolCatalog): string {
 
 /** A family's label by id, for the chat's tool card; undefined for an id the app does not know. */
 export const familyLabel = (id: string): string | undefined =>
-  FAMILY_BY_ID.get(id as FamilyId)?.label ?? (VERB_FAMILIES as Record<string, { title: string } | undefined>)[id]?.title;
+  EDITING_PARTS.find((p) => p.id === id)?.label ??
+  (VERB_FAMILIES as Record<string, { title: string } | undefined>)[id]?.title ??
+  FAMILY_BY_ID.get(id as FamilyId)?.label;
