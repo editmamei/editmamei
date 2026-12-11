@@ -43,24 +43,24 @@ rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientI
 rpc("notifications/initialized", notify=True)
 names = [t["name"] for t in rpc("tools/list")["result"]["tools"]]
 print("tools:", len(names), flush=True)
-for want in ("gimp_ping", "gimp_open_document", "gimp_add_adjustment", "gimp_export"):
+for want in ("status", "open_photo", "add_adjustment", "export_photo"):
     if want not in names:
         sys.exit(f"{want} is not listed")
 deadline = time.time() + 600
 while True:
-    ping = tool("gimp_ping", {})
-    if ping.get("connected"):
+    gimp = next((e for e in tool("status", {}).get("editors", []) if e.get("editor") == "gimp"), {})
+    if gimp.get("loaded") and gimp.get("version") and not gimp.get("starting"):
         break
     if time.time() > deadline:
         sys.exit("GIMP did not start")
     time.sleep(15)
-opened = tool("gimp_open_document", {"file_path": src})
-found = re.search(r"as image (\d+)", opened["_text"])
-image = opened.get("image") if isinstance(opened.get("image"), int) else (int(found.group(1)) if found else None)
-if image is None:
-    sys.exit("no image id")
-tool("gimp_add_adjustment", {"image": image, "type": "exposure", "exposure": 1})
-tool("gimp_export", {"image": image, "file_path": out})
+opened = tool("open_photo", {"file_path": src})
+found = re.search(r"gimp:\d+", opened["_text"])
+document = opened.get("document") if isinstance(opened.get("document"), str) else (found.group(0) if found else None)
+if document is None:
+    sys.exit("no document id")
+tool("add_adjustment", {"document": document, "type": "exposure", "exposure": 1})
+tool("export_photo", {"document": document, "file_path": out})
 before = ImageStat.Stat(Image.open(src).convert("L")).mean[0]
 after = ImageStat.Stat(Image.open(out).convert("L")).mean[0]
 print(f"mean {before:.1f} -> {after:.1f}", flush=True)
