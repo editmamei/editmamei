@@ -30,16 +30,15 @@ earlier versions are preserved in the archived wiki repository's
 - **Develop raw files with the developer you have.** `develop op=open_raw` uses Camera Raw in Photoshop, and otherwise
   darktable or RawTherapee, following an `.xmp` or `.pp3` sidecar beside the photo. The result names the developer it
   used and the others it found.
-- **Photoshop Actions.** `actions` lists your recorded Actions and plays one by name.
 - **Remove an object by name.** `retouch op=fill` takes an `object` and fills it from its surroundings, in Photoshop.
   `retouch op=generative_remove` uses Photoshop's Generative Remove and asks before every use.
-- **Text on an object, distort onto a selection.** `text` can fit text onto a found object, and
-  `transform_layer distort` takes its corners from the selection.
+- **Text on an object, distort onto a selection.** In Photoshop, `text` can fit text onto a found object, and
+  `transform_layer op=distort from_selection=true` takes its corners from the selection.
 - **More of GIMP.** `fill` and `match_layer` work in GIMP, and `inspect` reads a GIMP text layer's text, font, size,
   color and alignment, as it does in Photoshop. New GIMP layers blend in the same color space as Photoshop's.
-- **Graphics, video and sound render with the engine.** The render helper behind `make_graphic`, `make_video` and
-  `make_sound` now installs with the engine on every platform. `status` says what it still needs: the WebView2
-  runtime on Windows, and the GStreamer plugins for MP4 on Linux.
+- **Graphics, video and sound render with the engine (Pro).** The render helper behind `make_graphic`, `make_video`
+  and `make_sound` now installs with the engine on every platform. `npx -y editmamei status` lists anything it still
+  needs, such as the WebView2 runtime on Windows, or WebKitGTK and the GStreamer plugins for MP4 on Linux.
 
 ### Security
 
