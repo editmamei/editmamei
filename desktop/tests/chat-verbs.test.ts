@@ -496,7 +496,7 @@ describe("the screens' tool names", () => {
   });
 });
 
-describe('Settings: the default editor and the preview switch', () => {
+describe('Settings: the default editor', () => {
   const base = {
     photoshopFound: true,
     gimpFound: false,

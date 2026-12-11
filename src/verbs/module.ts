@@ -201,6 +201,8 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   const hostMeta = new Map<string, Record<string, unknown>>();
   /** Host ops (no editor) modules supplied, by verb then op. */
   const hostOps = new Map<string, Record<string, OpImpl>>();
+  /** Built-in verbs left out at register time because nothing offered them: tried on refresh. */
+  let hidden: VerbSpec[] = [];
   /** Providers for engine verbs not registered yet (their tools load later): tried on refresh. */
   let pending: RegisteredProvider[] = [];
   let host: HostApi | undefined;
@@ -208,20 +210,26 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
 
   const has = (name: string) => host?.hasTool?.(name) ?? false;
 
-  /** Whether some editor declares a binding for (verb, op) that this edition may run. */
+  /**
+   * Whether some editor declares a binding for (verb, op) that this edition may run, or whose
+   * tool a loaded module registered.
+   */
   const opOffered = (verb: string, op: string) =>
     adapters.some((a) => {
       const b = a.bindings[verb]?.[op];
-      return b !== undefined && (b.provided === true || isToolAllowedInEdition(b.tool, EDITION));
+      return (
+        b !== undefined &&
+        (b.provided === true || isToolAllowedInEdition(b.tool, EDITION) || has(b.tool))
+      );
     }) || hostOps.get(verb)?.[op] !== undefined;
 
-  /** A verb whose every op is one no editor here may run, and none is Pro's to unlock. */
+  /** A verb whose every op is one no editor here may run, and none is tiered pro. */
   const offeredNowhere = (verb: VerbSpec) =>
     verb.ops.length > 0 && verb.ops.every((o) => o.tier !== 'pro' && !opOffered(verb.name, o.name));
 
   /**
-   * The verb as this edition serves it. An op no editor here may run, and that is not Pro's to
-   * unlock, is left out: its description line, its guide section and the fields only it takes.
+   * The verb as this edition serves it. An op no editor here may run, and that is not tiered
+   * pro, is left out: its description line, its guide section and the fields only it takes.
    */
   function served(verb: VerbSpec): VerbSpec {
     if (!verb.opField) return verb;
@@ -713,6 +721,8 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           );
         } else if (!offeredNowhere(verb)) {
           define(verb);
+        } else {
+          hidden.push(verb);
         }
       }
       registerGenerated();
@@ -727,6 +737,11 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     },
     refresh(): void {
       if (!host) return;
+      hidden = hidden.filter((verb) => {
+        if (offeredNowhere(verb)) return true;
+        define(verb);
+        return false;
+      });
       registerGenerated();
       applyPending();
     },

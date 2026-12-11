@@ -244,7 +244,7 @@ describe('TOOL_TIERS classification table', () => {
     for (const name of ALL_VERB_NAMES) expect(tierOf(name), name).toBe('community');
   });
 
-  it('pins the Engine 2 promotions and the rows held at dev', () => {
+  it('pins the shipped tiers of verb-backed tools and the rows held at dev', () => {
     expect(tierOf('ps_generative_remove')).toBe('community');
     expect(tierOf('gimp_fill')).toBe('community');
     expect(tierOf('gimp_match_layer')).toBe('community');

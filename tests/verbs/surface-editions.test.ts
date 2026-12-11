@@ -82,3 +82,27 @@ describe('a verb with nothing offered in the edition', () => {
     expect(ops.length).toBeLessThan(all.length);
   });
 });
+
+describe('a verb whose tools a loaded module registered', () => {
+  const batchTool = (name: string): ToolDefinition =>
+    ({ tool: anySpec(name), handler: async () => ({ content: [] }) }) as unknown as ToolDefinition;
+
+  it('is listed in the community edition when its tool is already registered', async () => {
+    const shipped = await moduleIn('community');
+    const a = fakeHost();
+    a.h.registerTools([batchTool('ps_batch')]);
+    shipped.createVerbsModule({ spec: anySpec }).register(a.h);
+    expect(a.registered.has('batch')).toBe(true);
+  });
+
+  it('is listed on refresh once a module registers its tool later', async () => {
+    const shipped = await moduleIn('community');
+    const a = fakeHost();
+    const mod = shipped.createVerbsModule({ spec: anySpec });
+    mod.register(a.h);
+    expect(a.registered.has('batch')).toBe(false);
+    a.h.registerTools([batchTool('gimp_batch')]);
+    mod.refresh();
+    expect(a.registered.has('batch')).toBe(true);
+  });
+});

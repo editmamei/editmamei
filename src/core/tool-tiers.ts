@@ -380,7 +380,7 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_get_selection_preview: 'community',
   gimp_match_layer: 'community',
   gimp_fill: 'community',
-  // Held back at 'dev': the GIMP brush tool is being reworked.
+  // Held back at 'dev': the GIMP brush tool is not shipped.
   gimp_retouch: 'dev',
   // Registered by a downloaded module, not by src/modules/gimp. A folder batch.
   gimp_batch: 'pro',
@@ -408,7 +408,7 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_edit_photo_set: 'pro',
   gimp_my_mindset: 'pro',
   // Engine 2 verbs: generated from the verb catalog (src/verbs/catalog.ts), never hand-kept.
-  // An op is offered only where its binding's own tool is, so Pro-only ops stay Pro's.
+  // An op is offered only where its binding's own tool is, so an op bound to a pro tool stays pro.
   ...Object.fromEntries(ALL_VERB_NAMES.map((name) => [name, 'community' as Tier])),
 };
 
