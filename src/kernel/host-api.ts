@@ -30,9 +30,8 @@ import type { PanelDefinition } from '../core/panels.js';
  *
  * ABI 3 (Engine 2): added `HostApi.registerOps` — a module supplies ops for verbs the engine
  * defines (src/verbs/providers.ts) instead of tools of its own. A module that relies on it
- * declares `abi: 3`; an ABI 2 module still loads and keeps registering tools. At the 2.0 cut
- * `HOST_MIN_ABI` goes to 3, so a module built for the old surface is refused with an "update
- * Editmamei Pro" message rather than loading tools the verb surface no longer shows.
+ * declares `abi: 3`. `HOST_MIN_ABI` is 3 since the 2.0 cut: a module built for the old surface is
+ * refused at load rather than loading tools the verb surface no longer shows.
  */
 export const KERNEL_ABI = 3;
 
@@ -44,10 +43,8 @@ export const KERNEL_ABI = 3;
  * surface instead of crashing on it. Together with `KERNEL_ABI` this defines the
  * acceptance window `[HOST_MIN_ABI, KERNEL_ABI]`.
  *
- * Kept at 1 for the v0.22.1 self-heal patch: the module currently served from R2
- * is `abi = 1`, so raising this would wrongly reject the *good* module. Today's
- * pre-rename wedge is caught instead by the classification try/catch in
- * `loadModules` (a same-abi breaking change the ABI gate can't see).
+ * 3 since the 2.0 cut (ABI 3 is the verb surface): an installed module with an `abi` below 3
+ * is refused at load, and the background self-heal re-provisions a current one.
  *
  * STANDING RULE — the reason this gate exists: on ANY breaking tool-surface
  * change (rename/removal that makes an older module's tool names unclassifiable),
@@ -57,7 +54,7 @@ export const KERNEL_ABI = 3;
  * self-heal re-provisions the new one — no thrown assertion. Skipping the bump is
  * exactly the bug this patch had to paper over.
  */
-export const HOST_MIN_ABI = 1;
+export const HOST_MIN_ABI = 3;
 
 /**
  * The CE host's local-vision runtime, handed to downloaded modules so their
@@ -249,6 +246,13 @@ export interface HostApi {
    * whole, logged, and returns false. Call it from `register()`; a later call still applies.
    */
   registerOps?(providers: OpProvider[]): boolean;
+
+  /**
+   * Absolute path of the render helper (the `editmamei-render-*` program that draws graphics,
+   * video frames and sound), or undefined when none is installed. Additive-optional like `hasTool?`
+   * (does not raise `KERNEL_ABI`): a module checks for the method before calling it.
+   */
+  renderHelper?(): string | undefined;
 }
 
 /** A module's self-description. */

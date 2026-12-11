@@ -93,7 +93,7 @@ function fakeDelivery(version: string) {
     modules: {
       pro: {
         latest: version,
-        abi: 1,
+        abi: 3,
         versions: {
           [version]: { object: `modules/pro/${version}.enc`, sha256, size: blob.length, sig },
         },
@@ -104,7 +104,7 @@ function fakeDelivery(version: string) {
   const calls: string[] = [];
   const fetchImpl: DeliveryFetch = async (url) => {
     calls.push(url);
-    if (url.endsWith('/v1/modules/manifest')) return jsonRes(200, manifest);
+    if (url.includes('/v1/modules/manifest')) return jsonRes(200, manifest);
     if (url.endsWith('/v1/modules/pro/key'))
       return jsonRes(200, { alg: 'AES-256-GCM', key: key.toString('base64') });
     if (url.endsWith(`/v1/modules/pro/${version}`)) return bytesRes(blob);
@@ -388,7 +388,7 @@ describe('maybeActivateFromEnv', () => {
       deliveryOpts(d)
     );
     expect(readInstalledModule(PRO_SKU, { dir })?.version).toBe('0.17.4');
-    expect(d.calls.some((u) => u.endsWith('/v1/modules/manifest'))).toBe(true);
+    expect(d.calls.some((u) => u.includes('/v1/modules/manifest'))).toBe(true);
   });
 
   it('module already installed → does NOT re-fetch (no per-boot network)', async () => {
