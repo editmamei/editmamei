@@ -79,13 +79,13 @@ export function platformScale(
 }
 
 /** Runs the scale after a crop; a failure says the crop stands, so nobody crops twice. */
-export async function scaleAfterCrop(
+export async function scaleAfterCrop<T>(
   frame: { width: number; height: number },
   to: { width: number; height: number },
-  scale: () => Promise<unknown>
-): Promise<void> {
+  scale: () => Promise<T>
+): Promise<T> {
   try {
-    await scale();
+    return await scale();
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
     throw new VerbError(

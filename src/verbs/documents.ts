@@ -64,15 +64,23 @@ export const documentField = {
     'Left out: the one this session last used in that editor, else its active one.',
 } as const;
 
-/** The `document` field for an instance's editors: the built-in wording when it has only those. */
-export function documentFieldFor(editors: EditorSet): Record<string, unknown> {
-  if (editors.builtinOnly) return documentField;
+/**
+ * The `document` field for an instance's editors: the built-in wording when it has only those.
+ * Where the host keeps conversations apart there is no fallback to the editor's active document.
+ */
+export function documentFieldFor(
+  editors: EditorSet,
+  perConversation = false
+): Record<string, unknown> {
+  if (editors.builtinOnly && !perConversation) return documentField;
   const ids = editors.all.map((d) => `"${d.prefix}:<id>"`).join(' or ');
   return {
     type: 'string',
     description:
       `Which open document, as open_photo or inspect returned it: ${ids}. ` +
-      'Left out: the one this session last used, else the active one.',
+      (perConversation
+        ? 'Left out: the one this conversation last used.'
+        : 'Left out: the one this session last used, else the active one.'),
   };
 }
 

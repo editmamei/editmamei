@@ -46,7 +46,7 @@ export const runSteps = defineVerb({
       vars: {
         type: 'object',
         description:
-          'Values for {name} placeholders in the steps, like {"input": "C:/photos/a.jpg", "output": "C:/out/a"}.',
+          'Values for {name} placeholders in the steps, like ⟦desktop|{"input": "C:/photos/a.jpg", "output": "C:/out/a"}⟧⟦hosted|{"input": "upload:3", "name": "boat"}⟧.',
       },
       on_error: {
         type: 'string',

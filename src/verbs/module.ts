@@ -496,7 +496,8 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       }
     }
     const scopes = new Set(verb.ops.map((o) => o.scope ?? verb.scope));
-    if (scopes.has('document')) properties.document = documentFieldFor(editorSet);
+    if (scopes.has('document'))
+      properties.document = documentFieldFor(editorSet, !!opts.sessionKey);
     if ([...scopes].some((sc) => sc !== 'document')) properties.editor = editorFieldFor(editorSet);
     if (verb.name !== 'status' && verb.name !== 'run_steps') {
       properties.editor_options = editorOptionsField;
@@ -578,7 +579,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         );
       }
       const hidden = new Set(found!.replaces.filter((t) => !verb.replaces.includes(t)));
-      const g = renderGuide(verb, { editorsFor, hidden }, op);
+      const g = renderGuide(verb, { editorsFor, hidden, label: (e) => editorSet.label(e) }, op);
       return { content: [{ type: 'text', text: g.text }], structuredContent: g.structured };
     }
     if (typeof args.query === 'string' && args.query.trim()) {

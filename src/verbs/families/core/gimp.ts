@@ -944,7 +944,10 @@ export async function gimpRawOpen(
       { editor: E, fields: ['bit_depth'] }
     );
   }
-  return developAndOpen(a, E, { openTiff: (tiff) => gimpOpen(ctx, tiff) });
+  return developAndOpen(a, E, {
+    openTiff: (tiff) => gimpOpen(ctx, tiff),
+    label: editorLabelFor(ctx, 'GIMP'),
+  });
 }
 
 export const gimpCore: AdapterBindings = {

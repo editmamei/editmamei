@@ -122,8 +122,9 @@ const crop = bind('ps_crop_document', async (a, ctx) => {
     let final = { width: r.width, height: r.height };
     const to = platformScale(final, platform);
     if (to) {
-      await scaleAfterCrop(r, to, () => script(ctx, resizeScript(to)));
-      final = to;
+      const got = (await scaleAfterCrop(r, to, () => script(ctx, resizeScript(to)))) as
+        { width?: number; height?: number } | undefined;
+      final = { width: got?.width ?? to.width, height: got?.height ?? to.height };
     }
     const report = platformReport(platform, final);
     return ok(report.text, { ...report.fields, region: r });

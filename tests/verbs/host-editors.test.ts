@@ -31,8 +31,11 @@ function host(
     stepsServedOnly?: boolean;
     stepsRefused?: string[];
     sessionKey?: () => string | undefined;
+    /** Runs as each tool underneath is called, before it answers. */
+    onInvoke?: (name: string) => void;
   } = {}
 ) {
+  const { onInvoke, ...options } = extra;
   const registered = new Map<string, ToolDefinition>();
   const calls: string[] = [];
   const h = {
@@ -42,6 +45,7 @@ function host(
     },
     invokeTool: async (name: string): Promise<ToolResult> => {
       calls.push(name);
+      onInvoke?.(name);
       if (name === 'gimp_open_document') {
         return { content: [{ type: 'text', text: 'Opened.' }], structuredContent: { image: 7 } };
       }
@@ -51,7 +55,7 @@ function host(
     // GIMP's tools are registered underneath, as on Connect; the host's presence tool too.
     hasTool: (n: string) => registered.has(n) || n.startsWith('gimp_') || n === 'cloud_ping',
   } as unknown as HostApi;
-  const m = createVerbsModule({ spec: () => undefined, adapters, ops, ...extra });
+  const m = createVerbsModule({ spec: () => undefined, adapters, ops, ...options });
   m.register(h);
   return { registered, calls, m };
 }
@@ -199,6 +203,9 @@ describe('EditorSet', () => {
     );
     const { description: _d, ...bare } = CLOUD;
     expect(() => EditorSet.of([bare])).toThrow(/needs a description/);
+    expect(() =>
+      EditorSet.of([{ ...CLOUD, description: { ...CLOUD.description!, prefix: 'cloud-2' } }])
+    ).toThrow(/lowercase letters only/);
   });
 });
 
@@ -254,6 +261,43 @@ describe('the last-used document, per conversation', () => {
     const own = await registered.get('add_adjustment')!.handler({ type: 'invert' });
     expect(own.isError).toBeFalsy();
     expect(text(own)).toMatch(/^\[Editmamei Cloud cloud:7\]/);
+  });
+
+  it('remembers a call under the conversation it started in, even if the host moves on meanwhile', async () => {
+    let chat = 'a';
+    const { registered } = host([CLOUD], undefined, {
+      sessionKey: () => chat,
+      // Another conversation's request arrives while this open waits on the editor.
+      onInvoke: (name) => {
+        if (name === 'gimp_open_document') chat = 'b';
+      },
+    });
+    await registered.get('open_photo')!.handler({ file_path: 'boat.jpg' });
+    expect(chat).toBe('b');
+    const other = await registered.get('add_adjustment')!.handler({ type: 'invert' });
+    expect(other.isError).toBe(true);
+    expect(text(other)).toContain('This conversation has no document open');
+    chat = 'a';
+    const own = await registered.get('add_adjustment')!.handler({ type: 'invert' });
+    expect(own.isError).toBeFalsy();
+  });
+
+  it('gives a call with no conversation no memory to share, where the host keeps them apart', async () => {
+    let chat: string | undefined;
+    const { registered, calls } = host([CLOUD], undefined, { sessionKey: () => chat });
+    await registered.get('open_photo')!.handler({ file_path: 'boat.jpg' });
+    for (const k of [undefined, '']) {
+      chat = k;
+      const r = await registered.get('add_adjustment')!.handler({ type: 'invert' });
+      expect(r.isError).toBe(true);
+      expect(text(r)).toContain('This conversation has no document open');
+    }
+    expect(calls).not.toContain('gimp_add_adjustment');
+    // Named, it still runs.
+    const named = await registered
+      .get('add_adjustment')!
+      .handler({ document: 'cloud:7', type: 'invert' });
+    expect(named.isError).toBeFalsy();
   });
 
   it('falls back to the active document where the host keeps one conversation', async () => {
@@ -366,6 +410,29 @@ describe('text for where the editors run', () => {
     const cloud = all(host([CLOUD]).registered);
     expect(cloud).not.toContain('⟦');
     expect(cloud).not.toMatch(/\bGIMP\b|Needs Editmamei Pro|darktable/);
+  });
+
+  it('promises no local file or path on a hosted surface, apart from edit_set', async () => {
+    const { registered } = host([CLOUD]);
+    for (const [name, d] of registered) {
+      if (name === 'edit_set') continue;
+      const guide = await registered.get('tool_guide')!.handler({ tool: name });
+      const said = JSON.stringify(d.tool) + text(guide);
+      expect(said, name).not.toMatch(/C:\/|this computer|absolute path/);
+    }
+  });
+
+  it('names a host editor in tool_guide, and says what a left-out document means', async () => {
+    const { registered } = host([CLOUD], undefined, { sessionKey: () => 'a' });
+    const g = text(await registered.get('tool_guide')!.handler({ tool: 'add_adjustment' }));
+    expect(g).toContain('Runs in: Editmamei Cloud');
+    expect(g).not.toMatch(/Runs in: cloud\b/);
+    expect(props(registered.get('add_adjustment')).document?.description).toContain(
+      'Left out: the one this conversation last used.'
+    );
+    expect(props(host([CLOUD]).registered.get('add_adjustment')).document?.description).toContain(
+      'else the active one'
+    );
   });
 
   it('asks a hosted editor for a photo, and a desktop one for a path', () => {

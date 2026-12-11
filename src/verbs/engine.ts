@@ -70,24 +70,22 @@ export class VerbEngine {
     this.router = new Router(deps.adapters, deps.has, deps.defaultEditor);
   }
 
-  private get key(): string {
-    return this.deps.sessionKey?.() ?? '';
+  /**
+   * The current call's conversation: '' on Desktop (one conversation). Where a host keeps
+   * conversations apart, a call it can't place (no key) has none, so it shares no memory.
+   */
+  private keyNow(): string | undefined {
+    if (!this.deps.sessionKey) return '';
+    const key = this.deps.sessionKey();
+    return typeof key === 'string' && key !== '' ? key : undefined;
   }
 
-  private get current(): Recent {
-    return this.sessions.get(this.key) ?? {};
-  }
-
-  private get recent(): DocRef | undefined {
-    return this.current.doc;
-  }
-
-  private get recentEditor(): EditorId | undefined {
-    return this.current.editor;
+  private recentOf(key: string | undefined): Recent {
+    return (key === undefined ? undefined : this.sessions.get(key)) ?? {};
   }
 
   get recentDocument(): DocRef | undefined {
-    return this.recent;
+    return this.recentOf(this.keyNow()).doc;
   }
 
   /** Forget a document (after it is closed), in every conversation that last used it. */
@@ -113,8 +111,9 @@ export class VerbEngine {
     this.sessions.delete(key);
   }
 
-  remember(doc: DocRef): void {
-    const key = this.key;
+  /** Remember the document a conversation used; a call no conversation owns keeps nothing. */
+  remember(doc: DocRef, key: string | undefined = this.keyNow()): void {
+    if (key === undefined) return;
     // Re-inserted, so the map's order is least recently used first.
     this.sessions.delete(key);
     this.sessions.set(key, { doc, editor: doc.editor });
@@ -156,15 +155,18 @@ export class VerbEngine {
     const args = verb.prepare ? verb.prepare(op, checked) : checked;
     const editor = parseEditor(args.editor, this.router.editors);
     let doc = parseDoc(args.document, this.router.loaded(), this.router.editors);
+    // Read once: the host's current conversation may change while this call awaits its editor.
+    const key = this.keyNow();
+    const recent = this.recentOf(key);
     const route = this.router.route(verb, op, {
       doc,
       editor,
-      recent: this.recent,
-      recentEditor: this.recentEditor,
+      recent: recent.doc,
+      recentEditor: recent.editor,
     });
 
     if (scopeOf(verb, op) === 'document' && !doc) {
-      if (this.recent && this.recent.editor === route.editor) doc = this.recent;
+      if (recent.doc && recent.doc.editor === route.editor) doc = recent.doc;
       else if (this.deps.sessionKey) {
         // The editor's active document may be another conversation's: name one instead.
         throw new VerbError(
@@ -275,7 +277,7 @@ export class VerbEngine {
       if (verb.name === 'close_photo') {
         this.forget(produced);
         route.adapter.history?.forget(produced);
-      } else this.remember(produced);
+      } else this.remember(produced, key);
     }
     return envelope(result, route.editor, produced, route.why, this.router.editors);
   }

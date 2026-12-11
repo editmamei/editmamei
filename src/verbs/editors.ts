@@ -77,6 +77,10 @@ export class EditorSet {
     this.byId = new Map(this.all.map((d) => [d.id, d]));
     this.byPrefixMap = new Map();
     for (const d of this.all) {
+      // Document ids are read as <letters>:<id>; any other prefix could never be named.
+      if (!/^[a-z]+$/.test(d.prefix)) {
+        throw new Error(`editor '${d.id}' has prefix '${d.prefix}': use lowercase letters only`);
+      }
       if (this.byPrefixMap.has(d.prefix)) {
         throw new Error(
           `editors '${this.byPrefixMap.get(d.prefix)!.id}' and '${d.id}' share the prefix '${d.prefix}'`

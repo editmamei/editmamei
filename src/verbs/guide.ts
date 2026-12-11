@@ -63,6 +63,8 @@ export interface GuideContext {
   editorsFor(verb: string, op: string): EditorId[];
   /** Old tool names not to list: the tools behind ops this edition leaves out. */
   hidden?: ReadonlySet<string>;
+  /** The name to show for an editor: a host's own editors carry their own labels. */
+  label?: (editor: EditorId) => string;
 }
 
 /** The guide for one verb (or one of its ops), as markdown and as structured content. */
@@ -94,7 +96,7 @@ export function renderGuide(
     lines.push('', verb.opField ? `## ${verb.opField}=${o.name}` : '## Fields');
     if (o.summary) lines.push(o.summary);
     lines.push(
-      `Runs in: ${editors.length ? editors.map((e) => labelOf(e)).join(', ') : 'no editor connected now'}${o.tier === 'pro' ? ' (Pro)' : ''}${o.native ? '; one editor’s own op' : ''}.`
+      `Runs in: ${editors.length ? editors.map((e) => (ctx.label ?? labelOf)(e)).join(', ') : 'no editor connected now'}${o.tier === 'pro' ? ' (Pro)' : ''}${o.native ? '; one editor’s own op' : ''}.`
     );
     if (o.requires?.length) lines.push(`Needs: ${o.requires.join(', ')}.`);
     for (const f of fields) lines.push(fieldLine(f, props[f]));
