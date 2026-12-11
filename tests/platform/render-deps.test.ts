@@ -87,7 +87,7 @@ function fakeSystem(o: FakeOptions = {}) {
 }
 
 function fakeResponse(bytes: Uint8Array, url: string, status = 200): Response {
-  const res = new Response(bytes, { status });
+  const res = new Response(new Uint8Array(bytes), { status });
   Object.defineProperty(res, 'url', { value: url });
   return res;
 }
