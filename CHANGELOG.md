@@ -10,6 +10,41 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [2.0.0] — 2026-12-11
+
+### Changed
+
+- **One set of tools for every editor.** Each capability is now one tool that works in Photoshop and GIMP alike; the
+  engine picks the editor from the document. The tool list your AI app loads is less than half its old size.
+  - The `ps_` and `gimp_` tool names are removed. [docs/old-tool-names.md](docs/old-tool-names.md) maps each
+    one to its new tool, and `tool_guide query=<old name>` finds it.
+  - Document ids carry their editor, like `ps:1234` or `gimp:3`.
+  - `npx -y editmamei migrate --scan <folder>` lists the old names in your own scripts and skills. `run_steps` and
+    saved looks still accept them.
+- **Tools come in families.** `status` lists the tools as Help, Photos, Editing, Design, Video and sound, Mindsets and
+  looks, and Automation, and `tool_guide` explains any tool it lists.
+- **The server is called Editmamei Engine** in the README and its listings. The npm package name is unchanged.
+
+### Added
+
+- **Develop raw files with the developer you have.** `develop op=open_raw` uses Camera Raw in Photoshop, and otherwise
+  darktable or RawTherapee, following an `.xmp` or `.pp3` sidecar beside the photo. The result names the developer it
+  used and the others it found.
+- **Photoshop Actions.** `actions` lists your recorded Actions and plays one by name.
+- **Remove an object by name.** `retouch op=fill` takes an `object` and fills it from its surroundings, in Photoshop.
+  `retouch op=generative_remove` uses Photoshop's Generative Remove and asks before every use.
+- **Text on an object, distort onto a selection.** `text` can fit text onto a found object, and
+  `transform_layer distort` takes its corners from the selection.
+- **More of GIMP.** `fill` and `match_layer` work in GIMP, and `inspect` reads a GIMP text layer's text, font, size,
+  color and alignment, as it does in Photoshop. New GIMP layers blend in the same color space as Photoshop's.
+- **Graphics, video and sound render with the engine.** The render helper behind `make_graphic`, `make_video` and
+  `make_sound` now installs with the engine on every platform. `status` says what it still needs: the WebView2
+  runtime on Windows, and the GStreamer plugins for MP4 on Linux.
+
+### Security
+
+- **Updated dependencies.** protobufjs 7.6.6, and serde_json 1.0.157 in Editmamei Desktop and the render helper.
+
 ## [1.13.2] — 2026-12-06
 
 ### Fixed
