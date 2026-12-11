@@ -5,13 +5,14 @@
  * before serving — we carry no Polar secret here either.
  *
  * Contract mirrors license-server/src/routes/modules.ts + types.ts:
- *   GET /v1/modules/manifest        → entitled catalog (versions, hashes, abi)
+ *   GET /v1/modules/manifest?abi=N  → entitled catalog (versions, hashes, abi)
  *   GET /v1/modules/:sku/:version   → encrypted artifact bytes (IV||ct||tag)
  *   GET /v1/modules/:sku/key        → { alg, key } content key
  *
  * `fetch` is injected so tests run without network.
  */
 
+import { KERNEL_ABI } from '../kernel/host-api.js';
 import { resolveDeliveryConfig, type DeliveryConfig } from './config.js';
 import type { ModuleFileDigest } from './signing.js';
 
@@ -172,22 +173,6 @@ export interface DeliveryTimeouts {
 }
 const DEFAULT_TIMEOUTS: DeliveryTimeouts = { responseMs: 30_000, idleMs: 60_000 };
 
-/** A module track names a parallel manifest (a beta channel); lowercase letters, digits and dashes only. */
-const TRACK_PATTERN = /^[a-z0-9-]{1,32}$/;
-
-/**
- * The module track the environment asks for (`EDITMAMEI_MODULE_TRACK`), or undefined when it is unset or not a
- * well-formed token. A malformed value is ignored, never sent.
- */
-export function moduleTrackFromEnv(env: typeof process.env = process.env): string | undefined {
-  return validModuleTrack(env.EDITMAMEI_MODULE_TRACK);
-}
-
-/** `raw` when it is a well-formed module track token, else undefined. */
-export function validModuleTrack(raw: string | undefined): string | undefined {
-  return raw !== undefined && TRACK_PATTERN.test(raw) ? raw : undefined;
-}
-
 type Sleep = (ms: number) => Promise<void>;
 const defaultSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -199,7 +184,6 @@ export class DeliveryClient {
   private readonly minIntervalMs: number;
   private readonly maxArtifactBytes: number;
   private readonly activationId: string | undefined;
-  private readonly track: string | undefined;
   private readonly timeouts: DeliveryTimeouts;
   private lastRequestAt = 0;
 
@@ -222,8 +206,6 @@ export class DeliveryClient {
       maxArtifactBytes?: number;
       /** Override the time limits (tests). */
       timeouts?: Partial<DeliveryTimeouts>;
-      /** Module track sent on the manifest request. Defaults to EDITMAMEI_MODULE_TRACK; a malformed token is ignored. */
-      track?: string;
     } = {}
   ) {
     this.timeouts = { ...DEFAULT_TIMEOUTS, ...opts.timeouts };
@@ -234,12 +216,6 @@ export class DeliveryClient {
     this.minIntervalMs = opts.minRequestIntervalMs ?? DEFAULT_MIN_INTERVAL_MS;
     this.maxArtifactBytes = opts.maxArtifactBytes ?? MAX_ARTIFACT_BYTES;
     this.activationId = opts.activationId || undefined;
-    this.track =
-      opts.track === undefined
-        ? moduleTrackFromEnv()
-        : TRACK_PATTERN.test(opts.track)
-          ? opts.track
-          : undefined;
     if (!this.cfg.baseUrl) {
       throw new DeliveryError(
         'Delivery endpoint is not configured. Set EDITMAMEI_DELIVERY_URL ' +
@@ -253,10 +229,7 @@ export class DeliveryClient {
   async fetchManifest(key: string): Promise<DeliveryManifest> {
     return this.withRetry(async () => {
       const signal = AbortSignal.timeout(this.timeouts.responseMs);
-      const path = this.track
-        ? `/v1/modules/manifest?track=${encodeURIComponent(this.track)}`
-        : '/v1/modules/manifest';
-      const res = await this.get(path, key, signal);
+      const res = await this.get(`/v1/modules/manifest?abi=${KERNEL_ABI}`, key, signal);
       return JSON.parse(await this.bodyOrThrow(res)) as DeliveryManifest;
     });
   }

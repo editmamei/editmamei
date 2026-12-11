@@ -145,18 +145,10 @@ describe('license wording', () => {
     expect(licenseReasonSentence('something-new')).toContain('something-new');
   });
   it('says what unlocked, or that nothing did', () => {
-    expect(proUnlocked((t) => t === 'ps_my_mindset' || t === 'ps_mark_up')).toContain('mindsets');
-    expect(proUnlocked((t) => t === 'ps_my_mindset' || t === 'ps_mark_up')).toContain('mark-up');
+    expect(proUnlocked((t) => t === 'ps_my_mindset' || t === 'mark_up')).toContain('mindsets');
+    expect(proUnlocked((t) => t === 'ps_my_mindset' || t === 'mark_up')).toContain('mark-up');
     expect(proUnlocked((t) => t === 'gimp_my_mindset')).not.toContain('mark-up');
     expect(proUnlocked(() => false)).toContain('No Pro tools');
-  });
-  it('names layouts for GIMP compose too', () => {
-    expect(proUnlocked((t) => t === 'gimp_my_mindset' || t === 'gimp_compose')).toContain('layouts');
-  });
-  it('names layouts when compose is there', () => {
-    expect(proUnlocked((t) => t === 'ps_my_mindset' || t === 'ps_compose')).toBe(
-      'Unlocked: mindsets (your own editing styles) and layouts (compose a page or a post).'
-    );
   });
   it('names layouts and video under their editor-neutral names', () => {
     expect(proUnlocked((t) => t === 'make_graphic' || t === 'make_video')).toBe(
@@ -169,7 +161,7 @@ describe('license wording', () => {
     );
   });
   it('names video when the video tool is there', () => {
-    expect(proUnlocked((t) => t === 'ps_make_video')).toBe('Unlocked: video (make a short video or a GIF).');
+    expect(proUnlocked((t) => t === 'make_video')).toBe('Unlocked: video (make a short video or a GIF).');
   });
   it('formats a date for the viewer and leaves other text alone', () => {
     expect(formatDate('2026-11-30T10:00:00Z')).toBe(new Date('2026-11-30T10:00:00Z').toLocaleDateString());

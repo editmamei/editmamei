@@ -123,7 +123,7 @@ describe('runRepair', () => {
         config: cfg,
         fetchImpl: async (url, init) => {
           const res = await fake.fetchImpl(url, init);
-          if (!url.endsWith('/v1/modules/manifest')) return res;
+          if (!url.includes('/v1/modules/manifest')) return res;
           const m = JSON.parse(await res.text()) as { modules: { pro: { abi: number } } };
           m.modules.pro.abi = KERNEL_ABI + 1;
           return jsonRes(200, m);

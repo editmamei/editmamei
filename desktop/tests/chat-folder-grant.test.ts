@@ -17,8 +17,8 @@ const schema = (...names: string[]) => ({ type: 'object', properties: Object.fro
 const tools: Record<string, unknown> = {
   list_folder: { name: 'list_folder', annotations: { readOnlyHint: true }, inputSchema: schema('path') },
   ps_open_document: { name: 'ps_open_document', annotations: {}, inputSchema: schema('file_path') },
-  ps_make_video: { name: 'ps_make_video', annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true } },
-  ps_compose: { name: 'ps_compose', annotations: { openWorldHint: true } },
+  make_video: { name: 'make_video', annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true } },
+  make_graphic: { name: 'make_graphic', annotations: { openWorldHint: true } },
   ps_export: { name: 'ps_export', annotations: {}, inputSchema: schema('output_path') },
   ps_delete_layer: { name: 'ps_delete_layer', annotations: { destructiveHint: true } }
 };
@@ -60,24 +60,24 @@ describe('folder grant', () => {
     expect(await p.check(call('list_folder', { path: '/Users/me/Brand/old' }))).toBeNull();
     expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Brand/logo.png' }))).toEqual({ destructive: false, everyTime: false });
     expect(
-      await p.check(call('ps_make_video', { op: 'preview', files: { logo: '/Users/me/Brand/logo.svg', font: '/Users/me/Brand/f.otf' } }))
+      await p.check(call('make_video', { op: 'preview', files: { logo: '/Users/me/Brand/logo.svg', font: '/Users/me/Brand/f.otf' } }))
     ).toEqual({ destructive: false, everyTime: false });
-    expect(await p.check(call('ps_compose', { op: 'preview', slots: { a: '/Users/me/Brand/a.png' } }))).toEqual({ destructive: false, everyTime: false });
+    expect(await p.check(call('make_graphic', { op: 'preview', slots: { a: '/Users/me/Brand/a.png' } }))).toEqual({ destructive: false, everyTime: false });
   });
 
   it('"allow for this chat" on a call the grant narrowed then covers the tool, while paths are still checked', async () => {
     const p = policy();
     await grant(p, '/Users/me/Brand');
-    const c = call('ps_make_video', { op: 'preview', files: { logo: '/Users/me/Brand/logo.svg' } });
+    const c = call('make_video', { op: 'preview', files: { logo: '/Users/me/Brand/logo.svg' } });
     expect(await p.check(c)).not.toBeNull();
     const answer = p.ask(c, live());
     p.decide(c.id, c.name, 'allow-chat');
     expect(await answer).toBe(true);
-    expect(await p.check(call('ps_make_video', { op: 'preview', files: { logo: '/Users/me/Brand/x.png' } }))).toBeNull();
+    expect(await p.check(call('make_video', { op: 'preview', files: { logo: '/Users/me/Brand/x.png' } }))).toBeNull();
     // Still asked every time: a file outside the folder, and a render's output path.
-    expect(await p.check(call('ps_make_video', { op: 'preview', files: { logo: '/Users/me/Other/x.png' } }))).toEqual(outside);
+    expect(await p.check(call('make_video', { op: 'preview', files: { logo: '/Users/me/Other/x.png' } }))).toEqual(outside);
     expect(
-      await p.check(call('ps_make_video', { op: 'render', files: { logo: '/Users/me/Brand/x.png' }, output_path: '/Users/me/Brand/out.mp4' }))
+      await p.check(call('make_video', { op: 'render', files: { logo: '/Users/me/Brand/x.png' }, output_path: '/Users/me/Brand/out.mp4' }))
     ).toEqual({ destructive: false, everyTime: true });
   });
 
@@ -93,7 +93,7 @@ describe('folder grant', () => {
     expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Brand/gone.png' }))).toEqual(outside);
     // One file outside the folder is enough to ask.
     expect(
-      await p.check(call('ps_make_video', { op: 'preview', files: { a: '/Users/me/Brand/a.png', b: '/Users/me/Desktop/b.png' } }))
+      await p.check(call('make_video', { op: 'preview', files: { a: '/Users/me/Brand/a.png', b: '/Users/me/Desktop/b.png' } }))
     ).toEqual(outside);
     expect(await p.check(call('ps_delete_layer', {}))).toEqual({ destructive: true, everyTime: true });
   });
@@ -148,9 +148,9 @@ describe('folder grant', () => {
     await grant(p, '/Users/me/Brand');
     const asks = { destructive: false, everyTime: true };
     const deep = { op: 'preview', files: { a: '/Users/me/Brand/a.png', b: { src: '/Users/me/Documents/tax.pdf' } } };
-    expect(await p.check(call('ps_make_video', deep))).toEqual(outside);
+    expect(await p.check(call('make_video', deep))).toEqual(outside);
     const extra = { op: 'preview', files: { a: '/Users/me/Brand/a.png' }, script: 'x', bpm: 120, loudness: -14 };
-    expect(await p.check(call('ps_make_video', extra))).toEqual(asks);
+    expect(await p.check(call('make_video', extra))).toEqual(asks);
   });
 
   it('on Windows a grant matches by resolved path, without case', async () => {
@@ -302,11 +302,11 @@ describe('working folder', () => {
 
 describe('folder helpers', () => {
   it('folderReadPaths takes only listed read arguments, and refuses a call that also names another path', () => {
-    expect(folderReadPaths('ps_make_video', { files: { a: '/x/a.png', b: '/x/b.otf' }, photos: { p: 3 } })).toEqual(['/x/a.png', '/x/b.otf']);
-    expect(folderReadPaths('ps_make_video', { files: { a: '/x/a.png' }, output_path: '/x/o.mp4' })).toBeNull();
+    expect(folderReadPaths('make_video', { files: { a: '/x/a.png', b: '/x/b.otf' }, photos: { p: 3 } })).toEqual(['/x/a.png', '/x/b.otf']);
+    expect(folderReadPaths('make_video', { files: { a: '/x/a.png' }, output_path: '/x/o.mp4' })).toBeNull();
     expect(folderReadPaths('ps_export', { output_path: '/x/o.png' })).toBeNull();
     expect(folderReadPaths('ps_open_document', {})).toEqual([]);
-    expect(folderReadPaths('ps_make_video', { files: { a: { b: '/x/a.png' } } })).toBeNull();
+    expect(folderReadPaths('make_video', { files: { a: { b: '/x/a.png' } } })).toBeNull();
     expect(folderReadPaths('ps_open_document', { file_path: '/x/a.png', output_path: '/x/b.png' })).toBeNull();
   });
 
@@ -346,8 +346,8 @@ describe('folder helpers', () => {
     expect(readPaths('ps_open_document', { file_path: '/x/a.png', suppress_dialogs: true })).toEqual(['/x/a.png']);
     expect(readPaths('ps_develop_raw', { file_path: '/x/a.cr3' })).toEqual(['/x/a.cr3']);
     expect(readPaths('ps_replace_sky', { sky_file: '/x/sky.jpg' })).toEqual(['/x/sky.jpg']);
-    expect(readPaths('ps_make_video', { files: { a: '/x/a.png' }, output_path: '/y/o.mp4' })).toEqual(['/x/a.png']);
-    expect(readPaths('ps_make_video', { files: { a: { b: '/x/a.png' } } })).toBeNull();
+    expect(readPaths('make_video', { files: { a: '/x/a.png' }, output_path: '/y/o.mp4' })).toEqual(['/x/a.png']);
+    expect(readPaths('make_video', { files: { a: { b: '/x/a.png' } } })).toBeNull();
     // A preset's own name is not a file the chat chose; a path is.
     expect(readPaths('ps_add_adjustment_layer', { type: 'color_lookup', cl_lut_name: 'Moonlight.3DL' })).toEqual([]);
     expect(readPaths('ps_apply_adjustment', { cl_lut_name: 'C:\\LUTs\\film.cube' })).toEqual(['C:\\LUTs\\film.cube']);
@@ -368,11 +368,11 @@ describe('folder helpers', () => {
     expect(folderToGrant('list_folder', { path: '/Users/me' }, '/Users/me')).toBeNull();
     expect(folderToGrant('ps_open_document', { file_path: '/Users/me/Shoot/a.png' }, '/Users/me')).toBe('/Users/me/Shoot');
     expect(folderToGrant('ps_open_document', { file_path: '/Users/me/a.png' }, '/Users/me')).toBeNull();
-    expect(folderToGrant('ps_make_video', { files: { a: '/Users/me/A/a.png', b: '/Users/me/B/b.png' } }, null)).toBeNull();
-    expect(folderToGrant('ps_make_video', { files: { a: '/Users/me/A/a.png', b: '/Users/me/A/b.png' } }, null)).toBe('/Users/me/A');
+    expect(folderToGrant('make_video', { files: { a: '/Users/me/A/a.png', b: '/Users/me/B/b.png' } }, null)).toBeNull();
+    expect(folderToGrant('make_video', { files: { a: '/Users/me/A/a.png', b: '/Users/me/A/b.png' } }, null)).toBe('/Users/me/A');
     // A save counts too: one folder for everything the call reads and saves.
     expect(folderToGrant('ps_export', { output_path: '/Users/me/A/o.png' }, null)).toBe('/Users/me/A');
-    expect(folderToGrant('ps_make_video', { files: { a: '/Users/me/A/a.png' }, output_path: '/Users/me/B/v.mp4' }, null)).toBeNull();
+    expect(folderToGrant('make_video', { files: { a: '/Users/me/A/a.png' }, output_path: '/Users/me/B/v.mp4' }, null)).toBeNull();
   });
 });
 
@@ -506,7 +506,7 @@ describe('sound tracks (D-2)', () => {
   const render = (audio: unknown) => ({ op: 'preview', files: { a: '/Users/me/Work/a.png' }, audio });
 
   it('make_video reads each track\'s file: outside the allowed places asks in every mode', async () => {
-    for (const name of ['make_video', 'ps_make_video']) {
+    for (const name of ['make_video']) {
       const p = placed(places, 'all');
       expect(await p.check(call(name, render([{ file: '/Users/me/Work/beat.wav', volume: -6, loop: true }])))).toBeNull();
       expect(await p.check(call(name, render([{ file: '/Users/me/Work/beat.wav' }, { file: '/Users/me/Music/song.mp3', fade_out: 2 }])))).toEqual(outside);
@@ -530,7 +530,7 @@ describe('sound tracks (D-2)', () => {
   it('a folder grant covers sound tracks in the folder, and the card lists each track\'s file', async () => {
     const p = policy();
     await grant(p, '/Users/me/Brand');
-    expect(folderReadPaths('ps_make_video', render([{ file: '/Users/me/Brand/beat.wav', volume: -3 }]))).toEqual([
+    expect(folderReadPaths('make_video', render([{ file: '/Users/me/Brand/beat.wav', volume: -3 }]))).toEqual([
       '/Users/me/Work/a.png',
       '/Users/me/Brand/beat.wav'
     ]);

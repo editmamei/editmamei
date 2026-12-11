@@ -32,16 +32,84 @@ on:
         type: choice
         options: ['true', 'false']
 
+# Read-only by default; only the release job, which builds nothing from crates, gets the write scopes.
 permissions:
-  contents: write # create the Release and upload its assets
-  id-token: write # OIDC trusted publishing + provenance
+  contents: read
 
 defaults:
   run:
     shell: bash
 
 jobs:
+  # The render helper (desktop/render-helper), built natively on each platform and bundled into the package's dist/bin/.
+  # The file names are renderHelperName() in src/platform/render-helper.ts; tests/scripts/release-workflow.test.ts keeps them in step.
+  render-helper:
+    name: render helper (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    # cargo runs every crate's build script here, so this job holds no write scope and no OIDC token.
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+            built: editmamei-render.exe
+            file: editmamei-render-win-x64.exe
+          - name: macos-arm64
+            os: macos-15
+            built: editmamei-render
+            file: editmamei-render-darwin-arm64
+          - name: macos-x64
+            os: macos-15-intel
+            built: editmamei-render
+            file: editmamei-render-darwin-x64
+          - name: linux-x64
+            os: ubuntu-22.04
+            built: editmamei-render
+            file: editmamei-render-linux-x64
+          - name: linux-arm64
+            os: ubuntu-22.04-arm
+            built: editmamei-render
+            file: editmamei-render-linux-arm64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+
+      - name: Build
+        run: cargo build --release --locked --manifest-path desktop/render-helper/Cargo.toml
+
+      - name: Name the binary for its platform
+        env:
+          BUILT: ${{ matrix.built }}
+          FILE: ${{ matrix.file }}
+        run: |
+          mkdir -p render-helper-out
+          cp "desktop/render-helper/target/release/$BUILT" "render-helper-out/$FILE"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: render-helper-${{ matrix.name }}
+          path: render-helper-out/${{ matrix.file }}
+          if-no-files-found: error
+
   release:
+    needs: render-helper
+    permissions:
+      contents: write # create the Release and upload its assets
+      id-token: write # OIDC trusted publishing + provenance
     # Same runner as CI, for the same reason: parts of the CLI resolve
     # platform paths that have no Linux equivalent.
     runs-on: windows-latest
@@ -56,6 +124,8 @@ jobs:
           fi
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -103,6 +173,32 @@ jobs:
 
       - name: Build CE bundle
         run: npm run build:ce
+
+      # Into the bundle's dist/bin/ beside the core binaries, before the .mcpb is staged and the package is packed or published.
+      - name: Download the render helpers
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: render-helper-*
+          path: packages/ce/dist/bin
+          merge-multiple: true
+
+      - name: Check all five render helpers are present
+        working-directory: packages/ce/dist/bin
+        run: |
+          for f in editmamei-render-win-x64.exe editmamei-render-darwin-arm64 editmamei-render-darwin-x64 editmamei-render-linux-x64 editmamei-render-linux-arm64; do
+            [ -f "$f" ] || { echo "::error::missing render helper: $f"; exit 1; }
+          done
+
+      # The tarball build:ce packed has no helpers, so pack it again; SHA256SUMS gains the helpers and the new tarball.
+      - name: Pack the tarball again with the helpers
+        working-directory: packages/ce
+        run: |
+          rm -f ./*.tgz
+          TARBALL=$(npm pack --pack-destination . | tail -n 1)
+          grep -v '\.tgz$' SHA256SUMS | grep -v '  dist/bin/editmamei-render-' > SHA256SUMS.new
+          sha256sum -t dist/bin/editmamei-render-* >> SHA256SUMS.new
+          sha256sum "$TARBALL" >> SHA256SUMS.new
+          mv SHA256SUMS.new SHA256SUMS
 
       - name: Build .mcpb bundle (one-click)
         run: npm run build:mcpb
@@ -227,4 +323,7 @@ jobs:
   registry:
     needs: release
     if: inputs.dry_run == 'false'
+    permissions:
+      contents: read
+      id-token: write # the registry's GitHub OIDC login
     uses: ./.github/workflows/registry.yml

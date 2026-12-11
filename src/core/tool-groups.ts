@@ -205,8 +205,6 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   ps_save_psd: 'document',
   ps_export: 'document',
   ps_place_image: 'document',
-  ps_compose: 'document',
-  ps_make_video: 'document',
   make_graphic: 'document',
   make_video: 'document',
   make_sound: 'document',
@@ -346,7 +344,6 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   gimp_bake: 'layers',
   gimp_transform_layer: 'layers',
   gimp_create_document: 'document',
-  gimp_compose: 'document',
   // Adds a LAYER to an already-open document (compositing), not a document-lifecycle op --
   // grouped with gimp_layer/gimp_bake, not gimp_open_document/gimp_create_document.
   gimp_place_image: 'layers',
