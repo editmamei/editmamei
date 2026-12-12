@@ -34,6 +34,10 @@ const EXPECTED_THROWS = new Set([
   'layer_mask set',
   // The example's region is larger than the fake's 100x80 image.
   'crop default',
+  // The example names a LUT Photoshop lists; PhotoCraft has its own looks.
+  'add_effect color_lookup',
+  // The example bakes the Background, a pixel layer with nothing live on it in PhotoCraft.
+  'bake in_place',
 ]);
 
 /** The document the examples work on: the layers they name. */
@@ -47,6 +51,7 @@ const LAYERS: FakeOptions['layers'] = [
   { name: 'Sky edits', children: [{ name: 'Sky' }] },
   { name: 'Photo' },
   { name: 'Poster' },
+  { name: 'Portrait', smart: true },
 ];
 
 /** What an example needs beyond that document. */
@@ -80,7 +85,13 @@ const SETUP: Record<string, FakeOptions> = {
 type Call = [verb: string, op: string, args: Record<string, unknown>];
 
 /** Calls an example needs made first: undo needs an edit to undo, redo an undo. */
+const FILTERED: Call[] = [['add_effect', 'gaussian_blur', { type: 'gaussian_blur', radius_px: 2 }]];
+
 const BEFORE: Record<string, Call[]> = {
+  'manage_filters show': FILTERED,
+  'manage_filters hide': FILTERED,
+  'manage_filters remove': FILTERED,
+  'manage_filters set_blend': FILTERED,
   'history undo': [['layer', 'create', { op: 'create', name: 'A' }]],
   'history redo': [
     ['layer', 'create', { op: 'create', name: 'A' }],
@@ -147,6 +158,35 @@ describe('PhotoCraft binding contract', () => {
     ['add_adjustment', 'color_lookup', { type: 'color_lookup', lut: 'warm' }],
     ['crop', 'default', { region: { x: 10, y: 0, width: 50, height: 40 } }],
     ['crop', 'default', { aspect: '1:1' }],
+    ['add_effect', 'color_lookup', { type: 'color_lookup', lut: 'teal_orange' }],
+    ['add_effect', 'color_lookup', { type: 'color_lookup', lut: 'C:/Looks/film.cube' }],
+    ['bake', 'in_place', { op: 'in_place', layer: 'Portrait' }],
+    ['add_effect', 'equalize', { type: 'equalize', layer: 'Logo' }],
+    ['add_effect', 'gaussian_blur', { type: 'gaussian_blur', radius_px: 2, smart: false }],
+    ['add_effect', 'gaussian_blur', { type: 'gaussian_blur', radius_px: 2, on_copy: true }],
+    ['add_effect', 'gaussian_blur', { type: 'gaussian_blur', radius_px: 2, opacity: 40 }],
+    [
+      'add_effect',
+      'shadows_highlights',
+      { type: 'shadows_highlights', radius_px: 40, shadow_radius_px: 20, midtone_contrast: 10 },
+    ],
+    ['add_effect', 'radial_blur', { type: 'radial_blur', style: 'spin', center: [50, 40] }],
+    [
+      'add_effect',
+      'pixelate',
+      { type: 'pixelate', style: 'color_halftone', screen_angles_degrees: [1, 2, 3, 4] },
+    ],
+    [
+      'add_effect',
+      'distort',
+      { type: 'distort', style: 'wave', undefined_areas: 'wrap_around', seed: 3 },
+    ],
+    [
+      'add_effect',
+      'stylize',
+      { type: 'stylize', style: 'wind', wind_direction: 'right', wind_method: 'blast' },
+    ],
+    ['add_effect', 'displace', { type: 'displace', file_path: 'C:/m.psd', map_fit: 'tile' }],
     ['resize', 'default', { width: 50, resample: 'bicubic_sharper' }],
     ['canvas_size', 'default', { width: 200, height: 100, fill: 'transparent' }],
     ['canvas_size', 'default', { width: 200, height: 100, anchor: 'top_left', fill: '#ff0000' }],

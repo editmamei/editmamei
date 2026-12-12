@@ -369,12 +369,12 @@ export const addEffect = defineVerb({
       smart: {
         type: 'boolean',
         description:
-          'Photoshop. true (the default) keeps it editable as a Smart Filter, making the layer a Smart Object first if it is not one. false bakes it into the pixels. shadows_highlights, equalize and lens_blur are always baked, grain and vignette always editable. GIMP effects are always live filters.',
+          'Photoshop and PhotoCraft. true (the default) keeps it editable as a Smart Filter, making the layer a Smart Object first if it is not one. false bakes it into the pixels. In Photoshop shadows_highlights, equalize and lens_blur are always baked, grain and vignette always editable; in PhotoCraft only equalize is always baked. GIMP effects are always live filters.',
       },
       opacity: {
         ...OPACITY,
         description:
-          'How strongly it shows, 0-100 percent. Default 100. Photoshop, on an editable effect.',
+          'How strongly it shows, 0-100 percent. Default 100. Photoshop and PhotoCraft, on an editable effect.',
       },
       radius_px: {
         type: 'number',
@@ -475,7 +475,7 @@ export const addEffect = defineVerb({
       name: {
         type: 'string',
         description:
-          'GIMP: the live filter\u2019s name in manage_filters list, made unique. Photoshop names its Smart Filters itself.',
+          'GIMP: the live filter\u2019s name in manage_filters list, made unique. Photoshop and PhotoCraft name their Smart Filters themselves.',
       },
       iris_curvature: percent(
         'lens_blur, Photoshop: how round the iris blades are, 0 polygonal to 100 circular. Default 0.'
@@ -690,7 +690,7 @@ export const addEffect = defineVerb({
       on_copy: {
         type: 'boolean',
         description:
-          'Photoshop. true applies it to a duplicate of the layer and leaves the original as it is; the copy is baked, so not with smart true, opacity or edit. Default false.',
+          'Photoshop and PhotoCraft. true applies it to a duplicate of the layer and leaves the original as it is; the copy is baked, so not with smart true, opacity or edit. Default false.',
       },
       render_quality: {
         type: 'string',
@@ -846,14 +846,14 @@ export const manageFilters = defineVerb({
       layer: {
         ...LAYER,
         description:
-          'Photoshop: the Smart Object whose filters these are. Default: the selected layer. GIMP: list only, to show one layer; its filter ids are unique in the document.',
+          'Photoshop and PhotoCraft: the Smart Object whose filters these are. Default: the selected layer. GIMP: list only, to show one layer; its filter ids are unique in the document.',
       },
       filter_id: {
         type: 'integer',
         minimum: 1,
         maximum: 2147483647,
         description:
-          'The filter, as list gives it. In Photoshop it counts from 1 at the bottom of the layer\u2019s Smart Filters, so it shifts when one below is removed.',
+          'The filter, as list gives it. In Photoshop and PhotoCraft it counts from 1 at the bottom of the layer\u2019s Smart Filters, so it shifts when one below is removed.',
       },
       filter_ids: {
         type: 'array',
@@ -887,7 +887,7 @@ export const bake = defineVerb({
       name: 'in_place',
       consistency: 'n/a',
       summary:
-        'Into the layer itself: its live filters (GIMP; a text layer stays text), or its Smart Filters and Smart Object (Photoshop, which rasterizes it). all bakes every layer that has filters (GIMP).',
+        'Into the layer itself: its live filters (GIMP; a text layer stays text), or its Smart Filters and Smart Object (Photoshop and PhotoCraft, which rasterize it). all bakes every layer that has filters (GIMP).',
       fields: ['all'],
       example: { op: 'in_place', layer: 'Background' },
     },
@@ -895,7 +895,7 @@ export const bake = defineVerb({
       name: 'new_layer',
       consistency: 'n/a',
       summary:
-        'Photoshop: a new pixel layer with the whole look of layer, its Smart Filters, clipped adjustments and styles; the original stays.',
+        'Photoshop and PhotoCraft: a new pixel layer with the whole look of layer, its Smart Filters, clipped adjustments and styles; the original stays.',
       fields: [],
       example: { op: 'new_layer', layer: 'Portrait' },
     },

@@ -1,17 +1,38 @@
 /**
  * The adjust family in PhotoCraft: fill paints a pixel layer, recolors a color fill in place, or
- * adds an editable color or gradient fill layer. Each binding runs PhotoCraft directly
- * (src/editors/photocraft/fill.ts).
+ * adds an editable color or gradient fill layer; add_effect runs a filter (a Smart Filter unless
+ * smart false), manage_filters and bake look after them. Each binding runs PhotoCraft directly
+ * (src/editors/photocraft/fill.ts and effects.ts; the filter table is photocraft-effects.ts).
  */
 import { photoCraft } from '../../../editors/photocraft/connection.js';
+import {
+  applyEffect,
+  bakeInPlace,
+  bakeToNewLayer,
+  blendEffect,
+  canvasSize,
+  listEffects,
+  removeEffects,
+  retuneEffect,
+  showEffect,
+  verbBlend,
+} from '../../../editors/photocraft/effects.js';
+import { codecFor, CODECS, paramsOf, readFilter } from './photocraft-effects.js';
 import {
   addFillLayer,
   fillWithColor,
   type FillLayerRequest,
 } from '../../../editors/photocraft/fill.js';
 import { layer, type GradientStyle, type Step } from '../../../editors/photocraft/steps.js';
-import { direct, docIndex, result, str, type Args } from '../../adapters/photocraft-lib.js';
-import { VerbError, type AdapterBindings } from '../../types.js';
+import {
+  direct,
+  docIndex,
+  refuseUnsupported,
+  result,
+  str,
+  type Args,
+} from '../../adapters/photocraft-lib.js';
+import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
 
 interface Stop {
   color: string;
@@ -131,7 +152,174 @@ function added(r: { name: string; masked: boolean }, what: string, inverted: boo
   });
 }
 
+/** A filter_id, from edit or filter_id. */
+function filterId(v: unknown, field: string): number {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new VerbError(
+      `${field} is a filter_id from manage_filters list: 1 or more.`,
+      'bad_input',
+      {
+        fields: [field],
+      }
+    );
+  }
+  return n;
+}
+
+const effect = (type: string): Binding =>
+  direct(async (a, ctx) => {
+    refuseUnsupported(a, ['name'], 'names its Smart Filters itself');
+    if (a.center !== undefined && a.center_percent !== undefined) {
+      throw new VerbError('Give center or center_percent, not both.', 'bad_input', {
+        fields: ['center', 'center_percent'],
+      });
+    }
+    const pc = photoCraft();
+    const index = docIndex(ctx);
+    const opacity = a.opacity !== undefined ? Number(a.opacity) / 100 : undefined;
+    if (
+      a.on_copy === true &&
+      (a.smart === true || a.opacity !== undefined || a.edit !== undefined)
+    ) {
+      throw new VerbError(
+        'on_copy bakes the effect into a copy: leave out smart true, opacity and edit.',
+        'bad_input',
+        { fields: ['on_copy'] }
+      );
+    }
+    const size = await canvasSize(pc, index);
+    if (a.edit !== undefined) {
+      const id = filterId(a.edit, 'edit');
+      const r = await retuneEffect(
+        pc,
+        index,
+        str(a.layer),
+        id,
+        (f) => {
+          const was = readFilter(f.command, f.params, size);
+          // radial_blur may switch between spin and zoom; any other style is the filter's own.
+          const style = type === 'radial_blur' ? undefined : (a.style ?? was?.style);
+          if (!was || was.type !== type || (style !== undefined && style !== was.style)) {
+            const is = was ? `${was.type}${was.style ? ` ${was.style}` : ''}` : f.command;
+            throw new VerbError(
+              `Filter ${id} on this layer is ${is}, not ${type}${a.style && type !== 'radial_blur' ? ` ${String(a.style)}` : ''}: give its own type.`,
+              'bad_input',
+              { fields: ['edit', 'type'] }
+            );
+          }
+          return paramsOf(codecFor(type, was.style ?? a.style), a, size);
+        },
+        opacity
+      );
+      return result(`Re-tuned filter ${id} on "${r.layer}".`, {
+        layer: r.layer,
+        filter_id: id,
+      });
+    }
+    const k = codecFor(type, a.style);
+    const smart = a.on_copy === true ? false : a.smart !== false;
+    const r = await applyEffect(pc, index, str(a.layer), {
+      command: k.command,
+      params: paramsOf(k, a, size),
+      smart,
+      ...(a.on_copy === true ? { onCopy: true } : {}),
+      ...(opacity !== undefined ? { opacity } : {}),
+      ...(k.bakeOnly ? { bakeOnly: true } : {}),
+    });
+    return result(
+      r.smart
+        ? `Added ${type} to "${r.layer}" as Smart Filter ${r.filterId} (its filter_id; re-tune with edit).`
+        : `Applied ${type} to "${r.layer}", baked into its pixels.`,
+      { layer: r.layer, smart: r.smart, ...(r.filterId ? { filter_id: r.filterId } : {}) }
+    );
+  });
+
+const manageFilters: Record<string, Binding> = {
+  list: direct(async (a, ctx) => {
+    const pc = photoCraft();
+    const index = docIndex(ctx);
+    const size = await canvasSize(pc, index);
+    const got = await listEffects(pc, index, str(a.layer));
+    const filters = got.filters
+      .map((f, i) => {
+        const r = readFilter(f.command, f.params, size);
+        return {
+          filter_id: i + 1,
+          ...(r
+            ? { type: r.type, ...(r.style ? { style: r.style } : {}), settings: r.settings }
+            : { command: f.command, settings: f.params }),
+          visible: f.visible,
+          opacity: Math.round(f.opacity * 100),
+          blend_mode: verbBlend(f.blend),
+        };
+      })
+      .filter((f) => a.filter_id === undefined || f.filter_id === Number(a.filter_id));
+    return result(
+      filters.length
+        ? `"${got.layer}" Smart Filters, from the bottom: ${filters.map((f) => `${f.filter_id} ${'type' in f ? f.type : f.command}${f.visible ? '' : ' (hidden)'}`).join(', ')}.`
+        : `"${got.layer}" has no Smart Filters${a.filter_id !== undefined ? ` with filter_id ${String(a.filter_id)}` : ''}.`,
+      { layer: got.layer, filters }
+    );
+  }),
+  show: direct(async (a, ctx) => {
+    const id = filterId(a.filter_id, 'filter_id');
+    const layer = await showEffect(photoCraft(), docIndex(ctx), str(a.layer), id, true);
+    return result(`Showed filter ${id} on "${layer}".`, { layer, filter_id: id, visible: true });
+  }),
+  hide: direct(async (a, ctx) => {
+    const id = filterId(a.filter_id, 'filter_id');
+    const layer = await showEffect(photoCraft(), docIndex(ctx), str(a.layer), id, false);
+    return result(`Hid filter ${id} on "${layer}".`, { layer, filter_id: id, visible: false });
+  }),
+  remove: direct(async (a, ctx) => {
+    if ((a.filter_id === undefined) === (a.filter_ids === undefined)) {
+      throw new VerbError('Give filter_id or filter_ids, one of them.', 'bad_input', {
+        fields: ['filter_id', 'filter_ids'],
+      });
+    }
+    const ids = (a.filter_ids as unknown[] | undefined)?.map((v) => filterId(v, 'filter_ids')) ?? [
+      filterId(a.filter_id, 'filter_id'),
+    ];
+    const layer = await removeEffects(photoCraft(), docIndex(ctx), str(a.layer), ids);
+    return result(`Removed filter${ids.length > 1 ? 's' : ''} ${ids.join(', ')} from "${layer}".`, {
+      layer,
+      removed: ids,
+    });
+  }),
+  set_blend: direct(async (a, ctx) => {
+    const id = filterId(a.filter_id, 'filter_id');
+    if (a.opacity === undefined && a.blend_mode === undefined) {
+      throw new VerbError('set_blend needs opacity or blend_mode.', 'bad_input');
+    }
+    const layer = await blendEffect(
+      photoCraft(),
+      docIndex(ctx),
+      str(a.layer),
+      id,
+      str(a.blend_mode),
+      a.opacity !== undefined ? Number(a.opacity) / 100 : undefined
+    );
+    return result(`Set filter ${id} on "${layer}".`, { layer, filter_id: id });
+  }),
+};
+
 export const photocraftAdjust: AdapterBindings = {
+  add_effect: Object.fromEntries(
+    [...new Set(CODECS.map((k) => k.type))].map((t) => [t, effect(t)])
+  ),
+  manage_filters: manageFilters,
+  bake: {
+    in_place: direct(async (a, ctx) => {
+      refuseUnsupported(a, ['all'], 'bakes one layer at a time');
+      const layer = await bakeInPlace(photoCraft(), docIndex(ctx), str(a.layer));
+      return result(`Baked "${layer}": its Smart Filters are now its pixels.`, { layer });
+    }),
+    new_layer: direct(async (a, ctx) => {
+      const layer = await bakeToNewLayer(photoCraft(), docIndex(ctx), str(a.layer));
+      return result(`Baked the look onto a new layer, "${layer}".`, { layer });
+    }),
+  },
   fill: {
     color: direct(async (a, ctx) => {
       const r = await fillWithColor(photoCraft(), docIndex(ctx), String(a.color), str(a.layer));

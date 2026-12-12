@@ -16,6 +16,8 @@ export interface RawLayer {
   adjustment?: { kind: string; params: unknown };
   /** [x, y, width, height] of its pixels; null when empty. */
   bounds?: number[] | null;
+  /** Clipped to the layer below. */
+  clipped?: boolean;
   children?: RawLayer[];
 }
 
@@ -33,6 +35,8 @@ export interface FoundLayer {
   group: boolean;
   /** [x, y, width, height] of its pixels; null when empty or not reported. */
   bounds: number[] | null;
+  /** Clipped to the layer below. */
+  clipped: boolean;
 }
 
 /** Every layer, top first, in document walk order (a group before what it holds). */
@@ -48,6 +52,7 @@ export function flatten(list: RawLayer[] = [], parent: number | null = null): Fo
       parent,
       group: Array.isArray(l.children),
       bounds: Array.isArray(l.bounds) ? l.bounds : null,
+      clipped: l.clipped === true,
     },
     ...flatten(l.children, l.id),
   ]);

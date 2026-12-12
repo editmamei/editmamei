@@ -30,6 +30,8 @@ export interface FakeLayerSeed {
   visible?: boolean;
   /** An adjustment layer of this PhotoCraft kind (e.g. curves). */
   adjustment?: string;
+  /** A smart object (with no Smart Filters yet). */
+  smart?: boolean;
   children?: FakeLayerSeed[];
 }
 
@@ -68,6 +70,14 @@ export interface FakeLayer {
   adjustment?: { kind: string; params: Record<string, unknown> };
   /** [x, y, width, height] of its pixels. */
   bounds?: number[] | null;
+  clipped?: boolean;
+  smartFilters?: Array<{
+    command: string;
+    params: Record<string, unknown>;
+    visible: boolean;
+    opacity: number;
+    blend: string;
+  }>;
   children?: FakeLayer[];
 }
 
@@ -85,7 +95,8 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
   const make = (s: FakeLayerSeed): FakeLayer => ({
     id: nextId++,
     name: s.name,
-    kind: s.children ? 'Group' : s.adjustment ? 'Adjustment' : 'Pixel',
+    kind: s.children ? 'Group' : s.adjustment ? 'Adjustment' : s.smart ? 'Smart Object' : 'Pixel',
+    ...(s.smart ? { smartFilters: [] } : {}),
     visible: s.visible ?? true,
     opacity: 1,
     blend: s.children ? 'Pass Through' : 'Normal',
@@ -216,8 +227,48 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         insertAbove(l);
         return { layer: l.id };
       }
-      case 'layer.stampVisible':
-        return { layer: state.activeLayer };
+      case 'layer.stampVisible': {
+        const l = pixel('Layer stamp');
+        insertAbove(l);
+        return { layer: l.id };
+      }
+      case 'filter.convertForSmartFilters': {
+        const l = layerOf(targetOf(params));
+        if (l && l.kind !== 'Smart Object') {
+          l.kind = 'Smart Object';
+          l.smartFilters = [];
+        }
+        return null;
+      }
+      case 'layer.rasterize.smartObject': {
+        const l = layerOf(targetOf(params));
+        if (l?.kind !== 'Smart Object') throw new Error('not a smart object');
+        l.kind = 'Pixel';
+        delete l.smartFilters;
+        return null;
+      }
+      case 'layer.smartFilter.setParams':
+      case 'layer.smartFilter.setVisible':
+      case 'layer.smartFilter.blendingOptions':
+      case 'layer.smartFilter.delete': {
+        const list = layerOf(targetOf(params))?.smartFilters ?? [];
+        const i = typeof params.index === 'number' ? params.index : list.length - 1;
+        const f = list[i];
+        if (!f) throw new Error('no such smart filter');
+        if (id.endsWith('setParams')) f.params = { ...f.params, ...(params.params as object) };
+        if (id.endsWith('setVisible')) f.visible = params.visible === true;
+        if (id.endsWith('blendingOptions')) {
+          if (typeof params.blend === 'string') f.blend = params.blend;
+          if (typeof params.opacity === 'number') f.opacity = params.opacity;
+        }
+        if (id.endsWith('delete')) list.splice(i, 1);
+        return null;
+      }
+      case 'layer.releaseClippingMask': {
+        const l = layerOf(targetOf(params));
+        if (l) l.clipped = false;
+        return null;
+      }
       case 'layer.duplicate': {
         const src = layerOf(targetOf(params));
         if (!src) throw new Error('no such layer');
@@ -394,6 +445,20 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         }
         return null;
       }
+    }
+    // A filter on a smart object stays on it as a Smart Filter.
+    if (
+      /^filter\.|^image\.adjustments\.(shadowsHighlights|colorLookup)$/.test(id) &&
+      layerOf(state.activeLayer)?.kind === 'Smart Object'
+    ) {
+      layerOf(state.activeLayer)!.smartFilters!.push({
+        command: id,
+        params,
+        visible: true,
+        opacity: 1,
+        blend: 'Normal',
+      });
+      return null;
     }
     if (id.startsWith('layer.newAdjustmentLayer.')) {
       const kind = id.split('.').pop()!;
