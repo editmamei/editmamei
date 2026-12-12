@@ -32,6 +32,8 @@ export interface FakeLayerSeed {
   adjustment?: string;
   /** A smart object (with no Smart Filters yet). */
   smart?: boolean;
+  /** Another kind of layer, such as Type. */
+  kind?: string;
   children?: FakeLayerSeed[];
 }
 
@@ -52,6 +54,8 @@ export interface FakeOptions {
   background?: boolean;
   /** Saved selections (alpha channels) the document starts with. */
   savedSelections?: string[];
+  /** Saved paths the document starts with. */
+  paths?: string[];
 }
 
 export interface SentCommand {
@@ -95,7 +99,9 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
   const make = (s: FakeLayerSeed): FakeLayer => ({
     id: nextId++,
     name: s.name,
-    kind: s.children ? 'Group' : s.adjustment ? 'Adjustment' : s.smart ? 'Smart Object' : 'Pixel',
+    kind:
+      s.kind ??
+      (s.children ? 'Group' : s.adjustment ? 'Adjustment' : s.smart ? 'Smart Object' : 'Pixel'),
     ...(s.smart ? { smartFilters: [] } : {}),
     visible: s.visible ?? true,
     opacity: 1,
@@ -138,6 +144,8 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     nextSnapshot: 7,
     /** The alpha channels, oldest first. */
     alpha: [...(opts.savedSelections ?? [])] as string[],
+    paths: [...(opts.paths ?? [])] as string[],
+    workPath: false,
   };
   if (state.layers.length > 1) state.activeLayer = state.layers[0].id;
   const ids = Object.keys(CATALOGUE.commands).filter((id) => !(opts.missing ?? []).includes(id));
@@ -401,6 +409,51 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         insertAbove(l);
         return { document: params.document, layers: [l.id] };
       }
+      case 'type.fonts':
+        if (typeof params.family === 'string') {
+          return params.family === 'Arial'
+            ? {
+                faces: [
+                  { style: 'Regular', postscriptName: 'ArialMT' },
+                  { style: 'Bold', postscriptName: 'Arial-BoldMT' },
+                ],
+              }
+            : { faces: [{ style: 'Regular' }] };
+        }
+        return { families: ['Arial', 'Georgia', 'Impact'] };
+      case 'type.create':
+      case 'shape.create': {
+        const l: FakeLayer = {
+          ...pixel(String(params.name ?? params.text ?? 'Shape 1').slice(0, 40)),
+          kind: id === 'type.create' ? 'Type' : 'Shape',
+          bounds: [10, 10, 50, 20],
+        };
+        insertAbove(l);
+        return { layer: l.id, bounds: [10, 10, 60, 30] };
+      }
+      case 'path.set':
+        if (params.name !== 'work' && !state.paths.includes(String(params.name))) {
+          state.paths.push(String(params.name));
+        }
+        return null;
+      case 'select.toWorkPath':
+        state.workPath = true;
+        return null;
+      case 'path.rename':
+        if (params.name === 'work') state.workPath = false;
+        else state.paths = state.paths.filter((n) => n !== params.name);
+        state.paths.push(String(params.to));
+        return null;
+      case 'path.delete':
+        if (params.name === 'work') state.workPath = false;
+        state.paths = state.paths.filter((n) => n !== params.name);
+        return null;
+      case 'path.list':
+        return {
+          paths: state.paths.map((name) => ({ name, knots: 2, subpaths: 1 })),
+          workPath: state.workPath ? { knots: 2 } : null,
+          clippingPath: null,
+        };
       case 'select.saveSelection':
         if (params.channel === 'new') state.alpha.push(String(params.name));
         return null;

@@ -52,6 +52,7 @@ const LAYERS: FakeOptions['layers'] = [
   { name: 'Photo' },
   { name: 'Poster' },
   { name: 'Portrait', smart: true },
+  { name: 'Summer Sale', kind: 'Type' },
 ];
 
 /** What an example needs beyond that document. */
@@ -71,6 +72,13 @@ const SETUP: Record<string, FakeOptions> = {
     ].map((op) => [`modify_selection ${op}`, { hasSelection: true }])
   ),
   'saved_selection save': { hasSelection: true },
+  'path from_selection': { hasSelection: true },
+  ...Object.fromEntries(
+    ['to_selection', 'stroke', 'fill', 'clip', 'delete'].map((op) => [
+      `path ${op}`,
+      { paths: ['Subject outline', 'Arc'] },
+    ])
+  ),
   'saved_selection load': { savedSelections: ['Sky'] },
   'saved_selection duplicate': { savedSelections: ['Sky'] },
   'saved_selection delete': { savedSelections: ['Sky'] },
@@ -116,6 +124,8 @@ async function call([verbName, op, args]: Call): Promise<void> {
 const PROSE_PARAMS: Record<string, string[]> = {
   // "stops"?, "transparency"?, "scale"?, "offset"?, "dither"? (as gradient.fill.set)
   'layer.newFillLayer.gradient': ['stops', 'transparency', 'scale', 'offset', 'dither'],
+  // "…character keys: "font","size":pt=12,"color",…" (type.setStyle's, fontStyle among them)
+  'type.create': ['font', 'fontStyle', 'color'],
 };
 
 function problems(id: string, params: Record<string, unknown>): string[] {
