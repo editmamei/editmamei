@@ -82,8 +82,23 @@ export interface FakeLayer {
     opacity: number;
     blend: string;
   }>;
+  /** Its layer styles, in PhotoCraft's effects order. */
+  effects?: { enabled: boolean; items: Array<{ enabled: boolean; kind: string }> };
+  hasXmp?: boolean;
+  /** Its XMP packet (layer.xmpMetadata). */
+  xmp?: string;
   children?: FakeLayer[];
 }
+
+/** layer.layerStyle.<command> and the name doc_inspect lists the style by. */
+const STYLE_KINDS: Record<string, string> = {
+  dropShadow: 'Drop Shadow',
+  innerShadow: 'Inner Shadow',
+  outerGlow: 'Outer Glow',
+  innerGlow: 'Inner Glow',
+  stroke: 'Stroke',
+  colorOverlay: 'Color Overlay',
+};
 
 /** Commands that read, or change no History row. */
 const NO_HISTORY = /^(history\.(newSnapshot|deleteSnapshot|selectState)|channel\.target)/;
@@ -193,8 +208,14 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
   /** One engine command against the state; its result. */
   function run(id: string, params: Record<string, unknown>): unknown {
     sent.push({ id, params });
-    if (!NO_REVISION.test(id)) state.revision++;
-    if (!NO_HISTORY.test(id)) addRow(id);
+    // Reads: fonts, File Info with nothing to set, a layer's XMP with no rawData.
+    const read =
+      id === 'type.fonts' ||
+      id === 'path.list' ||
+      (id === 'file.fileInfo' && !Object.keys(params).length) ||
+      (id === 'layer.xmpMetadata' && params.rawData === undefined);
+    if (!NO_REVISION.test(id) && !read) state.revision++;
+    if (!NO_HISTORY.test(id) && !read) addRow(id);
     if (id === 'select.deselect') state.hasSelection = false;
     else if (id === 'select.subject' || id === 'select.sky') {
       const r = opts.classical ?? { selected: true, coverage: 0.25 };
@@ -397,8 +418,53 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
       case 'select.allLayers':
         if (state.layers.length < 2) throw new Error('there are no layers to select');
         return null;
-      case 'layer.smartObjects.convertToSmartObject':
-        return { layer: state.activeLayer };
+      case 'layer.smartObjects.convertToSmartObject': {
+        const l = layerOf(targetOf(params));
+        if (l && l.kind !== 'Smart Object') {
+          l.kind = 'Smart Object';
+          l.smartFilters = [];
+        }
+        return { layer: l?.id ?? state.activeLayer };
+      }
+      case 'layer.layerStyle.dropShadow':
+      case 'layer.layerStyle.innerShadow':
+      case 'layer.layerStyle.outerGlow':
+      case 'layer.layerStyle.innerGlow':
+      case 'layer.layerStyle.stroke':
+      case 'layer.layerStyle.colorOverlay': {
+        const l = layerOf(targetOf(params))!;
+        const kind = STYLE_KINDS[id.slice('layer.layerStyle.'.length)]!;
+        l.effects ??= { enabled: true, items: [] };
+        if (params.add === true || !l.effects.items.some((x) => x.kind === kind)) {
+          l.effects.items.push({ enabled: true, kind });
+        }
+        return { layer: l.id };
+      }
+      case 'layer.layerStyle.clear': {
+        const l = layerOf(targetOf(params))!;
+        if (typeof params.effect === 'number') l.effects?.items.splice(params.effect, 1);
+        if (params.effect === undefined || !l.effects?.items.length) delete l.effects;
+        return null;
+      }
+      case 'layer.xmpMetadata': {
+        const l = layerOf(targetOf(params))!;
+        if (typeof params.rawData === 'string') {
+          l.xmp = params.rawData;
+          l.hasXmp = true;
+          return { layer: l.id, rawData: l.xmp, changed: true };
+        }
+        return { layer: l.id, rawData: l.xmp ?? null, changed: false };
+      }
+      case 'file.fileInfo':
+        return {
+          title: 'Falls',
+          author: '',
+          description: '',
+          keywords: ['water'],
+          copyright: '',
+          copyrightStatus: 'unknown',
+          camera: { make: 'Canon', model: 'EOS R6' },
+        };
       case 'layer.copyToDocument': {
         const [dx, dy] = (params.offset as number[] | undefined) ?? [0, 0];
         const l: FakeLayer = {

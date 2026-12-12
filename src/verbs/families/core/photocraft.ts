@@ -68,6 +68,20 @@ import {
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
 import { curvePoints, hexToRgb, refuseFields } from '../../adapters/util.js';
+import {
+  saturationSlider,
+  temperatureFilter,
+  temperatureOfFilter,
+} from '../../adapters/photoshop-lib.js';
+import {
+  applyEffect,
+  listEffects,
+  retuneEffect,
+  verbBlend,
+} from '../../../editors/photocraft/effects.js';
+import { listFonts, readLayer, readMetadata } from '../../../editors/photocraft/read.js';
+import { listStyles } from '../../../editors/photocraft/styles.js';
+import { readFilter } from '../adjust/photocraft-effects.js';
 
 import {
   E,
@@ -349,7 +363,6 @@ async function hasSelection(index: number): Promise<boolean> {
 const NO_PC_FIELD: Record<string, string[]> = {
   exposure: ['offset', 'gamma'],
   vibrance: ['saturation'],
-  photo_filter: ['preserve_luminosity'],
   black_and_white: ['weights', 'tint'],
 };
 
@@ -465,7 +478,39 @@ function adjustment(a: Args, current?: Args): { kind: AdjustmentKind; settings: 
     case 'photo_filter': {
       const color = a.color === undefined && retune ? undefined : String(a.color ?? '#ec8a00');
       if (color !== undefined) hexToRgb(color);
-      return { kind: 'photoFilter', settings: { color, density: n(a.density, 25) } };
+      return {
+        kind: 'photoFilter',
+        settings: {
+          color,
+          density: n(a.density, 25),
+          preserveLuminosity: a.preserve_luminosity as boolean | undefined,
+        },
+      };
+    }
+    case 'saturation':
+      return {
+        kind: 'hueSaturation',
+        settings: {
+          ...(retune ? {} : { hue: 0, lightness: 0 }),
+          saturation: saturationSlider(Number(a.scale)),
+        },
+      };
+    case 'color_temperature': {
+      // Photoshop's own Warming (85) or Cooling (82) filter, as add_adjustment makes there.
+      if (current?.color !== undefined) {
+        const was = temperatureOfFilter(String(current.color), Number(current.density ?? 0));
+        if (was === undefined) {
+          throw new VerbError(
+            `That Photo Filter is ${String(current.color)}, not a Warming (85) or Cooling (82) one, so re-tuning it as a color temperature would replace its color. Re-tune it with type photo_filter.`,
+            'bad_input'
+          );
+        }
+      }
+      const f = temperatureFilter(Number(a.from_kelvin ?? 6500), Number(a.to_kelvin));
+      return {
+        kind: 'photoFilter',
+        settings: { color: f.color, density: f.density, preserveLuminosity: true },
+      };
     }
     case 'invert':
       return { kind: 'invert', settings: {} };
@@ -549,6 +594,8 @@ function adjustment(a: Args, current?: Args): { kind: AdjustmentKind; settings: 
 }
 
 const ADJUSTMENTS = [
+  'saturation',
+  'color_temperature',
   'curves',
   'levels',
   'exposure',
@@ -566,6 +613,77 @@ const ADJUSTMENTS = [
   'selective_color',
   'color_lookup',
 ];
+
+/** Default names, as Photoshop gives the layers these types make. */
+const DEFAULT_NAME: Record<string, string> = {
+  saturation: 'Saturation',
+  color_temperature: 'Color Temperature',
+};
+
+/** Camera Raw settings that make a clarity filter, and not grain or a vignette. */
+const isClarity = (p: Record<string, unknown>) =>
+  !('grainAmount' in p) && !('vignetteAmount' in p) && ('clarity' in p || 'dehaze' in p);
+
+/**
+ * clarity in PhotoCraft: it has no Clarity adjustment layer, so clarity and dehaze go on the layer
+ * as a Camera Raw Smart Filter, editable, the layer becoming a smart object if it isn't one.
+ */
+const addClarity = direct(async (a, ctx) => {
+  const index = docIndex(ctx);
+  const pc = photoCraft();
+  const params: Record<string, unknown> = {};
+  if (a.clarity !== undefined) params.clarity = Number(a.clarity);
+  if (a.dehaze !== undefined) params.dehaze = Number(a.dehaze);
+  const edit = str(a.edit);
+  if (edit !== undefined) {
+    refuseUnsupported(
+      a,
+      ['layer', 'group', 'clip_to_below', 'invert_mask', 'mask_from_selection', 'name'],
+      're-tunes the settings only'
+    );
+    const { filters } = await listEffects(pc, index, edit);
+    const at = filters
+      .map((f, i) => ({ f, i }))
+      .filter(({ f }) => f.command === 'filter.cameraRaw' && isClarity(f.params));
+    const last = at[at.length - 1];
+    if (!last) {
+      throw new VerbError(
+        `"${edit}" has no clarity Smart Filter. Nothing was changed.`,
+        'bad_input'
+      );
+    }
+    const r = await retuneEffect(pc, index, edit, last.i + 1, () => params);
+    return result(`Re-tuned the clarity Smart Filter on "${r.layer}".`, {
+      layer: r.layer,
+      filter_id: r.filterId,
+      kind: 'clarity',
+      applied_settings: { ...last.f.params, ...params },
+    });
+  }
+  refuseUnsupported(
+    a,
+    ['group', 'clip_to_below', 'invert_mask', 'name'],
+    'puts clarity on the layer itself, as a Camera Raw Smart Filter'
+  );
+  if (a.mask_from_selection !== false && (await hasSelection(index))) {
+    throw new VerbError(
+      'PhotoCraft puts clarity on the layer itself, as a Camera Raw Smart Filter, and can’t mask it to the selection. Deselect first, or pass mask_from_selection false to apply it to the whole layer.',
+      'unsupported_field',
+      { editor: E, fields: ['mask_from_selection'] }
+    );
+  }
+  if (!Object.keys(params).length) params.clarity = 0;
+  if (await hasSelection(index)) await pc.run('Deselect', [selectSteps.deselect()]);
+  const r = await applyEffect(pc, index, str(a.layer), {
+    command: 'filter.cameraRaw',
+    params,
+    smart: true,
+  });
+  return result(
+    `Added clarity to "${r.layer}" as a Camera Raw Smart Filter (filter_id ${r.filterId}); PhotoCraft has no Clarity adjustment layer. Re-tune it with edit "${r.layer}".`,
+    { layer: r.layer, filter_id: r.filterId, kind: 'clarity', applied_settings: params }
+  );
+});
 
 const addAdjustmentLayer = direct(async (a, ctx) => {
   const index = docIndex(ctx);
@@ -598,11 +716,12 @@ const addAdjustmentLayer = direct(async (a, ctx) => {
   if (a.invert_mask === true && mask !== 'selection') {
     throw new VerbError('invert_mask needs a selection to mask the adjustment to.', 'bad_input');
   }
+  const name = typeof a.name === 'string' ? a.name : DEFAULT_NAME[String(a.type)];
   const r = await addAdjustment(photoCraft(), index, {
     kind,
     settings,
     mask,
-    ...(typeof a.name === 'string' ? { name: a.name } : {}),
+    ...(name !== undefined ? { name } : {}),
     ...(a.clip_to_below === true ? { clipToPrevious: true } : {}),
     ...(a.invert_mask === true ? { invertMask: true } : {}),
     ...(str(a.layer) ? { above: str(a.layer) } : {}),
@@ -645,6 +764,262 @@ const inspectDoc = direct(async (_a, ctx) => {
       selection_bounds: d.selectionBounds,
       history: d.history,
     }
+  );
+});
+
+// ── inspect: one layer, metadata, smart object, fonts ──
+
+const COLOR_RANGES = ['shadows', 'midtones', 'highlights'];
+const INKS = ['cyan', 'magenta', 'yellow', 'black'];
+const unmix = (v: unknown) => {
+  const m = Array.isArray(v) ? (v as number[]) : [];
+  return { red: m[0] ?? 0, green: m[1] ?? 0, blue: m[2] ?? 0, constant: m[3] ?? 0 };
+};
+
+/** A PhotoCraft adjustment layer's settings in add_adjustment's own type and fields. */
+export function readAdjustment(
+  kind: string,
+  p: Record<string, unknown>
+): { type: string; settings: Args } {
+  const has = (o: Args) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+  switch (kind) {
+    case 'curves': {
+      // One curve per call in add_adjustment: points for the composite, channel + points for one.
+      const settings: Args = {};
+      if (p.points !== undefined) settings.points = p.points;
+      const channels = Object.fromEntries(
+        ['red', 'green', 'blue'].filter((ch) => p[ch] !== undefined).map((ch) => [ch, p[ch]])
+      );
+      if (Object.keys(channels).length) settings.channels = channels;
+      return { type: 'curves', settings };
+    }
+    case 'levels':
+      return {
+        type: 'levels',
+        settings: has({
+          in_low: p.inBlack,
+          in_high: p.inWhite,
+          gamma: typeof p.gamma === 'number' ? Math.round(p.gamma * 1e4) / 1e4 : p.gamma,
+          out_low: p.outBlack,
+          out_high: p.outWhite,
+        }),
+      };
+    case 'exposure':
+      return { type: 'exposure', settings: has({ exposure: p.exposure }) };
+    case 'brightnessContrast':
+      return {
+        type: 'brightness_contrast',
+        settings: has({ brightness: p.brightness, contrast: p.contrast }),
+      };
+    case 'hueSaturation':
+      return {
+        type: 'hue_saturation',
+        settings: has({ hue: p.hue, saturation: p.saturation, lightness: p.lightness }),
+      };
+    case 'colorBalance': {
+      const ranges: Args = {};
+      for (const r of COLOR_RANGES) {
+        const t = Array.isArray(p[r]) ? (p[r] as number[]) : undefined;
+        if (t)
+          ranges[r] = { cyan_red: t[0] ?? 0, magenta_green: t[1] ?? 0, yellow_blue: t[2] ?? 0 };
+      }
+      return { type: 'color_balance', settings: { ranges } };
+    }
+    case 'vibrance':
+      return { type: 'vibrance', settings: has({ vibrance: p.vibrance }) };
+    case 'blackWhite':
+      return { type: 'black_and_white', settings: {} };
+    case 'photoFilter': {
+      const settings = has({
+        color: p.color,
+        density: p.density,
+        preserve_luminosity: p.preserveLuminosity,
+      });
+      const k =
+        typeof p.color === 'string'
+          ? temperatureOfFilter(p.color, Number(p.density ?? 0))
+          : undefined;
+      return k === undefined
+        ? { type: 'photo_filter', settings }
+        : {
+            type: 'photo_filter',
+            settings: { ...settings, as_color_temperature: { from_kelvin: 6500, to_kelvin: k } },
+          };
+    }
+    case 'invert':
+      return { type: 'invert', settings: {} };
+    case 'posterize':
+      return { type: 'posterize', settings: has({ levels_count: p.levels }) };
+    case 'threshold':
+      return { type: 'threshold', settings: has({ level: p.level }) };
+    case 'gradientMap': {
+      const stops = Array.isArray(p.stops)
+        ? (p.stops as Array<[number, string]>).map(([at, color]) => ({
+            color,
+            at: Math.round(Number(at) * 1000) / 10,
+          }))
+        : undefined;
+      return {
+        type: 'gradient_map',
+        settings: has({ stops, reverse: p.reverse, dither: p.dither }),
+      };
+    }
+    case 'channelMixer':
+      return {
+        type: 'channel_mixer',
+        settings: has({
+          monochrome: p.monochrome,
+          red: p.red !== undefined ? unmix(p.red) : undefined,
+          green: p.green !== undefined ? unmix(p.green) : undefined,
+          blue: p.blue !== undefined ? unmix(p.blue) : undefined,
+          gray: p.gray !== undefined ? unmix(p.gray) : undefined,
+        }),
+      };
+    case 'selectiveColor': {
+      const colors: Args = {};
+      for (const [k, v] of Object.entries(p)) {
+        if (k === 'method' || !Array.isArray(v)) continue;
+        colors[k] = Object.fromEntries(INKS.map((ink, i) => [ink, (v as number[])[i] ?? 0]));
+      }
+      return { type: 'selective_color', settings: has({ method: p.method, colors }) };
+    }
+    case 'colorLookup':
+      return { type: 'color_lookup', settings: has({ lut: p.lut ?? p.file }) };
+  }
+  return { type: kind, settings: { photocraft: p } };
+}
+
+/** A layer's Smart Filters in add_effect's terms, filter_id 1 at the bottom. */
+function filtersRead(raw: unknown, size: { width: number; height: number }) {
+  const list = Array.isArray(raw) ? (raw as Array<Record<string, unknown>>) : [];
+  return list.map((f, i) => {
+    const r = readFilter(String(f.command), (f.params ?? {}) as Record<string, unknown>, size);
+    return {
+      filter_id: i + 1,
+      ...(r
+        ? { type: r.type, ...(r.style ? { style: r.style } : {}), settings: r.settings }
+        : { command: f.command, params: f.params }),
+      visible: f.visible !== false,
+      opacity: Math.round(Number(f.opacity ?? 1) * 100),
+      blend_mode: verbBlend(String(f.blend ?? 'Normal')),
+    };
+  });
+}
+
+function smartObjectRead(raw: Record<string, unknown>, size: { width: number; height: number }) {
+  const source = (raw.smartSource ?? {}) as { kind?: string; fileName?: string };
+  const contents = (raw.smartContents ?? {}) as { instances?: number };
+  return {
+    source: source.kind ?? 'embedded',
+    ...(source.fileName ? { file_name: source.fileName } : {}),
+    ...(contents.instances !== undefined ? { instances: contents.instances } : {}),
+    smart_filters_enabled: raw.smartFiltersEnabled !== false,
+    smart_filters: filtersRead(raw.smartFilters, size),
+  };
+}
+
+const inspectLayer = direct(async (a, ctx) => {
+  const index = docIndex(ctx);
+  const pc = photoCraft();
+  const { layer: l, width, height } = await readLayer(pc, index, str(a.layer));
+  const raw = l.raw;
+  const out: Args = {
+    layer: l.name,
+    layer_id: l.id,
+    kind: l.adjustment
+      ? 'adjustment'
+      : l.group
+        ? 'group'
+        : String(l.kind).toLowerCase().replace(/ /g, '_'),
+    visible: l.visible,
+    opacity: Math.round(Number(raw.opacity ?? 1) * 100),
+    fill_opacity: Math.round(Number(raw.fill ?? 1) * 100),
+    blend_mode: verbBlend(String(raw.blend ?? 'Normal')),
+    bounds: l.bounds,
+    clipped: l.clipped,
+    has_mask: l.hasMask,
+  };
+  if (l.adjustment)
+    out.adjustment = readAdjustment(l.adjustment, (l.settings ?? {}) as Record<string, unknown>);
+  if (l.kind === 'Smart Object') out.smart_object = smartObjectRead(raw, { width, height });
+  if (raw.text && typeof raw.text === 'object') {
+    const t = raw.text as { text?: string; font?: string; sizePt?: number };
+    out.text = { text: t.text, font: t.font, size_pt: t.sizePt };
+  }
+  if (raw.effects) {
+    const st = await listStyles(pc, index, l.name);
+    out.styles = st.styles.map((x) => ({
+      style: x.style,
+      enabled: x.enabled,
+      ...(x.settings ?? {}),
+    }));
+    if (st.other.length) out.other_styles = st.other;
+  }
+  const parts = [
+    `${l.name}: ${String(out.kind)}${l.adjustment ? ` (${(out.adjustment as Args).type})` : ''}`,
+    l.visible ? 'visible' : 'hidden',
+    `opacity ${String(out.opacity)}%`,
+    String(out.blend_mode),
+    ...(l.bounds ? [`bounds ${JSON.stringify(l.bounds)}`] : []),
+  ];
+  return result(`${parts.join(', ')}.`, out);
+});
+
+const inspectMetadata = direct(async (a, ctx) => {
+  refuseUnsupported(a, ['sections'], 'reads everything it has in one go');
+  const m = await readMetadata(photoCraft(), docIndex(ctx));
+  const camera = (m.info.camera ?? {}) as Record<string, unknown>;
+  const cam = [camera.make, camera.model].filter(Boolean).join(' ');
+  return result(
+    `${m.width}x${m.height}${m.resolution ? ` at ${m.resolution} ppi` : ''}${cam ? `, ${cam}` : ''}${m.path ? `, ${m.path}` : ''}.`,
+    {
+      // `document` is the router's: the id.
+      file: {
+        width: m.width,
+        height: m.height,
+        resolution: m.resolution,
+        mode: m.mode,
+        depth: m.depth,
+        path: m.path,
+      },
+      iptc: {
+        title: m.info.title,
+        author: m.info.author,
+        author_title: m.info.authorTitle,
+        description: m.info.description,
+        keywords: m.info.keywords,
+        copyright: m.info.copyright,
+        copyright_status: m.info.copyrightStatus,
+        copyright_url: m.info.copyrightUrl,
+      },
+      camera,
+      ...(m.info.history ? { history: m.info.history } : {}),
+    }
+  );
+});
+
+const inspectSmartObject = direct(async (a, ctx) => {
+  const { layer: l, width, height } = await readLayer(photoCraft(), docIndex(ctx), str(a.layer));
+  if (l.kind !== 'Smart Object') {
+    return result(`${l.name} is not a smart object.`, { layer: l.name, is_smart_object: false });
+  }
+  const so = smartObjectRead(l.raw, { width, height });
+  return result(
+    `${l.name} is an ${so.source} smart object with ${so.smart_filters.length} Smart Filter${so.smart_filters.length === 1 ? '' : 's'}.`,
+    { layer: l.name, is_smart_object: true, ...so }
+  );
+});
+
+const inspectFonts = direct(async (a) => {
+  const fonts = await listFonts(photoCraft(), str(a.filter));
+  return result(
+    fonts.length
+      ? `${fonts.length} font famil${fonts.length === 1 ? 'y' : 'ies'}${a.filter ? ` matching "${String(a.filter)}"` : ''}: ${fonts
+          .slice(0, 30)
+          .map((f) => f.family)
+          .join(', ')}${fonts.length > 30 ? ', …' : ''}.`
+      : `No installed font matches "${String(a.filter)}".`,
+    { fonts, count: fonts.length }
   );
 });
 
@@ -923,6 +1298,10 @@ export const photocraftCore: AdapterBindings = {
     layers: inspectDoc,
     history: inspectDoc,
     selection: inspectDoc,
+    layer: inspectLayer,
+    metadata: inspectMetadata,
+    smart_object: inspectSmartObject,
+    fonts: inspectFonts,
   },
   preview: {
     default: direct(async (a, ctx) => {
@@ -938,7 +1317,10 @@ export const photocraftCore: AdapterBindings = {
     }),
   },
   select: Object.fromEntries(SELECT_MODES.map((m) => [m, selectOp(m)])),
-  add_adjustment: Object.fromEntries(ADJUSTMENTS.map((t) => [t, addAdjustmentLayer])),
+  add_adjustment: {
+    ...Object.fromEntries(ADJUSTMENTS.map((t) => [t, addAdjustmentLayer])),
+    clarity: addClarity,
+  },
   layer: layerBindings,
   layer_mask: maskBindings,
   history: historyBindings,

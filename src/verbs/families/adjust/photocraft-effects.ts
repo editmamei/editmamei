@@ -415,6 +415,18 @@ export function readFilter(
   size: Size
 ): { type: string; style?: string; settings: Args } | undefined {
   const all = CODECS.filter((k) => k.command === command);
+  // add_adjustment clarity: Camera Raw with only clarity and dehaze.
+  if (
+    command === 'filter.cameraRaw' &&
+    !('grainAmount' in params) &&
+    !('vignetteAmount' in params) &&
+    ('clarity' in params || 'dehaze' in params)
+  ) {
+    const settings: Args = {};
+    if (params.clarity !== undefined) settings.clarity = params.clarity;
+    if (params.dehaze !== undefined) settings.dehaze = params.dehaze;
+    return { type: 'clarity', settings };
+  }
   // Camera Raw holds grain and the vignette: the settings it has say which.
   const k =
     command === 'filter.cameraRaw'

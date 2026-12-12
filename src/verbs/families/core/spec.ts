@@ -236,7 +236,7 @@ export const inspect = defineVerb({
     {
       name: 'history',
       consistency: 'n/a',
-      summary: 'The edit history (Photoshop), or the saved checkpoints (GIMP).',
+      summary: 'The edit history (Photoshop, PhotoCraft), or the saved checkpoints (GIMP).',
       fields: [],
       example: { what: 'history' },
     },
@@ -251,7 +251,7 @@ export const inspect = defineVerb({
       name: 'metadata',
       consistency: 'n/a',
       summary:
-        'What the file carries: camera and lens (EXIF), IPTC, GPS and Camera Raw settings (Photoshop); sections picks which parts.',
+        'What the file carries: camera and lens (EXIF), IPTC, GPS and Camera Raw settings (Photoshop; PhotoCraft reads camera and IPTC); sections picks which parts.',
       fields: ['sections'],
       example: { what: 'metadata' },
     },
@@ -259,7 +259,7 @@ export const inspect = defineVerb({
       name: 'smart_object',
       consistency: 'n/a',
       summary:
-        'Whether the selected layer is a Smart Object, embedded or linked, and its Smart Filters (Photoshop).',
+        'Whether the selected layer is a Smart Object, embedded or linked, and its Smart Filters (Photoshop, PhotoCraft).',
       fields: [],
       example: { what: 'smart_object' },
     },
@@ -920,7 +920,8 @@ export const addAdjustment = defineVerb({
     {
       name: 'clarity',
       consistency: 'intent',
-      summary: 'clarity: midtone contrast; dehaze (Photoshop) cuts haze, or adds it below 0.',
+      summary:
+        'clarity: midtone contrast; dehaze (Photoshop, PhotoCraft) cuts haze, or adds it below 0. PhotoCraft has no Clarity layer: it adds a Camera Raw Smart Filter to layer.',
       fields: ['clarity', 'dehaze'],
       example: { type: 'clarity', clarity: 25 },
     },
@@ -1153,7 +1154,7 @@ export const addAdjustment = defineVerb({
         type: 'number',
         minimum: -100,
         maximum: 100,
-        description: 'Photoshop only. -100 to 100: above 0 cuts haze, below 0 adds it.',
+        description: 'Photoshop and PhotoCraft. -100 to 100: above 0 cuts haze, below 0 adds it.',
       },
       levels_count: {
         type: 'integer',

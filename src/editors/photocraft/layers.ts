@@ -19,6 +19,8 @@ export interface RawLayer {
   /** Clipped to the layer below. */
   clipped?: boolean;
   children?: RawLayer[];
+  /** Everything else doc_inspect reports: effects, smartContents, smartFilters, text, hasXmp, … */
+  [more: string]: unknown;
 }
 
 export interface FoundLayer {
@@ -37,6 +39,8 @@ export interface FoundLayer {
   bounds: number[] | null;
   /** Clipped to the layer below. */
   clipped: boolean;
+  /** The layer as doc_inspect listed it. */
+  raw: RawLayer;
 }
 
 /** Every layer, top first, in document walk order (a group before what it holds). */
@@ -53,6 +57,7 @@ export function flatten(list: RawLayer[] = [], parent: number | null = null): Fo
       group: Array.isArray(l.children),
       bounds: Array.isArray(l.bounds) ? l.bounds : null,
       clipped: l.clipped === true,
+      raw: l,
     },
     ...flatten(l.children, l.id),
   ]);

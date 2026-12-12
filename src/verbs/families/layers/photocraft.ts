@@ -23,8 +23,20 @@ import {
   str,
   type Args,
 } from '../../adapters/photocraft-lib.js';
+import {
+  addStyle,
+  clearStyles,
+  convertToSmartObject,
+  copySmartObject,
+  listStyles,
+  removeStyle,
+  setStyle,
+  type Style,
+} from '../../../editors/photocraft/styles.js';
 import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
 import { anchorFraction, freeParts, scalePercents } from './fields.js';
+import { checkStyleFields, STYLE_DEFAULTS } from './photoshop.js';
+import { STYLE_FIELDS } from './spec.js';
 
 const INTERPOLATION: Record<string, Interpolation> = {
   none: 'nearest',
@@ -176,7 +188,93 @@ function sizeOf(a: Args): ((w: number, h: number) => Point) | undefined {
   return undefined;
 }
 
+// ── layer_style ──
+
+const settingsOf = (a: Args): Args =>
+  Object.fromEntries(
+    Object.keys(STYLE_FIELDS).flatMap((f) => (a[f] === undefined ? [] : [[f, a[f]]]))
+  );
+
+const styleOps: Record<string, Binding> = {
+  add: direct(async (a, ctx) => {
+    const style = String(a.style) as Style;
+    checkStyleFields(style, a);
+    const settings = { ...STYLE_DEFAULTS[style], ...settingsOf(a) };
+    const r = await addStyle(photoCraft(), docIndex(ctx), str(a.layer), style, settings);
+    return result(`Added ${style} to "${r.layer}".`, { style, layer: r.layer, settings });
+  }),
+  set: direct(async (a, ctx) => {
+    const style = String(a.style) as Style;
+    checkStyleFields(style, a);
+    const changes = settingsOf(a);
+    if (!Object.keys(changes).length) {
+      throw new VerbError(
+        `Nothing to change: give a setting of ${style} (${Object.keys(STYLE_FIELDS)
+          .filter((f) => STYLE_FIELDS[f]!.includes(style))
+          .join(', ')}).`,
+        'bad_input'
+      );
+    }
+    const r = await setStyle(photoCraft(), docIndex(ctx), str(a.layer), style, changes);
+    return result(`Changed ${style} on "${r.layer}".`, {
+      style,
+      layer: r.layer,
+      settings: r.settings,
+    });
+  }),
+  remove: direct(async (a, ctx) => {
+    const style = String(a.style) as Style;
+    const r = await removeStyle(photoCraft(), docIndex(ctx), str(a.layer), style);
+    return result(`Removed ${style} from "${r.layer}".`, { removed: style, layer: r.layer });
+  }),
+  clear: direct(async (a, ctx) => {
+    const r = await clearStyles(photoCraft(), docIndex(ctx), str(a.layer));
+    return result(
+      r.cleared ? `Removed every style from "${r.layer}".` : `"${r.layer}" has no styles.`,
+      {
+        cleared: r.cleared,
+        layer: r.layer,
+      }
+    );
+  }),
+  list: direct(async (a, ctx) => {
+    const r = await listStyles(photoCraft(), docIndex(ctx), str(a.layer));
+    const names = [...r.styles.map((s) => s.style), ...r.other];
+    const unread = r.styles.filter((s) => !s.settings).map((s) => s.style);
+    return result(
+      (names.length
+        ? `${names.length} style${names.length === 1 ? '' : 's'} on "${r.layer}": ${names.join(', ')}.`
+        : `No styles on "${r.layer}".`) +
+        (unread.length
+          ? ` PhotoCraft can't read the settings of ${unread.join(', ')} (added outside Editmamei).`
+          : ''),
+      {
+        layer: r.layer,
+        styles: r.styles.map((s) => ({
+          style: s.style,
+          enabled: s.enabled,
+          ...(s.settings ?? {}),
+        })),
+        other_styles: r.other,
+      }
+    );
+  }),
+};
+
 export const photocraftLayers: AdapterBindings = {
+  layer_style: styleOps,
+  smart_object: {
+    convert: direct(async (a, ctx) => {
+      const r = await convertToSmartObject(photoCraft(), docIndex(ctx), str(a.layer));
+      return result(`Converted "${r.layer}" to a smart object.`, { layer: r.layer });
+    }),
+    copy: direct(async (a, ctx) => {
+      const r = await copySmartObject(photoCraft(), docIndex(ctx), str(a.layer));
+      return result(`Made "${r.layer}", a smart object with contents of its own.`, {
+        layer: r.layer,
+      });
+    }),
+  },
   transform_layer: Object.fromEntries(Object.keys(LABEL).map((op) => [op, transformOp(op)])),
   place_image: {
     default: direct(async (a, ctx) => {

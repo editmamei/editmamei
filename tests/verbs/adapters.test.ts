@@ -884,7 +884,6 @@ describe('add_adjustment restored settings', () => {
     for (const a of [
       { type: 'exposure', exposure: 1, offset: 0.1 },
       { type: 'vibrance', vibrance: 10, saturation: 5 },
-      { type: 'photo_filter', color: '#3366ff', preserve_luminosity: false },
     ]) {
       expect(
         await refused(() => bind(photocraftAdapter, 'add_adjustment', a.type).run(a, r.ctx(pc))),

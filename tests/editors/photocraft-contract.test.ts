@@ -83,6 +83,9 @@ const SETUP: Record<string, FakeOptions> = {
   'saved_selection duplicate': { savedSelections: ['Sky'] },
   'saved_selection delete': { savedSelections: ['Sky'] },
   'select invert': { hasSelection: true },
+  'smart_object copy': {
+    layers: LAYERS!.map((l) => (l.name === 'Logo' ? { ...l, smart: true } : l)),
+  },
   'layer copy_selection': { hasSelection: true },
   'layer_mask create': {
     hasSelection: true,
@@ -100,6 +103,8 @@ const BEFORE: Record<string, Call[]> = {
   'manage_filters hide': FILTERED,
   'manage_filters remove': FILTERED,
   'manage_filters set_blend': FILTERED,
+  'layer_style set': [['layer_style', 'add', { op: 'add', layer: 'Title', style: 'drop_shadow' }]],
+  'layer_style remove': [['layer_style', 'add', { op: 'add', layer: 'Title', style: 'stroke' }]],
   'history undo': [['layer', 'create', { op: 'create', name: 'A' }]],
   'history redo': [
     ['layer', 'create', { op: 'create', name: 'A' }],
