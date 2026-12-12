@@ -71,7 +71,7 @@ export function histogramBins(
 }
 
 /** Make a throwaway document with `make`, read it, close it, and put `index` back in front. */
-async function inThrowaway<T>(
+export async function inThrowaway<T>(
   pc: PhotoCraftBackend,
   index: number,
   make: () => Promise<unknown>,

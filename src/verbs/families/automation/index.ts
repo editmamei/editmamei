@@ -1,6 +1,7 @@
 import type { Conversion } from '../../convert-util.js';
 import { only, to } from '../../convert-util.js';
 import type { Family } from '../index.js';
+import { photocraftAutomation } from './photocraft.js';
 import { photoshopAutomation } from './photoshop.js';
 import { AUTOMATION_FAMILY_VERBS } from './spec.js';
 
@@ -28,6 +29,6 @@ const conversions: Record<string, Conversion> = {
 
 export const automationFamily: Family = {
   verbs: AUTOMATION_FAMILY_VERBS,
-  bindings: { photoshop: photoshopAutomation },
+  bindings: { photoshop: photoshopAutomation, photocraft: photocraftAutomation },
   conversions,
 };

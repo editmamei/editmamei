@@ -55,6 +55,7 @@ const LAYERS: FakeOptions['layers'] = [
   { name: 'Poster' },
   { name: 'Portrait', smart: true },
   { name: 'Summer Sale', kind: 'Type' },
+  { name: 'Pasted person' },
 ];
 
 /** What an example needs beyond that document. */

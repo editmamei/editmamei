@@ -3,6 +3,12 @@
  * from the verb's fields, place_image brings a file in as a smart object. Each binding runs
  * PhotoCraft directly (src/editors/photocraft/transform.ts).
  */
+import {
+  applyImage,
+  calculations,
+  type ChannelName,
+  type ChannelSource,
+} from '../../../editors/photocraft/apply-image.js';
 import { photoCraft } from '../../../editors/photocraft/connection.js';
 import type { Interpolation, Point, Quad } from '../../../editors/photocraft/steps.js';
 import {
@@ -261,6 +267,23 @@ const styleOps: Record<string, Binding> = {
   }),
 };
 
+/** One channel of a source, checked: saved goes with a saved selection's name, and only it. */
+function channelOf(
+  source: unknown,
+  channel: unknown,
+  savedName: unknown,
+  field: string
+): ChannelSource {
+  const c = String(channel) as ChannelName;
+  if (c === 'saved' && typeof savedName !== 'string') {
+    throw new VerbError(`${field} saved needs the saved selection's name.`, 'bad_input');
+  }
+  if (c !== 'saved' && savedName !== undefined) {
+    throw new VerbError(`A saved selection's name goes with ${field} saved.`, 'bad_input');
+  }
+  return { layer: str(source), channel: c, ...(c === 'saved' ? { saved: String(savedName) } : {}) };
+}
+
 export const photocraftLayers: AdapterBindings = {
   layer_style: styleOps,
   smart_object: {
@@ -289,6 +312,37 @@ export const photocraftLayers: AdapterBindings = {
         `Placed "${r.name}" as a smart object. Its box is ${JSON.stringify(r.bounds)} (x, y, width, height).`,
         { layer: r.name, bounds: r.bounds }
       );
+    }),
+  },
+  apply_image: {
+    apply: direct(async (a, ctx) => {
+      const r = await applyImage(photoCraft(), docIndex(ctx), {
+        layer: str(a.layer),
+        source: channelOf(a.source, a.channel ?? 'rgb', a.selection_name, 'channel'),
+        blend: String(a.blend_mode),
+        ...(a.opacity !== undefined ? { opacity: Number(a.opacity) } : {}),
+        inPlace: a.in_place === true,
+      });
+      return result(
+        `Applied ${String(a.channel ?? 'rgb')} of ${str(a.source) ?? 'merged'} (${String(a.blend_mode)}) ${r.copy ? `to a copy, "${r.layer}"` : `to "${r.layer}"`}.`,
+        { layer: r.layer }
+      );
+    }),
+    calculations: direct(async (a, ctx) => {
+      if (a.channel === 'rgb') {
+        throw new VerbError(
+          'calculations reads one channel of each source: red, green, blue or saved.',
+          'bad_input'
+        );
+      }
+      const saved = await calculations(photoCraft(), docIndex(ctx), {
+        one: channelOf(a.source, a.channel ?? 'red', a.selection_name, 'channel'),
+        two: channelOf(a.source2, a.channel2 ?? 'red', a.selection_name2, 'channel2'),
+        blend: String(a.blend_mode),
+        ...(a.opacity !== undefined ? { opacity: Number(a.opacity) } : {}),
+        ...(str(a.name) !== undefined ? { name: str(a.name) } : {}),
+      });
+      return result(`Saved the result as the selection "${saved}".`, { saved_selection: saved });
     }),
   },
 };

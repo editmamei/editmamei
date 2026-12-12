@@ -72,7 +72,7 @@ export function strokePoints(
 }
 
 /** The layer a call paints: a pixel layer, refused otherwise with what to do. */
-function paintable(l: FoundLayer, what: string): void {
+export function paintable(l: FoundLayer, what: string): void {
   if (l.group) {
     throw new PhotoCraftError(`${l.name} is a group: ${what} a layer inside it.`, 'bad_input');
   }
@@ -103,7 +103,7 @@ export interface Painted {
  * Run `make(layerId)` on the layer or a copy of it named `copyName`. The copy sits above the
  * layer, so the original stays as it was.
  */
-async function onLayerOrCopy(
+export async function onLayerOrCopy(
   pc: PhotoCraftBackend,
   index: number,
   layerName: string | undefined,

@@ -6,6 +6,12 @@
  */
 import { photoCraft } from '../../../editors/photocraft/connection.js';
 import {
+  MATCH_DEFAULT_STRENGTH,
+  matchLayer,
+  type MatchMode,
+  type MatchReference,
+} from '../../../editors/photocraft/match.js';
+import {
   applyEffect,
   bakeInPlace,
   bakeToNewLayer,
@@ -304,7 +310,38 @@ const manageFilters: Record<string, Binding> = {
   }),
 };
 
+const matchLayerBinding = direct(async (a, ctx) => {
+  const reference = (str(a.reference) ?? 'surround') as MatchReference;
+  const r = await matchLayer(photoCraft(), docIndex(ctx), {
+    layer: str(a.layer),
+    reference,
+    match: (str(a.match) ?? 'both') as MatchMode,
+    strength: a.strength === undefined ? MATCH_DEFAULT_STRENGTH : Number(a.strength),
+    ...(a.surround_px !== undefined ? { surroundPx: Number(a.surround_px) } : {}),
+    edgeContractPx: Number(a.edge_contract_px ?? 0),
+    edgeFeatherPx: Number(a.edge_feather_px ?? 0),
+  });
+  const lines = Object.entries(r.channels).map(
+    ([c, m]) =>
+      `${c}: mean ${m.before.mean} → ${m.after.mean} (reference ${m.reference.mean}), gain ${m.gain}`
+  );
+  return result(
+    `${r.replaced ? 'Replaced the match of' : 'Matched'} "${r.layer}" to ${reference === 'surround' ? `a ${r.surroundPx}-pixel ring around it` : 'what is below it'}: the Curves layer "${r.curves}", clipped to it.\n${lines.join('\n')}`,
+    {
+      layer: r.layer,
+      curves_layer: r.curves,
+      replaced: r.replaced,
+      reference,
+      surround_px: r.surroundPx,
+      measured: r.measured,
+      channels: r.channels,
+      edge: r.edge,
+    }
+  );
+});
+
 export const photocraftAdjust: AdapterBindings = {
+  match_layer: { default: matchLayerBinding },
   add_effect: Object.fromEntries(
     [...new Set(CODECS.map((k) => k.type))].map((t) => [t, effect(t)])
   ),

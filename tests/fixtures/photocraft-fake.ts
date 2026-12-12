@@ -7,6 +7,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 import { encode as encodeJpeg } from 'jpeg-js';
 import {
   PhotoCraftBackend,
@@ -15,13 +16,47 @@ import {
 } from '@editmamei/backends/photocraft/backend.ts';
 import { encodeGrayPng } from '@editmamei/editors/photocraft/image.ts';
 
-/** The composite the fake exports: 100 by 80, dark on the left to light on the right. */
-function writeComposite(path: string): void {
+/** An 8-bit RGBA PNG. */
+function encodePng(rgba: Uint8Array, w: number, h: number): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  };
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++)
+    raw.set(rgba.subarray(y * w * 4, (y + 1) * w * 4), y * (w * 4 + 1) + 1);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/**
+ * The composite the fake exports: 100 by 80, dark on the left to light on the right. With the
+ * bottom layer hidden (a layer measured on its own), the left half is transparent.
+ */
+function writeComposite(path: string, leftClear = false): void {
   const [w, h] = [100, 80];
   const gray = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) gray[y * w + x] = Math.round(x * 2.5);
   mkdirSync(dirname(path), { recursive: true });
-  if (/\.png$/i.test(path)) return writeFileSync(path, encodeGrayPng(gray, w, h));
+  if (/\.png$/i.test(path)) {
+    if (!leftClear) return writeFileSync(path, encodeGrayPng(gray, w, h));
+    const rgba = new Uint8Array(w * h * 4);
+    gray.forEach((v, i) => rgba.set([v, v, v, i % w < w / 2 ? 0 : 255], i * 4));
+    return writeFileSync(path, encodePng(rgba, w, h));
+  }
   const rgba = new Uint8Array(w * h * 4);
   gray.forEach((v, i) => rgba.set([v, v, v, 255], i * 4));
   writeFileSync(path, encodeJpeg({ width: w, height: h, data: rgba }, 90).data);
@@ -70,6 +105,14 @@ export interface FakeOptions {
   savedSelections?: string[];
   /** Saved paths the document starts with. */
   paths?: string[];
+  /** Recorded actions: each command a step plays. Default: one harmless action. */
+  actions?: FakeAction[];
+}
+
+export interface FakeAction {
+  name: string;
+  set: string | null;
+  steps: [string, Record<string, unknown>][];
 }
 
 export interface SentCommand {
@@ -173,6 +216,15 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     nextSnapshot: 7,
     /** The alpha channels, oldest first. */
     alpha: [...(opts.savedSelections ?? [])] as string[],
+    actions: structuredClone(
+      opts.actions ?? [
+        {
+          name: 'Vignette (selection)',
+          set: 'Default Actions',
+          steps: [['select.modify.feather', { radius: 5 }]],
+        },
+      ]
+    ) as FakeAction[],
     paths: [...(opts.paths ?? [])] as string[],
     workPath: false,
   };
@@ -226,6 +278,8 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     const read =
       id === 'type.fonts' ||
       id === 'path.list' ||
+      id === 'actions.list' ||
+      id === 'actions.get' ||
       (id === 'file.fileInfo' && !Object.keys(params).length) ||
       (id === 'layer.xmpMetadata' && params.rawData === undefined);
     if (!NO_REVISION.test(id) && !read) state.revision++;
@@ -245,6 +299,23 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
       case 'file.close':
         state.documents = state.documents.filter((d) => d.index !== params.document);
         return null;
+      case 'actions.list':
+        return {
+          actions: state.actions.map((a) => ({ name: a.name, steps: a.steps.length, set: a.set })),
+          sets: [...new Set(state.actions.map((a) => a.set).filter((x) => x !== null))],
+          recording: null,
+          toolRecording: false,
+        };
+      case 'actions.get':
+      case 'actions.play': {
+        const a =
+          typeof params.action === 'number'
+            ? state.actions[params.action]
+            : state.actions.find((x) => x.name === params.action);
+        if (!a) throw new Error('no such action');
+        if (id === 'actions.get') return { name: a.name, steps: a.steps, set: a.set };
+        return { action: a.name, ran: a.steps.length };
+      }
       case 'image.duplicate':
       case 'image.calculations': {
         const from = state.documents.find((d) => d.index === state.active) ?? state.documents[0];
@@ -346,6 +417,13 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         }
         return { selected: state.selectedLayers };
       case 'layer.setProps': {
+        if (Array.isArray(params.layers)) {
+          for (const id of params.layers) {
+            const m = layerOf(Number(id));
+            if (m && typeof params.visible === 'boolean') m.visible = params.visible;
+          }
+          return null;
+        }
         const l = layerOf(targetOf(params));
         if (!l) throw new Error('no such layer');
         if (typeof params.name === 'string') l.name = params.name;
@@ -684,7 +762,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
             images: [],
           };
         case 'doc_export':
-          writeComposite(String(args.path));
+          writeComposite(String(args.path), state.layers.at(-1)?.visible === false);
           return { data: { path: args.path, warnings: [] }, images: [] };
         case 'doc_save':
           return { data: { path: args.path, warnings: [] }, images: [] };

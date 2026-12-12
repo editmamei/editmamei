@@ -1115,8 +1115,8 @@ export const matchLayer = defineVerb({
   name: 'match_layer',
   family: 'editing',
   title: 'Match a layer to its scene',
-  what: 'Pull a pasted layer\u2019s color and tone toward the pixels around or below it, with editable curves filters. Calling it again replaces the earlier match.',
-  when: 'Use it after placing, cutting out and moving the layer. GIMP only.',
+  what: 'Pull a pasted layer\u2019s color and tone toward the pixels around or below it, with editable curves (GIMP: curves filters; PhotoCraft: a Curves layer clipped to it). Calling it again replaces the earlier match.',
+  when: 'Use it after placing, cutting out and moving the layer. GIMP and PhotoCraft.',
   ops: [
     {
       name: 'default',
