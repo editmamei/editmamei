@@ -28,6 +28,8 @@ const EXPECTED_THROWS = new Set([
   // The local AI reads a composite the fake doesn't write (and needs its models).
   'select object',
   'select named_object',
+  'find_objects default',
+  'read_scene default',
   // The example names a LUT Photoshop lists; PhotoCraft has its own looks.
   'add_adjustment color_lookup',
   // The example sets a vector mask; PhotoCraft's masks here are pixel masks.

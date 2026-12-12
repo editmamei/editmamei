@@ -5,6 +5,7 @@
  */
 import { photoCraft } from '../../../editors/photocraft/connection.js';
 import { findObjectsIn, type FoundObject } from '../../../editors/photocraft/objects.js';
+import { boxesImage, detectIn } from '../../../editors/photocraft/scene.js';
 import {
   contentAwareFill,
   contentAwareMove,
@@ -27,7 +28,7 @@ import {
   type Args,
 } from '../../adapters/photocraft-lib.js';
 import { VerbError, type AdapterBindings } from '../../types.js';
-import { growFor, OVERLAP_SHARE, PART_OF_SHARE } from './photoshop.js';
+import { findArgs, foundObjects, growFor, OVERLAP_SHARE, PART_OF_SHARE } from './photoshop.js';
 
 const painted = (what: string, p: Painted, more: Args = {}) =>
   result(`${what} ${p.copy ? `on a copy, "${p.layer}"` : `on "${p.layer}"`}.`, {
@@ -202,7 +203,30 @@ const fill = direct(async (a, ctx) => {
 
 const PATCH_ONLY_PS = ['smoothing', 'respect_transparency'];
 
+const findObjects = direct(async (a, ctx) => {
+  const { kind, face, object } = findArgs(a);
+  const d = await detectIn(photoCraft(), docIndex(ctx), {
+    faces: kind !== 'objects',
+    objects: kind !== 'faces',
+    ...(face !== undefined ? { faceThreshold: Number(face) } : {}),
+    ...(object !== undefined ? { objectThreshold: Number(object) } : {}),
+    ...(a.max_objects !== undefined ? { maxObjects: Number(a.max_objects) } : {}),
+    ...(a.max_px !== undefined ? { maxPx: Number(a.max_px) } : {}),
+  });
+  return foundObjects(
+    {
+      content:
+        a.show_boxes === true
+          ? [{ type: 'image', data: boxesImage(d), mimeType: 'image/jpeg' }]
+          : [],
+      structuredContent: { ...d.mapped },
+    },
+    a
+  );
+});
+
 export const photocraftRetouch: AdapterBindings = {
+  find_objects: { default: findObjects },
   retouch: {
     fill,
     patch: direct(async (a, ctx) => {

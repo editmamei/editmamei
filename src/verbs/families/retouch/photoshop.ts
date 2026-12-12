@@ -437,7 +437,8 @@ export function foundObjects(r: ToolResult, a: Args): ToolResult {
   };
 }
 
-const findObjects = bind('ps_detect', async (a, ctx) => {
+/** find_objects' fields checked, as the confidence each kind is gated at. */
+export function findArgs(a: Args): { kind: string; face?: unknown; object?: unknown } {
   const kind = String(a.kind ?? 'both');
   if (a.label !== undefined && kind === 'faces') {
     throw new VerbError('label narrows objects; leave it out with kind faces.', 'bad_input');
@@ -464,8 +465,11 @@ const findObjects = bind('ps_detect', async (a, ctx) => {
       'bad_input'
     );
   }
-  const face = a.min_face_confidence ?? conf;
-  const object = a.min_object_confidence ?? conf;
+  return { kind, face: a.min_face_confidence ?? conf, object: a.min_object_confidence ?? conf };
+}
+
+const findObjects = bind('ps_detect', async (a, ctx) => {
+  const { kind, face, object } = findArgs(a);
   const r = await ctx.invoke('ps_detect', {
     target: kind,
     ...(face !== undefined && kind !== 'objects' ? { face_threshold: face } : {}),

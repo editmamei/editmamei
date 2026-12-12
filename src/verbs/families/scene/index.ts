@@ -1,11 +1,12 @@
 import type { Family } from '../index.js';
 import { SCENE_CONVERSIONS } from './conversions.js';
+import { photocraftScene } from './photocraft.js';
 import { photoshopScene } from './photoshop.js';
 import { SCENE_FAMILY_VERBS } from './spec.js';
 
 export const sceneFamily: Family = {
   verbs: SCENE_FAMILY_VERBS,
-  bindings: { photoshop: photoshopScene },
+  bindings: { photoshop: photoshopScene, photocraft: photocraftScene },
   conversions: SCENE_CONVERSIONS,
   oldFields: {
     'ps_select.placement': {
