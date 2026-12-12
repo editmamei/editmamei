@@ -499,7 +499,8 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     if (scopes.has('document'))
       properties.document = documentFieldFor(editorSet, !!opts.sessionKey);
     if ([...scopes].some((sc) => sc !== 'document')) properties.editor = editorFieldFor(editorSet);
-    if (verb.name !== 'status' && verb.name !== 'run_steps') {
+    // A host's own editor takes the verb's fields only, never the fields of the tool underneath.
+    if (verb.name !== 'status' && verb.name !== 'run_steps' && editorSet.builtinOnly) {
       properties.editor_options = editorOptionsField;
     }
     return {
@@ -583,11 +584,22 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         );
       }
       const hidden = new Set(found!.replaces.filter((t) => !verb.replaces.includes(t)));
-      const g = renderGuide(verb, { editorsFor, hidden, label: (e) => editorSet.label(e) }, op);
+      const g = renderGuide(
+        verb,
+        {
+          editorsFor,
+          hidden,
+          oldNames: editorSet.builtinOnly,
+          label: (e) => editorSet.label(e),
+        },
+        op
+      );
       return { content: [{ type: 'text', text: g.text }], structuredContent: g.structured };
     }
     if (typeof args.query === 'string' && args.query.trim()) {
-      const matches = searchGuides([...verbs.values()].map(served), args.query);
+      const matches = searchGuides([...verbs.values()].map(served), args.query, {
+        oldNames: editorSet.builtinOnly,
+      });
       const text = matches.length
         ? matches.map((m) => `- ${m.tool}${m.op ? ` op ${m.op}` : ''}: ${m.why}`).join('\n') +
           '\nThen: tool_guide tool=<name> for how to call it.'

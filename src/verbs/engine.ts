@@ -12,7 +12,7 @@ import { delegateApprovalTo } from '../core/call-approval.js';
 import type { ToolResult, ToolSpec } from '../core/tool-registry.js';
 import { checkVerbArgs, LAYER_FIELDS, normalizeCall } from './check-args.js';
 import { formatDoc, parseDoc } from './documents.js';
-import { BUILTIN_EDITORS, type EditorSet } from './editors.js';
+import { BUILTIN_EDITORS, type EditorSet, isBuiltinEditor } from './editors.js';
 import { guideHint } from './guide-text.js';
 import { rewriteLegacyNames } from './legacy.js';
 import { parseEditor, Router } from './router.js';
@@ -296,6 +296,13 @@ export class VerbEngine {
     editor: EditorId
   ): Record<string, unknown> | undefined {
     if (value === undefined || value === null) return undefined;
+    if (!isBuiltinEditor(editor)) {
+      throw new VerbError(
+        `${this.router.editors.label(editor)} takes no editor_options.`,
+        'unsupported_field',
+        { editor, fields: ['editor_options'] }
+      );
+    }
     if (typeof value !== 'object' || Array.isArray(value)) {
       throw new VerbError('editor_options must be an object of field: value.', 'bad_input');
     }

@@ -239,8 +239,10 @@ export interface EditorAdapter {
   /**
    * Start from a built-in editor's bindings, merged as that editor's are (generated, native and
    * provided ops included). `replace` wins over the base; `omit` drops a whole verb ("export_photo")
-   * or one op ("crop default"). The module throws when a replacement or an omission names a verb
-   * or op the base doesn't bind, so a misspelled one can't silently fall through to the base.
+   * or one op ("crop default"). Every other op of the base is served as the base serves it: the
+   * host keeps its own tools underneath, and asserts at boot which ops run its own code. The
+   * module throws when a replacement or an omission names a verb or op the engine doesn't
+   * declare, so a misspelled one can't silently fall through to the base.
    */
   derive?: { from: BuiltinEditorId; replace?: AdapterBindings; omit?: readonly string[] };
   bindings: AdapterBindings;

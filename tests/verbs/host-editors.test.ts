@@ -492,6 +492,47 @@ describe('text for where the editors run', () => {
   });
 });
 
+describe('old per-editor names on a host', () => {
+  const OLD = /\b(ps|gimp|pc)_[a-z]/;
+
+  it('appear in no tool spec and no tool_guide answer', async () => {
+    const { registered } = host([CLOUD]);
+    const guide = registered.get('tool_guide')!;
+    for (const [name, d] of registered) {
+      expect(JSON.stringify(d.tool), name).not.toMatch(OLD);
+      const r = await guide.handler({ tool: name });
+      expect(text(r) + JSON.stringify(r.structuredContent ?? {}), name).not.toMatch(OLD);
+    }
+  });
+
+  it('are not searched for, while the built-in surface still finds the verb by one', async () => {
+    const ask = async (adapters: EditorAdapter[] | undefined) => {
+      const r = await host(adapters).registered.get('tool_guide')!.handler({
+        query: 'gimp_crop_document',
+      });
+      return text(r) + JSON.stringify(r.structuredContent ?? {});
+    };
+    expect(await ask([CLOUD])).not.toMatch(OLD);
+    expect(await ask(undefined)).toContain('gimp_crop_document is now crop');
+  });
+});
+
+describe('editor_options on a host', () => {
+  it('is not offered, and is refused when sent', async () => {
+    const { registered, calls } = host([CLOUD]);
+    for (const [name, d] of registered) expect(props(d).editor_options, name).toBeUndefined();
+    const r = await registered.get('crop')!.handler({
+      document: 'cloud:7',
+      region: { x: 0, y: 0, width: 10, height: 10 },
+      editor_options: { delete_pixels: true },
+    });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toContain('Editmamei Cloud takes no editor_options');
+    expect(calls).not.toContain('gimp_crop_document');
+    expect(props(host(undefined).registered.get('crop')).editor_options).toBeDefined();
+  });
+});
+
 describe('tool hints', () => {
   const hints = (d: ToolDefinition | undefined) => d?.tool.annotations ?? {};
 
