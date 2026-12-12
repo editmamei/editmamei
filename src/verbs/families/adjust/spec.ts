@@ -1242,7 +1242,7 @@ export const develop = defineVerb({
   },
   family: 'editing',
   title: 'Develop with Camera Raw or a raw developer',
-  what: 'Camera Raw in Photoshop, the whole look in one editable call: white balance, exposure, highlights, shadows, whites, blacks, texture, clarity, dehaze, vibrance, HSL per color, color grading, sharpening, noise reduction, grain, vignette. adjust_layer works on any photo, a JPEG too. The *_file ops set a raw file’s own sidecar. open_raw develops a raw into a new document in any editor with the best raw developer here (Camera Raw, darktable, RawTherapee or the built-in one) and names it.',
+  what: 'Camera Raw in Photoshop and PhotoCraft, the whole look in one editable call: white balance, exposure, highlights, shadows, whites, blacks, texture, clarity, dehaze, vibrance, HSL per color, color grading, sharpening, noise reduction, grain, vignette. adjust_layer works on any photo, a JPEG too. The *_file ops set a raw file’s own sidecar. open_raw develops a raw into a new document in any editor with the best raw developer here (Camera Raw, darktable, RawTherapee or the built-in one) and names it.',
   when: 'Prefer it to a stack of separate adjustments for global tone and color: one call holds the look and stays editable. Settings left out keep their values.',
   opField: 'op',
   ops: [
@@ -1467,7 +1467,7 @@ export const develop = defineVerb({
       lens: {
         type: 'object',
         description:
-          'Lens fixes. A raw file: {distortion -100 to 100, defringe_purple and defringe_green 0-20}. A layer: {vignette_amount -100 to 100, vignette_midpoint 0-100, defringe_purple and defringe_green 0-20, defringe_purple_hue_low, defringe_purple_hue_high, defringe_green_hue_low, defringe_green_hue_high 0-100}.',
+          'Lens fixes. A raw file: {distortion -100 to 100, defringe_purple and defringe_green 0-20}. A layer in Photoshop: {vignette_amount -100 to 100, vignette_midpoint 0-100, defringe_purple and defringe_green 0-20, defringe_purple_hue_low, defringe_purple_hue_high, defringe_green_hue_low, defringe_green_hue_high 0-100}. PhotoCraft has none.',
         properties: {
           distortion: slider('Manual distortion, -100 to 100. Raw file only.'),
           vignette_amount: slider('Lens vignette correction, -100 to 100. Layer only.'),
@@ -1547,10 +1547,10 @@ export const develop = defineVerb({
         properties: {
           luminance: percent('Grain removed, 0-100.'),
           luminance_detail: percent('Luminance detail kept, 0-100. Layer only.'),
-          luminance_contrast: percent('Luminance contrast kept, 0-100. Layer only.'),
+          luminance_contrast: percent('Luminance contrast kept, 0-100. A layer in Photoshop only.'),
           color: percent('Color speckle removed, 0-100.'),
           color_detail: percent('Color detail kept, 0-100. Layer only.'),
-          color_smoothness: percent('Color smoothness, 0-100. Layer only.'),
+          color_smoothness: percent('Color smoothness, 0-100. A layer in Photoshop only.'),
         },
         additionalProperties: false,
       },

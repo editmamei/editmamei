@@ -5,6 +5,9 @@
  * (src/editors/photocraft/fill.ts and effects.ts; the filter table is photocraft-effects.ts).
  */
 import { photoCraft } from '../../../editors/photocraft/connection.js';
+import { developFilter, developLayer, openDeveloped } from '../../../editors/photocraft/develop.js';
+import { developAndOpen } from '../../raw-develop.js';
+import { developParams, developRead } from './photocraft-develop.js';
 import {
   MATCH_DEFAULT_STRENGTH,
   matchLayer,
@@ -206,6 +209,13 @@ const effect = (type: string): Binding =>
           const was = readFilter(f.command, f.params, size);
           // radial_blur may switch between spin and zoom; any other style is the filter's own.
           const style = type === 'radial_blur' ? undefined : (a.style ?? was?.style);
+          if (was?.type === 'develop') {
+            throw new VerbError(
+              `Filter ${id} on this layer is the develop look (Camera Raw): change it with develop op=adjust_layer.`,
+              'bad_input',
+              { fields: ['edit'] }
+            );
+          }
           if (!was || was.type !== type || (style !== undefined && style !== was.style)) {
             const is = was ? `${was.type}${was.style ? ` ${was.style}` : ''}` : f.command;
             throw new VerbError(
@@ -340,7 +350,55 @@ const matchLayerBinding = direct(async (a, ctx) => {
   );
 });
 
+const developOps: Record<string, Binding> = {
+  adjust_layer: direct(async (a, ctx) => {
+    const r = await developLayer(photoCraft(), docIndex(ctx), str(a.layer), (current) =>
+      developParams(a, current)
+    );
+    return result(
+      `${r.added ? 'Added a Camera Raw Smart Filter to' : 'Re-tuned the Camera Raw Smart Filter on'} "${r.layer}" (filter_id ${r.filterId}).`,
+      { layer: r.layer, filter_id: r.filterId, added: r.added }
+    );
+  }),
+  read_layer: direct(async (a, ctx) => {
+    const f = await developFilter(photoCraft(), docIndex(ctx), str(a.layer));
+    if (!f.filter) {
+      return result(`"${f.layer}" has no Camera Raw filter: develop op=adjust_layer adds one.`, {
+        layer: f.layer,
+        has_camera_raw: false,
+      });
+    }
+    return result(`The Camera Raw filter on "${f.layer}" (filter_id ${f.filterId}).`, {
+      layer: f.layer,
+      has_camera_raw: true,
+      filter_id: f.filterId,
+      settings: developRead(f.filter.params),
+    });
+  }),
+  open_raw: direct(async (a) => {
+    if (a.bit_depth === 32) {
+      throw new VerbError(
+        'A raw file develops at 8 or 16 bits: use bit_depth 8 or 16.',
+        'unsupported_field',
+        { editor: 'photocraft', fields: ['bit_depth'] }
+      );
+    }
+    return developAndOpen(a, 'photocraft', {
+      openTiff: async (tiff) => {
+        const d = await openDeveloped(photoCraft(), tiff);
+        return result(`Opened ${d.name}.`, {
+          document: `pc:${d.index}`,
+          name: d.name,
+          width: d.width,
+          height: d.height,
+        });
+      },
+    });
+  }),
+};
+
 export const photocraftAdjust: AdapterBindings = {
+  develop: developOps,
   match_layer: { default: matchLayerBinding },
   add_effect: Object.fromEntries(
     [...new Set(CODECS.map((k) => k.type))].map((t) => [t, effect(t)])

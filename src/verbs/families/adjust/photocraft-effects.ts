@@ -4,6 +4,7 @@
  * list, and re-tuning). PhotoCraft's filters are Photoshop's, so most fields carry over as they
  * are; a field a PhotoCraft filter has no control for is refused by name.
  */
+import { developRead } from './photocraft-develop.js';
 import { VerbError } from '../../types.js';
 
 type Args = Record<string, unknown>;
@@ -408,6 +409,13 @@ export function paramsOf(k: Codec, a: Args, size: Size): Params {
   return out;
 }
 
+/** The Camera Raw settings each single-purpose filter holds, and nothing else. */
+const CAMERA_RAW_ONLY: Record<string, string[]> = {
+  clarity: ['clarity', 'dehaze'],
+  grain: ['grainAmount', 'grainSize', 'grainRoughness', 'seed'],
+  vignette: ['vignetteAmount', 'vignetteFeather', 'vignetteMidpoint', 'vignetteRoundness'],
+};
+
 /** What a stored Smart Filter is, in add_effect's terms, with its settings. */
 export function readFilter(
   command: string,
@@ -415,23 +423,23 @@ export function readFilter(
   size: Size
 ): { type: string; style?: string; settings: Args } | undefined {
   const all = CODECS.filter((k) => k.command === command);
-  // add_adjustment clarity: Camera Raw with only clarity and dehaze.
-  if (
-    command === 'filter.cameraRaw' &&
-    !('grainAmount' in params) &&
-    !('vignetteAmount' in params) &&
-    ('clarity' in params || 'dehaze' in params)
-  ) {
-    const settings: Args = {};
-    if (params.clarity !== undefined) settings.clarity = params.clarity;
-    if (params.dehaze !== undefined) settings.dehaze = params.dehaze;
-    return { type: 'clarity', settings };
+  let k: (typeof all)[number] | undefined = all[0];
+  if (command === 'filter.cameraRaw') {
+    // Camera Raw holds clarity (add_adjustment), grain and the vignette (add_effect), and
+    // develop's whole look: the settings it has say which.
+    const keys = Object.keys(params).filter((x) => x !== 'encodingGamma');
+    const one = Object.entries(CAMERA_RAW_ONLY).find(
+      ([, own]) => keys.length > 0 && keys.every((x) => own.includes(x))
+    )?.[0];
+    if (one === undefined) return { type: 'develop', settings: developRead(params) };
+    if (one === 'clarity') {
+      const settings: Args = {};
+      if (params.clarity !== undefined) settings.clarity = params.clarity;
+      if (params.dehaze !== undefined) settings.dehaze = params.dehaze;
+      return { type: 'clarity', settings };
+    }
+    k = all.find((x) => x.type === one);
   }
-  // Camera Raw holds grain and the vignette: the settings it has say which.
-  const k =
-    command === 'filter.cameraRaw'
-      ? all.find((x) => x.type === ('vignetteAmount' in params ? 'vignette' : 'grain'))
-      : all[0];
   if (!k) return undefined;
   const settings: Args = {};
   for (const f of k.fields) {

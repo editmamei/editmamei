@@ -14,6 +14,14 @@ import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { PINNED_COMMANDS } from '@editmamei/backends/photocraft/backend.ts';
 import { CATALOGUE, fakePhotoCraft, type FakeOptions } from '../fixtures/photocraft-fake.ts';
+import { setRawMachine } from '@editmamei/verbs/raw-develop.ts';
+
+// What raw developers this machine has must not change the result.
+setRawMachine(() => ({
+  discover: { platform: 'linux', env: {}, isFile: () => false, readDir: () => [] },
+  libraw: undefined,
+}));
+afterAll(() => setRawMachine(undefined));
 
 /**
  * Examples that can't finish against the fake, each for a stated reason. A new one fails until it
@@ -30,6 +38,8 @@ const EXPECTED_THROWS = new Set([
   'select named_object',
   'find_objects default',
   'read_scene default',
+  // No raw developer on the stand-in machine (and no raw file at the example's path).
+  'develop open_raw',
   // The example names a LUT Photoshop lists; PhotoCraft has its own looks.
   'add_adjustment color_lookup',
   // The example sets a vector mask; PhotoCraft's masks here are pixel masks.
