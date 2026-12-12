@@ -173,7 +173,13 @@ export interface VerbSpec {
   /** 'document': acts on one open document. 'none': takes none. 'opens': makes a new one. */
   scope: 'document' | 'none' | 'opens';
   readOnly?: boolean;
+  /**
+   * Whether some op can delete or overwrite work, a re-edit that replaces earlier settings
+   * included. Absent reads as true unless the verb is read-only; false only for a verb that adds.
+   */
   destructive?: boolean;
+  /** Whether a call may reach outside the editor and the person's files (a report sent to us). */
+  openWorld?: boolean;
   /** Activity class for telemetry and the session summary. */
   activity: 'read' | 'mutate' | 'kept_work' | 'meta';
   /** The per-editor tools this verb replaces: the legacy-name map is built from these. */

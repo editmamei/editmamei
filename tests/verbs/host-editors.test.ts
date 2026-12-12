@@ -477,4 +477,53 @@ describe('text for where the editors run', () => {
     expect(verbsInstructions()).toBe(VERBS_INSTRUCTIONS);
     expect(VERBS_INSTRUCTIONS).toContain('(Photoshop, GIMP, PhotoCraft)');
   });
+
+  it('adds the host editor’s own paragraph, and leaves "Call status first" to the built-ins', () => {
+    const paragraph = 'Photos arrive through request_upload; results leave as download links.';
+    const withOwn = verbsInstructions(
+      EditorSet.of([{ ...CLOUD, description: { ...CLOUD.description!, instructions: paragraph } }])
+    );
+    expect(withOwn).toContain(`${paragraph}\n`);
+    expect(withOwn.indexOf(paragraph)).toBeLessThan(withOwn.indexOf('plan_edit'));
+    expect(withOwn).not.toContain('Call status first');
+    expect(withOwn).toContain('status says what is connected');
+    expect(VERBS_INSTRUCTIONS).toContain('Call status first');
+    expect(withOwn.length).toBeLessThan(4096);
+  });
+});
+
+describe('tool hints', () => {
+  const hints = (d: ToolDefinition | undefined) => d?.tool.annotations ?? {};
+
+  it('gives every verb all three hints as booleans, on a host and on the built-in surface', () => {
+    for (const adapters of [[CLOUD], undefined]) {
+      const { registered } = host(adapters);
+      expect(registered.size).toBeGreaterThan(20);
+      for (const [name, d] of registered) {
+        const a = hints(d);
+        for (const k of ['readOnlyHint', 'destructiveHint', 'openWorldHint'] as const) {
+          expect(typeof a[k], `${name} ${k}`).toBe('boolean');
+        }
+        if (a.readOnlyHint) expect(a.destructiveHint, name).toBe(false);
+      }
+    }
+  });
+
+  it('reads a verb as destructive unless it is read-only or only adds', () => {
+    const { registered } = host([CLOUD]);
+    expect(hints(registered.get('add_adjustment')).destructiveHint).toBe(true);
+    expect(hints(registered.get('layer')).destructiveHint).toBe(true);
+    expect(hints(registered.get('preview')).destructiveHint).toBe(false);
+    expect(hints(registered.get('open_photo')).destructiveHint).toBe(false);
+    expect(hints(registered.get('new_canvas')).destructiveHint).toBe(false);
+  });
+
+  it('marks a verb open-world only where the host editor says its calls reach the internet', () => {
+    expect(hints(host([CLOUD]).registered.get('open_photo')).openWorldHint).toBe(false);
+    const fetching = { ...CLOUD.description!, openWorld: ['open_photo', 'place_image'] };
+    const { registered } = host([{ ...CLOUD, description: fetching }]);
+    expect(hints(registered.get('open_photo')).openWorldHint).toBe(true);
+    expect(hints(registered.get('place_image')).openWorldHint).toBe(true);
+    expect(hints(registered.get('add_adjustment')).openWorldHint).toBe(false);
+  });
 });

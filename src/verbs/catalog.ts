@@ -106,6 +106,7 @@ const CORE: VerbSpec[] = [
     ],
     input: PLAN_EDIT_INPUT,
     scope: 'document',
+    destructive: false,
     activity: 'read',
     replaces: ['ps_plan_edit', 'gimp_plan_edit'],
   },

@@ -14,14 +14,19 @@ const BUILTIN_OPENING =
   'the first use of the verb. Call status first. Document ids carry their editor, like ' +
   '"ps:1234" or "gimp:3".\n';
 
-/** The opening paragraph for a host's own editors, which never had per-editor tool names. */
+/**
+ * The opening for a host's own editors, which never had per-editor tool names, then each editor's
+ * own paragraph (how photos get in and out of it).
+ */
 function hostOpening(editors: EditorSet): string {
   const labels = editors.ids.map((id) => editors.label(id)).join(', ');
   const ids = editors.ids.map((id) => `"${editors.prefix(id)}:3"`).join(' or ');
+  const own = editors.all.flatMap((d) => (d.instructions ? [`${d.instructions.trim()}\n`] : []));
   return (
     `Editmamei names each capability once, as a verb (${labels}). A description that ends ` +
     'with "tool_guide tool=<verb>" is short on purpose: call that before the first use of the ' +
-    `verb. Call status first. Document ids carry their editor, like ${ids}.\n`
+    `verb. status says what is connected. Document ids carry their editor, like ${ids}.\n` +
+    own.join('')
   );
 }
 

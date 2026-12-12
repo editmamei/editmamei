@@ -39,6 +39,7 @@ export const newCanvas = defineVerb({
   name: 'new_canvas',
   family: 'photos',
   title: 'New canvas',
+  destructive: false,
   what: 'Make a new, empty document and get its document id, which every other verb takes.',
   when: 'Use it to start a design or composition from nothing; open_photo opens a file instead. Later calls that leave out document go to the new canvas.',
   ops: [

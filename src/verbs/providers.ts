@@ -43,7 +43,10 @@ export interface OpProvider {
   /** Host-only verbs only: the tool's `_meta`, such as the MCP Apps panel its result shows in. */
   meta?: Record<string, unknown>;
   readOnly?: boolean;
+  /** Host-only verbs only: false for a verb that only adds (VerbSpec.destructive). */
   destructive?: boolean;
+  /** Host-only verbs only: a call may reach outside the service (VerbSpec.openWorld). */
+  openWorld?: boolean;
 }
 
 /** A provider as accepted, with the module that registered it. */

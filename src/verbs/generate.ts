@@ -162,7 +162,8 @@ export function buildGenerated(
     input,
     scope,
     readOnly: primarySpec.annotations?.readOnlyHint === true,
-    destructive: primarySpec.annotations?.destructiveHint === true,
+    // Absent unless the tool said true: the verb's hint then reads destructive unless read-only.
+    ...(primarySpec.annotations?.destructiveHint === true ? { destructive: true } : {}),
     activity: g.activity,
     replaces: [...Object.values(g.from), ...(g.alsoReplaces ?? [])] as string[],
   };

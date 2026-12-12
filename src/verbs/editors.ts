@@ -20,6 +20,10 @@ export interface EditorDescription {
   presenceTool: string;
   /** Where it runs: on the person's own computer, or hosted by the service. */
   place: 'desktop' | 'hosted';
+  /** Verbs whose calls in this editor may fetch from the internet (a photo or sky by URL). */
+  openWorld?: readonly string[];
+  /** A host's own paragraph for the server instructions: how photos get in and out. */
+  instructions?: string;
 }
 
 export const BUILTIN_DESCRIPTIONS: Readonly<Record<BuiltinEditorId, EditorDescription>> = {

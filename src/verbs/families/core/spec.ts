@@ -120,6 +120,7 @@ export const openPhoto = defineVerb({
   name: 'open_photo',
   family: 'photos',
   title: 'Open a photo',
+  destructive: false,
   what: '⟦desktop|Open an image file from this computer in an editor and get its document id (like "ps:1234")⟧⟦hosted|Open a photo and get its document id (like "cloud:3")⟧, which every other verb takes.',
   when: 'Use it before editing a photo the user names by path. Pass editor to choose one; otherwise your default editor, then the best one connected. In Photoshop, a file that is already open returns its existing document.',
   ops: [

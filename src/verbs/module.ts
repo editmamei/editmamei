@@ -507,10 +507,14 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       title: verb.title,
       description: verb.description,
       inputSchema: { ...verb.input, type: 'object', properties },
+      // All three hints, always as booleans: directory reviews refuse a tool that leaves one out.
       annotations: {
         title: verb.title,
-        ...(verb.readOnly ? { readOnlyHint: true } : {}),
-        ...(verb.destructive ? { destructiveHint: true } : {}),
+        readOnlyHint: verb.readOnly === true,
+        destructiveHint: verb.readOnly !== true && verb.destructive !== false,
+        openWorldHint:
+          verb.openWorld === true ||
+          editorSet.all.some((d) => d.openWorld?.includes(verb.name) === true),
       },
       _meta: {
         ...(hostMeta.get(verb.name) ?? {}),
@@ -800,6 +804,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           scope: p.editor ? 'document' : 'none',
           readOnly: p.readOnly,
           destructive: p.destructive,
+          openWorld: p.openWorld,
           activity: p.readOnly ? 'read' : 'mutate',
           replaces: [],
         }
