@@ -40,7 +40,7 @@ export const readScene = defineVerb({
   family: 'editing',
   title: 'Read the scene',
   what: 'Measure the photo: the boxes of its objects and faces, where the horizon is, and how its tones split into shadows, midtones and highlights.',
-  when: 'Use it before an edit that depends on where things are or how dark the photo is. Read-only; computed on this computer, in document pixels. The horizon is found only where sky meets ground in a clear step in brightness; otherwise the result says why it is missing. For boxes alone, find_objects is quicker.',
+  when: 'Use it before an edit that depends on where things are or how dark the photo is. Read-only; computed ⟦desktop|on this computer⟧⟦hosted|on the server⟧, in document pixels. The horizon is found only where sky meets ground in a clear step in brightness; otherwise the result says why it is missing. For boxes alone, find_objects is quicker.',
   ops: [
     {
       name: 'default',
@@ -197,7 +197,8 @@ export const replaceSky = defineVerb({
       },
       sky_file: {
         ...FILE_PATH,
-        description: 'Any image to use as the sky, as an absolute path. Instead of sky.',
+        description:
+          'Any image to use as the sky, ⟦desktop|as an absolute path⟧⟦hosted|as "upload:<id>" as request_upload or my_photos gives it, an upload’s name, or an https:// image link⟧. Instead of sky.',
       },
       sky_name: {
         type: 'string',

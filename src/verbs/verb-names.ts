@@ -62,8 +62,6 @@ export const VERB_FAMILIES: readonly (readonly [string, FamilyId])[] = [
   ['my_photos', 'hosting'],
   ['share_edit', 'hosting'],
   ['check_job', 'hosting'],
-  ['find_mindset', 'mindsets'],
-  ['review_edit', 'mindsets'],
   ['mark_up', 'photos'],
   ['apply_look', 'mindsets'],
   ['my_looks', 'mindsets'],

@@ -6,6 +6,7 @@
 import { defineVerb } from '../../define.js';
 import type { VerbSpec } from '../../types.js';
 import { POINT, REGION } from '../fields.js';
+import { PLATFORMS, PLATFORM_IDS, platformLine } from './platforms.js';
 
 /** A solid color or none, for a new background or added canvas. */
 export const FILL = {
@@ -38,6 +39,7 @@ export const newCanvas = defineVerb({
   name: 'new_canvas',
   family: 'photos',
   title: 'New canvas',
+  destructive: false,
   what: 'Make a new, empty document and get its document id, which every other verb takes.',
   when: 'Use it to start a design or composition from nothing; open_photo opens a file instead. Later calls that leave out document go to the new canvas.',
   ops: [
@@ -94,14 +96,14 @@ export const crop = defineVerb({
   family: 'photos',
   title: 'Crop',
   what: 'Crop the document to a rectangle: everything outside it is cut away, in every layer.',
-  when: 'Use it to reframe. For a ratio (a 4:5 post, a 16:9 banner) give aspect and keep, and the frame is worked out for you. resize changes the pixel size instead. GIMP has no undo here: take a checkpoint with history first.',
+  when: "Use it to reframe. For a ratio (a 4:5 post, a 16:9 banner) give aspect and keep, and the frame is worked out for you; for a post, platform also scales it to that place's size. resize changes the pixel size instead. GIMP has no undo here: take a checkpoint with history first.",
   ops: [
     {
       name: 'default',
       consistency: 'exact',
       summary:
-        'region, the rectangle to keep; or aspect, which takes the largest frame of that ratio holding every box in keep.',
-      fields: ['region', 'aspect', 'keep'],
+        "region, the rectangle to keep; or aspect, which takes the largest frame of that ratio holding every box in keep; or platform, which does the same at that place's shape and then scales down to its size (never up).",
+      fields: ['region', 'aspect', 'platform', 'keep'],
       example: { region: { x: 120, y: 0, width: 3000, height: 2000 } },
     },
   ],
@@ -120,7 +122,12 @@ export const crop = defineVerb({
         type: 'array',
         items: REGION,
         description:
-          'With aspect: boxes that must stay in the frame (from find_objects or a preview). The frame centers on them.',
+          'With aspect or platform: boxes that must stay in the frame (from find_objects or a preview). The frame centers on them.',
+      },
+      platform: {
+        type: 'string',
+        enum: PLATFORM_IDS,
+        description: `Where the photo is going, instead of region or aspect: ${PLATFORMS.map(platformLine).join(', ')}. story_reel's result says which rows stay clear of the app's own bars.`,
       },
     },
   },

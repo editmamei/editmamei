@@ -5,7 +5,7 @@
  * as in Photoshop: GIMP's own tool never looks at the selection.
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
-import { must, sc, withFields } from '../../adapters/util.js';
+import { editorLabelFor, must, sc, withFields } from '../../adapters/util.js';
 import { gimpLayerStyle } from './gimp-style.js';
 import { flattenGimpLayers } from '../core/gimp-read.js';
 import { anchorFraction, freeParts, scalePercents } from './fields.js';
@@ -24,7 +24,7 @@ const bind = (tool: string, run: Binding['run'], extra: Partial<Binding> = {}): 
 });
 
 function image(ctx: BindContext): number {
-  if (!ctx.doc) throw new VerbError('No GIMP document.', 'no_document');
+  if (!ctx.doc) throw new VerbError(`No ${editorLabelFor(ctx, 'GIMP')} document.`, 'no_document');
   return Number(ctx.doc.id);
 }
 
@@ -57,10 +57,10 @@ async function layerBox(ctx: BindContext, t: Args): Promise<Box> {
 }
 
 /** GIMP turns, flips and skews a layer around its own center only. */
-function centerOnly(a: Args, op: string): void {
+function centerOnly(a: Args, op: string, ctx: BindContext): void {
   if (a.anchor !== undefined && a.anchor !== 'center') {
     throw new VerbError(
-      `GIMP ${op}s a layer around its own center only: leave out anchor, or use another editor.`,
+      `${editorLabelFor(ctx, 'GIMP')} ${op}s a layer around its own center only: leave out anchor, or use another editor.`,
       'unsupported_field',
       { editor: E, fields: ['anchor'] }
     );
@@ -134,7 +134,7 @@ const transformOps: Record<string, Binding> = {
     const percent = pick(region.width / b.width, region.height / b.height) * 100;
     if (percent < 1 || percent > 10000) {
       throw new VerbError(
-        `Fitting needs a scale of ${percent.toFixed(1)}%, outside GIMP's 1-10000%.`,
+        `Fitting needs a scale of ${percent.toFixed(1)}%, outside ${editorLabelFor(ctx, 'GIMP')}'s 1-10000%.`,
         'bad_input'
       );
     }
@@ -146,7 +146,7 @@ const transformOps: Record<string, Binding> = {
     });
   }),
   rotate: bind(T, async (a, ctx) => {
-    centerOnly(a, 'rotate');
+    centerOnly(a, 'rotate', ctx);
     return ctx.invoke(T, {
       ...target(a, ctx),
       op: 'rotate',
@@ -155,11 +155,11 @@ const transformOps: Record<string, Binding> = {
     });
   }),
   flip: bind(T, async (a, ctx) => {
-    centerOnly(a, 'flip');
+    centerOnly(a, 'flip', ctx);
     return ctx.invoke(T, { ...target(a, ctx), op: 'flip', axis: a.direction });
   }),
   skew: bind(T, async (a, ctx) => {
-    centerOnly(a, 'skew');
+    centerOnly(a, 'skew', ctx);
     const h = num(a.horizontal_degrees);
     const v = num(a.vertical_degrees);
     if (h === undefined && v === undefined) {
@@ -176,7 +176,7 @@ const transformOps: Record<string, Binding> = {
   free: bind(T, async (a, ctx) => {
     if (a.anchor !== undefined && a.anchor !== 'center') {
       throw new VerbError(
-        'GIMP free-transforms a layer around its own center only: leave out anchor, or use another editor.',
+        `${editorLabelFor(ctx, 'GIMP')} free-transforms a layer around its own center only: leave out anchor, or use another editor.`,
         'unsupported_field',
         { editor: E, fields: ['anchor'] }
       );

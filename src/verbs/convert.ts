@@ -19,7 +19,8 @@ import {
 import { FAMILY_CONVERSIONS } from './families/index.js';
 import { BW_DEFAULTS } from './families/fields.js';
 import { FILTER_PRESETS, GRADIENT_PRESETS } from './families/core/spec.js';
-import { EDITOR_PREFIX, type EditorId, type NativeSource } from './types.js';
+import { prefixOf } from './editors.js';
+import type { EditorId, NativeSource } from './types.js';
 
 export type { Converted } from './convert-util.js';
 
@@ -39,7 +40,7 @@ function planEdit(editor: EditorId, a: Record<string, unknown>): Converted | und
   const op = a.op ?? 'plan';
   if (op === 'find' && (a[one] !== undefined || a[many] !== undefined)) return undefined;
   const out: Record<string, unknown> = { ...a, op };
-  const tag = (id: unknown) => `${EDITOR_PREFIX[editor]}:${String(id)}`;
+  const tag = (id: unknown) => `${prefixOf(editor)}:${String(id)}`;
   if (out[one] !== undefined) {
     out.document = tag(out[one]);
     delete out[one];

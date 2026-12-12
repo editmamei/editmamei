@@ -5,7 +5,7 @@
  * as its mask. Saved selections are channels under the names given.
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
-import { must, ok, sc } from '../../adapters/util.js';
+import { editorLabelFor, must, ok, sc } from '../../adapters/util.js';
 import {
   channelUsed,
   freshSelectionChannel,
@@ -23,7 +23,7 @@ const bind = (tool: string, run: Binding['run'], extra: Partial<Binding> = {}): 
 });
 
 function image(ctx: BindContext): number {
-  if (!ctx.doc) throw new VerbError('No GIMP document.', 'no_document');
+  if (!ctx.doc) throw new VerbError(`No ${editorLabelFor(ctx, 'GIMP')} document.`, 'no_document');
   return Number(ctx.doc.id);
 }
 
@@ -49,7 +49,7 @@ const modify = (op: string): Binding =>
     async (a, ctx) => {
       if (a.at_canvas_bounds === true) {
         throw new VerbError(
-          'GIMP changes a selection the same way at the canvas edge and away from it: leave out at_canvas_bounds, or use Photoshop.',
+          `${editorLabelFor(ctx, 'GIMP')} changes a selection the same way at the canvas edge and away from it: leave out at_canvas_bounds, or use Photoshop.`,
           'unsupported_field',
           { editor: 'gimp', fields: ['at_canvas_bounds'] }
         );

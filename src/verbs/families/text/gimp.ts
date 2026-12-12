@@ -5,7 +5,7 @@
  * GIMP has no tools here for vector shapes, paths, guides or brush strokes.
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
-import { hexToRgb, must, sc, withFields } from '../../adapters/util.js';
+import { editorLabelFor, hexToRgb, must, sc, withFields } from '../../adapters/util.js';
 import type { ToolResult } from '../../../core/tool-registry.js';
 
 type Args = Record<string, unknown>;
@@ -17,7 +17,7 @@ const bind = (tool: string, run: Binding['run'], extra: Partial<Binding> = {}): 
 });
 
 function image(ctx: BindContext): number {
-  if (!ctx.doc) throw new VerbError('No GIMP document.', 'no_document');
+  if (!ctx.doc) throw new VerbError(`No ${editorLabelFor(ctx, 'GIMP')} document.`, 'no_document');
   return Number(ctx.doc.id);
 }
 
@@ -39,11 +39,11 @@ async function imagePpi(ctx: BindContext, img: number): Promise<number> {
 }
 
 /** A pixel size as GIMP's points at `ppi`, refused past GIMP's largest. */
-export function pointsAt(px: number, ppi: number): number {
+export function pointsAt(px: number, ppi: number, label = 'GIMP'): number {
   const pt = Math.round(((px * 72) / ppi) * 100) / 100;
   if (pt > MAX_PT) {
     throw new VerbError(
-      `size_px ${px} is more than GIMP allows here: at most ${Math.floor((MAX_PT * ppi) / 72)} px at ${ppi} ppi.`,
+      `size_px ${px} is more than ${label} allows here: at most ${Math.floor((MAX_PT * ppi) / 72)} px at ${ppi} ppi.`,
       'bad_input'
     );
   }
@@ -84,11 +84,11 @@ function boxArgs(a: Args): Args {
 }
 
 /** Refuse the Photoshop-only text fields: GIMP has no object finder and no Warp Text. */
-function photoshopOnly(a: Args): void {
+function photoshopOnly(a: Args, ctx: BindContext): void {
   const fields = ['on_object', 'warp'].filter((k) => a[k] !== undefined);
   if (fields.length) {
     throw new VerbError(
-      `${fields.join(' and ')} ${fields.length > 1 ? 'are' : 'is'} Photoshop only: leave ${fields.length > 1 ? 'them' : 'it'} out in GIMP${a.on_object !== undefined ? ', and give at' : ''}.`,
+      `${fields.join(' and ')} ${fields.length > 1 ? 'are' : 'is'} Photoshop only: leave ${fields.length > 1 ? 'them' : 'it'} out in ${editorLabelFor(ctx, 'GIMP')}${a.on_object !== undefined ? ', and give at' : ''}.`,
       'unsupported_field',
       { editor: 'gimp', fields }
     );
@@ -99,11 +99,15 @@ const textOps: Record<string, Binding> = {
   create: bind(
     'gimp_text',
     async (a, ctx) => {
-      photoshopOnly(a);
+      photoshopOnly(a, ctx);
       if (a.at === undefined) throw new VerbError('text create needs at.', 'bad_input');
       const img = image(ctx);
       const [x, y] = (a.at as number[]).map((v) => Math.round(v));
-      const pt = pointsAt(Number(a.size_px ?? 48), await imagePpi(ctx, img));
+      const pt = pointsAt(
+        Number(a.size_px ?? 48),
+        await imagePpi(ctx, img),
+        editorLabelFor(ctx, 'GIMP')
+      );
       const r = await ctx.invoke('gimp_text', {
         image: img,
         op: 'create',
@@ -123,7 +127,7 @@ const textOps: Record<string, Binding> = {
   set: bind(
     'gimp_text',
     async (a, ctx) => {
-      photoshopOnly(a);
+      photoshopOnly(a, ctx);
       const img = image(ctx);
       const target: Args = {
         image: img,
@@ -137,7 +141,13 @@ const textOps: Record<string, Binding> = {
           op: 'set_font',
           ...(a.font !== undefined ? { font_name: a.font } : {}),
           ...(a.size_px !== undefined
-            ? { font_size: pointsAt(Number(a.size_px), await imagePpi(ctx, img)) }
+            ? {
+                font_size: pointsAt(
+                  Number(a.size_px),
+                  await imagePpi(ctx, img),
+                  editorLabelFor(ctx, 'GIMP')
+                ),
+              }
             : {}),
         });
       }

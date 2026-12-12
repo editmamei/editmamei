@@ -12,9 +12,8 @@
  */
 import { readDefaultEditor } from '../core/settings.js';
 import { TOOL_TIERS } from '../core/tool-tiers.js';
+import { BUILTIN_EDITORS, EditorSet, QUALITY_ORDER } from './editors.js';
 import {
-  EDITORS,
-  EDITOR_LABEL,
   VerbError,
   type Binding,
   type DocRef,
@@ -24,8 +23,7 @@ import {
   scopeOf,
 } from './types.js';
 
-/** The fixed preference order until quality ranks exist. */
-export const QUALITY_ORDER: readonly EditorId[] = ['photoshop', 'gimp', 'photocraft'];
+export { QUALITY_ORDER };
 
 export interface Route {
   editor: EditorId;
@@ -35,19 +33,20 @@ export interface Route {
   why: string;
 }
 
-export function parseEditor(value: unknown): EditorId | undefined {
+export function parseEditor(
+  value: unknown,
+  editors: EditorSet = BUILTIN_EDITORS
+): EditorId | undefined {
   if (value === undefined || value === null || value === '') return undefined;
-  if (typeof value === 'string' && (EDITORS as readonly string[]).includes(value)) {
-    return value as EditorId;
-  }
-  throw new VerbError(`editor must be one of: ${EDITORS.join(', ')}.`, 'bad_input');
+  if (typeof value === 'string' && editors.has(value)) return value;
+  throw new VerbError(`editor must be one of: ${editors.ids.join(', ')}.`, 'bad_input');
 }
 
 export function defaultEditorFromEnv(
   env: Record<string, string | undefined> = process.env
 ): EditorId | undefined {
   const v = env.EDITMAMEI_DEFAULT_EDITOR?.trim().toLowerCase();
-  return v && (EDITORS as readonly string[]).includes(v) ? (v as EditorId) : undefined;
+  return v && BUILTIN_EDITORS.has(v) ? v : undefined;
 }
 
 /**
@@ -62,18 +61,27 @@ export function defaultEditorSetting(
 }
 
 export class Router {
+  /** This instance's editors: the adapters it was given, in routing order. */
+  readonly editors: EditorSet;
+
   constructor(
     private readonly adapters: readonly EditorAdapter[],
     private readonly has: (tool: string) => boolean,
     private readonly defaultEditor: () => EditorId | undefined = () => undefined
-  ) {}
+  ) {
+    this.editors = EditorSet.of(adapters);
+  }
 
   /** Editors whose surface is loaded right now (their presence tool is registered). */
   loaded(): EditorId[] {
-    return QUALITY_ORDER.filter((e) => {
+    return this.editors.ids.filter((e) => {
       const a = this.adapter(e);
       return a !== undefined && this.has(a.presenceTool);
     });
+  }
+
+  private label(editor: EditorId): string {
+    return this.editors.label(editor);
   }
 
   adapter(editor: EditorId): EditorAdapter | undefined {
@@ -92,7 +100,7 @@ export class Router {
   /** Why (verb, op) can't run in `editor`, as a refusal. */
   refusal(editor: EditorId, verb: VerbSpec, op: string): VerbError {
     const b = this.adapter(editor)?.bindings[verb.name]?.[op];
-    const label = EDITOR_LABEL[editor];
+    const label = this.label(editor);
     const what = verb.opField ? `${verb.name} ${verb.opField}=${op}` : verb.name;
     if (!this.loaded().includes(editor)) {
       return new VerbError(`${label} isn't available in this session.`, 'editor_unavailable', {
@@ -111,7 +119,7 @@ export class Router {
       );
       return new VerbError(
         `${label} can't do ${what} yet.` +
-          (elsewhere.length ? ` ${elsewhere.map((e) => EDITOR_LABEL[e]).join(' and ')} can.` : ''),
+          (elsewhere.length ? ` ${elsewhere.map((e) => this.label(e)).join(' and ')} can.` : ''),
         'unsupported_op',
         { editor, can_run_in: elsewhere }
       );
@@ -133,7 +141,9 @@ export class Router {
     const loaded = this.loaded();
     if (loaded.length === 0) {
       throw new VerbError(
-        'No editor is available. Start Photoshop or GIMP (or set up PhotoCraft) and try again.',
+        this.editors.builtinOnly
+          ? 'No editor is available. Start Photoshop or GIMP (or set up PhotoCraft) and try again.'
+          : `${this.editors.all.map((d) => d.label).join(' and ')} isn't available right now. Try again in a moment.`,
         'editor_unavailable'
       );
     }
@@ -146,7 +156,7 @@ export class Router {
     if (opts.doc) {
       if (opts.editor && opts.editor !== opts.doc.editor) {
         throw new VerbError(
-          `That document is in ${EDITOR_LABEL[opts.doc.editor]}, not ${EDITOR_LABEL[opts.editor]}. Leave out editor, or open the photo in ${EDITOR_LABEL[opts.editor]} first.`,
+          `That document is in ${this.label(opts.doc.editor)}, not ${this.label(opts.editor)}. Leave out editor, or open the photo in ${this.label(opts.editor)} first.`,
           'bad_input'
         );
       }
@@ -160,7 +170,7 @@ export class Router {
         return pick(opts.recent.editor, 'the document you were working on is there');
       }
       throw new VerbError(
-        `Several editors are loaded (${loaded.map((e) => EDITOR_LABEL[e]).join(', ')}). Say which document: inspect with what=documents lists them.`,
+        `Several editors are loaded (${loaded.map((e) => this.label(e)).join(', ')}). Say which document: inspect with what=documents lists them.`,
         'ambiguous_document'
       );
     }

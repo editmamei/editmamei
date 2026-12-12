@@ -3,7 +3,7 @@
  * name, an example the verb would refuse or a number with no unit fails here, before any AI sees it.
  */
 import { describe, expect, it } from 'vitest';
-import { CORE_VERBS, ESCAPE_HATCHES } from '@editmamei/verbs/catalog.ts';
+import { CORE_VERBS, ESCAPE_HATCHES, HOST_ONLY } from '@editmamei/verbs/catalog.ts';
 import { lintVerb, type LintContext } from '@editmamei/verbs/lint.ts';
 import { defineVerb } from '@editmamei/verbs/define.ts';
 import { checkVerbArgs } from '@editmamei/verbs/check-args.ts';
@@ -13,6 +13,7 @@ import { NOT_YET_IN_NEW_FORM } from './pending.ts';
 const ctx = (verbs: VerbSpec[]): LintContext => ({
   verbs: new Map(verbs.map((v) => [v.name, v])),
   escapeHatches: ESCAPE_HATCHES,
+  hostVerbs: HOST_ONLY.map((h) => h.name),
 });
 
 describe('surface lint', () => {

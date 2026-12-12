@@ -1,6 +1,7 @@
 /** Small helpers shared by the editor adapters. */
 import type { ToolResult } from '../../core/tool-registry.js';
-import { EDITOR_LABEL, VerbError, type BindContext, type EditorId } from '../types.js';
+import { labelOf } from '../editors.js';
+import { VerbError, type BindContext, type EditorId } from '../types.js';
 
 export function sc(result: ToolResult): Record<string, unknown> {
   return (result.structuredContent ?? {}) as Record<string, unknown>;
@@ -17,15 +18,17 @@ export function withFields(result: ToolResult, fields: Record<string, unknown>):
 
 /** Throw if the call sets a field this editor can't honour. Silent drops make wrong edits. */
 export function refuseFields(
-  editor: EditorId,
+  /** The editor, or the editor and the name this call's text gives it (editorLabelFor). */
+  who: EditorId | readonly [EditorId, string],
   verb: string,
   args: Record<string, unknown>,
   allowed: readonly string[]
 ): void {
+  const [editor, label] = typeof who === 'string' ? [who, labelOf(who)] : who;
   const extra = Object.keys(args).filter((k) => args[k] !== undefined && !allowed.includes(k));
   if (extra.length) {
     throw new VerbError(
-      `${EDITOR_LABEL[editor]} can't honour ${extra.join(', ')} on ${verb}. Leave ${extra.length === 1 ? 'it' : 'them'} out, or use another editor.`,
+      `${label} can't honour ${extra.join(', ')} on ${verb}. Leave ${extra.length === 1 ? 'it' : 'them'} out, or use another editor.`,
       'unsupported_field',
       { editor, fields: extra }
     );
@@ -87,4 +90,17 @@ export function curvePoints(value: unknown): [number, number][] {
     }
   }
   return pts;
+}
+
+/**
+ * A document id as this call's editor writes it: `gimp:3` in GIMP, `cloud:3` in an editor derived
+ * from it. `fallback` is the binding's own editor's prefix, for a context made without one.
+ */
+export function docIdFor(ctx: BindContext, fallback: string, id: string | number): string {
+  return `${ctx.editor?.prefix ?? fallback}:${String(id)}`;
+}
+
+/** This call's editor's name, for text the AI reads: `fallback` is the binding's own editor's. */
+export function editorLabelFor(ctx: BindContext | undefined, fallback: string): string {
+  return ctx?.editor?.label ?? fallback;
 }

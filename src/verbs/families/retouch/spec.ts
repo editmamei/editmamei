@@ -375,7 +375,7 @@ export const findObjects = defineVerb({
   family: 'editing',
   title: 'Find objects',
   what: 'Find faces and everyday objects (person, dog, car, chair and 76 more kinds; not sky or scenery) and give each one’s box in document pixels.',
-  when: 'Use it to aim an edit at a thing instead of reading coordinates off a preview: pass a box as region to select mode=object, or to crop. It finds faces that look toward the camera. Read-only; computed on this computer. read_scene adds the horizon and the tonal zones.',
+  when: 'Use it to aim an edit at a thing instead of reading coordinates off a preview: pass a box as region to select mode=object, or to crop. It finds faces that look toward the camera. Read-only; computed ⟦desktop|on this computer⟧⟦hosted|on the server⟧. read_scene adds the horizon and the tonal zones.',
   ops: [
     {
       name: 'default',

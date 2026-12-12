@@ -377,13 +377,22 @@ export const placeImage = defineVerb({
         'file_path is required; at is where its top-left corner goes (default [0, 0]); width_px or height_px alone sizes it evenly, both together stretch it to that box, scale_percent sizes it evenly by percent; name names the new layer; group puts it inside that group, at its top.',
       fields: ['file_path', 'at', 'width_px', 'height_px', 'scale_percent', 'name', 'group'],
       requires: ['file_path'],
-      example: { file_path: 'C:/Photos/logo.png', at: [40, 40], scale_percent: 50, name: 'Logo' },
+      example: {
+        file_path: '⟦desktop|C:/Photos/⟧logo.png',
+        at: [40, 40],
+        scale_percent: 50,
+        name: 'Logo',
+      },
     },
   ],
   input: {
     type: 'object',
     properties: {
-      file_path: { ...FILE_PATH, description: 'The image file, as an absolute path.' },
+      file_path: {
+        ...FILE_PATH,
+        description:
+          '⟦desktop|The image file, as an absolute path.⟧⟦hosted|The image: "upload:<id>" as request_upload or my_photos gives it, an upload’s name, or an https:// image link.⟧',
+      },
       at: {
         ...POINT,
         description:

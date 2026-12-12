@@ -5,14 +5,14 @@
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
 import { gimpSelection } from '../../adapters/gimp-state.js';
-import { must, pick, sc } from '../../adapters/util.js';
+import { editorLabelFor, must, pick, sc } from '../../adapters/util.js';
 import { flattenGimpLayers } from '../core/gimp-read.js';
 import { namedLayer } from './photoshop.js';
 
 type Args = Record<string, unknown>;
 
 function image(ctx: BindContext): number {
-  if (!ctx.doc) throw new VerbError('No GIMP document.', 'no_document');
+  if (!ctx.doc) throw new VerbError(`No ${editorLabelFor(ctx, 'GIMP')} document.`, 'no_document');
   return Number(ctx.doc.id);
 }
 
@@ -64,14 +64,14 @@ const retouch = (method: string): Binding => ({
     const lacking = ['opacity', 'flow', 'brush'].filter((k) => a[k] !== undefined);
     if (lacking.length) {
       throw new VerbError(
-        `${lacking.join(', ')} isn’t available through Editmamei yet in GIMP's retouch: leave ${lacking.length > 1 ? 'them' : 'it'} out.`,
+        `${lacking.join(', ')} isn’t available through Editmamei yet in ${editorLabelFor(ctx, 'GIMP')}'s retouch: leave ${lacking.length > 1 ? 'them' : 'it'} out.`,
         'unsupported_field',
         { editor: 'gimp', fields: lacking }
       );
     }
     if (gimpSelection(String(img))) {
       throw new VerbError(
-        "GIMP's retouch paints the whole layer and can't be confined to the selection. Clear it with select mode=none first, or retouch in Photoshop.",
+        `${editorLabelFor(ctx, 'GIMP')}'s retouch paints the whole layer and can't be confined to the selection. Clear it with select mode=none first, or retouch in Photoshop.`,
         'unsupported_op',
         { editor: 'gimp' }
       );

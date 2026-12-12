@@ -120,5 +120,6 @@ export const FEATHER_PX = {
 
 export const FILE_PATH = {
   type: 'string',
-  description: 'An absolute path on this computer.',
+  description:
+    '⟦desktop|An absolute path on this computer.⟧⟦hosted|A photo: "upload:<id>" as request_upload or my_photos gives it, an upload’s name, or an https:// image link.⟧',
 } as const;

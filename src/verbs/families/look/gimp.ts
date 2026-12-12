@@ -8,7 +8,7 @@
  * so both views read the same in every editor, and deletes the copy afterwards.
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
-import { sc } from '../../adapters/util.js';
+import { editorLabelFor, sc } from '../../adapters/util.js';
 import { freshSelectionChannel, gimpSelection } from '../../adapters/gimp-state.js';
 import { gimpPreviewSize } from '../core/gimp.js';
 import {
@@ -29,7 +29,7 @@ const bind = (tool: string, run: Binding['run'], extra: Partial<Binding> = {}): 
 });
 
 function image(ctx: BindContext): number {
-  if (!ctx.doc) throw new VerbError('No GIMP document.', 'no_document');
+  if (!ctx.doc) throw new VerbError(`No ${editorLabelFor(ctx, 'GIMP')} document.`, 'no_document');
   return Number(ctx.doc.id);
 }
 

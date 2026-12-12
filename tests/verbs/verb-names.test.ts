@@ -55,4 +55,22 @@ describe('verb-names', () => {
       expect(imports, `${mod}.ts`).toEqual(allowed);
     }
   });
+
+  it('the tool tiers reach no editor binding: a host that checks tiers does not bundle the verbs', () => {
+    const seen = new Set<string>();
+    const walk = (mod: string): void => {
+      if (seen.has(mod)) return;
+      seen.add(mod);
+      for (const spec of valueImports(readFileSync(`${mod}.ts`, 'utf8'))) {
+        if (!spec.startsWith('.')) continue;
+        walk(resolve(dirname(mod), spec).replace(/\.js$/, ''));
+      }
+    };
+    walk(join(ROOT, 'src', 'core', 'tool-tiers'));
+    const rel = [...seen].map((m) => m.slice(ROOT.length + 1).replace(/\\/g, '/'));
+    const reached = rel.filter((m) =>
+      /^src\/(verbs\/(catalog|families|adapters)|platform)\b/.test(m)
+    );
+    expect(reached).toEqual([]);
+  });
 });

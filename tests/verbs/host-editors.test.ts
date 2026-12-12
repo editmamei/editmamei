@@ -1,0 +1,582 @@
+/**
+ * A host registers its own editor list per engine instance (Connect: one editor, derived from
+ * GIMP's bindings, with ops of its own). Its editor never shows in the built-in surface, and the
+ * built-in editors never show in its.
+ */
+import { describe, expect, it } from 'vitest';
+import type { ToolDefinition, ToolResult } from '@editmamei/core/tool-registry.ts';
+import type { HostApi } from '@editmamei/kernel/host-api.ts';
+import { createVerbsModule } from '@editmamei/verbs/module.ts';
+import { OpRegistry } from '@editmamei/verbs/providers.ts';
+import { EditorSet } from '@editmamei/verbs/editors.ts';
+import type { EditorAdapter } from '@editmamei/verbs/types.ts';
+import { MAX_REMEMBERED_SESSIONS, VerbEngine } from '@editmamei/verbs/engine.ts';
+import { EDITOR_NOTES } from '@editmamei/verbs/module.ts';
+import { VERBS_INSTRUCTIONS, verbsInstructions } from '@editmamei/verbs/instructions.ts';
+import { forPlaces } from '@editmamei/verbs/places.ts';
+
+const CLOUD: EditorAdapter = {
+  editor: 'cloud',
+  presenceTool: 'cloud_ping',
+  description: { label: 'Editmamei Cloud', prefix: 'cloud', place: 'hosted' },
+  derive: { from: 'gimp' },
+  bindings: {},
+  listDocuments: async () => [{ id: '7', name: 'boat.jpg', active: true }],
+};
+
+function host(
+  adapters: EditorAdapter[] | undefined,
+  ops?: OpRegistry,
+  extra: {
+    stepsServedOnly?: boolean;
+    stepsRefused?: string[];
+    sessionKey?: () => string | undefined;
+    /** Runs as each tool underneath is called, before it answers. */
+    onInvoke?: (name: string) => void;
+  } = {}
+) {
+  const { onInvoke, ...options } = extra;
+  const registered = new Map<string, ToolDefinition>();
+  const calls: string[] = [];
+  const h = {
+    abi: 3,
+    registerTools: (defs: ToolDefinition[]) => {
+      for (const d of defs) registered.set(d.tool.name, d);
+    },
+    invokeTool: async (name: string): Promise<ToolResult> => {
+      calls.push(name);
+      onInvoke?.(name);
+      if (name === 'gimp_open_document') {
+        return { content: [{ type: 'text', text: 'Opened.' }], structuredContent: { image: 7 } };
+      }
+      return { content: [{ type: 'text', text: `${name} ran.` }], structuredContent: {} };
+    },
+    executeScript: async () => undefined,
+    // GIMP's tools are registered underneath, as on Connect; the host's presence tool too.
+    hasTool: (n: string) => registered.has(n) || n.startsWith('gimp_') || n === 'cloud_ping',
+  } as unknown as HostApi;
+  const m = createVerbsModule({ spec: () => undefined, adapters, ops, ...options });
+  m.register(h);
+  return { registered, calls, m };
+}
+
+const text = (r: ToolResult) =>
+  r.content.map((c) => ('text' in c && typeof c.text === 'string' ? c.text : '')).join('\n');
+const props = (d: ToolDefinition | undefined) =>
+  (d?.tool.inputSchema.properties ?? {}) as Record<
+    string,
+    { enum?: string[]; description?: string }
+  >;
+
+describe('a host editor list', () => {
+  it('offers only its own editor in the editor field and document ids', () => {
+    const { registered } = host([CLOUD]);
+    expect(props(registered.get('open_photo')).editor?.enum).toEqual(['cloud']);
+    const doc = props(registered.get('add_adjustment')).document?.description ?? '';
+    expect(doc).toContain('"cloud:<id>"');
+    expect(doc).not.toMatch(/ps:|gimp:|pc:/);
+  });
+
+  it('leaves the built-in surface as it was', () => {
+    const { registered } = host(undefined);
+    expect(props(registered.get('open_photo')).editor?.enum).toEqual([
+      'photoshop',
+      'gimp',
+      'photocraft',
+    ]);
+    expect(props(registered.get('add_adjustment')).document?.description).toContain(
+      '"ps:<id>", "gimp:<id>" or "pc:<index>"'
+    );
+  });
+
+  it('names documents with its own prefix and label, through the base editor’s bindings', async () => {
+    const { registered } = host([CLOUD]);
+    const r = await registered.get('open_photo')!.handler({ file_path: 'boat.jpg' });
+    expect(r.isError).toBeFalsy();
+    expect((r.structuredContent as Record<string, unknown>).document).toBe('cloud:7');
+    expect((r.structuredContent as Record<string, unknown>).editor).toBe('cloud');
+    expect(text(r)).toMatch(/^\[Editmamei Cloud cloud:7\]/);
+  });
+
+  it('refuses the base editor and its ids: only the host’s editors are loaded', async () => {
+    const { registered } = host([CLOUD]);
+    const asked = await registered
+      .get('open_photo')!
+      .handler({ file_path: 'a.jpg', editor: 'gimp' });
+    expect(asked.isError).toBe(true);
+    expect(text(asked)).toContain('editor must be one of: cloud');
+    const byId = await registered
+      .get('add_adjustment')!
+      .handler({ document: 'gimp:7', type: 'invert' });
+    expect(byId.isError).toBe(true);
+    expect(text(byId)).toContain('Use cloud:');
+  });
+
+  it('lists only its own editor in status', async () => {
+    const { registered } = host([CLOUD]);
+    const r = await registered.get('status')!.handler({});
+    const editors = (r.structuredContent as { editors: { editor: string }[] }).editors;
+    expect(editors.map((e) => e.editor)).toEqual(['cloud']);
+    expect(text(r)).toContain('Editmamei Cloud connected');
+    expect(text(r)).not.toMatch(/Photoshop|GIMP|PhotoCraft/);
+    expect((r.structuredContent as { raw_developers: unknown[] }).raw_developers).toEqual([]);
+  });
+});
+
+describe('an editor derived from another', () => {
+  it('runs a replacement instead of the base’s binding', async () => {
+    const replaced: EditorAdapter = {
+      ...CLOUD,
+      derive: {
+        from: 'gimp',
+        replace: {
+          export_photo: {
+            default: {
+              tool: 'cloud_export',
+              provided: true,
+              run: async () => ({
+                content: [{ type: 'text', text: 'download link' }],
+                structuredContent: {},
+              }),
+            },
+          },
+        },
+      },
+    };
+    const { registered, calls } = host([replaced]);
+    const r = await registered
+      .get('export_photo')!
+      .handler({ document: 'cloud:7', file_path: 'out.jpg' });
+    expect(text(r)).toContain('download link');
+    expect(calls).not.toContain('gimp_export');
+  });
+
+  it('leaves out a whole verb, or one op, that it omits', () => {
+    const { registered } = host([
+      { ...CLOUD, derive: { from: 'gimp', omit: ['layer_mask', 'history restore'] } },
+    ]);
+    expect(registered.has('layer_mask')).toBe(false);
+    const ops = props(registered.get('history')).op?.enum ?? [];
+    expect(ops).toContain('checkpoint');
+    expect(ops).not.toContain('restore');
+  });
+
+  it('fails closed on a replacement or omission the engine does not define', () => {
+    const bad = (derive: EditorAdapter['derive']) => () => host([{ ...CLOUD, derive }]);
+    const run = async () => ({ content: [] });
+    expect(
+      bad({
+        from: 'gimp',
+        replace: { export_foto: { default: { tool: 'x', provided: true, run } } },
+      })
+    ).toThrow(/export_foto is not a verb/);
+    expect(
+      bad({ from: 'gimp', replace: { history: { undo_all: { tool: 'x', provided: true, run } } } })
+    ).toThrow(/history has no op 'undo_all'/);
+    expect(bad({ from: 'gimp', omit: ['history restor'] })).toThrow(/history has no op 'restor'/);
+  });
+
+  it('takes a module’s op for itself over the base’s, and leaves the base alone', async () => {
+    const ops = new OpRegistry();
+    ops.register('cloud', [
+      {
+        verb: 'export_photo',
+        editor: 'cloud',
+        ops: {
+          default: { run: async () => ({ content: [{ type: 'text', text: 'from the module' }] }) },
+        },
+      },
+    ]);
+    const { registered, calls } = host([CLOUD], ops);
+    const r = await registered
+      .get('export_photo')!
+      .handler({ document: 'cloud:7', file_path: 'out.jpg' });
+    expect(text(r)).toContain('from the module');
+    expect(calls).not.toContain('gimp_export');
+  });
+});
+
+describe('EditorSet', () => {
+  it('refuses two editors with one prefix, and a host editor without a description', () => {
+    expect(() => EditorSet.of([CLOUD, { ...CLOUD, editor: 'cloud2' }])).toThrow(
+      /share the prefix 'cloud'/
+    );
+    const { description: _d, ...bare } = CLOUD;
+    expect(() => EditorSet.of([bare])).toThrow(/needs a description/);
+    expect(() =>
+      EditorSet.of([{ ...CLOUD, description: { ...CLOUD.description!, prefix: 'cloud-2' } }])
+    ).toThrow(/lowercase letters only/);
+  });
+});
+
+describe('run_steps on a host that serves only verbs', () => {
+  const steps = (r: ToolResult) => text(r);
+  const run = (served: boolean, list: unknown[], refused?: string[]) => {
+    const { registered } = host([CLOUD], undefined, {
+      stepsServedOnly: served,
+      ...(refused ? { stepsRefused: refused } : {}),
+    });
+    return registered.get('run_steps')!.handler({ steps: list });
+  };
+
+  it('runs a served verb', async () => {
+    const r = await run(true, [{ tool: 'open_photo', args: { file_path: 'a.jpg' } }]);
+    expect(r.isError).toBeFalsy();
+    expect(steps(r)).toContain('1 of 1 steps ran');
+  });
+
+  it('refuses an old name and a tool underneath alike, naming no verb for either', async () => {
+    const old = await run(true, [{ tool: 'gimp_open_document', args: { file_path: 'a.jpg' } }]);
+    expect(old.isError).toBe(true);
+    expect(steps(old)).toContain("step 1: gimp_open_document isn't available here.");
+    const under = await run(true, [{ tool: 'gimp_internal_thing', args: {} }]);
+    expect(steps(under)).toContain("step 1: gimp_internal_thing isn't available here.");
+  });
+
+  it('refuses the host’s own refused verbs', async () => {
+    const r = await run(true, [{ tool: 'export_photo', args: {} }], ['export_photo']);
+    expect(steps(r)).toContain("export_photo can't run inside run_steps");
+  });
+
+  it('keeps old names working where the host leaves the option off', async () => {
+    const r = await run(false, [{ tool: 'gimp_open_document', args: { file_path: 'a.jpg' } }]);
+    expect(r.isError).toBeFalsy();
+    expect(steps(r)).toContain('step 1 gimp_open_document is now open_photo');
+  });
+});
+
+describe('the last-used document, per conversation', () => {
+  it('reaches the document this conversation opened, and never another conversation’s', async () => {
+    let chat = 'a';
+    const { registered, calls } = host([CLOUD], undefined, { sessionKey: () => chat });
+    await registered.get('open_photo')!.handler({ file_path: 'boat.jpg' });
+
+    chat = 'b';
+    const other = await registered.get('add_adjustment')!.handler({ type: 'invert' });
+    expect(other.isError).toBe(true);
+    expect(text(other)).toContain('This conversation has no document open in Editmamei Cloud');
+    expect(calls).not.toContain('gimp_add_adjustment');
+
+    chat = 'a';
+    const own = await registered.get('add_adjustment')!.handler({ type: 'invert' });
+    expect(own.isError).toBeFalsy();
+    expect(text(own)).toMatch(/^\[Editmamei Cloud cloud:7\]/);
+  });
+
+  it('remembers a call under the conversation it started in, even if the host moves on meanwhile', async () => {
+    let chat = 'a';
+    const { registered } = host([CLOUD], undefined, {
+      sessionKey: () => chat,
+      // Another conversation's request arrives while this open waits on the editor.
+      onInvoke: (name) => {
+        if (name === 'gimp_open_document') chat = 'b';
+      },
+    });
+    await registered.get('open_photo')!.handler({ file_path: 'boat.jpg' });
+    expect(chat).toBe('b');
+    const other = await registered.get('add_adjustment')!.handler({ type: 'invert' });
+    expect(other.isError).toBe(true);
+    expect(text(other)).toContain('This conversation has no document open');
+    chat = 'a';
+    const own = await registered.get('add_adjustment')!.handler({ type: 'invert' });
+    expect(own.isError).toBeFalsy();
+  });
+
+  it('gives a call with no conversation no memory to share, where the host keeps them apart', async () => {
+    let chat: string | undefined;
+    const { registered, calls } = host([CLOUD], undefined, { sessionKey: () => chat });
+    await registered.get('open_photo')!.handler({ file_path: 'boat.jpg' });
+    for (const k of [undefined, '']) {
+      chat = k;
+      const r = await registered.get('add_adjustment')!.handler({ type: 'invert' });
+      expect(r.isError).toBe(true);
+      expect(text(r)).toContain('This conversation has no document open');
+    }
+    expect(calls).not.toContain('gimp_add_adjustment');
+    // Named, it still runs.
+    const named = await registered
+      .get('add_adjustment')!
+      .handler({ document: 'cloud:7', type: 'invert' });
+    expect(named.isError).toBeFalsy();
+  });
+
+  it('falls back to the active document where the host keeps one conversation', async () => {
+    const { registered } = host([CLOUD]);
+    const r = await registered.get('add_adjustment')!.handler({ type: 'invert' });
+    expect(r.isError).toBeFalsy();
+    expect(text(r)).toMatch(/^\[Editmamei Cloud cloud:7\]/);
+  });
+
+  function engine() {
+    let key = '';
+    const e = new VerbEngine({
+      adapters: [],
+      invoke: async () => ({ content: [] }),
+      has: () => false,
+      sessionKey: () => key,
+    });
+    return { e, at: (k: string) => (key = k) };
+  }
+
+  it('follows a moved or closed document in every conversation, and drops an ended one', () => {
+    const { e, at } = engine();
+    for (const k of ['a', 'b']) {
+      at(k);
+      e.remember({ editor: 'cloud', id: '7' });
+    }
+    at('c');
+    e.remember({ editor: 'cloud', id: '9' });
+
+    e.moveDocument({ editor: 'cloud', id: '7' }, { editor: 'cloud', id: '12' });
+    at('a');
+    expect(e.recentDocument).toEqual({ editor: 'cloud', id: '12' });
+    at('b');
+    expect(e.recentDocument).toEqual({ editor: 'cloud', id: '12' });
+
+    e.moveDocument({ editor: 'cloud', id: '12' });
+    expect(e.recentDocument).toBeUndefined();
+    at('c');
+    expect(e.recentDocument).toEqual({ editor: 'cloud', id: '9' });
+
+    e.forget({ editor: 'cloud', id: '9' });
+    expect(e.recentDocument).toBeUndefined();
+
+    e.remember({ editor: 'cloud', id: '3' });
+    e.endSession('c');
+    expect(e.recentDocument).toBeUndefined();
+  });
+
+  it('keeps the most recently used conversations past the limit', () => {
+    const { e, at } = engine();
+    for (let i = 0; i <= MAX_REMEMBERED_SESSIONS; i++) {
+      at(`chat-${i}`);
+      e.remember({ editor: 'cloud', id: String(i) });
+      if (i === 0) continue;
+      // chat-1 is used again each time, so chat-0 is the one that goes.
+      at('chat-1');
+      e.remember({ editor: 'cloud', id: '1' });
+    }
+    at('chat-0');
+    expect(e.recentDocument).toBeUndefined();
+    at('chat-1');
+    expect(e.recentDocument).toEqual({ editor: 'cloud', id: '1' });
+    at(`chat-${MAX_REMEMBERED_SESSIONS}`);
+    expect(e.recentDocument).toEqual({ editor: 'cloud', id: String(MAX_REMEMBERED_SESSIONS) });
+  });
+});
+
+describe('refusals through a host editor derived from GIMP', () => {
+  const refused = async (verb: string, args: Record<string, unknown>) => {
+    const { registered, calls } = host([CLOUD]);
+    const r = await registered.get(verb)!.handler({ document: 'cloud:7', ...args });
+    expect(r.isError).toBe(true);
+    expect(calls).toEqual([]);
+    return text(r);
+  };
+
+  it('names the host editor when a selection mode is refused', async () => {
+    const message = await refused('select', {
+      mode: 'magic_wand',
+      point: [10, 10],
+      contiguous: false,
+    });
+    expect(message).toContain("Editmamei Cloud's magic wand takes connected pixels only");
+    expect(message).not.toContain('GIMP');
+  });
+
+  it('names the host editor when an adjustment field is refused', async () => {
+    const message = await refused('add_adjustment', { type: 'exposure', exposure: 1, gamma: 1.2 });
+    expect(message).toContain('Editmamei Cloud has no gamma for exposure');
+    expect(message).not.toContain('GIMP');
+  });
+
+  it('names the host editor when a blend mode is refused', async () => {
+    const message = await refused('layer', {
+      op: 'set',
+      layer: 'Layer 1',
+      blend_mode: 'dissolve',
+    });
+    expect(message).toContain('Editmamei Cloud has no dissolve blend mode here');
+    expect(message).not.toContain('GIMP');
+  });
+});
+
+describe('text for where the editors run', () => {
+  const all = (registered: Map<string, ToolDefinition>) =>
+    JSON.stringify([...registered.values()].map((d) => d.tool));
+
+  it('resolves every mark, on both surfaces', () => {
+    expect(all(host(undefined).registered)).not.toContain('⟦');
+    const cloud = all(host([CLOUD]).registered);
+    expect(cloud).not.toContain('⟦');
+    expect(cloud).not.toMatch(/\bGIMP\b|Needs Editmamei Pro|darktable/);
+  });
+
+  it('promises no local file or path on a hosted surface, apart from edit_set', async () => {
+    const { registered } = host([CLOUD]);
+    for (const [name, d] of registered) {
+      if (name === 'edit_set') continue;
+      const guide = await registered.get('tool_guide')!.handler({ tool: name });
+      const said = JSON.stringify(d.tool) + text(guide);
+      expect(said, name).not.toMatch(/C:\/|this computer|absolute path/);
+    }
+  });
+
+  it('names a host editor in tool_guide, and says what a left-out document means', async () => {
+    const { registered } = host([CLOUD], undefined, { sessionKey: () => 'a' });
+    const g = text(await registered.get('tool_guide')!.handler({ tool: 'add_adjustment' }));
+    expect(g).toContain('Runs in: Editmamei Cloud');
+    expect(g).not.toMatch(/Runs in: cloud\b/);
+    expect(props(registered.get('add_adjustment')).document?.description).toContain(
+      'Left out: the one this conversation last used.'
+    );
+    expect(props(host([CLOUD]).registered.get('add_adjustment')).document?.description).toContain(
+      'else the active one'
+    );
+  });
+
+  it('asks a hosted editor for a photo, and a desktop one for a path', () => {
+    const file = (r: Map<string, ToolDefinition>) =>
+      props(r.get('open_photo')).file_path?.description ?? '';
+    expect(file(host([CLOUD]).registered)).toContain('request_upload');
+    expect(file(host([CLOUD]).registered)).not.toContain('absolute path');
+    expect(file(host(undefined).registered)).toBe(
+      'The image file, as an absolute path on this computer.'
+    );
+  });
+
+  it('leaves out a field whose whole description is for another place', () => {
+    expect(props(host(undefined).registered.get('develop')).developer).toBeDefined();
+    const cloud = host([CLOUD]).registered.get('develop');
+    expect(cloud).toBeDefined();
+    expect(props(cloud).developer).toBeUndefined();
+    expect(props(cloud).use_sidecar).toBeUndefined();
+  });
+
+  it('keeps a mark’s text for a place that is loaded and drops it for one that is not', () => {
+    const text = 'Open ⟦desktop|a file⟧⟦hosted|a photo⟧ now.';
+    expect(forPlaces(text, { places: new Set(['desktop']) })).toBe('Open a file now.');
+    expect(forPlaces(text, { places: new Set(['hosted']) })).toBe('Open a photo now.');
+    expect(forPlaces('GIMP’s mixer', { places: new Set(), renames: [['GIMP', 'Cloud']] })).toBe(
+      'Cloud’s mixer'
+    );
+  });
+
+  it('gives a derived editor its base’s notes in status', async () => {
+    const r = await host([CLOUD]).registered.get('status')!.handler({});
+    const editors = (r.structuredContent as { editors: { editor: string; notes: string[] }[] })
+      .editors;
+    expect(editors[0]!.notes).toEqual(EDITOR_NOTES.gimp);
+  });
+
+  it('writes the server instructions for the host’s editors, and the built-in ones as before', () => {
+    const cloud = verbsInstructions(EditorSet.of([CLOUD]));
+    expect(cloud).toContain('Editmamei Cloud');
+    expect(cloud).toContain('"cloud:3"');
+    expect(cloud).not.toMatch(/ps_|gimp_|Photoshop/);
+    expect(verbsInstructions()).toBe(VERBS_INSTRUCTIONS);
+    expect(VERBS_INSTRUCTIONS).toContain('(Photoshop, GIMP, PhotoCraft)');
+  });
+
+  it('adds the host editor’s own paragraph, and leaves "Call status first" to the built-ins', () => {
+    const paragraph = 'Photos arrive through request_upload; results leave as download links.';
+    const withOwn = verbsInstructions(
+      EditorSet.of([{ ...CLOUD, description: { ...CLOUD.description!, instructions: paragraph } }])
+    );
+    expect(withOwn).toContain(`${paragraph}\n`);
+    expect(withOwn.indexOf(paragraph)).toBeLessThan(withOwn.indexOf('plan_edit'));
+    expect(withOwn).not.toContain('Call status first');
+    expect(withOwn).toContain('status says what is connected');
+    expect(VERBS_INSTRUCTIONS).toContain('Call status first');
+    expect(withOwn.length).toBeLessThan(4096);
+  });
+});
+
+describe('old per-editor names on a host', () => {
+  const OLD = /\b(ps|gimp|pc)_[a-z]/;
+
+  it('appear in no tool spec and no tool_guide answer', async () => {
+    const { registered } = host([CLOUD]);
+    const guide = registered.get('tool_guide')!;
+    for (const [name, d] of registered) {
+      expect(JSON.stringify(d.tool), name).not.toMatch(OLD);
+      const r = await guide.handler({ tool: name });
+      expect(text(r) + JSON.stringify(r.structuredContent ?? {}), name).not.toMatch(OLD);
+    }
+  });
+
+  it('are not searched for, while the built-in surface still finds the verb by one', async () => {
+    const ask = async (adapters: EditorAdapter[] | undefined) => {
+      const r = await host(adapters).registered.get('tool_guide')!.handler({
+        query: 'gimp_crop_document',
+      });
+      return text(r) + JSON.stringify(r.structuredContent ?? {});
+    };
+    expect(await ask([CLOUD])).not.toMatch(OLD);
+    expect(await ask(undefined)).toContain('gimp_crop_document is now crop');
+  });
+
+  it('are never mapped to their verb, in tool_guide tool= or in a run_steps step', async () => {
+    const { registered } = host([CLOUD], undefined, { stepsServedOnly: true });
+    const guide = await registered.get('tool_guide')!.handler({ tool: 'gimp_add_adjustment' });
+    expect(text(guide)).toContain('There is no tool named gimp_add_adjustment');
+    expect(text(guide)).not.toMatch(/is now|old name/);
+    const step = await registered.get('run_steps')!.handler({
+      steps: [{ tool: 'gimp_crop_document', args: {} }],
+    });
+    expect(text(step)).toContain("gimp_crop_document isn't available here");
+    expect(text(step)).not.toMatch(/old name|use crop/);
+  });
+});
+
+describe('editor_options on a host', () => {
+  it('is not offered, and is refused when sent', async () => {
+    const { registered, calls } = host([CLOUD]);
+    for (const [name, d] of registered) expect(props(d).editor_options, name).toBeUndefined();
+    const r = await registered.get('crop')!.handler({
+      document: 'cloud:7',
+      region: { x: 0, y: 0, width: 10, height: 10 },
+      editor_options: { delete_pixels: true },
+    });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toContain('Editmamei Cloud takes no editor_options');
+    expect(calls).not.toContain('gimp_crop_document');
+    expect(props(host(undefined).registered.get('crop')).editor_options).toBeDefined();
+  });
+});
+
+describe('tool hints', () => {
+  const hints = (d: ToolDefinition | undefined) => d?.tool.annotations ?? {};
+
+  it('gives every verb all three hints as booleans, on a host and on the built-in surface', () => {
+    for (const adapters of [[CLOUD], undefined]) {
+      const { registered } = host(adapters);
+      expect(registered.size).toBeGreaterThan(20);
+      for (const [name, d] of registered) {
+        const a = hints(d);
+        for (const k of ['readOnlyHint', 'destructiveHint', 'openWorldHint'] as const) {
+          expect(typeof a[k], `${name} ${k}`).toBe('boolean');
+        }
+        if (a.readOnlyHint) expect(a.destructiveHint, name).toBe(false);
+      }
+    }
+  });
+
+  it('reads a verb as destructive unless it is read-only or only adds', () => {
+    const { registered } = host([CLOUD]);
+    expect(hints(registered.get('add_adjustment')).destructiveHint).toBe(true);
+    expect(hints(registered.get('layer')).destructiveHint).toBe(true);
+    expect(hints(registered.get('preview')).destructiveHint).toBe(false);
+    expect(hints(registered.get('open_photo')).destructiveHint).toBe(false);
+    expect(hints(registered.get('new_canvas')).destructiveHint).toBe(false);
+  });
+
+  it('marks a verb open-world only where the host editor says its calls reach the internet', () => {
+    expect(hints(host([CLOUD]).registered.get('open_photo')).openWorldHint).toBe(false);
+    const fetching = { ...CLOUD.description!, openWorld: ['open_photo', 'place_image'] };
+    const { registered } = host([{ ...CLOUD, description: fetching }]);
+    expect(hints(registered.get('open_photo')).openWorldHint).toBe(true);
+    expect(hints(registered.get('place_image')).openWorldHint).toBe(true);
+    expect(hints(registered.get('add_adjustment')).openWorldHint).toBe(false);
+  });
+});

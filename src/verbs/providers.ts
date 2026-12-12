@@ -14,7 +14,7 @@
  */
 import type { ObjectSchema, ToolResult } from '../core/tool-registry.js';
 import { ALL_VERB_NAMES, HOST_ONLY } from './catalog.js';
-import { EDITORS, type BindContext, type EditorId } from './types.js';
+import type { BindContext, EditorId } from './types.js';
 
 /** The code behind one op. */
 export interface OpImpl {
@@ -43,7 +43,10 @@ export interface OpProvider {
   /** Host-only verbs only: the tool's `_meta`, such as the MCP Apps panel its result shows in. */
   meta?: Record<string, unknown>;
   readOnly?: boolean;
+  /** Host-only verbs only: false for a verb that only adds (VerbSpec.destructive). */
   destructive?: boolean;
+  /** Host-only verbs only: a call may reach outside the service (VerbSpec.openWorld). */
+  openWorld?: boolean;
 }
 
 /** A provider as accepted, with the module that registered it. */
@@ -92,7 +95,11 @@ export class OpRegistry {
     if (typeof p.verb !== 'string' || !KNOWN.has(p.verb)) {
       throw new OpProviderError(`${where}: the engine defines no such verb.`);
     }
-    if (p.editor !== undefined && !EDITORS.includes(p.editor)) {
+    // A built-in editor, or a host's own (the module ignores one no adapter of its instance has).
+    if (
+      p.editor !== undefined &&
+      (typeof p.editor !== 'string' || !/^[a-z][a-z0-9_]*$/.test(p.editor))
+    ) {
       throw new OpProviderError(`${where}: unknown editor '${String(p.editor)}'.`);
     }
     const names = Object.keys(p.ops ?? {});
