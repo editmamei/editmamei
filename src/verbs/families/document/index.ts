@@ -2,12 +2,13 @@ import type { Family } from '../index.js';
 import { DOCUMENT_CONVERSIONS } from './conversions.js';
 import { gimpDocument } from './gimp.js';
 import { DOCUMENT_OLD_VALUES } from './old-values.js';
+import { photocraftDocument } from './photocraft.js';
 import { photoshopDocument } from './photoshop.js';
 import { DOCUMENT_FAMILY_VERBS } from './spec.js';
 
 export const documentFamily: Family = {
   verbs: DOCUMENT_FAMILY_VERBS,
-  bindings: { photoshop: photoshopDocument, gimp: gimpDocument },
+  bindings: { photoshop: photoshopDocument, gimp: gimpDocument, photocraft: photocraftDocument },
   oldValues: DOCUMENT_OLD_VALUES,
   oldFields: {
     'ps_close_document.name': {

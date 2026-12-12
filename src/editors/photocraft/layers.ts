@@ -112,7 +112,7 @@ const newLayerOf = (r: unknown) => (r as { layer?: number } | null)?.layer;
 let kept = 0;
 
 /** Steps that do `inner` on the whole layer and leave the selection as it was. */
-function keepingSelection(hasSelection: boolean, inner: Step[]): Step[] {
+export function keepingSelection(hasSelection: boolean, inner: Step[]): Step[] {
   if (!hasSelection) return inner;
   const name = `editmamei-keep-${process.pid}-${++kept}`;
   return [

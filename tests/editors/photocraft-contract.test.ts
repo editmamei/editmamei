@@ -32,6 +32,8 @@ const EXPECTED_THROWS = new Set([
   'add_adjustment color_lookup',
   // The example sets a vector mask; PhotoCraft's masks here are pixel masks.
   'layer_mask set',
+  // The example's region is larger than the fake's 100x80 image.
+  'crop default',
 ]);
 
 /** The document the examples work on: the layers they name. */
@@ -120,6 +122,19 @@ describe('PhotoCraft binding contract', () => {
     ['close_photo', 'default', {}],
     ['export_photo', 'default', { file_path: 'out/plain.psd' }],
     ['add_adjustment', 'color_lookup', { type: 'color_lookup', lut: 'warm' }],
+    ['crop', 'default', { region: { x: 10, y: 0, width: 50, height: 40 } }],
+    ['crop', 'default', { aspect: '1:1' }],
+    ['resize', 'default', { width: 50, resample: 'bicubic_sharper' }],
+    ['canvas_size', 'default', { width: 200, height: 100, fill: 'transparent' }],
+    ['canvas_size', 'default', { width: 200, height: 100, anchor: 'top_left', fill: '#ff0000' }],
+    ['transform_image', 'rotate', { op: 'rotate', angle_degrees: -15 }],
+    ['transform_image', 'rotate', { op: 'rotate', angle_degrees: 180 }],
+    [
+      'convert_mode',
+      'default',
+      { color_mode: 'bitmap', screen_lpi: 40, screen_angle_degrees: 30, dot_shape: 'diamond' },
+    ],
+    ['convert_mode', 'default', { color_mode: 'cmyk', bit_depth: 16 }],
     [
       'layer_mask',
       'set',

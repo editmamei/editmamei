@@ -46,6 +46,8 @@ export interface FakeOptions {
   mode?: 'bridge' | 'headless';
   /** Layers above the Background, top first. */
   layers?: FakeLayerSeed[];
+  /** false: the bottom layer is a normal layer, not a Background. */
+  background?: boolean;
 }
 
 export interface SentCommand {
@@ -89,7 +91,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
   });
   const background: FakeLayer = {
     id: 1,
-    name: 'Background',
+    name: opts.background === false ? 'Layer 0' : 'Background',
     kind: 'Pixel',
     visible: true,
     opacity: 1,
@@ -181,6 +183,19 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
       case 'file.close':
         state.documents = state.documents.filter((d) => d.index !== params.document);
         return null;
+      case 'file.new': {
+        const index = Math.max(-1, ...state.documents.map((d) => d.index)) + 1;
+        state.documents.push({
+          index,
+          name: String(params.name ?? 'Untitled'),
+          width: Number(params.width),
+          height: Number(params.height),
+          dirty: false,
+          path: null,
+        });
+        state.active = index;
+        return { document: index };
+      }
       case 'layer.new.layer': {
         const l = pixel(String(params.name ?? `Layer ${nextId}`));
         if (typeof params.opacity === 'number') l.opacity = params.opacity;

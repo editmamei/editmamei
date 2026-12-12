@@ -59,7 +59,7 @@ export const newCanvas = defineVerb({
       color_mode: {
         type: 'string',
         enum: ['rgb', 'grayscale', 'cmyk', 'lab'],
-        description: 'Default rgb. cmyk and lab are Photoshop only.',
+        description: 'Default rgb. cmyk and lab are Photoshop and PhotoCraft only.',
       },
       fill: {
         ...FILL,
@@ -80,7 +80,8 @@ export const newCanvas = defineVerb({
       },
       name: {
         type: 'string',
-        description: 'The document name (Photoshop). GIMP names a document only when it is saved.',
+        description:
+          'The document name (Photoshop, PhotoCraft). GIMP names a document only when it is saved.',
       },
     },
   },
@@ -141,7 +142,7 @@ export const resize = defineVerb({
       name: 'default',
       consistency: 'calibrated',
       summary:
-        'long_edge_px, or width and height; width or height alone keeps the aspect ratio. resample picks the method (Photoshop).',
+        'long_edge_px, or width and height; width or height alone keeps the aspect ratio. resample picks the method (Photoshop, PhotoCraft).',
       fields: ['long_edge_px', 'width', 'height', 'resample'],
       example: { long_edge_px: 2048 },
     },
@@ -202,12 +203,12 @@ export const canvasSize = defineVerb({
       offset: {
         ...POINT,
         description:
-          'Instead of anchor: where the image’s top-left corner lands in the new canvas, [x, y] in pixels. It must keep the image inside the canvas. Photoshop takes anchor only.',
+          'Instead of anchor: where the image’s top-left corner lands in the new canvas, [x, y] in pixels. It must keep the image inside the canvas. Photoshop and PhotoCraft take anchor only.',
       },
       fill: {
         ...FILL,
         description:
-          'The added space: a color as "#rrggbb", or transparent (the default). On a Photoshop Background layer a color fills the added space; otherwise it goes on a new layer under all the others, as it always does in GIMP. A Background layer can’t be transparent: there the default is white, and transparent makes it a normal layer first.',
+          'The added space: a color as "#rrggbb", or transparent (the default). On a Background layer (Photoshop, PhotoCraft) a color fills the added space; otherwise it goes on a new layer under all the others, as it always does in GIMP. A Background layer can’t be transparent: there the default is white, and transparent makes it a normal layer first.',
       },
     },
   },
@@ -261,7 +262,7 @@ export const transformImage = defineVerb({
       expand: {
         type: 'boolean',
         description:
-          'rotate: grow the canvas to hold the turned image. Default true. false keeps the canvas size and crops the corners; Photoshop always grows it.',
+          'rotate: grow the canvas to hold the turned image. Default true. false keeps the canvas size and crops the corners; Photoshop and PhotoCraft always grow it.',
       },
     },
   },
@@ -275,13 +276,13 @@ export const convertMode = defineVerb({
   family: 'photos',
   title: 'Color mode and bit depth',
   what: 'Change the color mode of the document, its bits per channel, or both.',
-  when: 'What happens to the layers: in Photoshop, bitmap always flattens to one layer; rgb, grayscale, cmyk and lab keep the layers unless the new mode lacks a layer’s blend mode or adjustment, when Photoshop merges them. GIMP converts between rgb and grayscale only, keeps every layer, and refuses while any layer has a live filter. The result says whether it flattened. grayscale discards color for good.',
+  when: 'What happens to the layers: in Photoshop, bitmap always flattens to one layer; rgb, grayscale, cmyk and lab keep the layers unless the new mode lacks a layer’s blend mode or adjustment, when Photoshop merges them. PhotoCraft converts as Photoshop does, going to bitmap through grayscale. GIMP converts between rgb and grayscale only, keeps every layer, and refuses while any layer has a live filter. The result says whether it flattened. grayscale discards color for good.',
   ops: [
     {
       name: 'default',
       consistency: 'exact',
       summary:
-        'color_mode, bit_depth or both. screen_lpi, screen_angle_degrees and dot_shape set the halftone for color_mode bitmap (Photoshop).',
+        'color_mode, bit_depth or both. screen_lpi, screen_angle_degrees and dot_shape set the halftone for color_mode bitmap (Photoshop, PhotoCraft).',
       fields: ['color_mode', 'bit_depth', 'screen_lpi', 'screen_angle_degrees', 'dot_shape'],
       example: { color_mode: 'grayscale' },
     },
@@ -293,13 +294,13 @@ export const convertMode = defineVerb({
         type: 'string',
         enum: ['rgb', 'grayscale', 'cmyk', 'lab', 'bitmap'],
         description:
-          'The new color mode. cmyk, lab and bitmap are Photoshop only; bitmap is a one-bit halftone.',
+          'The new color mode. cmyk, lab and bitmap are Photoshop and PhotoCraft only; bitmap is a one-bit halftone.',
       },
       bit_depth: {
         type: 'integer',
         enum: [8, 16],
         description:
-          'Bits per channel (Photoshop). 16 keeps smooth gradients through strong edits.',
+          'Bits per channel (Photoshop, PhotoCraft). 16 keeps smooth gradients through strong edits.',
       },
       screen_lpi: {
         type: 'number',

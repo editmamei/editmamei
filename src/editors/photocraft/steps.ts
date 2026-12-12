@@ -241,7 +241,78 @@ export const masks = {
 
 export const file = {
   close: (document: number) => step('file.close', { document, save: 'discard' }),
+  /** A new document; it becomes the active one. */
+  create: (o: {
+    width: number;
+    height: number;
+    mode?: ColorMode;
+    depth?: number;
+    /** white, black, transparent or #rrggbb */
+    background?: string;
+    /** ppi */
+    resolution?: number;
+    name?: string;
+  }) => step('file.new', o),
 };
+
+export type Anchor =
+  | 'topLeft'
+  | 'top'
+  | 'topRight'
+  | 'left'
+  | 'center'
+  | 'right'
+  | 'bottomLeft'
+  | 'bottom'
+  | 'bottomRight';
+
+export type Resample = 'automatic' | 'bicubic' | 'bicubicSharper' | 'bicubicSmoother' | 'nearest';
+
+export type ColorMode = 'rgb' | 'grayscale' | 'cmyk' | 'lab';
+
+/** Whole-document commands (the Image menu). Sizes are in pixels. */
+export const image = {
+  crop: (r: { x: number; y: number; width: number; height: number }) => step('image.crop', r),
+  /** Image Size; one side alone keeps the aspect ratio. */
+  size: (o: { width?: number; height?: number; resample?: Resample }) => step('image.imageSize', o),
+  /** Fit Image: the largest size inside width by height, keeping the aspect ratio. */
+  fit: (width: number, height: number, resample?: Resample) =>
+    step('file.automate.fitImage', { width, height, resample }),
+  /** Canvas Size; the added space takes `extensionColor` on a Background layer only. */
+  canvasSize: (width: number, height: number, anchor: Anchor, extensionColor?: string) =>
+    step('image.canvasSize', { width, height, anchor, extensionColor }),
+  rotate90: (clockwise: boolean) =>
+    step(clockwise ? 'image.imageRotation.90cw' : 'image.imageRotation.90ccw'),
+  rotate180: () => step('image.imageRotation.180'),
+  /** Any angle; the canvas grows to hold the corners. */
+  rotate: (degrees: number) =>
+    step('image.rotation.arbitrary', {
+      angle: Math.abs(degrees),
+      direction: degrees >= 0 ? 'cw' : 'ccw',
+    }),
+  flip: (direction: 'horizontal' | 'vertical') =>
+    step(
+      direction === 'vertical'
+        ? 'image.imageRotation.flipCanvasVertical'
+        : 'image.imageRotation.flipCanvasHorizontal'
+    ),
+  mode: (mode: ColorMode) => step(`image.mode.${mode}`),
+  /** One-bit halftone; the document must be grayscale first. Flattens. */
+  bitmap: (o: { frequency?: number; angle?: number; shape?: string }) =>
+    step('image.mode.bitmap', { method: 'halftone', ...o }),
+  depth: (bits: 8 | 16) => step(bits === 8 ? 'image.mode.bits8' : 'image.mode.bits16'),
+};
+
+/** The Background layer made a normal layer, when there is one; the active layer stays active. */
+export const unlockBackground = () =>
+  step('layer.new.layerFromBackground', { ifPresent: true, select: false });
+
+/** Edit > Fill with a color, on the active layer. */
+export const fillColor = (color: string) => step('edit.fill', { contents: 'color', color });
+
+/** Move the targeted layer (the one just made) below layer `target`. */
+export const moveTargetedBelow = (target: number) =>
+  step('layer.moveTo', { layer: { ordinal: 'Trgt' }, target, position: 'below' });
 
 export const history = {
   newSnapshot: (name: string) => step('history.newSnapshot', { name }),

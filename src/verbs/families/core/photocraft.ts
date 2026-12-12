@@ -7,8 +7,7 @@
  */
 import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import type { ToolResult } from '../../../core/tool-registry.js';
-import { asOneCall, asVerbError, photoCraft } from '../../../editors/photocraft/connection.js';
+import { photoCraft } from '../../../editors/photocraft/connection.js';
 import { openPhoto } from '../../../editors/photocraft/open-photo.js';
 import { closePhoto } from '../../../editors/photocraft/close-photo.js';
 import { inspectDocument } from '../../../editors/photocraft/inspect.js';
@@ -66,57 +65,19 @@ import {
   type Combine,
   type LayerProps,
 } from '../../../editors/photocraft/steps.js';
-import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
+import type { ToolResult } from '../../../core/tool-registry.js';
+import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
 import { curvePoints, hexToRgb, refuseFields } from '../../adapters/util.js';
 
-const E = 'photocraft' as const;
-
-type Args = Record<string, unknown>;
-
-/**
- * A binding that runs PhotoCraft directly, as one verb call (undo takes it back in one step); its
- * failures come back as the verb layer's refusals. The body checks the call's fields first and
- * reaches for the connection (`photoCraft()`) only to run it, so a call PhotoCraft can't honour is
- * refused the same way connected or not.
- */
-const direct = (run: (a: Args, ctx: BindContext) => Promise<ToolResult>): Binding => ({
-  async run(a, ctx) {
-    try {
-      return await asOneCall(() => run(a, ctx));
-    } catch (e) {
-      throw asVerbError(e);
-    }
-  },
-});
-
-function result(
-  text: string,
-  structured: Record<string, unknown>,
-  image?: { data: string; mimeType: string }
-): ToolResult {
-  return {
-    content: [{ type: 'text', text }, ...(image ? [{ type: 'image' as const, ...image }] : [])],
-    structuredContent: structured,
-  };
-}
-
-function docIndex(ctx: BindContext): number {
-  if (!ctx.doc) throw new VerbError('No PhotoCraft document.', 'no_document');
-  return Number(ctx.doc.id);
-}
-
-/** Refuse fields PhotoCraft has no control for, naming them and why. */
-function refuseUnsupported(a: Args, fields: string[], why: string): void {
-  const given = fields.filter((k) => a[k] !== undefined);
-  if (given.length) {
-    throw new VerbError(`PhotoCraft ${why}: leave out ${given.join(', ')}.`, 'unsupported_field', {
-      editor: E,
-      fields: given,
-    });
-  }
-}
-
-const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+import {
+  E,
+  direct,
+  docIndex,
+  refuseUnsupported,
+  result,
+  str,
+  type Args,
+} from '../../adapters/photocraft-lib.js';
 
 // ── select ──
 
