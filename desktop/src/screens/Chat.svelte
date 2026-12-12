@@ -285,30 +285,6 @@
           </button>
         {/each}
       </div>
-      <div
-        class="flex overflow-hidden rounded-lg border border-prompt-border text-xs font-semibold"
-        role="group"
-        aria-label="Tools"
-        title="Focused: the core editing tools, best for local models. All: every tool."
-      >
-        {#each ['focused', 'all'] as const as mode (mode)}
-          <button
-            type="button"
-            data-testid={`chat-tools-${mode}`}
-            title={mode === 'focused'
-              ? 'Focused: the core editing tools, best for local models.'
-              : chat.usingEditmameiAi
-                ? 'Editmamei AI always uses the focused tools.'
-                : 'All: every tool.'}
-            aria-pressed={chat.toolsMode === mode}
-            disabled={chat.busy || (chat.usingEditmameiAi && mode === 'all')}
-            onclick={() => chat.setToolsMode(mode)}
-            class="px-3 py-1.5 capitalize {chat.toolsMode === mode ? 'bg-brand text-accent' : 'bg-white hover:bg-sage'}"
-          >
-            {mode}
-          </button>
-        {/each}
-      </div>
     </div>
     </div>
   </header>
@@ -637,9 +613,7 @@
         ? 'Plan mode: looks and proposes only.'
         : aiSettings.approvals === 'all'
           ? 'Edit mode: tools run without asking, except for files outside your working folder and replacing a file.'
-          : 'Edit mode: asks before tools that can discard work or use a file.'} Tools: {chat.toolsMode === 'focused'
-        ? 'Focused (the core editing tools)'
-        : 'All (every tool)'}.{chat.usingEditmameiAi ? ' Editmamei AI always uses the focused tools.' : ''}
+          : 'Edit mode: asks before tools that can discard work or use a file.'}
     </p>
     </div>
   </footer>

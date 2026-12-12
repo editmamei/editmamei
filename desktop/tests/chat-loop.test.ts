@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CUT_OFF_SENTENCE, HOSTED_LENGTH_SENTENCE, MAX_CALLS_PER_REPLY, REFUSAL_SENTENCE, runTurn, type TurnDeps } from '../src/lib/chat/loop';
-import { EDITMAMEI_AI_EXTRA_PS, FOCUSED_PS, approvalNeed, pathArgLines, compactDescription, compactSchema, isChatDenied, lightSchema, prefersGimp, selectTools, toToolSpecs } from '../src/lib/chat/tools';
+import { approvalNeed, chatTools, pathArgLines, compactDescription, compactSchema, isChatDenied, lightSchema, prefersGimp, toToolSpecs } from '../src/lib/chat/tools';
 import { outcomeFromResult, summarize } from '../src/lib/chat/results';
 import { CancelledError, type ChatMsg, type Provider, type ProviderReply } from '../src/lib/chat/types';
 
@@ -301,21 +301,10 @@ describe('runTurn', () => {
 });
 
 describe('tool selection', () => {
-  const all = [...FOCUSED_PS, 'ps_execute_script', 'ps_batch', 'gimp_ping'].map((name) => ({ name, description: '', inputSchema: {} }));
-  it('focused is the core set, all is everything for the editor', () => {
-    expect(selectTools(all, 'focused').map((t) => t.name)).toEqual(FOCUSED_PS);
-    expect(selectTools(all, 'all')).toHaveLength(all.length - 3); // minus ps_execute_script, ps_batch and GIMP's gimp_ping
-    expect(FOCUSED_PS.length).toBeGreaterThanOrEqual(15);
-    // A small set keeps a local model's prompt short.
-    expect(FOCUSED_PS.length).toBeLessThanOrEqual(25);
-    expect(FOCUSED_PS).not.toContain('ps_execute_script');
-  });
-  it('Editmamei AI also gets the tools a mindset plan calls for; local models keep the short list', () => {
-    const more = [...all, ...EDITMAMEI_AI_EXTRA_PS.map((name) => ({ name, description: '', inputSchema: {} }))];
-    const ai = selectTools(more, 'focused', { editmameiAi: true }).map((t) => t.name);
-    for (const n of [...FOCUSED_PS, ...EDITMAMEI_AI_EXTRA_PS]) expect(ai).toContain(n);
-    expect(ai).not.toContain('ps_execute_script');
-    expect(selectTools(more, 'focused').map((t) => t.name)).toEqual(FOCUSED_PS);
+  const named = (names: string[]) => names.map((name) => ({ name, description: '', inputSchema: {} }));
+  const all = named(['ps_ping', 'ps_document', 'ps_add_adjustment_layer', 'ps_replace_sky', 'ps_execute_script', 'ps_batch', 'gimp_ping']);
+  it('offers every tool for the editor, in the engine order, and none the chat denies', () => {
+    expect(chatTools(all).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_add_adjustment_layer', 'ps_replace_sky']);
   });
   it('the selection light view keeps the whole schema and names the four edges', () => {
     const schema = { type: 'object', properties: { shape: { type: 'string' }, bottom: { type: 'number' } } };
@@ -340,32 +329,25 @@ describe('tool selection', () => {
     expect(spec.description).toContain('radius');
   });
   it('a GIMP engine gets the GIMP list even though a few ps_ utilities register for every editor', () => {
-    const g = ['gimp_ping', 'gimp_overview', 'ps_list_capabilities', 'ps_report_problem'].map((name) => ({ name, description: '', inputSchema: {} }));
-    expect(selectTools(g, 'focused').map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
-    expect(selectTools(g, 'focused', { editmameiAi: true }).map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
+    const g = named(['gimp_ping', 'gimp_overview', 'ps_list_capabilities', 'ps_report_problem']);
+    expect(chatTools(g).map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
   });
   it('in Auto with both tool sets, GIMP is offered when Photoshop is known not to be installed', () => {
-    const both = ['ps_ping', 'ps_document', 'gimp_ping', 'gimp_overview'].map((name) => ({ name, description: '', inputSchema: {} }));
+    const both = named(['ps_ping', 'ps_document', 'ps_make_video', 'gimp_ping', 'gimp_overview']);
     // Like a Mac with only GIMP: the engine registers Photoshop's tools anyway.
-    expect(selectTools(both, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
+    expect(chatTools(both, { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_make_video', 'gimp_ping', 'gimp_overview']);
     // Installed, or not known yet (the check failed or has not answered): Photoshop first, as before.
-    expect(selectTools(both, 'focused', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document']);
-    expect(selectTools(both, 'focused', { photoshopFound: null }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document']);
-    expect(selectTools(both, 'focused').map((t) => t.name)).toEqual(['ps_ping', 'ps_document']);
+    expect(chatTools(both, { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
+    expect(chatTools(both, { photoshopFound: null }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
+    expect(chatTools(both).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
     // Without GIMP's tools, a missing Photoshop changes nothing: there is no other editor to offer.
     const psOnly = both.filter((t) => !t.name.startsWith('gimp_'));
-    expect(selectTools(psOnly, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document']);
+    expect(chatTools(psOnly, { photoshopFound: false }).map((t) => t.name)).toEqual(['ps_ping', 'ps_document', 'ps_make_video']);
   });
-  it('offers make_graphic, make_video and make_sound in Focused for either editor', () => {
-    const tools = ['ps_ping', 'gimp_ping', 'make_graphic', 'make_video', 'make_sound'].map((name) => ({ name, description: '', inputSchema: {} }));
-    expect(selectTools(tools, 'focused', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'make_graphic', 'make_video', 'make_sound']);
-    expect(selectTools(tools, 'focused', { photoshopFound: false }).map((t) => t.name)).toEqual(['gimp_ping', 'make_graphic', 'make_video', 'make_sound']);
-  });
-  it('"all" lists the core tools first and leaves out the other editor\'s tools', () => {
-    const tools = ['ps_shape', 'gimp_filter', 'ps_ping', 'gimp_ping', 'list_folder'].map((name) => ({ name, description: '', inputSchema: {} }));
-    expect(selectTools(tools, 'all', { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_ping', 'list_folder', 'ps_shape']);
-    expect(selectTools(tools, 'all', { photoshopFound: null }).map((t) => t.name)).toEqual(['ps_ping', 'list_folder', 'ps_shape']);
-    expect(selectTools(tools, 'all', { photoshopFound: false }).map((t) => t.name)).toEqual(['gimp_ping', 'list_folder', 'gimp_filter']);
+  it('offers make_graphic, make_video and make_sound for either editor, and leaves out the other editor\'s tools', () => {
+    const tools = named(['ps_shape', 'gimp_filter', 'ps_ping', 'gimp_ping', 'make_graphic', 'make_video', 'make_sound', 'list_folder']);
+    expect(chatTools(tools, { photoshopFound: true }).map((t) => t.name)).toEqual(['ps_shape', 'ps_ping', 'make_graphic', 'make_video', 'make_sound', 'list_folder']);
+    expect(chatTools(tools, { photoshopFound: false }).map((t) => t.name)).toEqual(['gimp_filter', 'gimp_ping', 'make_graphic', 'make_video', 'make_sound', 'list_folder']);
   });
   it('names GIMP as the editor by the same rule', () => {
     expect(prefersGimp(['ps_ping', 'gimp_ping'], false)).toBe(true);
@@ -375,14 +357,13 @@ describe('tool selection', () => {
     expect(prefersGimp(['ps_ping'], false)).toBe(false);
   });
   it('falls back to GIMP names when there are no Photoshop tools', () => {
-    const g = ['gimp_ping', 'gimp_overview', 'gimp_batch'].map((name) => ({ name, description: '', inputSchema: {} }));
-    expect(selectTools(g, 'focused').map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
+    expect(chatTools(named(['gimp_ping', 'gimp_overview', 'gimp_batch'])).map((t) => t.name)).toEqual(['gimp_ping', 'gimp_overview']);
   });
   it('never offers a code-running tool in any mode, and reads annotations for approval', () => {
     for (const n of ['execute_script', 'ps_execute_script', 'ps_play_action', 'ps_batch', 'ps_sequence', 'gimp_batch', 'report_problem']) expect(isChatDenied(n)).toBe(true);
     expect(isChatDenied('ps_get_preview')).toBe(false);
-    expect(selectTools(all, 'all').map((t) => t.name)).not.toContain('ps_execute_script');
-    expect(selectTools(all, 'all').map((t) => t.name)).not.toContain('ps_batch');
+    expect(chatTools(all).map((t) => t.name)).not.toContain('ps_execute_script');
+    expect(chatTools(all).map((t) => t.name)).not.toContain('ps_batch');
     expect(approvalNeed({ annotations: { readOnlyHint: true } })).toBeNull();
     expect(approvalNeed({ annotations: { readOnlyHint: false } })).toEqual({ destructive: false, everyTime: false });
     expect(approvalNeed({ annotations: { destructiveHint: true } })).toEqual({ destructive: true, everyTime: true });

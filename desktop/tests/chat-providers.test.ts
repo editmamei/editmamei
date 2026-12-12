@@ -226,7 +226,7 @@ describe('Anthropic requests to current models', () => {
   it('gives a current model thinking with readable notes, medium effort, the fallback and room to think', () => {
     resetRefusedFeatures();
     const f = featuresFor('claude-sonnet-5-5');
-    expect([...f].sort()).toEqual(['binding', 'display', 'effort', 'fallbacks', 'replay', 'thinking']);
+    expect([...f].sort()).toEqual(['binding', 'display', 'effort', 'fallbacks', 'inline', 'replay', 'thinking']);
     expect(featuresFor('claude-haiku-5-5').has('fallbacks')).toBe(false);
     expect(featuresFor('claude-haiku-4-5').size).toBe(0);
     const body = anthropicBody('claude-sonnet-5-5', { system: 'S', messages: [{ role: 'user', text: 'hi' }], tools: [] }, f);

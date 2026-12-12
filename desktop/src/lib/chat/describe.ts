@@ -1,5 +1,6 @@
 // One plain-words line for a tool call, for approval cards and the tool cards in the chat. Unknown tools get none
 // here; their cards fall back to the tool's readable name (toolTitle).
+import { familyLabel } from './families';
 
 const ADJUSTMENTS: Record<string, string> = {
   brightness_contrast: 'Brightness/Contrast',
@@ -38,7 +39,8 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   export_photo: ['file_path'],
   history: ['op', 'steps'],
   select: ['mode'],
-  transform_image: ['op', 'degrees', 'orientation']
+  transform_image: ['op', 'degrees', 'orientation'],
+  load_tools: ['families'],
 };
 
 const words = (s: string) => {
@@ -180,6 +182,13 @@ export function describeCall(
     }
     case 'mark_up':
       return `Open the mark-up panel so you can point at part of ${doc}`;
+    case 'load_tools': {
+      const ids = Array.isArray(args.families) ? args.families.filter((v): v is string => typeof v === 'string') : [];
+      const labels = ids.map((id) => familyLabel(id) ?? id);
+      if (!labels.length) return 'Get more tools ready';
+      const list = labels.length > 1 ? `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}` : labels[0];
+      return `Get the ${list} tools ready`;
+    }
     default:
       return null;
   }

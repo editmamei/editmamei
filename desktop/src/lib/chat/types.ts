@@ -96,6 +96,8 @@ export type ChatMsg =
       panel?: PanelRef;
       /** Set on a reopened saved chat: the panel is kept as data but never shown or run again. */
       panelClosed?: boolean;
+      /** The tools this call made available (load_tools, or a call to a tool whose family was not loaded); see families.ts. */
+      loaded?: string[];
     }
   /** A line shown in the conversation that the model never sees (step cap reached, stopped). */
   | { role: 'notice'; text: string };
@@ -110,7 +112,14 @@ export interface ProviderRequest {
   system: string;
   /** Conversation so far; notices are already removed. */
   messages: ChatMsg[];
+  /** The tools the model can call now. */
   tools: ToolSpec[];
+  /**
+   * When tools load by family: every tool the chat can load, in a fixed order, and the names that start unloaded. A
+   * provider that can declare tools up front and surface them later (Anthropic) sends all of them, so the request's
+   * start stays the same as families load; the others send `tools`.
+   */
+  toolSet?: { all: ToolSpec[]; deferred: ReadonlySet<string> };
   signal: AbortSignal;
   /** Streamed text, as it arrives (one call with everything for providers that do not stream). */
   onText: (delta: string) => void;
