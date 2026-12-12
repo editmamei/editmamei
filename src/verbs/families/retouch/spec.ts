@@ -58,7 +58,7 @@ export const retouch = defineVerb({
   name: 'retouch',
   guide: {
     notes: [
-      'fill, patch and move work on region, or on the selection when region is left out; given both, only where they overlap. heal, clone and spot_heal paint where you say; Photoshop confines them to the selection, and GIMP refuses them while something is selected.',
+      'fill, patch and move work on region, or on the selection when region is left out; given both, only where they overlap. heal, clone and spot_heal paint where you say; Photoshop and PhotoCraft confine them to the selection, and GIMP refuses them while something is selected.',
       'To remove a thing by name, give object instead of a region: fill finds it and replaces it, and the selection is put back afterwards. around=box replaces its whole box, which also takes its shadow, reflection and blur; around=outline replaces only the thing, for when its box covers something to keep (a person beside another, a spoon across a cup). auto (the default) picks box unless another found object overlaps it; pass around=outline for a sharp object on busy ground, where a box fill would invent texture.',
       'Each op paints a copy of the layer unless in_place is true, so layer op=set can fade the repair with opacity. Check it with preview and a region at full size: a repair that looks clean small can be wrong up close.',
     ],
@@ -149,7 +149,7 @@ export const retouch = defineVerb({
       name: 'clone',
       consistency: 'intent',
       summary:
-        'Paint a stroke along points that copies the pixels offset_px away exactly, for edges and patterns healing would smear; source_layer samples another layer (GIMP).',
+        'Paint a stroke along points that copies the pixels offset_px away exactly, for edges and patterns healing would smear; source_layer samples another layer (GIMP, PhotoCraft).',
       fields: [...BRUSH, 'source_layer'],
       requires: ['points', 'offset_px'],
       example: {

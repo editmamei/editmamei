@@ -595,7 +595,7 @@ export const paint = defineVerb({
   name: 'paint',
   family: 'design',
   title: 'Brush strokes',
-  what: 'Paint one brush stroke along points with a Photoshop brush tool.',
+  what: 'Paint one brush stroke along points with a brush tool.',
   when: 'It works on a copy of layer unless in_place is true, and the result names the layer it painted. It works inside the current selection. Many points make a smooth curve; jitter_px makes a clean line look hand-drawn.',
   opField: 'tool',
   common: PAINT_COMMON,

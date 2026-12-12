@@ -30,7 +30,60 @@ import {
   str,
   type Args,
 } from '../../adapters/photocraft-lib.js';
-import { VerbError, type AdapterBindings } from '../../types.js';
+import {
+  paintStroke,
+  strokePoints,
+  type Handle,
+  type PaintTool,
+  type Pt,
+} from '../../../editors/photocraft/paint.js';
+import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
+import { PAINT_TOOLS } from './spec.js';
+
+/** Brush presets load only into the brush, the pencil and the eraser here. */
+const PRESET_TOOLS = ['brush', 'pencil', 'eraser'];
+
+const paintTool = (tool: PaintTool): Binding =>
+  direct(async (a, ctx) => {
+    if (tool === 'pencil') {
+      refuseUnsupported(a, ['hardness', 'flow'], 'draws the pencil hard-edged, at full flow');
+    }
+    if (!PRESET_TOOLS.includes(tool)) {
+      refuseUnsupported(a, ['brush'], `loads brush presets only into the brush, pencil and eraser`);
+    }
+    const handles = a.handles as Handle[] | undefined;
+    const points = a.points as Pt[];
+    if (handles !== undefined && handles.length !== points.length) {
+      throw new VerbError(
+        `handles needs one entry per point: ${points.length} points, ${handles.length} handles. Use {} for a sharp corner.`,
+        'bad_input',
+        { fields: ['handles'] }
+      );
+    }
+    for (const [i, h] of (handles ?? []).entries()) {
+      if ((h.in === undefined) !== (h.out === undefined)) {
+        throw new VerbError(
+          `handles[${i}] needs both in and out for a curve, or neither for a sharp corner.`,
+          'bad_input',
+          { fields: ['handles'] }
+        );
+      }
+    }
+    const p = await paintStroke(photoCraft(), docIndex(ctx), str(a.layer), tool, {
+      points: strokePoints(points, handles, a.closed === true, Number(a.jitter_px ?? 0)),
+      size: Number(a.size_px),
+      ...(a.hardness !== undefined ? { hardness: Number(a.hardness) } : {}),
+      ...(a.opacity !== undefined ? { opacity: Number(a.opacity) } : {}),
+      ...(a.flow !== undefined ? { flow: Number(a.flow) } : {}),
+      ...(str(a.color) !== undefined ? { color: str(a.color) } : {}),
+      ...(str(a.brush) !== undefined ? { preset: str(a.brush) } : {}),
+      inPlace: a.in_place === true,
+    });
+    return result(
+      `Painted a ${tool} stroke ${p.copy ? `on a copy, "${p.layer}"` : `on "${p.layer}"`}.`,
+      { layer: p.layer }
+    );
+  });
 
 async function styleOf(a: Args): Promise<TextStyle> {
   return {
@@ -71,6 +124,7 @@ const COMBINE: Record<string, string> = {
 };
 
 export const photocraftText: AdapterBindings = {
+  paint: Object.fromEntries(PAINT_TOOLS.map((t) => [t, paintTool(t as PaintTool)])),
   text: {
     create: direct(async (a, ctx) => {
       refuseUnsupported(a, ['on_object'], 'places text by at');

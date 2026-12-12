@@ -455,6 +455,12 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         }
         return { layer: l.id, rawData: l.xmp ?? null, changed: false };
       }
+      case 'edit.contentAwareFill': {
+        if (params.output !== 'new') return null;
+        const l = pixel('Content-Aware Fill');
+        insertAbove(l, targetOf(params));
+        return { layer: l.id };
+      }
       case 'file.fileInfo':
         return {
           title: 'Falls',
