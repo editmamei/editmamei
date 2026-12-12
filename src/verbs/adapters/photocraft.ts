@@ -9,8 +9,6 @@ import { asVerbError, photoCraft, photoCraftPresent } from '../../editors/photoc
 import type { EditorAdapter } from '../types.js';
 import { ok } from './util.js';
 
-export { resetPhotoCraftSelections } from './photocraft-state.js';
-
 const E = 'photocraft' as const;
 
 export const photocraftAdapter: EditorAdapter = {

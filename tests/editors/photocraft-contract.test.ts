@@ -6,17 +6,14 @@
  * parameter names each one documents. A renamed command or parameter in a new PhotoCraft fails
  * here once the catalogue is refreshed, not in someone's window.
  */
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import { checkVerbArgs } from '@editmamei/verbs/check-args.ts';
 import { isDirect, VerbError } from '@editmamei/verbs/types.ts';
-import {
-  photocraftAdapter,
-  resetPhotoCraftSelections,
-} from '@editmamei/verbs/adapters/photocraft.ts';
+import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { PINNED_COMMANDS } from '@editmamei/backends/photocraft/backend.ts';
-import { CATALOGUE, fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
+import { CATALOGUE, fakePhotoCraft, type FakeOptions } from '../fixtures/photocraft-fake.ts';
 
 /**
  * Examples that can't finish against the fake, each for a stated reason. A new one fails until it
@@ -28,7 +25,59 @@ const EXPECTED_THROWS = new Set([
   // The examples set options PhotoCraft refuses rather than drops (save, color_profile).
   'close_photo default',
   'export_photo default',
+  // The local AI reads a composite the fake doesn't write (and needs its models).
+  'select object',
+  'select named_object',
+  // The example names a LUT Photoshop lists; PhotoCraft has its own looks.
+  'add_adjustment color_lookup',
+  // The example sets a vector mask; PhotoCraft's masks here are pixel masks.
+  'layer_mask set',
 ]);
+
+/** The document the examples work on: the layers they name. */
+const LAYERS: FakeOptions['layers'] = [
+  { name: 'Logo' },
+  { name: 'Title' },
+  { name: 'Badge', hasMask: true },
+  { name: 'Dodge', hasMask: true },
+  { name: 'Vibrance 1', adjustment: 'vibrance' },
+  { name: 'Curves 1', adjustment: 'curves', hasMask: true },
+  { name: 'Sky edits', children: [{ name: 'Sky' }] },
+];
+
+/** What an example needs beyond that document. */
+const SETUP: Record<string, FakeOptions> = {
+  'select invert': { hasSelection: true },
+  'layer copy_selection': { hasSelection: true },
+  'layer_mask create': {
+    hasSelection: true,
+    layers: LAYERS!.map((l) => (l.name === 'Curves 1' ? { ...l, hasMask: false } : l)),
+  },
+};
+
+type Call = [verb: string, op: string, args: Record<string, unknown>];
+
+/** Calls an example needs made first: undo needs an edit to undo, redo an undo. */
+const BEFORE: Record<string, Call[]> = {
+  'history undo': [['layer', 'create', { op: 'create', name: 'A' }]],
+  'history redo': [
+    ['layer', 'create', { op: 'create', name: 'A' }],
+    ['history', 'undo', { op: 'undo' }],
+  ],
+};
+
+const CTX = {
+  doc: { editor: 'photocraft' as const, id: '0' },
+  invoke: async (tool: string): Promise<never> => {
+    throw new Error(`a direct binding called the tool ${tool}`);
+  },
+  has: () => false,
+};
+
+async function call([verbName, op, args]: Call): Promise<void> {
+  const verb = CORE_VERBS.find((v) => v.name === verbName)!;
+  await photocraftAdapter.bindings[verbName]![op]!.run(checkVerbArgs(verb, op, args), CTX);
+}
 
 /** Parameters a command takes that its documentation names in prose, not as "name": keys. */
 const PROSE_PARAMS: Record<string, string[]> = {};
@@ -42,11 +91,8 @@ function problems(id: string, params: Record<string, unknown>): string[] {
     .map((k) => `${id}: no parameter ${k} (it takes ${declared.join(', ')})`);
 }
 
-// Each case is a fresh PhotoCraft: no selection this session made carries over.
-beforeEach(() => resetPhotoCraftSelections());
 afterAll(() => {
   setPhotoCraft(undefined);
-  resetPhotoCraftSelections();
 });
 
 describe('PhotoCraft binding contract', () => {
@@ -73,20 +119,19 @@ describe('PhotoCraft binding contract', () => {
   const PLAIN: [string, string, Record<string, unknown>][] = [
     ['close_photo', 'default', {}],
     ['export_photo', 'default', { file_path: 'out/plain.psd' }],
+    ['add_adjustment', 'color_lookup', { type: 'color_lookup', lut: 'warm' }],
+    [
+      'layer_mask',
+      'set',
+      { op: 'set', layer: 'Badge', kind: 'pixel', enabled: false, linked: false },
+    ],
   ];
   it.each(PLAIN)(
     '%s %s (plain call) sends only what PhotoCraft has',
     async (verbName, op, args) => {
-      const pc = fakePhotoCraft({ mode: 'headless' });
+      const pc = fakePhotoCraft({ mode: 'headless', layers: LAYERS });
       setPhotoCraft(pc.backend);
-      const verb = CORE_VERBS.find((v) => v.name === verbName)!;
-      await photocraftAdapter.bindings[verbName]![op]!.run(checkVerbArgs(verb, op, args), {
-        doc: { editor: 'photocraft', id: '0' },
-        invoke: async (tool) => {
-          throw new Error(`a direct binding called the tool ${tool}`);
-        },
-        has: () => false,
-      });
+      await call([verbName, op, args]);
       expect(pc.sent.length + pc.log.filter((l) => l.tool === 'doc_save').length).toBeGreaterThan(
         0
       );
@@ -97,8 +142,13 @@ describe('PhotoCraft binding contract', () => {
   it.each(cases)(
     '%s %s sends only commands and parameters PhotoCraft has',
     async (verbName, op) => {
-      const pc = fakePhotoCraft({ mode: 'headless' });
+      const pc = fakePhotoCraft({
+        mode: 'headless',
+        layers: LAYERS,
+        ...SETUP[`${verbName} ${op}`],
+      });
       setPhotoCraft(pc.backend);
+      for (const c of BEFORE[`${verbName} ${op}`] ?? []) await call(c);
       const verb = CORE_VERBS.find((v) => v.name === verbName)!;
       const example = verb.ops.find((o) => o.name === op)!.example;
       expect(example, `${verbName} ${op} has no example`).toBeDefined();
@@ -106,13 +156,7 @@ describe('PhotoCraft binding contract', () => {
       const key = `${verbName} ${op}`;
       let threw: unknown;
       try {
-        await binding.run(checkVerbArgs(verb, op, example!), {
-          doc: { editor: 'photocraft', id: '0' },
-          invoke: async (tool) => {
-            throw new Error(`a direct binding called the tool ${tool}`);
-          },
-          has: () => false,
-        });
+        await binding.run(checkVerbArgs(verb, op, example!), CTX);
       } catch (e) {
         threw = e;
       }

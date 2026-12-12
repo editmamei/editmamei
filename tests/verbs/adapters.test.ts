@@ -11,10 +11,7 @@ import {
   resetPhotoshopHistory,
 } from '@editmamei/verbs/families/core/ps-history.ts';
 import { BW_DEFAULTS } from '@editmamei/verbs/families/fields.ts';
-import {
-  photocraftAdapter,
-  resetPhotoCraftSelections,
-} from '@editmamei/verbs/adapters/photocraft.ts';
+import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import {
   brightnessContrastPoints,
   colorBalanceCurves,
@@ -660,7 +657,6 @@ describe('GIMP adapter: brightness_contrast and color_balance as curves', () => 
 
 describe('PhotoCraft adapter', () => {
   const doc = { editor: 'photocraft' as const, id: '0' };
-  beforeEach(() => resetPhotoCraftSelections());
 
   it('refuses black-and-white weights and tint it has no control for', async () => {
     const r = recorder();

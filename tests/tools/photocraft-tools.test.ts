@@ -4,9 +4,12 @@ import { photoCraftConfigFromEnv } from '@editmamei/backends/photocraft/backend.
 import { callTool, assertToolShape, textOf } from '../fixtures/tool-helpers.ts';
 import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 
-function tools(opts: Parameters<typeof fakePhotoCraft>[0] = {}) {
+function tools(opts: Parameters<typeof fakePhotoCraft>[0] = {}, allowed = true) {
   const pc = fakePhotoCraft(opts);
-  return { ...pc, tools: createPhotoCraftTools(pc.backend) };
+  return {
+    ...pc,
+    tools: createPhotoCraftTools(pc.backend, { executeScriptAllowed: () => allowed }),
+  };
 }
 
 describe('photoCraftConfigFromEnv', () => {
@@ -71,6 +74,15 @@ describe("PhotoCraft's escape hatches", () => {
       expect(textOf(denied), id).toMatch(/Not allowed in pc_run_steps/);
     }
     expect(log.some((l) => l.tool === 'command_batch' || l.tool === 'command_run')).toBe(false);
+  });
+
+  it('pc_run_steps refuses while the user has turned code off; listing still works', async () => {
+    const { tools: t, log } = tools({}, false);
+    const r = await callTool(t, 'pc_run_steps', { steps: [{ id: 'select.all' }] });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toMatch(/turned off by the user/);
+    expect(log).toEqual([]);
+    expect((await callTool(t, 'pc_list_commands', {})).isError).toBeFalsy();
   });
 
   it('pc_list_commands hides what pc_run_steps refuses', async () => {

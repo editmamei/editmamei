@@ -1,7 +1,8 @@
 /**
  * A fake PhotoCraft behind the real backend: answers PhotoCraft's MCP tools from a small document
- * state, lists the commands of the saved catalogue (tests/fixtures/photocraft/commands.json), and
- * records every engine command the engine sends, alone or in a batch.
+ * state (a layer tree, the active layer, a selection, a History list), lists the commands of the
+ * saved catalogue (tests/fixtures/photocraft/commands.json), and records every engine command the
+ * engine sends, alone or in a batch.
  */
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,6 +23,16 @@ export const CATALOGUE: Catalogue = JSON.parse(
   readFileSync(join(import.meta.dirname, 'photocraft', 'commands.json'), 'utf8')
 );
 
+/** A layer to start with: a group when it has children. */
+export interface FakeLayerSeed {
+  name: string;
+  hasMask?: boolean;
+  visible?: boolean;
+  /** An adjustment layer of this PhotoCraft kind (e.g. curves). */
+  adjustment?: string;
+  children?: FakeLayerSeed[];
+}
+
 export interface FakeOptions {
   /** Command ids this PhotoCraft lacks. */
   missing?: string[];
@@ -33,6 +44,8 @@ export interface FakeOptions {
   /** What PhotoCraft's own subject/sky selection reports. */
   classical?: { selected: boolean; coverage: number };
   mode?: 'bridge' | 'headless';
+  /** Layers above the Background, top first. */
+  layers?: FakeLayerSeed[];
 }
 
 export interface SentCommand {
@@ -40,9 +53,49 @@ export interface SentCommand {
   params: Record<string, unknown>;
 }
 
+export interface FakeLayer {
+  id: number;
+  name: string;
+  kind: string;
+  visible: boolean;
+  opacity: number;
+  blend: string;
+  hasMask: boolean;
+  adjustment?: { kind: string; params: Record<string, unknown> };
+  children?: FakeLayer[];
+}
+
+/** Commands that read, or change no History row. */
+const NO_HISTORY = /^(history\.(newSnapshot|deleteSnapshot|selectState)|channel\.target)/;
+/** Commands that leave PhotoCraft's change counter alone. */
+const NO_REVISION = /^history\.(newSnapshot|deleteSnapshot)$/;
+/** PhotoCraft's History: the 50 states it keeps, and the row before them. */
+const HISTORY_ROWS = 51;
+
 export function fakePhotoCraft(opts: FakeOptions = {}) {
   const log: Array<{ tool: string; args: Record<string, unknown> }> = [];
   const sent: SentCommand[] = [];
+  let nextId = 2;
+  const make = (s: FakeLayerSeed): FakeLayer => ({
+    id: nextId++,
+    name: s.name,
+    kind: s.children ? 'Group' : s.adjustment ? 'Adjustment' : 'Pixel',
+    visible: s.visible ?? true,
+    opacity: 1,
+    blend: s.children ? 'Pass Through' : 'Normal',
+    hasMask: s.hasMask ?? false,
+    ...(s.adjustment ? { adjustment: { kind: s.adjustment, params: {} } } : {}),
+    ...(s.children ? { children: s.children.map(make) } : {}),
+  });
+  const background: FakeLayer = {
+    id: 1,
+    name: 'Background',
+    kind: 'Pixel',
+    visible: true,
+    opacity: 1,
+    blend: 'Normal',
+    hasMask: false,
+  };
   const state = {
     active: 0,
     hasSelection: opts.hasSelection ?? false,
@@ -57,48 +110,209 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
       dirty: boolean;
       path: string | null;
     }>,
-    layers: [
-      {
-        id: 1,
-        name: 'Background',
-        kind: 'Pixel',
-        visible: true,
-        opacity: 1,
-        blend: 'Normal',
-        hasMask: false,
-      },
-    ] as Array<Record<string, unknown>>,
-    nextId: 2,
+    layers: [...(opts.layers ?? []).map(make), background] as FakeLayer[],
+    activeLayer: 1,
+    selectedLayers: [1] as number[],
+    /** Every History row, redo rows included; `current` is the row the document is at. */
+    history: ['Open'] as string[],
+    current: 0,
+    revision: 1,
+    nextSnapshot: 7,
   };
+  if (state.layers.length > 1) state.activeLayer = state.layers[0].id;
   const ids = Object.keys(CATALOGUE.commands).filter((id) => !(opts.missing ?? []).includes(id));
   const session = () => ({ active: state.active, documents: state.documents });
+
+  /** The list holding the layer `id`, and its place there. */
+  function where(id: number, list = state.layers): { list: FakeLayer[]; at: number } | null {
+    for (const [at, l] of list.entries()) {
+      if (l.id === id) return { list, at };
+      if (l.children) {
+        const r = where(id, l.children);
+        if (r) return r;
+      }
+    }
+    return null;
+  }
+  const layerOf = (id: number) => {
+    const w = where(id);
+    return w ? w.list[w.at] : undefined;
+  };
+  const targetOf = (p: Record<string, unknown>) =>
+    typeof p.layer === 'number' ? p.layer : state.activeLayer;
+  function insertAbove(layer: FakeLayer, anchor = state.activeLayer): void {
+    const w = where(anchor);
+    if (w) w.list.splice(w.at, 0, layer);
+    else state.layers.unshift(layer);
+    state.activeLayer = layer.id;
+    state.selectedLayers = [layer.id];
+  }
+  const pixel = (name: string): FakeLayer => ({
+    id: nextId++,
+    name,
+    kind: 'Pixel',
+    visible: true,
+    opacity: 1,
+    blend: 'Normal',
+    hasMask: false,
+  });
+  function addRow(label: string): void {
+    state.history = [...state.history.slice(0, state.current + 1), label].slice(-HISTORY_ROWS);
+    state.current = state.history.length - 1;
+  }
 
   /** One engine command against the state; its result. */
   function run(id: string, params: Record<string, unknown>): unknown {
     sent.push({ id, params });
+    if (!NO_REVISION.test(id)) state.revision++;
+    if (!NO_HISTORY.test(id)) addRow(id);
     if (id === 'select.deselect') state.hasSelection = false;
     else if (id === 'select.subject' || id === 'select.sky') {
       const r = opts.classical ?? { selected: true, coverage: 0.25 };
       state.hasSelection = r.selected;
       return r;
     } else if (id.startsWith('select.') && id !== 'select.inverse') state.hasSelection = true;
-    if (id === 'history.newSnapshot') return { snapshot: 7 };
-    if (id === 'file.close') {
-      state.documents = state.documents.filter((d) => d.index !== params.document);
+    switch (id) {
+      case 'history.newSnapshot':
+        return { snapshot: state.nextSnapshot++ };
+      case 'history.selectState':
+        state.current = Number(params.state);
+        return { changed: true, current: state.history[state.current], state: state.current };
+      case 'file.close':
+        state.documents = state.documents.filter((d) => d.index !== params.document);
+        return null;
+      case 'layer.new.layer': {
+        const l = pixel(String(params.name ?? `Layer ${nextId}`));
+        if (typeof params.opacity === 'number') l.opacity = params.opacity;
+        if (typeof params.mode === 'string') l.blend = params.mode;
+        insertAbove(l);
+        return { layer: l.id };
+      }
+      case 'layer.new.layerViaCopy': {
+        const l = pixel('Layer via copy');
+        insertAbove(l);
+        return { layer: l.id };
+      }
+      case 'layer.stampVisible':
+        return { layer: state.activeLayer };
+      case 'layer.duplicate': {
+        const src = layerOf(targetOf(params));
+        if (!src) throw new Error('no such layer');
+        const copy = {
+          ...structuredClone(src),
+          id: nextId++,
+          name: String(params.name ?? `${src.name} copy`),
+        };
+        insertAbove(copy, src.id);
+        return { layer: copy.id };
+      }
+      case 'layer.delete': {
+        const w = where(targetOf(params));
+        if (w) w.list.splice(w.at, 1);
+        return null;
+      }
+      case 'layer.select':
+        if (Array.isArray(params.layers)) {
+          state.selectedLayers = params.layers as number[];
+          state.activeLayer = state.selectedLayers[state.selectedLayers.length - 1];
+        } else if (typeof params.layer === 'number') {
+          state.activeLayer = params.layer;
+          state.selectedLayers = [params.layer];
+        }
+        return { selected: state.selectedLayers };
+      case 'layer.setProps': {
+        const l = layerOf(targetOf(params));
+        if (!l) throw new Error('no such layer');
+        if (typeof params.name === 'string') l.name = params.name;
+        if (typeof params.visible === 'boolean') l.visible = params.visible;
+        if (typeof params.opacity === 'number') l.opacity = params.opacity;
+        if (typeof params.blend === 'string') l.blend = params.blend;
+        return null;
+      }
+      case 'layer.groupLayers': {
+        const members = state.selectedLayers.map((m) => layerOf(m)).filter(Boolean) as FakeLayer[];
+        const first = where(members[0]?.id ?? state.activeLayer);
+        const group: FakeLayer = {
+          id: nextId++,
+          name: String(params.name ?? 'Group 1'),
+          kind: 'Group',
+          visible: true,
+          opacity: 1,
+          blend: 'Pass Through',
+          hasMask: false,
+          children: [],
+        };
+        const list = first?.list ?? state.layers;
+        const at = first?.at ?? 0;
+        for (const m of members) {
+          const w = where(m.id);
+          if (w) w.list.splice(w.at, 1);
+          group.children!.push(m);
+        }
+        list.splice(Math.min(at, list.length), 0, group);
+        state.activeLayer = group.id;
+        return { layer: group.id };
+      }
+      case 'layer.ungroupLayers': {
+        const w = where(targetOf(params));
+        if (w) w.list.splice(w.at, 1, ...(w.list[w.at].children ?? []));
+        return null;
+      }
+      case 'layer.moveTo': {
+        const from = where(targetOf(params));
+        if (!from) throw new Error('no such layer');
+        const [moved] = from.list.splice(from.at, 1);
+        const to = where(Number(params.target));
+        if (!to) throw new Error('no such target');
+        if (params.position === 'into') (to.list[to.at].children ??= []).unshift(moved);
+        else to.list.splice(params.position === 'below' ? to.at + 1 : to.at, 0, moved);
+        return null;
+      }
+      case 'layer.mergeDown': {
+        const w = where(targetOf(params));
+        if (w) w.list.splice(w.at, 1);
+        state.activeLayer = w?.list[w.at]?.id ?? 1;
+        return null;
+      }
+      case 'layer.mergeVisible':
+      case 'layer.flattenImage':
+        state.layers = [background];
+        state.activeLayer = 1;
+        return null;
+      case 'layer.layerMask.revealAll':
+      case 'layer.layerMask.hideAll':
+      case 'layer.layerMask.revealSelection':
+      case 'layer.layerMask.delete':
+      case 'layer.layerMask.apply': {
+        const l = layerOf(targetOf(params));
+        if (l) l.hasMask = !/delete|apply/.test(id);
+        return null;
+      }
+      case 'layer.setAdjustment': {
+        const l = layerOf(targetOf(params));
+        if (l?.adjustment) {
+          const { layer: _layer, ...rest } = params;
+          l.adjustment.params = { ...l.adjustment.params, ...rest };
+        }
+        return null;
+      }
     }
     if (id.startsWith('layer.newAdjustmentLayer.')) {
-      const layer = {
-        id: state.nextId++,
-        name: (params.name as string | undefined) ?? id.split('.').pop(),
+      const kind = id.split('.').pop()!;
+      const l: FakeLayer = {
+        id: nextId++,
+        name: (params.name as string | undefined) ?? kind,
         kind: 'Adjustment',
         visible: true,
         opacity: 1,
         blend: 'Normal',
         hasMask: state.hasSelection,
-        adjustment: { kind: id.split('.').pop(), params },
+        adjustment: { kind, params },
       };
-      state.layers.unshift(layer);
-      return { layer: layer.id };
+      insertAbove(l);
+      // PhotoCraft uses the selection up for the new layer's mask, as Photoshop does.
+      state.hasSelection = false;
+      return { layer: l.id };
     }
     return null;
   }
@@ -150,8 +364,11 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
               depth: 8,
               hasSelection: state.hasSelection,
               selectionBounds: state.hasSelection ? [0, 0, 10, 10] : null,
-              history: ['Open'],
-              layers: [...state.layers],
+              history: state.history.slice(0, state.current + 1),
+              revision: state.revision,
+              layers: structuredClone(state.layers),
+              activeLayer: state.activeLayer,
+              selectedLayers: state.selectedLayers,
             },
             images: [],
           };

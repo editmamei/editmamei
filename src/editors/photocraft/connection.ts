@@ -44,3 +44,11 @@ export function asVerbError(e: unknown): unknown {
   }
   return e;
 }
+
+/**
+ * Run `fn` as one verb call on the PhotoCraft connection, so undo takes it back in one step
+ * however many runs it makes. Without a connection it just runs (and refuses as it would).
+ */
+export function asOneCall<T>(fn: () => Promise<T>): Promise<T> {
+  return current ? current.verbCall(fn) : fn();
+}

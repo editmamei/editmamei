@@ -33,6 +33,49 @@ export const select = {
   feather: (radius: number) => step('select.modify.feather', { radius }),
   /** PhotoCraft's own (classical) subject or sky. */
   classical: (which: 'subject' | 'sky', mode?: Combine) => step(`select.${which}`, { mode }),
+  /** A rectangle or ellipse, in document pixels. */
+  rect: (
+    r: { x: number; y: number; width: number; height: number },
+    o: { mode?: Combine; ellipse?: boolean; antiAlias?: boolean } = {}
+  ) =>
+    step('select.rect', {
+      x: Math.round(r.x),
+      y: Math.round(r.y),
+      width: Math.round(r.width),
+      height: Math.round(r.height),
+      mode: o.mode,
+      ellipse: o.ellipse,
+      antiAlias: o.antiAlias,
+    }),
+  polygon: (points: number[][], o: { mode?: Combine; antiAlias?: boolean } = {}) =>
+    step('select.lasso', { points, polygonal: true, mode: o.mode, antiAlias: o.antiAlias }),
+  magicWand: (
+    x: number,
+    y: number,
+    o: {
+      tolerance?: number;
+      contiguous?: boolean;
+      antiAlias?: boolean;
+      sampleAllLayers?: boolean;
+      mode?: Combine;
+    } = {}
+  ) => step('select.magicWand', { x: Math.round(x), y: Math.round(y), ...o }),
+  /** Color Range: sampled colors, a tonal range, skin tones or out-of-gamut colors. */
+  colorRange: (o: {
+    select: 'sampledColors' | 'shadows' | 'midtones' | 'highlights' | 'skinTones' | 'outOfGamut';
+    color?: string;
+    fuzziness?: number;
+    tonalRange?: number | [number, number];
+    mode?: Combine;
+  }) => step('select.colorRange', o),
+  focusArea: (mode?: Combine) => step('select.focusArea', { mode }),
+  /** A layer's own pixels (its transparency) as the selection. */
+  layerPixels: (layer: number, combine?: Combine) =>
+    step('select.loadSelection', {
+      layer,
+      channel: 'transparency',
+      operation: operationOf(combine),
+    }),
   /** Load a channel of another open document (an AI mask) as the selection. */
   loadMask: (maskDocument: number, combine?: Combine) =>
     step('select.loadSelection', {
@@ -81,6 +124,121 @@ export const layer = {
   ) => step(`layer.newAdjustmentLayer.${kind}`, { ...settings, ...opts }),
 };
 
+/** PhotoCraft's blend mode names, by the verbs' shared names. */
+export const BLEND_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
+  [
+    'normal',
+    'dissolve',
+    'darken',
+    'multiply',
+    'color_burn',
+    'linear_burn',
+    'darker_color',
+    'lighten',
+    'screen',
+    'color_dodge',
+    'linear_dodge',
+    'lighter_color',
+    'overlay',
+    'soft_light',
+    'hard_light',
+    'vivid_light',
+    'linear_light',
+    'pin_light',
+    'hard_mix',
+    'difference',
+    'exclusion',
+    'subtract',
+    'divide',
+    'hue',
+    'saturation',
+    'color',
+    'luminosity',
+    'pass_through',
+  ].map((m) => [
+    m,
+    m
+      .split('_')
+      .map((w) => w[0].toUpperCase() + w.slice(1))
+      .join(' '),
+  ])
+);
+
+export interface LayerProps {
+  name?: string;
+  visible?: boolean;
+  /** 0..1 */
+  opacity?: number;
+  /** 0..1 */
+  fill?: number;
+  blend?: string;
+  clipped?: boolean;
+  locked?: boolean;
+}
+
+/** Layer commands. `layer` is PhotoCraft's layer id. */
+export const layers = {
+  create: (o: { name?: string; opacity?: number; mode?: string } = {}) =>
+    step('layer.new.layer', o),
+  target: (layer: number) => step('layer.select', { layer }),
+  targetMany: (ids: number[]) => step('layer.select', { layers: ids }),
+  duplicate: (layer: number, name?: string) => step('layer.duplicate', { layer, name }),
+  remove: (layer: number) => step('layer.delete', { layer }),
+  set: (layer: number, p: LayerProps) => step('layer.setProps', { layer, ...p }),
+  moveTo: (layer: number, target: number, position: 'above' | 'below' | 'into') =>
+    step('layer.moveTo', { layer, target, position }),
+  mergeDown: (layer: number) => step('layer.mergeDown', { layer }),
+  mergeVisible: () => step('layer.mergeVisible'),
+  /** Visible layers merged into the active layer when it is an empty pixel layer. */
+  stampVisible: () => step('layer.stampVisible'),
+  flatten: () => step('layer.flattenImage'),
+  group: (name?: string) => step('layer.groupLayers', { name }),
+  ungroup: (layer: number) => step('layer.ungroupLayers', { layer }),
+  rasterize: (layer: number) => step('layer.rasterize.layer', { layer }),
+  copySelection: () => step('layer.new.layerViaCopy'),
+  /** Re-tune an adjustment layer: settings left out keep their values. */
+  setAdjustment: (layer: number, settings: Record<string, unknown>) =>
+    step('layer.setAdjustment', { ...settings, layer }),
+};
+
+/** Edit > Fill on the active layer (inside the selection when there is one). */
+export const fill = (contents: 'white' | 'black') => step('edit.fill', { contents });
+
+/** Channel commands: storing a selection while a step needs another one, and the edit target. */
+export const channels = {
+  /** A new alpha channel holding the current selection (it becomes the edit target). */
+  storeSelection: (name: string) =>
+    step('channel.new', { name, fill: 'selection', indicates: 'selected' }),
+  loadSelection: (name: string) => step('select.loadSelection', { channel: name }),
+  remove: (name: string) => step('channel.delete', { channel: name }),
+  targetComposite: () => step('channel.target.composite'),
+  targetLayerMask: () => step('channel.target.layerMask'),
+};
+
+/** Layer mask commands. */
+export const masks = {
+  create: (layer: number, from: 'revealSelection' | 'revealAll' | 'hideAll') =>
+    step(`layer.layerMask.${from}`, { layer }),
+  remove: (layer: number) => step('layer.layerMask.delete', { layer }),
+  apply: (layer: number) => step('layer.layerMask.apply', { layer }),
+  enabled: (layer: number, enabled: boolean) => step('layer.layerMask.enabled', { layer, enabled }),
+  linked: (layer: number, linked: boolean) => step('layer.layerMask.linked', { layer, linked }),
+  /** Invert the edit target (here: the targeted mask). */
+  invertTarget: () => step('image.adjustments.invert'),
+  /** A linear white-to-black gradient on the mask: shown at `from`, hidden at `to`. */
+  gradient: (layer: number, from: number[], to: number[]) =>
+    step('paint.gradient', {
+      layer,
+      target: 'mask',
+      from,
+      to,
+      stops: [
+        [0, '#ffffff'],
+        [1, '#000000'],
+      ],
+    }),
+};
+
 export const file = {
   close: (document: number) => step('file.close', { document, save: 'discard' }),
 };
@@ -89,6 +247,8 @@ export const history = {
   newSnapshot: (name: string) => step('history.newSnapshot', { name }),
   selectSnapshot: (snapshot: number) => step('history.selectSnapshot', { snapshot }),
   deleteSnapshot: (snapshot: number) => step('history.deleteSnapshot', { snapshot }),
+  /** Go to a History panel row (0 = oldest); the rows after it stay redoable. */
+  selectState: (state: number) => step('history.selectState', { state }),
 };
 
 /**

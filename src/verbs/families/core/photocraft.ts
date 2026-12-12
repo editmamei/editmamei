@@ -2,13 +2,13 @@
  * The verbs of core/spec.ts in PhotoCraft. Each binding runs PhotoCraft directly through the typed
  * functions in src/editors/photocraft (no tool in between): it turns the verb's fields into that
  * function's arguments, and its data into the verb's result. Documents are addressed by index
- * (`pc:<index>`). An adjustment is confined to the selection when this session made one in that
- * document.
+ * (`pc:<index>`); layers by name. An adjustment is confined to the selection when this session
+ * made one in that document.
  */
 import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { ToolResult } from '../../../core/tool-registry.js';
-import { asVerbError, photoCraft } from '../../../editors/photocraft/connection.js';
+import { asOneCall, asVerbError, photoCraft } from '../../../editors/photocraft/connection.js';
 import { openPhoto } from '../../../editors/photocraft/open-photo.js';
 import { closePhoto } from '../../../editors/photocraft/close-photo.js';
 import { inspectDocument } from '../../../editors/photocraft/inspect.js';
@@ -17,28 +17,72 @@ import {
   deselect,
   selectAll,
   selectClassical,
+  selectObject,
+  selectWith,
   type Modifiers,
+  type ObjectPrompt,
 } from '../../../editors/photocraft/select.js';
-import { addAdjustment } from '../../../editors/photocraft/add-adjustment.js';
+import { addAdjustment, retuneAdjustment } from '../../../editors/photocraft/add-adjustment.js';
 import { exportPhoto } from '../../../editors/photocraft/export-photo.js';
-import type { AdjustmentKind, Combine } from '../../../editors/photocraft/steps.js';
+import {
+  copySelection,
+  createLayer,
+  deleteLayer,
+  duplicateLayer,
+  flattenImage,
+  groupLayers,
+  layerState,
+  mergeDown,
+  mergeVisible,
+  pick as pickLayer,
+  rasterizeLayer,
+  reorderLayer,
+  setLayer,
+  stampVisible,
+  ungroupLayers,
+  type Changed,
+  type Position,
+} from '../../../editors/photocraft/layers.js';
+import {
+  applyMask,
+  createMask,
+  deleteMask,
+  gradientMask,
+  invertMask,
+  setMask,
+  type MaskSource,
+} from '../../../editors/photocraft/layer-mask.js';
+import {
+  checkpoint,
+  deleteCheckpoint,
+  redo,
+  restore,
+  undo,
+} from '../../../editors/photocraft/history.js';
+import {
+  BLEND_NAMES,
+  select as selectSteps,
+  type AdjustmentKind,
+  type Combine,
+  type LayerProps,
+} from '../../../editors/photocraft/steps.js';
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
 import { curvePoints, hexToRgb, refuseFields } from '../../adapters/util.js';
-import { pcHasSelection, setPcSelection } from '../../adapters/photocraft-state.js';
 
 const E = 'photocraft' as const;
 
 type Args = Record<string, unknown>;
 
 /**
- * A binding that runs PhotoCraft directly; its failures come back as the verb layer's refusals.
- * The body checks the call's fields first and reaches for the connection (`photoCraft()`) only to
- * run it, so a call PhotoCraft can't honour is refused the same way connected or not.
+ * A binding that runs PhotoCraft directly, as one verb call (undo takes it back in one step); its
+ * failures come back as the verb layer's refusals. The body checks the call's fields first and
+ * reaches for the connection (`photoCraft()`) only to run it, so a call PhotoCraft can't honour is
+ * refused the same way connected or not.
  */
 const direct = (run: (a: Args, ctx: BindContext) => Promise<ToolResult>): Binding => ({
   async run(a, ctx) {
     try {
-      return await run(a, ctx);
+      return await asOneCall(() => run(a, ctx));
     } catch (e) {
       throw asVerbError(e);
     }
@@ -61,51 +105,284 @@ function docIndex(ctx: BindContext): number {
   return Number(ctx.doc.id);
 }
 
-const select = (mode: 'all' | 'none' | 'subject' | 'sky'): Binding =>
+/** Refuse fields PhotoCraft has no control for, naming them and why. */
+function refuseUnsupported(a: Args, fields: string[], why: string): void {
+  const given = fields.filter((k) => a[k] !== undefined);
+  if (given.length) {
+    throw new VerbError(`PhotoCraft ${why}: leave out ${given.join(', ')}.`, 'unsupported_field', {
+      editor: E,
+      fields: given,
+    });
+  }
+}
+
+const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+
+// ── select ──
+
+type SelectMode =
+  | 'all'
+  | 'none'
+  | 'invert'
+  | 'subject'
+  | 'sky'
+  | 'rectangle'
+  | 'ellipse'
+  | 'polygon'
+  | 'color_range'
+  | 'luminance_range'
+  | 'magic_wand'
+  | 'layer_pixels'
+  | 'skin_tones'
+  | 'focus_area'
+  | 'out_of_gamut'
+  | 'object'
+  | 'named_object';
+
+function modifiers(mode: SelectMode, a: Args): Modifiers {
+  if (a.invert === true && a.combine !== undefined && a.combine !== 'replace') {
+    throw new VerbError(
+      'PhotoCraft inverts the whole result, not the new shape alone: use invert with combine replace.',
+      'unsupported_field',
+      { editor: E, fields: ['invert'] }
+    );
+  }
+  return {
+    ...(a.combine !== undefined ? { combine: a.combine as Combine } : {}),
+    ...(a.invert === true ? { invert: true } : {}),
+    // The shared default is a hard edge.
+    ...(mode === 'subject' || mode === 'sky'
+      ? { featherPx: Number(a.feather_px ?? 0) }
+      : a.feather_px !== undefined
+        ? { featherPx: Number(a.feather_px) }
+        : {}),
+  };
+}
+
+function region(a: Args): { x: number; y: number; width: number; height: number } {
+  const r = a.region as { x?: number; y?: number; width?: number; height?: number } | undefined;
+  if (!r || [r.x, r.y, r.width, r.height].some((v) => typeof v !== 'number')) {
+    throw new VerbError('region needs {x, y, width, height} in document pixels.', 'bad_input');
+  }
+  return r as { x: number; y: number; width: number; height: number };
+}
+
+/** The tonal range Color Range takes for a luminance range, from the verb's limits. */
+function tonal(a: Args): number | [number, number] | undefined {
+  const range = String(a.range ?? '');
+  if (range === 'shadows') {
+    refuseUnsupported(a, ['lower_limit'], 'shadows has an upper limit only');
+    return a.upper_limit === undefined ? undefined : Number(a.upper_limit);
+  }
+  if (range === 'highlights') {
+    refuseUnsupported(a, ['upper_limit'], 'highlights has a lower limit only');
+    return a.lower_limit === undefined ? undefined : Number(a.lower_limit);
+  }
+  if (range === 'midtones') {
+    if (a.lower_limit === undefined && a.upper_limit === undefined) return undefined;
+    return [Number(a.lower_limit ?? 105), Number(a.upper_limit ?? 150)];
+  }
+  throw new VerbError('luminance_range needs range: shadows, midtones or highlights.', 'bad_input');
+}
+
+const selectOp = (mode: SelectMode): Binding =>
   direct(async (a, ctx) => {
-    if (a.sample_all_layers !== undefined) {
+    if (a.sample_all_layers !== undefined && mode !== 'magic_wand') {
       throw new VerbError(
-        "PhotoCraft's subject and sky read the whole image: leave out sample_all_layers.",
+        `PhotoCraft's ${mode} reads the whole image: leave out sample_all_layers.`,
         'unsupported_field',
         { editor: E, fields: ['sample_all_layers'] }
       );
     }
-    if (a.invert === true && a.combine !== undefined && a.combine !== 'replace') {
-      throw new VerbError(
-        'PhotoCraft inverts the whole result, not the new shape alone: use invert with combine replace.',
-        'unsupported_field',
-        { editor: E, fields: ['invert'] }
-      );
+    if (mode === 'skin_tones' && a.faces === true) {
+      refuseUnsupported(a, ['faces'], "can't refine skin tones by face yet");
+    }
+    if (mode === 'focus_area') {
+      refuseUnsupported(a, ['in_focus_px', 'soft_edge'], 'sets its own focus range');
     }
     const index = docIndex(ctx);
-    const m: Modifiers = {
-      ...(a.combine !== undefined ? { combine: a.combine as Combine } : {}),
-      ...(a.invert === true ? { invert: true } : {}),
-      // The shared default is a hard edge.
-      ...(mode === 'subject' || mode === 'sky' ? { featherPx: Number(a.feather_px ?? 0) } : {}),
-    };
+    const m = modifiers(mode, a);
+    const how = m.combine;
     const t = Date.now();
-    const s =
-      mode === 'none'
-        ? await deselect(photoCraft(), index)
-        : mode === 'all'
-          ? await selectAll(photoCraft(), index)
-          : await selectClassical(photoCraft(), index, mode, m);
-    setPcSelection(String(index), mode !== 'none');
-    if (mode === 'none') return result('Selection cleared.', { has_selection: false });
+    let extra: Record<string, unknown> = {};
+    let image: { data: string; mimeType: string } | undefined;
+    const pc = () => photoCraft();
+    let s;
+    switch (mode) {
+      case 'none':
+        await deselect(pc(), index);
+        return result('Selection cleared.', { has_selection: false });
+      case 'all':
+        s = await selectAll(pc(), index);
+        break;
+      case 'invert':
+        if (!(await hasSelection(index))) {
+          throw new VerbError('Nothing is selected to invert.', 'bad_input');
+        }
+        s = await selectWith(pc(), index, 'inverse', selectSteps.inverse());
+        break;
+      case 'subject':
+      case 'sky':
+        s = await selectClassical(pc(), index, mode, m);
+        if (s.coverage !== undefined)
+          extra = { coverage: s.coverage, engine: 'photocraft (classical)' };
+        break;
+      case 'rectangle':
+      case 'ellipse':
+        s = await selectWith(
+          pc(),
+          index,
+          mode,
+          selectSteps.rect(region(a), {
+            mode: how,
+            ellipse: mode === 'ellipse',
+            antiAlias: a.anti_alias as boolean | undefined,
+          }),
+          { ...m, combine: undefined }
+        );
+        break;
+      case 'polygon': {
+        const pts = a.points;
+        if (!Array.isArray(pts) || pts.length < 3) {
+          throw new VerbError('polygon needs points: three or more [x, y].', 'bad_input');
+        }
+        s = await selectWith(
+          pc(),
+          index,
+          'polygon',
+          selectSteps.polygon(pts as number[][], {
+            mode: how,
+            antiAlias: a.anti_alias as boolean | undefined,
+          }),
+          { ...m, combine: undefined }
+        );
+        break;
+      }
+      case 'magic_wand': {
+        const pt = a.point as number[] | undefined;
+        if (!Array.isArray(pt) || pt.length !== 2) {
+          throw new VerbError('magic_wand needs point: [x, y].', 'bad_input');
+        }
+        s = await selectWith(
+          pc(),
+          index,
+          'magic wand',
+          selectSteps.magicWand(pt[0], pt[1], {
+            tolerance: a.tolerance as number | undefined,
+            contiguous: a.contiguous as boolean | undefined,
+            antiAlias: a.anti_alias as boolean | undefined,
+            sampleAllLayers: a.sample_all_layers as boolean | undefined,
+            mode: how,
+          }),
+          { ...m, combine: undefined }
+        );
+        break;
+      }
+      case 'color_range': {
+        const color = str(a.color);
+        if (!color) throw new VerbError('color_range needs color: "#rrggbb".', 'bad_input');
+        hexToRgb(color);
+        s = await selectWith(
+          pc(),
+          index,
+          'color range',
+          selectSteps.colorRange({
+            select: 'sampledColors',
+            color,
+            fuzziness: a.fuzziness as number | undefined,
+            mode: how,
+          }),
+          { ...m, combine: undefined }
+        );
+        break;
+      }
+      case 'luminance_range':
+        s = await selectWith(
+          pc(),
+          index,
+          `${String(a.range)}`,
+          selectSteps.colorRange({
+            select: String(a.range) as 'shadows' | 'midtones' | 'highlights',
+            tonalRange: tonal(a),
+            mode: how,
+          }),
+          { ...m, combine: undefined }
+        );
+        break;
+      case 'skin_tones':
+        s = await selectWith(
+          pc(),
+          index,
+          'skin tones',
+          selectSteps.colorRange({
+            select: 'skinTones',
+            fuzziness: a.fuzziness as number | undefined,
+            mode: how,
+          }),
+          { ...m, combine: undefined }
+        );
+        break;
+      case 'out_of_gamut':
+        s = await selectWith(
+          pc(),
+          index,
+          'out-of-gamut',
+          selectSteps.colorRange({ select: 'outOfGamut', mode: how }),
+          { ...m, combine: undefined }
+        );
+        break;
+      case 'focus_area':
+        s = await selectWith(pc(), index, 'focus area', selectSteps.focusArea(how), {
+          ...m,
+          combine: undefined,
+        });
+        break;
+      case 'layer_pixels': {
+        const name = str(a.layer);
+        if (!name) throw new VerbError('layer_pixels needs layer: a layer name.', 'bad_input');
+        const st = await (async () => {
+          await pc().editing(index);
+          return layerState(pc());
+        })();
+        const l = pickLayer(st.all, st.active, name);
+        s = await selectWith(pc(), index, 'layer pixels', selectSteps.layerPixels(l.id, how), {
+          ...m,
+          combine: undefined,
+        });
+        break;
+      }
+      case 'object':
+      case 'named_object': {
+        let prompt: ObjectPrompt;
+        if (mode === 'object') {
+          const r = region(a);
+          prompt = { box: [r.x, r.y, r.x + r.width, r.y + r.height] };
+        } else {
+          const label = str(a.label);
+          if (!label) throw new VerbError('named_object needs label: what to select.', 'bad_input');
+          prompt = { label, ...(str(a.which) ? { which: str(a.which) } : {}) };
+        }
+        const o = await selectObject(pc(), index, prompt, m);
+        s = o;
+        extra = { found: o.found, mask_quality: o.maskQuality, coverage: o.coverage };
+        image = { data: o.overlay, mimeType: 'image/jpeg' };
+        break;
+      }
+    }
     const pct = s.coverage !== undefined ? `, ${(s.coverage * 100).toFixed(1)}% of the image` : '';
     return result(
-      `Selected (${mode}${pct}${m.invert ? ', inverted' : ''}) in ${Date.now() - t} ms. Bounds ${JSON.stringify(s.bounds)}.`,
-      {
-        method: mode,
-        has_selection: s.hasSelection,
-        selection_bounds: s.bounds,
-        ...(s.coverage !== undefined
-          ? { coverage: s.coverage, engine: 'photocraft (classical)' }
-          : {}),
-      }
+      `Selected (${mode.replace(/_/g, ' ')}${pct}${m.invert ? ', inverted' : ''}) in ${Date.now() - t} ms. Bounds ${JSON.stringify(s.bounds)}.`,
+      { method: mode, has_selection: s.hasSelection, selection_bounds: s.bounds, ...extra },
+      image
     );
   });
+
+async function hasSelection(index: number): Promise<boolean> {
+  await photoCraft().editing(index);
+  return (await layerState(photoCraft())).hasSelection;
+}
+
+// ── add_adjustment ──
 
 /** Shared fields PhotoCraft has no control for, by type: refused rather than dropped. */
 const NO_PC_FIELD: Record<string, string[]> = {
@@ -115,8 +392,40 @@ const NO_PC_FIELD: Record<string, string[]> = {
   black_and_white: ['weights', 'tint'],
 };
 
-/** add_adjustment onto a PhotoCraft adjustment kind and its settings. */
-function adjustment(a: Args): { kind: AdjustmentKind; settings: Args } {
+/** The add_adjustment fields every type takes. */
+const SHARED_ADJUSTMENT_FIELDS = [
+  'type',
+  'name',
+  'edit',
+  'layer',
+  'group',
+  'clip_to_below',
+  'invert_mask',
+  'mask_from_selection',
+];
+
+/** PhotoCraft's built-in color lookups. */
+const PC_LUTS = [
+  'warm',
+  'cool',
+  'tealOrange',
+  'bleachBypass',
+  'fadedFilm',
+  'dayForNight',
+  'monoContrast',
+  'crossProcess',
+];
+
+function mix(v: unknown): number[] {
+  const m = (v ?? {}) as Record<string, unknown>;
+  return [Number(m.red ?? 0), Number(m.green ?? 0), Number(m.blue ?? 0), Number(m.constant ?? 0)];
+}
+
+/**
+ * add_adjustment onto a PhotoCraft adjustment kind and its settings. With `current` (a re-tune),
+ * only the fields given are set: PhotoCraft keeps the rest.
+ */
+function adjustment(a: Args, current?: Args): { kind: AdjustmentKind; settings: Args } {
   const no = (NO_PC_FIELD[String(a.type)] ?? []).filter((k) => a[k] !== undefined);
   if (no.length) {
     throw new VerbError(
@@ -125,17 +434,18 @@ function adjustment(a: Args): { kind: AdjustmentKind; settings: Args } {
       { editor: E, fields: no }
     );
   }
-  const n = (v: unknown, d: number) => (v === undefined ? d : Number(v));
+  const retune = current !== undefined;
+  const n = (v: unknown, d: number) => (v === undefined ? (retune ? undefined : d) : Number(v));
   switch (a.type) {
     case 'curves': {
+      if (retune && a.points === undefined) return { kind: 'curves', settings: {} };
       const pts = curvePoints(a.points);
       const ch = String(a.channel ?? 'value');
       return { kind: 'curves', settings: ch === 'value' ? { points: pts } : { [ch]: pts } };
     }
     case 'levels':
       refuseFields(E, 'add_adjustment levels', a, [
-        'type',
-        'name',
+        ...SHARED_ADJUSTMENT_FIELDS,
         'in_low',
         'in_high',
         'gamma',
@@ -170,17 +480,21 @@ function adjustment(a: Args): { kind: AdjustmentKind; settings: Args } {
       };
     case 'color_balance': {
       refuseFields(E, 'add_adjustment color_balance', a, [
-        'type',
-        'name',
+        ...SHARED_ADJUSTMENT_FIELDS,
         'range',
         'cyan_red',
         'magenta_green',
         'yellow_blue',
       ]);
       const range = String(a.range ?? 'midtones');
+      // A range is one [cyan-red, magenta-green, yellow-blue] triple: a re-tune keeps the parts left out.
+      const was = (Array.isArray(current?.[range]) ? current[range] : [0, 0, 0]) as number[];
+      const part = (v: unknown, i: number) => (v === undefined ? Number(was[i] ?? 0) : Number(v));
       return {
         kind: 'colorBalance',
-        settings: { [range]: [n(a.cyan_red, 0), n(a.magenta_green, 0), n(a.yellow_blue, 0)] },
+        settings: {
+          [range]: [part(a.cyan_red, 0), part(a.magenta_green, 1), part(a.yellow_blue, 2)],
+        },
       };
     }
     case 'vibrance':
@@ -188,12 +502,85 @@ function adjustment(a: Args): { kind: AdjustmentKind; settings: Args } {
     case 'black_and_white':
       return { kind: 'blackWhite', settings: {} };
     case 'photo_filter': {
-      const color = String(a.color ?? '#ec8a00');
-      hexToRgb(color);
+      const color = a.color === undefined && retune ? undefined : String(a.color ?? '#ec8a00');
+      if (color !== undefined) hexToRgb(color);
       return { kind: 'photoFilter', settings: { color, density: n(a.density, 25) } };
     }
     case 'invert':
       return { kind: 'invert', settings: {} };
+    case 'posterize':
+      return { kind: 'posterize', settings: { levels: n(a.levels_count, 4) } };
+    case 'threshold':
+      return { kind: 'threshold', settings: { level: n(a.level, 128) } };
+    case 'gradient_map': {
+      const stops = Array.isArray(a.stops)
+        ? (a.stops as Array<{ color: string; at: number }>).map((s) => {
+            hexToRgb(s.color);
+            return [Number(s.at) / 100, s.color];
+          })
+        : undefined;
+      if (!stops && !retune) {
+        throw new VerbError('gradient_map needs stops or a preset.', 'bad_input');
+      }
+      return {
+        kind: 'gradientMap',
+        settings: {
+          stops,
+          reverse: a.reverse as boolean | undefined,
+          dither: a.dither as boolean | undefined,
+        },
+      };
+    }
+    case 'channel_mixer': {
+      const settings: Args = {
+        monochrome: a.monochrome as boolean | undefined,
+        red: a.red !== undefined ? mix(a.red) : undefined,
+        green: a.green !== undefined ? mix(a.green) : undefined,
+        blue: a.blue !== undefined ? mix(a.blue) : undefined,
+        gray: a.gray !== undefined ? mix(a.gray) : undefined,
+      };
+      if (a.preserve_luminosity === true) {
+        if (a.monochrome !== true || a.gray === undefined) {
+          throw new VerbError(
+            'preserve_luminosity scales the gray weights: it needs monochrome true and gray.',
+            'bad_input'
+          );
+        }
+        const g = settings.gray as number[];
+        const sum = g[0] + g[1] + g[2];
+        if (sum !== 0) settings.gray = [...g.slice(0, 3).map((v) => (v * 100) / sum), g[3]];
+      }
+      return { kind: 'channelMixer', settings };
+    }
+    case 'selective_color': {
+      const settings: Args = {};
+      if (a.method !== undefined) settings.method = String(a.method);
+      for (const [family, v] of Object.entries((a.colors ?? {}) as Record<string, Args>)) {
+        const was = (Array.isArray(current?.[family]) ? current[family] : [0, 0, 0, 0]) as number[];
+        const ink = (k: string, i: number) =>
+          v[k] === undefined ? Number(was[i] ?? 0) : Number(v[k]);
+        settings[family] = [ink('cyan', 0), ink('magenta', 1), ink('yellow', 2), ink('black', 3)];
+      }
+      return { kind: 'selectiveColor', settings };
+    }
+    case 'color_lookup': {
+      const lut = str(a.lut);
+      if (!lut) {
+        if (retune) return { kind: 'colorLookup', settings: {} };
+        throw new VerbError('color_lookup needs lut.', 'bad_input');
+      }
+      if (/\.look$/i.test(lut)) {
+        throw new VerbError('.look files are refused: use a .cube or .3dl LUT.', 'bad_input');
+      }
+      if (PC_LUTS.includes(lut)) return { kind: 'colorLookup', settings: { lut } };
+      if (isAbsolute(lut) && /\.(cube|3dl)$/i.test(lut)) {
+        return { kind: 'colorLookup', settings: { file: lut } };
+      }
+      throw new VerbError(
+        `PhotoCraft takes an absolute path to a .cube or .3dl file, or one of its own looks: ${PC_LUTS.join(', ')}. Photoshop's listed LUT names aren't in PhotoCraft.`,
+        'bad_input'
+      );
+    }
   }
   throw new VerbError(`PhotoCraft can't add ${String(a.type)} here.`, 'unsupported_op', {
     editor: E,
@@ -211,52 +598,69 @@ const ADJUSTMENTS = [
   'black_and_white',
   'photo_filter',
   'invert',
+  'posterize',
+  'threshold',
+  'gradient_map',
+  'channel_mixer',
+  'selective_color',
+  'color_lookup',
 ];
 
 const addAdjustmentLayer = direct(async (a, ctx) => {
-  const no = ['invert_mask', 'clip_to_below', 'group'].filter((k) => a[k] !== undefined);
-  if (no.length) {
-    throw new VerbError(
-      `PhotoCraft can't honour ${no.join(', ')} on add_adjustment. Leave ${no.length === 1 ? 'it' : 'them'} out, or use another editor.`,
-      'unsupported_field',
-      { editor: E, fields: no }
-    );
-  }
-  if (a.edit !== undefined) {
-    throw new VerbError(
-      "PhotoCraft can't re-tune an adjustment yet: add a new one.",
-      'unsupported_field',
-      { editor: E, fields: ['edit'] }
-    );
-  }
-  if (a.layer !== undefined) {
-    throw new VerbError(
-      'PhotoCraft adds the adjustment above the selected layer; leave out layer.',
-      'unsupported_field',
-      { editor: E, fields: ['layer'] }
-    );
-  }
   const index = docIndex(ctx);
+  const edit = str(a.edit);
+  if (edit !== undefined) {
+    refuseUnsupported(
+      a,
+      ['layer', 'group', 'clip_to_below', 'invert_mask', 'mask_from_selection', 'name'],
+      're-tunes the settings only; its layer, place and mask stay as they are'
+    );
+    const { kind } = adjustment(a, {});
+    const r = await retuneAdjustment(
+      photoCraft(),
+      index,
+      edit,
+      kind,
+      (cur) => adjustment(a, cur).settings
+    );
+    return result(`Re-tuned ${r.name} (layer ${r.layerId}).`, {
+      layer_id: r.layerId,
+      name: r.name,
+      kind,
+      applied_settings: r.applied,
+    });
+  }
   const { kind, settings } = adjustment(a);
+  // The live selection, wherever it was made; adding the layer uses it up, as in Photoshop.
   const mask =
-    a.mask_from_selection !== false && pcHasSelection(String(index)) ? 'selection' : 'none';
+    a.mask_from_selection !== false && (await hasSelection(index)) ? 'selection' : 'none';
+  if (a.invert_mask === true && mask !== 'selection') {
+    throw new VerbError('invert_mask needs a selection to mask the adjustment to.', 'bad_input');
+  }
   const r = await addAdjustment(photoCraft(), index, {
     kind,
     settings,
     mask,
     ...(typeof a.name === 'string' ? { name: a.name } : {}),
+    ...(a.clip_to_below === true ? { clipToPrevious: true } : {}),
+    ...(a.invert_mask === true ? { invertMask: true } : {}),
+    ...(str(a.layer) ? { above: str(a.layer) } : {}),
+    ...(str(a.group) ? { group: str(a.group) } : {}),
   });
-  return result(
-    `Added ${r.name ?? kind} (layer ${r.layerId})${mask === 'selection' ? ', masked to the selection' : ''}.`,
-    {
-      layer_id: r.layerId,
-      name: r.name,
-      kind,
-      masked: r.masked,
-      applied_settings: r.applied,
-    }
-  );
+  const masked =
+    mask === 'selection'
+      ? `, masked to ${a.invert_mask === true ? 'all but ' : ''}the selection`
+      : '';
+  return result(`Added ${r.name ?? kind} (layer ${r.layerId})${masked}.`, {
+    layer_id: r.layerId,
+    name: r.name,
+    kind,
+    masked: r.masked,
+    applied_settings: r.applied,
+  });
 });
+
+// ── inspect ──
 
 const inspectDoc = direct(async (_a, ctx) => {
   const d = await inspectDocument(photoCraft(), docIndex(ctx));
@@ -264,7 +668,8 @@ const inspectDoc = direct(async (_a, ctx) => {
     `${d.name}: ${d.width}x${d.height} ${d.mode} ${d.depth}-bit, ${d.layers.length} layer(s): ` +
       d.layers
         .map(
-          (l) => `${l.name} [${l.adjustment ?? l.kind}${l.mask && !l.adjustment ? ', mask' : ''}]`
+          (l) =>
+            `${l.group ? `${l.group} > ` : ''}${l.name} [${l.adjustment ?? l.kind}${l.mask && !l.adjustment ? ', mask' : ''}]`
         )
         .join(' / ') +
       `. Selection: ${d.hasSelection ? `yes ${JSON.stringify(d.selectionBounds)}` : 'none'}.`,
@@ -281,6 +686,250 @@ const inspectDoc = direct(async (_a, ctx) => {
     }
   );
 });
+
+// ── layer ──
+
+function blendName(v: unknown, what: 'layer' | 'group'): string | undefined {
+  if (v === undefined) return undefined;
+  const name = BLEND_NAMES[String(v)];
+  if (!name) throw new VerbError(`PhotoCraft has no ${String(v)} blend mode.`, 'bad_input');
+  if (v === 'pass_through' && what === 'layer') {
+    throw new VerbError('pass_through is for groups; a layer can’t take it.', 'bad_input');
+  }
+  return name;
+}
+
+const pct = (v: unknown) => (v === undefined ? undefined : Number(v) / 100);
+
+function changed(text: string, c: Changed, more: Record<string, unknown> = {}): ToolResult {
+  return result(text, { layer: c.name, layer_id: c.id, ...more });
+}
+
+const layerOp = (op: string, run: (a: Args, index: number) => Promise<ToolResult>): Binding =>
+  direct(async (a, ctx) => {
+    refuseUnsupported(
+      a,
+      ['blend_space'],
+      'blends every layer the same way (no per-layer blend_space)'
+    );
+    refuseUnsupported(a, ['width_px', 'height_px'], 'makes a new layer the size of the canvas');
+    if (op !== 'group' && op !== 'copy_selection') {
+      refuseUnsupported(a, ['group'], `takes group only on layer group and copy_selection`);
+    }
+    return run(a, docIndex(ctx));
+  });
+
+const layerBindings: Record<string, Binding> = {
+  create: layerOp('create', async (a, index) => {
+    const c = await createLayer(photoCraft(), index, {
+      name: str(a.name),
+      fill: a.fill as 'transparent' | 'white' | 'black' | undefined,
+      opacity: pct(a.opacity),
+      blend: blendName(a.blend_mode, 'layer'),
+    });
+    return changed(`Added layer ${c.name}.`, c);
+  }),
+  duplicate: layerOp('duplicate', async (a, index) => {
+    const c = await duplicateLayer(photoCraft(), index, str(a.layer), str(a.name));
+    return changed(`Duplicated to ${c.name}.`, c);
+  }),
+  delete: layerOp('delete', async (a, index) => {
+    const c = await deleteLayer(photoCraft(), index, str(a.layer));
+    return changed(`Deleted ${c.name}.`, c);
+  }),
+  set: layerOp('set', async (a, index) => {
+    const p: LayerProps = {
+      name: str(a.name),
+      visible: a.visible as boolean | undefined,
+      opacity: pct(a.opacity),
+      fill: pct(a.fill_opacity),
+      blend: undefined,
+      clipped: a.clipped as boolean | undefined,
+      locked: a.locked as boolean | undefined,
+    };
+    if (a.blend_mode !== undefined) {
+      const pc = photoCraft();
+      await pc.editing(index);
+      const s = await layerState(pc);
+      const target = pickLayer(s.all, s.active, str(a.layer));
+      p.blend = blendName(a.blend_mode, target.group ? 'group' : 'layer');
+    }
+    if (Object.values(p).every((v) => v === undefined)) {
+      throw new VerbError('layer set needs something to set.', 'bad_input');
+    }
+    const c = await setLayer(photoCraft(), index, str(a.layer), p);
+    return changed(`Set ${c.name}.`, c);
+  }),
+  reorder: layerOp('reorder', async (a, index) => {
+    const c = await reorderLayer(
+      photoCraft(),
+      index,
+      str(a.layer),
+      String(a.position) as Position,
+      str(a.relative_to)
+    );
+    return changed(`Moved ${c.name} (${String(a.position)}).`, c);
+  }),
+  merge_down: layerOp('merge_down', async (a, index) => {
+    const c = await mergeDown(photoCraft(), index, str(a.layer));
+    return changed(`Merged down into ${c.name}.`, c);
+  }),
+  merge_visible: layerOp('merge_visible', async (_a, index) => {
+    const c = await mergeVisible(photoCraft(), index);
+    return changed(`Merged the visible layers into ${c.name}.`, c);
+  }),
+  stamp_visible: layerOp('stamp_visible', async (a, index) => {
+    const c = await stampVisible(photoCraft(), index, str(a.name));
+    return changed(`Stamped the visible layers into ${c.name}.`, c);
+  }),
+  flatten: layerOp('flatten', async (a, index) => {
+    const c = await flattenImage(photoCraft(), index, a.discard_hidden === false);
+    return changed(`Flattened into ${c.name}.`, c);
+  }),
+  group: layerOp('group', async (a, index) => {
+    const names = Array.isArray(a.layers) ? (a.layers as unknown[]).map(String) : undefined;
+    const c = await groupLayers(photoCraft(), index, names, str(a.name), str(a.group));
+    return changed(`Grouped into ${c.name}.`, c);
+  }),
+  ungroup: layerOp('ungroup', async (a, index) => {
+    const c = await ungroupLayers(photoCraft(), index, str(a.layer));
+    return changed(`Ungrouped ${c.name}.`, c);
+  }),
+  rasterize: layerOp('rasterize', async (a, index) => {
+    const c = await rasterizeLayer(photoCraft(), index, str(a.layer));
+    return changed(`Rasterized ${c.name}.`, c);
+  }),
+  copy_selection: layerOp('copy_selection', async (a, index) => {
+    const c = await copySelection(photoCraft(), index, str(a.layer), str(a.group));
+    return changed(`Copied the selection to ${c.name}.`, c);
+  }),
+};
+
+// ── layer_mask ──
+
+const maskOp = (run: (a: Args, index: number) => Promise<ToolResult>): Binding =>
+  direct(async (a, ctx) => {
+    if (a.kind === 'vector') {
+      throw new VerbError(
+        'PhotoCraft layer masks here are pixel masks: leave out kind, or use kind pixel.',
+        'unsupported_field',
+        { editor: E, fields: ['kind'] }
+      );
+    }
+    return run(a, docIndex(ctx));
+  });
+
+const maskBindings: Record<string, Binding> = {
+  create: maskOp(async (a, index) => {
+    if (a.source === 'path') {
+      throw new VerbError(
+        'source path makes a vector mask, which PhotoCraft does not make here.',
+        'unsupported_field',
+        {
+          editor: E,
+          fields: ['source'],
+        }
+      );
+    }
+    const c = await createMask(
+      photoCraft(),
+      index,
+      str(a.layer),
+      a.source as MaskSource | undefined
+    );
+    return changed(`Added a mask to ${c.name} (${c.source.replace('_', ' ')}).`, c, {
+      source: c.source,
+    });
+  }),
+  invert: maskOp(async (a, index) => {
+    const c = await invertMask(photoCraft(), index, str(a.layer));
+    return changed(`Inverted the mask of ${c.name}.`, c);
+  }),
+  delete: maskOp(async (a, index) => {
+    const c = await deleteMask(photoCraft(), index, str(a.layer));
+    return changed(`Deleted the mask of ${c.name}.`, c);
+  }),
+  apply: maskOp(async (a, index) => {
+    const c = await applyMask(photoCraft(), index, str(a.layer));
+    return changed(`Applied the mask of ${c.name} to its pixels.`, c);
+  }),
+  gradient: maskOp(async (a, index) => {
+    refuseUnsupported(
+      a,
+      ['fade_to', 'fade_start', 'fade_end', 'fade_extent', 'center', 'radius_px'],
+      'draws the fade from from and to'
+    );
+    const from = a.from as number[] | undefined;
+    const to = a.to as number[] | undefined;
+    if (!Array.isArray(from) || !Array.isArray(to)) {
+      throw new VerbError('gradient needs from and to: [x, y] each.', 'bad_input');
+    }
+    const c = await gradientMask(photoCraft(), index, str(a.layer), from, to);
+    return changed(`Faded the mask of ${c.name}.`, c);
+  }),
+  set: maskOp(async (a, index) => {
+    const c = await setMask(photoCraft(), index, str(a.layer), {
+      enabled: a.enabled as boolean | undefined,
+      linked: a.linked as boolean | undefined,
+    });
+    return changed(`Set the mask of ${c.name}.`, c);
+  }),
+};
+
+// ── history ──
+
+const historyBindings: Record<string, Binding> = {
+  undo: direct(async (a, ctx) => {
+    const r = await undo(photoCraft(), docIndex(ctx), Number(a.steps ?? 1));
+    return result(`Undid ${r.count} step(s); now at "${r.state}".`, {
+      undone: r.count,
+      state: r.state,
+    });
+  }),
+  redo: direct(async (a, ctx) => {
+    const r = await redo(photoCraft(), docIndex(ctx), Number(a.steps ?? 1));
+    return result(`Redid ${r.count} step(s); now at "${r.state}".`, {
+      redone: r.count,
+      state: r.state,
+    });
+  }),
+  checkpoint: direct(async (_a, ctx) => {
+    const r = await checkpoint(photoCraft(), docIndex(ctx));
+    return result(`Checkpoint ${r.id} saved.`, { checkpoint_id: r.id });
+  }),
+  restore: direct(async (a, ctx) => {
+    const id = str(a.checkpoint_id);
+    if (!id) throw new VerbError('restore needs checkpoint_id.', 'bad_input');
+    await restore(photoCraft(), docIndex(ctx), id);
+    return result(`Restored checkpoint ${id}.`, { checkpoint_id: id });
+  }),
+  delete: direct(async (a, ctx) => {
+    const id = str(a.checkpoint_id);
+    if (!id) throw new VerbError('delete needs checkpoint_id.', 'bad_input');
+    await deleteCheckpoint(photoCraft(), docIndex(ctx), id);
+    return result(`Deleted checkpoint ${id}.`, { checkpoint_id: id });
+  }),
+};
+
+const SELECT_MODES: SelectMode[] = [
+  'all',
+  'none',
+  'invert',
+  'subject',
+  'sky',
+  'rectangle',
+  'ellipse',
+  'polygon',
+  'color_range',
+  'luminance_range',
+  'magic_wand',
+  'layer_pixels',
+  'skin_tones',
+  'focus_area',
+  'out_of_gamut',
+  'object',
+  'named_object',
+];
 
 export const photocraftCore: AdapterBindings = {
   open_photo: {
@@ -305,7 +954,6 @@ export const photocraftCore: AdapterBindings = {
       refuseFields(E, 'close_photo', a, []);
       const index = docIndex(ctx);
       const { name } = await closePhoto(photoCraft(), index);
-      setPcSelection(String(index), false);
       return result(`Closed ${name}.`, { closed: index });
     }),
   },
@@ -328,13 +976,11 @@ export const photocraftCore: AdapterBindings = {
       );
     }),
   },
-  select: {
-    all: select('all'),
-    none: select('none'),
-    subject: select('subject'),
-    sky: select('sky'),
-  },
+  select: Object.fromEntries(SELECT_MODES.map((m) => [m, selectOp(m)])),
   add_adjustment: Object.fromEntries(ADJUSTMENTS.map((t) => [t, addAdjustmentLayer])),
+  layer: layerBindings,
+  layer_mask: maskBindings,
+  history: historyBindings,
   export_photo: {
     default: direct(async (a, ctx) => {
       refuseFields(E, 'export_photo', a, ['file_path', 'quality', 'overwrite']);

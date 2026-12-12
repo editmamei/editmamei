@@ -82,7 +82,40 @@ export async function selectClassical(
 export type ObjectPrompt =
   | { box: [number, number, number, number] }
   | { point: [number, number]; exclude?: [number, number] }
-  | { label: string };
+  | { label: string; which?: string };
+
+type Box = [number, number, number, number];
+
+/** Which of several found objects: best (surest), a side, a size, or a left-to-right index. */
+export function pickObject<T extends { bbox: number[]; confidence: number }>(
+  hits: T[],
+  which = 'best'
+): T | undefined {
+  const by = (f: (h: T) => number) => [...hits].sort((a, b) => f(a) - f(b));
+  const [x1, y1, x2, y2] = [0, 1, 2, 3];
+  const area = (h: T) => (h.bbox[x2] - h.bbox[x1]) * (h.bbox[y2] - h.bbox[y1]);
+  switch (which) {
+    case 'best':
+      return by((h) => -h.confidence)[0];
+    case 'leftmost':
+      return by((h) => h.bbox[x1])[0];
+    case 'rightmost':
+      return by((h) => -h.bbox[x2])[0];
+    case 'topmost':
+      return by((h) => h.bbox[y1])[0];
+    case 'bottommost':
+      return by((h) => -h.bbox[y2])[0];
+    case 'largest':
+      return by((h) => -area(h))[0];
+    case 'smallest':
+      return by(area)[0];
+  }
+  if (/^\d+$/.test(which)) return by((h) => h.bbox[x1])[Number(which)];
+  throw new PhotoCraftError(
+    `which must be best, leftmost, rightmost, topmost, bottommost, largest, smallest or an index; got ${which}.`,
+    'bad_input'
+  );
+}
 
 export interface ObjectSelected extends Selected {
   /** How the object was found (label: its box and confidence). */
@@ -117,20 +150,26 @@ export async function selectObject(
   } else {
     const want = prompt.label.trim().toLowerCase();
     const det = await detectObjects('', { threshold: 0.3 }, img);
-    const hit = det.objects
-      .filter((o) => o.label === want)
-      .sort((a, b) => b.confidence - a.confidence)[0];
-    if (!hit) {
+    const matches = det.objects.filter((o) => o.label === want);
+    if (!matches.length) {
       const seen = [...new Set(det.objects.map((o) => o.label))];
       throw new PhotoCraftError(
         `No ${want} found in the image${seen.length ? ` (found: ${seen.join(', ')})` : ''}. Give a point or region on it instead.`,
         'bad_input'
       );
     }
-    mask = await sam.segment(img, hit.bbox as [number, number, number, number]);
+    const hit = pickObject(matches, prompt.which);
+    if (!hit) {
+      throw new PhotoCraftError(
+        `Only ${matches.length} ${want} found; there is no number ${prompt.which}.`,
+        'bad_input'
+      );
+    }
+    mask = await sam.segment(img, hit.bbox as Box);
     found = {
       prompt: 'label',
       label: want,
+      of: matches.length,
       confidence: Number(hit.confidence.toFixed(2)),
       box: hit.bbox.map(Math.round),
     };
@@ -185,4 +224,37 @@ async function loadMask(
     await pc.command(close.id, close.params).catch(() => undefined);
     await pc.activate(index > maskDoc.index ? index - 1 : index).catch(() => undefined);
   }
+}
+
+/**
+ * Commands that look only inside a live selection, as Photoshop's do. A replacing selection
+ * clears the old one first, so it reads the whole image.
+ */
+const READS_INSIDE_SELECTION = new Set(['select.colorRange', 'select.focusArea']);
+
+/**
+ * A selection made by one PhotoCraft command (a shape, Color Range, the Magic Wand, a layer's
+ * pixels), then feathered and inverted as asked, in one run. A result with nothing selected is
+ * refused, never left as a silent empty selection.
+ */
+export async function selectWith(
+  pc: PhotoCraftBackend,
+  index: number,
+  label: string,
+  make: Step,
+  m: Modifiers = {}
+): Promise<Selected> {
+  await pc.editing(index);
+  const replacing = [undefined, 'replace', 'new'].includes(make.params.mode as string);
+  const fresh =
+    replacing && READS_INSIDE_SELECTION.has(make.id) && (await readActive(pc)).hasSelection;
+  await pc.run(`Select ${label}`, [...(fresh ? [select.deselect()] : []), make, ...finishing(m)]);
+  const r = await result(pc);
+  if (!r.hasSelection) {
+    throw new PhotoCraftError(
+      `PhotoCraft's ${label} selection found nothing. Nothing is selected.`,
+      'command_failed'
+    );
+  }
+  return r;
 }

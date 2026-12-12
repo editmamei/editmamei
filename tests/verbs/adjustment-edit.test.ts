@@ -26,6 +26,8 @@ import { checkVerbArgs } from '@editmamei/verbs/check-args.ts';
 import { addAdjustment } from '@editmamei/verbs/families/core/spec.ts';
 import { VerbError, type BindContext, type EditorAdapter } from '@editmamei/verbs/types.ts';
 import { recorder } from './helpers.ts';
+import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
+import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 
 const TREES = JSON.parse(
   readFileSync(new URL('../fixtures/ps-adjustment-trees.json', import.meta.url), 'utf8')
@@ -695,18 +697,51 @@ describe('add_adjustment edit elsewhere', () => {
     ]);
   });
 
-  it('PhotoCraft refuses edit', async () => {
+  it('PhotoCraft re-tunes in place: only the fields given, on a layer of the same kind', async () => {
     const r = recorder();
-    expect(
-      await refused(
-        Promise.resolve().then(() =>
-          bindingOf(photocraftAdapter, 'exposure').run(
-            { type: 'exposure', edit: 'E', exposure: 1 },
-            r.ctx({ editor: 'photocraft', id: '0' })
-          )
-        )
-      )
-    ).toBe('unsupported_field');
+    const ctx = r.ctx({ editor: 'photocraft', id: '0' });
+    const fake = fakePhotoCraft({
+      layers: [
+        { name: 'E', adjustment: 'exposure' },
+        { name: 'B', adjustment: 'colorBalance' },
+      ],
+    });
+    setPhotoCraft(fake.backend);
+    try {
+      await bindingOf(photocraftAdapter, 'exposure').run(
+        { type: 'exposure', edit: 'E', exposure: 1 },
+        ctx
+      );
+      const e = fake.sent.find((c) => c.id === 'layer.setAdjustment')!;
+      expect(e.params).toEqual({ layer: expect.any(Number), exposure: 1 });
+      expect(fake.commands().some((id) => id.startsWith('layer.newAdjustmentLayer.'))).toBe(false);
+      // A color balance range is one triple: the parts left out keep their current values.
+      fake.state.layers[1].adjustment!.params = { shadows: [5, 6, 7] };
+      await bindingOf(photocraftAdapter, 'color_balance').run(
+        { type: 'color_balance', edit: 'B', range: 'shadows', magenta_green: -9 },
+        ctx
+      );
+      expect(fake.sent.filter((c) => c.id === 'layer.setAdjustment')[1].params).toMatchObject({
+        shadows: [5, -9, 7],
+      });
+      // Another kind, a layer that isn't an adjustment, or a field about its place: refused.
+      for (const [args, code] of [
+        [{ type: 'vibrance', edit: 'E', vibrance: 1 }, 'bad_input'],
+        [{ type: 'exposure', edit: 'Background', exposure: 1 }, 'bad_input'],
+        [{ type: 'exposure', edit: 'E', exposure: 1, group: 'G' }, 'unsupported_field'],
+      ] as const) {
+        expect(
+          await refused(
+            Promise.resolve().then(() =>
+              bindingOf(photocraftAdapter, args.type).run({ ...args }, ctx)
+            )
+          ),
+          JSON.stringify(args)
+        ).toBe(code);
+      }
+    } finally {
+      setPhotoCraft(undefined);
+    }
   });
 });
 

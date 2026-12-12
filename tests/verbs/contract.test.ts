@@ -14,10 +14,7 @@ import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import { TOOL_TIERS } from '@editmamei/core/tool-tiers.ts';
 import { photoshopAdapter } from '@editmamei/verbs/adapters/photoshop.ts';
 import { gimpAdapter, resetGimpSelections } from '@editmamei/verbs/adapters/gimp.ts';
-import {
-  photocraftAdapter,
-  resetPhotoCraftSelections,
-} from '@editmamei/verbs/adapters/photocraft.ts';
+import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import { schemaProblems, type Schema } from '@editmamei/verbs/schema-check.ts';
 import { checkVerbArgs } from '@editmamei/verbs/check-args.ts';
 import { listsOpFields } from '@editmamei/verbs/define.ts';
@@ -47,7 +44,6 @@ const ADAPTERS: EditorAdapter[] = [photoshopAdapter, gimpAdapter, photocraftAdap
 
 afterAll(() => {
   resetGimpSelections();
-  resetPhotoCraftSelections();
 });
 
 interface Sent {

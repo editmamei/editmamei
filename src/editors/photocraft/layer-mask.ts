@@ -1,0 +1,133 @@
+/** layer_mask in PhotoCraft: pixel masks only (PhotoCraft's vector masks come from paths). */
+import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import { layerState, pick, type Changed, type FoundLayer } from './layers.js';
+import { channels, layers, masks, type Step } from './steps.js';
+
+async function target(
+  pc: PhotoCraftBackend,
+  index: number,
+  layer?: string
+): Promise<{ l: FoundLayer; hasSelection: boolean }> {
+  await pc.editing(index);
+  const s = await layerState(pc);
+  return { l: pick(s.all, s.active, layer), hasSelection: s.hasSelection };
+}
+
+function needsMask(l: FoundLayer): void {
+  if (!l.hasMask) {
+    throw new PhotoCraftError(
+      `${l.name} has no layer mask. Make one with layer_mask create. Nothing was changed.`,
+      'bad_input'
+    );
+  }
+}
+
+export type MaskSource = 'selection' | 'reveal_all' | 'hide_all';
+
+/** A new layer mask: from the selection (the default when there is one), or all shown or hidden. */
+export async function createMask(
+  pc: PhotoCraftBackend,
+  index: number,
+  layer: string | undefined,
+  source: MaskSource | undefined
+): Promise<Changed & { source: MaskSource }> {
+  const { l, hasSelection } = await target(pc, index, layer);
+  if (l.hasMask) {
+    throw new PhotoCraftError(
+      `${l.name} already has a layer mask. Delete it first, or edit this one. Nothing was changed.`,
+      'bad_input'
+    );
+  }
+  const from = source ?? (hasSelection ? 'selection' : 'reveal_all');
+  if (from === 'selection' && !hasSelection) {
+    throw new PhotoCraftError(
+      'source selection, but nothing is selected. Nothing was changed.',
+      'bad_input'
+    );
+  }
+  const kind = {
+    selection: 'revealSelection',
+    reveal_all: 'revealAll',
+    hide_all: 'hideAll',
+  } as const;
+  await pc.run('Add layer mask', [masks.create(l.id, kind[from])]);
+  return { id: l.id, name: l.name, source: from };
+}
+
+export async function invertMask(
+  pc: PhotoCraftBackend,
+  index: number,
+  layer?: string
+): Promise<Changed> {
+  const { l } = await target(pc, index, layer);
+  needsMask(l);
+  await pc.run('Invert layer mask', [
+    layers.target(l.id),
+    channels.targetLayerMask(),
+    masks.invertTarget(),
+    channels.targetComposite(),
+  ]);
+  return { id: l.id, name: l.name };
+}
+
+export async function deleteMask(
+  pc: PhotoCraftBackend,
+  index: number,
+  layer?: string
+): Promise<Changed> {
+  const { l } = await target(pc, index, layer);
+  needsMask(l);
+  await pc.run('Delete layer mask', [masks.remove(l.id)]);
+  return { id: l.id, name: l.name };
+}
+
+/** Bake the mask into the layer's pixels. */
+export async function applyMask(
+  pc: PhotoCraftBackend,
+  index: number,
+  layer?: string
+): Promise<Changed> {
+  const { l } = await target(pc, index, layer);
+  needsMask(l);
+  await pc.run('Apply layer mask', [masks.apply(l.id)]);
+  return { id: l.id, name: l.name };
+}
+
+/**
+ * A linear fade on the mask: the layer fully shown at `from`, fully hidden at `to`. A layer with
+ * no mask gets one in the same step.
+ */
+export async function gradientMask(
+  pc: PhotoCraftBackend,
+  index: number,
+  layer: string | undefined,
+  from: number[],
+  to: number[]
+): Promise<Changed> {
+  const { l } = await target(pc, index, layer);
+  const steps: Step[] = [
+    ...(l.hasMask ? [] : [masks.create(l.id, 'revealAll')]),
+    masks.gradient(l.id, from, to),
+  ];
+  await pc.run('Mask gradient', steps);
+  return { id: l.id, name: l.name };
+}
+
+export async function setMask(
+  pc: PhotoCraftBackend,
+  index: number,
+  layer: string | undefined,
+  o: { enabled?: boolean; linked?: boolean }
+): Promise<Changed> {
+  const { l } = await target(pc, index, layer);
+  needsMask(l);
+  const steps: Step[] = [
+    ...(o.enabled !== undefined ? [masks.enabled(l.id, o.enabled)] : []),
+    ...(o.linked !== undefined ? [masks.linked(l.id, o.linked)] : []),
+  ];
+  if (!steps.length) {
+    throw new PhotoCraftError('layer_mask set needs enabled or linked.', 'bad_input');
+  }
+  await pc.run('Layer mask options', steps);
+  return { id: l.id, name: l.name };
+}

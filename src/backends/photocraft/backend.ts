@@ -137,6 +137,60 @@ export interface PhotoCraftLink {
   serverVersion(): string | null;
 }
 
+/** A document's History rows as doc_inspect lists them (up to the current one), and its revision. */
+export interface HistoryRead {
+  names: string[];
+  /** PhotoCraft's change counter: at least one step per row added, more for changes with none. */
+  revision: number;
+}
+
+/**
+ * The History rows each verb call added to a document, so undo takes back whole calls. PhotoCraft
+ * keeps 50 states and then drops the oldest row, so positions drift: counts, not positions.
+ */
+export interface CallHistory {
+  /** Rows each undoable call added, oldest first. */
+  done: number[];
+  /** Rows each undone call had added, the next to redo last. */
+  undone: number[];
+  /** The History as the last tracked call left it. */
+  last?: HistoryRead;
+  /** A call before `done` added rows that couldn't be counted: undo can't reach past it. */
+  lost?: boolean;
+}
+
+/**
+ * How many rows a call added, from the History before and after it. The old rows survive the call,
+ * shifted left by however many PhotoCraft dropped from the start (only once the History is full).
+ * Rows with the same names can fit more than one shift: the revision bounds the count, and a count
+ * that still can't be told is undefined.
+ */
+export function rowsAdded(before: HistoryRead, after: HistoryRead): number | undefined {
+  const bound =
+    Number.isFinite(before.revision) && Number.isFinite(after.revision)
+      ? after.revision - before.revision
+      : Infinity;
+  const found = new Set<number>();
+  for (let shift = 0; shift < before.names.length; shift++) {
+    if (shift > 0 && after.names.length < before.names.length) break;
+    const kept = before.names.slice(shift);
+    if (kept.length > after.names.length) continue;
+    if (!kept.every((n, i) => after.names[i] === n)) continue;
+    const added = after.names.length - kept.length;
+    if (added <= bound) found.add(added);
+  }
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
+export function sameHistory(a: HistoryRead | undefined, b: HistoryRead | undefined): boolean {
+  return (
+    a !== undefined &&
+    b !== undefined &&
+    a.names.length === b.names.length &&
+    a.names.every((n, i) => b.names[i] === n)
+  );
+}
+
 export interface PhotoCraftBackendDeps {
   /** Opens the MCP link (default: spawn `photocraft-cli mcp …` over stdio). */
   openLink?: (config: PhotoCraftConfig) => Promise<PhotoCraftLink>;
@@ -153,6 +207,14 @@ export class PhotoCraftBackend {
   missing: string[] = [];
   /** Calls are serialized: one editor, one queue (as the Photoshop and GIMP paths do). */
   private queue: Promise<unknown> = Promise.resolve();
+  /** The document the last `target` made active. */
+  private activeIndex: number | null = null;
+  /** The rows each verb call added, by document index (see `CallHistory`). */
+  private readonly calls = new Map<number, CallHistory>();
+  /** Inside a verb call: whether it has read the History yet. null: no verb call is open. */
+  private callMarked: boolean | null = null;
+  /** The History before the open call's first run, and the document it ran on. */
+  private pending: { index: number; before: HistoryRead } | null = null;
 
   constructor(config: PhotoCraftConfig, deps: PhotoCraftBackendDeps = {}) {
     this.config = config;
@@ -248,6 +310,103 @@ export class PhotoCraftBackend {
     if (!steps.length) return [];
     await this.connect();
     this.requireCommands(steps.map((s) => s.id));
+    const alone = this.callMarked === null;
+    await this.markHistory();
+    let failed = false;
+    try {
+      return await this.runSteps(label, steps);
+    } catch (e) {
+      failed = true;
+      throw e;
+    } finally {
+      if (alone) await this.settleHistory(failed);
+    }
+  }
+
+  /**
+   * Run `fn` as one verb call: however many runs it makes, undo takes it back in one step. A
+   * run outside any verb call (the raw escape hatch) counts as a call of its own.
+   */
+  async verbCall<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.callMarked !== null) return fn();
+    this.callMarked = false;
+    let failed = false;
+    try {
+      return await fn();
+    } catch (e) {
+      failed = true;
+      throw e;
+    } finally {
+      this.callMarked = null;
+      await this.settleHistory(failed);
+    }
+  }
+
+  /** The active document's History now. */
+  async readHistory(): Promise<HistoryRead> {
+    const d =
+      (await this.call<{ history?: string[]; revision?: number }>('doc_inspect', {})).data ?? {};
+    return { names: (d.history ?? []).map(String), revision: Number(d.revision ?? NaN) };
+  }
+
+  /**
+   * The verb calls that can be undone and redone in document `index` (made active first). When the
+   * History changed since the last tracked call (an edit by hand), the record is dropped and
+   * `changed` is set: undoing would take back someone else's work.
+   */
+  async callHistory(index: number): Promise<{ calls?: CallHistory; changed: boolean }> {
+    const h = this.calls.get(index);
+    if (!h) return { changed: false };
+    if (sameHistory(h.last, await this.readHistory())) return { calls: h, changed: false };
+    this.calls.delete(index);
+    return { changed: true };
+  }
+
+  /** Drop every document's record: closing a document renumbers the ones after it. */
+  forgetHistory(): void {
+    this.calls.clear();
+  }
+
+  private async markHistory(): Promise<void> {
+    if (this.callMarked === true || this.activeIndex === null) return;
+    const index = this.activeIndex;
+    const before = await this.readHistory();
+    const h = this.calls.get(index);
+    // Changed since our last call: what is on top isn't ours any more.
+    if (h && !sameHistory(h.last, before)) this.calls.delete(index);
+    this.pending = { index, before };
+    if (this.callMarked === false) this.callMarked = true;
+  }
+
+  /**
+   * Record the rows the call added. A failed call's rows (a rolled-back batch and its snapshot)
+   * belong to no call: they go with the call before, so undoing that one still lands before it.
+   */
+  private async settleHistory(failed: boolean): Promise<void> {
+    const p = this.pending;
+    this.pending = null;
+    if (!p) return;
+    try {
+      const now = await this.readHistory();
+      const added = rowsAdded(p.before, now);
+      if (added === undefined) {
+        this.calls.set(p.index, { done: [], undone: [], last: now, lost: true });
+        return;
+      }
+      const h = this.calls.get(p.index) ?? { done: [], undone: [] };
+      if (added > 0) {
+        if (!failed) h.done.push(added);
+        else if (h.done.length) h.done[h.done.length - 1] += added;
+        h.undone = [];
+      }
+      h.last = now;
+      this.calls.set(p.index, h);
+    } catch {
+      this.calls.delete(p.index);
+    }
+  }
+
+  private async runSteps(label: string, steps: readonly Step[]): Promise<unknown[]> {
     if (steps.length === 1) return [await this.command(steps[0].id, steps[0].params)];
     this.requireCommands(['history.newSnapshot', 'history.selectSnapshot']);
     const before = history.newSnapshot(`Before ${label}`);
@@ -335,6 +494,7 @@ export class PhotoCraftBackend {
     } else {
       await this.call('doc_select', { index });
     }
+    this.activeIndex = index;
   }
 
   /**
@@ -365,6 +525,7 @@ export class PhotoCraftBackend {
       );
     }
     if (s.active !== doc.index) await this.activate(doc.index);
+    this.activeIndex = doc.index;
     return doc;
   }
 

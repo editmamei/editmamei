@@ -2,10 +2,15 @@
  * PhotoCraft's raw escape hatches, served under their own names beside the verbs (as
  * execute_script is for Photoshop): run PhotoCraft engine commands by id, and look them up. The
  * verbs never route through these; they run PhotoCraft directly (src/editors/photocraft).
+ *
+ * Running commands honors the user's code switch, `automation.allow_execute_script`, read on
+ * every call like execute_script's. Listing only reads and stays available.
  */
 import type { ToolDefinition, ToolResult } from '../core/tool-registry.js';
 import { PhotoCraftError, type PhotoCraftBackend } from '../backends/photocraft/backend.js';
 import { DENIED_RAW, step } from '../editors/photocraft/steps.js';
+import { loadSettings } from '../core/settings.js';
+import { codeExecutionOffResult } from './action-tools.js';
 
 type Args = Record<string, unknown>;
 
@@ -33,7 +38,17 @@ const wrap =
     }
   };
 
-export function createPhotoCraftTools(pc: PhotoCraftBackend): ToolDefinition[] {
+export interface PhotoCraftToolsOptions {
+  /** Whether the user allows tools that run code. Defaults to reading settings.json per call. */
+  executeScriptAllowed?: () => boolean;
+}
+
+export function createPhotoCraftTools(
+  pc: PhotoCraftBackend,
+  options: PhotoCraftToolsOptions = {}
+): ToolDefinition[] {
+  const allowed =
+    options.executeScriptAllowed ?? (() => loadSettings().settings.automation.allow_execute_script);
   const runSteps: ToolDefinition = {
     tool: {
       name: 'pc_run_steps',
@@ -65,6 +80,7 @@ export function createPhotoCraftTools(pc: PhotoCraftBackend): ToolDefinition[] {
       outputSchema: { type: 'object', additionalProperties: true },
     },
     handler: wrap(async (args) => {
+      if (!allowed()) return codeExecutionOffResult('pc_run_steps');
       const raw = (Array.isArray(args.steps) ? args.steps : []) as Array<{
         id?: unknown;
         params?: unknown;

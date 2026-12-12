@@ -10,16 +10,20 @@ interface Inspected {
   hasSelection?: boolean;
   selectionBounds?: number[] | null;
   history?: string[];
-  layers?: Array<{
-    id: number;
-    name: string;
-    kind: string;
-    visible: boolean;
-    opacity: number;
-    blend: string;
-    hasMask: boolean;
-    adjustment?: { kind: string; params: unknown };
-  }>;
+  layers?: RawInspectedLayer[];
+}
+
+interface RawInspectedLayer {
+  id: number;
+  name: string;
+  kind: string;
+  visible: boolean;
+  opacity: number;
+  blend: string;
+  hasMask: boolean;
+  adjustment?: { kind: string; params: unknown };
+  /** A group's layers, top first. */
+  children?: RawInspectedLayer[];
 }
 
 export interface LayerInfo {
@@ -33,6 +37,25 @@ export interface LayerInfo {
   mask: boolean;
   adjustment?: string;
   settings?: unknown;
+  /** The group it is in, by name. */
+  group?: string;
+}
+
+function walk(list: RawInspectedLayer[] = [], group?: string): LayerInfo[] {
+  return list.flatMap((l) => [
+    {
+      id: l.id,
+      name: l.name,
+      kind: Array.isArray(l.children) ? 'Group' : l.kind,
+      visible: l.visible,
+      opacity: Math.round(l.opacity * 100),
+      blend: l.blend,
+      mask: l.hasMask,
+      ...(l.adjustment ? { adjustment: l.adjustment.kind, settings: l.adjustment.params } : {}),
+      ...(group !== undefined ? { group } : {}),
+    },
+    ...walk(l.children, l.name),
+  ]);
 }
 
 export interface DocumentInfo {
@@ -42,7 +65,7 @@ export interface DocumentInfo {
   height: number;
   mode: string;
   depth: number;
-  /** Top to bottom. */
+  /** Top to bottom; a group's layers follow it. */
   layers: LayerInfo[];
   hasSelection: boolean;
   selectionBounds: number[] | null;
@@ -64,16 +87,7 @@ export async function inspectDocument(pc: PhotoCraftBackend, index: number): Pro
     height: Number(d.height ?? doc.height),
     mode: String(d.mode ?? ''),
     depth: Number(d.depth ?? 0),
-    layers: (d.layers ?? []).map((l) => ({
-      id: l.id,
-      name: l.name,
-      kind: l.kind,
-      visible: l.visible,
-      opacity: Math.round(l.opacity * 100),
-      blend: l.blend,
-      mask: l.hasMask,
-      ...(l.adjustment ? { adjustment: l.adjustment.kind, settings: l.adjustment.params } : {}),
-    })),
+    layers: walk(d.layers),
     hasSelection: Boolean(d.hasSelection),
     selectionBounds: d.selectionBounds ?? null,
     history: d.history ?? [],
