@@ -45,6 +45,8 @@ const LAYERS: FakeOptions['layers'] = [
   { name: 'Vibrance 1', adjustment: 'vibrance' },
   { name: 'Curves 1', adjustment: 'curves', hasMask: true },
   { name: 'Sky edits', children: [{ name: 'Sky' }] },
+  { name: 'Photo' },
+  { name: 'Poster' },
 ];
 
 /** What an example needs beyond that document. */

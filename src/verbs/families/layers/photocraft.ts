@@ -1,0 +1,196 @@
+/**
+ * The layers family in PhotoCraft: transform_layer maps the layer's box onto corners worked out
+ * from the verb's fields, place_image brings a file in as a smart object. Each binding runs
+ * PhotoCraft directly (src/editors/photocraft/transform.ts).
+ */
+import { photoCraft } from '../../../editors/photocraft/connection.js';
+import type { Interpolation, Point, Quad } from '../../../editors/photocraft/steps.js';
+import {
+  corners,
+  mapBox,
+  placeImage,
+  scaleRotate,
+  skew,
+  transformLayer,
+  type Box,
+  type Plan,
+} from '../../../editors/photocraft/transform.js';
+import {
+  direct,
+  docIndex,
+  refuseUnsupported,
+  result,
+  str,
+  type Args,
+} from '../../adapters/photocraft-lib.js';
+import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
+import { anchorFraction, freeParts, scalePercents } from './fields.js';
+
+const INTERPOLATION: Record<string, Interpolation> = {
+  none: 'nearest',
+  linear: 'bilinear',
+  cubic: 'bicubic',
+};
+
+function interpolation(a: Args): Interpolation | undefined {
+  if (a.interpolation === undefined) return undefined;
+  const i = INTERPOLATION[String(a.interpolation)];
+  if (!i) {
+    throw new VerbError(
+      `PhotoCraft resamples with none, linear or cubic, not ${String(a.interpolation)}.`,
+      'unsupported_field',
+      { editor: 'photocraft', fields: ['interpolation'] }
+    );
+  }
+  return i;
+}
+
+/** The anchor's point on box `b`. */
+function anchorAt(b: Box, anchor: unknown): Point {
+  const [fx, fy] = anchorFraction(anchor);
+  return [b.x + fx * b.width, b.y + fy * b.height];
+}
+
+/** The plan for one op, from the verb's fields. */
+function planOf(op: string, a: Args): (b: Box, canvas: { width: number; height: number }) => Plan {
+  switch (op) {
+    case 'move':
+      return (b) => {
+        if (a.to !== undefined && a.by !== undefined) {
+          throw new VerbError('Give to or by, not both.', 'bad_input', { fields: ['to', 'by'] });
+        }
+        if (a.by !== undefined) {
+          const by = a.by as number[];
+          return { by: [by[0]!, by[1]!] };
+        }
+        if (a.to === undefined) throw new VerbError('move needs to or by.', 'bad_input');
+        const to = a.to as number[];
+        const from = anchorAt(b, a.anchor ?? 'top_left');
+        return { by: [to[0]! - from[0], to[1]! - from[1]] };
+      };
+    case 'scale':
+      return (b) => {
+        const { x, y } = scalePercents(a);
+        return { quad: mapBox(b, scaleRotate(x / 100, y / 100), anchorAt(b, a.anchor)) };
+      };
+    case 'rotate':
+      return (b) => ({
+        quad: mapBox(b, scaleRotate(1, 1, Number(a.angle_degrees)), anchorAt(b, a.anchor)),
+      });
+    case 'flip':
+      return (b) => ({
+        quad: mapBox(
+          b,
+          a.direction === 'vertical' ? [1, 0, 0, -1] : [-1, 0, 0, 1],
+          anchorAt(b, a.anchor)
+        ),
+      });
+    case 'skew':
+      return (b) => {
+        if (a.horizontal_degrees === undefined && a.vertical_degrees === undefined) {
+          throw new VerbError('skew needs horizontal_degrees or vertical_degrees.', 'bad_input');
+        }
+        const m = skew(Number(a.horizontal_degrees ?? 0), Number(a.vertical_degrees ?? 0));
+        return { quad: mapBox(b, m, anchorAt(b, a.anchor)) };
+      };
+    case 'free':
+      return (b) => {
+        const f = freeParts(a);
+        const m = scaleRotate(f.x / 100, f.y / 100, f.angle);
+        return { quad: mapBox(b, m, anchorAt(b, a.anchor), [f.dx, f.dy]) };
+      };
+    case 'fit':
+      return (b, canvas) => {
+        const r = (a.region as Box | undefined) ?? { x: 0, y: 0, ...canvas };
+        const s = (a.cover === true ? Math.max : Math.min)(r.width / b.width, r.height / b.height);
+        const w = b.width * s;
+        const h = b.height * s;
+        return {
+          quad: corners({
+            x: r.x + (r.width - w) / 2,
+            y: r.y + (r.height - h) / 2,
+            width: w,
+            height: h,
+          }),
+        };
+      };
+    case 'distort':
+      return () => {
+        refuseUnsupported(
+          a,
+          ['from_selection'],
+          'takes the corners as corners, not from the selection'
+        );
+        if (a.corners === undefined) throw new VerbError('distort needs corners.', 'bad_input');
+        return { quad: (a.corners as number[][]).map((p) => [p[0]!, p[1]!]) as Quad };
+      };
+    default:
+      throw new VerbError(`transform_layer has no op ${op}.`, 'bad_input');
+  }
+}
+
+const LABEL: Record<string, string> = {
+  move: 'Move',
+  scale: 'Scale',
+  fit: 'Fit',
+  rotate: 'Rotate',
+  flip: 'Flip',
+  skew: 'Skew',
+  free: 'Free Transform',
+  distort: 'Distort',
+};
+
+const transformOp = (op: string): Binding =>
+  direct(async (a, ctx) => {
+    const interp = op === 'move' || op === 'flip' ? undefined : interpolation(a);
+    if (op === 'move' || op === 'flip')
+      refuseUnsupported(a, ['interpolation'], `${op}s without resampling`);
+    const r = await transformLayer(
+      photoCraft(),
+      docIndex(ctx),
+      str(a.layer),
+      LABEL[op]!,
+      planOf(op, a),
+      interp
+    );
+    return result(
+      `${LABEL[op]} "${r.name}". Its box is now ${JSON.stringify(r.bounds)} (x, y, width, height).`,
+      { layer: r.name, bounds: r.bounds }
+    );
+  });
+
+/** place_image's size, from width_px, height_px or scale_percent. */
+function sizeOf(a: Args): ((w: number, h: number) => Point) | undefined {
+  const w = a.width_px !== undefined ? Number(a.width_px) : undefined;
+  const h = a.height_px !== undefined ? Number(a.height_px) : undefined;
+  const pct = a.scale_percent !== undefined ? Number(a.scale_percent) : undefined;
+  if (pct !== undefined && (w !== undefined || h !== undefined)) {
+    throw new VerbError('Give scale_percent, or width_px and height_px, not both.', 'bad_input', {
+      fields: ['scale_percent'],
+    });
+  }
+  if (pct !== undefined) return (iw, ih) => [(iw * pct) / 100, (ih * pct) / 100];
+  if (w !== undefined && h !== undefined) return () => [w, h];
+  if (w !== undefined) return (iw, ih) => [w, (ih * w) / iw];
+  if (h !== undefined) return (iw, ih) => [(iw * h) / ih, h];
+  return undefined;
+}
+
+export const photocraftLayers: AdapterBindings = {
+  transform_layer: Object.fromEntries(Object.keys(LABEL).map((op) => [op, transformOp(op)])),
+  place_image: {
+    default: direct(async (a, ctx) => {
+      const at = a.at as number[] | undefined;
+      const r = await placeImage(photoCraft(), docIndex(ctx), String(a.file_path), {
+        ...(at ? { at: [at[0]!, at[1]!] } : {}),
+        ...(sizeOf(a) ? { size: sizeOf(a) } : {}),
+        ...(str(a.name) !== undefined ? { name: str(a.name) } : {}),
+        ...(str(a.group) !== undefined ? { group: str(a.group) } : {}),
+      });
+      return result(
+        `Placed "${r.name}" as a smart object. Its box is ${JSON.stringify(r.bounds)} (x, y, width, height).`,
+        { layer: r.name, bounds: r.bounds }
+      );
+    }),
+  },
+};

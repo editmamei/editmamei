@@ -265,6 +265,42 @@ export const layers = {
 /** Edit > Fill on the active layer (inside the selection when there is one). */
 export const fill = (contents: 'white' | 'black') => step('edit.fill', { contents });
 
+/** A point and a box's four corners (top-left, top-right, bottom-right, bottom-left), in pixels. */
+export type Point = [number, number];
+export type Quad = [Point, Point, Point, Point];
+
+/** PhotoCraft's resampling names. */
+export type Interpolation = 'nearest' | 'bilinear' | 'bicubic';
+
+/** Layer transforms. */
+export const transform = {
+  /** Map the box `rect` ([x0, y0, x1, y1]) of `layer` onto `quad`, one Free Transform step. */
+  toQuad: (layer: number, rect: number[], quad: Quad, interpolation?: Interpolation) =>
+    step('edit.transform', { layer, rect, quad, interpolation }),
+  /** Move `layer` by whole pixels. */
+  translate: (layer: number, dx: number, dy: number) =>
+    step('layer.translate', { layer, dx: Math.round(dx), dy: Math.round(dy) }),
+};
+
+/** Guides. */
+export const guides = {
+  add: (orientation: 'horizontal' | 'vertical', position: number) =>
+    step('view.newGuide', { orientation, position }),
+  layout: (columns: number, rows: number) => step('view.newGuideLayout', { columns, rows }),
+  clear: () => step('view.clearGuides'),
+};
+
+/** Bringing another document's layers in. */
+export const placing = {
+  /** Select every layer of the active document. */
+  allLayers: () => step('select.allLayers'),
+  /** The selected layers as one smart object. */
+  toSmartObject: () => step('layer.smartObjects.convertToSmartObject'),
+  /** Copy `source`'s selected layers into `document`, moved by `offset`. */
+  copyInto: (document: number, source: number, offset: Point, name?: string) =>
+    step('layer.copyToDocument', { document, source, offset, name }),
+};
+
 /** Channel commands: storing a selection while a step needs another one, and the edit target. */
 export const channels = {
   /** A new alpha channel holding the current selection (it becomes the edit target). */

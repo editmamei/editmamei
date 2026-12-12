@@ -14,6 +14,8 @@ export interface RawLayer {
   visible: boolean;
   hasMask?: boolean;
   adjustment?: { kind: string; params: unknown };
+  /** [x, y, width, height] of its pixels; null when empty. */
+  bounds?: number[] | null;
   children?: RawLayer[];
 }
 
@@ -29,6 +31,8 @@ export interface FoundLayer {
   /** The group it is in, if any. */
   parent: number | null;
   group: boolean;
+  /** [x, y, width, height] of its pixels; null when empty or not reported. */
+  bounds: number[] | null;
 }
 
 /** Every layer, top first, in document walk order (a group before what it holds). */
@@ -43,6 +47,7 @@ export function flatten(list: RawLayer[] = [], parent: number | null = null): Fo
       ...(l.adjustment ? { adjustment: l.adjustment.kind, settings: l.adjustment.params } : {}),
       parent,
       group: Array.isArray(l.children),
+      bounds: Array.isArray(l.bounds) ? l.bounds : null,
     },
     ...flatten(l.children, l.id),
   ]);

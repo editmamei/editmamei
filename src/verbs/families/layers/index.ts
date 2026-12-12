@@ -1,13 +1,14 @@
 import type { Family } from '../index.js';
 import { LAYERS_CONVERSIONS } from './conversions.js';
 import { gimpLayers } from './gimp.js';
+import { photocraftLayers } from './photocraft.js';
 import { LAYERS_OLD_VALUES } from './old-values.js';
 import { photoshopLayers } from './photoshop.js';
 import { LAYERS_FAMILY_VERBS } from './spec.js';
 
 export const layersFamily: Family = {
   verbs: LAYERS_FAMILY_VERBS,
-  bindings: { photoshop: photoshopLayers, gimp: gimpLayers },
+  bindings: { photoshop: photoshopLayers, gimp: gimpLayers, photocraft: photocraftLayers },
   oldValues: LAYERS_OLD_VALUES,
   oldFields: {
     'gimp_add_effect.offset_x': {

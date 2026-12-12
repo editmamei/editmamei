@@ -66,6 +66,8 @@ export interface FakeLayer {
   blend: string;
   hasMask: boolean;
   adjustment?: { kind: string; params: Record<string, unknown> };
+  /** [x, y, width, height] of its pixels. */
+  bounds?: number[] | null;
   children?: FakeLayer[];
 }
 
@@ -89,7 +91,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     blend: s.children ? 'Pass Through' : 'Normal',
     hasMask: s.hasMask ?? false,
     ...(s.adjustment ? { adjustment: { kind: s.adjustment, params: {} } } : {}),
-    ...(s.children ? { children: s.children.map(make) } : {}),
+    ...(s.children ? { children: s.children.map(make) } : { bounds: [0, 0, 100, 80] }),
   });
   const background: FakeLayer = {
     id: 1,
@@ -99,6 +101,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     opacity: 1,
     blend: 'Normal',
     hasMask: false,
+    bounds: [0, 0, 100, 80],
   };
   const state = {
     active: 0,
@@ -161,6 +164,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     opacity: 1,
     blend: 'Normal',
     hasMask: false,
+    bounds: [0, 0, 100, 80],
   });
   function addRow(label: string): void {
     state.history = [...state.history.slice(0, state.current + 1), label].slice(-HISTORY_ROWS);
@@ -306,6 +310,45 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         const l = layerOf(targetOf(params));
         if (l) l.hasMask = !/delete|apply/.test(id);
         return null;
+      }
+      case 'edit.transform': {
+        const l = layerOf(targetOf(params));
+        const quad = params.quad as number[][] | undefined;
+        if (l && quad) {
+          const xs = quad.map((p) => p[0]);
+          const ys = quad.map((p) => p[1]);
+          const x = Math.round(Math.min(...xs));
+          const y = Math.round(Math.min(...ys));
+          l.bounds = [x, y, Math.round(Math.max(...xs)) - x, Math.round(Math.max(...ys)) - y];
+        }
+        return { layers: [targetOf(params)] };
+      }
+      case 'layer.translate': {
+        const l = layerOf(targetOf(params));
+        if (l?.bounds) {
+          l.bounds = [
+            l.bounds[0] + Number(params.dx),
+            l.bounds[1] + Number(params.dy),
+            l.bounds[2],
+            l.bounds[3],
+          ];
+        }
+        return null;
+      }
+      case 'select.allLayers':
+        if (state.layers.length < 2) throw new Error('there are no layers to select');
+        return null;
+      case 'layer.smartObjects.convertToSmartObject':
+        return { layer: state.activeLayer };
+      case 'layer.copyToDocument': {
+        const [dx, dy] = (params.offset as number[] | undefined) ?? [0, 0];
+        const l: FakeLayer = {
+          ...pixel(String(params.name ?? 'Layer 1')),
+          kind: 'Smart Object',
+          bounds: [dx, dy, 64, 48],
+        };
+        insertAbove(l);
+        return { document: params.document, layers: [l.id] };
       }
       case 'select.saveSelection':
         if (params.channel === 'new') state.alpha.push(String(params.name));
