@@ -30,7 +30,10 @@ const LIGHT = {
       description:
         'Color temperature in kelvin, 1000-10000: 2000 candle, 3200 tungsten, 5500 daylight, 7500 cool, 10000 deep blue. Default 5500.',
     },
-    color: { ...COLOR, description: 'A gel color as "#rrggbb", instead of color_kelvin.' },
+    color: {
+      ...COLOR,
+      description: 'A gel color as "#rrggbb", instead of color_kelvin. Photoshop only.',
+    },
   },
   additionalProperties: false,
 } as const;
@@ -85,8 +88,8 @@ export const relight = defineVerb({
   name: 'relight',
   family: 'editing',
   title: 'Relight',
-  what: 'Add one to three lights to a photo with Photoshop’s Relight: a warm key from the left, a rim light behind the subject, a colored gel.',
-  when: 'Use it only when the person asks for Relight by name, or said yes after you offered it; for "golden hour" or "more dramatic light", edit with add_adjustment first. op=preview is free. op=render renders in Adobe’s cloud, spends 30 Adobe Firefly credits and asks the person first: never render again to explore, preview instead. A render lights the whole layer, so it is refused while something is selected. Needs Photoshop 28 or later, signed in and online. It adds light; it can’t remove a shadow.',
+  what: 'Add light to a photo with the editor’s Relight: a warm key from the left, a rim light behind the subject, a colored gel. Photoshop takes one to three lights; PhotoCraft takes one, without a gel, read from the photo’s own tones.',
+  when: 'Use it only when the person asks for Relight by name, or said yes after you offered it; for "golden hour" or "more dramatic light", edit with add_adjustment first. op=preview is free. In Photoshop op=render renders in Adobe’s cloud, spends 30 Adobe Firefly credits and asks the person first: never render again to explore, preview instead; it needs Photoshop 28 or later, signed in and online. PhotoCraft renders on this computer, free, as an editable Smart Filter. A render lights the whole layer, so it is refused while something is selected. It adds light; it can’t remove a shadow.',
   opField: 'op',
   common: ['layer'],
   ops: [
@@ -94,7 +97,7 @@ export const relight = defineVerb({
       name: 'preview',
       consistency: 'intent',
       summary:
-        'A free, low-resolution look at lights, taken from Photoshop’s own Relight panel. Nothing is rendered or kept. Windows only.',
+        'A free, low-resolution look at lights; nothing is kept. Photoshop takes it from its own Relight panel (Windows only); PhotoCraft renders it in a copy of the document.',
       fields: [...LIGHTING],
       requires: ['lights'],
       example: {
@@ -106,7 +109,7 @@ export const relight = defineVerb({
       name: 'render',
       consistency: 'intent',
       summary:
-        'Render lights into a new Relight layer above layer, which stays hidden underneath; a layer that is already a Relight layer is re-rendered in place unless new_layer is true. original_light_pct lowers the photo’s own light for a studio look.',
+        'Photoshop: render lights into a new Relight layer above layer, which stays hidden underneath; a layer that is already a Relight layer is re-rendered in place unless new_layer is true. PhotoCraft: a Relight Smart Filter on layer, re-tuned when it has one unless new_layer is true. original_light_pct lowers the photo’s own light for a studio look.',
       fields: [...LIGHTING, 'new_layer', 'confirm_adobe_credits'],
       requires: ['lights'],
       example: {
@@ -129,7 +132,8 @@ export const relight = defineVerb({
         items: LIGHT,
         minItems: 1,
         maxItems: 3,
-        description: 'One to three lights, each {from_left_pct, height_pct, depth_pct, ...}.',
+        description:
+          'One to three lights (PhotoCraft: one), each {from_left_pct, height_pct, depth_pct, ...}.',
       },
       original_light_pct: pct(
         'How much of the photo’s own light stays, in percent. Default 80; lower is moodier.'
@@ -137,7 +141,7 @@ export const relight = defineVerb({
       new_layer: {
         type: 'boolean',
         description:
-          'On a Relight layer, add a new one on top instead of re-rendering it. Costs the same credits. Default false.',
+          'On a Relight layer (PhotoCraft: a layer with a Relight filter), add a new one on top instead of re-rendering it. In Photoshop it costs the same credits. Default false.',
       },
       confirm_adobe_credits: {
         type: 'boolean',

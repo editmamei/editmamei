@@ -209,12 +209,11 @@ const effect = (type: string): Binding =>
           const was = readFilter(f.command, f.params, size);
           // radial_blur may switch between spin and zoom; any other style is the filter's own.
           const style = type === 'radial_blur' ? undefined : (a.style ?? was?.style);
-          if (was?.type === 'develop') {
-            throw new VerbError(
-              `Filter ${id} on this layer is the develop look (Camera Raw): change it with develop op=adjust_layer.`,
-              'bad_input',
-              { fields: ['edit'] }
-            );
+          const owner = was ? OWNED_BY_VERB[was.type] : undefined;
+          if (owner) {
+            throw new VerbError(`Filter ${id} on this layer is ${owner}.`, 'bad_input', {
+              fields: ['edit'],
+            });
           }
           if (!was || was.type !== type || (style !== undefined && style !== was.style)) {
             const is = was ? `${was.type}${was.style ? ` ${was.style}` : ''}` : f.command;
@@ -250,6 +249,12 @@ const effect = (type: string): Binding =>
       { layer: r.layer, smart: r.smart, ...(r.filterId ? { filter_id: r.filterId } : {}) }
     );
   });
+
+/** Smart Filters another verb makes and re-tunes, not add_effect. */
+const OWNED_BY_VERB: Record<string, string> = {
+  develop: 'the develop look (Camera Raw): change it with develop op=adjust_layer',
+  relight: 'Relight: change it with relight op=render',
+};
 
 const manageFilters: Record<string, Binding> = {
   list: direct(async (a, ctx) => {

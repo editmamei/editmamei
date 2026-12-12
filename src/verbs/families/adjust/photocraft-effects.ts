@@ -422,6 +422,8 @@ export function readFilter(
   params: Params,
   size: Size
 ): { type: string; style?: string; settings: Args } | undefined {
+  // Relight's light is relight's own; its settings read back in PhotoCraft's terms.
+  if (command === 'filter.render.relight') return { type: 'relight', settings: { ...params } };
   const all = CODECS.filter((k) => k.command === command);
   let k: (typeof all)[number] | undefined = all[0];
   if (command === 'filter.cameraRaw') {
