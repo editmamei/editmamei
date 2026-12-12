@@ -57,6 +57,8 @@ export interface StepsDeps {
   served?(name: string): boolean;
   /** Verbs this host never runs as a step, besides the engine's own list. */
   refused?: ReadonlySet<string>;
+  /** False on a host whose surface never had old names: an old name is only "not available". */
+  oldNames?: boolean;
 }
 
 const PLACEHOLDER = /\{([a-z_]+)\}/g;
@@ -82,7 +84,10 @@ interface Step {
   args: Record<string, unknown>;
 }
 
-function parseSteps(value: unknown, deps: Pick<StepsDeps, 'has' | 'served' | 'refused'>): Step[] {
+function parseSteps(
+  value: unknown,
+  deps: Pick<StepsDeps, 'has' | 'served' | 'refused' | 'oldNames'>
+): Step[] {
   const has = deps.has;
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_STEPS) {
     throw new VerbError(`steps must be a list of 1 to ${MAX_STEPS} calls.`, 'bad_input');
@@ -104,8 +109,10 @@ function parseSteps(value: unknown, deps: Pick<StepsDeps, 'has' | 'served' | 're
     }
     if (deps.served && !deps.served(tool)) {
       const verb =
-        coveringVerb(tool) ??
-        (Object.hasOwn(RENAMED_TOOLS, tool) ? RENAMED_TOOLS[tool] : undefined);
+        deps.oldNames === false
+          ? undefined
+          : (coveringVerb(tool) ??
+            (Object.hasOwn(RENAMED_TOOLS, tool) ? RENAMED_TOOLS[tool] : undefined));
       throw new VerbError(
         verb && deps.served(verb)
           ? `step ${n}: ${tool} is an old name; use ${verb}.`

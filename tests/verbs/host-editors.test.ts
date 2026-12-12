@@ -225,10 +225,10 @@ describe('run_steps on a host that serves only verbs', () => {
     expect(steps(r)).toContain('1 of 1 steps ran');
   });
 
-  it('refuses an old name with the verb to use, and a tool underneath that no verb covers', async () => {
+  it('refuses an old name and a tool underneath alike, naming no verb for either', async () => {
     const old = await run(true, [{ tool: 'gimp_open_document', args: { file_path: 'a.jpg' } }]);
     expect(old.isError).toBe(true);
-    expect(steps(old)).toContain('step 1: gimp_open_document is an old name; use open_photo.');
+    expect(steps(old)).toContain("step 1: gimp_open_document isn't available here.");
     const under = await run(true, [{ tool: 'gimp_internal_thing', args: {} }]);
     expect(steps(under)).toContain("step 1: gimp_internal_thing isn't available here.");
   });
@@ -514,6 +514,18 @@ describe('old per-editor names on a host', () => {
     };
     expect(await ask([CLOUD])).not.toMatch(OLD);
     expect(await ask(undefined)).toContain('gimp_crop_document is now crop');
+  });
+
+  it('are never mapped to their verb, in tool_guide tool= or in a run_steps step', async () => {
+    const { registered } = host([CLOUD], undefined, { stepsServedOnly: true });
+    const guide = await registered.get('tool_guide')!.handler({ tool: 'gimp_add_adjustment' });
+    expect(text(guide)).toContain('There is no tool named gimp_add_adjustment');
+    expect(text(guide)).not.toMatch(/is now|old name/);
+    const step = await registered.get('run_steps')!.handler({
+      steps: [{ tool: 'gimp_crop_document', args: {} }],
+    });
+    expect(text(step)).toContain("gimp_crop_document isn't available here");
+    expect(text(step)).not.toMatch(/old name|use crop/);
   });
 });
 

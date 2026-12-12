@@ -572,7 +572,9 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         return { content: [{ type: 'text', text: g.text }], structuredContent: g.structured };
       }
       if (!verb) {
-        const near = searchGuides(verbs.values(), args.tool).map((m) => m.tool);
+        const near = searchGuides(verbs.values(), args.tool, {
+          oldNames: editorSet.builtinOnly,
+        }).map((m) => m.tool);
         return refuse(
           `There is no tool named ${args.tool}.${near.length ? ` Did you mean ${near.slice(0, 3).join(', ')}?` : ''}`
         );
@@ -944,7 +946,10 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
                   has,
                   loadedEditors: () => engine!.router.loaded(),
                   ...(opts.stepsServedOnly
-                    ? { served: (name: string) => registered.has(name) && has(name) }
+                    ? {
+                        served: (name: string) => registered.has(name) && has(name),
+                        oldNames: editorSet.builtinOnly,
+                      }
                     : {}),
                   ...(opts.stepsRefused?.length ? { refused: new Set(opts.stepsRefused) } : {}),
                 },
