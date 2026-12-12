@@ -1,7 +1,7 @@
 /** Pixels in and out of PhotoCraft: its composite as an image, and masks as files it opens. */
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { deflateSync, crc32 } from 'node:zlib';
+import { deflateSync, inflateSync, crc32 } from 'node:zlib';
 import { encode as encodeJpeg } from 'jpeg-js';
 import type { PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { decodeJpegBuffer, type DecodedImage } from '../../detection/runtime.js';
@@ -87,6 +87,94 @@ export async function compositeOf(pc: PhotoCraftBackend): Promise<DecodedImage> 
       ...(pc.config.mode === 'headless' ? { quality: 95 } : {}),
     });
     return decodeJpegBuffer(readFileSync(tmp));
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+/**
+ * Decode a PNG to RGBA: 8- or 16-bit (16 keeps the high byte), gray, gray-alpha, RGB or RGBA,
+ * not interlaced. What PhotoCraft writes for a composite or a channel.
+ */
+export function decodePng(buf: Buffer): DecodedImage {
+  let p = 8;
+  let w = 0,
+    h = 0,
+    depth = 8,
+    type = 0,
+    interlace = 0;
+  const idat: Buffer[] = [];
+  while (p + 8 <= buf.length) {
+    const len = buf.readUInt32BE(p);
+    const kind = buf.toString('ascii', p + 4, p + 8);
+    const d = buf.subarray(p + 8, p + 8 + len);
+    if (kind === 'IHDR') {
+      w = d.readUInt32BE(0);
+      h = d.readUInt32BE(4);
+      depth = d[8];
+      type = d[9];
+      interlace = d[12];
+    } else if (kind === 'IDAT') idat.push(d);
+    else if (kind === 'IEND') break;
+    p += 12 + len;
+  }
+  const channels = ({ 0: 1, 2: 3, 4: 2, 6: 4 } as Record<number, number>)[type];
+  if (!w || !h || !channels || (depth !== 8 && depth !== 16) || interlace) {
+    throw new Error(`Unsupported PNG (type ${type}, ${depth}-bit, interlace ${interlace}).`);
+  }
+  const bpp = channels * (depth / 8);
+  const stride = w * bpp;
+  const raw = inflateSync(Buffer.concat(idat));
+  const rows = Buffer.alloc(h * stride);
+  for (let y = 0; y < h; y++) {
+    const filter = raw[y * (stride + 1)];
+    const src = y * (stride + 1) + 1;
+    const at = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? rows[at + x - bpp] : 0;
+      const b = y ? rows[at - stride + x] : 0;
+      const c = x >= bpp && y ? rows[at - stride + x - bpp] : 0;
+      let v = raw[src + x];
+      if (filter === 1) v += a;
+      else if (filter === 2) v += b;
+      else if (filter === 3) v += (a + b) >> 1;
+      else if (filter === 4) {
+        const pp = a + b - c;
+        const pa = Math.abs(pp - a),
+          pb = Math.abs(pp - b),
+          pc = Math.abs(pp - c);
+        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      rows[at + x] = v & 255;
+    }
+  }
+  const step = depth / 8;
+  const out = new Uint8Array(w * h * 4);
+  for (let i = 0, o = 0; i < w * h; i++, o += 4) {
+    const s = i * bpp;
+    const v = (k: number) => rows[s + k * step];
+    if (channels >= 3) {
+      out[o] = v(0);
+      out[o + 1] = v(1);
+      out[o + 2] = v(2);
+    } else {
+      out[o] = out[o + 1] = out[o + 2] = v(0);
+    }
+    out[o + 3] = channels === 4 ? v(3) : channels === 2 ? v(1) : 255;
+  }
+  return { width: w, height: h, data: out };
+}
+
+/**
+ * The active document's composite pixel for pixel, through a temporary PNG in the write root:
+ * lossless, for measuring.
+ */
+export async function exactComposite(pc: PhotoCraftBackend): Promise<DecodedImage> {
+  const tmp = pc.writePath('.editmamei', `exact-${process.pid}-${Date.now()}.png`);
+  mkdirSync(dirname(tmp), { recursive: true });
+  try {
+    await pc.call('doc_export', { path: tmp });
+    return decodePng(readFileSync(tmp));
   } finally {
     rmSync(tmp, { force: true });
   }

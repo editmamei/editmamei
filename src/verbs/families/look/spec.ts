@@ -13,7 +13,7 @@ export const getHistogram = defineVerb({
   family: 'photos',
   title: 'Histogram',
   what: 'Measure the tones of the image as it looks now, every visible layer counted: for each channel its mean, spread, median, percentiles, the share clipped at 0 and at 255, and the 256-value histogram.',
-  when: 'Use it to check clipping and exposure by numbers before and after an edit. Read-only, and the selection does not limit it. The result names the weights the editor uses for luminance; Photoshop and GIMP use different ones.',
+  when: 'Use it to check clipping and exposure by numbers before and after an edit. Read-only, and the selection does not limit it. The result names the weights the editor uses for luminance; Photoshop and GIMP use different ones; PhotoCraft’s are Photoshop’s.',
   ops: [
     {
       name: 'default',
@@ -42,7 +42,7 @@ export const getHistogram = defineVerb({
       selected_only: {
         type: 'boolean',
         description:
-          'Count only the pixels the current selection covers (with region: the part of it inside region). Needs a selection. GIMP counts pixels selected at half or more; Photoshop weighs soft edges. Default false.',
+          'Count only the pixels the current selection covers (with region: the part of it inside region). Needs a selection. GIMP and PhotoCraft count pixels selected at half or more; Photoshop weighs soft edges. Default false.',
       },
     },
   },
@@ -64,7 +64,7 @@ export const compare = defineVerb({
       name: 'before_after',
       consistency: 'n/a',
       summary:
-        'The image without and with its live filters (GIMP), whole or in region: the stats of each and their difference, measured on a render max_px on its long edge (default 1024); channels limits the channels; include_previews also returns the two renders.',
+        'The image without and with its live filters (GIMP; in PhotoCraft its visible adjustment layers and enabled Smart Filters), whole or in region: the stats of each and their difference, measured on a render max_px on its long edge (default 1024); channels limits the channels; include_previews also returns the two renders.',
       fields: ['region', 'channels', 'max_px', 'include_previews'],
       example: { op: 'before_after' },
     },
@@ -85,7 +85,7 @@ export const compare = defineVerb({
       name: 'layer_to_region',
       consistency: 'exact',
       summary:
-        'How far the pixels of layer sit from region (Photoshop): the offset of each edge in pixels, the scale, and aligned when every edge is within tolerance_px.',
+        'How far the pixels of layer sit from region (Photoshop, PhotoCraft): the offset of each edge in pixels, the scale, and aligned when every edge is within tolerance_px.',
       fields: ['layer', 'region', 'tolerance_px'],
       requires: ['layer', 'region'],
       example: {

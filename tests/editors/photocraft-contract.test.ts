@@ -34,6 +34,8 @@ const EXPECTED_THROWS = new Set([
   'layer_mask set',
   // The example's region is larger than the fake's 100x80 image.
   'crop default',
+  // The example's regions lie outside the fake's 100x80 image.
+  'compare regions',
   // The example names a LUT Photoshop lists; PhotoCraft has its own looks.
   'add_effect color_lookup',
   // The example bakes the Background, a pixel layer with nothing live on it in PhotoCraft.

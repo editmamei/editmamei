@@ -4,14 +4,28 @@
  * saved catalogue (tests/fixtures/photocraft/commands.json), and records every engine command the
  * engine sends, alone or in a batch.
  */
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { encode as encodeJpeg } from 'jpeg-js';
 import {
   PhotoCraftBackend,
   type PhotoCraftConfig,
   type PhotoCraftLink,
 } from '@editmamei/backends/photocraft/backend.ts';
+import { encodeGrayPng } from '@editmamei/editors/photocraft/image.ts';
+
+/** The composite the fake exports: 100 by 80, dark on the left to light on the right. */
+function writeComposite(path: string): void {
+  const [w, h] = [100, 80];
+  const gray = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) gray[y * w + x] = Math.round(x * 2.5);
+  mkdirSync(dirname(path), { recursive: true });
+  if (/\.png$/i.test(path)) return writeFileSync(path, encodeGrayPng(gray, w, h));
+  const rgba = new Uint8Array(w * h * 4);
+  gray.forEach((v, i) => rgba.set([v, v, v, 255], i * 4));
+  writeFileSync(path, encodeJpeg({ width: w, height: h, data: rgba }, 90).data);
+}
 
 export interface Catalogue {
   photocraft: string;
@@ -231,6 +245,14 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
       case 'file.close':
         state.documents = state.documents.filter((d) => d.index !== params.document);
         return null;
+      case 'image.duplicate':
+      case 'image.calculations': {
+        const from = state.documents.find((d) => d.index === state.active) ?? state.documents[0];
+        const index = Math.max(-1, ...state.documents.map((d) => d.index)) + 1;
+        state.documents.push({ ...from, index, name: 'Untitled', dirty: false, path: null });
+        state.active = index;
+        return { document: index };
+      }
       case 'file.new': {
         const index = Math.max(-1, ...state.documents.map((d) => d.index)) + 1;
         state.documents.push({
@@ -662,6 +684,8 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
             images: [],
           };
         case 'doc_export':
+          writeComposite(String(args.path));
+          return { data: { path: args.path, warnings: [] }, images: [] };
         case 'doc_save':
           return { data: { path: args.path, warnings: [] }, images: [] };
         case 'command_run':

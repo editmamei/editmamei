@@ -46,6 +46,12 @@ export const GIMP_LUMINANCE: LuminanceWeights = {
   applied_to: 'linear light, then encoded with the sRGB curve (babl Y′, D50)',
 };
 
+/** PhotoCraft has no histogram of its own: Editmamei counts its composite with Photoshop's weights. */
+export const PHOTOCRAFT_LUMINANCE: LuminanceWeights = {
+  ...PHOTOSHOP_LUMINANCE,
+  applied_to: 'the gamma-encoded values (Photoshop luminosity), counted by Editmamei',
+};
+
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
 
 /** The stats of one channel from its 256 counts. Throws when no pixel was counted. */
