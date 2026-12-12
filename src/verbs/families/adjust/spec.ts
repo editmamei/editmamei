@@ -1048,23 +1048,24 @@ export const fill = defineVerb({
       start: {
         ...POINT,
         description:
-          'GIMP, linear: where the first stop sits, [x, y] in image pixels. With end; not with angle_degrees, scale_percent or offset_percent.',
+          'GIMP and PhotoCraft, linear: where the first stop sits, [x, y] in image pixels. With end; not with angle_degrees, scale_percent or offset_percent.',
       },
       end: {
         ...POINT,
-        description: 'GIMP, linear: where the last stop sits, [x, y] in image pixels. With start.',
+        description:
+          'GIMP and PhotoCraft, linear: where the last stop sits, [x, y] in image pixels. With start.',
       },
       center: {
         ...POINT,
         description:
-          'GIMP, radial: where the first stop sits, [x, y] in image pixels. Default the image center.',
+          'GIMP and PhotoCraft, radial: where the first stop sits, [x, y] in image pixels. Default the image center (GIMP; PhotoCraft takes it with radius_px).',
       },
       radius_px: {
         type: 'number',
         minimum: 1,
         maximum: 100000,
         description:
-          'GIMP, radial: the distance in pixels at which the last stop is reached. Default half the image diagonal.',
+          'GIMP and PhotoCraft, radial: the distance in pixels at which the last stop is reached. Default half the image diagonal (GIMP; PhotoCraft takes it with center).',
       },
       style: {
         type: 'string',
@@ -1081,7 +1082,7 @@ export const fill = defineVerb({
       reverse: { type: 'boolean', description: 'Run the stops the other way. Default false.' },
       dither: {
         type: 'boolean',
-        description: 'Photoshop. Dither to reduce banding. Default true.',
+        description: 'Photoshop and PhotoCraft. Dither to reduce banding. Default true.',
       },
       offset_percent: {
         ...POINT,
@@ -1091,7 +1092,7 @@ export const fill = defineVerb({
       opacity_stops: {
         type: 'array',
         description:
-          'Photoshop. Opacity along the ramp on its own positions, instead of opacity on each stop: {at, opacity}, at 0-100 and rising, opacity 0-100. Not with stop opacity.',
+          'Photoshop and PhotoCraft. Opacity along the ramp on its own positions, instead of opacity on each stop: {at, opacity}, at 0-100 and rising, opacity 0-100. Not with stop opacity.',
         minItems: 2,
         maxItems: 8,
         items: {

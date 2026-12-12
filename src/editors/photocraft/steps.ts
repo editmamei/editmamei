@@ -76,6 +76,36 @@ export const select = {
       channel: 'transparency',
       operation: operationOf(combine),
     }),
+  /** Select > Modify: expand, contract, smooth or border, by whole pixels. */
+  modify: (kind: 'expand' | 'contract' | 'smooth' | 'border', radius: number, atBounds?: boolean) =>
+    step(`select.modify.${kind}`, {
+      radius,
+      ...(kind !== 'border' && atBounds !== undefined ? { applyAtCanvasBounds: atBounds } : {}),
+    }),
+  featherAt: (radius: number, atBounds?: boolean) =>
+    step('select.modify.feather', { radius, applyAtCanvasBounds: atBounds }),
+  grow: (tolerance?: number) => step('select.grow', { tolerance }),
+  similar: (tolerance?: number) => step('select.similar', { tolerance }),
+  refineEdge: (o: {
+    radius?: number;
+    smooth?: number;
+    feather?: number;
+    contrast?: number;
+    shiftEdge?: number;
+    decontaminate?: boolean;
+  }) => step('select.refineEdge', o),
+  /** Transform the selection outline (not the pixels), about its center. */
+  transform: (o: { scaleX?: number; scaleY?: number; rotate?: number; dx?: number; dy?: number }) =>
+    step('select.transformSelection', o),
+  /** Save the selection as a new alpha channel, or into the channel of that name. */
+  save: (name: string, replace: boolean) =>
+    step(
+      'select.saveSelection',
+      replace ? { channel: name, operation: 'replace' } : { name, channel: 'new' }
+    ),
+  /** Load an alpha channel of this document as the selection. */
+  loadChannel: (name: string, combine?: Combine) =>
+    step('select.loadSelection', { channel: name, operation: operationOf(combine) }),
   /** Load a channel of another open document (an AI mask) as the selection. */
   loadMask: (maskDocument: number, combine?: Combine) =>
     step('select.loadSelection', {
@@ -122,7 +152,38 @@ export const layer = {
     settings: Record<string, unknown>,
     opts: AdjustmentLayerOptions = {}
   ) => step(`layer.newAdjustmentLayer.${kind}`, { ...settings, ...opts }),
+  /** A solid color fill layer above the active one; the selection becomes its mask. */
+  newSolidFill: (color: string) => step('layer.newFillLayer.solidColor', { color }),
+  /** A gradient fill layer above the active one, by angle; the selection becomes its mask. */
+  newGradientFill: (g: GradientFill) => step('layer.newFillLayer.gradient', { ...g }),
+  /** A gradient fill layer between two points; the selection becomes its mask. */
+  newGradientFillAt: (g: GradientFillAt) => step('gradient.fill.create', { ...g }),
+  /** Recolor a solid color fill (or shape) layer in place. */
+  setSolidFill: (layer: number, color: string) =>
+    step('layer.fill.solidColor.set', { layer, color }),
 };
+
+export type GradientStyle = 'linear' | 'radial' | 'angle' | 'reflected' | 'diamond';
+
+/** Stops as [location 0..1, color]; transparency as [location 0..1, opacity 0..100]. */
+export interface GradientStops {
+  stops: Array<[number, string]>;
+  transparency?: Array<[number, number]>;
+  style?: GradientStyle;
+  reverse?: boolean;
+  dither?: boolean;
+}
+
+export interface GradientFill extends GradientStops {
+  angle?: number;
+  scale?: number;
+  offset?: [number, number];
+}
+
+export interface GradientFillAt extends GradientStops {
+  from: [number, number];
+  to: [number, number];
+}
 
 /** PhotoCraft's blend mode names, by the verbs' shared names. */
 export const BLEND_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
@@ -212,6 +273,10 @@ export const channels = {
   loadSelection: (name: string) => step('select.loadSelection', { channel: name }),
   remove: (name: string) => step('channel.delete', { channel: name }),
   targetComposite: () => step('channel.target.composite'),
+  duplicate: (name: string, newName: string) =>
+    step('channel.duplicate', { channel: name, name: newName }),
+  /** Threshold the targeted channel at 50%: a soft selection stored there becomes hard. */
+  threshold: () => step('image.adjustments.threshold', { level: 128 }),
   targetLayerMask: () => step('channel.target.layerMask'),
 };
 

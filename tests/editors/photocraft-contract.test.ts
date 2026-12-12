@@ -49,6 +49,24 @@ const LAYERS: FakeOptions['layers'] = [
 
 /** What an example needs beyond that document. */
 const SETUP: Record<string, FakeOptions> = {
+  ...Object.fromEntries(
+    [
+      'feather',
+      'expand',
+      'contract',
+      'border',
+      'smooth',
+      'harden',
+      'grow',
+      'similar',
+      'refine_edge',
+      'transform',
+    ].map((op) => [`modify_selection ${op}`, { hasSelection: true }])
+  ),
+  'saved_selection save': { hasSelection: true },
+  'saved_selection load': { savedSelections: ['Sky'] },
+  'saved_selection duplicate': { savedSelections: ['Sky'] },
+  'saved_selection delete': { savedSelections: ['Sky'] },
   'select invert': { hasSelection: true },
   'layer copy_selection': { hasSelection: true },
   'layer_mask create': {
@@ -82,7 +100,10 @@ async function call([verbName, op, args]: Call): Promise<void> {
 }
 
 /** Parameters a command takes that its documentation names in prose, not as "name": keys. */
-const PROSE_PARAMS: Record<string, string[]> = {};
+const PROSE_PARAMS: Record<string, string[]> = {
+  // "stops"?, "transparency"?, "scale"?, "offset"?, "dither"? (as gradient.fill.set)
+  'layer.newFillLayer.gradient': ['stops', 'transparency', 'scale', 'offset', 'dither'],
+};
 
 function problems(id: string, params: Record<string, unknown>): string[] {
   const declared = CATALOGUE.commands[id];
@@ -136,6 +157,56 @@ describe('PhotoCraft binding contract', () => {
     ],
     ['convert_mode', 'default', { color_mode: 'cmyk', bit_depth: 16 }],
     [
+      'fill',
+      'gradient_layer',
+      {
+        op: 'gradient_layer',
+        stops: [
+          { color: '#000000', at: 0 },
+          { color: '#ffffff', at: 100 },
+        ],
+        start: [0, 0],
+        end: [100, 80],
+        name: 'Ramp',
+        blend_mode: 'multiply',
+        opacity: 50,
+        group: 'Sky edits',
+      },
+    ],
+    [
+      'fill',
+      'gradient_layer',
+      {
+        op: 'gradient_layer',
+        stops: [
+          { color: '#000000', at: 0 },
+          { color: '#ffffff', at: 100 },
+        ],
+        opacity_stops: [
+          { at: 0, opacity: 100 },
+          { at: 100, opacity: 0 },
+        ],
+        scale_percent: 80,
+        offset_percent: [10, -5],
+        dither: true,
+      },
+    ],
+    [
+      'fill',
+      'gradient_layer',
+      {
+        op: 'gradient_layer',
+        stops: [
+          { color: '#000000', at: 0 },
+          { color: '#ffffff', at: 100 },
+        ],
+        center: [50, 40],
+        radius_px: 30,
+      },
+    ],
+    ['fill', 'color', { op: 'color', color: '#ff0000', layer: 'Logo' }],
+    ['modify_selection', 'expand', { op: 'expand', px: 4, save_as: 'Wide' }],
+    [
       'layer_mask',
       'set',
       { op: 'set', layer: 'Badge', kind: 'pixel', enabled: false, linked: false },
@@ -144,7 +215,11 @@ describe('PhotoCraft binding contract', () => {
   it.each(PLAIN)(
     '%s %s (plain call) sends only what PhotoCraft has',
     async (verbName, op, args) => {
-      const pc = fakePhotoCraft({ mode: 'headless', layers: LAYERS });
+      const pc = fakePhotoCraft({
+        mode: 'headless',
+        layers: LAYERS,
+        hasSelection: verbName === 'modify_selection',
+      });
       setPhotoCraft(pc.backend);
       await call([verbName, op, args]);
       expect(pc.sent.length + pc.log.filter((l) => l.tool === 'doc_save').length).toBeGreaterThan(

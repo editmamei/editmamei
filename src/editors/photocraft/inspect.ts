@@ -11,6 +11,8 @@ interface Inspected {
   selectionBounds?: number[] | null;
   history?: string[];
   layers?: RawInspectedLayer[];
+  /** The Channels panel: `alpha` holds the saved selections. */
+  channels?: { alpha?: Array<{ name: string; index: number }> };
 }
 
 interface RawInspectedLayer {

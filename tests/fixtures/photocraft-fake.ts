@@ -48,6 +48,8 @@ export interface FakeOptions {
   layers?: FakeLayerSeed[];
   /** false: the bottom layer is a normal layer, not a Background. */
   background?: boolean;
+  /** Saved selections (alpha channels) the document starts with. */
+  savedSelections?: string[];
 }
 
 export interface SentCommand {
@@ -120,6 +122,8 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     current: 0,
     revision: 1,
     nextSnapshot: 7,
+    /** The alpha channels, oldest first. */
+    alpha: [...(opts.savedSelections ?? [])] as string[],
   };
   if (state.layers.length > 1) state.activeLayer = state.layers[0].id;
   const ids = Object.keys(CATALOGUE.commands).filter((id) => !(opts.missing ?? []).includes(id));
@@ -303,6 +307,42 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         if (l) l.hasMask = !/delete|apply/.test(id);
         return null;
       }
+      case 'select.saveSelection':
+        if (params.channel === 'new') state.alpha.push(String(params.name));
+        return null;
+      case 'channel.new':
+        state.alpha.push(String(params.name));
+        return null;
+      case 'channel.duplicate':
+        if (!state.alpha.includes(String(params.channel))) throw new Error('no such channel');
+        state.alpha.push(String(params.name));
+        return null;
+      case 'channel.delete':
+        state.alpha = state.alpha.filter((n) => n !== params.channel);
+        return null;
+      case 'layer.newFillLayer.solidColor':
+      case 'layer.newFillLayer.gradient':
+      case 'gradient.fill.create': {
+        // A fill layer keeps the selection (unlike an adjustment layer): it only masks to it.
+        const l: FakeLayer = {
+          id: nextId++,
+          name: id.endsWith('solidColor') ? 'Color Fill 1' : 'Gradient Fill 1',
+          kind: 'Fill',
+          visible: true,
+          opacity: 1,
+          blend: 'Normal',
+          hasMask: state.hasSelection,
+        };
+        insertAbove(l);
+        return { layer: l.id };
+      }
+      case 'layer.fill.solidColor.set': {
+        const l = layerOf(targetOf(params));
+        if (l?.kind !== 'Fill' || l.name.startsWith('Gradient')) {
+          throw new Error('not a solid color fill layer');
+        }
+        return null;
+      }
       case 'layer.setAdjustment': {
         const l = layerOf(targetOf(params));
         if (l?.adjustment) {
@@ -384,6 +424,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
               layers: structuredClone(state.layers),
               activeLayer: state.activeLayer,
               selectedLayers: state.selectedLayers,
+              channels: { alpha: state.alpha.map((name, i) => ({ name, index: 3 + i })) },
             },
             images: [],
           };
