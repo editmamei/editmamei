@@ -1,34 +1,68 @@
 /**
- * The verbs of core/spec.ts in PhotoCraft, over its own MCP server (the spike's pc_* tools). Documents are
- * addressed by index. An adjustment is confined to the selection when this session made one in
- * that document. No layer, mask or history ops yet: PhotoCraft's server has no tools for them.
+ * The verbs of core/spec.ts in PhotoCraft. Each binding runs PhotoCraft directly through the typed
+ * functions in src/editors/photocraft (no tool in between): it turns the verb's fields into that
+ * function's arguments, and its data into the verb's result. Documents are addressed by index
+ * (`pc:<index>`). An adjustment is confined to the selection when this session made one in that
+ * document.
  */
 import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import type { ToolResult } from '../../../core/tool-registry.js';
+import { asVerbError, photoCraft } from '../../../editors/photocraft/connection.js';
+import { openPhoto } from '../../../editors/photocraft/open-photo.js';
+import { closePhoto } from '../../../editors/photocraft/close-photo.js';
+import { inspectDocument } from '../../../editors/photocraft/inspect.js';
+import { previewImage } from '../../../editors/photocraft/preview.js';
+import {
+  deselect,
+  selectAll,
+  selectClassical,
+  type Modifiers,
+} from '../../../editors/photocraft/select.js';
+import { addAdjustment } from '../../../editors/photocraft/add-adjustment.js';
+import { exportPhoto } from '../../../editors/photocraft/export-photo.js';
+import type { AdjustmentKind, Combine } from '../../../editors/photocraft/steps.js';
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
-import { curvePoints, hexToRgb, pick, refuseFields, sc, withFields } from '../../adapters/util.js';
+import { curvePoints, hexToRgb, refuseFields } from '../../adapters/util.js';
 import { pcHasSelection, setPcSelection } from '../../adapters/photocraft-state.js';
 
 const E = 'photocraft' as const;
 
 type Args = Record<string, unknown>;
 
-const bind = (tool: string, run: Binding['run']): Binding => ({ tool, run });
+/**
+ * A binding that runs PhotoCraft directly; its failures come back as the verb layer's refusals.
+ * The body checks the call's fields first and reaches for the connection (`photoCraft()`) only to
+ * run it, so a call PhotoCraft can't honour is refused the same way connected or not.
+ */
+const direct = (run: (a: Args, ctx: BindContext) => Promise<ToolResult>): Binding => ({
+  async run(a, ctx) {
+    try {
+      return await run(a, ctx);
+    } catch (e) {
+      throw asVerbError(e);
+    }
+  },
+});
+
+function result(
+  text: string,
+  structured: Record<string, unknown>,
+  image?: { data: string; mimeType: string }
+): ToolResult {
+  return {
+    content: [{ type: 'text', text }, ...(image ? [{ type: 'image' as const, ...image }] : [])],
+    structuredContent: structured,
+  };
+}
 
 function docIndex(ctx: BindContext): number {
   if (!ctx.doc) throw new VerbError('No PhotoCraft document.', 'no_document');
   return Number(ctx.doc.id);
 }
 
-const OPERATION: Record<string, string> = {
-  replace: 'new',
-  add: 'add',
-  subtract: 'subtract',
-  intersect: 'intersect',
-};
-
-const select = (mode: string): Binding =>
-  bind('pc_select', async (a, ctx) => {
+const select = (mode: 'all' | 'none' | 'subject' | 'sky'): Binding =>
+  direct(async (a, ctx) => {
     if (a.sample_all_layers !== undefined) {
       throw new VerbError(
         "PhotoCraft's subject and sky read the whole image: leave out sample_all_layers.",
@@ -43,17 +77,34 @@ const select = (mode: string): Binding =>
         { editor: E, fields: ['invert'] }
       );
     }
-    const document = docIndex(ctx);
-    const r = await ctx.invoke('pc_select', {
-      document,
-      method: mode,
-      ...(a.combine !== undefined ? { operation: OPERATION[String(a.combine)] } : {}),
-      // PhotoCraft feathers 1.5 px by default; the shared default is a hard edge.
-      ...(mode === 'subject' || mode === 'sky' ? { feather: Number(a.feather_px ?? 0) } : {}),
+    const index = docIndex(ctx);
+    const m: Modifiers = {
+      ...(a.combine !== undefined ? { combine: a.combine as Combine } : {}),
       ...(a.invert === true ? { invert: true } : {}),
-    });
-    if (!r.isError) setPcSelection(String(document), mode !== 'none');
-    return r;
+      // The shared default is a hard edge.
+      ...(mode === 'subject' || mode === 'sky' ? { featherPx: Number(a.feather_px ?? 0) } : {}),
+    };
+    const t = Date.now();
+    const s =
+      mode === 'none'
+        ? await deselect(photoCraft(), index)
+        : mode === 'all'
+          ? await selectAll(photoCraft(), index)
+          : await selectClassical(photoCraft(), index, mode, m);
+    setPcSelection(String(index), mode !== 'none');
+    if (mode === 'none') return result('Selection cleared.', { has_selection: false });
+    const pct = s.coverage !== undefined ? `, ${(s.coverage * 100).toFixed(1)}% of the image` : '';
+    return result(
+      `Selected (${mode}${pct}${m.invert ? ', inverted' : ''}) in ${Date.now() - t} ms. Bounds ${JSON.stringify(s.bounds)}.`,
+      {
+        method: mode,
+        has_selection: s.hasSelection,
+        selection_bounds: s.bounds,
+        ...(s.coverage !== undefined
+          ? { coverage: s.coverage, engine: 'photocraft (classical)' }
+          : {}),
+      }
+    );
   });
 
 /** Shared fields PhotoCraft has no control for, by type: refused rather than dropped. */
@@ -65,7 +116,7 @@ const NO_PC_FIELD: Record<string, string[]> = {
 };
 
 /** add_adjustment onto a PhotoCraft adjustment kind and its settings. */
-function adjustment(a: Args): { kind: string; settings: Args } {
+function adjustment(a: Args): { kind: AdjustmentKind; settings: Args } {
   const no = (NO_PC_FIELD[String(a.type)] ?? []).filter((k) => a[k] !== undefined);
   if (no.length) {
     throw new VerbError(
@@ -162,7 +213,7 @@ const ADJUSTMENTS = [
   'invert',
 ];
 
-const addAdjustment = bind('pc_add_adjustment_layer', (a, ctx) => {
+const addAdjustmentLayer = direct(async (a, ctx) => {
   const no = ['invert_mask', 'clip_to_below', 'group'].filter((k) => a[k] !== undefined);
   if (no.length) {
     throw new VerbError(
@@ -185,38 +236,77 @@ const addAdjustment = bind('pc_add_adjustment_layer', (a, ctx) => {
       { editor: E, fields: ['layer'] }
     );
   }
-  const document = docIndex(ctx);
+  const index = docIndex(ctx);
   const { kind, settings } = adjustment(a);
-  return ctx.invoke('pc_add_adjustment_layer', {
-    document,
+  const mask =
+    a.mask_from_selection !== false && pcHasSelection(String(index)) ? 'selection' : 'none';
+  const r = await addAdjustment(photoCraft(), index, {
     kind,
     settings,
-    ...pick(a, 'name'),
-    mask:
-      a.mask_from_selection !== false && pcHasSelection(String(document)) ? 'selection' : 'none',
+    mask,
+    ...(typeof a.name === 'string' ? { name: a.name } : {}),
   });
+  return result(
+    `Added ${r.name ?? kind} (layer ${r.layerId})${mask === 'selection' ? ', masked to the selection' : ''}.`,
+    {
+      layer_id: r.layerId,
+      name: r.name,
+      kind,
+      masked: r.masked,
+      applied_settings: r.applied,
+    }
+  );
 });
 
-const inspectDoc = bind('pc_inspect', (_a, ctx) =>
-  ctx.invoke('pc_inspect', { document: docIndex(ctx) })
-);
+const inspectDoc = direct(async (_a, ctx) => {
+  const d = await inspectDocument(photoCraft(), docIndex(ctx));
+  return result(
+    `${d.name}: ${d.width}x${d.height} ${d.mode} ${d.depth}-bit, ${d.layers.length} layer(s): ` +
+      d.layers
+        .map(
+          (l) => `${l.name} [${l.adjustment ?? l.kind}${l.mask && !l.adjustment ? ', mask' : ''}]`
+        )
+        .join(' / ') +
+      `. Selection: ${d.hasSelection ? `yes ${JSON.stringify(d.selectionBounds)}` : 'none'}.`,
+    {
+      name: d.name,
+      width: d.width,
+      height: d.height,
+      mode: d.mode,
+      depth: d.depth,
+      layers: d.layers,
+      has_selection: d.hasSelection,
+      selection_bounds: d.selectionBounds,
+      history: d.history,
+    }
+  );
+});
 
 export const photocraftCore: AdapterBindings = {
   open_photo: {
-    default: bind('pc_open_document', async (a, ctx) => {
+    default: direct(async (a, _ctx) => {
       refuseFields(E, 'open_photo', a, ['file_path']);
-      const r = await ctx.invoke('pc_open_document', { path: a.file_path });
-      const idx = sc(r).document;
-      return !r.isError && typeof idx === 'number' ? withFields(r, { document: `pc:${idx}` }) : r;
+      const d = await openPhoto(photoCraft(), String(a.file_path));
+      return result(
+        `Opened ${d.name} (${d.width}x${d.height}).` +
+          (d.warnings.length ? ` Warnings: ${d.warnings.join('; ')}` : ''),
+        {
+          document: `pc:${d.index}`,
+          name: d.name,
+          width: d.width,
+          height: d.height,
+          warnings: d.warnings,
+        }
+      );
     }),
   },
   close_photo: {
-    default: bind('pc_close_document', async (a, ctx) => {
+    default: direct(async (a, ctx) => {
       refuseFields(E, 'close_photo', a, []);
-      const document = docIndex(ctx);
-      const r = await ctx.invoke('pc_close_document', { document });
-      if (!r.isError) setPcSelection(String(document), false);
-      return r;
+      const index = docIndex(ctx);
+      const { name } = await closePhoto(photoCraft(), index);
+      setPcSelection(String(index), false);
+      return result(`Closed ${name}.`, { closed: index });
     }),
   },
   inspect: {
@@ -226,20 +316,27 @@ export const photocraftCore: AdapterBindings = {
     selection: inspectDoc,
   },
   preview: {
-    default: bind('pc_get_preview', (a, ctx) => {
+    default: direct(async (a, ctx) => {
       refuseFields(E, 'preview', a, ['max_px']);
-      return ctx.invoke('pc_get_preview', {
-        document: docIndex(ctx),
-        ...(a.max_px !== undefined
-          ? { max_side: Math.min(2048, Math.max(256, Number(a.max_px))) }
-          : {}),
-      });
+      const maxSide =
+        a.max_px !== undefined ? Math.min(2048, Math.max(256, Number(a.max_px))) : undefined;
+      const p = await previewImage(photoCraft(), docIndex(ctx), maxSide);
+      return result(
+        `${p.name}, flattened, ${p.width}x${p.height}.`,
+        { view: 'image', width: p.width, height: p.height },
+        { data: p.jpeg, mimeType: 'image/jpeg' }
+      );
     }),
   },
-  select: Object.fromEntries(['all', 'none', 'subject', 'sky'].map((m) => [m, select(m)])),
-  add_adjustment: Object.fromEntries(ADJUSTMENTS.map((t) => [t, addAdjustment])),
+  select: {
+    all: select('all'),
+    none: select('none'),
+    subject: select('subject'),
+    sky: select('sky'),
+  },
+  add_adjustment: Object.fromEntries(ADJUSTMENTS.map((t) => [t, addAdjustmentLayer])),
   export_photo: {
-    default: bind('pc_export', (a, ctx) => {
+    default: direct(async (a, ctx) => {
       refuseFields(E, 'export_photo', a, ['file_path', 'quality', 'overwrite']);
       const path = String(a.file_path);
       // PhotoCraft replaces a file without asking: check here, as the other editors do.
@@ -249,7 +346,12 @@ export const photocraftCore: AdapterBindings = {
           'bad_input'
         );
       }
-      return ctx.invoke('pc_export', { document: docIndex(ctx), path, ...pick(a, 'quality') });
+      const quality = typeof a.quality === 'number' ? a.quality : undefined;
+      const r = await exportPhoto(photoCraft(), docIndex(ctx), path, quality);
+      return result(
+        `Saved ${r.name} to ${r.path}.` + (r.warnings.length ? ` (${r.warnings.join('; ')})` : ''),
+        { path: r.path, warnings: r.warnings }
+      );
     }),
   },
 };

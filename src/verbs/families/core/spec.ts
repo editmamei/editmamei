@@ -70,14 +70,7 @@ export const status = defineVerb({
   scope: 'none',
   readOnly: true,
   activity: 'read',
-  replaces: [
-    'ps_ping',
-    'ps_list_capabilities',
-    'gimp_ping',
-    'pc_ping',
-    'ps_overview',
-    'gimp_overview',
-  ],
+  replaces: ['ps_ping', 'ps_list_capabilities', 'gimp_ping', 'ps_overview', 'gimp_overview'],
 });
 
 export const toolGuide = defineVerb({
@@ -160,7 +153,7 @@ export const openPhoto = defineVerb({
   },
   scope: 'opens',
   activity: 'mutate',
-  replaces: ['ps_open_document', 'gimp_open_document', 'pc_open_document'],
+  replaces: ['ps_open_document', 'gimp_open_document'],
 });
 
 export const closePhoto = defineVerb({
@@ -196,7 +189,7 @@ export const closePhoto = defineVerb({
   scope: 'document',
   destructive: true,
   activity: 'mutate',
-  replaces: ['ps_close_document', 'gimp_close_document', 'pc_close_document'],
+  replaces: ['ps_close_document', 'gimp_close_document'],
 });
 
 export const inspect = defineVerb({
@@ -296,7 +289,7 @@ export const inspect = defineVerb({
   scope: 'document',
   readOnly: true,
   activity: 'read',
-  replaces: ['ps_inspect', 'ps_document', 'gimp_inspect', 'pc_inspect'],
+  replaces: ['ps_inspect', 'ps_document', 'gimp_inspect'],
 });
 
 const num = (description: string, extra: Record<string, unknown> = {}) => ({
@@ -415,7 +408,7 @@ export const preview = defineVerb({
   scope: 'document',
   readOnly: true,
   activity: 'read',
-  replaces: ['ps_get_preview', 'gimp_get_preview', 'pc_get_preview'],
+  replaces: ['ps_get_preview', 'gimp_get_preview'],
 });
 
 const SHAPE = ['combine', 'feather_px', 'invert'] as const;
@@ -665,7 +658,6 @@ export const select = defineVerb({
     'ps_select_subject',
     'ps_select_sky',
     'gimp_select',
-    'pc_select',
     'ps_select_object',
     'ps_select_subject_instance',
     'ps_select_by_reference',
@@ -1234,7 +1226,7 @@ export const addAdjustment = defineVerb({
   },
   scope: 'document',
   activity: 'mutate',
-  replaces: ['ps_add_adjustment_layer', 'gimp_add_adjustment', 'pc_add_adjustment_layer'],
+  replaces: ['ps_add_adjustment_layer', 'gimp_add_adjustment'],
   prepare: prepareAdjustment,
 });
 
@@ -1707,7 +1699,7 @@ export const exportPhoto = defineVerb({
   },
   scope: 'document',
   activity: 'kept_work',
-  replaces: ['ps_export', 'ps_save_psd', 'gimp_export', 'gimp_save_xcf', 'pc_export'],
+  replaces: ['ps_export', 'ps_save_psd', 'gimp_export', 'gimp_save_xcf'],
 });
 
 export const history = defineVerb({

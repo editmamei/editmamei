@@ -12,6 +12,7 @@
 import { EDITION } from '../edition.js';
 import type { ToolDefinition, ToolResult, ToolSpec } from '../core/tool-registry.js';
 import { isToolAllowedInEdition } from '../core/tool-tiers.js';
+import { isOpAllowedInEdition } from '../core/op-tiers.js';
 import { KERNEL_ABI, type EditmameiModule, type HostApi } from '../kernel/host-api.js';
 import { photoshopAdapter } from './adapters/photoshop.js';
 import { gimpAdapter } from './adapters/gimp.js';
@@ -51,6 +52,7 @@ import {
   type EditorAdapter,
   type EditorId,
   type VerbSpec,
+  isDirect,
 } from './types.js';
 
 export type SurfaceMode = 'tools' | 'both' | 'verbs';
@@ -172,7 +174,7 @@ export function verbBudgetMs(
     for (const b of Object.values(a.bindings[verb] ?? {})) {
       if (!b) continue;
       consider(b.budgetMs);
-      for (const t of [b.tool, ...(b.needs ?? []), ...(b.alsoTools ?? [])]) {
+      for (const t of [b.tool ?? '', ...(b.needs ?? []), ...(b.alsoTools ?? [])]) {
         if (Object.hasOwn(TOOL_TIMEOUT_BUDGETS_MS, t)) consider(TOOL_TIMEOUT_BUDGETS_MS[t]);
       }
     }
@@ -187,6 +189,13 @@ function cloneAdapters(adapters: readonly EditorAdapter[]): EditorAdapter[] {
     ...a,
     bindings: Object.fromEntries(Object.entries(a.bindings).map(([v, ops]) => [v, { ...ops }])),
   }));
+}
+
+/** Whether this edition may run a binding: a direct one by its op tier, others by their tool's. */
+function allowed(editor: EditorId, verb: string, op: string, b: Binding): boolean {
+  if (b.provided === true) return true;
+  if (isDirect(b)) return isOpAllowedInEdition(verb, op, editor, EDITION);
+  return isToolAllowedInEdition(b.tool!, EDITION);
 }
 
 export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
@@ -217,10 +226,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   const opOffered = (verb: string, op: string) =>
     adapters.some((a) => {
       const b = a.bindings[verb]?.[op];
-      return (
-        b !== undefined &&
-        (b.provided === true || isToolAllowedInEdition(b.tool, EDITION) || has(b.tool))
-      );
+      return b !== undefined && (allowed(a.editor, verb, op, b) || has(b.tool ?? ''));
     }) || hostOps.get(verb)?.[op] !== undefined;
 
   /** A verb whose every op is one no editor here may run, and none is tiered pro. */
@@ -357,9 +363,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       adapters
         .filter((a) => {
           const b = a.bindings[verb]?.[op];
-          return (
-            b !== undefined && (b.provided === true || isToolAllowedInEdition(b.tool, EDITION))
-          );
+          return b !== undefined && allowed(a.editor, verb, op, b);
         })
         .map((a) => a.editor);
     const refuse = (message: string, code = 'bad_input') =>
@@ -457,7 +461,14 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       );
     await Promise.all(
       loaded.map(async (editor) => {
-        const ping = await ask(engine!.router.adapter(editor)!.presenceTool);
+        const adapter = engine!.router.adapter(editor)!;
+        const ping = adapter.ping
+          ? await withTimeout(adapter.ping(), LIST_TIMEOUT_MS, 'did not answer in time').catch(
+              () => undefined
+            )
+          : adapter.presenceTool
+            ? await ask(adapter.presenceTool)
+            : undefined;
         const detail = editorDetail(editor, ping && !ping.isError ? ping : undefined);
         if (editor === 'photoshop' && ctx.has('ps_list_capabilities')) {
           const caps = await ask('ps_list_capabilities');

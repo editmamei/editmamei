@@ -1,0 +1,46 @@
+/**
+ * The PhotoCraft connection the direct bindings use. The PhotoCraft module sets it when
+ * EDITMAMEI_PHOTOCRAFT switches PhotoCraft on; the editor counts as present only while it is set
+ * and this edition allows the editor (EDITOR_TIERS).
+ */
+import { EDITION } from '../../edition.js';
+import { isEditorAllowedInEdition } from '../../core/op-tiers.js';
+import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import { VerbError, type VerbErrorCode } from '../../verbs/types.js';
+
+let current: PhotoCraftBackend | undefined;
+
+export function setPhotoCraft(backend: PhotoCraftBackend | undefined): void {
+  current = backend;
+}
+
+/** Whether PhotoCraft is switched on and this edition may use it. */
+export function photoCraftPresent(): boolean {
+  return current !== undefined && isEditorAllowedInEdition('photocraft', EDITION);
+}
+
+export function photoCraft(): PhotoCraftBackend {
+  if (!current || !photoCraftPresent()) {
+    throw new VerbError("PhotoCraft isn't available in this session.", 'editor_unavailable', {
+      editor: 'photocraft',
+    });
+  }
+  return current;
+}
+
+const CODES: Record<PhotoCraftError['code'], VerbErrorCode> = {
+  not_configured: 'editor_unavailable',
+  not_connected: 'editor_unavailable',
+  contract: 'not_on_this_host',
+  dialog_open: 'edit_failed',
+  command_failed: 'edit_failed',
+  bad_input: 'bad_input',
+};
+
+/** A PhotoCraft failure as the verb layer's refusal; anything else unchanged. */
+export function asVerbError(e: unknown): unknown {
+  if (e instanceof PhotoCraftError) {
+    return new VerbError(e.message, CODES[e.code], { editor: 'photocraft' });
+  }
+  return e;
+}

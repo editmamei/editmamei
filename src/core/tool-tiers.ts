@@ -45,6 +45,7 @@
  */
 
 import { ALL_VERB_NAMES } from '../verbs/catalog.js';
+import { tierAllows } from './op-tiers.js';
 
 export type Tier = 'community' | 'pro' | 'none' | 'dev';
 
@@ -384,18 +385,10 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_retouch: 'dev',
   // Registered by a downloaded module, not by src/modules/gimp. A folder batch.
   gimp_batch: 'pro',
-  // pc_* — PhotoCraft through its own MCP server (src/modules/photocraft), opt-in by
-  // EDITMAMEI_PHOTOCRAFT. All 'dev'.
-  pc_ping: 'dev',
-  pc_open_document: 'dev',
-  pc_inspect: 'dev',
-  pc_select: 'dev',
-  pc_add_adjustment_layer: 'dev',
-  pc_get_preview: 'dev',
+  // PhotoCraft's raw escape hatches (src/tools/photocraft-tools.ts), opt-in by EDITMAMEI_PHOTOCRAFT.
+  // Its verbs run directly: their tiers are EDITOR_TIERS and OP_TIERS in op-tiers.ts.
   pc_run_steps: 'dev',
   pc_list_commands: 'dev',
-  pc_export: 'dev',
-  pc_close_document: 'dev',
 
   // Registered by a downloaded module. The first three need no editor to run.
   make_graphic: 'pro',
@@ -461,10 +454,5 @@ export function toolsInTier(tier: Tier): string[] {
  * clearer error message.
  */
 export function isToolAllowedInEdition(toolName: string, edition: Tier): boolean {
-  const tier = TOOL_TIERS[toolName];
-  if (tier === 'none') return false;
-  if (tier === 'dev') return edition === 'dev';
-  if (edition === 'community') return tier !== 'pro';
-  // edition is 'pro' or 'dev' → community + pro tools both pass.
-  return true;
+  return tierAllows(TOOL_TIERS[toolName], edition);
 }

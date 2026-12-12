@@ -11,6 +11,8 @@ import { convertCall } from '@editmamei/verbs/convert.ts';
 import { PS_ADJUSTMENT_CODECS } from '@editmamei/verbs/families/core/ps-adjustments.ts';
 import { VerbError, type DocRef, type EditorAdapter } from '@editmamei/verbs/types.ts';
 import { recorder } from './helpers.ts';
+import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
+import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 
 const ps = { editor: 'photoshop' as const, id: '7' };
 const gimp = { editor: 'gimp' as const, id: '3' };
@@ -91,9 +93,18 @@ describe('select invert', () => {
     });
     await g.go();
     expect(sent(g.r, 'gimp_select').at(-1)).toMatchObject({ mode: 'rectangle', invert: true });
-    const p = run(photocraftAdapter, 'select', 'subject', pc, { mode: 'subject', invert: true });
-    await p.go();
-    expect(sent(p.r, 'pc_select')).toMatchObject([{ method: 'subject', invert: true }]);
+    const fake = fakePhotoCraft();
+    setPhotoCraft(fake.backend);
+    try {
+      const p = run(photocraftAdapter, 'select', 'subject', pc, { mode: 'subject', invert: true });
+      await p.go();
+      expect(fake.commands().filter((id) => id.startsWith('select.'))).toEqual([
+        'select.subject',
+        'select.inverse',
+      ]);
+    } finally {
+      setPhotoCraft(undefined);
+    }
     const x = run(photoshopAdapter, 'select', 'ellipse', ps, {
       mode: 'ellipse',
       region: { x: 0, y: 0, width: 10, height: 10 },

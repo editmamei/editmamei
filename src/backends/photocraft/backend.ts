@@ -17,6 +17,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { Logger } from '../../utils/logger.js';
+import { ADJUSTMENT_KINDS, history, type Step } from '../../editors/photocraft/steps.js';
 
 const logger = new Logger('PhotoCraft');
 
@@ -55,29 +56,9 @@ export interface PhotoCraftConfig {
 }
 
 /**
- * The PhotoCraft command ids the verbs depend on, pinned. `connect()` reads `command_list` and
- * records which of these are missing; a verb that needs a missing id refuses.
+ * The PhotoCraft command ids the engine depends on, pinned. `connect()` reads `command_list` and
+ * records which of these are missing; `run` refuses a step whose id this PhotoCraft lacks.
  */
-export const ADJUSTMENT_KINDS = [
-  'brightnessContrast',
-  'levels',
-  'curves',
-  'exposure',
-  'vibrance',
-  'hueSaturation',
-  'colorBalance',
-  'blackWhite',
-  'photoFilter',
-  'channelMixer',
-  'gradientMap',
-  'selectiveColor',
-  'colorLookup',
-  'invert',
-  'posterize',
-  'threshold',
-] as const;
-export type AdjustmentKind = (typeof ADJUSTMENT_KINDS)[number];
-
 export const PINNED_COMMANDS = [
   'history.newSnapshot',
   'history.selectSnapshot',
@@ -116,11 +97,19 @@ export function photoCraftConfigFromEnv(
   };
 }
 
-function defaultCliPath(env: typeof process.env): string {
+/** Where PhotoCraft's installers put the CLI: per-user, then per-machine; else on PATH. */
+export function defaultCliPath(env: typeof process.env): string {
   const exe = process.platform === 'win32' ? 'photocraft-cli.exe' : 'photocraft-cli';
-  if (process.platform === 'win32' && env.LOCALAPPDATA) {
-    const msi = join(env.LOCALAPPDATA, 'Programs', 'ArtCraft', 'PhotoCraft', exe);
-    if (existsSync(msi)) return msi;
+  if (process.platform === 'win32') {
+    const roots = [
+      env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs'),
+      env.ProgramFiles ?? env.PROGRAMFILES,
+    ];
+    for (const root of roots) {
+      if (!root) continue;
+      const msi = join(root, 'ArtCraft', 'PhotoCraft', exe);
+      if (existsSync(msi)) return msi;
+    }
   }
   return exe; // on PATH (Linux packages install /usr/bin/photocraft-cli)
 }
@@ -250,6 +239,58 @@ export class PhotoCraftBackend {
     return p;
   }
 
+  /**
+   * Run steps on the active document as one unit, and return each step's result. With more than
+   * one step, a history snapshot comes first and any failure puts the document back to it
+   * (PhotoCraft's own batch has no rollback); the snapshot is deleted once the steps succeed.
+   */
+  async run(label: string, steps: readonly Step[]): Promise<unknown[]> {
+    if (!steps.length) return [];
+    await this.connect();
+    this.requireCommands(steps.map((s) => s.id));
+    if (steps.length === 1) return [await this.command(steps[0].id, steps[0].params)];
+    this.requireCommands(['history.newSnapshot', 'history.selectSnapshot']);
+    const before = history.newSnapshot(`Before ${label}`);
+    const snap = await this.command<{ snapshot: number }>(before.id, before.params);
+    type BatchOutcome = {
+      completed?: number;
+      failed?: number;
+      results?: Array<{ ok: boolean; error?: string; result?: unknown }>;
+    };
+    let outcome: BatchOutcome = {};
+    let failure: string | null = null;
+    try {
+      outcome = (await this.call<BatchOutcome>('command_batch', { steps })).data ?? {};
+      const bad = outcome.results?.findIndex((r) => !r.ok) ?? -1;
+      if ((outcome.failed ?? 0) > 0 || bad >= 0) {
+        const i = bad >= 0 ? bad : (outcome.completed ?? 0);
+        failure = `step ${i + 1} (${steps[i]?.id}) failed: ${outcome.results?.[i]?.error ?? 'unknown error'}`;
+      }
+    } catch (e) {
+      failure = e instanceof Error ? e.message : String(e);
+    }
+    if (failure) {
+      const back = history.selectSnapshot(snap.snapshot);
+      await this.command(back.id, back.params);
+      throw new PhotoCraftError(
+        `${failure}. Rolled back: the document is as it was before "${label}".`,
+        'command_failed'
+      );
+    }
+    const drop = history.deleteSnapshot(snap.snapshot);
+    if (this.hasCommand(drop.id)) await this.command(drop.id, drop.params).catch(() => undefined);
+    return (outcome.results ?? []).map((r) => r.result);
+  }
+
+  /**
+   * Make the document (index, name, or the active one when left out) active before changing it, refusing while a dialog is open in the
+   * person's window.
+   */
+  async editing(document?: unknown): Promise<PhotoCraftDocument> {
+    await this.ensureNoDialog();
+    return this.target(document);
+  }
+
   /** Run one engine command by id. */
   async command<T = unknown>(id: string, params: Record<string, unknown> = {}): Promise<T> {
     return (await this.call<T>('command_run', { id, params })).data;
@@ -304,7 +345,7 @@ export class PhotoCraftBackend {
     const s = await this.session();
     if (!s.documents.length) {
       throw new PhotoCraftError(
-        'No document is open in PhotoCraft. Open one with pc_open_document.',
+        'No document is open in PhotoCraft. Open one with open_photo.',
         'bad_input'
       );
     }

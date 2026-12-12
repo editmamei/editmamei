@@ -12,7 +12,13 @@ import { gimpAdapter } from '@editmamei/verbs/adapters/gimp.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import { BLEND } from '@editmamei/verbs/adapters/photoshop-lib.ts';
 import { GIMP_BLEND } from '@editmamei/verbs/families/core/gimp.ts';
-import { DISCRIMINATOR, OLD_VALUES, discriminatorOf } from '@editmamei/verbs/old-values.ts';
+import {
+  DISCRIMINATOR,
+  OLD_FIELDS,
+  OLD_VALUES,
+  discriminatorOf,
+} from '@editmamei/verbs/old-values.ts';
+import { TOOL_TIERS } from '@editmamei/core/tool-tiers.ts';
 import { familyOverlaps } from '@editmamei/verbs/families/index.ts';
 import { oldCall } from '@editmamei/verbs/legacy.ts';
 import type { EditorAdapter } from '@editmamei/verbs/types.ts';
@@ -123,13 +129,14 @@ describe('old values', () => {
 });
 
 describe('an old call on the verbs surface', () => {
-  it('runs when its verb is still to come, and says why', () => {
-    expect(
-      oldCall('pc_add_adjustment_layer', { kind: 'posterize' }, propsOf('pc_add_adjustment_layer'))
-    ).toMatchObject({
-      run: true,
-      note: expect.stringMatching(/waits for a live check/),
-    });
+  it('only says "still runs" for a tool the engine still has', () => {
+    const later = [...Object.entries(OLD_VALUES), ...Object.entries(OLD_FIELDS)].filter(
+      ([, home]) => 'later' in home
+    );
+    for (const [key] of later) {
+      const tool = key.split('.')[0];
+      expect(TOOL_TIERS[tool], key).toBeDefined();
+    }
   });
 
   it('is refused with the same call in verb form when it converts exactly', () => {

@@ -17,6 +17,8 @@ import {
   type EditorAdapter,
 } from '@editmamei/verbs/types.ts';
 import { recorder } from './helpers.ts';
+import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
+import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 
 const ps = { editor: 'photoshop' as const, id: '7' };
 const gimp = { editor: 'gimp' as const, id: '3' };
@@ -130,13 +132,20 @@ describe('add_adjustment placement and mask flags', () => {
       });
       expect(await refused(y.go), JSON.stringify(f)).toBe('unsupported_field');
     }
-    const p = run(photocraftAdapter, 'add_adjustment', 'vibrance', pc, {
-      type: 'vibrance',
-      vibrance: 20,
-      mask_from_selection: false,
-    });
-    await p.go();
-    expect(sent(p.r, 'pc_add_adjustment_layer')[0]).toMatchObject({ mask: 'none' });
+    // A live selection, and mask_from_selection false: the layer covers the image.
+    const fake = fakePhotoCraft({ hasSelection: true });
+    setPhotoCraft(fake.backend);
+    try {
+      const p = run(photocraftAdapter, 'add_adjustment', 'vibrance', pc, {
+        type: 'vibrance',
+        vibrance: 20,
+        mask_from_selection: false,
+      });
+      await p.go();
+      expect(fake.commands()).toContain('select.deselect');
+    } finally {
+      setPhotoCraft(undefined);
+    }
   });
 
   it('a re-tune takes none of them, and invert_mask needs the selection mask', () => {

@@ -5,7 +5,8 @@
  * verb field renamed on one side would silently stop reaching the editor.
  *
  * The specs are the real ones: the server registers Photoshop's and GIMP's tools exactly as it
- * does at runtime, and PhotoCraft's come from its tool factory.
+ * does at runtime. A direct binding (PhotoCraft's) runs no tool: its contract is checked against
+ * the editor's own command catalogue instead, in tests/editors/photocraft-contract.test.ts.
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
@@ -22,6 +23,7 @@ import { checkVerbArgs } from '@editmamei/verbs/check-args.ts';
 import { listsOpFields } from '@editmamei/verbs/define.ts';
 import {
   VerbError,
+  isDirect,
   type BindContext,
   type EditorAdapter,
   type VerbSpec,
@@ -111,12 +113,10 @@ const EXPECTED_THROWS = new Set([
   'develop open_raw photoshop',
   // The new channel's name, from Photoshop's reply, is needed to rename it.
   'apply_image calculations photoshop',
-  'close_photo default photocraft',
   // A histogram's counts: the stats are worked out from them.
   'compare before_after gimp',
   'compare regions gimp',
   'compare regions photoshop',
-  'export_photo default photocraft',
   'get_histogram default gimp',
   'get_histogram default photoshop',
   'history redo photoshop',
@@ -135,7 +135,6 @@ const EXPECTED_THROWS = new Set([
   'place_image default gimp',
   // A select example before it leaves a selection current; gimp_match_layer can't confine to one.
   'match_layer default gimp',
-  'preview default photocraft',
   // GIMP's retouch can't be confined to a selection, so it refuses while one exists, and the
   // select examples above leave one on this document. retouch-family.test.ts checks the fields.
   'retouch clone gimp',
@@ -185,8 +184,10 @@ describe('binding contract', () => {
   for (const v of CORE_VERBS) {
     if (NOT_YET_IN_NEW_FORM.has(v.name)) continue;
     for (const o of v.ops) {
-      for (const a of ADAPTERS)
-        if (a.bindings[v.name]?.[o.name]) cases.push([v.name, o.name, a.editor]);
+      for (const a of ADAPTERS) {
+        const b = a.bindings[v.name]?.[o.name];
+        if (b && !isDirect(b)) cases.push([v.name, o.name, a.editor]);
+      }
     }
   }
 

@@ -11,7 +11,9 @@
  * Quality ranks from the conformance kit replace the fixed order in step 5 later (Phase 5).
  */
 import { readDefaultEditor } from '../core/settings.js';
+import { EDITION } from '../edition.js';
 import { TOOL_TIERS } from '../core/tool-tiers.js';
+import { isOpAllowedInEdition } from '../core/op-tiers.js';
 import {
   EDITORS,
   EDITOR_LABEL,
@@ -21,6 +23,7 @@ import {
   type EditorAdapter,
   type EditorId,
   type VerbSpec,
+  isDirect,
   scopeOf,
 } from './types.js';
 
@@ -72,7 +75,9 @@ export class Router {
   loaded(): EditorId[] {
     return QUALITY_ORDER.filter((e) => {
       const a = this.adapter(e);
-      return a !== undefined && this.has(a.presenceTool);
+      if (!a) return false;
+      if (a.present) return a.present();
+      return a.presenceTool !== undefined && this.has(a.presenceTool);
     });
   }
 
@@ -84,14 +89,21 @@ export class Router {
   available(editor: EditorId, verb: string, op: string): Binding | undefined {
     const b = this.adapter(editor)?.bindings[verb]?.[op];
     if (!b) return undefined;
-    if (!b.provided && !this.has(b.tool)) return undefined;
+    // A direct binding runs no tool: its own tier row (failing closed to dev) decides.
+    if (isDirect(b)) return isOpAllowedInEdition(verb, op, editor, EDITION) ? b : undefined;
+    if (!b.provided && !this.has(b.tool!)) return undefined;
     if (b.needs && !b.needs.every((t) => this.has(t))) return undefined;
     return b;
   }
 
   /** Why (verb, op) can't run in `editor`, as a refusal. */
   refusal(editor: EditorId, verb: VerbSpec, op: string): VerbError {
-    const b = this.adapter(editor)?.bindings[verb.name]?.[op];
+    const declared = this.adapter(editor)?.bindings[verb.name]?.[op];
+    // A direct op this edition may not run reads as one the editor can't do yet.
+    const b =
+      declared && isDirect(declared) && !this.available(editor, verb.name, op)
+        ? undefined
+        : declared;
     const label = EDITOR_LABEL[editor];
     const what = verb.opField ? `${verb.name} ${verb.opField}=${op}` : verb.name;
     if (!this.loaded().includes(editor)) {
@@ -116,7 +128,9 @@ export class Router {
         { editor, can_run_in: elsewhere }
       );
     }
-    const missing = [...(b.provided ? [] : [b.tool]), ...(b.needs ?? [])].find((t) => !this.has(t));
+    const missing = [...(b.provided || isDirect(b) ? [] : [b.tool!]), ...(b.needs ?? [])].find(
+      (t) => !this.has(t)
+    );
     if (missing && TOOL_TIERS[missing] === 'pro') {
       return new VerbError(`${what} in ${label} needs Editmamei Pro.`, 'needs_pro', { editor });
     }
