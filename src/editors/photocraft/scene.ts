@@ -18,7 +18,7 @@ import {
   pickThresholdLevel,
   toLumaHistogram,
 } from '../../perception/facets.js';
-import { rowBrightnessProfile } from '../../perception/scene-model.js';
+import { rowBrightnessProfile } from '../../perception/row-brightness.js';
 import {
   annotationThickness,
   ANNOTATION_RGB,
