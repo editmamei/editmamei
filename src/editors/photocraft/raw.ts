@@ -81,7 +81,7 @@ export interface RawCommand {
 const MAX_FOUND = 80;
 
 /**
- * PhotoCraft's commands matching `query` (id, label or keywords: "blur", "vignette"), or, when
+ * PhotoCraft's commands matching `query` (id, label or keywords: "blur", "sharpen"), or, when
  * `query` is one exact command id, that command with its parameters. Denied commands never show.
  */
 export async function findRawCommands(
