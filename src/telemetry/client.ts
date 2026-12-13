@@ -74,6 +74,7 @@ import {
   type OutboxOptions,
   type PersistedSessionState,
 } from './outbox.js';
+import { RunRecord, setCurrentRun } from './run-record.js';
 
 /** Matches the server's MAX_EVENTS_PER_BATCH. */
 const MAX_BATCH_SIZE = 100;
@@ -109,6 +110,10 @@ export interface RecordedCall {
   nested?: boolean;
   /** The editor a verb call was routed to — see UsageEvent.editor. */
   editor?: TelemetryEditor;
+  /** The verb a nested call ran under — see UsageEvent.via. */
+  via?: string;
+  /** The fields a refused call named — see UsageEvent.fields. */
+  fields?: string;
 }
 
 export interface RecordedDiagnostic {
@@ -316,11 +321,16 @@ export class TelemetryClient {
       // unparseable reading is omitted rather than risking a 400 on the whole batch.
       const hostNodeMajor = boundMajor(nodeMajor(), 999);
       const hostOsMajor = boundMajor(osMajor(process.platform, release()), 999);
+      // This run's record, and how the previous finished run ended (run-record.ts).
+      const run = new RunRecord({ ...this.outboxOpts, now: () => this.now().getTime() });
+      const previous = run.begin();
+      setCurrentRun(run);
       this.enqueue(
         buildSessionStart(this.dims, this.now(), {
           ...(hostNodeMajor !== null ? { node_major: hostNodeMajor } : {}),
           arch: archToken(),
           ...(hostOsMajor !== null ? { os_major: hostOsMajor } : {}),
+          ...(previous ? { previous } : {}),
         })
       );
       // Pro module boot outcome, alongside the ping — emitted only for installs with a
@@ -329,6 +339,9 @@ export class TelemetryClient {
       const moduleStatus = this.moduleStatus();
       if (moduleStatus) this.enqueue(buildModuleStatus(this.dims, moduleStatus, this.now()));
       void this.flush();
+    } else {
+      // Usage statistics off: keep no run records, and drop any left from before.
+      new RunRecord(this.outboxOpts).forget();
     }
   }
 

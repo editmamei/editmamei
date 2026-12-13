@@ -12,6 +12,7 @@
  */
 
 import { mapClientName, parseMajor, boundMajor, type TelemetryEditor } from './activity.js';
+import type { RunExit, RunUptime } from './run-record.js';
 
 /** Schema version — must match the server's `v` field. */
 export const TELEMETRY_SCHEMA_VERSION = 2;
@@ -81,6 +82,14 @@ export interface UsageEvent {
    *  editor, so without it a Photoshop call and a GIMP call look the same. Omitted for every
    *  other tool and for a verb refused before it was routed. */
   editor?: TelemetryEditor;
+  /** For a call another tool made (an engine 2.0 verb's inner call), the verb it ran under, or
+   *  `other` when the outer tool is not a verb. Lets the server count each client call once while
+   *  keeping the inner call's detail. Omitted for a call the client made itself. */
+  via?: string;
+  /** For a call refused over its fields (`unsupported_field`, `bad_input`), the fields it named:
+   *  comma-separated, at most MAX_REFUSED_FIELDS (activity.ts), each a field some tool's schema
+   *  declares or `other`. Never a value. */
+  fields?: string;
 }
 
 export interface SessionSummaryEvent {
@@ -190,6 +199,10 @@ export interface SessionStartEvent {
   /** Host OS major version (activity.ts's osMajor()), bounded to 0..999; omitted when
    *  unparseable or out of range. */
   os_major?: number;
+  /** How the previous finished run of the engine on this machine ended (run-record.ts). Sent
+   *  together with prev_uptime, or neither. */
+  prev_exit?: RunExit;
+  prev_uptime?: RunUptime;
 }
 
 /**
@@ -379,6 +392,8 @@ export function buildUsageEvent(
     result_bytes?: number;
     items?: number;
     editor?: TelemetryEditor;
+    via?: string;
+    fields?: string;
   },
   now: Date
 ): UsageEvent {
@@ -400,6 +415,8 @@ export function buildUsageEvent(
       : {}),
     ...(call.items !== undefined ? { items: call.items } : {}),
     ...(call.editor !== undefined ? { editor: call.editor } : {}),
+    ...(call.via !== undefined ? { via: call.via } : {}),
+    ...(call.fields !== undefined ? { fields: call.fields } : {}),
   };
 }
 
@@ -474,7 +491,12 @@ export function buildSessionSummary(
 export function buildSessionStart(
   dims: TelemetryDimensions,
   now: Date,
-  facts: { node_major?: number; arch?: 'x64' | 'arm64' | 'other'; os_major?: number } = {}
+  facts: {
+    node_major?: number;
+    arch?: 'x64' | 'arm64' | 'other';
+    os_major?: number;
+    previous?: { prev_exit: RunExit; prev_uptime: RunUptime };
+  } = {}
 ): SessionStartEvent {
   return {
     v: TELEMETRY_SCHEMA_VERSION,
@@ -489,6 +511,9 @@ export function buildSessionStart(
     ...(facts.node_major !== undefined ? { node_major: facts.node_major } : {}),
     ...(facts.arch !== undefined ? { arch: facts.arch } : {}),
     ...(facts.os_major !== undefined ? { os_major: facts.os_major } : {}),
+    ...(facts.previous
+      ? { prev_exit: facts.previous.prev_exit, prev_uptime: facts.previous.prev_uptime }
+      : {}),
   };
 }
 

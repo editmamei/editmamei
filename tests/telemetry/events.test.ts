@@ -84,6 +84,33 @@ describe('buildSessionStart', () => {
     expect(e.arch).toBe('x64');
     expect(e.os_major).toBe(11);
   });
+
+  it('carries how the previous run ended only when there is one', () => {
+    expect('prev_exit' in buildSessionStart(dims('2026'), NOW)).toBe(false);
+    const e = buildSessionStart(dims('2026'), NOW, {
+      previous: { prev_exit: 'unknown', prev_uptime: 'lt_10s' },
+    });
+    expect(e.prev_exit).toBe('unknown');
+    expect(e.prev_uptime).toBe('lt_10s');
+    expect(isContentSafe(e)).toBe(true);
+  });
+});
+
+describe('buildUsageEvent: via and fields', () => {
+  it('passes them through when given and omits them otherwise', () => {
+    const base = { tool: 'ps_select_layer', success: false, duration_ms: 3, error_class: 'x' };
+    const plain = buildUsageEvent(dims('2026'), base, NOW);
+    expect('via' in plain).toBe(false);
+    expect('fields' in plain).toBe(false);
+    const e = buildUsageEvent(
+      dims('2026'),
+      { ...base, via: 'layer', fields: 'radius_px,other' },
+      NOW
+    );
+    expect(e.via).toBe('layer');
+    expect(e.fields).toBe('radius_px,other');
+    expect(isContentSafe(e)).toBe(true);
+  });
 });
 
 describe('buildModuleStatus', () => {

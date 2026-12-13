@@ -17,6 +17,9 @@ import {
   archToken,
   osMajor,
   verbCallFacts,
+  nestedVia,
+  refusedFields,
+  MAX_REFUSED_FIELDS,
 } from '@editmamei/telemetry/activity.ts';
 import { TOOL_TIERS } from '@editmamei/core/tool-tiers.ts';
 
@@ -663,5 +666,52 @@ describe('verbCallFacts', () => {
       verbCallFacts('ps_add_adjustment_layer', { structuredContent: { editor: 'gimp' } })
     ).toEqual({});
     expect(verbCallFacts('add_adjustment', undefined)).toEqual({});
+  });
+});
+
+describe('nestedVia', () => {
+  it('names the verb a nested call ran under, other for a non-verb, nothing at top level', () => {
+    expect(nestedVia('layer')).toBe('layer');
+    expect(nestedVia('ps_sequence')).toBe('other');
+    expect(nestedVia(null)).toBeUndefined();
+  });
+});
+
+describe('refusedFields', () => {
+  const known = new Set(['radius_px', 'layer', 'amount']);
+  const isKnown = (name: string) => known.has(name);
+  const refusal = (fields: unknown) => ({
+    structuredContent: { code: 'unsupported_field', fields },
+  });
+
+  it('sends declared names and folds everything else to other, once', () => {
+    expect(
+      refusedFields(
+        'unsupported_field',
+        refusal(['radius_px', 'made_up', 'Bad Name!', 'x/y']),
+        isKnown
+      )
+    ).toBe('radius_px,other');
+  });
+
+  it('never sends a value or a non-string', () => {
+    expect(refusedFields('bad_input', refusal([42, { a: 1 }, 'layer']), isKnown)).toBe(
+      'other,layer'
+    );
+  });
+
+  it('caps the list', () => {
+    const many = Array.from({ length: 20 }, (_, i) => `f${i}`);
+    const all = new Set(many);
+    const out = refusedFields('unsupported_field', refusal(many), (n) => all.has(n));
+    expect(out?.split(',')).toHaveLength(MAX_REFUSED_FIELDS);
+  });
+
+  it('is undefined for other refusals, a success, or no field list', () => {
+    expect(refusedFields('edit_failed', refusal(['layer']), isKnown)).toBeUndefined();
+    expect(refusedFields(null, refusal(['layer']), isKnown)).toBeUndefined();
+    expect(refusedFields('unsupported_field', { structuredContent: {} }, isKnown)).toBeUndefined();
+    expect(refusedFields('unsupported_field', refusal([]), isKnown)).toBeUndefined();
+    expect(refusedFields('unsupported_field', undefined, isKnown)).toBeUndefined();
   });
 });

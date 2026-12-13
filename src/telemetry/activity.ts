@@ -254,3 +254,43 @@ export function verbCallFacts(
     typeof sc?.code === 'string' && VERB_ERROR_CLASSES.has(sc.code) ? sc.code : undefined;
   return { ...(editor ? { editor } : {}), ...(code ? { error_class: code } : {}) };
 }
+
+/**
+ * The `via` of a nested call: the verb the client called, or `other` when the outer tool is not a
+ * verb. Undefined for a call the client made itself (no outer tool).
+ */
+export function nestedVia(outer: string | null): string | undefined {
+  if (outer === null) return undefined;
+  return VERB_NAMES.has(outer) ? outer : 'other';
+}
+
+/** Refusal codes whose result names the fields at fault. */
+const FIELD_REFUSALS: ReadonlySet<string> = new Set(['unsupported_field', 'bad_input']);
+/** Most fields one refused call reports; the server's pattern allows exactly this many. */
+export const MAX_REFUSED_FIELDS = 8;
+/** A field name as the server accepts it. */
+const FIELD_TOKEN_RE = /^[a-z][a-z0-9_]{0,47}$/;
+
+/**
+ * The fields a refused call named, for its usage event: comma-separated, deduplicated, at most
+ * MAX_REFUSED_FIELDS. A name goes out only when `isKnownField` says some tool's schema declares it;
+ * any other (a name the model made up is free text) goes as `other`. Undefined when the refusal is
+ * not about fields or names none.
+ */
+export function refusedFields(
+  errorClass: string | null,
+  result: { structuredContent?: unknown } | undefined,
+  isKnownField: (name: string) => boolean
+): string | undefined {
+  if (errorClass === null || !FIELD_REFUSALS.has(errorClass)) return undefined;
+  const raw = (result?.structuredContent as { fields?: unknown } | undefined)?.fields;
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  for (const name of raw) {
+    const token =
+      typeof name === 'string' && FIELD_TOKEN_RE.test(name) && isKnownField(name) ? name : 'other';
+    if (!out.includes(token)) out.push(token);
+    if (out.length === MAX_REFUSED_FIELDS) break;
+  }
+  return out.length ? out.join(',') : undefined;
+}

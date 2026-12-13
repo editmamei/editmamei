@@ -28,7 +28,8 @@ import {
 } from '../utils/session-log.js';
 import { loadSettings, applyDesktopToggles, readOffline, type Settings } from './settings.js';
 import { takeDesktopOffer } from '../desktop/offer.js';
-import { itemsFromResult, verbCallFacts } from '../telemetry/activity.js';
+import { itemsFromResult, nestedVia, refusedFields, verbCallFacts } from '../telemetry/activity.js';
+import { noteRunExit } from '../telemetry/run-record.js';
 import { clientSupportsForm, runConsentPrompt } from './consent.js';
 import { approvalChannelFor, runWithCallApproval } from './call-approval.js';
 import { runWithClientCapabilities } from './client-capabilities.js';
@@ -656,6 +657,14 @@ export class EditmameiServer {
           telemetryCallKeyHash !== null && telemetryCallKeyHash === this.lastTelemetryCallKeyHash;
         if (telemetryCallKeyHash !== null) this.lastTelemetryCallKeyHash = telemetryCallKeyHash;
         const items = itemsFromResult(entry.tool, entry.result);
+        // A verb's inner call says which verb it ran under, so the server counts the client's
+        // call once; a call refused over its fields names them (schema names only).
+        const via = this.kernel.isNestedCall()
+          ? nestedVia(this.kernel.clientCallInProgress() ?? 'other')
+          : undefined;
+        const fields = telemetrySuccess
+          ? undefined
+          : refusedFields(errorClass, entry.result, (name) => this.isDeclaredField(name));
         this.telemetry.recordCall({
           tool: entry.tool,
           success: telemetrySuccess,
@@ -666,6 +675,8 @@ export class EditmameiServer {
           retry: isTelemetryRetry,
           nested: this.kernel.isNestedCall(),
           ...(verb.editor ? { editor: verb.editor } : {}),
+          ...(via !== undefined ? { via } : {}),
+          ...(fields !== undefined ? { fields } : {}),
         });
         // Gate on the signal telemetry actually recorded, not the registry's raw
         // flag. Keying these two branches off different notions of failure is
@@ -1345,6 +1356,19 @@ export class EditmameiServer {
   }
 
   /**
+   * Whether some registered tool's schema declares a top-level field of this name: the only field
+   * names a refused call's usage event may carry (any other is sent as `other`).
+   */
+  private isDeclaredField(name: string): boolean {
+    for (const tool of this.toolRegistry.list()) {
+      const properties = (tool.inputSchema as { properties?: Record<string, unknown> } | undefined)
+        ?.properties;
+      if (properties && Object.prototype.hasOwnProperty.call(properties, name)) return true;
+    }
+    return false;
+  }
+
+  /**
    * A changing Photoshop verb call made only of direct scripts reaches no ps_ tool, so no inner
    * usage event records its work. Record one, nested like the inner calls a verb usually makes,
    * under a fixed name: edits_ok and the editor reached then count it like any other edit.
@@ -1352,6 +1376,7 @@ export class EditmameiServer {
   private recordVerbScriptWork(editor: string): void {
     if (editor !== 'photoshop') return;
     try {
+      const via = nestedVia(this.kernel.clientCallInProgress() ?? 'other');
       this.telemetry.recordCall({
         tool: VERB_SCRIPT_TOOL,
         success: true,
@@ -1359,6 +1384,7 @@ export class EditmameiServer {
         error_class: null,
         retry: false,
         nested: true,
+        ...(via !== undefined ? { via } : {}),
       });
     } catch (err) {
       this.logger.debug(`verb script telemetry failed: ${String(err)}`);
@@ -2095,6 +2121,7 @@ export class EditmameiServer {
    * flush rather than racing process.exit ahead of it. Both no-ops when telemetry is inert.
    */
   private onClientGone(): void {
+    noteRunExit('client_closed');
     void this.telemetry.shutdown();
     // GIMP session shutdown is memoized (GimpSession.shutdown()'s own
     // shutdownPromise latch), so calling it from both exit paths (here AND
