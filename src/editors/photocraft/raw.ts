@@ -18,12 +18,13 @@ export interface RanRaw {
 }
 
 /**
- * Run `steps` ({id, params}) on document `index` as one unit: a step that fails puts the
- * document back to how it was, and undo takes the whole unit back in one step.
+ * Run `steps` ({id, params}) on document `index` (the active one when left out) as one unit: a
+ * step that fails puts the document back to how it was, and undo takes the whole unit back in one
+ * step.
  */
 export async function runRawSteps(
   pc: PhotoCraftBackend,
-  index: number,
+  index: number | undefined,
   raw: unknown,
   label = 'Editmamei steps'
 ): Promise<RanRaw> {
