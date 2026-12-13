@@ -17,6 +17,8 @@ import type { ModuleSnippetResolver } from '@editmamei/kernel/kernel.ts';
 import { makeConnection } from '../fixtures/fake-connection.ts';
 import { makeSnippetClient, FakeSnippetClient } from '../fixtures/fake-snippet-client.ts';
 import { makeFakeDetection } from '../fixtures/fake-detection.ts';
+import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
+import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 
 function makeKernel(
   registry = new ToolRegistry(),
@@ -99,6 +101,28 @@ describe('Kernel.loadBuiltins', () => {
     expect(seen?.session.id).toBe('test-session');
     expect(typeof seen?.invokeTool).toBe('function');
     expect(typeof seen?.executeScript).toBe('function');
+  });
+
+  it('hands out the PhotoCraft connection only while one is set', () => {
+    const { kernel } = makeKernel();
+    let seen: HostApi | undefined;
+    kernel.loadBuiltins([
+      {
+        manifest: { id: 'm', name: 'M', abi: KERNEL_ABI },
+        register(host) {
+          seen = host;
+        },
+      },
+    ]);
+    expect(seen?.photocraft?.()).toBeUndefined();
+    const fake = fakePhotoCraft();
+    setPhotoCraft(fake.backend);
+    try {
+      expect(seen?.photocraft?.()).toBe(fake.backend);
+    } finally {
+      setPhotoCraft(undefined);
+    }
+    expect(seen?.photocraft?.()).toBeUndefined();
   });
 });
 

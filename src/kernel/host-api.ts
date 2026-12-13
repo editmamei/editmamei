@@ -16,6 +16,7 @@ import type { SnippetClient } from '../api/snippet-client.js';
 import type { ToolDefinition, ToolResult } from '../core/tool-registry.js';
 import type { Logger } from '../utils/logger.js';
 import type { GimpBackend } from '../backends/gimp/backend.js';
+import type { PhotoCraftBackend } from '../backends/photocraft/backend.js';
 import type { PanelDefinition } from '../core/panels.js';
 
 /**
@@ -228,6 +229,14 @@ export interface HostApi {
    * Absent whenever this boot didn't decide to register the GIMP surface.
    */
   readonly gimp?: GimpBackend;
+
+  /**
+   * The PhotoCraft connection while PhotoCraft is switched on and this edition allows it, else
+   * undefined. A getter, not a field: the PhotoCraft module connects it after the host is built.
+   * A module drives PhotoCraft with it through the typed functions in src/editors/photocraft, on
+   * the host's one connection. Additive-optional like `gimp` (does not raise `KERNEL_ABI`).
+   */
+  photocraft?(): PhotoCraftBackend | undefined;
 
   /**
    * Register MCP Apps panels (src/core/panels.ts): pages a host draws next to a

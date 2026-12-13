@@ -19,6 +19,11 @@ export function photoCraftPresent(): boolean {
   return current !== undefined && isEditorAllowedInEdition('photocraft', EDITION);
 }
 
+/** The connection while PhotoCraft is present, else undefined (what a module's host API hands out). */
+export function currentPhotoCraft(): PhotoCraftBackend | undefined {
+  return photoCraftPresent() ? current : undefined;
+}
+
 export function photoCraft(): PhotoCraftBackend {
   if (!current || !photoCraftPresent()) {
     throw new VerbError("PhotoCraft isn't available in this session.", 'editor_unavailable', {

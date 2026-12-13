@@ -26,6 +26,7 @@ import {
   type ModuleManifest,
 } from './host-api.js';
 import type { GimpBackend } from '../backends/gimp/backend.js';
+import { currentPhotoCraft } from '../editors/photocraft/connection.js';
 import type { PanelDefinition, PanelRegistry } from '../core/panels.js';
 import { currentClientCapabilities } from '../core/client-capabilities.js';
 import { OpProviderError, OpRegistry } from '../verbs/providers.js';
@@ -183,6 +184,7 @@ export class Kernel {
       snippet: this.snippetFor(manifest),
       detection: this.detection,
       gimp: this.gimp,
+      photocraft: () => currentPhotoCraft(),
       session: { id: this.sessionId },
       logger: new Logger(`module:${manifest.id}`),
     };
