@@ -87,8 +87,6 @@ const VERBS: ToolInfo[] = [
   verb('list_folder', 'photos', ['path']),
   legacy('ps_fill_layer'),
   legacy('ps_execute_script', ['script']),
-  verb('pc_run_steps', 'automation', ['steps']),
-  verb('pc_list_commands', 'automation'),
   legacy('ps_report_problem'),
 ];
 const names = (t: ToolInfo[]) => t.map((x) => x.name);
@@ -209,8 +207,6 @@ describe('what the chat never offers or runs', () => {
         'actions',
         'batch',
         'ps_execute_script',
-        'pc_run_steps',
-        'pc_list_commands',
         'ps_report_problem',
         'apply_look',
       ]) {
@@ -221,7 +217,7 @@ describe('what the chat never offers or runs', () => {
       () => undefined,
       () => 'all'
     );
-    for (const n of ['run_steps', 'actions', 'batch', 'pc_run_steps']) {
+    for (const n of ['run_steps', 'actions', 'batch']) {
       expect(p.needs({ id: n, name: n, args: {} }), n).toEqual({
         destructive: true,
         everyTime: true,
