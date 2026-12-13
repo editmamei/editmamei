@@ -26,7 +26,8 @@ import {
   TOOL_FAMILIES,
 } from './catalog.js';
 import type { OpImpl, OpRegistry, RegisteredProvider } from './providers.js';
-import { documentField, editorField, formatDoc } from './documents.js';
+import { documentFieldFor, editorFieldFor, formatDoc } from './documents.js';
+import { EditorSet, isBuiltinEditor } from './editors.js';
 import { VerbEngine, errorResult } from './engine.js';
 import { buildGenerated } from './generate.js';
 import {
@@ -42,13 +43,14 @@ import { normalizeCall } from './check-args.js';
 import { runSteps } from './steps.js';
 import { defaultEditorSetting } from './router.js';
 import { rawDevelopersHere } from './raw-develop.js';
+import { hasPlaceMarks, resolvePlaces, type Place, type SurfaceText } from './places.js';
 import { DEVELOPER_LABEL, type RawDeveloperId } from '../raw/developers.js';
 import { DEFAULT_SCRIPT_TIMEOUT_MS, TOOL_TIMEOUT_BUDGETS_MS } from '../utils/operation-timeouts.js';
 import {
-  EDITORS,
-  EDITOR_LABEL,
   VerbError,
+  type AdapterBindings,
   type Binding,
+  type BuiltinEditorId,
   type EditorAdapter,
   type EditorId,
   type VerbSpec,
@@ -104,8 +106,15 @@ export interface EditorDetail {
   starting?: boolean;
 }
 
-/** Read an editor's ping result into what status reports. */
-export function editorDetail(editor: EditorId, ping: ToolResult | undefined): EditorDetail {
+/**
+ * Read an editor's ping result into what status reports. An editor derived from another (`base`)
+ * works the way that one does, so it takes the base's notes unless it has its own.
+ */
+export function editorDetail(
+  editor: EditorId,
+  ping: ToolResult | undefined,
+  base?: EditorId
+): EditorDetail {
   const s = (ping?.structuredContent ?? {}) as Record<string, unknown>;
   const text = (ping?.content ?? [])
     .map((c) => ('text' in c && typeof c.text === 'string' ? c.text : ''))
@@ -119,7 +128,7 @@ export function editorDetail(editor: EditorId, ping: ToolResult | undefined): Ed
     update_available: s.update_available ?? null,
     ...(notice ? { update_notice: notice } : {}),
     ...(s.starting === true ? { starting: true } : {}),
-    notes: EDITOR_NOTES[editor] ?? [],
+    notes: EDITOR_NOTES[editor] ?? (base !== undefined ? EDITOR_NOTES[base] : undefined) ?? [],
   };
 }
 
@@ -136,6 +145,15 @@ export interface VerbsModuleOptions {
   onScriptWork?(editor: EditorId): void;
   /** A tool tools/list shows that isn't a verb, so tool_guide can answer for it. */
   served?(name: string): PlainTool | undefined;
+  /**
+   * run_steps names this instance's verbs only: old names are refused with the verb to use, and
+   * the tools registered underneath can't be reached through a step. Desktop leaves it off.
+   */
+  stepsServedOnly?: boolean;
+  /** Verbs this host never runs as a step (with stepsServedOnly: its own unbilled or nesting ones). */
+  stepsRefused?: readonly string[];
+  /** See VerbEngineDeps.sessionKey: the conversation the current call belongs to. */
+  sessionKey?(): string | undefined;
 }
 
 export interface VerbsModule extends EditmameiModule {
@@ -183,12 +201,31 @@ export function verbBudgetMs(
   return longest > DEFAULT_SCRIPT_TIMEOUT_MS ? longest : undefined;
 }
 
+function cloneBindings(bindings: AdapterBindings): AdapterBindings {
+  return Object.fromEntries(Object.entries(bindings).map(([v, ops]) => [v, { ...ops }]));
+}
+
 /** Each adapter's own bindings, plus the generated verbs' bindings merged in at registration. */
 function cloneAdapters(adapters: readonly EditorAdapter[]): EditorAdapter[] {
-  return adapters.map((a) => ({
-    ...a,
-    bindings: Object.fromEntries(Object.entries(a.bindings).map(([v, ops]) => [v, { ...ops }])),
-  }));
+  return adapters.map((a) => ({ ...a, bindings: cloneBindings(a.bindings) }));
+}
+
+const BUILTIN_ADAPTERS: Readonly<Record<BuiltinEditorId, EditorAdapter>> = {
+  photoshop: photoshopAdapter,
+  gimp: gimpAdapter,
+  photocraft: photocraftAdapter,
+};
+
+/** An editor built from another's bindings (EditorAdapter.derive), recomputed after every merge. */
+interface Derived {
+  adapter: EditorAdapter;
+  from: BuiltinEditorId;
+  /** Its own ops: the adapter's bindings and what providers supply for it. */
+  own: AdapterBindings;
+  replace: AdapterBindings;
+  /** Whole verbs left out, and single ops as `verb op`. */
+  omitVerbs: Set<string>;
+  omitOps: Set<string>;
 }
 
 /** Whether this edition may run a binding: a direct one by its op tier, others by their tool's. */
@@ -202,6 +239,103 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   const adapters = cloneAdapters(
     opts.adapters ?? [photoshopAdapter, gimpAdapter, photocraftAdapter]
   );
+  /** This instance's editors: what the `editor` enum, document ids and status name. */
+  const editorSet = EditorSet.of(adapters);
+  /**
+   * Editors derived from a built-in one. When that built-in isn't in this instance's list, its
+   * bindings are merged into a copy kept here only, which the router never sees.
+   */
+  const derived: Derived[] = [];
+  const hiddenBases: EditorAdapter[] = [];
+  for (const a of adapters) {
+    if (!a.derive) continue;
+    const from = a.derive.from;
+    if (!isBuiltinEditor(from))
+      throw new Error(`editor '${a.editor}' derives from unknown editor '${from}'`);
+    if (!adapters.some((x) => x.editor === from) && !hiddenBases.some((x) => x.editor === from)) {
+      hiddenBases.push(...cloneAdapters([BUILTIN_ADAPTERS[from]]));
+    }
+    const omit = a.derive.omit ?? [];
+    derived.push({
+      adapter: a,
+      from,
+      own: cloneBindings(a.bindings),
+      replace: cloneBindings(a.derive.replace ?? {}),
+      omitVerbs: new Set(omit.filter((o) => !o.includes(' '))),
+      omitOps: new Set(omit.filter((o) => o.includes(' '))),
+    });
+  }
+
+  /** The adapters an editor's merged bindings go into: its own, or the hidden base copy. */
+  const mergeTargets = (editor: EditorId): EditorAdapter[] =>
+    [...adapters, ...hiddenBases].filter(
+      (x) => x.editor === editor && !derived.some((d) => d.adapter === x)
+    );
+
+  /** One verb's bindings in each derived editor: base less omissions, then its own, then replacements. */
+  function rederive(verb: string): void {
+    for (const d of derived) {
+      const base = [...adapters, ...hiddenBases].find((x) => x.editor === d.from);
+      const ops: Partial<Record<string, Binding>> = {};
+      if (!d.omitVerbs.has(verb)) {
+        for (const [op, b] of Object.entries(base?.bindings[verb] ?? {})) {
+          if (b && !d.omitOps.has(`${verb} ${op}`)) ops[op] = b;
+        }
+      }
+      Object.assign(ops, d.own[verb] ?? {}, d.replace[verb] ?? {});
+      if (Object.keys(ops).length) d.adapter.bindings[verb] = ops;
+      else delete d.adapter.bindings[verb];
+    }
+  }
+
+  function rederiveAll(): void {
+    const names = new Set<string>();
+    for (const d of derived) {
+      const base = [...adapters, ...hiddenBases].find((x) => x.editor === d.from);
+      for (const v of [
+        ...Object.keys(base?.bindings ?? {}),
+        ...Object.keys(d.own),
+        ...Object.keys(d.replace),
+      ]) {
+        names.add(v);
+      }
+    }
+    for (const v of names) rederive(v);
+  }
+
+  /**
+   * Fail closed: every replacement and omission must name a verb this engine defines and, for an
+   * op, one that verb declares, so a misspelled one never leaves the base's binding in place.
+   */
+  function checkDerivations(): void {
+    const declared = (verb: string): Set<string> | undefined => {
+      const v = verbs.get(verb) ?? hidden.find((h) => h.name === verb);
+      if (v) return new Set(v.ops.map((o) => o.name));
+      return HOST_ONLY.some((h) => h.name === verb) ? undefined : new Set<string>();
+    };
+    for (const d of derived) {
+      const named: [string, string | undefined][] = [
+        ...Object.entries(d.replace).flatMap(([v, ops]) =>
+          Object.keys(ops ?? {}).map((o) => [v, o] as [string, string])
+        ),
+        ...[...d.omitVerbs].map((v) => [v, undefined] as [string, undefined]),
+        ...[...d.omitOps].map((vo) => vo.split(' ') as [string, string]),
+      ];
+      for (const [verb, op] of named) {
+        const ops = declared(verb);
+        if (ops === undefined) continue; // a host-only verb: its ops are the provider's own
+        if (ops.size === 0) {
+          throw new Error(
+            `editor '${d.adapter.editor}': ${verb} is not a verb this engine defines`
+          );
+        }
+        if (op !== undefined && !ops.has(op)) {
+          throw new Error(`editor '${d.adapter.editor}': ${verb} has no op '${op}'`);
+        }
+      }
+    }
+  }
+
   const registered = new Set<string>();
   const verbs = new Map<string, VerbSpec>();
   /** The registered tool spec of each verb, kept to update its op list in place. */
@@ -234,10 +368,68 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     verb.ops.length > 0 && verb.ops.every((o) => o.tier !== 'pro' && !opOffered(verb.name, o.name));
 
   /**
+   * How this host's surface reads (places.ts): the spec text marked for the places its editors
+   * run in, and a base editor it took bindings from without loading named as the editor that did.
+   */
+  const surface: SurfaceText = {
+    places: new Set<Place>(editorSet.ids.map((id) => editorSet.get(id)!.place)),
+    renames: derived
+      .filter(
+        (d) =>
+          !adapters.some((a) => a.editor === d.from) &&
+          derived.filter((x) => x.from === d.from).length === 1
+      )
+      .map((d) => [editorSet.label(d.from), editorSet.label(d.adapter.editor)] as const),
+  };
+  const marked = new WeakMap<VerbSpec, boolean>();
+
+  /**
    * The verb as this edition serves it. An op no editor here may run, and that is not tiered
    * pro, is left out: its description line, its guide section and the fields only it takes.
+   * Text marked for a place none of this host's editors run in is left out too.
    */
   function served(verb: VerbSpec): VerbSpec {
+    let marks = marked.get(verb);
+    if (marks === undefined) marked.set(verb, (marks = hasPlaceMarks(verb)));
+    const trimmed = withoutUnoffered(verb);
+    return marks || surface.renames!.length
+      ? withoutEmptied(resolvePlaces(trimmed, surface))
+      : trimmed;
+  }
+
+  /** A field whose whole description was for another place isn't this surface's to offer. */
+  function withoutEmptied(verb: VerbSpec): VerbSpec {
+    const props = verb.input.properties ?? {};
+    // Emptied: nothing left, or only the ops it is for ("open_raw: ").
+    const gone = Object.keys(props).filter((k) => {
+      const d = (props[k] as { description?: unknown }).description;
+      return typeof d === 'string' && /^([a-z_]+(, [a-z_]+)*: ?)?$/.test(d.trim());
+    });
+    if (gone.length === 0) return verb;
+    const keep = (names: readonly string[] | undefined) =>
+      names && names.filter((n) => !gone.includes(n));
+    const properties = Object.fromEntries(Object.entries(props).filter(([k]) => !gone.includes(k)));
+    const ops = verb.ops.map((o) => ({
+      ...o,
+      ...(o.fields ? { fields: keep(o.fields) } : {}),
+      ...(o.requires ? { requires: keep(o.requires) } : {}),
+      ...(o.example
+        ? {
+            example: Object.fromEntries(
+              Object.entries(o.example).filter(([k]) => !gone.includes(k))
+            ),
+          }
+        : {}),
+    }));
+    const required = keep(verb.input.required);
+    return {
+      ...verb,
+      ops,
+      input: { ...verb.input, properties, ...(required ? { required } : {}) },
+    };
+  }
+
+  function withoutUnoffered(verb: VerbSpec): VerbSpec {
     if (!verb.opField) return verb;
     const gone = verb.ops
       .filter((o) => o.tier !== 'pro' && !opOffered(verb.name, o.name))
@@ -310,9 +502,11 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       }
     }
     const scopes = new Set(verb.ops.map((o) => o.scope ?? verb.scope));
-    if (scopes.has('document')) properties.document = documentField;
-    if ([...scopes].some((sc) => sc !== 'document')) properties.editor = editorField;
-    if (verb.name !== 'status' && verb.name !== 'run_steps') {
+    if (scopes.has('document'))
+      properties.document = documentFieldFor(editorSet, !!opts.sessionKey);
+    if ([...scopes].some((sc) => sc !== 'document')) properties.editor = editorFieldFor(editorSet);
+    // A host's own editor takes the verb's fields only, never the fields of the tool underneath.
+    if (verb.name !== 'status' && verb.name !== 'run_steps' && editorSet.builtinOnly) {
       properties.editor_options = editorOptionsField;
     }
     return {
@@ -320,10 +514,14 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       title: verb.title,
       description: verb.description,
       inputSchema: { ...verb.input, type: 'object', properties },
+      // All three hints, always as booleans: directory reviews refuse a tool that leaves one out.
       annotations: {
         title: verb.title,
-        ...(verb.readOnly ? { readOnlyHint: true } : {}),
-        ...(verb.destructive ? { destructiveHint: true } : {}),
+        readOnlyHint: verb.readOnly === true,
+        destructiveHint: verb.readOnly !== true && verb.destructive !== false,
+        openWorldHint:
+          verb.openWorld === true ||
+          editorSet.all.some((d) => d.openWorld?.includes(verb.name) === true),
       },
       _meta: {
         ...(hostMeta.get(verb.name) ?? {}),
@@ -378,7 +576,9 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         return { content: [{ type: 'text', text: g.text }], structuredContent: g.structured };
       }
       if (!verb) {
-        const near = searchGuides(verbs.values(), args.tool).map((m) => m.tool);
+        const near = searchGuides(verbs.values(), args.tool, {
+          oldNames: editorSet.builtinOnly,
+        }).map((m) => m.tool);
         return refuse(
           `There is no tool named ${args.tool}.${near.length ? ` Did you mean ${near.slice(0, 3).join(', ')}?` : ''}`
         );
@@ -390,11 +590,22 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         );
       }
       const hidden = new Set(found!.replaces.filter((t) => !verb.replaces.includes(t)));
-      const g = renderGuide(verb, { editorsFor, hidden }, op);
+      const g = renderGuide(
+        verb,
+        {
+          editorsFor,
+          hidden,
+          oldNames: editorSet.builtinOnly,
+          label: (e) => editorSet.label(e),
+        },
+        op
+      );
       return { content: [{ type: 'text', text: g.text }], structuredContent: g.structured };
     }
     if (typeof args.query === 'string' && args.query.trim()) {
-      const matches = searchGuides([...verbs.values()].map(served), args.query);
+      const matches = searchGuides([...verbs.values()].map(served), args.query, {
+        oldNames: editorSet.builtinOnly,
+      });
       const text = matches.length
         ? matches.map((m) => `- ${m.tool}${m.op ? ` op ${m.op}` : ''}: ${m.why}`).join('\n') +
           '\nThen: tool_guide tool=<name> for how to call it.'
@@ -413,7 +624,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     const lists = await Promise.allSettled(
       editors.map((editor) =>
         withTimeout(
-          engine!.router.adapter(editor)!.listDocuments(engine!.context()),
+          engine!.router.adapter(editor)!.listDocuments(engine!.context(undefined, editor)),
           LIST_TIMEOUT_MS,
           'did not answer in time (it may still be starting)'
         )
@@ -423,12 +634,12 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       const editor = editors[i];
       if (r.status === 'rejected') {
         const e = r.reason;
-        notes.push(`${EDITOR_LABEL[editor]}: ${e instanceof Error ? e.message : String(e)}`);
+        notes.push(`${editorSet.label(editor)}: ${e instanceof Error ? e.message : String(e)}`);
         return;
       }
       for (const d of r.value) {
         out.push({
-          document: formatDoc({ editor, id: d.id }),
+          document: formatDoc({ editor, id: d.id }, editorSet),
           editor,
           name: d.name,
           active: d.active,
@@ -466,10 +677,12 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           ? await withTimeout(adapter.ping(), LIST_TIMEOUT_MS, 'did not answer in time').catch(
               () => undefined
             )
-          : adapter.presenceTool
-            ? await ask(adapter.presenceTool)
-            : undefined;
-        const detail = editorDetail(editor, ping && !ping.isError ? ping : undefined);
+          : await ask(adapter.presenceTool);
+        const detail = editorDetail(
+          editor,
+          ping && !ping.isError ? ping : undefined,
+          adapter.derive?.from
+        );
         if (editor === 'photoshop' && ctx.has('ps_list_capabilities')) {
           const caps = await ask('ps_list_capabilities');
           const off = (caps?.structuredContent as { adobe_credit_tools_off?: unknown } | undefined)
@@ -508,7 +721,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     const lines = families
       .filter((f) => f.verbs.length || f.tools.length)
       .map((f) => `${f.title}: ${[...f.verbs.map((v) => v.verb), ...f.tools].join(', ')}`);
-    const editors = EDITORS.map((e) => ({
+    const editors = editorSet.ids.map((e) => ({
       editor: e,
       loaded: loaded.includes(e),
       ...(details[e] ?? {}),
@@ -519,18 +732,23 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         : e.starting
           ? 'starting'
           : `connected${e.version ? ` (${e.version})` : ''}`;
-      return `${EDITOR_LABEL[e.editor]} ${state}`;
+      return `${editorSet.label(e.editor)} ${state}`;
     };
     const extra = editors.flatMap((e) => [
       ...(e.degraded?.length
-        ? [`${EDITOR_LABEL[e.editor]}: some checks failed (${e.degraded.join(', ')}).`]
+        ? [`${editorSet.label(e.editor)}: some checks failed (${e.degraded.join(', ')}).`]
         : []),
       ...(e.adobe_credit_tools_off ? [e.adobe_credit_tools_off] : []),
-      ...(e.loaded && e.notes?.length ? [`${EDITOR_LABEL[e.editor]}: ${e.notes.join(' ')}`] : []),
+      ...(e.loaded && e.notes?.length
+        ? [`${editorSet.label(e.editor)}: ${e.notes.join(' ')}`]
+        : []),
     ]);
     // One update notice per server: the first ping carries it.
     const notice = editors.find((e) => e.update_notice)?.update_notice;
-    const raw = rawDevelopersListed(loaded.includes('photoshop') && has('ps_develop_raw'));
+    // The machine's raw developers are a built-in editor's: a host's own editor develops its own way.
+    const raw = loaded.some(isBuiltinEditor)
+      ? rawDevelopersListed(loaded.includes('photoshop') && has('ps_develop_raw'))
+      : [];
     return {
       content: [
         {
@@ -548,7 +766,9 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       structuredContent: {
         editors,
         default_editor: defaultEditorSetting() ?? null,
-        recent_document: engine!.recentDocument ? formatDoc(engine!.recentDocument) : null,
+        recent_document: engine!.recentDocument
+          ? formatDoc(engine!.recentDocument, editorSet)
+          : null,
         documents: (docs.structuredContent as { documents: unknown }).documents,
         unreachable: (docs.structuredContent as { unreachable: string[] }).unreachable,
         families,
@@ -606,6 +826,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           scope: p.editor ? 'document' : 'none',
           readOnly: p.readOnly,
           destructive: p.destructive,
+          openWorld: p.openWorld,
           activity: p.readOnly ? 'read' : 'mutate',
           replaces: [],
         }
@@ -618,7 +839,28 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       }
       if (!declared) verb.ops.push({ name: op, consistency: 'n/a' });
       if (p.editor) {
-        const a = adapters.find((x) => x.editor === p.editor);
+        const provided: Binding = {
+          tool: `provider:${p.moduleId}`,
+          provided: true,
+          needs: impl.needs,
+          ...(impl.budgetMs !== undefined ? { budgetMs: impl.budgetMs } : {}),
+          run: (args, ctx) => impl.run(args, ctx),
+        };
+        const d = derived.find((x) => x.adapter.editor === p.editor);
+        if (d) {
+          // A derived editor's own op wins over its base; a replacement still wins over it.
+          const own = (d.own[p.verb] ??= {});
+          if (own[op] || d.replace[p.verb]?.[op]) {
+            host?.logger?.warn(
+              `module '${p.moduleId}': ${p.verb} ${op} already runs in ${p.editor}; the first stays`
+            );
+            continue;
+          }
+          own[op] = provided;
+          rederive(p.verb);
+          continue;
+        }
+        const a = mergeTargets(p.editor)[0];
         if (!a) continue;
         const ops = (a.bindings[p.verb] ??= {});
         if (ops[op]) {
@@ -627,13 +869,8 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           );
           continue;
         }
-        ops[op] = {
-          tool: `provider:${p.moduleId}`,
-          provided: true,
-          needs: impl.needs,
-          ...(impl.budgetMs !== undefined ? { budgetMs: impl.budgetMs } : {}),
-          run: (args, ctx) => impl.run(args, ctx),
-        };
+        ops[op] = provided;
+        rederive(p.verb);
       } else {
         const ops = hostOps.get(p.verb) ?? {};
         ops[op] ??= impl;
@@ -661,9 +898,11 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         EditorId,
         Record<string, Binding>,
       ][]) {
-        const a = adapters.find((x) => x.editor === editor);
-        if (a) a.bindings[g.name] = { ...ops, ...(a.bindings[g.name] ?? {}) };
+        for (const a of mergeTargets(editor)) {
+          a.bindings[g.name] = { ...ops, ...(a.bindings[g.name] ?? {}) };
+        }
       }
+      rederive(g.name);
       if (offeredNowhere(built.verb)) continue;
       define(built.verb);
     }
@@ -683,6 +922,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         executeScript: (body, timeoutMs) => h.executeScript(body, timeoutMs),
         defaultEditor: () => defaultEditorSetting(),
         onScriptWork: opts.onScriptWork,
+        ...(opts.sessionKey ? { sessionKey: opts.sessionKey } : {}),
       });
       for (const base of CORE_VERBS) {
         if (!isToolAllowedInEdition(base.name, EDITION)) continue;
@@ -691,9 +931,11 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           EditorId,
           Record<string, Binding>,
         ][]) {
-          const a = adapters.find((x) => x.editor === editor);
-          if (a) a.bindings[verb.name] = { ...ops, ...(a.bindings[verb.name] ?? {}) };
+          for (const a of mergeTargets(editor)) {
+            a.bindings[verb.name] = { ...ops, ...(a.bindings[verb.name] ?? {}) };
+          }
         }
+        rederive(verb.name);
         if (verb.name === 'status') {
           define(verb, async () => {
             try {
@@ -711,6 +953,13 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
                   invoke: (name, a) => h.invokeTool(name, a),
                   has,
                   loadedEditors: () => engine!.router.loaded(),
+                  ...(opts.stepsServedOnly
+                    ? {
+                        served: (name: string) => registered.has(name) && has(name),
+                        oldNames: editorSet.builtinOnly,
+                      }
+                    : {}),
+                  ...(opts.stepsRefused?.length ? { refused: new Set(opts.stepsRefused) } : {}),
                 },
                 args
               );
@@ -737,6 +986,8 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         }
       }
       registerGenerated();
+      rederiveAll();
+      checkDerivations();
       // Ops modules supplied before this point, then every later one as it arrives.
       if (opts.ops) {
         pending = [...opts.ops.all()];

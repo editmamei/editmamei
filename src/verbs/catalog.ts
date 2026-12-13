@@ -88,7 +88,7 @@ const CORE: VerbSpec[] = [
     family: 'mindsets',
     title: 'Plan an edit',
     description:
-      "Needs Editmamei Pro. Plan and review a photo edit with a mindset: a whole editor's way of " +
+      "⟦desktop|Needs Editmamei Pro. ⟧Plan and review a photo edit with a mindset: a whole editor's way of " +
       'working (goals, method, ethics, voice), not a filter or a preset. Use it when the user asks ' +
       "for a way of editing, a photographer's eye or a style, or just wants the photo to look better.\n" +
       "op=find: which mindset fits the user's own words.\n" +
@@ -106,6 +106,7 @@ const CORE: VerbSpec[] = [
     ],
     input: PLAN_EDIT_INPUT,
     scope: 'document',
+    destructive: false,
     activity: 'read',
     replaces: ['ps_plan_edit', 'gimp_plan_edit'],
   },
@@ -114,8 +115,8 @@ const CORE: VerbSpec[] = [
     family: 'mindsets',
     title: 'Your mindset',
     description:
-      "Needs Editmamei Pro. Build, keep and manage the user's own mindsets: their way of editing, " +
-      "made from the built-in mindsets' parts and kept on this computer as .mindset files. Use a " +
+      "⟦desktop|Needs Editmamei Pro. ⟧Build, keep and manage the user's own mindsets: their way of editing, " +
+      "made from the built-in mindsets' parts⟦desktop| and kept on this computer as .mindset files⟧. Use a " +
       'saved one with plan_edit or edit_set my_mindset.\n' +
       'op=build: start here; shows the builder form.\n' +
       "op=questions: the builder's questions, to ask in your own words.\n" +
@@ -135,7 +136,7 @@ const CORE: VerbSpec[] = [
     name: 'edit_set',
     family: 'mindsets',
     title: 'Edit a set consistently',
-    description: 'Needs Editmamei Pro. ' + EDIT_SET_DESCRIPTION,
+    description: '⟦desktop|Needs Editmamei Pro. ⟧' + EDIT_SET_DESCRIPTION,
     opField: 'op',
     ops: proOps('start', 'refit', 'review', 'status'),
     input: EDIT_SET_INPUT,
@@ -147,7 +148,8 @@ const CORE: VerbSpec[] = [
     name: 'warp_layer',
     family: 'editing',
     title: 'Warp a layer',
-    description: 'Needs Editmamei Pro. ' + WARP_LAYER_DESCRIPTION + guidePointer('warp_layer'),
+    description:
+      '⟦desktop|Needs Editmamei Pro. ⟧' + WARP_LAYER_DESCRIPTION + guidePointer('warp_layer'),
     guide: {},
     opField: 'mode',
     ops: proOps('style', 'mesh', 'outline'),
@@ -497,8 +499,6 @@ export const HOST_ONLY: { name: string; family: FamilyId; title: string }[] = [
   { name: 'my_photos', family: 'hosting', title: 'Your photos' },
   { name: 'share_edit', family: 'hosting', title: 'Share an edit' },
   { name: 'check_job', family: 'hosting', title: 'Check a background job' },
-  { name: 'find_mindset', family: 'mindsets', title: 'Find a mindset' },
-  { name: 'review_edit', family: 'mindsets', title: 'Review an edit' },
   { name: 'mark_up', family: 'photos', title: 'Mark up a photo' },
   { name: 'apply_look', family: 'mindsets', title: 'Apply a look' },
   { name: 'my_looks', family: 'mindsets', title: 'Your looks' },

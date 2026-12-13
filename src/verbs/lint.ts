@@ -50,6 +50,8 @@ export interface LintContext {
   verbs: ReadonlyMap<string, VerbSpec>;
   /** Old names that stay on the surface (execute_script). */
   escapeHatches: readonly string[];
+  /** Verbs a host serves itself (request_upload), which hosted text may name. */
+  hostVerbs?: readonly string[];
   /** Ops with no binding in any editor: they need no example. */
   unbound?: (verb: string, op: string) => boolean;
 }
@@ -60,7 +62,12 @@ function propsOf(verb: VerbSpec): Record<string, Schema> {
 
 /** Every word a description of `verb` may use: its fields, ops and values, verbs, and codes. */
 function vocabulary(verb: VerbSpec, ctx: LintContext): Set<string> {
-  const words = new Set<string>([...ALLOWED_WORDS, ...ctx.verbs.keys(), ...ctx.escapeHatches]);
+  const words = new Set<string>([
+    ...ALLOWED_WORDS,
+    ...ctx.verbs.keys(),
+    ...ctx.escapeHatches,
+    ...(ctx.hostVerbs ?? []),
+  ]);
   for (const o of verb.ops) words.add(o.name);
   const visit = (name: string, s: Schema | undefined): void => {
     if (!s) return;

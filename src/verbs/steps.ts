@@ -49,6 +49,15 @@ export interface StepsDeps {
   has(name: string): boolean;
   /** Editors loaded now, for deciding whether a verb list is Photoshop-only. */
   loadedEditors(): string[];
+  /**
+   * A host that serves only verbs (Connect): a step may name only a verb this returns true for.
+   * An old name is refused with its verb, and the tools registered underneath can't be reached.
+   */
+  served?(name: string): boolean;
+  /** Verbs this host never runs as a step, besides the engine's own list. */
+  refused?: ReadonlySet<string>;
+  /** False on a host whose surface never had old names: an old name is only "not available". */
+  oldNames?: boolean;
 }
 
 const PLACEHOLDER = /\{([a-z_]+)\}/g;
@@ -74,7 +83,11 @@ interface Step {
   args: Record<string, unknown>;
 }
 
-function parseSteps(value: unknown, has: (n: string) => boolean): Step[] {
+function parseSteps(
+  value: unknown,
+  deps: Pick<StepsDeps, 'has' | 'served' | 'refused' | 'oldNames'>
+): Step[] {
+  const has = deps.has;
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_STEPS) {
     throw new VerbError(`steps must be a list of 1 to ${MAX_STEPS} calls.`, 'bad_input');
   }
@@ -87,9 +100,22 @@ function parseSteps(value: unknown, has: (n: string) => boolean): Step[] {
     if (typeof tool !== 'string' || !tool) {
       throw new VerbError(`step ${n}: tool must be a name.`, 'bad_input');
     }
-    if (REFUSED_STEPS.has(tool)) {
+    if (REFUSED_STEPS.has(tool) || deps.refused?.has(tool)) {
       throw new VerbError(
         `step ${n}: ${tool} can't run inside run_steps (it nests, or asks for approval). Call it on its own.`,
+        'bad_input'
+      );
+    }
+    if (deps.served && !deps.served(tool)) {
+      const verb =
+        deps.oldNames === false
+          ? undefined
+          : (coveringVerb(tool) ??
+            (Object.hasOwn(RENAMED_TOOLS, tool) ? RENAMED_TOOLS[tool] : undefined));
+      throw new VerbError(
+        verb && deps.served(verb)
+          ? `step ${n}: ${tool} is an old name; use ${verb}.`
+          : `step ${n}: ${tool} isn't available here.`,
         'bad_input'
       );
     }
@@ -143,7 +169,7 @@ export async function runSteps(
   );
   const missing = new Set<string>();
   raw = fill(raw, vars, missing);
-  const steps = parseSteps(raw, deps.has);
+  const steps = parseSteps(raw, deps);
   if (missing.size) {
     throw new VerbError(
       `Fill these in with vars before running: ${[...missing].join(', ')}.`,

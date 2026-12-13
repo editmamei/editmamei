@@ -2,7 +2,8 @@
  * Helpers for turning one old per-editor call into its verb call (convert.ts), shared with the
  * family folders, each of which converts the old tools its verbs replace.
  */
-import { EDITOR_PREFIX, type EditorId } from './types.js';
+import { prefixOf } from './editors.js';
+import type { EditorId } from './types.js';
 
 export type Converted =
   | { verb: string; args: Record<string, unknown>; exact: true }
@@ -33,7 +34,7 @@ export function withDocument(
   const field = DOC_FIELD[editor];
   const out = { ...args };
   if (field && out[field] !== undefined) {
-    out.document = `${EDITOR_PREFIX[editor]}:${String(out[field])}`;
+    out.document = `${prefixOf(editor)}:${String(out[field])}`;
     delete out[field];
   }
   return out;

@@ -6,7 +6,17 @@
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
 import { brightnessContrastPoints, colorBalanceCurves } from '../../adapters/tone-curves.js';
-import { extOf, must, ok, pick, refuseFields, sc, withFields } from '../../adapters/util.js';
+import {
+  docIdFor,
+  editorLabelFor,
+  extOf,
+  must,
+  ok,
+  pick,
+  refuseFields,
+  sc,
+  withFields,
+} from '../../adapters/util.js';
 import {
   channelUsed,
   freshSelectionChannel,
@@ -33,7 +43,7 @@ const bind = (tool: string, run: Binding['run'], extra: Partial<Binding> = {}): 
 });
 
 function image(ctx: BindContext): number {
-  if (!ctx.doc) throw new VerbError('No GIMP document.', 'no_document');
+  if (!ctx.doc) throw new VerbError(`No ${editorLabelFor(ctx, 'GIMP')} document.`, 'no_document');
   return Number(ctx.doc.id);
 }
 
@@ -46,7 +56,8 @@ async function dropChannel(ctx: BindContext, img: number, channel: string | unde
 // ── select ──────────────────────────────────────────────────────────────────
 
 /** The shape fields of one select call, in gimp_select's terms. */
-function shapeArgs(a: Args): Args {
+function shapeArgs(a: Args, ctx: BindContext): Args {
+  const label = editorLabelFor(ctx, 'GIMP');
   switch (a.mode) {
     case 'all':
       return { mode: 'all' };
@@ -67,7 +78,7 @@ function shapeArgs(a: Args): Args {
     case 'magic_wand': {
       if (a.contiguous === false) {
         throw new VerbError(
-          "GIMP's magic wand takes connected pixels only. For every similar pixel, use mode color_range.",
+          `${label}'s magic wand takes connected pixels only. For every similar pixel, use mode color_range.`,
           'unsupported_field',
           { editor: E, fields: ['contiguous'] }
         );
@@ -84,7 +95,7 @@ function shapeArgs(a: Args): Args {
     case 'layer_pixels':
       return { mode: 'alpha', layer: a.layer };
   }
-  throw new VerbError(`GIMP can't select mode ${String(a.mode)} here.`, 'unsupported_op', {
+  throw new VerbError(`${label} can't select mode ${String(a.mode)} here.`, 'unsupported_op', {
     editor: E,
   });
 }
@@ -93,7 +104,7 @@ const select = (mode: string): Binding =>
   bind(mode === 'invert' ? 'gimp_modify_selection' : 'gimp_select', async (a, ctx) => {
     if (a.anti_alias !== undefined) {
       throw new VerbError(
-        "GIMP's selections have no anti-alias switch: leave anti_alias out.",
+        `${editorLabelFor(ctx, 'GIMP')}'s selections have no anti-alias switch: leave anti_alias out.`,
         'unsupported_field',
         { editor: E, fields: ['anti_alias'] }
       );
@@ -129,7 +140,7 @@ const select = (mode: string): Binding =>
       r = await ctx.invoke('gimp_select', {
         image: img,
         name: fresh,
-        ...shapeArgs(a),
+        ...shapeArgs(a, ctx),
         ...(combine !== 'replace' ? { combine } : {}),
         ...pick(a, 'feather_px', 'invert'),
       });
@@ -168,11 +179,11 @@ const NO_GIMP_FIELD: Record<string, string[]> = { exposure: ['gamma'], clarity: 
  * -offset / 2^exposure, within GIMP's ±0.1. Vibrance's saturation, a -100..100 slider in Photoshop,
  * is a multiplier in GIMP (1 leaves it).
  */
-function gimpAdjustmentArgs(type: string, a: Args): Args {
+function gimpAdjustmentArgs(type: string, a: Args, ctx: BindContext): Args {
   const no = (NO_GIMP_FIELD[type] ?? []).filter((k) => a[k] !== undefined);
   if (no.length) {
     throw new VerbError(
-      `GIMP has no ${no.join(' or ')} for ${type}: leave ${no.length > 1 ? 'them' : 'it'} out.`,
+      `${editorLabelFor(ctx, 'GIMP')} has no ${no.join(' or ')} for ${type}: leave ${no.length > 1 ? 'them' : 'it'} out.`,
       'unsupported_field',
       { editor: E, fields: no }
     );
@@ -221,9 +232,10 @@ const isDefaultBw = (w: Record<string, number>) =>
  * fitted to the weights otherwise. GIMP has no tint for it.
  */
 async function blackAndWhite(a: Args, ctx: BindContext) {
+  const label = editorLabelFor(ctx, 'GIMP');
   if (a.tint !== undefined && a.tint !== 'none') {
     throw new VerbError(
-      'GIMP has no tint for black_and_white: leave it out, then add a photo_filter for the tone.',
+      `${label} has no tint for black_and_white: leave it out, then add a photo_filter for the tone.`,
       'unsupported_field',
       { editor: E, fields: ['tint'] }
     );
@@ -234,7 +246,7 @@ async function blackAndWhite(a: Args, ctx: BindContext) {
   if (a.edit !== undefined) {
     if (Object.keys(w).length < 6) {
       throw new VerbError(
-        'In GIMP, a black_and_white re-tune takes all six weights: GIMP keeps three channel weights, so the ones left out cannot be kept.',
+        `In ${label}, a black_and_white re-tune takes all six weights: ${label} keeps three channel weights, so the ones left out cannot be kept.`,
         'bad_input'
       );
     }
@@ -258,7 +270,7 @@ async function blackAndWhite(a: Args, ctx: BindContext) {
     name: typeof a.name === 'string' ? a.name : 'Black & White',
   });
   return withFields(r, {
-    note: "GIMP approximates Photoshop's six color weights with its mono mixer's three channel weights.",
+    note: `${label} approximates Photoshop's six color weights with its mono mixer's three channel weights.`,
   });
 }
 
@@ -276,10 +288,11 @@ function target(a: Args, ctx: BindContext): Args {
  * turning the filter into that channel (Photoshop's one layer holds every channel).
  */
 async function editAdjustment(type: string, a: Args, ctx: BindContext) {
+  const label = editorLabelFor(ctx, 'GIMP');
   const id = Number(a.edit);
   if (!Number.isInteger(id) || id < 1) {
     throw new VerbError(
-      "In GIMP, edit is the filter's filter_id, as manage_filters list gives it.",
+      `In ${label}, edit is the filter's filter_id, as manage_filters list gives it.`,
       'bad_input'
     );
   }
@@ -288,14 +301,14 @@ async function editAdjustment(type: string, a: Args, ctx: BindContext) {
   }
   if (type === 'brightness_contrast' || type === 'color_balance') {
     throw new VerbError(
-      `In GIMP, ${type} is made of curves filters for now: re-tune each with type curves and its own filter_id.`,
+      `In ${label}, ${type} is made of curves filters for now: re-tune each with type curves and its own filter_id.`,
       'unsupported_op',
       { editor: E }
     );
   }
   if (a.name !== undefined) {
     throw new VerbError(
-      'GIMP keeps a filter’s name when it is re-tuned; leave out name.',
+      `${label} keeps a filter’s name when it is re-tuned; leave out name.`,
       'unsupported_field',
       { editor: E, fields: ['name'] }
     );
@@ -309,7 +322,7 @@ async function editAdjustment(type: string, a: Args, ctx: BindContext) {
     const has = String(params.channel ?? 'value');
     if (found && has !== String(a.channel)) {
       throw new VerbError(
-        `Filter ${id} is the ${has} ${type}; in GIMP each channel is its own filter. Leave out channel to re-tune it, or add a new ${type} for ${String(a.channel)}.`,
+        `Filter ${id} is the ${has} ${type}; in ${label} each channel is its own filter. Leave out channel to re-tune it, or add a new ${type} for ${String(a.channel)}.`,
         'bad_input'
       );
     }
@@ -318,7 +331,7 @@ async function editAdjustment(type: string, a: Args, ctx: BindContext) {
     image: image(ctx),
     filter_id: id,
     type,
-    ...gimpAdjustmentArgs(type, a),
+    ...gimpAdjustmentArgs(type, a, ctx),
   });
 }
 
@@ -328,9 +341,10 @@ async function editAdjustment(type: string, a: Args, ctx: BindContext) {
  * the same weights; GIMP's own switch stays off. GIMP has no constant.
  */
 async function channelMixer(a: Args, ctx: BindContext) {
+  const label = editorLabelFor(ctx, 'GIMP');
   if (a.monochrome !== true) {
     throw new VerbError(
-      "GIMP's channel mixer is the monochrome one: set monochrome true and give gray. red, green and blue aren't available through Editmamei yet.",
+      `${label}'s channel mixer is the monochrome one: set monochrome true and give gray. red, green and blue aren't available through Editmamei yet.`,
       'unsupported_field',
       {
         editor: E,
@@ -341,7 +355,7 @@ async function channelMixer(a: Args, ctx: BindContext) {
   const gray = (a.gray ?? {}) as Record<string, number | undefined>;
   if (gray.constant !== undefined && gray.constant !== 0) {
     throw new VerbError(
-      "GIMP's mixer has no constant in gray: it isn't available through Editmamei yet.",
+      `${label}'s mixer has no constant in gray: it isn't available through Editmamei yet.`,
       'unsupported_field',
       { editor: E, fields: ['gray'] }
     );
@@ -402,7 +416,7 @@ const adjustment = (type: string): Binding =>
     const no = ['invert_mask', 'clip_to_below', 'group'].filter((k) => a[k] !== undefined);
     if (no.length) {
       throw new VerbError(
-        `GIMP's adjustments are filters on a layer: leave out ${no.join(', ')}${no.includes('invert_mask') ? ' (select mode=invert makes the same mask)' : ''}.`,
+        `${editorLabelFor(ctx, 'GIMP')}'s adjustments are filters on a layer: leave out ${no.join(', ')}${no.includes('invert_mask') ? ' (select mode=invert makes the same mask)' : ''}.`,
         'unsupported_field',
         { editor: E, fields: no }
       );
@@ -447,14 +461,14 @@ const adjustment = (type: string): Binding =>
         type,
         range: 'all',
         ...pick(a, 'name'),
-        ...gimpAdjustmentArgs(type, a),
+        ...gimpAdjustmentArgs(type, a, ctx),
       });
     }
     return ctx.invoke('gimp_add_adjustment', {
       ...t,
       type,
       ...pick(a, 'name'),
-      ...gimpAdjustmentArgs(type, a),
+      ...gimpAdjustmentArgs(type, a, ctx),
     });
   });
 
@@ -494,20 +508,24 @@ export const GIMP_BLEND: Record<string, string> = {
   grain_merge: 'grain_merge',
 };
 
-function gimpBlend(mode: unknown): string {
+function gimpBlend(mode: unknown, ctx: BindContext): string {
   const m = GIMP_BLEND[String(mode)];
   if (!m) {
-    throw new VerbError(`GIMP has no ${String(mode)} blend mode here.`, 'unsupported_field', {
-      editor: E,
-      fields: ['blend_mode'],
-    });
+    throw new VerbError(
+      `${editorLabelFor(ctx, 'GIMP')} has no ${String(mode)} blend mode here.`,
+      'unsupported_field',
+      {
+        editor: E,
+        fields: ['blend_mode'],
+      }
+    );
   }
   return m;
 }
 
-const setFields = (a: Args): Args => ({
+const setFields = (a: Args, ctx: BindContext): Args => ({
   ...pick(a, 'opacity', 'visible', 'blend_space'),
-  ...(a.blend_mode !== undefined ? { mode: gimpBlend(a.blend_mode) } : {}),
+  ...(a.blend_mode !== undefined ? { mode: gimpBlend(a.blend_mode, ctx) } : {}),
 });
 
 /** The layer_id of the group named `name`; refused when none or several are. */
@@ -576,7 +594,7 @@ const layerOps: Record<string, Binding> = {
   create: bind('gimp_layer', async (a, ctx) => {
     const img = image(ctx);
     // Checked before anything is made: a refused blend mode must not leave a new layer behind.
-    const set = setFields(a);
+    const set = setFields(a, ctx);
     const r = await must(ctx, 'gimp_layer', {
       image: img,
       op: 'create',
@@ -598,7 +616,7 @@ const layerOps: Record<string, Binding> = {
     ctx.invoke('gimp_layer', { image: image(ctx), op: 'delete', ...pick(a, 'layer') })
   ),
   set: bind('gimp_layer', (a, ctx) => {
-    refuseFields(E, 'layer set', a, [
+    refuseFields([E, editorLabelFor(ctx, 'GIMP')], 'layer set', a, [
       'op',
       'layer',
       'name',
@@ -611,12 +629,17 @@ const layerOps: Record<string, Binding> = {
       image: image(ctx),
       op: 'set',
       ...pick(a, 'layer', 'name'),
-      ...setFields(a),
+      ...setFields(a, ctx),
     });
   }),
   reorder: bind('gimp_layer', async (a, ctx) => {
     if (a.position === 'inside') {
-      refuseFields(E, 'layer reorder', a, ['op', 'layer', 'position', 'relative_to']);
+      refuseFields([E, editorLabelFor(ctx, 'GIMP')], 'layer reorder', a, [
+        'op',
+        'layer',
+        'position',
+        'relative_to',
+      ]);
       if (typeof a.relative_to !== 'string') {
         throw new VerbError(
           'position inside needs relative_to: the group to go into.',
@@ -634,12 +657,12 @@ const layerOps: Record<string, Binding> = {
     }
     if (a.position !== 'top') {
       throw new VerbError(
-        'GIMP moves a layer to the top, or inside a group, here (position top or inside).',
+        `${editorLabelFor(ctx, 'GIMP')} moves a layer to the top, or inside a group, here (position top or inside).`,
         'unsupported_field',
         { editor: E, fields: ['position'] }
       );
     }
-    refuseFields(E, 'layer reorder', a, ['op', 'layer', 'position']);
+    refuseFields([E, editorLabelFor(ctx, 'GIMP')], 'layer reorder', a, ['op', 'layer', 'position']);
     // Out of any group to the top of the document, as Photoshop's top does.
     return ctx.invoke('gimp_layer', {
       image: image(ctx),
@@ -660,7 +683,12 @@ const layerOps: Record<string, Binding> = {
     })
   ),
   group: bind('gimp_layer', async (a, ctx) => {
-    refuseFields(E, 'layer group', a, ['op', 'name', 'group', 'layers']);
+    refuseFields([E, editorLabelFor(ctx, 'GIMP')], 'layer group', a, [
+      'op',
+      'name',
+      'group',
+      'layers',
+    ]);
     const img = image(ctx);
     const names = Array.isArray(a.layers) ? (a.layers as unknown[]).map(String) : [];
     if (!names.length) {
@@ -703,10 +731,10 @@ const layerOps: Record<string, Binding> = {
 // ── layer_mask ──────────────────────────────────────────────────────────────
 
 /** GIMP has no vector masks. */
-function noVectorMask(a: Args): void {
+function noVectorMask(a: Args, ctx: BindContext): void {
   if (a.kind === 'vector' || a.source === 'path') {
     throw new VerbError(
-      'GIMP has no vector masks: make a selection from the path, then create a pixel mask from it.',
+      `${editorLabelFor(ctx, 'GIMP')} has no vector masks: make a selection from the path, then create a pixel mask from it.`,
       'unsupported_field',
       { editor: E, fields: a.kind === 'vector' ? ['kind'] : ['source'] }
     );
@@ -715,7 +743,7 @@ function noVectorMask(a: Args): void {
 
 const maskOps: Record<string, Binding> = {
   create: bind('gimp_layer_mask', (a, ctx) => {
-    noVectorMask(a);
+    noVectorMask(a, ctx);
     const img = image(ctx);
     const channel = gimpSelection(String(img));
     const source = String(a.source ?? (channel ? 'selection' : 'reveal_all'));
@@ -740,7 +768,7 @@ const maskOps: Record<string, Binding> = {
     ctx.invoke('gimp_layer_mask', { image: image(ctx), op: 'invert', ...pick(a, 'layer') })
   ),
   delete: bind('gimp_layer_mask', (a, ctx) => {
-    noVectorMask(a);
+    noVectorMask(a, ctx);
     return ctx.invoke('gimp_layer_mask', { image: image(ctx), op: 'delete', ...pick(a, 'layer') });
   }),
   apply: bind('gimp_layer_mask', (a, ctx) =>
@@ -778,7 +806,7 @@ const maskOps: Record<string, Binding> = {
       }
       if (fade.length || a.from === undefined) {
         throw new VerbError(
-          'GIMP draws a gradient mask between two points: give from and to in document pixels.',
+          `${editorLabelFor(ctx, 'GIMP')} draws a gradient mask between two points: give from and to in document pixels.`,
           fade.length ? 'unsupported_field' : 'bad_input',
           fade.length ? { editor: E, fields: fade } : { fields: ['from', 'to'] }
         );
@@ -816,7 +844,8 @@ const maskOps: Record<string, Binding> = {
 
 // ── export_photo ────────────────────────────────────────────────────────────
 
-const BAKED = 'GIMP filters are baked into the pixels of this file; only .xcf keeps them editable.';
+const baked = (label: string) =>
+  `${label} filters are baked into the pixels of this file; only .xcf keeps them editable.`;
 
 const exportPhoto = bind(
   'gimp_export',
@@ -824,10 +853,13 @@ const exportPhoto = bind(
     const img = image(ctx);
     const path = String(a.file_path);
     if (extOf(path) === 'xcf') {
-      refuseFields(E, 'export_photo .xcf', a, ['file_path', 'overwrite']);
+      refuseFields([E, editorLabelFor(ctx, 'GIMP')], 'export_photo .xcf', a, [
+        'file_path',
+        'overwrite',
+      ]);
       return ctx.invoke('gimp_save_xcf', { image: img, file_path: path, ...pick(a, 'overwrite') });
     }
-    refuseFields(E, 'export_photo', a, [
+    refuseFields([E, editorLabelFor(ctx, 'GIMP')], 'export_photo', a, [
       'file_path',
       'quality',
       'color_profile',
@@ -870,7 +902,7 @@ const exportPhoto = bind(
     if (r.isError) return r;
     return {
       ...r,
-      content: [...(r.content ?? []), { type: 'text', text: BAKED }],
+      content: [...(r.content ?? []), { type: 'text', text: baked(editorLabelFor(ctx, 'GIMP')) }],
       structuredContent: { ...sc(r), filters_baked: true },
     };
   },
@@ -893,7 +925,7 @@ async function gimpOpen(ctx: BindContext, file: unknown, bits?: unknown): Promis
   });
   if (r.isError) return r;
   const id = sc(r).image;
-  return typeof id === 'number' ? withFields(r, { document: `gimp:${id}` }) : r;
+  return typeof id === 'number' ? withFields(r, { document: docIdFor(ctx, 'gimp', id) }) : r;
 }
 
 /**
@@ -912,7 +944,10 @@ export async function gimpRawOpen(
       { editor: E, fields: ['bit_depth'] }
     );
   }
-  return developAndOpen(a, E, { openTiff: (tiff) => gimpOpen(ctx, tiff) });
+  return developAndOpen(a, E, {
+    openTiff: (tiff) => gimpOpen(ctx, tiff),
+    label: editorLabelFor(ctx, 'GIMP'),
+  });
 }
 
 export const gimpCore: AdapterBindings = {
@@ -920,7 +955,7 @@ export const gimpCore: AdapterBindings = {
     default: bind(
       'gimp_open_document',
       async (a, ctx) => {
-        refuseFields(E, 'open_photo', a, ['file_path', 'bit_depth']);
+        refuseFields([E, editorLabelFor(ctx, 'GIMP')], 'open_photo', a, ['file_path', 'bit_depth']);
         if (typeof a.file_path === 'string' && rawExtension(a.file_path) !== undefined) {
           return gimpRawOpen(pick(a, 'file_path', 'bit_depth'), ctx);
         }
@@ -933,7 +968,7 @@ export const gimpCore: AdapterBindings = {
     default: bind('gimp_close_document', async (a, ctx) => {
       // GIMP never saves on close, so save false (the spec's own example) asks for what it does.
       const { save, ...rest } = a;
-      refuseFields(E, 'close_photo', save === false ? rest : a, []);
+      refuseFields([E, editorLabelFor(ctx, 'GIMP')], 'close_photo', save === false ? rest : a, []);
       const img = image(ctx);
       const r = await ctx.invoke('gimp_close_document', { image: img });
       if (!r.isError) moveGimpImage(String(img));
@@ -988,7 +1023,12 @@ export const gimpCore: AdapterBindings = {
           const y = r.isError ? undefined : (sc(r).resolution as { y?: unknown } | undefined)?.y;
           if (typeof y === 'number' && y > 0) ppi = y;
         }
-        const d = describeGimpLayer(node, (listed.filters ?? []) as Args[], ppi);
+        const d = describeGimpLayer(
+          node,
+          (listed.filters ?? []) as Args[],
+          ppi,
+          editorLabelFor(ctx, 'GIMP')
+        );
         return ok(`Layer "${String(d.layer)}": ${String(d.kind)}.`, d);
       },
       { needs: ['gimp_filter'] }
@@ -1011,7 +1051,7 @@ export const gimpCore: AdapterBindings = {
   },
   preview: {
     default: bind('gimp_get_preview', (a, ctx) => {
-      refuseFields(E, 'preview', a, ['max_px', 'region']);
+      refuseFields([E, editorLabelFor(ctx, 'GIMP')], 'preview', a, ['max_px', 'region']);
       return ctx.invoke('gimp_get_preview', {
         image: image(ctx),
         max_px: gimpPreviewSize(a.max_px),
@@ -1055,7 +1095,7 @@ export const gimpCore: AdapterBindings = {
       if (r.isError || typeof id !== 'number') return r;
       // The restored image is a new document: the selection moves with it.
       if (ctx.doc) moveGimpImage(ctx.doc.id, String(id));
-      return withFields(r, { document: `gimp:${id}` });
+      return withFields(r, { document: docIdFor(ctx, 'gimp', id) });
     }),
     delete: bind('gimp_checkpoint', (a, ctx) =>
       ctx.invoke('gimp_checkpoint', { op: 'delete', ...pick(a, 'checkpoint_id') })

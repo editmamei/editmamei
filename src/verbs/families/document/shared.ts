@@ -29,22 +29,23 @@ export interface Box {
   height: number;
 }
 
-/** crop takes region, or aspect (with keep), never both. */
+/** crop takes one of region, aspect or platform (the last two with keep). */
 export function checkCropForm(a: Args): void {
-  const region = a.region !== undefined;
-  const aspect = a.aspect !== undefined;
-  if (region === aspect) {
+  const given = (['region', 'aspect', 'platform'] as const).filter((k) => a[k] !== undefined);
+  if (given.length !== 1) {
     throw new VerbError(
-      region
-        ? 'Give region or aspect, not both.'
-        : 'crop needs region (the rectangle to keep) or aspect (like "4:5").',
+      given.length
+        ? `Give one of ${given.join(', ')}, not ${given.length === 2 ? 'both' : 'all three'}.`
+        : 'crop needs region (the rectangle to keep), aspect (like "4:5") or platform.',
       'bad_input'
     );
   }
-  if (a.keep !== undefined && !aspect) {
-    throw new VerbError('keep goes with aspect: region already says what to keep.', 'bad_input', {
-      fields: ['keep'],
-    });
+  if (a.keep !== undefined && a.region !== undefined) {
+    throw new VerbError(
+      'keep goes with aspect or platform: region already says what to keep.',
+      'bad_input',
+      { fields: ['keep'] }
+    );
   }
 }
 

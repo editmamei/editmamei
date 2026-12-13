@@ -10,7 +10,8 @@ import { listsOpFields, opsTaking } from './define.js';
 import { guidePointer, leadSentences } from './guide-text.js';
 export * from './guide-text.js';
 import type { Schema } from './schema-check.js';
-import { EDITOR_LABEL, type EditorId, type VerbSpec } from './types.js';
+import { labelOf } from './editors.js';
+import type { EditorId, VerbSpec } from './types.js';
 
 /** A schema with every description, at any depth, cut to its first sentence. */
 function shortenDeep(s: Schema, top?: string): Schema {
@@ -62,6 +63,10 @@ export interface GuideContext {
   editorsFor(verb: string, op: string): EditorId[];
   /** Old tool names not to list: the tools behind ops this edition leaves out. */
   hidden?: ReadonlySet<string>;
+  /** False on a host's surface, which never had per-editor names: list none of them. */
+  oldNames?: boolean;
+  /** The name to show for an editor: a host's own editors carry their own labels. */
+  label?: (editor: EditorId) => string;
 }
 
 /** The guide for one verb (or one of its ops), as markdown and as structured content. */
@@ -93,7 +98,7 @@ export function renderGuide(
     lines.push('', verb.opField ? `## ${verb.opField}=${o.name}` : '## Fields');
     if (o.summary) lines.push(o.summary);
     lines.push(
-      `Runs in: ${editors.length ? editors.map((e) => EDITOR_LABEL[e]).join(', ') : 'no editor connected now'}${o.tier === 'pro' ? ' (Pro)' : ''}${o.native ? '; one editor’s own op' : ''}.`
+      `Runs in: ${editors.length ? editors.map((e) => (ctx.label ?? labelOf)(e)).join(', ') : 'no editor connected now'}${o.tier === 'pro' ? ' (Pro)' : ''}${o.native ? '; one editor’s own op' : ''}.`
     );
     if (o.requires?.length) lines.push(`Needs: ${o.requires.join(', ')}.`);
     for (const f of fields) lines.push(fieldLine(f, props[f]));
@@ -113,7 +118,8 @@ export function renderGuide(
   if (!only && ops.length === 0) {
     for (const [f, s] of Object.entries(props)) lines.push(fieldLine(f, s));
   }
-  const was = namesReplacedBy(verb.name).filter((n) => !ctx.hidden?.has(n));
+  const was =
+    ctx.oldNames === false ? [] : namesReplacedBy(verb.name).filter((n) => !ctx.hidden?.has(n));
   if (was.length) lines.push('', `Replaces the old tools: ${was.join(', ')}.`);
   return {
     text: lines.join('\n'),
@@ -194,12 +200,17 @@ function stem(w: string): string {
 /**
  * The verbs and ops a query points at: an old tool name finds the verb that replaced it, alone;
  * words find verbs and ops by name, title, op lines, description and field names. Best first, at
- * most 10, and none far below the best.
+ * most 10, and none far below the best. `oldNames: false` (a host's surface, which never had
+ * per-editor names) neither reads nor names them.
  */
-export function searchGuides(verbs: Iterable<VerbSpec>, query: string): GuideMatch[] {
+export function searchGuides(
+  verbs: Iterable<VerbSpec>,
+  query: string,
+  { oldNames = true }: { oldNames?: boolean } = {}
+): GuideMatch[] {
   const q = query.trim().toLowerCase();
   const all = [...verbs];
-  const old = legacyToVerb(q);
+  const old = oldNames ? legacyToVerb(q) : undefined;
   if (old && all.some((v) => v.name === old)) return [{ tool: old, why: `${q} is now ${old}` }];
   const raw = q.split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !STOP.has(w));
   const words = raw.map(stem);
@@ -232,7 +243,9 @@ export function searchGuides(verbs: Iterable<VerbSpec>, query: string): GuideMat
       }
       score += 3 * best;
     }
-    if (namesReplacedBy(v.name).some((n) => words.some((w) => n.includes(w)))) score += 3;
+    if (oldNames && namesReplacedBy(v.name).some((n) => words.some((w) => n.includes(w)))) {
+      score += 3;
+    }
     if (score > 0) {
       out.push({
         tool: v.name,

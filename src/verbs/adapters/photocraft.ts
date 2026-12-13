@@ -1,7 +1,7 @@
 /**
- * The PhotoCraft adapter. Its ops run PhotoCraft directly (src/editors/photocraft), so it has no
- * presence tool: PhotoCraft is present while the PhotoCraft module has set the connection and this
- * edition allows the editor. Documents are addressed by index. The verbs bind in their family
+ * The PhotoCraft adapter. Its ops run PhotoCraft directly (src/editors/photocraft), so no tool
+ * named by presenceTool is ever registered: PhotoCraft is present while the PhotoCraft module has
+ * set the connection and this edition allows the editor. Documents are addressed by index. The verbs bind in their family
  * folders (verbs/families).
  */
 import { familyBindings } from '../families/index.js';
@@ -13,6 +13,7 @@ const E = 'photocraft' as const;
 
 export const photocraftAdapter: EditorAdapter = {
   editor: E,
+  presenceTool: 'pc_ping',
   present: photoCraftPresent,
   async ping() {
     try {

@@ -12,11 +12,11 @@ import { delegateApprovalTo } from '../core/call-approval.js';
 import type { ToolResult, ToolSpec } from '../core/tool-registry.js';
 import { checkVerbArgs, LAYER_FIELDS, normalizeCall } from './check-args.js';
 import { formatDoc, parseDoc } from './documents.js';
+import { BUILTIN_EDITORS, type EditorSet, isBuiltinEditor } from './editors.js';
 import { guideHint } from './guide-text.js';
 import { rewriteLegacyNames } from './legacy.js';
 import { parseEditor, Router } from './router.js';
 import {
-  EDITOR_LABEL,
   VerbError,
   type BindContext,
   type Binding,
@@ -41,6 +41,22 @@ export interface VerbEngineDeps {
    * records that work (inner tool calls are what telemetry counts), so the host records it.
    */
   onScriptWork?(editor: EditorId): void;
+  /**
+   * The conversation the current call belongs to, where one engine serves several (Connect: one
+   * per chat). The last-used document is kept per conversation, so a call that names none never
+   * lands on another chat's photo. Absent: one conversation, as on Desktop.
+   */
+  sessionKey?(): string | undefined;
+}
+
+/** How many conversations' last-used documents are kept; the longest unused go first. */
+export const MAX_REMEMBERED_SESSIONS = 500;
+
+interface Recent {
+  /** The document this conversation last worked on, for calls that don't name one. */
+  doc?: DocRef;
+  /** The editor it last worked in. Closing a document leaves it: the user is still there. */
+  editor?: EditorId;
 }
 
 /** Fields editor_options may never set: the verb layer owns which document a call reaches. */
@@ -48,34 +64,72 @@ const DOCUMENT_KEYS = new Set(['image', 'document', 'id']);
 
 export class VerbEngine {
   readonly router: Router;
-  /** The document this session last worked on, for calls that don't name one. */
-  private recent: DocRef | undefined;
-  /** The editor this session last worked in. Closing a document leaves it: the user is still there. */
-  private recentEditor: EditorId | undefined;
+  /** Each conversation's last-used document and editor, by session key ('' on Desktop). */
+  private readonly sessions = new Map<string, Recent>();
 
   constructor(private readonly deps: VerbEngineDeps) {
     this.router = new Router(deps.adapters, deps.has, deps.defaultEditor);
   }
 
-  get recentDocument(): DocRef | undefined {
-    return this.recent;
+  /**
+   * The current call's conversation: '' on Desktop (one conversation). Where a host keeps
+   * conversations apart, a call it can't place (no key) has none, so it shares no memory.
+   */
+  private keyNow(): string | undefined {
+    if (!this.deps.sessionKey) return '';
+    const key = this.deps.sessionKey();
+    return typeof key === 'string' && key !== '' ? key : undefined;
   }
 
-  /** Forget a document (after it is closed). */
+  private recentOf(key: string | undefined): Recent {
+    return (key === undefined ? undefined : this.sessions.get(key)) ?? {};
+  }
+
+  get recentDocument(): DocRef | undefined {
+    return this.recentOf(this.keyNow()).doc;
+  }
+
+  /** Forget a document (after it is closed), in every conversation that last used it. */
   forget(doc: DocRef): void {
-    if (this.recent && this.recent.editor === doc.editor && this.recent.id === doc.id) {
-      this.recent = undefined;
+    for (const r of this.sessions.values()) {
+      if (r.doc && r.doc.editor === doc.editor && r.doc.id === doc.id) r.doc = undefined;
     }
   }
 
-  remember(doc: DocRef): void {
-    this.recent = doc;
-    this.recentEditor = doc.editor;
+  /**
+   * A document took a new id (a host renumbered it: a reopen after the editor stopped, a restored
+   * checkpoint), or is gone (`to` absent). Every conversation that last used it follows.
+   */
+  moveDocument(from: DocRef, to?: DocRef): void {
+    if (!to) return this.forget(from);
+    for (const r of this.sessions.values()) {
+      if (r.doc && r.doc.editor === from.editor && r.doc.id === from.id) r.doc = to;
+    }
   }
 
-  context(doc?: DocRef): BindContext {
+  /** A conversation ended: drop what it last used. */
+  endSession(key: string): void {
+    this.sessions.delete(key);
+  }
+
+  /** Remember the document a conversation used; a call no conversation owns keeps nothing. */
+  remember(doc: DocRef, key: string | undefined = this.keyNow()): void {
+    if (key === undefined) return;
+    // Re-inserted, so the map's order is least recently used first.
+    this.sessions.delete(key);
+    this.sessions.set(key, { doc, editor: doc.editor });
+    while (this.sessions.size > MAX_REMEMBERED_SESSIONS) {
+      this.sessions.delete(this.sessions.keys().next().value as string);
+    }
+  }
+
+  context(doc?: DocRef, editor?: EditorId): BindContext {
+    const described = editor ?? doc?.editor;
     return {
       doc,
+      ...(described !== undefined && this.router.editors.has(described)
+        ? { editor: this.router.editors.get(described) }
+        : {}),
       invoke: this.deps.invoke,
       has: this.deps.has,
       executeScript: this.deps.executeScript,
@@ -100,26 +154,33 @@ export class VerbEngine {
     if (missing) throw new VerbError(`Missing required argument: ${missing}`, 'bad_input');
     const checked = checkVerbArgs(verb, op, raw);
     const args = verb.prepare ? verb.prepare(op, checked) : checked;
-    const editor = parseEditor(args.editor);
-    let doc = parseDoc(args.document, this.router.loaded());
+    const editor = parseEditor(args.editor, this.router.editors);
+    let doc = parseDoc(args.document, this.router.loaded(), this.router.editors);
+    // Read once: the host's current conversation may change while this call awaits its editor.
+    const key = this.keyNow();
+    const recent = this.recentOf(key);
     const route = this.router.route(verb, op, {
       doc,
       editor,
-      recent: this.recent,
-      recentEditor: this.recentEditor,
+      recent: recent.doc,
+      recentEditor: recent.editor,
     });
 
     if (scopeOf(verb, op) === 'document' && !doc) {
-      doc =
-        this.recent && this.recent.editor === route.editor
-          ? this.recent
-          : await this.activeDocument(route.adapter);
+      if (recent.doc && recent.doc.editor === route.editor) doc = recent.doc;
+      else if (this.deps.sessionKey) {
+        // The editor's active document may be another conversation's: name one instead.
+        throw new VerbError(
+          `This conversation has no document open in ${this.router.editors.label(route.editor)}. Open one with open_photo, or say which with document.`,
+          'no_document'
+        );
+      } else doc = await this.activeDocument(route.adapter);
     }
     const inner: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(args)) if (!LAYER_FIELDS.has(k)) inner[k] = v;
 
     const options = this.editorOptions(args.editor_options, route.binding, route.editor);
-    const ctx = this.context(doc);
+    const ctx = this.context(doc, route.editor);
     const unused = new Set(options ? Object.keys(options) : []);
     if (options) {
       const reach = new Set(toolsOf(route.binding));
@@ -154,7 +215,9 @@ export class VerbEngine {
     if (doc && tracker?.focusAndBefore) {
       mark = await tracker.focusAndBefore(doc, this.context(doc));
     } else {
-      if (doc && route.adapter.focus) await route.adapter.focus(doc, this.context(doc));
+      if (doc && route.adapter.focus) {
+        await route.adapter.focus(doc, this.context(doc, route.editor));
+      }
       if (tracker) mark = await tracker.before(doc!, ctx);
     }
     // A tool that asks the person first (relight spends Adobe credits) may ask in this verb's
@@ -209,14 +272,17 @@ export class VerbEngine {
 
     // A binding that opened or created a document reports it in `document`; remember it.
     const sc = (result.structuredContent ?? {}) as Record<string, unknown>;
-    const produced = typeof sc.document === 'string' ? parseDoc(sc.document, [route.editor]) : doc;
+    const produced =
+      typeof sc.document === 'string'
+        ? parseDoc(sc.document, [route.editor], this.router.editors)
+        : doc;
     if (!result.isError && produced) {
       if (verb.name === 'close_photo') {
         this.forget(produced);
         route.adapter.history?.forget(produced);
-      } else this.remember(produced);
+      } else this.remember(produced, key);
     }
-    return envelope(result, route.editor, produced, route.why);
+    return envelope(result, route.editor, produced, route.why, this.router.editors);
   }
 
   private fieldsOf(tool: string): Set<string> {
@@ -233,13 +299,20 @@ export class VerbEngine {
     editor: EditorId
   ): Record<string, unknown> | undefined {
     if (value === undefined || value === null) return undefined;
+    if (!isBuiltinEditor(editor)) {
+      throw new VerbError(
+        `${this.router.editors.label(editor)} takes no editor_options.`,
+        'unsupported_field',
+        { editor, fields: ['editor_options'] }
+      );
+    }
     if (typeof value !== 'object' || Array.isArray(value)) {
       throw new VerbError('editor_options must be an object of field: value.', 'bad_input');
     }
     const options = value as Record<string, unknown>;
     if (isDirect(binding) && Object.keys(options).length) {
       throw new VerbError(
-        `${EDITOR_LABEL[editor]} takes no editor_options on this call: leave them out.`,
+        `${this.router.editors.label(editor)} takes no editor_options on this call: leave them out.`,
         'unsupported_field',
         { editor, fields: Object.keys(options) }
       );
@@ -248,7 +321,7 @@ export class VerbEngine {
     const bad = Object.keys(options).filter((k) => DOCUMENT_KEYS.has(k) || !known.has(k));
     if (bad.length) {
       throw new VerbError(
-        `${EDITOR_LABEL[editor]}'s tool for this call doesn't take ${bad.join(', ')}.`,
+        `${this.router.editors.label(editor)}'s tool for this call doesn't take ${bad.join(', ')}.`,
         'unsupported_field',
         { editor, fields: bad }
       );
@@ -272,13 +345,14 @@ export class VerbEngine {
   }
 
   private async activeDocument(adapter: EditorAdapter): Promise<DocRef> {
-    const docs = await adapter.listDocuments(this.context());
+    const docs = await adapter.listDocuments(this.context(undefined, adapter.editor));
+    const label = this.router.editors.label(adapter.editor);
     const active = docs.find((d) => d.active) ?? (docs.length === 1 ? docs[0] : undefined);
     if (!active) {
       throw new VerbError(
         docs.length === 0
-          ? `No document is open in ${EDITOR_LABEL[adapter.editor]}. Open one with open_photo.`
-          : `Several documents are open in ${EDITOR_LABEL[adapter.editor]} and none is active. Say which with document.`,
+          ? `No document is open in ${label}. Open one with open_photo.`
+          : `Several documents are open in ${label} and none is active. Say which with document.`,
         docs.length === 0 ? 'no_document' : 'ambiguous_document'
       );
     }
@@ -318,9 +392,10 @@ export function envelope(
   result: ToolResult,
   editor: EditorId,
   doc: DocRef | undefined,
-  why: string
+  why: string,
+  editors: EditorSet = BUILTIN_EDITORS
 ): ToolResult {
-  const where = `${EDITOR_LABEL[editor]}${doc ? ` ${formatDoc(doc)}` : ''}`;
+  const where = `${editors.label(editor)}${doc ? ` ${formatDoc(doc, editors)}` : ''}`;
   const head = { type: 'text' as const, text: `[${where}] (${why})` };
   const content = (result.content ?? []).map((c) =>
     c.type === 'text' ? { ...c, text: rewriteLegacyNames(c.text) } : c
@@ -331,7 +406,7 @@ export function envelope(
     structuredContent: {
       ...(result.structuredContent ?? {}),
       editor,
-      ...(doc ? { document: formatDoc(doc) } : {}),
+      ...(doc ? { document: formatDoc(doc, editors) } : {}),
       routed_because: why,
     },
   };

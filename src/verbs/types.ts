@@ -13,20 +13,25 @@
  */
 import type { ObjectSchema, ToolResult } from '../core/tool-registry.js';
 import type { Tier } from '../core/tool-tiers.js';
+import type { EditorDescription } from './editors.js';
 
-/** The editors the engine can drive. */
-export type EditorId = 'photoshop' | 'gimp' | 'photocraft';
+/** The editors built into the engine. */
+export type BuiltinEditorId = 'photoshop' | 'gimp' | 'photocraft';
 
-export const EDITORS: readonly EditorId[] = ['photoshop', 'gimp', 'photocraft'];
+/** An editor's id: a built-in one, or one a host registers for its own engine instance. */
+export type EditorId = BuiltinEditorId | (string & {});
 
-/** The prefix an editor's document ids carry (`ps:1234`), and its legacy tool prefix. */
-export const EDITOR_PREFIX: Record<EditorId, string> = {
+/** The built-in editors, in the router's quality order. A host's own list replaces this per instance. */
+export const EDITORS: readonly BuiltinEditorId[] = ['photoshop', 'gimp', 'photocraft'];
+
+/** The prefix a built-in editor's document ids carry (`ps:1234`), and its legacy tool prefix. */
+export const EDITOR_PREFIX: Record<BuiltinEditorId, string> = {
   photoshop: 'ps',
   gimp: 'gimp',
   photocraft: 'pc',
 };
 
-export const EDITOR_LABEL: Record<EditorId, string> = {
+export const EDITOR_LABEL: Record<BuiltinEditorId, string> = {
   photoshop: 'Photoshop',
   gimp: 'GIMP',
   photocraft: 'PhotoCraft',
@@ -61,6 +66,11 @@ export interface FamilyInfo {
 export interface BindContext {
   /** The target document, when the verb takes one and it was resolved. */
   doc?: DocRef;
+  /**
+   * The editor this call runs in. A binding names its documents and itself from this, not from
+   * its own editor's constants, so an editor derived from another shows its own ids and label.
+   */
+  editor?: EditorDescription;
   /** Run any registered tool (the kernel's invokeTool broker). */
   invoke(name: string, args: Record<string, unknown>): Promise<ToolResult>;
   /** Whether a tool is registered right now. */
@@ -167,7 +177,13 @@ export interface VerbSpec {
   /** 'document': acts on one open document. 'none': takes none. 'opens': makes a new one. */
   scope: 'document' | 'none' | 'opens';
   readOnly?: boolean;
+  /**
+   * Whether some op can delete or overwrite work, a re-edit that replaces earlier settings
+   * included. Absent reads as true unless the verb is read-only; false only for a verb that adds.
+   */
   destructive?: boolean;
+  /** Whether a call may reach outside the editor and the person's files (a report sent to us). */
+  openWorld?: boolean;
   /** Activity class for telemetry and the session summary. */
   activity: 'read' | 'mutate' | 'kept_work' | 'meta';
   /** The per-editor tools this verb replaces: the legacy-name map is built from these. */
@@ -226,14 +242,25 @@ export function isDirect(b: Binding): boolean {
 export interface EditorAdapter {
   editor: EditorId;
   /**
-   * The ping tool whose registration says this editor's surface is loaded. Left out by an editor
-   * whose ops run directly: it answers `present` and `ping` itself.
+   * The ping tool whose registration says this editor's surface is loaded. An editor whose ops
+   * run directly registers no such tool: it answers `present` and `ping` itself.
    */
-  presenceTool?: string;
+  presenceTool: string;
   /** Whether this editor is switched on and allowed in this edition (direct editors). */
   present?(): boolean;
   /** Connect and report what status shows: the editor's version, and checks that failed. */
   ping?(): Promise<ToolResult>;
+  /** A host editor's label, document prefix and place (editors.ts). A built-in editor has its own. */
+  description?: Omit<EditorDescription, 'id' | 'presenceTool'>;
+  /**
+   * Start from a built-in editor's bindings, merged as that editor's are (generated, native and
+   * provided ops included). `replace` wins over the base; `omit` drops a whole verb ("export_photo")
+   * or one op ("crop default"). Every other op of the base is served as the base serves it: the
+   * host keeps its own tools underneath, and asserts at boot which ops run its own code. The
+   * module throws when a replacement or an omission names a verb or op the engine doesn't
+   * declare, so a misspelled one can't silently fall through to the base.
+   */
+  derive?: { from: BuiltinEditorId; replace?: AdapterBindings; omit?: readonly string[] };
   bindings: AdapterBindings;
   /** List the editor's open documents (id, name, active). */
   listDocuments(ctx: BindContext): Promise<{ id: string; name: string; active: boolean }[]>;
