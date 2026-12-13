@@ -10,6 +10,20 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [2.0.1] — 2026-12-13
+
+### Added
+
+- **Crop for where the photo is going.** `crop` takes a `platform` and crops to that place's shape, then scales down to
+  its size, in Photoshop and GIMP.
+  - Instagram square and portrait, Story / Reel, YouTube thumbnail, Pinterest pin, link preview, X post and cinema
+    widescreen. `keep` holds boxes in the frame, and a Story / Reel result says which rows stay clear of the app's bars.
+
+### Changed
+
+- **Every tool says what it does to your work.** Each tool tells your AI app whether it only reads or can change your
+  work, so the app can ask before the right ones.
+
 ## [2.0.0] — 2026-12-11
 
 ### Changed
