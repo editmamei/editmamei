@@ -113,7 +113,7 @@ Plan and review an edit the way a chosen kind of editor would.
 | --- | --- | --- | --- |
 | `run_steps` | Runs up to 25 tool calls in order, in one round trip. | Community | Both |
 | `actions` | Lists your recorded Photoshop Actions and plays one by name. Follows the allow-code setting, because an Action can hold a script step. | Community | Photoshop only |
-| `batch` | Runs one recipe over a whole folder in the editor's own batch loop. `preview` reports what would happen first. | Pro | Both |
+| `batch` | Runs one recipe (crop to an aspect, resize, color mode, flip, rotate) over a list of photos or a folder, then exports each. Photoshop runs it in its own batch loop. `preview` reports what would happen first. | Pro | Both |
 | `execute_script` | The escape hatch: runs ExtendScript when no tool fits. | Pro | Photoshop only |
 
 ## GIMP
