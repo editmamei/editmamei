@@ -2,12 +2,13 @@ import type { Family } from '../index.js';
 import { RETOUCH_CONVERSIONS } from './conversions.js';
 import { gimpRetouch } from './gimp.js';
 import { RETOUCH_OLD_VALUES } from './old-values.js';
+import { photocraftRetouch } from './photocraft.js';
 import { photoshopRetouch } from './photoshop.js';
 import { RETOUCH_FAMILY_VERBS } from './spec.js';
 
 export const retouchFamily: Family = {
   verbs: RETOUCH_FAMILY_VERBS,
-  bindings: { photoshop: photoshopRetouch, gimp: gimpRetouch },
+  bindings: { photoshop: photoshopRetouch, gimp: gimpRetouch, photocraft: photocraftRetouch },
   oldValues: RETOUCH_OLD_VALUES,
   oldFields: {
     'ps_portrait_touchup.amount': {

@@ -1,0 +1,117 @@
+/**
+ * fill in PhotoCraft: paint a color into a pixel layer (inside the selection), recolor a solid
+ * color fill in place, or add an editable color or gradient fill layer, placed and masked as an
+ * adjustment layer is.
+ */
+import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import { findLayer, layerState, pick } from './layers.js';
+import {
+  BLEND_NAMES,
+  channels,
+  fillColor,
+  layer,
+  layers,
+  masks,
+  select,
+  type Step,
+} from './steps.js';
+
+export interface FillLayerRequest {
+  /** The command that makes the layer (newSolidFill, newGradientFill or newGradientFillAt). */
+  make: Step;
+  /** 'selection' masks the layer to the current selection; 'none' fills the whole canvas. */
+  mask: 'selection' | 'none';
+  invertMask?: boolean;
+  /** Add it above this layer (by name) instead of the selected one. */
+  above?: string;
+  /** Put it inside this group (by name), at its top. */
+  group?: string;
+  name?: string;
+  /** 0..1 */
+  opacity?: number;
+  /** The verbs' blend mode name. */
+  blend?: string;
+}
+
+export interface FillLayerAdded {
+  layerId: number;
+  name: string;
+  masked: boolean;
+}
+
+export async function addFillLayer(
+  pc: PhotoCraftBackend,
+  index: number,
+  req: FillLayerRequest
+): Promise<FillLayerAdded> {
+  await pc.editing(index);
+  const before = await layerState(pc);
+  if (req.mask === 'selection' && !before.hasSelection && req.invertMask) {
+    throw new PhotoCraftError('invert_mask needs a selection. Nothing was changed.', 'bad_input');
+  }
+  const above = req.above !== undefined ? pick(before.all, before.active, req.above) : undefined;
+  const group = req.group !== undefined ? pick(before.all, before.active, req.group) : undefined;
+  if (group && !group.group) {
+    throw new PhotoCraftError(`${group.name} is not a group. Nothing was changed.`, 'bad_input');
+  }
+  const masked = req.mask === 'selection' && before.hasSelection;
+  const steps: Step[] = [
+    ...(req.mask === 'none' && before.hasSelection ? [select.deselect()] : []),
+    ...(above ? [layers.target(above.id)] : []),
+    req.make,
+    ...(req.invertMask
+      ? [channels.targetLayerMask(), masks.invertTarget(), channels.targetComposite()]
+      : []),
+  ];
+  const id = await pc.verbCall(async () => {
+    const results = await pc.run('Add fill layer', steps);
+    const made = (results[steps.indexOf(req.make)] as { layer?: number } | null)?.layer;
+    if (made === undefined)
+      throw new PhotoCraftError('PhotoCraft made no layer.', 'command_failed');
+    const props = {
+      ...(req.name !== undefined ? { name: req.name } : {}),
+      ...(req.opacity !== undefined ? { opacity: req.opacity } : {}),
+      ...(req.blend !== undefined ? { blend: BLEND_NAMES[req.blend] ?? req.blend } : {}),
+    };
+    const after: Step[] = [
+      ...(Object.keys(props).length ? [layers.set(made, props)] : []),
+      ...(group ? [layers.moveTo(made, group.id, 'into')] : []),
+    ];
+    if (after.length) await pc.run('Set fill layer', after);
+    return made;
+  });
+  const added = (await layerState(pc)).all.find((l) => l.id === id);
+  return { layerId: id, name: added?.name ?? req.name ?? '', masked };
+}
+
+/**
+ * fill color: a solid color fill (or shape) layer is recolored in place; a pixel layer is painted,
+ * inside the selection when there is one.
+ */
+export async function fillWithColor(
+  pc: PhotoCraftBackend,
+  index: number,
+  color: string,
+  layerName?: string
+): Promise<{ name: string; recolored: boolean }> {
+  const l = await findLayer(pc, index, layerName);
+  if (l.kind === 'Fill' || l.kind === 'Shape') {
+    try {
+      await pc.run('Recolor fill', [layer.setSolidFill(l.id, color)]);
+    } catch (e) {
+      throw new PhotoCraftError(
+        `${l.name} is a gradient or pattern fill: color recolors a solid color fill or shape layer, or paints a pixel layer. (${e instanceof Error ? e.message : String(e)})`,
+        'bad_input'
+      );
+    }
+    return { name: l.name, recolored: true };
+  }
+  if (l.kind !== 'Pixel') {
+    throw new PhotoCraftError(
+      `${l.name} is a ${l.group ? 'group' : (l.adjustment ?? l.kind).toLowerCase()} layer: color paints a pixel layer or recolors a color fill.`,
+      'bad_input'
+    );
+  }
+  await pc.run('Fill', [layers.target(l.id), fillColor(color)]);
+  return { name: l.name, recolored: false };
+}

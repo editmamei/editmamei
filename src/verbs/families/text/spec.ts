@@ -165,7 +165,7 @@ export const text = defineVerb({
       warp: {
         type: 'object',
         description:
-          'Photoshop only: bend the text with Warp Text. It stays editable, and style none takes a warp off.',
+          'Photoshop and PhotoCraft: bend the text with Warp Text. It stays editable, and style none takes a warp off.',
         properties: {
           style: { type: 'string', enum: TEXT_WARPS, description: 'The warp shape.' },
           bend: {
@@ -181,7 +181,7 @@ export const text = defineVerb({
       font: {
         type: 'string',
         description:
-          'A font family ("Arial") or its full name with the style ("Arial Bold"), any case. Photoshop also takes the PostScript name. A name that matches nothing is refused with the closest installed ones.',
+          'A font family ("Arial") or its full name with the style ("Arial Bold"), any case. Photoshop and PhotoCraft also take the PostScript name. A name that matches nothing is refused with the closest installed ones.',
       },
       size_px: {
         type: 'number',
@@ -199,7 +199,7 @@ export const text = defineVerb({
       box: {
         type: 'object',
         description:
-          'Leave it out for a headline or a caption: the layer then grows to fit its words. A box, in pixels, is for a paragraph: the text wraps at width and sits at the top, and the box stays through later edits. GIMP: height is optional. Photoshop: height is required, and text taller than the box is cut off.',
+          'Leave it out for a headline or a caption: the layer then grows to fit its words. A box, in pixels, is for a paragraph: the text wraps at width and sits at the top, and the box stays through later edits. GIMP and PhotoCraft: height is optional. Photoshop: height is required, and text taller than the box is cut off.',
         properties: {
           width: { type: 'integer', minimum: 1, maximum: 30000, description: 'Width in pixels.' },
           height: { type: 'integer', minimum: 1, maximum: 30000, description: 'Height in pixels.' },
@@ -309,7 +309,7 @@ export const shape = defineVerb({
       group: {
         type: 'string',
         description:
-          'Put the new shape layer inside this group, by name, at its top (Photoshop). Default: where the selected layer is.',
+          'Put the new shape layer inside this group, by name, at its top (Photoshop, PhotoCraft). Default: where the selected layer is.',
       },
     },
   },
@@ -595,7 +595,7 @@ export const paint = defineVerb({
   name: 'paint',
   family: 'design',
   title: 'Brush strokes',
-  what: 'Paint one brush stroke along points with a Photoshop brush tool.',
+  what: 'Paint one brush stroke along points with a brush tool.',
   when: 'It works on a copy of layer unless in_place is true, and the result names the layer it painted. It works inside the current selection. Many points make a smooth curve; jitter_px makes a clean line look hand-drawn.',
   opField: 'tool',
   common: PAINT_COMMON,

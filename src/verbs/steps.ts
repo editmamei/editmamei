@@ -30,7 +30,6 @@ const OPENING_STEPS = new Set([
   'ps_create_document',
   'gimp_open_document',
   'gimp_create_document',
-  'pc_open_document',
 ]);
 
 /** Verbs that move or leave the document in ways Photoshop's history can't undo. */

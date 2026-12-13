@@ -113,9 +113,6 @@ export const CORE_OLD_VALUES: Record<string, OldValueHome> = {
   'ps_select_face_feature.*': {
     retired: 'Face parts came from the removed face mesh model.',
   },
-  'pc_select.method=object': {
-    retired: 'PhotoCraft’s object selection used the removed local mask model.',
-  },
 
   // ── add_adjustment ──
   'ps_add_adjustment_layer.type=clarity_dehaze': { verb: 'add_adjustment', op: 'clarity' },
@@ -124,30 +121,6 @@ export const CORE_OLD_VALUES: Record<string, OldValueHome> = {
   'gimp_add_adjustment.type=sharpen': { verb: 'add_effect', op: 'sharpen' },
   'gimp_add_adjustment.type=noise_reduction': { verb: 'add_effect', op: 'noise_reduction' },
   'gimp_add_adjustment.type=gaussian_blur': { verb: 'add_effect', op: 'gaussian_blur' },
-  'pc_add_adjustment_layer.kind=brightnessContrast': {
-    verb: 'add_adjustment',
-    op: 'brightness_contrast',
-  },
-  'pc_add_adjustment_layer.kind=hueSaturation': { verb: 'add_adjustment', op: 'hue_saturation' },
-  'pc_add_adjustment_layer.kind=colorBalance': { verb: 'add_adjustment', op: 'color_balance' },
-  'pc_add_adjustment_layer.kind=blackWhite': { verb: 'add_adjustment', op: 'black_and_white' },
-  'pc_add_adjustment_layer.kind=photoFilter': { verb: 'add_adjustment', op: 'photo_filter' },
-  ...Object.fromEntries(
-    [
-      ['channelMixer', 'channel_mixer'],
-      ['gradientMap', 'gradient_map'],
-      ['selectiveColor', 'selective_color'],
-      ['colorLookup', 'color_lookup'],
-      ['posterize', 'posterize'],
-      ['threshold', 'threshold'],
-    ].map(([kind, op]) => [
-      `pc_add_adjustment_layer.kind=${kind}`,
-      {
-        later: 'add_adjustment',
-        note: `The type exists (${op}); PhotoCraft’s settings for it aren’t documented, so its binding waits for a live check.`,
-      },
-    ])
-  ),
 
   // ── layer ──
   ...Object.fromEntries(

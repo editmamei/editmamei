@@ -70,7 +70,7 @@ export const actions = defineVerb({
   name: 'actions',
   family: 'automation',
   title: 'Recorded actions',
-  what: 'Photoshop\u2019s recorded actions: list them, or play one on the document.',
+  what: 'Recorded actions (Photoshop, PhotoCraft): list them, or play one on the document.',
   when: 'Playing an action runs whatever it recorded, so it follows the same allow-code setting as scripts.',
   opField: 'op',
   ops: [

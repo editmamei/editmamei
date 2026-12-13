@@ -87,8 +87,12 @@ export interface Binding {
   /**
    * The legacy tool this binding mostly runs, used for the tier check and the catalog. For an op a
    * module provides (providers.ts), `provider:<module id>`: no tool of that name is registered.
+   *
+   * Left out for a DIRECT binding: one that runs the editor through its own typed functions
+   * (src/editors/<editor>/), with no tool in between. Its tier is its OP_TIERS row
+   * (src/core/op-tiers.ts), which fails closed to dev, and it takes no editor_options.
    */
-  tool: string;
+  tool?: string;
   /** Supplied by a module's op provider: offered while that module is loaded, whatever `tool`. */
   provided?: boolean;
   /** Extra tools it needs, all of which must be registered for the op to be offered. */
@@ -230,10 +234,22 @@ export function scopeOf(verb: VerbSpec, op: string): VerbSpec['scope'] {
 /** An adapter: the ops one editor can run, keyed by verb then op. */
 export type AdapterBindings = Partial<Record<string, Partial<Record<string, Binding>>>>;
 
+/** A binding that runs its editor directly, with no tool of its own (see `Binding.tool`). */
+export function isDirect(b: Binding): boolean {
+  return b.tool === undefined;
+}
+
 export interface EditorAdapter {
   editor: EditorId;
-  /** The ping tool whose registration says this editor's surface is loaded. */
+  /**
+   * The ping tool whose registration says this editor's surface is loaded. An editor whose ops
+   * run directly registers no such tool: it answers `present` and `ping` itself.
+   */
   presenceTool: string;
+  /** Whether this editor is switched on and allowed in this edition (direct editors). */
+  present?(): boolean;
+  /** Connect and report what status shows: the editor's version, and checks that failed. */
+  ping?(): Promise<ToolResult>;
   /** A host editor's label, document prefix and place (editors.ts). A built-in editor has its own. */
   description?: Omit<EditorDescription, 'id' | 'presenceTool'>;
   /**

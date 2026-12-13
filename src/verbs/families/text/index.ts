@@ -1,13 +1,14 @@
 import type { Family } from '../index.js';
 import { TEXT_CONVERSIONS } from './conversions.js';
 import { gimpText } from './gimp.js';
+import { photocraftText } from './photocraft.js';
 import { TEXT_OLD_VALUES } from './old-values.js';
 import { photoshopText } from './photoshop.js';
 import { TEXT_FAMILY_VERBS } from './spec.js';
 
 export const textFamily: Family = {
   verbs: TEXT_FAMILY_VERBS,
-  bindings: { photoshop: photoshopText, gimp: gimpText },
+  bindings: { photoshop: photoshopText, gimp: gimpText, photocraft: photocraftText },
   oldValues: TEXT_OLD_VALUES,
   oldFields: {
     'ps_apply_brush_stroke.path': {

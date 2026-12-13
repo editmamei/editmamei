@@ -1,0 +1,56 @@
+/**
+ * What every PhotoCraft binding shares: it runs PhotoCraft directly through the typed functions in
+ * src/editors/photocraft (no tool in between), as one verb call, and returns the verb's result.
+ */
+import type { ToolResult } from '../../core/tool-registry.js';
+import { asOneCall, asVerbError } from '../../editors/photocraft/connection.js';
+import { VerbError, type BindContext, type Binding } from '../types.js';
+
+export const E = 'photocraft' as const;
+
+export type Args = Record<string, unknown>;
+
+/**
+ * A binding that runs PhotoCraft directly, as one verb call (undo takes it back in one step); its
+ * failures come back as the verb layer's refusals. The body checks the call's fields first and
+ * reaches for the connection (`photoCraft()`) only to run it, so a call PhotoCraft can't honour is
+ * refused the same way connected or not.
+ */
+export const direct = (run: (a: Args, ctx: BindContext) => Promise<ToolResult>): Binding => ({
+  async run(a, ctx) {
+    try {
+      return await asOneCall(() => run(a, ctx));
+    } catch (e) {
+      throw asVerbError(e);
+    }
+  },
+});
+
+export function result(
+  text: string,
+  structured: Record<string, unknown>,
+  image?: { data: string; mimeType: string }
+): ToolResult {
+  return {
+    content: [{ type: 'text', text }, ...(image ? [{ type: 'image' as const, ...image }] : [])],
+    structuredContent: structured,
+  };
+}
+
+export function docIndex(ctx: BindContext): number {
+  if (!ctx.doc) throw new VerbError('No PhotoCraft document.', 'no_document');
+  return Number(ctx.doc.id);
+}
+
+/** Refuse fields PhotoCraft has no control for, naming them and why. */
+export function refuseUnsupported(a: Args, fields: string[], why: string): void {
+  const given = fields.filter((k) => a[k] !== undefined);
+  if (given.length) {
+    throw new VerbError(`PhotoCraft ${why}: leave out ${given.join(', ')}.`, 'unsupported_field', {
+      editor: E,
+      fields: given,
+    });
+  }
+}
+
+export const str = (v: unknown) => (typeof v === 'string' ? v : undefined);

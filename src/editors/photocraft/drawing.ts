@@ -1,0 +1,405 @@
+/**
+ * text, shape and path in PhotoCraft: type layers (sized in pixels through the document's
+ * resolution, fonts resolved against what PhotoCraft has installed), live shape layers, and
+ * saved paths.
+ */
+import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import { readActive } from './inspect.js';
+import { findLayer, layerState, pick } from './layers.js';
+import { layers, step, transform, type Point, type Step } from './steps.js';
+
+// ── fonts ───────────────────────────────────────────────────────────────────
+
+export interface Font {
+  font: string;
+  fontStyle?: string;
+}
+
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[\s_-]+/g, ' ')
+    .trim();
+
+/**
+ * A font name as PhotoCraft's family and style: "Arial" or "Arial Bold" (any case), or a
+ * PostScript name ("Arial-BoldMT"). A name that matches nothing is refused with the closest.
+ */
+export async function resolveFont(pc: PhotoCraftBackend, name: string): Promise<Font> {
+  const families = (await pc.command<{ families?: string[] }>('type.fonts', {}))?.families ?? [];
+  const want = norm(name);
+  const family = families
+    .filter((f) => want === norm(f) || want.startsWith(norm(f) + ' '))
+    .sort((a, b) => b.length - a.length)[0];
+  if (family) {
+    const style = want.slice(norm(family).length).trim();
+    if (!style) return { font: family };
+    const faces = await facesOf(pc, family);
+    const ps = name.replace(/[\s_]/g, '').toLowerCase();
+    const face =
+      faces.find((f) => norm(f.style) === style) ??
+      faces.find((f) => f.postscriptName?.toLowerCase() === ps);
+    if (face) return { font: family, fontStyle: face.style };
+    throw new PhotoCraftError(
+      `${family} has no "${style}" style in PhotoCraft. Its styles: ${faces.map((f) => f.style).join(', ')}.`,
+      'bad_input'
+    );
+  }
+  // A PostScript name: look for the family whose name starts it.
+  const ps = name.replace(/[\s_]/g, '');
+  for (const f of families.filter((x) =>
+    ps.toLowerCase().startsWith(x.replace(/\s/g, '').toLowerCase().slice(0, 4))
+  )) {
+    const face = (await facesOf(pc, f)).find(
+      (x) => x.postscriptName?.toLowerCase() === ps.toLowerCase()
+    );
+    if (face) return { font: f, fontStyle: face.style };
+  }
+  throw new PhotoCraftError(
+    `No font named "${name}" in PhotoCraft. Closest: ${closest(families, name).join(', ')}.`,
+    'bad_input'
+  );
+}
+
+async function facesOf(
+  pc: PhotoCraftBackend,
+  family: string
+): Promise<Array<{ style: string; postscriptName?: string }>> {
+  return (
+    (
+      await pc.command<{ faces?: Array<{ style: string; postscriptName?: string }> }>(
+        'type.fonts',
+        {
+          family,
+        }
+      )
+    )?.faces ?? []
+  );
+}
+
+/** The few names nearest `name`: shared words first, then shared letters. */
+function closest(names: string[], name: string): string[] {
+  const words = norm(name).split(' ');
+  const score = (n: string) => {
+    const w = norm(n).split(' ');
+    const shared = words.filter((x) => w.includes(x)).length * 10;
+    const prefix = [...norm(n)].findIndex((ch, i) => norm(name)[i] !== ch);
+    return shared + (prefix < 0 ? norm(n).length : prefix);
+  };
+  return [...names].sort((a, b) => score(b) - score(a)).slice(0, 5);
+}
+
+// ── text ────────────────────────────────────────────────────────────────────
+
+export interface TextStyle {
+  font?: Font;
+  /** Pixels; converted to points with the document's resolution. */
+  sizePx?: number;
+  color?: string;
+  align?: 'left' | 'center' | 'right' | 'justify';
+}
+
+export interface Warp {
+  style: string;
+  bend?: number;
+}
+
+async function ptPerPx(pc: PhotoCraftBackend): Promise<number> {
+  const d = (await readActive(pc)) as { resolution?: number };
+  return 72 / (Number(d.resolution) || 72);
+}
+
+function styleParams(s: TextStyle, k: number): Record<string, unknown> {
+  return {
+    ...(s.font
+      ? { font: s.font.font, ...(s.font.fontStyle ? { fontStyle: s.font.fontStyle } : {}) }
+      : {}),
+    ...(s.sizePx !== undefined ? { size: s.sizePx * k } : {}),
+    ...(s.color !== undefined ? { color: s.color } : {}),
+    ...(s.align !== undefined ? { align: s.align } : {}),
+  };
+}
+
+const warpStep = (layer: number, w: Warp) =>
+  step('type.warpText', {
+    layer,
+    style: w.style.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase()),
+    ...(w.bend !== undefined ? { bend: w.bend } : {}),
+  });
+
+/**
+ * A new type layer whose top-left corner is at `at`: point text grows to fit its words; a box
+ * (width, and height or down to the canvas bottom) wraps them.
+ */
+export async function createText(
+  pc: PhotoCraftBackend,
+  index: number,
+  text: string,
+  at: Point,
+  style: TextStyle,
+  box?: { width: number; height?: number },
+  warp?: Warp
+): Promise<{ name: string; bounds: number[] | null }> {
+  await pc.editing(index);
+  const k = await ptPerPx(pc);
+  const d = await readActive(pc);
+  const sizePx = style.sizePx ?? 12 / k;
+  const params = {
+    text,
+    ...styleParams({ ...style, sizePx }, k),
+    ...(box
+      ? {
+          x: at[0],
+          y: at[1],
+          box: [at[0], at[1], box.width, box.height ?? Math.max(1, Number(d.height) - at[1])],
+        }
+      : // Point text sits on its baseline: start a line below, then move it into place.
+        { x: at[0], y: at[1] + sizePx }),
+  };
+  return pc.verbCall(async () => {
+    const [r] = await pc.run('Add text', [step('type.create', params)]);
+    const made = r as { layer?: number; bounds?: number[] } | null;
+    if (made?.layer === undefined) {
+      throw new PhotoCraftError('PhotoCraft made no type layer.', 'command_failed');
+    }
+    // Warp first: it changes the box the move lines up.
+    if (warp) await pc.run('Warp text', [warpStep(made.layer, warp)]);
+    const bounds = warp
+      ? (await layerState(pc)).all.find((x) => x.id === made.layer)?.bounds
+      : made.bounds;
+    if (!box && bounds) {
+      await pc.run('Place text', [
+        transform.translate(made.layer, at[0] - bounds[0], at[1] - bounds[1]),
+      ]);
+    }
+    const l = (await layerState(pc)).all.find((x) => x.id === made.layer);
+    return { name: l?.name ?? text, bounds: l?.bounds ?? null };
+  });
+}
+
+/** Change a type layer's words, style, box or warp; what is left out stays. */
+export async function setText(
+  pc: PhotoCraftBackend,
+  index: number,
+  layerName: string | undefined,
+  change: { text?: string; style: TextStyle; box?: { width: number; height?: number }; warp?: Warp }
+): Promise<{ name: string; bounds: number[] | null }> {
+  const l = await findLayer(pc, index, layerName);
+  if (l.kind !== 'Type') {
+    throw new PhotoCraftError(`${l.name} is not a text layer.`, 'bad_input');
+  }
+  const k = await ptPerPx(pc);
+  const styled = styleParams(change.style, k);
+  const b = l.bounds ?? [0, 0, 0, 0];
+  const steps: Step[] = [
+    ...(change.text !== undefined || change.box
+      ? [
+          step('type.edit', {
+            layer: l.id,
+            ...(change.text !== undefined ? { text: change.text } : {}),
+            ...(change.box
+              ? { box: [b[0], b[1], change.box.width, change.box.height ?? Math.max(1, b[3])] }
+              : {}),
+          }),
+        ]
+      : []),
+    ...(Object.keys(styled).length ? [step('type.setStyle', { layer: l.id, ...styled })] : []),
+    ...(change.warp ? [warpStep(l.id, change.warp)] : []),
+  ];
+  if (!steps.length)
+    throw new PhotoCraftError('Nothing to change: give text, a style, box or warp.', 'bad_input');
+  await pc.run('Edit text', steps);
+  const after = (await layerState(pc)).all.find((x) => x.id === l.id);
+  return { name: after?.name ?? l.name, bounds: after?.bounds ?? null };
+}
+
+// ── shape ───────────────────────────────────────────────────────────────────
+
+/** A new shape layer above the selected one, moved into `group` when one is named. */
+export async function createShape(
+  pc: PhotoCraftBackend,
+  index: number,
+  params: Record<string, unknown>,
+  group?: string
+): Promise<{ name: string; bounds: number[] | null }> {
+  await pc.editing(index);
+  const s = await layerState(pc);
+  const g = group !== undefined ? pick(s.all, s.active, group) : undefined;
+  if (g && !g.group)
+    throw new PhotoCraftError(`${g.name} is not a group. Nothing was changed.`, 'bad_input');
+  return pc.verbCall(async () => {
+    const [r] = await pc.run('Add shape', [step('shape.create', params)]);
+    const made = (r as { layer?: number } | null)?.layer;
+    if (made === undefined)
+      throw new PhotoCraftError('PhotoCraft made no shape layer.', 'command_failed');
+    if (g) await pc.run('Move shape', [layers.moveTo(made, g.id, 'into')]);
+    const l = (await layerState(pc)).all.find((x) => x.id === made);
+    return { name: l?.name ?? '', bounds: l?.bounds ?? null };
+  });
+}
+
+// ── path ────────────────────────────────────────────────────────────────────
+
+interface PathList {
+  paths?: Array<{ name: string }>;
+  workPath?: unknown;
+  clippingPath?: unknown;
+}
+
+export async function listPaths(
+  pc: PhotoCraftBackend,
+  index: number
+): Promise<{ names: string[]; work: boolean; clipping: string | null }> {
+  await pc.editing(index);
+  const r = (await pc.command<PathList>('path.list', {})) ?? {};
+  const clip = r.clippingPath as { name?: string } | string | null | undefined;
+  return {
+    names: (r.paths ?? []).map((p) => p.name),
+    work: Boolean(r.workPath),
+    clipping: typeof clip === 'string' ? clip : (clip?.name ?? null),
+  };
+}
+
+/** A path by name, or the work path; refused when there is none. */
+async function pathNamed(pc: PhotoCraftBackend, index: number, name?: string): Promise<string> {
+  const l = await listPaths(pc, index);
+  if (name === undefined) {
+    if (!l.work) {
+      throw new PhotoCraftError(
+        `There is no work path: name a saved path (${l.names.join(', ') || 'there are none'}).`,
+        'bad_input'
+      );
+    }
+    return 'work';
+  }
+  if (!l.names.includes(name)) {
+    throw new PhotoCraftError(
+      `No path named "${name}". Paths: ${l.names.join(', ') || 'none'}.`,
+      'bad_input'
+    );
+  }
+  return name;
+}
+
+export interface Knot {
+  anchor: Point;
+  in?: Point;
+  out?: Point;
+}
+
+export async function createPath(
+  pc: PhotoCraftBackend,
+  index: number,
+  name: string,
+  knots: Knot[],
+  closed: boolean
+): Promise<void> {
+  await pc.editing(index);
+  const path = {
+    subpaths: [
+      {
+        closed,
+        knots: knots.map((k) =>
+          k.in || k.out
+            ? {
+                anchor: k.anchor,
+                in: k.in ?? k.anchor,
+                out: k.out ?? k.anchor,
+                smooth: Boolean(k.in && k.out),
+              }
+            : k.anchor
+        ),
+      },
+    ],
+  };
+  await pc.run('New path', [step('path.set', { name, path })]);
+}
+
+export async function pathFromSelection(
+  pc: PhotoCraftBackend,
+  index: number,
+  name: string | undefined,
+  tolerance?: number
+): Promise<string> {
+  await pc.editing(index);
+  const d = await readActive(pc);
+  if (!d.hasSelection) throw new PhotoCraftError('Nothing is selected to trace.', 'bad_input');
+  await pc.run('Make work path', [
+    step('select.toWorkPath', { tolerance }),
+    ...(name !== undefined ? [step('path.rename', { name: 'work', to: name })] : []),
+  ]);
+  return name ?? 'work';
+}
+
+export async function pathToSelection(
+  pc: PhotoCraftBackend,
+  index: number,
+  name: string | undefined,
+  o: { mode?: string; feather?: number; antiAlias?: boolean }
+): Promise<void> {
+  const n = await pathNamed(pc, index, name);
+  await pc.run('Make selection', [step('path.toSelection', { name: n, ...o })]);
+}
+
+/**
+ * Stroke or fill a path: on `layerName` itself (in place, a pixel layer) or on a new layer above
+ * it.
+ */
+export async function paintPath(
+  pc: PhotoCraftBackend,
+  index: number,
+  how: 'stroke' | 'fill',
+  name: string | undefined,
+  layerName: string | undefined,
+  inPlace: boolean,
+  params: Record<string, unknown>
+): Promise<string> {
+  const n = await pathNamed(pc, index, name);
+  const l = await findLayer(pc, index, layerName);
+  if (inPlace && l.kind !== 'Pixel') {
+    throw new PhotoCraftError(
+      `${l.name} is not a pixel layer: leave in_place out to paint on a new layer.`,
+      'bad_input'
+    );
+  }
+  return pc.verbCall(async () => {
+    let target = l.id;
+    if (!inPlace) {
+      const made = await pc.run('New layer', [
+        layers.target(l.id),
+        layers.create({
+          name: `${how === 'stroke' ? 'Stroke' : 'Fill'} ${n === 'work' ? 'path' : n}`,
+        }),
+      ]);
+      const id = (made[1] as { layer?: number } | null)?.layer;
+      if (id === undefined)
+        throw new PhotoCraftError('PhotoCraft made no layer.', 'command_failed');
+      target = id;
+    }
+    await pc.run(how === 'stroke' ? 'Stroke path' : 'Fill path', [
+      step(`path.${how}`, { name: n, layer: target, ...params }),
+    ]);
+    return (await layerState(pc)).all.find((x) => x.id === target)?.name ?? l.name;
+  });
+}
+
+export async function clipPath(
+  pc: PhotoCraftBackend,
+  index: number,
+  name: string,
+  flatness?: number
+): Promise<void> {
+  const n = await pathNamed(pc, index, name);
+  if (n === 'work') throw new PhotoCraftError('A clipping path must be a saved path.', 'bad_input');
+  await pc.run('Clipping path', [step('path.clippingPath.set', { name: n, flatness })]);
+}
+
+export async function deletePath(
+  pc: PhotoCraftBackend,
+  index: number,
+  name?: string
+): Promise<string> {
+  const n = await pathNamed(pc, index, name);
+  await pc.run('Delete path', [step('path.delete', { name: n })]);
+  return n;
+}

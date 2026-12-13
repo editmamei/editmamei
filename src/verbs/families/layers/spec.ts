@@ -546,7 +546,7 @@ export const applyImage = defineVerb({
       },
       name: {
         type: 'string',
-        description: 'A name for the new saved selection. Default: the name Photoshop gives it.',
+        description: 'A name for the new saved selection. Default: the name the editor gives it.',
       },
     },
   },

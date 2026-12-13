@@ -11,10 +11,7 @@ import {
   resetPhotoshopHistory,
 } from '@editmamei/verbs/families/core/ps-history.ts';
 import { BW_DEFAULTS } from '@editmamei/verbs/families/fields.ts';
-import {
-  photocraftAdapter,
-  resetPhotoCraftSelections,
-} from '@editmamei/verbs/adapters/photocraft.ts';
+import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import {
   brightnessContrastPoints,
   colorBalanceCurves,
@@ -25,6 +22,8 @@ import { addAdjustment } from '@editmamei/verbs/families/core/spec.ts';
 import { convertCall } from '@editmamei/verbs/convert.ts';
 import { VerbError, type EditorAdapter } from '@editmamei/verbs/types.ts';
 import { recorder } from './helpers.ts';
+import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
+import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 import { newMaskScript } from '@editmamei/verbs/families/core/photoshop.ts';
 import {
   COOLING_FILTER,
@@ -658,7 +657,6 @@ describe('GIMP adapter: brightness_contrast and color_balance as curves', () => 
 
 describe('PhotoCraft adapter', () => {
   const doc = { editor: 'photocraft' as const, id: '0' };
-  beforeEach(() => resetPhotoCraftSelections());
 
   it('refuses black-and-white weights and tint it has no control for', async () => {
     const r = recorder();
@@ -673,27 +671,39 @@ describe('PhotoCraft adapter', () => {
 
   it('maps adjustments onto PhotoCraft kinds, masked once this session selected', async () => {
     const r = recorder();
-    await bind(photocraftAdapter, 'add_adjustment', 'levels').run(
-      { type: 'levels', gamma: 0.8 },
-      r.ctx(doc)
-    );
-    await bind(photocraftAdapter, 'select', 'subject').run({ mode: 'subject' }, r.ctx(doc));
-    await bind(photocraftAdapter, 'add_adjustment', 'color_balance').run(
-      { type: 'color_balance', range: 'highlights', yellow_blue: -8 },
-      r.ctx(doc)
-    );
-    const adj = r.calls.filter((c) => c.tool === 'pc_add_adjustment_layer').map((c) => c.args);
-    expect(adj[0]).toMatchObject({
-      document: 0,
-      kind: 'levels',
-      settings: { inBlack: 0, inWhite: 255, gamma: 0.8 },
+    const fake = fakePhotoCraft();
+    setPhotoCraft(fake.backend);
+    try {
+      await bind(photocraftAdapter, 'add_adjustment', 'levels').run(
+        { type: 'levels', gamma: 0.8 },
+        r.ctx(doc)
+      );
+      await bind(photocraftAdapter, 'select', 'subject').run({ mode: 'subject' }, r.ctx(doc));
+      await bind(photocraftAdapter, 'add_adjustment', 'color_balance').run(
+        { type: 'color_balance', range: 'highlights', yellow_blue: -8 },
+        r.ctx(doc)
+      );
+    } finally {
+      setPhotoCraft(undefined);
+    }
+    // No tool runs: the commands go to PhotoCraft directly.
+    expect(r.calls).toEqual([]);
+    expect(fake.commands()).toEqual([
+      'layer.newAdjustmentLayer.levels',
+      'select.subject',
+      // The selection stays: it becomes the new layer's mask.
+      'layer.newAdjustmentLayer.colorBalance',
+    ]);
+    const adj = fake.sent.filter((s) => s.id.startsWith('layer.newAdjustmentLayer.'));
+    expect(adj[0].params).toEqual({
+      inBlack: 0,
+      inWhite: 255,
+      gamma: 0.8,
+      outBlack: 0,
+      outWhite: 255,
     });
-    expect(adj[0]).toMatchObject({ mask: 'none' });
-    expect(adj[1]).toMatchObject({
-      kind: 'colorBalance',
-      settings: { highlights: [0, 0, -8] },
-      mask: 'selection',
-    });
+    expect(adj[1].params).toEqual({ highlights: [0, 0, -8] });
+    expect(fake.state.layers[0]).toMatchObject({ hasMask: true });
   });
 });
 
@@ -874,7 +884,6 @@ describe('add_adjustment restored settings', () => {
     for (const a of [
       { type: 'exposure', exposure: 1, offset: 0.1 },
       { type: 'vibrance', vibrance: 10, saturation: 5 },
-      { type: 'photo_filter', color: '#3366ff', preserve_luminosity: false },
     ]) {
       expect(
         await refused(() => bind(photocraftAdapter, 'add_adjustment', a.type).run(a, r.ctx(pc))),

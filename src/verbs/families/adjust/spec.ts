@@ -369,12 +369,12 @@ export const addEffect = defineVerb({
       smart: {
         type: 'boolean',
         description:
-          'Photoshop. true (the default) keeps it editable as a Smart Filter, making the layer a Smart Object first if it is not one. false bakes it into the pixels. shadows_highlights, equalize and lens_blur are always baked, grain and vignette always editable. GIMP effects are always live filters.',
+          'Photoshop and PhotoCraft. true (the default) keeps it editable as a Smart Filter, making the layer a Smart Object first if it is not one. false bakes it into the pixels. In Photoshop shadows_highlights, equalize and lens_blur are always baked, grain and vignette always editable; in PhotoCraft only equalize is always baked. GIMP effects are always live filters.',
       },
       opacity: {
         ...OPACITY,
         description:
-          'How strongly it shows, 0-100 percent. Default 100. Photoshop, on an editable effect.',
+          'How strongly it shows, 0-100 percent. Default 100. Photoshop and PhotoCraft, on an editable effect.',
       },
       radius_px: {
         type: 'number',
@@ -475,7 +475,7 @@ export const addEffect = defineVerb({
       name: {
         type: 'string',
         description:
-          'GIMP: the live filter\u2019s name in manage_filters list, made unique. Photoshop names its Smart Filters itself.',
+          'GIMP: the live filter\u2019s name in manage_filters list, made unique. Photoshop and PhotoCraft name their Smart Filters themselves.',
       },
       iris_curvature: percent(
         'lens_blur, Photoshop: how round the iris blades are, 0 polygonal to 100 circular. Default 0.'
@@ -690,7 +690,7 @@ export const addEffect = defineVerb({
       on_copy: {
         type: 'boolean',
         description:
-          'Photoshop. true applies it to a duplicate of the layer and leaves the original as it is; the copy is baked, so not with smart true, opacity or edit. Default false.',
+          'Photoshop and PhotoCraft. true applies it to a duplicate of the layer and leaves the original as it is; the copy is baked, so not with smart true, opacity or edit. Default false.',
       },
       render_quality: {
         type: 'string',
@@ -846,14 +846,14 @@ export const manageFilters = defineVerb({
       layer: {
         ...LAYER,
         description:
-          'Photoshop: the Smart Object whose filters these are. Default: the selected layer. GIMP: list only, to show one layer; its filter ids are unique in the document.',
+          'Photoshop and PhotoCraft: the Smart Object whose filters these are. Default: the selected layer. GIMP: list only, to show one layer; its filter ids are unique in the document.',
       },
       filter_id: {
         type: 'integer',
         minimum: 1,
         maximum: 2147483647,
         description:
-          'The filter, as list gives it. In Photoshop it counts from 1 at the bottom of the layer\u2019s Smart Filters, so it shifts when one below is removed.',
+          'The filter, as list gives it. In Photoshop and PhotoCraft it counts from 1 at the bottom of the layer\u2019s Smart Filters, so it shifts when one below is removed.',
       },
       filter_ids: {
         type: 'array',
@@ -887,7 +887,7 @@ export const bake = defineVerb({
       name: 'in_place',
       consistency: 'n/a',
       summary:
-        'Into the layer itself: its live filters (GIMP; a text layer stays text), or its Smart Filters and Smart Object (Photoshop, which rasterizes it). all bakes every layer that has filters (GIMP).',
+        'Into the layer itself: its live filters (GIMP; a text layer stays text), or its Smart Filters and Smart Object (Photoshop and PhotoCraft, which rasterize it). all bakes every layer that has filters (GIMP).',
       fields: ['all'],
       example: { op: 'in_place', layer: 'Background' },
     },
@@ -895,7 +895,7 @@ export const bake = defineVerb({
       name: 'new_layer',
       consistency: 'n/a',
       summary:
-        'Photoshop: a new pixel layer with the whole look of layer, its Smart Filters, clipped adjustments and styles; the original stays.',
+        'Photoshop and PhotoCraft: a new pixel layer with the whole look of layer, its Smart Filters, clipped adjustments and styles; the original stays.',
       fields: [],
       example: { op: 'new_layer', layer: 'Portrait' },
     },
@@ -1048,23 +1048,24 @@ export const fill = defineVerb({
       start: {
         ...POINT,
         description:
-          'GIMP, linear: where the first stop sits, [x, y] in image pixels. With end; not with angle_degrees, scale_percent or offset_percent.',
+          'GIMP and PhotoCraft, linear: where the first stop sits, [x, y] in image pixels. With end; not with angle_degrees, scale_percent or offset_percent.',
       },
       end: {
         ...POINT,
-        description: 'GIMP, linear: where the last stop sits, [x, y] in image pixels. With start.',
+        description:
+          'GIMP and PhotoCraft, linear: where the last stop sits, [x, y] in image pixels. With start.',
       },
       center: {
         ...POINT,
         description:
-          'GIMP, radial: where the first stop sits, [x, y] in image pixels. Default the image center.',
+          'GIMP and PhotoCraft, radial: where the first stop sits, [x, y] in image pixels. Default the image center (GIMP; PhotoCraft takes it with radius_px).',
       },
       radius_px: {
         type: 'number',
         minimum: 1,
         maximum: 100000,
         description:
-          'GIMP, radial: the distance in pixels at which the last stop is reached. Default half the image diagonal.',
+          'GIMP and PhotoCraft, radial: the distance in pixels at which the last stop is reached. Default half the image diagonal (GIMP; PhotoCraft takes it with center).',
       },
       style: {
         type: 'string',
@@ -1081,7 +1082,7 @@ export const fill = defineVerb({
       reverse: { type: 'boolean', description: 'Run the stops the other way. Default false.' },
       dither: {
         type: 'boolean',
-        description: 'Photoshop. Dither to reduce banding. Default true.',
+        description: 'Photoshop and PhotoCraft. Dither to reduce banding. Default true.',
       },
       offset_percent: {
         ...POINT,
@@ -1091,7 +1092,7 @@ export const fill = defineVerb({
       opacity_stops: {
         type: 'array',
         description:
-          'Photoshop. Opacity along the ramp on its own positions, instead of opacity on each stop: {at, opacity}, at 0-100 and rising, opacity 0-100. Not with stop opacity.',
+          'Photoshop and PhotoCraft. Opacity along the ramp on its own positions, instead of opacity on each stop: {at, opacity}, at 0-100 and rising, opacity 0-100. Not with stop opacity.',
         minItems: 2,
         maxItems: 8,
         items: {
@@ -1114,8 +1115,8 @@ export const matchLayer = defineVerb({
   name: 'match_layer',
   family: 'editing',
   title: 'Match a layer to its scene',
-  what: 'Pull a pasted layer\u2019s color and tone toward the pixels around or below it, with editable curves filters. Calling it again replaces the earlier match.',
-  when: 'Use it after placing, cutting out and moving the layer. GIMP only.',
+  what: 'Pull a pasted layer\u2019s color and tone toward the pixels around or below it, with editable curves (GIMP: curves filters; PhotoCraft: a Curves layer clipped to it). Calling it again replaces the earlier match.',
+  when: 'Use it after placing, cutting out and moving the layer. GIMP and PhotoCraft.',
   ops: [
     {
       name: 'default',
@@ -1241,7 +1242,7 @@ export const develop = defineVerb({
   },
   family: 'editing',
   title: 'Develop with Camera Raw or a raw developer',
-  what: 'Camera Raw in Photoshop, the whole look in one editable call: white balance, exposure, highlights, shadows, whites, blacks, texture, clarity, dehaze, vibrance, HSL per color, color grading, sharpening, noise reduction, grain, vignette. adjust_layer works on any photo, a JPEG too. The *_file ops set a raw file’s own sidecar. open_raw develops a raw into a new document in any editor with the best raw developer here⟦desktop| (Camera Raw, darktable, RawTherapee or the built-in one) and names it⟧.',
+  what: 'Camera Raw in Photoshop and PhotoCraft, the whole look in one editable call: white balance, exposure, highlights, shadows, whites, blacks, texture, clarity, dehaze, vibrance, HSL per color, color grading, sharpening, noise reduction, grain, vignette. adjust_layer works on any photo, a JPEG too. The *_file ops set a raw file’s own sidecar. open_raw develops a raw into a new document in any editor with the best raw developer here⟦desktop| (Camera Raw, darktable, RawTherapee or the built-in one) and names it⟧.',
   when: 'Prefer it to a stack of separate adjustments for global tone and color: one call holds the look and stays editable. Settings left out keep their values.',
   opField: 'op',
   ops: [
@@ -1466,7 +1467,7 @@ export const develop = defineVerb({
       lens: {
         type: 'object',
         description:
-          'Lens fixes. A raw file: {distortion -100 to 100, defringe_purple and defringe_green 0-20}. A layer: {vignette_amount -100 to 100, vignette_midpoint 0-100, defringe_purple and defringe_green 0-20, defringe_purple_hue_low, defringe_purple_hue_high, defringe_green_hue_low, defringe_green_hue_high 0-100}.',
+          'Lens fixes. A raw file: {distortion -100 to 100, defringe_purple and defringe_green 0-20}. A layer in Photoshop: {vignette_amount -100 to 100, vignette_midpoint 0-100, defringe_purple and defringe_green 0-20, defringe_purple_hue_low, defringe_purple_hue_high, defringe_green_hue_low, defringe_green_hue_high 0-100}. PhotoCraft has none.',
         properties: {
           distortion: slider('Manual distortion, -100 to 100. Raw file only.'),
           vignette_amount: slider('Lens vignette correction, -100 to 100. Layer only.'),
@@ -1546,10 +1547,10 @@ export const develop = defineVerb({
         properties: {
           luminance: percent('Grain removed, 0-100.'),
           luminance_detail: percent('Luminance detail kept, 0-100. Layer only.'),
-          luminance_contrast: percent('Luminance contrast kept, 0-100. Layer only.'),
+          luminance_contrast: percent('Luminance contrast kept, 0-100. A layer in Photoshop only.'),
           color: percent('Color speckle removed, 0-100.'),
           color_detail: percent('Color detail kept, 0-100. Layer only.'),
-          color_smoothness: percent('Color smoothness, 0-100. Layer only.'),
+          color_smoothness: percent('Color smoothness, 0-100. A layer in Photoshop only.'),
         },
         additionalProperties: false,
       },

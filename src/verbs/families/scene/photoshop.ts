@@ -1,5 +1,5 @@
 /**
- * The scene family in Photoshop, its only editor: read_scene keeps the measured part of the scene
+ * The scene family in Photoshop: read_scene keeps the measured part of the scene
  * read (boxes, horizon, tonal zones) and drops the estimated regions; relight and replace_sky run
  * Photoshop's Relight and Sky Replacement. Both work on the whole image, so they refuse while a
  * selection exists rather than ignore it.

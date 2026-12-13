@@ -358,16 +358,6 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   gimp_retouch: 'layers',
   gimp_fill: 'layers',
   gimp_batch: 'automation',
-  pc_ping: 'core',
-  pc_open_document: 'document',
-  pc_inspect: 'inspect',
-  pc_select: 'select_ai',
-  pc_add_adjustment_layer: 'adjust',
-  pc_get_preview: 'verify',
-  pc_run_steps: 'automation',
-  pc_list_commands: 'core',
-  pc_export: 'document',
-  pc_close_document: 'document',
 
   // mindsets (registered by a downloaded module)
   ps_plan_edit: 'mindsets',

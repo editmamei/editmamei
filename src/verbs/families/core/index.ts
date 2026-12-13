@@ -12,42 +12,6 @@ export const coreFamily: Family = {
   oldValues: CORE_OLD_VALUES,
   conversions: CORE_CONVERSIONS,
   oldFields: {
-    'pc_add_adjustment_layer.settings': {
-      later: 'add_adjustment',
-      note: 'Each type’s fields on add_adjustment; PhotoCraft’s own settings wait for a live check (2.x).',
-    },
-    'pc_add_adjustment_layer.opacity': {
-      later: 'add_adjustment',
-      note: 'PhotoCraft’s layer opacity waits for a live check (2.x).',
-    },
-    'pc_add_adjustment_layer.blend_mode': {
-      later: 'add_adjustment',
-      note: 'PhotoCraft’s blend modes wait for a live check (2.x).',
-    },
-    'pc_add_adjustment_layer.mask': {
-      later: 'add_adjustment',
-      note: 'PhotoCraft’s adjustment masks wait for a live check (2.x).',
-    },
-    'pc_get_preview.view': {
-      later: 'preview',
-      note: 'PhotoCraft’s preview views wait for a live check (2.x).',
-    },
-    'pc_get_preview.max_side': {
-      later: 'preview',
-      note: 'PhotoCraft’s preview size waits for a live check (2.x).',
-    },
-    'pc_select.exclude_point': {
-      later: 'select',
-      note: 'PhotoCraft’s selections wait for a live check (2.x).',
-    },
-    'pc_select.box': {
-      later: 'select',
-      note: 'PhotoCraft’s box selection waits for a live check (2.x).',
-    },
-    'pc_select.operation': {
-      later: 'select',
-      note: 'PhotoCraft’s add and subtract wait for a live check (2.x).',
-    },
     'gimp_add_adjustment.filter_id': { verb: 'add_adjustment', field: 'edit' },
     'gimp_add_adjustment.threshold': {
       verb: 'add_effect',
@@ -202,12 +166,6 @@ export const coreFamily: Family = {
       verb: 'saved_selection',
       field: 'name',
       note: 'saved_selection op=load makes it the selection; layer_mask create source selection masks from it.',
-    },
-    'pc_select.point': {
-      retired: 'Only object selection took it, and it used the removed local mask model.',
-    },
-    'pc_select.label': {
-      retired: 'Only object selection took it, and it used the removed local mask model.',
     },
     'ps_select_by_reference.label': {
       retired:

@@ -1,13 +1,14 @@
 import type { Family } from '../index.js';
 import { ADJUST_CONVERSIONS } from './conversions.js';
 import { gimpAdjust } from './gimp.js';
+import { photocraftAdjust } from './photocraft.js';
 import { ADJUST_DISCRIMINATORS, ADJUST_OLD_VALUES } from './old-values.js';
 import { photoshopAdjust } from './photoshop.js';
 import { ADJUST_FAMILY_VERBS } from './spec.js';
 
 export const adjustFamily: Family = {
   verbs: ADJUST_FAMILY_VERBS,
-  bindings: { photoshop: photoshopAdjust, gimp: gimpAdjust },
+  bindings: { photoshop: photoshopAdjust, gimp: gimpAdjust, photocraft: photocraftAdjust },
   oldValues: ADJUST_OLD_VALUES,
   discriminators: ADJUST_DISCRIMINATORS,
   conversions: ADJUST_CONVERSIONS,

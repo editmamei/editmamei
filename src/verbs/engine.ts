@@ -24,6 +24,7 @@ import {
   type EditorAdapter,
   type EditorId,
   type VerbSpec,
+  isDirect,
   scopeOf,
 } from './types.js';
 
@@ -36,7 +37,7 @@ export interface VerbEngineDeps {
   /** A registered tool's spec, for checking editor_options against the tool they reach. */
   spec?(name: string): ToolSpec | undefined;
   /**
-   * A successful changing call whose binding ran direct scripts and no editor tool. Nothing else
+   * A successful changing call whose binding ran direct scripts, or ran its editor directly, and no editor tool. Nothing else
    * records that work (inner tool calls are what telemetry counts), so the host records it.
    */
   onScriptWork?(editor: EditorId): void;
@@ -182,11 +183,7 @@ export class VerbEngine {
     const ctx = this.context(doc, route.editor);
     const unused = new Set(options ? Object.keys(options) : []);
     if (options) {
-      const reach = new Set([
-        route.binding.tool,
-        ...(route.binding.needs ?? []),
-        ...(route.binding.alsoTools ?? []),
-      ]);
+      const reach = new Set(toolsOf(route.binding));
       const invoke = ctx.invoke;
       ctx.invoke = (tool, a) => {
         if (!reach.has(tool)) return invoke(tool, a);
@@ -225,7 +222,7 @@ export class VerbEngine {
     }
     // A tool that asks the person first (relight spends Adobe credits) may ask in this verb's
     // place, when the client called this verb itself.
-    delegateApprovalTo(verb.name, route.binding.tool);
+    if (route.binding.tool) delegateApprovalTo(verb.name, route.binding.tool);
     // Count what the binding itself runs (not the history reads around it): a changing call made
     // only of direct scripts reaches no editor tool, so onScriptWork records its work.
     let invoked = 0;
@@ -252,7 +249,13 @@ export class VerbEngine {
     } finally {
       if (tracker) await tracker.after(doc!, ctx, mark);
     }
-    if (!result.isError && verb.activity === 'mutate' && scripted > 0 && invoked === 0) {
+    const direct = isDirect(route.binding);
+    if (
+      !result.isError &&
+      verb.activity === 'mutate' &&
+      (scripted > 0 || direct) &&
+      invoked === 0
+    ) {
       this.deps.onScriptWork?.(route.editor);
     }
     if (unused.size) {
@@ -307,8 +310,14 @@ export class VerbEngine {
       throw new VerbError('editor_options must be an object of field: value.', 'bad_input');
     }
     const options = value as Record<string, unknown>;
-    const tools = [binding.tool, ...(binding.needs ?? []), ...(binding.alsoTools ?? [])];
-    const known = new Set(tools.flatMap((t) => [...this.fieldsOf(t)]));
+    if (isDirect(binding) && Object.keys(options).length) {
+      throw new VerbError(
+        `${this.router.editors.label(editor)} takes no editor_options on this call: leave them out.`,
+        'unsupported_field',
+        { editor, fields: Object.keys(options) }
+      );
+    }
+    const known = new Set(toolsOf(binding).flatMap((t) => [...this.fieldsOf(t)]));
     const bad = Object.keys(options).filter((k) => DOCUMENT_KEYS.has(k) || !known.has(k));
     if (bad.length) {
       throw new VerbError(
@@ -349,6 +358,11 @@ export class VerbEngine {
     }
     return { editor: adapter.editor, id: active.id };
   }
+}
+
+/** The tools a binding may run: none for a direct binding. */
+function toolsOf(b: Binding): string[] {
+  return [...(b.tool ? [b.tool] : []), ...(b.needs ?? []), ...(b.alsoTools ?? [])];
 }
 
 /** Refusals a guided verb's guide answers: the call's own fields or op. */

@@ -1,6 +1,7 @@
 import type { Family } from '../index.js';
 import { LOOK_CONVERSIONS } from './conversions.js';
 import { gimpLook } from './gimp.js';
+import { photocraftLook } from './photocraft.js';
 import { photoshopLook } from './photoshop.js';
 import { LOOK_FAMILY_VERBS } from './spec.js';
 
@@ -10,7 +11,7 @@ const ledger = (field: string, note: string) => ({ verb: 'compare', field, note 
 
 export const lookFamily: Family = {
   verbs: LOOK_FAMILY_VERBS,
-  bindings: { photoshop: photoshopLook, gimp: gimpLook },
+  bindings: { photoshop: photoshopLook, gimp: gimpLook, photocraft: photocraftLook },
   oldFields: {
     ...Object.fromEntries(
       ['left', 'top', 'right', 'bottom'].flatMap((edge) => [

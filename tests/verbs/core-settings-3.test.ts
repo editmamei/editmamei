@@ -17,6 +17,8 @@ import {
   type EditorAdapter,
 } from '@editmamei/verbs/types.ts';
 import { recorder } from './helpers.ts';
+import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
+import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 
 const ps = { editor: 'photoshop' as const, id: '7' };
 const gimp = { editor: 'gimp' as const, id: '3' };
@@ -108,7 +110,7 @@ describe('add_adjustment placement and mask flags', () => {
     expect(sent(x.r, 'ps_select')).toEqual([{ mode: 'none' }]);
   });
 
-  it('GIMP honours mask_from_selection and refuses the rest; PhotoCraft the same', async () => {
+  it('GIMP honours mask_from_selection and refuses the rest', async () => {
     const g = run(gimpAdapter, 'add_adjustment', 'vibrance', gimp, {
       type: 'vibrance',
       vibrance: 20,
@@ -123,20 +125,99 @@ describe('add_adjustment placement and mask flags', () => {
         ...f,
       });
       expect(await refused(x.go), JSON.stringify(f)).toBe('unsupported_field');
-      const y = run(photocraftAdapter, 'add_adjustment', 'vibrance', pc, {
+    }
+  });
+
+  it('PhotoCraft honours all of them: placement, clipping, an inverted selection mask', async () => {
+    const fake = fakePhotoCraft({
+      hasSelection: true,
+      layers: [{ name: 'G', children: [{ name: 'In G' }] }, { name: 'Subject' }],
+    });
+    setPhotoCraft(fake.backend);
+    try {
+      await run(photocraftAdapter, 'add_adjustment', 'vibrance', pc, {
         type: 'vibrance',
         vibrance: 20,
-        ...f,
+        layer: 'Subject',
+        clip_to_below: true,
+        invert_mask: true,
+        group: 'G',
+      }).go();
+      const ids = fake.commands();
+      const at = (id: string) => ids.indexOf(id);
+      // Above Subject, clipped, its selection mask inverted, then moved to the top of G.
+      expect(fake.sent.find((c) => c.id === 'layer.select')?.params).toMatchObject({
+        layer: expect.any(Number),
       });
-      expect(await refused(y.go), JSON.stringify(f)).toBe('unsupported_field');
+      expect(
+        fake.sent.find((c) => c.id === 'layer.newAdjustmentLayer.vibrance')?.params
+      ).toMatchObject({
+        clipToPrevious: true,
+      });
+      expect(at('channel.target.layerMask')).toBeGreaterThan(
+        at('layer.newAdjustmentLayer.vibrance')
+      );
+      expect(at('image.adjustments.invert')).toBeGreaterThan(at('channel.target.layerMask'));
+      expect(fake.sent.find((c) => c.id === 'layer.moveTo')?.params).toMatchObject({
+        position: 'into',
+      });
+      // invert_mask needs a selection to invert; a group must be a group.
+      expect(
+        await refused(
+          run(photocraftAdapter, 'add_adjustment', 'vibrance', pc, {
+            type: 'vibrance',
+            vibrance: 1,
+            invert_mask: true,
+          }).go
+        )
+      ).toBe('bad_input');
+      expect(
+        await refused(
+          run(photocraftAdapter, 'add_adjustment', 'vibrance', pc, {
+            type: 'vibrance',
+            vibrance: 1,
+            mask_from_selection: false,
+            group: 'Subject',
+          }).go
+        )
+      ).toBe('bad_input');
+    } finally {
+      setPhotoCraft(undefined);
     }
-    const p = run(photocraftAdapter, 'add_adjustment', 'vibrance', pc, {
-      type: 'vibrance',
-      vibrance: 20,
-      mask_from_selection: false,
-    });
-    await p.go();
-    expect(sent(p.r, 'pc_add_adjustment_layer')[0]).toMatchObject({ mask: 'none' });
+  });
+
+  it('PhotoCraft drops a live selection when mask_from_selection is false', async () => {
+    // A live selection, and mask_from_selection false: the layer covers the image.
+    const fake = fakePhotoCraft({ hasSelection: true });
+    setPhotoCraft(fake.backend);
+    try {
+      const p = run(photocraftAdapter, 'add_adjustment', 'vibrance', pc, {
+        type: 'vibrance',
+        vibrance: 20,
+        mask_from_selection: false,
+      });
+      await p.go();
+      expect(fake.commands()).toContain('select.deselect');
+    } finally {
+      setPhotoCraft(undefined);
+    }
+  });
+
+  it('PhotoCraft masks to the live selection, which the first layer uses up', async () => {
+    const fake = fakePhotoCraft({ hasSelection: true });
+    setPhotoCraft(fake.backend);
+    try {
+      const add = () =>
+        run(photocraftAdapter, 'add_adjustment', 'vibrance', pc, {
+          type: 'vibrance',
+          vibrance: 20,
+        }).go();
+      expect(await add()).toMatchObject({ structuredContent: { masked: true } });
+      // The selection went into the first mask: the second layer covers the image.
+      expect(await add()).toMatchObject({ structuredContent: { masked: false } });
+    } finally {
+      setPhotoCraft(undefined);
+    }
   });
 
   it('a re-tune takes none of them, and invert_mask needs the selection mask', () => {

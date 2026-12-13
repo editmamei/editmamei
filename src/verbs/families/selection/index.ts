@@ -2,12 +2,17 @@ import type { Family } from '../index.js';
 import { SELECTION_CONVERSIONS } from './conversions.js';
 import { gimpSelectionFamily } from './gimp.js';
 import { SELECTION_OLD_VALUES } from './old-values.js';
+import { photocraftSelection } from './photocraft.js';
 import { photoshopSelection } from './photoshop.js';
 import { SELECTION_FAMILY_VERBS } from './spec.js';
 
 export const selectionFamily: Family = {
   verbs: SELECTION_FAMILY_VERBS,
-  bindings: { photoshop: photoshopSelection, gimp: gimpSelectionFamily },
+  bindings: {
+    photoshop: photoshopSelection,
+    gimp: gimpSelectionFamily,
+    photocraft: photocraftSelection,
+  },
   oldValues: SELECTION_OLD_VALUES,
   oldFields: {
     'gimp_modify_selection.output': {

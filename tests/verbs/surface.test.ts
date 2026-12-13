@@ -134,7 +134,7 @@ describe('legacy names', () => {
   it('maps the tools a verb replaces, and never an escape hatch', () => {
     expect(legacyToVerb('ps_add_adjustment_layer')).toBe('add_adjustment');
     expect(legacyToVerb('gimp_select')).toBe('select');
-    expect(legacyToVerb('pc_export')).toBe('export_photo');
+    expect(legacyToVerb('gimp_export')).toBe('export_photo');
     expect(legacyToVerb('ps_batch')).toBe('batch');
     expect(legacyToVerb('ps_play_action')).toBe('actions');
     for (const t of ESCAPE_HATCHES) expect(isLegacyName(t), t).toBe(false);
