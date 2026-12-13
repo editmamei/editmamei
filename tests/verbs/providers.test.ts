@@ -8,6 +8,8 @@ import type { HostApi } from '@editmamei/kernel/host-api.ts';
 import { KERNEL_ABI } from '@editmamei/kernel/host-api.ts';
 import { createVerbsModule } from '@editmamei/verbs/module.ts';
 import { OpProviderError, OpRegistry, type OpProvider } from '@editmamei/verbs/providers.ts';
+import { gimpAdapter } from '@editmamei/verbs/adapters/gimp.ts';
+import type { EditorAdapter } from '@editmamei/verbs/types.ts';
 
 const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] });
 
@@ -197,5 +199,47 @@ describe('providers in the verbs module', () => {
     const res = await call(registered, 'check_job', {});
     expect(res.isError).toBe(true);
     expect(res.structuredContent).toMatchObject({ code: 'not_on_this_host' });
+  });
+
+  it('reveals a verb whose tool loads later, and applies the ops held for it, on refresh', async () => {
+    const ops = new OpRegistry();
+    const { h, registered, add } = host(['cloud_ping']);
+    // GIMP's resize runs a tool no edition offers (tier none) until a module registers it; a host
+    // editor derives from GIMP.
+    const adapters: EditorAdapter[] = [
+      {
+        ...gimpAdapter,
+        bindings: {
+          resize: {
+            default: { tool: 'ps_template_create_evidence', run: async () => text('late') },
+          },
+        },
+      },
+      {
+        editor: 'cloud',
+        presenceTool: 'cloud_ping',
+        description: { label: 'Cloud', prefix: 'cloud', place: 'hosted' },
+        derive: { from: 'gimp' },
+        bindings: {},
+        listDocuments: async () => [{ id: '7', name: 'boat.jpg', active: true }],
+      },
+    ];
+    const m = createVerbsModule({ spec: () => undefined, ops, adapters });
+    m.register(h);
+    ops.register('pro', [
+      {
+        verb: 'resize',
+        editor: 'cloud',
+        ops: { default: { run: async () => text('cloud resize') } },
+      },
+    ]);
+    // Nothing here may run resize yet: the verb is held back, and so are the ops for it.
+    expect(registered.has('resize')).toBe(false);
+    add('ps_template_create_evidence');
+    m.refresh();
+    expect(registered.has('resize')).toBe(true);
+    expect(
+      textOf(await call(registered, 'resize', { document: 'cloud:7', long_edge_px: 100 }))
+    ).toContain('cloud resize');
   });
 });
