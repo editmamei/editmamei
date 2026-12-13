@@ -21,16 +21,9 @@ useSessionLogSandbox();
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** Tools only the Pro module registers: a community build never lists them. */
-const PRO_MODULE_TOOLS = [
-  'batch',
-  'execute_script',
-  'make_graphic',
-  'make_video',
-  'make_sound',
-  'mark_up',
-];
+const PRO_MODULE_TOOLS = ['execute_script', 'make_graphic', 'make_video', 'make_sound', 'mark_up'];
 /** Verbs a community build lists so a call can say it needs Pro; every op is Pro. */
-const PRO_VERBS = ['plan_edit', 'my_mindset', 'edit_set', 'warp_layer'];
+const PRO_VERBS = ['plan_edit', 'my_mindset', 'edit_set', 'warp_layer', 'batch'];
 
 const GIMP: GimpInstall = {
   source: 'conventional',

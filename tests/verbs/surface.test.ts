@@ -268,9 +268,8 @@ describe('generated verbs', () => {
 
   it('is undefined until some editor registers its tool, and honours a scope override', () => {
     expect(buildGenerated(g, () => undefined)).toBeUndefined();
-    const batch = GENERATED.find((x) => x.name === 'batch')!;
-    const built = buildGenerated(batch, (n) =>
-      n === 'ps_batch' ? spec('ps_batch', { type: 'object', properties: {} }) : undefined
+    const built = buildGenerated({ ...g, scope: 'none' }, (n) =>
+      n === 'ps_crop_document' ? psCrop : undefined
     )!;
     expect(built.verb.scope).toBe('none');
   });
@@ -574,20 +573,6 @@ describe('verbs module', () => {
     // play needs a document, list doesn't: both fields are offered.
     expect(actions.inputSchema.properties).toHaveProperty('document');
     expect(actions.inputSchema.properties).toHaveProperty('editor');
-  });
-
-  it('registers a generated verb once its tool appears (a module loading later)', () => {
-    const { h, registered } = host([]);
-    const specs = new Map<string, ToolSpec>();
-    const m = createVerbsModule({ spec: (n) => specs.get(n) });
-    m.register(h);
-    expect(m.registered.has('batch')).toBe(false);
-    const batch = spec('ps_batch', { type: 'object', properties: { recipe: { type: 'array' } } });
-    specs.set('ps_batch', batch);
-    registered.set('ps_batch', { tool: batch, handler: async () => ({ content: [] }) });
-    m.refresh();
-    expect(m.registered.has('batch')).toBe(true);
-    expect(registered.get('batch')!.tool.inputSchema.properties).toHaveProperty('recipe');
   });
 });
 

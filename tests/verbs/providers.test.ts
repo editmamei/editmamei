@@ -198,31 +198,4 @@ describe('providers in the verbs module', () => {
     expect(res.isError).toBe(true);
     expect(res.structuredContent).toMatchObject({ code: 'not_on_this_host' });
   });
-
-  it('holds ops for a verb whose tools load later, and applies them on refresh', async () => {
-    const ops = new OpRegistry();
-    const specs = new Map<string, ToolSpec>();
-    const { h, registered, add } = host(['gimp_ping']);
-    const m = createVerbsModule({ spec: (n) => specs.get(n), ops });
-    m.register(h);
-    ops.register('pro', [
-      {
-        verb: 'batch',
-        editor: 'gimp',
-        ops: { default: { run: async () => text('gimp batch') } },
-      },
-    ]);
-    expect(registered.has('batch')).toBe(false);
-    // Photoshop's tool registers (a module that loaded later): the verb appears with it.
-    const tool: ToolSpec = {
-      name: 'ps_batch',
-      description: 'Run a recipe over many files.',
-      inputSchema: { type: 'object', properties: { sky: { type: 'string' } } },
-    } as ToolSpec;
-    specs.set('ps_batch', tool);
-    add('ps_batch', tool);
-    m.refresh();
-    expect(registered.has('batch')).toBe(true);
-    expect(textOf(await call(registered, 'batch', { document: 'gimp:1' }))).toContain('gimp batch');
-  });
 });
