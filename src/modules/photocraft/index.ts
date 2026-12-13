@@ -1,8 +1,9 @@
 /**
  * The PhotoCraft module: connects the engine to PhotoCraft through PhotoCraft's own MCP server
  * (see `backends/photocraft/backend.ts`). Loaded only when `EDITMAMEI_PHOTOCRAFT` is set (`bridge`
- * or `headless`). The verbs run PhotoCraft directly through the connection set here, and
- * execute_script runs PhotoCraft's raw commands through it; the module adds no tools of its own.
+ * or `headless`). The verbs run PhotoCraft directly through the connection set here, and a caller
+ * can run PhotoCraft's raw commands through it (editors/photocraft/raw.ts); the module adds no
+ * tools of its own.
  */
 import { KERNEL_ABI, type EditmameiModule, type HostApi } from '../../kernel/host-api.js';
 import { PhotoCraftBackend, type PhotoCraftConfig } from '../../backends/photocraft/backend.js';

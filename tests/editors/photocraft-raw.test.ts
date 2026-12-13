@@ -1,6 +1,5 @@
 /**
- * PhotoCraft's raw engine commands (what execute_script runs on a PhotoCraft document) against a
- * fake PhotoCraft: one unit with rollback, the denylist checked before anything runs, and the
+ * PhotoCraft's raw engine commands against a fake PhotoCraft: one unit with rollback, the denylist checked before anything runs, and the
  * lookup that hides what may not run. Also the switch that turns PhotoCraft on.
  */
 import { describe, expect, it } from 'vitest';
@@ -72,6 +71,14 @@ describe('runRawSteps', () => {
     }
     expect(await failure(runRawSteps(fake.backend, 0, []))).toMatch(/empty/);
     expect(await failure(runRawSteps(fake.backend, 0, [{ params: {} }]))).toMatch(/no id/);
+    for (const params of [[], 'radius 5', null]) {
+      expect(
+        await failure(runRawSteps(fake.backend, 0, [{ id: 'filter.blur.gaussianBlur', params }])),
+        String(params)
+      ).toMatch(/not an object/);
+    }
+    const tooMany = Array.from({ length: 51 }, () => ({ id: 'select.all' }));
+    expect(await failure(runRawSteps(fake.backend, 0, tooMany))).toMatch(/at most 50/);
     expect(fake.log.some((l) => l.tool === 'command_batch' || l.tool === 'command_run')).toBe(
       false
     );

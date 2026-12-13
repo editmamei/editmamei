@@ -1,8 +1,9 @@
 /**
- * PhotoCraft's raw engine commands, for execute_script on a PhotoCraft document: run them by id as
- * one unit, and look them up. The verbs never come through here; they run PhotoCraft directly.
- * Commands that touch files, preferences, plug-ins or the app (DENIED_RAW) are refused before
- * anything runs, and hidden from the lookup.
+ * PhotoCraft's raw engine commands: run them by id on a document as one unit, and look them up.
+ * The verbs never come through here; they run PhotoCraft directly. Commands that touch files,
+ * preferences, plug-ins or the app (DENIED_RAW) are refused before anything runs, and hidden from
+ * the lookup. Whether raw commands are allowed at all is the caller's check: this library runs
+ * whatever passes the denylist.
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { DENIED_RAW, step, type Step } from './steps.js';
@@ -36,13 +37,19 @@ export async function runRawSteps(
       'bad_input'
     );
   }
+  const badParams = list.findIndex(
+    (s) =>
+      s?.params !== undefined &&
+      (s.params === null || typeof s.params !== 'object' || Array.isArray(s.params))
+  );
+  if (badParams >= 0) {
+    throw new PhotoCraftError(
+      `Step ${badParams + 1} has params that are not an object. Nothing was changed.`,
+      'bad_input'
+    );
+  }
   const steps: Step[] = list.map((s) =>
-    step(
-      typeof s?.id === 'string' ? s.id : '',
-      s?.params && typeof s.params === 'object' && !Array.isArray(s.params)
-        ? (s.params as Record<string, unknown>)
-        : {}
-    )
+    step(typeof s?.id === 'string' ? s.id : '', (s?.params ?? {}) as Record<string, unknown>)
   );
   const blank = steps.findIndex((s) => !s.id);
   if (blank >= 0) {
@@ -59,7 +66,7 @@ export async function runRawSteps(
   const unknown = [...new Set(steps.map((s) => s.id).filter((id) => !pc.hasCommand(id)))];
   if (unknown.length) {
     throw new PhotoCraftError(
-      `PhotoCraft has no command ${unknown.join(', ')}: find_commands looks ids up. Nothing was changed.`,
+      `PhotoCraft has no command ${unknown.join(', ')}: look the id up first. Nothing was changed.`,
       'bad_input'
     );
   }
@@ -90,7 +97,7 @@ export async function findRawCommands(
 ): Promise<{ exact: boolean; commands: RawCommand[] }> {
   const q = query.trim();
   if (!q)
-    throw new PhotoCraftError('find_commands is empty: give a word or a command id.', 'bad_input');
+    throw new PhotoCraftError('The search is empty: give a word or a command id.', 'bad_input');
   await pc.connect();
   if (pc.hasCommand(q)) {
     if (DENIED_RAW.test(q)) {
