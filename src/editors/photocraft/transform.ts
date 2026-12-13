@@ -6,7 +6,7 @@
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { readActive } from './inspect.js';
 import { findLayer, layerState, pick, type FoundLayer } from './layers.js';
-import { openPhoto } from './open-photo.js';
+import { openNew } from './open-photo.js';
 import {
   channels,
   file,
@@ -159,7 +159,7 @@ export async function placeImage(
   if (group && !group.group) {
     throw new PhotoCraftError(`${group.name} is not a group. Nothing was changed.`, 'bad_input');
   }
-  const opened = await openPhoto(pc, path);
+  const opened = await openNew(pc, path);
   const at = req.at ?? [0, 0];
   let id: number;
   try {

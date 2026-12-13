@@ -39,7 +39,7 @@ export const photocraftAutomation: AdapterBindings = {
       if (p.failed) {
         throw new VerbError(
           `"${p.action}" stopped at step ${p.failed.step + 1} (${p.failed.id}): ${p.failed.error}. ` +
-            'The steps before it ran: history op=undo takes them back in one step.',
+            'The steps before it were taken back: the document is as it was before the call.',
           'edit_failed'
         );
       }

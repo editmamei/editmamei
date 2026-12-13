@@ -292,6 +292,26 @@ describe('actions in PhotoCraft', () => {
     expect(sent('actions.play')).toHaveLength(0);
   });
 
+  it('checks every action a name could mean, not just the first of that name', async () => {
+    const safe: FakeAction = {
+      name: 'Export',
+      set: 'A',
+      steps: [['actions.play', { action: 1 }]],
+    };
+    const risky: FakeAction = { name: 'Export', set: 'B', steps: [['file.save', {}]] };
+    const byIndex = setup({ actions: [safe, risky] });
+    expect(
+      await refusal(byIndex.run('actions', 'play', { action_set_name: 'A', action_name: 'Export' }))
+    ).toMatch(/file\.save/);
+    expect(byIndex.sent('actions.play')).toHaveLength(0);
+    const byName = setup({
+      actions: [{ ...safe, steps: [['actions.play', { action: 'Export' }]] }, risky],
+    });
+    expect(
+      await refusal(byName.run('actions', 'play', { action_set_name: 'A', action_name: 'Export' }))
+    ).toMatch(/file\.save/);
+  });
+
   it('honours the allow-code switch', async () => {
     allow.code = false;
     const { run, sent } = setup();

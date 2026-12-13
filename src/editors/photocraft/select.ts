@@ -10,6 +10,7 @@ import { OnnxSamSegmenter } from '../../detection/sam-segmenter.js';
 import { detectObjects } from '../../detection/object-detector.js';
 import { compositeOf, encodeGrayPng, maskOverlay } from './image.js';
 import { readActive } from './inspect.js';
+import { openNew } from './open-photo.js';
 import { file, select, type Combine, type Step } from './steps.js';
 
 export interface Selected {
@@ -208,14 +209,8 @@ async function loadMask(
   maskPath: string,
   combine: Combine | undefined
 ): Promise<void> {
-  await pc.call('doc_open', { path: maskPath });
-  const s = await pc.session();
-  // The mask opens as the newest (and active) document.
-  const maskDoc =
-    s.documents.find((d) => d.index === s.active && d.index !== index) ??
-    s.documents.filter((d) => d.index !== index).sort((a, b) => b.index - a.index)[0];
-  if (!maskDoc)
-    throw new PhotoCraftError('The AI mask did not open in PhotoCraft.', 'command_failed');
+  // The mask file has a fresh name, so it opens as a new document; openNew refuses otherwise.
+  const maskDoc = await openNew(pc, maskPath);
   try {
     await pc.activate(index);
     await pc.run('Load AI mask', [select.loadMask(maskDoc.index, combine)]);

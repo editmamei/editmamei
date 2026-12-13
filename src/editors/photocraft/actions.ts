@@ -32,29 +32,41 @@ export async function listActions(pc: PhotoCraftBackend): Promise<ActionSet[]> {
   return sets;
 }
 
-/** The commands an action would run that a direct call may not, through any action it plays. */
+/**
+ * The commands the action at `index` would run that a direct call may not, through any action it
+ * plays. An action played by name could be any action of that name, in any set, so every one of
+ * them is checked. `path` holds the actions being checked above this one: only a real loop stops
+ * the walk, never a second action that shares a name.
+ */
 async function deniedSteps(
   pc: PhotoCraftBackend,
-  action: string | number,
-  seen = new Set<string>(),
-  depth = 0
+  list: { name: string }[],
+  index: number,
+  path: number[] = []
 ): Promise<string[]> {
-  if (depth > 16) return ['actions nested more than 16 deep'];
-  const got = (await pc.command('actions.get', { action })) as {
-    name?: string;
+  if (path.length > 16) return ['actions nested more than 16 deep'];
+  if (path.includes(index)) return [];
+  const got = (await pc.command('actions.get', { action: index })) as {
     steps?: [string, Record<string, unknown> | undefined][];
   } | null;
-  const key = String(got?.name ?? action);
-  if (seen.has(key)) return [];
-  seen.add(key);
   const denied: string[] = [];
   for (const [id, params] of got?.steps ?? []) {
-    if (id === 'actions.play') {
-      const inner = params?.action;
-      if (typeof inner === 'string' || typeof inner === 'number') {
-        denied.push(...(await deniedSteps(pc, inner, seen, depth + 1)));
-      } else denied.push(id);
-    } else if (DENIED_RAW.test(id)) denied.push(id);
+    if (id !== 'actions.play') {
+      if (DENIED_RAW.test(id)) denied.push(id);
+      continue;
+    }
+    const inner = params?.action;
+    const targets =
+      typeof inner === 'number' && Number.isInteger(inner) && inner >= 0 && inner < list.length
+        ? [inner]
+        : typeof inner === 'string'
+          ? list.flatMap((a, i) => (a.name === inner ? [i] : []))
+          : [];
+    if (!targets.length) {
+      denied.push(`actions.play of ${JSON.stringify(inner)}`);
+      continue;
+    }
+    for (const t of targets) denied.push(...(await deniedSteps(pc, list, t, [...path, index])));
   }
   return denied;
 }
@@ -87,7 +99,7 @@ export async function playAction(
       'bad_input'
     );
   }
-  const denied = [...new Set(await deniedSteps(pc, at))];
+  const denied = [...new Set(await deniedSteps(pc, list, at))];
   if (denied.length) {
     throw new PhotoCraftError(
       `"${name}" runs commands Editmamei does not run for you (${denied.join(', ')}): play it in PhotoCraft itself. Nothing was changed.`,

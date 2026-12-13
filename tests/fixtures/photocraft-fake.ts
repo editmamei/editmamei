@@ -94,6 +94,8 @@ export interface FakeOptions {
   hasSelection?: boolean;
   /** A batch step that fails (0-based). */
   batchFailsAt?: number;
+  /** doc_open of a file that is already open shows that document instead of a new one. */
+  reopenShowsOpen?: boolean;
   /** What PhotoCraft's own subject/sky selection reports. */
   classical?: { selected: boolean; coverage: number };
   mode?: 'bridge' | 'headless';
@@ -167,6 +169,8 @@ const HISTORY_ROWS = 51;
 export function fakePhotoCraft(opts: FakeOptions = {}) {
   const log: Array<{ tool: string; args: Record<string, unknown> }> = [];
   const sent: SentCommand[] = [];
+  /** The active document when each command ran, in order. */
+  const ranOn: Array<{ id: string; document: number }> = [];
   let nextId = 2;
   const make = (s: FakeLayerSeed): FakeLayer => ({
     id: nextId++,
@@ -274,6 +278,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
   /** One engine command against the state; its result. */
   function run(id: string, params: Record<string, unknown>): unknown {
     sent.push({ id, params });
+    ranOn.push({ id, document: state.active });
     // Reads: fonts, File Info with nothing to set, a layer's XMP with no rawData.
     const read =
       id === 'type.fonts' ||
@@ -731,6 +736,11 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
           return { data: {}, images: [] };
         }
         case 'doc_open': {
+          const open = state.documents.find((d) => d.path === String(args.path));
+          if (opts.reopenShowsOpen && open) {
+            state.active = open.index;
+            return { data: { warnings: [] }, images: [] };
+          }
           const index = Math.max(-1, ...state.documents.map((d) => d.index)) + 1;
           state.documents.push({
             index,
@@ -806,5 +816,5 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
   const backend = new PhotoCraftBackend(config, { openLink: async () => link });
   /** The engine commands sent, in order (command_run and batch steps alike). */
   const commands = () => sent.map((s) => s.id);
-  return { backend, log, sent, commands, state };
+  return { backend, log, sent, commands, state, ranOn };
 }

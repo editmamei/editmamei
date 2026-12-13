@@ -13,6 +13,7 @@
  * every one of them against the live `command_list` and the verbs refuse with a clear message
  * on a mismatch instead of sending a guess.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
@@ -215,6 +216,13 @@ export class PhotoCraftBackend {
   private callMarked: boolean | null = null;
   /** The History before the open call's first run, and the document it ran on. */
   private pending: { index: number; before: HistoryRead } | null = null;
+  /**
+   * Verb calls run one at a time: a call makes its document active, then runs against "the active
+   * document", so two calls interleaved would land in each other's documents (and undo units).
+   */
+  private calling: Promise<unknown> = Promise.resolve();
+  /** Set inside a verb call, so a call nested in it runs as part of it instead of waiting. */
+  private readonly inCall = new AsyncLocalStorage<true>();
 
   constructor(config: PhotoCraftConfig, deps: PhotoCraftBackendDeps = {}) {
     this.config = config;
@@ -308,38 +316,38 @@ export class PhotoCraftBackend {
    */
   async run(label: string, steps: readonly Step[]): Promise<unknown[]> {
     if (!steps.length) return [];
+    // A run outside any verb call (the raw escape hatch) is a call of its own.
+    if (!this.inCall.getStore()) return this.verbCall(() => this.run(label, steps));
     await this.connect();
     this.requireCommands(steps.map((s) => s.id));
-    const alone = this.callMarked === null;
     await this.markHistory();
-    let failed = false;
-    try {
-      return await this.runSteps(label, steps);
-    } catch (e) {
-      failed = true;
-      throw e;
-    } finally {
-      if (alone) await this.settleHistory(failed);
-    }
+    return this.runSteps(label, steps);
   }
 
   /**
-   * Run `fn` as one verb call: however many runs it makes, undo takes it back in one step. A
-   * run outside any verb call (the raw escape hatch) counts as a call of its own.
+   * Run `fn` as one verb call: however many runs it makes, undo takes it back in one step, and a
+   * call that fails part way is stepped back to where it began. Calls wait for each other; a call
+   * made inside one is part of it.
    */
-  async verbCall<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.callMarked !== null) return fn();
-    this.callMarked = false;
-    let failed = false;
-    try {
-      return await fn();
-    } catch (e) {
-      failed = true;
-      throw e;
-    } finally {
-      this.callMarked = null;
-      await this.settleHistory(failed);
-    }
+  verbCall<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.inCall.getStore()) return fn();
+    const whole = () =>
+      this.inCall.run(true, async () => {
+        this.callMarked = false;
+        let failed = false;
+        try {
+          return await fn();
+        } catch (e) {
+          failed = true;
+          throw e;
+        } finally {
+          this.callMarked = null;
+          await this.settleHistory(failed);
+        }
+      });
+    const p = this.calling.then(whole, whole);
+    this.calling = p.catch(() => undefined);
+    return p;
   }
 
   /** The active document's History now. */
@@ -379,24 +387,31 @@ export class PhotoCraftBackend {
   }
 
   /**
-   * Record the rows the call added. A failed call's rows (a rolled-back batch and its snapshot)
-   * belong to no call: they go with the call before, so undoing that one still lands before it.
+   * Record the rows the call added. A failed call is stepped back over every row it added (the
+   * runs that succeeded before the failure too), so the document is as it was before the call and
+   * the record as it was before it.
    */
   private async settleHistory(failed: boolean): Promise<void> {
     const p = this.pending;
     this.pending = null;
     if (!p) return;
     try {
-      const now = await this.readHistory();
-      const added = rowsAdded(p.before, now);
+      if (this.activeIndex !== p.index) await this.activate(p.index);
+      let now = await this.readHistory();
+      let added = rowsAdded(p.before, now);
+      if (failed && added !== undefined && added > 0) {
+        const back = history.selectState(now.names.length - 1 - added);
+        await this.command(back.id, back.params);
+        now = await this.readHistory();
+        added = 0;
+      }
       if (added === undefined) {
         this.calls.set(p.index, { done: [], undone: [], last: now, lost: true });
         return;
       }
       const h = this.calls.get(p.index) ?? { done: [], undone: [] };
       if (added > 0) {
-        if (!failed) h.done.push(added);
-        else if (h.done.length) h.done[h.done.length - 1] += added;
+        h.done.push(added);
         h.undone = [];
       }
       h.last = now;
@@ -428,15 +443,16 @@ export class PhotoCraftBackend {
     } catch (e) {
       failure = e instanceof Error ? e.message : String(e);
     }
+    const drop = history.deleteSnapshot(snap.snapshot);
     if (failure) {
       const back = history.selectSnapshot(snap.snapshot);
       await this.command(back.id, back.params);
+      if (this.hasCommand(drop.id)) await this.command(drop.id, drop.params).catch(() => undefined);
       throw new PhotoCraftError(
-        `${failure}. Rolled back: the document is as it was before "${label}".`,
+        `${failure}. Rolled back: the document is as it was before this call.`,
         'command_failed'
       );
     }
-    const drop = history.deleteSnapshot(snap.snapshot);
     if (this.hasCommand(drop.id)) await this.command(drop.id, drop.params).catch(() => undefined);
     return (outcome.results ?? []).map((r) => r.result);
   }

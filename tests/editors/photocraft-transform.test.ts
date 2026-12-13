@@ -174,6 +174,17 @@ describe('PhotoCraft place_image', () => {
     expect(r.structuredContent).toMatchObject({ layer: 'Logo 2' });
   });
 
+  it('refuses a file that is already open, and leaves that document alone', async () => {
+    const { fake, verb, sent } = setup({ layers: [], reopenShowsOpen: true });
+    fake.state.documents[1]!.path = 'C:/in/other.jpg';
+    expect(await refusal(verb('place_image', 'default', { file_path: 'C:/in/other.jpg' }))).toMatch(
+      /already open/
+    );
+    expect(sent('file.close')).toHaveLength(0);
+    expect(sent('layer.smartObjects.convertToSmartObject')).toHaveLength(0);
+    expect(fake.state.documents).toHaveLength(2);
+  });
+
   it('refuses scale_percent with a pixel size, and a group that isn’t one', async () => {
     const { verb } = setup();
     expect(

@@ -46,6 +46,9 @@ describe("PhotoCraft's escape hatches", () => {
       'history.newSnapshot',
       'layer.newAdjustmentLayer.vibrance',
       'history.selectSnapshot',
+      'history.deleteSnapshot',
+      // The rollback's own History row, stepped back over too.
+      'history.selectState',
     ]);
   });
 
