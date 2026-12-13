@@ -339,11 +339,6 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   'gimp_retouch',
   // gimp_fill: adds a new solid / gradient fill layer (optionally masked) to the document.
   'gimp_fill',
-  // pc_* (PhotoCraft's escape hatches; its verbs run directly). Counted as edits for now:
-  // pc_list_commands belongs in READ_ONLY_TOOLS, but that set is mirrored by the aggregation
-  // service and moves together with it.
-  'pc_list_commands',
-  'pc_run_steps',
 ]);
 
 /*

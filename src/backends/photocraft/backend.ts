@@ -8,8 +8,8 @@
  *              driving the PhotoCraft window the person has open (`photocraft --control <port>`).
  *  - headless: `photocraft-cli mcp --headless` with explicit read/write roots, no window.
  *
- * PhotoCraft exposes ~900 engine commands behind one generic `command_run`. The verbs in
- * `tools/photocraft-tools.ts` map onto a small, pinned set of those ids; `connect()` checks
+ * PhotoCraft exposes ~900 engine commands behind one generic `command_run`. The verbs
+ * (src/editors/photocraft) map onto a pinned set of those ids; `connect()` checks
  * every one of them against the live `command_list` and the verbs refuse with a clear message
  * on a mismatch instead of sending a guess.
  */

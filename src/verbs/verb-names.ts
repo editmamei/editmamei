@@ -78,8 +78,6 @@ export const VERB_FAMILIES: readonly (readonly [string, FamilyId])[] = [
 /** Tools that stay on the surface under their own names: raw escape hatches. */
 export const ESCAPE_HATCHES: readonly string[] = [
   'execute_script',
-  'pc_run_steps',
-  'pc_list_commands',
   'list_folder',
   'report_problem',
 ];
@@ -92,6 +90,4 @@ export const TOOL_FAMILIES: Readonly<Record<string, FamilyId>> = {
   make_video: 'video',
   make_sound: 'video',
   execute_script: 'automation',
-  pc_run_steps: 'automation',
-  pc_list_commands: 'automation',
 };

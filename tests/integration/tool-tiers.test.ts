@@ -87,10 +87,10 @@ const TRANSITION_ORPHANS = new Set([
 
 /**
  * Names this server may not register: a verb with no op offered here (it is left out of
- * tools/list) and PhotoCraft's `pc_*` tools (opt-in, off in this server).
+ * tools/list).
  */
 const OPT_IN_SURFACE_NAMES: ReadonlySet<string> = new Set(ALL_VERB_NAMES);
-const isOptInSurface = (name: string) => OPT_IN_SURFACE_NAMES.has(name) || name.startsWith('pc_');
+const isOptInSurface = (name: string) => OPT_IN_SURFACE_NAMES.has(name);
 
 /**
  * Pins the contract between the live tool surface and the tier-classification
@@ -257,9 +257,8 @@ describe('TOOL_TIERS classification table', () => {
     ]) {
       expect(tierOf(name), name).toBe('dev');
     }
-    const pc = Object.entries(TOOL_TIERS).filter(([n]) => n.startsWith('pc_'));
-    expect(pc.length).toBeGreaterThan(0);
-    for (const [name, tier] of pc) expect(tier, name).toBe('dev');
+    // PhotoCraft has no tools of its own: its verbs run it directly, execute_script its raw commands.
+    expect(Object.keys(TOOL_TIERS).filter((n) => n.startsWith('pc_'))).toEqual([]);
   });
 
   // Folded into ps_select as mode=focus_area — no standalone tool exists for

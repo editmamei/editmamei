@@ -385,10 +385,6 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_retouch: 'dev',
   // Registered by a downloaded module, not by src/modules/gimp. A folder batch.
   gimp_batch: 'pro',
-  // PhotoCraft's raw escape hatches (src/tools/photocraft-tools.ts), opt-in by EDITMAMEI_PHOTOCRAFT.
-  // Its verbs run directly: their tiers are EDITOR_TIERS and OP_TIERS in op-tiers.ts.
-  pc_run_steps: 'dev',
-  pc_list_commands: 'dev',
 
   // Registered by a downloaded module. The first three need no editor to run.
   make_graphic: 'pro',

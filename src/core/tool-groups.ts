@@ -358,8 +358,6 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   gimp_retouch: 'layers',
   gimp_fill: 'layers',
   gimp_batch: 'automation',
-  pc_run_steps: 'automation',
-  pc_list_commands: 'core',
 
   // mindsets (registered by a downloaded module)
   ps_plan_edit: 'mindsets',

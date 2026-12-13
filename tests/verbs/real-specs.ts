@@ -1,12 +1,10 @@
 /**
  * Every editor tool's real schema, registered the way the server does at runtime: Photoshop's and
- * GIMP's through the server, PhotoCraft's from its tool factory.
+ * GIMP's through the server. PhotoCraft has no tools of its own: its verbs run it directly.
  */
 import { EditmameiServer } from '@editmamei/core/server.ts';
 import type { ToolSpec } from '@editmamei/core/tool-registry.ts';
 import type { GimpInstall } from '@editmamei/backends/gimp/detect.ts';
-import { PhotoCraftBackend } from '@editmamei/backends/photocraft/backend.ts';
-import { createPhotoCraftTools } from '@editmamei/tools/photocraft-tools.ts';
 
 const FAKE_GIMP_INSTALL: GimpInstall = {
   source: 'conventional',
@@ -23,13 +21,5 @@ export function realSpecs(): Map<string, ToolSpec> {
       gimpDetectionTimedOut: false,
     },
   }) as unknown as { toolRegistry: { list(): ToolSpec[] } };
-  const specs = new Map(server.toolRegistry.list().map((t) => [t.name, t]));
-  const pc = new PhotoCraftBackend({
-    cli: 'photocraft',
-    mode: 'bridge',
-    writeRoot: '.',
-    readRoots: [],
-  });
-  for (const def of createPhotoCraftTools(pc)) specs.set(def.tool.name, def.tool as ToolSpec);
-  return specs;
+  return new Map(server.toolRegistry.list().map((t) => [t.name, t]));
 }
