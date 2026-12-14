@@ -1069,13 +1069,49 @@ describe('one module slot per host ABI', () => {
     }
   });
 
+  it.each([
+    ['a traversal version', { version: '../x' }],
+    ['a nested traversal version', { version: '0.17.0/../../x' }],
+    ['a bare parent version', { version: '..' }],
+    ['another sku', { sku: 'other' }],
+  ])('never adopts a pointer with %s, and leaves both trees as they were', (_label, override) => {
+    const dir = tmpDir();
+    try {
+      const { version } = installLegacy(dir, KERNEL_ABI);
+      const legacy = legacyModuleDir('pro', { dir });
+      const pointer = join(legacy, 'installed.json');
+      writeFileSync(
+        pointer,
+        JSON.stringify({ ...JSON.parse(readFileSync(pointer, 'utf8')), ...override })
+      );
+      // The real, matching artifact sits where the hostile version leads, so only the guard stops it.
+      if ('version' in override) {
+        const planted = join(legacy, override.version, 'artifact.enc');
+        mkdirSync(dirname(planted), { recursive: true });
+        writeFileSync(planted, readFileSync(join(legacy, version, 'artifact.enc')));
+      }
+      const before = readdirSync(legacyModuleDir('pro', { dir })).sort();
+      expect(readInstalledModule('pro', { dir })).toBeNull();
+      expect(existsSync(moduleSlotDir('pro', { dir }))).toBe(false);
+      expect(readdirSync(legacyModuleDir('pro', { dir })).sort()).toEqual(before);
+      expect(readFileSync(pointer, 'utf8')).toContain(JSON.stringify(Object.values(override)[0]));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps this host's own install when an earlier host has another version", () => {
     const dir = tmpDir();
     try {
       installLegacy(dir, KERNEL_ABI, '0.17.0');
+      // Adopted first, then replaced by this host's own newer install.
+      expect(readInstalledModule('pro', { dir })?.version).toBe('0.17.0');
       installSigned(dir, '0.18.0');
       expect(readInstalledModule('pro', { dir })?.version).toBe('0.18.0');
       expect(existsSync(join(moduleSlotDir('pro', { dir }), '0.17.0'))).toBe(false);
+      expect(existsSync(join(legacyModuleDir('pro', { dir }), '0.17.0', 'pro-handlers.mjs'))).toBe(
+        true
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

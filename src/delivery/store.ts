@@ -206,6 +206,12 @@ function isInstalledModuleBase(v: unknown): v is Record<string, unknown> {
  */
 export const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 
+/** Slot pointers whose adoption this process already tried (see `adoptLegacyModule`). */
+const adoptionTried = new Set<string>();
+
+/** The delivery client's artifact cap, applied to an adopted artifact before it is read. */
+const MAX_ADOPTED_ARTIFACT_BYTES = 64 * 1024 * 1024;
+
 /**
  * Copy an earlier host's install of THIS ABI from `<sku>/` into this host's empty slot, once,
  * so an update keeps Pro working offline without a download. The legacy tree is left as it is:
@@ -214,12 +220,16 @@ export const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
  * is adopted; the copy goes through `installModule` (GCM-authenticated decrypt, staged and
  * renamed into place). Adoption grants no trust: `loadVerifiedModule` re-verifies the
  * artifact's signature on every load, exactly as for a downloaded install. Never throws.
+ * Tried at most once per process and slot (`adoptionTried`): a failed adoption is not retried
+ * on every read, and a later boot tries again.
  */
 function adoptLegacyModule(sku: string, opts: LicenseStoreOptions): void {
-  if (existsSync(installedPath(sku, opts))) return;
+  const slotPointer = installedPath(sku, opts);
+  if (existsSync(slotPointer) || adoptionTried.has(slotPointer)) return;
   const legacyDir = legacyModuleDir(sku, opts);
   const legacyPointer = join(legacyDir, INSTALLED_FILENAME);
   if (!existsSync(legacyPointer)) return;
+  adoptionTried.add(slotPointer);
   try {
     const parsed = JSON.parse(readFileSync(legacyPointer, 'utf8')) as unknown;
     if (
@@ -231,7 +241,13 @@ function adoptLegacyModule(sku: string, opts: LicenseStoreOptions): void {
       return;
     }
     const version = parsed.version as string;
-    const blob = readFileSync(join(legacyDir, version, MODULE_ARTIFACT));
+    const artifact = join(legacyDir, version, MODULE_ARTIFACT);
+    const st = lstatSync(artifact);
+    if (!st.isFile() || st.size > MAX_ADOPTED_ARTIFACT_BYTES) {
+      logger.warn(`earlier install of '${sku}' v${version} has no usable artifact — not adopted`);
+      return;
+    }
+    const blob = readFileSync(artifact);
     if (sha256Hex(blob) !== parsed.sha256) {
       logger.warn(
         `earlier install of '${sku}' v${version} does not match its record — not adopted`
@@ -239,6 +255,8 @@ function adoptLegacyModule(sku: string, opts: LicenseStoreOptions): void {
       return;
     }
     const v2 = isModuleFileDigestArray(parsed.files) && typeof parsed.sig_v2 === 'string';
+    // Another process may have filled the slot meanwhile: its install wins over this copy.
+    if (existsSync(slotPointer)) return;
     installModule(
       {
         sku,
@@ -253,7 +271,8 @@ function adoptLegacyModule(sku: string, opts: LicenseStoreOptions): void {
           : {}),
       },
       blob,
-      opts
+      // Never a forced install: the caller's `force` is about a download, not this copy.
+      opts.dir === undefined ? {} : { dir: opts.dir }
     );
     logger.info(
       `Adopted the earlier install of '${sku}' v${version} into this host's module slot.`
