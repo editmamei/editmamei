@@ -580,6 +580,37 @@ describe('Kernel renderHelper', () => {
   });
 });
 
+describe('Kernel verbTarget', () => {
+  it('hands modules where a verb call would go when the host answers it, and leaves it off otherwise', async () => {
+    const load = (verbTarget?: HostApi['verbTarget']): HostApi | undefined => {
+      const kernel = new Kernel({
+        registry: new ToolRegistry(),
+        connection: makeConnection().asConnection(),
+        snippet: makeSnippetClient(),
+        detection: makeFakeDetection(),
+        verbTarget,
+        sessionId: 'test-session',
+        logger: new Logger('test-kernel'),
+      });
+      let seen: HostApi | undefined;
+      kernel.loadBuiltins([
+        {
+          manifest: { id: 'm', name: 'M', abi: KERNEL_ABI },
+          register(host) {
+            seen = host;
+          },
+        },
+      ]);
+      return seen;
+    };
+    const host = load(async (verb) =>
+      verb === 'crop' ? { editor: 'gimp', document: 'gimp:3' } : undefined
+    );
+    expect(await host?.verbTarget?.('crop', {})).toEqual({ editor: 'gimp', document: 'gimp:3' });
+    expect(load()?.verbTarget).toBeUndefined();
+  });
+});
+
 describe('Kernel acceptTool', () => {
   it("drops the names the filter refuses from a module's registration, and hasTool agrees", async () => {
     const registry = new ToolRegistry();

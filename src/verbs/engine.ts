@@ -136,6 +136,44 @@ export class VerbEngine {
     };
   }
 
+  /**
+   * Where a call would go: the editor and document it would run on, found the way call() finds
+   * them, without running anything or focusing a document. Undefined when the call would be
+   * refused before it reached an editor. A call that names no document and finds none in this
+   * conversation gets the editor's active one, read from the editor.
+   */
+  async target(
+    verb: VerbSpec,
+    given: Record<string, unknown>
+  ): Promise<{ editor: EditorId; document?: string } | undefined> {
+    try {
+      const raw = normalizeCall(verb, given);
+      const op = this.opOf(verb, raw);
+      const checked = checkVerbArgs(verb, op, raw);
+      const args = verb.prepare ? verb.prepare(op, checked) : checked;
+      const editor = parseEditor(args.editor, this.router.editors);
+      let doc = parseDoc(args.document, this.router.loaded(), this.router.editors);
+      const recent = this.recentOf(this.keyNow());
+      const route = this.router.route(verb, op, {
+        doc,
+        editor,
+        recent: recent.doc,
+        recentEditor: recent.editor,
+      });
+      if (scopeOf(verb, op) === 'document' && !doc) {
+        if (recent.doc && recent.doc.editor === route.editor) doc = recent.doc;
+        else if (!this.deps.sessionKey) doc = await this.activeDocument(route.adapter);
+      }
+      return {
+        editor: route.editor,
+        ...(doc ? { document: formatDoc(doc, this.router.editors) } : {}),
+      };
+    } catch (e) {
+      if (e instanceof VerbError) return undefined;
+      throw e;
+    }
+  }
+
   async call(verb: VerbSpec, args: Record<string, unknown>): Promise<ToolResult> {
     try {
       return await this.callUnsafe(verb, args);

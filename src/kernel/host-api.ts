@@ -257,6 +257,18 @@ export interface HostApi {
   registerOps?(providers: OpProvider[]): boolean;
 
   /**
+   * Where a call to a verb would go: the editor and document (an editor-tagged id like "ps:12")
+   * it would run on, found the way the engine finds them, without running it. Undefined for a
+   * name that is not a verb, or a call the engine would refuse before reaching an editor. An
+   * interceptor that works on documents reads this before the call. Additive-optional like
+   * `hasTool?` (does not raise `KERNEL_ABI`).
+   */
+  verbTarget?(
+    verb: string,
+    args: Record<string, unknown>
+  ): Promise<{ editor: string; document?: string } | undefined>;
+
+  /**
    * Absolute path of the render helper (the `editmamei-render-*` program that draws graphics,
    * video frames and sound), or undefined when none is installed. Additive-optional like `hasTool?`
    * (does not raise `KERNEL_ABI`): a module checks for the method before calling it.

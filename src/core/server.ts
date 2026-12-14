@@ -942,6 +942,8 @@ export class EditmameiServer {
           : null,
       sessionId: this.session.getSessionId(),
       logger: this.logger,
+      // Answered once the verbs module exists (it is built after the kernel).
+      verbTarget: async (verb, args) => this.verbsModule?.target(verb, args),
     });
     this.moduleLifecycle.setKernel(this.kernel);
     // The registration matrix (see resolveEditorRegistration): ceModule loads

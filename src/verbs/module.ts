@@ -169,6 +169,11 @@ export interface VerbsModule extends EditmameiModule {
   /** Every verb registered so far. */
   readonly registered: ReadonlySet<string>;
   engine(): VerbEngine | undefined;
+  /** Where a call to a registered verb would go (VerbEngine.target); undefined for any other name. */
+  target(
+    name: string,
+    args: Record<string, unknown>
+  ): Promise<{ editor: EditorId; document?: string } | undefined>;
 }
 
 /** The raw developers status lists; a failed look at this machine lists none rather than failing. */
@@ -925,6 +930,10 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     manifest: { id: 'verbs', name: 'Editmamei Verbs', abi: KERNEL_ABI },
     registered,
     engine: () => engine,
+    target: async (name, args) => {
+      const verb = verbs.get(name);
+      return verb && engine ? engine.target(verb, args) : undefined;
+    },
     register(h: HostApi): void {
       host = h;
       engine = new VerbEngine({

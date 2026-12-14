@@ -123,6 +123,25 @@ describe('a host editor list', () => {
   });
 });
 
+describe('where a call would go', () => {
+  it('finds the editor and document the engine would use, running nothing', async () => {
+    const { m, calls } = host([CLOUD]);
+    expect(await m.target('crop', { document: 'cloud:7', aspect: '1:1' })).toEqual({
+      editor: 'cloud',
+      document: 'cloud:7',
+    });
+    // No document named and none recent: the editor's active one.
+    expect(await m.target('crop', { aspect: '1:1' })).toEqual({
+      editor: 'cloud',
+      document: 'cloud:7',
+    });
+    // A call the engine would refuse, and a name that is no verb.
+    expect(await m.target('crop', { aspect: '1:1', editor: 'photoshop' })).toBeUndefined();
+    expect(await m.target('no_such_verb', {})).toBeUndefined();
+    expect(calls).toEqual([]);
+  });
+});
+
 describe('an editor derived from another', () => {
   it('runs a replacement instead of the base’s binding', async () => {
     const replaced: EditorAdapter = {
