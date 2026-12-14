@@ -41,8 +41,10 @@ defaults:
     shell: bash
 
 jobs:
-  # The render helper (desktop/render-helper), built natively on each platform and bundled into the package's dist/bin/.
-  # The file names are renderHelperName() in src/platform/render-helper.ts; tests/scripts/release-workflow.test.ts keeps them in step.
+  # The render helper (desktop/render-helper), built on each platform and bundled into the package's dist/bin/. Both macOS
+  # binaries come from one Mac (the Intel runner, which builds the Apple Silicon one with Apple's own toolchain), so a
+  # release waits on one macOS runner, not two. The file names are renderHelperName() in src/platform/render-helper.ts;
+  # tests/scripts/release-workflow.test.ts keeps them in step.
   render-helper:
     name: render helper (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -58,14 +60,11 @@ jobs:
             os: windows-latest
             built: editmamei-render.exe
             file: editmamei-render-win-x64.exe
-          - name: macos-arm64
-            os: macos-15
-            built: editmamei-render
-            file: editmamei-render-darwin-arm64
-          - name: macos-x64
+          - name: macos
             os: macos-15-intel
             built: editmamei-render
             file: editmamei-render-darwin-x64
+            arm64_file: editmamei-render-darwin-arm64
           - name: linux-x64
             os: ubuntu-22.04
             built: editmamei-render
@@ -88,21 +87,43 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal
           rustup default 1.100.1
 
+      - name: Apple Silicon target
+        if: matrix.arm64_file
+        run: rustup target add aarch64-apple-darwin --toolchain 1.100.1
+
       - name: Build
         run: cargo build --release --locked --manifest-path desktop/render-helper/Cargo.toml
+
+      - name: Build for Apple Silicon
+        if: matrix.arm64_file
+        run: cargo build --release --locked --target aarch64-apple-darwin --manifest-path desktop/render-helper/Cargo.toml
 
       - name: Name the binary for its platform
         env:
           BUILT: ${{ matrix.built }}
           FILE: ${{ matrix.file }}
+          ARM64_FILE: ${{ matrix.arm64_file }}
         run: |
           mkdir -p render-helper-out
           cp "desktop/render-helper/target/release/$BUILT" "render-helper-out/$FILE"
+          if [ -n "$ARM64_FILE" ]; then
+            cp "desktop/render-helper/target/aarch64-apple-darwin/release/$BUILT" "render-helper-out/$ARM64_FILE"
+          fi
+
+      # Each macOS binary holds exactly its own architecture, so a wrong target can never ship under the other's name.
+      - name: Check the macOS architectures
+        if: matrix.arm64_file
+        env:
+          FILE: ${{ matrix.file }}
+          ARM64_FILE: ${{ matrix.arm64_file }}
+        run: |
+          [ "$(lipo -archs "render-helper-out/$FILE")" = x86_64 ] || { echo "::error::$FILE is not x86_64"; exit 1; }
+          [ "$(lipo -archs "render-helper-out/$ARM64_FILE")" = arm64 ] || { echo "::error::$ARM64_FILE is not arm64"; exit 1; }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: render-helper-${{ matrix.name }}
-          path: render-helper-out/${{ matrix.file }}
+          path: render-helper-out/
           if-no-files-found: error
 
   release:
