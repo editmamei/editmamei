@@ -339,7 +339,11 @@ export const ERROR_CLASS_TABLE: Array<{ errorClass: string; pattern: RegExp }> =
   },
   { errorClass: 'group_not_found', pattern: /group not found/i },
   { errorClass: 'channel_not_found', pattern: /channel not found|channel named/i },
-  { errorClass: 'path_not_found', pattern: /no path named|no paths to|no work path/i },
+  // Not "made no work path from the selection": that is a failed operation, not a missing path.
+  {
+    errorClass: 'path_not_found',
+    pattern: /no path named|no paths to|there is no work path|no work path to /i,
+  },
   { errorClass: 'font_not_found', pattern: /font not found/i },
   {
     errorClass: 'file_not_found',
