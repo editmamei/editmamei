@@ -28,7 +28,13 @@ import {
 } from '../utils/session-log.js';
 import { loadSettings, applyDesktopToggles, readOffline, type Settings } from './settings.js';
 import { takeDesktopOffer } from '../desktop/offer.js';
-import { itemsFromResult, nestedVia, refusedFields, verbCallFacts } from '../telemetry/activity.js';
+import {
+  failedCallClass,
+  itemsFromResult,
+  nestedVia,
+  refusedFields,
+  verbCallFacts,
+} from '../telemetry/activity.js';
 import { noteRunExit } from '../telemetry/run-record.js';
 import { clientSupportsForm, runConsentPrompt } from './consent.js';
 import { approvalChannelFor, runWithCallApproval } from './call-approval.js';
@@ -628,14 +634,12 @@ export class EditmameiServer {
         // A verb's own refusal carries a fixed code, which names the failure better than its
         // message text; a verb call also names the editor it ran in.
         const verb = verbCallFacts(entry.tool, entry.result);
-        const errorClass =
-          (!telemetrySuccess ? verb.error_class : undefined) ??
-          classifyError(entry.error) ??
-          (telemetrySuccess
-            ? null
-            : isPingDowngrade
+        const errorClass = telemetrySuccess
+          ? classifyError(entry.error)
+          : (failedCallClass(verb, classifyError(entry.error)) ??
+            (isPingDowngrade
               ? (pingFailure?.errorClass ?? 'ps_not_running')
-              : NO_ERROR_TEXT_CLASS);
+              : NO_ERROR_TEXT_CLASS));
         // Retry signal: same tool + deep-equal args as the IMMEDIATELY preceding call. Hashed
         // (never the raw args themselves — nothing about args is retained, logged, or
         // emitted). A hash failure (unserializable args, e.g. a circular structure) degrades

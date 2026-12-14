@@ -7,6 +7,7 @@
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
 import {
+  requireGroup,
   BLEND,
   COMBINE,
   INVERT_MASK,
@@ -798,24 +799,6 @@ async function moveActiveIntoGroup(ctx: BindContext, group: unknown) {
   await must(ctx, 'ps_group', { op: 'add_layer', layer_name: now.name, group_name: group });
 }
 
-/** Refuse a group that isn't in the document, before anything is made. */
-async function requireGroup(ctx: BindContext, group: unknown) {
-  const found = (await script(
-    ctx,
-    `function f(c,n){for(var i=0;i<c.layerSets.length;i++){var s=c.layerSets[i];if(s.name===n||f(s,n))return true;}return false;}
-return {found:f(app.activeDocument,${JSON.stringify(String(group))})};`
-  )) as { found?: boolean } | undefined;
-  if (!found?.found) {
-    throw new VerbError(
-      `There's no group named "${String(group)}" in this document.`,
-      'bad_input',
-      {
-        fields: ['group'],
-      }
-    );
-  }
-}
-
 /**
  * A new adjustment, then where it goes and what masks it: mask_from_selection false drops the
  * selection first; invert_mask inverts the mask the selection made; group moves it into a group
@@ -1052,6 +1035,7 @@ const layerOps: Record<string, Binding> = {
       if (typeof a.name !== 'string') {
         throw new VerbError('group needs name: the new group to move into it.', 'bad_input');
       }
+      await requireGroup(ctx, a.group);
       const r = await must(ctx, 'ps_group', { op: 'create', ...pick(a, 'name', 'layers') });
       await must(ctx, 'ps_group', { op: 'add_layer', layer_name: a.name, group_name: a.group });
       return r;
@@ -1069,6 +1053,7 @@ const layerOps: Record<string, Binding> = {
     'ps_copy_to_new_layer',
     async (a, ctx) => {
       await targetLayer(ctx, a);
+      if (a.group !== undefined) await requireGroup(ctx, a.group);
       const r = await ctx.invoke('ps_copy_to_new_layer', {});
       if (r.isError || a.group === undefined) return r;
       await moveActiveIntoGroup(ctx, a.group);

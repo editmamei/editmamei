@@ -57,7 +57,7 @@ function ctxWith(r: ReturnType<typeof recorder>, doc: DocRef, selected = true): 
         return { name: 'Curves 1' };
       }
       if (body.startsWith('return {selected:')) return { selected };
-      if (body.includes('layerSets')) return { found: body.includes('"Sky edits"') };
+      if (body.includes('layerSets')) return { found: /"(Sky edits|Outer)"/.test(body) };
       return { layer: 'Curves 1' };
     },
   };
@@ -281,6 +281,16 @@ describe('layer group inside a group', () => {
     ]);
     const bad = run(photoshopAdapter, 'layer', 'group', ps, { op: 'group', group: 'Outer' });
     expect(await refused(bad.go)).toBe('bad_input');
+  });
+
+  it('Photoshop makes no group when the named one is not there', async () => {
+    const x = run(photoshopAdapter, 'layer', 'group', ps, {
+      op: 'group',
+      name: 'Inner',
+      group: 'Nope',
+    });
+    expect(await refused(x.go)).toBe('bad_input');
+    expect(sent(x.r, 'ps_group')).toEqual([]);
   });
 
   it('GIMP finds the group by name and passes its id as parent_group', async () => {

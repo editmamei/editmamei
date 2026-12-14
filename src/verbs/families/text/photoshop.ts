@@ -6,7 +6,7 @@
  * and color.
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
-import { AM, script, targetLayer } from '../../adapters/photoshop-lib.js';
+import { requireGroup, AM, script, targetLayer } from '../../adapters/photoshop-lib.js';
 import { hexToRgb, must, ok, pick, sc, withFields } from '../../adapters/util.js';
 import { PAINT_TOOLS } from './spec.js';
 import { findNamedObject } from '../core/named-object.js';
@@ -256,6 +256,7 @@ export function shapeArgs(a: Args): Args {
 const shapeOp = bind(
   'ps_shape',
   async (a, ctx) => {
+    if (a.group !== undefined) await requireGroup(ctx, a.group);
     const r = await ctx.invoke('ps_shape', shapeArgs(a));
     if (r.isError) return r;
     const name = sc(r).layer_name;

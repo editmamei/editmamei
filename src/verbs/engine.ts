@@ -398,7 +398,10 @@ export function errorResult(e: VerbError): ToolResult {
   };
 }
 
-/** Add the editor, document and routing reason to a binding's result. */
+/**
+ * Add the editor, document and routing reason to a binding's result. On a failure the note goes
+ * last: the first text block is read as the error (session log, telemetry, step summaries).
+ */
 export function envelope(
   result: ToolResult,
   editor: EditorId,
@@ -413,7 +416,7 @@ export function envelope(
   );
   return {
     ...result,
-    content: [head, ...content],
+    content: result.isError ? [...content, head] : [head, ...content],
     structuredContent: {
       ...(result.structuredContent ?? {}),
       editor,

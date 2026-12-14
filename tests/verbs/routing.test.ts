@@ -10,7 +10,7 @@ import {
   parseEditor,
   Router,
 } from '@editmamei/verbs/router.ts';
-import { VerbEngine } from '@editmamei/verbs/engine.ts';
+import { VerbEngine, envelope } from '@editmamei/verbs/engine.ts';
 import { VerbError, type VerbSpec } from '@editmamei/verbs/types.ts';
 import { fakeAdapter } from './helpers.ts';
 
@@ -315,5 +315,24 @@ describe('engine', () => {
     await e.call(docVerb, { op: 'red' });
     await e.call(closeVerb, { document: 'ps:5' });
     expect(e.recentDocument).toBeUndefined();
+  });
+});
+
+describe('envelope', () => {
+  const content = [{ type: 'text' as const, text: 'Error in ps_path: No path named "x".' }];
+  const texts = (isError: boolean) =>
+    envelope({ content, isError }, 'photoshop', undefined, 'you asked for it').content.map((c) =>
+      c.type === 'text' ? c.text : c.type
+    );
+
+  it('leads a success with the routing note', () => {
+    expect(texts(false)[0]).toBe('[Photoshop] (you asked for it)');
+  });
+
+  it('leads a failure with the error, the note after it', () => {
+    expect(texts(true)).toEqual([
+      'Error in path: No path named "x".',
+      '[Photoshop] (you asked for it)',
+    ]);
   });
 });

@@ -373,3 +373,37 @@ describe('old calls', () => {
     expect(() => checkVerbArgs(text, 'set', { op: 'set', text: 'x', at: [0, 0] })).toThrow();
   });
 });
+
+describe('shape into a group', () => {
+  const args = { op: 'ellipse', region: { x: 0, y: 0, width: 10, height: 10 }, group: 'Buttons' };
+
+  it('draws nothing when the group is not in the document', async () => {
+    const r = recorder({ ps_shape: reply({ layer_name: 'Ellipse 1' }) });
+    const ctx = { ...r.ctx(), executeScript: async () => ({ found: false }) };
+    await expect(ps('shape', 'ellipse').run(args, ctx)).rejects.toMatchObject({
+      code: 'bad_input',
+    });
+    expect(r.calls).toEqual([]);
+  });
+
+  it('writes a non-ASCII group name into the script as escapes', async () => {
+    const r = recorder({ ps_shape: reply({ layer_name: 'Ellipse 1' }) });
+    const bodies: string[] = [];
+    const ctx = {
+      ...r.ctx(),
+      executeScript: async (body: string) => {
+        bodies.push(body);
+        return { found: true };
+      },
+    };
+    await ps('shape', 'ellipse').run({ ...args, group: 'Ébauche — 2' }, ctx);
+    expect(bodies[0]).toContain('\\u00c9bauche \\u2014 2');
+  });
+
+  it('draws, then moves the new layer into a group that exists', async () => {
+    const r = recorder({ ps_shape: reply({ layer_name: 'Ellipse 1' }) });
+    const ctx = { ...r.ctx(), executeScript: async () => ({ found: true }) };
+    await ps('shape', 'ellipse').run(args, ctx);
+    expect(r.calls.map((c) => c.tool)).toEqual(['ps_shape', 'ps_group']);
+  });
+});
