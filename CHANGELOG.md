@@ -22,21 +22,21 @@ earlier versions are preserved in the archived wiki repository's
   step's real cause instead of the note naming the editor that handled it.
 - **A missing group creates nothing.** `shape`, `fill`, `layer op=copy_selection` and `layer op=group` check the named
   group before making anything, so retrying after the error no longer leaves an extra layer behind.
-- **One document id in every result.** A result names its document once, in `document`, instead of also returning the
-  editor's bare id beside it, and closing a document reports `closed: true` in every editor.
-- **`status` keeps each editor's session state.** An editor's entry carries its `session_state` (cold, warm or
+- **A result names its document once.** When the editor's bare id says the same as `document`, the result no longer
+  returns both, and closing a document reports `closed: true` in every editor.
+- **Status keeps each editor's session state.** An editor's entry in `status` carries its `session_state` (cold, warm or
   restarted) when the editor reports one.
-- **A hidden layer stays hidden.** A tool that names a hidden layer shows it for the edit and hides it again after.
-  Closes [#290](https://github.com/editmamei/editmamei/issues/290).
-- **Brush strokes leave your brush as they found it.** After a stroke, the brush tool's own size, hardness, opacity and
-  flow are put back.
+- **A hidden layer stays hidden in Photoshop.** A tool that names a hidden layer shows it for the edit and hides it
+  again after. Closes [#290](https://github.com/editmamei/editmamei/issues/290).
+- **Brush strokes leave your brush as they found it.** After a stroke in Photoshop, the brush tool's own size,
+  hardness, opacity and flow are put back.
 - **A 1.x and a 2.x engine on one computer keep separate downloads.** Each engine line keeps its downloaded module in
   its own folder, so running both side by side no longer makes them replace each other's copy.
 
 ### Changed
 
-- **Baking a Color Lookup goes through an adjustment layer.** The destructive bake loads the lookup into an adjustment
-  layer and merges it down. `.look` files are refused for a bake.
+- **Baking a Color Lookup goes through an adjustment layer.** In Photoshop, the destructive bake loads the lookup into
+  an adjustment layer and merges it down. `.look` files are refused for a bake.
 - **Usage statistics say more about failures.** A call made inside another tool records which tool it ran in, a refused
   call records the field names it refused (never their values), failures are classed by their cause, and the start of a
   run reports how the previous run ended. [docs/privacy.md](docs/privacy.md) lists every field.
