@@ -1,0 +1,235 @@
+import { describe, it, expect } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'desktop.yml'), 'utf8');
+
+const ALL_THREE =
+  '[{"name":"windows","os":"windows-latest"},{"name":"macos-arm64","os":"macos-15"},{"name":"linux-x64","os":"ubuntu-22.04"}]';
+const NO_MAC =
+  '[{"name":"windows","os":"windows-latest"},{"name":"linux-x64","os":"ubuntu-22.04"}]';
+
+/** The `changes` job's shell step, exactly as the workflow runs it. */
+function changesScript(): string {
+  const job = workflow.slice(workflow.indexOf('\n  changes:\n'), workflow.indexOf('\n  checks:\n'));
+  const lines = job.slice(job.indexOf('        run: |\n') + '        run: |\n'.length).split('\n');
+  return lines
+    .filter((l) => l.startsWith('          ') || l.trim() === '')
+    .map((l) => l.slice(10))
+    .join('\n');
+}
+
+interface Case {
+  event: 'pull_request' | 'push' | 'workflow_dispatch' | 'schedule';
+  /** Changed files: [filename, previous filename?]. */
+  files?: Array<[string, string?]>;
+  /** What the API reports as the file count (defaults to the list's length). */
+  count?: number;
+  /** The PR head the API reports (defaults to the event's head). */
+  apiHead?: string;
+  before?: string;
+  /** Every gh call fails, as when the API is down. */
+  ghFails?: boolean;
+}
+
+/** Runs the step as GitHub does (bash -eo pipefail) and returns its exit status and outputs. */
+function runStep(c: Case): {
+  status: number | null;
+  outputs: Record<string, string>;
+  stderr: string;
+} {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-changes-'));
+  try {
+    const files = c.files ?? [];
+    const lines = (l: string[]) => (l.length ? l.join('\n') + '\n' : '');
+    writeFileSync(
+      join(dir, 'with-previous.txt'),
+      lines(files.flatMap(([f, p]) => (p ? [f, p] : [f])))
+    );
+    writeFileSync(join(dir, 'names.txt'), lines(files.map(([f]) => f)));
+    const count = c.count ?? files.length;
+    // A stand-in for the gh CLI, answering only the calls the step makes: `gh api <endpoint> [--paginate] -q <query>`.
+    const gh = c.ghFails
+      ? 'gh() { return 1; }\n'
+      : `gh() {
+  local ep="$2" q="\${@: -1}"
+  case "$ep" in
+    */pulls/*/files) if [[ $q == *previous_filename* ]]; then cat with-previous.txt; else cat names.txt; fi ;;
+    */pulls/*) if [ "$q" = .changed_files ]; then echo ${count}; else echo ${c.apiHead ?? 'head'}; fi ;;
+    */compare/*) if [[ $q == *previous_filename* ]]; then cat with-previous.txt; else echo ${count}; fi ;;
+  esac
+}
+`;
+    writeFileSync(join(dir, 'step.sh'), gh + changesScript());
+    const out = join(dir, 'output.txt');
+    writeFileSync(out, '');
+    const r = spawnSync('bash', ['-eo', 'pipefail', 'step.sh'], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: out,
+        EVENT: c.event,
+        REPO: 'o/r',
+        PR: '1',
+        HEAD_SHA: 'head',
+        BEFORE: c.before ?? '1111111111111111111111111111111111111111',
+        AFTER: '2222222222222222222222222222222222222222',
+      },
+    });
+    const outputs = Object.fromEntries(
+      readFileSync(out, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])
+    );
+    return { status: r.status, outputs, stderr: r.stderr };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function run(c: Case): Record<string, string> {
+  const { status, outputs, stderr } = runStep(c);
+  expect(status, stderr).toBe(0);
+  return outputs;
+}
+
+describe('desktop workflow: which platform-bound jobs a change runs', () => {
+  it('an engine-only pull request runs neither the render helper nor the macOS panel leg', () => {
+    const o = run({ event: 'pull_request', files: [['src/verbs/engine.ts'], ['go-core/main.go']] });
+    expect(o).toEqual({ render_helper: 'false', panel: NO_MAC });
+  });
+
+  it('a change to the app runs the macOS panel leg but not the render helper', () => {
+    const o = run({ event: 'pull_request', files: [['desktop/src/lib/cli.ts']] });
+    expect(o).toEqual({ render_helper: 'false', panel: ALL_THREE });
+  });
+
+  it('a change to the render helper runs it and the macOS panel leg', () => {
+    const o = run({ event: 'pull_request', files: [['desktop/render-helper/src/main.rs']] });
+    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  });
+
+  it('a change to the workflow itself runs everything', () => {
+    const o = run({ event: 'pull_request', files: [['.github/workflows/desktop.yml']] });
+    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  });
+
+  it('a file moved out of the render helper counts by its old path', () => {
+    const o = run({
+      event: 'pull_request',
+      files: [['src/moved.rs', 'desktop/render-helper/src/old.rs']],
+    });
+    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  });
+
+  it('runs everything when the file list is shorter than the count the API gives', () => {
+    const o = run({ event: 'pull_request', files: [['src/a.ts']], count: 2 });
+    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  });
+
+  it('runs everything when the pull request head moved on since the event', () => {
+    const o = run({ event: 'pull_request', files: [['src/a.ts']], apiHead: 'newer' });
+    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  });
+
+  it('runs everything when the file list is empty', () => {
+    const o = run({ event: 'pull_request', files: [] });
+    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  });
+
+  it('an engine-only push skips them too', () => {
+    const o = run({ event: 'push', files: [['src/a.ts']] });
+    expect(o).toEqual({ render_helper: 'false', panel: NO_MAC });
+  });
+
+  it('a push to a new branch (no earlier commit) runs everything', () => {
+    const o = run({
+      event: 'push',
+      files: [['src/a.ts']],
+      before: '0000000000000000000000000000000000000000',
+    });
+    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  });
+
+  it('a push the compare API may have cut short (300 files) runs everything', () => {
+    const o = run({ event: 'push', files: [['src/a.ts']], count: 300 });
+    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  });
+
+  it('a change to an engine file the app pages import runs the macOS panel leg', () => {
+    for (const f of ['src/core/tool-groups.ts', 'src/verbs/verb-names.ts']) {
+      expect(run({ event: 'pull_request', files: [[f]] }), f).toEqual({
+        render_helper: 'false',
+        panel: ALL_THREE,
+      });
+    }
+  });
+
+  it('a push that moves a file out of the render helper counts by its old path', () => {
+    const o = run({ event: 'push', files: [['src/moved.rs', 'desktop/render-helper/src/old.rs']] });
+    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  });
+
+  it('a failing API call fails the step and writes no answer, so the jobs fall back to running everything', () => {
+    for (const event of ['pull_request', 'push'] as const) {
+      const { status, outputs } = runStep({ event, files: [['src/a.ts']], ghFails: true });
+      expect(status, event).not.toBe(0);
+      expect(outputs, event).toEqual({});
+    }
+  });
+
+  it('only those exact engine files count: a test beside one does not', () => {
+    const o = run({ event: 'pull_request', files: [['src/core/tool-groups.test.ts']] });
+    expect(o).toEqual({ render_helper: 'false', panel: NO_MAC });
+  });
+
+  it('the weekly run runs everything', () => {
+    expect(run({ event: 'schedule' })).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  });
+
+  it('a run by hand runs everything', () => {
+    const o = run({ event: 'workflow_dispatch' });
+    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  });
+});
+
+describe('desktop workflow: the jobs follow the changes job, and run in full without its answer', () => {
+  it('a weekly run checks everything in full, and an only-nix run starts no panel job', () => {
+    expect(workflow).toMatch(/\n {2}schedule:\n {4}- cron: '23 5 \* \* 1'\n/);
+    // Its own concurrency group, so a push to dev never cancels it.
+    expect(workflow).toContain(
+      "-${{ github.event_name == 'schedule' && 'weekly' || 'change' }}\n  cancel-in-progress: true"
+    );
+    expect(workflow).toContain(
+      "if: ${{ !cancelled() && inputs.only != 'render-helper' && inputs.only != 'nix' }}"
+    );
+  });
+
+  it('the changes job always runs', () => {
+    const job = workflow.slice(
+      workflow.indexOf('\n  changes:\n'),
+      workflow.indexOf('\n  checks:\n')
+    );
+    expect(job).not.toMatch(/^ {4}if:/m);
+  });
+
+  it('the render helper skips only on an explicit "false"', () => {
+    expect(workflow).toMatch(
+      /render-helper:\n {4}name: render helper \(\$\{\{ matrix\.name \}\}\)\n {4}needs: changes\n {4}if: \$\{\{ !cancelled\(\) && inputs\.only != 'nix' && needs\.changes\.outputs\.render_helper != 'false' \}\}\n/
+    );
+  });
+
+  it('the panel matrix falls back to all three platforms', () => {
+    expect(workflow).toContain(
+      `include: \${{ fromJSON(needs.changes.outputs.panel || '${ALL_THREE}') }}`
+    );
+    expect(workflow).toContain(`panel: \${{ steps.diff.outputs.panel || '${ALL_THREE}' }}`);
+    expect(workflow).toContain("render_helper: ${{ steps.diff.outputs.render_helper || 'true' }}");
+  });
+});

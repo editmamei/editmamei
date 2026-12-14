@@ -63,6 +63,18 @@ describe('gimp.yml runs the live suite on every pull request that touches the GI
     expect(workflow.match(/run: npm run test:gimp\n/g)).toHaveLength(3);
     expect(workflow).not.toMatch(/run: npx vitest run tests\/gimp-live\n/);
   });
+
+  it('runs the advisory macOS job on the schedule and by hand, never on pull requests', () => {
+    const job = (name: string) => {
+      const header = `\n  ${name}:\n`;
+      const start = workflow.indexOf(header);
+      expect(start, `${name} is defined`).toBeGreaterThan(-1);
+      return '\n' + workflow.slice(start + header.length).split(/\n {2}[a-z][a-z0-9-]*:\n/)[0];
+    };
+    expect(job('gimp-macos')).toMatch(/\n {4}if: github\.event_name != 'pull_request'\n/);
+    expect(job('gimp-windows')).not.toMatch(/\n {4}if:/);
+    expect(workflow).toMatch(/\n {2}schedule:\n {4}- cron: /);
+  });
 });
 
 describe('ci.yml never lets the bridge Python tests skip silently', () => {
