@@ -30,6 +30,10 @@ describe('targetLayer', () => {
     await targetLayer(ctx, { layer: 'Sky' });
     expect(scripts).toHaveLength(1);
     expect(scripts[0]).toContain('__l.visible=true');
+    expect(scripts[0]!.indexOf("typeof __l.id!=='number'")).toBeGreaterThanOrEqual(0);
+    expect(scripts[0]!.indexOf("typeof __l.id!=='number'")).toBeLessThan(
+      scripts[0]!.indexOf('__l.visible=true')
+    );
     expect(deferred).toHaveLength(1);
     await deferred[0]!();
     expect(scripts[1]).toBe(hideLayerScript(41, 7, 'Sky'));

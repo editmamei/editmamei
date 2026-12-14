@@ -263,9 +263,12 @@ try{executeAction(c('Dlt '),d,DialogModes.NO);}catch(e){return {missing: true};}
 return {deleted: ${JSON.stringify(name)}};`;
 }
 
-/** Show the active layer; returns its id, its name and its document's id. */
+/**
+ * Show the active layer; returns its id, its name and its document's id. Without both ids it
+ * shows nothing, since the layer could not be hidden again after.
+ */
 const SHOW_ACTIVE_LAYER =
-  'var __d=app.activeDocument;var __l=__d.activeLayer;__l.visible=true;return {layer:__l.id,name:__l.name,doc:__d.id};';
+  "var __d=app.activeDocument;var __l=__d.activeLayer;if(typeof __l.id!=='number'||typeof __d.id!=='number')return {};__l.visible=true;return {layer:__l.id,name:__l.name,doc:__d.id};";
 
 /**
  * Hide one layer by id, without selecting it. An op that converts the layer in place (a smart

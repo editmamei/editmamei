@@ -5,7 +5,7 @@ import "editmamei-core/internal/vault"
 func init() {
 	addFragments(map[string]string{
 		// BrushOuter (br0) — main scaffold.
-		// Slots (19 total):
+		// Slots (20 total):
 		//   1  = getContextInfo body
 		//   2  = jsLit(stroke tool's app.currentTool name)
 		//   3  = duplicateForOp body

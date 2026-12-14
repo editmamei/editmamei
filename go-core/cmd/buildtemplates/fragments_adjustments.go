@@ -143,7 +143,12 @@ func init() {
         throw new Error('Color Lookup: Photoshop could not load ' + __lutLeaf + ': ' + eLut.message);
       }
 
-      layer = __clLayer.merge();
+      try {
+        layer = __clLayer.merge();
+      } catch (eMg) {
+        try { __clLayer.remove(); } catch (eRm2) {}
+        throw new Error('Color Lookup: could not merge the LUT down: ' + eMg.message);
+      }
       if (layer.id !== __clTargetId) {
         throw new Error('Color Lookup: the merge did not land on the target layer.');
       }

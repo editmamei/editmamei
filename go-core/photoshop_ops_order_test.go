@@ -48,6 +48,10 @@ func TestApplyColorLookupBakesByPath(t *testing.T) {
 	before(t, out, "__clUsing.putClass(cTID('Type'), sTID('colorLookup'));", "__look.putPath(sTID('from'), __lutFile);", "layer made, then loaded by path")
 	before(t, out, "__look.putPath(sTID('from'), __lutFile);", "layer = __clLayer.merge();", "loaded, then merged down")
 	before(t, out, "try { __clLayer.remove(); } catch (eRm) {}", "", "a failed load removes the empty layer")
+	before(t, out, "layer = __clLayer.merge();", "try { __clLayer.remove(); } catch (eRm2) {}", "a failed merge removes the LUT layer")
+	before(t, out, "layer = __clLayer.merge();", "if (__lutTemp) { try { __lutFile.remove(); } catch (eT) {} }", "the temp .cube is removed after the merge, in the finally")
+	before(t, out, "Folder.temp + '/editmamei-lut-' + new Date().getTime()", "", "the temp .cube name is unique per run")
+	before(t, out, "try { __lutFile.remove(); } catch (eR) {}", "__lutTemp = true;", "a failed write removes the partial .cube")
 }
 
 // Selecting by name keeps a hidden layer hidden: select by id with MkVs false,
