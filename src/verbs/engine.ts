@@ -400,11 +400,18 @@ export function envelope(
   const content = (result.content ?? []).map((c) =>
     c.type === 'text' ? { ...c, text: rewriteLegacyNames(c.text) } : c
   );
+  const own = { ...(result.structuredContent ?? {}) } as Record<string, unknown>;
+  if (doc) {
+    // An editor's bare id for the document says what `document` says; a close reports true,
+    // the same in every editor.
+    if (own.image !== undefined && String(own.image) === doc.id) delete own.image;
+    if (typeof own.closed === 'number' && String(own.closed) === doc.id) own.closed = true;
+  }
   return {
     ...result,
     content: [head, ...content],
     structuredContent: {
-      ...(result.structuredContent ?? {}),
+      ...own,
       editor,
       ...(doc ? { document: formatDoc(doc, editors) } : {}),
       routed_because: why,
