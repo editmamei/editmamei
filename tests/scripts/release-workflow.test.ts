@@ -37,7 +37,7 @@ describe('release workflow render helpers', () => {
     );
   });
 
-  it('builds the Apple Silicon binary for its own target and checks both architectures before upload', () => {
+  it('builds the Apple Silicon binary for its own target and checks it before upload', () => {
     expect(workflow).toContain('rustup target add aarch64-apple-darwin --toolchain 1.100.1');
     expect(workflow).toContain(
       '--target aarch64-apple-darwin --manifest-path desktop/render-helper/Cargo.toml'
@@ -52,6 +52,9 @@ describe('release workflow render helpers', () => {
     expect(workflow.slice(check)).toMatch(
       /lipo -archs "render-helper-out\/\$ARM64_FILE"\)" = arm64/
     );
+    // Apple Silicon refuses to run an unsigned binary, and no release step runs this one.
+    const steps = workflow.slice(check, workflow.indexOf('actions/upload-artifact'));
+    expect(steps).toContain('codesign --verify --strict "render-helper-out/$ARM64_FILE"');
   });
 
   it('checks every name before publishing, after the bundle is built', () => {
