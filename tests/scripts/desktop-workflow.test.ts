@@ -24,7 +24,7 @@ function changesScript(): string {
 }
 
 interface Case {
-  event: 'pull_request' | 'push' | 'workflow_dispatch';
+  event: 'pull_request' | 'push' | 'workflow_dispatch' | 'schedule';
   /** Changed files: [filename, previous filename?]. */
   files?: Array<[string, string?]>;
   /** What the API reports as the file count (defaults to the list's length). */
@@ -37,7 +37,11 @@ interface Case {
 }
 
 /** Runs the step as GitHub does (bash -eo pipefail) and returns its exit status and outputs. */
-function runStep(c: Case): { status: number | null; outputs: Record<string, string> } {
+function runStep(c: Case): {
+  status: number | null;
+  outputs: Record<string, string>;
+  stderr: string;
+} {
   const dir = mkdtempSync(join(tmpdir(), 'desktop-changes-'));
   try {
     const files = c.files ?? [];
@@ -83,15 +87,15 @@ function runStep(c: Case): { status: number | null; outputs: Record<string, stri
         .filter(Boolean)
         .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])
     );
-    return { status: r.status, outputs };
+    return { status: r.status, outputs, stderr: r.stderr };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 function run(c: Case): Record<string, string> {
-  const { status, outputs } = runStep(c);
-  expect(status).toBe(0);
+  const { status, outputs, stderr } = runStep(c);
+  expect(status, stderr).toBe(0);
   return outputs;
 }
 
@@ -180,6 +184,15 @@ describe('desktop workflow: which platform-bound jobs a change runs', () => {
     }
   });
 
+  it('only those exact engine files count: a test beside one does not', () => {
+    const o = run({ event: 'pull_request', files: [['src/core/tool-groups.test.ts']] });
+    expect(o).toEqual({ render_helper: 'false', panel: NO_MAC });
+  });
+
+  it('the weekly run runs everything', () => {
+    expect(run({ event: 'schedule' })).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  });
+
   it('a run by hand runs everything', () => {
     const o = run({ event: 'workflow_dispatch' });
     expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
@@ -189,6 +202,10 @@ describe('desktop workflow: which platform-bound jobs a change runs', () => {
 describe('desktop workflow: the jobs follow the changes job, and run in full without its answer', () => {
   it('a weekly run checks everything in full, and an only-nix run starts no panel job', () => {
     expect(workflow).toMatch(/\n {2}schedule:\n {4}- cron: '23 5 \* \* 1'\n/);
+    // Its own concurrency group, so a push to dev never cancels it.
+    expect(workflow).toContain(
+      "-${{ github.event_name == 'schedule' && 'weekly' || 'change' }}\n  cancel-in-progress: true"
+    );
     expect(workflow).toContain(
       "if: ${{ !cancelled() && inputs.only != 'render-helper' && inputs.only != 'nix' }}"
     );

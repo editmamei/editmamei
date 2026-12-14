@@ -2,8 +2,8 @@
 # (x64 and arm64, as .deb and .rpm).
 #
 # The checks (app, render helper, panel isolation) run on pull requests to `dev`, on pushes to `dev` and to `feat/desktop-*`
-# branches, and by hand; the render helper and the macOS panel leg only when the change reaches their code (the
-# `changes` job). The installers and the Nix jobs run only for `feat/desktop-*` pushes and by hand. Nothing here publishes anything: the installers
+# branches, weekly, and by hand; the render helper and the macOS panel leg only when the change reaches their code (the
+# `changes` job), except in the weekly and by-hand runs, which run every check. The installers and the Nix jobs run only for `feat/desktop-*` pushes and by hand. Nothing here publishes anything: the installers
 # are workflow artifacts that expire after 14 days, and no secrets are used. Tauri's own updater artifacts are turned off
 # for these builds (`tauri.ci.conf.json`) because they need a signing key; the macOS jobs pack the app into the archive
 # the updater installs, and the update files are signed later, locally (`desktop/scripts/update-feed.mjs`). The macOS app
@@ -51,9 +51,10 @@ on:
         type: string
         required: false
 
-# A render-helper-only run has its own group, so it never cancels a full build on the same branch.
+# A render-helper-only run has its own group, so it never cancels a full build on the same branch, and the weekly run has
+# its own, so a push to `dev` never cancels it.
 concurrency:
-  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ inputs.only || 'all' }}
+  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ inputs.only || 'all' }}-${{ github.event_name == 'schedule' && 'weekly' || 'change' }}
   cancel-in-progress: true
 
 permissions:
@@ -218,7 +219,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows, Apple Silicon and Linux; the macOS leg only when desktop/ changed (the `changes` job). If that job
+        # Windows, Apple Silicon and Linux; the macOS leg only when the change reaches the app (the `changes` job). If that job
         # gave no answer, all three run.
         include: ${{ fromJSON(needs.changes.outputs.panel || '[{"name":"windows","os":"windows-latest"},{"name":"macos-arm64","os":"macos-15"},{"name":"linux-x64","os":"ubuntu-22.04"}]') }}
     steps:
