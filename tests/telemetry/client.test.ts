@@ -21,6 +21,7 @@ import {
   writeSessionStateSync,
 } from '@editmamei/telemetry/outbox.ts';
 import type { PersistedSessionState } from '@editmamei/telemetry/outbox.ts';
+import { RunRecord } from '@editmamei/telemetry/run-record.ts';
 import type { Settings } from '@editmamei/core/settings.ts';
 import type { TelemetryEvent, ModuleStatusInfo } from '@editmamei/telemetry/events.ts';
 
@@ -314,6 +315,27 @@ describe('start() boot ping', () => {
     c.start();
     await new Promise((r) => setTimeout(r, 0));
     expect(rec.batches.flat().some((e) => e.type === 'session_start')).toBe(false);
+  });
+
+  it("carries the previous run's exit and uptime, from the run records beside the outbox", async () => {
+    const dir = freshOutboxDir();
+    const previous = new RunRecord({ dir, pid: 4_000_001, now: () => 1_000 });
+    previous.begin();
+    previous.end('crash');
+    const rec = recorder();
+    makeClient(makeSettings(), rec, { outboxDir: dir, isPidAlive: () => false }).start();
+    await new Promise((r) => setTimeout(r, 0));
+    const boot = rec.batches.flat().find((e) => e.type === 'session_start') as
+      Record<string, unknown> | undefined;
+    expect(boot).toMatchObject({ prev_exit: 'crash', prev_uptime: 'lt_10s' });
+    expect(readdirSync(join(dir, 'telemetry-runs'))).not.toContain('4000001.json');
+  });
+
+  it('keeps no run records when usage consent is off, and drops old ones', () => {
+    const dir = freshOutboxDir();
+    new RunRecord({ dir, pid: 4_000_002, now: () => 1_000 }).begin();
+    makeClient(makeSettings({ usage: false }), recorder(), { outboxDir: dir }).start();
+    expect(existsSync(join(dir, 'telemetry-runs'))).toBe(false);
   });
 
   it('does not emit a boot ping when inactive', async () => {

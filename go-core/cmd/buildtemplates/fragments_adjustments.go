@@ -90,7 +90,11 @@ func init() {
   `,
 
 		// applyColorLookup. Slots: 1=getContextInfo, 2=helperFunctions,
-		// 3=duplicateForOp, 4=lutName(jsLit).
+		// 3=AdjCLTd (LUT resolution, .3dl -> .cube, .look refused), 4=duplicateForOp.
+		// Photoshop renders a LUT only from a file it reads itself, so the bake makes a
+		// Color Lookup layer above the target, loads the LUT into it by path, and merges
+		// it down. The layer check and LUT resolution run before the duplicate, so a
+		// refusal leaves no copy behind.
 		vault.ColorLookup: `
     %s
     %s
@@ -99,83 +103,63 @@ func init() {
       throw new Error('No document is open in Photoshop');
     }
     var doc = app.activeDocument;
-    %s
-
-    var layer = doc.activeLayer;
-    if (__kindOf(layer) === LayerKind.TEXT || __kindOf(layer) === LayerKind.SMARTOBJECT) {
-      layer.rasterize(RasterizeType.ENTIRELAYER);
+    var __clPre = doc.activeLayer;
+    var __clPreKind = (typeof __kindOf === 'function' ? __kindOf(__clPre) : __clPre.kind);
+    if (__clPreKind !== LayerKind.NORMAL && __clPreKind !== LayerKind.TEXT && __clPreKind !== LayerKind.SMARTOBJECT) {
+      throw new Error('Color Lookup bake requires a pixel layer (kind=' + __clPreKind + ').');
     }
-    if (__kindOf(layer) !== LayerKind.NORMAL) {
-      throw new Error('Color Lookup bake requires a pixel layer (kind=' + __kindOf(layer) + ').');
-    }
+%s
+    try {
+      %s
 
-    // Path resolution — same logic as the AdjL form's typeDesc branch.
-    var requestedLut = %s;
-    var resolvedLutPath = null;
-    var isAbsolute = (requestedLut.length > 1 && requestedLut.charAt(1) === ':') || requestedLut.charAt(0) === '/';
-    if (isAbsolute) {
-      resolvedLutPath = requestedLut;
-    } else {
-      var psPresetDir = new Folder(String(app.path) + '/Presets/3DLUTs');
-      if (psPresetDir.exists) {
-        var entries = psPresetDir.getFiles();
-        var requestedBase = requestedLut.replace(/\.(cube|3dl|look|icc)$/i, '').toLowerCase();
-        for (var li = 0; li < entries.length; li++) {
-          var entry = entries[li];
-          if (entry instanceof File) {
-            // ExtendScript Folder.getFiles() returns URI-encoded names
-            // (URI-encoded: spaces and parens become escapes); decodeURI restores the human
-            // form so a literal leaf with spaces/parens matches.
-            var entryName = decodeURI(entry.name);
-            if (entryName === requestedLut) { resolvedLutPath = entry.fsName; break; }
-            var entryBase = entryName.replace(/\.(cube|3dl|look|icc)$/i, '').toLowerCase();
-            if (entryBase === requestedBase) { resolvedLutPath = entry.fsName; break; }
-          }
-        }
+      var layer = doc.activeLayer;
+      if (__kindOf(layer) === LayerKind.TEXT || __kindOf(layer) === LayerKind.SMARTOBJECT) {
+        layer.rasterize(RasterizeType.ENTIRELAYER);
       }
-    }
-    if (resolvedLutPath === null) {
-      throw new Error('Color Lookup: LUT not found: ' + requestedLut + '. Pass an absolute path, or a leaf name matching a file in ' + String(app.path) + '/Presets/3DLUTs/');
-    }
+      var __clTargetId = layer.id;
 
-    // Read raw file bytes.
-    var lutFile = new File(resolvedLutPath);
-    lutFile.encoding = 'BINARY';
-    if (!lutFile.open('r')) {
-      throw new Error('Color Lookup: could not open LUT file: ' + resolvedLutPath);
-    }
-    var lutBytes = lutFile.read();
-    lutFile.close();
+      var __clMk = new ActionDescriptor();
+      var __clMkRef = new ActionReference();
+      __clMkRef.putClass(cTID('AdjL'));
+      __clMk.putReference(cTID('null'), __clMkRef);
+      var __clUsing = new ActionDescriptor();
+      __clUsing.putClass(cTID('Type'), sTID('colorLookup'));
+      __clMk.putObject(cTID('Usng'), cTID('AdjL'), __clUsing);
+      executeAction(cTID('Mk  '), __clMk, DialogModes.NO);
+      var __clLayer = doc.activeLayer;
 
-    // LUTFormat enum from extension.
-    var lutFormatEnum = null;
-    var pathLower = resolvedLutPath.toLowerCase();
-    if (pathLower.indexOf('.3dl') === pathLower.length - 4) {
-      lutFormatEnum = 'LUTFormat3DL';
-    } else if (pathLower.indexOf('.look') === pathLower.length - 5) {
-      lutFormatEnum = 'LUTFormatLOOK';
-    } else if (pathLower.indexOf('.cube') === pathLower.length - 5) {
-      lutFormatEnum = 'LUTFormatCUBE';
-    } else {
-      throw new Error('Color Lookup: unsupported file extension. Expected .3DL / .look / .cube — got: ' + resolvedLutPath);
-    }
+      try {
+        var __lutSet = new ActionDescriptor();
+        var __lutRef = new ActionReference();
+        __lutRef.putEnumerated(sTID('adjustmentLayer'), sTID('ordinal'), sTID('targetEnum'));
+        __lutSet.putReference(sTID('null'), __lutRef);
+        var __look = new ActionDescriptor();
+        __look.putString(sTID('name'), __lutLeaf);
+        __look.putPath(sTID('from'), __lutFile);
+        __lutSet.putObject(sTID('to'), sTID('colorLookup'), __look);
+        executeAction(sTID('set'), __lutSet, DialogModes.NO);
+      } catch (eLut) {
+        try { __clLayer.remove(); } catch (eRm) {}
+        throw new Error('Color Lookup: Photoshop could not load ' + __lutLeaf + ': ' + eLut.message);
+      }
 
-    // BAKE descriptor — same shape as AdjL setd's inner type-descriptor,
-    // but dispatched via the colorLookup event ID (not setd). PS's bake
-    // handler MAY be more lenient about a missing 'profile' parsed blob.
-    // Live test will confirm; if not, see the limitation doc.
-    var clDesc = new ActionDescriptor();
-    clDesc.putEnumerated(sTID('lookupType'), sTID('colorLookupType'), sTID('3DLUT'));
-    clDesc.putString(cTID('Nm  '), resolvedLutPath);
-    clDesc.putEnumerated(sTID('LUTFormat'), sTID('LUTFormatType'), sTID(lutFormatEnum));
-    clDesc.putData(sTID('LUT3DFileData'), lutBytes);
-    clDesc.putString(sTID('LUT3DFileName'), resolvedLutPath);
-    executeAction(sTID('colorLookup'), clDesc, DialogModes.NO);
+      try {
+        layer = __clLayer.merge();
+      } catch (eMg) {
+        try { __clLayer.remove(); } catch (eRm2) {}
+        throw new Error('Color Lookup: could not merge the LUT down: ' + eMg.message);
+      }
+      if (layer.id !== __clTargetId) {
+        throw new Error('Color Lookup: the merge did not land on the target layer.');
+      }
+    } finally {
+      if (__lutTemp) { try { __lutFile.remove(); } catch (eT) {} }
+    }
 
     return {
       filter: 'Color Lookup',
       lut_path: resolvedLutPath,
-      lut_format: lutFormatEnum,
+      lut_format: /\.3dl$/i.test(resolvedLutPath) ? '3dl' : 'cube',
       target_was_copy: __opTargetIsCopy,
       target_layer_name: layer.name,
       original_layer_name: __opOriginalName,

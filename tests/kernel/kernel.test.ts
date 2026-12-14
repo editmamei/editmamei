@@ -296,6 +296,56 @@ describe('Kernel.isNestedCall', () => {
   });
 });
 
+describe('Kernel.clientCallInProgress', () => {
+  it('names the tool the client called, in that tool and in the calls it makes', async () => {
+    const seen: Record<string, string | null> = {};
+    const { kernel } = makeKernel();
+    kernel.loadBuiltins([
+      {
+        manifest: { id: 'm', name: 'M', abi: KERNEL_ABI },
+        register: (host) => {
+          host.registerTools([
+            textTool('photoshop_inner', async () => {
+              seen.inner = kernel.clientCallInProgress();
+              return { content: [] };
+            }),
+            textTool('photoshop_outer', async () => {
+              seen.outer = kernel.clientCallInProgress();
+              return host.invokeTool('photoshop_inner', {});
+            }),
+          ]);
+        },
+      },
+    ]);
+    await kernel.callTool('photoshop_outer', {});
+    expect(seen).toEqual({ outer: 'photoshop_outer', inner: 'photoshop_outer' });
+    expect(kernel.clientCallInProgress()).toBeNull();
+  });
+
+  it('keeps each concurrent client call to its own name', async () => {
+    const seen: string[] = [];
+    const { kernel } = makeKernel();
+    kernel.loadBuiltins([
+      {
+        manifest: { id: 'm', name: 'M', abi: KERNEL_ABI },
+        register: (host) => {
+          host.registerTools([
+            textTool('photoshop_inner', async () => {
+              await new Promise((r) => setTimeout(r, 5));
+              seen.push(String(kernel.clientCallInProgress()));
+              return { content: [] };
+            }),
+            textTool('photoshop_a', async () => host.invokeTool('photoshop_inner', {})),
+            textTool('photoshop_b', async () => host.invokeTool('photoshop_inner', {})),
+          ]);
+        },
+      },
+    ]);
+    await Promise.all([kernel.callTool('photoshop_a', {}), kernel.callTool('photoshop_b', {})]);
+    expect(seen.sort()).toEqual(['photoshop_a', 'photoshop_b']);
+  });
+});
+
 describe('Kernel.invokeTool (broker)', () => {
   it('dispatches to a loaded tool and returns its structured result', async () => {
     const { kernel } = makeKernel();

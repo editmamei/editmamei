@@ -100,6 +100,8 @@ export class Kernel {
    */
   private readonly invokeDepth = new AsyncLocalStorage<number>();
   private static readonly MAX_INVOKE_DEPTH = 8;
+  /** The tool the client called, for the whole async chain of its dispatch (callTool). */
+  private readonly clientTool = new AsyncLocalStorage<string>();
 
   /** Interceptors modules registered via `HostApi.interceptTools`, in registration order. */
   private interceptors: Array<{
@@ -265,7 +267,23 @@ export class Kernel {
    *   not a tool result, or throws after `next`, yields the tool's result unchanged.
    */
   async callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
-    if (this.isNestedCall() || !this.registry.get(name)) return this.registry.execute(name, args);
+    if (this.isNestedCall()) return this.registry.execute(name, args);
+    return this.clientTool.run(name, () => this.dispatchClientCall(name, args));
+  }
+
+  /**
+   * The tool the client called, for code running anywhere in its dispatch (the tool itself, or the
+   * calls it makes through `invokeTool`). Null outside a client call.
+   */
+  clientCallInProgress(): string | null {
+    return this.clientTool.getStore() ?? null;
+  }
+
+  private async dispatchClientCall(
+    name: string,
+    args: Record<string, unknown>
+  ): Promise<ToolResult> {
+    if (!this.registry.get(name)) return this.registry.execute(name, args);
     const chain = this.interceptors
       .map((e) => e.interceptor)
       .filter((i) => this.safeApplies(i, name));

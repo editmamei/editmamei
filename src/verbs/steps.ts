@@ -10,6 +10,7 @@ import type { ToolResult } from '../core/tool-registry.js';
 import { RENAMED_TOOLS } from './catalog.js';
 import { coveringVerb } from './legacy.js';
 import { VerbError } from './types.js';
+import { SEQUENCE_OVERALL_TIMEOUT_MS } from '../utils/operation-timeouts.js';
 
 export const MAX_STEPS = 25;
 
@@ -58,6 +59,8 @@ export interface StepsDeps {
   refused?: ReadonlySet<string>;
   /** False on a host whose surface never had old names: an old name is only "not available". */
   oldNames?: boolean;
+  /** The clock, in ms; Date.now when left out. */
+  now?(): number;
 }
 
 const PLACEHOLDER = /\{([a-z_]+)\}/g;
@@ -231,7 +234,22 @@ export async function runSteps(
 
   const results: { step: number; tool: string; ok: boolean; message: string }[] = [];
   const full: ToolResult['content'] = [];
+  const now = deps.now ?? Date.now;
+  const startedAt = now();
+  let capped: { step: number; tool: string } | null = null;
   for (const [i, s] of steps.entries()) {
+    // Checked between steps only: a step already running is never cut short, and each step
+    // keeps its own full budget however long the list has run.
+    if (now() - startedAt > SEQUENCE_OVERALL_TIMEOUT_MS) {
+      capped = { step: i + 1, tool: s.tool };
+      results.push({
+        step: i + 1,
+        tool: s.tool,
+        ok: false,
+        message: `Sequence exceeded its ${SEQUENCE_OVERALL_TIMEOUT_MS}ms budget before this step could run.`,
+      });
+      break;
+    }
     let r: ToolResult;
     try {
       r = await deps.invoke(s.tool, s.args);
@@ -249,15 +267,16 @@ export async function runSteps(
   }
   const failed = results.filter((r) => !r.ok).length;
   const lines = results.map((r) => `${r.ok ? 'ok' : 'FAILED'} ${r.step}. ${r.tool}: ${r.message}`);
-  const stopped = results.length < steps.length;
+  const stopped = capped !== null || results.length < steps.length;
+  // Worded as ps_sequence words it, so both read as a timeout.
+  const head = capped
+    ? `Sequence exceeded its ${SEQUENCE_OVERALL_TIMEOUT_MS}ms budget before step ${capped.step} (${capped.tool}) could run; stopped after ${capped.step - 1}/${steps.length} step(s).`
+    : `${results.length - failed} of ${steps.length} steps ran${failed ? `, ${failed} failed` : ''}${stopped ? '; stopped at the first failure' : ''}.`;
   return {
     content: [
       {
         type: 'text',
-        text:
-          `${results.length - failed} of ${steps.length} steps ran${failed ? `, ${failed} failed` : ''}${stopped ? '; stopped at the first failure' : ''}.\n` +
-          lines.join('\n') +
-          hintText,
+        text: `${head}\n` + lines.join('\n') + hintText,
       },
       ...full,
     ],

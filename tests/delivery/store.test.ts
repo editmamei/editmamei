@@ -10,9 +10,10 @@ import {
   statSync,
   chmodSync,
   symlinkSync,
+  renameSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, relative } from 'node:path';
 import { randomBytes, generateKeyPairSync, sign as edSign } from 'node:crypto';
 import {
   installModule,
@@ -23,7 +24,10 @@ import {
   installedPath,
   pruneOldModuleVersions,
   loadVerifiedModule,
+  moduleSlotDir,
+  legacyModuleDir,
 } from '@editmamei/delivery/store.ts';
+import { KERNEL_ABI } from '@editmamei/kernel/host-api.ts';
 import { packBundle, type BundleFile } from '@editmamei/delivery/bundle.ts';
 import { sha256Hex } from '@editmamei/delivery/crypto.ts';
 import {
@@ -217,7 +221,7 @@ describe('module store', () => {
   it('ignores a pointer whose unpacked bundle is missing (incomplete install)', () => {
     const dir = tmpDir();
     try {
-      mkdirSync(join(dir, 'modules', 'pro'), { recursive: true });
+      mkdirSync(moduleSlotDir('pro', { dir }), { recursive: true });
       writeFileSync(
         installedPath('pro', { dir }),
         JSON.stringify({ ...rec, installed_at: new Date().toISOString() })
@@ -232,7 +236,7 @@ describe('module store', () => {
   it('ignores a malformed pointer', () => {
     const dir = tmpDir();
     try {
-      mkdirSync(join(dir, 'modules', 'pro'), { recursive: true });
+      mkdirSync(moduleSlotDir('pro', { dir }), { recursive: true });
       writeFileSync(installedPath('pro', { dir }), '{ not valid json');
       expect(readInstalledModule('pro', { dir })).toBeNull();
     } finally {
@@ -247,7 +251,7 @@ describe('module store', () => {
       try {
         installModule(rec, moduleBlob(), { dir });
         // Plant a manifest where the version would lead if it were joined into a path.
-        const target = join(dir, 'modules', 'pro', version);
+        const target = join(moduleSlotDir('pro', { dir }), version);
         mkdirSync(target, { recursive: true });
         writeFileSync(join(target, 'manifest.json'), '{}');
         const pointer = JSON.parse(readFileSync(installedPath('pro', { dir }), 'utf8')) as object;
@@ -321,7 +325,7 @@ describe('pruneOldModuleVersions', () => {
   it('leaves a FRESH .tmp-* staging dir alone but reaps a stale one', () => {
     const dir = tmpDir();
     try {
-      const skuDir = join(dir, 'modules', 'pro');
+      const skuDir = moduleSlotDir('pro', { dir });
       mkdirSync(join(skuDir, '.tmp-9.9.9-111'), { recursive: true }); // fresh (mtime ~ now)
       mkdirSync(join(skuDir, '.tmp-9.9.9-222'), { recursive: true }); // treated as stale below
 
@@ -345,7 +349,9 @@ describe('installModule — concurrency-safe staging (B3)', () => {
     const dir = tmpDir();
     try {
       installModule(rec, moduleBlob(), { dir });
-      const residue = readdirSync(join(dir, 'modules', 'pro')).filter((e) => e.startsWith('.tmp-'));
+      const residue = readdirSync(moduleSlotDir('pro', { dir })).filter((e) =>
+        e.startsWith('.tmp-')
+      );
       expect(residue).toEqual([]);
       expect(existsSync(installedModuleDir('pro', '0.17.0', { dir }))).toBe(true);
     } finally {
@@ -368,7 +374,9 @@ describe('installModule — concurrency-safe staging (B3)', () => {
       expect(() => installModule(rec, moduleBlob(), { dir })).not.toThrow();
 
       expect(readInstalledModule('pro', { dir })?.version).toBe('0.17.0');
-      const residue = readdirSync(join(dir, 'modules', 'pro')).filter((e) => e.startsWith('.tmp-'));
+      const residue = readdirSync(moduleSlotDir('pro', { dir })).filter((e) =>
+        e.startsWith('.tmp-')
+      );
       expect(residue).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -413,7 +421,9 @@ describe('installModule force path — atomic staging swap (ML-2)', () => {
       expect(existsSync(join(finalDir, 'manifest.json'))).toBe(true);
       expect(readInstalledModule('pro', { dir })?.version).toBe('0.17.0');
       // The `.tmp-old-*` aside dir used for the swap was cleaned up, not left behind.
-      const residue = readdirSync(join(dir, 'modules', 'pro')).filter((e) => e.startsWith('.tmp-'));
+      const residue = readdirSync(moduleSlotDir('pro', { dir })).filter((e) =>
+        e.startsWith('.tmp-')
+      );
       expect(residue).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -424,7 +434,7 @@ describe('installModule force path — atomic staging swap (ML-2)', () => {
     const dir = tmpDir();
     try {
       installModule(rec, moduleBlob('0.17.0'), { dir });
-      const skuDir = join(dir, 'modules', 'pro');
+      const skuDir = moduleSlotDir('pro', { dir });
       // A previous force attempt crashed after renaming the old tree aside but
       // before cleaning it up — simulate that leftover under this same staging name.
       const staleAside = join(skuDir, `.tmp-old-0.17.0-${process.pid}`);
@@ -458,7 +468,9 @@ describe('loadVerifiedModule regen — atomic staging swap', () => {
       expect(existsSync(join(loc!.binDir, 'editmamei-core-win-x64.exe'))).toBe(true);
       // …and no per-process regen staging dir was left behind — the swap completed
       // and cleaned up; the regen never wrote straight into the live dir in place.
-      const residue = readdirSync(join(dir, 'modules', 'pro')).filter((e) => e.startsWith('.tmp-'));
+      const residue = readdirSync(moduleSlotDir('pro', { dir })).filter((e) =>
+        e.startsWith('.tmp-')
+      );
       expect(residue).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -471,7 +483,7 @@ describe('loadVerifiedModule regen — atomic staging swap', () => {
       const { pubB64, version } = installSigned(dir);
       // Simulate a crashed prior regen: a staging dir under this process's staging
       // name holding a garbage file and no manifest — a torn, incomplete unpack.
-      const skuDir = join(dir, 'modules', 'pro');
+      const skuDir = moduleSlotDir('pro', { dir });
       const staleDir = join(skuDir, `.tmp-regen-${version}-${process.pid}`);
       mkdirSync(staleDir, { recursive: true });
       writeFileSync(join(staleDir, 'GARBAGE'), 'torn-write');
@@ -514,7 +526,9 @@ describe('loadVerifiedModule regen — atomic staging swap', () => {
       expect(existsSync(join(installedModuleDir('pro', version, { dir }), 'manifest.json'))).toBe(
         true
       );
-      const residue = readdirSync(join(dir, 'modules', 'pro')).filter((e) => e.startsWith('.tmp-'));
+      const residue = readdirSync(moduleSlotDir('pro', { dir })).filter((e) =>
+        e.startsWith('.tmp-')
+      );
       expect(residue).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -967,15 +981,160 @@ describe('verifyFastPath — tree-enumeration failure (T9)', () => {
 });
 
 describe('module store location', () => {
-  it('keeps installed modules in modules/, whatever EDITMAMEI_MODULE_TRACK says', () => {
+  it('keeps installed modules in this host ABI slot under modules/, whatever EDITMAMEI_MODULE_TRACK says', () => {
     const dir = tmpDir();
     const prev = process.env.EDITMAMEI_MODULE_TRACK;
     process.env.EDITMAMEI_MODULE_TRACK = 'desktop-beta';
     try {
-      expect(installedPath('pro', { dir })).toBe(join(dir, 'modules', 'pro', 'installed.json'));
+      expect(installedPath('pro', { dir })).toBe(
+        join(dir, 'modules', `pro.abi${KERNEL_ABI}`, 'installed.json')
+      );
     } finally {
       if (prev === undefined) delete process.env.EDITMAMEI_MODULE_TRACK;
       else process.env.EDITMAMEI_MODULE_TRACK = prev;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('one module slot per host ABI', () => {
+  /**
+   * An earlier host's install: a real signed install moved from this host's slot to `modules/pro/`,
+   * with its pointer's `abi` set as given (that host's ABI).
+   */
+  function installLegacy(dir: string, abi: number, version = '0.17.0') {
+    const signed = installSigned(dir, version);
+    const legacy = legacyModuleDir('pro', { dir });
+    renameSync(moduleSlotDir('pro', { dir }), legacy);
+    const pointer = join(legacy, 'installed.json');
+    writeFileSync(pointer, JSON.stringify({ ...JSON.parse(readFileSync(pointer, 'utf8')), abi }));
+    return signed;
+  }
+
+  it("keeps the slot beside the earlier hosts' directory, never inside it", () => {
+    const dir = tmpDir();
+    try {
+      const rel = relative(legacyModuleDir('pro', { dir }), moduleSlotDir('pro', { dir }));
+      expect(rel.startsWith('..')).toBe(true);
+      expect(dirname(moduleSlotDir('pro', { dir }))).toBe(join(dir, 'modules'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("adopts an earlier host's install of the same ABI once, and leaves that install in place", () => {
+    const dir = tmpDir();
+    try {
+      const { pubB64, version } = installLegacy(dir, KERNEL_ABI);
+      expect(existsSync(installedPath('pro', { dir }))).toBe(false);
+
+      const rec = readInstalledModule('pro', { dir });
+      expect(rec).toMatchObject({ sku: 'pro', version, abi: KERNEL_ABI });
+      expect(existsSync(join(moduleSlotDir('pro', { dir }), version, 'manifest.json'))).toBe(true);
+      // The earlier host keeps its own tree: pointer and version dir untouched.
+      expect(existsSync(join(legacyModuleDir('pro', { dir }), 'installed.json'))).toBe(true);
+      expect(existsSync(join(legacyModuleDir('pro', { dir }), version, 'pro-handlers.mjs'))).toBe(
+        true
+      );
+      // The adopted copy loads through the usual signature check.
+      expect(loadVerifiedModule('pro', { dir }, [pubB64])).toMatchObject({ version });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('never adopts an install of another ABI, and creates no slot for it', () => {
+    const dir = tmpDir();
+    try {
+      installLegacy(dir, KERNEL_ABI - 1);
+      expect(readInstalledModule('pro', { dir })).toBeNull();
+      expect(existsSync(moduleSlotDir('pro', { dir }))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('never adopts an install whose artifact no longer matches its record', () => {
+    const dir = tmpDir();
+    try {
+      const { version } = installLegacy(dir, KERNEL_ABI);
+      writeFileSync(
+        join(legacyModuleDir('pro', { dir }), version, 'artifact.enc'),
+        Buffer.from('swapped')
+      );
+      expect(readInstalledModule('pro', { dir })).toBeNull();
+      expect(existsSync(installedPath('pro', { dir }))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ['a traversal version', { version: '../x' }],
+    ['a nested traversal version', { version: '0.17.0/../../x' }],
+    ['a bare parent version', { version: '..' }],
+    ['another sku', { sku: 'other' }],
+  ])('never adopts a pointer with %s, and leaves both trees as they were', (_label, override) => {
+    const dir = tmpDir();
+    try {
+      const { version } = installLegacy(dir, KERNEL_ABI);
+      const legacy = legacyModuleDir('pro', { dir });
+      const pointer = join(legacy, 'installed.json');
+      writeFileSync(
+        pointer,
+        JSON.stringify({ ...JSON.parse(readFileSync(pointer, 'utf8')), ...override })
+      );
+      // The real, matching artifact sits where the hostile version leads, so only the guard stops it.
+      if ('version' in override) {
+        const planted = join(legacy, override.version, 'artifact.enc');
+        mkdirSync(dirname(planted), { recursive: true });
+        writeFileSync(planted, readFileSync(join(legacy, version, 'artifact.enc')));
+      }
+      const before = readdirSync(legacyModuleDir('pro', { dir })).sort();
+      expect(readInstalledModule('pro', { dir })).toBeNull();
+      expect(existsSync(moduleSlotDir('pro', { dir }))).toBe(false);
+      expect(readdirSync(legacyModuleDir('pro', { dir })).sort()).toEqual(before);
+      expect(readFileSync(pointer, 'utf8')).toContain(JSON.stringify(Object.values(override)[0]));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps this host's own install when an earlier host has another version", () => {
+    const dir = tmpDir();
+    try {
+      installLegacy(dir, KERNEL_ABI, '0.17.0');
+      // Adopted first, then replaced by this host's own newer install.
+      expect(readInstalledModule('pro', { dir })?.version).toBe('0.17.0');
+      installSigned(dir, '0.18.0');
+      expect(readInstalledModule('pro', { dir })?.version).toBe('0.18.0');
+      expect(existsSync(join(moduleSlotDir('pro', { dir }), '0.17.0'))).toBe(false);
+      expect(existsSync(join(legacyModuleDir('pro', { dir }), '0.17.0', 'pro-handlers.mjs'))).toBe(
+        true
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("an install and its prune never touch an earlier host's tree", () => {
+    const dir = tmpDir();
+    try {
+      installLegacy(dir, KERNEL_ABI - 1, '0.17.0');
+      installSigned(dir, '0.18.0');
+      installSigned(dir, '0.19.0');
+      expect(readdirSync(moduleSlotDir('pro', { dir })).filter((e) => !e.startsWith('.'))).toEqual(
+        expect.arrayContaining(['0.19.0', 'installed.json'])
+      );
+      expect(existsSync(join(moduleSlotDir('pro', { dir }), '0.18.0'))).toBe(false);
+      expect(existsSync(join(legacyModuleDir('pro', { dir }), '0.17.0', 'pro-handlers.mjs'))).toBe(
+        true
+      );
+      expect(
+        JSON.parse(readFileSync(join(legacyModuleDir('pro', { dir }), 'installed.json'), 'utf8'))
+          .abi
+      ).toBe(KERNEL_ABI - 1);
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

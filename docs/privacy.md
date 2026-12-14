@@ -220,6 +220,8 @@ serving datacenter that the network edge derives from the connection. See *Proce
 | `result_bytes` | The **size** of the tool's response, in bytes — never its content. `0` when the tool returned nothing, and omitted entirely if the size wasn't measured. |
 | `items` | Sent only for `ps_batch` and `ps_sequence`: how many documents the call processed, up to 10,000. A count read from the tool's response, never its arguments, and nothing about which documents they were. Omitted when the call failed or processed none. |
 | `editor` | Sent only for a tool whose name doesn't say which editor it works in (such as `add_adjustment`): `photoshop`, `gimp` or `photocraft`, the editor that ran the call. Omitted for every other tool, and when the call was refused before an editor was chosen. |
+| `via` | Sent only for a call one tool made for another (such as the editor tools an `add_adjustment` call runs): the name of the tool your assistant called, or `other`. Lets each call your assistant made be counted once. Omitted for the calls your assistant made itself. |
+| `fields` | Sent only when a call was refused over its fields (error class `unsupported_field` or `bad_input`): the names of the fields at fault, up to 8, comma-separated (e.g. `radius_px,other`). A name is sent only when some Editmamei tool declares a field by that name; any other name is sent as `other`. Never a field's value. |
 
 ### Session start: once when Editmamei launches (on by default)
 
@@ -250,6 +252,8 @@ content-free fields as above, with **no tool name, no counts, no free text**. `p
 | `node_major` | The Node.js major version Editmamei is running under (e.g. `22`). Omitted if unknown. |
 | `arch` | CPU architecture bucket: `x64`, `arm64`, or `other`. Always present — an unrecognized architecture sends `other`, never omitted. |
 | `os_major` | Your OS's major version (e.g. `11` for Windows 11, `15` for macOS Sequoia). Omitted if unparseable. |
+| `prev_exit` | How Editmamei's previous run on this computer ended: `client_closed` (your AI client closed the connection), `signal` (it was asked to stop), `crash`, `exit`, or `unknown` (it was stopped without a chance to say, for example killed by its client). Sent with `prev_uptime`, and only when there was a previous run to report. |
+| `prev_uptime` | How long that previous run lasted, as a bucket: `lt_10s`, `lt_1m`, `lt_10m`, `lt_1h` or `gte_1h`. To report these two fields, each run keeps a small file of its start time, last-seen time and how it ended in `~/.editmamei/telemetry-runs/`. The next run reads it and then deletes it. With usage statistics off, Editmamei deletes these files when it next starts and keeps none from then on. |
 
 ### Client connected: once per session, when your AI client finishes connecting (on by default)
 
@@ -500,7 +504,8 @@ other names are sent as written. Leave diagnostics off if you'd rather not share
   [published list](feature-names.md) read out of a script (see
   [Feature usage](#feature-usage-how-often-a-named-feature-was-used-on-by-default-for-new-installs)).
   The one other exception is an opt-in diagnostic message, which repeats a value when the error
-  itself does (see above).
+  itself does (see above). Argument names are sent only in a refused call's `fields`, and only
+  names an Editmamei tool's own schema declares.
 - Any image, preview, thumbnail, or document content.
 - Full file paths.
 - A precise timestamp (day-granularity only).

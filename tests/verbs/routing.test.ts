@@ -230,6 +230,31 @@ describe('engine', () => {
     expect(work).toEqual(['photoshop']);
   });
 
+  it('runs deferred steps after the binding, last first, even when it throws', async () => {
+    const { ps, e } = engine();
+    const order: string[] = [];
+    ps.bindings.paint_it!.red!.run = async (_a, ctx) => {
+      ctx.defer!(async () => void order.push('first'));
+      ctx.defer!(async () => {
+        order.push('second');
+        throw new Error('ignored');
+      });
+      order.push('run');
+      return { content: [{ type: 'text', text: 'ok' }] };
+    };
+    const r = await e.call(docVerb, { op: 'red' });
+    expect(r.isError).toBeFalsy();
+    expect(order).toEqual(['run', 'second', 'first']);
+
+    order.length = 0;
+    ps.bindings.paint_it!.red!.run = async (_a, ctx) => {
+      ctx.defer!(async () => void order.push('cleanup'));
+      throw new Error('edit failed');
+    };
+    await e.call(docVerb, { op: 'red' }).catch(() => undefined);
+    expect(order).toEqual(['cleanup']);
+  });
+
   it("uses the editor's active document, focuses it, and wraps the result", async () => {
     const { ps, e } = engine();
     const r = await e.call(docVerb, { op: 'red', amount: 3 });

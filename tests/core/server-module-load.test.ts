@@ -10,6 +10,7 @@ import {
   readInstalledModule,
   loadVerifiedModule,
   moduleArtifactPath,
+  moduleSlotDir,
   PRO_SKU,
 } from '@editmamei/delivery/store.ts';
 import type { DeliveryFetch } from '@editmamei/delivery/client.ts';
@@ -162,7 +163,7 @@ function buildHome({
   const home = mkdtempSync(join(tmpdir(), 'em-selfheal-'));
   homes.push(home);
   const dir = dirOf(home);
-  const modDir = join(dir, 'modules', 'pro', version);
+  const modDir = join(moduleSlotDir('pro', { dir }), version);
   mkdirSync(modDir, { recursive: true });
 
   writeFileSync(
@@ -197,7 +198,7 @@ function buildHome({
   writeFileSync(join(modDir, 'artifact.enc'), Buffer.from(blob), { mode: 0o600 });
   writeFileSync(join(modDir, 'manifest.json'), JSON.stringify({ sku: 'pro', version, abi }));
   writeFileSync(
-    join(dir, 'modules', 'pro', 'installed.json'),
+    join(moduleSlotDir('pro', { dir }), 'installed.json'),
     JSON.stringify({
       sku: 'pro',
       version,
@@ -675,7 +676,7 @@ describe('EditmameiServer — corrupt on-disk module detection', () => {
     const dir = dirOf(fx.home);
     // Rewrite installed.json WITHOUT the abi field → readInstalledModule's shape
     // check rejects it → loadVerifiedModule null → corrupt.
-    const ptrPath = join(dir, 'modules', 'pro', 'installed.json');
+    const ptrPath = join(moduleSlotDir('pro', { dir }), 'installed.json');
     const ptr = JSON.parse(readFileSync(ptrPath, 'utf8')) as Record<string, unknown>;
     delete ptr.abi;
     writeFileSync(ptrPath, JSON.stringify(ptr));
@@ -927,7 +928,7 @@ describe('EditmameiServer.ensureEntitledModuleFresh — healthy-path auto-update
     // Remove the installed module entirely → entitled, nothing on disk, reason stays null
     // (no pointer = not 'corrupt'). This is the .mcpb slow-first-install fallback + the npm
     // path where boot never provisions a missing module.
-    rmSync(join(dir, 'modules', 'pro'), { recursive: true, force: true });
+    rmSync(moduleSlotDir('pro', { dir }), { recursive: true, force: true });
     expect(readInstalledModule(PRO_SKU, { dir })).toBeNull();
 
     const server = new EditmameiServer() as unknown as ServerProbe;

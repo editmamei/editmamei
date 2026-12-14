@@ -546,6 +546,12 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       ...(viaEngine ? { checksRequiredArgs: true } : {}),
       // Read at each call: a module may add ops (and their budgets) after the verb is defined.
       get budgetMs() {
+        // run_steps has no deadline of its own, for the reason ps_sequence has none (see its
+        // TOOL_TIMEOUT_BUDGETS_MS entry): a nested call's deadline is capped at the outer call's
+        // remaining time, so any finite number here would become the ceiling on every step.
+        // runSteps stops starting steps after SEQUENCE_OVERALL_TIMEOUT_MS instead. Safe because it
+        // runs no script of its own: every step goes through invokeTool with its own budget.
+        if (verb.name === 'run_steps') return Number.POSITIVE_INFINITY;
         return verbBudgetMs(adapters, hostOps.get(verb.name), verb.name);
       },
     };

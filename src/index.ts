@@ -9,6 +9,7 @@ import { refreshIfStale } from './license/entitlement.js';
 import { Logger } from './utils/logger.js';
 import { resolveBootEditors } from './backends/detect-editors.js';
 import { loadSettings } from './core/settings.js';
+import { noteRunExit } from './telemetry/run-record.js';
 
 const logger = new Logger('Main');
 
@@ -46,6 +47,7 @@ function installProcessHandlers(): void {
 
   process.on('uncaughtException', (error, origin) => {
     logger.error(`Uncaught exception (origin=${origin}) — exiting with code 1:`, error);
+    noteRunExit('crash');
     // Use process.exitCode then a microtask exit so the logger has a chance
     // to flush to stderr before we die. setImmediate guarantees we drain
     // any queued I/O microtasks first.
@@ -127,6 +129,10 @@ async function main() {
     const { settings } = loadSettings();
     const editors = await resolveBootEditors({ settings });
 
+    // Any way out that still runs JavaScript (process.exit on a failed path, a failed start
+    // included). The first exit noted wins, so a close or signal noted earlier stands.
+    process.once('exit', () => noteRunExit('exit'));
+
     const server = new EditmameiServer({ editors });
     await server.start();
 
@@ -137,6 +143,7 @@ async function main() {
     const shutdown = async (signal: string) => {
       if (shuttingDown) return;
       shuttingDown = true;
+      noteRunExit('signal');
       logger.info(`Received ${signal} — shutting down`);
       try {
         await server.stop();

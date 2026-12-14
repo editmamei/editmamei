@@ -228,8 +228,12 @@ export class VerbEngine {
     let invoked = 0;
     let scripted = 0;
     const run = ctx.executeScript;
+    const deferred: Array<() => Promise<void>> = [];
     const runCtx: BindContext = {
       ...ctx,
+      defer: (step) => {
+        deferred.push(step);
+      },
       invoke: (tool, a) => {
         invoked += 1;
         return ctx.invoke(tool, a);
@@ -247,6 +251,13 @@ export class VerbEngine {
     try {
       result = await route.binding.run(inner, runCtx);
     } finally {
+      for (const step of deferred.reverse()) {
+        try {
+          await step();
+        } catch {
+          // A clean-up step never fails the call.
+        }
+      }
       if (tracker) await tracker.after(doc!, ctx, mark);
     }
     const direct = isDirect(route.binding);

@@ -317,12 +317,18 @@ func init() {
           var __k = ((__r * __n + __g) * __n + __b) * 3;
           __out.push((__vals[__k] / __depth).toFixed(6) + ' ' + (__vals[__k + 1] / __depth).toFixed(6) + ' ' + (__vals[__k + 2] / __depth).toFixed(6));
         }
-        __lutFile = new File(Folder.temp + '/editmamei-lut-' + __lutLeaf.replace(/[^\w.-]/g, '_') + '.cube');
+        __lutFile = new File(Folder.temp + '/editmamei-lut-' + new Date().getTime() + '-' + __lutLeaf.replace(/[^\w.-]/g, '_') + '.cube');
         __lutFile.encoding = 'UTF-8';
         __lutFile.lineFeed = 'Unix';
         if (!__lutFile.open('w')) throw new Error('Color Lookup: could not write a temporary .cube for ' + __lutLeaf);
-        __lutFile.write(__out.join('\n') + '\n');
-        __lutFile.close();
+        try {
+          __lutFile.write(__out.join('\n') + '\n');
+          __lutFile.close();
+        } catch (eW) {
+          try { __lutFile.close(); } catch (eC) {}
+          try { __lutFile.remove(); } catch (eR) {}
+          throw new Error('Color Lookup: could not write a temporary .cube for ' + __lutLeaf + ': ' + eW.message);
+        }
         __lutTemp = true;
       } else if (!/\.cube$/i.test(resolvedLutPath)) {
         throw new Error('Color Lookup: ' + __lutLeaf + ' is not a .cube or .3dl LUT.');

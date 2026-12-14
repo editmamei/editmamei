@@ -49,6 +49,47 @@ describe('run_steps', () => {
     });
   });
 
+  it('stops starting steps once the list has run past its overall ceiling', async () => {
+    let clock = 0;
+    const { d, calls } = deps();
+    const timed = {
+      ...d,
+      now: () => clock,
+      invoke: async (tool: string, args: Record<string, unknown>) => {
+        // The first step runs long: 300 s and a little more.
+        if (tool === 'a') clock += 300_001;
+        return d.invoke(tool, args);
+      },
+    };
+    const r = await runSteps(timed, {
+      steps: [{ tool: 'a' }, { tool: 'b' }, { tool: 'c' }],
+      on_error: 'continue',
+    });
+    expect(calls.map((c) => c.tool)).toEqual(['a']);
+    expect(r.isError).toBe(true);
+    expect(r.structuredContent).toMatchObject({ stopped: true, completed: 1, failed: 1 });
+    const text = r.content?.[0];
+    expect(text && 'text' in text ? text.text : '').toMatch(
+      /^Sequence exceeded its 300000ms budget before step 2 \(b\) could run; stopped after 1\/3 step\(s\)\./
+    );
+  });
+
+  it('never cuts a running step short, and runs every step inside the ceiling', async () => {
+    let clock = 0;
+    const { d, calls } = deps();
+    const timed = {
+      ...d,
+      now: () => clock,
+      invoke: async (tool: string, args: Record<string, unknown>) => {
+        clock += 99_000;
+        return d.invoke(tool, args);
+      },
+    };
+    const r = await runSteps(timed, { steps: [{ tool: 'a' }, { tool: 'b' }, { tool: 'c' }] });
+    expect(calls.map((c) => c.tool)).toEqual(['a', 'b', 'c']);
+    expect(r.isError).toBeFalsy();
+  });
+
   it('stops at the first failure by default, and keeps going with continue', async () => {
     const steps = [{ tool: 'a' }, { tool: 'b' }, { tool: 'c' }];
     const stop = deps(['b']);
