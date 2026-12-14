@@ -2,7 +2,8 @@
 # (x64 and arm64, as .deb and .rpm).
 #
 # The checks (app, render helper, panel isolation) run on pull requests to `dev`, on pushes to `dev` and to `feat/desktop-*`
-# branches, and by hand. The installers and the Nix jobs run only for `feat/desktop-*` pushes and by hand. Nothing here publishes anything: the installers
+# branches, and by hand; the render helper and the macOS panel leg only when the change reaches their code (the
+# `changes` job). The installers and the Nix jobs run only for `feat/desktop-*` pushes and by hand. Nothing here publishes anything: the installers
 # are workflow artifacts that expire after 14 days, and no secrets are used. Tauri's own updater artifacts are turned off
 # for these builds (`tauri.ci.conf.json`) because they need a signing key; the macOS jobs pack the app into the archive
 # the updater installs, and the update files are signed later, locally (`desktop/scripts/update-feed.mjs`). The macOS app
@@ -59,6 +60,57 @@ defaults:
     shell: bash
 
 jobs:
+  # Which platform-bound jobs this change can affect. The render helper is its own package with no dependency on the
+  # engine, and the macOS panel leg tests the app's own webview code, so a change outside desktop/ runs neither (the
+  # Windows and Linux panel legs still run, since the app's pages import engine code). The file list comes from the API;
+  # if this job fails or the list looks incomplete, every job runs, so an unsure answer never skips a check.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      render_helper: ${{ steps.diff.outputs.render_helper || 'true' }}
+      panel: ${{ steps.diff.outputs.panel || '[{"name":"windows","os":"windows-latest"},{"name":"macos-arm64","os":"macos-15"},{"name":"linux-x64","os":"ubuntu-22.04"}]' }}
+    steps:
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          full=true
+          if [ "$EVENT" = pull_request ]; then
+            gh api "repos/$REPO/pulls/$PR/files" --paginate -q '.[] | .filename, (.previous_filename // empty)' > paths.txt
+            listed=$(gh api "repos/$REPO/pulls/$PR/files" --paginate -q '.[].filename' | wc -l)
+            expected=$(gh api "repos/$REPO/pulls/$PR" -q .changed_files)
+            api_head=$(gh api "repos/$REPO/pulls/$PR" -q .head.sha)
+            if [ "$api_head" = "$HEAD_SHA" ] && [ "$listed" -eq "$expected" ] && [ -s paths.txt ]; then full=false; fi
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            # The compare API lists at most 300 files; a longer list runs everything.
+            gh api "repos/$REPO/compare/$BEFORE...$AFTER" -q '.files[] | .filename, (.previous_filename // empty)' > paths.txt
+            count=$(gh api "repos/$REPO/compare/$BEFORE...$AFTER" -q '.files | length')
+            if [ -s paths.txt ] && [ "$count" -lt 300 ]; then full=false; fi
+          fi
+          if [ "$full" = false ]; then
+            echo "Changed paths:"
+            sed 's/^/  /' paths.txt
+          fi
+          workflow='^\.github/workflows/desktop\.yml$'
+          if [ "$full" = true ] || grep -qE "^desktop/render-helper/|$workflow" paths.txt; then
+            echo "render_helper=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "render_helper=false" >> "$GITHUB_OUTPUT"
+          fi
+          mac='{"name":"macos-arm64","os":"macos-15"},'
+          if [ "$full" = false ] && ! grep -qE "^desktop/|$workflow" paths.txt; then mac=''; fi
+          echo "panel=[{\"name\":\"windows\",\"os\":\"windows-latest\"},${mac}{\"name\":\"linux-x64\",\"os\":\"ubuntu-22.04\"}]" >> "$GITHUB_OUTPUT"
+
   checks:
     name: checks (windows)
     if: inputs.only != 'render-helper' && inputs.only != 'nix'
@@ -154,19 +206,16 @@ jobs:
   # scripts/check-ipc-probe.mjs reads its report. Linux has no display on a runner, so it runs under xvfb-run.
   panel-isolation:
     name: panel isolation (${{ matrix.name }})
-    if: inputs.only != 'render-helper'
+    needs: changes
+    if: ${{ !cancelled() && inputs.only != 'render-helper' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: windows
-            os: windows-latest
-          - name: macos-arm64
-            os: macos-15
-          - name: linux-x64
-            os: ubuntu-22.04
+        # Windows, Apple Silicon and Linux; the macOS leg only when desktop/ changed (the `changes` job). If that job
+        # gave no answer, all three run.
+        include: ${{ fromJSON(needs.changes.outputs.panel || '[{"name":"windows","os":"windows-latest"},{"name":"macos-arm64","os":"macos-15"},{"name":"linux-x64","os":"ubuntu-22.04"}]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -247,7 +296,8 @@ jobs:
   # on a runner, so its tests run under xvfb-run.
   render-helper:
     name: render helper (${{ matrix.name }})
-    if: inputs.only != 'nix'
+    needs: changes
+    if: ${{ !cancelled() && inputs.only != 'nix' && needs.changes.outputs.render_helper != 'false' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:

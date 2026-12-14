@@ -153,6 +153,9 @@ jobs:
     # cached self-hosted runner where the first launch only ever happens once. The `cold start`
     # step below runs alone, first, specifically to measure that -- see its own comment.
     name: gimp-live (macos, advisory)
+    # The nightly schedule and runs by hand only, not pull requests: it never gates a merge, and it holds a scarce macOS
+    # runner for about ten minutes.
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
