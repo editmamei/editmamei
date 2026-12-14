@@ -163,7 +163,9 @@ describe('old grain, group and reorder fields', () => {
   });
 
   it('shape and copy_selection put the new layer into the named group', async () => {
-    const shape = harness('photoshop', [], { ps_shape: { layer_name: 'Rectangle 1' } });
+    const shape = harness('photoshop', [{ found: true }], {
+      ps_shape: { layer_name: 'Rectangle 1' },
+    });
     await run(
       photoshopText.shape!.rectangle,
       { op: 'rectangle', region: { x: 0, y: 0, width: 10, height: 10 }, group: 'Art' },
@@ -173,7 +175,7 @@ describe('old grain, group and reorder fields', () => {
       tool: 'ps_group',
       args: { op: 'add_layer', layer_name: 'Rectangle 1', group_name: 'Art' },
     });
-    const copy = harness('photoshop', [{ name: 'Layer 2' }]);
+    const copy = harness('photoshop', [{ found: true }, { name: 'Layer 2' }]);
     await run(
       photoshopCore.layer!.copy_selection,
       { op: 'copy_selection', group: 'Art' },

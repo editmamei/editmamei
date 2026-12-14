@@ -4,6 +4,7 @@
  */
 import { VerbError, type BindContext } from '../types.js';
 import { must } from './util.js';
+import { jsLit } from '../../utils/jsx.js';
 import { kelvinToRgb, toLinear, toSrgb } from '../reference/ops.js';
 
 export async function script(ctx: BindContext, body: string): Promise<unknown> {
@@ -11,6 +12,29 @@ export async function script(ctx: BindContext, body: string): Promise<unknown> {
     throw new VerbError('Photoshop scripting is not available on this host.', 'not_on_this_host');
   }
   return ctx.executeScript(body);
+}
+
+/**
+ * Refuse a group that isn't in the document, before anything is made. Names match as ps_group
+ * matches them: any dash is a hyphen, runs of space are one, and case is ignored.
+ */
+export async function requireGroup(ctx: BindContext, group: unknown): Promise<void> {
+  const found = (await script(
+    ctx,
+    `function k(s){return String(s).replace(/[\\u2010-\\u2015]/g,'-').replace(/\\s+/g,' ').replace(/^ | $/g,'').toLowerCase();}
+var w=k(${jsLit(String(group))});
+function f(c){for(var i=0;i<c.layerSets.length;i++){var s=c.layerSets[i];if(k(s.name)===w||f(s))return true;}return false;}
+return {found:f(app.activeDocument)};`
+  )) as { found?: boolean } | undefined;
+  if (!found?.found) {
+    throw new VerbError(
+      `There's no group named "${String(group)}" in this document.`,
+      'bad_input',
+      {
+        fields: ['group'],
+      }
+    );
+  }
 }
 
 /**

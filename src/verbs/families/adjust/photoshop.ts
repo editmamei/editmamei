@@ -7,6 +7,7 @@
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
 import {
+  requireGroup,
   AM,
   BLEND,
   INVERT_MASK,
@@ -1001,6 +1002,7 @@ const fillLayer =
       );
     }
     await targetLayer(ctx, a);
+    if (a.group !== undefined) await requireGroup(ctx, a.group);
     let selected = false;
     if (a.invert_mask === true) {
       selected = Boolean(
