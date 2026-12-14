@@ -290,6 +290,16 @@ describe('Pro verbs: legacy mapping', () => {
     });
   });
 
+  it("keeps a ps_batch run that saves no jpg: it kept each photo's own format, batch writes one", () => {
+    const c = convertCall('ps_batch', {
+      op: 'run',
+      input_files: ['C:/in/a.png'],
+      destination_folder: 'C:/out',
+      recipe: [{ op: 'flip', axis: 'horizontal' }],
+    });
+    expect(c.exact).toBe(false);
+  });
+
   it('converts gimp_batch: its long-edge resize becomes the recipe', () => {
     expect(
       convertCall('gimp_batch', {

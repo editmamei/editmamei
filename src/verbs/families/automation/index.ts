@@ -7,6 +7,11 @@ import { AUTOMATION_FAMILY_VERBS } from './spec.js';
 
 /** Photoshop's batch: its action names and time budget are its own, so they ride editor_options. */
 function psBatch(a: Record<string, unknown>) {
+  // Without a save_as_jpeg step its run kept each photo's own format; batch writes one format.
+  const savesJpeg =
+    Array.isArray(a.recipe) &&
+    a.recipe.some((s) => (s as { op?: unknown } | null)?.op === 'save_as_jpeg');
+  if (a.op === 'run' && !savesJpeg) return undefined;
   const out: Record<string, unknown> = { ...a, editor: 'photoshop' };
   const options: Record<string, unknown> = {};
   for (const k of ['action_set_name', 'action_name', 'timeout_ms']) {
