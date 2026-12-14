@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"editmamei-core/internal/vault"
@@ -111,14 +112,8 @@ func applyBrushStroke(params map[string]any) (string, error) {
 	opacityPct, hasOpacity := optNumParam(params, "opacity_pct")
 	flowPct, hasFlow := optNumParam(params, "flow_pct")
 	hardnessPct, hasHardness := optNumParam(params, "hardness_pct")
-	anyDynamics := hasOpacity || hasFlow || hasHardness
 
 	// -- build conditional blocks --
-
-	var dynSaveBlock string
-	if anyDynamics {
-		dynSaveBlock = tpl[vault.BrushDynSave]
-	}
 
 	var fgColorBlock string
 	if hasFgColor {
@@ -131,13 +126,17 @@ func applyBrushStroke(params map[string]any) (string, error) {
 	// must be the current brush for the Brsh.Trgt masterDiameter size set to take
 	// on PS 2026 — without one it produces a 1px tip. When no preset is named we
 	// default to "Soft Round" (the BrushPreset template's own fallback chain
-	// guarantees a hit). This is the size-control gap-fill while the proper PS-2026
-	// brush-size descriptor is ScriptListener-captured.
+	// guarantees a hit).
 	presetName := brushPreset
 	if !hasBrushPreset {
 		presetName = "Soft Round"
 	}
 	presetBlock := fmt.Sprintf(tpl[vault.BrushPreset], jsLit(presetName))
+
+	var hardnessBlock string
+	if hasHardness {
+		hardnessBlock = fmt.Sprintf(tpl[vault.BrushDynHd], jsNum(hardnessPct))
+	}
 
 	var cloneBlock string
 	if isSourceTool && hasSource {
@@ -146,24 +145,18 @@ func applyBrushStroke(params map[string]any) (string, error) {
 		)
 	}
 
-	var dynMutateBlock string
-	if anyDynamics {
-		var opBlock, flBlock, hdBlock string
+	// Photoshop stores opacity and flow as whole percents; round so the read-back
+	// that sets opacity_applied / flow_applied compares like with like.
+	var dynWriteBlock string
+	if hasOpacity || hasFlow {
+		var opBlock, flBlock string
 		if hasOpacity {
-			opBlock = fmt.Sprintf(tpl[vault.BrushDynOp], jsNum(opacityPct))
+			opBlock = fmt.Sprintf(tpl[vault.BrushDynOp], jsNum(math.Round(opacityPct)))
 		}
 		if hasFlow {
-			flBlock = fmt.Sprintf(tpl[vault.BrushDynFl], jsNum(flowPct))
+			flBlock = fmt.Sprintf(tpl[vault.BrushDynFl], jsNum(math.Round(flowPct)))
 		}
-		if hasHardness {
-			hdBlock = fmt.Sprintf(tpl[vault.BrushDynHd], jsNum(hardnessPct))
-		}
-		dynMutateBlock = fmt.Sprintf(tpl[vault.BrushDynWrite], opBlock, flBlock, hdBlock)
-	}
-
-	var dynRestoreBlock string
-	if anyDynamics {
-		dynRestoreBlock = tpl[vault.BrushDynRst]
+		dynWriteBlock = fmt.Sprintf(tpl[vault.BrushDynWrite], opBlock, flBlock)
 	}
 
 	// -- assemble per-anchor PathPointInfo constructions --
@@ -216,24 +209,25 @@ func applyBrushStroke(params map[string]any) (string, error) {
 	pointArrayLiteral := strings.Join(pointArrayItems, ", ")
 
 	return fmt.Sprintf(tpl[vault.BrushOuter],
-		getContextInfo(), // 1: getContextInfo helper body
-		duplicateForOp("Brush Stroke", applyToActive), // 2: duplicateForOp body
-		dynSaveBlock,                      // 3: dynSaveBlock
-		fgColorBlock,                      // 4: fgColorBlock
-		presetBlock,                       // 5: presetBlock
-		jsNum(brushSize),                  // 6: masterDiameter value
-		cloneBlock,                        // 7: cloneBlock
-		dynMutateBlock,                    // 8: dynMutateBlock
-		pointConstructions,                // 9: pointConstructions
-		jsBool(closed),                    // 10: sub.closed
-		pointArrayLiteral,                 // 11: entireSubPath array
-		brushToolName,                     // 12: app.currentTool name for the AM Strk Usng
-		jsLit(tool),                       // 13: tool name in return
-		toolConst,                         // 14: ToolType.<CONST> in tool_type string
-		jsNum(brushSize),                  // 15: brush_size in return
-		jsBool(isSourceTool && hasSource), // 16: clone_source_set
-		jsNum(float64(len(pathRaw))),      // 17: anchors count
-		jsBool(closed),                    // 18: closed in return
-		dynRestoreBlock,                   // 19: dynRestoreBlock
+		getContextInfo(),     // 1: getContextInfo helper body
+		jsLit(brushToolName), // 2: stroke tool's app.currentTool name
+		duplicateForOp("Brush Stroke", applyToActive), // 3: duplicateForOp body
+		tpl[vault.BrushDynSave],                       // 4: save the user's tool options
+		fgColorBlock,                                  // 5: fgColorBlock
+		presetBlock,                                   // 6: presetBlock
+		hardnessBlock,                                 // 7: hardness, before size
+		jsNum(brushSize),                              // 8: masterDiameter value
+		cloneBlock,                                    // 9: cloneBlock
+		dynWriteBlock,                                 // 10: opacity / flow write
+		pointConstructions,                            // 11: pointConstructions
+		jsBool(closed),                                // 12: sub.closed
+		pointArrayLiteral,                             // 13: entireSubPath array
+		jsLit(tool),                                   // 14: tool name in return
+		toolConst,                                     // 15: ToolType.<CONST> in tool_type string
+		jsNum(brushSize),                              // 16: brush_size in return
+		jsBool(isSourceTool && hasSource),             // 17: clone_source_set
+		jsNum(float64(len(pathRaw))),                  // 18: anchors count
+		jsBool(closed),                                // 19: closed in return
+		tpl[vault.BrushDynRst],                        // 20: restore the user's tool options
 	), nil
 }

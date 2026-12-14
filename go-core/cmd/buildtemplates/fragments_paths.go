@@ -190,6 +190,13 @@ func init() {
       throw new Error('No path named "' + __sname + '".');
     }
 
+    // Check the layer before the duplicate, so a refusal leaves no copy behind.
+    var __spreLayer = doc.activeLayer;
+    var __spreKind = (typeof __kindOf === 'function' ? __kindOf(__spreLayer) : __spreLayer.kind);
+    if (__spreKind !== LayerKind.NORMAL && __spreKind !== LayerKind.TEXT && __spreKind !== LayerKind.SMARTOBJECT) {
+      throw new Error('Can only stroke a path onto a pixel layer (a text or smart object layer is rasterized first). Layer kind: ' + __spreKind);
+    }
+
     %s
 
     var layer = doc.activeLayer;
@@ -242,6 +249,13 @@ func init() {
     }
     if (__fpath === null) {
       throw new Error('No path named "' + __fname + '".');
+    }
+
+    // Check the layer before the duplicate, so a refusal leaves no copy behind.
+    var __fpreLayer = doc.activeLayer;
+    var __fpreKind = (typeof __kindOf === 'function' ? __kindOf(__fpreLayer) : __fpreLayer.kind);
+    if (__fpreKind !== LayerKind.NORMAL && __fpreKind !== LayerKind.TEXT && __fpreKind !== LayerKind.SMARTOBJECT) {
+      throw new Error('Can only fill a path on a pixel layer (a text or smart object layer is rasterized first). Layer kind: ' + __fpreKind);
     }
 
     %s

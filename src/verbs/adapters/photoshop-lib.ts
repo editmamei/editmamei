@@ -263,11 +263,44 @@ try{executeAction(c('Dlt '),d,DialogModes.NO);}catch(e){return {missing: true};}
 return {deleted: ${JSON.stringify(name)}};`;
 }
 
-/** Select the named layer first, when the call names one. */
+/** Show the active layer; returns its id, its name and its document's id. */
+const SHOW_ACTIVE_LAYER =
+  'var __d=app.activeDocument;var __l=__d.activeLayer;__l.visible=true;return {layer:__l.id,name:__l.name,doc:__d.id};';
+
+/**
+ * Hide one layer by id, without selecting it. An op that converts the layer in place (a smart
+ * filter makes it a Smart Object) gives it a new id: when the id is gone, the document's active
+ * layer is hidden instead, but only if it has the same name.
+ */
+export function hideLayerScript(layerId: number, docId: number, name: string): string {
+  return `var __L=charIDToTypeID('Lyr '),__D=charIDToTypeID('Dcmn');var __id=${layerId};
+try{var __q=new ActionReference();__q.putIdentifier(__L,__id);__q.putIdentifier(__D,${docId});executeActionGet(__q);}
+catch(eGone){var __a=new ActionReference();__a.putEnumerated(__L,charIDToTypeID('Ordn'),charIDToTypeID('Trgt'));__a.putIdentifier(__D,${docId});
+var __ad=executeActionGet(__a);if(__ad.getString(charIDToTypeID('Nm  '))!==${JSON.stringify(name)})return {hidden:false};__id=__ad.getInteger(stringIDToTypeID('layerID'));}
+var __r=new ActionReference();__r.putIdentifier(__L,__id);__r.putIdentifier(__D,${docId});
+var __ls=new ActionList();__ls.putReference(__r);var __d=new ActionDescriptor();__d.putList(charIDToTypeID('null'),__ls);
+executeAction(charIDToTypeID('Hd  '),__d,DialogModes.NO);return {hidden:true};`;
+}
+
+/**
+ * Select the named layer first, when the call names one. Selecting keeps a hidden layer hidden;
+ * Photoshop refuses many edits on a hidden layer, so it is shown for the op and hidden again
+ * after it.
+ */
 export async function targetLayer(ctx: BindContext, args: Record<string, unknown>): Promise<void> {
-  if (typeof args.layer === 'string' && args.layer) {
-    await must(ctx, 'ps_select_layer', { name: args.layer });
-  }
+  if (typeof args.layer !== 'string' || !args.layer) return;
+  const r = await must(ctx, 'ps_select_layer', { name: args.layer });
+  const visible = (r.structuredContent as { visible?: unknown } | undefined)?.visible;
+  if (visible !== false || !ctx.defer || !ctx.executeScript) return;
+  const shown = (await script(ctx, SHOW_ACTIVE_LAYER)) as
+    { layer?: unknown; name?: unknown; doc?: unknown } | undefined;
+  const layerId = shown?.layer;
+  const docId = shown?.doc;
+  const name = typeof shown?.name === 'string' ? shown.name : args.layer;
+  if (!Number.isInteger(layerId) || !Number.isInteger(docId)) return;
+  ctx.defer(async () => {
+    await script(ctx, hideLayerScript(layerId as number, docId as number, name));
+  });
 }
 
 /** The shared blend modes in Photoshop's names. pass_through (groups only) is set separately. */

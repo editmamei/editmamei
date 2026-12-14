@@ -7,26 +7,45 @@ func init() {
 		// BrushOuter (br0) — main scaffold.
 		// Slots (19 total):
 		//   1  = getContextInfo body
-		//   2  = duplicateForOp body
-		//   3  = dynSaveBlock (BrushDynSave or "")
-		//   4  = fgColorBlock (BrushFgColor or "")
-		//   5  = presetBlock (BrushPreset or "var __bw_presetApplied = null;")
-		//   6  = brush_size number
-		//   7  = cloneBlock (BrushClone or "")
-		//   8  = dynMutateBlock (BrushDynWrite or "")
-		//   9  = pointConstructions (assembled from BrushPoint per anchor)
-		//   10 = closed ("true"/"false")
-		//   11 = pointArrayLiteral
-		//   12 = TOOL_CONST (for strokePath)
-		//   13 = jsLit(tool)
-		//   14 = TOOL_CONST (for tool_type string)
-		//   15 = jsNum(brush_size) (for return)
-		//   16 = jsBool(isSourceTool && hasSource)
-		//   17 = jsNum(numAnchors)
-		//   18 = jsBool(closed)
-		//   19 = dynRestoreBlock (BrushDynRst or "")
+		//   2  = jsLit(stroke tool's app.currentTool name)
+		//   3  = duplicateForOp body
+		//   4  = BrushDynSave (always)
+		//   5  = fgColorBlock (BrushFgColor or "")
+		//   6  = presetBlock (BrushPreset)
+		//   7  = hardnessBlock (BrushDynHd or "")
+		//   8  = brush_size number
+		//   9  = cloneBlock (BrushClone or "")
+		//   10 = dynWriteBlock (BrushDynWrite or "")
+		//   11 = pointConstructions (assembled from BrushPoint per anchor)
+		//   12 = closed ("true"/"false")
+		//   13 = pointArrayLiteral
+		//   14 = jsLit(tool)
+		//   15 = TOOL_CONST (for tool_type string)
+		//   16 = jsNum(brush_size) (for return)
+		//   17 = jsBool(isSourceTool && hasSource)
+		//   18 = jsNum(numAnchors)
+		//   19 = jsBool(closed)
+		//   20 = BrushDynRst (always)
 		vault.BrushOuter: `
     %s
+
+    // Tool options are read from the current tool, but written by a class reference to the
+    // tool itself: a set on the application's currentToolOptions fails ("Set is not
+    // currently available"), and a class reference reaches a tool whether or not it is current.
+    var __bw_toolNm = %s;
+    function __bw_readToolOptions() {
+      var r = new ActionReference();
+      r.putEnumerated(app.charIDToTypeID('capp'), app.charIDToTypeID('Ordn'), app.charIDToTypeID('Trgt'));
+      return executeActionGet(r).getObjectValue(app.stringIDToTypeID('currentToolOptions'));
+    }
+    function __bw_writeToolOptions(toolName, opts) {
+      var d = new ActionDescriptor();
+      var r = new ActionReference();
+      r.putClass(app.stringIDToTypeID(toolName));
+      d.putReference(app.charIDToTypeID('null'), r);
+      d.putObject(app.charIDToTypeID('T   '), app.stringIDToTypeID('currentToolOptions'), opts);
+      executeAction(app.charIDToTypeID('setd'), d, DialogModes.NO);
+    }
 
     if (app.documents.length === 0) {
       throw new Error('No document is open in Photoshop');
@@ -57,12 +76,18 @@ func init() {
     %s
 
     var __bw_savedFg = app.foregroundColor;
-    var __bw_savedToolOptions = null;
     var __bw_savedTool = null;
-
-    %s
+    var __bw_savedStrokeOptions = null;
+    var __bw_opReq = null;
+    var __bw_flReq = null;
+    var __bw_hdReq = null;
+    var __bw_hardnessApplied = false;
+    var __bw_opacityApplied = false;
+    var __bw_flowApplied = false;
 
     try {
+      try { __bw_savedTool = app.currentTool; } catch (eTs) {}
+
       %s
 
       %s
@@ -70,11 +95,13 @@ func init() {
       // A brush-family tool must be the ACTIVE tool for the Brsh.Trgt
       // "current brush" target to accept a setd — otherwise PS throws
       // "command Set is not currently available" (the active tool after a
-      // fresh doc/layer is usually Move). The brush tip diameter is a shared
-      // resource across all brush tools, so activating paintbrushTool here is
-      // enough to size the shared tip before strokePath() applies the caller's
-      // actual ToolType. Restored in finally.
-      try { __bw_savedTool = app.currentTool; app.currentTool = 'paintbrushTool'; } catch (eTa) {}
+      // fresh doc/layer is usually Move). Each brush tool keeps its own brush, so
+      // the preset, hardness and size go on the stroke tool's. Restored in finally.
+      try { app.currentTool = __bw_toolNm; } catch (eTa) {}
+
+      %s
+
+      %s
 
       // Brush SIZE via Brsh.Trgt masterDiameter — which only takes once a brush
       // PRESET is the current brush. The preset block above now ALWAYS selects one
@@ -107,10 +134,6 @@ func init() {
 
       %s
 
-      var __bw_hardnessApplied = false;
-      var __bw_opacityApplied = false;
-      var __bw_flowApplied = false;
-
       %s
 
       %s
@@ -129,10 +152,33 @@ func init() {
       // the active path with the tool named in 'Usng'; the tool is addressed by its
       // app.currentTool NAME via stringIDToTypeID (also live-verified —
       // Usng=sTID('paintbrushTool') deposits the full-width stroke). We set the
-      // tool active first so its per-tool options (opacity/flow/mode) apply; the
-      // brush tip diameter was sized above through the shared paintbrush brush.
-      var __bw_toolNm = '%s';
+      // tool active so its per-tool options (opacity/flow/mode) and the brush
+      // sized above apply.
       try { app.currentTool = __bw_toolNm; } catch (eTtl) {}
+
+      // Report an override as applied only when the stroke tool reads it back.
+      // Some tools have no such option (pencil has no flow; dodge, burn and sponge
+      // have neither opacity nor flow).
+      try {
+        var __bw_now = __bw_readToolOptions();
+        var __bw_sOp = app.stringIDToTypeID('opacity');
+        var __bw_sFl = app.stringIDToTypeID('flow');
+        var __bw_sBr = app.stringIDToTypeID('brush');
+        var __bw_sHd = app.stringIDToTypeID('hardness');
+        if (__bw_opReq !== null && __bw_now.hasKey(__bw_sOp)) {
+          __bw_opacityApplied = __bw_now.getInteger(__bw_sOp) === __bw_opReq;
+        }
+        if (__bw_flReq !== null && __bw_now.hasKey(__bw_sFl)) {
+          __bw_flowApplied = __bw_now.getInteger(__bw_sFl) === __bw_flReq;
+        }
+        if (__bw_hdReq !== null && __bw_now.hasKey(__bw_sBr)) {
+          var __bw_nowBrush = __bw_now.getObjectValue(__bw_sBr);
+          if (__bw_nowBrush.hasKey(__bw_sHd)) {
+            __bw_hardnessApplied = Math.abs(__bw_nowBrush.getUnitDoubleValue(__bw_sHd) - __bw_hdReq) < 0.5;
+          }
+        }
+      } catch (eRb) {}
+
       try {
         var __bw_strkDesc = new ActionDescriptor();
         var __bw_strkRef = new ActionReference();
@@ -177,8 +223,8 @@ func init() {
       };
     } finally {
       try { app.foregroundColor = __bw_savedFg; } catch (eFg) {}
-      if (__bw_savedTool !== null) { try { app.currentTool = __bw_savedTool; } catch (eTr) {} }
       %s
+      if (__bw_savedTool !== null) { try { app.currentTool = __bw_savedTool; } catch (eTr) {} }
     }
   `,
 
@@ -236,117 +282,61 @@ func init() {
       }
   `,
 
-		// BrushDynSave (br5) — save current tool options for dynamics restore. No slots.
+		// BrushDynSave (br5) — save the stroke tool's options (its brush takes the
+		// preset, hardness and size). Reading needs the tool current; BrushDynRst
+		// writes them back by class. No slots.
 		vault.BrushDynSave: `
       try {
-        var __bw_saveRef = new ActionReference();
-        __bw_saveRef.putEnumerated(
-          app.charIDToTypeID('capp'),
-          app.charIDToTypeID('Ordn'),
-          app.charIDToTypeID('Trgt')
-        );
-        __bw_savedToolOptions = executeActionGet(__bw_saveRef).getObjectValue(
-          app.stringIDToTypeID('currentToolOptions')
-        );
-      } catch (eSaveTo) {}
+        app.currentTool = __bw_toolNm;
+        __bw_savedStrokeOptions = __bw_readToolOptions();
+      } catch (eSaveSt) {}
   `,
 
-		// BrushDynWrite (br6) — get + mutate + write-back full tool options descriptor.
-		// Slots: opBlock, flBlock, hdBlock (each either a mutation fragment or "").
+		// BrushDynWrite (br6) — opacity and flow, written to the stroke tool by class.
+		// Slots: opBlock, flBlock (each BrushDynOp/BrushDynFl or "").
 		vault.BrushDynWrite: `
-      try {
-        var __bw_dynRef = new ActionReference();
-        __bw_dynRef.putEnumerated(
-          app.charIDToTypeID('capp'),
-          app.charIDToTypeID('Ordn'),
-          app.charIDToTypeID('Trgt')
-        );
-        var __bw_toolDesc = executeActionGet(__bw_dynRef).getObjectValue(
-          app.stringIDToTypeID('currentToolOptions')
-        );
-        %s
-        %s
-        %s
-        var __bw_setDynDesc = new ActionDescriptor();
-        var __bw_setDynRef = new ActionReference();
-        __bw_setDynRef.putProperty(
-          app.charIDToTypeID('Prpr'),
-          app.stringIDToTypeID('currentToolOptions')
-        );
-        __bw_setDynRef.putEnumerated(
-          app.charIDToTypeID('capp'),
-          app.charIDToTypeID('Ordn'),
-          app.charIDToTypeID('Trgt')
-        );
-        __bw_setDynDesc.putReference(app.charIDToTypeID('null'), __bw_setDynRef);
-        __bw_setDynDesc.putObject(
-          app.charIDToTypeID('T   '),
-          app.stringIDToTypeID('currentToolOptions'),
-          __bw_toolDesc
-        );
-        executeAction(app.charIDToTypeID('setd'), __bw_setDynDesc, DialogModes.NO);
-      } catch (eDyn) {}
+      var __bw_dynOpts = new ActionDescriptor();
+      %s
+      %s
+      try { __bw_writeToolOptions(__bw_toolNm, __bw_dynOpts); } catch (eDyn) {}
   `,
 
-		// BrushDynOp (br7) — opacity mutation inside get-mutate-write block. Slot: opacity value.
+		// BrushDynOp (br7) — opacity. Slot: opacity percent (integer).
 		vault.BrushDynOp: `
-        try {
-          __bw_toolDesc.putInteger(app.stringIDToTypeID('opacity'), %s);
-          __bw_opacityApplied = true;
-        } catch (eOp) {}
+      __bw_opReq = %s;
+      __bw_dynOpts.putInteger(app.stringIDToTypeID('opacity'), __bw_opReq);
   `,
 
-		// BrushDynFl (br8) — flow mutation. Slot: flow value.
+		// BrushDynFl (br8) — flow. Slot: flow percent (integer).
 		vault.BrushDynFl: `
-        try {
-          __bw_toolDesc.putInteger(app.stringIDToTypeID('flow'), %s);
-          __bw_flowApplied = true;
-        } catch (eFlw) {}
+      __bw_flReq = %s;
+      __bw_dynOpts.putInteger(app.stringIDToTypeID('flow'), __bw_flReq);
   `,
 
-		// BrushDynHd (br9) — hardness mutation inside the brush sub-descriptor. Slot: hardness value.
+		// BrushDynHd (br9) — hardness via Brsh.Trgt, before the size set: a hardness set
+		// resets the diameter, and one set carrying both drops the hardness. Slot: percent.
 		vault.BrushDynHd: `
-        try {
-          if (__bw_toolDesc.hasKey(app.stringIDToTypeID('brush'))) {
-            var __bw_brushDesc = __bw_toolDesc.getObjectValue(app.stringIDToTypeID('brush'));
-            __bw_brushDesc.putUnitDouble(
-              app.stringIDToTypeID('hardness'),
-              app.charIDToTypeID('#Prc'),
-              %s
-            );
-            __bw_toolDesc.putObject(
-              app.stringIDToTypeID('brush'),
-              app.stringIDToTypeID('brush'),
-              __bw_brushDesc
-            );
-            __bw_hardnessApplied = true;
-          }
-        } catch (eHd) {}
+      __bw_hdReq = %s;
+      try {
+        var __bw_hd = new ActionDescriptor();
+        var __bw_hr = new ActionReference();
+        __bw_hr.putEnumerated(
+          app.charIDToTypeID('Brsh'),
+          app.charIDToTypeID('Ordn'),
+          app.charIDToTypeID('Trgt')
+        );
+        __bw_hd.putReference(app.charIDToTypeID('null'), __bw_hr);
+        var __bw_hinner = new ActionDescriptor();
+        __bw_hinner.putUnitDouble(app.stringIDToTypeID('hardness'), app.charIDToTypeID('#Prc'), __bw_hdReq);
+        __bw_hd.putObject(app.charIDToTypeID('T   '), app.charIDToTypeID('Brsh'), __bw_hinner);
+        executeAction(app.charIDToTypeID('setd'), __bw_hd, DialogModes.NO);
+      } catch (eHd) {}
   `,
 
-		// BrushDynRst (br10) — restore saved tool options in finally. No slots.
+		// BrushDynRst (br10) — put back the options BrushDynSave read. No slots.
 		vault.BrushDynRst: `
-      if (__bw_savedToolOptions !== null) {
-        try {
-          var __bw_restoreDesc = new ActionDescriptor();
-          var __bw_restoreRef = new ActionReference();
-          __bw_restoreRef.putProperty(
-            app.charIDToTypeID('Prpr'),
-            app.stringIDToTypeID('currentToolOptions')
-          );
-          __bw_restoreRef.putEnumerated(
-            app.charIDToTypeID('capp'),
-            app.charIDToTypeID('Ordn'),
-            app.charIDToTypeID('Trgt')
-          );
-          __bw_restoreDesc.putReference(app.charIDToTypeID('null'), __bw_restoreRef);
-          __bw_restoreDesc.putObject(
-            app.charIDToTypeID('T   '),
-            app.stringIDToTypeID('currentToolOptions'),
-            __bw_savedToolOptions
-          );
-          executeAction(app.charIDToTypeID('setd'), __bw_restoreDesc, DialogModes.NO);
-        } catch (eRestore) {}
+      if (__bw_savedStrokeOptions !== null) {
+        try { __bw_writeToolOptions(__bw_toolNm, __bw_savedStrokeOptions); } catch (eRstSt) {}
       }
   `,
 

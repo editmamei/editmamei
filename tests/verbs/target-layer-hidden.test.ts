@@ -1,0 +1,63 @@
+/**
+ * targetLayer selects a named layer without showing it. A hidden layer is shown for the op
+ * (Photoshop refuses many edits on a hidden layer) and hidden again, by id, after it.
+ */
+import { describe, expect, it } from 'vitest';
+import { hideLayerScript, targetLayer } from '@editmamei/verbs/adapters/photoshop-lib.ts';
+import type { BindContext } from '@editmamei/verbs/types.ts';
+
+function fakeCtx(visible: boolean, withDefer = true) {
+  const scripts: string[] = [];
+  const deferred: Array<() => Promise<void>> = [];
+  const ctx: BindContext = {
+    invoke: async (tool) => ({
+      content: [{ type: 'text', text: tool }],
+      structuredContent: { selected: true, visible },
+    }),
+    has: () => true,
+    executeScript: async (body) => {
+      scripts.push(body);
+      return { layer: 41, name: 'Sky', doc: 7 };
+    },
+    ...(withDefer ? { defer: (step: () => Promise<void>) => void deferred.push(step) } : {}),
+  };
+  return { ctx, scripts, deferred };
+}
+
+describe('targetLayer', () => {
+  it('shows a hidden layer for the op and hides it again by id afterwards', async () => {
+    const { ctx, scripts, deferred } = fakeCtx(false);
+    await targetLayer(ctx, { layer: 'Sky' });
+    expect(scripts).toHaveLength(1);
+    expect(scripts[0]).toContain('__l.visible=true');
+    expect(deferred).toHaveLength(1);
+    await deferred[0]!();
+    expect(scripts[1]).toBe(hideLayerScript(41, 7, 'Sky'));
+    expect(scripts[1]).toContain("charIDToTypeID('Hd  ')");
+  });
+
+  it('falls back to a same-named active layer only, with the name as a quoted literal', () => {
+    const s = hideLayerScript(41, 7, 'It\'s "Sky"');
+    expect(s).toContain('!=="It\'s \\"Sky\\""');
+    expect(s).toContain('return {hidden:false}');
+  });
+
+  it('leaves a visible layer alone', async () => {
+    const { ctx, scripts, deferred } = fakeCtx(true);
+    await targetLayer(ctx, { layer: 'Sky' });
+    expect(scripts).toHaveLength(0);
+    expect(deferred).toHaveLength(0);
+  });
+
+  it('does not show a hidden layer it could not hide again', async () => {
+    const { ctx, scripts } = fakeCtx(false, false);
+    await targetLayer(ctx, { layer: 'Sky' });
+    expect(scripts).toHaveLength(0);
+  });
+
+  it('does nothing when the call names no layer', async () => {
+    const { ctx, scripts } = fakeCtx(false);
+    await targetLayer(ctx, {});
+    expect(scripts).toHaveLength(0);
+  });
+});

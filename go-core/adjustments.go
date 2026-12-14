@@ -523,15 +523,15 @@ func applyShadowsHighlights(shadowAmount, shadowWidth, shadowRadius, highlightAm
 	)
 }
 
-// applyColorLookup — destructive 3DLUT bake via the colorLookup event. The
-// LUT path-resolution + byte-read logic is internal; only lutName interpolates.
+// applyColorLookup — destructive 3DLUT bake: a Color Lookup layer loaded by path,
+// merged down onto the target. Shares the layer form's LUT resolution (AdjCLTd).
 func applyColorLookup(lutName string, applyToActiveLayer bool) string {
 	return fmt.Sprintf(
 		tpl[vault.ColorLookup],
 		getContextInfo(),
 		helperFunctions(),
+		fmt.Sprintf(tpl[vault.AdjCLTd], jsLit(lutName)),
 		duplicateForOp("Color Lookup", applyToActiveLayer),
-		jsLit(lutName),
 	)
 }
 
