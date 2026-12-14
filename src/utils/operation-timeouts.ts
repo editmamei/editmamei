@@ -183,8 +183,8 @@ export const ANNOTATED_PREVIEW_TIMEOUT_MS = 90_000;
 export const SCENE_CHANNEL_TIMEOUT_MS = 120_000;
 
 /**
- * How long `ps_sequence` may keep STARTING steps, measured from its first one
- * and checked only between them. A soft ceiling on the sequence as a whole: it
+ * How long `ps_sequence` and the `run_steps` verb may keep STARTING steps,
+ * measured from the first one and checked only between them. A soft ceiling on the sequence as a whole: it
  * never preempts a step already running, and it is not a bound on any script.
  *
  * Each step carries its own timeout regardless — that is the point of the
