@@ -335,7 +335,7 @@ export function createLayerTools(
       tool: {
         name: 'ps_select_layer',
         description:
-          'Make a layer active by name. Recurses into groups; if a name appears more than once, picks the first match in stack order (top-to-bottom). Throws if no layer by that name exists. Foundational for multi-layer workflows — use after ps_duplicate_layer or ps_add_adjustment_layer when you need to focus a specific layer before applying further operations.',
+          'Make a layer active by name. Recurses into groups; if a name appears more than once, picks the first match in stack order (top-to-bottom). Throws if no layer by that name exists. A hidden layer stays hidden (`visible` in the result). Foundational for multi-layer workflows — use after ps_duplicate_layer or ps_add_adjustment_layer when you need to focus a specific layer before applying further operations.',
         inputSchema: selectLayerSchema,
         outputSchema: {
           type: 'object',
@@ -343,6 +343,7 @@ export function createLayerTools(
             selected: { type: 'boolean' },
             name: { type: 'string' },
             kind: { type: 'string' },
+            visible: { type: 'boolean' },
             context: { type: 'object' },
           },
         },

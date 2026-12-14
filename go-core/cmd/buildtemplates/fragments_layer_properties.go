@@ -402,12 +402,26 @@ func init() {
     if (!found) {
       throw new Error(__notFoundMessage('Layer', %s, false));
     }
-    doc.activeLayer = found;
+    // Select by id with make-visible off: the DOM's activeLayer = shows a hidden layer.
+    var __wasVisible = true;
+    try { __wasVisible = found.visible; } catch (eVis) {}
+    try {
+      var __selRef = new ActionReference();
+      __selRef.putIdentifier(charIDToTypeID('Lyr '), found.id);
+      var __selDesc = new ActionDescriptor();
+      __selDesc.putReference(charIDToTypeID('null'), __selRef);
+      __selDesc.putBoolean(charIDToTypeID('MkVs'), false);
+      executeAction(charIDToTypeID('slct'), __selDesc, DialogModes.NO);
+    } catch (eSel) {
+      doc.activeLayer = found;
+      if (!__wasVisible) { try { found.visible = false; } catch (eHide) {} }
+    }
 
     return {
       selected: true,
       name: found.name,
       kind: String(__kindOf(found)),
+      visible: found.visible,
       context: getContextInfo()
     };
   `,

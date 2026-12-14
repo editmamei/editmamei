@@ -77,6 +77,11 @@ export interface BindContext {
   has(name: string): boolean;
   /** Run an ExtendScript body in Photoshop through the host wrapper (Photoshop adapter only). */
   executeScript?(body: string, timeoutMs?: number): Promise<unknown>;
+  /**
+   * Run a step after the binding finishes, whether it succeeded or failed (the engine provides
+   * this around each binding). Steps run last-in first-out; a failing step is ignored.
+   */
+  defer?(step: () => Promise<void>): void;
 }
 
 /**

@@ -17,12 +17,11 @@
  *     ]
  *   }
  *
- * Verdict: MEDIUM — the snippet emits a
- * top-level `Mthd → correctionMethod` enum (relative/absolute) on the
- * typeDesc, but the captured ground truth has NO Mthd anywhere. PS may
- * default to Relative when Mthd is absent; the snippet\'s emission likely
- * works but the placement is unverified. Audit recommended capturing
- * an explicit Method=Absolute session to ground-truth the placement.
+ * The Method (relative/absolute) is a top-level `Mthd → correctionMethod`
+ * enum on the SlcC typeDesc, keyed by the CHAR id `Mthd`. The capture
+ * omits it because the user kept the default (Relative). Verified live:
+ * Absolute holds with cTID('Mthd'); under sTID('Mthd') the key is ignored
+ * and the layer stays Relative.
  *
  * The 2026-05-31 fix that landed `ClrC`/`Clrs`/`Cyn`/`Mgnt`/
  * `Ylw`/`Blck` with #Prc unitDoubles is durable on ground truth.
@@ -45,7 +44,7 @@ export const selectiveColorSpec: AmEventSpec = {
     menuPath: 'Layer > New Adjustment Layer > Selective Color',
   },
   knownGotchas: [
-    'MEDIUM: `Mthd → correctionMethod` enum (relative/absolute) placement is UNVERIFIED. Snippet emits it on the SlcC typeDesc top-level; ground truth has no Mthd anywhere. PS defaults to Relative when absent. Audit recommended capturing an explicit Absolute session to confirm where Mthd belongs (per-entry vs top-level).',
+    "`Mthd → correctionMethod` (relative/absolute) sits on the SlcC typeDesc top level and must be keyed by the CHAR id: cTID('Mthd'). Under sTID('Mthd') Photoshop ignores it and the layer stays Relative (the default, so the capture omits it).",
     '`ClrC` is used twice: once as the outer list key on the SlcC typeDesc, and once as the per-entry object class. Same charID, different roles — easy confusion.',
     '`Clrs` enum picks the color family. Values are charIDs: `Rds ` (Reds), `Yllw` (Yellows), `Grn ` (Greens), `Cyn ` (Cyans), `Bl  ` (Blues), `Mgnt` (Magentas), `Wht ` (Whites), `Ntrl` (Neutrals), `Blks` (Blacks). Snippet uses stringID aliases (`reds`/`yellows`/...) — same typeID.',
     'Per-entry value keys are `Cyn `, `Mgnt`, `Ylw ` (note charID `Ylw ` not `Yllw`), `Blck`. All MUST be `putUnitDouble(#Prc)`. Range -100..+100%.',
@@ -54,7 +53,7 @@ export const selectiveColorSpec: AmEventSpec = {
   ],
   versionNotes: [
     'The 2026-05-31 fix corrected the descriptor shape from a hand-rolled wrong form to the canonical ClrC/Clrs/{C,M,Y,K-percent} form. Before that, the snippet emitted `Clrs` as a stringID on a different parent class — silently no-opped.',
-    'Mthd correctionMethod enum likely belongs on each ClrC entry per Adobe forum lore, but ground-truth capture never showed it. Defer until a verifying capture lands.',
+    "Mthd was keyed by sTID('Mthd') until a live check showed Photoshop reads only the char id; Absolute now holds.",
   ],
   events: [
     {
@@ -148,8 +147,8 @@ export const selectiveColorSpec: AmEventSpec = {
                   enumValues: [{ typeID: stringID('presetKindCustom') }],
                 },
                 {
-                  name: 'Correction Method (relative vs absolute) — placement UNVERIFIED',
-                  typeID: stringID('Mthd'),
+                  name: 'Correction Method (relative vs absolute)',
+                  typeID: charID('Mthd'),
                   kind: 'enum',
                   required: false,
                   enumType: stringID('correctionMethod'),
@@ -161,7 +160,7 @@ export const selectiveColorSpec: AmEventSpec = {
                     { typeID: stringID('absolute'), context: 'Stronger, less natural correction.' },
                   ],
                   description:
-                    'Placement (top-level vs per-entry) is UNVERIFIED. Ground truth omits Mthd entirely; snippet emits it at the top level. Defer fix until a verifying capture exists.',
+                    'Top level of the SlcC typeDesc, keyed by the char id. Absent means Relative.',
                 },
                 {
                   name: 'Color corrections list',
