@@ -22,6 +22,8 @@ import {
   DESKTOP_OFFER_ENABLED,
 } from '@editmamei/desktop/offer.ts';
 import { desktopLauncherPath } from '@editmamei/desktop/state.ts';
+import { moduleSlotDir } from '@editmamei/delivery/store.ts';
+import { KERNEL_ABI } from '@editmamei/kernel/host-api.ts';
 
 const onlyDesktopClient = { skipCursor: true, skipClaudeCode: true, skipCodex: true };
 
@@ -371,9 +373,9 @@ describe('status --json', () => {
       join(claudeDir, 'Claude Extensions Settings', `${MCPB_EXTENSION_ID}.json`),
       JSON.stringify({ isEnabled: true, userConfig: { license_key: 'secret' } })
     );
-    mkdirSync(join(home, 'modules', 'pro'), { recursive: true });
+    mkdirSync(moduleSlotDir('pro', { dir: home }), { recursive: true });
     writeFileSync(
-      join(home, 'modules', 'pro', 'installed.json'),
+      join(moduleSlotDir('pro', { dir: home }), 'installed.json'),
       JSON.stringify({ sku: 'pro', version: '0.17.0', content_key: 'TOPSECRET', installed_at: 't' })
     );
     writeFileSync(
@@ -418,6 +420,33 @@ describe('status --json', () => {
     expect(text).not.toContain('TOPSECRET');
     expect(text).not.toContain('SECRET-KEY');
     expect(text).not.toContain('secret');
+  });
+
+  it("lists an earlier host's module only when it is of this host's ABI", async () => {
+    const legacy = join(home, 'modules', 'pro');
+    mkdirSync(legacy, { recursive: true });
+    const report = () =>
+      buildStatusReport({
+        claudeDesktopConfigPath: cfg,
+        claudeDataDir: join(home, 'no-claude'),
+        dir: home,
+        skipCursor: true,
+        skipClaudeCode: true,
+        skipCodex: true,
+        skipEditors: true,
+      });
+    const write = (path: string, body: object) => writeFileSync(path, JSON.stringify(body));
+    write(join(legacy, 'installed.json'), { sku: 'pro', version: '1.9.0', abi: KERNEL_ABI - 1 });
+    expect((await report()).modules).toEqual([]);
+    write(join(legacy, 'installed.json'), { sku: 'pro', version: '2.0.0', abi: KERNEL_ABI });
+    expect((await report()).modules).toEqual([{ sku: 'pro', version: '2.0.0' }]);
+    // This host's own slot wins over the earlier install.
+    mkdirSync(moduleSlotDir('pro', { dir: home }), { recursive: true });
+    write(join(moduleSlotDir('pro', { dir: home }), 'installed.json'), {
+      sku: 'pro',
+      version: '2.0.2',
+    });
+    expect((await report()).modules).toEqual([{ sku: 'pro', version: '2.0.2' }]);
   });
 
   it('runStatus({ json }) prints parseable JSON; a missing extension reads as absent', async () => {

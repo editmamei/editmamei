@@ -13,7 +13,8 @@ import { EDITION } from '../edition.js';
 import { resolveInstallChannel } from '../install-channel.js';
 import { loadSettings, settingsDir } from '../core/settings.js';
 import { readLicense } from '../license/store.js';
-import { modulesRoot } from '../delivery/store.js';
+import { installedPath, legacyModuleDir } from '../delivery/store.js';
+import { KERNEL_ABI } from '../kernel/host-api.js';
 import { evaluateEntitlement } from '../license/entitlement.js';
 import { detectGimp } from '../backends/gimp/detect.js';
 import { WindowsDetector } from '../platform/windows-detector.js';
@@ -158,15 +159,21 @@ export function readExtensionState(dataDir: string): ExtensionReport {
   return { id: MCPB_EXTENSION_ID, present, enabled, settingsPath: present ? settingsPath : null };
 }
 
+/**
+ * The modules this host runs: its own ABI slot, else an earlier host's install of the same ABI
+ * (which the next boot adopts). An install of another ABI belongs to another host and is not listed.
+ */
 function readModules(dir: string): StatusReport['modules'] {
-  const base = modulesRoot({ dir });
   const out: StatusReport['modules'] = [];
   for (const sku of ['pro']) {
-    const file = join(base, sku, 'installed.json');
+    const slot = installedPath(sku, { dir });
+    const legacy = join(legacyModuleDir(sku, { dir }), 'installed.json');
+    const file = existsSync(slot) ? slot : legacy;
     if (!existsSync(file)) continue;
     try {
       const m = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
       if (typeof m.version !== 'string') continue;
+      if (file === legacy && m.abi !== KERNEL_ABI) continue;
       out.push({
         sku: typeof m.sku === 'string' ? m.sku : sku,
         version: m.version,

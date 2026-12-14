@@ -1,5 +1,7 @@
 /**
- * Installed-module store under `~/.editmamei/modules/<sku>/`. A downloaded module
+ * Installed-module store under `~/.editmamei/modules/<sku>.abi<N>/`, one slot per host
+ * ABI (`moduleSlotDir`; earlier hosts used `<sku>/`, adopted once by `readInstalledModule`).
+ * Below, `<sku>/` means this host's slot. A downloaded module
  * is delivered as an encrypted bundle (zip-of-files: pro-handlers.mjs + per-
  * platform go-core binaries + manifest.json — see bundle.ts). On install the
  * bundle is decrypted + unpacked into `<sku>/<version>/`, and an `installed.json`
@@ -34,6 +36,7 @@ import {
   lstatSync,
 } from 'node:fs';
 import { settingsDir } from '../core/settings.js';
+import { KERNEL_ABI } from '../kernel/host-api.js';
 import type { LicenseStoreOptions } from '../license/store.js';
 import { installBundle } from './bundle.js';
 import { sha256Hex } from './crypto.js';
@@ -121,17 +124,33 @@ export function modulesRoot(opts: LicenseStoreOptions = {}): string {
   return join(settingsDir(opts), 'modules');
 }
 
-export function installedPath(sku: string, opts: LicenseStoreOptions = {}): string {
-  return join(modulesRoot(opts), sku, INSTALLED_FILENAME);
+/**
+ * This host's slot for a SKU: `<sku>.abi<KERNEL_ABI>/`, one per host ABI. Hosts of different
+ * ABIs on one machine (two installs sharing `~/.editmamei`) each keep their own module, so
+ * one host's install or prune never replaces the module the other one runs. Earlier hosts
+ * used `<sku>/` itself and prune every directory under it, which is why the slot is a sibling
+ * and never a child of `<sku>/`. `.` is not a SKU character, so no SKU can collide with a slot.
+ */
+export function moduleSlotDir(sku: string, opts: LicenseStoreOptions = {}): string {
+  return join(modulesRoot(opts), `${sku}.abi${KERNEL_ABI}`);
 }
 
-/** The unpacked-bundle directory for a SKU + version (`<sku>/<version>/`). */
+/** The directory earlier hosts install into (`<sku>/`): read once to adopt a matching install. */
+export function legacyModuleDir(sku: string, opts: LicenseStoreOptions = {}): string {
+  return join(modulesRoot(opts), sku);
+}
+
+export function installedPath(sku: string, opts: LicenseStoreOptions = {}): string {
+  return join(moduleSlotDir(sku, opts), INSTALLED_FILENAME);
+}
+
+/** The unpacked-bundle directory for a SKU + version (`<slot>/<version>/`). */
 export function installedModuleDir(
   sku: string,
   version: string,
   opts: LicenseStoreOptions = {}
 ): string {
-  return join(modulesRoot(opts), sku, version);
+  return join(moduleSlotDir(sku, opts), version);
 }
 
 /** Absolute path of an installed version's handler bundle entry. */
@@ -187,11 +206,93 @@ function isInstalledModuleBase(v: unknown): v is Record<string, unknown> {
  */
 export const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 
-/** Read the installed-module pointer for a SKU, or null when absent / malformed / incomplete. */
+/** Slot pointers whose adoption this process already tried (see `adoptLegacyModule`). */
+const adoptionTried = new Set<string>();
+
+/** The delivery client's artifact cap, applied to an adopted artifact before it is read. */
+const MAX_ADOPTED_ARTIFACT_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Copy an earlier host's install of THIS ABI from `<sku>/` into this host's empty slot, once,
+ * so an update keeps Pro working offline without a download. The legacy tree is left as it is:
+ * the earlier host may still be installed and running from it. Only a pointer whose shape,
+ * SKU, version and ABI match and whose retained artifact still hashes to the recorded sha256
+ * is adopted; the copy goes through `installModule` (GCM-authenticated decrypt, staged and
+ * renamed into place). Adoption grants no trust: `loadVerifiedModule` re-verifies the
+ * artifact's signature on every load, exactly as for a downloaded install. Never throws.
+ * Tried at most once per process and slot (`adoptionTried`): a failed adoption is not retried
+ * on every read, and a later boot tries again.
+ */
+function adoptLegacyModule(sku: string, opts: LicenseStoreOptions): void {
+  const slotPointer = installedPath(sku, opts);
+  if (existsSync(slotPointer) || adoptionTried.has(slotPointer)) return;
+  const legacyDir = legacyModuleDir(sku, opts);
+  const legacyPointer = join(legacyDir, INSTALLED_FILENAME);
+  if (!existsSync(legacyPointer)) return;
+  adoptionTried.add(slotPointer);
+  try {
+    const parsed = JSON.parse(readFileSync(legacyPointer, 'utf8')) as unknown;
+    if (
+      !isInstalledModuleBase(parsed) ||
+      parsed.sku !== sku ||
+      parsed.abi !== KERNEL_ABI ||
+      !VERSION_RE.test(parsed.version as string)
+    ) {
+      return;
+    }
+    const version = parsed.version as string;
+    const artifact = join(legacyDir, version, MODULE_ARTIFACT);
+    const st = lstatSync(artifact);
+    if (!st.isFile() || st.size > MAX_ADOPTED_ARTIFACT_BYTES) {
+      logger.warn(`earlier install of '${sku}' v${version} has no usable artifact — not adopted`);
+      return;
+    }
+    const blob = readFileSync(artifact);
+    if (sha256Hex(blob) !== parsed.sha256) {
+      logger.warn(
+        `earlier install of '${sku}' v${version} does not match its record — not adopted`
+      );
+      return;
+    }
+    const v2 = isModuleFileDigestArray(parsed.files) && typeof parsed.sig_v2 === 'string';
+    // Another process may have filled the slot meanwhile: its install wins over this copy.
+    if (existsSync(slotPointer)) return;
+    installModule(
+      {
+        sku,
+        version,
+        abi: KERNEL_ABI,
+        sha256: parsed.sha256 as string,
+        alg: parsed.alg as string,
+        content_key: parsed.content_key as string,
+        sig: parsed.sig as string,
+        ...(v2
+          ? { files: parsed.files as ModuleFileDigest[], sig_v2: parsed.sig_v2 as string }
+          : {}),
+      },
+      blob,
+      // Never a forced install: the caller's `force` is about a download, not this copy.
+      opts.dir === undefined ? {} : { dir: opts.dir }
+    );
+    logger.info(
+      `Adopted the earlier install of '${sku}' v${version} into this host's module slot.`
+    );
+  } catch (err) {
+    logger.warn(
+      `could not adopt the earlier install of '${sku}': ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+}
+
+/**
+ * Read the installed-module pointer for a SKU, or null when absent / malformed / incomplete.
+ * With this host's slot empty, an earlier host's install of the same ABI is adopted first.
+ */
 export function readInstalledModule(
   sku: string,
   opts: LicenseStoreOptions = {}
 ): InstalledModule | null {
+  adoptLegacyModule(sku, opts);
   const path = installedPath(sku, opts);
   if (!existsSync(path)) return null;
   try {
@@ -406,7 +507,7 @@ export function pruneOldModuleVersions(
   keepVersion: string,
   opts: LicenseStoreOptions & { now?: () => number } = {}
 ): void {
-  const skuDir = join(modulesRoot(opts), sku);
+  const skuDir = moduleSlotDir(sku, opts);
   if (!existsSync(skuDir)) return;
   let entries: string[];
   try {
