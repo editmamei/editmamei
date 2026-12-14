@@ -131,6 +131,72 @@ describe('the Photoshop history tracker', () => {
   });
 });
 
+describe('a history span around a whole call', () => {
+  afterEach(() => resetPhotoshopHistory());
+  const doc = { editor: 'photoshop' as const, id: '5' };
+
+  /** A Photoshop whose history the calls move: `work` adds states as an interceptor's own calls would. */
+  function photoshop() {
+    const history = { names: ['Open'], index: 0 };
+    const add = (name: string) => {
+      history.names = [...history.names.slice(0, history.index + 1), name];
+      history.index = history.names.length - 1;
+    };
+    const undone: number[] = [];
+    const read = () => ({ names: [...history.names], index: history.index });
+    const engine = new VerbEngine({
+      adapters: [photoshopAdapter],
+      invoke: async (tool, a) => {
+        if (tool === 'ps_add_adjustment_layer') add('New Exposure Layer');
+        if (tool === 'ps_undo') {
+          undone.push(Number(a.steps));
+          history.index -= Number(a.steps);
+        }
+        return { content: [{ type: 'text', text: 'ok' }] };
+      },
+      has: () => true,
+      executeScript: async (body) =>
+        body.includes('__fid') ? { history: read() } : body.includes('historyStates') ? read() : {},
+    });
+    const verb = (n: string) => CORE_VERBS.find((v) => v.name === n)!;
+    return { engine, add, undone, verb };
+  }
+
+  it('counts the work around the call into it, so one undo takes back all of it', async () => {
+    const { engine, add, undone, verb } = photoshop();
+    const end = await engine.openSpan('ps:5');
+    expect(end).toBeDefined();
+    add('Delete Layer'); // before the call
+    await engine.call(verb('add_adjustment'), { document: 'ps:5', type: 'exposure', exposure: 1 });
+    add('New Hue/Saturation Layer'); // after it
+    add('Name Change');
+    await end!();
+    expect(trackedHistory(doc)?.undo).toEqual([4]);
+    const r = await engine.call(verb('history'), { document: 'ps:5', op: 'undo' });
+    expect(r.isError).toBeFalsy();
+    expect(undone).toEqual([4]);
+  });
+
+  it('without a span, work around the call is outside it, and undo refuses', async () => {
+    const { engine, add, undone, verb } = photoshop();
+    await engine.call(verb('add_adjustment'), { document: 'ps:5', type: 'exposure', exposure: 1 });
+    add('New Hue/Saturation Layer');
+    const r = await engine.call(verb('history'), { document: 'ps:5', op: 'undo' });
+    expect(r.isError).toBe(true);
+    expect(undone).toEqual([]);
+  });
+
+  it('opens one span at a time on a document, and none where no history is kept', async () => {
+    const { engine } = photoshop();
+    const end = await engine.openSpan('ps:5');
+    expect(await engine.openSpan('ps:5')).toBeUndefined();
+    await end!();
+    await end!(); // ending twice is harmless
+    expect(await engine.openSpan('ps:5')).toBeDefined();
+    expect(await engine.openSpan('gimp:3')).toBeUndefined();
+  });
+});
+
 describe('gradientArgs', () => {
   const size = { width: 1000, height: 500 };
 

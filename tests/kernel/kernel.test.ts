@@ -609,6 +609,43 @@ describe('Kernel verbTarget', () => {
     expect(await host?.verbTarget?.('crop', {})).toEqual({ editor: 'gimp', document: 'gimp:3' });
     expect(load()?.verbTarget).toBeUndefined();
   });
+
+  it('hands modules the history span when the host offers one, and leaves it off otherwise', async () => {
+    const load = (verbHistorySpan?: HostApi['verbHistorySpan']): HostApi | undefined => {
+      const kernel = new Kernel({
+        registry: new ToolRegistry(),
+        connection: makeConnection().asConnection(),
+        snippet: makeSnippetClient(),
+        detection: makeFakeDetection(),
+        verbHistorySpan,
+        sessionId: 'test-session',
+        logger: new Logger('test-kernel'),
+      });
+      let seen: HostApi | undefined;
+      kernel.loadBuiltins([
+        {
+          manifest: { id: 'm', name: 'M', abi: KERNEL_ABI },
+          register(host) {
+            seen = host;
+          },
+        },
+      ]);
+      return seen;
+    };
+    let ended = 0;
+    const host = load(async (document) =>
+      document === 'ps:5'
+        ? async () => {
+            ended++;
+          }
+        : undefined
+    );
+    const end = await host?.verbHistorySpan?.('ps:5');
+    await end?.();
+    expect(ended).toBe(1);
+    expect(await host?.verbHistorySpan?.('ps:6')).toBeUndefined();
+    expect(load()?.verbHistorySpan).toBeUndefined();
+  });
 });
 
 describe('Kernel acceptTool', () => {

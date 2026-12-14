@@ -269,6 +269,16 @@ export interface HostApi {
   ): Promise<{ editor: string; document?: string } | undefined>;
 
   /**
+   * Count a document's history for undo around a whole intercepted call: from now until the
+   * returned end() is called, everything done on the document (an interceptor's own work before
+   * and after the verb call, and the call itself) is one verb call that `history op=undo` takes
+   * back whole. Focuses the document. Undefined when its editor keeps no such record, the document
+   * isn't open, or a span is already open on it. Call end() once, also when the call fails.
+   * Additive-optional like `hasTool?` (does not raise `KERNEL_ABI`).
+   */
+  verbHistorySpan?(document: string): Promise<(() => Promise<void>) | undefined>;
+
+  /**
    * Absolute path of the render helper (the `editmamei-render-*` program that draws graphics,
    * video frames and sound), or undefined when none is installed. Additive-optional like `hasTool?`
    * (does not raise `KERNEL_ABI`): a module checks for the method before calling it.

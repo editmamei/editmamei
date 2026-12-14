@@ -75,6 +75,8 @@ export interface KernelDeps {
   renderHelperReady?: () => Promise<string | undefined>;
   /** HostApi.verbTarget: where a verb call would go (the verbs module answers). */
   verbTarget?: HostApi['verbTarget'];
+  /** HostApi.verbHistorySpan: count a document's history around a whole call (the verbs module). */
+  verbHistorySpan?: HostApi['verbHistorySpan'];
   sessionId: string;
   logger: Logger;
 }
@@ -91,6 +93,7 @@ export class Kernel {
   private readonly renderHelper?: () => string | undefined;
   private readonly renderHelperReady?: () => Promise<string | undefined>;
   private readonly verbTarget?: HostApi['verbTarget'];
+  private readonly verbHistorySpan?: HostApi['verbHistorySpan'];
   private readonly sessionId: string;
   private readonly logger: Logger;
 
@@ -130,6 +133,7 @@ export class Kernel {
     this.renderHelper = deps.renderHelper;
     this.renderHelperReady = deps.renderHelperReady;
     this.verbTarget = deps.verbTarget;
+    this.verbHistorySpan = deps.verbHistorySpan;
     this.sessionId = deps.sessionId;
     this.logger = deps.logger;
   }
@@ -184,6 +188,7 @@ export class Kernel {
       ...(this.renderHelper ? { renderHelper: this.renderHelper } : {}),
       ...(this.renderHelperReady ? { renderHelperReady: this.renderHelperReady } : {}),
       ...(this.verbTarget ? { verbTarget: this.verbTarget } : {}),
+      ...(this.verbHistorySpan ? { verbHistorySpan: this.verbHistorySpan } : {}),
       connection: this.connection,
       executeScript: (innerBody, timeoutMs) => runScript(this.connection, innerBody, timeoutMs),
       snippet: this.snippetFor(manifest),
