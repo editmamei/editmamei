@@ -35,6 +35,10 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/desktop.yml'
+  # Weekly, every check in full: a new stable Rust (its lints run with -D warnings) or a new runner image shows up here,
+  # not in the next unrelated pull request that happens to touch the render helper.
+  schedule:
+    - cron: '23 5 * * 1'
   workflow_dispatch:
     inputs:
       only:
@@ -61,8 +65,8 @@ defaults:
 
 jobs:
   # Which platform-bound jobs this change can affect. The render helper is its own package with no dependency on the
-  # engine, and the macOS panel leg tests the app's own webview code, so a change outside desktop/ runs neither (the
-  # Windows and Linux panel legs still run, since the app's pages import engine code). The file list comes from the API;
+  # engine, so only a change to it (or to this workflow) runs it. The macOS panel leg runs for a change to the app or to
+  # the two engine files its pages import; the Windows and Linux legs run for every change. The file list comes from the API;
   # if this job fails or the list looks incomplete, every job runs, so an unsure answer never skips a check.
   changes:
     name: changes
@@ -108,7 +112,8 @@ jobs:
             echo "render_helper=false" >> "$GITHUB_OUTPUT"
           fi
           mac='{"name":"macos-arm64","os":"macos-15"},'
-          if [ "$full" = false ] && ! grep -qE "^desktop/|$workflow" paths.txt; then mac=''; fi
+          pages='^src/core/tool-groups\.ts$|^src/verbs/verb-names\.ts$'
+          if [ "$full" = false ] && ! grep -qE "^desktop/|$pages|$workflow" paths.txt; then mac=''; fi
           echo "panel=[{\"name\":\"windows\",\"os\":\"windows-latest\"},${mac}{\"name\":\"linux-x64\",\"os\":\"ubuntu-22.04\"}]" >> "$GITHUB_OUTPUT"
 
   checks:
@@ -207,7 +212,7 @@ jobs:
   panel-isolation:
     name: panel isolation (${{ matrix.name }})
     needs: changes
-    if: ${{ !cancelled() && inputs.only != 'render-helper' }}
+    if: ${{ !cancelled() && inputs.only != 'render-helper' && inputs.only != 'nix' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:

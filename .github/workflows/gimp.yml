@@ -7,7 +7,7 @@
 # default `npm test` in ci.yml excludes tests/gimp-live, so this is the only place it runs.
 #
 # Three jobs: `gimp-windows` (the supported platform, required-check-eligible once green),
-# `gimp-macos` (advisory — a GitHub-hosted macOS runner is a FRESH machine every run, with none of
+# `gimp-macos` (advisory, nightly and by hand only, not on pull requests — a GitHub-hosted macOS runner is a FRESH machine every run, with none of
 # GIMP's own caches, so it exercises a genuinely cold first launch every time: the exact case
 # CALL_READY_WAIT_MS / gimp_starting / the 180s READY_TIMEOUT_MS exist for), and `gimp-linux`
 # (advisory, GIMP via Flatpak).

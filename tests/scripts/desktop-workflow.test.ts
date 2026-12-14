@@ -32,9 +32,12 @@ interface Case {
   /** The PR head the API reports (defaults to the event's head). */
   apiHead?: string;
   before?: string;
+  /** Every gh call fails, as when the API is down. */
+  ghFails?: boolean;
 }
 
-function run(c: Case): Record<string, string> {
+/** Runs the step as GitHub does (bash -eo pipefail) and returns its exit status and outputs. */
+function runStep(c: Case): { status: number | null; outputs: Record<string, string> } {
   const dir = mkdtempSync(join(tmpdir(), 'desktop-changes-'));
   try {
     const files = c.files ?? [];
@@ -46,7 +49,9 @@ function run(c: Case): Record<string, string> {
     writeFileSync(join(dir, 'names.txt'), lines(files.map(([f]) => f)));
     const count = c.count ?? files.length;
     // A stand-in for the gh CLI, answering only the calls the step makes: `gh api <endpoint> [--paginate] -q <query>`.
-    const gh = `gh() {
+    const gh = c.ghFails
+      ? 'gh() { return 1; }\n'
+      : `gh() {
   local ep="$2" q="\${@: -1}"
   case "$ep" in
     */pulls/*/files) if [[ $q == *previous_filename* ]]; then cat with-previous.txt; else cat names.txt; fi ;;
@@ -58,7 +63,7 @@ function run(c: Case): Record<string, string> {
     writeFileSync(join(dir, 'step.sh'), gh + changesScript());
     const out = join(dir, 'output.txt');
     writeFileSync(out, '');
-    const r = spawnSync('bash', ['step.sh'], {
+    const r = spawnSync('bash', ['-eo', 'pipefail', 'step.sh'], {
       cwd: dir,
       encoding: 'utf8',
       env: {
@@ -72,16 +77,22 @@ function run(c: Case): Record<string, string> {
         AFTER: '2222222222222222222222222222222222222222',
       },
     });
-    expect(r.status, r.stderr).toBe(0);
-    return Object.fromEntries(
+    const outputs = Object.fromEntries(
       readFileSync(out, 'utf8')
         .split('\n')
         .filter(Boolean)
         .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])
     );
+    return { status: r.status, outputs };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+function run(c: Case): Record<string, string> {
+  const { status, outputs } = runStep(c);
+  expect(status).toBe(0);
+  return outputs;
 }
 
 describe('desktop workflow: which platform-bound jobs a change runs', () => {
@@ -147,6 +158,28 @@ describe('desktop workflow: which platform-bound jobs a change runs', () => {
     expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
   });
 
+  it('a change to an engine file the app pages import runs the macOS panel leg', () => {
+    for (const f of ['src/core/tool-groups.ts', 'src/verbs/verb-names.ts']) {
+      expect(run({ event: 'pull_request', files: [[f]] }), f).toEqual({
+        render_helper: 'false',
+        panel: ALL_THREE,
+      });
+    }
+  });
+
+  it('a push that moves a file out of the render helper counts by its old path', () => {
+    const o = run({ event: 'push', files: [['src/moved.rs', 'desktop/render-helper/src/old.rs']] });
+    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+  });
+
+  it('a failing API call fails the step and writes no answer, so the jobs fall back to running everything', () => {
+    for (const event of ['pull_request', 'push'] as const) {
+      const { status, outputs } = runStep({ event, files: [['src/a.ts']], ghFails: true });
+      expect(status, event).not.toBe(0);
+      expect(outputs, event).toEqual({});
+    }
+  });
+
   it('a run by hand runs everything', () => {
     const o = run({ event: 'workflow_dispatch' });
     expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
@@ -154,6 +187,13 @@ describe('desktop workflow: which platform-bound jobs a change runs', () => {
 });
 
 describe('desktop workflow: the jobs follow the changes job, and run in full without its answer', () => {
+  it('a weekly run checks everything in full, and an only-nix run starts no panel job', () => {
+    expect(workflow).toMatch(/\n {2}schedule:\n {4}- cron: '23 5 \* \* 1'\n/);
+    expect(workflow).toContain(
+      "if: ${{ !cancelled() && inputs.only != 'render-helper' && inputs.only != 'nix' }}"
+    );
+  });
+
   it('the changes job always runs', () => {
     const job = workflow.slice(
       workflow.indexOf('\n  changes:\n'),
