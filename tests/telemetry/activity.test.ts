@@ -17,6 +17,7 @@ import {
   archToken,
   osMajor,
   verbCallFacts,
+  failedCallClass,
 } from '@editmamei/telemetry/activity.ts';
 import { TOOL_TIERS } from '@editmamei/core/tool-tiers.ts';
 
@@ -663,5 +664,36 @@ describe('verbCallFacts', () => {
       verbCallFacts('ps_add_adjustment_layer', { structuredContent: { editor: 'gimp' } })
     ).toEqual({});
     expect(verbCallFacts('add_adjustment', undefined)).toEqual({});
+  });
+});
+
+describe('failedCallClass', () => {
+  const wrapped = (textClass: string | null) =>
+    failedCallClass(
+      verbCallFacts('layer', { structuredContent: { code: 'edit_failed', tool: 'ps_set_layer' } }),
+      textClass
+    );
+
+  it("reads a wrapped tool's cause from its message", () => {
+    expect(wrapped('layer_not_found')).toBe('layer_not_found');
+    expect(wrapped('timeout')).toBe('timeout');
+  });
+
+  it('keeps edit_failed over wording that only says an argument was wrong', () => {
+    expect(wrapped('invalid_argument')).toBe('edit_failed');
+    expect(wrapped('schema_validation')).toBe('edit_failed');
+  });
+
+  it('keeps edit_failed when the message names no cause', () => {
+    expect(wrapped('other')).toBe('edit_failed');
+    expect(wrapped('ps_op_failed')).toBe('edit_failed');
+    expect(wrapped(null)).toBe('edit_failed');
+  });
+
+  it("keeps the verb's own code over its wording", () => {
+    const own = verbCallFacts('select', { structuredContent: { code: 'edit_failed' } });
+    expect(failedCallClass(own, 'invalid_argument')).toBe('edit_failed');
+    const refused = verbCallFacts('layer', { structuredContent: { code: 'bad_input' } });
+    expect(failedCallClass(refused, 'other')).toBe('bad_input');
   });
 });

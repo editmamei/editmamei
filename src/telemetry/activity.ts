@@ -236,6 +236,37 @@ const VERB_ERROR_CLASSES: ReadonlySet<string> = new Set([
 
 const VERB_NAMES: ReadonlySet<string> = new Set(wrapperVerbs());
 
+export interface VerbCallFacts {
+  editor?: TelemetryEditor;
+  error_class?: string;
+  /** The refusal carries the name of an older tool it wrapped. Never sent. */
+  wrapped_tool?: boolean;
+}
+
+/**
+ * Text classes that don't replace `edit_failed`: two name no cause, and the input ones would
+ * count the verb's own bad call to a wrapped tool as the person's refused request.
+ */
+const KEPT_AS_EDIT_FAILED: ReadonlySet<string> = new Set([
+  'other',
+  'ps_op_failed',
+  'invalid_argument',
+  'schema_validation',
+  'unknown_discriminator',
+]);
+
+/**
+ * The class a failed verb call is counted under. The verb's own code wins, except `edit_failed`
+ * on a wrapped tool's failure (`must`), which only says a step failed: there the class read from
+ * the tool's message is used when it names a cause.
+ */
+export function failedCallClass(verb: VerbCallFacts, textClass: string | null): string | null {
+  if (verb.error_class === 'edit_failed' && verb.wrapped_tool) {
+    return textClass && !KEPT_AS_EDIT_FAILED.has(textClass) ? textClass : verb.error_class;
+  }
+  return verb.error_class ?? textClass;
+}
+
 /**
  * What a verb call's own result says for telemetry: the editor it was routed to, and on a
  * refusal its fixed code. Read from structuredContent and kept only when it is one of the fixed
@@ -244,13 +275,18 @@ const VERB_NAMES: ReadonlySet<string> = new Set(wrapperVerbs());
 export function verbCallFacts(
   tool: string,
   result: { structuredContent?: unknown } | undefined
-): { editor?: TelemetryEditor; error_class?: string } {
+): VerbCallFacts {
   if (!VERB_NAMES.has(tool)) return {};
-  const sc = result?.structuredContent as { editor?: unknown; code?: unknown } | undefined;
+  const sc = result?.structuredContent as
+    { editor?: unknown; code?: unknown; tool?: unknown } | undefined;
   const editor = (TELEMETRY_EDITORS as readonly unknown[]).includes(sc?.editor)
     ? (sc!.editor as TelemetryEditor)
     : undefined;
   const code =
     typeof sc?.code === 'string' && VERB_ERROR_CLASSES.has(sc.code) ? sc.code : undefined;
-  return { ...(editor ? { editor } : {}), ...(code ? { error_class: code } : {}) };
+  return {
+    ...(editor ? { editor } : {}),
+    ...(code ? { error_class: code } : {}),
+    ...(typeof sc?.tool === 'string' ? { wrapped_tool: true } : {}),
+  };
 }

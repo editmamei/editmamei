@@ -1737,3 +1737,17 @@ describe('SessionLog', () => {
     expect(calls[1].retry_signal).toBe(false);
   });
 });
+
+describe('classifyError on refusals the verbs word themselves', () => {
+  it.each([
+    ['A path named "B" exists already. Pick another name, or delete it first.', 'bad_input'],
+    ['Error: No group named "Buttons".', 'bad_input'],
+    ['The layer has no stroke to remove.', 'bad_input'],
+    ['There is no folder at C:/x/missing.', 'file_not_found'],
+    ['C:/x/a.png is a file, not a folder.', 'invalid_argument'],
+    ['Error: No installed font matches "Nope". inspect what=fonts lists them.', 'font_not_found'],
+    ['Nothing is selected: selected_only needs a selection.', 'no_selection'],
+  ])('%s', (message, expected) => {
+    expect(classifyError(message)).toBe(expected);
+  });
+});

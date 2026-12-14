@@ -309,6 +309,25 @@ export const ERROR_CLASS_TABLE: Array<{ errorClass: string; pattern: RegExp }> =
   //    invalid_argument. The phrase is fixed text from the delete-layer
   //    snippet, so matching it here is exact, not a heuristic. ─────────────
   { errorClass: 'wrong_layer_kind', pattern: /is a group, not an art layer/i },
+  // ── Refusals a verb or folder tool words itself ─────────────────────────
+  // Thrown as plain text (inside a Photoshop script, or by list_folder), so there
+  // is no code to read. Each quotes a user-chosen name or path: hoisted like the
+  // not-found tier below.
+  {
+    errorClass: 'bad_input',
+    pattern:
+      /A path named "[^"]*" exists already|No group named "|There's no group named "|The layer has no [\w ]+ to (?:remove|change)|The layer is empty: nothing to |font is empty: name an installed font|is more than Photoshop allows here|Each region must lie inside the image|is (?:not a \.cube or \.3dl|a \.look) /,
+  },
+  {
+    errorClass: 'font_not_found',
+    pattern: /No installed font matches "|No style of [\s\S]* matches "/,
+  },
+  { errorClass: 'file_not_found', pattern: /There is no folder at / },
+  {
+    errorClass: 'invalid_argument',
+    pattern: /is a file, not a folder\.|is a link, which is not followed/,
+  },
+  { errorClass: 'no_selection', pattern: /Nothing is selected(?::| to make a mask from)/ },
   // ── Target not found (first — these messages end in user-chosen names) ───
   {
     errorClass: 'layer_not_found',
