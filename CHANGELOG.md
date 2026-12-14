@@ -22,6 +22,10 @@ earlier versions are preserved in the archived wiki repository's
   step's real cause instead of the note naming the editor that handled it.
 - **A missing group creates nothing.** `shape`, `fill`, `layer op=copy_selection` and `layer op=group` check the named
   group before making anything, so retrying after the error no longer leaves an extra layer behind.
+- **One document id in every result.** A result names its document once, in `document`, instead of also returning the
+  editor's bare id beside it, and closing a document reports `closed: true` in every editor.
+- **`status` keeps each editor's session state.** An editor's entry carries its `session_state` (cold, warm or
+  restarted) when the editor reports one.
 - **A hidden layer stays hidden.** A tool that names a hidden layer shows it for the edit and hides it again after.
   Closes [#290](https://github.com/editmamei/editmamei/issues/290).
 - **Brush strokes leave your brush as they found it.** After a stroke, the brush tool's own size, hardness, opacity and
