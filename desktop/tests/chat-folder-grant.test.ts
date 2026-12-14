@@ -357,6 +357,17 @@ describe('folder helpers', () => {
     expect(readPaths('add_effect', { type: 'color_lookup', lut: '/x/film.3dl' })).toEqual(['/x/film.3dl']);
     expect(readPaths('add_effect', { type: 'displace', file_path: '/x/map.psd' })).toEqual(['/x/map.psd']);
     expect(readPaths('add_adjustment', { type: 'curves', preset: 's_curve_light' })).toEqual([]);
+    // A batch reads its photos, the folder they are in and its action file; the folder it writes into is not a read.
+    expect(
+      readPaths('batch', {
+        op: 'run',
+        input_files: ['/x/a.jpg', '/x/b.jpg'],
+        atn_path: '/x/look.atn',
+        output_folder: '/y',
+      })
+    ).toEqual(['/x/a.jpg', '/x/b.jpg', '/x/look.atn']);
+    expect(readPaths('batch', { op: 'preview', source_folder: '/x/shoot' })).toEqual(['/x/shoot']);
+    expect(writePaths('batch', { op: 'run', source_folder: '/x', output_folder: '/y' })).toEqual(['/y']);
   });
 
   it('parentFolder and folderToGrant', () => {
