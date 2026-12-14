@@ -371,8 +371,8 @@ export const READ_ARGS: Record<string, readonly string[]> = {
   replace_sky: ['sky_file'],
   add_adjustment: ['cl_lut_name'],
   add_effect: ['map_path'],
-  // The photos a batch reads (a list, or every photo in a folder) and the action file it loads; it writes into output_folder.
-  batch: ['input_files', 'source_folder', 'atn_path'],
+  // The photos a batch reads (a list, or every photo in a folder); it writes into output_folder, and its action file to atn_path.
+  batch: ['input_files', 'source_folder'],
 };
 
 /**
@@ -461,6 +461,7 @@ export const WRITE_ARGS: Record<string, readonly string[]> = {
   gimp_save_xcf: ['file_path'],
   gimp_export: ['file_path'],
   export_photo: ['file_path'],
+  batch: ['atn_path'],
 };
 
 /**

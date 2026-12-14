@@ -357,7 +357,7 @@ describe('folder helpers', () => {
     expect(readPaths('add_effect', { type: 'color_lookup', lut: '/x/film.3dl' })).toEqual(['/x/film.3dl']);
     expect(readPaths('add_effect', { type: 'displace', file_path: '/x/map.psd' })).toEqual(['/x/map.psd']);
     expect(readPaths('add_adjustment', { type: 'curves', preset: 's_curve_light' })).toEqual([]);
-    // A batch reads its photos, the folder they are in and its action file; the folder it writes into is not a read.
+    // A batch reads its photos and the folder they are in; it writes into output_folder, and its action file to atn_path.
     expect(
       readPaths('batch', {
         op: 'run',
@@ -365,9 +365,10 @@ describe('folder helpers', () => {
         atn_path: '/x/look.atn',
         output_folder: '/y',
       })
-    ).toEqual(['/x/a.jpg', '/x/b.jpg', '/x/look.atn']);
+    ).toEqual(['/x/a.jpg', '/x/b.jpg']);
     expect(readPaths('batch', { op: 'preview', source_folder: '/x/shoot' })).toEqual(['/x/shoot']);
     expect(writePaths('batch', { op: 'run', source_folder: '/x', output_folder: '/y' })).toEqual(['/y']);
+    expect(writePaths('batch', { op: 'export_action', atn_path: '/x/look.atn' })).toEqual(['/x/look.atn']);
   });
 
   it('parentFolder and folderToGrant', () => {

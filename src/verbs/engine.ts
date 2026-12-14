@@ -191,19 +191,33 @@ export class VerbEngine {
       if (!doc || !adapter || !tracker) return undefined;
       const k = `${doc.editor}:${doc.id}`;
       if (this.spans.has(k)) return undefined;
-      let mark: unknown;
-      if (tracker.focusAndBefore) {
-        mark = await tracker.focusAndBefore(doc, this.context(doc));
-      } else {
-        if (adapter.focus) await adapter.focus(doc, this.context(doc, doc.editor));
-        mark = await tracker.before(doc, this.context(doc, doc.editor));
-      }
+      // Held before the first await, so a second open on the document can't slip in meanwhile.
       const token = {};
       this.spans.set(k, token);
+      let mark: unknown;
+      try {
+        if (tracker.focusAndBefore) {
+          mark = await tracker.focusAndBefore(doc, this.context(doc));
+        } else {
+          if (adapter.focus) await adapter.focus(doc, this.context(doc, doc.editor));
+          mark = await tracker.before(doc, this.context(doc, doc.editor));
+        }
+      } catch (e) {
+        this.spans.delete(k);
+        throw e;
+      }
       return async () => {
         if (this.spans.get(k) !== token) return;
         this.spans.delete(k);
-        await tracker.after(doc, this.context(doc, doc.editor), mark).catch(() => undefined);
+        const ctx = this.context(doc, doc.editor);
+        try {
+          // The history read is the active document's: the work in the span may have left another one active.
+          if (adapter.focus) await adapter.focus(doc, ctx);
+          await tracker.after(doc, ctx, mark);
+        } catch {
+          // Closed in the span, or unreadable: nothing to count, and no record to keep.
+          tracker.forget(doc);
+        }
       };
     } catch (e) {
       if (e instanceof VerbError) return undefined;
@@ -368,6 +382,7 @@ export class VerbEngine {
       if (verb.name === 'close_photo') {
         this.forget(produced);
         route.adapter.history?.forget(produced);
+        this.spans.delete(`${produced.editor}:${produced.id}`);
       } else this.remember(produced, key);
     }
     return envelope(result, route.editor, produced, route.why, this.router.editors);

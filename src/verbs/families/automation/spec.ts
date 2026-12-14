@@ -1,6 +1,6 @@
 /**
  * The automation family: run several calls in one round trip, recorded actions, and batch (one
- * recipe over many photos, a Pro verb whose ops each editor's code comes from the Pro module).
+ * recipe over many photos: a Pro verb, so each editor's code for it comes from the Pro module).
  */
 import { defineVerb } from '../../define.js';
 
