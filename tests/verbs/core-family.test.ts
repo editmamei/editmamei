@@ -191,6 +191,18 @@ describe('status: each editor from its ping', () => {
     expect(gimp.notes.join(' ')).toMatch(/\.xcf/);
   });
 
+  it('keeps the session state an editor reports, and only a known one', () => {
+    expect(
+      editorDetail('gimp', ping({ gimp_version: '3.2.0', session_state: 'restarted' }))
+    ).toMatchObject({ session_state: 'restarted' });
+    expect(
+      editorDetail('gimp', ping({ gimp_version: '3.2.0', session_state: 'asleep' }))
+    ).not.toHaveProperty('session_state');
+    expect(editorDetail('photoshop', ping({ version: '27.1' }))).not.toHaveProperty(
+      'session_state'
+    );
+  });
+
   it('reports a missing or failed ping as no version, never as an error', () => {
     expect(editorDetail('photocraft', undefined)).toEqual({
       version: null,

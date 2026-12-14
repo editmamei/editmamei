@@ -104,7 +104,11 @@ export interface EditorDetail {
   adobe_credit_tools_off?: string;
   notes: string[];
   starting?: boolean;
+  /** Whether the editor's session is new (cold), running (warm) or started again (restarted), when its ping says. */
+  session_state?: 'cold' | 'warm' | 'restarted';
 }
+
+const SESSION_STATES: ReadonlySet<unknown> = new Set(['cold', 'warm', 'restarted']);
 
 /**
  * Read an editor's ping result into what status reports. An editor derived from another (`base`)
@@ -128,6 +132,9 @@ export function editorDetail(
     update_available: s.update_available ?? null,
     ...(notice ? { update_notice: notice } : {}),
     ...(s.starting === true ? { starting: true } : {}),
+    ...(SESSION_STATES.has(s.session_state)
+      ? { session_state: s.session_state as EditorDetail['session_state'] }
+      : {}),
     notes: EDITOR_NOTES[editor] ?? (base !== undefined ? EDITOR_NOTES[base] : undefined) ?? [],
   };
 }
