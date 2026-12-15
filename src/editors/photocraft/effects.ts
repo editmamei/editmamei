@@ -80,6 +80,12 @@ export async function applyEffect(
       'bad_input'
     );
   }
+  if (l.adjustment !== undefined) {
+    throw new PhotoCraftError(
+      `${l.name} is an adjustment layer, with no pixels for an effect: name the photo layer in layer. Nothing was changed.`,
+      'bad_input'
+    );
+  }
   if (req.onCopy) return pc.verbCall(() => onCopy(pc, l, req));
   const smart = req.smart && !req.bakeOnly;
   if (!smart && l.kind === SMART) {
