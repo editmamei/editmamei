@@ -280,8 +280,9 @@ export interface HostApi {
 
   /**
    * Whether `editor` can run `verb` (with `op`, or any of its ops when none is named) in this
-   * edition right now, by the same check the engine makes before routing a call there. False for
-   * an editor or verb it doesn't know. Additive-optional like `hasTool?` (does not raise
+   * edition, by the same check the engine makes before routing a call there: an op the editor
+   * runs itself needs only its tier, one it runs through a tool needs that tool registered. It does
+   * not ask whether the editor is connected. False for an editor or verb it doesn't know. Additive-optional like `hasTool?` (does not raise
    * `KERNEL_ABI`).
    */
   verbAvailable?(editor: string, verb: string, op?: string): boolean;

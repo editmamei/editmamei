@@ -123,6 +123,8 @@ describe('available', () => {
     expect(mod.available('gimp', 'paint')).toBe(false);
     expect(mod.available('affinity', 'retouch', 'heal')).toBe(false);
     expect(mod.available('photocraft', 'no_such_verb')).toBe(false);
+    expect(mod.available('photocraft', 'constructor', 'name')).toBe(false);
+    expect(mod.available('photocraft', 'retouch', 'toString')).toBe(false);
   });
 
   it('is false before the module is registered', async () => {

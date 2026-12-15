@@ -941,8 +941,10 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     historySpan: async (document) => engine?.openSpan(document),
     available: (editor, verb, op) => {
       const r = engine?.router;
-      const ops = r?.adapter(editor as EditorId)?.bindings[verb];
+      const bindings = r?.adapter(editor as EditorId)?.bindings;
+      const ops = bindings && Object.hasOwn(bindings, verb) ? bindings[verb] : undefined;
       if (!r || !ops) return false;
+      if (op !== undefined && !Object.hasOwn(ops, op)) return false;
       const asked = op === undefined ? Object.keys(ops) : [op];
       return asked.some((o) => r.available(editor as EditorId, verb, o) !== undefined);
     },

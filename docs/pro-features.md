@@ -52,7 +52,7 @@ The Community edition covers the core editing surface most photographers need da
 - **Several steps at once:** `run_steps` runs up to 25 calls in one round trip
 - **Your recorded Actions (Photoshop and PhotoCraft):** `actions` lists the Actions palette and plays one by name. Playing follows the same allow-code setting as scripts, because an Action can hold a script step
 - **One-step diagnostics:** `report_problem` writes an anonymized, content-free bug-report bundle to your Downloads
-- **Camera Raw and raw files:** `develop` applies Camera Raw as a re-editable Smart Filter, develops a raw file before it opens, and opens a raw file into a new document in Photoshop or GIMP, described below
+- **Camera Raw and raw files:** `develop` applies Camera Raw as a re-editable Smart Filter, develops a raw file before it opens, and opens a raw file into a new document in Photoshop, GIMP or PhotoCraft, described below
 
 This is enough to drive a full landscape or product editing workflow in conversation with your AI.
 
