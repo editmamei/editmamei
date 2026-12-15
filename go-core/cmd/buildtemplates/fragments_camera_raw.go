@@ -74,7 +74,7 @@ func init() {
 
     if (mode === 'read') {
       var curR = readAcrFilter();
-      if (curR === null) throw new Error('No Camera Raw Smart Filter found on the active layer. Apply one first (mode=apply).');
+      if (curR === null) throw new Error('No Camera Raw Smart Filter found on the active layer. Apply one first with develop op=adjust_layer.');
       return { mode: 'read', target_layer_name: layer.name, values: acrToObject(curR), context: getContextInfo() };
     }
 

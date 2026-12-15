@@ -15,13 +15,14 @@ func TestCreatePathFromPointsEmitter(t *testing.T) {
 	out := createPathFromPoints("Jawline", []pointXY{{X: 10, Y: 20}, {X: 100, Y: 200}, {X: 300, Y: 120}}, false)
 
 	wants := []string{
-		`var __cp_name = "Jawline";`,         // jsLit-escaped name (injection guard)
-		`new PathPointInfo()`,                // per-anchor construction
-		`PointKind.CORNERPOINT`,              // resolved curve is a polyline → corner points (no handles)
-		`__bw_p0.anchor = [10, 20];`,         // first anchor
-		`__bw_p0.leftDirection = [10, 20];`,  // handles coincide with the anchor
-		`__bw_p0.rightDirection = [10, 20];`, // (a faithful polyline vertex)
-		`__bw_p2.anchor = [300, 120];`,       // last anchor
+		`var __cp_name = "Jawline";`,                           // jsLit-escaped name (injection guard)
+		`new PathPointInfo()`,                                  // per-anchor construction
+		`PointKind.CORNERPOINT`,                                // resolved curve is a polyline → corner points (no handles)
+		`var __bw_k = 72 / doc.resolution;`,                    // DOM path points are points, not pixels
+		`__bw_p0.anchor = [10 * __bw_k, 20 * __bw_k];`,         // first anchor
+		`__bw_p0.leftDirection = [10 * __bw_k, 20 * __bw_k];`,  // handles coincide with the anchor
+		`__bw_p0.rightDirection = [10 * __bw_k, 20 * __bw_k];`, // (a faithful polyline vertex)
+		`__bw_p2.anchor = [300 * __bw_k, 120 * __bw_k];`,       // last anchor
 		`var __cp_sub = new SubPathInfo();`,
 		`__cp_sub.closed = false;`,
 		`__cp_sub.operation = ShapeOperation.SHAPEADD;`,

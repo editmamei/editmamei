@@ -631,7 +631,7 @@ else{var __dir=new Folder(String(app.path)+'/Presets/3DLUTs');
 if(__dir.exists){var __es=__dir.getFiles();var __wb=__lut.replace(/\\.(cube|3dl|look|icc)$/i,'').toLowerCase();
 for(var __i=0;__i<__es.length;__i++){var __e=__es[__i];if(!(__e instanceof File))continue;var __en=decodeURI(__e.name);
 if(__en===__lut||__en.replace(/\\.(cube|3dl|look|icc)$/i,'').toLowerCase()===__wb){__path=__e.fsName;break;}}}}
-if(__path===null)throw new Error('Color Lookup: LUT not found: '+__lut+'. Pass an absolute path, or a name matching a file in '+String(app.path)+'/Presets/3DLUTs/.');
+if(__path===null)throw new Error('Color Lookup: LUT not found: '+__lut+'. Pass an absolute path, or a name matching a file in '+new Folder(String(app.path)+'/Presets/3DLUTs').fsName+'.');
 var __leaf=decodeURI(new File(__path).name);var __f=new File(__path);var __tmp=false;
 if(/\\.look$/i.test(__path))throw new Error('Color Lookup: '+__leaf+' is a .look file, which Photoshop loads only through its own panel. Use a .cube or .3dl LUT.');
 if(/\\.3dl$/i.test(__path)){__f.encoding='UTF-8';if(!__f.open('r'))throw new Error('Color Lookup: could not open '+__path);

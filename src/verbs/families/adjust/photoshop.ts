@@ -641,9 +641,11 @@ function checkOnCopy(a: Args): void {
   }
 }
 
-/** Photoshop names its Smart Filters itself. */
+/** Photoshop names its Smart Filters, and the layers an effect adds, itself. */
 function refuseName(a: Args): void {
-  refuseUnavailable(a, 'Smart Filters', ['name']);
+  if (a.name !== undefined) {
+    throw unsupported('Photoshop names an effect itself: leave out name.', ['name']);
+  }
 }
 
 const filterEffect = bind(
@@ -823,6 +825,15 @@ const bakedLut = bind(
       throw unsupported('A baked color_lookup has no opacity of its own.', ['opacity']);
     }
     await targetLayer(ctx, a);
+    // Photoshop cannot merge an adjustment layer into a Smart Object: refuse before adding one
+    // that would be left on top.
+    const target = (await script(ctx, IS_SMART_OBJECT)) as { smart?: boolean } | undefined;
+    if (target?.smart === true) {
+      throw unsupported(
+        'Photoshop cannot bake color_lookup into a Smart Object: rasterize the layer first (layer op=rasterize), or use add_adjustment color_lookup for an editable one.',
+        ['layer']
+      );
+    }
     if (a.on_copy === true) await must(ctx, 'ps_duplicate_layer', {});
     await must(ctx, 'ps_add_adjustment_layer', { type: 'color_lookup', cl_lut_name: a.lut });
     const r = await ctx.invoke('ps_merge', { mode: 'down' });

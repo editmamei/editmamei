@@ -336,6 +336,8 @@ func init() {
     }
     var doc = app.activeDocument;
 
+    // DOM path points are points (1/72 inch), whatever the ruler units say: scale pixels by 72 / resolution.
+    var __bw_k = 72 / doc.resolution;
     %s
 
     var __cp_sub = new SubPathInfo();
