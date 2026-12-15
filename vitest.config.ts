@@ -30,6 +30,7 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    setupFiles: ['tests/setup/isolated-home.ts'],
     exclude: [
       ...configDefaults.exclude,
       ...(gimpLiveRequested ? [] : [`${GIMP_LIVE}/**`]),
