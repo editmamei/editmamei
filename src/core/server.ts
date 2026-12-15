@@ -945,6 +945,7 @@ export class EditmameiServer {
       // Answered once the verbs module exists (it is built after the kernel).
       verbTarget: async (verb, args) => this.verbsModule?.target(verb, args),
       verbHistorySpan: async (document) => this.verbsModule?.historySpan(document),
+      verbAvailable: (editor, verb, op) => this.verbsModule?.available(editor, verb, op) ?? false,
     });
     this.moduleLifecycle.setKernel(this.kernel);
     // The registration matrix (see resolveEditorRegistration): ceModule loads

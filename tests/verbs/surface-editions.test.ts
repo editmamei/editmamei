@@ -104,3 +104,31 @@ describe('PhotoCraft in a shipped edition', () => {
     for (const op of ['heal', 'clone', 'spot_heal']) expect(ops).toContain(op);
   });
 });
+
+describe('available', () => {
+  it('answers by the engine routing check, per editor and op', async () => {
+    const shipped = await moduleIn('community');
+    const a = fakeHost();
+    const firefly = { ...a.h, hasTool: (n: string) => n === 'ps_generative_remove' } as HostApi;
+    const mod = shipped.createVerbsModule({ spec: anySpec });
+    mod.register(firefly);
+    expect(mod.available('photoshop', 'retouch', 'generative_remove')).toBe(true);
+    expect(mod.available('gimp', 'retouch', 'generative_remove')).toBe(false);
+    expect(mod.available('photocraft', 'retouch', 'generative_remove')).toBe(false);
+    expect(mod.available('photocraft', 'retouch', 'spot_heal')).toBe(true);
+    // gimp_retouch is held at dev, so its ops are not offered here.
+    expect(mod.available('gimp', 'retouch', 'spot_heal')).toBe(false);
+    // No op named: any of the verb's ops.
+    expect(mod.available('photocraft', 'paint')).toBe(true);
+    expect(mod.available('gimp', 'paint')).toBe(false);
+    expect(mod.available('affinity', 'retouch', 'heal')).toBe(false);
+    expect(mod.available('photocraft', 'no_such_verb')).toBe(false);
+  });
+
+  it('is false before the module is registered', async () => {
+    const shipped = await moduleIn('community');
+    expect(shipped.createVerbsModule({ spec: anySpec }).available('photocraft', 'paint')).toBe(
+      false
+    );
+  });
+});

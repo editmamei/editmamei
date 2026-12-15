@@ -580,6 +580,38 @@ describe('Kernel renderHelper', () => {
   });
 });
 
+describe('Kernel verbAvailable', () => {
+  it('hands modules the availability check when the host answers it, and leaves it off otherwise', () => {
+    const load = (verbAvailable?: HostApi['verbAvailable']): HostApi | undefined => {
+      const kernel = new Kernel({
+        registry: new ToolRegistry(),
+        connection: makeConnection().asConnection(),
+        snippet: makeSnippetClient(),
+        detection: makeFakeDetection(),
+        verbAvailable,
+        sessionId: 'test-session',
+        logger: new Logger('test-kernel'),
+      });
+      let seen: HostApi | undefined;
+      kernel.loadBuiltins([
+        {
+          manifest: { id: 'm', name: 'M', abi: KERNEL_ABI },
+          register(host) {
+            seen = host;
+          },
+        },
+      ]);
+      return seen;
+    };
+    const host = load(
+      (editor, verb, op) => editor === 'gimp' && verb === 'retouch' && op !== 'generative_remove'
+    );
+    expect(host?.verbAvailable?.('gimp', 'retouch', 'heal')).toBe(true);
+    expect(host?.verbAvailable?.('gimp', 'retouch', 'generative_remove')).toBe(false);
+    expect(load()?.verbAvailable).toBeUndefined();
+  });
+});
+
 describe('Kernel verbTarget', () => {
   it('hands modules where a verb call would go when the host answers it, and leaves it off otherwise', async () => {
     const load = (verbTarget?: HostApi['verbTarget']): HostApi | undefined => {

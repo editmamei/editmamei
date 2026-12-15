@@ -176,6 +176,8 @@ export interface VerbsModule extends EditmameiModule {
   ): Promise<{ editor: EditorId; document?: string } | undefined>;
   /** Count a document's history around a whole call (VerbEngine.openSpan). */
   historySpan(document: string): Promise<(() => Promise<void>) | undefined>;
+  /** Whether `editor` runs `verb` (its `op`, or any op when none is named) here (Router.available). */
+  available(editor: string, verb: string, op?: string): boolean;
 }
 
 /** The raw developers status lists; a failed look at this machine lists none rather than failing. */
@@ -937,6 +939,13 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       return verb && engine ? engine.target(verb, args) : undefined;
     },
     historySpan: async (document) => engine?.openSpan(document),
+    available: (editor, verb, op) => {
+      const r = engine?.router;
+      const ops = r?.adapter(editor as EditorId)?.bindings[verb];
+      if (!r || !ops) return false;
+      const asked = op === undefined ? Object.keys(ops) : [op];
+      return asked.some((o) => r.available(editor as EditorId, verb, o) !== undefined);
+    },
     register(h: HostApi): void {
       host = h;
       engine = new VerbEngine({

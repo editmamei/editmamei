@@ -279,6 +279,14 @@ export interface HostApi {
   verbHistorySpan?(document: string): Promise<(() => Promise<void>) | undefined>;
 
   /**
+   * Whether `editor` can run `verb` (with `op`, or any of its ops when none is named) in this
+   * edition right now, by the same check the engine makes before routing a call there. False for
+   * an editor or verb it doesn't know. Additive-optional like `hasTool?` (does not raise
+   * `KERNEL_ABI`).
+   */
+  verbAvailable?(editor: string, verb: string, op?: string): boolean;
+
+  /**
    * Absolute path of the render helper (the `editmamei-render-*` program that draws graphics,
    * video frames and sound), or undefined when none is installed. Additive-optional like `hasTool?`
    * (does not raise `KERNEL_ABI`): a module checks for the method before calling it.
