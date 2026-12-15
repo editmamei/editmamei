@@ -23,5 +23,11 @@ process.env.HOME = home;
 process.env.USERPROFILE = home;
 
 afterAll(() => {
-  rmSync(home, { recursive: true, force: true });
+  // A file still held open by a child process (Windows) leaves the folder for the next run to
+  // find; it never fails the file's tests.
+  try {
+    rmSync(home, { recursive: true, force: true });
+  } catch {
+    /* left in node_modules/.cache */
+  }
 });
