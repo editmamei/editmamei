@@ -30,9 +30,11 @@ var brushToolConstMap = map[string]string{
 // brushToolNameMap maps each tool to its app.currentTool NAME — the identifier
 // the AM 'Strk' command's `Usng` class accepts via stringIDToTypeID (and the name
 // we set active so per-tool options apply). Replaces the ToolType-enum path used
-// by the dead PathItem.strokePath(). Live-verified 2026-06-26.
+// by the dead PathItem.strokePath(). Live-verified 2026-06-26; the healing brush
+// (magicStampTool) and sponge (saturationTool) names live-verified on Photoshop 28.0.1,
+// where healingBrushTool and spongeTool cannot be selected or stroked.
 var brushToolNameMap = map[string]string{
-	"healing_brush":     "healingBrushTool",
+	"healing_brush":     "magicStampTool",
 	"clone_stamp":       "cloneStampTool",
 	"burn":              "burnInTool",
 	"dodge":             "dodgeTool",
@@ -47,7 +49,7 @@ var brushToolNameMap = map[string]string{
 	"history_brush":     "historyBrushTool",
 	"color_replacement": "colorReplacementTool",
 	"background_eraser": "backgroundEraserTool",
-	"sponge":            "spongeTool",
+	"sponge":            "saturationTool",
 }
 
 var sourceRequiringBrushTools = map[string]bool{
