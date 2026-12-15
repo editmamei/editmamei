@@ -34,6 +34,12 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **Paths land where you point at any resolution.** On a Photoshop document above 72 ppi, `path` points no longer land
+  too far out (about 4x at 300 ppi).
+- **Moving a layer to the bottom works with a Background.** In Photoshop, the layer stops just above the Background
+  instead of failing with "Internal error".
+- **A clearer refusal for a baked Color Lookup on a Smart Object.** Photoshop refuses it before adding a layer it
+  couldn't merge, and the refusal and the Camera Raw read error say what to do instead.
 - **Mindset notes follow every edit again (Pro).** In Photoshop and GIMP, each edit returns the mindset's notes and its
   critic's corrections, and `history op=undo` takes the critic's layers back with the edit.
 - **Batch JPEG saves work on Photoshop 2027 (Pro).** The save action is found in the installed Photoshop, whatever its
