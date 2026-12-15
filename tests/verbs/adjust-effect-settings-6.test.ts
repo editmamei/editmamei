@@ -101,7 +101,7 @@ describe('baked color_lookup', () => {
   });
 
   it('refuses a Smart Object before adding an adjustment layer it could not merge into', async () => {
-    const { calls, ctx } = harness('photoshop', [{ smart: true }, { smart: true }]);
+    const { calls, ctx } = harness('photoshop', [{ smart: true }]);
     await expect(run(fx, a, ctx)).rejects.toMatchObject({
       message: expect.stringContaining('rasterize the layer first'),
       extra: { fields: ['layer'] },
@@ -109,10 +109,10 @@ describe('baked color_lookup', () => {
     expect(calls).toEqual([]);
   });
 
-  it('says plainly that Photoshop names its own Smart Filters', async () => {
+  it('says plainly that Photoshop names an effect itself', async () => {
     const { ctx } = harness('photoshop');
     await expect(run(fx, { ...a, name: 'mine' }, ctx)).rejects.toMatchObject({
-      message: 'Photoshop names its Smart Filters itself: leave out name.',
+      message: 'Photoshop names an effect itself: leave out name.',
       extra: { fields: ['name'] },
     });
   });

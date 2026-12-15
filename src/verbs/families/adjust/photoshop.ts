@@ -641,10 +641,10 @@ function checkOnCopy(a: Args): void {
   }
 }
 
-/** Photoshop names its Smart Filters itself. */
+/** Photoshop names its Smart Filters, and the layers an effect adds, itself. */
 function refuseName(a: Args): void {
   if (a.name !== undefined) {
-    throw unsupported('Photoshop names its Smart Filters itself: leave out name.', ['name']);
+    throw unsupported('Photoshop names an effect itself: leave out name.', ['name']);
   }
 }
 
