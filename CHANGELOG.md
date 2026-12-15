@@ -10,6 +10,35 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [2.1.0] — 2026-12-15
+
+### Added
+
+- **PhotoCraft joins Photoshop and GIMP.** The same tools now edit in PhotoCraft, in its window or headless. Setup is in
+  [docs/photocraft.md](docs/photocraft.md).
+  - PhotoCraft documents have ids like `pc:1`, and exports write JPEG, PNG, WebP, TIFF and PSD.
+  - `generative_remove` and `replace_sky` stay in Photoshop. [docs/photocraft.md](docs/photocraft.md) lists the other
+    differences.
+- **Brush strokes and healing in PhotoCraft.** The new `paint` tool paints one stroke along points with a brush, pencil,
+  eraser, dodge, burn, sponge, blur, sharpen or smudge tool, and `retouch` gains `heal`, `clone` and `spot_heal`.
+  - Both run in PhotoCraft only.
+- **Pro in PhotoCraft (Pro).** Mindsets, `edit_set`, `batch`, `warp_layer` and `execute_script` work in PhotoCraft too.
+
+### Changed
+
+- **One `batch` recipe for every editor (Pro).** `batch` takes the same steps in Photoshop, GIMP and PhotoCraft: crop to
+  an aspect, resize, convert mode, flip and rotate.
+  - Output is JPEG by default. Photoshop also writes PNG on request.
+- **A mindset's plan names the moves your editor runs (Pro).** The plan speaks in tool calls, and leaves out a move the
+  editor can't make here, offering what it can instead, such as spot healing where no remover runs.
+
+### Fixed
+
+- **Mindset notes follow every edit again (Pro).** In Photoshop and GIMP, each edit returns the mindset's notes and its
+  critic's corrections, and `history op=undo` takes the critic's layers back with the edit.
+- **Batch JPEG saves work on Photoshop 2027 (Pro).** The save action is found in the installed Photoshop, whatever its
+  year, instead of in a fixed 2026 folder.
+
 ## [2.0.2] — 2026-12-14
 
 ### Fixed
