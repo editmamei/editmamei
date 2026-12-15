@@ -22,7 +22,8 @@ earlier versions are preserved in the archived wiki repository's
 - **Brush strokes and healing in PhotoCraft.** The new `paint` tool paints one stroke along points with a brush, pencil,
   eraser, dodge, burn, sponge, blur, sharpen or smudge tool, and `retouch` gains `heal`, `clone` and `spot_heal`.
   - Both run in PhotoCraft only.
-- **Pro in PhotoCraft (Pro).** Mindsets, `edit_set`, `batch`, `warp_layer` and `execute_script` work in PhotoCraft too.
+- **Mindsets, sets, batches, warps and scripts in PhotoCraft (Pro).** `plan_edit`, `edit_set`, `batch`, `warp_layer` and
+  `execute_script` work in PhotoCraft too.
 
 ### Changed
 
