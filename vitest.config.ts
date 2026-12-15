@@ -30,6 +30,9 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    // A live GIMP run keeps the real home: GIMP reads its profile from it on Linux and macOS, and
+    // a fresh profile per file slows every start.
+    ...(gimpLiveRequested ? {} : { setupFiles: ['tests/setup/isolated-home.ts'] }),
     exclude: [
       ...configDefaults.exclude,
       ...(gimpLiveRequested ? [] : [`${GIMP_LIVE}/**`]),
