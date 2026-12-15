@@ -156,11 +156,15 @@ Your AI app decides each step and calls Editmamei's tools. Editmamei carries the
 - **On-device vision.** In Photoshop, face, object, and scene detection run locally on bundled ONNX models, so your AI can target "the person on the left" without a cloud vision call.
 - **Only verified tools ship.** A new tool stays out of the tool list until it has passed live sessions against real Photoshop or GIMP.
 
-**57 tools, the same set for both editors:** 47 in Community and 10 in Pro. The full list is in [docs/tools.md](docs/tools.md). If you used the `ps_*` or `gimp_*` names from earlier versions, [docs/old-tool-names.md](docs/old-tool-names.md) maps each one to its tool.
+**58 tools, the same set for every editor:** 48 in Community and 10 in Pro. The full list is in [docs/tools.md](docs/tools.md). If you used the `ps_*` or `gimp_*` names from earlier versions, [docs/old-tool-names.md](docs/old-tool-names.md) maps each one to its tool.
 
 ### GIMP
 
 When GIMP 3.2 is detected on your machine, the same tools can edit in it, for when you ask for GIMP or Photoshop isn't available. Edits happen in a background `gimp-console` process with no visible window, and you follow along through previews in the conversation. GIMP doesn't yet cover heal/clone or AI subject and sky selection. Details and troubleshooting, including Linux, are in [docs/gimp.md](docs/gimp.md).
+
+### PhotoCraft
+
+PhotoCraft uses the same tools, switched on with a few settings in your AI app's config. Edits show up live in the PhotoCraft window, or run headless with previews in the conversation. Adjustments stay adjustment layers and effects stay Smart Filters. Setup and the differences from Photoshop are in [docs/photocraft.md](docs/photocraft.md).
 
 ## Free and Pro
 
@@ -182,7 +186,7 @@ When GIMP 3.2 is detected on your machine, the same tools can edit in it, for wh
 | Warp | | ✓ |
 | The scripting escape hatch | | ✓ |
 
-Pro works in Photoshop and GIMP; warp and scripting are Photoshop-only, and graphics, videos and sound need no editor. The split is detailed in [pro-features.md](docs/pro-features.md), and pricing is at [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing).
+Pro works in Photoshop, GIMP and PhotoCraft; warp and scripting are Photoshop and PhotoCraft only, and graphics, videos and sound need no editor. The split is detailed in [pro-features.md](docs/pro-features.md), and pricing is at [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing).
 
 This repository holds the Community source. Pro is a separately licensed module and its source is not published here. Community never imports it, so this tree builds and runs on its own.
 
@@ -235,6 +239,7 @@ Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the CLA, th
 | [AI apps](docs/clients.md) | Setup for each client, and known limits |
 | [Tools](docs/tools.md) | Every tool, by family and edition |
 | [GIMP](docs/gimp.md) | Requirements, coverage, and troubleshooting |
+| [PhotoCraft](docs/photocraft.md) | Switching it on, in its window or headless, and what it does differently |
 | [Pro features](docs/pro-features.md) | What Pro adds, and how to activate it |
 | [MCP reference](docs/mcp-reference.md) | Architecture, settings, and network requests |
 | [FAQ](docs/faq.md) | Common questions |

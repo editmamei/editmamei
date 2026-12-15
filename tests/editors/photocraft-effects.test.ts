@@ -44,6 +44,16 @@ async function refusal(p: Promise<unknown>): Promise<string> {
 }
 
 describe('PhotoCraft add_effect', () => {
+  it('refuses an adjustment layer by name, before sending anything', async () => {
+    const { fake, verb } = setup({
+      layers: [{ name: 'Photo' }, { name: 'Contrast', adjustment: 'curves' }],
+    });
+    const msg = await refusal(verb('add_effect', 'vignette', { amount: 20, layer: 'Contrast' }));
+    expect(msg).toContain('Contrast is an adjustment layer');
+    expect(msg).toContain('name the photo layer');
+    expect(fake.commands()).toEqual([]);
+  });
+
   it('makes the layer a smart object and adds the filter as a Smart Filter', async () => {
     const { fake, verb, logo } = setup();
     const r = await verb('add_effect', 'gaussian_blur', { radius_px: 4, opacity: 60 });
