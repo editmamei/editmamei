@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ToolDefinition, ToolSpec } from '@editmamei/core/tool-registry.ts';
 import type { HostApi } from '@editmamei/kernel/host-api.ts';
-import { CORE_VERBS, GENERATED } from '@editmamei/verbs/catalog.ts';
+import { CORE_VERBS, type GeneratedVerb } from '@editmamei/verbs/catalog.ts';
 import { buildGenerated } from '@editmamei/verbs/generate.ts';
 import { teach } from '@editmamei/verbs/engine.ts';
 import {
@@ -99,12 +99,20 @@ describe('guided descriptions', () => {
   });
 
   it('moves a generated verb’s own description into its guide', () => {
-    const g = GENERATED.find((x) => x.name === 'batch')!;
-    const long = `Batch-process many files with ps_batch. ${'More detail. '.repeat(200)}`;
+    const g: GeneratedVerb = {
+      name: 'relight',
+      family: 'editing',
+      title: 'Relight',
+      from: { photoshop: 'ps_relight' },
+      activity: 'mutate',
+      description: 'Relight the photo.',
+      guide: {},
+    };
+    const long = `Relight a photo with ps_relight. ${'More detail. '.repeat(200)}`;
     const spec = (tool: string): ToolSpec | undefined =>
-      tool === 'ps_batch'
+      tool === 'ps_relight'
         ? {
-            name: 'ps_batch',
+            name: 'ps_relight',
             description: long,
             inputSchema: {
               type: 'object',
@@ -118,7 +126,7 @@ describe('guided descriptions', () => {
         : undefined;
     const built = buildGenerated(g, spec)!.verb;
     expect(built.description.length).toBeLessThanOrEqual(800);
-    expect(built.description.endsWith(guidePointer('batch'))).toBe(true);
+    expect(built.description.endsWith(guidePointer('relight'))).toBe(true);
     expect(built.guide?.notes?.[0]).toContain('More detail.');
   });
 });

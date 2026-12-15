@@ -1,5 +1,5 @@
 /**
- * plan_edit, my_mindset, edit_set and warp_layer: core verbs with their own schemas, every op a Pro
+ * plan_edit, my_mindset, edit_set, warp_layer and batch: core verbs with their own schemas, every op a Pro
  * op that a module's op provider supplies. Without one, each is refused with needs_pro.
  */
 import { describe, expect, it } from 'vitest';
@@ -45,6 +45,13 @@ const VERBS = [
     ops: ['style', 'mesh', 'outline'],
     replaces: ['ps_warp_layer'],
     call: { mode: 'style', warp_style: 'warpArc', document: 'ps:7' },
+  },
+  {
+    name: 'batch',
+    field: 'op',
+    ops: ['preview', 'run', 'export_action'],
+    replaces: ['ps_batch', 'gimp_batch'],
+    call: { op: 'preview', input_files: ['C:/x/a.jpg'], editor: 'photoshop' },
   },
 ] as const;
 
@@ -248,5 +255,73 @@ describe('Pro verbs: legacy mapping', () => {
     });
     expect(convertCall('ps_warp_layer', {}).exact).toBe(false);
     expect(convertCall('ps_warp_layer', { mode: 'along' }).exact).toBe(false);
+  });
+
+  it('converts ps_batch: output_folder, and its action names and time budget as editor_options', () => {
+    const recipe = [
+      { op: 'crop_to_aspect', aspect_width: 4, aspect_height: 5 },
+      { op: 'save_as_jpeg', quality: 10 },
+    ];
+    expect(
+      convertCall('ps_batch', {
+        op: 'run',
+        input_files: ['C:/in/a.jpg'],
+        destination_folder: 'C:/out',
+        recipe,
+        action_name: 'Crop 4x5',
+        timeout_ms: 60000,
+      })
+    ).toEqual({
+      verb: 'batch',
+      exact: true,
+      args: {
+        op: 'run',
+        input_files: ['C:/in/a.jpg'],
+        output_folder: 'C:/out',
+        recipe,
+        editor: 'photoshop',
+        editor_options: { action_name: 'Crop 4x5', timeout_ms: 60000 },
+      },
+    });
+    expect(convertCall('ps_batch', { op: 'preview', input_files: ['C:/in/a.jpg'] })).toEqual({
+      verb: 'batch',
+      exact: true,
+      args: { op: 'preview', input_files: ['C:/in/a.jpg'], editor: 'photoshop' },
+    });
+  });
+
+  it("keeps a ps_batch run that saves no jpg: it kept each photo's own format, batch writes one", () => {
+    const c = convertCall('ps_batch', {
+      op: 'run',
+      input_files: ['C:/in/a.png'],
+      destination_folder: 'C:/out',
+      recipe: [{ op: 'flip', axis: 'horizontal' }],
+    });
+    expect(c.exact).toBe(false);
+  });
+
+  it('converts gimp_batch: its long-edge resize becomes the recipe', () => {
+    expect(
+      convertCall('gimp_batch', {
+        op: 'run',
+        source_folder: 'C:/in',
+        output_folder: 'C:/out',
+        max_long_edge: 2048,
+        format: 'webp',
+        quality: 80,
+      })
+    ).toEqual({
+      verb: 'batch',
+      exact: true,
+      args: {
+        op: 'run',
+        source_folder: 'C:/in',
+        output_folder: 'C:/out',
+        recipe: [{ op: 'resize', long_edge: 2048 }],
+        format: 'webp',
+        quality: 80,
+        editor: 'gimp',
+      },
+    });
   });
 });

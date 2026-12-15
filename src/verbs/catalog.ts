@@ -439,23 +439,6 @@ const GENERATED_ALL: GeneratedVerb[] = [
     from: { photoshop: 'ps_replace_sky' },
     activity: 'mutate',
   },
-  // Automation
-  {
-    name: 'batch',
-    family: 'automation',
-    title: 'Run a recipe over many files',
-    from: { photoshop: 'ps_batch', gimp: 'gimp_batch' },
-    activity: 'kept_work',
-    scope: 'none',
-    description:
-      "Run one recipe over many files in the editor's own batch loop, with no tool call per file. " +
-      'Use it instead of looping open, crop, export and close when the same few steps apply to many ' +
-      'files. It cannot mask, retouch or adjust each file on its own terms.\n' +
-      'op=preview: what would happen, touching nothing. Use it first.\n' +
-      'op=export_action: the recipe as a Photoshop action file.\n' +
-      'op=run: does the work in chunks; call again with next_offset until it comes back null.',
-    guide: {},
-  },
 ];
 
 /** Generated verbs not yet written by hand in a family. */

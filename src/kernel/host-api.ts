@@ -16,6 +16,7 @@ import type { SnippetClient } from '../api/snippet-client.js';
 import type { ToolDefinition, ToolResult } from '../core/tool-registry.js';
 import type { Logger } from '../utils/logger.js';
 import type { GimpBackend } from '../backends/gimp/backend.js';
+import type { PhotoCraftBackend } from '../backends/photocraft/backend.js';
 import type { PanelDefinition } from '../core/panels.js';
 
 /**
@@ -230,6 +231,14 @@ export interface HostApi {
   readonly gimp?: GimpBackend;
 
   /**
+   * The PhotoCraft connection while PhotoCraft is switched on and this edition allows it, else
+   * undefined. A getter, not a field: the PhotoCraft module connects it after the host is built.
+   * A module drives PhotoCraft with it through the typed functions in src/editors/photocraft, on
+   * the host's one connection. Additive-optional like `gimp` (does not raise `KERNEL_ABI`).
+   */
+  photocraft?(): PhotoCraftBackend | undefined;
+
+  /**
    * Register MCP Apps panels (src/core/panels.ts): pages a host draws next to a
    * tool's result. A tool links to one with `_meta.ui.resourceUri`, and a panel
    * is served only while a registered tool links to it. Throws on a malformed or
@@ -246,6 +255,28 @@ export interface HostApi {
    * whole, logged, and returns false. Call it from `register()`; a later call still applies.
    */
   registerOps?(providers: OpProvider[]): boolean;
+
+  /**
+   * Where a call to a verb would go: the editor and document (an editor-tagged id like "ps:12")
+   * it would run on, found the way the engine finds them, without running it. Undefined for a
+   * name that is not a verb, or a call the engine would refuse before reaching an editor. An
+   * interceptor that works on documents reads this before the call. Additive-optional like
+   * `hasTool?` (does not raise `KERNEL_ABI`).
+   */
+  verbTarget?(
+    verb: string,
+    args: Record<string, unknown>
+  ): Promise<{ editor: string; document?: string } | undefined>;
+
+  /**
+   * Count a document's history for undo around a whole intercepted call: from now until the
+   * returned end() is called, everything done on the document (an interceptor's own work before
+   * and after the verb call, and the call itself) is one verb call that `history op=undo` takes
+   * back whole. Focuses the document. Undefined when its editor keeps no such record, the document
+   * isn't open, or a span is already open on it. Call end() once, also when the call fails.
+   * Additive-optional like `hasTool?` (does not raise `KERNEL_ABI`).
+   */
+  verbHistorySpan?(document: string): Promise<(() => Promise<void>) | undefined>;
 
   /**
    * Absolute path of the render helper (the `editmamei-render-*` program that draws graphics,

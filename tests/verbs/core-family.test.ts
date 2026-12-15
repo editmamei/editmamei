@@ -131,6 +131,136 @@ describe('the Photoshop history tracker', () => {
   });
 });
 
+describe('a history span around a whole call', () => {
+  afterEach(() => resetPhotoshopHistory());
+  const doc = { editor: 'photoshop' as const, id: '5' };
+
+  /**
+   * A Photoshop with documents 5 and 6, whose histories the calls move: `add` adds a state to the
+   * active document, as an interceptor's own calls would.
+   */
+  function photoshop(opts: { refuse?: boolean } = {}) {
+    const docs = new Map([
+      [5, { names: ['Open'], index: 0 }],
+      [6, { names: ['Open'], index: 0 }],
+    ]);
+    let active = 5;
+    const add = (name: string) => {
+      const h = docs.get(active)!;
+      h.names = [...h.names.slice(0, h.index + 1), name];
+      h.index = h.names.length - 1;
+    };
+    const undone: number[] = [];
+    const read = (id: number) => {
+      const h = docs.get(id)!;
+      return { names: [...h.names], index: h.index };
+    };
+    const engine = new VerbEngine({
+      adapters: [photoshopAdapter],
+      invoke: async (tool, a) => {
+        if (tool === 'ps_add_adjustment_layer') {
+          if (opts.refuse) return { content: [{ type: 'text', text: 'refused' }], isError: true };
+          add('New Exposure Layer');
+        }
+        if (tool === 'ps_close_document') docs.delete(active);
+        if (tool === 'ps_undo') {
+          undone.push(Number(a.steps));
+          docs.get(active)!.index -= Number(a.steps);
+        }
+        return { content: [{ type: 'text', text: 'ok' }] };
+      },
+      has: () => true,
+      executeScript: async (body) => {
+        const fid = /var __fid=(\d+);/.exec(body);
+        if (fid) {
+          if (!docs.has(Number(fid[1]))) return { missing: true };
+          active = Number(fid[1]);
+          return body.includes('historyStates') ? { history: read(active) } : {};
+        }
+        return body.includes('historyStates') ? read(active) : {};
+      },
+    });
+    const verb = (n: string) => CORE_VERBS.find((v) => v.name === n)!;
+    const activate = (id: number) => (active = id);
+    return { engine, add, undone, verb, activate, active: () => active, docs };
+  }
+
+  it('counts the work around the call into it, so one undo takes back all of it', async () => {
+    const { engine, add, undone, verb } = photoshop();
+    const end = await engine.openSpan('ps:5');
+    expect(end).toBeDefined();
+    add('Delete Layer'); // before the call
+    await engine.call(verb('add_adjustment'), { document: 'ps:5', type: 'exposure', exposure: 1 });
+    add('New Hue/Saturation Layer'); // after it
+    add('Name Change');
+    await end!();
+    expect(trackedHistory(doc)?.undo).toEqual([4]);
+    const r = await engine.call(verb('history'), { document: 'ps:5', op: 'undo' });
+    expect(r.isError).toBeFalsy();
+    expect(undone).toEqual([4]);
+  });
+
+  it('without a span, work around the call is outside it, and undo refuses', async () => {
+    const { engine, add, undone, verb } = photoshop();
+    await engine.call(verb('add_adjustment'), { document: 'ps:5', type: 'exposure', exposure: 1 });
+    add('New Hue/Saturation Layer');
+    const r = await engine.call(verb('history'), { document: 'ps:5', op: 'undo' });
+    expect(r.isError).toBe(true);
+    expect(undone).toEqual([]);
+  });
+
+  it("counts the span's own document at the end, though the work left another one active", async () => {
+    const { engine, add, activate, active, verb } = photoshop();
+    const end = await engine.openSpan('ps:5');
+    add('Delete Layer');
+    await engine.call(verb('add_adjustment'), { document: 'ps:5', type: 'exposure', exposure: 1 });
+    activate(6);
+    add('Brush Tool'); // on document 6: not the span's
+    await end!();
+    expect(active()).toBe(5);
+    expect(trackedHistory(doc)?.undo).toEqual([2]);
+    expect(trackedHistory({ editor: 'photoshop', id: '6' })).toBeUndefined();
+  });
+
+  it('counts only the work around a refused call, and nothing when nothing was added', async () => {
+    const { engine, add, verb } = photoshop({ refuse: true });
+    let end = await engine.openSpan('ps:5');
+    add('Delete Layer');
+    const r = await engine.call(verb('add_adjustment'), {
+      document: 'ps:5',
+      type: 'exposure',
+      exposure: 1,
+    });
+    expect(r.isError).toBe(true);
+    await end!();
+    expect(trackedHistory(doc)?.undo).toEqual([1]);
+    end = await engine.openSpan('ps:5');
+    await engine.call(verb('add_adjustment'), { document: 'ps:5', type: 'exposure', exposure: 1 });
+    await end!();
+    expect(trackedHistory(doc)?.undo).toEqual([1]);
+  });
+
+  it('ends quietly when the document closed inside the span, and keeps no record', async () => {
+    const { engine, add, verb } = photoshop();
+    const end = await engine.openSpan('ps:5');
+    add('Delete Layer');
+    await engine.call(verb('close_photo'), { document: 'ps:5', save: false });
+    await expect(end!()).resolves.toBeUndefined();
+    expect(trackedHistory(doc)).toBeUndefined();
+    expect(await engine.openSpan('ps:5')).toBeUndefined();
+  });
+
+  it('opens one span at a time on a document, and none where no history is kept', async () => {
+    const { engine } = photoshop();
+    const end = await engine.openSpan('ps:5');
+    expect(await engine.openSpan('ps:5')).toBeUndefined();
+    await end!();
+    await end!(); // ending twice is harmless
+    expect(await engine.openSpan('ps:5')).toBeDefined();
+    expect(await engine.openSpan('gimp:3')).toBeUndefined();
+  });
+});
+
 describe('gradientArgs', () => {
   const size = { width: 1000, height: 500 };
 

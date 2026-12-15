@@ -26,6 +26,7 @@ import {
   type ModuleManifest,
 } from './host-api.js';
 import type { GimpBackend } from '../backends/gimp/backend.js';
+import { currentPhotoCraft } from '../editors/photocraft/connection.js';
 import type { PanelDefinition, PanelRegistry } from '../core/panels.js';
 import { currentClientCapabilities } from '../core/client-capabilities.js';
 import { OpProviderError, OpRegistry } from '../verbs/providers.js';
@@ -72,6 +73,10 @@ export interface KernelDeps {
   renderHelper?: () => string | undefined;
   /** Handed to modules as `HostApi.renderHelperReady`. */
   renderHelperReady?: () => Promise<string | undefined>;
+  /** HostApi.verbTarget: where a verb call would go (the verbs module answers). */
+  verbTarget?: HostApi['verbTarget'];
+  /** HostApi.verbHistorySpan: count a document's history around a whole call (the verbs module). */
+  verbHistorySpan?: HostApi['verbHistorySpan'];
   sessionId: string;
   logger: Logger;
 }
@@ -87,6 +92,8 @@ export class Kernel {
   private readonly panels?: PanelRegistry;
   private readonly renderHelper?: () => string | undefined;
   private readonly renderHelperReady?: () => Promise<string | undefined>;
+  private readonly verbTarget?: HostApi['verbTarget'];
+  private readonly verbHistorySpan?: HostApi['verbHistorySpan'];
   private readonly sessionId: string;
   private readonly logger: Logger;
 
@@ -125,6 +132,8 @@ export class Kernel {
     this.panels = deps.panels;
     this.renderHelper = deps.renderHelper;
     this.renderHelperReady = deps.renderHelperReady;
+    this.verbTarget = deps.verbTarget;
+    this.verbHistorySpan = deps.verbHistorySpan;
     this.sessionId = deps.sessionId;
     this.logger = deps.logger;
   }
@@ -178,11 +187,14 @@ export class Kernel {
       clientCapabilities: () => currentClientCapabilities(),
       ...(this.renderHelper ? { renderHelper: this.renderHelper } : {}),
       ...(this.renderHelperReady ? { renderHelperReady: this.renderHelperReady } : {}),
+      ...(this.verbTarget ? { verbTarget: this.verbTarget } : {}),
+      ...(this.verbHistorySpan ? { verbHistorySpan: this.verbHistorySpan } : {}),
       connection: this.connection,
       executeScript: (innerBody, timeoutMs) => runScript(this.connection, innerBody, timeoutMs),
       snippet: this.snippetFor(manifest),
       detection: this.detection,
       gimp: this.gimp,
+      photocraft: () => currentPhotoCraft(),
       session: { id: this.sessionId },
       logger: new Logger(`module:${manifest.id}`),
     };

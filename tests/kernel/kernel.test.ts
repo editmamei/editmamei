@@ -17,6 +17,8 @@ import type { ModuleSnippetResolver } from '@editmamei/kernel/kernel.ts';
 import { makeConnection } from '../fixtures/fake-connection.ts';
 import { makeSnippetClient, FakeSnippetClient } from '../fixtures/fake-snippet-client.ts';
 import { makeFakeDetection } from '../fixtures/fake-detection.ts';
+import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
+import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 
 function makeKernel(
   registry = new ToolRegistry(),
@@ -99,6 +101,28 @@ describe('Kernel.loadBuiltins', () => {
     expect(seen?.session.id).toBe('test-session');
     expect(typeof seen?.invokeTool).toBe('function');
     expect(typeof seen?.executeScript).toBe('function');
+  });
+
+  it('hands out the PhotoCraft connection only while one is set', () => {
+    const { kernel } = makeKernel();
+    let seen: HostApi | undefined;
+    kernel.loadBuiltins([
+      {
+        manifest: { id: 'm', name: 'M', abi: KERNEL_ABI },
+        register(host) {
+          seen = host;
+        },
+      },
+    ]);
+    expect(seen?.photocraft?.()).toBeUndefined();
+    const fake = fakePhotoCraft();
+    setPhotoCraft(fake.backend);
+    try {
+      expect(seen?.photocraft?.()).toBe(fake.backend);
+    } finally {
+      setPhotoCraft(undefined);
+    }
+    expect(seen?.photocraft?.()).toBeUndefined();
   });
 });
 
@@ -553,6 +577,74 @@ describe('Kernel renderHelper', () => {
     const ready = () => Promise.resolve('needs WebView2');
     expect(await load(undefined, ready)?.renderHelperReady?.()).toBe('needs WebView2');
     expect(load()?.renderHelperReady).toBeUndefined();
+  });
+});
+
+describe('Kernel verbTarget', () => {
+  it('hands modules where a verb call would go when the host answers it, and leaves it off otherwise', async () => {
+    const load = (verbTarget?: HostApi['verbTarget']): HostApi | undefined => {
+      const kernel = new Kernel({
+        registry: new ToolRegistry(),
+        connection: makeConnection().asConnection(),
+        snippet: makeSnippetClient(),
+        detection: makeFakeDetection(),
+        verbTarget,
+        sessionId: 'test-session',
+        logger: new Logger('test-kernel'),
+      });
+      let seen: HostApi | undefined;
+      kernel.loadBuiltins([
+        {
+          manifest: { id: 'm', name: 'M', abi: KERNEL_ABI },
+          register(host) {
+            seen = host;
+          },
+        },
+      ]);
+      return seen;
+    };
+    const host = load(async (verb) =>
+      verb === 'crop' ? { editor: 'gimp', document: 'gimp:3' } : undefined
+    );
+    expect(await host?.verbTarget?.('crop', {})).toEqual({ editor: 'gimp', document: 'gimp:3' });
+    expect(load()?.verbTarget).toBeUndefined();
+  });
+
+  it('hands modules the history span when the host offers one, and leaves it off otherwise', async () => {
+    const load = (verbHistorySpan?: HostApi['verbHistorySpan']): HostApi | undefined => {
+      const kernel = new Kernel({
+        registry: new ToolRegistry(),
+        connection: makeConnection().asConnection(),
+        snippet: makeSnippetClient(),
+        detection: makeFakeDetection(),
+        verbHistorySpan,
+        sessionId: 'test-session',
+        logger: new Logger('test-kernel'),
+      });
+      let seen: HostApi | undefined;
+      kernel.loadBuiltins([
+        {
+          manifest: { id: 'm', name: 'M', abi: KERNEL_ABI },
+          register(host) {
+            seen = host;
+          },
+        },
+      ]);
+      return seen;
+    };
+    let ended = 0;
+    const host = load(async (document) =>
+      document === 'ps:5'
+        ? async () => {
+            ended++;
+          }
+        : undefined
+    );
+    const end = await host?.verbHistorySpan?.('ps:5');
+    await end?.();
+    expect(ended).toBe(1);
+    expect(await host?.verbHistorySpan?.('ps:6')).toBeUndefined();
+    expect(load()?.verbHistorySpan).toBeUndefined();
   });
 });
 

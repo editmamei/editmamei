@@ -136,6 +136,95 @@ export class VerbEngine {
     };
   }
 
+  /**
+   * Where a call would go: the editor and document it would run on, found the way call() finds
+   * them, without running anything or focusing a document. Undefined when the call would be
+   * refused before it reached an editor. A call that names no document and finds none in this
+   * conversation gets the editor's active one, read from the editor.
+   */
+  async target(
+    verb: VerbSpec,
+    given: Record<string, unknown>
+  ): Promise<{ editor: EditorId; document?: string } | undefined> {
+    try {
+      const raw = normalizeCall(verb, given);
+      const op = this.opOf(verb, raw);
+      const checked = checkVerbArgs(verb, op, raw);
+      const args = verb.prepare ? verb.prepare(op, checked) : checked;
+      const editor = parseEditor(args.editor, this.router.editors);
+      let doc = parseDoc(args.document, this.router.loaded(), this.router.editors);
+      const recent = this.recentOf(this.keyNow());
+      const route = this.router.route(verb, op, {
+        doc,
+        editor,
+        recent: recent.doc,
+        recentEditor: recent.editor,
+      });
+      if (scopeOf(verb, op) === 'document' && !doc) {
+        if (recent.doc && recent.doc.editor === route.editor) doc = recent.doc;
+        else if (!this.deps.sessionKey) doc = await this.activeDocument(route.adapter);
+      }
+      return {
+        editor: route.editor,
+        ...(doc ? { document: formatDoc(doc, this.router.editors) } : {}),
+      };
+    } catch (e) {
+      if (e instanceof VerbError) return undefined;
+      throw e;
+    }
+  }
+
+  /** Documents whose history is counted around a whole call by openSpan, not by the calls inside. */
+  private readonly spans = new Map<string, object>();
+
+  /**
+   * Count a document's history for undo around more than the verb call's own work: from now until
+   * the returned end(), everything on the document is one verb call, including what an interceptor
+   * does on it before and after the call inside. Focuses the document. Undefined when its editor
+   * keeps no history record, the document isn't open, or a span is already open on it.
+   */
+  async openSpan(document: string): Promise<(() => Promise<void>) | undefined> {
+    try {
+      const doc = parseDoc(document, this.router.loaded(), this.router.editors);
+      const adapter = doc && this.deps.adapters.find((a) => a.editor === doc.editor);
+      const tracker = adapter?.history;
+      if (!doc || !adapter || !tracker) return undefined;
+      const k = `${doc.editor}:${doc.id}`;
+      if (this.spans.has(k)) return undefined;
+      // Held before the first await, so a second open on the document can't slip in meanwhile.
+      const token = {};
+      this.spans.set(k, token);
+      let mark: unknown;
+      try {
+        if (tracker.focusAndBefore) {
+          mark = await tracker.focusAndBefore(doc, this.context(doc));
+        } else {
+          if (adapter.focus) await adapter.focus(doc, this.context(doc, doc.editor));
+          mark = await tracker.before(doc, this.context(doc, doc.editor));
+        }
+      } catch (e) {
+        this.spans.delete(k);
+        throw e;
+      }
+      return async () => {
+        if (this.spans.get(k) !== token) return;
+        this.spans.delete(k);
+        const ctx = this.context(doc, doc.editor);
+        try {
+          // The history read is the active document's: the work in the span may have left another one active.
+          if (adapter.focus) await adapter.focus(doc, ctx);
+          await tracker.after(doc, ctx, mark);
+        } catch {
+          // Closed in the span, or unreadable: nothing to count, and no record to keep.
+          tracker.forget(doc);
+        }
+      };
+    } catch (e) {
+      if (e instanceof VerbError) return undefined;
+      throw e;
+    }
+  }
+
   async call(verb: VerbSpec, args: Record<string, unknown>): Promise<ToolResult> {
     try {
       return await this.callUnsafe(verb, args);
@@ -201,12 +290,14 @@ export class VerbEngine {
     }
 
     // Count what a changing call does to the editor's history, so undo can take back whole calls.
-    // Not around close_photo: the document is gone after it, and its record with it.
+    // Not around close_photo: the document is gone after it, and its record with it. Not inside an
+    // open span: the span counts this call together with the work around it.
     const tracker =
       doc &&
       !verb.readOnly &&
       verb.name !== 'history' &&
       verb.name !== 'close_photo' &&
+      !this.spans.has(`${doc.editor}:${doc.id}`) &&
       scopeOf(verb, op) === 'document'
         ? route.adapter.history
         : undefined;
@@ -291,6 +382,7 @@ export class VerbEngine {
       if (verb.name === 'close_photo') {
         this.forget(produced);
         route.adapter.history?.forget(produced);
+        this.spans.delete(`${produced.editor}:${produced.id}`);
       } else this.remember(produced, key);
     }
     return envelope(result, route.editor, produced, route.why, this.router.editors);
