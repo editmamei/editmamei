@@ -197,6 +197,55 @@ describe('path in Photoshop', () => {
     expect(s).toContain('doc.pathItems.add(nm,[sp]);');
   });
 
+  // Photoshop reads DOM path points as points (1/72 inch) whatever the ruler units are, so the
+  // script scales pixels by 72 / resolution. Run it against a stand-in document at two resolutions.
+  const anchorsAt = (resolution: number) => {
+    let added: { entireSubPath: Record<string, number[]>[] }[] = [];
+    const doc = {
+      resolution,
+      pathItems: {
+        length: 0,
+        add: (_name: string, subs: typeof added) => {
+          added = subs;
+        },
+      },
+    };
+    const script = pathFromPointsScript(
+      'Arc',
+      [
+        [100, 100],
+        [300, 200],
+      ],
+      false,
+      [{ in: [80, 100], out: [120, 100] }, {}]
+    );
+    new Function('app', 'PathPointInfo', 'SubPathInfo', 'PointKind', 'ShapeOperation', script)(
+      { activeDocument: doc },
+      function () {},
+      function () {},
+      { SMOOTHPOINT: 'smooth', CORNERPOINT: 'corner' },
+      { SHAPEADD: 'add' }
+    );
+    return added[0].entireSubPath;
+  };
+
+  it('places path points in pixels on a 72 ppi document', () => {
+    const [a, b] = anchorsAt(72);
+    expect(a.anchor).toEqual([100, 100]);
+    expect(a.leftDirection).toEqual([120, 100]);
+    expect(a.rightDirection).toEqual([80, 100]);
+    expect(b.anchor).toEqual([300, 200]);
+  });
+
+  it('scales path points by 72 / resolution so a 300 ppi photo lands where asked', () => {
+    const [a, b] = anchorsAt(300);
+    const k = 72 / 300;
+    expect(a.anchor).toEqual([100 * k, 100 * k]);
+    expect(a.leftDirection).toEqual([120 * k, 100 * k]);
+    expect(a.rightDirection).toEqual([80 * k, 100 * k]);
+    expect(b.anchor).toEqual([300 * k, 200 * k]);
+  });
+
   it('strokes with a sized paintbrush onto a new layer, restoring the tool', () => {
     const s = strokePathScript(undefined, 12, '#336699');
     expect(s).toContain('var nm=null;');

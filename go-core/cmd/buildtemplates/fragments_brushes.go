@@ -136,6 +136,9 @@ func init() {
 
       %s
 
+      // Path points set through the DOM are points (1/72 inch), whatever the ruler units say:
+      // pixels are scaled by 72 / resolution (BrushPoint applies it).
+      var __bw_k = 72 / doc.resolution;
       %s
       var __bw_sub = new SubPathInfo();
       __bw_sub.closed = %s;
@@ -342,12 +345,13 @@ func init() {
 
 		// BrushPoint (br11) — one PathPointInfo construction. Slots (11): i×5, kind, ax, ay, lx, ly, rx, ry.
 		// Inverted handle mapping: leftDirection = out-handle, rightDirection = in-handle (Adobe doc bug).
+		// The caller defines __bw_k = 72 / doc.resolution first: DOM path coordinates are points, not pixels.
 		vault.BrushPoint: `
       var __bw_p%s = new PathPointInfo();
       __bw_p%s.kind = PointKind.%s;
-      __bw_p%s.anchor = [%s, %s];
-      __bw_p%s.leftDirection = [%s, %s];
-      __bw_p%s.rightDirection = [%s, %s];
+      __bw_p%s.anchor = [%s * __bw_k, %s * __bw_k];
+      __bw_p%s.leftDirection = [%s * __bw_k, %s * __bw_k];
+      __bw_p%s.rightDirection = [%s * __bw_k, %s * __bw_k];
   `,
 	})
 }

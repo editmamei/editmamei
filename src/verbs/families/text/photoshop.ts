@@ -319,10 +319,12 @@ export function pathFromPointsScript(
     ...((p.in as number[] | undefined) ?? [p.x, p.y]),
     p.in ? 1 : 0,
   ]);
+  // Path coordinates set through the DOM are points (1/72 inch) whatever the ruler units say, so
+  // pixels are scaled by 72 / resolution: without it a 300 ppi photo gets every point 4.17x too far.
   return `var doc=app.activeDocument;var nm=${js(name)};
 for(var i=0;i<doc.pathItems.length;i++)if(doc.pathItems[i].name===nm)throw new Error('A path named "'+nm+'" exists already. Pick another name, or delete it first.');
-var P=${js(A)};var pts=[];
-for(var j=0;j<P.length;j++){var p=new PathPointInfo();p.kind=P[j][6]?PointKind.SMOOTHPOINT:PointKind.CORNERPOINT;p.anchor=[P[j][0],P[j][1]];p.leftDirection=[P[j][2],P[j][3]];p.rightDirection=[P[j][4],P[j][5]];pts.push(p);}
+var P=${js(A)};var pts=[];var K=72/doc.resolution;
+for(var j=0;j<P.length;j++){var p=new PathPointInfo();p.kind=P[j][6]?PointKind.SMOOTHPOINT:PointKind.CORNERPOINT;p.anchor=[P[j][0]*K,P[j][1]*K];p.leftDirection=[P[j][2]*K,P[j][3]*K];p.rightDirection=[P[j][4]*K,P[j][5]*K];pts.push(p);}
 var sp=new SubPathInfo();sp.closed=${closed ? 'true' : 'false'};sp.operation=ShapeOperation.SHAPEADD;sp.entireSubPath=pts;
 doc.pathItems.add(nm,[sp]);
 return {path:nm,points:P.length,closed:${closed ? 'true' : 'false'}};`;
