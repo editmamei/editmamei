@@ -1,12 +1,12 @@
 # Pro features
 
-Editmamei, the MCP server that lets your AI app edit photos in desktop Photoshop or GIMP, ships in two editions. Community installs free from the public npm registry. Pro is a **downloaded module**: you keep your Community install, activate a license, and Editmamei fetches the signed Pro module and loads it after a restart. Same CLI, same MCP server name; the Pro module is fetched and loaded automatically when your license entitles it, so there's no second package to install by hand.
+Editmamei, the MCP server that lets your AI app edit photos in desktop Photoshop, GIMP or PhotoCraft, ships in two editions. Community installs free from the public npm registry. Pro is a **downloaded module**: you keep your Community install, activate a license, and Editmamei fetches the signed Pro module and loads it after a restart. Same CLI, same MCP server name; the Pro module is fetched and loaded automatically when your license entitles it, so there's no second package to install by hand.
 
-Both editions follow the same rule: your photo is edited, not regenerated. Photoshop and GIMP edit with their own real tools; Pro gives the AI more to work with.
+Both editions follow the same rule: your photo is edited, not regenerated. Photoshop, GIMP and PhotoCraft edit with their own real tools; Pro gives the AI more to work with.
 
 This page describes the line between Community and Pro as it stands today. The split may evolve; see [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing) for the current state.
 
-Editmamei uses one set of tools for both editors, and the [tools list](tools.md) shows each tool's edition. Some Pro tools run in Photoshop or GIMP, some only in Photoshop, and some need no editor at all; each section below says which.
+Editmamei uses one set of tools for every editor, and the [tools list](tools.md) shows each tool's edition. Some Pro tools run in every editor, some only in Photoshop and PhotoCraft, and some need no editor at all; each section below says which.
 
 ---
 
@@ -23,34 +23,34 @@ One license covers two devices; switch a device with `editmamei deactivate` or f
 
 ## Community: what's included free
 
-The Community edition covers the core editing surface most photographers need day to day, in both Photoshop and GIMP unless a line says otherwise:
+The Community edition covers the core editing surface most photographers need day to day, in Photoshop, GIMP and PhotoCraft unless a line says otherwise:
 
-- **Documents:** `open_photo`, `new_canvas`, `close_photo`, `crop`, `resize`, `canvas_size`, `transform_image` (rotate and flip), `convert_mode`, and `export_photo` (JPEG, PNG, PDF and layered PSD in both editors, with a print resolution; WebP, TIFF and XCF in GIMP)
-- **Layers:** `layer` creates, duplicates, deletes, renames, reorders, groups, merges and flattens; Photoshop also stamps the visible layers and rasterizes
+- **Documents:** `open_photo`, `new_canvas`, `close_photo`, `crop`, `resize`, `canvas_size`, `transform_image` (rotate and flip), `convert_mode`, and `export_photo` (JPEG, PNG and layered PSD in every editor; PDF, with a print resolution, in Photoshop and GIMP; WebP and TIFF in GIMP and PhotoCraft; XCF in GIMP)
+- **Layers:** `layer` creates, duplicates, deletes, renames, reorders, groups, merges and flattens; Photoshop and PhotoCraft also stamp the visible layers and rasterize
 - **Layer properties:** opacity, blend mode, visibility and locking, through `layer`
-- **Non-destructive adjustments:** `add_adjustment` for Curves, Levels, Hue/Saturation, Brightness/Contrast, Exposure, Color Balance, Vibrance, Color Temperature, Black and White and more, as adjustment layers in Photoshop and live filters in GIMP (an active selection confines the adjustment)
-- **Effects and tonal tools:** `add_effect` for blurs, sharpening, noise reduction, vignette and Shadows/Highlights in both editors, and many more Photoshop filters, kept editable as Smart Filters. `manage_filters` lists, hides and removes them
-- **Selections:** `select` for rectangle, ellipse, polygon, color range and magic wand, plus luminance range and more in Photoshop. `modify_selection` feathers, expands, contracts and smooths. `saved_selection` keeps one under a name. Every selection returns rich feedback (area, edge complexity, pixel counts), and `selection_preview` shows it
+- **Non-destructive adjustments:** `add_adjustment` for Curves, Levels, Hue/Saturation, Brightness/Contrast, Exposure, Color Balance, Vibrance, Color Temperature, Black and White and more, as adjustment layers in Photoshop and PhotoCraft and live filters in GIMP (an active selection confines the adjustment)
+- **Effects and tonal tools:** `add_effect` for blurs, sharpening, noise reduction, vignette and Shadows/Highlights in every editor, and many more filters in Photoshop and PhotoCraft, kept editable as Smart Filters. `manage_filters` lists, hides and removes them
+- **Selections:** `select` for rectangle, ellipse, polygon, color range and magic wand, plus luminance range and more in Photoshop and PhotoCraft. `modify_selection` feathers, expands, contracts and smooths. `saved_selection` keeps one under a name. Every selection returns rich feedback (area, edge complexity, pixel counts), and `selection_preview` shows it
 - **Layer masks:** `layer_mask` creates from a selection, builds gradient masks, applies, inverts and deletes
 - **Layer styles:** `layer_style` for drop shadow, stroke, outer glow and more
-- **Layer transforms and straightening:** `transform_layer` moves, scales, rotates, fits and skews a layer, and in Photoshop distorts it onto the corners of a selection (a poster onto a wall, a screen in a photo). `transform_image` straightens a tilted phone shot
-- **Content-aware retouch:** `retouch` runs Content-Aware Fill, Patch and Content-Aware Move in Photoshop, each against a selection the AI can verify first
+- **Layer transforms and straightening:** `transform_layer` moves, scales, rotates, fits and skews a layer, and in Photoshop and PhotoCraft distorts it onto the corners of a selection (a poster onto a wall, a screen in a photo). `transform_image` straightens a tilted phone shot
+- **Content-aware retouch:** `retouch` runs Content-Aware Fill, Patch and Content-Aware Move in Photoshop and PhotoCraft, each against a selection the AI can verify first
 - **Remove a thing by name:** `retouch` with `object` ("the person on the right") finds the object on your machine and fills it, its whole box or just its outline, whichever suits the photo
-- **Objects, by name and by box:** `find_objects` finds faces and everyday objects and returns each one's box, on your machine. `select` with `mode=object` turns a box into a selection, and `mode=named_object` turns a label into one. These run in Photoshop and are free
+- **Objects, by name and by box:** `find_objects` finds faces and everyday objects and returns each one's box, on your machine. `select` with `mode=object` turns a box into a selection, and `mode=named_object` turns a label into one. These run in Photoshop and PhotoCraft and are free
 - **Text, including on an object:** `text` creates and edits live text layers (font, size, color, alignment, a fixed box), and in Photoshop sets text on a named object, sized to its width
-- **History:** `history` undoes and redoes in Photoshop, and keeps checkpoints in both editors
+- **History:** `history` undoes and redoes in Photoshop and PhotoCraft, and keeps checkpoints in every editor
 - **Visual verification:** `preview` returns JPEGs inline; `compare` measures regions; `get_histogram` returns 256-bin per-channel histograms with mean, stdev and median
 - **Document insight:** `inspect` reads camera metadata (make, model, lens, ISO, focal length, GPS), the layer tree, history and fonts, lists the open documents, and `status` gives a capability overview
 - **Image placement:** `place_image` adds image files to the document
 - **Scene awareness, on your machine:** `read_scene` measures the horizon and the tonal zones, and finds objects and faces
-- **AI selections and sky replacement:** `select` with `mode=subject` or `mode=sky` (Photoshop's Sensei selections), each returning the same feedback as every other selection so the AI can verify before committing, plus `replace_sky` to swap a sky from a preset or your own file
+- **AI selections and sky replacement:** `select` with `mode=subject` or `mode=sky` (Photoshop's Sensei selections, or PhotoCraft's own), each returning the same feedback as every other selection so the AI can verify before committing, plus `replace_sky` (Photoshop) to swap a sky from a preset or your own file
 - **Relight (Photoshop 28 and later):** `relight` adds up to three lights to a photo with Photoshop's generative Relight, as a new layer above the original, or re-renders an existing Relight layer in place. A free preview (Windows for now) shows Photoshop's own low-resolution look at the lights first, with nothing rendered. Each render, an in-place edit included, spends 30 Adobe Firefly generative credits from your Adobe account, so you're asked first every time, and the whole feature can be turned off in [settings](mcp-reference.md#settings)
-- **Vector shapes and pen paths (Photoshop):** `shape` (rectangle, ellipse, line) and `path` (editable paths, path-to-selection and back), with vector masks through `layer_mask`
-- **Channel compositing (Photoshop):** `apply_image` for luminosity blends and channel-math masks, plus saved selections
-- **Guides (Photoshop):** `guides` adds guides and guide layouts
+- **Vector shapes and pen paths (Photoshop and PhotoCraft):** `shape` (rectangle, ellipse, line) and `path` (editable paths, path-to-selection and back), with vector masks through `layer_mask`
+- **Channel compositing (Photoshop and PhotoCraft):** `apply_image` for luminosity blends and channel-math masks, plus saved selections
+- **Guides (Photoshop and PhotoCraft):** `guides` adds guides and guide layouts
 - **Folders of material:** `list_folder` lists what is in one folder (names, kinds, sizes; never file contents), so you can point your assistant at a folder of logos, photos or fonts instead of naming each file
 - **Several steps at once:** `run_steps` runs up to 25 calls in one round trip
-- **Your recorded Actions (Photoshop):** `actions` lists the Actions palette and plays one by name. Playing follows the same allow-code setting as scripts, because an Action can hold a script step
+- **Your recorded Actions (Photoshop and PhotoCraft):** `actions` lists the Actions palette and plays one by name. Playing follows the same allow-code setting as scripts, because an Action can hold a script step
 - **One-step diagnostics:** `report_problem` writes an anonymized, content-free bug-report bundle to your Downloads
 - **Camera Raw and raw files:** `develop` applies Camera Raw as a re-editable Smart Filter, develops a raw file before it opens, and opens a raw file into a new document in Photoshop or GIMP, described below
 
@@ -89,15 +89,15 @@ Ask for something open, like "make it better," and your AI edits the way a parti
 - `plan_edit`: find the mindset that fits the photo or your words (`op=find`), plan the edit (`op=plan`), and review the result against the plan (`op=review`).
 - `my_mindset`: make a mindset of your own by answering a few questions, in a panel when your AI app shows one. Each is kept as a `.mindset` file in `~/.editmamei/mindsets`; copy the file to share it, or copy one in to use it.
 
-Mindsets work in Photoshop and GIMP.
+Mindsets work in Photoshop, GIMP and PhotoCraft.
 
 ### Photo sets
 
-`edit_set` edits 2 to 20 photos as one set, such as a trip or an event. Your AI edits a hero photo with the mindset, then fits the rest to match it. It works in Photoshop or GIMP (`editor=photoshop` or `editor=gimp`).
+`edit_set` edits 2 to 20 photos as one set, such as a trip or an event. Your AI edits a hero photo with the mindset, then fits the rest to match it. It works in Photoshop, GIMP or PhotoCraft (`editor=photoshop`, `editor=gimp` or `editor=photocraft`).
 
 ### Folder batch
 
-`batch` applies one recipe to a whole folder in the editor's own batch loop, in Photoshop or GIMP, so the per-call cost is paid once instead of once per image.
+`batch` applies one recipe to a whole folder in Photoshop, GIMP or PhotoCraft, so the per-call cost is paid once instead of once per image.
 
 - `op=preview` reports what would be processed before anything is touched.
 - `op=run` does the work in chunks; call it again with `next_offset` until it comes back null.
@@ -119,15 +119,15 @@ Fonts and recorded instruments are downloaded the first time they are needed, an
 
 ### Warp
 
-`warp_layer` is Photoshop only and covers all of it under one `mode` argument:
+`warp_layer` runs in Photoshop and PhotoCraft and covers all of it under one `mode` argument:
 
-- `mode=style`: Photoshop's built-in warp styles.
+- `mode=style`: the built-in warp styles.
 - `mode=mesh`: a custom mesh that holds one edge pinned while the rest lifts, bends, or tapers.
 - `mode=outline`: give a layer the shape of the current selection, each edge following the matching side of the selection.
 
 ### Scripting
 
-- `execute_script`: the escape hatch, arbitrary ExtendScript in Photoshop for when no specific tool fits
+- `execute_script`: the escape hatch, arbitrary ExtendScript in Photoshop, or PhotoCraft's own commands, for when no specific tool fits
 
 ---
 

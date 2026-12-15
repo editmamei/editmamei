@@ -14,6 +14,15 @@ async function moduleIn(edition: 'dev' | 'community' | 'pro'): Promise<ModuleApi
   return import('@editmamei/verbs/module.ts');
 }
 
+/** Photoshop's and GIMP's adapters from the same module graph as `moduleIn`'s last import. */
+async function withoutPhotoCraft() {
+  const [{ photoshopAdapter }, { gimpAdapter }] = await Promise.all([
+    import('@editmamei/verbs/adapters/photoshop.ts'),
+    import('@editmamei/verbs/adapters/gimp.ts'),
+  ]);
+  return [photoshopAdapter, gimpAdapter];
+}
+
 afterEach(() => {
   vi.doUnmock('@editmamei/edition.ts');
   vi.resetModules();
@@ -47,32 +56,33 @@ describe.each(['community', 'pro'] as const)('surface mode in the %s edition', (
   });
 });
 
+// PhotoCraft runs these ops itself (promoted in op-tiers.ts), so these build without it.
 describe('a verb with nothing offered in the edition', () => {
   it('is not listed in a shipped edition, and is in a development build', async () => {
     const shipped = await moduleIn('community');
     const a = fakeHost();
-    shipped.createVerbsModule({ spec: anySpec }).register(a.h);
+    shipped.createVerbsModule({ spec: anySpec, adapters: await withoutPhotoCraft() }).register(a.h);
     // paint's only binding is the Photoshop brush tool, which is held at dev; GIMP has none.
     expect(a.registered.has('paint')).toBe(false);
     expect(a.registered.has('select')).toBe(true);
 
     const dev = await moduleIn('dev');
     const b = fakeHost();
-    dev.createVerbsModule({ spec: anySpec }).register(b.h);
+    dev.createVerbsModule({ spec: anySpec, adapters: await withoutPhotoCraft() }).register(b.h);
     expect(b.registered.has('paint')).toBe(true);
   });
 
   it('keeps a verb that still has an op offered, with fewer ops', async () => {
     const shipped = await moduleIn('community');
     const a = fakeHost();
-    shipped.createVerbsModule({ spec: anySpec }).register(a.h);
+    shipped.createVerbsModule({ spec: anySpec, adapters: await withoutPhotoCraft() }).register(a.h);
     const ops = (a.registered.get('retouch')!.tool.inputSchema.properties!.op as { enum: string[] })
       .enum;
     expect(ops).toContain('fill');
 
     const dev = await moduleIn('dev');
     const b = fakeHost();
-    dev.createVerbsModule({ spec: anySpec }).register(b.h);
+    dev.createVerbsModule({ spec: anySpec, adapters: await withoutPhotoCraft() }).register(b.h);
     const all = (b.registered.get('retouch')!.tool.inputSchema.properties!.op as { enum: string[] })
       .enum;
     // gimp_retouch is held at dev: what only it runs is not offered in a shipped edition.
@@ -80,5 +90,17 @@ describe('a verb with nothing offered in the edition', () => {
       expect(all).toContain(op);
     }
     expect(ops.length).toBeLessThan(all.length);
+  });
+});
+
+describe('PhotoCraft in a shipped edition', () => {
+  it('offers the ops it runs itself, where the other editors hold them at dev', async () => {
+    const shipped = await moduleIn('community');
+    const a = fakeHost();
+    shipped.createVerbsModule({ spec: anySpec }).register(a.h);
+    expect(a.registered.has('paint')).toBe(true);
+    const ops = (a.registered.get('retouch')!.tool.inputSchema.properties!.op as { enum: string[] })
+      .enum;
+    for (const op of ['heal', 'clone', 'spot_heal']) expect(ops).toContain(op);
   });
 });
