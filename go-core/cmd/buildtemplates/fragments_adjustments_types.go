@@ -279,7 +279,7 @@ func init() {
       }
 
       if (resolvedLutPath === null) {
-        throw new Error('Color Lookup: LUT not found: ' + requestedLut + '. Pass an absolute path, or a leaf name matching a file in ' + String(app.path) + '/Presets/3DLUTs/ (extension-agnostic match).');
+        throw new Error('Color Lookup: LUT not found: ' + requestedLut + '. Pass an absolute path, or a leaf name matching a file in ' + new Folder(String(app.path) + '/Presets/3DLUTs').fsName + ' (extension-agnostic match).');
       }
 
       // Photoshop renders a LUT only from the profile it builds while reading the file, and

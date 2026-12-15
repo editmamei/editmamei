@@ -100,6 +100,23 @@ describe('baked color_lookup', () => {
     ]);
   });
 
+  it('refuses a Smart Object before adding an adjustment layer it could not merge into', async () => {
+    const { calls, ctx } = harness('photoshop', [{ smart: true }, { smart: true }]);
+    await expect(run(fx, a, ctx)).rejects.toMatchObject({
+      message: expect.stringContaining('rasterize the layer first'),
+      extra: { fields: ['layer'] },
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it('says plainly that Photoshop names its own Smart Filters', async () => {
+    const { ctx } = harness('photoshop');
+    await expect(run(fx, { ...a, name: 'mine' }, ctx)).rejects.toMatchObject({
+      message: 'Photoshop names its Smart Filters itself: leave out name.',
+      extra: { fields: ['name'] },
+    });
+  });
+
   it('refuses what a baked LUT cannot take, and GIMP has no color_lookup', async () => {
     const { ctx } = harness('photoshop');
     await expect(run(fx, { ...a, smart: true }, ctx)).rejects.toMatchObject({

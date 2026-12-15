@@ -60,6 +60,10 @@ func init() {
       var placement = (position === "TOP")
         ? ElementPlacement.PLACEBEFORE
         : ElementPlacement.PLACEAFTER;
+      // Photoshop keeps the Background at the bottom (moving below it is an "Internal error"):
+      // BOTTOM then means directly above it.
+      var aboveBackground = (position === "BOTTOM" && anchor.isBackgroundLayer === true && layerToMove !== anchor);
+      if (aboveBackground) { placement = ElementPlacement.PLACEBEFORE; }
       // If the layer-to-move IS the anchor, nothing to do.
       if (layerToMove !== anchor) {
         layerToMove.move(anchor, placement);
@@ -68,6 +72,7 @@ func init() {
         moved: true,
         layerName: layerToMove.name,
         position: position,
+        placed_above_background: aboveBackground,
         context: getContextInfo()
       };
     }
