@@ -80,7 +80,9 @@ describe('gimp.yml runs the live suite on every pull request that touches the GI
 describe('ci.yml never lets the bridge Python tests skip silently', () => {
   it('sets EDITMAMEI_REQUIRE_PYTHON on both the Windows and the macOS test step', () => {
     const ci = read('.github/workflows/ci.yml');
-    const steps = [...ci.matchAll(/- name: test\n((?:\s{8,}.*\n)+?)\s+run: npm test\n/g)];
+    const steps = [
+      ...ci.matchAll(/- name: test\n((?:\s{8,}.*\n)+?)\s+run: npm test(?: -- .*)?\n/g),
+    ];
     expect(steps).toHaveLength(2);
     for (const [, body] of steps) {
       expect(body).toMatch(/EDITMAMEI_REQUIRE_PYTHON: '1'/);

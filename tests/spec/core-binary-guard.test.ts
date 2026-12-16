@@ -3,7 +3,11 @@ import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { goCoreBinaryAvailable, hostBinaryPath } from './_helpers.ts';
-import { gatedSpecFilesOrAll, newestSourceMtimeMs } from './core-binary-guard-lib.ts';
+import {
+  gatedSpecFilesOrAll,
+  missingCoreAllowed,
+  newestSourceMtimeMs,
+} from './core-binary-guard-lib.ts';
 
 /**
  * The honest-green guard for the spec suite.
@@ -43,12 +47,20 @@ import { gatedSpecFilesOrAll, newestSourceMtimeMs } from './core-binary-guard-li
  * git hooks inherit the invoking shell's environment). `tests/spec/` ships to
  * the public CE export, where a contributor without a Go toolchain still needs
  * the rest of the suite. It warns to stderr when used, because a skipped test
- * name is not a record of anything.
+ * name is not a record of anything. It is ignored under CI (`CI=true`): a
+ * runner has Go, so there the missing binary fails the run.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
 const GO_CORE_DIR = join(here, '..', '..', 'go-core');
-const allowMissing = process.env.EDITMAMEI_ALLOW_MISSING_CORE === '1';
+const allowMissing = missingCoreAllowed(process.env);
+
+if (process.env.EDITMAMEI_ALLOW_MISSING_CORE === '1' && !allowMissing) {
+  console.warn(
+    '[core-binary-guard] EDITMAMEI_ALLOW_MISSING_CORE=1 is ignored under CI: ' +
+      'a runner has Go, so a missing binary fails the run.'
+  );
+}
 
 if (allowMissing) {
   console.warn(

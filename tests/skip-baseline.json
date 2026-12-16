@@ -1,0 +1,26 @@
+{
+  "about": "Skipped tests per file for each CI job. scripts/check-skips.mjs fails the job on any difference, so a skip is added or removed only by changing this file in the same pull request.",
+  "jobs": {
+    "windows": {
+      "tests/api/snippet-client.test.ts": 3,
+      "tests/cli/desktop-restore.test.ts": 1,
+      "tests/delivery/store.test.ts": 1,
+      "tests/desktop/install-platforms.test.ts": 3,
+      "tests/integration/annotation-quality-guard.test.ts": 5,
+      "tests/integration/build-output.test.ts": 15,
+      "tests/integration/server.test.ts": 2,
+      "tests/integration/tool-tiers.test.ts": 1,
+      "tests/raw/libraw.test.ts": 1,
+      "tests/unit/session-log.test.ts": 2
+    },
+    "macos": {
+      "tests/api/snippet-client.test.ts": 2,
+      "tests/integration/annotation-quality-guard.test.ts": 5,
+      "tests/integration/build-output.test.ts": 15,
+      "tests/integration/server.test.ts": 2,
+      "tests/integration/tool-tiers.test.ts": 1,
+      "tests/platform/windows-runner.test.ts": 1,
+      "tests/unit/session-log.test.ts": 2
+    }
+  }
+}

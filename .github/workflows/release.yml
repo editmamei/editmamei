@@ -183,12 +183,16 @@ jobs:
       - name: typecheck
         run: npm run typecheck
       - name: test
-        run: npm test
+        run: npm test -- --reporter=default --reporter=json --outputFile.json=vitest-report.json
       - name: go build + test
         working-directory: go-core
         run: |
           go build ./...
           go test ./...
+      # The same skip check as CI's Windows job: nothing ships with a test that stopped running
+      # unless tests/skip-baseline.json records it.
+      - name: skip check
+        run: node scripts/check-skips.mjs vitest-report.json windows
       - name: audit production dependencies
         run: npm run audit:ci
       # The CE tarball bundles these same lockfile-pinned packages, so check each

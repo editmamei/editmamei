@@ -19,6 +19,18 @@ export const GATE_IDIOM = 'skipIf(!goCoreBinaryAvailable)';
 export const GUARD_FILENAME = 'core-binary-guard.test.ts';
 
 /**
+ * Whether `EDITMAMEI_ALLOW_MISSING_CORE=1` may turn the guard into a skip.
+ *
+ * Never under CI (`CI=true`, which GitHub Actions sets on every runner). The
+ * opt-out exists for a contributor without a Go toolchain; on a runner the
+ * toolchain is installed, so a missing binary is a broken build, and an env
+ * line added to a workflow must not be able to switch the goldens off.
+ */
+export function missingCoreAllowed(env: NodeJS.ProcessEnv): boolean {
+  return env.EDITMAMEI_ALLOW_MISSING_CORE === '1' && env.CI !== 'true';
+}
+
+/**
  * Spec files that actually gate on the go-core binary, read off disk rather
  * than hardcoded — a count in a message rots the first time someone adds a
  * spec file, and a stale number in a failure message is worse than none.
