@@ -269,12 +269,12 @@ describe('plugin/skills/ leak guard', () => {
     const fullContent = skillFiles.map((f) => readFileSync(f, 'utf8')).join('\n');
     expect(
       fullContent,
-      'skill body must reference ps_ping (the liveness check + first call)'
-    ).toContain('ps_ping');
+      'skill body must reference status (the liveness check + first call)'
+    ).toContain('`status`');
     expect(
       fullContent,
-      'skill body must reference ps_overview (the workflow brief; second call)'
-    ).toContain('ps_overview');
+      'skill body must reference tool_guide (how to read a verb before using it)'
+    ).toContain('`tool_guide');
     expect(
       fullContent,
       'skill body must reference tools/list (the authoritative inventory)'
