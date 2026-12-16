@@ -20,7 +20,7 @@ Before any photo-editing work, **make one tool call to see what is connected.** 
   - **Error indicating the tool doesn't exist / isn't registered** (your app's runtime reports "tool not available" or similar) → THEN report the install instructions below.
   - **Any other error** (no editor running, can't detect install, etc.) → relay the actual error to the user verbatim. Do not generalize to "MCP isn't connected" when the MCP server is what reported the error.
 
-**Editmamei Connect.** If the result of that first call says it is Editmamei Connect, the hosted service (or `status` is not listed, but Connect's `overview` and `open_photo` are), the user is on Connect. Call `overview` and work from what it says. The install instructions below don't apply there.
+**Editmamei Connect.** If the result of `status` says it is Editmamei Connect, the hosted service, the user is on Connect. Work from what `status` says. The install instructions below don't apply there.
 
 Otherwise, if `status` is not registered, tell the user:
 
