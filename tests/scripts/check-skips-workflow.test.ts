@@ -38,15 +38,18 @@ function expectGatingStep(step: string, key: string, expectedIf: string | null) 
 }
 
 const CI_IF = "${{ !cancelled() && env.DOCS_ONLY != 'true' && steps.test.outcome != 'skipped' }}";
+// The Apple Silicon job never runs on a pull request, so it has no docs-only path.
+const CI_IF_NO_DOCS_PATH = "${{ !cancelled() && steps.test.outcome != 'skipped' }}";
 
 const REPORT_FLAG = '--outputFile.json=vitest-report.json';
 
-describe('ci.yml runs the skip check in both test jobs', () => {
+describe('ci.yml runs the skip check in every test job', () => {
   const ci = read('.github/workflows/ci.yml');
 
-  for (const [name, key] of [
-    ['test (windows)', 'windows'],
-    ['test (macos)', 'macos'],
+  for (const [name, key, expectedIf] of [
+    ['test (windows)', 'windows', CI_IF],
+    ['test (macos)', 'macos', CI_IF],
+    ['test (macos-arm64)', 'macos', CI_IF_NO_DOCS_PATH],
   ] as const) {
     it(`${name} writes the report and checks it against the ${key} baseline`, () => {
       const job = jobByName(ci, name);
@@ -54,7 +57,7 @@ describe('ci.yml runs the skip check in both test jobs', () => {
       expect(job).toMatch(/- name: skip check\n/);
       expect(job).toContain(`run: node scripts/check-skips.mjs vitest-report.json ${key}\n`);
       expect(job.indexOf('- name: skip check')).toBeGreaterThan(job.indexOf(REPORT_FLAG));
-      expectGatingStep(skipCheckStep(job), key, CI_IF);
+      expectGatingStep(skipCheckStep(job), key, expectedIf);
     });
   }
 });

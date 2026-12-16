@@ -10,6 +10,9 @@ const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'desktop.y
 
 const ALL_THREE =
   '[{"name":"windows","os":"windows-latest"},{"name":"macos-arm64","os":"macos-15"},{"name":"linux-x64","os":"ubuntu-22.04"}]';
+/** A pull request's macOS panel leg runs on Intel. */
+const PR_THREE =
+  '[{"name":"windows","os":"windows-latest"},{"name":"macos-x64","os":"macos-15-intel"},{"name":"linux-x64","os":"ubuntu-22.04"}]';
 const NO_MAC =
   '[{"name":"windows","os":"windows-latest"},{"name":"linux-x64","os":"ubuntu-22.04"}]';
 
@@ -105,19 +108,19 @@ describe('desktop workflow: which platform-bound jobs a change runs', () => {
     expect(o).toEqual({ render_helper: 'false', panel: NO_MAC });
   });
 
-  it('a change to the app runs the macOS panel leg but not the render helper', () => {
+  it('a change to the app runs the macOS panel leg, on Intel, but not the render helper', () => {
     const o = run({ event: 'pull_request', files: [['desktop/src/lib/cli.ts']] });
-    expect(o).toEqual({ render_helper: 'false', panel: ALL_THREE });
+    expect(o).toEqual({ render_helper: 'false', panel: PR_THREE });
   });
 
   it('a change to the render helper runs it and the macOS panel leg', () => {
     const o = run({ event: 'pull_request', files: [['desktop/render-helper/src/main.rs']] });
-    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+    expect(o).toEqual({ render_helper: 'true', panel: PR_THREE });
   });
 
   it('a change to the workflow itself runs everything', () => {
     const o = run({ event: 'pull_request', files: [['.github/workflows/desktop.yml']] });
-    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+    expect(o).toEqual({ render_helper: 'true', panel: PR_THREE });
   });
 
   it('a file moved out of the render helper counts by its old path', () => {
@@ -125,22 +128,27 @@ describe('desktop workflow: which platform-bound jobs a change runs', () => {
       event: 'pull_request',
       files: [['src/moved.rs', 'desktop/render-helper/src/old.rs']],
     });
-    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+    expect(o).toEqual({ render_helper: 'true', panel: PR_THREE });
   });
 
   it('runs everything when the file list is shorter than the count the API gives', () => {
     const o = run({ event: 'pull_request', files: [['src/a.ts']], count: 2 });
-    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+    expect(o).toEqual({ render_helper: 'true', panel: PR_THREE });
   });
 
   it('runs everything when the pull request head moved on since the event', () => {
     const o = run({ event: 'pull_request', files: [['src/a.ts']], apiHead: 'newer' });
-    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+    expect(o).toEqual({ render_helper: 'true', panel: PR_THREE });
   });
 
   it('runs everything when the file list is empty', () => {
     const o = run({ event: 'pull_request', files: [] });
-    expect(o).toEqual({ render_helper: 'true', panel: ALL_THREE });
+    expect(o).toEqual({ render_helper: 'true', panel: PR_THREE });
+  });
+
+  it('a push runs the macOS panel leg on Apple Silicon', () => {
+    const o = run({ event: 'push', files: [['desktop/src/lib/cli.ts']] });
+    expect(o).toEqual({ render_helper: 'false', panel: ALL_THREE });
   });
 
   it('an engine-only push skips them too', () => {
@@ -166,7 +174,7 @@ describe('desktop workflow: which platform-bound jobs a change runs', () => {
     for (const f of ['src/core/tool-groups.ts', 'src/verbs/verb-names.ts']) {
       expect(run({ event: 'pull_request', files: [[f]] }), f).toEqual({
         render_helper: 'false',
-        panel: ALL_THREE,
+        panel: PR_THREE,
       });
     }
   });
@@ -223,6 +231,23 @@ describe('desktop workflow: the jobs follow the changes job, and run in full wit
     expect(workflow).toMatch(
       /render-helper:\n {4}name: render helper \(\$\{\{ matrix\.name \}\}\)\n {4}needs: changes\n {4}if: \$\{\{ !cancelled\(\) && inputs\.only != 'nix' && needs\.changes\.outputs\.render_helper != 'false' \}\}\n/
     );
+  });
+
+  it('the render helper leaves out only Apple Silicon on a pull request', () => {
+    const m = workflow.match(
+      /include: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '(\[.*?\])' \|\| '(\[.*?\])'\) \}\}\n/
+    );
+    expect(m, 'the render helper matrix picks its list by event').not.toBeNull();
+    type Leg = { name: string; os: string; skip?: string };
+    const pr = JSON.parse(m![1]) as Leg[];
+    const other = JSON.parse(m![2]) as Leg[];
+    expect(pr.map((l) => l.os)).not.toContain('macos-15');
+    expect(pr.map((l) => l.name)).toContain('macos-x64');
+    expect(other.filter((l) => l.name !== 'macos-arm64')).toEqual(pr);
+    expect(other.find((l) => l.name === 'macos-arm64')).toEqual({
+      name: 'macos-arm64',
+      os: 'macos-15',
+    });
   });
 
   it('the panel matrix falls back to all three platforms', () => {
