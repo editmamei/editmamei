@@ -43,8 +43,8 @@ describe('countSkips', () => {
       },
       'D:\\a\\repo'
     );
-    // path.relative only treats these as the same drive on Windows; elsewhere the key keeps the
-    // root, which still fails closed because no baseline key looks like that.
+    // A drive path is absolute only on Windows; elsewhere it is kept whole, which still fails
+    // closed because no baseline key looks like that.
     if (process.platform === 'win32') expect(counts).toEqual({ 'tests/w.test.ts': 1 });
     else expect(Object.keys(counts)).toHaveLength(1);
   });
