@@ -61,7 +61,7 @@ Headless means there's no window to watch: follow progress through `preview`'s r
 
 Apply to every photo-editing request, no exceptions. The loop is the discipline that makes terse prompts produce the same quality as detailed ones.
 
-1. **Assess.** Read the source. Run `inspect` (what=metadata, then what=layers) to see what's actually in the document. Run `preview` to see the image. Run `get_histogram` if tonal range matters to the request. Note whether the source is a camera raw file (its extension, or the metadata) — when it is, "RAW sources — develop first" below governs your first enacting step. Describe what you see in 2-3 sentences before planning. Do not skip this step when the prompt is terse — terse prompts need MORE assessment, not less.
+1. **Assess.** Read the source. Run `inspect` (what=metadata, then what=layers) to see what's actually in the document. Run `preview` to see the image. Run `get_histogram` if tonal range matters to the request. Note whether the source is a camera raw file (`open_photo`'s result says how it developed one) — when it is, "RAW sources — develop first" below governs your first enacting step. Describe what you see in 2-3 sentences before planning. Do not skip this step when the prompt is terse — terse prompts need MORE assessment, not less.
 
 2. **Plan.** Propose a non-destructive layered edit as an ordered list of steps. Each step names the tool, the layer that step creates or modifies, and one sentence of intent. Examples of intent: "shift midtones toward warm to compensate for the overcast cast"; "raise the dark point to keep crushed shadows readable." If the user's prompt was terse or open-ended, share the plan and ask for confirmation before enacting. If the user's prompt was prescriptive, skip confirmation and proceed.
 
@@ -73,7 +73,7 @@ Apply to every photo-editing request, no exceptions. The loop is the discipline 
 
 # Re-orienting mid-session
 
-If you lose track of what tools exist — this skill or the overview scrolled out of context, or you're unsure which tool does a job — call `status` again. It lists every verb with the editors that run it. Use it to find the right verb, then `tool_guide tool=<verb>` for its fields.
+If you lose track of what tools exist — this skill scrolled out of context, or you're unsure which tool does a job — call `status` again. It lists every verb with the editors that run it. Use it to find the right verb, then `tool_guide tool=<verb>` for its fields.
 
 # Task precision: subjective vs precision-critical
 
@@ -97,7 +97,7 @@ Counter-example to avoid: user says "raise the shadows by 15." You do that, then
 
 # RAW sources — develop first
 
-`open_photo` opens a raw capture (DNG, NEF, CR3, ARW, …) in Photoshop as a raw smart object. The open applied last-used/default Camera Raw settings — no deliberate develop has happened yet. When `tools/list` includes a camera-raw develop tool, the FIRST enacting step on a raw document is that develop step, applied to the base smart object. Do not open a raw and start stacking Levels/Curves adjustment layers for global tone — that is a real failure mode (2026-08): the same brighten/contrast goal redone through the develop step produced a materially better result with more headroom. On raw sources the develop step owns global tone and color; adjustment layers come after, for local/masked corrections and finishing moves it can't express.
+In Photoshop, `open_photo` usually opens a raw capture (DNG, NEF, CR3, ARW, …) as a raw smart object, developed from its `.xmp` sidecar or, when it has none, with a starting develop (Camera Raw Auto, the lens profile, capture sharpening, noise reduction). Its result says which. That is a starting point, not a deliberate develop for this photo. When `tools/list` includes `develop`, the FIRST enacting step on a raw document is a `develop` step (its `adjust_layer` operation), applied to the base smart object. Do not open a raw and start stacking Levels/Curves adjustment layers for global tone — that is a real failure mode (2026-08): the same brighten/contrast goal redone through the develop step produced a materially better result with more headroom. On raw sources the develop step owns global tone and color; adjustment layers come after, for local/masked corrections and finishing moves it can't express.
 
 **Be confident, not timid.** A first attempt that nudges three sliders reads as "untouched." Deliver a finished-looking first frame in ONE apply call, working the full surface as the image warrants:
 
@@ -105,14 +105,14 @@ Counter-example to avoid: user says "raise the shadows by 15." You do that, then
 - **Presence**: texture, clarity, dehaze.
 - **Parametric curve** for tonal shape a single contrast slider can't give.
 - **Color**: white balance, vibrance, per-channel HSL where specific colors need steering, and the color-grading wheels (shadows/midtones/highlights) for the look.
-- **Detail**: capture sharpening + noise reduction — raws get none by default.
+- **Detail**: capture sharpening + noise reduction — tune the starting develop's values for this image.
 - **Optics/effects**: vignette and lens corrections when they serve the image.
 
 Large moves are safe: the develop is a re-editable smart filter, nothing bakes. Start bold, check the preview and histogram, then ease off — that beats creeping up over five timid rounds.
 
-**Iterating on the develop:** call the develop tool again in its adjust-existing mode. It reads the current filter state, changes only the sliders you name, and preserves the rest. Never add a second camera-raw filter, and never reach for an adjustment layer to fix what the develop step can still express.
+**Iterating on the develop:** call `develop` (its `adjust_layer` operation) again. It reads the current filter state, changes only the sliders you name, and preserves the rest. Never add a second camera-raw filter, and never reach for an adjustment layer to fix what the develop step can still express.
 
-**If no camera-raw develop tool is in your `tools/list`:** tell the user in one sentence that a develop step isn't available in this session, then build global tone with adjustment layers per the canonical stack. Don't fabricate a develop step or name tools you don't have.
+**If `develop` is not in your `tools/list`:** tell the user in one sentence that a develop step isn't available in this session, then build global tone with adjustment layers per the canonical stack. Don't fabricate a develop step or name tools you don't have.
 
 **User override:** prescriptive prompts win, as always (see "Respecting prescriptive prompts"). If the user names the exact layers to create or says to skip Camera Raw, obey. A terse "edit this photo" on a raw file is NOT an override — it's exactly when develop-first applies.
 
@@ -134,7 +134,7 @@ Any selection that required more than a single rectangle call is non-trivial. No
 
 **If you need the mask later in the session:** note the selection parameters (tool, bounds, feather radius) so you can rebuild in one call rather than re-deriving from scratch.
 
-**If your `tools/list` includes a script execution tool:** use it to save the selection as a named alpha channel in the document, so a later call can turn that channel back into the selection. Use this for any mask you expect to reuse more than twice.
+**If your `tools/list` includes `saved_selection`:** save the selection under a name, so a later call can load it back. Use this for any mask you expect to reuse more than twice.
 
 # Co-working — when the user has touched the document
 
@@ -152,7 +152,7 @@ The cost of `inspect` (what=layers) is ~0.5 seconds. It eliminates the entire cl
 
 - **Adjustment layers over bake operations** for every tonal and color change on non-raw sources. On raw sources the camera-raw develop step owns global tone and color first (see "RAW sources — develop first") — it is equally non-destructive, re-editable at any time; adjustment layers then handle local/masked and finishing work. The `add_adjustment` tool covers the full surface (curves, levels, hue/saturation, brightness/contrast, black & white, color balance, photo filter, vibrance, channel mixer, selective color, gradient map, exposure, color lookup, invert, posterize, threshold).
 - **Mask every adjustment that applies to part of the image**, not the whole. Use a selection first; the adjustment layer auto-masks from the active selection.
-- **Preserve the original.** Pixel-modifying filters auto-duplicate the active layer by default (the auto-duplicate-first pattern). Do not set `apply_to_active_layer` to true unless the user explicitly asked you to bake into the original.
+- **Preserve the original.** `add_effect` keeps a filter editable as a Smart Filter by default (`smart`). Set `smart` to false, or `on_copy` to true, only when the user asked you to bake it.
 - **Group by canonical stack order.** Pre-plan your groups before enacting. Use the professional stack order (bottom to top): Retouching → Dodge & Burn → Global Tone → Color → Effects → Sharpening (see "Canonical layer stack" below). Never let any category grow beyond 3 ungrouped layers — create the group before you add the 4th, not after. A 17-layer flat stack is harder to hand off than a 5-group stack with 3 layers each.
 - **Never erase, always mask.** Use the `create` operation of `layer_mask` and paint black to hide, white to reveal. A masked pixel can always be recovered; a deleted pixel cannot. If a mask covers too much, paint it back or invert it — never reach for the eraser.
 - **Sharpen last, blend Luminosity.** Sharpening amplifies every artifact in the render pipeline above it. Always place sharpening at the very top of the layer stack, after all tone and color work. Set blend mode to `luminosity` with `layer` (its `set` operation, `blend_mode`) to prevent color fringing on high-contrast edges.

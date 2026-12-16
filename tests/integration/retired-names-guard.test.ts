@@ -10,15 +10,21 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /**
  * Text people and AI read must use the 2.0 tool names: a retired name there sends a reader to a
  * tool the server refuses. A name is retired when a verb covers it (the same rule the server
- * refuses by). The engine's own code still uses the old names internally, so only the docs, the
- * README and the bundled skills are scanned.
+ * refuses by). The engine's own code still uses the old names internally, so only the markdown at
+ * the root, in docs/, in .github/ and in the bundled plugin is scanned.
  *
  * Kept out of the scan:
+ * - CHANGELOG.md records the names each release had.
  * - docs/old-tool-names.md lists every old name on purpose.
  * - docs/privacy.md quotes the telemetry records, which carry the internal tool name.
  * - docs/engineering/ describes the per-editor handlers, which keep their old names.
  */
-const EXEMPT = [/^docs\/old-tool-names\.md$/, /^docs\/privacy\.md$/, /^docs\/engineering\//];
+const EXEMPT = [
+  /^CHANGELOG\.md$/,
+  /^docs\/old-tool-names\.md$/,
+  /^docs\/privacy\.md$/,
+  /^docs\/engineering\//,
+];
 
 const RETIRED = new Set(legacyNames().filter((n) => coveringVerb(n)));
 
@@ -34,20 +40,23 @@ function retiredNamesIn(text: string): string[] {
 }
 
 function scannedFiles(): string[] {
+  const rel = (f: string) => relative(REPO_ROOT, f).replace(/\\/g, '/');
   const md = (f: string) => f.endsWith('.md');
+  const root = trackedFiles(REPO_ROOT)
+    .map(rel)
+    .filter((f) => md(f) && !f.includes('/'));
   return [
-    'README.md',
-    ...trackedFiles(REPO_ROOT, 'docs').filter(md),
-    ...trackedFiles(REPO_ROOT, 'plugin').filter(md),
-  ]
-    .map((f) => relative(REPO_ROOT, resolve(REPO_ROOT, f)).replace(/\\/g, '/'))
-    .filter((f) => !EXEMPT.some((re) => re.test(f)));
+    ...root,
+    ...['docs', '.github', 'plugin'].flatMap((d) => trackedFiles(REPO_ROOT, d).map(rel).filter(md)),
+  ].filter((f) => !EXEMPT.some((re) => re.test(f)));
 }
 
 describe('retired tool names in user-facing text', () => {
   it('knows the retired names', () => {
     expect(RETIRED.size).toBeGreaterThan(100);
     expect(RETIRED.has('ps_get_preview')).toBe(true);
+    // The scan matches only this shape: a retired name of another shape would slip past it.
+    for (const n of RETIRED) expect(n).toMatch(/^(?:ps|gimp|pc)_[a-z0-9_]+$/);
   });
 
   it('finds one added on purpose, and passes a verb name and a non-tool identifier', () => {
@@ -55,9 +64,12 @@ describe('retired tool names in user-facing text', () => {
     expect(retiredNamesIn('Call `preview`. Set `gimp_path` in the config.')).toEqual([]);
   });
 
-  it('scans the README, the docs and the bundled skill', () => {
+  it('scans the root docs, docs/, .github/ and the bundled skill', () => {
     const files = scannedFiles();
     expect(files).toContain('README.md');
+    expect(files).toContain('SECURITY.md');
+    expect(files).toContain('.github/ISSUE_TEMPLATE/feature_request.md');
+    expect(files).not.toContain('CHANGELOG.md');
     expect(files).toContain('plugin/skills/editmamei/SKILL.md');
     expect(files.some((f) => f.startsWith('docs/'))).toBe(true);
   });

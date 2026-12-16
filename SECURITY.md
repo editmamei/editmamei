@@ -2,7 +2,7 @@
 
 Editmamei is a Model Context Protocol (MCP) server that drives Adobe Photoshop. Like every MCP
 server, it executes scripts produced by an upstream AI assistant, and it exposes
-`ps_execute_script`, an explicit escape hatch that runs arbitrary ExtendScript inside Photoshop on
+`execute_script`, an explicit escape hatch that runs arbitrary ExtendScript inside Photoshop on
 the user's machine.
 
 Editmamei's trust boundary is "the MCP client is trusted." Where that assumption does not hold on
@@ -35,7 +35,7 @@ In scope:
 - The published `editmamei` npm package, all editions, and the source in this repository.
 - The CLI, including the license and module-provisioning subcommands (`activate`, `deactivate`,
   `license`, `repair`, `config`, `install`, `uninstall`, `status`, `report`).
-- The MCP tool surface, including the `ps_execute_script` safety boundary.
+- The MCP tool surface, including the `execute_script` safety boundary.
 - The licensed module delivery path: signature verification, entitlement checks, and the
   integrity of what gets installed.
 - The session log, diagnostic bundles, and template system under `~/.editmamei/`.
