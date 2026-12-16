@@ -218,9 +218,9 @@ jobs:
     # until GitHub cancels it, which blocks merges, while Intel runners start
     # within minutes. No test depends on the CPU: code that picks a
     # binary per arch takes the arch as a parameter and is unit-tested for both.
-    # This suite does not run on Apple Silicon; the Desktop workflow covers only
-    # the app there. When GitHub retires macos-15-intel, its last Intel image,
-    # move this back to macos-latest.
+    # Apple Silicon runs the same suite after the merge, in `test (macos-arm64)`
+    # below. When GitHub retires macos-15-intel, its last Intel image, move this
+    # back to macos-latest.
     name: test (macos)
     runs-on: macos-15-intel
     needs: changes
@@ -274,4 +274,46 @@ jobs:
       # Some tests skip by platform, so macOS has its own baseline entry.
       - name: skip check
         if: ${{ !cancelled() && env.DOCS_ONLY != 'true' && steps.test.outcome != 'skipped' }}
+        run: node scripts/check-skips.mjs vitest-report.json macos
+
+  # The same suite on Apple Silicon, after the merge: on pushes to `dev` and
+  # `main` and when run by hand, never on a pull request, so a pull request never
+  # waits for an Apple Silicon runner. NOT a required check. A fault that shows
+  # only on Apple Silicon turns this red on `dev`, before any release. It uses
+  # the macOS skip baseline: no skip depends on the CPU.
+  macos-arm64:
+    name: test (macos-arm64)
+    runs-on: macos-15
+    if: github.event_name != 'pull_request'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go-core/go.mod
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: typecheck
+        run: npm run typecheck
+
+      - name: test
+        id: test
+        env:
+          EDITMAMEI_REQUIRE_PYTHON: '1'
+        run: npm test -- --reporter=default --reporter=json --outputFile.json=vitest-report.json
+
+      - name: go build + test
+        working-directory: go-core
+        run: |
+          go build ./...
+          go test ./...
+
+      - name: skip check
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         run: node scripts/check-skips.mjs vitest-report.json macos

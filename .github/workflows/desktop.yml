@@ -3,7 +3,9 @@
 #
 # The checks (app, render helper, panel isolation) run on pull requests to `dev`, on pushes to `dev` and to `feat/desktop-*`
 # branches, weekly, and by hand; the render helper and the macOS panel leg only when the change reaches their code (the
-# `changes` job), except in the weekly and by-hand runs, which run every check. The installers and the Nix jobs run only for `feat/desktop-*` pushes and by hand. Nothing here publishes anything: the installers
+# `changes` job), except in the weekly and by-hand runs, which run every check. On a pull request the macOS checks run on
+# Intel runners only, because Apple Silicon runners can sit unassigned until GitHub cancels the job; Apple Silicon runs
+# them on pushes, weekly and by hand. The installers and the Nix jobs run only for `feat/desktop-*` pushes and by hand. Nothing here publishes anything: the installers
 # are workflow artifacts that expire after 14 days, and no secrets are used. Tauri's own updater artifacts are turned off
 # for these builds (`tauri.ci.conf.json`) because they need a signing key; the macOS jobs pack the app into the archive
 # the updater installs, and the update files are signed later, locally (`desktop/scripts/update-feed.mjs`). The macOS app
@@ -112,7 +114,9 @@ jobs:
           else
             echo "render_helper=false" >> "$GITHUB_OUTPUT"
           fi
+          # A pull request runs the macOS panel leg on Intel (see the top of this file).
           mac='{"name":"macos-arm64","os":"macos-15"},'
+          if [ "$EVENT" = pull_request ]; then mac='{"name":"macos-x64","os":"macos-15-intel"},'; fi
           pages='^src/core/tool-groups\.ts$|^src/verbs/verb-names\.ts$'
           if [ "$full" = false ] && ! grep -qE "^desktop/|$pages|$workflow" paths.txt; then mac=''; fi
           echo "panel=[{\"name\":\"windows\",\"os\":\"windows-latest\"},${mac}{\"name\":\"linux-x64\",\"os\":\"ubuntu-22.04\"}]" >> "$GITHUB_OUTPUT"
@@ -219,8 +223,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows, Apple Silicon and Linux; the macOS leg only when the change reaches the app (the `changes` job). If that job
-        # gave no answer, all three run.
+        # Windows, macOS and Linux; the macOS leg only when the change reaches the app, and on Intel for a pull request (the
+        # `changes` job). If that job gave no answer, all three run, macOS on Apple Silicon.
         include: ${{ fromJSON(needs.changes.outputs.panel || '[{"name":"windows","os":"windows-latest"},{"name":"macos-arm64","os":"macos-15"},{"name":"linux-x64","os":"ubuntu-22.04"}]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -309,19 +313,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: windows
-            os: windows-latest
-          - name: macos-arm64
-            os: macos-15
-          - name: macos-x64
-            os: macos-15-intel
-            # The Intel Mac skips the poster and large-page captures, which Apple Silicon runs on the same macOS code.
-            skip: --skip captures_poster_sizes_whole --skip captures_large_pages_whole
-          - name: linux-x64
-            os: ubuntu-22.04
-          - name: linux-arm64
-            os: ubuntu-22.04-arm
+        # Windows, Apple Silicon, Intel Mac, Linux x64 and arm64; a pull request leaves out Apple Silicon (see the top of
+        # this file). The Intel Mac skips the poster and large-page captures, which Apple Silicon runs on the same macOS
+        # code, so on a pull request they run on Windows and Linux only.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"name":"windows","os":"windows-latest"},{"name":"macos-x64","os":"macos-15-intel","skip":"--skip captures_poster_sizes_whole --skip captures_large_pages_whole"},{"name":"linux-x64","os":"ubuntu-22.04"},{"name":"linux-arm64","os":"ubuntu-22.04-arm"}]' || '[{"name":"windows","os":"windows-latest"},{"name":"macos-arm64","os":"macos-15"},{"name":"macos-x64","os":"macos-15-intel","skip":"--skip captures_poster_sizes_whole --skip captures_large_pages_whole"},{"name":"linux-x64","os":"ubuntu-22.04"},{"name":"linux-arm64","os":"ubuntu-22.04-arm"}]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
