@@ -13,6 +13,14 @@
       "tests/raw/libraw.test.ts": 1,
       "tests/unit/session-log.test.ts": 2
     },
-    "macos": {}
+    "macos": {
+      "tests/api/snippet-client.test.ts": 2,
+      "tests/integration/annotation-quality-guard.test.ts": 5,
+      "tests/integration/build-output.test.ts": 15,
+      "tests/integration/server.test.ts": 2,
+      "tests/integration/tool-tiers.test.ts": 1,
+      "tests/platform/windows-runner.test.ts": 1,
+      "tests/unit/session-log.test.ts": 2
+    }
   }
 }
