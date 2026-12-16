@@ -205,8 +205,16 @@ jobs:
     # in the `dev` ruleset's required status checks, which must list
     # "test (macos)" — this file cannot enforce that, so if the name here ever
     # changes, update the ruleset in the same breath or gating silently lapses.
+    #
+    # Runs on Intel: hosted Apple Silicon runners often leave this job unassigned
+    # until GitHub cancels it, which blocks merges, while Intel runners start
+    # within minutes. No test depends on the CPU: code that picks a
+    # binary per arch takes the arch as a parameter and is unit-tested for both.
+    # This suite does not run on Apple Silicon; the Desktop workflow covers only
+    # the app there. When GitHub retires macos-15-intel, its last Intel image,
+    # move this back to macos-latest.
     name: test (macos)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     needs: changes
     if: ${{ !cancelled() }}
     env:
