@@ -14,7 +14,7 @@ describe('missingCoreAllowed', () => {
     expect(missingCoreAllowed({ EDITMAMEI_ALLOW_MISSING_CORE: '1', CI: 'true' })).toBe(false);
   });
 
-  it.skip('accepts only the exact value 1', () => {
+  it('accepts only the exact value 1', () => {
     expect(missingCoreAllowed({ EDITMAMEI_ALLOW_MISSING_CORE: 'true' })).toBe(false);
   });
 });
