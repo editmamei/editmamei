@@ -37,6 +37,14 @@ import { userOwnedTempRoot } from '@editmamei/utils/temp.ts';
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
+ * Poll interval for tests that advance fake time across CALL_READY_WAIT_MS. Every poll is a real
+ * file check, and 30s of fake time at the default 2ms interval is 15,000 of them: too slow for
+ * the test timeout on a loaded machine. Every step these tests take that needs a poll to run is
+ * 500ms or longer, so 50ms still polls several times within it.
+ */
+const FAKE_TIME_POLL_MS = 50;
+
+/**
  * True if any call to a `vi.spyOn(logger, 'warn'|'error'|...)` spy's first
  * argument contains `substring`. `toHaveBeenCalledWith(expect.stringContaining(...))`
  * looks like it does this but doesn't: it requires the WHOLE argument list to
@@ -159,6 +167,8 @@ class FakeGimpServer {
   maxConcurrentRequests = 0;
   /** When each delayed request (by file name) was first seen. */
   private readonly firstSeen = new Map<string, number>();
+  /** How long the loop sleeps between scans; fake-time tests set FAKE_TIME_POLL_MS. */
+  pollMs = 2;
 
   constructor(
     private readonly rpcDir: string,
@@ -228,7 +238,7 @@ class FakeGimpServer {
           /* already gone */
         }
       }
-      await sleep(2);
+      await sleep(this.pollMs);
     }
   }
 }
@@ -1033,7 +1043,12 @@ describe('GimpSession', () => {
         spawnCount++;
         return makeStubChild().child; // never writes ready -- a slow first launch
       };
-      const { session } = buildSession({ rootDir, spawn, killTree: killTreeSpy });
+      const { session } = buildSession({
+        rootDir,
+        spawn,
+        killTree: killTreeSpy,
+        pollIntervalMs: FAKE_TIME_POLL_MS,
+      });
 
       const call = session.call('ping', {});
       call.catch(() => {});
@@ -1068,10 +1083,17 @@ describe('GimpSession', () => {
         const env = options.env as Record<string, string>;
         const { child } = makeStubChild();
         rpcDir = join(env.EM_GIMP_SESSION, 'rpc');
-        servers.push(new FakeGimpServer(rpcDir, pingOk)); // ready is deliberately NOT written yet
+        const server = new FakeGimpServer(rpcDir, pingOk); // ready is deliberately NOT written yet
+        server.pollMs = FAKE_TIME_POLL_MS;
+        servers.push(server);
         return child;
       };
-      const { session } = buildSession({ rootDir, spawn, killTree: killTreeSpy });
+      const { session } = buildSession({
+        rootDir,
+        spawn,
+        killTree: killTreeSpy,
+        pollIntervalMs: FAKE_TIME_POLL_MS,
+      });
       registerCleanup(rootDir, servers);
 
       const call1 = session.call('ping', {});
@@ -1118,7 +1140,12 @@ describe('GimpSession', () => {
         sessionDir = (options.env as Record<string, string>).EM_GIMP_SESSION;
         return makeStubChild().child; // never writes ready, never exits on its own
       };
-      const { session } = buildSession({ rootDir, spawn, killTree: killTreeSpy });
+      const { session } = buildSession({
+        rootDir,
+        spawn,
+        killTree: killTreeSpy,
+        pollIntervalMs: FAKE_TIME_POLL_MS,
+      });
 
       const call = session.call('ping', {});
       call.catch(() => {});
@@ -1149,7 +1176,7 @@ describe('GimpSession', () => {
         stub = makeStubChild();
         return stub.child; // never writes ready; crashed manually below
       };
-      const { session } = buildSession({ rootDir, spawn });
+      const { session } = buildSession({ rootDir, spawn, pollIntervalMs: FAKE_TIME_POLL_MS });
 
       const unhandled: unknown[] = [];
       const onUnhandledRejection = (reason: unknown) => unhandled.push(reason);
@@ -1212,7 +1239,7 @@ describe('GimpSession', () => {
         stub = makeStubChild();
         return stub.child; // never writes ready
       };
-      const { session } = buildSession({ rootDir, spawn });
+      const { session } = buildSession({ rootDir, spawn, pollIntervalMs: FAKE_TIME_POLL_MS });
 
       const call1 = session.call('ping', {});
       call1.catch(() => {});
@@ -1252,7 +1279,7 @@ describe('GimpSession', () => {
       registerCleanup(rootDir);
       vi.useFakeTimers();
       const spawn: SpawnFn = () => makeStubChild().child; // never writes ready
-      const { session } = buildSession({ rootDir, spawn });
+      const { session } = buildSession({ rootDir, spawn, pollIntervalMs: FAKE_TIME_POLL_MS });
 
       // Both issued in the same synchronous tick, before either has reached
       // its turn on the serialized queue.
@@ -1320,7 +1347,12 @@ describe('GimpSession', () => {
         return reads === 1 ? 100_000 : 100_000 - 50_000 * (reads - 1);
       };
       const spawn: SpawnFn = () => makeStubChild().child; // never writes ready
-      const { session } = buildSession({ rootDir, spawn, nowMonotonic });
+      const { session } = buildSession({
+        rootDir,
+        spawn,
+        nowMonotonic,
+        pollIntervalMs: FAKE_TIME_POLL_MS,
+      });
 
       const call = session.call('ping', {});
       let settled: { code?: unknown } | 'pending' = 'pending';
@@ -1406,7 +1438,7 @@ describe('GimpSession', () => {
       registerCleanup(rootDir);
       vi.useFakeTimers();
       const spawn: SpawnFn = () => makeStubChild().child; // never writes ready
-      const { session } = buildSession({ rootDir, spawn });
+      const { session } = buildSession({ rootDir, spawn, pollIntervalMs: FAKE_TIME_POLL_MS });
 
       const call = session.call('ping', {});
       call.catch(() => {});
@@ -1441,7 +1473,7 @@ describe('GimpSession', () => {
         // origin 'restarted', not a fast reconnect.
         return child;
       };
-      const { session } = buildSession({ rootDir, spawn });
+      const { session } = buildSession({ rootDir, spawn, pollIntervalMs: FAKE_TIME_POLL_MS });
       registerCleanup(rootDir, servers);
 
       await session.call('ping', {}); // reaches ready -- everReady becomes true

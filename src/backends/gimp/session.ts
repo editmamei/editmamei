@@ -109,6 +109,12 @@ export interface GimpSessionOptions {
   opsPyPath?: string;
   /** How long one request may go unanswered before GIMP counts as stuck and is stopped. Defaults to `HUNG_AFTER_MS`. */
   hungAfterMs?: number;
+  /**
+   * How often `#waitForReady` and `#waitForAnswer` check for their file. Defaults to
+   * `POLL_INTERVAL_MS`. Tests that step fake time set a coarser interval: every poll is a real
+   * file check, so a fake 30s wait at the default costs 15,000 of them.
+   */
+  pollIntervalMs?: number;
 }
 
 interface PingResult {
@@ -457,6 +463,7 @@ export class GimpSession {
    */
   private lastFailure: GimpError = new GimpError('gimp_session_restarted', RESTARTED_MESSAGE);
   private readonly hungAfterMs: number;
+  private readonly pollIntervalMs: number;
   /** The request a call stopped waiting for, still running in GIMP (see `HUNG_AFTER_MS`). Belongs to the current process. */
   private inFlight: InFlight | undefined;
   /** Requests that finished after their caller stopped waiting, not yet reported (`takeLateResults`). */
@@ -464,6 +471,7 @@ export class GimpSession {
 
   constructor(opts: GimpSessionOptions) {
     this.hungAfterMs = opts.hungAfterMs ?? HUNG_AFTER_MS;
+    this.pollIntervalMs = opts.pollIntervalMs ?? POLL_INTERVAL_MS;
     this.install = opts.install;
     this.rootDir = opts.rootDir ?? defaultRootDir();
     this.spawnFn = opts.spawn ?? (nodeSpawn as SpawnFn);
@@ -1089,8 +1097,8 @@ export class GimpSession {
       // while still 'starting' would otherwise sit here polling a directory
       // that shutdown() may already have removed for up to the full
       // READY_TIMEOUT_MS (180s) before ever noticing — this is what makes a
-      // shutdown mid-start reject almost immediately (within one
-      // POLL_INTERVAL_MS) instead.
+      // shutdown mid-start reject almost immediately (within one poll
+      // interval) instead.
       this.#assertOpen();
       // Checked BEFORE exitCode: Node commonly reports a spawn failure like
       // ENOENT via the async 'error' event without ever setting a
@@ -1111,7 +1119,7 @@ export class GimpSession {
           `GIMP did not become ready within ${READY_TIMEOUT_MS}ms`
         );
       }
-      await sleep(POLL_INTERVAL_MS);
+      await sleep(this.pollIntervalMs);
     }
   }
 
@@ -1271,7 +1279,7 @@ export class GimpSession {
         );
       }
       if (now > deadline) return false;
-      await sleep(POLL_INTERVAL_MS);
+      await sleep(this.pollIntervalMs);
     }
     return true;
   }
