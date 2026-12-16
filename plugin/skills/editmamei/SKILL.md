@@ -97,7 +97,7 @@ Counter-example to avoid: user says "raise the shadows by 15." You do that, then
 
 # RAW sources — develop first
 
-In Photoshop, `open_photo` usually opens a raw capture (DNG, NEF, CR3, ARW, …) as a raw smart object, developed from its `.xmp` sidecar or, when it has none, with a starting develop (Camera Raw Auto, the lens profile, capture sharpening, noise reduction). Its result says which. That is a starting point, not a deliberate develop for this photo. When `tools/list` includes `develop`, the FIRST enacting step on a raw document is a `develop` step (its `adjust_layer` operation), applied to the base smart object. Do not open a raw and start stacking Levels/Curves adjustment layers for global tone — that is a real failure mode (2026-08): the same brighten/contrast goal redone through the develop step produced a materially better result with more headroom. On raw sources the develop step owns global tone and color; adjustment layers come after, for local/masked corrections and finishing moves it can't express.
+In Photoshop, `open_photo` usually opens a raw capture (DNG, NEF, CR3, ARW, …) as a raw smart object, developed from its `.xmp` sidecar or, when it has none, with a starting develop (Camera Raw Auto, the lens profile, capture sharpening, noise reduction). Its result says which. That is a starting point, not a deliberate develop for this photo. When `tools/list` includes `develop`, the FIRST enacting step on a raw document is a `develop` step (its `adjust_layer` operation), which adds a Camera Raw filter to the base smart object on top of that starting point. Do not open a raw and start stacking Levels/Curves adjustment layers for global tone — that is a real failure mode (2026-08): the same brighten/contrast goal redone through the develop step produced a materially better result with more headroom. On raw sources the develop step owns global tone and color; adjustment layers come after, for local/masked corrections and finishing moves it can't express.
 
 **Be confident, not timid.** A first attempt that nudges three sliders reads as "untouched." Deliver a finished-looking first frame in ONE apply call, working the full surface as the image warrants:
 
@@ -105,7 +105,7 @@ In Photoshop, `open_photo` usually opens a raw capture (DNG, NEF, CR3, ARW, …)
 - **Presence**: texture, clarity, dehaze.
 - **Parametric curve** for tonal shape a single contrast slider can't give.
 - **Color**: white balance, vibrance, per-channel HSL where specific colors need steering, and the color-grading wheels (shadows/midtones/highlights) for the look.
-- **Detail**: capture sharpening + noise reduction — tune the starting develop's values for this image.
+- **Detail**: the starting develop already applied capture sharpening and noise reduction; add more in the filter only if the preview shows it's needed.
 - **Optics/effects**: vignette and lens corrections when they serve the image.
 
 Large moves are safe: the develop is a re-editable smart filter, nothing bakes. Start bold, check the preview and histogram, then ease off — that beats creeping up over five timid rounds.
