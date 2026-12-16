@@ -1097,8 +1097,8 @@ export class GimpSession {
       // while still 'starting' would otherwise sit here polling a directory
       // that shutdown() may already have removed for up to the full
       // READY_TIMEOUT_MS (180s) before ever noticing — this is what makes a
-      // shutdown mid-start reject almost immediately (within one
-      // POLL_INTERVAL_MS) instead.
+      // shutdown mid-start reject almost immediately (within one poll
+      // interval) instead.
       this.#assertOpen();
       // Checked BEFORE exitCode: Node commonly reports a spawn failure like
       // ENOENT via the async 'error' event without ever setting a

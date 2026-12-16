@@ -38,9 +38,9 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
  * Poll interval for tests that advance fake time across CALL_READY_WAIT_MS. Every poll is a real
- * file check, and 30s of fake time at the default 2ms interval is 15,000 of them: more than a
- * loaded CI runner finishes inside the test timeout. Every step these tests take that needs a
- * poll to run is 500ms or longer, so 50ms still polls several times within it.
+ * file check, and 30s of fake time at the default 2ms interval is 15,000 of them: too slow for
+ * the test timeout on a loaded machine. Every step these tests take that needs a poll to run is
+ * 500ms or longer, so 50ms still polls several times within it.
  */
 const FAKE_TIME_POLL_MS = 50;
 
