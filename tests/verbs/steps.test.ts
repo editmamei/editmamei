@@ -154,3 +154,135 @@ describe('run_steps', () => {
     }
   });
 });
+
+describe('run_steps error class', () => {
+  type Fail = Record<string, { text: string; code?: string }>;
+  const failing = (by: Fail) => ({
+    invoke: async (tool: string): Promise<ToolResult> =>
+      tool in by
+        ? {
+            content: [{ type: 'text', text: by[tool].text }],
+            isError: true,
+            ...(by[tool].code ? { structuredContent: { code: by[tool].code } } : {}),
+          }
+        : { content: [{ type: 'text', text: 'done' }] },
+    has: () => true,
+    loadedEditors: () => ['photoshop'],
+  });
+  const run = async (by: Fail, tools: string[]): Promise<Record<string, unknown>> => {
+    const r = await runSteps(failing(by), {
+      steps: tools.map((tool) => ({ tool })),
+      on_error: 'continue',
+    });
+    return r.structuredContent ?? {};
+  };
+
+  it("names a refused step's own code, and puts it on the step", async () => {
+    const sc = await run(
+      { text: { text: 'A text box needs a height.', code: 'unsupported_field' } },
+      ['layer', 'text']
+    );
+    expect(sc.error_class).toBe('unsupported_field');
+    expect(sc.steps).toMatchObject([{ ok: true }, { ok: false, error_class: 'unsupported_field' }]);
+  });
+
+  it('reads the class from the message when the step has no code', async () => {
+    const sc = await run({ layer: { text: 'Layer not found: a.' } }, ['layer']);
+    expect(sc.error_class).toBe('layer_not_found');
+  });
+
+  it("reads a wrapped tool's cause over the verb's edit_failed", async () => {
+    const r = await runSteps(
+      {
+        ...failing({}),
+        invoke: async (): Promise<ToolResult> => ({
+          content: [{ type: 'text', text: 'Layer not found: a.' }],
+          isError: true,
+          structuredContent: { code: 'edit_failed', tool: 'ps_set_layer' },
+        }),
+      },
+      { steps: [{ tool: 'layer' }] }
+    );
+    expect(r.structuredContent?.error_class).toBe('layer_not_found');
+  });
+
+  it('classes a step that throws from its message', async () => {
+    const r = await runSteps(
+      {
+        ...failing({}),
+        invoke: async (): Promise<ToolResult> => {
+          throw new Error('General Photoshop error');
+        },
+      },
+      { steps: [{ tool: 'layer' }] }
+    );
+    expect(r.structuredContent?.error_class).toBe('ps_general_error');
+  });
+
+  it('classes a step the overall ceiling stopped as a timeout', async () => {
+    let clock = 0;
+    const r = await runSteps(
+      {
+        ...failing({}),
+        now: () => clock,
+        invoke: async (): Promise<ToolResult> => {
+          clock += 300_001;
+          return { content: [{ type: 'text', text: 'done' }] };
+        },
+      },
+      { steps: [{ tool: 'layer' }, { tool: 'layer' }] }
+    );
+    expect(r.structuredContent?.error_class).toBe('timeout');
+  });
+
+  it('names one class for several failures that share it', async () => {
+    const same = { text: 'no', code: 'bad_input' };
+    const sc = await run({ text: same, fill: same }, ['text', 'fill']);
+    expect(sc.error_class).toBe('bad_input');
+  });
+
+  it('names no class when failures differ, so a real one is not hidden behind a refusal', async () => {
+    const sc = await run(
+      { text: { text: 'no', code: 'bad_input' }, fill: { text: 'General Photoshop error' } },
+      ['text', 'fill']
+    );
+    expect(sc).not.toHaveProperty('error_class');
+  });
+
+  it('names no class when nothing failed', async () => {
+    expect(await run({}, ['layer'])).not.toHaveProperty('error_class');
+  });
+
+  const sequenceResult = (rolled: boolean, extra: Record<string, unknown>) => ({
+    ...failing({}),
+    invoke: async (): Promise<ToolResult> => ({
+      content: [{ type: 'text', text: 'Sequence stopped at step 2 (text) after a failure' }],
+      isError: true,
+      structuredContent: {
+        rolled_back: rolled,
+        cap_exceeded: false,
+        failed_step: { index: 1, tool: 'text' },
+        ...extra,
+      },
+    }),
+  });
+  const refusal: ToolResult = {
+    content: [{ type: 'text', text: 'no' }],
+    isError: true,
+    structuredContent: { code: 'unsupported_field' },
+  };
+  const rollback = { steps: [{ tool: 'layer' }, { tool: 'text' }], on_error: 'rollback' };
+
+  it.each([
+    ['summary', { steps: [{ index: 1, tool: 'text' }], final: refusal }],
+    ['full', { steps: [{ index: 1, tool: 'text', result: refusal }] }],
+  ])("names the failed step's class after a rollback (return=%s)", async (_mode, extra) => {
+    const r = await runSteps(sequenceResult(true, extra), rollback);
+    expect(r.structuredContent?.error_class).toBe('unsupported_field');
+  });
+
+  it('leaves the message to class a rollback that did not complete', async () => {
+    const r = await runSteps(sequenceResult(false, { final: refusal }), rollback);
+    expect(r.structuredContent).not.toHaveProperty('error_class');
+  });
+});

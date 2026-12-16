@@ -2,7 +2,8 @@
  * Small, pure helpers for the telemetry client's wire fields: mapping the connected MCP
  * client's self-reported name to a fixed enum, coercing a semver-ish version string to its
  * leading major, bounding a parsed major to a wire-safe range, and reading the boot-time
- * platform facts (Node major, CPU arch, OS major).
+ * platform facts (Node major, CPU arch, OS major). Also what a verb call is counted under,
+ * including the class run_steps names for its failed steps.
  *
  * Content-free by construction: every value here is an enum token or a small integer, never
  * a free-text string.
@@ -22,6 +23,7 @@ export {
   itemsFromResult,
 } from '../core/tool-activity.js';
 import { wrapperVerbs } from '../verbs/catalog.js';
+import { ALL_ERROR_CLASSES, NO_ERROR_TEXT_CLASS, classifyError } from '../utils/session-log.js';
 
 /**
  * The MCP clients telemetry can name. The server accepts exactly this list (the telemetry Worker's
@@ -236,6 +238,12 @@ const VERB_ERROR_CLASSES: ReadonlySet<string> = new Set([
 
 const VERB_NAMES: ReadonlySet<string> = new Set(wrapperVerbs());
 
+/** Every class run_steps may name for its failed steps: fixed tokens only. */
+const STEP_ERROR_CLASSES: ReadonlySet<string> = new Set([
+  ...ALL_ERROR_CLASSES,
+  ...VERB_ERROR_CLASSES,
+]);
+
 export interface VerbCallFacts {
   editor?: TelemetryEditor;
   error_class?: string;
@@ -269,8 +277,9 @@ export function failedCallClass(verb: VerbCallFacts, textClass: string | null): 
 
 /**
  * What a verb call's own result says for telemetry: the editor it was routed to, and on a
- * refusal its fixed code. Read from structuredContent and kept only when it is one of the fixed
- * values above; never anything else from the result. Empty for any tool that isn't a verb.
+ * refusal its fixed code (for run_steps, the class its failed steps share). Read from
+ * structuredContent and kept only when it is one of the fixed values above; never anything else
+ * from the result. Empty for any tool that isn't a verb.
  */
 export function verbCallFacts(
   tool: string,
@@ -278,17 +287,35 @@ export function verbCallFacts(
 ): VerbCallFacts {
   if (!VERB_NAMES.has(tool)) return {};
   const sc = result?.structuredContent as
-    { editor?: unknown; code?: unknown; tool?: unknown } | undefined;
+    { editor?: unknown; code?: unknown; tool?: unknown; error_class?: unknown } | undefined;
   const editor = (TELEMETRY_EDITORS as readonly unknown[]).includes(sc?.editor)
     ? (sc!.editor as TelemetryEditor)
     : undefined;
-  const code =
-    typeof sc?.code === 'string' && VERB_ERROR_CLASSES.has(sc.code) ? sc.code : undefined;
+  let code = typeof sc?.code === 'string' && VERB_ERROR_CLASSES.has(sc.code) ? sc.code : undefined;
+  if (
+    !code &&
+    tool === 'run_steps' &&
+    typeof sc?.error_class === 'string' &&
+    STEP_ERROR_CLASSES.has(sc.error_class)
+  ) {
+    code = sc.error_class;
+  }
   return {
     ...(editor ? { editor } : {}),
     ...(code ? { error_class: code } : {}),
     ...(typeof sc?.tool === 'string' ? { wrapped_tool: true } : {}),
   };
+}
+
+/** A failed step's class: what the step is counted under when called on its own. */
+export function stepErrorClass(
+  tool: string,
+  result: { content?: unknown; structuredContent?: unknown }
+): string {
+  const blocks = Array.isArray(result.content) ? result.content : [];
+  const first = (blocks as { type?: unknown; text?: unknown }[]).find((c) => c.type === 'text');
+  const text = first ? String(first.text) : undefined;
+  return failedCallClass(verbCallFacts(tool, result), classifyError(text)) ?? NO_ERROR_TEXT_CLASS;
 }
 
 /**
