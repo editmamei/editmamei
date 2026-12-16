@@ -87,7 +87,7 @@ function sortKeys(obj) {
 
 // GitHub reads `::error ...::` lines as workflow commands; a test path is
 // repository content, so escape what would let it end the command early.
-const escapeData = (s) =>
+export const escapeData = (s) =>
   String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 
 function main() {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { baselineFor, compareSkips, countSkips } from '../../scripts/check-skips.mjs';
+import { baselineFor, compareSkips, countSkips, escapeData } from '../../scripts/check-skips.mjs';
 
 const ROOT = join('/', 'repo');
 
@@ -29,6 +29,32 @@ describe('countSkips', () => {
   it('keys files with forward slashes whatever the platform', () => {
     const counts = countSkips(report({ 'tests/sub/c.test.ts': ['skipped'] }), ROOT);
     expect(Object.keys(counts)).toEqual(['tests/sub/c.test.ts']);
+  });
+
+  it('keys a Windows report, whose names use forward slashes, against a backslash root', () => {
+    const counts = countSkips(
+      {
+        testResults: [
+          {
+            name: 'D:/a/repo/tests/w.test.ts',
+            assertionResults: [{ status: 'skipped' }],
+          },
+        ],
+      },
+      'D:\\a\\repo'
+    );
+    // path.relative only treats these as the same drive on Windows; elsewhere the key keeps the
+    // root, which still fails closed because no baseline key looks like that.
+    if (process.platform === 'win32') expect(counts).toEqual({ 'tests/w.test.ts': 1 });
+    else expect(Object.keys(counts)).toHaveLength(1);
+  });
+
+  it('keeps a relative name as given', () => {
+    const counts = countSkips(
+      { testResults: [{ name: 'tests/r.test.ts', assertionResults: [{ status: 'skipped' }] }] },
+      ROOT
+    );
+    expect(counts).toEqual({ 'tests/r.test.ts': 1 });
   });
 
   it('rejects something that is not a Vitest report', () => {
@@ -69,6 +95,12 @@ describe('compareSkips', () => {
     expect(compareSkips({}, baseline)).toEqual([
       { file: 'tests/a.test.ts', expected: 2, actual: 0 },
     ]);
+  });
+});
+
+describe('escapeData', () => {
+  it('keeps a test path from ending or adding a workflow command', () => {
+    expect(escapeData('a%b\r\n::error::x')).toBe('a%25b%0D%0A::error::x');
   });
 });
 
