@@ -10,7 +10,8 @@
 #
 # The full path is the check that pull requests are gated on, so it
 # deliberately runs exactly what CONTRIBUTING asks contributors to run
-# locally: format, lint, typecheck, and the full test suite. A separate,
+# locally: format, lint, typecheck, and the full test suite, plus a skip check
+# that fails when the tests skipped differ from tests/skip-baseline.json. A separate,
 # NON-required `audit` job surfaces dependency advisories on every PR without
 # letting a newly published advisory in a transitive dep (or a registry outage)
 # block unrelated merges — the release workflow keeps the blocking audit gate.
@@ -144,12 +145,13 @@ jobs:
         run: npm run typecheck
 
       - name: test
+        id: test
         if: env.DOCS_ONLY != 'true'
         env:
           # bridge-python.test.ts runs the GIMP bridge's own Python unit tests; on a runner that is
           # supposed to have Python, a missing interpreter must fail the job, not skip the file.
           EDITMAMEI_REQUIRE_PYTHON: '1'
-        run: npm test
+        run: npm test -- --reporter=default --reporter=json --outputFile.json=vitest-report.json
 
       - name: go build + test
         if: env.DOCS_ONLY != 'true'
@@ -157,6 +159,12 @@ jobs:
         run: |
           go build ./...
           go test ./...
+
+      # A skipped test exits 0. This compares the skips with tests/skip-baseline.json and fails
+      # on any difference, so a test cannot stop running without the baseline changing too.
+      - name: skip check
+        if: ${{ !cancelled() && env.DOCS_ONLY != 'true' && steps.test.outcome != 'skipped' }}
+        run: node scripts/check-skips.mjs vitest-report.json windows
 
   # Deliberately NOT in the required status checks: advisories should be
   # visible on the PR, not able to freeze unrelated merges. release.yml runs
@@ -240,12 +248,13 @@ jobs:
         run: npm run typecheck
 
       - name: test
+        id: test
         if: env.DOCS_ONLY != 'true'
         env:
           # bridge-python.test.ts runs the GIMP bridge's own Python unit tests; on a runner that is
           # supposed to have Python, a missing interpreter must fail the job, not skip the file.
           EDITMAMEI_REQUIRE_PYTHON: '1'
-        run: npm test
+        run: npm test -- --reporter=default --reporter=json --outputFile.json=vitest-report.json
 
       - name: go build + test
         if: env.DOCS_ONLY != 'true'
@@ -253,3 +262,8 @@ jobs:
         run: |
           go build ./...
           go test ./...
+
+      # Some tests skip by platform, so macOS has its own baseline entry.
+      - name: skip check
+        if: ${{ !cancelled() && env.DOCS_ONLY != 'true' && steps.test.outcome != 'skipped' }}
+        run: node scripts/check-skips.mjs vitest-report.json macos

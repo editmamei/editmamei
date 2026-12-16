@@ -67,6 +67,9 @@ fail the run instead of skipping it.
 - Keep the suite green. `npm test`, `npm run lint`, and `npm run typecheck` all pass before you
   open the PR.
 - Add a test for anything behavioral. A bug fix without a regression test tends to come back.
+- CI counts skipped tests per file and fails when the counts differ from
+  `tests/skip-baseline.json`, in either direction. If your change adds, removes or fixes a skip on
+  purpose, update that file in the same PR; the failing check prints the counts it saw.
 - Write the PR title and description as the permanent commit message. Pull requests are
   squash-merged, so the title and description are exactly what lands in the public history. Use a
   [Conventional Commits](https://www.conventionalcommits.org) title, and explain in the body what
