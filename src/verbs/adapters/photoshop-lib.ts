@@ -309,6 +309,28 @@ var __ls=new ActionList();__ls.putReference(__r);var __d=new ActionDescriptor();
 executeAction(charIDToTypeID('Hd  '),__d,DialogModes.NO);return {hidden:true};`;
 }
 
+/** SHOW_ACTIVE_LAYER, but a layer that is already shown is left alone and nothing is hidden after. */
+const SHOW_ACTIVE_LAYER_IF_HIDDEN =
+  "var __d=app.activeDocument;var __l=__d.activeLayer;if(__l.visible||typeof __l.id!=='number'||typeof __d.id!=='number')return {};__l.visible=true;return {layer:__l.id,name:__l.name,doc:__d.id};";
+
+/** Show the active layer with `source`, and hide it again when the call ends, failed or not. */
+async function showActiveLayerForCall(
+  ctx: BindContext,
+  source: string,
+  fallbackName: string
+): Promise<void> {
+  if (!ctx.defer || !ctx.executeScript) return;
+  const shown = (await script(ctx, source)) as
+    { layer?: unknown; name?: unknown; doc?: unknown } | undefined;
+  const layerId = shown?.layer;
+  const docId = shown?.doc;
+  const name = typeof shown?.name === 'string' ? shown.name : fallbackName;
+  if (!Number.isInteger(layerId) || !Number.isInteger(docId)) return;
+  ctx.defer(async () => {
+    await script(ctx, hideLayerScript(layerId as number, docId as number, name));
+  });
+}
+
 /**
  * Select the named layer first, when the call names one. Selecting keeps a hidden layer hidden;
  * Photoshop refuses many edits on a hidden layer, so it is shown for the op and hidden again
@@ -318,16 +340,20 @@ export async function targetLayer(ctx: BindContext, args: Record<string, unknown
   if (typeof args.layer !== 'string' || !args.layer) return;
   const r = await must(ctx, 'ps_select_layer', { name: args.layer });
   const visible = (r.structuredContent as { visible?: unknown } | undefined)?.visible;
-  if (visible !== false || !ctx.defer || !ctx.executeScript) return;
-  const shown = (await script(ctx, SHOW_ACTIVE_LAYER)) as
-    { layer?: unknown; name?: unknown; doc?: unknown } | undefined;
-  const layerId = shown?.layer;
-  const docId = shown?.doc;
-  const name = typeof shown?.name === 'string' ? shown.name : args.layer;
-  if (!Number.isInteger(layerId) || !Number.isInteger(docId)) return;
-  ctx.defer(async () => {
-    await script(ctx, hideLayerScript(layerId as number, docId as number, name));
-  });
+  if (visible !== false) return;
+  await showActiveLayerForCall(ctx, SHOW_ACTIVE_LAYER, args.layer);
+}
+
+/**
+ * For an op that moves or resizes the active layer when the call names none: a hidden active
+ * layer is shown for the op and hidden again after it, as targetLayer does for a named layer.
+ */
+export async function showHiddenActiveLayer(
+  ctx: BindContext,
+  args: Record<string, unknown>
+): Promise<void> {
+  if (typeof args.layer === 'string' && args.layer) return;
+  await showActiveLayerForCall(ctx, SHOW_ACTIVE_LAYER_IF_HIDDEN, '');
 }
 
 /** The shared blend modes in Photoshop's names. pass_through (groups only) is set separately. */

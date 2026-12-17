@@ -6,7 +6,13 @@
  * and color.
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
-import { requireGroup, AM, script, targetLayer } from '../../adapters/photoshop-lib.js';
+import {
+  requireGroup,
+  AM,
+  script,
+  showHiddenActiveLayer,
+  targetLayer,
+} from '../../adapters/photoshop-lib.js';
 import { hexToRgb, must, ok, pick, sc, withFields } from '../../adapters/util.js';
 import { PAINT_TOOLS } from './spec.js';
 import { findNamedObject } from '../core/named-object.js';
@@ -211,6 +217,9 @@ const textOps: Record<string, Binding> = {
     // On a layer that is already paragraph text, a box with a width alone keeps its height.
     checkBox(a, false);
     await targetLayer(ctx, a);
+    // The script moves the layer back to where it was, and Photoshop refuses any move of a hidden
+    // layer after the text has already changed.
+    await showHiddenActiveLayer(ctx, a);
     const r = (await script(ctx, textScript(a, false))) as Args;
     return ok(`Changed the text layer "${String(r?.layer ?? '')}".`, r ?? {});
   }),

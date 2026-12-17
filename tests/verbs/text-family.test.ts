@@ -17,7 +17,8 @@ import {
 } from '@editmamei/verbs/families/text/photoshop.ts';
 import { gimpText, pointsAt } from '@editmamei/verbs/families/text/gimp.ts';
 import { paint, path, shape, text } from '@editmamei/verbs/families/text/spec.ts';
-import { VerbError } from '@editmamei/verbs/types.ts';
+import { hideLayerScript } from '@editmamei/verbs/adapters/photoshop-lib.ts';
+import { VerbError, type BindContext } from '@editmamei/verbs/types.ts';
 import { fail, recorder } from './helpers.ts';
 
 const ps = (verb: string, op: string) => photoshopText[verb]![op]!;
@@ -64,6 +65,50 @@ describe('text in Photoshop', () => {
     await ps('text', 'set').run({ layer: 'Title', size_px: 20 }, r.ctx());
     expect(r.calls).toEqual([{ tool: 'ps_select_layer', args: { name: 'Title' } }]);
     await expect(ps('text', 'set').run({ layer: 'Title' }, r.ctx())).rejects.toThrow(VerbError);
+  });
+
+  describe('set on a hidden layer', () => {
+    /** A context whose show script found the active layer hidden, and collects the clean-up steps. */
+    function hiddenCtx(textScriptFails = false) {
+      const r = recorder();
+      const deferred: Array<() => Promise<void>> = [];
+      const ctx: BindContext = {
+        ...r.ctx(),
+        defer: (step) => void deferred.push(step),
+        executeScript: async (body: string) => {
+          r.scripts.push(body);
+          if (body.includes('__l.visible||')) return { layer: 41, name: 'Title', doc: 7 };
+          if (textScriptFails) throw new Error('Transform is not currently available');
+          return { layer: 'Title' };
+        },
+      };
+      return { r, deferred, ctx };
+    }
+
+    it('shows the active layer before the text script, and hides it again after', async () => {
+      const { r, deferred, ctx } = hiddenCtx();
+      await ps('text', 'set').run({ text: 'New words' }, ctx);
+      expect(r.scripts).toHaveLength(2);
+      expect(r.scripts[0]).toContain('if(__l.visible||');
+      expect(r.scripts[1]).toContain('T.contents="New words";');
+      expect(deferred).toHaveLength(1);
+      await deferred[0]!();
+      expect(r.scripts[2]).toBe(hideLayerScript(41, 7, 'Title'));
+    });
+
+    it('still hides it again when the text script throws', async () => {
+      const { deferred, ctx } = hiddenCtx(true);
+      await expect(ps('text', 'set').run({ text: 'New words' }, ctx)).rejects.toThrow('Transform');
+      expect(deferred).toHaveLength(1);
+    });
+
+    it('shows nothing extra when the call names the layer', async () => {
+      const { r, deferred, ctx } = hiddenCtx();
+      await ps('text', 'set').run({ layer: 'Title', text: 'New words' }, ctx);
+      expect(r.scripts).toHaveLength(1);
+      expect(r.scripts[0]).toContain('T.contents="New words";');
+      expect(deferred).toHaveLength(0);
+    });
   });
 });
 
