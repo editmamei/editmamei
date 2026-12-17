@@ -6,7 +6,7 @@ Each file is generated from the source. Don't edit them by hand.
 | File | What it holds |
 | --- | --- |
 | `verbs.json` | The tools a community build lists: each verb's family, op field, ops and field names, its required fields, and its read-only, destructive and open-world hints. Pro ops are listed with the rest. |
-| `errors.json` | The error result: `isError`, the message as the first text block, and `structuredContent` with at least `code` and `message`. Also the verb error codes, and the classes telemetry reads from an error message. |
+| `errors.json` | The error result: `isError` and the message as the first text block on every failure, plus the `structuredContent` keys every verb refusal has. Also the verb error codes, and the classes telemetry reads from an error message. |
 | `module-abi.json` | The module ABI range this engine loads: `host_min_abi` to `kernel_abi`. |
 
 ## Reading them

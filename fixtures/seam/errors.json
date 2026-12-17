@@ -1,9 +1,9 @@
 {
-  "about": "A refused or failed tool call: isError true, the message as the first text block, and structuredContent with at least code and message. Other structuredContent keys vary by refusal. Telemetry counts a verb call under its code, or under a class read from the message of a tool that is not a verb.",
+  "about": "Every failed tool call has isError true and its message as the first text block. A verb refusal also has structuredContent with code and message; other keys there vary by refusal. Other failures (a missing argument caught before the verb runs, a tool that is not a verb, an unexpected error) may have the text block only. Telemetry counts a verb refusal under its code, and other failures under a class read from the message.",
   "envelope": {
     "isError": true,
     "content_first_text": "message",
-    "structured_required": [
+    "verb_refusal_structured": [
       "code",
       "message"
     ]

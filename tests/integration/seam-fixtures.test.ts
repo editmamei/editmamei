@@ -19,7 +19,8 @@ import type { GimpInstall } from '@editmamei/backends/gimp/detect.ts';
 import { HOST_MIN_ABI, KERNEL_ABI } from '@editmamei/kernel/host-api.ts';
 import { ALL_ERROR_CLASSES } from '@editmamei/utils/session-log.ts';
 import { ALL_VERB_NAMES, CORE_VERBS } from '@editmamei/verbs/catalog.ts';
-import { VERB_ERROR_CODES } from '@editmamei/verbs/types.ts';
+import { errorResult } from '@editmamei/verbs/engine.ts';
+import { VERB_ERROR_CODES, VerbError } from '@editmamei/verbs/types.ts';
 import { verbCallFacts } from '@editmamei/telemetry/activity.ts';
 import { useSessionLogSandbox } from '../fixtures/session-log-sandbox.ts';
 
@@ -66,7 +67,9 @@ function listedTools(): ListedTool[] {
     ...SURFACE_ENV,
     ...Object.keys(process.env).filter((k) => k.startsWith('EDITMAMEI_PHOTOCRAFT')),
   ];
-  for (const name of names) vi.stubEnv(name, undefined);
+  // Cleared and put back by hand: vi.unstubAllEnvs would also undo the session-log sandbox's stubs.
+  const saved = names.map((name) => [name, process.env[name]] as const);
+  for (const name of names) delete process.env[name];
   try {
     const editors = resolveEditorRegistration({ gimp: GIMP, timedOut: false }, 'auto');
     const server = new EditmameiServer({ editors }) as unknown as {
@@ -74,7 +77,7 @@ function listedTools(): ListedTool[] {
     };
     return server.advertisedTools();
   } finally {
-    vi.unstubAllEnvs();
+    for (const [name, value] of saved) if (value !== undefined) process.env[name] = value;
   }
 }
 
@@ -110,17 +113,24 @@ function verbSurface() {
   };
 }
 
+/** The keys a verb refusal's structuredContent always has, read from a real one. */
+function refusalKeys(): string[] {
+  const r = errorResult(new VerbError('example', 'bad_input'));
+  return sorted(Object.keys(r.structuredContent as Record<string, unknown>));
+}
+
 function errors() {
   return {
     about:
-      'A refused or failed tool call: isError true, the message as the first text block, and ' +
-      'structuredContent with at least code and message. Other structuredContent keys vary by ' +
-      'refusal. Telemetry counts a verb call under its code, or under a class read from the ' +
-      'message of a tool that is not a verb.',
+      'Every failed tool call has isError true and its message as the first text block. A verb ' +
+      'refusal also has structuredContent with code and message; other keys there vary by ' +
+      'refusal. Other failures (a missing argument caught before the verb runs, a tool that is ' +
+      'not a verb, an unexpected error) may have the text block only. Telemetry counts a verb ' +
+      'refusal under its code, and other failures under a class read from the message.',
     envelope: {
       isError: true,
       content_first_text: 'message',
-      structured_required: ['code', 'message'],
+      verb_refusal_structured: refusalKeys(),
     },
     verb_codes: sorted(VERB_ERROR_CODES),
     message_classes: sorted(ALL_ERROR_CLASSES),

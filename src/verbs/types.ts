@@ -292,7 +292,7 @@ export interface HistoryTracker {
 }
 
 /**
- * The shared error codes (Connect's public set, plus the engine's own). A refusal carries one as
+ * The shared error codes. A refusal carries one as
  * `structuredContent.code`; telemetry counts it as the call's error class.
  */
 export const VERB_ERROR_CODES = [
