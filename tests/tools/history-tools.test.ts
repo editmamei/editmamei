@@ -32,6 +32,39 @@ describe('createHistoryTools', () => {
     expect(textOf(result)).toContain('Undo successful (3 steps)');
   });
 
+  it('undo to_state_id selects that history state by its ID', async () => {
+    conn = makeConnection({
+      result: { evicted: false, stateId: 100, currentHistoryState: 'Name Change' },
+    });
+    const tools = createHistoryTools(conn.asConnection(), snippetClient);
+    const result = await callTool(tools, 'ps_undo', { to_state_id: 100 });
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({ undone: true, stateId: 100 });
+    const script = conn.lastScript();
+    expect(script).toContain("ref.putIdentifier(charIDToTypeID('HstS'), 100);");
+    expect(script).toContain("executeAction(charIDToTypeID('slct'), desc, DialogModes.NO)");
+  });
+
+  it('undo to_state_id fails, marked evicted, when Photoshop has dropped the state', async () => {
+    conn = makeConnection({
+      result: { evicted: true, stateId: 160, currentHistoryState: 'Name Change' },
+    });
+    const tools = createHistoryTools(conn.asConnection(), snippetClient);
+    const result = await callTool(tools, 'ps_undo', { to_state_id: 100 });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({ undone: false, evicted: true });
+    expect(textOf(result)).toMatch(/no longer in the document history/);
+  });
+
+  it('undo refuses to_state_id with steps, or one that is not a whole number above 0', async () => {
+    const tools = createHistoryTools(conn.asConnection(), snippetClient);
+    for (const args of [{ to_state_id: 5, steps: 2 }, { to_state_id: 0 }, { to_state_id: 1.5 }]) {
+      const result = await callTool(tools, 'ps_undo', args);
+      expect(result.isError).toBe(true);
+    }
+    expect(conn.executions).toHaveLength(0);
+  });
+
   it('redo dispatches a script and pluralizes correctly', async () => {
     const tools = createHistoryTools(conn.asConnection(), snippetClient);
     const result = await callTool(tools, 'ps_redo', { steps: 2 });

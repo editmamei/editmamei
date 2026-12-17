@@ -52,7 +52,12 @@ const fail = (text = 'boom'): ToolResult => ({
 /** A ps_inspect(what='history') result shaped the way performRollback reads it. */
 function historyResult(
   index: number,
-  opts: { stateName?: string; total?: number; documentName?: string | null } = {}
+  opts: {
+    stateName?: string;
+    total?: number;
+    documentName?: string | null;
+    stateId?: number;
+  } = {}
 ): ToolResult {
   const { stateName = `state-${index}`, total = index + 1, documentName = 'doc.psd' } = opts;
   return {
@@ -61,6 +66,7 @@ function historyResult(
       currentIndex: index,
       currentState: stateName,
       totalStates: total,
+      ...(opts.stateId !== undefined ? { currentStateId: opts.stateId } : {}),
       context:
         documentName === null
           ? { hasDocument: false }
@@ -1075,6 +1081,89 @@ describe('createSequenceTools', () => {
     expect(sc.rolled_back).toBe(false);
     expect(sc.rollback_reason).toBe('history_evicted');
     expect(textOf(res)).toMatch(/rollback did not complete/);
+  });
+
+  describe('by history state ID', () => {
+    type Read = Parameters<typeof historyResult>;
+    /** Rollback over one failing step: the capture, the read before undoing, the read after. */
+    async function rollback(
+      reads: Read[],
+      undo: ToolResult = ok('Went back')
+    ): Promise<{ sc: Record<string, unknown>; text: string; undos: Record<string, unknown>[] }> {
+      const undos: Record<string, unknown>[] = [];
+      let n = 0;
+      const invokeTool: FakeInvoke = async (name, args) => {
+        if (name === 'ps_inspect') return historyResult(...reads[Math.min(n++, reads.length - 1)]);
+        if (name === 'ps_undo') {
+          undos.push(args);
+          return undo;
+        }
+        if (name === 'tool_fail') return fail();
+        return ok();
+      };
+      const res = await callTool(createSequenceTools(invokeTool, allow), 'ps_sequence', {
+        steps: [{ tool: 'tool_fail', args: {} }],
+        on_error: 'rollback',
+      });
+      return { sc: res.structuredContent as Record<string, unknown>, text: textOf(res), undos };
+    }
+    const full = { total: 51, stateName: 'Name Change' };
+
+    it('restores a document whose history list is full, where the index no longer moves', async () => {
+      // At the limit every new state drops the oldest, so the cursor stays at index 50
+      // with the same name: the index path would see nothing to undo and fail.
+      const { sc, undos } = await rollback([
+        [50, { ...full, stateId: 100 }],
+        [50, { ...full, stateId: 106 }],
+        [44, { ...full, stateId: 100 }],
+      ]);
+      expect(undos).toEqual([{ to_state_id: 100 }]);
+      expect(sc.rolled_back).toBe(true);
+    });
+
+    it('reports history_evicted when Photoshop has dropped the captured state', async () => {
+      const { sc, text } = await rollback(
+        [
+          [50, { ...full, stateId: 100 }],
+          [50, { ...full, stateId: 160 }],
+        ],
+        {
+          ...fail('History state 100 is no longer in the document history'),
+          structuredContent: { evicted: true },
+        }
+      );
+      expect(sc.rolled_back).toBe(false);
+      expect(sc.rollback_reason).toBe('history_evicted');
+      expect(text).toMatch(/no longer has the state before step 1/);
+    });
+
+    it('reports cursor_moved_backward without undoing when the cursor is older than the capture', async () => {
+      const { sc, undos } = await rollback([
+        [10, { stateId: 100 }],
+        [9, { stateId: 98 }],
+      ]);
+      expect(undos).toEqual([]);
+      expect(sc.rollback_reason).toBe('cursor_moved_backward');
+    });
+
+    it('reports undo_failed when the re-read lands on another state', async () => {
+      const { sc } = await rollback([
+        [10, { stateId: 100 }],
+        [12, { stateId: 104 }],
+        [11, { stateId: 101 }],
+      ]);
+      expect(sc.rolled_back).toBe(false);
+      expect(sc.rollback_reason).toBe('undo_failed');
+    });
+
+    it('needs no undo when the failing step changed nothing', async () => {
+      const { sc, undos } = await rollback([
+        [10, { stateId: 100 }],
+        [10, { stateId: 100 }],
+      ]);
+      expect(undos).toEqual([]);
+      expect(sc.rolled_back).toBe(true);
+    });
   });
 
   it("rollback_reason=undo_failed when performRollback's first read (before undoing) is unusable", async () => {
