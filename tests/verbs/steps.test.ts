@@ -98,8 +98,39 @@ describe('run_steps', () => {
     expect(r1.isError).toBe(true);
     expect(r1.structuredContent).toMatchObject({ stopped: true, failed: 1 });
     const go = deps(['b']);
-    await runSteps(go.d, { steps, on_error: 'continue' });
+    const r2 = await runSteps(go.d, { steps, on_error: 'continue' });
     expect(go.calls.map((c) => c.tool)).toEqual(['a', 'b', 'c']);
+    // Every step ran, as asked: the failed step is reported on its own, not as the call failing.
+    expect(r2.isError).toBeFalsy();
+    expect(r2.structuredContent).toMatchObject({
+      stopped: false,
+      completed: 2,
+      failed: 1,
+      steps: [{ ok: true }, { ok: false }, { ok: true }],
+    });
+  });
+
+  it('fails a stop call whose last step fails, though nothing was left to stop', async () => {
+    const { d } = deps(['c']);
+    const r = await runSteps(d, { steps: [{ tool: 'a' }, { tool: 'b' }, { tool: 'c' }] });
+    expect(r.isError).toBe(true);
+    expect(r.structuredContent).toMatchObject({ stopped: false, failed: 1 });
+  });
+
+  it('fails a continue call that a failed open stopped, and one where every step ran fine is ok', async () => {
+    const opened = deps(['open_photo']);
+    const r = await runSteps(opened.d, {
+      steps: [{ tool: 'open_photo' }, { tool: 'b' }],
+      on_error: 'continue',
+    });
+    expect(opened.calls.map((c) => c.tool)).toEqual(['open_photo']);
+    expect(r.isError).toBe(true);
+    expect(r.structuredContent).toMatchObject({ stopped: true, failed: 1 });
+    const head = r.content?.[0];
+    expect(head && 'text' in head ? head.text : '').toMatch(/; stopped at a failed open\./);
+    const clean = deps();
+    const ok = await runSteps(clean.d, { steps: [{ tool: 'a' }], on_error: 'continue' });
+    expect(ok.isError).toBeFalsy();
   });
 
   it('refuses nesting, approval tools, unknown tools and bad shapes before running anything', async () => {
