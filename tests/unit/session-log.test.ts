@@ -1228,6 +1228,23 @@ describe('SessionLog', () => {
     expect(call.error_class).toBe('ps_command_unavailable');
   });
 
+  it("error_class takes the caller's class for a failed call, and ignores it on success", async () => {
+    const log = new SessionLog('errclass-given', { dir });
+    const failed = {
+      tool: 'text',
+      args: {},
+      success: false,
+      duration_ms: 1,
+      error: 'text create takes at or on_object: one of them.',
+    };
+    await log.append(failed, undefined, undefined, 'bad_input');
+    await log.append({ ...failed, success: true, error: undefined }, undefined, undefined, 'x');
+
+    const [refused, ok] = await readCallLines(log.path);
+    expect(refused.error_class).toBe('bad_input');
+    expect('error_class' in ok).toBe(false);
+  });
+
   // A failed call with no error text at all (e.g. a handler's isError result
   // with no text content block) must still carry a real class — never the
   // empty string, and never an omitted field, both of which read as "nothing

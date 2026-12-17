@@ -5,7 +5,7 @@ import type { ToolResult } from '@editmamei/core/tool-registry.ts';
 type Recorded = { tool: string; via?: string; fields?: string; error_class: string | null };
 
 type Harness = {
-  sessionLog: { append: () => Promise<void> };
+  sessionLog: { append: (...a: unknown[]) => Promise<void> };
   telemetry: {
     recordCall: (c: Recorded) => void;
     recordDiagnostic: () => void;
@@ -24,16 +24,21 @@ type Harness = {
   handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult>;
 };
 
-function harness(): { s: Harness; calls: Recorded[] } {
+function harness(): { s: Harness; calls: Recorded[]; logged: unknown[][] } {
   const calls: Recorded[] = [];
+  const logged: unknown[][] = [];
   const s = new EditmameiServer() as unknown as Harness;
-  s.sessionLog = { append: async () => undefined };
+  s.sessionLog = {
+    append: async (...a) => {
+      logged.push(a);
+    },
+  };
   s.telemetry = {
     recordCall: (c) => calls.push(c),
     recordDiagnostic: () => undefined,
     recordFeatures: () => undefined,
   };
-  return { s, calls };
+  return { s, calls, logged };
 }
 
 const schema = (properties: Record<string, unknown> = {}) => ({ type: 'object', properties });
@@ -94,6 +99,20 @@ describe('usage events: via and refused fields', () => {
       const call = calls.find((c) => c.tool === 'layer');
       expect(call?.error_class).toBe('unsupported_field');
       expect(call?.fields).toBe('zz_declared,other');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("gives the local log the class telemetry counts a verb's refusal under", async () => {
+    vi.stubEnv('EDITMAMEI_SURFACE', 'verbs');
+    try {
+      const { s, calls, logged } = harness();
+      await s.handleToolCall('layer', { op: 'create', my_secret_field_name: 2 });
+      const sent = calls.find((c) => c.tool === 'layer')?.error_class;
+      const local = logged.find((a) => (a[0] as { tool: string }).tool === 'layer');
+      expect(sent).toBe('unsupported_field');
+      expect(local?.[3]).toBe(sent);
     } finally {
       vi.unstubAllEnvs();
     }

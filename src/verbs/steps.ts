@@ -319,10 +319,14 @@ export async function runSteps(
   const cause = sharedClass(failures.map((r) => r.error_class));
   const lines = results.map((r) => `${r.ok ? 'ok' : 'FAILED'} ${r.step}. ${r.tool}: ${r.message}`);
   const stopped = capped !== null || results.length < steps.length;
+  // With continue, a failed step is the caller's accepted outcome and is reported (and counted) as
+  // that step; the call itself fails only when it couldn't run every step (a failed open, or the
+  // overall budget). ps_sequence decides success the same way.
+  const isError = failed > 0 && (onError !== 'continue' || stopped);
   // Worded as ps_sequence words it, so both read as a timeout.
   const head = capped
     ? `Sequence exceeded its ${SEQUENCE_OVERALL_TIMEOUT_MS}ms budget before step ${capped.step} (${capped.tool}) could run; stopped after ${capped.step - 1}/${steps.length} step(s).`
-    : `${results.length - failed} of ${steps.length} steps ran${failed ? `, ${failed} failed` : ''}${stopped ? '; stopped at the first failure' : ''}.`;
+    : `${results.length - failed} of ${steps.length} steps ran${failed ? `, ${failed} failed` : ''}${stopped ? (onError === 'continue' ? '; stopped at a failed open' : '; stopped at the first failure') : ''}.`;
   return {
     content: [
       {
@@ -331,7 +335,7 @@ export async function runSteps(
       },
       ...full,
     ],
-    ...(failed ? { isError: true } : {}),
+    ...(isError ? { isError: true } : {}),
     structuredContent: {
       steps: results,
       completed: results.length - failed,

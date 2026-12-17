@@ -865,6 +865,9 @@ export class SessionLog {
    *                    needs that number for something else (server.ts's onCall hook also
    *                    threads it to telemetry) — passing it here skips a second walk of the
    *                    same result. Computed fresh from `result` when omitted.
+   * @param failedClass A failed call's class as telemetry counts it (a verb's refusal is named by
+   *                    its code, not its message), so the local log and telemetry name the same
+   *                    failure the same way. Read from the error text when omitted.
    */
   async append(
     entry: {
@@ -875,7 +878,8 @@ export class SessionLog {
       error?: string;
     },
     result?: unknown,
-    resultBytes?: number
+    resultBytes?: number,
+    failedClass?: string
   ): Promise<void> {
     // Lazy meta emission — before any call line, and with mcp_client available.
     if (!this.metaEmitted) {
@@ -926,7 +930,9 @@ export class SessionLog {
     // not in the classifier. Without it, a genuine failure logs with no
     // error_class field at all — the diagnostics bundle and any other reader
     // then sees a failure with nothing to act on.
-    const errorClass = entry.success ? null : (classifyError(entry.error) ?? NO_ERROR_TEXT_CLASS);
+    const errorClass = entry.success
+      ? null
+      : (failedClass ?? classifyError(entry.error) ?? NO_ERROR_TEXT_CLASS);
 
     // Full result capture — only when EDITMAMEI_LOG_RESULTS=1 (off by default
     // for privacy). The captured copy goes through the SAME discipline as

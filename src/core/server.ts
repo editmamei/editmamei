@@ -581,6 +581,10 @@ export class EditmameiServer {
         // otherwise walk the same content blocks independently, over what can be a
         // hundreds-of-KB result, on every single tool call.
         const resultBytes = computeResultBytes(entry.result);
+        // A verb's own refusal carries a fixed code, which names the failure better than its
+        // message text; a verb call also names the editor it ran in. The local log and telemetry
+        // both class a failure from it, so the two name the same failure the same way.
+        const verb = verbCallFacts(entry.tool, entry.result);
         // Local NDJSON evidence log — fire-and-forget. `append` builds its retry key with a
         // bare JSON.stringify, so args that cannot serialize (a cycle, a throwing getter)
         // would reject. Real MCP args are JSON.parse output and cannot be either, but this
@@ -596,7 +600,10 @@ export class EditmameiServer {
               ...(entry.error ? { error: entry.error } : {}),
             },
             entry.result,
-            resultBytes
+            resultBytes,
+            entry.success
+              ? undefined
+              : (failedCallClass(verb, classifyError(entry.error)) ?? undefined)
           )
           .catch((err) => {
             this.logger.debug(`session log append failed: ${String(err)}`);
@@ -631,9 +638,6 @@ export class EditmameiServer {
         const isPingDowngrade =
           entry.tool === 'ps_ping' && !telemetrySuccess && entry.error === undefined;
         const pingFailure = isPingDowngrade ? this.lastPingFailure : null;
-        // A verb's own refusal carries a fixed code, which names the failure better than its
-        // message text; a verb call also names the editor it ran in.
-        const verb = verbCallFacts(entry.tool, entry.result);
         const errorClass = telemetrySuccess
           ? classifyError(entry.error)
           : (failedCallClass(verb, classifyError(entry.error)) ??
