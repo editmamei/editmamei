@@ -78,7 +78,9 @@ describe('text in Photoshop', () => {
         executeScript: async (body: string) => {
           r.scripts.push(body);
           if (body.includes('__l.visible||')) return { layer: 41, name: 'Title', doc: 7 };
-          if (textScriptFails) throw new Error('Transform is not currently available');
+          if (textScriptFails && body.includes('T.contents')) {
+            throw new Error('Transform is not currently available');
+          }
           return { layer: 'Title' };
         },
       };
@@ -97,9 +99,11 @@ describe('text in Photoshop', () => {
     });
 
     it('still hides it again when the text script throws', async () => {
-      const { deferred, ctx } = hiddenCtx(true);
+      const { r, deferred, ctx } = hiddenCtx(true);
       await expect(ps('text', 'set').run({ text: 'New words' }, ctx)).rejects.toThrow('Transform');
       expect(deferred).toHaveLength(1);
+      await deferred[0]!();
+      expect(r.scripts[r.scripts.length - 1]).toBe(hideLayerScript(41, 7, 'Title'));
     });
 
     it('shows nothing extra when the call names the layer', async () => {

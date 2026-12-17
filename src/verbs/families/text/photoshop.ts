@@ -218,7 +218,7 @@ const textOps: Record<string, Binding> = {
     checkBox(a, false);
     await targetLayer(ctx, a);
     // The script moves the layer back to where it was, and Photoshop refuses any move of a hidden
-    // layer after the text has already changed.
+    // layer, even by zero, so it fails with the text already changed.
     await showHiddenActiveLayer(ctx, a);
     const r = (await script(ctx, textScript(a, false))) as Args;
     return ok(`Changed the text layer "${String(r?.layer ?? '')}".`, r ?? {});
