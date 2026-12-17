@@ -7,7 +7,7 @@
       "tests/delivery/store.test.ts": 1,
       "tests/desktop/install-platforms.test.ts": 3,
       "tests/integration/annotation-quality-guard.test.ts": 5,
-      "tests/integration/build-output.test.ts": 15,
+      "tests/integration/build-output.test.ts": 16,
       "tests/integration/server.test.ts": 2,
       "tests/integration/tool-tiers.test.ts": 1,
       "tests/raw/libraw.test.ts": 1,
@@ -16,7 +16,7 @@
     "macos": {
       "tests/api/snippet-client.test.ts": 2,
       "tests/integration/annotation-quality-guard.test.ts": 5,
-      "tests/integration/build-output.test.ts": 15,
+      "tests/integration/build-output.test.ts": 16,
       "tests/integration/server.test.ts": 2,
       "tests/integration/tool-tiers.test.ts": 1,
       "tests/platform/windows-runner.test.ts": 1,

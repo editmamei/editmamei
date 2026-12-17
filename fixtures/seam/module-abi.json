@@ -1,0 +1,5 @@
+{
+  "about": "A module declares the ABI it needs. This engine runs modules from host_min_abi up to kernel_abi.",
+  "kernel_abi": 3,
+  "host_min_abi": 3
+}

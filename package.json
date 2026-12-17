@@ -19,6 +19,7 @@
   },
   "files": [
     "dist",
+    "fixtures/seam",
     "README.md",
     "LICENSE.md",
     "NOTICES.md"
@@ -33,6 +34,7 @@
     "build:wrappers": "tsx scripts/build-wrappers.ts",
     "docs:feature-names": "tsx scripts/generate-feature-names.ts",
     "docs:old-tool-names": "tsx scripts/generate-old-tool-names.ts",
+    "fixtures:seam": "vitest run tests/integration/seam-fixtures.test.ts -u",
     "start": "node dist/index.js",
     "lint": "eslint src --ext .ts",
     "format": "prettier --write \"src/**/*.ts\" \"scripts/**/*.{ts,mjs}\" \"tests/**/*.ts\"",

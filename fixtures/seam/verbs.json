@@ -1,0 +1,1681 @@
+{
+  "edition": "community",
+  "about": "The tools a community build lists, with each verb's ops and field names. A Pro op is listed with the rest; without the Pro module a call to it is refused with needs_pro.",
+  "tools": [
+    {
+      "name": "actions",
+      "kind": "verb",
+      "family": "automation",
+      "op_field": "op",
+      "ops": [
+        "list",
+        "play"
+      ],
+      "fields": [
+        "action_name",
+        "action_set_name",
+        "document",
+        "editor",
+        "editor_options",
+        "op"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "add_adjustment",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "type",
+      "ops": [
+        "black_and_white",
+        "brightness_contrast",
+        "channel_mixer",
+        "clarity",
+        "color_balance",
+        "color_lookup",
+        "color_temperature",
+        "curves",
+        "exposure",
+        "gradient_map",
+        "hue_saturation",
+        "invert",
+        "levels",
+        "photo_filter",
+        "posterize",
+        "saturation",
+        "selective_color",
+        "threshold",
+        "vibrance"
+      ],
+      "fields": [
+        "blue",
+        "brightness",
+        "channel",
+        "clarity",
+        "clip_to_below",
+        "color",
+        "colors",
+        "contrast",
+        "cyan_red",
+        "dehaze",
+        "density",
+        "dither",
+        "document",
+        "edit",
+        "editor_options",
+        "exposure",
+        "from_kelvin",
+        "gamma",
+        "gray",
+        "green",
+        "group",
+        "hue",
+        "in_high",
+        "in_low",
+        "invert_mask",
+        "layer",
+        "level",
+        "levels_count",
+        "lightness",
+        "lut",
+        "magenta_green",
+        "mask_from_selection",
+        "method",
+        "monochrome",
+        "name",
+        "offset",
+        "out_high",
+        "out_low",
+        "points",
+        "preserve_luminosity",
+        "preset",
+        "range",
+        "red",
+        "reverse",
+        "saturation",
+        "scale",
+        "stops",
+        "tint",
+        "to_kelvin",
+        "type",
+        "vibrance",
+        "weights",
+        "yellow_blue"
+      ],
+      "required": [
+        "type"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "add_effect",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "type",
+      "ops": [
+        "add_noise",
+        "average",
+        "box_blur",
+        "color_lookup",
+        "despeckle",
+        "displace",
+        "distort",
+        "dust_and_scratches",
+        "equalize",
+        "gaussian_blur",
+        "grain",
+        "high_pass",
+        "lens_blur",
+        "maximum",
+        "median",
+        "minimum",
+        "motion_blur",
+        "noise_reduction",
+        "offset",
+        "oil_paint",
+        "pixelate",
+        "radial_blur",
+        "render",
+        "shadows_highlights",
+        "sharpen",
+        "smart_sharpen",
+        "stylize",
+        "surface_blur",
+        "vignette"
+      ],
+      "fields": [
+        "alpha_noise",
+        "amount",
+        "amplitude_max",
+        "amplitude_min",
+        "angle_degrees",
+        "black_clip_percent",
+        "bristle_detail",
+        "brush_scale",
+        "cell_size_px",
+        "center",
+        "center_percent",
+        "cleanliness",
+        "color_correction",
+        "color_noise",
+        "contour_edge",
+        "contour_level",
+        "depth_source",
+        "distribution",
+        "document",
+        "edit",
+        "editor_options",
+        "feather",
+        "fiber_strength",
+        "file_path",
+        "focal_distance",
+        "grain_size",
+        "highlight_color_correction",
+        "highlight_fade",
+        "highlight_radius_px",
+        "highlight_width",
+        "highlights",
+        "horizontal_scale",
+        "invert_depth",
+        "iris_curvature",
+        "iris_rotation_degrees",
+        "iris_shape",
+        "layer",
+        "length_px",
+        "light_direction_degrees",
+        "lighting",
+        "lut",
+        "map_fit",
+        "midpoint",
+        "midtone_contrast",
+        "monochrome",
+        "name",
+        "on_copy",
+        "opacity",
+        "per_channel",
+        "polar_conversion",
+        "preserve_details",
+        "preserve_shape",
+        "radius_px",
+        "relief_height_px",
+        "remove_blur",
+        "remove_jpeg_artifact",
+        "render_quality",
+        "ridges",
+        "ripple_size",
+        "roughness",
+        "screen_angles_degrees",
+        "seed",
+        "shadow_fade",
+        "shadow_radius_px",
+        "shadow_width",
+        "shadows",
+        "sharpen_details",
+        "shift_px",
+        "shine",
+        "smart",
+        "specular_brightness",
+        "specular_threshold",
+        "strength",
+        "style",
+        "stylization",
+        "threshold",
+        "tile_count",
+        "tile_offset_percent",
+        "type",
+        "undefined_areas",
+        "variance",
+        "vertical_scale",
+        "wave_generators",
+        "wavelength_max",
+        "wavelength_min",
+        "white_clip_percent",
+        "white_point_shift",
+        "wind_direction",
+        "wind_method"
+      ],
+      "required": [
+        "type"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "apply_image",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "apply",
+        "calculations"
+      ],
+      "fields": [
+        "blend_mode",
+        "channel",
+        "channel2",
+        "document",
+        "editor_options",
+        "in_place",
+        "layer",
+        "name",
+        "op",
+        "opacity",
+        "selection_name",
+        "selection_name2",
+        "source",
+        "source2"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "bake",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "in_place",
+        "new_layer"
+      ],
+      "fields": [
+        "all",
+        "document",
+        "editor_options",
+        "layer",
+        "op"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "batch",
+      "kind": "verb",
+      "family": "automation",
+      "op_field": "op",
+      "ops": [
+        "export_action",
+        "preview",
+        "run"
+      ],
+      "fields": [
+        "atn_path",
+        "chunk_size",
+        "destination_folder",
+        "editor",
+        "editor_options",
+        "format",
+        "input_files",
+        "max_long_edge",
+        "offset",
+        "op",
+        "output_folder",
+        "overwrite",
+        "quality",
+        "raw",
+        "recipe",
+        "source_aspect",
+        "source_folder"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "canvas_size",
+      "kind": "verb",
+      "family": "photos",
+      "fields": [
+        "anchor",
+        "document",
+        "editor_options",
+        "fill",
+        "height",
+        "offset",
+        "width"
+      ],
+      "required": [],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "close_photo",
+      "kind": "verb",
+      "family": "photos",
+      "fields": [
+        "document",
+        "editor_options",
+        "overwrite",
+        "save"
+      ],
+      "required": [],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "compare",
+      "kind": "verb",
+      "family": "photos",
+      "op_field": "op",
+      "ops": [
+        "before_after",
+        "layer_to_region",
+        "regions"
+      ],
+      "fields": [
+        "a",
+        "b",
+        "channels",
+        "document",
+        "editor_options",
+        "include_previews",
+        "layer",
+        "max_px",
+        "op",
+        "region",
+        "tolerance_px"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": true,
+      "destructive": false,
+      "open_world": false
+    },
+    {
+      "name": "convert_mode",
+      "kind": "verb",
+      "family": "photos",
+      "fields": [
+        "bit_depth",
+        "color_mode",
+        "document",
+        "dot_shape",
+        "editor_options",
+        "screen_angle_degrees",
+        "screen_lpi"
+      ],
+      "required": [],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "crop",
+      "kind": "verb",
+      "family": "photos",
+      "fields": [
+        "aspect",
+        "document",
+        "editor_options",
+        "keep",
+        "platform",
+        "region"
+      ],
+      "required": [],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "develop",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "adjust_file",
+        "adjust_layer",
+        "list_presets",
+        "open_raw",
+        "read_file",
+        "read_layer"
+      ],
+      "fields": [
+        "auto_tone",
+        "bit_depth",
+        "black_and_white",
+        "blacks",
+        "camera_profile",
+        "clarity",
+        "color_grade",
+        "contrast",
+        "crop",
+        "dehaze",
+        "developer",
+        "document",
+        "editor",
+        "editor_options",
+        "exposure",
+        "file_path",
+        "grain",
+        "highlight_recovery",
+        "highlights",
+        "hsl",
+        "layer",
+        "lens",
+        "lens_profile",
+        "noise_reduction",
+        "op",
+        "open_after",
+        "parametric_curve",
+        "perspective",
+        "preset",
+        "reopen",
+        "saturation",
+        "shadow_tint",
+        "shadows",
+        "sharpening",
+        "temperature_kelvin",
+        "temperature_shift",
+        "texture",
+        "tint",
+        "tone_curve",
+        "upright",
+        "use_sidecar",
+        "vibrance",
+        "vignette",
+        "white_balance",
+        "whites"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "edit_set",
+      "kind": "verb",
+      "family": "mindsets",
+      "op_field": "op",
+      "ops": [
+        "refit",
+        "review",
+        "start",
+        "status"
+      ],
+      "fields": [
+        "deliverable",
+        "editor",
+        "editor_options",
+        "hero",
+        "job",
+        "mindset",
+        "my_mindset",
+        "op",
+        "out",
+        "set",
+        "sources",
+        "style"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "export_photo",
+      "kind": "verb",
+      "family": "photos",
+      "fields": [
+        "bit_depth",
+        "color_profile",
+        "document",
+        "editor_options",
+        "file_path",
+        "keep_scene_channels",
+        "long_edge_px",
+        "lossless",
+        "maximize_compatibility",
+        "overwrite",
+        "png_compression",
+        "ppi",
+        "quality",
+        "tiff_compression",
+        "transparent"
+      ],
+      "required": [],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "fill",
+      "kind": "verb",
+      "family": "design",
+      "op_field": "op",
+      "ops": [
+        "color",
+        "color_layer",
+        "gradient_layer"
+      ],
+      "fields": [
+        "angle_degrees",
+        "blend_mode",
+        "center",
+        "color",
+        "dither",
+        "document",
+        "editor_options",
+        "end",
+        "group",
+        "invert_mask",
+        "layer",
+        "mask_from_selection",
+        "name",
+        "offset_percent",
+        "op",
+        "opacity",
+        "opacity_stops",
+        "radius_px",
+        "reverse",
+        "scale_percent",
+        "start",
+        "stops",
+        "style"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "find_objects",
+      "kind": "verb",
+      "family": "editing",
+      "fields": [
+        "document",
+        "editor_options",
+        "kind",
+        "label",
+        "max_objects",
+        "max_px",
+        "min_confidence",
+        "min_face_confidence",
+        "min_object_confidence",
+        "show_boxes"
+      ],
+      "required": [],
+      "read_only": true,
+      "destructive": false,
+      "open_world": false
+    },
+    {
+      "name": "get_histogram",
+      "kind": "verb",
+      "family": "photos",
+      "fields": [
+        "channels",
+        "document",
+        "editor_options",
+        "region",
+        "selected_only"
+      ],
+      "required": [],
+      "read_only": true,
+      "destructive": false,
+      "open_world": false
+    },
+    {
+      "name": "guides",
+      "kind": "verb",
+      "family": "design",
+      "op_field": "op",
+      "ops": [
+        "add",
+        "clear",
+        "layout"
+      ],
+      "fields": [
+        "columns",
+        "document",
+        "editor_options",
+        "op",
+        "orientation",
+        "position_px",
+        "rows"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "history",
+      "kind": "verb",
+      "family": "photos",
+      "op_field": "op",
+      "ops": [
+        "checkpoint",
+        "delete",
+        "redo",
+        "restore",
+        "undo"
+      ],
+      "fields": [
+        "checkpoint_id",
+        "document",
+        "editor_options",
+        "op",
+        "steps"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "inspect",
+      "kind": "verb",
+      "family": "photos",
+      "op_field": "what",
+      "ops": [
+        "document",
+        "documents",
+        "fonts",
+        "history",
+        "layer",
+        "layers",
+        "metadata",
+        "selection",
+        "smart_object"
+      ],
+      "fields": [
+        "document",
+        "editor",
+        "editor_options",
+        "filter",
+        "layer",
+        "sections",
+        "what"
+      ],
+      "required": [
+        "what"
+      ],
+      "read_only": true,
+      "destructive": false,
+      "open_world": false
+    },
+    {
+      "name": "layer",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "copy_selection",
+        "create",
+        "delete",
+        "duplicate",
+        "flatten",
+        "group",
+        "merge_down",
+        "merge_visible",
+        "rasterize",
+        "reorder",
+        "set",
+        "stamp_visible",
+        "ungroup"
+      ],
+      "fields": [
+        "blend_mode",
+        "blend_space",
+        "clipped",
+        "discard_hidden",
+        "document",
+        "editor_options",
+        "fill",
+        "fill_opacity",
+        "group",
+        "height_px",
+        "layer",
+        "layers",
+        "locked",
+        "name",
+        "op",
+        "opacity",
+        "position",
+        "relative_to",
+        "visible",
+        "width_px"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "layer_mask",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "apply",
+        "create",
+        "delete",
+        "gradient",
+        "invert",
+        "set"
+      ],
+      "fields": [
+        "center",
+        "document",
+        "editor_options",
+        "enabled",
+        "fade_end",
+        "fade_extent",
+        "fade_start",
+        "fade_to",
+        "from",
+        "kind",
+        "layer",
+        "linked",
+        "op",
+        "radius_px",
+        "source",
+        "to"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "layer_style",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "add",
+        "clear",
+        "list",
+        "remove",
+        "set"
+      ],
+      "fields": [
+        "angle_degrees",
+        "color",
+        "distance_px",
+        "document",
+        "editor_options",
+        "layer",
+        "op",
+        "opacity",
+        "position",
+        "size_px",
+        "spread_percent",
+        "style"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "list_folder",
+      "kind": "tool",
+      "family": "photos",
+      "fields": [
+        "kind",
+        "path"
+      ],
+      "required": [
+        "path"
+      ],
+      "read_only": true,
+      "destructive": false,
+      "open_world": true
+    },
+    {
+      "name": "manage_filters",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "hide",
+        "list",
+        "remove",
+        "set_blend",
+        "show"
+      ],
+      "fields": [
+        "blend_mode",
+        "document",
+        "editor_options",
+        "filter_id",
+        "filter_ids",
+        "layer",
+        "op",
+        "opacity"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "match_layer",
+      "kind": "verb",
+      "family": "editing",
+      "fields": [
+        "document",
+        "edge_contract_px",
+        "edge_feather_px",
+        "editor_options",
+        "layer",
+        "match",
+        "reference",
+        "strength",
+        "surround_px"
+      ],
+      "required": [],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "modify_selection",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "border",
+        "contract",
+        "expand",
+        "feather",
+        "grow",
+        "harden",
+        "refine_edge",
+        "similar",
+        "smooth",
+        "transform"
+      ],
+      "fields": [
+        "angle_degrees",
+        "anti_alias",
+        "at_canvas_bounds",
+        "by",
+        "contrast",
+        "decontaminate",
+        "document",
+        "edge_radius_px",
+        "editor_options",
+        "feather_px",
+        "height_percent",
+        "op",
+        "px",
+        "save_as",
+        "shift_edge",
+        "smoothness",
+        "tolerance",
+        "width_percent"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "my_mindset",
+      "kind": "verb",
+      "family": "mindsets",
+      "op_field": "op",
+      "ops": [
+        "build",
+        "delete",
+        "list",
+        "questions",
+        "save",
+        "show"
+      ],
+      "fields": [
+        "creed",
+        "default",
+        "editor",
+        "editor_options",
+        "eye",
+        "finish",
+        "finished_when",
+        "frame",
+        "from",
+        "intensity",
+        "light",
+        "looks_for",
+        "name",
+        "never",
+        "op",
+        "panel",
+        "removal",
+        "skin",
+        "styles",
+        "voice"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "new_canvas",
+      "kind": "verb",
+      "family": "photos",
+      "fields": [
+        "bit_depth",
+        "color_mode",
+        "editor",
+        "editor_options",
+        "fill",
+        "height",
+        "name",
+        "ppi",
+        "width"
+      ],
+      "required": [],
+      "read_only": false,
+      "destructive": false,
+      "open_world": false
+    },
+    {
+      "name": "open_photo",
+      "kind": "verb",
+      "family": "photos",
+      "fields": [
+        "bit_depth",
+        "editor",
+        "editor_options",
+        "file_path",
+        "raw_setup",
+        "suppress_dialogs"
+      ],
+      "required": [],
+      "read_only": false,
+      "destructive": false,
+      "open_world": false
+    },
+    {
+      "name": "paint",
+      "kind": "verb",
+      "family": "design",
+      "op_field": "tool",
+      "ops": [
+        "blur",
+        "brush",
+        "burn",
+        "dodge",
+        "eraser",
+        "pencil",
+        "sharpen",
+        "smudge",
+        "sponge"
+      ],
+      "fields": [
+        "brush",
+        "closed",
+        "color",
+        "document",
+        "editor_options",
+        "flow",
+        "handles",
+        "hardness",
+        "in_place",
+        "jitter_px",
+        "layer",
+        "opacity",
+        "points",
+        "size_px",
+        "tool"
+      ],
+      "required": [
+        "tool"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "path",
+      "kind": "verb",
+      "family": "design",
+      "op_field": "op",
+      "ops": [
+        "clip",
+        "create",
+        "delete",
+        "fill",
+        "from_selection",
+        "list",
+        "stroke",
+        "to_selection"
+      ],
+      "fields": [
+        "anti_alias",
+        "blend_mode",
+        "closed",
+        "color",
+        "combine",
+        "current_brush",
+        "document",
+        "editor_options",
+        "feather_px",
+        "flatness",
+        "handles",
+        "in_place",
+        "layer",
+        "name",
+        "op",
+        "opacity",
+        "path",
+        "points",
+        "size_px",
+        "tolerance_px",
+        "tool"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "place_image",
+      "kind": "verb",
+      "family": "editing",
+      "fields": [
+        "at",
+        "document",
+        "editor_options",
+        "file_path",
+        "group",
+        "height_px",
+        "name",
+        "scale_percent",
+        "width_px"
+      ],
+      "required": [],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "plan_edit",
+      "kind": "verb",
+      "family": "mindsets",
+      "op_field": "op",
+      "ops": [
+        "find",
+        "plan",
+        "review"
+      ],
+      "fields": [
+        "count",
+        "deliverable",
+        "document",
+        "documents",
+        "editor",
+        "editor_options",
+        "job",
+        "mindset",
+        "my_mindset",
+        "op",
+        "request",
+        "restart",
+        "sees",
+        "story",
+        "style",
+        "subject"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": false,
+      "open_world": false
+    },
+    {
+      "name": "preview",
+      "kind": "verb",
+      "family": "photos",
+      "fields": [
+        "annotations",
+        "document",
+        "editor_options",
+        "max_px",
+        "quality",
+        "region"
+      ],
+      "required": [],
+      "read_only": true,
+      "destructive": false,
+      "open_world": false
+    },
+    {
+      "name": "read_scene",
+      "kind": "verb",
+      "family": "editing",
+      "fields": [
+        "document",
+        "editor_options",
+        "max_px",
+        "refresh",
+        "show_boxes"
+      ],
+      "required": [],
+      "read_only": true,
+      "destructive": false,
+      "open_world": false
+    },
+    {
+      "name": "relight",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "preview",
+        "render"
+      ],
+      "fields": [
+        "confirm_adobe_credits",
+        "document",
+        "editor_options",
+        "layer",
+        "lights",
+        "new_layer",
+        "op",
+        "original_light_pct"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "replace_sky",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "list_skies",
+        "replace"
+      ],
+      "fields": [
+        "document",
+        "edge_light_pct",
+        "editor",
+        "editor_options",
+        "fade_edge",
+        "foreground_light_pct",
+        "harmonize_pct",
+        "op",
+        "shift_edge",
+        "sky",
+        "sky_brightness",
+        "sky_file",
+        "sky_name",
+        "sky_warmth"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "report_problem",
+      "kind": "tool",
+      "family": "help",
+      "fields": [
+        "note"
+      ],
+      "required": [],
+      "read_only": false,
+      "destructive": false,
+      "open_world": true
+    },
+    {
+      "name": "resize",
+      "kind": "verb",
+      "family": "photos",
+      "fields": [
+        "document",
+        "editor_options",
+        "height",
+        "long_edge_px",
+        "resample",
+        "width"
+      ],
+      "required": [],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "retouch",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "clone",
+        "fill",
+        "generative_remove",
+        "heal",
+        "move",
+        "patch",
+        "spot_heal"
+      ],
+      "fields": [
+        "around",
+        "blend_mode",
+        "brush",
+        "color_adaptation",
+        "color_amount",
+        "confirm_adobe_credits",
+        "document",
+        "editor_options",
+        "flow",
+        "hardness_pct",
+        "in_place",
+        "layer",
+        "mirror",
+        "object",
+        "offset_px",
+        "op",
+        "opacity",
+        "points",
+        "region",
+        "reshuffle",
+        "respect_transparency",
+        "rotate",
+        "sample_all_layers",
+        "scale",
+        "size_px",
+        "smoothing",
+        "source_layer",
+        "spots",
+        "structure",
+        "use_source"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "run_steps",
+      "kind": "verb",
+      "family": "automation",
+      "fields": [
+        "editor",
+        "on_error",
+        "return",
+        "steps",
+        "vars"
+      ],
+      "required": [],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "saved_selection",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "delete",
+        "duplicate",
+        "list",
+        "load",
+        "save"
+      ],
+      "fields": [
+        "combine",
+        "document",
+        "editor_options",
+        "name",
+        "new_name",
+        "op"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "select",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "mode",
+      "ops": [
+        "all",
+        "color_range",
+        "ellipse",
+        "focus_area",
+        "invert",
+        "layer_pixels",
+        "luminance_range",
+        "magic_wand",
+        "named_object",
+        "none",
+        "object",
+        "out_of_gamut",
+        "polygon",
+        "rectangle",
+        "skin_tones",
+        "sky",
+        "subject"
+      ],
+      "fields": [
+        "anti_alias",
+        "color",
+        "combine",
+        "contiguous",
+        "document",
+        "editor_options",
+        "faces",
+        "feather_px",
+        "fuzziness",
+        "in_focus_px",
+        "invert",
+        "label",
+        "layer",
+        "lower_limit",
+        "mode",
+        "point",
+        "points",
+        "range",
+        "region",
+        "sample_all_layers",
+        "soft_edge",
+        "tolerance",
+        "upper_limit",
+        "which"
+      ],
+      "required": [
+        "mode"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "selection_preview",
+      "kind": "verb",
+      "family": "editing",
+      "fields": [
+        "document",
+        "editor_options",
+        "max_px",
+        "name",
+        "view"
+      ],
+      "required": [],
+      "read_only": true,
+      "destructive": false,
+      "open_world": false
+    },
+    {
+      "name": "shape",
+      "kind": "verb",
+      "family": "design",
+      "op_field": "op",
+      "ops": [
+        "ellipse",
+        "line",
+        "rectangle"
+      ],
+      "fields": [
+        "corner_radius_px",
+        "document",
+        "editor_options",
+        "fill",
+        "group",
+        "op",
+        "points",
+        "region",
+        "stroke",
+        "stroke_px"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "smart_object",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "convert",
+        "copy"
+      ],
+      "fields": [
+        "document",
+        "editor_options",
+        "layer",
+        "op"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "status",
+      "kind": "verb",
+      "family": "help",
+      "fields": [
+        "editor"
+      ],
+      "required": [],
+      "read_only": true,
+      "destructive": false,
+      "open_world": false
+    },
+    {
+      "name": "text",
+      "kind": "verb",
+      "family": "design",
+      "op_field": "op",
+      "ops": [
+        "create",
+        "set"
+      ],
+      "fields": [
+        "align",
+        "at",
+        "box",
+        "color",
+        "document",
+        "editor_options",
+        "fit",
+        "font",
+        "layer",
+        "min_size_px",
+        "on_object",
+        "op",
+        "size_px",
+        "text",
+        "warp"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "tool_guide",
+      "kind": "verb",
+      "family": "help",
+      "fields": [
+        "editor",
+        "editor_options",
+        "op",
+        "query",
+        "tool"
+      ],
+      "required": [],
+      "read_only": true,
+      "destructive": false,
+      "open_world": false
+    },
+    {
+      "name": "transform_image",
+      "kind": "verb",
+      "family": "photos",
+      "op_field": "op",
+      "ops": [
+        "flip",
+        "rotate"
+      ],
+      "fields": [
+        "angle_degrees",
+        "direction",
+        "document",
+        "editor_options",
+        "expand",
+        "op"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "transform_layer",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "op",
+      "ops": [
+        "distort",
+        "fit",
+        "flip",
+        "free",
+        "move",
+        "rotate",
+        "scale",
+        "skew"
+      ],
+      "fields": [
+        "anchor",
+        "angle_degrees",
+        "by",
+        "corners",
+        "cover",
+        "direction",
+        "document",
+        "editor_options",
+        "from_selection",
+        "height_percent",
+        "horizontal_degrees",
+        "interpolation",
+        "layer",
+        "op",
+        "percent",
+        "region",
+        "to",
+        "vertical_degrees",
+        "width_percent"
+      ],
+      "required": [
+        "op"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    },
+    {
+      "name": "warp_layer",
+      "kind": "verb",
+      "family": "editing",
+      "op_field": "mode",
+      "ops": [
+        "mesh",
+        "outline",
+        "style"
+      ],
+      "fields": [
+        "bend",
+        "bend_at",
+        "bend_sharpness",
+        "cells",
+        "cols_cells",
+        "cross_cells",
+        "document",
+        "editor_options",
+        "h_distort",
+        "lift",
+        "mesh_points",
+        "mode",
+        "orientation",
+        "pin_edge",
+        "rows_cells",
+        "taper",
+        "v_distort",
+        "warp_style"
+      ],
+      "required": [
+        "mode"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "open_world": false
+    }
+  ]
+}

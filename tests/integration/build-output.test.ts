@@ -231,9 +231,20 @@ describe('package.json files[] — edition-conditional license entry', () => {
     expect(files).toContain('LICENSE');
     expect(files).not.toContain('LICENSE.md');
   });
+
+  it('only the community package ships the seam fixtures', () => {
+    expect(packageFilesList('community')).toContain('fixtures/seam');
+    expect(packageFilesList('pro')).not.toContain('fixtures/seam');
+  });
 });
 
 describe.skipIf(!bundlesBuilt)('CE package legal docs', () => {
+  it('the seam fixtures are copied into the CE package directory', () => {
+    for (const file of ['verbs.json', 'errors.json', 'module-abi.json']) {
+      expect(existsSync(join(CE_PKG_DIR, 'fixtures', 'seam', file)), file).toBe(true);
+    }
+  });
+
   it('LICENSE.md is copied into the CE package directory', () => {
     expect(
       existsSync(join(CE_PKG_DIR, 'LICENSE.md')),
