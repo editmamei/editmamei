@@ -291,18 +291,24 @@ export interface HistoryTracker {
   forget(doc: DocRef): void;
 }
 
-/** The shared error codes (Connect's public set, plus the engine's own). */
-export type VerbErrorCode =
-  | 'bad_input'
-  | 'needs_pro'
-  | 'not_on_this_host'
-  | 'editor_unavailable'
-  | 'unsupported_op'
-  | 'unsupported_field'
-  | 'no_document'
-  | 'ambiguous_document'
-  | 'edit_failed'
-  | 'renamed';
+/**
+ * The shared error codes. A refusal carries one as
+ * `structuredContent.code`; telemetry counts it as the call's error class.
+ */
+export const VERB_ERROR_CODES = [
+  'bad_input',
+  'needs_pro',
+  'not_on_this_host',
+  'editor_unavailable',
+  'unsupported_op',
+  'unsupported_field',
+  'no_document',
+  'ambiguous_document',
+  'edit_failed',
+  'renamed',
+] as const;
+
+export type VerbErrorCode = (typeof VERB_ERROR_CODES)[number];
 
 export class VerbError extends Error {
   constructor(

@@ -22,6 +22,7 @@ export {
   itemsFromResult,
 } from '../core/tool-activity.js';
 import { wrapperVerbs } from '../verbs/catalog.js';
+import { VERB_ERROR_CODES } from '../verbs/types.js';
 
 /**
  * The MCP clients telemetry can name. The server accepts exactly this list (the telemetry Worker's
@@ -221,18 +222,7 @@ export const TELEMETRY_EDITORS = ['photoshop', 'gimp', 'photocraft'] as const;
 export type TelemetryEditor = (typeof TELEMETRY_EDITORS)[number];
 
 /** Verb refusal codes (VerbErrorCode) sent as the call's error class: fixed tokens. */
-const VERB_ERROR_CLASSES: ReadonlySet<string> = new Set([
-  'bad_input',
-  'needs_pro',
-  'not_on_this_host',
-  'editor_unavailable',
-  'unsupported_op',
-  'unsupported_field',
-  'no_document',
-  'ambiguous_document',
-  'edit_failed',
-  'renamed',
-]);
+const VERB_ERROR_CLASSES: ReadonlySet<string> = new Set(VERB_ERROR_CODES);
 
 const VERB_NAMES: ReadonlySet<string> = new Set(wrapperVerbs());
 

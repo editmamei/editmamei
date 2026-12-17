@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -264,7 +265,15 @@ export function requiredDistributionDocs(edition: Edition): string[] {
  * unit-testable without needing a built packages/<edition>/ dir on disk.
  */
 export function packageFilesList(edition: Edition): string[] {
-  return ['dist', ...requiredDistributionDocs(edition)];
+  return ['dist', ...seamFixtureDirs(edition), ...requiredDistributionDocs(edition)];
+}
+
+/**
+ * The seam fixtures (fixtures/seam/README.md): what programs that pin this engine's npm version
+ * read from it. They describe the community build, so only that package ships them.
+ */
+export function seamFixtureDirs(edition: Edition): string[] {
+  return edition === 'community' ? ['fixtures/seam'] : [];
 }
 
 /** The repo-root package.json fields the published manifest draws from. */
@@ -353,6 +362,9 @@ export function writePackageJson(edition: Edition, version: string): void {
  * npm tarball and .mcpb bundle ship to end users — a silently-skipped copy
  * here means a published package with no license file, so a missing root doc
  * fails the build instead of being dropped quietly.
+ *
+ * Also copies the seam fixtures into the community package, replacing any copy already there so a
+ * removed fixture file doesn't linger. Missing fixtures fail the build the same way.
  */
 export function copyDistributionFiles(edition: Edition): void {
   const out = packageDir(edition);
@@ -362,6 +374,14 @@ export function copyDistributionFiles(edition: Edition): void {
       throw new Error(`copyDistributionFiles: required root doc missing: ${src}`);
     }
     writeFileSync(join(out, name), readFileSync(src));
+  }
+  for (const dir of seamFixtureDirs(edition)) {
+    const src = join(REPO_ROOT, dir);
+    if (!existsSync(src)) {
+      throw new Error(`copyDistributionFiles: seam fixtures missing: ${src}`);
+    }
+    rmSync(join(out, dir), { recursive: true, force: true });
+    cpSync(src, join(out, dir), { recursive: true });
   }
 }
 
