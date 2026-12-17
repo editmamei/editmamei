@@ -108,9 +108,19 @@ func init() {
       }
     }
 
+    // The current state's ID. Unlike its index, it still names the same state once the
+    // history list is full and each new step drops the oldest one.
+    var currentStateId = null;
+    try {
+      var __hsRef = new ActionReference();
+      __hsRef.putEnumerated(charIDToTypeID('HstS'), charIDToTypeID('Ordn'), charIDToTypeID('Trgt'));
+      currentStateId = executeActionGet(__hsRef).getInteger(stringIDToTypeID('ID'));
+    } catch (eId) {}
+
     var result = {
       totalStates: states.length,
       currentIndex: currentIndex,
+      currentStateId: currentStateId,
       currentState: currentIndex >= 0 ? states[currentIndex].name : 'Unknown',
       canUndo: currentIndex > 0,
       canRedo: currentIndex < states.length - 1,

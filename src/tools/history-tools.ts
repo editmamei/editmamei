@@ -17,6 +17,61 @@ const undoSchema: JsonSchemaObject = {
   },
 };
 
+/**
+ * Selects a history state by its ID. A state Photoshop has dropped from its history list can't be
+ * selected; the script reports that instead of throwing, and the cursor stays where it was.
+ */
+export function undoToStateScript(stateId: number): string {
+  return `if (app.documents.length === 0) throw new Error('No document is open in Photoshop');
+function __current() {
+  var r = new ActionReference();
+  r.putEnumerated(charIDToTypeID('HstS'), charIDToTypeID('Ordn'), charIDToTypeID('Trgt'));
+  var d = executeActionGet(r);
+  return { id: d.getInteger(stringIDToTypeID('ID')), name: d.getString(stringIDToTypeID('name')) };
+}
+var ref = new ActionReference();
+ref.putIdentifier(charIDToTypeID('HstS'), ${Math.trunc(stateId)});
+var desc = new ActionDescriptor();
+desc.putReference(charIDToTypeID('null'), ref);
+var evicted = false;
+try { executeAction(charIDToTypeID('slct'), desc, DialogModes.NO); } catch (e) { evicted = true; }
+var now = __current();
+return { evicted: evicted, stateId: now.id, currentHistoryState: now.name };`;
+}
+
+async function undoToState(connection: PhotoshopConnection, stateId: number): Promise<ToolResult> {
+  try {
+    const r = (await runScript(connection, undoToStateScript(stateId))) as {
+      evicted?: boolean;
+      stateId?: number;
+      currentHistoryState?: string;
+    };
+    if (r?.evicted) {
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: `History state ${stateId} is no longer in the document history: Photoshop keeps a limited number of states and has dropped it. Nothing was undone.`,
+          },
+        ],
+        isError: true,
+        structuredContent: { undone: false, evicted: true, ...r },
+      };
+    }
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: `Went back to history state ${stateId} ("${String(r?.currentHistoryState ?? '')}").`,
+        },
+      ],
+      structuredContent: { undone: true, ...r },
+    };
+  } catch (error) {
+    return toolErrorResult('Error undoing', error);
+  }
+}
+
 const redoSchema: JsonSchemaObject = {
   type: 'object',
   properties: {
@@ -36,6 +91,8 @@ const HISTORY_STEP_RESULT_SCHEMA = {
     redone: { type: 'boolean' },
     steps: { type: 'number' },
     currentHistoryState: { type: 'string' },
+    stateId: { type: 'number' },
+    evicted: { type: 'boolean' },
     remainingStates: { type: 'number' },
     availableRedoSteps: { type: 'number' },
     context: { type: 'object' },
@@ -61,7 +118,21 @@ export function createHistoryTools(
           idempotentHint: false,
         },
       },
-      handler: async (args) => undo(connection, snippetClient, args),
+      // to_state_id (go back to the history state with that ID, as ps_inspect what=history gives
+      // it) is meant for run_steps rollback, so it is left out of the schema that callers read: an
+      // ID keeps naming its state when a full history list drops its oldest states, which an index
+      // does not. Any error selecting it is reported as the state having been dropped.
+      handler: async (args) => {
+        if (args.to_state_id === undefined) return undo(connection, snippetClient, args);
+        const id = args.to_state_id;
+        if (typeof id !== 'number' || !Number.isInteger(id) || id < 1) {
+          return toolErrorResult('Error undoing', 'to_state_id must be a whole number above 0');
+        }
+        if (args.steps !== undefined) {
+          return toolErrorResult('Error undoing', 'give steps or to_state_id, not both');
+        }
+        return undoToState(connection, id);
+      },
     },
     {
       tool: {

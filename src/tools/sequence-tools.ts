@@ -55,8 +55,8 @@ export const HISTORY_UNSAFE_TOOLS = new Set<string>([
   'ps_save_psd', // writes a file to disk; undoing history can't un-write it
   'ps_export', // writes a file to disk; undoing history can't un-write it
   'ps_document', // op=activate switches which document is active
-  'ps_undo', // moves the history cursor directly, corrupting the delta rollback computes
-  'ps_redo', // moves the history cursor directly, corrupting the delta rollback computes
+  'ps_undo', // moves the history cursor directly, behind the state rollback captured
+  'ps_redo', // moves the history cursor directly, behind the state rollback captured
 ]);
 
 // Declaration order, not sorted — keeps the user-facing list in the same
@@ -91,7 +91,7 @@ const sequenceSchema: JsonSchemaObject = {
       type: 'string',
       enum: ['stop', 'continue', 'rollback'],
       default: 'stop',
-      description: `stop: halt at the first failing step and return results so far. continue: record the failure and run every remaining step anyway. rollback: on the first failing step, undo back to the history state captured before step one and VERIFY the document actually landed there (index, state name, and active document all re-checked) before reporting success — refused at VALIDATION time (before any step runs) if any step names one of: ${HISTORY_UNSAFE_TOOLS_LIST}, since those sit outside what the history cursor can undo. Assumes nothing else edits the document while the sequence runs; a manual edit interleaved between steps corrupts the undo distance rollback computes.`,
+      description: `stop: halt at the first failing step and return results so far. continue: record the failure and run every remaining step anyway. rollback: on the first failing step, undo back to the history state captured before step one and VERIFY the document actually landed there (the history state's ID, or its index and name where Photoshop gives no ID, and the active document all re-checked) before reporting success — refused at VALIDATION time (before any step runs) if any step names one of: ${HISTORY_UNSAFE_TOOLS_LIST}, since those sit outside what the history cursor can undo. Assumes nothing else edits the document while the sequence runs: rollback goes back to the captured state, so a manual edit made between steps is undone with the steps.`,
     },
     return: {
       type: 'string',
@@ -291,6 +291,11 @@ function stripImages(result: ToolResult): ToolResult {
  * identity — see history_evicted below), the total state count, and the
  * active document's name (history is per-document).
  *
+ * `stateId` is the current state's own ID. It is what rollback goes back to and
+ * checks when the read gives it: once the history list is full, each new step
+ * drops the oldest state, so the captured index then names a later state (and
+ * names repeat, so the name doesn't tell them apart). IDs only grow.
+ *
  * `documentName` is the best document-identity signal this read exposes —
  * ps_inspect(what='history') reports only doc.name (via getContextInfo()),
  * no document id, so two simultaneously open documents sharing a name could
@@ -300,6 +305,7 @@ interface HistorySnapshot {
   index: number;
   stateName: string;
   totalStates: number;
+  stateId: number | null;
   documentName: string | null;
 }
 
@@ -311,9 +317,11 @@ function extractHistorySnapshot(result: ToolResult): HistorySnapshot | null {
         currentIndex?: unknown;
         currentState?: unknown;
         totalStates?: unknown;
+        currentStateId?: unknown;
         context?: { document?: { name?: unknown } };
       }
     | undefined;
+  const stateId = sc?.currentStateId;
   const index = sc?.currentIndex;
   const stateName = sc?.currentState;
   const totalStates = sc?.totalStates;
@@ -331,6 +339,7 @@ function extractHistorySnapshot(result: ToolResult): HistorySnapshot | null {
     index,
     stateName,
     totalStates,
+    stateId: typeof stateId === 'number' && Number.isInteger(stateId) ? stateId : null,
     documentName: typeof documentName === 'string' ? documentName : null,
   };
 }
@@ -351,13 +360,92 @@ interface RollbackOutcome {
 }
 
 /**
+ * Rollback by the captured state's ID: select that state, then re-read and
+ * require the same ID (and document). Works when the history list is full,
+ * where the index path below can't. The caller has already read `before` and
+ * checked its document.
+ */
+async function rollbackToStateId(
+  invokeTool: InvokeTool,
+  captured: HistorySnapshot & { stateId: number },
+  before: HistorySnapshot
+): Promise<RollbackOutcome> {
+  const target = `"${captured.stateName}", history state ${captured.stateId}`;
+  if (before.stateId === null) {
+    return {
+      ok: false,
+      reason: 'undo_failed',
+      message: 'could not read the current history state to compute the rollback',
+    };
+  }
+  if (before.stateId < captured.stateId) {
+    return {
+      ok: false,
+      reason: 'cursor_moved_backward',
+      message: `the history cursor is already on a state older than the captured one (captured ${captured.stateId}, now ${before.stateId}) — a step likely called undo or redo itself`,
+    };
+  }
+  if (before.stateId === captured.stateId) {
+    return {
+      ok: true,
+      message: `document verified already at its state before step 1 (${target}); no edits to undo`,
+    };
+  }
+
+  const undone = await invokeTool('ps_undo', { to_state_id: captured.stateId });
+  if (undone.isError) {
+    const evicted = (undone.structuredContent as { evicted?: unknown } | undefined)?.evicted;
+    return evicted === true
+      ? {
+          ok: false,
+          reason: 'history_evicted',
+          message: `Photoshop no longer has the state before step 1 (${target}) in its history list: the steps added more states than the list holds (now ${before.totalStates} states)`,
+        }
+      : { ok: false, reason: 'undo_failed', message: `ps_undo failed: ${firstTextLine(undone)}` };
+  }
+
+  const after = await readHistorySnapshot(invokeTool);
+  if (after === null) {
+    return {
+      ok: false,
+      reason: 'undo_failed',
+      message: 'could not re-read the document history to verify the rollback',
+    };
+  }
+  if (after.documentName !== captured.documentName) {
+    return {
+      ok: false,
+      reason: 'document_changed',
+      message: `the active document changed during rollback (captured "${captured.documentName}", now "${after.documentName}")`,
+    };
+  }
+  if (after.stateId !== captured.stateId) {
+    return {
+      ok: false,
+      reason: 'undo_failed',
+      message: `the rollback landed on history state ${after.stateId} ("${after.stateName}"), not the captured ${target}`,
+    };
+  }
+  const undoneSteps = before.index - after.index;
+  return {
+    ok: true,
+    message:
+      undoneSteps > 0
+        ? `document verified restored to its state before step 1 (${target}; ${undoneSteps} state${undoneSteps === 1 ? '' : 's'} undone)`
+        : `document verified restored to its state before step 1 (${target})`,
+  };
+}
+
+/**
  * Restores the history cursor captured before step one, then RE-READS and
  * COMPARES rather than trusting the undo call: `ps_undo` reports
  * `undone: true` unconditionally and clamps at index 0 rather than erroring
  * when Photoshop's finite history buffer has already evicted the target
  * state, so a bare "it returned success" is not evidence the document is
- * actually back where it started. Success requires the re-read index, state
- * name, AND active document to all match the capture; anything else reports
+ * actually back where it started. When the capture has a state ID, rollback
+ * goes back by it (rollbackToStateId) and success requires the same ID and
+ * document. Otherwise it undoes by index and requires the re-read index, state
+ * name, AND active document to all match the capture. Anything else reports
  * `ok: false` with one of the fixed reason tokens instead of a guess.
  */
 async function performRollback(
@@ -379,6 +467,13 @@ async function performRollback(
         reason: 'document_changed',
         message: `the active document changed since step 1 (captured "${captured.documentName}", now "${before.documentName}") — history is per-document, so nothing was undone`,
       };
+    }
+    if (captured.stateId !== null) {
+      return await rollbackToStateId(
+        invokeTool,
+        { ...captured, stateId: captured.stateId },
+        before
+      );
     }
     const delta = before.index - captured.index;
     if (delta < 0) {
