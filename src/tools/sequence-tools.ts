@@ -55,8 +55,8 @@ export const HISTORY_UNSAFE_TOOLS = new Set<string>([
   'ps_save_psd', // writes a file to disk; undoing history can't un-write it
   'ps_export', // writes a file to disk; undoing history can't un-write it
   'ps_document', // op=activate switches which document is active
-  'ps_undo', // moves the history cursor directly, corrupting the delta rollback computes
-  'ps_redo', // moves the history cursor directly, corrupting the delta rollback computes
+  'ps_undo', // moves the history cursor directly, behind the state rollback captured
+  'ps_redo', // moves the history cursor directly, behind the state rollback captured
 ]);
 
 // Declaration order, not sorted — keeps the user-facing list in the same
@@ -91,7 +91,7 @@ const sequenceSchema: JsonSchemaObject = {
       type: 'string',
       enum: ['stop', 'continue', 'rollback'],
       default: 'stop',
-      description: `stop: halt at the first failing step and return results so far. continue: record the failure and run every remaining step anyway. rollback: on the first failing step, undo back to the history state captured before step one and VERIFY the document actually landed there (index, state name, and active document all re-checked) before reporting success — refused at VALIDATION time (before any step runs) if any step names one of: ${HISTORY_UNSAFE_TOOLS_LIST}, since those sit outside what the history cursor can undo. Assumes nothing else edits the document while the sequence runs; a manual edit interleaved between steps corrupts the undo distance rollback computes.`,
+      description: `stop: halt at the first failing step and return results so far. continue: record the failure and run every remaining step anyway. rollback: on the first failing step, undo back to the history state captured before step one and VERIFY the document actually landed there (the history state's ID, or its index and name where Photoshop gives no ID, and the active document all re-checked) before reporting success — refused at VALIDATION time (before any step runs) if any step names one of: ${HISTORY_UNSAFE_TOOLS_LIST}, since those sit outside what the history cursor can undo. Assumes nothing else edits the document while the sequence runs: rollback goes back to the captured state, so a manual edit made between steps is undone with the steps.`,
     },
     return: {
       type: 'string',
@@ -442,8 +442,10 @@ async function rollbackToStateId(
  * `undone: true` unconditionally and clamps at index 0 rather than erroring
  * when Photoshop's finite history buffer has already evicted the target
  * state, so a bare "it returned success" is not evidence the document is
- * actually back where it started. Success requires the re-read index, state
- * name, AND active document to all match the capture; anything else reports
+ * actually back where it started. When the capture has a state ID, rollback
+ * goes back by it (rollbackToStateId) and success requires the same ID and
+ * document. Otherwise it undoes by index and requires the re-read index, state
+ * name, AND active document to all match the capture. Anything else reports
  * `ok: false` with one of the fixed reason tokens instead of a guess.
  */
 async function performRollback(

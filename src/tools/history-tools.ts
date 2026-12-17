@@ -119,8 +119,9 @@ export function createHistoryTools(
         },
       },
       // to_state_id (go back to the history state with that ID, as ps_inspect what=history gives
-      // it) is for run_steps rollback only, so it is left out of the schema: an ID keeps naming its
-      // state when a full history list drops its oldest states, which an index does not.
+      // it) is meant for run_steps rollback, so it is left out of the schema that callers read: an
+      // ID keeps naming its state when a full history list drops its oldest states, which an index
+      // does not. Any error selecting it is reported as the state having been dropped.
       handler: async (args) => {
         if (args.to_state_id === undefined) return undo(connection, snippetClient, args);
         const id = args.to_state_id;

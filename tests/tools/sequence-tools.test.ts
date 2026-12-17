@@ -1164,6 +1164,35 @@ describe('createSequenceTools', () => {
       expect(undos).toEqual([]);
       expect(sc.rolled_back).toBe(true);
     });
+
+    it('fails closed as undo_failed when the read before undoing has no ID', async () => {
+      const { sc, undos } = await rollback([
+        [10, { stateId: 100 }],
+        [12, {}],
+      ]);
+      expect(undos).toEqual([]);
+      expect(sc.rollback_reason).toBe('undo_failed');
+    });
+
+    it('reports undo_failed when going back fails for a reason other than eviction', async () => {
+      const { sc } = await rollback(
+        [
+          [10, { stateId: 100 }],
+          [12, { stateId: 104 }],
+        ],
+        fail('Error undoing: Photoshop is busy')
+      );
+      expect(sc.rollback_reason).toBe('undo_failed');
+    });
+
+    it('reports document_changed when the document is another one after going back', async () => {
+      const { sc } = await rollback([
+        [10, { stateId: 100 }],
+        [12, { stateId: 104 }],
+        [10, { stateId: 100, documentName: 'other.psd' }],
+      ]);
+      expect(sc.rollback_reason).toBe('document_changed');
+    });
   });
 
   it("rollback_reason=undo_failed when performRollback's first read (before undoing) is unusable", async () => {
