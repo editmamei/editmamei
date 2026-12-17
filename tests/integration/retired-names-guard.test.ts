@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { coveringVerb, legacyNames } from '@editmamei/verbs/legacy.ts';
+import { HYDRATED_OVERLAY } from '../helpers/overlay-tree.ts';
 import { trackedFiles } from '../helpers/tracked-files.ts';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -18,6 +19,10 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
  * - docs/old-tool-names.md lists every old name on purpose.
  * - docs/privacy.md quotes the telemetry records, which carry the internal tool name.
  * - docs/engineering/ describes the per-editor handlers, which keep their old names.
+ *
+ * The scan for hits is skipped in the hydrated overlay (tests/helpers/overlay-tree.ts). There the
+ * root README and docs/ are the overlay's own internal files rather than the published text, and
+ * the published files the overlay copies in are the same ones this repo already checks.
  */
 const EXEMPT = [
   /^CHANGELOG\.md$/,
@@ -74,12 +79,15 @@ describe('retired tool names in user-facing text', () => {
     expect(files.some((f) => f.startsWith('docs/'))).toBe(true);
   });
 
-  it('none appears outside the old-name list. docs/old-tool-names.md gives the 2.0 call', () => {
-    const found: Record<string, string[]> = {};
-    for (const f of scannedFiles()) {
-      const hits = retiredNamesIn(readFileSync(join(REPO_ROOT, f), 'utf8'));
-      if (hits.length) found[f] = hits;
+  it.skipIf(HYDRATED_OVERLAY)(
+    'none appears outside the old-name list. docs/old-tool-names.md gives the 2.0 call',
+    () => {
+      const found: Record<string, string[]> = {};
+      for (const f of scannedFiles()) {
+        const hits = retiredNamesIn(readFileSync(join(REPO_ROOT, f), 'utf8'));
+        if (hits.length) found[f] = hits;
+      }
+      expect(found).toEqual({});
     }
-    expect(found).toEqual({});
-  });
+  );
 });
