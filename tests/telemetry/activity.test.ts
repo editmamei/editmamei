@@ -747,3 +747,15 @@ describe('failedCallClass', () => {
     expect(failedCallClass(refused, 'other')).toBe('bad_input');
   });
 });
+
+describe('run_steps class facts', () => {
+  it('takes the class run_steps names for its failed steps, only when it is a known token', () => {
+    expect(verbCallFacts('run_steps', { structuredContent: { error_class: 'timeout' } })).toEqual({
+      error_class: 'timeout',
+    });
+    expect(verbCallFacts('run_steps', { structuredContent: { error_class: 'my text' } })).toEqual(
+      {}
+    );
+    expect(verbCallFacts('layer', { structuredContent: { error_class: 'timeout' } })).toEqual({});
+  });
+});

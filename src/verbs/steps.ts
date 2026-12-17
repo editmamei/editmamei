@@ -5,8 +5,12 @@
  *
  * on_error=rollback is Photoshop's history rollback: it hands the list to ps_sequence, and only
  * when nothing in it can move the history cursor or switch documents behind rollback's back.
+ *
+ * A failed step is classed as it would be on its own. When every failed step has the same class,
+ * the result names it (`error_class`), so the call is counted under its cause.
  */
 import type { ToolResult } from '../core/tool-registry.js';
+import { stepErrorClass } from '../telemetry/activity.js';
 import { RENAMED_TOOLS } from './catalog.js';
 import { coveringVerb } from './legacy.js';
 import { VerbError } from './types.js';
@@ -154,6 +158,32 @@ function legacyHints(steps: Step[]): { step: number; tool: string; verb: string 
   return out;
 }
 
+/** The one class every failure has; undefined when there is none, or they differ. */
+function sharedClass(classes: (string | undefined)[]): string | undefined {
+  return classes.every((c) => c === classes[0]) ? classes[0] : undefined;
+}
+
+/**
+ * The class of the step that stopped a rolled-back ps_sequence. Undefined when the rollback did
+ * not complete (that is its own failure) or the step never ran (the message says it timed out).
+ */
+function rolledBackClass(r: ToolResult): string | undefined {
+  const sc = r.structuredContent as
+    | {
+        rolled_back?: boolean;
+        cap_exceeded?: boolean;
+        failed_step?: { index: number; tool: string } | null;
+        steps?: { index: number; result?: ToolResult }[];
+        final?: ToolResult;
+      }
+    | undefined;
+  if (!r.isError || !sc?.rolled_back || sc.cap_exceeded || !sc.failed_step) return undefined;
+  const { index, tool } = sc.failed_step;
+  // return=full keeps every step's result; the summary keeps the last one, which is the failure.
+  const result = sc.steps?.find((s) => s.index === index)?.result ?? sc.final;
+  return result ? stepErrorClass(tool, result) : undefined;
+}
+
 export async function runSteps(
   deps: StepsDeps,
   args: Record<string, unknown>
@@ -223,16 +253,28 @@ export async function runSteps(
       on_error: 'rollback',
       ...(args.return !== undefined ? { return: args.return } : {}),
     });
-    return hints.length
-      ? {
-          ...r,
-          content: [...(r.content ?? []), { type: 'text', text: hintText.trim() }],
-          structuredContent: { ...(r.structuredContent ?? {}), legacy_names: hints },
-        }
-      : r;
+    const cause = rolledBackClass(r);
+    if (!hints.length && !cause) return r;
+    return {
+      ...r,
+      ...(hints.length
+        ? { content: [...(r.content ?? []), { type: 'text' as const, text: hintText.trim() }] }
+        : {}),
+      structuredContent: {
+        ...(r.structuredContent ?? {}),
+        ...(hints.length ? { legacy_names: hints } : {}),
+        ...(cause ? { error_class: cause } : {}),
+      },
+    };
   }
 
-  const results: { step: number; tool: string; ok: boolean; message: string }[] = [];
+  const results: {
+    step: number;
+    tool: string;
+    ok: boolean;
+    message: string;
+    error_class?: string;
+  }[] = [];
   const full: ToolResult['content'] = [];
   const now = deps.now ?? Date.now;
   const startedAt = now();
@@ -247,6 +289,7 @@ export async function runSteps(
         tool: s.tool,
         ok: false,
         message: `Sequence exceeded its ${SEQUENCE_OVERALL_TIMEOUT_MS}ms budget before this step could run.`,
+        error_class: 'timeout',
       });
       break;
     }
@@ -259,13 +302,21 @@ export async function runSteps(
         isError: true,
       };
     }
-    results.push({ step: i + 1, tool: s.tool, ok: !r.isError, message: firstLine(r) });
+    results.push({
+      step: i + 1,
+      tool: s.tool,
+      ok: !r.isError,
+      message: firstLine(r),
+      ...(r.isError ? { error_class: stepErrorClass(s.tool, r) } : {}),
+    });
     if (args.return === 'full') full.push(...(r.content ?? []));
     // A failed open always stops: the steps after it would otherwise land on whatever document
     // happens to be active.
     if (r.isError && (onError === 'stop' || OPENING_STEPS.has(s.tool))) break;
   }
-  const failed = results.filter((r) => !r.ok).length;
+  const failures = results.filter((r) => !r.ok);
+  const failed = failures.length;
+  const cause = sharedClass(failures.map((r) => r.error_class));
   const lines = results.map((r) => `${r.ok ? 'ok' : 'FAILED'} ${r.step}. ${r.tool}: ${r.message}`);
   const stopped = capped !== null || results.length < steps.length;
   // Worded as ps_sequence words it, so both read as a timeout.
@@ -286,6 +337,7 @@ export async function runSteps(
       completed: results.length - failed,
       failed,
       stopped,
+      ...(cause ? { error_class: cause } : {}),
       ...(hints.length ? { legacy_names: hints } : {}),
     },
   };
