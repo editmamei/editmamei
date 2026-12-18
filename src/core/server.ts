@@ -260,7 +260,7 @@ export class EditmameiServer {
   private readonly editorOpts: EditorRegistrationDecision;
   /** Set only when `editorOpts.registerGimp` — the GIMP surface's session-owning backend. */
   private gimpBackend: GimpBackend | undefined;
-  /** Set only when EDITMAMEI_PHOTOCRAFT is on — the pc_* surface's MCP link to PhotoCraft. */
+  /** Set only when PhotoCraft is used (installed, or switched on): the MCP link to PhotoCraft. */
   private photoCraftBackend: PhotoCraftBackend | undefined;
   /** Which tool surface this session shows: today's tools, the Engine 2 verbs, or both. */
   private readonly surfaceMode: SurfaceMode = surfaceModeFromEnv();
@@ -960,9 +960,11 @@ export class EditmameiServer {
     const builtins: EditmameiModule[] = [];
     if (this.editorOpts.registerPhotoshop) builtins.push(ceModule);
     if (this.editorOpts.registerGimp) builtins.push(gimpModule);
-    // PhotoCraft (pc_*): opt-in by EDITMAMEI_PHOTOCRAFT, beside whichever editors load.
+    // PhotoCraft: loaded when it is installed (or EDITMAMEI_PHOTOCRAFT switches it on), beside
+    // whichever editors load; EDITMAMEI_PHOTOCRAFT=off leaves it out.
     const photoCraft = photoCraftConfigFromEnv();
     if (photoCraft) {
+      this.logger.info(`PhotoCraft: ${photoCraft.mode}, ${photoCraft.cli}`);
       const m = createPhotoCraftModule(photoCraft);
       this.photoCraftBackend = m.backend;
       builtins.push(m);

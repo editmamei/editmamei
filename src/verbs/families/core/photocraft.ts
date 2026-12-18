@@ -5,8 +5,7 @@
  * (`pc:<index>`); layers by name. An adjustment is confined to the selection when this session
  * made one in that document.
  */
-import { existsSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { localPathProblem, requireLocalPath } from '../../../utils/local-path.js';
 import { photoCraft } from '../../../editors/photocraft/connection.js';
 import { openPhoto } from '../../../editors/photocraft/open-photo.js';
 import { closePhoto } from '../../../editors/photocraft/close-photo.js';
@@ -579,8 +578,9 @@ function adjustment(a: Args, current?: Args): { kind: AdjustmentKind; settings: 
         throw new VerbError('.look files are refused: use a .cube or .3dl LUT.', 'bad_input');
       }
       if (PC_LUTS.includes(lut)) return { kind: 'colorLookup', settings: { lut } };
-      if (isAbsolute(lut) && /\.(cube|3dl)$/i.test(lut)) {
-        return { kind: 'colorLookup', settings: { file: lut } };
+      // A file named with its folder takes the local-path rule; a bare name is refused below.
+      if (/\.(cube|3dl)$/i.test(lut) && /[\\/]/.test(lut)) {
+        return { kind: 'colorLookup', settings: { file: requireLocalPath('lut', lut) } };
       }
       throw new VerbError(
         `PhotoCraft takes an absolute path to a .cube or .3dl file, or one of its own looks: ${PC_LUTS.join(', ')}. Photoshop's listed LUT names aren't in PhotoCraft.`,
@@ -1271,7 +1271,7 @@ export const photocraftCore: AdapterBindings = {
   open_photo: {
     default: direct(async (a, _ctx) => {
       refuseFields(E, 'open_photo', a, ['file_path']);
-      const d = await openPhoto(photoCraft(), String(a.file_path));
+      const d = await openPhoto(photoCraft(), requireLocalPath('file_path', a.file_path));
       return result(
         `Opened ${d.name} (${d.width}x${d.height}).` +
           (d.warnings.length ? ` Warnings: ${d.warnings.join('; ')}` : ''),
@@ -1327,16 +1327,16 @@ export const photocraftCore: AdapterBindings = {
   export_photo: {
     default: direct(async (a, ctx) => {
       refuseFields(E, 'export_photo', a, ['file_path', 'quality', 'overwrite']);
-      const path = String(a.file_path);
-      // PhotoCraft replaces a file without asking: check here, as the other editors do.
-      if (a.overwrite !== true && isAbsolute(path) && existsSync(path)) {
-        throw new VerbError(
-          `${path} exists. Pass overwrite true to replace it, or pick another name.`,
-          'bad_input'
-        );
-      }
+      // A bare name lands in the output folder; anything else must be on this computer's drives,
+      // checked before any file system call touches it.
+      const raw = a.file_path;
+      const bareName =
+        typeof raw === 'string' && !raw.startsWith('~') && localPathProblem(raw) === 'relative';
+      const path = bareName ? raw : requireLocalPath('file_path', raw);
       const quality = typeof a.quality === 'number' ? a.quality : undefined;
-      const r = await exportPhoto(photoCraft(), docIndex(ctx), path, quality);
+      const r = await exportPhoto(photoCraft(), docIndex(ctx), path, quality, {
+        overwrite: a.overwrite === true,
+      });
       return result(
         `Saved ${r.name} to ${r.path}.` + (r.warnings.length ? ` (${r.warnings.join('; ')})` : ''),
         { path: r.path, warnings: r.warnings }

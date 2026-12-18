@@ -6,6 +6,7 @@
  */
 import { developRead } from './photocraft-develop.js';
 import { VerbError } from '../../types.js';
+import { requireLocalPath } from '../../../utils/local-path.js';
 
 type Args = Record<string, unknown>;
 type Params = Record<string, unknown>;
@@ -117,7 +118,9 @@ const lut: Field = {
         fields: ['lut'],
       });
     }
-    if (/^([a-z]:[\\/]|\/)/i.test(s) && /\.(cube|3dl)$/i.test(s)) return { file: s };
+    // A file (named with its folder) goes through the engine's local-path rule, as every
+    // PhotoCraft path does; a bare name is a look name, refused below with the looks listed.
+    if (/\.(cube|3dl)$/i.test(s) && /[\\/]/.test(s)) return { file: requireLocalPath('lut', s) };
     throw new VerbError(
       `PhotoCraft takes a .cube or .3dl file by its absolute path, or one of its own looks: ${Object.keys(PC_LUTS).join(', ')}.`,
       'bad_input',
@@ -316,7 +319,11 @@ export const CODECS: Codec[] = [
   c(
     'displace',
     'filter.distort.displace',
-    same('file_path', 'mapPath'),
+    {
+      field: 'file_path',
+      to: (v) => ({ mapPath: requireLocalPath('file_path', v) }),
+      from: (p) => p.mapPath,
+    },
     num('horizontal_scale', 'horizontal'),
     num('vertical_scale', 'vertical'),
     choice('map_fit', 'fit', { stretch_to_fit: 'stretch', tile: 'tile' }),

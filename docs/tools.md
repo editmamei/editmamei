@@ -119,7 +119,7 @@ Plan and review an edit the way a chosen kind of editor would.
 
 ## PhotoCraft
 
-PhotoCraft uses the same tools. How to switch it on, and what it can't do: [photocraft.md](photocraft.md).
+PhotoCraft uses the same tools. How it is found, and what it can't do: [photocraft.md](photocraft.md).
 
 ## GIMP
 

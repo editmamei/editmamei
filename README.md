@@ -164,7 +164,7 @@ When GIMP 3.2 is detected on your machine, the same tools can edit in it, for wh
 
 ### PhotoCraft
 
-PhotoCraft uses the same tools, switched on with a few settings in your AI app's config. Edits show up live in the PhotoCraft window, or run headless with previews in the conversation. Adjustments stay adjustment layers and effects stay Smart Filters. Setup and the differences from Photoshop are in [docs/photocraft.md](docs/photocraft.md).
+PhotoCraft uses the same tools, with no setup: when PhotoCraft is installed, Editmamei finds it and loads it. Edits show up live in the PhotoCraft window when PhotoCraft allows AI agents, or run headless with previews in the conversation. Adjustments stay adjustment layers and effects stay Smart Filters. Optional settings and the differences from Photoshop are in [docs/photocraft.md](docs/photocraft.md).
 
 ## Free and Pro
 
@@ -239,7 +239,7 @@ Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the CLA, th
 | [AI apps](docs/clients.md) | Setup for each client, and known limits |
 | [Tools](docs/tools.md) | Every tool, by family and edition |
 | [GIMP](docs/gimp.md) | Requirements, coverage, and troubleshooting |
-| [PhotoCraft](docs/photocraft.md) | Switching it on, in its window or headless, and what it does differently |
+| [PhotoCraft](docs/photocraft.md) | How it's found, in its window or headless, its folders, and what it does differently |
 | [Pro features](docs/pro-features.md) | What Pro adds, and how to activate it |
 | [MCP reference](docs/mcp-reference.md) | Architecture, settings, and network requests |
 | [FAQ](docs/faq.md) | Common questions |

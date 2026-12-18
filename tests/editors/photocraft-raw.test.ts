@@ -1,9 +1,8 @@
 /**
  * PhotoCraft's raw engine commands against a fake PhotoCraft: one unit with rollback, the denylist checked before anything runs, and the
- * lookup that hides what may not run. Also the switch that turns PhotoCraft on.
+ * lookup that hides what may not run. (When PhotoCraft is used at all: tests/backends/photocraft/config.test.ts.)
  */
 import { describe, expect, it } from 'vitest';
-import { photoCraftConfigFromEnv } from '@editmamei/backends/photocraft/backend.ts';
 import { findRawCommands, runRawSteps } from '@editmamei/editors/photocraft/raw.ts';
 import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 
@@ -15,22 +14,6 @@ async function failure(p: Promise<unknown>): Promise<string> {
   }
   return 'did not fail';
 }
-
-describe('photoCraftConfigFromEnv', () => {
-  it('is off unless EDITMAMEI_PHOTOCRAFT is set', () => {
-    expect(photoCraftConfigFromEnv({})).toBeNull();
-    expect(photoCraftConfigFromEnv({ EDITMAMEI_PHOTOCRAFT: 'off' })).toBeNull();
-    expect(
-      photoCraftConfigFromEnv({
-        EDITMAMEI_PHOTOCRAFT: 'headless',
-        EDITMAMEI_PHOTOCRAFT_CLI: '/x/pc',
-      })
-    ).toMatchObject({ mode: 'headless', cli: '/x/pc' });
-    expect(
-      photoCraftConfigFromEnv({ EDITMAMEI_PHOTOCRAFT: '1', EDITMAMEI_PHOTOCRAFT_PORT: '47811' })
-    ).toMatchObject({ mode: 'bridge', port: 47811 });
-  });
-});
 
 describe('runRawSteps', () => {
   it('runs steps as one unit on the document, and deletes its snapshot', async () => {

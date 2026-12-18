@@ -70,6 +70,8 @@ function listedTools(): ListedTool[] {
   // Cleared and put back by hand: vi.unstubAllEnvs would also undo the session-log sandbox's stubs.
   const saved = names.map((name) => [name, process.env[name]] as const);
   for (const name of names) delete process.env[name];
+  // Unset would look for an installed PhotoCraft, and the surface must not depend on the machine.
+  process.env.EDITMAMEI_PHOTOCRAFT = 'off';
   try {
     const editors = resolveEditorRegistration({ gimp: GIMP, timedOut: false }, 'auto');
     const server = new EditmameiServer({ editors }) as unknown as {
@@ -77,6 +79,7 @@ function listedTools(): ListedTool[] {
     };
     return server.advertisedTools();
   } finally {
+    delete process.env.EDITMAMEI_PHOTOCRAFT;
     for (const [name, value] of saved) if (value !== undefined) process.env[name] = value;
   }
 }
