@@ -1,6 +1,6 @@
 # FAQ
 
-Common questions about Editmamei, the MCP server that lets your AI app edit photos in desktop Photoshop or GIMP.
+Common questions about Editmamei, the MCP server that lets your AI app edit photos in desktop Photoshop, GIMP or PhotoCraft.
 
 ---
 
@@ -8,7 +8,7 @@ Common questions about Editmamei, the MCP server that lets your AI app edit phot
 
 ### What is Editmamei?
 
-Editmamei is a Model Context Protocol (MCP) server for AI photo editing in Adobe Photoshop and GIMP. It runs on your computer, your AI app (Claude Desktop, Claude Code, Cursor, or another MCP-compatible app) connects to it, and it drives the desktop editor. You describe the edit in plain language, the AI plans the steps, and Photoshop or GIMP carries them out with its own tools, layer by layer. Let AI do the parts of the edit you don't want to, and keep the final touches for yourself.
+Editmamei is a Model Context Protocol (MCP) server for AI photo editing in Adobe Photoshop, GIMP and PhotoCraft. It runs on your computer, your AI app (Claude Desktop, Claude Code, Cursor, or another MCP-compatible app) connects to it, and it drives the desktop editor. You describe the edit in plain language, the AI plans the steps, and Photoshop, GIMP or PhotoCraft carries them out with its own tools, layer by layer. Let AI do the parts of the edit you don't want to, and keep the final touches for yourself.
 
 ### Is Editmamei affiliated with Adobe?
 
@@ -16,7 +16,7 @@ No. Editmamei is an independent product. It is not affiliated with, endorsed by,
 
 ### Does Editmamei generate pixels with AI?
 
-Editmamei itself doesn't. It ships no image model and never generates a picture. Your AI app plans the steps (which adjustments, which selections, in what order), and Photoshop or GIMP carries them out on the photo you have, with the editor's own tools: adjustment layers, masks, selections, filters. Some of those tools have AI built in, like Photoshop's Select Subject, Select Sky and Sky Replacement, and Editmamei can use them when an edit calls for it. Either way, you get back a layered file you can keep working on.
+Editmamei itself doesn't. It ships no image model and never generates a picture. Your AI app plans the steps (which adjustments, which selections, in what order), and Photoshop, GIMP or PhotoCraft carries them out on the photo you have, with the editor's own tools: adjustment layers, masks, selections, filters. Some of those tools have AI built in, like Photoshop's Select Subject, Select Sky and Sky Replacement, and Editmamei can use them when an edit calls for it. Either way, you get back a layered file you can keep working on.
 
 ### Is Editmamei open source?
 
@@ -94,7 +94,7 @@ The current Community tool surface does not include a file-deletion tool. The AI
 
 ### Can it batch edit a whole shoot?
 
-Yes. Pro `batch` runs the crop, resize and export across a folder in one pass, in Photoshop or GIMP. Long many-image sessions are where a client with room for a long conversation helps; see [Which AI client should I use?](#which-ai-client-should-i-use)
+Yes. Pro `batch` runs the crop, resize and export across a folder in one pass, in Photoshop, GIMP or PhotoCraft. Long many-image sessions are where a client with room for a long conversation helps; see [Which AI client should I use?](#which-ai-client-should-i-use)
 
 ### How does the AI know what the image looks like?
 
@@ -127,7 +127,7 @@ This is a property of the AI client, not of Editmamei or Photoshop. Two things h
 
 ### What's the difference between Community and Pro?
 
-See the full breakdown in [pro-features.md](pro-features.md). Short version: Community covers the full working-photographer editing surface: documents, layers, layer transforms and straightening, non-destructive adjustment layers, filters, content-aware retouch, layer styles, masks, selections (including Photoshop's Select Subject and Select Sky), shape layers and pen paths, channel compositing, on-device scene awareness, per-channel histograms and visual verification, history, text, image placement, and your recorded Photoshop Actions. Camera Raw as a re-editable Smart Filter and raw files developed before they open are free too. Placement, object edits, removing a named object, text on an object and named-object selection are all free. Pro adds **mindsets** (edits planned the way a kind of photographer would work, in Photoshop and GIMP), **photo sets** edited as one, **folder batch** in Photoshop or GIMP, **graphics, videos and sound**, **mark up** the photo, **warp**, and **ExtendScript scripting**. The [main README](../README.md#free-and-pro) carries the same split at a glance; [pro-features.md](pro-features.md) is the canonical version.
+See the full breakdown in [pro-features.md](pro-features.md). Short version: Community covers the full working-photographer editing surface: documents, layers, layer transforms and straightening, non-destructive adjustment layers, filters, content-aware retouch, layer styles, masks, selections (including Photoshop's Select Subject and Select Sky), shape layers and pen paths, channel compositing, on-device scene awareness, per-channel histograms and visual verification, history, text, image placement, and your recorded Photoshop Actions. Camera Raw as a re-editable Smart Filter and raw files developed before they open are free too. Placement, object edits, removing a named object, text on an object and named-object selection are all free. Pro adds **mindsets** (edits planned the way a kind of photographer would work, in Photoshop and GIMP), **photo sets** edited as one, **folder batch** in Photoshop, GIMP or PhotoCraft, **graphics, videos and sound**, **mark up** the photo, **warp**, and **ExtendScript scripting**. The [main README](../README.md#free-and-pro) carries the same split at a glance; [pro-features.md](pro-features.md) is the canonical version.
 
 ### Can it drive Camera Raw?
 
