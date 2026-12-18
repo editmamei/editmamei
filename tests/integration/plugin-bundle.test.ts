@@ -130,8 +130,10 @@ describe('plugin folder hygiene', () => {
   });
 
   it('keeps each skill description under 200 bytes, or the claude.ai upload can fail', () => {
+    // Bytes, the stricter measure: the description's arrows are three bytes each.
     const skillsDir = join(PLUGIN_DIR, 'skills');
-    for (const dir of readdirSync(skillsDir)) {
+    const dirs = readdirSync(skillsDir, { withFileTypes: true }).filter((d) => d.isDirectory());
+    for (const { name: dir } of dirs) {
       const body = readFileSync(join(skillsDir, dir, 'SKILL.md'), 'utf8');
       const description = /^description: (.*)$/m.exec(body)?.[1] ?? '';
       expect(description, `${dir}/SKILL.md`).not.toBe('');
