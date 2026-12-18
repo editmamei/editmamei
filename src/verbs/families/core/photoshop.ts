@@ -905,8 +905,16 @@ async function setLayer(ctx: BindContext, a: Args, target: Args) {
   for (const s of sets) {
     const set = () => must(ctx, 'ps_set_layer', { ...s, ...target });
     // Photoshop refuses an opacity or blend change on a hidden layer; a visibility change is the
-    // person's own, so it is never retried.
-    last = await (s.property === 'visibility' ? set() : retryOnHiddenLayer(ctx, set));
+    // person's own, so it is never retried. A named layer is shown by name: the tool puts the
+    // layer that was active back after a refused set.
+    const named = typeof target.layer_name === 'string' ? target.layer_name : undefined;
+    last = await (s.property === 'visibility'
+      ? set()
+      : retryOnHiddenLayer(
+          ctx,
+          set,
+          named === undefined ? undefined : () => targetLayer(ctx, { layer: named })
+        ));
   }
   return last;
 }

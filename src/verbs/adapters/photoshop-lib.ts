@@ -340,12 +340,15 @@ async function showActiveLayerForCall(
  * Photoshop refuses many edits on a hidden layer, so it is shown for the op and hidden again
  * after it.
  */
-export async function targetLayer(ctx: BindContext, args: Record<string, unknown>): Promise<void> {
-  if (typeof args.layer !== 'string' || !args.layer) return;
+export async function targetLayer(
+  ctx: BindContext,
+  args: Record<string, unknown>
+): Promise<boolean> {
+  if (typeof args.layer !== 'string' || !args.layer) return false;
   const r = await must(ctx, 'ps_select_layer', { name: args.layer });
   const visible = (r.structuredContent as { visible?: unknown } | undefined)?.visible;
-  if (visible !== false) return;
-  await showActiveLayerForCall(ctx, SHOW_ACTIVE_LAYER, args.layer);
+  if (visible !== false) return false;
+  return showActiveLayerForCall(ctx, SHOW_ACTIVE_LAYER, args.layer);
 }
 
 /**
@@ -367,15 +370,25 @@ export async function showHiddenActiveLayer(
  * the call ends. Any other failure, and a refusal on a layer that is shown, passes through as it
  * was. Only for an edit that fails whole: one that applies part of itself before refusing would
  * apply that part twice.
+ *
+ * The layer shown is the active one. An edit that selects its own layer and puts the one that was active
+ * back (ps_set_layer with a layer name) leaves a different layer active when it refuses: pass
+ * `show`, which shows the layer the edit is for and says whether it showed one.
  */
-export async function retryOnHiddenLayer<T>(ctx: BindContext, edit: () => Promise<T>): Promise<T> {
+export async function retryOnHiddenLayer<T>(
+  ctx: BindContext,
+  edit: () => Promise<T>,
+  show?: () => Promise<boolean>
+): Promise<T> {
   try {
     return await edit();
   } catch (e) {
     if (!(e instanceof Error) || !/not currently available/i.test(e.message)) throw e;
     let shown = false;
     try {
-      shown = await showActiveLayerForCall(ctx, SHOW_ACTIVE_LAYER_IF_HIDDEN, '');
+      shown = show
+        ? await show()
+        : await showActiveLayerForCall(ctx, SHOW_ACTIVE_LAYER_IF_HIDDEN, '');
     } catch {
       // Nothing to show: the refusal has another cause, so report that one.
     }
