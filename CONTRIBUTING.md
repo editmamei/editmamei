@@ -61,6 +61,14 @@ it also checks the bridge staged into `dist/`), or one file at a time with
 `npx vitest run tests/gimp-live/<file>`. Set `EDITMAMEI_REQUIRE_GIMP=1` to make a missing GIMP
 fail the run instead of skipping it.
 
+PhotoCraft has a live suite in `tests/photocraft-live`, also outside `npm test`. It drives the
+built engine (`dist/index.js`) over MCP with no PhotoCraft settings, so it checks that the engine
+finds your PhotoCraft install on its own, then checks edits, exports and the PSD round trip by
+their pixels. With PhotoCraft installed, run `npm run build`, then `npm run test:photocraft`. It
+fails, rather than skips, when PhotoCraft isn't found. Each engine it starts gets a scratch home
+folder and runs PhotoCraft headless, so it never touches a PhotoCraft window you have open or
+your own settings.
+
 ## Pull requests
 
 - Branch from `dev`. `main` is the released branch.

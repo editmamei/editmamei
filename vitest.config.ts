@@ -21,6 +21,16 @@ const gimpLiveRequested = process.argv.some((arg) => arg.replace(/\\/g, '/').inc
 // the general tests/gimp-live run; `npm run test:gimp:timing` (or naming the file directly) is the
 // one way to run it, alone.
 const GIMP_TIMING_FILE = 'tests/gimp-live/large-image-timing.test.ts';
+
+// tests/photocraft-live drives the built engine against a real PhotoCraft install; like
+// tests/gimp-live it runs only when named (`npm run test:photocraft`). Each engine it starts gets
+// its own scratch home, so the shared isolated-home setup (which also turns PhotoCraft off) stays
+// out of it.
+const PHOTOCRAFT_LIVE = 'tests/photocraft-live';
+const photoCraftLiveRequested = process.argv.some((arg) =>
+  arg.replace(/\\/g, '/').includes(PHOTOCRAFT_LIVE)
+);
+const liveRequested = gimpLiveRequested || photoCraftLiveRequested;
 const gimpTimingRequested = process.argv.some((arg) =>
   arg.replace(/\\/g, '/').includes(GIMP_TIMING_FILE)
 );
@@ -32,10 +42,11 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     // A live GIMP run keeps the real home: GIMP reads its profile from it on Linux and macOS, and
     // a fresh profile per file slows every start.
-    ...(gimpLiveRequested ? {} : { setupFiles: ['tests/setup/isolated-home.ts'] }),
+    ...(liveRequested ? {} : { setupFiles: ['tests/setup/isolated-home.ts'] }),
     exclude: [
       ...configDefaults.exclude,
       ...(gimpLiveRequested ? [] : [`${GIMP_LIVE}/**`]),
+      ...(photoCraftLiveRequested ? [] : [`${PHOTOCRAFT_LIVE}/**`]),
       ...(gimpTimingRequested ? [] : [GIMP_TIMING_FILE]),
     ],
     reporters: ['default'],
@@ -43,7 +54,7 @@ export default defineConfig({
     // Live GIMP teardown (`session.shutdown()` in each file's afterAll) is a graceful quit bounded
     // by SHUTDOWN_GRACE_MS plus a process-tree kill; with many GIMPs running at once on a CI
     // runner that can exceed vitest's 10 s default hook budget even though every test passed.
-    ...(gimpLiveRequested ? { hookTimeout: 60_000 } : {}),
+    ...(liveRequested ? { hookTimeout: 60_000 } : {}),
   },
   resolve: {
     alias: {

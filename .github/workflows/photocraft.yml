@@ -1,0 +1,345 @@
+# Live coverage for PhotoCraft: installs a pinned PhotoCraft release the way a person does on each
+# platform, builds Editmamei, and runs `tests/photocraft-live` against it. The suite drives the
+# built engine over MCP with no PhotoCraft settings at all, so it proves that the engine finds the
+# install on its own, then checks real edits by their pixels (adjust, mask, geometry, export and
+# the PSD round trip). The default `npm test` in ci.yml leaves tests/photocraft-live out; this is
+# the only place it runs.
+#
+# Jobs: `photocraft-windows` (required-check-eligible once green), `photocraft-macos` (advisory,
+# nightly and by hand only: a scarce runner, and a fresh machine every run, so every run is a cold
+# first start), and `photocraft-linux` (advisory, once from the .deb and once from the AppImage,
+# the two ways the engine finds PhotoCraft on Linux).
+#
+# PhotoCraft runs headless on every runner: the engine's default mode uses the PhotoCraft window
+# only when one is open and allows agents, and a runner has none.
+
+name: PhotoCraft live suite
+
+on:
+  pull_request:
+    paths:
+      - 'src/backends/photocraft/**'
+      - 'src/editors/photocraft/**'
+      - 'src/modules/photocraft/**'
+      - 'src/verbs/**'
+      - 'src/core/server.ts'
+      - 'src/core/op-tiers.ts'
+      - 'src/index.ts'
+      - 'src/kernel/**'
+      - 'src/utils/local-path.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vitest.config.ts'
+      - 'tests/photocraft-live/**'
+      - '.github/workflows/photocraft.yml'
+  # TEMPORARY, removed before the pull request: runs the new workflow from its branch.
+  push:
+    branches: [ci/photocraft-live]
+  workflow_dispatch:
+  # The downloads are pinned (URL and checksum below), so this does not follow new PhotoCraft
+  # releases: it re-runs the suite against the pinned build, independent of any pull request.
+  schedule:
+    - cron: '41 6 * * *'
+
+concurrency:
+  group: photocraft-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Test runs send no telemetry (anything but an https URL turns it off).
+  EDITMAMEI_TELEMETRY_URL: 'off'
+  # The engine's default mode, as a person gets it (headless on a runner, which has no window).
+  EDITMAMEI_PC_LIVE_MODE: auto
+  PHOTOCRAFT_VERSION: 0.24.6
+  # Every checksum below is the digest GitHub publishes for that asset of the storytold/photocraft
+  # v0.24.6 release, which matches the release's own SHA256SUMS.txt. A changed asset fails the
+  # download step instead of installing something else.
+  PHOTOCRAFT_WINDOWS_MSI_URL: https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft-0.24.6-windows-x64.msi
+  PHOTOCRAFT_WINDOWS_MSI_SHA256: 9a0b652b1088ef3a6f1b3fcea9db8c91bb4d6c5fa9e8a688c9e87dcbd150653d
+  PHOTOCRAFT_MACOS_DMG_URL: https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft-0.24.6-macos-universal.dmg
+  PHOTOCRAFT_MACOS_DMG_SHA256: 27374a348493300059273cac4b8f62ddc2d732b946b90bec42820eb6f80f2117
+  PHOTOCRAFT_LINUX_DEB_URL: https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft-0.24.6-linux-x86_64.deb
+  PHOTOCRAFT_LINUX_DEB_SHA256: 56588294050866c4918ef84c8b50f19002ee9f34f5e8e85d787da04f6b72e1c2
+  PHOTOCRAFT_LINUX_APPIMAGE_URL: https://github.com/storytold/photocraft/releases/download/v0.24.6/photocraft-0.24.6-linux-x86_64.AppImage
+  PHOTOCRAFT_LINUX_APPIMAGE_SHA256: 997155e6c0eeec84b90011f5d2e409414d730b9e62dc17b203ffb18edcb899fa
+
+jobs:
+  photocraft-windows:
+    # Runs on every pull request that touches the PhotoCraft surface (the paths above). Whether it
+    # is a required status check is set in branch protection, matched by this job's name. Note for
+    # that setting: this workflow is path-filtered, so it does not run at all on a pull request
+    # outside those paths, and a required check that never reports can hold such a PR open.
+    name: photocraft-live (windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      EDITMAMEI_PC_LIVE_EXPECT_SOURCE: install
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The engines' home, named so their logs can be kept (runner.temp can't be used in env).
+      - name: Name the test home
+        run: '"EDITMAMEI_PC_LIVE_HOME=$env:RUNNER_TEMP\pc-home" >> $env:GITHUB_ENV'
+
+      - name: Restore cached PhotoCraft installer
+        id: cache-msi
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: photocraft.msi
+          # The checksum is part of the key: a changed pin always downloads afresh.
+          key: photocraft-windows-msi-${{ env.PHOTOCRAFT_VERSION }}-${{ env.PHOTOCRAFT_WINDOWS_MSI_SHA256 }}
+
+      - name: Download the PhotoCraft installer
+        if: steps.cache-msi.outputs.cache-hit != 'true'
+        run: curl.exe -fL -o photocraft.msi "$env:PHOTOCRAFT_WINDOWS_MSI_URL"
+
+      - name: Verify the installer's SHA-256 against the pinned checksum
+        run: |
+          $hash = (Get-FileHash photocraft.msi -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:PHOTOCRAFT_WINDOWS_MSI_SHA256) {
+            Write-Error "PhotoCraft installer checksum mismatch: got $hash, expected $env:PHOTOCRAFT_WINDOWS_MSI_SHA256"
+            exit 1
+          }
+
+      - name: Install PhotoCraft unattended
+        run: |
+          $proc = Start-Process -FilePath msiexec.exe `
+            -ArgumentList '/i', "$PWD\photocraft.msi", '/qn', '/norestart', '/l*v', "$PWD\msi.log" `
+            -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) {
+            Get-Content msi.log -Tail 60
+            Write-Error "PhotoCraft installer exited with code $($proc.ExitCode)"
+            exit 1
+          }
+
+      - name: Verify photocraft-cli is where the engine looks for it
+        run: |
+          $places = @(
+            "$env:LOCALAPPDATA\Programs\ArtCraft\PhotoCraft\photocraft-cli.exe",
+            "$env:ProgramFiles\ArtCraft\PhotoCraft\photocraft-cli.exe"
+          )
+          $found = $places | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $found) {
+            Get-ChildItem "$env:ProgramFiles", "$env:LOCALAPPDATA\Programs" -Recurse -Filter photocraft-cli.exe -ErrorAction SilentlyContinue | Select-Object -First 5 FullName
+            Write-Error "photocraft-cli.exe is in neither install folder detect.ts searches"
+            exit 1
+          }
+          & $found --version
+
+      # Go must be present before `npm ci`: the package's `prepare` script runs the build, which
+      # compiles the editmamei-core Go binary (same reasoning as ci.yml's windows job).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go-core/go.mod
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: build
+        run: npm run build
+
+      - name: photocraft-live suite
+        run: npm run test:photocraft
+
+      - name: Keep the engine logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: photocraft-live-windows-logs
+          path: ${{ runner.temp }}\pc-home\engine-logs
+          retention-days: 7
+
+  photocraft-macos:
+    # Advisory, not a required check. Nightly and by hand only, not on pull requests: it never
+    # gates a merge, and it holds a scarce macOS runner.
+    name: photocraft-live (macos, advisory)
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      EDITMAMEI_PC_LIVE_EXPECT_SOURCE: install
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Name the test home
+        run: echo "EDITMAMEI_PC_LIVE_HOME=$RUNNER_TEMP/pc-home" >> "$GITHUB_ENV"
+
+      - name: Restore cached PhotoCraft DMG
+        id: cache-dmg
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: photocraft.dmg
+          key: photocraft-macos-dmg-${{ env.PHOTOCRAFT_VERSION }}-${{ env.PHOTOCRAFT_MACOS_DMG_SHA256 }}
+
+      - name: Download the PhotoCraft DMG
+        if: steps.cache-dmg.outputs.cache-hit != 'true'
+        run: curl -fL -o photocraft.dmg "$PHOTOCRAFT_MACOS_DMG_URL"
+
+      - name: Verify the DMG's SHA-256 against the pinned checksum
+        run: |
+          set -euo pipefail
+          actual="$(shasum -a 256 photocraft.dmg | awk '{print $1}')"
+          if [ "$actual" != "$PHOTOCRAFT_MACOS_DMG_SHA256" ]; then
+            echo "::error::PhotoCraft DMG checksum mismatch: got $actual, expected $PHOTOCRAFT_MACOS_DMG_SHA256"
+            exit 1
+          fi
+
+      - name: Mount the DMG and install PhotoCraft.app to /Applications
+        run: |
+          set -euo pipefail
+          # `yes` answers a license prompt if the DMG has one; it dies of SIGPIPE once hdiutil
+          # exits, so pipefail is off for that one line and the mount is checked right after.
+          set +o pipefail
+          yes | hdiutil attach -nobrowse -readonly -mountpoint /Volumes/PhotoCraft photocraft.dmg
+          set -o pipefail
+          ls -la /Volumes/PhotoCraft
+          if [ ! -d /Volumes/PhotoCraft/PhotoCraft.app ]; then
+            echo "::error::the DMG did not mount with PhotoCraft.app at /Volumes/PhotoCraft"
+            exit 1
+          fi
+          cp -R /Volumes/PhotoCraft/PhotoCraft.app /Applications/
+          hdiutil detach /Volumes/PhotoCraft
+
+      - name: Verify photocraft-cli is where the engine looks for it
+        run: |
+          set -euo pipefail
+          ls -la /Applications/PhotoCraft.app/Contents/MacOS
+          # detect.ts looks for the CLI inside the app. If the app ships without it, this is the
+          # finding: a Mac user then needs the separate CLI download, and the engine must say so.
+          if [ ! -x /Applications/PhotoCraft.app/Contents/MacOS/photocraft-cli ]; then
+            echo "::error::PhotoCraft.app has no executable Contents/MacOS/photocraft-cli: detect.ts would not find this install"
+            exit 1
+          fi
+          /Applications/PhotoCraft.app/Contents/MacOS/photocraft-cli --version
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go-core/go.mod
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: build
+        run: npm run build
+
+      - name: photocraft-live suite
+        run: npm run test:photocraft
+
+      - name: Keep the engine logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: photocraft-live-macos-logs
+          path: ${{ runner.temp }}/pc-home/engine-logs
+          retention-days: 7
+
+  photocraft-linux:
+    # Advisory, not a required check: a separate job, never `continue-on-error` inside a required
+    # one (that reports a failed run as a green check). Promote once green across a run of builds.
+    name: photocraft-live (linux ${{ matrix.package }}, advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The .deb puts photocraft-cli in /usr/bin, on PATH.
+          - package: deb
+            source: path
+          # An AppImage in ~/Applications, where the launcher and AppImage managers keep one.
+          - package: appimage
+            source: appimage
+    env:
+      EDITMAMEI_PC_LIVE_EXPECT_SOURCE: ${{ matrix.source }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Name the test home and pick the download
+        run: |
+          echo "EDITMAMEI_PC_LIVE_HOME=$RUNNER_TEMP/pc-home" >> "$GITHUB_ENV"
+          if [ "${{ matrix.package }}" = deb ]; then
+            echo "PC_URL=$PHOTOCRAFT_LINUX_DEB_URL" >> "$GITHUB_ENV"
+            echo "PC_SHA256=$PHOTOCRAFT_LINUX_DEB_SHA256" >> "$GITHUB_ENV"
+          else
+            echo "PC_URL=$PHOTOCRAFT_LINUX_APPIMAGE_URL" >> "$GITHUB_ENV"
+            echo "PC_SHA256=$PHOTOCRAFT_LINUX_APPIMAGE_SHA256" >> "$GITHUB_ENV"
+          fi
+
+      - name: Restore cached PhotoCraft package
+        id: cache-pkg
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: photocraft.pkg
+          key: photocraft-linux-${{ matrix.package }}-${{ env.PHOTOCRAFT_VERSION }}-${{ env.PC_SHA256 }}
+
+      - name: Download the PhotoCraft package
+        if: steps.cache-pkg.outputs.cache-hit != 'true'
+        run: curl -fL -o photocraft.pkg "$PC_URL"
+
+      - name: Verify the package's SHA-256 against the pinned checksum
+        run: |
+          set -euo pipefail
+          actual="$(sha256sum photocraft.pkg | awk '{print $1}')"
+          if [ "$actual" != "$PC_SHA256" ]; then
+            echo "::error::PhotoCraft package checksum mismatch: got $actual, expected $PC_SHA256"
+            exit 1
+          fi
+
+      - name: Install the .deb
+        if: matrix.package == 'deb'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ./photocraft.pkg
+          command -v photocraft-cli
+          photocraft-cli --version
+
+      - name: Put the AppImage in ~/Applications
+        if: matrix.package == 'appimage'
+        run: |
+          set -euo pipefail
+          # An AppImage mounts itself through FUSE 2, which Ubuntu 24.04 no longer installs.
+          sudo apt-get update
+          sudo apt-get install -y libfuse2t64
+          mkdir -p "$EDITMAMEI_PC_LIVE_HOME/Applications"
+          app="$EDITMAMEI_PC_LIVE_HOME/Applications/photocraft-$PHOTOCRAFT_VERSION-linux-x86_64.AppImage"
+          # A copy, so the cache step still finds photocraft.pkg to save.
+          cp photocraft.pkg "$app"
+          chmod +x "$app"
+          "$app" --cli --version
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go-core/go.mod
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: build
+        run: npm run build
+
+      - name: photocraft-live suite
+        run: npm run test:photocraft
+
+      - name: Keep the engine logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: photocraft-live-linux-${{ matrix.package }}-logs
+          path: ${{ runner.temp }}/pc-home/engine-logs
+          retention-days: 7
