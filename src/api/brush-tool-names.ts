@@ -32,3 +32,16 @@ export const TOOL_NAMES: Record<string, string> = {
 };
 
 export const SUPPORTED_BRUSH_TOOLS = Object.keys(TOOL_NAMES);
+
+/**
+ * Tools that stay in the schema enum (so a call gets a clear refusal instead of
+ * an enum error) but that a script cannot select, so a stroke can only fail.
+ * Mirrors `unscriptableBrushTools` in go-core/brushes.go, which refuses too.
+ * On Photoshop 28.0.1 every candidate Color Replacement name is refused both by
+ * app.currentTool and by an Action Manager select.
+ */
+export const UNSCRIPTABLE_BRUSH_TOOLS: Record<string, string> = {
+  color_replacement:
+    'Photoshop does not let a script select the Color Replacement tool. ' +
+    'To recolor an area, select it by color, then add a hue/saturation adjustment layer.',
+};

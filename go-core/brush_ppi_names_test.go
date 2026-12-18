@@ -24,10 +24,12 @@ func TestBrushStrokeScalesPathPointsByResolution(t *testing.T) {
 // is magicStampTool and the sponge is saturationTool.
 func TestBrushToolNamesPhotoshopAccepts(t *testing.T) {
 	for tool, want := range map[string]string{
-		"healing_brush": "magicStampTool",
-		"sponge":        "saturationTool",
-		"clone_stamp":   "cloneStampTool",
-		"brush":         "paintbrushTool",
+		"healing_brush":     "magicStampTool",
+		"sponge":            "saturationTool",
+		"clone_stamp":       "cloneStampTool",
+		"brush":             "paintbrushTool",
+		"art_history_brush": "artBrushTool",
+		"history_brush":     "historyBrushTool",
 	} {
 		if got := brushToolNameMap[tool]; got != want {
 			t.Errorf("brushToolNameMap[%q] = %q, want %q", tool, got, want)
@@ -43,5 +45,35 @@ func TestBrushToolNamesPhotoshopAccepts(t *testing.T) {
 	}
 	if !strings.Contains(out, `var __bw_toolNm = "magicStampTool";`) {
 		t.Error("the healing brush must stroke with magicStampTool")
+	}
+}
+
+// Photoshop 28.0.1 refuses artHistoryBrushTool and colorReplacementTool. Neither may come back,
+// and every tool either has a name to stroke with or is refused before a script is built.
+func TestBrushToolNamesRejectedNamesStayOut(t *testing.T) {
+	for tool, name := range brushToolNameMap {
+		if name == "artHistoryBrushTool" || name == "colorReplacementTool" {
+			t.Errorf("brushToolNameMap[%q] = %q, a name Photoshop refuses", tool, name)
+		}
+	}
+	for tool := range brushToolConstMap {
+		_, named := brushToolNameMap[tool]
+		_, refused := unscriptableBrushTools[tool]
+		if named == refused {
+			t.Errorf("%q must have exactly one of a tool name or a refusal (named=%v, refused=%v)", tool, named, refused)
+		}
+	}
+}
+
+func TestBrushStrokeRefusesColorReplacement(t *testing.T) {
+	out, err := applyBrushStroke(map[string]any{
+		"tool": "color_replacement",
+		"path": []any{map[string]any{"x": 10.0, "y": 10.0}, map[string]any{"x": 90.0, "y": 10.0}},
+	})
+	if err == nil {
+		t.Fatalf("color_replacement built a script; want a refusal. Script starts: %.80q", out)
+	}
+	if !strings.Contains(err.Error(), "hue/saturation") {
+		t.Errorf("the refusal should point to the select-then-hue/saturation route, got %q", err)
 	}
 }
