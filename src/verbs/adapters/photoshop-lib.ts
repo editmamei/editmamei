@@ -313,22 +313,26 @@ executeAction(charIDToTypeID('Hd  '),__d,DialogModes.NO);return {hidden:true};`;
 const SHOW_ACTIVE_LAYER_IF_HIDDEN =
   "var __d=app.activeDocument;var __l=__d.activeLayer;if(__l.visible||typeof __l.id!=='number'||typeof __d.id!=='number')return {};__l.visible=true;return {layer:__l.id,name:__l.name,doc:__d.id};";
 
-/** Show the active layer with `source`, and hide it again when the call ends, failed or not. */
+/**
+ * Show the active layer with `source`, and hide it again when the call ends, failed or not.
+ * Returns whether it showed a layer.
+ */
 async function showActiveLayerForCall(
   ctx: BindContext,
   source: string,
   fallbackName: string
-): Promise<void> {
-  if (!ctx.defer || !ctx.executeScript) return;
+): Promise<boolean> {
+  if (!ctx.defer || !ctx.executeScript) return false;
   const shown = (await script(ctx, source)) as
     { layer?: unknown; name?: unknown; doc?: unknown } | undefined;
   const layerId = shown?.layer;
   const docId = shown?.doc;
   const name = typeof shown?.name === 'string' ? shown.name : fallbackName;
-  if (!Number.isInteger(layerId) || !Number.isInteger(docId)) return;
+  if (!Number.isInteger(layerId) || !Number.isInteger(docId)) return false;
   ctx.defer(async () => {
     await script(ctx, hideLayerScript(layerId as number, docId as number, name));
   });
+  return true;
 }
 
 /**
@@ -354,6 +358,30 @@ export async function showHiddenActiveLayer(
 ): Promise<void> {
   if (typeof args.layer === 'string' && args.layer) return;
   await showActiveLayerForCall(ctx, SHOW_ACTIVE_LAYER_IF_HIDDEN, '');
+}
+
+/**
+ * Run an edit on the active layer. Photoshop refuses a move, resize or opacity change on a hidden
+ * layer as "not currently available", and the refusal reads as a Photoshop limit: when that
+ * happens and the active layer is hidden, show it, run the edit once more, and hide it again when
+ * the call ends. Any other failure, and a refusal on a layer that is shown, passes through as it
+ * was. Only for an edit that fails whole: one that applies part of itself before refusing would
+ * apply that part twice.
+ */
+export async function retryOnHiddenLayer<T>(ctx: BindContext, edit: () => Promise<T>): Promise<T> {
+  try {
+    return await edit();
+  } catch (e) {
+    if (!(e instanceof Error) || !/not currently available/i.test(e.message)) throw e;
+    let shown = false;
+    try {
+      shown = await showActiveLayerForCall(ctx, SHOW_ACTIVE_LAYER_IF_HIDDEN, '');
+    } catch {
+      // Nothing to show: the refusal has another cause, so report that one.
+    }
+    if (!shown) throw e;
+    return edit();
+  }
 }
 
 /** The shared blend modes in Photoshop's names. pass_through (groups only) is set separately. */

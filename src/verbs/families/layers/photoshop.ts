@@ -6,7 +6,13 @@
  */
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
-import { AM, HAS_SELECTION, script, targetLayer } from '../../adapters/photoshop-lib.js';
+import {
+  AM,
+  HAS_SELECTION,
+  retryOnHiddenLayer,
+  script,
+  targetLayer,
+} from '../../adapters/photoshop-lib.js';
 import { hexToRgb, must, ok, pick, sc, withFields } from '../../adapters/util.js';
 import { anchorFraction, scalePercents, freeParts } from './fields.js';
 import { STYLE_FIELDS } from './spec.js';
@@ -312,7 +318,7 @@ async function wholeLayer(
   await targetLayer(ctx, a);
   const kept = (await run(ctx, SET_SELECTION_ASIDE)) as { kept?: boolean } | undefined;
   try {
-    return await body();
+    return await retryOnHiddenLayer(ctx, body);
   } finally {
     if (kept?.kept) await run(ctx, RESTORE_SELECTION);
   }
