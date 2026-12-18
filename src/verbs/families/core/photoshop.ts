@@ -15,6 +15,7 @@ import {
   levelsScript,
   restoreScript,
   deleteSnapshotScript,
+  retryOnHiddenLayer,
   script,
   snapshotScript,
   targetLayer,
@@ -876,6 +877,9 @@ function blend(mode: unknown): string {
 /** Set several properties on one layer, one ps_set_layer call each. */
 async function setLayer(ctx: BindContext, a: Args, target: Args) {
   const sets: Args[] = [];
+  // Showing a layer first lets the other changes land on it, and keeps a layer that is shown for
+  // an edit from being hidden again after this call asked for it shown.
+  if (a.visible === true) sets.push({ property: 'visibility', visible: true });
   if (a.opacity !== undefined || a.fill_opacity !== undefined) {
     sets.push({
       property: 'opacity',
@@ -895,10 +899,23 @@ async function setLayer(ctx: BindContext, a: Args, target: Args) {
     });
   } else if (a.blend_mode !== undefined)
     sets.push({ property: 'blend_mode', blend_mode: blend(a.blend_mode) });
-  if (a.visible !== undefined) sets.push({ property: 'visibility', visible: a.visible });
+  if (a.visible === false) sets.push({ property: 'visibility', visible: false });
   if (a.locked !== undefined) sets.push({ property: 'locked', locked: a.locked });
   let last = ok('Nothing to change.', {});
-  for (const s of sets) last = await must(ctx, 'ps_set_layer', { ...s, ...target });
+  for (const s of sets) {
+    const set = () => must(ctx, 'ps_set_layer', { ...s, ...target });
+    // Photoshop refuses an opacity or blend change on a hidden layer; a visibility change is the
+    // person's own, so it is never retried. A named layer is shown by name: the tool puts the
+    // layer that was active back after a refused set.
+    const named = typeof target.layer_name === 'string' ? target.layer_name : undefined;
+    last = await (s.property === 'visibility'
+      ? set()
+      : retryOnHiddenLayer(
+          ctx,
+          set,
+          named === undefined ? undefined : () => targetLayer(ctx, { layer: named })
+        ));
+  }
   return last;
 }
 
