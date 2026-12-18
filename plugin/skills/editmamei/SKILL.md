@@ -61,7 +61,7 @@ Headless means there's no window to watch: follow progress through `preview`'s r
 
 If `status` lists PhotoCraft, its document ids start with `pc:` (`"pc:1"`). Work on a PhotoCraft document only when the user asked for PhotoCraft or opened the photo there. `status` shows which verbs PhotoCraft runs; read `tool_guide` for a verb before its first use there.
 
-When the PhotoCraft window is open and allows AI agents, edits show up live there; otherwise it runs headless and you follow the edit through `preview`. `export_photo` writes only inside PhotoCraft's output folder (`Pictures/Editmamei` in the home folder, unless the user set another): a bare file name saves there. While a dialog is open in the PhotoCraft window, calls are refused: ask the user to close it, then go on.
+When the PhotoCraft window is open and allows AI agents, edits show up live there; otherwise it runs headless and you follow the edit through `preview`. `export_photo` writes only inside PhotoCraft's output folder: headless, `Pictures/Editmamei` in the home folder unless the user set another; in the window, the folder PhotoCraft's AI agent settings allow. A bare file name saves there, and the result gives the full path. While a dialog is open in the PhotoCraft window, edits are refused: ask the user to close it, then go on.
 
 # The core loop
 

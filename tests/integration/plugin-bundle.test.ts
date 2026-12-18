@@ -129,6 +129,16 @@ describe('plugin folder hygiene', () => {
     }
   });
 
+  it('keeps each skill description under 200 bytes, or the claude.ai upload can fail', () => {
+    const skillsDir = join(PLUGIN_DIR, 'skills');
+    for (const dir of readdirSync(skillsDir)) {
+      const body = readFileSync(join(skillsDir, dir, 'SKILL.md'), 'utf8');
+      const description = /^description: (.*)$/m.exec(body)?.[1] ?? '';
+      expect(description, `${dir}/SKILL.md`).not.toBe('');
+      expect(Buffer.byteLength(description), `${dir}/SKILL.md`).toBeLessThan(200);
+    }
+  });
+
   it('keeps credential-manager command names out of skill text', () => {
     // The directory's scan reads `pass` and `op` as password-manager commands and holds
     // the plugin for review, even as ordinary words ("a develop pass", "a no-op").

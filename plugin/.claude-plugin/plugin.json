@@ -10,7 +10,7 @@
   "homepage": "https://editmamei.com",
   "repository": "https://github.com/editmamei/editmamei",
   "license": "FSL-1.1-MIT",
-  "keywords": ["photo-editing", "photoshop", "gimp", "retouching", "color-grading", "mcp"],
+  "keywords": ["photo-editing", "photoshop", "gimp", "photocraft", "retouching", "color-grading", "mcp"],
   "icon": "./icon.png",
   "documentationUrl": "https://github.com/editmamei/editmamei/tree/main/docs",
   "supportUrl": "https://github.com/editmamei/editmamei/issues",

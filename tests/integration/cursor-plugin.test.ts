@@ -27,6 +27,14 @@ describe('Cursor plugin manifest', () => {
     expect(manifest.author?.name).toBeTruthy();
   });
 
+  it('describes the plugin as the Claude plugin does, with the same keywords', () => {
+    const claude = JSON.parse(
+      readFileSync(join(REPO_ROOT, 'plugin', '.claude-plugin', 'plugin.json'), 'utf8')
+    );
+    expect(manifest.description).toBe(claude.description);
+    expect(manifest.keywords).toEqual(claude.keywords);
+  });
+
   it('uses relative paths that exist', () => {
     for (const key of ['logo', 'skills', 'mcpServers'] as const) {
       const p = manifest[key] as string;
