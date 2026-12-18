@@ -5,11 +5,11 @@
 <h1 align="center">Editmamei Engine</h1>
 
 <p align="center">
-  <strong>AI photo editing in Photoshop and GIMP.</strong>
+  <strong>AI photo editing in Photoshop, GIMP and PhotoCraft.</strong>
 </p>
 
 <p align="center">
-  Let AI do the parts of the edit you don't want to, and keep your favorite parts for yourself. It works in Photoshop or GIMP with real tools, layer by layer, so every step stays editable and the final touches are yours. Editmamei Engine is the MCP server that brings this to Claude, ChatGPT, Cursor and other MCP-compatible AI apps on your computer.
+  Let AI do the parts of the edit you don't want to, and keep your favorite parts for yourself. It works in Photoshop, GIMP or PhotoCraft with real tools, layer by layer, so every step stays editable and the final touches are yours. Editmamei Engine is the MCP server that brings this to Claude, ChatGPT, Cursor and other MCP-compatible AI apps on your computer.
 </p>
 
 <p align="center">
@@ -126,7 +126,7 @@ npx skills add editmamei/editmamei
 
 | | |
 | --- | --- |
-| **Editor** | Adobe Photoshop 2026 or later on Windows 10/11 or macOS 13+ (earlier versions back to 2020 may also work), or GIMP 3.2 on Windows, macOS, or Linux |
+| **Editor** | Adobe Photoshop 2026 or later on Windows 10/11 or macOS 13+ (earlier versions back to 2020 may also work); GIMP 3.2 on Windows, macOS, or Linux; or PhotoCraft on Windows, macOS, or Linux |
 | **AI app** | Any app that can run a local MCP server |
 | **Node.js** | 22+, for every route except the Claude Desktop extension |
 
@@ -138,7 +138,7 @@ If it works for you, a ⭐ helps other photographers find it.
 
 ## Editmamei Connect
 
-Want to edit from a browser or your phone, or don't have Photoshop or GIMP on this computer? [Editmamei Connect](https://editmamei.com/connect) is the hosted version. Add it to Claude, ChatGPT, or another AI app as a connector, send a photo, and get it back edited. There's nothing to install, and it's free to start.
+Want to edit from a browser or your phone, or don't have Photoshop, GIMP or PhotoCraft on this computer? [Editmamei Connect](https://editmamei.com/connect) is the hosted version. Add it to Claude, ChatGPT, or another AI app as a connector, send a photo, and get it back edited. There's nothing to install, and it's free to start.
 
 Connect is a separate product, and its source isn't in this repository. It edits on Editmamei's server instead of on your computer, so your photo is uploaded, and uploads are deleted after 24 hours.
 
@@ -150,8 +150,8 @@ Connect is a separate product, and its source isn't in this repository. It edits
 
 Your AI app decides each step and calls Editmamei's tools. Editmamei carries the step out in your editor and reports back with structured results and, when your AI needs to look, a preview. Your AI reads those and decides what to do next. Editmamei also sends content-free usage telemetry and checks npm for updates; see [Privacy](#privacy).
 
-- **Real edits.** Photoshop or GIMP does the pixel work itself. Editmamei generates nothing; when an edit uses an AI feature built into the editor, like Sky Replacement, that's the editor's own tool at work.
-- **Reversible.** In Photoshop, adjustments land as adjustment layers and destructive pixel operations run on an automatic duplicate. In GIMP, adjustments stay live filters, and checkpoints (`history`) stand in for undo.
+- **Real edits.** Photoshop, GIMP or PhotoCraft does the pixel work itself. Editmamei generates nothing; when an edit uses an AI feature built into the editor, like Sky Replacement, that's the editor's own tool at work.
+- **Reversible.** In Photoshop, adjustments land as adjustment layers and destructive pixel operations run on an automatic duplicate. In GIMP, adjustments stay live filters, and checkpoints (`history`) stand in for undo. In PhotoCraft, adjustments stay adjustment layers and effects stay Smart Filters.
 - **Checked, not assumed.** Histograms, region comparisons, and selection previews let your AI measure its own work.
 - **On-device vision.** In Photoshop, face, object, and scene detection run locally on bundled ONNX models, so your AI can target "the person on the left" without a cloud vision call.
 - **Only verified tools ship.** A new tool stays out of the tool list until it has passed live sessions against real Photoshop or GIMP.
@@ -180,7 +180,7 @@ PhotoCraft uses the same tools, with no setup: when PhotoCraft is installed, Edi
 | Your recorded Photoshop Actions | ✓ | ✓ |
 | Mindsets: edits planned the way a kind of photographer would work, including your own | | ✓ |
 | Photo sets edited as one | | ✓ |
-| A whole folder in one pass, in Photoshop or GIMP | | ✓ |
+| A whole folder in one pass, in Photoshop, GIMP or PhotoCraft | | ✓ |
 | Graphics, videos and sound | | ✓ |
 | Mark up the photo, in AI apps that show interactive panels | | ✓ |
 | Warp | | ✓ |
