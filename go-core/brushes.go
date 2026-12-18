@@ -32,7 +32,7 @@ var brushToolConstMap = map[string]string{
 // we set active so per-tool options apply). Replaces the ToolType-enum path used
 // by the dead PathItem.strokePath(). Live-verified 2026-06-26; the healing brush
 // (magicStampTool), sponge (saturationTool) and art history brush (artBrushTool) names
-// live-verified on Photoshop 28.0.1, where healingBrushTool, spongeTool and
+// live-verified on Photoshop 28.0.1 (Windows 11), where healingBrushTool, spongeTool and
 // artHistoryBrushTool cannot be selected or stroked. color_replacement has no entry:
 // see unscriptableBrushTools.
 var brushToolNameMap = map[string]string{
@@ -53,12 +53,18 @@ var brushToolNameMap = map[string]string{
 	"sponge":            "saturationTool",
 }
 
-// unscriptableBrushTools are tools a script cannot select on Photoshop 28.0.1: every
-// candidate name for the Color Replacement tool is refused by app.currentTool and by an
-// AM select, so a stroke with it can only fail. They are refused before any script runs.
+// unscriptableBrushTools are tools no script could select on Photoshop 28.0.1 (Windows 11),
+// so a stroke with them can only fail; they are refused before any script runs. For the
+// Color Replacement tool, app.currentTool and an AM slct by stringID both refused
+// colorReplacementTool, colorReplacementBrushTool, colorReplaceTool, colorReplacerTool,
+// colorReplacementBrush, replaceColorTool, colorReplacement and colorReplaceBrushTool, with
+// and without a document open. The Mixer Brush (wetBrushTool) is refused the same way on
+// that machine; whether its toolbar layout was the default is not known. Mirrored by
+// UNSCRIPTABLE_BRUSH_TOOLS in src/api/brush-tool-names.ts (tests/spec/brush-tool-names.test.ts).
 var unscriptableBrushTools = map[string]string{
-	"color_replacement": "Photoshop does not let a script select the Color Replacement tool. " +
-		"To recolor an area, select it by color, then add a hue/saturation adjustment layer.",
+	"color_replacement": "Photoshop refuses every tool name tried for the Color Replacement tool, " +
+		"so a script can't select it. To recolor an area, select it by color, then add a " +
+		"hue/saturation adjustment layer.",
 }
 
 var sourceRequiringBrushTools = map[string]bool{

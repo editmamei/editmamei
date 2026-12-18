@@ -154,6 +154,7 @@ describe('createBrushTools', () => {
       tool: 'color_replacement',
       refused: true,
     });
+    expect((res.structuredContent as { reason: string }).reason).toContain('hue/saturation');
     expect(snippetClient.allBuilds()).toHaveLength(0);
     expect(conn.allScripts()).toHaveLength(0);
   });
