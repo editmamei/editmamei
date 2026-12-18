@@ -96,6 +96,8 @@ export async function startEngine(
     HOME: home,
     USERPROFILE: home,
     EDITMAMEI_TELEMETRY_URL: 'off',
+    // The mode check reads an info line from the engine's log.
+    LOG_LEVEL: 'info',
     ...settings,
   });
   const logDir = join(home, 'engine-logs');
@@ -107,9 +109,16 @@ export async function startEngine(
     stderr: 'pipe',
   });
   transport.stderr?.pipe(createWriteStream(join(logDir, `${label}.log`)));
-  let log = '';
+  // Whole bytes, decoded together: a path with a multi-byte character can span two chunks.
+  const logChunks: Buffer[] = [];
+  let load: { mode: string; cli: string } | undefined;
   transport.stderr?.on('data', (d: Buffer) => {
-    log += String(d);
+    if (load) return;
+    logChunks.push(d);
+    const m = /PhotoCraft: (auto|bridge|headless), (.+?)\r?\n/.exec(
+      Buffer.concat(logChunks).toString('utf8')
+    );
+    if (m) load = { mode: m[1], cli: m[2] };
   });
   const client = new Client({ name: 'editmamei-photocraft-live', version: '0' });
   await client.connect(transport);
@@ -128,8 +137,7 @@ export async function startEngine(
       // The engine logs this line while it boots, before it answers its first request.
       const deadline = Date.now() + 10_000;
       for (;;) {
-        const m = /PhotoCraft: (auto|bridge|headless), (.+?)\r?\n/.exec(log);
-        if (m) return { mode: m[1], cli: m[2] };
+        if (load) return load;
         if (Date.now() > deadline) return null;
         await new Promise((r) => setTimeout(r, 100));
       }
@@ -137,7 +145,13 @@ export async function startEngine(
     async close() {
       await client.close();
       // Only a folder this suite made; a named home belongs to whoever named it.
-      if (scratch) rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+      if (!scratch) return;
+      try {
+        rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+      } catch (e) {
+        // A PhotoCraft still exiting can hold a file on Windows: leave the folder, keep the result.
+        console.warn(`could not remove ${home}: ${e instanceof Error ? e.message : String(e)}`);
+      }
     },
   };
 }

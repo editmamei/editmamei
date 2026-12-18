@@ -97,9 +97,11 @@ describe('PhotoCraft edits match the reference', () => {
           // A masked edit lands where the selection was. p95 can't see a wrong edge (a misplaced
           // or unexpanded selection, a rectangle for an ellipse covers 2 to 4% of the chart), so
           // the share of visibly different pixels is bounded too: anti-aliased edges, no more.
+          // PhotoCraft measures the same on every platform: 0.29% on the ellipse's edge, 0.06% at
+          // most on the rectangles, where an edge 1 px out would be about 0.24%.
           if (c.name.startsWith('masked_')) {
             expect(d.p95).toBeLessThanOrEqual(2);
-            expect(d.visible).toBeLessThanOrEqual(0.005);
+            expect(d.visible).toBeLessThanOrEqual(c.name.includes('ellipse') ? 0.005 : 0.002);
           }
         } finally {
           await engine.call('close_photo', { document });
