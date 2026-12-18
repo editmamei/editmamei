@@ -24,9 +24,13 @@ on:
       - 'src/verbs/**'
       - 'src/core/server.ts'
       - 'src/core/op-tiers.ts'
+      - 'src/core/tool-tiers.ts'
+      - 'src/core/settings.ts'
+      - 'src/cli/config.ts'
       - 'src/index.ts'
       - 'src/kernel/**'
-      - 'src/utils/local-path.ts'
+      - 'src/utils/**'
+      - 'scripts/lib/build-common.ts'
       - 'package.json'
       - 'package-lock.json'
       - 'vitest.config.ts'
@@ -54,6 +58,9 @@ env:
   # The engine's default mode, as a person gets it (headless on a runner, which has no window).
   EDITMAMEI_PC_LIVE_MODE: auto
   PHOTOCRAFT_VERSION: 0.24.6
+  # The suite checks the PhotoCraft it finds is this release (kept equal to PHOTOCRAFT_VERSION by
+  # tests/integration/photocraft-ci-config.test.ts).
+  EDITMAMEI_PC_LIVE_EXPECT_VERSION: 0.24.6
   # Every checksum below is the digest GitHub publishes for that asset of the storytold/photocraft
   # v0.24.6 release, which matches the release's own SHA256SUMS.txt. A changed asset fails the
   # download step instead of installing something else.
@@ -94,7 +101,7 @@ jobs:
 
       - name: Download the PhotoCraft installer
         if: steps.cache-msi.outputs.cache-hit != 'true'
-        run: curl.exe -fL -o photocraft.msi "$env:PHOTOCRAFT_WINDOWS_MSI_URL"
+        run: curl.exe -fL --retry 3 -o photocraft.msi "$env:PHOTOCRAFT_WINDOWS_MSI_URL"
 
       - name: Verify the installer's SHA-256 against the pinned checksum
         run: |
@@ -180,7 +187,7 @@ jobs:
 
       - name: Download the PhotoCraft DMG
         if: steps.cache-dmg.outputs.cache-hit != 'true'
-        run: curl -fL -o photocraft.dmg "$PHOTOCRAFT_MACOS_DMG_URL"
+        run: curl -fL --retry 3 -o photocraft.dmg "$PHOTOCRAFT_MACOS_DMG_URL"
 
       - name: Verify the DMG's SHA-256 against the pinned checksum
         run: |
@@ -285,7 +292,7 @@ jobs:
 
       - name: Download the PhotoCraft package
         if: steps.cache-pkg.outputs.cache-hit != 'true'
-        run: curl -fL -o photocraft.pkg "$PC_URL"
+        run: curl -fL --retry 3 -o photocraft.pkg "$PC_URL"
 
       - name: Verify the package's SHA-256 against the pinned checksum
         run: |

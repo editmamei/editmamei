@@ -4,7 +4,7 @@
  * (same names, kinds, settings, masks and order), and the reopened PSD renders the same pixels as
  * the document did before the save. The flattened formats are checked by their own bytes.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { toneChart } from '@editmamei/verbs/reference/charts.ts';
@@ -15,8 +15,10 @@ import {
   liveSettings,
   openInPhotoCraft,
   readImage,
+  requireMode,
   startEngine,
   START_TIMEOUT_MS,
+  textOf,
   type LiveEngine,
 } from './support.ts';
 
@@ -34,6 +36,7 @@ let chart: string;
 
 beforeAll(async () => {
   engine = await startEngine('psd', liveSettings());
+  await requireMode(engine);
   chart = join(engine.home, 'tone.png');
   writeFileSync(chart, encodePng(toneChart(), { alpha: false }));
 }, START_TIMEOUT_MS);
@@ -143,9 +146,13 @@ describe('PhotoCraft export and the PSD round trip', () => {
       const document = await openInPhotoCraft(engine, chart);
       try {
         const outside = join(engine.home, 'outside.png');
+        rmSync(outside, { force: true });
         const r = await engine.call('export_photo', { document, file_path: outside });
         expect(r.isError).toBe(true);
-        expect(() => readFileSync(outside)).toThrow();
+        // The refusal itself, naming the folder exports may go to; not any other failure.
+        expect(textOf(r)).toMatch(/inside the PhotoCraft output folder/);
+        expect(textOf(r)).toContain(engine.writeRoot);
+        expect(existsSync(outside)).toBe(false);
       } finally {
         await engine.call('close_photo', { document });
       }

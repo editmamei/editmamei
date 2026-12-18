@@ -13,7 +13,14 @@
  * attaches to a PhotoCraft window someone has open. CI sets `auto` (the default a person gets),
  * which is headless there because a runner has no window.
  */
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +54,9 @@ export interface LiveEngine {
   call(name: string, args?: Record<string, unknown>): Promise<ToolResult>;
   /** Like `call`, but throws with the result's text when the call fails. */
   ok(name: string, args?: Record<string, unknown>): Promise<ToolResult>;
+  /** How the engine loaded PhotoCraft (its boot log line), or null when it did not. */
+  photoCraftLoad(): Promise<{ mode: string; cli: string } | null>;
+  /** Stop the engine, and remove its home when it is a scratch folder. */
   close(): Promise<void>;
 }
 
@@ -58,13 +68,14 @@ export function textOf(r: ToolResult): string {
     .slice(0, 800);
 }
 
-export function liveHome(label: string): string {
+/** The home folder for one engine, and whether it is a scratch folder this suite made. */
+export function liveHome(label: string): { home: string; scratch: boolean } {
   const named = process.env.EDITMAMEI_PC_LIVE_HOME?.trim();
   if (named) {
     mkdirSync(named, { recursive: true });
-    return named;
+    return { home: named, scratch: false };
   }
-  return mkdtempSync(join(tmpdir(), `em-pc-live-${label}-`));
+  return { home: mkdtempSync(join(tmpdir(), `em-pc-live-${label}-`)), scratch: true };
 }
 
 /**
@@ -76,7 +87,7 @@ export async function startEngine(
   settings: Record<string, string> = {}
 ): Promise<LiveEngine> {
   if (!existsSync(DIST)) throw new Error(`${DIST} is missing: run npm run build first`);
-  const home = liveHome(label);
+  const { home, scratch } = liveHome(label);
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined && !/^EDITMAMEI_/i.test(k)) env[k] = v;
@@ -96,6 +107,10 @@ export async function startEngine(
     stderr: 'pipe',
   });
   transport.stderr?.pipe(createWriteStream(join(logDir, `${label}.log`)));
+  let log = '';
+  transport.stderr?.on('data', (d: Buffer) => {
+    log += String(d);
+  });
   const client = new Client({ name: 'editmamei-photocraft-live', version: '0' });
   await client.connect(transport);
   const call = (name: string, args: Record<string, unknown> = {}) =>
@@ -109,10 +124,37 @@ export async function startEngine(
       if (r.isError) throw new Error(`${name} failed: ${textOf(r)}`);
       return r;
     },
+    async photoCraftLoad() {
+      // The engine logs this line while it boots, before it answers its first request.
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const m = /PhotoCraft: (auto|bridge|headless), (.+?)\r?\n/.exec(log);
+        if (m) return { mode: m[1], cli: m[2] };
+        if (Date.now() > deadline) return null;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    },
     async close() {
       await client.close();
+      // Only a folder this suite made; a named home belongs to whoever named it.
+      if (scratch) rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
     },
   };
+}
+
+/**
+ * Refuse to go on unless the engine loaded PhotoCraft in the mode this run asked for. Called
+ * before a file opens anything: a run meant to be headless must never reach someone's open
+ * PhotoCraft window, where switching documents would change theirs.
+ */
+export async function requireMode(engine: LiveEngine): Promise<void> {
+  const want = process.env.EDITMAMEI_PC_LIVE_MODE?.trim() || 'headless';
+  const load = await engine.photoCraftLoad();
+  if (load?.mode !== want) {
+    throw new Error(
+      `the engine loaded PhotoCraft as ${load ? load.mode : 'nothing'}, not ${want}: stopping before any document is opened`
+    );
+  }
 }
 
 /** The settings every editing file runs with: the mode, and nothing else. */

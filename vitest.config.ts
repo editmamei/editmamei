@@ -41,7 +41,8 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/**/*.test.ts'],
     // A live GIMP run keeps the real home: GIMP reads its profile from it on Linux and macOS, and
-    // a fresh profile per file slows every start.
+    // a fresh profile per file slows every start. A live PhotoCraft run gives each engine it
+    // starts its own home instead (tests/photocraft-live/support.ts).
     ...(liveRequested ? {} : { setupFiles: ['tests/setup/isolated-home.ts'] }),
     exclude: [
       ...configDefaults.exclude,
@@ -53,7 +54,8 @@ export default defineConfig({
     testTimeout: 10_000,
     // Live GIMP teardown (`session.shutdown()` in each file's afterAll) is a graceful quit bounded
     // by SHUTDOWN_GRACE_MS plus a process-tree kill; with many GIMPs running at once on a CI
-    // runner that can exceed vitest's 10 s default hook budget even though every test passed.
+    // runner that can exceed vitest's 10 s default hook budget even though every test passed. A
+    // PhotoCraft file's afterAll stops its engine and the headless PhotoCraft under it.
     ...(liveRequested ? { hookTimeout: 60_000 } : {}),
   },
   resolve: {

@@ -66,8 +66,10 @@ built engine (`dist/index.js`) over MCP with no PhotoCraft settings, so it check
 finds your PhotoCraft install on its own, then checks edits, exports and the PSD round trip by
 their pixels. With PhotoCraft installed, run `npm run build`, then `npm run test:photocraft`. It
 fails, rather than skips, when PhotoCraft isn't found. Each engine it starts gets a scratch home
-folder and runs PhotoCraft headless, so it never touches a PhotoCraft window you have open or
-your own settings.
+folder and none of your `EDITMAMEI_*` settings. The editing tests run PhotoCraft headless and stop
+before opening anything if the engine loaded it any other way, so they never touch a PhotoCraft
+window you have open. The discovery test runs the default mode with no settings: with a
+PhotoCraft window open that allows agents, it connects to read `status` and opens nothing.
 
 ## Pull requests
 

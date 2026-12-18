@@ -15,6 +15,7 @@ import {
   liveSettings,
   openInPhotoCraft,
   readImage,
+  requireMode,
   startEngine,
   START_TIMEOUT_MS,
   type LiveEngine,
@@ -25,6 +26,7 @@ const charts: Partial<Record<ConformanceCase['chart'], string>> = {};
 
 beforeAll(async () => {
   engine = await startEngine('edits', liveSettings());
+  await requireMode(engine);
   for (const [name, make] of Object.entries(CHARTS)) {
     const file = join(engine.home, `${name}-chart.png`);
     writeFileSync(file, encodePng(make(), { alpha: false }));
@@ -40,6 +42,25 @@ afterAll(async () => {
 });
 
 describe('PhotoCraft edits match the reference', () => {
+  // The control for every check below: an export with no edit is the chart itself, so a
+  // difference measured after an edit is the edit's, not the export's.
+  it(
+    'an unedited export is the chart',
+    async () => {
+      const document = await openInPhotoCraft(engine, charts.tone!);
+      try {
+        const out = join(engine.writeRoot, 'unedited.png');
+        await engine.ok('export_photo', { document, file_path: out, overwrite: true });
+        const d = compare(readImage(charts.tone!), readImage(out));
+        expect(d.sameSize).toBe(true);
+        expect(d.max).toBeLessThanOrEqual(1);
+      } finally {
+        await engine.call('close_photo', { document });
+      }
+    },
+    CALL_TIMEOUT_MS
+  );
+
   for (const c of CASES) {
     it(
       c.name,
@@ -53,7 +74,7 @@ describe('PhotoCraft edits match the reference', () => {
           const reference = c.reference(source);
           const d = compare(reference, readImage(out));
           console.log(
-            `${c.expect.padEnd(10)} ${c.name.padEnd(24)} ${d.sameSize ? `mean ${d.mean.toFixed(2)} p95 ${d.p95.toFixed(2)} max ${d.max.toFixed(1)}` : `size ${d.width} x ${d.height}`}`
+            `${c.expect.padEnd(10)} ${c.name.padEnd(24)} ${d.sameSize ? `mean ${d.mean.toFixed(2)} p95 ${d.p95.toFixed(2)} max ${d.max.toFixed(1)} visible ${(d.visible * 100).toFixed(2)}%` : `size ${d.width} x ${d.height}`}`
           );
           expect(d.sameSize).toBe(true);
           if (c.expect === 'exact') {
@@ -73,10 +94,15 @@ describe('PhotoCraft edits match the reference', () => {
               expect(made.mean).toBeGreaterThanOrEqual(wanted.mean / 8);
             }
           }
-          // A masked edit lands where the selection was: only edge pixels may differ.
-          if (c.name.startsWith('masked_')) expect(d.p95).toBeLessThanOrEqual(2);
+          // A masked edit lands where the selection was. p95 can't see a wrong edge (a misplaced
+          // or unexpanded selection, a rectangle for an ellipse covers 2 to 4% of the chart), so
+          // the share of visibly different pixels is bounded too: anti-aliased edges, no more.
+          if (c.name.startsWith('masked_')) {
+            expect(d.p95).toBeLessThanOrEqual(2);
+            expect(d.visible).toBeLessThanOrEqual(0.005);
+          }
         } finally {
-          await engine.ok('close_photo', { document });
+          await engine.call('close_photo', { document });
         }
       },
       CALL_TIMEOUT_MS
