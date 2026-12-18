@@ -56,7 +56,7 @@ MCP client ──stdio, JSON-RPC──▶ editmamei (Node.js MCP server)
 - **Structured results.** Every tool declares an `outputSchema`, and successful calls return `structuredContent` alongside a short text summary. Tools that change what is active report the current document and layer back, so the model keeps an accurate picture of editor state between calls.
 - **Images as content blocks.** Preview tools return JPEGs as MCP image content, 1024 pixels on the long edge by default and up to 8192 on request, which is how the model checks its own work. Setting `privacy.send_previews_to_llm` to `false` strips every image block from every result at the server boundary, nested results included.
 - **Multi-step calls.** `run_steps` runs up to 25 steps in one call, in any connected editor.
-- **Only verified tools ship.** A new tool is registered at a `dev` tier and stays out of the tool list until it has passed live sessions against real Photoshop or GIMP ([`src/core/tool-tiers.ts`](../src/core/tool-tiers.ts)).
+- **Only finished tools ship.** A new tool is registered at a `dev` tier and stays out of the tool list until it works in every editor it names ([`src/core/tool-tiers.ts`](../src/core/tool-tiers.ts)).
 - **Listed in the [MCP Registry](https://registry.modelcontextprotocol.io)** as `io.github.editmamei/editmamei-photoshop-mcp` ([server.json](../server.json)).
 
 **Tool counts and client caps.** One set of tools serves every editor: Community registers 48 tools (58 with Pro). Some clients cap the list. If yours does, set `EDITMAMEI_EDITOR` to register one editor's tools only. The known caps are in [clients.md](clients.md#known-limits-across-clients).
