@@ -78,14 +78,12 @@ export function encodeGrayPng(gray: Uint8Array, width: number, height: number): 
 
 /** The active document's flattened composite, through a temporary JPEG in the write root. */
 export async function compositeOf(pc: PhotoCraftBackend): Promise<DecodedImage> {
+  await pc.connect();
   const tmp = pc.writePath('.editmamei', `composite-${process.pid}-${Date.now()}.jpg`);
   mkdirSync(dirname(tmp), { recursive: true });
   try {
-    // Bridge mode exports with the app's own JPEG settings and refuses a `quality`.
-    await pc.call('doc_export', {
-      path: tmp,
-      ...(pc.config.mode === 'headless' ? { quality: 95 } : {}),
-    });
+    // The window exports with the app's own JPEG settings and refuses a `quality`.
+    await pc.exportCall('doc_export', { path: tmp }, 95);
     return decodeJpegBuffer(readFileSync(tmp));
   } finally {
     rmSync(tmp, { force: true });
@@ -170,6 +168,7 @@ export function decodePng(buf: Buffer): DecodedImage {
  * lossless, for measuring.
  */
 export async function exactComposite(pc: PhotoCraftBackend): Promise<DecodedImage> {
+  await pc.connect();
   const tmp = pc.writePath('.editmamei', `exact-${process.pid}-${Date.now()}.png`);
   mkdirSync(dirname(tmp), { recursive: true });
   try {

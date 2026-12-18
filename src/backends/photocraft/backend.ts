@@ -2,11 +2,14 @@
  * PhotoCraft as an editor behind Editmamei, reached through PhotoCraft's OWN MCP server.
  *
  * Editmamei is the MCP server the AI talks to; this backend is an MCP *client* one level
- * down, speaking to `photocraft-cli mcp` over stdio. Two ways in:
+ * down, speaking to `photocraft-cli mcp` over stdio. Three ways in:
  *
+ *  - auto:     `photocraft-cli mcp --when-closed headless` with read/write roots: the open
+ *              PhotoCraft window when the person lets agents use it, otherwise headless. The
+ *              default, used whenever PhotoCraft is installed (see detect.ts).
  *  - bridge:   `photocraft-cli mcp --bridge 127.0.0.1:<port> --control-token-file <file>`,
  *              driving the PhotoCraft window the person has open (`photocraft --control <port>`).
- *  - headless: `photocraft-cli mcp --headless` with explicit read/write roots, no window.
+ *  - headless: `photocraft-cli mcp --headless` with read/write roots, no window.
  *
  * PhotoCraft exposes ~900 engine commands behind one generic `command_run`. The verbs
  * (src/editors/photocraft) map onto a pinned set of those ids; `connect()` checks
@@ -15,9 +18,11 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { Logger } from '../../utils/logger.js';
+import { findPhotoCraftCli, type PhotoCraftCli } from './detect.js';
 import { ADJUSTMENT_KINDS, history, type Step } from '../../editors/photocraft/steps.js';
 
 const logger = new Logger('PhotoCraft');
@@ -38,10 +43,18 @@ export class PhotoCraftError extends Error {
   }
 }
 
-export type PhotoCraftMode = 'bridge' | 'headless';
+/**
+ * - auto: `photocraft-cli mcp`, which works in the open PhotoCraft window when the person lets
+ *   agents use it (ArtCraft Launcher › Settings › AI agents) and headless otherwise. The default.
+ * - bridge: a PhotoCraft started with `--control <port>`, reached through that port.
+ * - headless: never the window.
+ */
+export type PhotoCraftMode = 'auto' | 'bridge' | 'headless';
 
 export interface PhotoCraftConfig {
   cli: string;
+  /** Arguments before the CLI's own: `['--cli']` when `cli` is a PhotoCraft AppImage. */
+  cliPrefixArgs?: string[];
   mode: PhotoCraftMode;
   /** Bridge: the app's control port. */
   port?: number;
@@ -74,45 +87,92 @@ export const PINNED_COMMANDS = [
   ...ADJUSTMENT_KINDS.map((k) => `layer.newAdjustmentLayer.${k}`),
 ] as const;
 
-/** Read the configuration from the environment. Null when PhotoCraft is not switched on. */
+export interface PhotoCraftConfigDeps {
+  /** Defaults to `findPhotoCraftCli` over the given environment. */
+  find?: (env: Record<string, string | undefined>) => PhotoCraftCli | null;
+  /** Defaults to `os.homedir()`. */
+  homedir?: string;
+}
+
+/**
+ * The configuration, or null when PhotoCraft is not used. With `EDITMAMEI_PHOTOCRAFT` unset,
+ * PhotoCraft is used when it is installed (mode `auto`), as GIMP is; `off` turns it off.
+ *
+ * Unless the settings name them, PhotoCraft may read from the home folder and write only to
+ * `Pictures/Editmamei` (decided 2026-12-17): the engine hands these folders to PhotoCraft when it
+ * starts it, so they bound what PhotoCraft can write without anyone choosing them.
+ */
 export function photoCraftConfigFromEnv(
-  env: typeof process.env = process.env
+  env: Record<string, string | undefined> = process.env,
+  deps: PhotoCraftConfigDeps = {}
 ): PhotoCraftConfig | null {
   const modeRaw = (env.EDITMAMEI_PHOTOCRAFT ?? '').trim().toLowerCase();
-  if (!modeRaw || modeRaw === '0' || modeRaw === 'off' || modeRaw === 'false') return null;
-  const mode: PhotoCraftMode = modeRaw === 'headless' ? 'headless' : 'bridge';
-  const cli = env.EDITMAMEI_PHOTOCRAFT_CLI?.trim() || defaultCliPath(env);
-  const writeRoot = env.EDITMAMEI_PHOTOCRAFT_WRITE_ROOT?.trim() ?? '';
+  if (['0', 'off', 'false', 'no'].includes(modeRaw)) return null;
+  const find = deps.find ?? ((e) => findPhotoCraftCli({ env: e }));
+  const named = env.EDITMAMEI_PHOTOCRAFT_CLI?.trim();
+  let cli: PhotoCraftCli | null;
+  let mode: PhotoCraftMode;
+  if (!modeRaw) {
+    cli = find(env);
+    if (!cli) return null;
+    mode = 'auto';
+  } else {
+    // Switched on by hand: a CLI that can't be found is reported when the engine connects.
+    cli = named ? { command: named, prefixArgs: [], source: 'env' } : find(env);
+    mode = modeRaw === 'headless' ? 'headless' : modeRaw === 'auto' ? 'auto' : 'bridge';
+  }
+  const command =
+    cli?.command ?? (process.platform === 'win32' ? 'photocraft-cli.exe' : 'photocraft-cli');
+  const home = deps.homedir ?? homedir();
   const readRoots = (env.EDITMAMEI_PHOTOCRAFT_READ_ROOTS ?? '')
     .split(delimiter)
     .map((s) => s.trim())
     .filter(Boolean);
   const port = Number(env.EDITMAMEI_PHOTOCRAFT_PORT ?? 0) || undefined;
   return {
-    cli,
+    cli: command,
+    cliPrefixArgs: /\.appimage$/i.test(command) ? ['--cli'] : [],
     mode,
     port,
     tokenFile: env.EDITMAMEI_PHOTOCRAFT_TOKEN_FILE?.trim() || undefined,
-    writeRoot,
-    readRoots,
+    writeRoot: env.EDITMAMEI_PHOTOCRAFT_WRITE_ROOT?.trim() || join(home, 'Pictures', 'Editmamei'),
+    readRoots: readRoots.length ? readRoots : [home],
   };
 }
 
-/** Where PhotoCraft's installers put the CLI: per-user, then per-machine; else on PATH. */
-export function defaultCliPath(env: typeof process.env): string {
-  const exe = process.platform === 'win32' ? 'photocraft-cli.exe' : 'photocraft-cli';
-  if (process.platform === 'win32') {
-    const roots = [
-      env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs'),
-      env.ProgramFiles ?? env.PROGRAMFILES,
+/** `photocraft-cli` where PhotoCraft's packages put it, else its bare name (found on PATH). */
+export function defaultCliPath(env: Record<string, string | undefined>): string {
+  return (
+    findPhotoCraftCli({ env })?.command ??
+    (process.platform === 'win32' ? 'photocraft-cli.exe' : 'photocraft-cli')
+  );
+}
+
+/**
+ * The arguments `photocraft-cli` is started with. Folders go only where the CLI takes them:
+ * bridge refuses them (the window's own settings apply). The write folder is also a read folder,
+ * since PhotoCraft opens files the engine writes there (AI masks).
+ */
+export function photoCraftCliArgs(config: PhotoCraftConfig): string[] {
+  const prefix = config.cliPrefixArgs ?? [];
+  if (config.mode === 'bridge') {
+    return [
+      ...prefix,
+      'mcp',
+      '--bridge',
+      `127.0.0.1:${config.port}`,
+      ...(config.tokenFile ? ['--control-token-file', config.tokenFile] : []),
     ];
-    for (const root of roots) {
-      if (!root) continue;
-      const msi = join(root, 'ArtCraft', 'PhotoCraft', exe);
-      if (existsSync(msi)) return msi;
-    }
   }
-  return exe; // on PATH (Linux packages install /usr/bin/photocraft-cli)
+  const roots = [
+    ...config.readRoots.flatMap((r) => ['--automation-read-root', r]),
+    ...(config.writeRoot ? ['--automation-read-root', config.writeRoot] : []),
+    ...(config.writeRoot ? ['--automation-write-root', config.writeRoot] : []),
+  ];
+  return config.mode === 'headless'
+    ? [...prefix, 'mcp', '--headless', '--no-gpu', ...roots]
+    : // auto: the window when the person allows it; never start the app, serve headless instead.
+      [...prefix, 'mcp', '--when-closed', 'headless', '--no-gpu', ...roots];
 }
 
 /** A document as PhotoCraft's session lists it. */
@@ -202,6 +262,8 @@ export class PhotoCraftBackend {
   private readonly openLink: (config: PhotoCraftConfig) => Promise<PhotoCraftLink>;
   private link: PhotoCraftLink | null = null;
   private connecting: Promise<PhotoCraftLink> | null = null;
+  /** The write folder PhotoCraft reported at connect time; undefined until then or when unknown. */
+  private grantedWriteRoot: string | undefined;
   /** Every command id PhotoCraft listed at connect time. */
   private known = new Set<string>();
   /** Pinned ids PhotoCraft did not list (a version drift). */
@@ -251,6 +313,7 @@ export class PhotoCraftBackend {
           if (this.missing.length) {
             logger.warn(`PhotoCraft lacks pinned commands: ${this.missing.join(', ')}`);
           }
+          await this.readGrantedFolders(link);
         } catch (e) {
           await link.close().catch(() => undefined);
           throw e;
@@ -262,6 +325,36 @@ export class PhotoCraftBackend {
       });
     }
     return this.connecting;
+  }
+
+  /**
+   * The folder PhotoCraft actually lets this session write, as its `agent_folders` reports it. In
+   * the PhotoCraft window the app's own folder settings apply, not the ones the engine passed, so
+   * the engine writes where PhotoCraft allows. A PhotoCraft without the tool keeps the configured
+   * folder; a report with no write folder means none (writes are then refused with a reason).
+   */
+  private async readGrantedFolders(link: PhotoCraftLink): Promise<void> {
+    let data: { write_folder?: unknown } | null;
+    try {
+      data = (await link.callTool('agent_folders', {})).data as { write_folder?: unknown } | null;
+    } catch {
+      return;
+    }
+    if (!data || !('write_folder' in data)) return;
+    const granted = typeof data.write_folder === 'string' ? data.write_folder.trim() : '';
+    if (granted !== this.config.writeRoot) {
+      logger.info(
+        granted
+          ? `PhotoCraft writes to ${granted} (its own setting), not ${this.config.writeRoot}`
+          : 'PhotoCraft grants this session no write folder'
+      );
+    }
+    this.grantedWriteRoot = granted;
+  }
+
+  /** Where this session's files go: the folder PhotoCraft granted, else the configured one. */
+  get writeRoot(): string {
+    return this.grantedWriteRoot ?? this.config.writeRoot;
   }
 
   async close(): Promise<void> {
@@ -466,6 +559,31 @@ export class PhotoCraftBackend {
     return this.target(document);
   }
 
+  /**
+   * Call `doc_export` or `doc_save` with a JPEG/WebP `quality` where this session takes one. The
+   * PhotoCraft window exports with its own settings and refuses a quality: bridge never sends one,
+   * and in auto mode (the window or headless, decided by PhotoCraft) a refused quality is sent
+   * again without it. `qualityApplied` says whether the quality was used.
+   */
+  async exportCall<T = unknown>(
+    tool: 'doc_export' | 'doc_save',
+    params: Record<string, unknown>,
+    quality: number | undefined
+  ): Promise<{ outcome: CallOutcome<T>; qualityApplied: boolean }> {
+    if (quality === undefined || this.config.mode === 'bridge') {
+      return { outcome: await this.call<T>(tool, params), qualityApplied: false };
+    }
+    if (this.config.mode === 'headless') {
+      return { outcome: await this.call<T>(tool, { ...params, quality }), qualityApplied: true };
+    }
+    try {
+      return { outcome: await this.call<T>(tool, { ...params, quality }), qualityApplied: true };
+    } catch (e) {
+      if (!(e instanceof PhotoCraftError && /quality/i.test(e.message))) throw e;
+      return { outcome: await this.call<T>(tool, params), qualityApplied: false };
+    }
+  }
+
   /** Run one engine command by id. */
   async command<T = unknown>(id: string, params: Record<string, unknown> = {}): Promise<T> {
     return (await this.call<T>('command_run', { id, params })).data;
@@ -545,22 +663,23 @@ export class PhotoCraftBackend {
     return doc;
   }
 
-  /** A path under the engine's write root (created by the caller as needed). */
+  /** A path under the write folder (created by the caller as needed). */
   writePath(...parts: string[]): string {
-    if (!this.config.writeRoot) {
+    if (!this.writeRoot) {
       throw new PhotoCraftError(
-        'EDITMAMEI_PHOTOCRAFT_WRITE_ROOT is not set: the engine needs a folder it writes and PhotoCraft reads.',
+        "PhotoCraft has no folder this session may write to. In the PhotoCraft window, set one in PhotoCraft's AI agent settings; " +
+          'otherwise set EDITMAMEI_PHOTOCRAFT_WRITE_ROOT.',
         'not_configured'
       );
     }
-    return join(this.config.writeRoot, ...parts);
+    return join(this.writeRoot, ...parts);
   }
 
-  /** True when `p` resolves inside the write root (exports may only go there). */
+  /** True when `p` resolves inside the write folder (exports may only go there). */
   insideWriteRoot(p: string): boolean {
-    if (!this.config.writeRoot) return false;
-    const root = resolve(this.config.writeRoot).toLowerCase();
-    const full = resolve(isAbsolute(p) ? p : join(this.config.writeRoot, p)).toLowerCase();
+    if (!this.writeRoot) return false;
+    const root = resolve(this.writeRoot).toLowerCase();
+    const full = resolve(isAbsolute(p) ? p : join(this.writeRoot, p)).toLowerCase();
     return full === root || full.startsWith(root + (process.platform === 'win32' ? '\\' : '/'));
   }
 }
@@ -597,7 +716,10 @@ async function openStdioLink(config: PhotoCraftConfig): Promise<PhotoCraftLink> 
     throw new PhotoCraftError(`photocraft-cli was not found at ${config.cli}.`, 'not_configured');
   }
   if (!isAbsolute(config.cli)) {
-    const probe = spawnSync(config.cli, ['--version'], { encoding: 'utf8', timeout: 10_000 });
+    const probe = spawnSync(config.cli, [...(config.cliPrefixArgs ?? []), '--version'], {
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
     if (probe.error) {
       throw new PhotoCraftError(
         'photocraft-cli is not on PATH; set EDITMAMEI_PHOTOCRAFT_CLI to its full path.',
@@ -605,23 +727,21 @@ async function openStdioLink(config: PhotoCraftConfig): Promise<PhotoCraftLink> 
       );
     }
   }
-  const args =
-    config.mode === 'bridge'
-      ? [
-          'mcp',
-          '--bridge',
-          `127.0.0.1:${config.port}`,
-          ...(config.tokenFile ? ['--control-token-file', config.tokenFile] : []),
-        ]
-      : [
-          'mcp',
-          '--headless',
-          '--no-gpu',
-          ...config.readRoots.flatMap((r) => ['--automation-read-root', r]),
-          ...(config.writeRoot ? ['--automation-read-root', config.writeRoot] : []),
-          ...(config.writeRoot ? ['--automation-write-root', config.writeRoot] : []),
-        ];
-  // Only what the CLI needs: never hand PhotoCraft the engine's whole environment.
+  // PhotoCraft refuses a write folder that doesn't exist; the default one is made on first use.
+  if (config.mode !== 'bridge' && config.writeRoot) {
+    try {
+      mkdirSync(config.writeRoot, { recursive: true });
+    } catch (e) {
+      throw new PhotoCraftError(
+        `Could not create PhotoCraft's write folder ${config.writeRoot}: ${e instanceof Error ? e.message : String(e)}. ` +
+          'Set EDITMAMEI_PHOTOCRAFT_WRITE_ROOT to a folder that can be written.',
+        'not_configured'
+      );
+    }
+  }
+  const args = photoCraftCliArgs(config);
+  // Only what the CLI needs: never hand PhotoCraft the engine's whole environment. The XDG and
+  // TMPDIR entries let it find the person's PhotoCraft settings and open window on macOS and Linux.
   const env: Record<string, string> = {};
   for (const k of [
     'PATH',
@@ -629,14 +749,18 @@ async function openStdioLink(config: PhotoCraftConfig): Promise<PhotoCraftLink> 
     'WINDIR',
     'TEMP',
     'TMP',
+    'TMPDIR',
     'HOME',
     'USERPROFILE',
     'LOCALAPPDATA',
     'APPDATA',
+    'XDG_CONFIG_HOME',
+    'XDG_DATA_HOME',
+    'XDG_RUNTIME_DIR',
   ]) {
     if (process.env[k]) env[k] = process.env[k] as string;
   }
-  // A development dependency: loaded only when PhotoCraft is switched on.
+  // Imported here, not at the top, so a session without PhotoCraft never loads the client.
   const { Client } = await import('@modelcontextprotocol/client');
   const { StdioClientTransport } = await import('@modelcontextprotocol/client/stdio');
   const transport = new StdioClientTransport({ command: config.cli, args, env, stderr: 'pipe' });

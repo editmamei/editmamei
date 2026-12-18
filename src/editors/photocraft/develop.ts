@@ -53,6 +53,7 @@ export async function developLayer(
  * always read, then removed once the document holds it.
  */
 export async function openDeveloped(pc: PhotoCraftBackend, tiff: string): Promise<Opened> {
+  await pc.connect();
   const copy = pc.writePath('.editmamei', `developed-${process.pid}-${Date.now()}`, basename(tiff));
   mkdirSync(dirname(copy), { recursive: true });
   copyFileSync(tiff, copy);

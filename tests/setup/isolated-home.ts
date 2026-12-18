@@ -21,6 +21,9 @@ mkdirSync(root, { recursive: true });
 const home = mkdtempSync(join(root, 'home-'));
 process.env.HOME = home;
 process.env.USERPROFILE = home;
+// PhotoCraft loads by itself when its CLI is installed, so a server a test boots would start the
+// developer's own copy. Tests that need PhotoCraft set this or pass their own config.
+process.env.EDITMAMEI_PHOTOCRAFT ??= 'off';
 
 afterAll(() => {
   // A file still held open by a child process (Windows) leaves the folder for the next run to

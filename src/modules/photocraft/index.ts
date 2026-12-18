@@ -1,7 +1,7 @@
 /**
  * The PhotoCraft module: connects the engine to PhotoCraft through PhotoCraft's own MCP server
- * (see `backends/photocraft/backend.ts`). Loaded only when `EDITMAMEI_PHOTOCRAFT` is set (`bridge`
- * or `headless`). The verbs run PhotoCraft directly through the connection set here, and a caller
+ * (see `backends/photocraft/backend.ts`). Loaded when PhotoCraft is installed, or when
+ * `EDITMAMEI_PHOTOCRAFT` switches it on (`auto`, `bridge` or `headless`); `off` leaves it out. The verbs run PhotoCraft directly through the connection set here, and a caller
  * can run PhotoCraft's raw commands through it (editors/photocraft/raw.ts); the module adds no
  * tools of its own.
  */

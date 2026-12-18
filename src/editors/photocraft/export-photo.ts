@@ -20,22 +20,28 @@ export async function exportPhoto(
   path: string,
   quality?: number
 ): Promise<Exported> {
+  // Connected first: the folder PhotoCraft grants is known only then (see writeRoot).
+  await pc.connect();
   if (!pc.insideWriteRoot(path)) {
-    throw new PhotoCraftError('path must be inside the PhotoCraft output folder.', 'bad_input');
+    throw new PhotoCraftError(
+      `path must be inside the PhotoCraft output folder (${pc.writeRoot || 'none granted'}).`,
+      'bad_input'
+    );
   }
   const full = isAbsolute(path) ? path : pc.writePath(path);
   mkdirSync(dirname(full), { recursive: true });
   const doc = await pc.editing(index);
   const layered = /\.(psd|psb|pcraft)$/i.test(full);
-  const r = await pc.call<{ path?: string; warnings?: string[] }>(
-    layered ? 'doc_save' : 'doc_export',
-    {
-      path: full,
-      // Bridge mode exports with the app's own settings and refuses a quality.
-      ...(pc.config.mode === 'headless' && /\.(jpe?g|webp)$/i.test(full)
-        ? { quality: quality ?? 92 }
-        : {}),
-    }
-  );
-  return { name: doc.name, path: r.data?.path ?? full, warnings: r.data?.warnings ?? [] };
+  const lossy = /\.(jpe?g|webp)$/i.test(full);
+  const { outcome: r, qualityApplied } = await pc.exportCall<{
+    path?: string;
+    warnings?: string[];
+  }>(layered ? 'doc_save' : 'doc_export', { path: full }, lossy ? (quality ?? 92) : undefined);
+  const warnings = [...(r.data?.warnings ?? [])];
+  if (lossy && quality !== undefined && !qualityApplied) {
+    warnings.push(
+      `PhotoCraft exported with its own quality setting, not ${quality}: the PhotoCraft window uses its export settings.`
+    );
+  }
+  return { name: doc.name, path: r.data?.path ?? full, warnings };
 }

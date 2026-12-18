@@ -1,6 +1,6 @@
 /**
  * The PhotoCraft connection the direct bindings use. The PhotoCraft module sets it when
- * EDITMAMEI_PHOTOCRAFT switches PhotoCraft on; the editor counts as present only while it is set
+ * PhotoCraft is installed or switched on; the editor counts as present only while it is set
  * and this edition allows the editor (EDITOR_TIERS).
  */
 import { EDITION } from '../../edition.js';
