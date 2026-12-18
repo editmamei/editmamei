@@ -146,6 +146,7 @@ export const PATH_ARGS = [
   'sources',
   'out',
   'cl_lut_name',
+  'lut',
   'map_path',
   'sky_file',
   'preset',

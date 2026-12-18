@@ -2,12 +2,17 @@
  * transform_layer, place_image and guides in PhotoCraft against a fake PhotoCraft: the corners
  * each transform sends, the move it works out, and the steps place and guides take.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { mapBox, scaleRotate, skew } from '@editmamei/editors/photocraft/transform.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import { VerbError } from '@editmamei/verbs/types.ts';
 import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
+import { setPathPlatformForTests } from '@editmamei/utils/local-path.ts';
+
+// The file paths below are Windows paths (C:/...): check them by Windows rules on any host.
+setPathPlatformForTests('win32');
+afterAll(() => setPathPlatformForTests(undefined));
 
 afterEach(() => setPhotoCraft(undefined));
 
