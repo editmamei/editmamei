@@ -1,7 +1,7 @@
 import { ToolDefinition, ToolResult } from '../core/tool-registry.js';
 import { PhotoshopConnection } from '../platform/connection.js';
 import type { SnippetClient } from '../api/snippet-client.js';
-import { SUPPORTED_BRUSH_TOOLS } from '../api/brush-tool-names.js';
+import { SUPPORTED_BRUSH_TOOLS, UNSCRIPTABLE_BRUSH_TOOLS } from '../api/brush-tool-names.js';
 import { runScript } from '../utils/run-script.js';
 import { validateArgs, type JsonSchemaObject } from '../utils/validate.js';
 import { toolErrorResult, applyToActiveLayerProp } from '../utils/tool-helpers.js';
@@ -25,7 +25,7 @@ const applyBrushStrokeSchema: JsonSchemaObject = {
       type: 'string',
       enum: SUPPORTED_BRUSH_TOOLS,
       description:
-        'Which brush-family tool to dispatch. Headline retouch options: `healing_brush` and `clone_stamp` (both REQUIRE `source_point` — set the sample location, then stroke the path); `burn` darkens; `dodge` lightens; `blur` smooths; `sharpen` enhances local contrast; `smudge` pushes pixels in the stroke direction. Paint family: `brush` (the standard paintbrush — honors `foreground_color`), `pencil` (hard-edge), `eraser`. Specialty: `pattern_stamp`, `art_history_brush`, `history_brush`, `color_replacement`, `background_eraser`, `sponge`.',
+        'Which brush-family tool to dispatch. Headline retouch options: `healing_brush` and `clone_stamp` (both REQUIRE `source_point` — set the sample location, then stroke the path); `burn` darkens; `dodge` lightens; `blur` smooths; `sharpen` enhances local contrast; `smudge` pushes pixels in the stroke direction. Paint family: `brush` (the standard paintbrush — honors `foreground_color`), `pencil` (hard-edge), `eraser`. Specialty: `pattern_stamp`, `art_history_brush`, `history_brush`, `background_eraser`, `sponge`. `color_replacement` is refused: Photoshop refuses every tool name tried for it.',
     },
     placement: {
       ...PLACEMENT_SCHEMA,
@@ -166,7 +166,7 @@ export function createBrushTools(
       tool: {
         name: 'ps_apply_brush_stroke',
         description:
-          'Paint along a path with one of PS\'s 16 brush-family tools — supply the path EITHER as an anchor-relational `placement` (preferred: a path relation → the stroke traces a resolved, gate-verified curve along a traced edge / landmark / between two anchors, no pixel-guessing) OR as an explicit `path` list of anchor points — the retouch tools (`healing_brush`, `clone_stamp`, `burn`, `dodge`, `blur`, `sharpen`, `smudge`), the paint family (`brush`, `pencil`, `eraser`), and the specialty tools (`pattern_stamp`, `art_history_brush`, `history_brush`, `color_replacement`, `background_eraser`, `sponge`). The `path` parameter takes a list of anchor points with optional bezier handles, so the same tool handles straight-line strokes, freeform curves, and closed shapes — all by varying the path geometry. **Reach for this when**: (a) cloning out a distraction along a specific shape (clone_stamp with a source_point + a path tracing the unwanted edge); (b) healing a scratch or seam (healing_brush with source_point); (c) dodging / burning to redirect tonal balance along a contour; (d) painting a freehand line into the canvas (brush + foreground_color). Active layer must be a normal pixel layer (background auto-promotes); rasterize adjustment/shape/text/smart-object layers first. Auto-duplicates — the original is preserved and a "Brush Stroke (<name>)" copy receives the paint. **Brush dynamics**: hardness, opacity, and flow are independently settable via `hardness_pct` / `opacity_pct` / `flow_pct` (the live tool options are mutated before stroking and restored to the user\'s prior state in `finally`). Sampled brushes (custom shape-stamp presets) silently ignore hardness/diameter mutations — vary their character via `brush_preset` instead.',
+          'Paint along a path with one of PS\'s brush-family tools — supply the path EITHER as an anchor-relational `placement` (preferred: a path relation → the stroke traces a resolved, gate-verified curve along a traced edge / landmark / between two anchors, no pixel-guessing) OR as an explicit `path` list of anchor points — the retouch tools (`healing_brush`, `clone_stamp`, `burn`, `dodge`, `blur`, `sharpen`, `smudge`), the paint family (`brush`, `pencil`, `eraser`), and the specialty tools (`pattern_stamp`, `art_history_brush`, `history_brush`, `background_eraser`, `sponge`; `color_replacement` is refused because Photoshop refuses every tool name tried for it). The `path` parameter takes a list of anchor points with optional bezier handles, so the same tool handles straight-line strokes, freeform curves, and closed shapes — all by varying the path geometry. **Reach for this when**: (a) cloning out a distraction along a specific shape (clone_stamp with a source_point + a path tracing the unwanted edge); (b) healing a scratch or seam (healing_brush with source_point); (c) dodging / burning to redirect tonal balance along a contour; (d) painting a freehand line into the canvas (brush + foreground_color). Active layer must be a normal pixel layer (background auto-promotes); rasterize adjustment/shape/text/smart-object layers first. Auto-duplicates — the original is preserved and a "Brush Stroke (<name>)" copy receives the paint. **Brush dynamics**: hardness, opacity, and flow are independently settable via `hardness_pct` / `opacity_pct` / `flow_pct` (the live tool options are mutated before stroking and restored to the user\'s prior state in `finally`). Sampled brushes (custom shape-stamp presets) silently ignore hardness/diameter mutations — vary their character via `brush_preset` instead.',
         inputSchema: applyBrushStrokeSchema,
         outputSchema: {
           type: 'object',
@@ -213,6 +213,14 @@ export function createBrushTools(
                 'Present when the clone/heal sample point came from a source_placement: the resolved point + gate verdict.',
             },
             context: { type: 'object' },
+            refused: {
+              type: 'boolean',
+              description: 'True when the tool was refused before any script ran.',
+            },
+            reason: {
+              type: 'string',
+              description: 'Why the tool was refused, and what to use instead.',
+            },
           },
         },
         annotations: {
@@ -242,6 +250,19 @@ async function applyBrushStroke(
   try {
     const args = validateArgs(applyBrushStrokeSchema, rawArgs);
     const tool = args.tool as string;
+
+    // A tool no script can select fails every stroke; refuse it before any
+    // placement or script work. The reason goes in structuredContent too, since
+    // some clients show the model only that.
+    const unscriptable = UNSCRIPTABLE_BRUSH_TOOLS[tool];
+    if (unscriptable) {
+      const text = `${tool} can't run: ${unscriptable}`;
+      return {
+        content: [{ type: 'text' as const, text }],
+        structuredContent: { stroked: false, tool, refused: true, reason: text },
+        isError: true,
+      };
+    }
 
     // Schema-side guard for the source-required tools, checked BEFORE resolving a
     // placement so clone_stamp/healing_brush fail fast without a wasted CV round-trip.

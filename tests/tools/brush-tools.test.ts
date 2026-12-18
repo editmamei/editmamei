@@ -109,7 +109,6 @@ describe('createBrushTools', () => {
       ['burn', 'ToolType.BURN'],
       ['brush', 'ToolType.BRUSH'],
       ['pencil', 'ToolType.PENCIL'],
-      ['color_replacement', 'ToolType.COLORREPLACEMENTTOOL'],
       ['background_eraser', 'ToolType.BACKGROUNDERASER'],
       ['art_history_brush', 'ToolType.ARTHISTORYBRUSH'],
     ];
@@ -133,6 +132,31 @@ describe('createBrushTools', () => {
       expect(build.name, `${tool} snippet name`).toBe('applyBrushStroke');
       expect(build.params.tool, `${tool} should map to ${toolTypeConst}`).toBe(tool);
     }
+  });
+
+  it('refuses color_replacement before building or running any script', async () => {
+    // Photoshop 28.0.1 refuses every candidate Color Replacement name, so a stroke
+    // can only fail. The refusal names the editable route, in structuredContent too.
+    const tools = createBrushTools(conn.asConnection(), snippetClient);
+    const res = await callTool(tools, 'ps_apply_brush_stroke', {
+      tool: 'color_replacement',
+      path: [
+        { x: 0, y: 0 },
+        { x: 100, y: 100 },
+      ],
+      brush_size: 30,
+    });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain("color_replacement can't run");
+    expect(textOf(res)).toContain('hue/saturation');
+    expect(res.structuredContent).toMatchObject({
+      stroked: false,
+      tool: 'color_replacement',
+      refused: true,
+    });
+    expect((res.structuredContent as { reason: string }).reason).toContain('hue/saturation');
+    expect(snippetClient.allBuilds()).toHaveLength(0);
+    expect(conn.allScripts()).toHaveLength(0);
   });
 
   it('reports the objective stroke_envelope (path bbox + brush radius) for the check step', async () => {

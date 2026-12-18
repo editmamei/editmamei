@@ -31,8 +31,10 @@ var brushToolConstMap = map[string]string{
 // the AM 'Strk' command's `Usng` class accepts via stringIDToTypeID (and the name
 // we set active so per-tool options apply). Replaces the ToolType-enum path used
 // by the dead PathItem.strokePath(). Live-verified 2026-06-26; the healing brush
-// (magicStampTool) and sponge (saturationTool) names live-verified on Photoshop 28.0.1,
-// where healingBrushTool and spongeTool cannot be selected or stroked.
+// (magicStampTool), sponge (saturationTool) and art history brush (artBrushTool) names
+// live-verified on Photoshop 28.0.1 (Windows 11), where healingBrushTool, spongeTool and
+// artHistoryBrushTool cannot be selected or stroked. color_replacement has no entry:
+// see unscriptableBrushTools.
 var brushToolNameMap = map[string]string{
 	"healing_brush":     "magicStampTool",
 	"clone_stamp":       "cloneStampTool",
@@ -45,11 +47,24 @@ var brushToolNameMap = map[string]string{
 	"pencil":            "pencilTool",
 	"eraser":            "eraserTool",
 	"pattern_stamp":     "patternStampTool",
-	"art_history_brush": "artHistoryBrushTool",
+	"art_history_brush": "artBrushTool",
 	"history_brush":     "historyBrushTool",
-	"color_replacement": "colorReplacementTool",
 	"background_eraser": "backgroundEraserTool",
 	"sponge":            "saturationTool",
+}
+
+// unscriptableBrushTools are tools no script could select on Photoshop 28.0.1 (Windows 11),
+// so a stroke with them can only fail; they are refused before any script runs. For the
+// Color Replacement tool, app.currentTool and an AM slct by stringID both refused
+// colorReplacementTool, colorReplacementBrushTool, colorReplaceTool, colorReplacerTool,
+// colorReplacementBrush, replaceColorTool, colorReplacement and colorReplaceBrushTool, with
+// and without a document open. The Mixer Brush (wetBrushTool) is refused the same way on
+// that machine; whether its toolbar layout was the default is not known. Mirrored by
+// UNSCRIPTABLE_BRUSH_TOOLS in src/api/brush-tool-names.ts (tests/spec/brush-tool-names.test.ts).
+var unscriptableBrushTools = map[string]string{
+	"color_replacement": "Photoshop refuses every tool name tried for the Color Replacement tool, " +
+		"so a script can't select it. To recolor an area, select it by color, then add a " +
+		"hue/saturation adjustment layer.",
 }
 
 var sourceRequiringBrushTools = map[string]bool{
@@ -65,6 +80,9 @@ func applyBrushStroke(params map[string]any) (string, error) {
 	toolConst, ok := brushToolConstMap[tool]
 	if !ok {
 		return "", fmt.Errorf("applyBrushStroke: unsupported tool %q", tool)
+	}
+	if reason, refused := unscriptableBrushTools[tool]; refused {
+		return "", fmt.Errorf("applyBrushStroke: %s can't run: %s", tool, reason)
 	}
 	brushToolName := brushToolNameMap[tool] // app.currentTool name for the AM Strk Usng
 	isSourceTool := sourceRequiringBrushTools[tool]
