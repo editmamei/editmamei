@@ -430,14 +430,22 @@ export class PhotoCraftBackend {
         // A broken pipe means PhotoCraft (or its CLI) went away: drop the link so the next call
         // reconnects instead of failing forever.
         const msg = e instanceof Error ? e.message : String(e);
-        // The MCP client gives up on a request after a minute (code -32001). Headless that is a
-        // stuck command; in the window it is most likely a dialog waiting for the person.
-        if (/-32001|timed out/i.test(msg)) {
+        // The MCP client gives up on a request after a minute (RequestTimeout, -32001). Headless
+        // that is a stuck command; in the window it is most likely a dialog waiting for the
+        // person. In auto mode without the window inspector, which of the two is unknown.
+        if ((e as { code?: unknown }).code === -32001 || /-32001(?!\d)/.test(msg)) {
+          const inWindow =
+            this.config.mode === 'bridge' ||
+            (this.config.mode === 'auto' && link.hasTool?.('control_call') === true);
+          const unsure = this.config.mode === 'auto' && !inWindow;
           throw new PhotoCraftError(
-            this.config.mode === 'headless'
-              ? `PhotoCraft did not answer ${tool} within a minute. It may still be working: check the document before trying again.`
-              : `PhotoCraft did not answer ${tool} within a minute. A dialog may be open in the PhotoCraft window: ask the person to close it, then check the document before trying again.`,
-            this.config.mode === 'headless' ? 'command_failed' : 'dialog_open'
+            `PhotoCraft did not answer ${tool} within a minute. ` +
+              (inWindow
+                ? 'A dialog may be open in the PhotoCraft window: ask the person to close it, then check the document before trying again.'
+                : unsure
+                  ? 'It may still be working, or, if the PhotoCraft window is open, a dialog there may be waiting: check the document before trying again.'
+                  : 'It may still be working: check the document before trying again.'),
+            inWindow ? 'dialog_open' : 'command_failed'
           );
         }
         if (/closed|EPIPE|not connected|ECONNRESET|exited/i.test(msg)) {

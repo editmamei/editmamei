@@ -147,16 +147,34 @@ describe('a dialog in the PhotoCraft window', () => {
       if (name === 'doc_inspect') throw new Error('MCP error -32001: Request timed out');
       return {};
     };
-    const auto = backendWith(stall, 'auto');
-    await expect(auto.backend.call('doc_inspect', {})).rejects.toMatchObject({
-      code: 'dialog_open',
-      message: expect.stringContaining('A dialog may be open'),
-    });
-    const headless = backendWith(stall, 'headless');
-    await expect(headless.backend.call('doc_inspect', {})).rejects.toMatchObject({
-      code: 'command_failed',
-      message: expect.stringContaining('did not answer doc_inspect within a minute'),
-    });
+    const cases = [
+      ['bridge', undefined, 'dialog_open', 'A dialog may be open'],
+      ['auto', ['control_call'], 'dialog_open', 'A dialog may be open'],
+      ['auto', ['session_list'], 'command_failed', 'or, if the PhotoCraft window is open'],
+      ['headless', undefined, 'command_failed', 'It may still be working: check'],
+    ] as const;
+    for (const [mode, tools, code, text] of cases) {
+      const { backend } = backendWith(stall, mode, tools ? [...tools] : undefined);
+      await expect(backend.call('doc_inspect', {})).rejects.toMatchObject({
+        code,
+        message: expect.stringContaining(text),
+      });
+      // The connection is kept: the next call goes through.
+      await expect(backend.call('session_list', {})).resolves.toBeDefined();
+    }
+  });
+
+  it('leaves other errors that mention a timeout as they are', async () => {
+    const { backend } = backendWith(
+      (name) => {
+        if (name === 'doc_inspect') throw new Error('connect timed out to 127.0.0.1');
+        return {};
+      },
+      'auto',
+      ['control_call']
+    );
+    await expect(backend.call('doc_inspect', {})).rejects.toThrow('connect timed out');
+    await expect(backend.call('doc_inspect', {})).rejects.not.toBeInstanceOf(PhotoCraftError);
   });
 });
 

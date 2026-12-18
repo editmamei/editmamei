@@ -2,6 +2,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import { pathPlatform, windowsNameProblem } from '../../utils/local-path.js';
 
 export interface Exported {
   name: string;
@@ -30,6 +31,10 @@ export async function exportPhoto(
     );
   }
   const full = isAbsolute(path) ? path : pc.writePath(path);
+  // A bare name gets the file-name rule every other path gets (no stream or device names).
+  const nameProblem = windowsNameProblem(full, pathPlatform());
+  if (nameProblem)
+    throw new PhotoCraftError(`file_path ${nameProblem}, got "${path}".`, 'bad_input');
   // PhotoCraft replaces a file without asking: check here, as the other editors do.
   if (!opts.overwrite && existsSync(full)) {
     throw new PhotoCraftError(

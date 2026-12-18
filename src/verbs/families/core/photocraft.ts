@@ -578,7 +578,8 @@ function adjustment(a: Args, current?: Args): { kind: AdjustmentKind; settings: 
         throw new VerbError('.look files are refused: use a .cube or .3dl LUT.', 'bad_input');
       }
       if (PC_LUTS.includes(lut)) return { kind: 'colorLookup', settings: { lut } };
-      if (/\.(cube|3dl)$/i.test(lut)) {
+      // A file named with its folder takes the local-path rule; a bare name is refused below.
+      if (/\.(cube|3dl)$/i.test(lut) && /[\\/]/.test(lut)) {
         return { kind: 'colorLookup', settings: { file: requireLocalPath('lut', lut) } };
       }
       throw new VerbError(

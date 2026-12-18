@@ -74,6 +74,11 @@ export function setPathPlatformForTests(platform: string | undefined): void {
   platformOverride = platform;
 }
 
+/** Whose path rules apply when a call names none: the test override, else this host's. */
+export function pathPlatform(): string {
+  return platformOverride ?? process.platform;
+}
+
 export interface LocalPathOptions {
   platform?: string;
   /** The home directory a leading `~` stands for. */

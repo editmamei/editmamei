@@ -27,7 +27,10 @@ async function run(verbName: string, op: string, args: Record<string, unknown>) 
   return photocraftAdapter.bindings[verbName]![op]!.run(checkVerbArgs(verb, op, args), CTX);
 }
 
-const SHARE = '\\\\server\\share\\photo.jpg';
+/** A network share written each way Windows takes it. */
+const SHARES = ['\\\\server\\share', '//server/share'];
+const NETWORK = /network shares/;
+const RELATIVE = /must be an absolute path/;
 
 afterEach(() => setPhotoCraft(undefined));
 afterAll(() => setPathPlatformForTests(undefined));
@@ -35,32 +38,59 @@ afterAll(() => setPathPlatformForTests(undefined));
 describe('PhotoCraft file paths', () => {
   setPathPlatformForTests('win32');
 
-  const refused: Array<[string, string, Record<string, unknown>]> = [
-    ['open_photo', 'default', { file_path: SHARE }],
-    ['open_photo', 'default', { file_path: 'photo.jpg' }],
-    ['place_image', 'default', { file_path: SHARE }],
-    ['export_photo', 'default', { file_path: '\\\\server\\share\\out.jpg' }],
-    ['add_effect', 'displace', { type: 'displace', file_path: '\\\\server\\share\\map.psd' }],
-    ['add_effect', 'color_lookup', { type: 'color_lookup', lut: '\\\\server\\share\\film.cube' }],
+  const fields: Array<[string, string, (path: string) => Record<string, unknown>]> = [
+    ['open_photo', 'default', (p) => ({ file_path: `${p}/photo.jpg` })],
+    ['place_image', 'default', (p) => ({ file_path: `${p}/logo.png` })],
+    ['export_photo', 'default', (p) => ({ file_path: `${p}/out.jpg` })],
+    ['add_effect', 'displace', (p) => ({ type: 'displace', file_path: `${p}/map.psd` })],
+    ['add_effect', 'color_lookup', (p) => ({ type: 'color_lookup', lut: `${p}/film.cube` })],
+    ['add_adjustment', 'color_lookup', (p) => ({ type: 'color_lookup', lut: `${p}/film.cube` })],
+  ];
+  const refused: Array<[string, string, Record<string, unknown>, RegExp]> = [
+    ...fields.flatMap(([verb, op, args]) =>
+      SHARES.map(
+        (share) =>
+          [verb, op, args(share), NETWORK] as [string, string, Record<string, unknown>, RegExp]
+      )
+    ),
+    ['open_photo', 'default', { file_path: 'photo.jpg' }, RELATIVE],
+    ['add_effect', 'color_lookup', { type: 'color_lookup', lut: 'looks/film.cube' }, RELATIVE],
+    ['add_adjustment', 'color_lookup', { type: 'color_lookup', lut: 'looks/film.cube' }, RELATIVE],
   ];
 
-  it.each(refused)('%s %s refuses %j before reaching PhotoCraft', async (verb, op, args) => {
-    const pc = fakePhotoCraft({ mode: 'headless', layers: [{ name: 'Photo' }] });
-    setPhotoCraft(pc.backend);
-    await expect(run(verb, op, args)).rejects.toMatchObject({
-      code: 'bad_input',
-      message: expect.stringMatching(/network shares|absolute path|drive letter|own drives/),
-    });
-    // Reads of the document may come first; the path itself never reaches PhotoCraft.
-    expect(JSON.stringify(pc.log)).not.toContain('server');
-    expect(pc.sent).toEqual([]);
-  });
+  it.each(refused)(
+    '%s %s refuses %j before reaching PhotoCraft',
+    async (verb, op, args, message) => {
+      const pc = fakePhotoCraft({ mode: 'headless', layers: [{ name: 'Photo' }] });
+      setPhotoCraft(pc.backend);
+      await expect(run(verb, op, args)).rejects.toMatchObject({
+        code: 'bad_input',
+        message: expect.stringMatching(message),
+      });
+      // Reads of the document may come first; the path itself never reaches PhotoCraft.
+      expect(JSON.stringify(pc.log)).not.toMatch(/server|film\.cube|photo\.jpg/);
+      expect(pc.sent).toEqual([]);
+    }
+  );
 
   it('export_photo takes a bare name inside the output folder', async () => {
     const pc = fakePhotoCraft({ mode: 'headless', layers: [{ name: 'Photo' }] });
     setPhotoCraft(pc.backend);
     await run('export_photo', 'default', { file_path: 'out/plain.psd' });
-    expect(pc.log.some((l) => l.tool === 'doc_save')).toBe(true);
+    expect(pc.log.find((l) => l.tool === 'doc_save')?.args.path).toBe(
+      join(pc.backend.writeRoot, 'out', 'plain.psd')
+    );
+  });
+
+  it('export_photo refuses a bare name that is a stream or device name', async () => {
+    for (const file_path of ['photo.jpg:hidden.jpg', 'out/CON.jpg']) {
+      const pc = fakePhotoCraft({ mode: 'headless', layers: [{ name: 'Photo' }] });
+      setPhotoCraft(pc.backend);
+      await expect(run('export_photo', 'default', { file_path })).rejects.toMatchObject({
+        code: 'bad_input',
+      });
+      expect(pc.log.some((l) => l.tool === 'doc_save' || l.tool === 'doc_export')).toBe(false);
+    }
   });
 
   it('export_photo refuses to replace a file unless overwrite is set', async () => {
@@ -68,9 +98,12 @@ describe('PhotoCraft file paths', () => {
     setPhotoCraft(pc.backend);
     mkdirSync(join(pc.backend.writeRoot, 'out'), { recursive: true });
     writeFileSync(join(pc.backend.writeRoot, 'out', 'taken.psd'), '');
-    await expect(run('export_photo', 'default', { file_path: 'out/taken.psd' })).rejects.toThrow(
-      /exists\. Pass overwrite true/
-    );
+    await expect(
+      run('export_photo', 'default', { file_path: 'out/taken.psd' })
+    ).rejects.toMatchObject({
+      code: 'bad_input',
+      message: expect.stringMatching(/exists\. Pass overwrite true/),
+    });
     expect(pc.log.some((l) => l.tool === 'doc_save')).toBe(false);
     await run('export_photo', 'default', { file_path: 'out/taken.psd', overwrite: true });
     expect(pc.log.some((l) => l.tool === 'doc_save')).toBe(true);
