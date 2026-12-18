@@ -1,6 +1,6 @@
 # Editmamei
 
-Edit photos in desktop Adobe Photoshop or GIMP by describing what you want. Editmamei is an MCP server that runs on your computer, next to your editor, and gives Claude tools to open documents, build adjustment layers, make selections and masks, apply filters, retouch, and export. A bundled skill teaches Claude a non-destructive workflow: assess the photo, plan the edit, apply it one step at a time, then check the result with a preview and histogram before calling it done.
+Edit photos in desktop Adobe Photoshop, GIMP or PhotoCraft by describing what you want. Editmamei is an MCP server that runs on your computer, next to your editor, and gives Claude tools to open documents, build adjustment layers, make selections and masks, apply filters, retouch, and export. A bundled skill teaches Claude a non-destructive workflow: assess the photo, plan the edit, apply it one step at a time, then check the result with a preview and histogram before calling it done.
 
 By default your original layer is never overwritten. Tonal and color changes land as adjustment layers, partial edits are masked, and layers are grouped in the order a retoucher would hand off, so you can keep editing the file by hand afterwards.
 
@@ -23,7 +23,7 @@ The server is a local program, so it needs a computer with your editor installed
 
 - [Node.js](https://nodejs.org) 22 or newer, so `npx` can start the server
 - Windows 10/11 or macOS 13+
-- Adobe Photoshop 2026 (v27.x), or GIMP 3.2+ for the GIMP tools (GIMP also works on Linux)
+- Adobe Photoshop 2026 (v27.x), GIMP 3.2+, or PhotoCraft (GIMP and PhotoCraft also work on Linux)
 
 ## Use it
 

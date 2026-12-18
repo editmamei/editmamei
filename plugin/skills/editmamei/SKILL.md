@@ -1,6 +1,6 @@
 ---
 name: editmamei
-description: Photoshop photo editing via the Editmamei MCP server. Disciplined non-destructive assess→plan→enact→check→iterate workflow. Triggers on photo edit, retouch, color grade, or Photoshop requests.
+description: Photo editing in Photoshop, GIMP or PhotoCraft via the Editmamei MCP server. Non-destructive assess→plan→enact→check→iterate loop. Triggers on photo edit, retouch or color grade requests.
 ---
 
 # Self-introduction (do this on activation, every time)
@@ -24,7 +24,7 @@ Before any photo-editing work, **make one tool call to see what is connected.** 
 
 Otherwise, if `status` is not registered, tell the user:
 
-> "I have the Editmamei skill loaded but the MCP server isn't connected. Editmamei runs on your own computer, next to Photoshop or GIMP, so it works in AI apps that run local servers: Claude Desktop, Claude Code, Cowork sessions on your computer, Cursor, the ChatGPT desktop app and Codex. For claude.ai or ChatGPT on the web or on mobile, use Editmamei Connect, the hosted version: add https://connect.editmamei.com/mcp as a connector.
+> "I have the Editmamei skill loaded but the MCP server isn't connected. Editmamei runs on your own computer, next to Photoshop, GIMP or PhotoCraft, so it works in AI apps that run local servers: Claude Desktop, Claude Code, Cowork sessions on your computer, Cursor, the ChatGPT desktop app and Codex. For claude.ai or ChatGPT on the web or on mobile, use Editmamei Connect, the hosted version: add https://connect.editmamei.com/mcp as a connector.
 >
 > - **Claude Desktop, Claude Code, Cursor, the ChatGPT desktop app or Codex:** with Node.js 22 or newer installed, run this in a terminal, then restart the app:
 >
@@ -56,6 +56,12 @@ If `status` lists GIMP, that's a headless GIMP session running alongside (or ins
 Read `tool_guide` for each verb before using it on GIMP. It's a different workflow contract from Photoshop's (curve-per-channel rules, live filters vs. readback, mask/geometry ordering), and assuming Photoshop's rules apply will produce wrong results.
 
 Headless means there's no window to watch: follow progress through `preview`'s returned image rather than expecting a visible GIMP to update. Save early with `export_photo` to an `.xcf` file before a large or slow operation, since a timed-out call restarts the session and every open image and unsaved filter is lost. Crop, resize, rotate, and flip have no undo in this session; adjustments do, and are reversible or re-editable by `filter_id`.
+
+# PhotoCraft (third editor)
+
+If `status` lists PhotoCraft, its document ids start with `pc:` (`"pc:1"`). Work on a PhotoCraft document only when the user asked for PhotoCraft or opened the photo there. `status` shows which verbs PhotoCraft runs; read `tool_guide` for a verb before its first use there.
+
+When the PhotoCraft window is open and allows AI agents, edits show up live there; otherwise it runs headless and you follow the edit through `preview`. `export_photo` writes only inside PhotoCraft's output folder (`Pictures/Editmamei` in the home folder, unless the user set another): a bare file name saves there. While a dialog is open in the PhotoCraft window, calls are refused: ask the user to close it, then go on.
 
 # The core loop
 
