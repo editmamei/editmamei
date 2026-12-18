@@ -10,6 +10,41 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [2.1.1] — 2026-12-18
+
+### Changed
+
+- **PhotoCraft needs no setup.** When PhotoCraft is installed, Editmamei finds it at startup and uses it: in the
+  PhotoCraft window when PhotoCraft allows AI agents, and headless otherwise.
+  - It looks in PhotoCraft's install folders on Windows and macOS, on your PATH, and for a PhotoCraft AppImage in
+    `~/Applications`, `~/AppImages` or `~/.local/bin` on Linux.
+  - By default PhotoCraft opens photos from your home folder and writes exports only to `Pictures/Editmamei` there. In
+    the window, exports go to the folder PhotoCraft grants its AI agents.
+  - The settings are now overrides. `EDITMAMEI_PHOTOCRAFT=off` turns PhotoCraft off. The rest are in
+    [docs/photocraft.md](docs/photocraft.md).
+  - Editmamei refuses a PhotoCraft file path that isn't on this computer, such as a network share, and exports over an
+    existing file only when asked to.
+
+### Added
+
+- **Seam fixtures for programs built on Editmamei.** The npm package ships `fixtures/seam/`: the tool list with each
+  tool's operations and fields, the error codes, and the module ABI range, as data to test against.
+
+### Fixed
+
+- **Text edits on a hidden layer finish.** In Photoshop, changing a hidden text layer no longer changes the words and
+  then fails with "The command Transform is not currently available".
+  - Applies to `text` `op=set` with no `layer` named. The layer ends hidden, where it was.
+- **Moving, resizing and opacity work on a hidden layer.** Photoshop refuses these on a hidden layer, so Editmamei
+  shows the layer for the edit and hides it again after.
+  - Applies to every `transform_layer` operation and to `layer` `op=set`.
+- **Rolling back a long edit works.** A step list that stops on an error and rolls back now restores the document even
+  when its history list is full, as it is after a long edit.
+  - Applies to `run_steps` with `on_error: rollback` in Photoshop.
+- **A step list that carries on past errors reports what happened.** With `on_error: continue`, a list whose steps all
+  ran no longer reports itself as failed, and each failed step names its own kind of error.
+  - Applies to `run_steps`. A list still fails when it couldn't run every step.
+
 ## [2.1.0] — 2026-12-15
 
 ### Added

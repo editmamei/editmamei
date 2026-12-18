@@ -2,7 +2,7 @@
   "mcpServers": {
     "editmamei": {
       "command": "npx",
-      "args": ["-y", "editmamei@2.1.0"],
+      "args": ["-y", "editmamei@2.1.1"],
       "env": {
         "EDITMAMEI_INSTALL_CHANNEL": "plugin"
       }
