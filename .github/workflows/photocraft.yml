@@ -39,9 +39,6 @@ on:
       - 'vitest.config.ts'
       - 'tests/photocraft-live/**'
       - '.github/workflows/photocraft.yml'
-  # TEMPORARY, removed before the pull request: runs the new workflow from its branch.
-  push:
-    branches: [ci/photocraft-live]
   workflow_dispatch:
   # The downloads are pinned (URL and checksum below), so this does not follow new PhotoCraft
   # releases: it re-runs the suite against the pinned build, independent of any pull request.
