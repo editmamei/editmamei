@@ -1,5 +1,5 @@
 /** export_photo in PhotoCraft. */
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 
@@ -18,7 +18,8 @@ export async function exportPhoto(
   pc: PhotoCraftBackend,
   index: number,
   path: string,
-  quality?: number
+  quality?: number,
+  opts: { overwrite?: boolean } = {}
 ): Promise<Exported> {
   // Connected first: the folder PhotoCraft grants is known only then (see writeRoot).
   await pc.connect();
@@ -29,6 +30,13 @@ export async function exportPhoto(
     );
   }
   const full = isAbsolute(path) ? path : pc.writePath(path);
+  // PhotoCraft replaces a file without asking: check here, as the other editors do.
+  if (!opts.overwrite && existsSync(full)) {
+    throw new PhotoCraftError(
+      `${full} exists. Pass overwrite true to replace it, or pick another name.`,
+      'bad_input'
+    );
+  }
   mkdirSync(dirname(full), { recursive: true });
   const doc = await pc.editing(index);
   const layered = /\.(psd|psb|pcraft)$/i.test(full);

@@ -1,7 +1,9 @@
 /**
  * The folder PhotoCraft actually grants (its agent_folders report) decides where the engine writes,
- * and a quality the PhotoCraft window refuses is sent again without it in auto mode.
+ * a quality the PhotoCraft window refuses is sent again without it in auto mode, and a dialog in
+ * the window (or a call that stalls behind one) is a refusal, never a hang.
  */
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   PhotoCraftBackend,
@@ -17,9 +19,13 @@ const config: PhotoCraftConfig = {
   writeRoot: '/home/you/Pictures/Editmamei',
 };
 
+/** A granted folder as this host writes an absolute local path. */
+const ART = resolve('/art/out');
+
 function backendWith(
   answer: (name: string, args: Record<string, unknown>) => unknown,
-  mode: PhotoCraftConfig['mode'] = 'auto'
+  mode: PhotoCraftConfig['mode'] = 'auto',
+  tools?: string[]
 ) {
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const link: PhotoCraftLink = {
@@ -30,6 +36,7 @@ function backendWith(
     },
     async close() {},
     serverVersion: () => 'photocraft 0.24.6',
+    ...(tools ? { hasTool: (name: string) => tools.includes(name) } : {}),
   };
   const backend = new PhotoCraftBackend({ ...config, mode }, { openLink: async () => link });
   return { backend, calls };
@@ -38,12 +45,12 @@ function backendWith(
 describe('the write folder PhotoCraft grants', () => {
   it('replaces the configured one once connected (the window applies its own setting)', async () => {
     const { backend } = backendWith((name) =>
-      name === 'agent_folders' ? { read_folders: ['/art'], write_folder: '/art/out' } : {}
+      name === 'agent_folders' ? { read_folders: ['/art'], write_folder: ART } : {}
     );
     expect(backend.writeRoot).toBe('/home/you/Pictures/Editmamei');
     await backend.connect();
-    expect(backend.writeRoot).toBe('/art/out');
-    expect(backend.insideWriteRoot('/art/out/a.jpg')).toBe(true);
+    expect(backend.writeRoot).toBe(ART);
+    expect(backend.insideWriteRoot(join(ART, 'a.jpg'))).toBe(true);
     expect(backend.insideWriteRoot('/home/you/Pictures/Editmamei/a.jpg')).toBe(false);
   });
 
@@ -64,6 +71,93 @@ describe('the write folder PhotoCraft grants', () => {
     await backend.connect();
     expect(backend.writeRoot).toBe('/home/you/Pictures/Editmamei');
   });
+
+  it('keeps the configured folder when the report is not an object or has no write_folder', async () => {
+    for (const report of ['plain text', 42, ['/art'], { read_folders: ['/art'] }]) {
+      const { backend } = backendWith((name) => (name === 'agent_folders' ? report : {}));
+      await backend.connect();
+      expect(backend.writeRoot).toBe('/home/you/Pictures/Editmamei');
+    }
+  });
+
+  it('counts a granted folder that is not an absolute local path as none', async () => {
+    for (const write_folder of ['out', '\\\\server\\share\\out']) {
+      const { backend } = backendWith((name) => (name === 'agent_folders' ? { write_folder } : {}));
+      await backend.connect();
+      expect(backend.writeRoot).toBe('');
+    }
+  });
+
+  it('is read in auto mode only: headless and bridge keep the configured folder', async () => {
+    for (const mode of ['headless', 'bridge'] as const) {
+      const { backend, calls } = backendWith(
+        (name) => (name === 'agent_folders' ? { write_folder: ART } : {}),
+        mode
+      );
+      await backend.connect();
+      expect(backend.writeRoot).toBe('/home/you/Pictures/Editmamei');
+      expect(calls.some((c) => c.name === 'agent_folders')).toBe(false);
+    }
+  });
+
+  it('forgets an earlier grant when a new connection reports none', async () => {
+    let grant = true;
+    const { backend } = backendWith((name) => {
+      if (name !== 'agent_folders') return {};
+      if (grant) return { write_folder: ART };
+      throw new Error('unknown tool agent_folders');
+    });
+    await backend.connect();
+    expect(backend.writeRoot).toBe(ART);
+    await backend.close();
+    grant = false;
+    await backend.connect();
+    expect(backend.writeRoot).toBe('/home/you/Pictures/Editmamei');
+  });
+});
+
+describe('a dialog in the PhotoCraft window', () => {
+  const dialogUp = (name: string, args: Record<string, unknown>) =>
+    name === 'control_call' && args.method === 'ui.inspect'
+      ? { dialogs: [{ id: '1', key: 'unsaved-changes' }] }
+      : {};
+
+  it('auto: refuses while one is open, when PhotoCraft offers the window inspector', async () => {
+    const { backend } = backendWith(dialogUp, 'auto', ['control_call', 'session_list']);
+    await expect(backend.ensureNoDialog()).rejects.toMatchObject({
+      code: 'dialog_open',
+      message: expect.stringContaining('unsaved-changes'),
+    });
+  });
+
+  it('auto without the inspector, and headless, do not look', async () => {
+    for (const [mode, tools] of [
+      ['auto', ['session_list']],
+      ['auto', undefined],
+      ['headless', ['control_call']],
+    ] as const) {
+      const { backend, calls } = backendWith(dialogUp, mode, tools ? [...tools] : undefined);
+      await expect(backend.ensureNoDialog()).resolves.toBeUndefined();
+      expect(calls.some((c) => c.name === 'control_call')).toBe(false);
+    }
+  });
+
+  it('turns a call that stalls past the client timeout into a refusal', async () => {
+    const stall = (name: string) => {
+      if (name === 'doc_inspect') throw new Error('MCP error -32001: Request timed out');
+      return {};
+    };
+    const auto = backendWith(stall, 'auto');
+    await expect(auto.backend.call('doc_inspect', {})).rejects.toMatchObject({
+      code: 'dialog_open',
+      message: expect.stringContaining('A dialog may be open'),
+    });
+    const headless = backendWith(stall, 'headless');
+    await expect(headless.backend.call('doc_inspect', {})).rejects.toMatchObject({
+      code: 'command_failed',
+      message: expect.stringContaining('did not answer doc_inspect within a minute'),
+    });
+  });
 });
 
 describe('exportCall', () => {
@@ -79,6 +173,7 @@ describe('exportCall', () => {
     });
     const r = await backend.exportCall('doc_export', { path: '/x/a.jpg' }, 90);
     expect(r.qualityApplied).toBe(false);
+    expect(r.outcome.data).toEqual({ path: '/x/a.jpg' });
     expect(calls.filter((c) => c.name === 'doc_export').map((c) => c.args)).toEqual([
       { path: '/x/a.jpg', quality: 90 },
       { path: '/x/a.jpg' },
@@ -94,6 +189,13 @@ describe('exportCall', () => {
     await expect(backend.exportCall('doc_export', { path: '/x/a.jpg' }, 90)).rejects.toThrow(
       'no document'
     );
+    expect(calls.filter((c) => c.name === 'doc_export')).toHaveLength(1);
+  });
+
+  it('auto: a quality the session takes is applied, sent once', async () => {
+    const { backend, calls } = backendWith((_n, args) => ({ path: args.path }));
+    const r = await backend.exportCall('doc_export', { path: '/x/a.jpg' }, 90);
+    expect(r.qualityApplied).toBe(true);
     expect(calls.filter((c) => c.name === 'doc_export')).toHaveLength(1);
   });
 

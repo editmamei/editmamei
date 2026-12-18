@@ -15,6 +15,8 @@ import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { PINNED_COMMANDS } from '@editmamei/backends/photocraft/backend.ts';
 import { CATALOGUE, fakePhotoCraft, type FakeOptions } from '../fixtures/photocraft-fake.ts';
 import { setRawMachine } from '@editmamei/verbs/raw-develop.ts';
+import { setPathPlatformForTests } from '@editmamei/utils/local-path.ts';
+import { resolvePlaces } from '@editmamei/verbs/places.ts';
 
 // What raw developers this machine has must not change the result.
 setRawMachine(() => ({
@@ -22,6 +24,10 @@ setRawMachine(() => ({
   libraw: undefined,
 }));
 afterAll(() => setRawMachine(undefined));
+
+// The examples' file paths are Windows paths (C:/...): check them by Windows rules on any host.
+setPathPlatformForTests('win32');
+afterAll(() => setPathPlatformForTests(undefined));
 
 /**
  * Examples that can't finish against the fake, each for a stated reason. A new one fails until it
@@ -312,7 +318,10 @@ describe('PhotoCraft binding contract', () => {
       setPhotoCraft(pc.backend);
       for (const c of BEFORE[`${verbName} ${op}`] ?? []) await call(c);
       const verb = CORE_VERBS.find((v) => v.name === verbName)!;
-      const example = verb.ops.find((o) => o.name === op)!.example;
+      // As PhotoCraft's surface serves it: PhotoCraft runs on this computer.
+      const example = resolvePlaces(verb.ops.find((o) => o.name === op)!.example, {
+        places: new Set(['desktop'] as const),
+      });
       expect(example, `${verbName} ${op} has no example`).toBeDefined();
       const binding = photocraftAdapter.bindings[verbName]![op]!;
       const key = `${verbName} ${op}`;

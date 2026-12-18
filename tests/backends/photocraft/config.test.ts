@@ -44,22 +44,52 @@ describe('photoCraftConfigFromEnv', () => {
     }
   });
 
+  const linux = { homedir: HOME, platform: 'linux' };
+
   it('keeps the modes set by hand, even when the CLI is not found yet', () => {
     expect(
       photoCraftConfigFromEnv(
         { EDITMAMEI_PHOTOCRAFT: 'headless', EDITMAMEI_PHOTOCRAFT_CLI: '/x/pc' },
-        { find: none, homedir: HOME }
+        { find: none, ...linux }
       )
     ).toMatchObject({ mode: 'headless', cli: '/x/pc' });
     expect(
-      photoCraftConfigFromEnv(
-        { EDITMAMEI_PHOTOCRAFT: '1', EDITMAMEI_PHOTOCRAFT_PORT: '47811' },
-        { find: found, homedir: HOME }
-      )
-    ).toMatchObject({ mode: 'bridge', port: 47811 });
+      photoCraftConfigFromEnv({ EDITMAMEI_PHOTOCRAFT: 'bridge' }, { find: found, ...linux })
+    ).toMatchObject({ mode: 'bridge' });
     expect(
-      photoCraftConfigFromEnv({ EDITMAMEI_PHOTOCRAFT: 'auto' }, { find: none, homedir: HOME })
+      photoCraftConfigFromEnv({ EDITMAMEI_PHOTOCRAFT: 'auto' }, { find: none, ...linux })
     ).toMatchObject({ mode: 'auto' });
+  });
+
+  it('reads an "on" value as auto, and as bridge only with a control port', () => {
+    for (const on of ['1', 'on', 'true', 'yes']) {
+      expect(
+        photoCraftConfigFromEnv({ EDITMAMEI_PHOTOCRAFT: on }, { find: found, ...linux })
+      ).toMatchObject({ mode: 'auto' });
+      expect(
+        photoCraftConfigFromEnv(
+          { EDITMAMEI_PHOTOCRAFT: on, EDITMAMEI_PHOTOCRAFT_PORT: '47811' },
+          { find: found, ...linux }
+        )
+      ).toMatchObject({ mode: 'bridge', port: 47811 });
+    }
+    expect(
+      photoCraftConfigFromEnv(
+        { EDITMAMEI_PHOTOCRAFT: 'auto', EDITMAMEI_PHOTOCRAFT_PORT: '47811' },
+        { find: found, ...linux }
+      )
+    ).toMatchObject({ mode: 'auto' });
+  });
+
+  it('passes over a CLI path set by hand that is not absolute and local', () => {
+    for (const bad of ['photocraft-cli', './pc', '\\\\server\\share\\pc.exe']) {
+      expect(
+        photoCraftConfigFromEnv(
+          { EDITMAMEI_PHOTOCRAFT: 'headless', EDITMAMEI_PHOTOCRAFT_CLI: bad },
+          { find: found, ...linux }
+        )
+      ).toMatchObject({ cli: '/usr/bin/photocraft-cli' });
+    }
   });
 
   it('lets the folder settings replace the defaults', () => {
@@ -68,18 +98,46 @@ describe('photoCraftConfigFromEnv', () => {
         EDITMAMEI_PHOTOCRAFT_READ_ROOTS: ['/photos', '/more'].join(delimiter),
         EDITMAMEI_PHOTOCRAFT_WRITE_ROOT: '/photos/edited',
       },
-      { find: found, homedir: HOME }
+      { find: found, ...linux }
     );
     expect(c).toMatchObject({ readRoots: ['/photos', '/more'], writeRoot: '/photos/edited' });
   });
 
-  it('starts an AppImage named by hand with --cli', () => {
+  it('passes over folder settings that are not absolute local paths', () => {
+    const c = photoCraftConfigFromEnv(
+      {
+        EDITMAMEI_PHOTOCRAFT_READ_ROOTS: ['photos', '/more'].join(delimiter),
+        EDITMAMEI_PHOTOCRAFT_WRITE_ROOT: 'edited',
+      },
+      { find: found, ...linux }
+    );
+    expect(c).toMatchObject({
+      readRoots: ['/more'],
+      writeRoot: join(HOME, 'Pictures', 'Editmamei'),
+    });
+    expect(
+      photoCraftConfigFromEnv(
+        { EDITMAMEI_PHOTOCRAFT_WRITE_ROOT: '\\\\server\\share\\out' },
+        { find: found, homedir: 'C:\\Users\\you', platform: 'win32' }
+      )?.writeRoot
+    ).toBe(join('C:\\Users\\you', 'Pictures', 'Editmamei'));
+  });
+
+  it('starts an AppImage with --cli, found or named by hand', () => {
     expect(
       photoCraftConfigFromEnv(
         { EDITMAMEI_PHOTOCRAFT: 'headless', EDITMAMEI_PHOTOCRAFT_CLI: '/apps/PhotoCraft.AppImage' },
-        { find: none, homedir: HOME }
+        { find: none, ...linux }
       )
     ).toMatchObject({ cli: '/apps/PhotoCraft.AppImage', cliPrefixArgs: ['--cli'] });
+    const appImage: PhotoCraftCli = {
+      command: '/home/you/Applications/photocraft-0.24.6-linux-x86_64.AppImage',
+      prefixArgs: ['--cli'],
+      source: 'appimage',
+    };
+    expect(photoCraftConfigFromEnv({}, { find: () => appImage, ...linux })).toMatchObject({
+      cliPrefixArgs: ['--cli'],
+    });
   });
 });
 

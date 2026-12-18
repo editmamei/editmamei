@@ -6,6 +6,7 @@
  */
 import { developRead } from './photocraft-develop.js';
 import { VerbError } from '../../types.js';
+import { requireLocalPath } from '../../../utils/local-path.js';
 
 type Args = Record<string, unknown>;
 type Params = Record<string, unknown>;
@@ -316,7 +317,11 @@ export const CODECS: Codec[] = [
   c(
     'displace',
     'filter.distort.displace',
-    same('file_path', 'mapPath'),
+    {
+      field: 'file_path',
+      to: (v) => ({ mapPath: requireLocalPath('file_path', v) }),
+      from: (p) => p.mapPath,
+    },
     num('horizontal_scale', 'horizontal'),
     num('vertical_scale', 'vertical'),
     choice('map_fit', 'fit', { stretch_to_fit: 'stretch', tile: 'tile' }),

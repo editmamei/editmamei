@@ -164,7 +164,7 @@ When GIMP 3.2 is detected on your machine, the same tools can edit in it, for wh
 
 ### PhotoCraft
 
-PhotoCraft uses the same tools, with no setup: when PhotoCraft is installed, Editmamei finds it and loads it. Edits show up live in the PhotoCraft window when PhotoCraft allows AI agents, or run headless with previews in the conversation. Adjustments stay adjustment layers and effects stay Smart Filters. Setup and the differences from Photoshop are in [docs/photocraft.md](docs/photocraft.md).
+PhotoCraft uses the same tools, with no setup: when PhotoCraft is installed, Editmamei finds it and loads it. Edits show up live in the PhotoCraft window when PhotoCraft allows AI agents, or run headless with previews in the conversation. Adjustments stay adjustment layers and effects stay Smart Filters. Optional settings and the differences from Photoshop are in [docs/photocraft.md](docs/photocraft.md).
 
 ## Free and Pro
 

@@ -10,6 +10,7 @@ import {
   type ChannelSource,
 } from '../../../editors/photocraft/apply-image.js';
 import { photoCraft } from '../../../editors/photocraft/connection.js';
+import { requireLocalPath } from '../../../utils/local-path.js';
 import type { Interpolation, Point, Quad } from '../../../editors/photocraft/steps.js';
 import {
   corners,
@@ -302,12 +303,17 @@ export const photocraftLayers: AdapterBindings = {
   place_image: {
     default: direct(async (a, ctx) => {
       const at = a.at as number[] | undefined;
-      const r = await placeImage(photoCraft(), docIndex(ctx), String(a.file_path), {
-        ...(at ? { at: [at[0]!, at[1]!] } : {}),
-        ...(sizeOf(a) ? { size: sizeOf(a) } : {}),
-        ...(str(a.name) !== undefined ? { name: str(a.name) } : {}),
-        ...(str(a.group) !== undefined ? { group: str(a.group) } : {}),
-      });
+      const r = await placeImage(
+        photoCraft(),
+        docIndex(ctx),
+        requireLocalPath('file_path', a.file_path),
+        {
+          ...(at ? { at: [at[0]!, at[1]!] } : {}),
+          ...(sizeOf(a) ? { size: sizeOf(a) } : {}),
+          ...(str(a.name) !== undefined ? { name: str(a.name) } : {}),
+          ...(str(a.group) !== undefined ? { group: str(a.group) } : {}),
+        }
+      );
       return result(
         `Placed "${r.name}" as a smart object. Its box is ${JSON.stringify(r.bounds)} (x, y, width, height).`,
         { layer: r.name, bounds: r.bounds }

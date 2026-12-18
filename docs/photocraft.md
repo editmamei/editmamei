@@ -14,13 +14,13 @@ Editmamei looks in PhotoCraft's usual install places:
 
 - **Windows:** `ArtCraft\PhotoCraft` under your user programs folder or Program Files.
 - **macOS:** `PhotoCraft.app` in `/Applications` or `~/Applications`.
-- **Linux:** `photocraft-cli` on your PATH (the `.deb` and `.rpm` packages put it there), or a PhotoCraft AppImage in `~/Applications`, `~/AppImages` or `~/.local/bin`. When there are several AppImages, the newest version wins.
+- **Linux:** `photocraft-cli` on your PATH (the `.deb` and `.rpm` packages put it there), or a PhotoCraft AppImage in `~/Applications`, `~/AppImages` or `~/.local/bin`. When there are several AppImages, Editmamei runs the highest version built for your processor.
 
 Installed somewhere else? Set `EDITMAMEI_PHOTOCRAFT_CLI` to the full path of `photocraft-cli` or of the AppImage (see [the settings](#all-the-settings)).
 
 ### In the window or headless
 
-- **In the PhotoCraft window.** Open PhotoCraft and allow AI agents (ArtCraft Launcher › Settings › AI agents). Every edit then shows up in the window as it happens. This is the way to watch the work.
+- **In the PhotoCraft window.** Open PhotoCraft and allow AI agents (ArtCraft Launcher › Settings › AI agents). Every edit then shows up in the window as it happens. This is the way to watch the work. While a dialog is open in the window, Editmamei stops and asks you to close it.
 - **Headless.** When PhotoCraft isn't open, or doesn't allow agents, Editmamei starts PhotoCraft in the background for the session, and you follow the edit through previews in the conversation.
 
 Editmamei picks the window when it can and headless otherwise, each time it connects to PhotoCraft.
@@ -45,7 +45,7 @@ None of these are needed. Add one to the `env` of Editmamei in your AI app's MCP
 
 | Setting | What it does |
 | --- | --- |
-| `EDITMAMEI_PHOTOCRAFT` | `off`: PhotoCraft is not used, even when installed. `headless`: never use the window. Unset or `auto`: the window when PhotoCraft allows agents, headless otherwise. `bridge`: PhotoCraft's control server (below). |
+| `EDITMAMEI_PHOTOCRAFT` | `off`: PhotoCraft is not used, even when installed. `headless`: never use the window. Unset or `auto`: the window when PhotoCraft allows agents, headless otherwise. `bridge`: PhotoCraft's control server (below), also chosen by any other value when `EDITMAMEI_PHOTOCRAFT_PORT` is set. |
 | `EDITMAMEI_PHOTOCRAFT_READ_ROOTS` | Folders PhotoCraft may open photos from, separated by `;` on Windows and `:` elsewhere. Default: your home folder. |
 | `EDITMAMEI_PHOTOCRAFT_WRITE_ROOT` | The one folder exports and saves go to. Default: `Pictures/Editmamei` in your home folder, created when needed. |
 | `EDITMAMEI_PHOTOCRAFT_CLI` | The full path to `photocraft-cli`, or to the PhotoCraft AppImage, when it isn't in a place Editmamei looks. |

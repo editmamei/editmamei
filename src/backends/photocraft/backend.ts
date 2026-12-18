@@ -21,6 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { localPathProblem } from '../../utils/local-path.js';
 import { Logger } from '../../utils/logger.js';
 import { findPhotoCraftCli, type PhotoCraftCli } from './detect.js';
 import { ADJUSTMENT_KINDS, history, type Step } from '../../editors/photocraft/steps.js';
@@ -92,6 +93,8 @@ export interface PhotoCraftConfigDeps {
   find?: (env: Record<string, string | undefined>) => PhotoCraftCli | null;
   /** Defaults to `os.homedir()`. */
   homedir?: string;
+  /** Whose path rules the settings are checked against; defaults to `process.platform`. */
+  platform?: string;
 }
 
 /**
@@ -99,14 +102,18 @@ export interface PhotoCraftConfigDeps {
  * PhotoCraft is used when it is installed (mode `auto`), as GIMP is; `off` turns it off.
  *
  * Unless the settings name them, PhotoCraft may read from the home folder and write only to
- * `Pictures/Editmamei` (decided 2026-12-17): the engine hands these folders to PhotoCraft when it
- * starts it, so they bound what PhotoCraft can write without anyone choosing them.
+ * `Pictures/Editmamei`: the engine hands these folders to PhotoCraft when it starts it, so they
+ * bound what PhotoCraft can write without anyone choosing them.
+ *
+ * `bridge` (PhotoCraft's control server) is chosen by name, or by a control port with any other
+ * "on" value, which is how it was switched on before `auto` existed.
  */
 export function photoCraftConfigFromEnv(
   env: Record<string, string | undefined> = process.env,
   deps: PhotoCraftConfigDeps = {}
 ): PhotoCraftConfig | null {
   const modeRaw = (env.EDITMAMEI_PHOTOCRAFT ?? '').trim().toLowerCase();
+  const platform = deps.platform ?? process.platform;
   if (['0', 'off', 'false', 'no'].includes(modeRaw)) return null;
   const find = deps.find ?? ((e) => findPhotoCraftCli({ env: e }));
   const named = env.EDITMAMEI_PHOTOCRAFT_CLI?.trim();
@@ -117,9 +124,18 @@ export function photoCraftConfigFromEnv(
     if (!cli) return null;
     mode = 'auto';
   } else {
-    // Switched on by hand: a CLI that can't be found is reported when the engine connects.
-    cli = named ? { command: named, prefixArgs: [], source: 'env' } : find(env);
-    mode = modeRaw === 'headless' ? 'headless' : modeRaw === 'auto' ? 'auto' : 'bridge';
+    // Switched on by hand: a CLI that can't be found is reported when the engine connects. A
+    // named path that isn't absolute and local is passed over (find warns and searches on).
+    cli =
+      named && !localPathProblem(named, platform)
+        ? { command: named, prefixArgs: [], source: 'env' }
+        : find(env);
+    mode =
+      modeRaw === 'headless'
+        ? 'headless'
+        : modeRaw === 'bridge' || (modeRaw !== 'auto' && env.EDITMAMEI_PHOTOCRAFT_PORT?.trim())
+          ? 'bridge'
+          : 'auto';
   }
   const command =
     cli?.command ?? (process.platform === 'win32' ? 'photocraft-cli.exe' : 'photocraft-cli');
@@ -127,17 +143,33 @@ export function photoCraftConfigFromEnv(
   const readRoots = (env.EDITMAMEI_PHOTOCRAFT_READ_ROOTS ?? '')
     .split(delimiter)
     .map((s) => s.trim())
-    .filter(Boolean);
+    .filter((s) => s && localFolder('EDITMAMEI_PHOTOCRAFT_READ_ROOTS', s, platform));
+  const namedWrite = env.EDITMAMEI_PHOTOCRAFT_WRITE_ROOT?.trim();
   const port = Number(env.EDITMAMEI_PHOTOCRAFT_PORT ?? 0) || undefined;
   return {
     cli: command,
-    cliPrefixArgs: /\.appimage$/i.test(command) ? ['--cli'] : [],
+    cliPrefixArgs: cli?.prefixArgs.length
+      ? cli.prefixArgs
+      : /\.appimage$/i.test(command)
+        ? ['--cli']
+        : [],
     mode,
     port,
     tokenFile: env.EDITMAMEI_PHOTOCRAFT_TOKEN_FILE?.trim() || undefined,
-    writeRoot: env.EDITMAMEI_PHOTOCRAFT_WRITE_ROOT?.trim() || join(home, 'Pictures', 'Editmamei'),
+    writeRoot:
+      namedWrite && localFolder('EDITMAMEI_PHOTOCRAFT_WRITE_ROOT', namedWrite, platform)
+        ? namedWrite
+        : join(home, 'Pictures', 'Editmamei'),
     readRoots: readRoots.length ? readRoots : [home],
   };
+}
+
+/** Whether a folder setting is an absolute local path; warns and passes it over when not. */
+function localFolder(setting: string, value: string, platform: string): boolean {
+  const problem = localPathProblem(value, platform);
+  if (problem)
+    logger.warn(`ignoring ${value} in ${setting} (${problem}): it must be an absolute local path`);
+  return !problem;
 }
 
 /** `photocraft-cli` where PhotoCraft's packages put it, else its bare name (found on PATH). */
@@ -194,6 +226,8 @@ export interface CallOutcome<T = unknown> {
 /** The narrow surface the verbs need: lets tests inject a fake without a PhotoCraft install. */
 export interface PhotoCraftLink {
   callTool(name: string, args: Record<string, unknown>): Promise<CallOutcome>;
+  /** Whether PhotoCraft offers this tool in this session; absent when the link can't tell. */
+  hasTool?(name: string): boolean;
   close(): Promise<void>;
   serverVersion(): string | null;
 }
@@ -330,18 +364,24 @@ export class PhotoCraftBackend {
   /**
    * The folder PhotoCraft actually lets this session write, as its `agent_folders` reports it. In
    * the PhotoCraft window the app's own folder settings apply, not the ones the engine passed, so
-   * the engine writes where PhotoCraft allows. A PhotoCraft without the tool keeps the configured
-   * folder; a report with no write folder means none (writes are then refused with a reason).
+   * the engine writes where PhotoCraft allows. Read in auto mode only: headless gets the
+   * engine's folders, and bridge users name the window's folders in the settings. A PhotoCraft
+   * without the tool keeps the configured folder; a report with no write folder means none
+   * (writes are then refused with a reason).
    */
   private async readGrantedFolders(link: PhotoCraftLink): Promise<void> {
-    let data: { write_folder?: unknown } | null;
+    this.grantedWriteRoot = undefined;
+    if (this.config.mode !== 'auto') return;
+    let data: unknown;
     try {
-      data = (await link.callTool('agent_folders', {})).data as { write_folder?: unknown } | null;
+      data = (await link.callTool('agent_folders', {})).data;
     } catch {
       return;
     }
-    if (!data || !('write_folder' in data)) return;
-    const granted = typeof data.write_folder === 'string' ? data.write_folder.trim() : '';
+    if (typeof data !== 'object' || data === null || !('write_folder' in data)) return;
+    const named = typeof data.write_folder === 'string' ? data.write_folder.trim() : '';
+    // Only an absolute local folder: anything else can't bound a write, so it counts as none.
+    const granted = named && !localPathProblem(named) ? named : '';
     if (granted !== this.config.writeRoot) {
       logger.info(
         granted
@@ -390,6 +430,16 @@ export class PhotoCraftBackend {
         // A broken pipe means PhotoCraft (or its CLI) went away: drop the link so the next call
         // reconnects instead of failing forever.
         const msg = e instanceof Error ? e.message : String(e);
+        // The MCP client gives up on a request after a minute (code -32001). Headless that is a
+        // stuck command; in the window it is most likely a dialog waiting for the person.
+        if (/-32001|timed out/i.test(msg)) {
+          throw new PhotoCraftError(
+            this.config.mode === 'headless'
+              ? `PhotoCraft did not answer ${tool} within a minute. It may still be working: check the document before trying again.`
+              : `PhotoCraft did not answer ${tool} within a minute. A dialog may be open in the PhotoCraft window: ask the person to close it, then check the document before trying again.`,
+            this.config.mode === 'headless' ? 'command_failed' : 'dialog_open'
+          );
+        }
         if (/closed|EPIPE|not connected|ECONNRESET|exited/i.test(msg)) {
           this.link = null;
           throw new PhotoCraftError(`Lost the connection to PhotoCraft: ${msg}`, 'not_connected');
@@ -601,11 +651,15 @@ export class PhotoCraftBackend {
   }
 
   /**
-   * Bridge only: refuse to act while a dialog is up in the person's window. Answering a dialog
-   * the person may be reading (an unsaved-changes prompt, say) is theirs to do, not ours.
+   * Refuse to act while a dialog is up in the person's window. Answering a dialog the person may
+   * be reading (an unsaved-changes prompt, say) is theirs to do, not ours. Checked in bridge
+   * mode, and in auto mode whenever PhotoCraft offers its window inspector (a session attached
+   * to the window); a headless session has no window and no dialogs. Where the window can't be
+   * inspected, a call that stalls behind a dialog ends with a refusal (see call).
    */
   async ensureNoDialog(): Promise<void> {
-    if (this.config.mode !== 'bridge') return;
+    if (this.config.mode === 'headless') return;
+    if (this.config.mode === 'auto' && !(await this.connect()).hasTool?.('control_call')) return;
     const ui = (
       await this.call<{ dialogs?: Array<{ id: string; key: string | null }> }>('control_call', {
         method: 'ui.inspect',
@@ -774,7 +828,18 @@ async function openStdioLink(config: PhotoCraftConfig): Promise<PhotoCraftLink> 
       'not_connected'
     );
   }
+  // What this session offers: attached to the window, PhotoCraft may offer tools that a headless
+  // session lacks. Unknown (an empty set) when the list can't be read.
+  let tools = new Set<string>();
+  try {
+    tools = new Set((await client.listTools()).tools.map((t) => t.name));
+  } catch {
+    /* unknown */
+  }
   return {
+    hasTool(name) {
+      return tools.has(name);
+    },
     async callTool(name, args) {
       const r = await client.callTool({ name, arguments: args });
       const content = (r.content ?? []) as Array<{

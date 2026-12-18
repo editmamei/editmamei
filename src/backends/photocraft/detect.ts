@@ -41,6 +41,8 @@ export interface FindPhotoCraftOptions {
   exists?: (path: string) => boolean;
   /** The file names in a folder; empty when it can't be read. */
   list?: (dir: string) => string[];
+  /** Defaults to `process.arch`: an AppImage built for another processor is passed over. */
+  arch?: string;
 }
 
 /** A PhotoCraft AppImage's name: a release's own (`photocraft-0.24.6-linux-x86_64.AppImage`) or the bare app name. */
@@ -56,7 +58,49 @@ function listDir(dir: string): string[] {
 
 function pathDirs(env: Record<string, string | undefined>, platform: string): string[] {
   const raw = env.PATH ?? env.Path ?? '';
-  return raw.split(platform === 'win32' ? ';' : ':').filter((p) => p.length > 0);
+  // Only absolute local folders: a relative entry (`.`) would find a program in whatever folder
+  // the server was started in, and a network one would reach out to another machine.
+  return raw
+    .split(platform === 'win32' ? ';' : ':')
+    .filter((p) => p.length > 0 && localPathProblem(p, platform) === undefined);
+}
+
+const ARCH_NAMES: Record<string, string[]> = {
+  x64: ['x86_64', 'amd64', 'x64'],
+  arm64: ['aarch64', 'arm64'],
+};
+
+/**
+ * The AppImage to run among `names`: one built for this processor, the highest version first, a
+ * release before its prereleases, and a name with no version (an AppImage manager's rename) last.
+ */
+export function pickAppImage(names: string[], arch: string): string | undefined {
+  const mine = ARCH_NAMES[arch] ?? [arch];
+  const others = Object.entries(ARCH_NAMES)
+    .filter(([a]) => a !== arch)
+    .flatMap(([, n]) => n);
+  const parsed = names
+    .filter((n) => APPIMAGE_NAME.test(n))
+    .map((name) => {
+      const m =
+        /^photocraft-(\d+(?:\.\d+)*)([^-]*(?:-(?!linux-)[^-]+)*)-linux-(.+)\.appimage$/i.exec(name);
+      return {
+        name,
+        version: m ? m[1].split('.').map(Number) : null,
+        pre: m ? m[2].length > 0 : false,
+        arch: m ? m[3].toLowerCase() : '',
+      };
+    })
+    .filter((c) => !c.arch || mine.includes(c.arch) || !others.includes(c.arch));
+  parsed.sort((a, b) => {
+    if (!a.version || !b.version) return a.version ? -1 : b.version ? 1 : 0;
+    for (let i = 0; i < Math.max(a.version.length, b.version.length); i++) {
+      const d = (b.version[i] ?? 0) - (a.version[i] ?? 0);
+      if (d) return d;
+    }
+    return Number(a.pre) - Number(b.pre);
+  });
+  return parsed[0]?.name;
 }
 
 function isAppImage(path: string): boolean {
@@ -118,11 +162,8 @@ export function findPhotoCraftCli(opts: FindPhotoCraftOptions = {}): PhotoCraftC
 
   if (platform === 'linux') {
     for (const dir of ['Applications', 'AppImages', '.local/bin'].map((d) => path.join(home, d))) {
-      // The newest release's name sorts last.
-      const names = list(dir)
-        .filter((n) => APPIMAGE_NAME.test(n))
-        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
-      if (names.length) return cliAt(path.join(dir, names[0]), 'appimage');
+      const name = pickAppImage(list(dir), opts.arch ?? process.arch);
+      if (name) return cliAt(path.join(dir, name), 'appimage');
     }
   }
   return null;
