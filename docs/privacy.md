@@ -74,7 +74,7 @@ run. These are the keys:
 | `telemetry.install_id` | string | random | A random ID, minted once, so installs can be counted without knowing who you are. It is not derived from anything about you, but it is stable, so it is still personal data and you have rights over it — see [Your rights, and the legal basis](#your-rights-and-the-legal-basis). **Read-only**: you can see it, but it isn't something you set. |
 | `privacy.send_previews_to_llm` | boolean | `true` | A control over sending images to your AI assistant. When `false`, no tool returns image bytes to the model: previews from `preview`, `selection_preview`, `find_objects` and `read_scene` (annotated images), and `compare` (before/after images; see [docs/gimp.md](gimp.md) for GIMP) come back as text only, with dimensions, numbers and a note that the image was withheld. This includes an image inside another tool's result, such as the last step of `run_steps`. GIMP's `latest-preview.jpg`, written on your own disk, is unaffected. |
 | `update_check` | boolean | `true` (on) | Check the public npm registry at startup for a newer version (see "Update check" below). The opt-out tier. |
-| `offline` | boolean | absent (off) | Offline mode. While it is on, `telemetry.usage`, `telemetry.features`, `telemetry.diagnostics` and `update_check` are off, and turning one of them on is refused until offline mode is off again. Turning it off leaves them off, to turn back on one by one. A Claude Desktop extension switch moved to on while it is on is overridden instead, and stays off until it is moved again. A value other than `false` reads as on. It also turns off the Editmamei Desktop app's own events and its [check for app updates at launch](#app-updates). An engine that is already running follows it from its next start. It also stops the downloads described under [Render helper](#render-helper-the-windows-runtime-download) and [Pro](#pro). Anything you set up yourself, such as an online AI model, Connect or a Pro license, still connects. |
+| `offline` | boolean | absent (off) | Offline mode. While it is on, `telemetry.usage`, `telemetry.features`, `telemetry.diagnostics` and `update_check` are off, and turning one of them on is refused until offline mode is off again. Turning it off leaves them off, to turn back on one by one. A Claude Desktop extension switch moved to on while it is on is overridden instead, and stays off until it is moved again. A value other than `false` reads as on. It also turns off the Editmamei Desktop app's own events and its [check for app updates at launch](#app-updates), which comes back by itself if it was on. An engine that is already running follows it from its next start. It also stops the downloads described under [Render helper](#render-helper-the-windows-runtime-download) and [Pro](#pro). Anything you set up yourself, such as an online AI model, Connect or a Pro license, still connects. |
 | `editor` | string | `"auto"` | Pin which editor(s) register at boot: `auto`, `photoshop`, or `gimp`. The `EDITMAMEI_EDITOR` env var still wins if set. See [docs/gimp.md](gimp.md#pinning-the-editor). |
 | `gimp_path` | string \| null | `null` | Pin a specific GIMP binary (an absolute path; `EDITMAMEI_GIMP_PATH=flatpak` is the way to use Flatpak). `null` = auto-detect (the `EDITMAMEI_GIMP_PATH` env var still wins if set). See [docs/gimp.md](gimp.md#pointing-at-a-custom-install). |
 | `desktop_toggles` | object | absent | The Claude Desktop extension's toggle values at its last launch, so Editmamei can tell when one was changed. Written by Editmamei, and never sent anywhere. |
@@ -862,9 +862,10 @@ access and erasure, below, cover the per-install rows too.
 ### App updates
 
 The app can check for a new version of itself when it opens. The check is on for a new install. If
-you already had the app, it asks you first, and the check stays off until you say yes. Change it in
-Settings, then General, under **Check for app updates at launch**. App versions without that setting
-check only when you press **Check for updates** in Settings, which always works.
+you already had the app, it asks you first, and the check stays off until you say yes. A yes also
+checks right away. Change it in Settings, then General, under **Check for app updates at launch**.
+App versions without that setting check only when you press **Check for updates** in Settings, and
+that button works with the setting off too.
 
 - The app asks `downloads.editmamei.com` for the latest version. The request carries no install ID
   and no usage data.
@@ -872,7 +873,7 @@ check only when you press **Check for updates** in Settings, which always works.
   checked against Editmamei's signature before it installs.
 - At launch, a check that fails says nothing and is not repeated until the next launch.
 - Offline mode, or a settings file that can't be read, turns the check at launch off. A copy
-  installed with Nix doesn't check, because Nix updates it.
+  installed with Nix never checks, because Nix updates it.
 - Your answer is kept in `update-check.json`, in the app's own settings folder on your computer. It
   is separate from the engine's `update_check` setting, described under [Update check](#update-check).
 

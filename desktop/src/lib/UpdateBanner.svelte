@@ -26,8 +26,8 @@
     <div class="min-w-0 flex-1">
       <p class="font-medium">Check for new versions when Editmamei opens?</p>
       <p class="mt-1 text-xs text-brand-light">
-        The app asks downloads.editmamei.com for the latest version, with no install ID. Nothing installs until you say so.
-        You can change this in Settings, then General.
+        The app asks downloads.editmamei.com for the latest version, with no install ID, now and each time it opens. Nothing
+        installs until you say so. You can change this in Settings, then General.
       </p>
       {#if updates.settingError}
         <p class="mt-1 text-xs text-terracotta-ink" role="alert" data-testid="update-question-error">{updates.settingError}</p>

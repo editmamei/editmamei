@@ -35,6 +35,8 @@ export class Updates {
 
   #calls: UpdateCalls;
   #started = false;
+  /** Counts the button's checks: a launch check that ends after one is out of date. */
+  #asked = 0;
 
   constructor(calls: UpdateCalls = app) {
     this.#calls = calls;
@@ -69,10 +71,10 @@ export class Updates {
   }
 
   async #checkQuietly(): Promise<void> {
+    const asked = this.#asked;
     try {
       const found = await this.#calls.checkAtLaunch();
-      // A check the person started meanwhile has the newer answer.
-      if (found && !this.update && !this.checking) this.update = found;
+      if (found && asked === this.#asked) this.update = found;
     } catch {
       // silent
     }
@@ -88,6 +90,8 @@ export class Updates {
       return true;
     } catch (e) {
       this.settingError = errorText(e);
+      // Offline mode may have been turned on outside the app.
+      await this.refresh();
       return false;
     } finally {
       this.saving = false;
@@ -108,8 +112,8 @@ export class Updates {
   async check(): Promise<void> {
     if (this.checking || this.installing) return;
     this.checking = true;
+    this.#asked++;
     this.note = '';
-    this.update = null;
     try {
       this.update = await this.#calls.check();
       if (!this.update) this.note = 'You are on the latest version.';
@@ -133,6 +137,9 @@ export class Updates {
 }
 
 export const updates = new Updates();
+
+/** Whether an install has to ask first: it closes a chat with messages in it. */
+export const needsConfirm = (messages: readonly unknown[]): boolean => messages.length > 0;
 
 /** What the person is told before an install closes a chat with messages in it. */
 export function restartWarning(chat: { keep: boolean; savedId: string | null }): string {

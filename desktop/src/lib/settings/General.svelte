@@ -375,7 +375,8 @@
           <div class="text-sm font-semibold">Check for app updates at launch</div>
           <div class="text-xs text-brand-light">
             When this app opens, it asks downloads.editmamei.com whether a newer version of Editmamei Desktop is out, with no
-            install ID. It asks you before it installs anything. Check for updates, in Updates and about, works either way.
+            install ID. It asks you before it installs anything. With this off, you can still press Check for updates in
+            Updates and about.
           </div>
           {#if lock}<div class="mt-1 text-xs font-medium text-brand" data-testid="launch-check-locked">{lock}</div>{/if}
           {#if updates.settingError}

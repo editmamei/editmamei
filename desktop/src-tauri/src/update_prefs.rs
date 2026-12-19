@@ -16,6 +16,15 @@ use crate::error::AppError;
 const FILE: &str = "update-check.json";
 const MAX_BYTES: u64 = 4 * 1024;
 
+/// What the app, and an engine it runs, leave in `~/.editmamei`, besides the usage state.
+const TRACES: [&str; 5] = [
+    "fonts",
+    "bin/editmamei-desktop-engine",
+    "desktop-previous-entries.json",
+    "desktop-repoints.json",
+    "desktop-extension-off",
+];
+
 /// Why there is no check at launch, whatever the answer.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,7 +105,8 @@ impl Places {
             .as_bool()
     }
 
-    fn save(&self, on: bool) -> std::io::Result<()> {
+    /// `None` records that this install is to be asked.
+    fn save(&self, on: Option<bool>) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.config)?;
         crate::chats::write_atomic(
             &self.file(),
@@ -129,26 +139,31 @@ impl Places {
         }
     }
 
-    /// Whether the app has run here before: the flag it leaves in the engine's settings, or any file of its own. The
-    /// files count because the flag came after the first public versions. An engine on its own leaves none of these.
+    /// Whether the app has run here before: the flag it leaves in the engine's settings, or anything else it leaves.
+    /// The flag alone is not enough, because an engine that does not know it drops it. The fonts are there after any
+    /// start of the engine from the app; the rest covers an install whose fonts could not be written. One of these
+    /// without the app costs a question, never a check nobody agreed to.
     fn ran_before(&self) -> bool {
+        let engine = self.home.join(".editmamei");
         crate::telemetry::launched_flag(&self.home)
-            || self
-                .home
-                .join(".editmamei")
-                .join(crate::telemetry::STATE_FILE)
-                .exists()
+            || [crate::telemetry::STATE_FILE]
+                .iter()
+                .chain(&TRACES)
+                .any(|name| engine.join(name).exists())
             || self.config.join("keys-index.json").exists()
             || self.config.join("providers.json").exists()
             || self.data.join("chats").exists()
     }
 
-    /// A new install starts with the check on. Anything in doubt is left without an answer, so it is asked: an install
-    /// that ran before, a damaged answer, and a first launch with the check blocked.
+    /// The first launch with this code. A new install starts with the check on. Anything in doubt is recorded as not
+    /// answered, so it is asked: an install that ran before, and a first launch with the check blocked. It is recorded
+    /// because what shows that the app ran before can be gone by a later launch.
     fn start(&self) {
-        if !self.file().exists() && self.blocked().is_none() && !self.ran_before() {
-            let _ = self.save(true);
+        if self.nix || self.file().exists() {
+            return;
         }
+        let new = self.blocked().is_none() && !self.ran_before();
+        let _ = self.save(new.then_some(true));
     }
 
     pub fn settings(&self) -> UpdateSettings {
@@ -182,7 +197,7 @@ fn set(places: &Places, on: bool) -> Result<UpdateSettings, AppError> {
         ));
     }
     places
-        .save(on)
+        .save(Some(on))
         .map_err(|_| AppError::from("Your choice could not be saved. Try again."))?;
     Ok(places.settings())
 }
@@ -298,6 +313,32 @@ mod tests {
             leave(&t);
             assert_eq!(t.launch(), Launch::Ask, "{name}");
         }
+        for (i, name) in TRACES.iter().enumerate() {
+            let t = Temp::new(&format!("trace-{i}"));
+            t.engine_settings(r#"{"telemetry":{"usage":false}}"#);
+            let path = t.0.home.join(".editmamei").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+            assert_eq!(t.launch(), Launch::Ask, "{name}");
+        }
+    }
+
+    /// What marks an earlier install can go away between launches; that never turns the question into a yes.
+    #[test]
+    fn an_install_that_is_to_be_asked_stays_so_when_its_traces_are_gone() {
+        let t = Temp::new("traces-gone");
+        t.engine_settings(r#"{"install":{"desktop_launched":true}}"#);
+        assert_eq!(t.launch(), Launch::Ask);
+        t.engine_settings(r#"{"telemetry":{"usage":false}}"#);
+        assert!(!t.0.ran_before());
+        assert_eq!(t.launch(), Launch::Ask);
+
+        // Damaged settings, then the reset, which leaves no flag.
+        let t = Temp::new("reset");
+        t.engine_settings("{not json");
+        assert_eq!(t.launch(), Launch::Quiet);
+        t.engine_settings(r#"{"telemetry":{"usage":false}}"#);
+        assert_eq!(t.launch(), Launch::Ask);
     }
 
     #[test]
@@ -344,7 +385,7 @@ mod tests {
                 let t = Temp::new(&format!("blocked-{i}-{answer:?}"));
                 t.engine_settings(text);
                 if let Some(on) = answer {
-                    t.0.save(on).unwrap();
+                    t.0.save(Some(on)).unwrap();
                 }
                 assert_eq!(t.launch(), Launch::Quiet, "{text} {answer:?}");
                 let s = t.0.settings();
@@ -372,7 +413,8 @@ mod tests {
         let t = Temp::new("offline-first");
         t.engine_settings(r#"{"offline":true}"#);
         assert_eq!(t.launch(), Launch::Quiet);
-        t.engine_settings(r#"{"install":{"desktop_launched":true}}"#);
+        // It was closed before it left any sign of having run.
+        t.engine_settings("{}");
         assert_eq!(t.launch(), Launch::Ask);
     }
 

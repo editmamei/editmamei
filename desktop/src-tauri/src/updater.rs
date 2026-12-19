@@ -13,12 +13,50 @@ use std::time::Duration;
 use tauri::Url;
 
 use crate::error::AppError;
-use crate::update_prefs::{self, Launch};
+use crate::update_prefs::{self, Launch, UpdateSettings};
 use tauri::{AppHandle, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+/// The update `update_install` installs, which is always the one the window shows.
+pub struct Pending<T> {
+    update: Option<T>,
+    /// Counts the button's checks, so a check at launch that ends after one does not replace its answer.
+    asked: u64,
+}
+
+impl<T> Default for Pending<T> {
+    fn default() -> Self {
+        Self {
+            update: None,
+            asked: 0,
+        }
+    }
+}
+
+impl<T> Pending<T> {
+    /// What the button found, an update or none. It always counts.
+    fn answer(&mut self, found: Option<T>) {
+        self.asked += 1;
+        self.update = found;
+    }
+
+    /// What the check at launch found. False, and nothing changes, when the button was used since it began.
+    fn offer(&mut self, found: T, asked: u64) -> bool {
+        let first = self.asked == asked;
+        if first {
+            self.update = Some(found);
+        }
+        first
+    }
+
+    /// Keeps an update that did not install, so trying again needs no new check. One found meanwhile stays.
+    fn put_back(&mut self, update: T) {
+        self.update.get_or_insert(update);
+    }
+}
+
 #[derive(Default)]
-pub struct PendingUpdate(Mutex<Option<Update>>);
+pub struct PendingUpdate(Mutex<Pending<Update>>);
 
 #[derive(Serialize)]
 pub struct UpdateInfo {
@@ -111,15 +149,20 @@ pub async fn update_check(
 ) -> Result<Option<UpdateInfo>, AppError> {
     let found = find(&app).await?;
     let info = found.as_ref().map(UpdateInfo::from);
-    *pending.0.lock().unwrap() = found;
+    pending.0.lock().unwrap().answer(found);
     Ok(info)
 }
 
-/// What a check nobody asked for found. A failure or a slow answer is the same as no update.
+/// What a check nobody asked for found. Without a yes in `settings` the check is never started. A failure or a slow
+/// answer is the same as no update.
 async fn quietly<T, E>(
+    settings: UpdateSettings,
     limit: Duration,
     check: impl Future<Output = Result<Option<T>, E>>,
 ) -> Option<T> {
+    if settings.launch != Launch::Check {
+        return None;
+    }
     tokio::time::timeout(limit, check).await.ok()?.ok()?
 }
 
@@ -129,20 +172,14 @@ pub async fn update_check_at_launch(
     app: AppHandle,
     pending: State<'_, PendingUpdate>,
 ) -> Result<Option<UpdateInfo>, AppError> {
-    if update_prefs::current(&app).launch != Launch::Check {
-        return Ok(None);
-    }
-    let Some(found) = quietly(LAUNCH_LIMIT, find(&app)).await else {
+    let asked = pending.0.lock().unwrap().asked;
+    let settings = update_prefs::current(&app);
+    let Some(found) = quietly(settings, LAUNCH_LIMIT, find(&app)).await else {
         return Ok(None);
     };
     let info = UpdateInfo::from(&found);
-    *pending.0.lock().unwrap() = Some(found);
-    Ok(Some(info))
-}
-
-/// Keeps an update that did not install, so trying again needs no new check. A newer one found meanwhile stays.
-fn put_back<T>(slot: &Mutex<Option<T>>, update: T) {
-    slot.lock().unwrap().get_or_insert(update);
+    let offered = pending.0.lock().unwrap().offer(found, asked);
+    Ok(offered.then_some(info))
 }
 
 /// Downloads, verifies and installs the update found by `update_check`, then starts the new
@@ -159,10 +196,11 @@ pub async fn update_install(
         .0
         .lock()
         .unwrap()
+        .update
         .take()
         .ok_or("No update has been found. Check for updates first.")?;
     if install(&update).await.is_err() {
-        put_back(&pending.0, update);
+        pending.0.lock().unwrap().put_back(update);
         telemetry.update_failed(crate::util::now_secs());
         return Err(AppError::from(
             "The update could not be installed. Try again, or download the newest installer.",
@@ -357,40 +395,75 @@ mod check_error_tests {
 #[cfg(test)]
 mod launch_tests {
     use super::*;
+    use crate::update_prefs::{Blocked, decide};
+    use std::cell::Cell;
+
+    const LIMIT: Duration = Duration::from_secs(5);
 
     #[tokio::test]
-    async fn only_an_update_comes_out_of_a_quiet_check() {
-        let limit = Duration::from_secs(5);
-        assert_eq!(
-            quietly(limit, async { Ok::<_, ()>(Some(1)) }).await,
-            Some(1)
-        );
-        assert_eq!(
-            quietly(limit, async { Ok::<Option<i32>, ()>(None) }).await,
-            None
-        );
-        assert_eq!(
-            quietly(limit, async { Err::<Option<i32>, _>("down") }).await,
-            None
-        );
+    async fn the_check_is_never_started_without_a_yes() {
+        for (answer, blocked, starts) in [
+            (Some(true), None, true),
+            (None, None, false),
+            (Some(false), None, false),
+            (Some(true), Some(Blocked::Offline), false),
+            (Some(true), Some(Blocked::Unreadable), false),
+            (Some(true), Some(Blocked::Nix), false),
+        ] {
+            let started = Cell::new(false);
+            let found = quietly(decide(answer, blocked), LIMIT, async {
+                started.set(true);
+                Ok::<_, ()>(Some(1))
+            })
+            .await;
+            assert_eq!(started.get(), starts, "{answer:?} {blocked:?}");
+            assert_eq!(found, starts.then_some(1));
+        }
     }
 
     #[tokio::test]
-    async fn a_server_that_never_answers_is_given_up_on() {
+    async fn no_update_a_failure_and_no_answer_are_all_silent() {
+        let yes = decide(Some(true), None);
+        assert_eq!(
+            quietly(yes, LIMIT, async { Ok::<Option<i32>, ()>(None) }).await,
+            None
+        );
+        assert_eq!(
+            quietly(yes, LIMIT, async { Err::<Option<i32>, _>("down") }).await,
+            None
+        );
         let never = std::future::pending::<Result<Option<i32>, ()>>();
-        assert_eq!(quietly(Duration::from_millis(20), never).await, None);
+        assert_eq!(quietly(yes, Duration::from_millis(20), never).await, None);
     }
 
     #[test]
     fn a_failed_install_can_be_tried_again_without_a_new_check() {
-        let slot = Mutex::new(Some("0.2.0"));
-        let update = slot.lock().unwrap().take().unwrap();
-        put_back(&slot, update);
-        assert_eq!(*slot.lock().unwrap(), Some("0.2.0"));
-        // A newer update found during the download is not replaced by the failed one.
-        let failed = slot.lock().unwrap().replace("0.3.0").unwrap();
-        put_back(&slot, failed);
-        assert_eq!(*slot.lock().unwrap(), Some("0.3.0"));
+        let mut p = Pending::default();
+        p.answer(Some("0.2.0"));
+        let update = p.update.take().unwrap();
+        p.put_back(update);
+        assert_eq!(p.update, Some("0.2.0"));
+        // One found during the download is not replaced by the failed one.
+        let failed = p.update.take().unwrap();
+        p.answer(Some("0.3.0"));
+        p.put_back(failed);
+        assert_eq!(p.update, Some("0.3.0"));
+    }
+
+    #[test]
+    fn a_launch_check_never_replaces_what_the_button_answered() {
+        let mut p = Pending::default();
+        let asked = p.asked;
+        assert!(p.offer("0.2.0", asked));
+        assert_eq!(p.update, Some("0.2.0"));
+
+        for button in [Some("0.3.0"), None] {
+            let mut p = Pending::default();
+            let asked = p.asked;
+            p.answer(button);
+            assert!(!p.offer("0.2.0", asked));
+            assert_eq!(p.update, button);
+        }
     }
 }
 

@@ -5,7 +5,7 @@ import InstallUpdate from '../src/lib/InstallUpdate.svelte';
 import { chat } from '../src/lib/chat/chat.svelte';
 import type { UpdateInfo, UpdateSettings } from '../src/lib/cli';
 import { launchCheckLock } from '../src/lib/settings/launch-check';
-import { restartWarning, Updates, updates, type UpdateCalls } from '../src/lib/updates.svelte';
+import { needsConfirm, restartWarning, Updates, updates, type UpdateCalls } from '../src/lib/updates.svelte';
 
 const V2: UpdateInfo = { current: '0.1.0', version: '0.2.0', notes: 'Faster exports.', date: null };
 const V3: UpdateInfo = { ...V2, version: '0.3.0' };
@@ -64,15 +64,17 @@ describe('when the app opens', () => {
     }
   });
 
-  it('keeps what the button found when a slower launch check comes in after it', async () => {
-    let answer!: (v: UpdateInfo) => void;
-    const { u } = make('check', { checkAtLaunch: () => new Promise((r) => (answer = r)), check: async () => V3 });
-    const started = u.start();
-    await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
-    await u.check();
-    answer(V2);
-    await started;
-    expect(u.update).toEqual(V3);
+  it('keeps what the button said, an update or none, when a slower launch check comes in after it', async () => {
+    for (const button of [V3, null]) {
+      let answer!: (v: UpdateInfo) => void;
+      const { u } = make('check', { checkAtLaunch: () => new Promise((r) => (answer = r)), check: async () => button });
+      const started = u.start();
+      await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+      await u.check();
+      answer(V2);
+      await started;
+      expect(u.update).toEqual(button);
+    }
   });
 });
 
@@ -102,6 +104,15 @@ describe('the answer', () => {
     expect(u.asking).toBe(true);
     expect(u.settingError).toBe('Your choice could not be saved.');
     expect(calls.checkAtLaunch).not.toHaveBeenCalled();
+  });
+
+  it('stops asking when offline mode was turned on outside the app', async () => {
+    let now = says('ask');
+    const { u } = make('ask', { settings: async () => now, set: async () => Promise.reject(new Error('refused')) });
+    await u.start();
+    now = { on: false, launch: 'quiet', blocked: 'offline' };
+    await u.answer(true);
+    expect(u.asking).toBe(false);
   });
 });
 
@@ -144,6 +155,14 @@ describe('the button in Settings', () => {
     await u.check();
     expect(u.note).toBe('Could not reach the server.');
     expect(u.checking).toBe(false);
+  });
+
+  it('keeps an update already found when a later check fails', async () => {
+    const { u } = make('check', { check: async () => Promise.reject(new Error('down')) });
+    await u.start();
+    await u.check();
+    expect(u.update).toEqual(V2);
+    expect(u.note).toBe('down');
   });
 });
 
@@ -212,6 +231,17 @@ describe('what is shown', () => {
     expect(body).toContain('data-testid="update-install"');
     expect(body).toContain('data-testid="update-later"');
     expect(banner({ showUpdate: false })).not.toContain('data-testid');
+  });
+
+  it('asks before an install that closes a chat, and installs at once without one', () => {
+    expect(needsConfirm([])).toBe(false);
+    expect(needsConfirm([{ role: 'user' }])).toBe(true);
+  });
+
+  it('takes no new message while an update installs', () => {
+    expect(chat.blocker).not.toContain('update is installing');
+    updates.installing = true;
+    expect(chat.blocker).toContain('update is installing');
   });
 
   it('holds the install while a reply is running', () => {
