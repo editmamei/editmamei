@@ -37,6 +37,29 @@ function expectGatingStep(step: string, key: string, expectedIf: string | null) 
   expect(ifs.map((l) => l.trim())).toEqual(expectedIf === null ? [] : [`if: ${expectedIf}`]);
 }
 
+/** The whole `go skip check` step, exactly: any edit that could stop it gating changes this text. */
+function goSkipCheckStep(key: string, stepIf: string | null): string {
+  return [
+    '      - name: go skip check',
+    ...(stepIf === null ? [] : [`        if: ${stepIf}`]),
+    '        shell: bash',
+    '        working-directory: go-core',
+    '        run: |',
+    '          go test -json ./... > ../go-test-report.json',
+    `          node ../scripts/check-skips.mjs ../go-test-report.json ${key} --go`,
+    '',
+  ].join('\n');
+}
+
+/** The step in `text`, up to the next step, comment or blank line. */
+function goStepIn(text: string): string {
+  const at = text.indexOf('      - name: go skip check\n');
+  expect(at, 'a go skip check step').toBeGreaterThan(-1);
+  const rest = text.slice(at);
+  const end = rest.slice(1).search(/\n(?:\n| {6}[-#])/);
+  return end === -1 ? rest : rest.slice(0, end + 2);
+}
+
 const CI_IF = "${{ !cancelled() && env.DOCS_ONLY != 'true' && steps.test.outcome != 'skipped' }}";
 // The Apple Silicon job never runs on a pull request, so it has no docs-only path.
 const CI_IF_NO_DOCS_PATH = "${{ !cancelled() && steps.test.outcome != 'skipped' }}";
@@ -59,6 +82,11 @@ describe('ci.yml runs the skip check in every test job', () => {
       expect(job.indexOf('- name: skip check')).toBeGreaterThan(job.indexOf(REPORT_FLAG));
       expectGatingStep(skipCheckStep(job), key, expectedIf);
     });
+
+    it(`${name} checks the Go skips against the ${key} baseline`, () => {
+      const docsPath = expectedIf === CI_IF ? "env.DOCS_ONLY != 'true'" : null;
+      expect(goStepIn(jobByName(ci, name))).toBe(goSkipCheckStep(key, docsPath));
+    });
   }
 });
 
@@ -73,5 +101,12 @@ describe('release.yml runs the skip check before anything publishes', () => {
     expect(check).toBeGreaterThan(report);
     expect(publish).toBeGreaterThan(check);
     expectGatingStep(skipCheckStep(release), 'windows', null);
+  });
+
+  it('checks the Go skips before npm publish', () => {
+    expect(goStepIn(release)).toBe(goSkipCheckStep('windows', null));
+    expect(release.indexOf('- name: go skip check')).toBeLessThan(
+      release.indexOf('npm publish --provenance')
+    );
   });
 });

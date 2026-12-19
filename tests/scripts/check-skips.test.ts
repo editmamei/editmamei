@@ -1,7 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { baselineFor, compareSkips, countSkips, escapeData } from '../../scripts/check-skips.mjs';
+import {
+  baselineFor,
+  compareSkips,
+  countGoSkips,
+  countSkips,
+  escapeData,
+} from '../../scripts/check-skips.mjs';
 
 const ROOT = join('/', 'repo');
 
@@ -66,6 +72,49 @@ describe('countSkips', () => {
   });
 });
 
+describe('countGoSkips', () => {
+  const lines = (...events: object[]) => events.map((e) => JSON.stringify(e)).join('\n') + '\n';
+
+  it('counts skipped tests per package, subtests included', () => {
+    const counts = countGoSkips(
+      lines(
+        { Action: 'run', Package: 'core', Test: 'TestA' },
+        { Action: 'output', Package: 'core', Test: 'TestA', Output: '--- SKIP: TestA' },
+        { Action: 'skip', Package: 'core', Test: 'TestA' },
+        { Action: 'skip', Package: 'core', Test: 'TestB/sub' },
+        { Action: 'pass', Package: 'core', Test: 'TestB' },
+        { Action: 'pass', Package: 'core' },
+        { Action: 'pass', Package: 'core/raw', Test: 'TestC' }
+      )
+    );
+    expect(counts).toEqual({ core: 2 });
+  });
+
+  it('leaves out a package with no test files, which also reports a skip', () => {
+    const counts = countGoSkips(
+      lines(
+        { Action: 'skip', Package: 'core/internal/empty' },
+        { Action: 'pass', Package: 'core', Test: 'TestA' }
+      )
+    );
+    expect(counts).toEqual({});
+  });
+
+  it('reads a report with Windows line endings', () => {
+    const report = lines({ Action: 'skip', Package: 'core', Test: 'TestA' });
+    expect(countGoSkips(report.replace(/\n/g, '\r\n'))).toEqual({ core: 1 });
+  });
+
+  it('rejects output that is not go test -json', () => {
+    expect(() => countGoSkips('ok  \tcore\t0.4s\n')).toThrow(/not JSON/);
+  });
+
+  it('rejects a report in which no test ran', () => {
+    expect(() => countGoSkips('')).toThrow(/no tests/);
+    expect(() => countGoSkips(lines({ Action: 'skip', Package: 'core' }))).toThrow(/no tests/);
+  });
+});
+
 describe('compareSkips', () => {
   const baseline = { 'tests/a.test.ts': 2 };
 
@@ -114,21 +163,41 @@ describe('baselineFor', () => {
   it('throws for a job the baseline does not name, rather than treating it as empty', () => {
     expect(() => baselineFor({ jobs: {} }, 'linux')).toThrow(/linux/);
   });
+
+  it('reads the Go counts from their own section, never from the Vitest ones', () => {
+    expect(baselineFor({ jobs: {}, go: { windows: { core: 1 } } }, 'windows', 'go')).toEqual({
+      core: 1,
+    });
+    expect(() => baselineFor({ jobs: { windows: {} } }, 'windows', 'go')).toThrow(/windows/);
+  });
 });
 
 describe('tests/skip-baseline.json', () => {
   const baseline = JSON.parse(
     readFileSync(join(__dirname, '..', 'skip-baseline.json'), 'utf8')
-  ) as { jobs: Record<string, Record<string, unknown>> };
+  ) as {
+    jobs: Record<string, Record<string, unknown>>;
+    go: Record<string, Record<string, unknown>>;
+  };
 
   it('has an entry for each CI test job', () => {
     expect(Object.keys(baseline.jobs).sort()).toEqual(['macos', 'windows']);
+    expect(Object.keys(baseline.go).sort()).toEqual(['macos', 'windows']);
   });
 
   it('holds only positive whole counts keyed by test file', () => {
     for (const counts of Object.values(baseline.jobs)) {
       for (const [file, n] of Object.entries(counts)) {
         expect(file).toMatch(/^tests\/.+\.test\.ts$/);
+        expect(Number.isInteger(n) && (n as number) > 0).toBe(true);
+      }
+    }
+  });
+
+  it('holds only positive whole Go counts keyed by package', () => {
+    for (const counts of Object.values(baseline.go)) {
+      for (const [pkg, n] of Object.entries(counts)) {
+        expect(pkg).toMatch(/^editmamei-core(\/|$)/);
         expect(Number.isInteger(n) && (n as number) > 0).toBe(true);
       }
     }

@@ -189,6 +189,12 @@ jobs:
         run: |
           go build ./...
           go test ./...
+      - name: go skip check
+        shell: bash
+        working-directory: go-core
+        run: |
+          go test -json ./... > ../go-test-report.json
+          node ../scripts/check-skips.mjs ../go-test-report.json windows --go
       # The same skip check as CI's Windows job: nothing ships with a test that stopped running
       # unless tests/skip-baseline.json records it.
       - name: skip check

@@ -1,5 +1,5 @@
 {
-  "about": "Skipped tests per file for each CI job. scripts/check-skips.mjs fails the job on any difference, so a skip is added or removed only by changing this file in the same pull request.",
+  "about": "Skipped tests for each CI job: per file for Vitest (jobs), per package for Go (go). scripts/check-skips.mjs fails the job on any difference, so a skip is added or removed only by changing this file in the same pull request.",
   "jobs": {
     "windows": {
       "tests/api/snippet-client.test.ts": 3,
@@ -22,5 +22,9 @@
       "tests/platform/windows-runner.test.ts": 1,
       "tests/unit/session-log.test.ts": 2
     }
+  },
+  "go": {
+    "windows": {},
+    "macos": {}
   }
 }

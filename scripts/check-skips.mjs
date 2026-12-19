@@ -1,20 +1,21 @@
 /*
- * Compares the tests a Vitest run skipped with the checked-in baseline,
+ * Compares the tests a Vitest or Go run skipped with the checked-in baseline,
  * tests/skip-baseline.json, and fails on any difference.
  *
  * A skipped test exits 0, so a suite can lose coverage while CI stays green:
  * a missing build output, a changed runner image or an environment check that
- * stopped matching all look like a pass. Counting skips per file and requiring
- * the counts to match a reviewed list turns each of those into a red job. A
- * deliberate skip is still possible; it just has to be written down, by
- * changing the baseline in the same pull request.
+ * stopped matching all look like a pass. Counting skips per file (per package
+ * for Go) and requiring the counts to match a reviewed list turns each of those
+ * into a red job. A deliberate skip is still possible; it just has to be
+ * written down, by changing the baseline in the same pull request.
  *
  * Any mismatch fails, including a count that went DOWN. A fixed skip that left
  * its old allowance behind would let a new skip in the same file pass
  * unnoticed later.
  *
  * Usage: node scripts/check-skips.mjs <vitest-json-report> <job>
- * where <job> is a key under `jobs` in the baseline (windows, macos).
+ *        node scripts/check-skips.mjs <go-test-json-report> <job> --go
+ * where <job> is a key under `jobs` (or `go`) in the baseline (windows, macos).
  *
  * Plain Node, no dependencies. The pure functions are exported for
  * tests/scripts/check-skips.test.ts.
@@ -57,6 +58,31 @@ export function countSkips(report, rootDir) {
 }
 
 /**
+ * Skipped-test counts per Go package, from the output of `go test -json`: one
+ * JSON event per line. A package with no test files also reports "skip", with
+ * no test name; that is not a skipped test. Throws on a line that is not JSON
+ * and on a report that ran no tests.
+ */
+export function countGoSkips(ndjson) {
+  let total = 0;
+  const counts = {};
+  for (const line of ndjson.split('\n')) {
+    if (line.trim() === '') continue;
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      throw new Error('not a `go test -json` report: a line is not JSON');
+    }
+    if (!event.Test || !['pass', 'fail', 'skip'].includes(event.Action)) continue;
+    total++;
+    if (event.Action === 'skip') counts[event.Package] = (counts[event.Package] ?? 0) + 1;
+  }
+  if (total === 0) throw new Error('the report lists no tests, so it cannot show what was skipped');
+  return sortKeys(counts);
+}
+
+/**
  * Every file whose count differs from the baseline, as
  * `{ file, expected, actual }`, sorted by file. A file missing from either
  * side counts as 0 there.
@@ -73,8 +99,8 @@ export function compareSkips(actual, expected) {
 }
 
 /** The baseline's counts for one job. Throws when the job has no entry. */
-export function baselineFor(baseline, job) {
-  const entry = baseline?.jobs?.[job];
+export function baselineFor(baseline, job, section = 'jobs') {
+  const entry = baseline?.[section]?.[job];
   if (!entry || typeof entry !== 'object') {
     throw new Error(`the skip baseline has no entry for job "${job}"`);
   }
@@ -91,9 +117,10 @@ export const escapeData = (s) =>
   String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 
 function main() {
-  const [reportPath, job] = process.argv.slice(2);
-  if (!reportPath || !job) {
-    console.log('usage: node scripts/check-skips.mjs <vitest-json-report> <job>');
+  const [reportPath, job, flag] = process.argv.slice(2);
+  const section = flag === '--go' ? 'go' : 'jobs';
+  if (!reportPath || !job || (flag !== undefined && flag !== '--go')) {
+    console.log('usage: node scripts/check-skips.mjs <json-report> <job> [--go]');
     process.exitCode = 2;
     return;
   }
@@ -101,8 +128,9 @@ function main() {
   let actual;
   let expected;
   try {
-    actual = countSkips(JSON.parse(readFileSync(reportPath, 'utf8')), REPO_ROOT);
-    expected = baselineFor(JSON.parse(readFileSync(BASELINE_PATH, 'utf8')), job);
+    const report = readFileSync(reportPath, 'utf8');
+    actual = section === 'go' ? countGoSkips(report) : countSkips(JSON.parse(report), REPO_ROOT);
+    expected = baselineFor(JSON.parse(readFileSync(BASELINE_PATH, 'utf8')), job, section);
   } catch (err) {
     console.log(`::error title=Skip check::${escapeData(err.message)}`);
     process.exitCode = 1;
@@ -113,7 +141,7 @@ function main() {
   const total = Object.values(actual).reduce((sum, n) => sum + n, 0);
   if (diffs.length === 0) {
     console.log(
-      `Skipped tests match the baseline for "${job}": ${total} in ${Object.keys(actual).length} files.`
+      `Skipped ${section === 'go' ? 'Go tests' : 'tests'} match the baseline for "${job}": ${total} in ${Object.keys(actual).length} ${section === 'go' ? 'packages' : 'files'}.`
     );
     return;
   }
@@ -124,8 +152,8 @@ function main() {
     );
   }
   console.log('');
-  console.log('Skips are counted per file so that a test cannot stop running unnoticed.');
-  console.log('If the change is deliberate, record it: set jobs.' + job + ' in');
+  console.log('Skips are counted so that a test cannot stop running unnoticed.');
+  console.log(`If the change is deliberate, record it: set ${section}.${job} in`);
   console.log('tests/skip-baseline.json to the counts below, in the same pull request.');
   console.log('If it is not, find out why the test skipped on this runner.');
   console.log('');
