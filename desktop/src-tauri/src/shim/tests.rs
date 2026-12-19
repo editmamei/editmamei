@@ -4,8 +4,9 @@
 
 use super::unix::{check_dir, check_file, write_shim_as};
 use super::*;
+use std::io::ErrorKind;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -28,7 +29,23 @@ fn home() -> PathBuf {
     dir
 }
 
-/// An executable `sh` script at `path` that prints `label`, its args (one per line) and `$EDITMAMEI_TEST_ENV`.
+/// Starts `cmd`, waiting for up to 10 seconds while its file is still open for writing. Linux refuses to run such a file
+/// ("Text file busy"), and a test that starts a program while another test writes one holds a copy of that write handle
+/// until its own program is running. A file that has started once has no copy left, so it can't be refused again.
+fn start(cmd: &mut Command) -> Child {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        match cmd.spawn() {
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            started => return started.unwrap(),
+        }
+    }
+}
+
+/// An executable `sh` script at `path` that prints `label`, its args (one per line) and `$EDITMAMEI_TEST_ENV`. It is run
+/// once here, so the shim, which cannot wait for it, never finds it busy.
 fn script(path: &Path, label: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(
@@ -40,6 +57,9 @@ fn script(path: &Path, label: &str) {
     )
     .unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut once = Command::new(path);
+    once.stdin(Stdio::null()).stdout(Stdio::null());
+    assert!(start(&mut once).wait().unwrap().success());
 }
 
 /// Saves `clients` the way the engine does (`{"v":1,"clients":{id:{"entry":...}}}`).
@@ -61,14 +81,14 @@ struct Ran {
 
 /// Runs the shim as an AI app would, failing the test if it has not ended within 10 seconds.
 fn run(shim: &Path, args: &[&str]) -> Ran {
-    let mut child = Command::new(shim)
-        .args(args)
-        .env_remove("EDITMAMEI_TEST_ENV")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = start(
+        Command::new(shim)
+            .args(args)
+            .env_remove("EDITMAMEI_TEST_ENV")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
     let until = Instant::now() + Duration::from_secs(10);
     loop {
         if child.try_wait().unwrap().is_some() {
