@@ -45,19 +45,20 @@ function goSkipCheckStep(key: string, stepIf: string | null): string {
     '        shell: bash',
     '        working-directory: go-core',
     '        run: |',
-    '          go test -json ./... > ../go-test-report.json',
+    '          go test -count=1 -json ./... > ../go-test-report.json',
     `          node ../scripts/check-skips.mjs ../go-test-report.json ${key} --go`,
     '',
   ].join('\n');
 }
 
-/** The step in `text`, up to the next step, comment or blank line. */
+/** The step in `text`, up to the next step or job, without the comments and blank lines that close it. */
 function goStepIn(text: string): string {
   const at = text.indexOf('      - name: go skip check\n');
   expect(at, 'a go skip check step').toBeGreaterThan(-1);
   const rest = text.slice(at);
-  const end = rest.slice(1).search(/\n(?:\n| {6}[-#])/);
-  return end === -1 ? rest : rest.slice(0, end + 2);
+  const end = rest.slice(1).search(/\n(?: {6}- | {2}[a-z])/);
+  const step = end === -1 ? rest : rest.slice(0, end + 2);
+  return step.replace(/(?:[ \t]*(?:#.*)?\n)+$/, '\n').replace(/\n+$/, '\n');
 }
 
 const CI_IF = "${{ !cancelled() && env.DOCS_ONLY != 'true' && steps.test.outcome != 'skipped' }}";

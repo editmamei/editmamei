@@ -161,13 +161,14 @@ jobs:
           go test ./...
 
       # Go's skipped tests against the same baseline file. A step of its own, in bash: the Windows
-      # shell would carry on past a failing `go test` and report only the last command.
+      # shell would carry on past a failing `go test` and report only the last command. -count=1
+      # because a cached pass would hide a test that skips on this runner.
       - name: go skip check
         if: env.DOCS_ONLY != 'true'
         shell: bash
         working-directory: go-core
         run: |
-          go test -json ./... > ../go-test-report.json
+          go test -count=1 -json ./... > ../go-test-report.json
           node ../scripts/check-skips.mjs ../go-test-report.json windows --go
 
       # A skipped test exits 0. This compares the skips with tests/skip-baseline.json and fails
@@ -286,7 +287,7 @@ jobs:
         shell: bash
         working-directory: go-core
         run: |
-          go test -json ./... > ../go-test-report.json
+          go test -count=1 -json ./... > ../go-test-report.json
           node ../scripts/check-skips.mjs ../go-test-report.json macos --go
 
       # Some tests skip by platform, so macOS has its own baseline entry.
@@ -336,7 +337,7 @@ jobs:
         shell: bash
         working-directory: go-core
         run: |
-          go test -json ./... > ../go-test-report.json
+          go test -count=1 -json ./... > ../go-test-report.json
           node ../scripts/check-skips.mjs ../go-test-report.json macos --go
 
       - name: skip check

@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   baselineFor,
@@ -169,6 +171,55 @@ describe('baselineFor', () => {
       core: 1,
     });
     expect(() => baselineFor({ jobs: { windows: {} } }, 'windows', 'go')).toThrow(/windows/);
+  });
+});
+
+// CI reads only the exit code, so these run the script the way the workflow does, against the
+// checked-in baseline.
+describe('the script with --go', () => {
+  function run(report: string | null, ...args: string[]) {
+    const dir = mkdtempSync(join(tmpdir(), 'check-skips-'));
+    try {
+      const file = join(dir, 'report.json');
+      if (report !== null) writeFileSync(file, report);
+      const script = join(__dirname, '..', '..', 'scripts', 'check-skips.mjs');
+      const res = spawnSync(process.execPath, [script, file, ...args], { encoding: 'utf8' });
+      return { code: res.status, out: res.stdout };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  const pass = '{"Action":"pass","Package":"editmamei-core","Test":"TestA"}\n';
+  const skip = '{"Action":"skip","Package":"editmamei-core/not-listed","Test":"TestB"}\n';
+
+  it('exits 1 and names the package when a Go test skips outside the baseline', () => {
+    const { code, out } = run(pass + skip, 'windows', '--go');
+    expect(out).toContain('editmamei-core/not-listed: 1 skipped, baseline 0');
+    expect(out).toContain('set go.windows in');
+    expect(code).toBe(1);
+  });
+
+  it('exits 1 on a report with no tests and on a missing report', () => {
+    expect(run('', 'windows', '--go').code).toBe(1);
+    expect(run(null, 'windows', '--go').code).toBe(1);
+  });
+
+  it('exits 2 on an unknown flag rather than checking the wrong counts', () => {
+    expect(run(pass, 'windows', '--golang').code).toBe(2);
+  });
+
+  it('exits 0 when the skips are the ones the baseline records', () => {
+    const { go } = JSON.parse(
+      readFileSync(join(__dirname, '..', 'skip-baseline.json'), 'utf8')
+    ) as { go: Record<string, Record<string, number>> };
+    const recorded = Object.entries(go.windows).flatMap(([Package, n]) =>
+      Array.from({ length: n }, (_, i) =>
+        JSON.stringify({ Action: 'skip', Package, Test: `Test${i}` })
+      )
+    );
+    const { code, out } = run(pass + recorded.map((l) => l + '\n').join(''), 'windows', '--go');
+    expect(out).toContain('Skipped Go tests match the baseline for "windows"');
+    expect(code).toBe(0);
   });
 });
 

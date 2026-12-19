@@ -44,6 +44,6 @@ AGENTS.md
 .DS_Store
 Thumbs.db
 
-# Written by the CI test step for scripts/check-skips.mjs
+# Written in CI for scripts/check-skips.mjs
 vitest-report.json
 go-test-report.json

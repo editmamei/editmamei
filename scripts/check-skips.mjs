@@ -102,7 +102,7 @@ export function compareSkips(actual, expected) {
 export function baselineFor(baseline, job, section = 'jobs') {
   const entry = baseline?.[section]?.[job];
   if (!entry || typeof entry !== 'object') {
-    throw new Error(`the skip baseline has no entry for job "${job}"`);
+    throw new Error(`the skip baseline has no "${section}" entry for job "${job}"`);
   }
   return entry;
 }
