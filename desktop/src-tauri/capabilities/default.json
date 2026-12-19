@@ -78,7 +78,10 @@
     "allow-chat-save",
     "allow-chat-delete",
     "allow-chats-delete-all",
+    "allow-update-settings",
+    "allow-update-settings-set",
     "allow-update-check",
+    "allow-update-check-at-launch",
     "allow-update-install"
   ]
 }

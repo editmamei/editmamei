@@ -26,7 +26,8 @@ desktop/
                            startup_args, claude_desktop_running, set_extension_enabled
   src-tauri/build.rs       Lists the app's commands (app manifest); capabilities/ grant them per window
     src/ai.rs              Model providers: Ollama (loopback by default) and Anthropic (key in the OS keychain)
-    src/updater.rs         update_check / update_install over tauri-plugin-updater
+    src/updater.rs         update_check / update_check_at_launch / update_install over tauri-plugin-updater
+    src/update_prefs.rs    Whether the app checks for updates at launch, and the question to earlier installs
     src/fonts.rs           Puts the bundled compose fonts in ~/.editmamei/fonts before the engine starts
     src/locate.rs          Engine-folder lookup (used by the launcher; unit tested)
     src/bin/editmamei-engine.rs   Tiny console launcher (no Tauri code)
@@ -84,7 +85,7 @@ The app never reads AI-app configs itself. The webview cannot pass arguments: ea
 letters, digits, `-` and `_`.
 
 Security shape: `capabilities/default.json` (main window) lists `allow-<command>` permissions from the app manifest in `build.rs`; no plugin permissions are
-granted (the updater is reached through `update_check` / `update_install`). The CSP in `tauri.conf.json` allows
+granted (the updater is reached through `update_check`, `update_check_at_launch` and `update_install`). The CSP in `tauri.conf.json` allows
 `connect-src ipc:` only. `script-src` and `style-src` keep `'unsafe-inline'` (and Tauri's nonce injection is off for those two)
 because a panel's `srcdoc` iframe inherits the parent policy and the panel page carries inline script; the panel's own meta CSP
 and `sandbox="allow-scripts"` (opaque origin, no network) are what contain it.
@@ -110,7 +111,13 @@ only from `install`; `tests/desktop/design-rule.test.ts` fails if the server pat
 
 ## Updates
 
-Settings > About calls `update_check` / `update_install`. `EDITMAMEI_DESKTOP_UPDATE_URL` replaces the configured
+Settings > About calls `update_check` / `update_install`. When the window opens it calls `update_settings`, and
+`update_check_at_launch` when that says `check`; the command reads the setting again itself, gives up after 10 seconds and
+reports a failure as no update. The answer is in `update-check.json` in the app's config folder, not in the engine's
+`settings.json`, because an older engine drops keys it does not know when it saves that file. With no answer, a first
+launch writes yes, and an install that ran before is asked at each launch (`update_prefs.rs` says how it tells them apart).
+
+`EDITMAMEI_DESKTOP_UPDATE_URL` replaces the configured
 endpoint at runtime (https, or http to a loopback address only). `dangerousInsecureTransportProtocol` is not in
 `tauri.conf.json`: `release-local.mjs` turns it on only for a build whose `--base-url` is plain http (through a throwaway
 `--config` file), so loopback feeds work in local tests; the updater still verifies every artifact's signature.

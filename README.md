@@ -203,6 +203,7 @@ The Engine runs on your computer and edits in your desktop editor. No image cont
 | Names of editing features and tool options used, from fixed lists (tool schemas and a [published list](docs/feature-names.md)), with no install ID | Editmamei | `telemetry.features` (on for new installs; off for an earlier install until it answers) |
 | Sanitized error details | Editmamei, only if you opt in | `telemetry.diagnostics` (off) |
 | Update check, with no identifiers | The npm registry | `update_check` (on) |
+| The Desktop app's check for a new version of itself, with no install ID | Editmamei | In the app: Settings, then General (on for new installs; off for an earlier install until it answers) |
 
 Change these with `editmamei config set <setting> false` (or `true`). The Claude Desktop extension has its own switches for telemetry, feature names, diagnostics, and the update check. Pro also sends your license key and a per-device activation ID to a third-party licensing service, and to Editmamei's delivery service to check for module updates, plus a hashed device ID at activation. These have no setting. Photoshop's own Select Subject and Select Sky can use Adobe's cloud, depending on Photoshop's Image Processing preference.
 

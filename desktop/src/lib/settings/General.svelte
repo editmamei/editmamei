@@ -14,6 +14,8 @@
   import { chat } from '../chat/chat.svelte';
   import { chatsDeleteAll, chatsList, historyPrefs, setKeepHistory } from '../chat/history.svelte';
   import { afterOfflineNote, rememberBeforeOffline, takeBeforeOffline, type OfflineKey } from './offline';
+  import { updates } from '../updates.svelte';
+  import { launchCheckLock } from './launch-check';
   import { aiSettings, hasHiddenCharacters, isExportDir, saveAiSettings } from '../chat/settings.svelte';
   import { grantableFolder } from '../chat/tools';
   import { checkFolder, chatExportDir, userHome } from '../chat/workdir';
@@ -86,6 +88,8 @@
       fail(e, 'The settings could not be read. Try again.');
     }
     await checkUnreadable();
+    // Offline mode and an unreadable file stop the check for app updates too.
+    await updates.refresh();
   }
 
   async function resetSettingsFile() {
@@ -364,6 +368,40 @@
         </button>
       </div>
     {/each}
+    {#if updates.settings}
+      {@const lock = launchCheckLock(updates.settings.blocked)}
+      <div class="flex items-center justify-between gap-4 border-b border-prompt-border px-5 py-4" data-testid="launch-check">
+        <div>
+          <div class="text-sm font-semibold">Check for app updates at launch</div>
+          <div class="text-xs text-brand-light">
+            When this app opens, it asks downloads.editmamei.com whether a newer version of Editmamei Desktop is out, with no
+            install ID. It asks you before it installs anything. Check for updates, in Updates and about, works either way.
+          </div>
+          {#if lock}<div class="mt-1 text-xs font-medium text-brand" data-testid="launch-check-locked">{lock}</div>{/if}
+          {#if updates.settingError}
+            <div class="mt-1 text-xs text-terracotta-ink" role="alert">{updates.settingError}</div>
+          {/if}
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-label="Check for app updates at launch"
+          aria-checked={updates.settings.on && !lock}
+          data-testid="launch-check-switch"
+          disabled={saving !== '' || updates.saving || lock !== ''}
+          onclick={() => void updates.choose(!updates.settings?.on)}
+          class="relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60 {updates.settings.on && !lock
+            ? 'bg-brand'
+            : 'bg-prompt-border'}"
+        >
+          <span
+            class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white transition-transform {updates.settings.on && !lock
+              ? 'translate-x-5'
+              : ''}"
+          ></span>
+        </button>
+      </div>
+    {/if}
     <div class="flex items-center justify-between gap-4 px-5 py-4">
       <div>
         <div class="text-sm font-semibold">Editor</div>

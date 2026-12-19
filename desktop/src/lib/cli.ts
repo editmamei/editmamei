@@ -141,5 +141,17 @@ export interface UpdateInfo {
   notes: string | null;
   date: string | null;
 }
+/** Whether the app looks for a new version when it opens, and what it does about it now. */
+export interface UpdateSettings {
+  on: boolean;
+  /** 'ask': an install from before the check existed has not answered yet. */
+  launch: 'check' | 'ask' | 'quiet';
+  /** Why there is no check whatever `on` says. */
+  blocked: 'offline' | 'unreadable' | 'nix' | null;
+}
+export const updateSettings = () => invoke<UpdateSettings>('update_settings');
+export const updateSettingsSet = (on: boolean) => invoke<UpdateSettings>('update_settings_set', { on });
 export const updateCheck = () => invoke<UpdateInfo | null>('update_check');
+/** The check when the app opens: null when there is no update, the setting is off, or the check failed. */
+export const updateCheckAtLaunch = () => invoke<UpdateInfo | null>('update_check_at_launch');
 export const updateInstall = () => invoke<void>('update_install');

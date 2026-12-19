@@ -6,11 +6,14 @@
 //! against the pinned public key before it is installed, whatever the transport.
 
 use serde::Serialize;
+use std::future::Future;
 use std::sync::Mutex;
+use std::time::Duration;
 #[cfg(debug_assertions)]
 use tauri::Url;
 
 use crate::error::AppError;
+use crate::update_prefs::{self, Launch};
 use tauri::{AppHandle, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -24,6 +27,20 @@ pub struct UpdateInfo {
     pub notes: Option<String>,
     pub date: Option<String>,
 }
+
+impl From<&Update> for UpdateInfo {
+    fn from(u: &Update) -> Self {
+        Self {
+            current: u.current_version.clone(),
+            version: u.version.clone(),
+            notes: u.body.clone(),
+            date: u.date.map(|d| d.to_string()),
+        }
+    }
+}
+
+/// How long the check at launch may take. Not set on the updater itself, whose timeout covers the download too.
+const LAUNCH_LIMIT: Duration = Duration::from_secs(10);
 
 #[cfg(debug_assertions)]
 fn is_loopback(url: &Url) -> bool {
@@ -65,11 +82,7 @@ fn check_error(e: &tauri_plugin_updater::Error) -> &'static str {
     }
 }
 
-#[tauri::command]
-pub async fn update_check(
-    app: AppHandle,
-    pending: State<'_, PendingUpdate>,
-) -> Result<Option<UpdateInfo>, AppError> {
+async fn find(app: &AppHandle) -> Result<Option<Update>, AppError> {
     if std::env::current_exe().is_ok_and(|e| crate::nix::installed_with_nix(&e)) {
         return Err(AppError::from(NIX_UPDATE));
     }
@@ -84,18 +97,52 @@ pub async fn update_check(
     let updater = builder.build().map_err(|_| {
         AppError::from("The updater could not start. Restart the app, then try again.")
     })?;
-    let found = updater
+    updater
         .check()
         .await
-        .map_err(|e| AppError::from(check_error(&e)))?;
-    let info = found.as_ref().map(|u| UpdateInfo {
-        current: u.current_version.clone(),
-        version: u.version.clone(),
-        notes: u.body.clone(),
-        date: u.date.map(|d| d.to_string()),
-    });
+        .map_err(|e| AppError::from(check_error(&e)))
+}
+
+/// The button in Settings. It works whatever the launch setting says, because the person asked.
+#[tauri::command]
+pub async fn update_check(
+    app: AppHandle,
+    pending: State<'_, PendingUpdate>,
+) -> Result<Option<UpdateInfo>, AppError> {
+    let found = find(&app).await?;
+    let info = found.as_ref().map(UpdateInfo::from);
     *pending.0.lock().unwrap() = found;
     Ok(info)
+}
+
+/// What a check nobody asked for found. A failure or a slow answer is the same as no update.
+async fn quietly<T, E>(
+    limit: Duration,
+    check: impl Future<Output = Result<Option<T>, E>>,
+) -> Option<T> {
+    tokio::time::timeout(limit, check).await.ok()?.ok()?
+}
+
+/// The check when the app opens. The setting is read here, so nothing is asked of the server unless it says so.
+#[tauri::command]
+pub async fn update_check_at_launch(
+    app: AppHandle,
+    pending: State<'_, PendingUpdate>,
+) -> Result<Option<UpdateInfo>, AppError> {
+    if update_prefs::current(&app).launch != Launch::Check {
+        return Ok(None);
+    }
+    let Some(found) = quietly(LAUNCH_LIMIT, find(&app)).await else {
+        return Ok(None);
+    };
+    let info = UpdateInfo::from(&found);
+    *pending.0.lock().unwrap() = Some(found);
+    Ok(Some(info))
+}
+
+/// Keeps an update that did not install, so trying again needs no new check. A newer one found meanwhile stays.
+fn put_back<T>(slot: &Mutex<Option<T>>, update: T) {
+    slot.lock().unwrap().get_or_insert(update);
 }
 
 /// Downloads, verifies and installs the update found by `update_check`, then starts the new
@@ -114,12 +161,13 @@ pub async fn update_install(
         .unwrap()
         .take()
         .ok_or("No update has been found. Check for updates first.")?;
-    install(&update).await.map_err(|_| {
+    if install(&update).await.is_err() {
+        put_back(&pending.0, update);
         telemetry.update_failed(crate::util::now_secs());
-        AppError::from(
+        return Err(AppError::from(
             "The update could not be installed. Try again, or download the newest installer.",
-        )
-    })?;
+        ));
+    }
     app.request_restart();
     Ok(())
 }
@@ -303,6 +351,46 @@ mod check_error_tests {
             check_error(&Error::TargetNotFound("linux-x86_64".into())).contains("this computer")
         );
         assert!(check_error(&Error::Network("down".into())).contains("internet connection"));
+    }
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_an_update_comes_out_of_a_quiet_check() {
+        let limit = Duration::from_secs(5);
+        assert_eq!(
+            quietly(limit, async { Ok::<_, ()>(Some(1)) }).await,
+            Some(1)
+        );
+        assert_eq!(
+            quietly(limit, async { Ok::<Option<i32>, ()>(None) }).await,
+            None
+        );
+        assert_eq!(
+            quietly(limit, async { Err::<Option<i32>, _>("down") }).await,
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_answers_is_given_up_on() {
+        let never = std::future::pending::<Result<Option<i32>, ()>>();
+        assert_eq!(quietly(Duration::from_millis(20), never).await, None);
+    }
+
+    #[test]
+    fn a_failed_install_can_be_tried_again_without_a_new_check() {
+        let slot = Mutex::new(Some("0.2.0"));
+        let update = slot.lock().unwrap().take().unwrap();
+        put_back(&slot, update);
+        assert_eq!(*slot.lock().unwrap(), Some("0.2.0"));
+        // A newer update found during the download is not replaced by the failed one.
+        let failed = slot.lock().unwrap().replace("0.3.0").unwrap();
+        put_back(&slot, failed);
+        assert_eq!(*slot.lock().unwrap(), Some("0.3.0"));
     }
 }
 

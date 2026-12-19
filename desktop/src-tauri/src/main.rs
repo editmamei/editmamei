@@ -23,6 +23,7 @@ mod report;
 #[cfg(unix)]
 mod shim;
 mod telemetry;
+mod update_prefs;
 mod updater;
 mod upgrade;
 mod util;
@@ -79,6 +80,8 @@ fn main() {
         .manage(connect::ConnectState::default())
         .manage(telemetry::Telemetry::default())
         .setup(|app| {
+            // First: it tells a new install from an earlier one by files the rest of the app writes.
+            update_prefs::start(app.handle());
             // The saved-key list, so "key saved" is shown without opening the keychain.
             if let Ok(dir) = app.path().app_config_dir() {
                 keystore::init(dir.join("keys-index.json"));
@@ -172,7 +175,10 @@ fn main() {
             chats::chat_save,
             chats::chat_delete,
             chats::chats_delete_all,
+            update_prefs::update_settings,
+            update_prefs::update_settings_set,
             updater::update_check,
+            updater::update_check_at_launch,
             updater::update_install
         ])
         .build(tauri::generate_context!())

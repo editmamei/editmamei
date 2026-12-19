@@ -15,6 +15,8 @@
   import { reportLaunch } from './lib/launch-report';
   import { chat } from './lib/chat/chat.svelte';
   import ReportDialog from './lib/report/ReportDialog.svelte';
+  import UpdateBanner from './lib/UpdateBanner.svelte';
+  import { updates } from './lib/updates.svelte';
 
   onMount(() => {
     // `--setup` on this launch, or forwarded from a second launch by single-instance.
@@ -26,6 +28,9 @@
     });
     return () => void off.then((f) => f());
   });
+
+  // On its own, so neither the window nor the engine waits for it.
+  onMount(() => void updates.start());
 
   // A new tab or Settings section starts at the top.
   let main: HTMLElement | undefined = $state();
@@ -77,6 +82,7 @@
 <div class="flex h-full">
   <Sidebar current={nav.current} onselect={(id) => (nav.current = id)} />
   <main bind:this={main} class="flex-1 overflow-y-auto bg-paper p-8">
+    <UpdateBanner showUpdate={!(nav.current === 'settings' && nav.section === 'about')} />
     {#if engine.moduleReady && moduleLater !== engine.moduleReady}
       <div
         class="mx-auto mb-6 flex max-w-5xl items-center justify-between gap-4 rounded-xl border border-ochre bg-cream p-3 text-sm"
