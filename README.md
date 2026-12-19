@@ -212,7 +212,7 @@ Every field is documented in [privacy.md](docs/privacy.md), including [your righ
 
 Editmamei Engine is a stdio MCP server. In any MCP client, add a server that runs `npx -y editmamei`. `@editmamei/photoshop-mcp` and `@editmamei/gimp-mcp` are launchers that set `EDITMAMEI_EDITOR` and depend on the same release; their source is in [wrappers/](wrappers/). The [MCP reference](docs/mcp-reference.md) covers client config, architecture, the MCP surface, settings and environment variables, and each network request the server makes.
 
-The discovery chain is `status` (liveness, connected editors, open documents and the tool catalog), then `tool_guide` (one tool's fields and an example), then `tools/list` (the full schema-typed inventory). Every tool declares an `outputSchema` and returns typed JSON.
+The discovery chain is `status` (liveness, connected editors, open documents and the tool catalog), then `tool_guide` (one tool's fields and an example), then `tools/list` (the full schema-typed inventory). Tools return structured JSON beside a short text summary.
 
 ### Build from source
 
