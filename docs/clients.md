@@ -43,7 +43,7 @@ Not supported: LM Studio (the model does not receive images that tools return, s
 
 ## Known limits across clients
 
-**Tool count.** Editmamei registers 47 tools in Community and 57 with Pro. The same tools serve Photoshop, GIMP and PhotoCraft. Some clients cap the number of tools:
+**Tool count.** A Community install lists 53 tools: the 48 it includes, and 5 that need Pro and say so when called. With Pro the list has 58. The same tools serve Photoshop, GIMP and PhotoCraft. Some clients cap the number of tools:
 
 - Cursor: commonly reported as 40. This figure is not in Cursor's documentation.
 - Windsurf / Devin Desktop: 100 ([docs](https://docs.devin.ai/desktop/cascade/mcp)).
