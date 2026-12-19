@@ -28,7 +28,7 @@
       <button
         type="button"
         data-testid="update-confirm-yes"
-        disabled={chat.busy}
+        disabled={chat.busy || updates.checking}
         onclick={confirm}
         class="{button} bg-terracotta-ink text-white">{chat.busy ? 'Waiting for the reply' : 'Install and restart'}</button
       >

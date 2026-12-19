@@ -17,7 +17,7 @@ use crate::update_prefs::{self, Launch, UpdateSettings};
 use tauri::{AppHandle, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-/// The update `update_install` installs, which is always the one the window shows.
+/// The update `update_install` installs: the last one found, which is the one the window shows.
 pub struct Pending<T> {
     update: Option<T>,
     /// Counts the button's checks, so a check at launch that ends after one does not replace its answer.

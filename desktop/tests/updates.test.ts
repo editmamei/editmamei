@@ -113,6 +113,7 @@ describe('the answer', () => {
     now = { on: false, launch: 'quiet', blocked: 'offline' };
     await u.answer(true);
     expect(u.asking).toBe(false);
+    expect(u.settingError).toBe('');
   });
 });
 
@@ -187,6 +188,19 @@ describe('installing', () => {
     expect(calls.install).not.toHaveBeenCalled();
     await u.check();
     await Promise.all([u.install(), u.install()]);
+    expect(calls.install).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a running check, so what installs is what is shown', async () => {
+    let answer!: (v: UpdateInfo) => void;
+    const { calls, u } = make('check', { check: () => new Promise((r) => (answer = r)) });
+    await u.start();
+    const checking = u.check();
+    await u.install();
+    expect(calls.install).not.toHaveBeenCalled();
+    answer(V3);
+    await checking;
+    await u.install();
     expect(calls.install).toHaveBeenCalledTimes(1);
   });
 

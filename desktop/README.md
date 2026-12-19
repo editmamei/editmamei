@@ -115,8 +115,8 @@ Settings > About calls `update_check` / `update_install`. When the window opens,
 `update_check_at_launch` when that says `check`; the command reads the setting again itself, gives up after 10 seconds and
 reports a failure as no update. The answer is in `update-check.json` in the app's config folder, not in the engine's
 `settings.json`, because an older engine drops keys it does not know when it saves that file. The first
-launch writes the file: yes for a new install, and no answer yet (`null`) for one that ran before, which is asked at each
-launch (`update_prefs.rs` says how it tells them apart).
+launch writes the file: yes for a new install, and no answer yet (`null`) for one that ran before or could not check then,
+which is asked at each launch (`update_prefs.rs` says how it tells them apart). A Nix copy writes no file.
 
 `EDITMAMEI_DESKTOP_UPDATE_URL` replaces the configured
 endpoint at runtime (https, or http to a loopback address only). `dangerousInsecureTransportProtocol` is not in

@@ -140,9 +140,9 @@ impl Places {
     }
 
     /// Whether the app has run here before: the flag it leaves in the engine's settings, or anything else it leaves.
-    /// The flag alone is not enough, because an engine that does not know it drops it. The fonts are there after any
-    /// start of the engine from the app; the rest covers an install whose fonts could not be written. One of these
-    /// without the app costs a question, never a check nobody agreed to.
+    /// The flag alone is not enough, because an engine that does not know it drops it. The app writes the fonts when it
+    /// starts the engine; an engine on its own can have downloaded some too. One of these without the app costs a
+    /// question, never a check nobody agreed to.
     fn ran_before(&self) -> bool {
         let engine = self.home.join(".editmamei");
         crate::telemetry::launched_flag(&self.home)

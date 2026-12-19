@@ -62,12 +62,15 @@ export class Updates {
 
   /** Reads the setting again, after offline mode changed or the settings file was reset. */
   async refresh(): Promise<void> {
+    const blocked = this.settings?.blocked;
     try {
       this.settings = await this.#calls.settings();
     } catch {
       // Not known: nothing is asked and nothing is checked.
       this.settings = null;
     }
+    // An error from before offline mode changed no longer says anything true.
+    if (this.settings?.blocked !== blocked) this.settingError = '';
   }
 
   async #checkQuietly(): Promise<void> {
@@ -124,7 +127,7 @@ export class Updates {
   }
 
   async install(): Promise<void> {
-    if (this.installing || !this.update) return;
+    if (this.installing || this.checking || !this.update) return;
     this.installing = true;
     this.note = 'Downloading and installing. The app restarts by itself when it is done, so wait before you start an edit.';
     try {
