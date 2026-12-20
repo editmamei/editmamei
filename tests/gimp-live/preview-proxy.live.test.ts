@@ -112,12 +112,12 @@ describe.skipIf(!install)('preview proxy', () => {
     for (const args of [{}, { region }, { filters: false }, { filters: false, region }]) {
       const r = await session.call<Record<string, number>>('preview', {
         image,
-        max_px: 600,
+        max_px: 512,
         out_path: join(workDir, `p${n++}.png`),
         ...args,
       });
       expect([r.document_width, r.document_height], JSON.stringify(args)).toEqual([2400, 600]);
-      expect(r.width, JSON.stringify(args)).toBe(600);
+      expect(r.width, JSON.stringify(args)).toBe(512);
     }
     await session.call('close', { image });
   });
