@@ -69,6 +69,20 @@ fn the_main_window_has_the_connect_and_mindsets_folder_commands_and_nothing_gene
 }
 
 #[test]
+fn the_main_window_has_the_update_commands() {
+    let granted = permissions(&load("default.json"));
+    for p in [
+        "allow-update-settings",
+        "allow-update-settings-set",
+        "allow-update-check",
+        "allow-update-check-at-launch",
+        "allow-update-install",
+    ] {
+        assert!(granted.contains(p), "main window lacks {p}");
+    }
+}
+
+#[test]
 fn the_main_window_has_the_provider_commands() {
     let granted = permissions(&load("default.json"));
     for p in [

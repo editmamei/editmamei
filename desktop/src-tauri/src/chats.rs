@@ -80,7 +80,7 @@ fn ensure_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 /// Writes through a temp file in the same folder, then renames it over the target.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let dir = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     let name = path

@@ -1,6 +1,7 @@
 // The chat's state: the conversation, the provider status and the turn runner. A finished conversation is saved on this computer (history.ts).
 import { errorText } from '../errors';
 import { engine } from '../engine.svelte';
+import { updates } from '../updates.svelte';
 import { sanitizeBlocks } from '../panel-host';
 import {
   anthropicKeyIsSet,
@@ -335,6 +336,8 @@ class ChatStore {
 
   /** Why the chat cannot send yet, or '' when it can. */
   get blocker(): string {
+    // The restart at the end of the install would cut a reply off.
+    if (updates.installing) return 'An app update is installing. The app restarts when it is done.';
     if (!this.choiceValid) {
       if (!this.entries.length) return 'Add an AI provider in Settings → AI providers.';
       return this.choices.length ? 'Choose a model.' : 'Switch on a model in Settings → AI providers.';

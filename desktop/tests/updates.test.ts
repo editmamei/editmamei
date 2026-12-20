@@ -1,0 +1,276 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render } from 'svelte/server';
+import UpdateBanner from '../src/lib/UpdateBanner.svelte';
+import InstallUpdate from '../src/lib/InstallUpdate.svelte';
+import { chat } from '../src/lib/chat/chat.svelte';
+import type { UpdateInfo, UpdateSettings } from '../src/lib/cli';
+import { launchCheckLock } from '../src/lib/settings/launch-check';
+import { needsConfirm, restartWarning, Updates, updates, type UpdateCalls } from '../src/lib/updates.svelte';
+
+const V2: UpdateInfo = { current: '0.1.0', version: '0.2.0', notes: 'Faster exports.', date: null };
+const V3: UpdateInfo = { ...V2, version: '0.3.0' };
+
+const says = (launch: UpdateSettings['launch'], on = launch === 'check'): UpdateSettings => ({ on, launch, blocked: null });
+
+function make(launch: UpdateSettings['launch'], over: Partial<UpdateCalls> = {}) {
+  const calls = {
+    settings: vi.fn(async () => says(launch)),
+    set: vi.fn(async (on: boolean) => says(on ? 'check' : 'quiet')),
+    check: vi.fn(async (): Promise<UpdateInfo | null> => V2),
+    checkAtLaunch: vi.fn(async (): Promise<UpdateInfo | null> => V2),
+    install: vi.fn(async () => {}),
+    ...over
+  };
+  return { calls, u: new Updates(calls) };
+}
+
+describe('when the app opens', () => {
+  it('checks once and offers the update when the setting is on', async () => {
+    const { calls, u } = make('check');
+    await u.start();
+    await u.start();
+    expect(calls.checkAtLaunch).toHaveBeenCalledTimes(1);
+    expect(u.offered).toEqual(V2);
+    expect(u.asking).toBe(false);
+    expect(calls.install).not.toHaveBeenCalled();
+  });
+
+  it('checks nothing and asks nothing when it is off or blocked', async () => {
+    const { calls, u } = make('quiet');
+    await u.start();
+    expect(calls.checkAtLaunch).not.toHaveBeenCalled();
+    expect(u.offered).toBeNull();
+    expect(u.asking).toBe(false);
+  });
+
+  it('only asks an earlier install, and checks nothing before the answer', async () => {
+    const { calls, u } = make('ask');
+    await u.start();
+    expect(u.asking).toBe(true);
+    expect(calls.checkAtLaunch).not.toHaveBeenCalled();
+  });
+
+  it('says nothing when there is no update, the check fails, or the setting cannot be read', async () => {
+    for (const over of [
+      { checkAtLaunch: async () => null },
+      { checkAtLaunch: async () => Promise.reject(new Error('down')) },
+      { settings: async () => Promise.reject(new Error('gone')) }
+    ]) {
+      const { u } = make('check', over);
+      await u.start();
+      expect(u.offered).toBeNull();
+      expect(u.asking).toBe(false);
+      expect(u.note).toBe('');
+    }
+  });
+
+  it('keeps what the button said, an update or none, when a slower launch check comes in after it', async () => {
+    for (const button of [V3, null]) {
+      let answer!: (v: UpdateInfo) => void;
+      const { u } = make('check', { checkAtLaunch: () => new Promise((r) => (answer = r)), check: async () => button });
+      const started = u.start();
+      await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+      await u.check();
+      answer(V2);
+      await started;
+      expect(u.update).toEqual(button);
+    }
+  });
+});
+
+describe('the answer', () => {
+  it('yes saves it and checks right away', async () => {
+    const { calls, u } = make('ask');
+    await u.start();
+    await u.answer(true);
+    expect(calls.set).toHaveBeenCalledWith(true);
+    expect(u.asking).toBe(false);
+    expect(u.offered).toEqual(V2);
+  });
+
+  it('no saves it and checks nothing', async () => {
+    const { calls, u } = make('ask');
+    await u.start();
+    await u.answer(false);
+    expect(calls.set).toHaveBeenCalledWith(false);
+    expect(calls.checkAtLaunch).not.toHaveBeenCalled();
+    expect(u.asking).toBe(false);
+  });
+
+  it('that was not saved says why, stays asked and checks nothing', async () => {
+    const { calls, u } = make('ask', { set: async () => Promise.reject({ code: 'error', message: 'Your choice could not be saved.' }) });
+    await u.start();
+    await u.answer(true);
+    expect(u.asking).toBe(true);
+    expect(u.settingError).toBe('Your choice could not be saved.');
+    expect(calls.checkAtLaunch).not.toHaveBeenCalled();
+  });
+
+  it('stops asking when offline mode was turned on outside the app', async () => {
+    let now = says('ask');
+    const { u } = make('ask', { settings: async () => now, set: async () => Promise.reject(new Error('refused')) });
+    await u.start();
+    now = { on: false, launch: 'quiet', blocked: 'offline' };
+    await u.answer(true);
+    expect(u.asking).toBe(false);
+    expect(u.settingError).toBe('');
+  });
+});
+
+describe('later', () => {
+  it('hides that version until the next launch, changes nothing else, and leaves it in Settings', async () => {
+    const { calls, u } = make('check');
+    await u.start();
+    u.putOff();
+    expect(u.offered).toBeNull();
+    expect(u.update).toEqual(V2);
+    await u.check();
+    expect(u.offered).toBeNull();
+    expect(calls.set).not.toHaveBeenCalled();
+    expect(calls.install).not.toHaveBeenCalled();
+
+    const next = make('check').u;
+    await next.start();
+    expect(next.offered).toEqual(V2);
+  });
+
+  it('does not hide a newer version', async () => {
+    const { u } = make('check', { check: async () => V3 });
+    await u.start();
+    u.putOff();
+    await u.check();
+    expect(u.offered).toEqual(V3);
+  });
+});
+
+describe('the button in Settings', () => {
+  it('works with the launch check off, and says what it found', async () => {
+    const { u } = make('quiet', { check: async () => null });
+    await u.start();
+    await u.check();
+    expect(u.note).toBe('You are on the latest version.');
+  });
+
+  it('says why a check failed', async () => {
+    const { u } = make('quiet', { check: async () => Promise.reject({ code: 'error', message: 'Could not reach the server.' }) });
+    await u.check();
+    expect(u.note).toBe('Could not reach the server.');
+    expect(u.checking).toBe(false);
+  });
+
+  it('keeps an update already found when a later check fails', async () => {
+    const { u } = make('check', { check: async () => Promise.reject(new Error('down')) });
+    await u.start();
+    await u.check();
+    expect(u.update).toEqual(V2);
+    expect(u.note).toBe('down');
+  });
+});
+
+describe('installing', () => {
+  it('can be tried again after it fails, with no new check', async () => {
+    const install = vi.fn().mockRejectedValueOnce({ code: 'error', message: 'Not installed.' }).mockResolvedValueOnce(undefined);
+    const { calls, u } = make('check', { install });
+    await u.start();
+    await u.install();
+    expect(u.note).toBe('Not installed.');
+    expect(u.offered).toEqual(V2);
+    await u.install();
+    expect(install).toHaveBeenCalledTimes(2);
+    expect(calls.check).not.toHaveBeenCalled();
+    expect(u.installing).toBe(true);
+    expect(u.note).toContain('restarts by itself');
+  });
+
+  it('does nothing without an update, or twice at once', async () => {
+    const { calls, u } = make('quiet');
+    await u.install();
+    expect(calls.install).not.toHaveBeenCalled();
+    await u.check();
+    await Promise.all([u.install(), u.install()]);
+    expect(calls.install).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a running check, so what installs is what is shown', async () => {
+    let answer!: (v: UpdateInfo) => void;
+    const { calls, u } = make('check', { check: () => new Promise((r) => (answer = r)) });
+    await u.start();
+    const checking = u.check();
+    await u.install();
+    expect(calls.install).not.toHaveBeenCalled();
+    answer(V3);
+    await checking;
+    await u.install();
+    expect(calls.install).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the person what happens to their chat', () => {
+    expect(restartWarning({ keep: true, savedId: 'a' })).toContain('This chat is saved');
+    for (const c of [{ keep: false, savedId: 'a' }, { keep: true, savedId: null }, { keep: false, savedId: null }]) {
+      expect(restartWarning(c)).toContain('not saved');
+    }
+  });
+});
+
+describe('what is shown', () => {
+  afterEach(() => {
+    updates.settings = null;
+    updates.update = null;
+    updates.later = null;
+    updates.installing = false;
+    chat.busy = false;
+  });
+  const banner = (props = {}) => render(UpdateBanner, { props }).body;
+
+  it('is nothing until there is something to say', () => {
+    expect(banner()).not.toContain('data-testid');
+    updates.settings = says('quiet');
+    expect(banner()).not.toContain('data-testid');
+  });
+
+  it('asks with a yes and a no', () => {
+    updates.settings = says('ask');
+    const body = banner();
+    expect(body).toContain('data-testid="update-question-yes"');
+    expect(body).toContain('data-testid="update-question-no"');
+    expect(body).toContain('no install ID');
+  });
+
+  it('offers the version with its notes as text, install and later', () => {
+    updates.update = { ...V2, notes: '<img src=x onerror=alert(1)> Faster.' };
+    const body = banner();
+    expect(body).toContain('0.2.0');
+    expect(body).toContain('You have 0.1.0');
+    expect(body).not.toMatch(/<img/i);
+    expect(body).toContain('data-testid="update-install"');
+    expect(body).toContain('data-testid="update-later"');
+    expect(banner({ showUpdate: false })).not.toContain('data-testid');
+  });
+
+  it('asks before an install that closes a chat, and installs at once without one', () => {
+    expect(needsConfirm([])).toBe(false);
+    expect(needsConfirm([{ role: 'user' }])).toBe(true);
+  });
+
+  it('takes no new message while an update installs', () => {
+    expect(chat.blocker).not.toContain('update is installing');
+    updates.installing = true;
+    expect(chat.blocker).toContain('update is installing');
+  });
+
+  it('holds the install while a reply is running', () => {
+    updates.update = V2;
+    chat.busy = true;
+    const { body } = render(InstallUpdate, { props: {} });
+    expect(body).toContain('Waiting for the reply');
+    expect(body).toMatch(/data-testid="update-install"[^>]*disabled/);
+    expect(body).not.toContain('data-testid="update-later"');
+  });
+
+  it('words why the switch is locked', () => {
+    expect(launchCheckLock(null)).toBe('');
+    expect(launchCheckLock('offline')).toContain('offline mode');
+    expect(launchCheckLock('unreadable')).toContain("can't be read");
+    expect(launchCheckLock('nix')).toContain('Nix');
+  });
+});

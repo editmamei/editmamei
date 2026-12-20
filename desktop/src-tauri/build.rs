@@ -74,7 +74,10 @@ const APP_COMMANDS: &[&str] = &[
     "chat_save",
     "chat_delete",
     "chats_delete_all",
+    "update_settings",
+    "update_settings_set",
     "update_check",
+    "update_check_at_launch",
     "update_install",
 ];
 
