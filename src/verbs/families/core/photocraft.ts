@@ -5,6 +5,7 @@
  * (`pc:<index>`); layers by name. An adjustment is confined to the selection when this session
  * made one in that document.
  */
+import { previewScale } from '../../../core/preview-scale.js';
 import { localPathProblem, requireLocalPath } from '../../../utils/local-path.js';
 import { photoCraft } from '../../../editors/photocraft/connection.js';
 import { openPhoto } from '../../../editors/photocraft/open-photo.js';
@@ -1309,9 +1310,10 @@ export const photocraftCore: AdapterBindings = {
       const maxSide =
         a.max_px !== undefined ? Math.min(2048, Math.max(256, Number(a.max_px))) : undefined;
       const p = await previewImage(photoCraft(), docIndex(ctx), maxSide);
+      const scale = previewScale({ document: p.document, picture: p });
       return result(
-        `${p.name}, flattened, ${p.width}x${p.height}.`,
-        { view: 'image', width: p.width, height: p.height },
+        `${p.name}, flattened, ${p.width}x${p.height}.${scale ? ` ${scale.positions}` : ''}`,
+        { view: 'image', width: p.width, height: p.height, ...scale },
         { data: p.jpeg, mimeType: 'image/jpeg' }
       );
     }),

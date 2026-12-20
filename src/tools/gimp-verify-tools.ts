@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { basename } from 'node:path';
+import { PREVIEW_SCALE_SCHEMA, previewScale } from '../core/preview-scale.js';
 import { ToolDefinition, ToolResult } from '../core/tool-registry.js';
 import type { GimpBackend } from '../backends/gimp/backend.js';
 import { validateArgs, type JsonSchemaObject } from '../utils/validate.js';
@@ -81,6 +82,8 @@ async function gimpGetPreview(
         height: number;
         proxy: boolean;
         unmirrored_filters?: string[];
+        document_width?: number;
+        document_height?: number;
       }>('preview', {
         image: args.image,
         max_px: args.max_px,
@@ -110,6 +113,23 @@ async function gimpGetPreview(
         result.unmirrored_filters && result.unmirrored_filters.length > 0
           ? ` WARNING: ${result.unmirrored_filters.join(', ')} could not be rendered on this proxy and ${result.unmirrored_filters.length === 1 ? 'is' : 'are'} missing from it — check with gimp_get_preview at a full-resolution region, or gimp_export, before trusting this render.`
           : '';
+      const { document_width: docWidth, document_height: docHeight, ...render } = result;
+      const region = args.region as
+        { x: number; y: number; width: number; height: number } | undefined;
+      const scale = previewScale({
+        document: { width: docWidth ?? 0, height: docHeight ?? 0 },
+        ...(region
+          ? {
+              shown: {
+                left: region.x,
+                top: region.y,
+                right: region.x + region.width,
+                bottom: region.y + region.height,
+              },
+            }
+          : {}),
+        picture: { width: result.width, height: result.height },
+      });
       const content: ToolResult['content'] = [];
       if (allowed) {
         content.push({
@@ -122,6 +142,7 @@ async function gimpGetPreview(
         type: 'text' as const,
         text:
           `Preview ${result.width}x${result.height}${proxyNote}. ` +
+          (scale ? `${scale.positions} ` : '') +
           (allowed
             ? `Also ${fileNote}.`
             : `privacy.send_previews_to_llm is false — image not returned to the model; ${fileNote}.`) +
@@ -131,7 +152,8 @@ async function gimpGetPreview(
         content,
         structuredContent: withWarning(
           {
-            ...result,
+            ...render,
+            ...scale,
             path: published ? latestName : null,
             ...(allowed ? {} : { preview_withheld: true }),
           },
@@ -421,6 +443,7 @@ export function createGimpVerifyTools(
             },
             width: { type: 'number' },
             height: { type: 'number' },
+            ...PREVIEW_SCALE_SCHEMA,
             proxy: { type: 'boolean' },
             path: { type: ['string', 'null'] },
             unmirrored_filters: {

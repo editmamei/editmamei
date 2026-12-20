@@ -2885,6 +2885,7 @@ def op_preview(args):
             _scale_to_max(dup, max_px)
             _export_stripped(dup, out_path)
             return {'path': out_path, 'width': dup.get_width(), 'height': dup.get_height(),
+                    'document_width': img.get_width(), 'document_height': img.get_height(),
                     'proxy': not region, 'filters': False}
         finally:
             dup.delete()
@@ -2894,6 +2895,7 @@ def op_preview(args):
             _scale_to_max(dup, max_px)
             _export_stripped(dup, out_path)
             return {'path': out_path, 'width': dup.get_width(), 'height': dup.get_height(),
+                    'document_width': img.get_width(), 'document_height': img.get_height(),
                     'proxy': False}
         finally:
             dup.delete()
@@ -2901,6 +2903,7 @@ def op_preview(args):
     try:
         _export_stripped(dup, out_path)
         return {'path': out_path, 'width': dup.get_width(), 'height': dup.get_height(),
+                'document_width': img.get_width(), 'document_height': img.get_height(),
                 'proxy': True, 'unmirrored_filters': unmirrored}
     finally:
         dup.delete()
