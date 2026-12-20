@@ -20,7 +20,7 @@ use crate::util::{is_loopback_host, now_secs};
 
 pub const DEFAULT_ENDPOINT: &str =
     "https://editmamei-telemetry-server.editmamei.workers.dev/v1/telemetry";
-const STATE_FILE: &str = "desktop-telemetry.json";
+pub(crate) const STATE_FILE: &str = "desktop-telemetry.json";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Matches the server's batch ceiling.
@@ -416,7 +416,7 @@ fn read_gate(home: &Path) -> Gate {
 /// Whether the engine's settings say Desktop has started here before (`install.desktop_launched`). It lives there,
 /// not in the usage state, so turning usage statistics off (which deletes that state) does not make the next launch
 /// read as the first.
-fn launched_flag(home: &Path) -> bool {
+pub(crate) fn launched_flag(home: &Path) -> bool {
     let Ok(bytes) = std::fs::read(home.join(".editmamei").join("settings.json")) else {
         return false;
     };

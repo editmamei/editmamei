@@ -203,8 +203,9 @@ The Engine runs on your computer and edits in your desktop editor. No image cont
 | Names of editing features and tool options used, from fixed lists (tool schemas and a [published list](docs/feature-names.md)), with no install ID | Editmamei | `telemetry.features` (on for new installs; off for an earlier install until it answers) |
 | Sanitized error details | Editmamei, only if you opt in | `telemetry.diagnostics` (off) |
 | Update check, with no identifiers | The npm registry | `update_check` (on) |
+| The Desktop app's check for a new version of itself, with no install ID | Editmamei | In the app: Settings, then General (on for new installs; off for an earlier install until it answers) |
 
-Change these with `editmamei config set <setting> false` (or `true`). The Claude Desktop extension has its own switches for telemetry, feature names, diagnostics, and the update check. Pro also sends your license key and a per-device activation ID to a third-party licensing service, and to Editmamei's delivery service to check for module updates, plus a hashed device ID at activation. These have no setting. Photoshop's own Select Subject and Select Sky can use Adobe's cloud, depending on Photoshop's Image Processing preference.
+Change the named settings with `editmamei config set <setting> false` (or `true`). The Claude Desktop extension has its own switches for telemetry, feature names, diagnostics, and the update check. Pro also sends your license key and a per-device activation ID to a third-party licensing service, and to Editmamei's delivery service to check for module updates, plus a hashed device ID at activation. These have no setting. Photoshop's own Select Subject and Select Sky can use Adobe's cloud, depending on Photoshop's Image Processing preference.
 
 Every field is documented in [privacy.md](docs/privacy.md), including [your rights, and the legal basis](docs/privacy.md#your-rights-and-the-legal-basis). npm releases are published from this repository with signed provenance, so you can check the package against this source.
 
@@ -212,7 +213,7 @@ Every field is documented in [privacy.md](docs/privacy.md), including [your righ
 
 Editmamei Engine is a stdio MCP server. In any MCP client, add a server that runs `npx -y editmamei`. `@editmamei/photoshop-mcp` and `@editmamei/gimp-mcp` are launchers that set `EDITMAMEI_EDITOR` and depend on the same release; their source is in [wrappers/](wrappers/). The [MCP reference](docs/mcp-reference.md) covers client config, architecture, the MCP surface, settings and environment variables, and each network request the server makes.
 
-The discovery chain is `status` (liveness, connected editors, open documents and the tool catalog), then `tool_guide` (one tool's fields and an example), then `tools/list` (the full schema-typed inventory). Every tool declares an `outputSchema` and returns typed JSON.
+The discovery chain is `status` (liveness, connected editors, open documents and the tool catalog), then `tool_guide` (one tool's fields and an example), then `tools/list` (the full schema-typed inventory). Tools return structured JSON beside a short text summary.
 
 ### Build from source
 
