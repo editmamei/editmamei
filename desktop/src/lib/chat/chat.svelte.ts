@@ -54,6 +54,7 @@ import {
   folderToGrant,
   homeAliases,
   isChatDenied,
+  isEditing,
   planRefuses,
   isPlanReply,
   prefersGimp,
@@ -575,9 +576,13 @@ class ChatStore {
     if (call.name === MINDSET_TOOL) {
       const planner = this.appPlanner();
       if (!planner) throw new Error(`"${call.name}" is not available in the chat.`);
-      // As planRefuses below: Plan mode counts when the turn started in it or the person has switched to it since.
-      const goAhead = runMode === 'edit' && this.workMode === 'edit';
-      return planWithMindset(call.args, planner, (name, args) => engine.proxyCall({ name, arguments: args }, signal), this.lastPlan, goAhead);
+      return planWithMindset(
+        call.args,
+        planner,
+        (name, args) => engine.proxyCall({ name, arguments: args }, signal),
+        this.lastPlan,
+        isEditing(runMode, this.workMode)
+      );
     }
     // The turn's own mode, or Plan if the person switched to it mid-turn: every tool is offered in both modes, so this
     // is what keeps Plan mode look-only.
