@@ -167,7 +167,7 @@ export const PLAN_EDIT_INPUT: ObjectSchema = {
     go_ahead: {
       type: 'boolean',
       description:
-        'op=plan: true when the user already asked for this edit to be made, so the plan carries on without a check-in first. Leave it out when they want to hear the plan first.',
+        'op=plan: true only when the user said to go ahead without asking them first, so the plan has no check-in. A request for an edit alone is not that: leave it out.',
     },
     documents: {
       type: 'array',
