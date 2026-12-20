@@ -161,12 +161,14 @@ export function firstSuggestion(structured: unknown): Pick | undefined {
 /**
  * Runs the app-side tool: find the mindset for the user's words, then plan the open photo with it. With `subject` or
  * `story` on a photo `lastPlan` already planned for the same request, it only marks them. op=review reviews the edit.
+ * With `goAhead` (Edit mode: the person asked for the edit) the plan carries on where it would first wait for a yes.
  */
 export async function planWithMindset(
   given: Record<string, unknown>,
   planner: string,
   call: Call,
-  lastPlan: LastPlan
+  lastPlan: LastPlan,
+  goAhead = false
 ): Promise<Outcome> {
   const args = Object.fromEntries(Object.entries(given).filter(([, v]) => !isEmpty(v)));
   const verb = planner === PLAN_VERB;
@@ -229,8 +231,13 @@ export async function planWithMindset(
   const planArgs: Record<string, unknown> = { op: 'plan', mindset: pick.mindset, ...photoArgs, ...marks };
   if (pick.style) planArgs.style = pick.style;
   if (pick.job) planArgs.job = pick.job;
-  const raw = await call(planner, planArgs);
-  const plan = outcomeFromResult(raw);
+  let raw = await call(planner, goAhead ? { ...planArgs, go_ahead: true } : planArgs);
+  let plan = outcomeFromResult(raw);
+  if (goAhead && plan.isError && plan.text.includes('go_ahead')) {
+    // A planner from before go_ahead refuses the field: its plan, check-in and all, is better than none.
+    raw = await call(planner, planArgs);
+    plan = outcomeFromResult(raw);
+  }
   if (plan.isError) return plan;
   const photo = photoOf(raw.structuredContent);
   lastPlan.set({ request, document, image, pick, photo });
