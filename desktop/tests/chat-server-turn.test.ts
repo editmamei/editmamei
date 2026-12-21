@@ -123,6 +123,52 @@ describe('runServerTurn', () => {
     expect(end).toBe('done');
     expect(saves).toBe(0);
     expect(history[1]).toMatchObject({ text: '', toolCalls: [] });
+
+    // Stuck: the third same reply is dropped before anything is saved for it.
+    const same = { text: '', toolCalls: [call('x', { n: 1 })] };
+    const stuck: ChatMsg[] = [{ role: 'user', text: 'go' }];
+    const states: number[] = [];
+    expect(await runServerTurn(stuck, deps(scripted([same]), { onChange: () => void states.push(stuck.filter((m) => m.role === 'assistant').length) }), signal())).toBe('stuck');
+    expect(Math.max(...states)).toBe(STUCK_REPEATS - 1);
+  });
+
+  it('saves a call that never runs (unknown, declined) only once it is answered', async () => {
+    const provider = scripted([{ text: '', toolCalls: [{ id: 'u', name: 'nope', args: {} }] }, { text: 'Done.', toolCalls: [] }]);
+    const history: ChatMsg[] = [{ role: 'user', text: 'go' }];
+    const seen: boolean[] = [];
+    await runServerTurn(history, deps(provider, { onChange: () => void seen.push(history.some((m) => m.role === 'tool' && m.pending === true)) }), signal());
+    expect(seen).toEqual([false]);
+  });
+
+  it('saves a call that asks first as asking, then as allowed and pending right before it runs', async () => {
+    const provider = scripted([{ text: '', toolCalls: [call('a')] }, { text: 'Done.', toolCalls: [] }]);
+    const history: ChatMsg[] = [{ role: 'user', text: 'go' }];
+    let saved: ChatMsg[] = [];
+    let duringAsk: ChatMsg[] = [];
+    let duringRun: ChatMsg[] = [];
+    await runServerTurn(
+      history,
+      deps(provider, {
+        onChange: () => void (saved = structuredClone(history)),
+        needsApproval: () => ({ destructive: true, everyTime: true }),
+        approve: async () => {
+          duringAsk = structuredClone(saved);
+          return true;
+        },
+        runTool: async () => {
+          duringRun = structuredClone(saved);
+          return { text: 'ok', images: [], isError: false };
+        }
+      }),
+      signal()
+    );
+    // Cut short while asking: the call never ran.
+    settleInterrupted(duringAsk);
+    expect(duringAsk[2]).toMatchObject({ text: NOT_STARTED_TEXT, approval: { state: 'denied' } });
+    // Cut short while it ran: it may have.
+    expect(duringRun[2]).toMatchObject({ pending: true, approval: { state: 'allowed' } });
+    settleInterrupted(duringRun);
+    expect(duringRun[2]).toMatchObject({ text: INTERRUPTED_TEXT, approval: { state: 'allowed' } });
   });
 
   it('pauses on the first step too', async () => {
@@ -131,6 +177,13 @@ describe('runServerTurn', () => {
     expect(await runServerTurn(history, deps(provider, { shouldPause: () => true }), signal())).toBe('pause');
     expect(provider.calls).toBe(0);
     expect(history).toEqual([{ role: 'user', text: 'go' }]);
+  });
+
+  it('counts failures of a tool named __proto__ as of any other', async () => {
+    const provider = scripted([1, 2, 3, 4, 5].map((n) => ({ text: '', toolCalls: [{ id: `p${n}`, name: '__proto__', args: { n } }] })));
+    const history: ChatMsg[] = [{ role: 'user', text: 'go' }];
+    expect(await runServerTurn(history, deps(provider, { maxFailures: 3 }), signal())).toBe('stuck');
+    expect(provider.calls).toBe(3);
   });
 
   it('counts failures of a tool named like an Object member', async () => {

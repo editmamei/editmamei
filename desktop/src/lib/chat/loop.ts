@@ -111,10 +111,12 @@ export interface ServerTurnDeps extends TurnDeps {
    */
   shouldPause?: () => boolean;
   /**
-   * Awaited each time a call is about to run (its card is in the history, marked pending) and once a reply's calls are
-   * all answered: a server saves the history here, so after a cut-short run settleInterrupted can tell a call that may
-   * have run from one that never started. It is not called when the run returns: the caller saves then. If it throws,
-   * the run ends with that error and the history may hold a pending call: settle it before going on.
+   * Awaited when a call starts to ask the person (its card pending and asking), right before a call runs (pending, and
+   * allowed if it asked), and once a reply's calls are all answered: a server saves the history here, so after a
+   * cut-short run settleInterrupted can tell a call that may have run from one that never started. A save the server
+   * makes itself (inside `approve`, say) is followed by this one before the call runs. It is not called when the run
+   * returns: the caller saves then. If it throws, the run ends with that error and the history may hold a pending call:
+   * settle it before going on.
    */
   onChange?: () => void | Promise<void>;
   /** The counters, carried across pauses (updated in place). Left out: a fresh set. Start a new one for each message. */
@@ -195,8 +197,11 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
   const failures = state.failures;
   // Own keys only: a tool may be named like an Object member ("constructor"), and the record may come back from JSON.
   const tally = (name: string, failed: boolean) => {
-    if (failed) failures[name] = (Object.prototype.hasOwnProperty.call(failures, name) ? failures[name] : 0) + 1;
-    else delete failures[name];
+    if (failed) {
+      const n = (Object.prototype.hasOwnProperty.call(failures, name) ? failures[name] : 0) + 1;
+      // defineProperty, so "__proto__" is a key like any other and not the prototype setter.
+      Object.defineProperty(failures, name, { value: n, enumerable: true, writable: true, configurable: true });
+    } else delete failures[name];
   };
   // Awaited only when there is one, so the app's turn keeps its timing.
   const onChange = deps.onChange;
@@ -293,8 +298,6 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         pending: true
       });
       const card = history[history.length - 1] as Tool;
-      // Saved with this call marked pending (and the ones before it answered), before anything can run it.
-      if (onChange) await onChange();
       if (halt) {
         finish(card, { text: `Not run: ${halt.notice}`, images: [], isError: true });
         continue;
@@ -353,6 +356,8 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
           continue;
         }
         card.approval = { ...need, state: 'asking' };
+        // Saved while it asks: cut short here, the call never ran.
+        if (onChange) await onChange();
         let ok = false;
         try {
           ok = await deps.approve(call, signal);
@@ -371,6 +376,8 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         }
         card.approval = { ...need, state: 'allowed' };
       }
+      // Saved with this call pending (and allowed, if it asked) right before it runs: cut short from here on, it may have run.
+      if (onChange) await onChange();
       try {
         const run = await deps.runTool(call, signal);
         finish(card, run);

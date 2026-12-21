@@ -67,7 +67,9 @@ describe('model text renders inert', () => {
       pending: true,
       approval: { state: 'asking' as const, destructive: true }
     };
-    expect(render(ToolCard, { props: { call } }).body).not.toContain('data-testid="approval-card"');
+    const alone = render(ToolCard, { props: { call } }).body;
+    expect(alone).not.toContain('data-testid="approval-card"');
+    expect(alone).toContain('waiting for your answer');
     const answers = { decide: () => {}, allowAll: () => {}, folderToGrant: () => null };
     expect(render(ToolCard, { props: { call, answers } }).body).toContain('data-testid="approval-card"');
   });

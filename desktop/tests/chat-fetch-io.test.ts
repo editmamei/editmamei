@@ -57,8 +57,8 @@ describe('fetchAnthropicIO', () => {
     await expect(io(429).chat('id', chatBody, signal())).rejects.toThrow('Anthropic says the rate limit was reached. bad ***');
     await expect(io(500).chat('id', chatBody, signal())).rejects.toThrow('Anthropic answered with status 500. bad ***');
     // As the app: the provider's words cut at 300 characters, and the sentence kept as it is when there are none.
-    const long = await io(500, 'é'.repeat(400)).chat('id', chatBody, signal()).catch((e: Error) => e.message);
-    expect(long).toBe(`Anthropic answered with status 500. ${'é'.repeat(300)}`);
+    const long = await io(500, '\u{1F600}'.repeat(400)).chat('id', chatBody, signal()).catch((e: Error) => e.message);
+    expect(long).toBe(`Anthropic answered with status 500. ${'\u{1F600}'.repeat(300)}`);
     expect(await io(500, '').chat('id', chatBody, signal()).catch((e: Error) => e.message)).toBe('Anthropic answered with status 500. ');
   });
 
@@ -128,6 +128,9 @@ describe('checkedBase', () => {
     expect(() => checkedBase('https://user:pw@api.acme.example')).toThrow(/user name or password/);
     expect(() => checkedBase('https://api.acme.example/v1?x=1')).toThrow(/query or fragment/);
     expect(() => checkedBase('not a url')).toThrow('The address is not a valid URL.');
+    expect(() => checkedBase('https://api.acme.example/v1?')).toThrow(/query or fragment/);
+    expect(() => checkedBase('https://api.acme.example/v1#')).toThrow(/query or fragment/);
+    expect(() => checkedBase(`https://api.acme.example/${'a'.repeat(300)}`)).toThrow('The address is too long.');
   });
 });
 
@@ -168,7 +171,7 @@ describe('fetchOpenAIIO', () => {
     );
     await expect(io({ status: 500, body: 'oops' }).chat('id', 'p', chatBody, signal())).rejects.toThrow(/^Acme answered with status 500\.$/);
     const unsent = fetchOpenAIIO({ name: 'Acme', baseUrl: 'https://api.acme.example/v1', apiKey: key, fetch: failing(new TypeError(`fetch failed ${key}`)) });
-    await expect(unsent.chat('id', 'p', chatBody, signal())).rejects.toThrow(/^Acme: the request could not be sent\.$/);
+    await expect(unsent.chat('id', 'p', chatBody, signal())).rejects.toThrow(/^Acme: The request could not be sent\.$/);
   });
 
   it('tries Editmamei AI once more when every model was busy, and uses its own words', async () => {
@@ -197,6 +200,28 @@ describe('fetchOpenAIIO', () => {
     const hosted = fetchOpenAIIO({ name: 'Editmamei AI', baseUrl: 'https://ai.editmamei.com/v1', apiKey: key, fetch: fakeFetch([{ status: 200, body: {} }], seen) });
     await expect(hosted.chat('id', 'p', responsesBody, signal(), 'responses')).rejects.toThrow('Editmamei AI takes Chat Completions only.');
     expect(seen).toHaveLength(1);
+  });
+
+  it('sends one content-type whatever case the extra headers use', async () => {
+    const seen: Seen[] = [];
+    const io = fetchOpenAIIO({ name: 'Acme', baseUrl: 'https://api.acme.example/v1', headers: { 'Content-Type': 'text/plain' }, fetch: fakeFetch([{ status: 200, body: {} }], seen) });
+    await io.chat('id', 'p', chatBody, signal());
+    expect(seen[0].headers).toEqual({ 'content-type': 'application/json' });
+  });
+
+  it('gives up after the time limit, and says so rather than that the person stopped it', async () => {
+    const hangs = ((_url: string, init: RequestInit) =>
+      new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))))) as unknown as typeof fetch;
+    const openai = fetchOpenAIIO({ name: 'Acme', baseUrl: 'https://api.acme.example/v1', fetch: hangs, timeoutMs: 30 });
+    await expect(openai.chat('id', 'p', chatBody, signal())).rejects.toThrow(/^Acme did not answer in time\.$/);
+    await expect(fetchAnthropicIO({ apiKey: key, fetch: hangs, timeoutMs: 30 }).chat('id', chatBody, signal())).rejects.toThrow(/^Anthropic did not answer in time\.$/);
+  });
+
+  it('refuses an answer larger than the limit in the app\u2019s words', async () => {
+    const big = fakeFetch([{ status: 200, body: 'x'.repeat(MAX_ANSWER_BYTES + 1) }]);
+    await expect(fetchOpenAIIO({ name: 'Acme', baseUrl: 'https://api.acme.example/v1', fetch: big }).chat('id', 'p', chatBody, signal())).rejects.toThrow(
+      'Acme: The answer was larger than this app accepts.'
+    );
   });
 
   it('stops waiting for the retry when the turn is stopped', async () => {

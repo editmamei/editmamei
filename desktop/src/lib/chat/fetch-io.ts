@@ -66,9 +66,11 @@ const errorField = (text: string, k: 'code' | 'type'): string => {
 
 /** An address as saved providers have it: https, or http to this computer; no user, query or fragment. */
 export function checkedBase(raw: string): string {
+  const text = raw.trim();
+  if (text.length > 300) throw new Error('The address is too long.');
   let url: URL;
   try {
-    url = new URL(raw.trim());
+    url = new URL(text);
   } catch {
     throw new Error('The address is not a valid URL.');
   }
@@ -77,11 +79,16 @@ export function checkedBase(raw: string): string {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('The address must start with https://.');
   if (!url.hostname) throw new Error('The address needs a host.');
   if (url.username || url.password) throw new Error('The address must not contain a user name or password.');
-  if (url.search || url.hash) throw new Error('The address must not have a query or fragment.');
+  if (url.search || url.hash || /[?#]/.test(text)) throw new Error('The address must not have a query or fragment.');
   return url.href.replace(/\/+$/, '');
 }
 
 class TimedOut extends Error {}
+class ConnectionBroke extends Error {
+  constructor() {
+    super('The connection broke.');
+  }
+}
 
 /** One POST with the request time limit, no redirects, and the answer read up to MAX_ANSWER_BYTES. */
 async function post(
@@ -90,30 +97,42 @@ async function post(
   headers: Record<string, string>,
   body: Body,
   signal: AbortSignal,
-  unsent: string
+  timeoutMs: number
 ): Promise<{ status: number; text: string }> {
-  const limit = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const limit = AbortSignal.timeout(timeoutMs);
   const both = AbortSignal.any([signal, limit]);
+  let res: Response;
   try {
-    const res = await f(url, { method: 'POST', headers, body: JSON.stringify(body), signal: both, redirect: 'manual' });
+    res = await f(url, { method: 'POST', headers, body: JSON.stringify(body), signal: both, redirect: 'manual' });
+  } catch {
+    if (signal.aborted) throw new CancelledError();
+    if (limit.aborted) throw new TimedOut();
+    throw new Unsent();
+  }
+  try {
     return { status: res.status, text: await readCapped(res) };
   } catch (e) {
     if (signal.aborted) throw new CancelledError();
     if (limit.aborted) throw new TimedOut();
     if (e instanceof AnswerTooBig) throw e;
-    throw new Error(unsent);
+    throw new ConnectionBroke();
   }
 }
 
+class Unsent extends Error {}
+
 class AnswerTooBig extends Error {
   constructor() {
-    super('The answer was too large.');
+    super('The answer was larger than this app accepts.');
   }
 }
 
 async function readCapped(res: Response): Promise<string> {
   const declared = Number(res.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > MAX_ANSWER_BYTES) throw new AnswerTooBig();
+  if (Number.isFinite(declared) && declared > MAX_ANSWER_BYTES) {
+    await res.body?.cancel();
+    throw new AnswerTooBig();
+  }
   if (!res.body) return '';
   const reader = res.body.getReader();
   const parts: Uint8Array[] = [];
@@ -153,6 +172,8 @@ export function anthropicRequest(apiKey: string, body: unknown): { headers: Reco
 export interface FetchAnthropicOptions {
   apiKey: string;
   fetch?: Fetch;
+  /** How long one request may take; left out, REQUEST_TIMEOUT_MS. */
+  timeoutMs?: number;
 }
 
 export function fetchAnthropicIO(o: FetchAnthropicOptions): AnthropicIO {
@@ -162,10 +183,11 @@ export function fetchAnthropicIO(o: FetchAnthropicOptions): AnthropicIO {
       const req = anthropicRequest(o.apiKey, body);
       let res;
       try {
-        res = await post(f, ANTHROPIC_URL, req.headers, req.body, signal, 'The request to Anthropic could not be sent.');
+        res = await post(f, ANTHROPIC_URL, req.headers, req.body, signal, o.timeoutMs ?? REQUEST_TIMEOUT_MS);
       } catch (e) {
+        if (e instanceof Unsent) throw new Error('The request to Anthropic could not be sent.');
         if (e instanceof TimedOut) throw new Error('Anthropic did not answer in time.');
-        if (e instanceof AnswerTooBig) throw new Error('Anthropic sent an unreadable answer.');
+        if (e instanceof AnswerTooBig || e instanceof ConnectionBroke) throw new Error('Anthropic sent an unreadable answer.');
         throw e;
       }
       if (res.status !== 200) {
@@ -247,6 +269,8 @@ export interface FetchOpenAIOptions {
   fetch?: Fetch;
   /** Waits before Editmamei AI's one retry; tests pass a short one. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** How long one request may take; left out, REQUEST_TIMEOUT_MS. */
+  timeoutMs?: number;
 }
 
 /** Editmamei AI's own wording for the answers the person can act on (the same as the app's). */
@@ -263,6 +287,7 @@ function editmameiAiFailure(status: number, text: string): string | undefined {
 
 const abortableSleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((done) => {
+    if (signal.aborted) return done();
     const t = setTimeout(finish, ms);
     function finish() {
       clearTimeout(t);
@@ -280,19 +305,25 @@ export function fetchOpenAIIO(o: FetchOpenAIOptions): OpenAIIO {
   return {
     async chat(_id, _providerId, body, signal, api = 'chat') {
       if (hosted && api === 'responses') throw new Error('Editmamei AI takes Chat Completions only.');
-      const headers: Record<string, string> = { ...(o.headers ?? {}), 'content-type': 'application/json' };
+      const headers: Record<string, string> = { ...(o.headers ?? {}) };
+      const drop = (name: string) => {
+        for (const k of Object.keys(headers)) if (k.toLowerCase() === name) delete headers[k];
+      };
+      drop('content-type');
+      headers['content-type'] = 'application/json';
       if (o.apiKey) {
-        for (const k of Object.keys(headers)) if (k.toLowerCase() === 'authorization') delete headers[k];
+        drop('authorization');
         headers.authorization = `Bearer ${o.apiKey}`;
       }
       const url = `${base}/${api === 'responses' ? 'responses' : 'chat/completions'}`;
       const out = openaiBody(body, api);
       const send = async () => {
         try {
-          return await post(f, url, headers, out, signal, `${o.name}: the request could not be sent.`);
+          return await post(f, url, headers, out, signal, o.timeoutMs ?? REQUEST_TIMEOUT_MS);
         } catch (e) {
+          if (e instanceof Unsent) throw new Error(`${o.name}: The request could not be sent.`);
           if (e instanceof TimedOut) throw new Error(`${o.name} did not answer in time.`);
-          if (e instanceof AnswerTooBig) throw new Error(`${o.name}: the answer was too large.`);
+          if (e instanceof AnswerTooBig || e instanceof ConnectionBroke) throw new Error(`${o.name}: ${e.message}`);
           throw e;
         }
       };
