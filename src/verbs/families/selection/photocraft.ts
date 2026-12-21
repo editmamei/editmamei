@@ -4,6 +4,8 @@
  * (src/editors/photocraft/selection.ts).
  */
 import { photoCraft } from '../../../editors/photocraft/connection.js';
+import { importSelection } from '../../../editors/photocraft/mask-file.js';
+import { requireLocalPath } from '../../../utils/local-path.js';
 import {
   deleteSelection,
   duplicateSelection,
@@ -174,6 +176,24 @@ export const photocraftSelection: AdapterBindings = {
       return result(`Deleted the saved selection "${String(a.name)}".`, {
         deleted: String(a.name),
       });
+    }),
+    import: direct(async (a, ctx) => {
+      const r = await importSelection(
+        photoCraft(),
+        docIndex(ctx),
+        requireLocalPath('file_path', a.file_path),
+        String(a.name),
+        str(a.layer)
+      );
+      return result(
+        `${r.replaced ? 'Replaced' : 'Saved'} "${r.name}" from the mask file (${Math.round(r.fraction * 100)}% selected). The current selection is as it was.`,
+        {
+          saved_selection: r.name,
+          replaced: r.replaced,
+          fraction: r.fraction,
+          placed_at: [r.box.x, r.box.y, r.box.width, r.box.height],
+        }
+      );
     }),
     list: direct(async (_a, ctx) => {
       const list = await listSelections(photoCraft(), docIndex(ctx));

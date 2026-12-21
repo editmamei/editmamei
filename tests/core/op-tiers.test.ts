@@ -35,9 +35,13 @@ describe('op tiers', () => {
     expect(isEditorAllowedInEdition('photocraft', 'pro')).toBe(true);
   });
 
-  it('every PhotoCraft op has a row and runs in the community edition', () => {
-    const blocked = pcKeys.filter((k) => OP_TIERS[k] !== 'community');
+  it('every PhotoCraft op has a row and runs in the community edition, or is dev on purpose', () => {
+    // A new op starts at dev until it is promoted: its row says so, so a forgotten row still fails.
+    const blocked = pcKeys.filter((k) => OP_TIERS[k] !== 'community' && OP_TIERS[k] !== 'dev');
     expect(blocked).toEqual([]);
+    expect(pcKeys.filter((k) => OP_TIERS[k] === 'dev')).toEqual([
+      'saved_selection_import_photocraft',
+    ]);
     expect(isOpAllowedInEdition('select', 'subject', 'photocraft', 'community')).toBe(true);
     expect(isOpAllowedInEdition('open_photo', 'default', 'photocraft', 'pro')).toBe(true);
   });

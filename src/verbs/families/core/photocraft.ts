@@ -48,6 +48,7 @@ import {
   deleteMask,
   gradientMask,
   invertMask,
+  radialMask,
   setMask,
   type MaskSource,
 } from '../../../editors/photocraft/layer-mask.js';
@@ -1193,9 +1194,22 @@ const maskBindings: Record<string, Binding> = {
   gradient: maskOp(async (a, index) => {
     refuseUnsupported(
       a,
-      ['fade_to', 'fade_start', 'fade_end', 'fade_extent', 'center', 'radius_px'],
-      'draws the fade from from and to'
+      ['fade_to', 'fade_start', 'fade_end', 'fade_extent'],
+      'draws the fade from from and to, or round from center and radius_px'
     );
+    if (a.center !== undefined || a.radius_px !== undefined) {
+      const r = await radialMask(
+        photoCraft(),
+        index,
+        str(a.layer),
+        a.center as number[] | undefined,
+        a.radius_px === undefined ? undefined : Number(a.radius_px)
+      );
+      return changed(`Faded the mask of ${r.name} round from the center.`, r, {
+        center: r.center,
+        radius_px: r.radius,
+      });
+    }
     const from = a.from as number[] | undefined;
     const to = a.to as number[] | undefined;
     if (!Array.isArray(from) || !Array.isArray(to)) {

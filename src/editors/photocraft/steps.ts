@@ -326,13 +326,17 @@ export const masks = {
   linked: (layer: number, linked: boolean) => step('layer.layerMask.linked', { layer, linked }),
   /** Invert the edit target (here: the targeted mask). */
   invertTarget: () => step('image.adjustments.invert'),
-  /** A linear white-to-black gradient on the mask: shown at `from`, hidden at `to`. */
-  gradient: (layer: number, from: number[], to: number[]) =>
+  /**
+   * A white-to-black gradient on the mask: shown at `from`, hidden at `to`. Linear by default;
+   * radial draws from `from` (the center) out to `to` (a point on the radius).
+   */
+  gradient: (layer: number, from: number[], to: number[], style?: 'radial') =>
     step('paint.gradient', {
       layer,
       target: 'mask',
       from,
       to,
+      ...(style ? { style } : {}),
       stops: [
         [0, '#ffffff'],
         [1, '#000000'],
