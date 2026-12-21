@@ -29,7 +29,7 @@
    */
   const focusOnMount = (node: HTMLElement) => node.focus();
   const asking = $derived(call.approval?.state === 'asking' && !!answers);
-  const summary = $derived(asking ? 'waiting for your answer' : call.approval?.state === 'denied' ? 'declined' : call.pending ? 'running...' : summarize({ text: call.text, images: call.images, isError: call.isError }));
+  const summary = $derived(call.approval?.state === 'asking' ? 'waiting for your answer' : call.approval?.state === 'denied' ? 'declined' : call.pending ? 'running...' : summarize({ text: call.text, images: call.images, isError: call.isError }));
   const argText = $derived(JSON.stringify(call.args));
   const pathLines = $derived(pathArgLines(call.args));
   const grantFolder = $derived(asking && answers ? answers.folderToGrant(call.name, call.args) : null);

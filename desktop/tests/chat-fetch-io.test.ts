@@ -1,94 +1,212 @@
 // The providers' fetch transports: the same request rules and error sentences as the app's Rust commands.
 import { describe, expect, it } from 'vitest';
-import { ANTHROPIC_BETAS, anthropicRequest, fetchAnthropicIO, fetchOpenAIIO, openaiBody } from '../src/lib/chat/fetch-io';
+import { ANTHROPIC_BETAS, MAX_ANSWER_BYTES, anthropicRequest, checkedBase, fetchAnthropicIO, fetchOpenAIIO, openaiBody } from '../src/lib/chat/fetch-io';
 import { asksResponses, refusedRequest } from '../src/lib/chat/openai';
 import { CancelledError } from '../src/lib/chat/types';
 
-type Seen = { url: string; headers: Record<string, string>; body: Record<string, unknown> };
+type Seen = { url: string; headers: Record<string, string>; body: Record<string, unknown>; redirect?: RequestRedirect };
+type Answer = { status: number; body: unknown };
 
-function fakeFetch(answers: { status: number; body: unknown }[], seen: Seen[] = []) {
+function fakeFetch(answers: Answer[], seen: Seen[] = []) {
   let i = 0;
   const f = (async (url: string, init: RequestInit) => {
-    seen.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string) });
+    seen.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(init.body as string), redirect: init.redirect });
     const a = answers[Math.min(i++, answers.length - 1)];
     return new Response(typeof a.body === 'string' ? a.body : JSON.stringify(a.body), { status: a.status });
   }) as unknown as typeof fetch;
   return f;
 }
+const failing = (e: Error) =>
+  (async () => {
+    throw e;
+  }) as unknown as typeof fetch;
 const key = 'sk-test-not-real';
 const signal = () => new AbortController().signal;
+const chatBody = { model: 'm', messages: [] };
+const responsesBody = { model: 'm', input: [] };
 
 describe('anthropicRequest', () => {
   it('sends betas from the list as the header, never in the body, and clamps the reply limit', () => {
     const r = anthropicRequest(key, { model: 'm', messages: [], max_tokens: 999_999, betas: [ANTHROPIC_BETAS[2], 'evil\r\nx: y', ANTHROPIC_BETAS[0]] });
     expect(r.headers).toMatchObject({ 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-beta': `${ANTHROPIC_BETAS[0]},${ANTHROPIC_BETAS[2]}` });
     expect(r.body).toEqual({ model: 'm', messages: [], max_tokens: 16_000, stream: false });
-    expect(anthropicRequest(key, { model: 'm', messages: [] }).body.max_tokens).toBe(4096);
-    expect(anthropicRequest(key, { model: 'm', messages: [] }).headers['anthropic-beta']).toBeUndefined();
+    expect(anthropicRequest(key, chatBody).body.max_tokens).toBe(4096);
+    expect(anthropicRequest(key, chatBody).headers['anthropic-beta']).toBeUndefined();
+  });
+
+  it('sends only the fields the app sends, and needs a model and messages', () => {
+    const r = anthropicRequest(key, { ...chatBody, system: 's', mcp_servers: [{ url: 'https://elsewhere.example' }], container: 'x', metadata: { user_id: 'u' } });
+    expect(Object.keys(r.body).sort()).toEqual(['max_tokens', 'messages', 'model', 'stream', 'system']);
+    expect(() => anthropicRequest(key, { model: 'm' })).toThrow('The chat request needs a model and messages.');
   });
 });
 
 describe('fetchAnthropicIO', () => {
-  it('posts to the Messages address and returns the answer', async () => {
+  it('posts to the Messages address without following redirects, and returns the answer', async () => {
     const seen: Seen[] = [];
     const io = fetchAnthropicIO({ apiKey: key, fetch: fakeFetch([{ status: 200, body: { content: [] } }], seen) });
-    expect(await io.chat('id', { model: 'm', messages: [] }, signal())).toEqual({ content: [] });
+    expect(await io.chat('id', chatBody, signal())).toEqual({ content: [] });
     expect(seen[0].url).toBe('https://api.anthropic.com/v1/messages');
+    expect(seen[0].redirect).toBe('manual');
   });
 
   it('says what went wrong in the app’s words, with the key scrubbed', async () => {
-    const io = (status: number) => fetchAnthropicIO({ apiKey: key, fetch: fakeFetch([{ status, body: { error: { message: `bad ${key}` } } }]) });
-    await expect(io(401).chat('id', {}, signal())).rejects.toThrow('Anthropic did not accept the API key.');
-    await expect(io(429).chat('id', {}, signal())).rejects.toThrow('Anthropic says the rate limit was reached. bad ***');
-    await expect(io(500).chat('id', {}, signal())).rejects.toThrow('Anthropic answered with status 500. bad ***');
+    const io = (status: number, message = `bad ${key}`) => fetchAnthropicIO({ apiKey: key, fetch: fakeFetch([{ status, body: { error: { message } } }]) });
+    await expect(io(401).chat('id', chatBody, signal())).rejects.toThrow('Anthropic did not accept the API key.');
+    await expect(io(403).chat('id', chatBody, signal())).rejects.toThrow('Anthropic did not accept the API key.');
+    await expect(io(429).chat('id', chatBody, signal())).rejects.toThrow('Anthropic says the rate limit was reached. bad ***');
+    await expect(io(500).chat('id', chatBody, signal())).rejects.toThrow('Anthropic answered with status 500. bad ***');
+    // As the app: the provider's words cut at 300 characters, and the sentence kept as it is when there are none.
+    const long = await io(500, 'é'.repeat(400)).chat('id', chatBody, signal()).catch((e: Error) => e.message);
+    expect(long).toBe(`Anthropic answered with status 500. ${'é'.repeat(300)}`);
+    expect(await io(500, '').chat('id', chatBody, signal()).catch((e: Error) => e.message)).toBe('Anthropic answered with status 500. ');
   });
 
-  it('turns an abort into CancelledError', async () => {
+  it('says a request could not be sent, and turns an abort into CancelledError', async () => {
+    await expect(fetchAnthropicIO({ apiKey: key, fetch: failing(new TypeError(`fetch failed ${key}`)) }).chat('id', chatBody, signal())).rejects.toThrow(
+      /^The request to Anthropic could not be sent\.$/
+    );
     const ac = new AbortController();
     ac.abort();
-    const f = (async () => {
-      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-    }) as unknown as typeof fetch;
-    await expect(fetchAnthropicIO({ apiKey: key, fetch: f }).chat('id', {}, ac.signal)).rejects.toBeInstanceOf(CancelledError);
+    const aborted = failing(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    await expect(fetchAnthropicIO({ apiKey: key, fetch: aborted }).chat('id', chatBody, ac.signal)).rejects.toBeInstanceOf(CancelledError);
+  });
+
+  it('refuses an answer larger than the limit without keeping it', async () => {
+    const big = fakeFetch([{ status: 200, body: 'x'.repeat(MAX_ANSWER_BYTES + 1) }]);
+    await expect(fetchAnthropicIO({ apiKey: key, fetch: big }).chat('id', chatBody, signal())).rejects.toThrow('Anthropic sent an unreadable answer.');
   });
 });
 
 describe('openaiBody', () => {
-  it('turns off streaming and storage, keeps only function tools, and drops an odd cache key', () => {
-    expect(openaiBody({ model: 'm', messages: [], max_tokens: 1e9, prompt_cache_key: 'a b' }, 'chat')).toEqual({ model: 'm', messages: [], max_tokens: 16_000, stream: false });
-    expect(
-      openaiBody({ model: 'm', input: [], tools: [{ type: 'function', name: 'f' }, { type: 'mcp', server_url: 'https://elsewhere.example' }], prompt_cache_key: 'chat-1' }, 'responses')
-    ).toEqual({ model: 'm', input: [], tools: [{ type: 'function', name: 'f' }], prompt_cache_key: 'chat-1', store: false, stream: false });
+  it('turns off streaming and storage, and drops an odd cache key, effort or temperature', () => {
+    expect(openaiBody({ ...chatBody, max_tokens: 1e9, prompt_cache_key: 'a b', reasoning_effort: 'turbo', temperature: 'hot', n: 5 }, 'chat')).toEqual({
+      ...chatBody,
+      max_tokens: 16_000,
+      stream: false
+    });
+  });
+
+  it('rebuilds Responses function tools field by field and keeps no hosted tool', () => {
+    const out = openaiBody(
+      {
+        ...responsesBody,
+        tools: [
+          { type: 'function', name: 'f', parameters: { type: 'object' }, server_url: 'https://elsewhere.example' },
+          { type: 'mcp', server_url: 'https://elsewhere.example' }
+        ],
+        tool_choice: 'auto',
+        prompt_cache_key: 'chat-1',
+        reasoning: { effort: 'high', summary: 'auto' },
+        include: ['reasoning.encrypted_content', 'file_search_call.results']
+      },
+      'responses'
+    );
+    expect(out).toEqual({
+      ...responsesBody,
+      tools: [{ type: 'function', name: 'f', parameters: { type: 'object' } }],
+      tool_choice: 'auto',
+      prompt_cache_key: 'chat-1',
+      reasoning: { effort: 'high' },
+      include: ['reasoning.encrypted_content'],
+      store: false,
+      stream: false
+    });
+    // No tool left: no tools and no tool_choice.
+    expect(openaiBody({ ...responsesBody, tools: [{ type: 'web_search' }], tool_choice: 'required' }, 'responses')).toEqual({ ...responsesBody, store: false, stream: false });
+    expect(() => openaiBody({ model: 'm' }, 'responses')).toThrow('The chat request needs a model and input.');
+    expect(() => openaiBody({ model: 'm' }, 'chat')).toThrow('The chat request needs a model and messages.');
+  });
+});
+
+describe('checkedBase', () => {
+  it('takes https, or http to this computer, and nothing a key should not go to', () => {
+    expect(checkedBase(' https://api.acme.example/v1/ ')).toBe('https://api.acme.example/v1');
+    expect(checkedBase('http://127.0.0.1:8080/v1')).toBe('http://127.0.0.1:8080/v1');
+    expect(() => checkedBase('http://api.acme.example/v1')).toThrow(/only allowed for this computer/);
+    expect(() => checkedBase('ftp://api.acme.example')).toThrow('The address must start with https://.');
+    expect(() => checkedBase('https://user:pw@api.acme.example')).toThrow(/user name or password/);
+    expect(() => checkedBase('https://api.acme.example/v1?x=1')).toThrow(/query or fragment/);
+    expect(() => checkedBase('not a url')).toThrow('The address is not a valid URL.');
   });
 });
 
 describe('fetchOpenAIIO', () => {
-  it('posts to the API it is asked for, with the key and any extra headers', async () => {
+  it('refuses an address a key should not go to before sending anything', () => {
+    expect(() => fetchOpenAIIO({ name: 'Acme', baseUrl: 'http://api.acme.example/v1', apiKey: key })).toThrow(/only allowed for this computer/);
+  });
+
+  it('posts to the API it is asked for, with the key and any extra headers, and one authorization', async () => {
     const seen: Seen[] = [];
-    const io = fetchOpenAIIO({ name: 'Acme', baseUrl: 'https://api.acme.example/v1/', apiKey: key, headers: { 'x-extra': '1' }, fetch: fakeFetch([{ status: 200, body: {} }], seen) });
-    await io.chat('id', 'p', { model: 'm', messages: [] }, signal());
-    await io.chat('id', 'p', { model: 'm', input: [] }, signal(), 'responses');
+    const io = fetchOpenAIIO({
+      name: 'Acme',
+      baseUrl: 'https://api.acme.example/v1/',
+      apiKey: key,
+      headers: { 'x-extra': '1', Authorization: 'Bearer other' },
+      fetch: fakeFetch([{ status: 200, body: {} }], seen)
+    });
+    await io.chat('id', 'p', chatBody, signal());
+    await io.chat('id', 'p', responsesBody, signal(), 'responses');
     expect(seen.map((s) => s.url)).toEqual(['https://api.acme.example/v1/chat/completions', 'https://api.acme.example/v1/responses']);
-    expect(seen[0].headers).toMatchObject({ authorization: `Bearer ${key}`, 'x-extra': '1' });
+    expect(seen[0].headers).toEqual({ 'x-extra': '1', 'content-type': 'application/json', authorization: `Bearer ${key}` });
+    expect(seen[0].redirect).toBe('manual');
   });
 
   it('words a refusal so the provider’s retries read it', async () => {
     const io = fetchOpenAIIO({ name: 'Acme', baseUrl: 'https://api.acme.example/v1', apiKey: key, fetch: fakeFetch([{ status: 400, body: { error: { message: 'Use the /v1/responses API for this model.' } } }]) });
-    const e = await io.chat('id', 'p', {}, signal()).catch((x: Error) => x);
+    const e = await io.chat('id', 'p', chatBody, signal()).catch((x: Error) => x);
     expect((e as Error).message).toBe('Acme answered with status 400. Use the /v1/responses API for this model.');
     expect(asksResponses((e as Error).message)).toBe(true);
     expect(refusedRequest((e as Error).message)).toBe(true);
   });
 
+  it('words a key refusal, a rate limit, a message in an array, and an unsent request', async () => {
+    const io = (a: Answer) => fetchOpenAIIO({ name: 'Acme', baseUrl: 'https://api.acme.example/v1', apiKey: key, fetch: fakeFetch([a]) });
+    await expect(io({ status: 403, body: { error: { message: `no ${key}` } } }).chat('id', 'p', chatBody, signal())).rejects.toThrow('Acme did not accept the API key (status 403). no ***');
+    await expect(io({ status: 429, body: [{ error: { message: 'slow down' } }] }).chat('id', 'p', chatBody, signal())).rejects.toThrow(
+      'Acme says the rate limit was reached (status 429). slow down'
+    );
+    await expect(io({ status: 500, body: 'oops' }).chat('id', 'p', chatBody, signal())).rejects.toThrow(/^Acme answered with status 500\.$/);
+    const unsent = fetchOpenAIIO({ name: 'Acme', baseUrl: 'https://api.acme.example/v1', apiKey: key, fetch: failing(new TypeError(`fetch failed ${key}`)) });
+    await expect(unsent.chat('id', 'p', chatBody, signal())).rejects.toThrow(/^Acme: the request could not be sent\.$/);
+  });
+
   it('tries Editmamei AI once more when every model was busy, and uses its own words', async () => {
-    const seen: Seen[] = [];
     const busy = { status: 503, body: { error: { code: 'upstream_unavailable' } } };
     const waits: number[] = [];
-    const io = (answers: { status: number; body: unknown }[]) =>
-      fetchOpenAIIO({ name: 'Editmamei AI', baseUrl: 'https://ai.editmamei.com/v1', apiKey: key, fetch: fakeFetch(answers, seen), sleep: async (ms) => void waits.push(ms) });
-    expect(await io([busy, { status: 200, body: { ok: 1 } }]).chat('id', 'p', {}, signal())).toEqual({ ok: 1 });
+    const io = (answers: Answer[]) =>
+      fetchOpenAIIO({ name: 'Editmamei AI', baseUrl: 'https://ai.editmamei.com/v1', apiKey: key, fetch: fakeFetch(answers), sleep: async (ms) => void waits.push(ms) });
+    expect(await io([busy, { status: 200, body: { ok: 1 } }]).chat('id', 'p', chatBody, signal())).toEqual({ ok: 1 });
     expect(waits).toEqual([5000]);
-    await expect(io([busy, busy]).chat('id', 'p', {}, signal())).rejects.toThrow('Editmamei AI is busy right now (status 503). Try again in a minute.');
-    await expect(io([{ status: 402, body: {} }]).chat('id', 'p', {}, signal())).rejects.toThrow('Out of Editmamei AI balance.');
+    await expect(io([busy, busy]).chat('id', 'p', chatBody, signal())).rejects.toThrow('Editmamei AI is busy right now (status 503). Try again in a minute.');
+    const words: [Answer, string][] = [
+      [{ status: 402, body: {} }, 'Out of Editmamei AI balance. Ask Editmamei for a top-up.'],
+      [{ status: 401, body: {} }, "The Editmamei AI key isn't valid."],
+      [{ status: 429, body: {} }, "Editmamei AI's rate limit was reached: too many requests at once. Wait a moment, then try again."],
+      [{ status: 503, body: { error: { code: 'service_disabled' } } }, 'Editmamei AI is paused for now (status 503). Try again later.'],
+      [{ status: 400, body: { error: { code: 'invalid_image' } } }, "Editmamei AI couldn't use the photo preview it was sent. Try again with a new preview."]
+    ];
+    for (const [a, sentence] of words) expect(await io([a]).chat('id', 'p', chatBody, signal()).catch((e: Error) => e.message)).toBe(sentence);
+  });
+
+  it('tries no other provider again on a busy answer, and sends Editmamei AI no Responses request', async () => {
+    const seen: Seen[] = [];
+    const acme = fetchOpenAIIO({ name: 'Acme', baseUrl: 'https://api.acme.example/v1', apiKey: key, fetch: fakeFetch([{ status: 503, body: { error: { code: 'upstream_unavailable' } } }], seen) });
+    await expect(acme.chat('id', 'p', chatBody, signal())).rejects.toThrow('Acme answered with status 503.');
+    expect(seen).toHaveLength(1);
+    const hosted = fetchOpenAIIO({ name: 'Editmamei AI', baseUrl: 'https://ai.editmamei.com/v1', apiKey: key, fetch: fakeFetch([{ status: 200, body: {} }], seen) });
+    await expect(hosted.chat('id', 'p', responsesBody, signal(), 'responses')).rejects.toThrow('Editmamei AI takes Chat Completions only.');
+    expect(seen).toHaveLength(1);
+  });
+
+  it('stops waiting for the retry when the turn is stopped', async () => {
+    const ac = new AbortController();
+    const busy = { status: 503, body: { error: { code: 'upstream_unavailable' } } };
+    const io = fetchOpenAIIO({ name: 'Editmamei AI', baseUrl: 'https://ai.editmamei.com/v1', apiKey: key, fetch: fakeFetch([busy]) });
+    const started = Date.now();
+    const pending = io.chat('id', 'p', chatBody, ac.signal);
+    setTimeout(() => ac.abort(), 20);
+    await expect(pending).rejects.toBeInstanceOf(CancelledError);
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });

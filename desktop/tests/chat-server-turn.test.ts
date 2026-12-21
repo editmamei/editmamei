@@ -83,7 +83,7 @@ describe('runServerTurn', () => {
     expect(provider.calls).toBe(3);
   });
 
-  it('saves after each reply and each answered call', async () => {
+  it('saves each call as pending before it runs, and once its reply is all answered', async () => {
     const provider = scripted([{ text: '', toolCalls: [call('a'), call('b', { n: 2 })] }, { text: 'Done.', toolCalls: [] }]);
     const history: ChatMsg[] = [{ role: 'user', text: 'go' }];
     const seen: string[][] = [];
@@ -92,11 +92,65 @@ describe('runServerTurn', () => {
     };
     expect(await runServerTurn(history, deps(provider, { onChange }), signal())).toBe('done');
     expect(seen).toEqual([
-      ['user', 'assistant'],
-      ['user', 'assistant', 'tool:done'],
-      ['user', 'assistant', 'tool:done', 'tool:done'],
-      ['user', 'assistant', 'tool:done', 'tool:done', 'assistant']
+      ['user', 'assistant', 'tool:running'],
+      ['user', 'assistant', 'tool:done', 'tool:running'],
+      ['user', 'assistant', 'tool:done', 'tool:done']
     ]);
+  });
+
+  it('leaves a save taken while a call runs that settles as "may have run", not "not run"', async () => {
+    const provider = scripted([{ text: '', toolCalls: [call('a'), call('b', { n: 2 })] }, { text: 'Done.', toolCalls: [] }]);
+    const history: ChatMsg[] = [{ role: 'user', text: 'go' }];
+    let saved: ChatMsg[] = [];
+    let snapshot: ChatMsg[] = [];
+    const runTool = async (c: { id: string }) => {
+      if (c.id === 'b') snapshot = structuredClone(saved);
+      return { text: 'ok', images: [], isError: false };
+    };
+    await runServerTurn(history, deps(provider, { onChange: () => void (saved = structuredClone(history)), runTool }), signal());
+    // The server stopped while b ran: what it had saved is the snapshot.
+    expect(settleInterrupted(snapshot)).toBe(true);
+    expect(snapshot.filter((m) => m.role === 'tool').map((m) => [m.callId, m.text])).toEqual([
+      ['a', 'ok'],
+      ['b', INTERRUPTED_TEXT]
+    ]);
+  });
+
+  it('does not save a refused or stuck reply as it came: the caller saves the end', async () => {
+    const history: ChatMsg[] = [{ role: 'user', text: 'go' }];
+    let saves = 0;
+    const end = await runServerTurn(history, deps(scripted([{ text: 'partial', toolCalls: [call('a')], stopReason: 'refusal' }]), { onChange: () => void saves++ }), signal());
+    expect(end).toBe('done');
+    expect(saves).toBe(0);
+    expect(history[1]).toMatchObject({ text: '', toolCalls: [] });
+  });
+
+  it('pauses on the first step too', async () => {
+    const provider = scripted([{ text: 'never', toolCalls: [] }]);
+    const history: ChatMsg[] = [{ role: 'user', text: 'go' }];
+    expect(await runServerTurn(history, deps(provider, { shouldPause: () => true }), signal())).toBe('pause');
+    expect(provider.calls).toBe(0);
+    expect(history).toEqual([{ role: 'user', text: 'go' }]);
+  });
+
+  it('counts failures of a tool named like an Object member', async () => {
+    // "constructor" is not offered, so each call fails; with different arguments it is never "stuck".
+    const provider = scripted([1, 2, 3, 4, 5].map((n) => ({ text: '', toolCalls: [{ id: `c${n}`, name: 'constructor', args: { n } }] })));
+    const history: ChatMsg[] = [{ role: 'user', text: 'go' }];
+    const state = newTurnState();
+    expect(await runServerTurn(history, deps(provider, { maxFailures: 3, state }), signal())).toBe('stuck');
+    expect(provider.calls).toBe(3);
+    // The same after the counters went through JSON, as a server keeps them.
+    const again = { ...newTurnState(), failures: JSON.parse(JSON.stringify({ constructor: 2 })) as Record<string, number> };
+    const more: ChatMsg[] = [{ role: 'user', text: 'go' }];
+    expect(await runServerTurn(more, deps(scripted([{ text: '', toolCalls: [{ id: 'x', name: 'constructor', args: { n: 9 } }] }]), { maxFailures: 3, state: again }), signal())).toBe('stuck');
+  });
+
+  it('takes a TurnHalt made by another copy of the module', async () => {
+    const foreign = Object.assign(new Error('Out of time.'), { name: 'TurnHalt', notice: 'Out of time.' });
+    const history: ChatMsg[] = [{ role: 'user', text: 'go' }];
+    expect(await runServerTurn(history, deps(scripted([foreign])), signal())).toBe('halted');
+    expect(history.at(-1)).toEqual({ role: 'notice', text: 'Out of time.' });
   });
 
   it('ends on a TurnHalt from the provider, with its notice and no empty reply', async () => {
@@ -151,6 +205,16 @@ describe('settleInterrupted', () => {
     const placeholder: ChatMsg[] = [{ role: 'user', text: 'go' }, { role: 'assistant', text: '', toolCalls: [] }];
     expect(settleInterrupted(placeholder)).toBe(true);
     expect(placeholder).toEqual([{ role: 'user', text: 'go' }]);
+  });
+
+  it('answers a call still waiting for the person as declined and not run', () => {
+    const history: ChatMsg[] = [
+      { role: 'user', text: 'go' },
+      { role: 'assistant', text: '', toolCalls: [call('a')] },
+      { role: 'tool', callId: 'a', name: 'preview', args: {}, text: '', images: [], isError: false, pending: true, approval: { state: 'asking', destructive: true } }
+    ];
+    settleInterrupted(history);
+    expect(history[2]).toMatchObject({ text: NOT_STARTED_TEXT, isError: true, pending: false, approval: { state: 'denied', destructive: true } });
   });
 
   it('changes nothing in a whole history', () => {

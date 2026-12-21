@@ -1,7 +1,7 @@
 // The chat's shared core (src/lib/chat/core-files.json) runs outside the app too, so it must stay a closed set: every
 // import of a core file is another core file, and nothing reaches Tauri or the rest of the app. Its components may use
 // Svelte itself, but no app state.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { posix, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import core from '../src/lib/chat/core-files.json';
@@ -73,6 +73,19 @@ describe('the chat core', () => {
       expect(f.endsWith('.svelte.ts'), f).toBe(false);
       expect(readFileSync(resolve(root, f), 'utf8'), f).not.toMatch(/\$(state|derived|effect)\b/);
     }
+  });
+
+  it('keeps the fetch transports out of the app: its provider calls run in Rust', () => {
+    const importers: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = resolve(dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (/\.(ts|svelte)$/.test(e.name) && !p.endsWith('fetch-io.ts') && /fetch-io/.test(readFileSync(p, 'utf8'))) importers.push(relative(root, p));
+      }
+    };
+    walk(resolve(root, 'desktop/src'));
+    expect(importers).toEqual([]);
   });
 
   it('keeps its paths inside the repository', () => {

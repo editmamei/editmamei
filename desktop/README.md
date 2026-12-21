@@ -209,6 +209,13 @@ The Chat screen talks to a model the user brings; the app includes none. All pro
   falling back to the text when refused). Saved chats keep the text only.
 - These commands are in the main window's capability manifest.
 
+**The shared core.** The chat's logic runs outside the app too: the files in `lib/chat/core-files.json` (the loop, the prompt,
+tool loading, the providers' request and reply shapes) and its three components (`Conversation`, `ToolCard`, `Markdown`)
+import nothing from Tauri or the rest of the app, and `tests/chat-core.test.ts` keeps that set closed. The app reaches the
+providers through `anthropic-tauri.ts` and `openai-tauri.ts` (the Rust commands above). `fetch-io.ts` holds fetch transports with
+the same request rules, for a server; no app file imports it (a test checks), so the rules above hold for the app.
+`runServerTurn` runs a turn in pieces (pause, save, go on) and `settleInterrupted` repairs one that was cut short.
+
 `lib/chat/`: `loop.ts` runs a turn (model call, tool calls through the window's engine client, repeat, 12-step cap, Stop), `tools.ts`
 picks the tools the chat may offer, and `families.ts` sorts them into a small core and families the model loads with `load_tools`. On
 the engine's verb surface these are the engine's own families, except Editing, which the chat loads in smaller parts (`EDITING_PARTS`):

@@ -72,8 +72,9 @@ export type TurnEnd = 'done' | 'step_limit' | 'stuck' | 'stopped' | 'error';
 export type RunEnd = TurnEnd | 'pause' | 'halted';
 
 /**
- * Thrown by a provider or a tool runner to end the turn on purpose (a limit was reached, the account signed out). The
- * turn stops with `notice` shown to the person, and the calls not yet run are answered as not run.
+ * Thrown by the provider's `complete` or by `runTool` (not by `needsApproval` or `approve`) to end the turn on purpose
+ * (a limit was reached, the account signed out). The turn stops with `notice` shown to the person, and the calls not yet
+ * run are answered as not run.
  */
 export class TurnHalt extends Error {
   constructor(
@@ -96,14 +97,27 @@ export interface TurnState {
   failures: Record<string, number>;
 }
 
+/** A fresh set of counters: one for each message the person sends, kept across that turn's pauses. */
 export const newTurnState = (): TurnState => ({ steps: 0, lastCalls: '', repeats: 0, failures: {} });
 
+/** A TurnHalt, also one made by another copy of this module (a server can bundle it twice). */
+const asHalt = (e: unknown): TurnHalt | null =>
+  e instanceof TurnHalt ? e : e instanceof Error && e.name === 'TurnHalt' && typeof (e as TurnHalt).notice === 'string' ? (e as TurnHalt) : null;
+
 export interface ServerTurnDeps extends TurnDeps {
-  /** Asked before each model call; true ends the run with 'pause'. */
+  /**
+   * Asked before each model call; true ends the run with 'pause'. It is not asked while a reply's calls run, so a run
+   * can go past it by those calls' time.
+   */
   shouldPause?: () => boolean;
-  /** Awaited after each model reply and each answered call, with the history as it stands: a server saves it here. */
+  /**
+   * Awaited each time a call is about to run (its card is in the history, marked pending) and once a reply's calls are
+   * all answered: a server saves the history here, so after a cut-short run settleInterrupted can tell a call that may
+   * have run from one that never started. It is not called when the run returns: the caller saves then. If it throws,
+   * the run ends with that error and the history may hold a pending call: settle it before going on.
+   */
   onChange?: () => void | Promise<void>;
-  /** The counters, carried across pauses (updated in place). Left out: a fresh set. */
+  /** The counters, carried across pauses (updated in place). Left out: a fresh set. Start a new one for each message. */
   state?: TurnState;
 }
 
@@ -125,7 +139,10 @@ export function settleInterrupted(history: ChatMsg[]): boolean {
   }
   for (const m of history) {
     if (m.role === 'tool' && m.pending) {
-      finish(m, { text: INTERRUPTED_TEXT, images: [], isError: true });
+      // A call still waiting for the person's answer never ran.
+      const asking = m.approval?.state === 'asking';
+      if (asking) m.approval = { ...m.approval!, state: 'denied' };
+      finish(m, { text: asking ? NOT_STARTED_TEXT : INTERRUPTED_TEXT, images: [], isError: true });
       changed = true;
     }
   }
@@ -176,8 +193,9 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
   const toolSet = catalog ? { all: catalog.specs, deferred: new Set(catalog.specs.map((s) => s.name).filter((n) => !catalog.core.has(n))) } : undefined;
   const state = deps.state ?? newTurnState();
   const failures = state.failures;
+  // Own keys only: a tool may be named like an Object member ("constructor"), and the record may come back from JSON.
   const tally = (name: string, failed: boolean) => {
-    if (failed) failures[name] = (failures[name] ?? 0) + 1;
+    if (failed) failures[name] = (Object.prototype.hasOwnProperty.call(failures, name) ? failures[name] : 0) + 1;
     else delete failures[name];
   };
   // Awaited only when there is one, so the app's turn keeps its timing.
@@ -204,9 +222,10 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         }
       });
     } catch (e) {
-      if (e instanceof TurnHalt) {
+      const halt = asHalt(e);
+      if (halt) {
         if (!msg.text) history.pop();
-        history.push({ role: 'notice', text: e.notice });
+        history.push({ role: 'notice', text: halt.notice });
         return 'halted';
       }
       if (isAbort(e, signal)) {
@@ -225,7 +244,6 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
       msg.extraFrom = reply.extraFrom;
     }
     if (reply.notice) history.push({ role: 'notice', text: reply.notice });
-    if (onChange) await onChange();
     if (reply.stopReason === 'refusal') {
       msg.text = '';
       msg.toolCalls = [];
@@ -263,9 +281,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
     const tooMany = reply.toolCalls.length > MAX_CALLS_PER_REPLY;
     if (tooMany) msg.toolCalls = reply.toolCalls.slice(0, MAX_CALLS_PER_REPLY);
     let halt: TurnHalt | null = null;
-    for (const [i, call] of msg.toolCalls.entries()) {
-      // The call before this one is answered now: a server saves it before the next one starts.
-      if (onChange && i > 0) await onChange();
+    for (const call of msg.toolCalls) {
       history.push({
         role: 'tool',
         callId: call.id,
@@ -277,6 +293,8 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         pending: true
       });
       const card = history[history.length - 1] as Tool;
+      // Saved with this call marked pending (and the ones before it answered), before anything can run it.
+      if (onChange) await onChange();
       if (halt) {
         finish(card, { text: `Not run: ${halt.notice}`, images: [], isError: true });
         continue;
@@ -358,9 +376,10 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         finish(card, run);
         tally(call.name, run.isError);
       } catch (e) {
-        if (e instanceof TurnHalt) {
-          halt = e;
-          finish(card, { text: e.notice, images: [], isError: true });
+        const stop = asHalt(e);
+        if (stop) {
+          halt = stop;
+          finish(card, { text: stop.notice, images: [], isError: true });
           continue;
         }
         const aborted = isAbort(e, signal);
