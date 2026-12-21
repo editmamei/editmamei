@@ -619,7 +619,8 @@ class ChatStore {
             engine.tools.map((t) => t.name),
             engine.photoshopFound
           ),
-          extraCore: [...(appPlans ? [MINDSET_TOOL] : []), ...smallToolNames(specs)],
+          // Only when small tools are on: the verb crop shares its name with the small crop.
+          extraCore: [...(appPlans ? [MINDSET_TOOL] : []), ...(small ? smallToolNames(specs) : [])],
           verbFamilies: engine.verbSurface ? verbFamilies(engine.tools) : undefined
         });
       }
