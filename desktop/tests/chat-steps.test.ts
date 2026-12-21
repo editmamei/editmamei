@@ -46,6 +46,19 @@ describe('the conversation layout', () => {
     ]);
   });
 
+  it('leaves out a call held back while its tools loaded, so the retry is the one step', () => {
+    const held = tool('a', { name: 'make_graphic', isError: true, text: 'was not run: its family was not loaded', loaded: ['make_graphic'] });
+    const messages: ChatMsg[] = [{ role: 'user', text: 'a card' }, calling(), held, calling(), tool('b', { name: 'make_graphic' }), tool('c')];
+    const items = conversationItems(messages);
+    expect(items).toHaveLength(2);
+    const row = items[1];
+    expect(row.kind === 'steps' && row.steps.map((s) => s.m.callId)).toEqual(['b', 'c']);
+    expect(row.kind === 'steps' && stepsSummary(row.steps).failed).toBe(0);
+    // A load the model asked for, and a call that failed for another reason, still show.
+    const shown = conversationItems([tool('l', { name: 'load_tools', loaded: ['fill'] }), tool('f', { isError: true, text: 'No document.' })]);
+    expect(shown.flatMap((x) => (x.kind === 'steps' ? x.steps.map((s) => s.m.callId) : []))).toEqual(['l', 'f']);
+  });
+
   it('sums a row: count, what failed (not what the person declined), running, asking, newest call and picture', () => {
     const steps = [
       tool('a', { images: [{ data: 'old', mimeType: 'image/png' }] }),

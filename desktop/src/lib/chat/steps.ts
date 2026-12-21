@@ -1,5 +1,6 @@
 // How the conversation is laid out: each message on its own, except a run of tool calls, which folds into one row of
-// steps that opens to show each card. A reply with nothing in it but its calls shows nothing, so it does not break a run.
+// steps that opens to show each card. A reply with nothing in it but its calls shows nothing, so it does not break a run;
+// neither does a call held back while its tools loaded.
 import type { ChatMsg, ImagePart } from './types';
 
 type Tool = Extract<ChatMsg, { role: 'tool' }>;
@@ -18,6 +19,13 @@ export const FOLD_FROM = 2;
 /** A reply that shows nothing: no text, no error, only its calls. */
 const silent = (m: ChatMsg) => m.role === 'assistant' && !m.text && !m.error;
 
+/**
+ * A call held back while its tools loaded (families.ts): the model calls again at once, and that call is the step, so
+ * this one shows nothing and is not counted as one that didn't work.
+ */
+export const heldWhileLoading = (m: ChatMsg): boolean =>
+  m.role === 'tool' && !m.pending && m.isError && !!m.loaded?.length;
+
 export function conversationItems(messages: readonly ChatMsg[]): ConversationItem[] {
   const out: ConversationItem[] = [];
   let run: Step[] = [];
@@ -27,8 +35,8 @@ export function conversationItems(messages: readonly ChatMsg[]): ConversationIte
     run = [];
   };
   messages.forEach((m, i) => {
+    if (heldWhileLoading(m) || silent(m)) return;
     if (m.role === 'tool') run.push({ m, i });
-    else if (silent(m)) return;
     else {
       flush();
       out.push({ kind: 'message', m, i });

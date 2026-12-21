@@ -135,14 +135,16 @@
   </div>
 {/if}
 <details class="group rounded-lg border border-prompt-border bg-cream text-xs" data-testid="tool-card" data-tool={call.name}>
-  <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2">
+  <summary class="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2">
     <span
       class="h-2 w-2 shrink-0 rounded-full {call.pending ? 'animate-pulse bg-ochre' : call.isError ? 'bg-terracotta' : 'bg-celadon'}"
     ></span>
-    <span class="max-w-[60%] min-w-0 shrink-0 truncate font-semibold" title={label} data-testid="tool-card-label">{label}</span>
-    {#if failed}
-      <span class="line-clamp-2 min-w-0 flex-1 text-terracotta-ink" data-testid="tool-card-error">{summary}</span>
-    {:else}
+    <span
+      class="min-w-0 truncate font-semibold {failed ? 'flex-1' : 'max-w-[60%] shrink-0'}"
+      title={label}
+      data-testid="tool-card-label">{label}</span
+    >
+    {#if !failed}
       <span class="min-w-0 flex-1 truncate text-brand-light">{summary}</span>
     {/if}
     {#if call.images.length}
@@ -151,6 +153,10 @@
         alt="Result preview"
         class="h-8 w-8 shrink-0 rounded object-cover"
       />
+    {/if}
+    {#if failed}
+      <!-- On a line of its own under the label, lined up with it, so the sentence has the card's width. -->
+      <span class="line-clamp-2 basis-full pl-4 text-terracotta-ink" data-testid="tool-card-error">{summary}</span>
     {/if}
   </summary>
   <div class="space-y-2 border-t border-prompt-border px-3 py-2">
