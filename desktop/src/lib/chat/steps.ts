@@ -73,6 +73,22 @@ export function stepsSummary(steps: readonly Step[]): StepsSummary {
   };
 }
 
+/**
+ * Whether a row of steps shows open. Once the person opens or closes it, that choice holds while new calls arrive;
+ * until then it opens only while a call waits for their answer.
+ */
+export const stepsOpen = (own: boolean | undefined, asking: boolean): boolean => own ?? asking;
+
+/** How close to the end, in pixels, still counts as reading the newest message. */
+export const FOLLOW_SLACK = 48;
+
+/**
+ * Whether the view keeps up with new messages: only when the person is already at (or within FOLLOW_SLACK of) the
+ * end. Someone who scrolled up to read stays where they are.
+ */
+export const atEnd = (v: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean =>
+  v.scrollHeight - v.scrollTop - v.clientHeight <= FOLLOW_SLACK;
+
 /** The row's count: "3 steps", "3 steps · 1 didn't work". */
 export function stepsCountText(s: Pick<StepsSummary, 'count' | 'failed'>): string {
   const n = `${s.count} step${s.count === 1 ? '' : 's'}`;

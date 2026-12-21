@@ -9,7 +9,7 @@
   import type { CardAnswers } from './approvals';
   import { cardLabel } from './describe';
   import { panelSummary } from './markdown';
-  import { conversationItems, stepsCountText, stepsSummary } from './steps';
+  import { conversationItems, stepsCountText, stepsOpen, stepsSummary } from './steps';
   import type { ChatMsg } from './types';
 
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
@@ -36,6 +36,12 @@
     afterNotice?: Snippet<[Notice, boolean]>;
   } = $props();
   const items = $derived(conversationItems(messages));
+  /**
+   * Each row of steps the person opened or closed, by its key. The row is drawn again with every new step, so its open
+   * state lives here: otherwise each update would fold a row they had opened.
+   */
+  const opened = $state<Record<string, boolean>>({});
+  const stepsKey = (item: (typeof items)[number]) => (item.kind === 'steps' ? `s${item.steps[0].i}` : `m${item.i}`);
 </script>
 
 {#snippet message(m: ChatMsg, i: number)}
@@ -103,13 +109,18 @@
   {/if}
 {/snippet}
 
-{#each items as item (item.kind === 'steps' ? `s${item.steps[0].i}` : `m${item.i}`)}
+{#each items as item (stepsKey(item))}
   {#if item.kind === 'message'}
     {@render message(item.m, item.i)}
   {:else}
     {@const s = stepsSummary(item.steps)}
+    {@const key = stepsKey(item)}
     <div class="max-w-[85%] space-y-2" data-testid="steps">
-      <details class="group/steps rounded-lg border border-prompt-border bg-cream text-xs" open={s.asking || undefined}>
+      <details
+        class="group/steps rounded-lg border border-prompt-border bg-cream text-xs"
+        open={stepsOpen(opened[key], s.asking)}
+        ontoggle={(e) => (opened[key] = e.currentTarget.open)}
+      >
         <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2" data-testid="steps-row">
           <span class="h-2 w-2 shrink-0 rounded-full {s.running ? 'animate-pulse bg-ochre' : s.failed ? 'bg-terracotta' : 'bg-celadon'}"></span>
           <span class="shrink-0 font-semibold" data-testid="steps-count">{s.running ? 'Working' : stepsCountText(s)}</span>

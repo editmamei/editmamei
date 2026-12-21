@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { render } from 'svelte/server';
 import ToolCard from '../src/lib/chat/ToolCard.svelte';
 import { cardLabel } from '../src/lib/chat/describe';
-import { conversationItems, stepsCountText, stepsSummary } from '../src/lib/chat/steps';
+import { atEnd, conversationItems, FOLLOW_SLACK, stepsCountText, stepsOpen, stepsSummary } from '../src/lib/chat/steps';
 import type { ChatMsg } from '../src/lib/chat/types';
 import ConversationTest from './fixtures/ConversationTest.svelte';
 
@@ -104,6 +104,26 @@ describe('the folded row on screen', () => {
       props: { messages: run({ pending: true, approval: { state: 'asking', destructive: false, everyTime: true } }) }
     }).body;
     expect(asking).toMatch(/<details[^>]*\sopen/);
+  });
+
+  it('keeps the row the way the person left it while new calls arrive', () => {
+    // Untouched: open only while a call asks.
+    expect(stepsOpen(undefined, false)).toBe(false);
+    expect(stepsOpen(undefined, true)).toBe(true);
+    // Opened by hand: stays open when the next call does not ask.
+    expect(stepsOpen(true, false)).toBe(true);
+    // Closed by hand: stays closed even when a call asks.
+    expect(stepsOpen(false, true)).toBe(false);
+  });
+
+  it('follows new messages only from the end of the conversation', () => {
+    const view = (fromEnd: number) => ({ scrollHeight: 2000, clientHeight: 500, scrollTop: 1500 - fromEnd });
+    expect(atEnd(view(0))).toBe(true);
+    expect(atEnd(view(FOLLOW_SLACK))).toBe(true);
+    expect(atEnd(view(FOLLOW_SLACK + 1))).toBe(false);
+    expect(atEnd(view(800))).toBe(false);
+    // Shorter than the view: nothing to scroll, always at the end.
+    expect(atEnd({ scrollHeight: 300, clientHeight: 500, scrollTop: 0 })).toBe(true);
   });
 
   it('shows a notice as a card with the screen\u2019s next step, told which notice is the newest', () => {

@@ -35,6 +35,8 @@
     pastedText,
     type Attachment
   } from '../lib/chat/attachments';
+  import { atEnd } from '../lib/chat/steps';
+  import type { ChatMsg } from '../lib/chat/types';
 
   /** A model that can look at photos and call tools, and worked in our tests. */
   const RECOMMENDED_PULL = `ollama pull ${RECOMMENDED_MODEL}`;
@@ -75,12 +77,21 @@
     void chat.refresh();
   });
 
-  // Keep the newest message in view while a reply streams in.
+  /** The view keeps up with new messages; false once the person scrolls up to read. */
+  let following = true;
+  /** The conversation on screen: another one (opened or new) starts at its end. */
+  let shown: ChatMsg[] | undefined;
+
+  // Keep the newest message in view while a reply streams in, unless the person scrolled up.
   $effect(() => {
     const last = chat.messages[chat.messages.length - 1];
     void chat.messages.length;
     void (last && 'text' in last ? last.text.length : 0);
-    void tick().then(() => list?.scrollTo({ top: list.scrollHeight }));
+    if (chat.messages !== shown) {
+      shown = chat.messages;
+      following = true;
+    }
+    if (following) void tick().then(() => list?.scrollTo({ top: list.scrollHeight }));
   });
 
   /** Files waiting to go with the next message. */
@@ -182,8 +193,9 @@
     };
   });
 
-  /** Empties the box and returns what it held. */
+  /** Empties the box and returns what it held. Sending moves the view back to the end, to follow the reply. */
   function takeDraft() {
+    following = true;
     const out = { text: draft, files: attached };
     draft = '';
     attached = [];
@@ -301,7 +313,12 @@
     <p class="border-b border-prompt-border bg-sage px-6 py-2 text-xs text-brand" data-testid="chat-thinking-hint">{THINKING_MODEL_HINT}</p>
   {/if}
 
-  <div bind:this={list} class="min-h-0 flex-1 overflow-y-auto px-6 py-4" data-testid="chat-messages">
+  <div
+    bind:this={list}
+    onscroll={() => (following = atEnd(list))}
+    class="min-h-0 flex-1 overflow-y-auto px-6 py-4"
+    data-testid="chat-messages"
+  >
     <!-- One readable column on a wide window; the scroll bar stays at the window's edge. -->
     <div class="mx-auto w-full max-w-4xl space-y-3" data-testid="chat-column">
     {#if !chat.messages.length}
