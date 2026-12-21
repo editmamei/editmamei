@@ -72,6 +72,9 @@ export class PhotoCraftError extends Error {
   }
 }
 
+/** The engine stopped waiting for a call; PhotoCraft goes on with it, so its outcome is unknown. */
+export class PhotoCraftUnansweredError extends PhotoCraftError {}
+
 /**
  * - auto: `photocraft-cli mcp`, which works in the open PhotoCraft window when the person lets
  *   agents use it (ArtCraft Launcher › Settings › AI agents) and headless otherwise. The default.
@@ -281,6 +284,8 @@ export interface CallHistory {
   last?: HistoryRead;
   /** A call before `done` added rows that couldn't be counted: undo can't reach past it. */
   lost?: boolean;
+  /** PhotoCraft left a call before `done` unanswered: whether it landed is unknown. */
+  unanswered?: boolean;
 }
 
 /**
@@ -385,6 +390,12 @@ export class PhotoCraftBackend {
           await this.readGrantedFolders(link);
         } catch (e) {
           await link.close().catch(() => undefined);
+          if (isTimeout(e)) {
+            throw new PhotoCraftError(
+              'PhotoCraft started but did not answer. If its window is open, a dialog there may be waiting: close it, then try again.',
+              'not_connected'
+            );
+          }
           throw e;
         }
         this.link = link;
@@ -455,12 +466,29 @@ export class PhotoCraftBackend {
   }
 
   /**
+   * Whether this session is PhotoCraft's window. In auto mode PhotoCraft decides: only the window
+   * offers control_call, and only the window puts its own folder setting in place of the folder
+   * the engine passed. A session that shows neither sign of one or the other is `unsure`.
+   */
+  private sessionKind(link: PhotoCraftLink): 'window' | 'headless' | 'unsure' {
+    if (this.config.mode === 'bridge') return 'window';
+    if (this.config.mode === 'headless') return 'headless';
+    if (link.hasTool?.('control_call')) return 'window';
+    const ours =
+      !!this.grantedWriteRoot &&
+      !!this.config.writeRoot &&
+      resolve(this.grantedWriteRoot) === resolve(this.config.writeRoot);
+    // agent_folders listed: the tool list was read, so the missing control_call means something.
+    return ours && link.hasTool?.('agent_folders') ? 'headless' : 'unsure';
+  }
+
+  /**
    * How long the next call may take. Headless, a host that lets the work outlast its reply
    * (`waitDeadline`) decides; a tool's own `deadline` does not, because PhotoCraft finishes a call
    * the engine stops waiting for, and the outcome would go unreported.
    */
-  private callLimit(): number {
-    if (this.config.mode !== 'headless') return this.limits.windowMs;
+  private callLimit(link: PhotoCraftLink): number {
+    if (this.sessionKind(link) !== 'headless') return this.limits.windowMs;
     // The rest of a verb call that already went unanswered (its clean-up) doesn't wait that long again.
     if (this.unanswered && this.inCall.getStore()) return this.limits.windowMs;
     const until = currentToolBudget()?.waitDeadline;
@@ -472,7 +500,7 @@ export class PhotoCraftBackend {
   call<T = unknown>(tool: string, args: Record<string, unknown> = {}): Promise<CallOutcome<T>> {
     const run = async (): Promise<CallOutcome<T>> => {
       const link = await this.connect();
-      const limit = this.callLimit();
+      const limit = this.callLimit(link);
       try {
         return (await link.callTool(tool, args, limit)) as CallOutcome<T>;
       } catch (e) {
@@ -481,22 +509,18 @@ export class PhotoCraftBackend {
         // reconnects instead of failing forever.
         const msg = e instanceof Error ? e.message : String(e);
         // The wait is over, not the call: PhotoCraft goes on with it. Headless that is a long
-        // job; in the window it is most likely a dialog waiting for the person. In auto mode
-        // without the window inspector, which of the two is unknown.
+        // job; in the window it is most likely a dialog waiting for the person.
         if (isTimeout(e)) {
           if (this.inCall.getStore()) this.unanswered = true;
-          const inWindow =
-            this.config.mode === 'bridge' ||
-            (this.config.mode === 'auto' && link.hasTool?.('control_call') === true);
-          const unsure = this.config.mode === 'auto' && !inWindow;
-          throw new PhotoCraftError(
+          const kind = this.sessionKind(link);
+          throw new PhotoCraftUnansweredError(
             `PhotoCraft did not answer ${tool} within ${waited(limit)}. ` +
-              (inWindow
+              (kind === 'window'
                 ? 'A dialog may be open in the PhotoCraft window: ask the person to close it, then check the document before trying again.'
-                : unsure
+                : kind === 'unsure'
                   ? 'It may still be working, or, if the PhotoCraft window is open, a dialog there may be waiting: check the document before trying again.'
                   : 'It may still be working: check the document before trying again.'),
-            inWindow ? 'dialog_open' : 'command_failed'
+            kind === 'window' ? 'dialog_open' : 'command_failed'
           );
         }
         if (/closed|EPIPE|not connected|ECONNRESET|exited/i.test(msg)) {
@@ -569,6 +593,8 @@ export class PhotoCraftBackend {
   async callHistory(index: number): Promise<{ calls?: CallHistory; changed: boolean }> {
     const h = this.calls.get(index);
     if (!h) return { changed: false };
+    // No edit counted since a call went unanswered: there is no History to compare with.
+    if (!h.last) return { calls: h, changed: false };
     if (sameHistory(h.last, await this.readHistory())) return { calls: h, changed: false };
     this.calls.delete(index);
     return { changed: true };
@@ -585,7 +611,7 @@ export class PhotoCraftBackend {
     const before = await this.readHistory();
     const h = this.calls.get(index);
     // Changed since our last call: what is on top isn't ours any more.
-    if (h && !sameHistory(h.last, before)) this.calls.delete(index);
+    if (h?.last && !sameHistory(h.last, before)) this.calls.delete(index);
     this.pending = { index, before };
     if (this.callMarked === false) this.callMarked = true;
   }
@@ -601,7 +627,7 @@ export class PhotoCraftBackend {
     if (!p) return;
     // Which rows an unanswered call adds is unknown until it ends: nothing to step back or count.
     if (this.unanswered) {
-      this.calls.delete(p.index);
+      this.calls.set(p.index, { done: [], undone: [], unanswered: true });
       return;
     }
     try {
@@ -651,7 +677,7 @@ export class PhotoCraftBackend {
       }
     } catch (e) {
       // Unanswered, not failed: a roll back now would land after the steps, whenever they end.
-      if (this.unanswered) throw e;
+      if (e instanceof PhotoCraftUnansweredError) throw e;
       failure = e instanceof Error ? e.message : String(e);
     }
     const drop = history.deleteSnapshot(snap.snapshot);
@@ -660,7 +686,10 @@ export class PhotoCraftBackend {
       await this.command(back.id, back.params);
       if (this.hasCommand(drop.id)) await this.command(drop.id, drop.params).catch(() => undefined);
       throw new PhotoCraftError(
-        `${failure}. Rolled back: the document is as it was before this call.`,
+        `${failure}. ` +
+          (this.unanswered
+            ? 'These steps were rolled back, but PhotoCraft left an earlier part of this call unanswered: check the document before trying again.'
+            : 'Rolled back: the document is as it was before this call.'),
         'command_failed'
       );
     }

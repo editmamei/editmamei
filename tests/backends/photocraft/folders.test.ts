@@ -144,11 +144,16 @@ describe('a dialog in the PhotoCraft window', () => {
 
   it('turns a call that stalls past the client timeout into a refusal', async () => {
     const stall = (name: string) => {
-      if (name === 'doc_inspect') {
-        throw Object.assign(new Error('Request timed out'), { code: 'REQUEST_TIMEOUT' });
-      }
+      if (name === 'doc_inspect') throw timeouts[next++ % timeouts.length];
       return {};
     };
+    // The MCP client's own code, and JSON-RPC's as a code or only in the message.
+    const timeouts = [
+      Object.assign(new Error('Request timed out'), { code: 'REQUEST_TIMEOUT' }),
+      Object.assign(new Error('Request timed out'), { code: -32001 }),
+      new Error('MCP error -32001: Request timed out'),
+    ];
+    let next = 0;
     const cases = [
       ['bridge', undefined, 'dialog_open', 'A dialog may be open'],
       ['auto', ['control_call'], 'dialog_open', 'A dialog may be open'],
@@ -157,10 +162,12 @@ describe('a dialog in the PhotoCraft window', () => {
     ] as const;
     for (const [mode, tools, code, text] of cases) {
       const { backend } = backendWith(stall, mode, tools ? [...tools] : undefined);
-      await expect(backend.call('doc_inspect', {})).rejects.toMatchObject({
-        code,
-        message: expect.stringContaining(text),
-      });
+      for (const _ of timeouts) {
+        await expect(backend.call('doc_inspect', {})).rejects.toMatchObject({
+          code,
+          message: expect.stringContaining(text),
+        });
+      }
       // The connection is kept: the next call goes through.
       await expect(backend.call('session_list', {})).resolves.toBeDefined();
     }

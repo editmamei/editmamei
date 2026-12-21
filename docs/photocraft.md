@@ -83,7 +83,7 @@ PhotoCraft opens only photos inside its read folders and writes only inside its 
 `export_photo` picks the format from the extension: `.psd` keeps layers (and the open document becomes that file); `.jpg`, `.png`, `.webp` and `.tif` are flattened copies.
 
 - In the PhotoCraft window, JPEG and WebP quality can come from PhotoCraft's own export settings. `export_photo` warns when it couldn't use the quality you asked for.
-- A big save can take a while. Headless, Editmamei waits up to 10 minutes for PhotoCraft to finish one step; in the PhotoCraft window it waits a minute, since a longer wait there is usually a dialog. When it stops waiting it says so: PhotoCraft may still finish the step, so check the document before trying again.
+- A big save can take a while. Headless, Editmamei waits up to 10 minutes for PhotoCraft to finish one step; in the PhotoCraft window, or when it can't tell which it has, it waits a minute, since a longer wait there is usually a dialog. When it stops waiting it says so: PhotoCraft may still finish the step, so check the document before trying again.
 - PhotoCraft writes a Shadows/Highlights Smart Filter into a PSD or TIFF only with its default settings. `export_photo` warns when that happens. Keep the document open in PhotoCraft to keep re-tuning it.
 
 ---

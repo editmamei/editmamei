@@ -33,8 +33,8 @@ export interface ToolBudgetContext {
   /** Absolute epoch-ms instant every script started under this call must finish by. */
   deadline: number;
   /**
-   * Optional, epoch ms: how long a GIMP operation under this call may keep it waiting, when a host
-   * lets the work outlast `deadline` (Connect answers the client by `deadline` and lets the job
+   * Optional, epoch ms: how long a GIMP operation, or a call to a headless PhotoCraft, may keep this
+   * call waiting, when a host lets the work outlast `deadline` (Connect answers the client by `deadline` and lets the job
    * finish). `deadline` stays the reply's own, which handlers read to skip optional extras. Absent
    * on hosts that don't do this; an optional field, so host and module still read each other.
    */
