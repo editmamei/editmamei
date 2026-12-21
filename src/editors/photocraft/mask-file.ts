@@ -3,7 +3,15 @@
  * partly) becomes a saved selection. The mask is scaled to the document, or to a layer's box, in
  * Node, so PhotoCraft only ever loads a mask the size of the document.
  */
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname } from 'node:path';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import type { DecodedImage } from '../../detection/runtime.js';
@@ -17,8 +25,13 @@ import { channels, select } from './steps.js';
 export const MAX_MASK_FILE_BYTES = 256 * 1024 * 1024;
 /** The longest side of a mask image, in pixels (GIMP's load_mask has the same). */
 export const MAX_MASK_SIDE_PX = 30_000;
-/** The most pixels in a mask image. It is decoded to RGBA in memory: 64 MP is 256 MB. */
+/** The most pixels in a mask image: decoded to 8-bit RGBA in memory, 64 MP is 256 MB. */
 export const MAX_MASK_PIXELS = 64_000_000;
+/** The most bytes a mask's pixel data may inflate to (a 16-bit or many-channel PNG is larger). */
+export const MAX_MASK_RAW_BYTES = 256 * 1024 * 1024;
+
+/** Bytes a pixel takes, by PNG color type (gray, RGB, gray-alpha, RGBA), at 8 bits. */
+const PNG_CHANNELS: Record<number, number> = { 0: 1, 2: 3, 4: 2, 6: 4 };
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -44,9 +57,17 @@ export function maskPngSize(buf: Buffer): { width: number; height: number } {
   if (!width || !height) {
     throw new PhotoCraftError('The mask PNG has no pixels. Nothing was changed.', 'bad_input');
   }
-  if (width > MAX_MASK_SIDE_PX || height > MAX_MASK_SIDE_PX || width * height > MAX_MASK_PIXELS) {
+  const depth = buf[24];
+  const channels = PNG_CHANNELS[buf[25]] ?? 4;
+  const rawBytes = height * (width * channels * Math.max(1, depth / 8) + 1);
+  if (
+    width > MAX_MASK_SIDE_PX ||
+    height > MAX_MASK_SIDE_PX ||
+    width * height > MAX_MASK_PIXELS ||
+    rawBytes > MAX_MASK_RAW_BYTES
+  ) {
     throw new PhotoCraftError(
-      `The mask is ${width}x${height}: at most ${MAX_MASK_SIDE_PX} px a side and ${MAX_MASK_PIXELS / 1_000_000} megapixels. Nothing was changed.`,
+      `The mask is ${width}x${height}: at most ${MAX_MASK_SIDE_PX} px a side, ${MAX_MASK_PIXELS / 1_000_000} megapixels, and ${MAX_MASK_RAW_BYTES / 1024 / 1024} MB of pixel data. Nothing was changed.`,
       'bad_input'
     );
   }
@@ -102,21 +123,46 @@ export function placeMask(
   return out;
 }
 
-/** Read the mask file: a PNG within the caps, as gray. */
-export function readMaskFile(path: string): { gray: Uint8Array; width: number; height: number } {
-  let size: number;
+/** Read at most `max` bytes of a regular file; more, or anything else (a device, a pipe), is refused. */
+function readBounded(path: string, max: number): Buffer {
+  let fd: number;
   try {
-    size = statSync(path).size;
+    fd = openSync(path, 'r');
   } catch {
-    throw new PhotoCraftError(`No mask file at ${path}. Nothing was changed.`, 'bad_input');
-  }
-  if (size > MAX_MASK_FILE_BYTES) {
     throw new PhotoCraftError(
-      `The mask file is over ${MAX_MASK_FILE_BYTES / 1024 / 1024} MB. Nothing was changed.`,
+      'No mask file can be read at file_path. Nothing was changed.',
       'bad_input'
     );
   }
-  const buf = readFileSync(path);
+  try {
+    if (!fstatSync(fd).isFile()) {
+      throw new PhotoCraftError('file_path is not a file. Nothing was changed.', 'bad_input');
+    }
+    const buf = Buffer.alloc(max + 1);
+    let n = 0;
+    for (;;) {
+      const got = readSync(fd, buf, n, buf.length - n, null);
+      if (got === 0) break;
+      n += got;
+      if (n > max) {
+        throw new PhotoCraftError(
+          `The mask file is over ${max / 1024 / 1024} MB. Nothing was changed.`,
+          'bad_input'
+        );
+      }
+    }
+    return buf.subarray(0, n);
+  } catch (e) {
+    if (e instanceof PhotoCraftError) throw e;
+    throw new PhotoCraftError('The mask file could not be read. Nothing was changed.', 'bad_input');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Read the mask file: a PNG within the caps, as gray. */
+export function readMaskFile(path: string): { gray: Uint8Array; width: number; height: number } {
+  const buf = readBounded(path, MAX_MASK_FILE_BYTES);
   const { width, height } = maskPngSize(buf);
   let img: DecodedImage;
   try {
@@ -146,7 +192,8 @@ export interface Imported {
 
 /**
  * Import the mask at `path` as the saved selection `name` (replacing one of that name), scaled to
- * the document or to `layer`'s box. The current selection is left as it was.
+ * the document or to `layer`'s box. The current selection is left as it was, and both are read
+ * back afterwards.
  */
 export async function importSelection(
   pc: PhotoCraftBackend,
@@ -155,8 +202,9 @@ export async function importSelection(
   name: string,
   layer?: string
 ): Promise<Imported> {
-  const doc = await pc.editing(index);
+  // The file first: a bad one is refused before PhotoCraft is touched at all.
   const mask = readMaskFile(path);
+  const doc = await pc.editing(index);
   const d = await readActive(pc);
   const docWidth = Number(d.width ?? doc.width);
   const docHeight = Number(d.height ?? doc.height);
@@ -184,34 +232,52 @@ export async function importSelection(
   }
   const replaced = (d.channels?.alpha ?? []).some((c) => c.name === name);
   const hadSelection = Boolean(d.hasSelection);
+  const boundsBefore = JSON.stringify(d.selectionBounds ?? null);
   const keep = `editmamei-import-${process.pid}-${++made}`;
   const file = pc.writePath('.editmamei', `import-${process.pid}-${Date.now()}-${made}.png`);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, encodeGrayPng(placed, docWidth, docHeight));
-  if (hadSelection) {
-    // Storing the selection makes the new channel the edit target: put it back on the image.
-    await pc.run('Keep selection', [channels.storeSelection(keep), channels.targetComposite()]);
-  }
-  let restored = false;
+  let kept = false;
+  let done = false;
   try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, encodeGrayPng(placed, docWidth, docHeight));
+    if (hadSelection) {
+      // Storing the selection makes the new channel the edit target: put it back on the image.
+      await pc.run('Keep selection', [channels.storeSelection(keep), channels.targetComposite()]);
+      kept = true;
+    }
     await loadMask(pc, index, file, undefined);
     await pc.run('Import selection', [
       select.save(name, replaced),
-      ...(hadSelection
-        ? [channels.loadSelection(keep), channels.remove(keep)]
-        : [select.deselect()]),
+      ...(kept ? [channels.loadSelection(keep), channels.remove(keep)] : [select.deselect()]),
     ]);
-    restored = true;
+    done = true;
   } finally {
     rmSync(file, { force: true });
-    if (!restored) {
-      await pc
-        .run(
-          'Restore selection',
-          hadSelection ? [channels.loadSelection(keep), channels.remove(keep)] : [select.deselect()]
-        )
-        .catch(() => undefined);
+    if (!done) {
+      // Kept: load it back. Keeping failed: the selection is untouched, but a half-run keep step
+      // may have left its channel. Nothing was selected: the mask load may have selected it.
+      const back = kept
+        ? [channels.loadSelection(keep), channels.remove(keep)]
+        : hadSelection
+          ? [channels.targetComposite(), channels.remove(keep)]
+          : [select.deselect()];
+      await pc.run('Restore selection', back).catch(() => undefined);
     }
+  }
+  const after = await readActive(pc);
+  const alpha = (after.channels?.alpha ?? []).map((c) => c.name);
+  if (!alpha.includes(name)) {
+    throw new PhotoCraftError(`PhotoCraft did not keep "${name}".`, 'command_failed');
+  }
+  if (
+    alpha.includes(keep) ||
+    Boolean(after.hasSelection) !== hadSelection ||
+    JSON.stringify(after.selectionBounds ?? null) !== boundsBefore
+  ) {
+    throw new PhotoCraftError(
+      `"${name}" was saved, but the selection from before was not put back as it was.`,
+      'command_failed'
+    );
   }
   return {
     name,

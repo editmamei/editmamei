@@ -83,6 +83,8 @@ export interface FakeLayerSeed {
   smart?: boolean;
   /** Another kind of layer, such as Type. */
   kind?: string;
+  /** [x, y, width, height] of its pixels. Default the whole 100 x 80 document. */
+  bounds?: number[];
   children?: FakeLayerSeed[];
 }
 
@@ -184,7 +186,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     blend: s.children ? 'Pass Through' : 'Normal',
     hasMask: s.hasMask ?? false,
     ...(s.adjustment ? { adjustment: { kind: s.adjustment, params: {} } } : {}),
-    ...(s.children ? { children: s.children.map(make) } : { bounds: [0, 0, 100, 80] }),
+    ...(s.children ? { children: s.children.map(make) } : { bounds: s.bounds ?? [0, 0, 100, 80] }),
   });
   const background: FakeLayer = {
     id: 1,

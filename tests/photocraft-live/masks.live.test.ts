@@ -155,6 +155,9 @@ describe('PhotoCraft masks', () => {
         );
         expect(at(20, 80)).toBeGreaterThanOrEqual(250);
         expect(at(90, 20)).toBeGreaterThanOrEqual(250);
+        // Loaded soft, not thresholded: the edge pixels are the bilinear values Node wrote.
+        expect(Math.abs(at(99, 80) - 159)).toBeLessThanOrEqual(3);
+        expect(Math.abs(at(100, 80) - 96)).toBeLessThanOrEqual(3);
         expect(at(110, 80)).toBeLessThanOrEqual(5);
         expect(at(180, 140)).toBeLessThanOrEqual(3);
       } finally {
@@ -167,12 +170,13 @@ describe('PhotoCraft masks', () => {
   it(
     'with a layer, the mask covers only that layer’s box',
     async () => {
+      // A small gray Patch under a full white Top: Top masked by Patch's box shows white only there.
       const document = await openInPhotoCraft(engine, black);
-      const small = join(engine.home, 'small-white.png');
+      const small = join(engine.home, 'small-gray.png');
       writeFileSync(
         small,
         encodePng(
-          flat(40, 40, () => 255),
+          flat(40, 40, () => 128),
           { alpha: false }
         )
       );
@@ -191,6 +195,7 @@ describe('PhotoCraft masks', () => {
           name: 'Patch',
           at: [120, 60],
         });
+        await engine.ok('place_image', { document, file_path: white, name: 'Top' });
         const r = await engine.ok('saved_selection', {
           document,
           op: 'import',
@@ -199,7 +204,65 @@ describe('PhotoCraft masks', () => {
           layer: 'Patch',
         });
         expect(r.structuredContent).toMatchObject({ placed_at: [120, 60, 40, 40] });
-        expect(Number(r.structuredContent?.fraction)).toBeCloseTo((40 * 40) / (W * H), 3);
+        await engine.ok('saved_selection', { document, op: 'load', name: 'Patch area' });
+        await engine.ok('layer_mask', {
+          document,
+          op: 'create',
+          layer: 'Top',
+          source: 'selection',
+        });
+        const at = await exported(document, 'layer-box');
+        console.log(`layer box: inside ${at(140, 80)} outside ${at(110, 80)} ${at(20, 20)}`);
+        expect(at(140, 80)).toBeGreaterThanOrEqual(250);
+        expect(at(121, 61)).toBeGreaterThanOrEqual(250);
+        expect(at(110, 80)).toBeLessThanOrEqual(3);
+        expect(at(170, 110)).toBeLessThanOrEqual(3);
+        expect(at(20, 20)).toBeLessThanOrEqual(3);
+      } finally {
+        await engine.call('close_photo', { document });
+      }
+    },
+    CALL_TIMEOUT_MS
+  );
+
+  it(
+    'a selection made before the import is the selection after it, and edits still land on layers',
+    async () => {
+      const document = await whiteOverBlack();
+      const mask = join(engine.home, 'right-half.png');
+      writeFileSync(
+        mask,
+        encodePng(
+          flat(20, 16, (x) => (x >= 10 ? 255 : 0)),
+          { alpha: false }
+        )
+      );
+      try {
+        await engine.ok('select', {
+          document,
+          mode: 'rectangle',
+          region: { x: 10, y: 10, width: 50, height: 40 },
+        });
+        await engine.ok('saved_selection', {
+          document,
+          op: 'import',
+          file_path: mask,
+          name: 'Right',
+        });
+        const list = await engine.ok('saved_selection', { document, op: 'list' });
+        expect(list.structuredContent?.saved_selections).toEqual([{ name: 'Right' }]);
+        // The rectangle is still the selection: a mask made from it shows Top only there.
+        await engine.ok('layer_mask', {
+          document,
+          op: 'create',
+          layer: 'Top',
+          source: 'selection',
+        });
+        const at = await exported(document, 'kept-selection');
+        console.log(`kept selection: inside ${at(30, 30)} outside ${at(100, 30)} ${at(150, 100)}`);
+        expect(at(30, 30)).toBeGreaterThanOrEqual(250);
+        expect(at(100, 30)).toBeLessThanOrEqual(3);
+        expect(at(150, 100)).toBeLessThanOrEqual(3);
       } finally {
         await engine.call('close_photo', { document });
       }

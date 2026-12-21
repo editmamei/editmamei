@@ -6,6 +6,7 @@
 import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { encodeGrayPng } from '@editmamei/editors/photocraft/image.ts';
@@ -14,6 +15,7 @@ import {
   maskGray,
   maskPngSize,
   placeMask,
+  readMaskFile,
 } from '@editmamei/editors/photocraft/mask-file.ts';
 import { gimpAdapter } from '@editmamei/verbs/adapters/gimp.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
@@ -112,6 +114,46 @@ describe('mask files: reading, gray and placing', () => {
     expect(() => maskPngSize(many)).toThrow(/64 megapixels/);
   });
 
+  it('refuses a crafted PNG before it can take memory: a second header, a bomb, cut-short data', () => {
+    const chunk = (type: string, data: Buffer): Buffer => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length);
+      return Buffer.concat([len, Buffer.from(type, 'ascii'), data, Buffer.alloc(4)]);
+    };
+    const ihdr = (w: number, h: number) => {
+      const d = Buffer.alloc(13);
+      d.writeUInt32BE(w, 0);
+      d.writeUInt32BE(h, 4);
+      d[8] = 8;
+      return chunk('IHDR', d);
+    };
+    const sig = encodeGrayPng(new Uint8Array(1), 1, 1).subarray(0, 8);
+    const png = (...chunks: Buffer[]) => {
+      const path = join(dir, `crafted-${Math.random().toString(36).slice(2)}.png`);
+      writeFileSync(path, Buffer.concat([sig, ...chunks, chunk('IEND', Buffer.alloc(0))]));
+      return path;
+    };
+    const one = deflateSync(Buffer.from([0, 255]));
+    // A 1x1 header, then one claiming 30000x30000.
+    expect(() => readMaskFile(png(ihdr(1, 1), ihdr(30_000, 30_000), chunk('IDAT', one)))).toThrow(
+      /header/
+    );
+    // A small file of zeros that inflates far past its 1000x1000 size.
+    const bomb = deflateSync(Buffer.alloc(20_000_000));
+    expect(() => readMaskFile(png(ihdr(1000, 1000), chunk('IDAT', bomb)))).toThrow(/size/);
+    // Data for fewer rows than the header says.
+    expect(() => readMaskFile(png(ihdr(100, 100), chunk('IDAT', one)))).toThrow(/cut short/);
+    // 16-bit RGBA within the pixel cap is still too much pixel data.
+    const deep = Buffer.alloc(13);
+    deep.writeUInt32BE(7000, 0);
+    deep.writeUInt32BE(7000, 4);
+    deep[8] = 16;
+    deep[9] = 6;
+    expect(() => readMaskFile(png(chunk('IHDR', deep), chunk('IDAT', one)))).toThrow(
+      /MB of pixel data/
+    );
+  });
+
   it('takes the luminance, over black where the mask is transparent', () => {
     const img = {
       width: 3,
@@ -168,7 +210,7 @@ describe('PhotoCraft saved_selection import', () => {
       replaced: false,
       placed_at: [0, 0, 100, 80],
     });
-    expect((r.structuredContent as { fraction: number }).fraction).toBeGreaterThan(0.2);
+    expect((r.structuredContent as { fraction: number }).fraction).toBeCloseTo(0.5, 2);
     // The scaled copy written for PhotoCraft is gone.
     expect(readdirSync(join(fake.backend.writePath('.editmamei')))).toEqual([]);
   });
@@ -181,15 +223,37 @@ describe('PhotoCraft saved_selection import', () => {
     expect(fake.state.hasSelection).toBe(false);
   });
 
-  it('places the mask on a layer’s box', async () => {
-    const { verb } = setup();
+  it('places the mask on a layer’s box, not the whole document', async () => {
+    const { verb } = setup({ layers: [{ name: 'Glow', bounds: [20, 10, 40, 30] }] });
     const path = maskFile('layer.png', [255], 1, 1);
     const r = await verb('saved_selection', 'import', {
       file_path: path,
       name: 'On glow',
       layer: 'Glow',
     });
-    expect(r.structuredContent).toMatchObject({ placed_at: [0, 0, 100, 80] });
+    expect(r.structuredContent).toMatchObject({ placed_at: [20, 10, 40, 30] });
+    // 40 x 30 of the 100 x 80 document.
+    expect((r.structuredContent as { fraction: number }).fraction).toBeCloseTo(0.15, 3);
+  });
+
+  it('on a failed step, removes its kept channel and temp file and puts the selection back', async () => {
+    for (const missing of ['channel.new', 'select.saveSelection']) {
+      const { fake, verb } = setup({ hasSelection: true, missing: [missing] });
+      const path = maskFile(`fail-${missing}.png`, [255], 1, 1);
+      expect(
+        await refusal(verb('saved_selection', 'import', { file_path: path, name: 'Subject' }))
+      ).not.toBe('not refused');
+      expect(fake.state.alpha.filter((n) => n.startsWith('editmamei-'))).toEqual([]);
+      expect(fake.state.alpha).not.toContain('Subject');
+      expect(fake.state.hasSelection).toBe(true);
+      expect(readdirSync(fake.backend.writePath('.editmamei'))).toEqual([]);
+    }
+    // With nothing selected before, a failed save leaves nothing selected.
+    const { fake, verb } = setup({ missing: ['select.saveSelection'] });
+    const path = maskFile('fail-none.png', [255], 1, 1);
+    await refusal(verb('saved_selection', 'import', { file_path: path, name: 'Subject' }));
+    expect(fake.state.hasSelection).toBe(false);
+    expect(readdirSync(fake.backend.writePath('.editmamei'))).toEqual([]);
   });
 
   it('refuses before touching the document: no file, a relative path, an all-black mask', async () => {
@@ -206,6 +270,9 @@ describe('PhotoCraft saved_selection import', () => {
     expect(
       await refusal(verb('saved_selection', 'import', { file_path: black, name: 'X' }))
     ).toMatch(/selects nothing/);
+    expect(await refusal(verb('saved_selection', 'import', { file_path: dir, name: 'X' }))).toMatch(
+      /not a file|can be read/
+    );
     expect(fake.commands()).toEqual([]);
     expect(fake.state.alpha).toEqual([]);
   });

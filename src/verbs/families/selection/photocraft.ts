@@ -178,10 +178,11 @@ export const photocraftSelection: AdapterBindings = {
       });
     }),
     import: direct(async (a, ctx) => {
+      const path = requireLocalPath('file_path', a.file_path);
       const r = await importSelection(
         photoCraft(),
         docIndex(ctx),
-        requireLocalPath('file_path', a.file_path),
+        path,
         String(a.name),
         str(a.layer)
       );
