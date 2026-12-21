@@ -137,6 +137,10 @@ describe('the folded row on screen', () => {
     expect(follows(1500, at(1490))).toBe(false);
     // Down but short of the end: still not following.
     expect(follows(800, at(1000))).toBe(false);
+    // Down into the slack: following again, without reaching the very end.
+    expect(follows(1400, at(1470))).toBe(true);
+    // A move up that leaves the view within a pixel of the very end is the content getting shorter.
+    expect(follows(1500, at(1299.5, 1800))).toBe(true);
     // The content got shorter and the view sits at its very end: still following.
     expect(follows(1500, at(1300, 1800))).toBe(true);
   });

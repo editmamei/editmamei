@@ -119,7 +119,10 @@
       <details
         class="group/steps rounded-lg border border-prompt-border bg-cream text-xs"
         open={stepsOpen(opened[key], s.asking)}
-        ontoggle={(e) => (opened[key] = e.currentTarget.open)}
+        ontoggle={(e) => {
+          // Toggle also fires when a question opens the row: only a change the row was not told to make is the person's.
+          if (e.currentTarget.open !== stepsOpen(opened[key], s.asking)) opened[key] = e.currentTarget.open;
+        }}
       >
         <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2" data-testid="steps-row">
           <span class="h-2 w-2 shrink-0 rounded-full {s.running ? 'animate-pulse bg-ochre' : s.failed ? 'bg-terracotta' : 'bg-celadon'}"></span>

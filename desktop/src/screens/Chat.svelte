@@ -315,13 +315,15 @@
     <p class="border-b border-prompt-border bg-sage px-6 py-2 text-xs text-brand" data-testid="chat-thinking-hint">{THINKING_MODEL_HINT}</p>
   {/if}
 
+  <!-- No scroll anchoring: the view moves only when the person scrolls or the chat follows, so follows() reads a move up
+       as the person's. -->
   <div
     bind:this={list}
     onscroll={() => {
       following = follows(lastTop, list);
       lastTop = list.scrollTop;
     }}
-    class="min-h-0 flex-1 overflow-y-auto px-6 py-4"
+    class="min-h-0 flex-1 overflow-y-auto px-6 py-4 [overflow-anchor:none]"
     data-testid="chat-messages"
   >
     <!-- One readable column on a wide window; the scroll bar stays at the window's edge. -->
