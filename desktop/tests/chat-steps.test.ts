@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { render } from 'svelte/server';
 import ToolCard from '../src/lib/chat/ToolCard.svelte';
 import { cardLabel } from '../src/lib/chat/describe';
-import { conversationItems, stepsCountText, stepsSummary } from '../src/lib/chat/steps';
+import { atEnd, conversationItems, FOLLOW_SLACK, follows, stepsCountText, stepsOpen, stepsSummary } from '../src/lib/chat/steps';
 import type { ChatMsg } from '../src/lib/chat/types';
 import ConversationTest from './fixtures/ConversationTest.svelte';
 
@@ -104,6 +104,45 @@ describe('the folded row on screen', () => {
       props: { messages: run({ pending: true, approval: { state: 'asking', destructive: false, everyTime: true } }) }
     }).body;
     expect(asking).toMatch(/<details[^>]*\sopen/);
+  });
+
+  it('keeps the row the way the person left it while new calls arrive', () => {
+    // Untouched: open only while a call asks.
+    expect(stepsOpen(undefined, false)).toBe(false);
+    expect(stepsOpen(undefined, true)).toBe(true);
+    // Opened by hand: stays open when the next call does not ask.
+    expect(stepsOpen(true, false)).toBe(true);
+    // Closed by hand: stays closed while nothing asks...
+    expect(stepsOpen(false, false)).toBe(false);
+    // ...and opens when a call asks, so the question is never hidden.
+    expect(stepsOpen(false, true)).toBe(true);
+  });
+
+  it('follows new messages only from the end of the conversation', () => {
+    const view = (fromEnd: number) => ({ scrollHeight: 2000, clientHeight: 500, scrollTop: 1500 - fromEnd });
+    expect(atEnd(view(0))).toBe(true);
+    expect(atEnd(view(FOLLOW_SLACK))).toBe(true);
+    expect(atEnd(view(FOLLOW_SLACK + 1))).toBe(false);
+    expect(atEnd(view(800))).toBe(false);
+    // Shorter than the view: nothing to scroll, always at the end.
+    expect(atEnd({ scrollHeight: 300, clientHeight: 500, scrollTop: 0 })).toBe(true);
+  });
+
+  it('stops following on any move up, and follows again from the end', () => {
+    const at = (scrollTop: number, scrollHeight = 2000) => ({ scrollHeight, clientHeight: 500, scrollTop });
+    // Down to the end, or held there: follows.
+    expect(follows(1400, at(1500))).toBe(true);
+    expect(follows(1500, at(1500))).toBe(true);
+    // A small move up, still within the slack: the person is reading, so it stops.
+    expect(follows(1500, at(1490))).toBe(false);
+    // Down but short of the end: still not following.
+    expect(follows(800, at(1000))).toBe(false);
+    // Down into the slack: following again, without reaching the very end.
+    expect(follows(1400, at(1470))).toBe(true);
+    // A move up that leaves the view within a pixel of the very end is the content getting shorter.
+    expect(follows(1500, at(1299.5, 1800))).toBe(true);
+    // The content got shorter and the view sits at its very end: still following.
+    expect(follows(1500, at(1300, 1800))).toBe(true);
   });
 
   it('shows a notice as a card with the screen\u2019s next step, told which notice is the newest', () => {
