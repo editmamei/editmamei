@@ -1,6 +1,8 @@
 // Mindset planning for Editmamei AI. The planning tools take an `op` with different fields per op, and the open models
 // behind Editmamei AI loop on them. So for Editmamei AI the chat hides them and offers one plain tool instead: the model
-// only decides whether an edit should be planned, and the app finds the mindset and makes the plan itself.
+// only decides whether an edit should be planned, and the app finds the mindset and makes the plan itself. The engine's own
+// texts still name plan_edit for marking a subject (a crop needs one) and for the review, so this tool does those two as well,
+// and refuses a field it doesn't know: a field dropped without a word reads to the model as done.
 import { outcomeFromResult, type Outcome } from './results';
 import type { ToolSpec } from './types';
 import { MINDSET_VERBS } from './verbs';
@@ -26,13 +28,37 @@ export function plannerOf(has: (name: string) => boolean): string | null {
   return has('gimp_plan_edit') ? 'gimp_plan_edit' : null;
 }
 
+/** The fields both surfaces have besides the one that names the photo. */
+const BOX = { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4 } as const;
+const SHARED_PROPS = {
+  subject: {
+    ...BOX,
+    description: "Optional: marks the photo's subject, [x1, y1, x2, y2] in pixels. A crop needs it marked. Pass the same request as before."
+  },
+  story: {
+    type: 'array',
+    maxItems: 6,
+    items: {
+      type: 'object',
+      properties: { label: { type: 'string' }, box: { ...BOX, description: '[x1, y1, x2, y2] in pixels.' } },
+      required: ['label', 'box']
+    },
+    description: 'Optional: other parts of the photo a crop must keep.'
+  },
+  op: {
+    type: 'string',
+    enum: ['plan', 'review'],
+    description: 'Default plan. review checks the finished edit of a planned photo against its mindset.'
+  }
+} as const;
+
 export const MINDSET_TOOL_SPEC: ToolSpec = {
   name: MINDSET_TOOL,
   description:
     "Plan an open-ended photo edit with a mindset: a professional editor's way of working. Call it once, before " +
     'editing, when the user asks to improve or edit a photo without saying how. Pass their own words. It picks the ' +
-    'mindset that fits and returns its plan for the open photo: follow that plan. Not for a change the user spelled ' +
-    'out, and not for posters or layouts.',
+    'mindset that fits and returns its plan for the open photo: follow that plan. Call it again only to mark the ' +
+    'subject or for op=review. Not for a change the user spelled out, and not for posters or layouts.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -46,7 +72,8 @@ export const MINDSET_TOOL_SPEC: ToolSpec = {
         type: 'integer',
         description:
           'GIMP only, and needed there: the image id, as gimp_overview or the open result shows it. Photoshop plans the active document.'
-      }
+      },
+      ...SHARED_PROPS
     },
     required: ['request']
   }
@@ -64,7 +91,8 @@ export const MINDSET_TOOL_SPEC_VERBS: ToolSpec = {
       document: {
         type: 'string',
         description: 'Optional: the id of the photo to plan, as inspect with what=documents lists it (like "ps:1234"). Leave out when only one is open.'
-      }
+      },
+      ...SHARED_PROPS
     },
     required: ['request']
   }
@@ -73,7 +101,8 @@ export const MINDSET_TOOL_SPEC_VERBS: ToolSpec = {
 /** The line the system prompt gets when the tool is offered. */
 export const MINDSET_PROMPT =
   `For an open-ended photo edit that doesn't say how ("make it better", "edit this photo"), call ${MINDSET_TOOL} ` +
-  'first with the user\'s words, follow the plan it returns, and say in one line which mindset you used. For a ' +
+  'first with the user\'s words, follow the plan it returns, and say in one line which mindset you used. Where a plan or ' +
+  `a tool result says plan_edit, call ${MINDSET_TOOL}: its subject, story and op=review work the same way. For a ` +
   "specific change, or anything that isn't a photo edit, do exactly what was asked.";
 
 type Raw = { content?: unknown; structuredContent?: unknown; isError?: boolean };
@@ -86,7 +115,38 @@ interface Pick {
   job?: string;
 }
 
+/** The conversation's last plan, so that marking a subject keeps its mindset and doesn't repeat the whole plan. */
+export class LastPlan {
+  private last: { request: string; document?: string; image?: number; pick: Pick; photo: unknown } | undefined;
+
+  clear(): void {
+    this.last = undefined;
+  }
+
+  set(plan: { request: string; document?: string; image?: number; pick: Pick; photo: unknown }): void {
+    this.last = plan;
+  }
+
+  /** The plan this call is about: the same request, and no other photo named. A changed request is planned afresh. */
+  matching(request: string, document: string | undefined, image: number | undefined) {
+    const l = this.last;
+    if (!l || l.request !== request || l.image !== image) return undefined;
+    return document && l.document && document !== l.document ? undefined : l;
+  }
+}
+
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+/** A field left empty ("", null, [] or {}), as some models fill in what they don't use: the same as not given. */
+const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (typeof v === 'object' && Object.keys(v as object).length === 0);
+
+const refuse = (text: string): Outcome => ({ text, images: [], isError: true });
+
+/** The id of the planned photo, from a plan's structured content. */
+function photoOf(structured: unknown): unknown {
+  const s = structured && typeof structured === 'object' ? (structured as { document?: unknown; image?: unknown }) : {};
+  return s.image ?? s.document;
+}
 
 /** The first suggestion of a find answer (its structured content), or undefined. */
 export function firstSuggestion(structured: unknown): Pick | undefined {
@@ -98,41 +158,91 @@ export function firstSuggestion(structured: unknown): Pick | undefined {
   return { mindset, name: str(first.name) ?? mindset, style: str(first.style), job: str(first.job) ?? str(s.job) };
 }
 
-/** Runs the app-side tool: find the mindset for the user's words, then plan the open photo with it. */
-export async function planWithMindset(args: Record<string, unknown>, planner: string, call: Call): Promise<Outcome> {
-  const request = str(args.request)?.slice(0, 300);
-  if (!request) {
-    return { text: '"request" is needed: the user\'s own words about the edit.', images: [], isError: true };
-  }
-  // GIMP has no active image: the plan needs the one to edit, checked before anything runs.
+/**
+ * Runs the app-side tool: find the mindset for the user's words, then plan the open photo with it. With `subject` or
+ * `story` on a photo `lastPlan` already planned for the same request, it only marks them. op=review reviews the edit.
+ */
+export async function planWithMindset(
+  given: Record<string, unknown>,
+  planner: string,
+  call: Call,
+  lastPlan: LastPlan
+): Promise<Outcome> {
+  const args = Object.fromEntries(Object.entries(given).filter(([, v]) => !isEmpty(v)));
   const verb = planner === PLAN_VERB;
+  const fields = Object.keys((verb ? MINDSET_TOOL_SPEC_VERBS : MINDSET_TOOL_SPEC).inputSchema.properties as object);
+  const nothing = args.op === 'review' ? 'nothing was reviewed' : 'nothing was planned';
+  const unknown = Object.keys(args).filter((k) => !fields.includes(k));
+  if (unknown.length) {
+    return refuse(
+      `${MINDSET_TOOL} has no ${unknown.map((k) => `"${k.slice(0, 40)}"`).join(', ')}, so ${nothing}. It takes ${fields.join(', ')}. ` +
+        "The mindset and its style come from the request: say there what the user wants."
+    );
+  }
+  const op = args.op ?? 'plan';
+  if (op !== 'plan' && op !== 'review') return refuse('"op" must be plan or review.');
+  // GIMP has no active image: the call needs the one to work on, checked before anything runs.
   const gimp = planner.startsWith('gimp_');
-  const document = verb && str(args.document) ? str(args.document)!.slice(0, 80) : undefined;
-  const image = Number.isInteger(args.image) && (args.image as number) > 0 ? (args.image as number) : undefined;
+  // A bare number is passed on for the engine to resolve. Anything else is refused: dropped, the call would run on
+  // whichever photo is active.
+  const named = typeof args.document === 'number' ? String(args.document) : args.document;
+  if (named !== undefined && !str(named)) {
+    return refuse(`"document" must be the id of the photo, like "ps:1234", so ${nothing}.`);
+  }
+  const document = str(named)?.slice(0, 80);
+  const image = gimp && Number.isInteger(args.image) && (args.image as number) > 0 ? (args.image as number) : undefined;
   if (gimp && image === undefined) {
-    return {
-      text: '"image" is needed in GIMP: the id of the image to plan, as gimp_overview or the open result shows it.',
-      images: [],
-      isError: true
-    };
+    return refuse('"image" is needed in GIMP: the id of the image to plan, as gimp_overview or the open result shows it.');
   }
-  const findArgs: Record<string, unknown> = { op: 'find', request, count: 2 };
-  if (Array.isArray(args.sees)) {
-    const sees = args.sees.flatMap((v) => (str(v) ? [str(v)!.slice(0, 40)] : [])).slice(0, 6);
-    if (sees.length) findArgs.sees = sees;
-  }
-  const found = await call(planner, findArgs);
-  if (found.isError) return outcomeFromResult(found);
-  const pick = firstSuggestion(found.structuredContent) ?? DEFAULT_MINDSET;
+  const photoArgs: Record<string, unknown> = { ...(image !== undefined ? { image } : {}), ...(document ? { document } : {}) };
+  const marks: Record<string, unknown> = {
+    ...(args.subject !== undefined ? { subject: args.subject } : {}),
+    ...(args.story !== undefined ? { story: args.story } : {})
+  };
+  const marking = Object.keys(marks).length > 0;
 
-  const planArgs: Record<string, unknown> = { op: 'plan', mindset: pick.mindset };
-  if (gimp) planArgs.image = image;
-  if (document) planArgs.document = document;
-  if ('style' in pick && pick.style) planArgs.style = pick.style;
-  if ('job' in pick && pick.job) planArgs.job = pick.job;
+  if (op === 'review') {
+    if (marking) return refuse('op=review takes no subject or story, so nothing was reviewed. Mark them first with op=plan, then review.');
+    const raw = await call(planner, { op: 'review', ...photoArgs });
+    const review = outcomeFromResult(raw);
+    return review.isError ? review : { ...review, text: fullText(raw) || review.text };
+  }
+
+  const request = str(args.request)?.slice(0, 300);
+  if (!request) return refuse('"request" is needed: the user\'s own words about the edit.');
+
+  const before = marking ? lastPlan.matching(request, document, image) : undefined;
+  let pick: Pick;
+  if (before) {
+    pick = before.pick;
+  } else {
+    const findArgs: Record<string, unknown> = { op: 'find', request, count: 2 };
+    if (Array.isArray(args.sees)) {
+      const sees = args.sees.flatMap((v) => (str(v) ? [str(v)!.slice(0, 40)] : [])).slice(0, 6);
+      if (sees.length) findArgs.sees = sees;
+    }
+    const found = await call(planner, findArgs);
+    if (found.isError) return outcomeFromResult(found);
+    pick = firstSuggestion(found.structuredContent) ?? DEFAULT_MINDSET;
+  }
+
+  const planArgs: Record<string, unknown> = { op: 'plan', mindset: pick.mindset, ...photoArgs, ...marks };
+  if (pick.style) planArgs.style = pick.style;
+  if (pick.job) planArgs.job = pick.job;
   const raw = await call(planner, planArgs);
   const plan = outcomeFromResult(raw);
   if (plan.isError) return plan;
+  const photo = photoOf(raw.structuredContent);
+  lastPlan.set({ request, document, image, pick, photo });
+  if (before && photo !== undefined && photo === before.photo) {
+    const what = [marks.subject !== undefined ? 'subject' : '', marks.story !== undefined ? 'story elements' : ''].filter(Boolean).join(' and ');
+    return {
+      ...plan,
+      text:
+        `Marked the ${what}. The plan you already have (${pick.name}) still holds: carry on with it. ` +
+        'To read the whole plan again, call this without subject and story.'
+    };
+  }
   // The whole plan, not the usual cut at MAX_RESULT_TEXT: its later stages (color, sharpening with the settings each
   // filter needs) are the part the model follows last, and a cut plan left it guessing (spike, 12-03).
   const text = fullText(raw) || plan.text;

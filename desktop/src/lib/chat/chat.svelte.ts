@@ -37,7 +37,7 @@ import {
 } from './models';
 import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type TurnEnd } from './loop';
-import { HIDDEN_FOR_APP_PLANNING, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS, PLAN_VERB, planWithMindset, plannerOf } from './preplan';
+import { HIDDEN_FOR_APP_PLANNING, LastPlan, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS, PLAN_VERB, planWithMindset, plannerOf } from './preplan';
 import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
 import { composeMessage, type Attachment } from './attachments';
 import { cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
@@ -107,6 +107,8 @@ class ChatStore {
   private budget: ContextBudget | null = null;
   /** Panels shown by the run in progress (for the usage counts). */
   private runPanels = 0;
+  /** The app-side plan this conversation is working to (preplan.ts). */
+  private lastPlan = new LastPlan();
   /** One quiet line when the last save failed; '' otherwise. */
   historyError = $state('');
   /** Counts saves, so the list of saved chats knows to read again. */
@@ -505,7 +507,7 @@ class ChatStore {
     if (call.name === MINDSET_TOOL) {
       const planner = this.appPlanner();
       if (!planner) throw new Error(`"${call.name}" is not available in the chat.`);
-      return planWithMindset(call.args, planner, (name, args) => engine.proxyCall({ name, arguments: args }, signal));
+      return planWithMindset(call.args, planner, (name, args) => engine.proxyCall({ name, arguments: args }, signal), this.lastPlan);
     }
     // The turn's own mode, or Plan if the person switched to it mid-turn: every tool is offered in both modes, so this
     // is what keeps Plan mode look-only.
@@ -825,6 +827,7 @@ ${exportDirLine(saveDir)}` : ''),
     this.steerTo = null;
     this.panelContext = null;
     this.policy.clear();
+    this.lastPlan.clear();
     this.budget = null;
     this.panelCards = [];
     this.messages = [];

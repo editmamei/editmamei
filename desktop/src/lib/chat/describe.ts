@@ -27,7 +27,8 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   add_adjustment: ['type'],
   set_layer: ['property', 'opacity', 'visible', 'name'],
   layer_mask: ['op'],
-  plan_edit: ['op', 'mindset', 'my_mindset', 'ids'],
+  // subject and story are read for plan_with_mindset, which passes them on to plan_edit.
+  plan_edit: ['op', 'mindset', 'my_mindset', 'ids', 'subject', 'story'],
   my_mindset: ['op', 'name'],
   transform_canvas: ['op', 'degrees', 'orientation'],
   list_folder: ['path'],
@@ -145,6 +146,9 @@ export function describeCall(
           : op === 'gradient'
             ? 'Fade the layer mask with a gradient'
             : 'Add a layer mask';
+    case 'plan_with_mindset':
+      if (op === 'review') return `Review the edit on ${doc}`;
+      return args.subject || args.story ? `Mark the subject of ${doc}` : `Plan an edit for ${doc} with a mindset`;
     case 'plan_edit': {
       if (op === 'find') return 'Look for a mindset that fits your request';
       if (op === 'review') {
