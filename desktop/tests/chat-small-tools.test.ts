@@ -17,10 +17,18 @@ const VERBS = [
   'crop',
   'transform_image',
   'layer',
+  'manage_filters',
   'new_canvas',
   'make_graphic',
   'export_photo'
 ].map(spec);
+
+/** The small tools an editor gets: where adjustments are live filters (GIMP), or layers of their own (the default). */
+const forEditor = (liveFilters: boolean) =>
+  Object.entries(SMALL_TOOLS)
+    .filter(([, t]) => t.liveFilters === undefined || t.liveFilters === liveFilters)
+    .map(([n]) => n)
+    .sort();
 
 const box = { x: 10, y: 20, width: 300, height: 200 };
 const region = { x: 10, y: 20, width: 300, height: 200 };
@@ -95,6 +103,7 @@ const CASES: Record<string, [Record<string, unknown>, string, Record<string, unk
   ],
   delete_layer: [{ layer: 'Warm' }, 'layer', { op: 'delete', layer: 'Warm' }],
   undo: [{ steps: 2 }, 'history', { op: 'undo', steps: 2 }],
+  remove_adjustment: [{ filter_id: 3515 }, 'manage_filters', { op: 'remove', filter_id: 3515 }],
   blank_canvas: [{ width: 1080, height: 1350, background: 'transparent' }, 'new_canvas', { width: 1080, height: 1350, fill: 'transparent' }]
 };
 
@@ -153,7 +162,8 @@ describe('small tools', () => {
   it('are on only for Editmamei AI on the verb surface, and only then always loaded', () => {
     const on = smallToolsFor(VERBS, { editmameiAi: true, verbSurface: true });
     expect(on.small).toBe(true);
-    expect(on.alwaysLoaded.sort()).toEqual(Object.keys(SMALL_TOOLS).sort());
+    expect(on.alwaysLoaded.sort()).toEqual(forEditor(false));
+    expect(smallToolsFor(VERBS, { editmameiAi: true, verbSurface: true, liveFilters: true }).alwaysLoaded.sort()).toEqual(forEditor(true));
     for (const off of [
       smallToolsFor(VERBS, { editmameiAi: false, verbSurface: true }),
       smallToolsFor(VERBS, { editmameiAi: true, verbSurface: false })
@@ -183,14 +193,30 @@ describe('small tools', () => {
       if (isSmallTool(v)) expect(offered.filter((s) => s.name === v).map((s) => s.description), v).toEqual([SMALL_TOOLS[v].description]);
       else expect(names, v).not.toContain(v);
     }
-    // Kept: the verbs no small tool replaces, history for its checkpoints, and inspect for the photo's size.
-    expect(names).toEqual(expect.arrayContaining(['open_photo', 'inspect', 'history', 'make_graphic', 'export_photo']));
-    expect(smallToolNames(offered).sort()).toEqual(Object.keys(SMALL_TOOLS).sort());
-    for (const s of offered.filter((t) => isSmallTool(t.name))) {
+    // Kept: the verbs no small tool replaces, history for its checkpoints, manage_filters to list live filters, and
+    // inspect for the photo's size.
+    expect(names).toEqual(expect.arrayContaining(['open_photo', 'inspect', 'history', 'manage_filters', 'make_graphic', 'export_photo']));
+    expect(smallToolNames(offered).sort()).toEqual(forEditor(false));
+    for (const s of [...offered, ...withSmallTools(VERBS, { liveFilters: true })].filter((t) => isSmallTool(t.name))) {
       const schema = s.inputSchema as { properties: Record<string, unknown>; required: string[]; additionalProperties: boolean };
       expect(schema.required.sort(), s.name).toEqual(Object.keys(schema.properties).sort());
       expect(schema.additionalProperties).toBe(false);
     }
+  });
+
+  it('take an adjustment back by its filter id where adjustments are live filters, and by undo where they are layers', () => {
+    const live = withSmallTools(VERBS, { liveFilters: true }).map((s) => s.name);
+    expect(live).toContain('remove_adjustment');
+    expect(live).not.toContain('undo');
+    // A layer you made can still be deleted, and the live filters still listed.
+    expect(live).toEqual(expect.arrayContaining(['delete_layer', 'manage_filters', 'history']));
+    const layers = withSmallTools(VERBS).map((s) => s.name);
+    expect(layers).toContain('undo');
+    expect(layers).not.toContain('remove_adjustment');
+    // Nothing calls an adjustment a layer, since in GIMP it is not one.
+    for (const [name, t] of Object.entries(SMALL_TOOLS))
+      if (t.verb === 'add_adjustment' && 'name' in t.settings) expect(String(t.settings.name.description), name).not.toMatch(/layer/i);
+    expect(toVerbCall({ id: 'c', name: 'remove_adjustment', args: { filter_id: 'Black & White' } }).invalid).toMatch(/filter_id must be a number/);
   });
 
   it('are offered only for verbs the chat has, and leave another tool surface alone', () => {
