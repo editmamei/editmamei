@@ -66,9 +66,10 @@ Then set `EDITMAMEI_PHOTOCRAFT` to `bridge`, `EDITMAMEI_PHOTOCRAFT_PORT` and `ED
 
 An app that runs the engine as a library and serves several people or conversations from one process gives each its own PhotoCraft:
 
-- Make a `PhotoCraftBackend` per conversation, with its own write folder and its own read folders. PhotoCraft's read and write folders are where its file access stops, so no conversation's read folders may contain another conversation's folder (the write folder is always readable too). The default read folder, the home folder, is shared: set `readRoots` for each.
+- Make a `PhotoCraftBackend` per conversation, started `headless`. In the window (`auto` or `bridge`) every backend reaches the one PhotoCraft open there, with its documents and its own folder settings, so `withPhotoCraft` refuses a backend that isn't headless.
+- Give each its own write folder and its own read folders. PhotoCraft's read and write folders are where its file access stops, so no conversation's read folders may contain another conversation's folder (the write folder is always readable too). The default read folder, the home folder, is shared: set `readRoots` for each. The engine's temporary files (masks, composites) go in the write folder, so it must be the conversation's alone.
 - A backend belongs to one conversation for its whole life: never pool or reuse it. Close it when the conversation ends.
-- Run every call for the conversation inside `withPhotoCraft(backend, fn)` (`src/editors/photocraft/connection.ts`): verb calls, status, the document list. Everything under that call reaches that conversation's PhotoCraft, with its own documents, numbering and undo. If the verb engine remembers each conversation's last document (`sessionKey`), its key must name the same conversation.
+- Run every call for the conversation inside `withPhotoCraft(backend, fn)` (`src/editors/photocraft/connection.ts`): verb calls, status, the document list. Everything under that call reaches that conversation's PhotoCraft, with its own documents, numbering and undo. Give the verb engine a `sessionKey` that names the same conversation: without it, a call that names no document takes the last document any conversation used, and in another conversation that id is another document.
 - `withPhotoCraft(undefined, fn)` runs a conversation with no PhotoCraft.
 
 Outside any such call the engine uses the one PhotoCraft it was started with, so the desktop app and the command-line server need nothing.

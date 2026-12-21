@@ -27,7 +27,7 @@ function flat(v: number): RgbaImage {
 const home = mkdtempSync(join(tmpdir(), 'em-pc-live-scopes-'));
 const backends: PhotoCraftBackend[] = [];
 
-/** This run's environment without any EDITMAMEI_* setting, as the other live suites start. */
+/** The settings each backend is configured from: none of this run's own EDITMAMEI_* values. */
 const cleanEnv = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !k.startsWith('EDITMAMEI_'))
 );
@@ -142,7 +142,13 @@ describe('two conversations, one process', () => {
   it(
     "refuses a conversation that opens a file in another conversation's folder",
     async () => {
-      await expect(call(b, 'open_photo', 'default', { file_path: files.dark })).rejects.toThrow();
+      const e = await call(b, 'open_photo', 'default', { file_path: files.dark }).then(
+        () => undefined,
+        (x: unknown) => x
+      );
+      // PhotoCraft's own read boundary refuses it, not some other failure.
+      expect(e).toBeInstanceOf(Error);
+      expect((e as Error).message).toMatch(/inside an automation read root/);
       const docs = await withPhotoCraft(b, () => b.session());
       expect(docs.documents).toHaveLength(0);
     },

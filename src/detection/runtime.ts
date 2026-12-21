@@ -91,8 +91,8 @@ const sessions = new Map<string, Promise<staticOrt.InferenceSession>>();
 
 /**
  * One run at a time on a session: a session is shared by everyone in the process (several
- * conversations, when a host serves them from one process), and the single-threaded WASM backend
- * is not known to be safe to enter twice.
+ * conversations, when a host serves them from one process), and one session is not known to be
+ * safe to run twice at once. Different sessions still run side by side.
  */
 export function oneRunAtATime(s: staticOrt.InferenceSession): staticOrt.InferenceSession {
   const run = s.run.bind(s);

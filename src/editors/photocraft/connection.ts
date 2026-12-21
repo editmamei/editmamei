@@ -43,6 +43,14 @@ export function setPhotoCraft(backend: PhotoCraftBackend | undefined): void {
  * conversation has no PhotoCraft: the bindings refuse rather than reach the module-level one.
  */
 export function withPhotoCraft<T>(backend: PhotoCraftBackend | undefined, fn: () => T): T {
+  // Only a headless PhotoCraft is a conversation's own: in the window (auto or bridge) every
+  // backend reaches the one PhotoCraft open there, with its documents and folders.
+  if (backend && backend.config.mode !== 'headless') {
+    throw new Error(
+      `A conversation's own PhotoCraft must run headless, not ${backend.config.mode}: ` +
+        'in the window every conversation would share one PhotoCraft.'
+    );
+  }
   return scopes.run({ backend }, fn);
 }
 
