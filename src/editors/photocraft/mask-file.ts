@@ -10,6 +10,7 @@ import {
   openSync,
   readSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
@@ -127,8 +128,13 @@ export function placeMask(
 function readBounded(path: string, max: number): Buffer {
   let fd: number;
   try {
+    // Before opening: opening a named pipe with no writer would block for good.
+    if (!statSync(path).isFile()) {
+      throw new PhotoCraftError('file_path is not a file. Nothing was changed.', 'bad_input');
+    }
     fd = openSync(path, 'r');
-  } catch {
+  } catch (e) {
+    if (e instanceof PhotoCraftError) throw e;
     throw new PhotoCraftError(
       'No mask file can be read at file_path. Nothing was changed.',
       'bad_input'
@@ -264,9 +270,12 @@ export async function importSelection(
         : hadSelection
           ? [channels.targetComposite(), channels.remove(keep)]
           : [select.deselect()];
+      await pc.activate(index).catch(() => undefined);
       await pc.run('Restore selection', back).catch(() => undefined);
     }
   }
+  // The mask document was opened and closed in between: read back this document, not another.
+  await pc.activate(index);
   const after = await readActive(pc);
   const alpha = (after.channels?.alpha ?? []).map((c) => c.name);
   if (!alpha.includes(name)) {
@@ -278,7 +287,7 @@ export async function importSelection(
     JSON.stringify(after.selectionBounds ?? null) !== boundsBefore
   ) {
     throw new PhotoCraftError(
-      `"${name}" was saved, but the selection from before was not put back as it was.`,
+      `PhotoCraft did not put the selection from before back as it was, so the import of "${name}" was not kept.`,
       'command_failed'
     );
   }

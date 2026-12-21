@@ -226,7 +226,7 @@ describe('PhotoCraft masks', () => {
   );
 
   it(
-    'a selection made before the import is the selection after it, and edits still land on layers',
+    'a selection made before the import is the selection after it',
     async () => {
       const document = await whiteOverBlack();
       const mask = join(engine.home, 'right-half.png');
