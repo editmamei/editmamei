@@ -1,0 +1,130 @@
+/**
+ * Two conversations in one process, each with its own headless PhotoCraft: runs both in the test
+ * process (as a host serving several conversations does) through withPhotoCraft, interleaved, and
+ * checks each sees only its own documents, numbering and layers.
+ */
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  PhotoCraftBackend,
+  photoCraftConfigFromEnv,
+} from '@editmamei/backends/photocraft/backend.ts';
+import { withPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
+import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
+import { encodePng, type RgbaImage } from '@editmamei/verbs/reference/image.ts';
+import { CALL_TIMEOUT_MS, START_TIMEOUT_MS } from './support.ts';
+
+type Result = { structuredContent?: Record<string, unknown>; isError?: boolean };
+
+function flat(v: number): RgbaImage {
+  const data = new Uint8ClampedArray(64 * 48 * 4);
+  for (let i = 0; i < data.length; i += 4) data.set([v, v, v, 255], i);
+  return { width: 64, height: 48, data };
+}
+
+const home = mkdtempSync(join(tmpdir(), 'em-pc-live-scopes-'));
+const backends: PhotoCraftBackend[] = [];
+
+function makeBackend(name: string): PhotoCraftBackend {
+  const writeRoot = join(home, name);
+  mkdirSync(writeRoot, { recursive: true });
+  const config = photoCraftConfigFromEnv({
+    ...process.env,
+    EDITMAMEI_PHOTOCRAFT: process.env.EDITMAMEI_PC_LIVE_MODE?.trim() || 'headless',
+    EDITMAMEI_PHOTOCRAFT_WRITE_ROOT: writeRoot,
+    EDITMAMEI_PHOTOCRAFT_READ_ROOTS: home,
+  });
+  if (!config) throw new Error('PhotoCraft is switched off in this environment.');
+  const b = new PhotoCraftBackend(config);
+  backends.push(b);
+  return b;
+}
+
+function call(
+  pc: PhotoCraftBackend,
+  verb: string,
+  op: string,
+  args: Record<string, unknown>,
+  document?: string
+): Promise<Result> {
+  const ctx = {
+    ...(document
+      ? { doc: { editor: 'photocraft' as const, id: document.replace(/^pc:/, '') } }
+      : {}),
+    invoke: async (): Promise<never> => {
+      throw new Error('no tools');
+    },
+    has: () => false,
+  };
+  return withPhotoCraft(pc, async () => {
+    const r = (await photocraftAdapter.bindings[verb]![op]!.run(
+      op === 'default' ? args : { op, ...args },
+      ctx
+    )) as Result;
+    if (r.isError) throw new Error(`${verb} ${op} failed: ${JSON.stringify(r)}`);
+    return r;
+  });
+}
+
+const layerNames = (r: Result) =>
+  ((r.structuredContent?.layers as Array<{ name: string }>) ?? []).map((l) => l.name);
+
+let a: PhotoCraftBackend;
+let b: PhotoCraftBackend;
+const files: Record<string, string> = {};
+
+beforeAll(async () => {
+  for (const [name, v] of [
+    ['dark', 20],
+    ['light', 230],
+    ['mark', 255],
+  ] as const) {
+    files[name] = join(home, `${name}.png`);
+    writeFileSync(files[name], encodePng(flat(v), { alpha: false }));
+  }
+  a = makeBackend('a');
+  b = makeBackend('b');
+  // Start both editors up front, so the timed calls below don't carry the start-up.
+  await Promise.all([a.connect(), b.connect()]);
+}, START_TIMEOUT_MS);
+
+afterAll(async () => {
+  await Promise.all(backends.map((x) => x.close().catch(() => undefined)));
+});
+
+describe('two conversations, one process', () => {
+  it(
+    'keeps documents, numbering and layers apart while both run at once',
+    async () => {
+      const [ra, rb] = await Promise.all([
+        call(a, 'open_photo', 'default', { file_path: files.dark }),
+        call(b, 'open_photo', 'default', { file_path: files.light }),
+      ]);
+      // Each PhotoCraft numbers its own documents from 0.
+      expect(ra.structuredContent?.document).toBe('pc:0');
+      expect(rb.structuredContent?.document).toBe('pc:0');
+      expect(ra.structuredContent?.name).toMatch(/dark/);
+      expect(rb.structuredContent?.name).toMatch(/light/);
+
+      await Promise.all([
+        call(a, 'place_image', 'default', { file_path: files.mark, name: 'Only A' }, 'pc:0'),
+        call(b, 'inspect', 'layers', {}, 'pc:0'),
+      ]);
+      const [la, lb] = await Promise.all([
+        call(a, 'inspect', 'layers', {}, 'pc:0'),
+        call(b, 'inspect', 'layers', {}, 'pc:0'),
+      ]);
+      expect(layerNames(la)).toContain('Only A');
+      expect(layerNames(lb)).not.toContain('Only A');
+
+      // Closing in one conversation leaves the other's document open.
+      await call(a, 'close_photo', 'default', {}, 'pc:0');
+      const still = await call(b, 'inspect', 'document', {}, 'pc:0');
+      expect(String(still.structuredContent?.name)).toMatch(/light/);
+      await call(b, 'close_photo', 'default', {}, 'pc:0');
+    },
+    CALL_TIMEOUT_MS
+  );
+});

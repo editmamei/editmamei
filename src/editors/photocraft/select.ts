@@ -126,7 +126,21 @@ export interface ObjectSelected extends Selected {
   overlay: string;
 }
 
-let sam: OnnxSamSegmenter | undefined;
+/**
+ * One segmenter per PhotoCraft connection: its embedding cache recognises a photo by a sampled
+ * hash, so it is never shared between conversations. The model itself loads once per process.
+ */
+const segmenters = new WeakMap<PhotoCraftBackend, OnnxSamSegmenter>();
+
+/** The segmenter for `pc`, made on first use. Exported for tests. */
+export function segmenterFor(pc: PhotoCraftBackend): OnnxSamSegmenter {
+  let s = segmenters.get(pc);
+  if (!s) {
+    s = new OnnxSamSegmenter();
+    segmenters.set(pc, s);
+  }
+  return s;
+}
 
 /** Select one object with the local AI, as a real PhotoCraft selection. */
 export async function selectObject(
@@ -137,7 +151,7 @@ export async function selectObject(
 ): Promise<ObjectSelected> {
   await pc.editing(index);
   const img = await compositeOf(pc);
-  sam ??= new OnnxSamSegmenter();
+  const sam = segmenterFor(pc);
   let mask: { mask: Uint8Array; width: number; height: number; iou: number };
   let found: Record<string, unknown>;
   if ('box' in prompt) {

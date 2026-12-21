@@ -62,6 +62,10 @@ photocraft --control 47911 --control-token-file C:/Users/you/.photocraft-token -
 
 Then set `EDITMAMEI_PHOTOCRAFT` to `bridge`, `EDITMAMEI_PHOTOCRAFT_PORT` and `EDITMAMEI_PHOTOCRAFT_TOKEN_FILE` to the same port and token file, and the folder settings to the same folders. PhotoCraft creates the token file the first time. Pick any free port.
 
+### Several conversations in one process
+
+An app that runs the engine as a library and serves several people or conversations from one process gives each its own PhotoCraft. Make a `PhotoCraftBackend` per conversation, with its own write folder, and run each call inside `withPhotoCraft(backend, fn)` (`src/editors/photocraft/connection.ts`). Everything under that call reaches that conversation's PhotoCraft, with its own documents, numbering and undo. `withPhotoCraft(undefined, fn)` runs a conversation with no PhotoCraft. Outside any such call, the engine uses the one PhotoCraft it was started with, so the desktop app and the command-line server need nothing.
+
 ---
 
 ## Files
