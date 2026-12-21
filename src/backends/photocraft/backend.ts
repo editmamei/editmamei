@@ -23,10 +23,38 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { localPathProblem } from '../../utils/local-path.js';
 import { Logger } from '../../utils/logger.js';
+import { currentToolBudget } from '../../utils/tool-budget-context.js';
 import { findPhotoCraftCli, type PhotoCraftCli } from './detect.js';
 import { ADJUSTMENT_KINDS, history, type Step } from '../../editors/photocraft/steps.js';
 
 const logger = new Logger('PhotoCraft');
+
+/** How long one PhotoCraft call may take before the engine stops waiting, ms. */
+export interface CallLimits {
+  /** In the window, or when it can't be told: a call this long is most likely behind a dialog. */
+  windowMs: number;
+  /** Headless: no dialog can open, so a long call is a long job (a big save). */
+  headlessMs: number;
+}
+
+const CALL_LIMITS: CallLimits = { windowMs: 60_000, headlessMs: 600_000 };
+
+/** The longest delay a timer takes; a longer one fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** The MCP client's timeout: its own code, or JSON-RPC's (-32001) from an older client or server. */
+function isTimeout(e: unknown): boolean {
+  const code = (e as { code?: unknown } | null)?.code;
+  if (code === 'REQUEST_TIMEOUT' || code === -32001) return true;
+  return e instanceof Error && /-32001(?!\d)/.test(e.message);
+}
+
+/** "a minute", "10 minutes", "45 seconds". */
+function waited(ms: number): string {
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} seconds`;
+  const min = Math.round(ms / 60_000);
+  return min === 1 ? 'a minute' : `${min} minutes`;
+}
 
 export class PhotoCraftError extends Error {
   constructor(
@@ -225,7 +253,8 @@ export interface CallOutcome<T = unknown> {
 
 /** The narrow surface the verbs need: lets tests inject a fake without a PhotoCraft install. */
 export interface PhotoCraftLink {
-  callTool(name: string, args: Record<string, unknown>): Promise<CallOutcome>;
+  /** `timeoutMs`: how long to wait for the answer (the client's own default when left out). */
+  callTool(name: string, args: Record<string, unknown>, timeoutMs?: number): Promise<CallOutcome>;
   /** Whether PhotoCraft offers this tool in this session; absent when the link can't tell. */
   hasTool?(name: string): boolean;
   close(): Promise<void>;
@@ -289,6 +318,8 @@ export function sameHistory(a: HistoryRead | undefined, b: HistoryRead | undefin
 export interface PhotoCraftBackendDeps {
   /** Opens the MCP link (default: spawn `photocraft-cli mcp …` over stdio). */
   openLink?: (config: PhotoCraftConfig) => Promise<PhotoCraftLink>;
+  /** Shorter waits, for tests. */
+  limits?: Partial<CallLimits>;
 }
 
 export class PhotoCraftBackend {
@@ -319,10 +350,14 @@ export class PhotoCraftBackend {
   private calling: Promise<unknown> = Promise.resolve();
   /** Set inside a verb call, so a call nested in it runs as part of it instead of waiting. */
   private readonly inCall = new AsyncLocalStorage<true>();
+  private readonly limits: CallLimits;
+  /** A call in the open verb call went unanswered: PhotoCraft may still finish it. */
+  private unanswered = false;
 
   constructor(config: PhotoCraftConfig, deps: PhotoCraftBackendDeps = {}) {
     this.config = config;
     this.openLink = deps.openLink ?? openStdioLink;
+    this.limits = { ...CALL_LIMITS, ...deps.limits };
   }
 
   get connected(): boolean {
@@ -419,27 +454,43 @@ export class PhotoCraftBackend {
     }
   }
 
+  /**
+   * How long the next call may take. Headless, a host that lets the work outlast its reply
+   * (`waitDeadline`) decides; a tool's own `deadline` does not, because PhotoCraft finishes a call
+   * the engine stops waiting for, and the outcome would go unreported.
+   */
+  private callLimit(): number {
+    if (this.config.mode !== 'headless') return this.limits.windowMs;
+    // The rest of a verb call that already went unanswered (its clean-up) doesn't wait that long again.
+    if (this.unanswered && this.inCall.getStore()) return this.limits.windowMs;
+    const until = currentToolBudget()?.waitDeadline;
+    if (until === undefined || !Number.isFinite(until)) return this.limits.headlessMs;
+    return Math.min(Math.max(until - Date.now(), this.limits.windowMs), MAX_TIMER_MS);
+  }
+
   /** Call one PhotoCraft MCP tool, serialized behind every earlier call. */
   call<T = unknown>(tool: string, args: Record<string, unknown> = {}): Promise<CallOutcome<T>> {
     const run = async (): Promise<CallOutcome<T>> => {
       const link = await this.connect();
+      const limit = this.callLimit();
       try {
-        return (await link.callTool(tool, args)) as CallOutcome<T>;
+        return (await link.callTool(tool, args, limit)) as CallOutcome<T>;
       } catch (e) {
         if (e instanceof PhotoCraftError) throw e;
         // A broken pipe means PhotoCraft (or its CLI) went away: drop the link so the next call
         // reconnects instead of failing forever.
         const msg = e instanceof Error ? e.message : String(e);
-        // The MCP client gives up on a request after a minute (RequestTimeout, -32001). Headless
-        // that is a stuck command; in the window it is most likely a dialog waiting for the
-        // person. In auto mode without the window inspector, which of the two is unknown.
-        if ((e as { code?: unknown }).code === -32001 || /-32001(?!\d)/.test(msg)) {
+        // The wait is over, not the call: PhotoCraft goes on with it. Headless that is a long
+        // job; in the window it is most likely a dialog waiting for the person. In auto mode
+        // without the window inspector, which of the two is unknown.
+        if (isTimeout(e)) {
+          if (this.inCall.getStore()) this.unanswered = true;
           const inWindow =
             this.config.mode === 'bridge' ||
             (this.config.mode === 'auto' && link.hasTool?.('control_call') === true);
           const unsure = this.config.mode === 'auto' && !inWindow;
           throw new PhotoCraftError(
-            `PhotoCraft did not answer ${tool} within a minute. ` +
+            `PhotoCraft did not answer ${tool} within ${waited(limit)}. ` +
               (inWindow
                 ? 'A dialog may be open in the PhotoCraft window: ask the person to close it, then check the document before trying again.'
                 : unsure
@@ -477,7 +528,8 @@ export class PhotoCraftBackend {
 
   /**
    * Run `fn` as one verb call: however many runs it makes, undo takes it back in one step, and a
-   * call that fails part way is stepped back to where it began. Calls wait for each other; a call
+   * call that fails part way is stepped back to where it began, unless PhotoCraft left a call in it
+   * unanswered (it may still be working on the document). Calls wait for each other; a call
    * made inside one is part of it.
    */
   verbCall<T>(fn: () => Promise<T>): Promise<T> {
@@ -485,6 +537,7 @@ export class PhotoCraftBackend {
     const whole = () =>
       this.inCall.run(true, async () => {
         this.callMarked = false;
+        this.unanswered = false;
         let failed = false;
         try {
           return await fn();
@@ -546,6 +599,11 @@ export class PhotoCraftBackend {
     const p = this.pending;
     this.pending = null;
     if (!p) return;
+    // Which rows an unanswered call adds is unknown until it ends: nothing to step back or count.
+    if (this.unanswered) {
+      this.calls.delete(p.index);
+      return;
+    }
     try {
       if (this.activeIndex !== p.index) await this.activate(p.index);
       let now = await this.readHistory();
@@ -592,6 +650,8 @@ export class PhotoCraftBackend {
         failure = `step ${i + 1} (${steps[i]?.id}) failed: ${outcome.results?.[i]?.error ?? 'unknown error'}`;
       }
     } catch (e) {
+      // Unanswered, not failed: a roll back now would land after the steps, whenever they end.
+      if (this.unanswered) throw e;
       failure = e instanceof Error ? e.message : String(e);
     }
     const drop = history.deleteSnapshot(snap.snapshot);
@@ -848,8 +908,11 @@ async function openStdioLink(config: PhotoCraftConfig): Promise<PhotoCraftLink> 
     hasTool(name) {
       return tools.has(name);
     },
-    async callTool(name, args) {
-      const r = await client.callTool({ name, arguments: args });
+    async callTool(name, args, timeoutMs) {
+      const r = await client.callTool(
+        { name, arguments: args },
+        timeoutMs === undefined ? undefined : { timeout: timeoutMs }
+      );
       const content = (r.content ?? []) as Array<{
         type: string;
         text?: string;

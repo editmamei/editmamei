@@ -144,7 +144,9 @@ describe('a dialog in the PhotoCraft window', () => {
 
   it('turns a call that stalls past the client timeout into a refusal', async () => {
     const stall = (name: string) => {
-      if (name === 'doc_inspect') throw new Error('MCP error -32001: Request timed out');
+      if (name === 'doc_inspect') {
+        throw Object.assign(new Error('Request timed out'), { code: 'REQUEST_TIMEOUT' });
+      }
       return {};
     };
     const cases = [
