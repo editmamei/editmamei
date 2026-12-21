@@ -233,8 +233,10 @@ export interface HostApi {
   /**
    * The PhotoCraft connection while PhotoCraft is switched on and this edition allows it, else
    * undefined. A getter, not a field: the PhotoCraft module connects it after the host is built.
-   * A module drives PhotoCraft with it through the typed functions in src/editors/photocraft, on
-   * the host's one connection. Additive-optional like `gimp` (does not raise `KERNEL_ABI`).
+   * A module drives PhotoCraft with it through the typed functions in src/editors/photocraft.
+   * Inside a host's per-conversation scope it is that conversation's PhotoCraft, so call it on
+   * each use and never keep what it returns (at register() or between calls). Additive-optional
+   * like `gimp` (does not raise `KERNEL_ABI`).
    */
   photocraft?(): PhotoCraftBackend | undefined;
 

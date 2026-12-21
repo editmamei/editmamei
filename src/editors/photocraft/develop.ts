@@ -2,6 +2,7 @@
  * develop in PhotoCraft: a layer's Camera Raw Smart Filter (added, and the layer made a smart
  * object, when it has none; re-tuned when it has one), and a developed raw opened as a document.
  */
+import { randomUUID } from 'node:crypto';
 import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
@@ -54,7 +55,7 @@ export async function developLayer(
  */
 export async function openDeveloped(pc: PhotoCraftBackend, tiff: string): Promise<Opened> {
   await pc.connect();
-  const copy = pc.writePath('.editmamei', `developed-${process.pid}-${Date.now()}`, basename(tiff));
+  const copy = pc.writePath('.editmamei', `developed-${randomUUID()}`, basename(tiff));
   mkdirSync(dirname(copy), { recursive: true });
   copyFileSync(tiff, copy);
   try {

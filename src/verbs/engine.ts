@@ -89,20 +89,28 @@ export class VerbEngine {
     return this.recentOf(this.keyNow()).doc;
   }
 
-  /** Forget a document (after it is closed), in every conversation that last used it. */
-  forget(doc: DocRef): void {
-    for (const r of this.sessions.values()) {
+  /**
+   * Forget a document (after it is closed), in every conversation that last used it; with
+   * `onlyIn`, in that conversation alone (its editor's documents are its own).
+   */
+  forget(doc: DocRef, onlyIn?: string): void {
+    const recents =
+      onlyIn === undefined ? [...this.sessions.values()] : [this.sessions.get(onlyIn) ?? {}];
+    for (const r of recents) {
       if (r.doc && r.doc.editor === doc.editor && r.doc.id === doc.id) r.doc = undefined;
     }
   }
 
   /**
    * A document took a new id (a host renumbered it: a reopen after the editor stopped, a restored
-   * checkpoint), or is gone (`to` absent). Every conversation that last used it follows.
+   * checkpoint), or is gone (`to` absent). Every conversation that last used it follows; with
+   * `onlyIn`, that conversation alone (its editor's documents are its own).
    */
-  moveDocument(from: DocRef, to?: DocRef): void {
-    if (!to) return this.forget(from);
-    for (const r of this.sessions.values()) {
+  moveDocument(from: DocRef, to?: DocRef, onlyIn?: string): void {
+    if (!to) return this.forget(from, onlyIn);
+    const recents =
+      onlyIn === undefined ? [...this.sessions.values()] : [this.sessions.get(onlyIn) ?? {}];
+    for (const r of recents) {
       if (r.doc && r.doc.editor === from.editor && r.doc.id === from.id) r.doc = to;
     }
   }
@@ -380,7 +388,10 @@ export class VerbEngine {
         : doc;
     if (!result.isError && produced) {
       if (verb.name === 'close_photo') {
-        this.forget(produced);
+        // A conversation's own documents are forgotten in that conversation only, and in none
+        // when the call can't be placed in one.
+        if (route.adapter.documentsPerConversation?.() !== true) this.forget(produced);
+        else if (key !== undefined) this.forget(produced, key);
         route.adapter.history?.forget(produced);
         this.spans.delete(`${produced.editor}:${produced.id}`);
       } else this.remember(produced, key);

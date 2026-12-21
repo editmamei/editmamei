@@ -273,6 +273,11 @@ export interface EditorAdapter {
   focus?(doc: DocRef, ctx: BindContext): Promise<void>;
   /** Counts the editor's history in verb calls, so `history op=undo` undoes whole calls. */
   history?: HistoryTracker;
+  /**
+   * True while this call's documents belong to its conversation alone (a host gave the
+   * conversation its own editor), so the same id in another conversation is another document.
+   */
+  documentsPerConversation?(): boolean;
 }
 
 /**

@@ -3,6 +3,7 @@
  * partly) becomes a saved selection. The mask is scaled to the document, or to a layer's box, in
  * Node, so PhotoCraft only ever loads a mask the size of the document.
  */
+import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   fstatSync,
@@ -243,7 +244,7 @@ export async function importSelection(
   const hadSelection = Boolean(d.hasSelection);
   const boundsBefore = JSON.stringify(d.selectionBounds ?? null);
   const keep = `editmamei-import-${process.pid}-${++made}`;
-  const file = pc.writePath('.editmamei', `import-${process.pid}-${Date.now()}-${made}.png`);
+  const file = pc.writePath('.editmamei', `import-${randomUUID()}-${made}.png`);
   let kept = false;
   let done = false;
   try {

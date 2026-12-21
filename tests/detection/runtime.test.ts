@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encode } from 'jpeg-js';
-import { decodeJpeg, decodeJpegBuffer } from '@editmamei/detection/runtime.ts';
+import { decodeJpeg, decodeJpegBuffer, oneRunAtATime } from '@editmamei/detection/runtime.ts';
 
 // decodeJpeg / decodeJpegBuffer split a single decode path into a
 // path-based entry (decodeJpeg, reads + decodes) and a buffer-based entry
@@ -70,5 +70,33 @@ describe('decodeJpeg', () => {
     const path = join(dir, 'bad.jpg');
     writeFileSync(path, Buffer.from('not a jpeg'));
     expect(() => decodeJpeg(path)).toThrow(/failed to decode JPEG at/);
+  });
+});
+
+describe('oneRunAtATime', () => {
+  it('runs one call at a time on a shared session, and a failure does not stop the next', async () => {
+    let inside = 0;
+    let most = 0;
+    const order: string[] = [];
+    const session = {
+      async run(feeds: { tag: string }) {
+        inside++;
+        most = Math.max(most, inside);
+        await new Promise((r) => setTimeout(r, 5));
+        inside--;
+        order.push(feeds.tag);
+        if (feeds.tag === 'bad') throw new Error('bad run');
+        return { tag: feeds.tag };
+      },
+    };
+    const s = oneRunAtATime(session as never) as unknown as typeof session;
+    const results = await Promise.allSettled([
+      s.run({ tag: 'a' }),
+      s.run({ tag: 'bad' }),
+      s.run({ tag: 'b' }),
+    ]);
+    expect(most).toBe(1);
+    expect(order).toEqual(['a', 'bad', 'b']);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected', 'fulfilled']);
   });
 });

@@ -3,6 +3,7 @@
  * (object detection + segmentation) placed as a real selection. An empty result is refused,
  * never left as a silent whole-image selection.
  */
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
@@ -126,7 +127,21 @@ export interface ObjectSelected extends Selected {
   overlay: string;
 }
 
-let sam: OnnxSamSegmenter | undefined;
+/**
+ * One segmenter per PhotoCraft connection: its embedding cache recognises a photo by a sampled
+ * hash, so it is never shared between conversations. The model itself loads once per process.
+ */
+const segmenters = new WeakMap<PhotoCraftBackend, OnnxSamSegmenter>();
+
+/** The segmenter for `pc`, made on first use. Exported for tests. */
+export function segmenterFor(pc: PhotoCraftBackend): OnnxSamSegmenter {
+  let s = segmenters.get(pc);
+  if (!s) {
+    s = new OnnxSamSegmenter();
+    segmenters.set(pc, s);
+  }
+  return s;
+}
 
 /** Select one object with the local AI, as a real PhotoCraft selection. */
 export async function selectObject(
@@ -137,7 +152,7 @@ export async function selectObject(
 ): Promise<ObjectSelected> {
   await pc.editing(index);
   const img = await compositeOf(pc);
-  sam ??= new OnnxSamSegmenter();
+  const sam = segmenterFor(pc);
   let mask: { mask: Uint8Array; width: number; height: number; iou: number };
   let found: Record<string, unknown>;
   if ('box' in prompt) {
@@ -184,7 +199,7 @@ export async function selectObject(
   if (on === 0) {
     throw new PhotoCraftError('The AI found nothing there. Nothing is selected.', 'command_failed');
   }
-  const maskPath = pc.writePath('.editmamei', `mask-${process.pid}-${Date.now()}.png`);
+  const maskPath = pc.writePath('.editmamei', `mask-${randomUUID()}.png`);
   mkdirSync(dirname(maskPath), { recursive: true });
   writeFileSync(maskPath, encodeGrayPng(gray, mask.width, mask.height));
   try {
