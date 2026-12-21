@@ -4,13 +4,14 @@
  * checks each sees only its own documents, numbering and layers.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   PhotoCraftBackend,
   photoCraftConfigFromEnv,
 } from '@editmamei/backends/photocraft/backend.ts';
+import { findPhotoCraftCli } from '@editmamei/backends/photocraft/detect.ts';
 import { withPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import { encodePng, type RgbaImage } from '@editmamei/verbs/reference/image.ts';
@@ -32,6 +33,9 @@ const cleanEnv = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !k.startsWith('EDITMAMEI_'))
 );
 
+/** Where a PhotoCraft in a home folder is looked for: the run's named live home, else the real one. */
+const installHome = process.env.EDITMAMEI_PC_LIVE_HOME?.trim() || homedir();
+
 /**
  * A conversation's own headless PhotoCraft, as a host makes one: it reads only its own folder
  * and writes only inside it, so no conversation can reach another's files.
@@ -40,12 +44,15 @@ function makeBackend(name: string): PhotoCraftBackend {
   const own = join(home, name);
   const writeRoot = join(own, 'out');
   mkdirSync(writeRoot, { recursive: true });
-  const config = photoCraftConfigFromEnv({
-    ...cleanEnv,
-    EDITMAMEI_PHOTOCRAFT: 'headless',
-    EDITMAMEI_PHOTOCRAFT_WRITE_ROOT: writeRoot,
-    EDITMAMEI_PHOTOCRAFT_READ_ROOTS: own,
-  });
+  const config = photoCraftConfigFromEnv(
+    {
+      ...cleanEnv,
+      EDITMAMEI_PHOTOCRAFT: 'headless',
+      EDITMAMEI_PHOTOCRAFT_WRITE_ROOT: writeRoot,
+      EDITMAMEI_PHOTOCRAFT_READ_ROOTS: own,
+    },
+    { find: (env) => findPhotoCraftCli({ env, homedir: installHome }) }
+  );
   if (!config || config.mode !== 'headless') throw new Error('No headless PhotoCraft here.');
   const b = new PhotoCraftBackend(config);
   backends.push(b);
