@@ -6,6 +6,8 @@ export interface Preview {
   name: string;
   width: number;
   height: number;
+  /** The document's own size. */
+  document: { width: number; height: number };
   /** Base64 JPEG. */
   jpeg: string;
 }
@@ -17,6 +19,13 @@ export async function previewImage(
   maxSide = 1024
 ): Promise<Preview> {
   const doc = await pc.target(index);
-  const img = downscale(await compositeOf(pc), maxSide);
-  return { name: doc.name, width: img.width, height: img.height, jpeg: jpegBase64(img) };
+  const full = await compositeOf(pc);
+  const img = downscale(full, maxSide);
+  return {
+    name: doc.name,
+    width: img.width,
+    height: img.height,
+    document: { width: full.width, height: full.height },
+    jpeg: jpegBase64(img),
+  };
 }

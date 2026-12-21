@@ -83,6 +83,38 @@ describe('createGimpVerifyTools', () => {
       expect(existsSync(renderPaths[0]!)).toBe(false); // the per-call file is cleaned up
     });
 
+    it.each([
+      [undefined, { scale: 4 }, 'multiply by 4.'],
+      [
+        { x: 100, y: 50, width: 2048, height: 1536 },
+        { scale: 2, offset_x: 100, offset_y: 50 },
+        'multiply by 2, then add 100 to x and 50 to y.',
+      ],
+    ])('says how its pixels map to the document, region %j', async (region, fields, words) => {
+      const gimp = makeGimpBackendWithRealPaths({
+        result: {
+          width: 1024,
+          height: 768,
+          proxy: !region,
+          document_width: 4096,
+          document_height: 3072,
+        },
+      });
+      const tools = createGimpVerifyTools(gimp.asBackend(), { previewsAllowed: allow });
+      const result = await callTool(tools, 'gimp_get_preview', {
+        image: 1,
+        ...(region ? { region } : {}),
+      });
+      expect(result.isError).toBeFalsy();
+      expect((result.content?.at(-1) as { text: string }).text).toContain(words);
+      expect(result.structuredContent).toMatchObject({
+        document_width: 4096,
+        document_height: 3072,
+        positions: expect.stringContaining(words),
+        ...fields,
+      });
+    });
+
     it('still returns the render when refreshing latest-preview.jpg fails (the publish is best effort)', async () => {
       const gimp = makeGimpBackendWithRealPaths({
         result: { width: 16, height: 16, proxy: true },

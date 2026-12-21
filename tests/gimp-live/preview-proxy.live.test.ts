@@ -106,6 +106,22 @@ describe.skipIf(!install)('preview proxy', () => {
     await session.call('close', { image });
   });
 
+  it("gives the document's own size with every render, not the picture's", async () => {
+    const { image } = await session.call<{ image: number }>('open', { path: rampPath });
+    const region = { x: 100, y: 50, width: 1200, height: 400 };
+    for (const args of [{}, { region }, { filters: false }, { filters: false, region }]) {
+      const r = await session.call<Record<string, number>>('preview', {
+        image,
+        max_px: 512,
+        out_path: join(workDir, `p${n++}.png`),
+        ...args,
+      });
+      expect([r.document_width, r.document_height], JSON.stringify(args)).toEqual([2400, 600]);
+      expect(r.width, JSON.stringify(args)).toBe(512);
+    }
+    await session.call('close', { image });
+  });
+
   it('puts a new selection into the cached proxies instead of rebuilding them, and a masked filter renders as on a rebuilt proxy', async () => {
     const { image } = await session.call<{ image: number }>('open', { path: rampPath });
     await session.call('adjust', {

@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { PREVIEW_SCALE_SCHEMA, previewScale } from '../core/preview-scale.js';
 import { ToolDefinition, ToolResult } from '../core/tool-registry.js';
 import { PhotoshopConnection } from '../platform/connection.js';
 import type { SnippetClient } from '../api/snippet-client.js';
@@ -293,6 +294,7 @@ export function createPreviewTools(
             bytes: { type: 'number' },
             annotation_count: { type: 'number' },
             region: { type: 'object' },
+            ...PREVIEW_SCALE_SCHEMA,
             context: { type: 'object' },
           },
         },
@@ -961,7 +963,8 @@ async function getPreview(
           if (rgR <= rgL || rgB <= rgT) {
             throw new Error('region lies outside the document (' + dup.width.as('px') + 'x' + dup.height.as('px') + ' px)');
           }
-          dup.crop([UnitValue(rgL, 'px'), UnitValue(rgT, 'px'), UnitValue(rgR, 'px'), UnitValue(rgB, 'px')]);`
+          dup.crop([UnitValue(rgL, 'px'), UnitValue(rgT, 'px'), UnitValue(rgR, 'px'), UnitValue(rgB, 'px')]);
+          shown = { left: rgL, top: rgT, right: rgR, bottom: rgB };`
       : '';
 
     // 2026-06-08: on macOS, `tmpdir()` can return `/tmp` and Photoshop's
@@ -1021,6 +1024,9 @@ async function getPreview(
           // Resizing a layered copy that holds a live Clarity/Dehaze layer draws
           // a ghost of the image; a flattened copy resizes clean.
           try { dup.flatten(); } catch (eFl) {}
+          var docW = dup.width.as('px');
+          var docH = dup.height.as('px');
+          var shown = null;
           ${regionScript}
 
           var w = dup.width.as('px');
@@ -1062,6 +1068,9 @@ async function getPreview(
             ok: true,
             width_px: finalW,
             height_px: finalH,
+            document_width_px: docW,
+            document_height_px: docH,
+            shown: shown,
             context: getContextInfo()
           };
         } catch (e) {
@@ -1084,6 +1093,9 @@ async function getPreview(
         ok?: boolean;
         width_px?: number;
         height_px?: number;
+        document_width_px?: number;
+        document_height_px?: number;
+        shown?: PreviewRegion | null;
         context?: Record<string, unknown>;
       };
 
@@ -1098,6 +1110,14 @@ async function getPreview(
       const regionNote = region
         ? `, region ${region.left},${region.top} to ${region.right},${region.bottom}`
         : '';
+      const scale = previewScale({
+        document: {
+          width: result?.document_width_px ?? 0,
+          height: result?.document_height_px ?? 0,
+        },
+        ...(result?.shown ? { shown: result.shown } : {}),
+        picture: { width: result?.width_px ?? 0, height: result?.height_px ?? 0 },
+      });
       const annNote = annotationCount > 0 ? `, ${annotationCount} annotation(s) overlaid` : '';
 
       return {
@@ -1105,7 +1125,7 @@ async function getPreview(
           { type: 'image' as const, data: base64, mimeType: 'image/jpeg' },
           {
             type: 'text' as const,
-            text: `Preview rendered (JPEG, ${dims}, ${formatBytes(bytes.length)}${regionNote}${annNote}). This is the current flattened state of ${region ? 'the requested region of ' : ''}the active document.`,
+            text: `Preview rendered (JPEG, ${dims}, ${formatBytes(bytes.length)}${regionNote}${annNote}). This is the current flattened state of ${region ? 'the requested region of ' : ''}the active document.${scale ? ` ${scale.positions}` : ''}`,
           },
         ],
         structuredContent: {
@@ -1115,6 +1135,7 @@ async function getPreview(
           bytes: bytes.length,
           annotation_count: annotationCount,
           ...(region ? { region } : {}),
+          ...scale,
           context: result?.context,
         },
       };

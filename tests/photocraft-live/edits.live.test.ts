@@ -111,3 +111,26 @@ describe('PhotoCraft edits match the reference', () => {
     );
   }
 });
+
+describe('PhotoCraft preview', () => {
+  it(
+    "gives the document's own size and the factor from the picture to it",
+    async () => {
+      const chart = readImage(charts.tone!);
+      const document = await openInPhotoCraft(engine, charts.tone!);
+      try {
+        const r = await engine.ok('preview', { document, max_px: 256 });
+        const s = r.structuredContent as Record<string, unknown>;
+        const picture = { width: Number(s.width), height: Number(s.height) };
+        expect([s.document_width, s.document_height]).toEqual([chart.width, chart.height]);
+        expect(Math.max(picture.width, picture.height)).toBeLessThanOrEqual(256);
+        const long = Math.max(chart.width, chart.height) / Math.max(picture.width, picture.height);
+        expect(s.scale).toBeCloseTo(long, 2);
+        expect(String(s.positions)).toContain(`${chart.width}x${chart.height}`);
+      } finally {
+        await engine.call('close_photo', { document });
+      }
+    },
+    CALL_TIMEOUT_MS
+  );
+});
