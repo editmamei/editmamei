@@ -35,7 +35,7 @@
     pastedText,
     type Attachment
   } from '../lib/chat/attachments';
-  import { atEnd } from '../lib/chat/steps';
+  import { follows } from '../lib/chat/steps';
   import type { ChatMsg } from '../lib/chat/types';
 
   /** A model that can look at photos and call tools, and worked in our tests. */
@@ -79,6 +79,8 @@
 
   /** The view keeps up with new messages; false once the person scrolls up to read. */
   let following = true;
+  /** Where the view was at the last scroll, to tell a move up from a move down. */
+  let lastTop = 0;
   /** The conversation on screen: another one (opened or new) starts at its end. */
   let shown: ChatMsg[] | undefined;
 
@@ -315,7 +317,10 @@
 
   <div
     bind:this={list}
-    onscroll={() => (following = atEnd(list))}
+    onscroll={() => {
+      following = follows(lastTop, list);
+      lastTop = list.scrollTop;
+    }}
     class="min-h-0 flex-1 overflow-y-auto px-6 py-4"
     data-testid="chat-messages"
   >
@@ -405,13 +410,16 @@
       {/if}
     {/if}
 
-    <Conversation messages={chat.messages} doc={chat.lastOpenedName} editor={engine.editor} {answers} {openPath}>
-      {#snippet underTool(m)}
-        {#if m.panel && m.panelClosed}
-          <p class="text-xs text-brand-light" data-testid="panel-closed">Panel (closed): {toolTitle(m.panel.toolName)}</p>
-        {:else if m.panel}<ChatPanel panel={m.panel} />{/if}
-      {/snippet}
-    </Conversation>
+    <!-- A new or opened chat is a new messages array: a fresh view, so rows opened in the last chat don't carry over. -->
+    {#key chat.messages}
+      <Conversation messages={chat.messages} doc={chat.lastOpenedName} editor={engine.editor} {answers} {openPath}>
+        {#snippet underTool(m)}
+          {#if m.panel && m.panelClosed}
+            <p class="text-xs text-brand-light" data-testid="panel-closed">Panel (closed): {toolTitle(m.panel.toolName)}</p>
+          {:else if m.panel}<ChatPanel panel={m.panel} />{/if}
+        {/snippet}
+      </Conversation>
+    {/key}
     {#each chat.panelCards as c (c.callId)}
       <div class="max-w-[85%] space-y-2"><ToolCard call={c} doc={chat.lastOpenedName} editor={engine.editor} {answers} /></div>
     {/each}

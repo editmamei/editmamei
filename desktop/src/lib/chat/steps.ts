@@ -74,20 +74,33 @@ export function stepsSummary(steps: readonly Step[]): StepsSummary {
 }
 
 /**
- * Whether a row of steps shows open. Once the person opens or closes it, that choice holds while new calls arrive;
- * until then it opens only while a call waits for their answer.
+ * Whether a row of steps shows open. A call waiting for the person's answer always opens it, so the question shows.
+ * Otherwise the person's own choice holds while new calls arrive; a row they never touched stays folded.
  */
-export const stepsOpen = (own: boolean | undefined, asking: boolean): boolean => own ?? asking;
+export const stepsOpen = (own: boolean | undefined, asking: boolean): boolean => asking || (own ?? false);
 
 /** How close to the end, in pixels, still counts as reading the newest message. */
 export const FOLLOW_SLACK = 48;
 
+/** A scrolling view's position. */
+export interface ScrollPlace {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}
+
+/** Whether the view is at (or within FOLLOW_SLACK of) the end. */
+export const atEnd = (v: ScrollPlace): boolean => v.scrollHeight - v.scrollTop - v.clientHeight <= FOLLOW_SLACK;
+
 /**
- * Whether the view keeps up with new messages: only when the person is already at (or within FOLLOW_SLACK of) the
- * end. Someone who scrolled up to read stays where they are.
+ * After a scroll, whether the view keeps up with new messages. Any move up leaves the end, even a small one still
+ * inside FOLLOW_SLACK, so a reply that streams fast can't pull the person back down; reaching the end again follows.
+ * A move up that leaves the view at the very end is the content getting shorter (a row folded), not the person.
  */
-export const atEnd = (v: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean =>
-  v.scrollHeight - v.scrollTop - v.clientHeight <= FOLLOW_SLACK;
+export function follows(lastTop: number, v: ScrollPlace): boolean {
+  const atVeryEnd = v.scrollHeight - v.scrollTop - v.clientHeight < 1;
+  return atEnd(v) && (v.scrollTop >= lastTop || atVeryEnd);
+}
 
 /** The row's count: "3 steps", "3 steps · 1 didn't work". */
 export function stepsCountText(s: Pick<StepsSummary, 'count' | 'failed'>): string {
