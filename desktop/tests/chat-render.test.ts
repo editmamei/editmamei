@@ -3,6 +3,8 @@ import { render } from 'svelte/server';
 import Markdown from '../src/lib/chat/Markdown.svelte';
 import ToolCard from '../src/lib/chat/ToolCard.svelte';
 import { parseMarkdown } from '../src/lib/chat/markdown';
+import type { ChatMsg } from '../src/lib/chat/types';
+import ConversationTest from './fixtures/ConversationTest.svelte';
 
 const ATTACKS = [
   '<script>alert(1)</script>',
@@ -49,6 +51,38 @@ describe('model text renders inert', () => {
     expect(body).not.toMatch(/<script/i);
     expect(body).not.toMatch(/<img/i);
     expect(body).toContain('&lt;img');
+  });
+
+  it('asks about a call only where something can answer', () => {
+    const call = {
+      role: 'tool' as const,
+      callId: '1',
+      name: 'layer',
+      args: { op: 'delete' },
+      text: '',
+      images: [],
+      isError: false,
+      pending: true,
+      approval: { state: 'asking' as const, destructive: true }
+    };
+    expect(render(ToolCard, { props: { call } }).body).not.toContain('data-testid="approval-card"');
+    const answers = { decide: () => {}, allowAll: () => {}, folderToGrant: () => null };
+    expect(render(ToolCard, { props: { call, answers } }).body).toContain('data-testid="approval-card"');
+  });
+});
+
+describe('Conversation', () => {
+  it('shows each kind of message, inert, with the tool card and what goes under it', () => {
+    const messages: ChatMsg[] = [
+      { role: 'user', text: 'Brighten <b>it</b>' },
+      { role: 'assistant', text: 'Looking **now**.', toolCalls: [] },
+      { role: 'tool', callId: 'c', name: 'preview', args: {}, text: '<img src=x>', images: [], isError: false },
+      { role: 'notice', text: 'Stopped.' }
+    ];
+    const { body } = render(ConversationTest, { props: { messages } });
+    for (const id of ['msg-user', 'msg-assistant', 'tool-card', 'msg-notice', 'under-tool']) expect(body).toContain(`data-testid="${id}"`);
+    expect(body).toContain('<strong>now</strong>');
+    expect(body).not.toMatch(/<b>|<img/i);
   });
 });
 

@@ -50,9 +50,15 @@ describe('paths in replies', () => {
   });
 
   it('renders a path as a button and nothing else as markup', () => {
-    const { body } = render(Markdown, { props: { text: 'Saved: C:\\Users\\me\\Downloads\\a.jpg <img src=x onerror=alert(1)>' } });
+    const text = 'Saved: C:\\Users\\me\\Downloads\\a.jpg <img src=x onerror=alert(1)>';
+    const { body } = render(Markdown, { props: { text, openPath: async () => {} } });
     expect(body).toContain('data-testid="chat-path"');
     expect(body).not.toMatch(/<img/i);
+    // Where nothing can open a file (a chat in a browser), the path is plain text.
+    const plain = render(Markdown, { props: { text } }).body;
+    expect(plain).not.toContain('data-testid="chat-path"');
+    expect(plain).toContain('C:\\Users\\me\\Downloads\\a.jpg');
+    expect(plain).not.toMatch(/<img/i);
   });
 });
 

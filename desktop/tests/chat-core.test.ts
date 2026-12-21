@@ -1,5 +1,6 @@
 // The chat's shared core (src/lib/chat/core-files.json) runs outside the app too, so it must stay a closed set: every
-// import of a core file is another core file, and nothing reaches Tauri, Svelte or the rest of the app.
+// import of a core file is another core file, and nothing reaches Tauri or the rest of the app. Its components may use
+// Svelte itself, but no app state.
 import { existsSync, readFileSync } from 'node:fs';
 import { posix, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -7,6 +8,9 @@ import core from '../src/lib/chat/core-files.json';
 
 const root = resolve(__dirname, '../..');
 const files: string[] = core.files;
+const components: string[] = core.components;
+/** The packages a component may import: Svelte itself, nothing else. */
+const COMPONENT_PACKAGES = new Set(['svelte']);
 
 /** Every module a file names in an import or export (`from '...'`, `import('...')`), type-only imports included. */
 function specifiers(source: string): string[] {
@@ -42,6 +46,23 @@ describe('the chat core', () => {
         }
         const t = target(f, spec);
         if (!listed.has(t)) outside.push(`${f} -> ${t}`);
+      }
+    }
+    expect(outside).toEqual([]);
+  });
+
+  it('has components that import only the core, each other and Svelte', () => {
+    const listed = new Set([...files, ...components]);
+    const outside: string[] = [];
+    for (const c of components) {
+      expect(existsSync(resolve(root, c)), c).toBe(true);
+      for (const spec of specifiers(readFileSync(resolve(root, c), 'utf8'))) {
+        if (!spec.startsWith('.')) {
+          if (!COMPONENT_PACKAGES.has(spec)) outside.push(`${c} -> ${spec}`);
+          continue;
+        }
+        const t = target(c, spec);
+        if (!listed.has(t)) outside.push(`${c} -> ${t}`);
       }
     }
     expect(outside).toEqual([]);

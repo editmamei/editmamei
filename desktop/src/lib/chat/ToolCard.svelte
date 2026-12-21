@@ -1,26 +1,38 @@
 <script lang="ts">
-  // One tool call: name, arguments, a one-line result summary, and the full result when expanded.
-  import { engine } from '../engine.svelte';
-  import { chat } from './chat.svelte';
+  // One tool call: name, arguments, a one-line result summary, and the full result when expanded. It reads nothing from
+  // the app: the screen around it passes the names it shows and, where a call can be asked about, the answers.
+  import type { CardAnswers } from './approvals';
   import { cardLabel, describeCall } from './describe';
   import { summarize } from './results';
   import { alwaysAsks, pathArgLines } from './tools';
   import type { ChatMsg } from './types';
 
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
-  let { call }: { call: Tool } = $props();
-  const plain = $derived(describeCall(call.name, call.args, { doc: chat.lastOpenedName, editor: engine.editor }));
-  const label = $derived(cardLabel(call.name, call.args, { doc: chat.lastOpenedName, editor: engine.editor }));
+  let {
+    call,
+    doc,
+    editor,
+    answers
+  }: {
+    call: Tool;
+    /** The document opened last, which the labels can name. */
+    doc?: string;
+    editor?: 'Photoshop' | 'GIMP';
+    /** Left out, the card offers no answers (where nothing asks first). */
+    answers?: CardAnswers;
+  } = $props();
+  const plain = $derived(describeCall(call.name, call.args, { doc, editor }));
+  const label = $derived(cardLabel(call.name, call.args, { doc, editor }));
   /**
    * Moves the keyboard to the card when it appears, not to a button, so a stray Enter or Space cannot approve a call.
    * Tab then reaches Details, Allow, Allow for this chat (when offered) and Deny, in that order.
    */
   const focusOnMount = (node: HTMLElement) => node.focus();
-  const asking = $derived(call.approval?.state === 'asking');
+  const asking = $derived(call.approval?.state === 'asking' && !!answers);
   const summary = $derived(asking ? 'waiting for your answer' : call.approval?.state === 'denied' ? 'declined' : call.pending ? 'running...' : summarize({ text: call.text, images: call.images, isError: call.isError }));
   const argText = $derived(JSON.stringify(call.args));
   const pathLines = $derived(pathArgLines(call.args));
-  const grantFolder = $derived(asking ? chat.folderToGrant(call.name, call.args) : null);
+  const grantFolder = $derived(asking && answers ? answers.folderToGrant(call.name, call.args) : null);
   const outside = $derived(call.approval?.outside === true);
   const writeOutside = $derived(call.approval?.writeOutside === true);
   const overwrite = $derived(call.approval?.overwrite === true);
@@ -73,7 +85,7 @@
       <button
         type="button"
         data-testid="approval-allow"
-        onclick={() => chat.decide(call.callId, call.name, 'allow')}
+        onclick={() => answers?.decide(call.callId, call.name, 'allow')}
         class="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-accent hover:bg-brand-light">Allow</button
       >
       {#if grantFolder}
@@ -81,7 +93,7 @@
           type="button"
           data-testid="approval-allow-folder"
           title={`For this chat, ${grantFolder} counts like your working folder: the assistant can list and open its files without asking about each one. Replacing an existing file still asks.`}
-          onclick={() => chat.decide(call.callId, call.name, 'allow-folder')}
+          onclick={() => answers?.decide(call.callId, call.name, 'allow-folder')}
           class="rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage">Allow this folder for this chat</button
         >
       {/if}
@@ -89,7 +101,7 @@
         <button
           type="button"
           data-testid="approval-allow-chat"
-          onclick={() => chat.decide(call.callId, call.name, 'allow-chat')}
+          onclick={() => answers?.decide(call.callId, call.name, 'allow-chat')}
           class="rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage">Allow for this chat</button
         >
       {/if}
@@ -97,14 +109,14 @@
       <button
         type="button"
         data-testid="approval-allow-all"
-        onclick={() => chat.allowAllTools()}
+        onclick={() => answers?.allowAll()}
         class="rounded-lg border border-prompt-border bg-cream px-3 py-1.5 text-xs font-semibold hover:bg-sage">Allow all from now on</button
       >
       {/if}
       <button
         type="button"
         data-testid="approval-deny"
-        onclick={() => chat.decide(call.callId, call.name, 'deny')}
+        onclick={() => answers?.decide(call.callId, call.name, 'deny')}
         class="rounded-lg border border-prompt-border bg-white px-3 py-1.5 text-xs font-semibold hover:bg-sage">Deny</button
       >
     </div>

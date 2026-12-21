@@ -1,5 +1,10 @@
 {
-  "about": "The chat's shared core: the files that run outside the app too (the hosted chat runs them on a server). They import only each other: no Tauri, no Svelte, no other app code. tests/chat-core.test.ts checks it. Paths are from the repository root.",
+  "about": "The chat's shared core: the files that run outside the app too (the hosted chat runs them on a server, and its page shows the components). They import only each other: no Tauri, no other app code, and the files hold no Svelte state. tests/chat-core.test.ts checks it. Paths are from the repository root.",
+  "components": [
+    "desktop/src/lib/chat/Conversation.svelte",
+    "desktop/src/lib/chat/Markdown.svelte",
+    "desktop/src/lib/chat/ToolCard.svelte"
+  ],
   "files": [
     "desktop/src/lib/errors.ts",
     "desktop/src/lib/chat/anthropic.ts",

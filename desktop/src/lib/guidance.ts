@@ -1,6 +1,7 @@
 // Plain-words guidance for the first-run screens: pure, so it is unit tested.
 import type { ClientReport } from './cli';
 import { RECOMMENDED_MODEL, lengthStopSentence } from './chat/local-model';
+import { panelSummary } from './chat/markdown';
 
 /** The engine's own error text as a sentence with a next step. */
 export function engineErrorSentence(raw: string): string {
@@ -253,7 +254,4 @@ export const SPEC_LABELS: Record<string, string> = {
 };
 
 /** A panel's message split for display: its first line, and the rest (written for the model) for a Details toggle. */
-export function panelSummary(text: string): { first: string; rest: string } {
-  const lines = text.trim().split(/\r?\n/);
-  return { first: lines[0] ?? '', rest: lines.slice(1).join('\n').trim() };
-}
+export { panelSummary };
