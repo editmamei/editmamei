@@ -5,6 +5,7 @@
 // What is loaded is read from the conversation itself: each load is kept on its tool message (`loaded`). So a saved chat
 // reopens with the same tools, and the request a provider caches does not change shape between rounds.
 import { TOOL_GROUPS, type ToolGroup } from '../../../../src/core/tool-groups';
+import { TOOL_FAMILIES, VERB_FAMILIES } from '../../../../src/verbs/verb-names';
 import type { ToolInfo } from './types';
 import type { Outcome } from './results';
 import type { ChatMsg, ToolSpec } from './types';
@@ -277,6 +278,14 @@ export interface CatalogOptions {
   verbFamilies?: ReadonlyMap<string, string>;
 }
 
+const ENGINE_FAMILY = new Map<string, string>([...VERB_FAMILIES, ...Object.entries(TOOL_FAMILIES)]);
+
+/**
+ * A tool's family on the verb surface: the one its listing gives, else the engine's own for that name (a host that
+ * serves a tool under its own name may list it without one), else ''.
+ */
+const familyOnSurface = (name: string, listed: ReadonlyMap<string, string>): string => listed.get(name) ?? ENGINE_FAMILY.get(name) ?? '';
+
 /** The engine's family for a verb, as the chat files it; null for a family the chat never offers. */
 function verbFamily(id: string): Omit<CatalogFamily, 'tools'> | null {
   if (NOT_IN_CHAT.has(id)) return null;
@@ -302,10 +311,10 @@ export function buildCatalog(specs: readonly ToolSpec[], opts: CatalogOptions = 
   const rest = new Map<string, ToolSpec[]>();
   for (const s of specs) {
     if (isCore(s.name) || s.name === LOAD_TOOLS) continue;
-    // A verb with a family the chat does not know goes to the last family listed, so it is never lost.
-    const engineFamily = verbs?.get(s.name) ?? '';
+    // A verb with a family the chat does not know, or with none at all, goes to the last family listed, so it is never lost.
+    const engineFamily = verbs ? familyOnSurface(s.name, verbs) : '';
     const id = verbs ? (engineFamily === 'editing' ? (PART_OF.get(s.name) ?? 'editing') : verbFamily(engineFamily)?.id) : familyOf(s.name);
-    if (verbs && verbs.has(s.name) && !id) continue;
+    if (verbs && engineFamily && !id) continue;
     const at = id && order.some((f) => f.id === id) ? id : order[order.length - 1].id;
     rest.set(at, [...(rest.get(at) ?? []), s]);
   }

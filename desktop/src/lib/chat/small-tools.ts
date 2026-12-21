@@ -15,6 +15,11 @@ interface SmallTool {
   verb: string;
   /** The verb's arguments, from the small tool's. */
   to: (a: Args) => Args;
+  /**
+   * Offered only where adjustments are live filters on a layer, with no step-by-step undo (GIMP, and Editmamei Cloud
+   * on it): true; only where they are layers of their own: false; left out: everywhere.
+   */
+  liveFilters?: boolean;
 }
 
 const num = (description: string, minimum?: number, maximum?: number): Schema => ({
@@ -46,7 +51,7 @@ const combine = str('replace starts a new selection; add, subtract or intersect 
   'subtract',
   'intersect'
 ]);
-const layerName = str('A short name for the new layer.');
+const layerName = str('A short name for it.');
 const adjustment = (type: string, more: (a: Args) => Args = (a) => a) => (a: Args) => ({ ...more(a), type });
 const BACKGROUNDS = new Map([
   ['white', '#ffffff'],
@@ -274,7 +279,16 @@ export const SMALL_TOOLS: Readonly<Record<string, SmallTool>> = {
     description: 'Take back the last steps.',
     settings: { steps: { type: 'integer', minimum: 1, maximum: 10, description: 'How many.' } },
     verb: 'history',
-    to: (a) => ({ op: 'undo', steps: a.steps })
+    to: (a) => ({ op: 'undo', steps: a.steps }),
+    liveFilters: false
+  },
+  remove_adjustment: {
+    description:
+      'Take off an adjustment you added (levels, curves, black and white and the like). Here an adjustment is a live filter on its layer, not a layer of its own, and there is no undo.',
+    settings: { filter_id: { type: 'integer', minimum: 1, description: 'Its id, from the answer that added it: "(id 123)".' } },
+    verb: 'manage_filters',
+    to: (a) => ({ op: 'remove', filter_id: a.filter_id }),
+    liveFilters: true
   },
   blank_canvas: {
     description: 'Start a new, empty document to design on from nothing. Later steps go to it.',
@@ -288,8 +302,11 @@ export const SMALL_TOOLS: Readonly<Record<string, SmallTool>> = {
   }
 };
 
-/** Verbs a small tool calls that stay offered too: history for its checkpoints (an editor without step-by-step undo relies on them). */
-const KEPT_VERBS = new Set(['history']);
+/**
+ * Verbs a small tool calls that stay offered too: history for its checkpoints (an editor without step-by-step undo
+ * relies on them), and manage_filters to list, hide or show the live filters remove_adjustment takes off.
+ */
+const KEPT_VERBS = new Set(['history', 'manage_filters']);
 
 /** The verbs the small tools take the place of: the model sees the small tools instead. */
 export const REPLACED_VERBS: ReadonlySet<string> = new Set(
@@ -303,13 +320,18 @@ const own = (name: string): SmallTool | undefined => (Object.prototype.hasOwnPro
 /** Whether a name is one of the small tools. */
 export const isSmallTool = (name: string): boolean => own(name) !== undefined;
 
+export interface SmallToolOptions {
+  /** The editor adds adjustments as live filters on a layer and has no step-by-step undo: GIMP, and Editmamei Cloud. */
+  liveFilters?: boolean;
+}
+
 /**
  * The tools offered with small tools on: the given ones less the verbs they replace, then every small tool whose verb
- * the chat has. A chat without the verbs (another tool surface) keeps its tools as they are.
+ * the chat has and that suits the editor. A chat without the verbs (another tool surface) keeps its tools as they are.
  */
-export function withSmallTools(specs: readonly ToolSpec[]): ToolSpec[] {
+export function withSmallTools(specs: readonly ToolSpec[], { liveFilters = false }: SmallToolOptions = {}): ToolSpec[] {
   const has = new Set(specs.map((s) => s.name));
-  const small = Object.entries(SMALL_TOOLS).filter(([, t]) => has.has(t.verb));
+  const small = Object.entries(SMALL_TOOLS).filter(([, t]) => has.has(t.verb) && (t.liveFilters === undefined || t.liveFilters === liveFilters));
   if (!small.length) return [...specs];
   return [
     ...specs.filter((s) => !REPLACED_VERBS.has(s.name)),
@@ -381,10 +403,10 @@ export function toVerbCall(call: ToolCall): ToolCall {
  */
 export function smallToolsFor(
   specs: readonly ToolSpec[],
-  { editmameiAi, verbSurface }: { editmameiAi: boolean; verbSurface: boolean }
+  { editmameiAi, verbSurface, liveFilters = false }: { editmameiAi: boolean; verbSurface: boolean } & SmallToolOptions
 ): { specs: ToolSpec[]; small: boolean; alwaysLoaded: string[] } {
   if (!editmameiAi || !verbSurface) return { specs: [...specs], small: false, alwaysLoaded: [] };
-  const offered = withSmallTools(specs);
+  const offered = withSmallTools(specs, { liveFilters });
   const names = smallToolNames(offered);
   return { specs: offered, small: names.length > 0, alwaysLoaded: names };
 }

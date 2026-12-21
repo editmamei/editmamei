@@ -161,6 +161,25 @@ describe('the verb surface', () => {
     expect(catalog.familyOf.get('new_editing_verb')?.label).toBe('More editing');
   });
 
+  it("files a tool a host lists with no family by the engine's own family, and an unknown one last", () => {
+    const unstamped = (name: string): ToolInfo => ({ name, description: name, inputSchema: { type: 'object' }, annotations: {} });
+    // A host that serves make_graphic under its own name may list it without a family: it is still Design, so loading
+    // design gives it (filed last, it sat under Mindsets, and a design request never found it).
+    const tools = [
+      ...VERBS.filter((t) => t.name !== 'make_graphic'),
+      unstamped('make_graphic'),
+      unstamped('manage_filters'),
+      unstamped('host_only_tool'),
+    ];
+    const catalog = catalogOf(tools);
+    expect(catalog.familyOf.get('make_graphic')?.id).toBe('design');
+    expect(catalog.familyOf.get('manage_filters')?.id).toBe('effects');
+    expect(catalog.familyOf.get('host_only_tool')?.id).toBe(catalog.families.at(-1)?.id);
+    // A tool of a family the chat leaves out (hosting) is still never offered when it is listed with no family.
+    expect(isChatDenied('my_photos')).toBe(false);
+    expect(catalogOf([...tools, unstamped('my_photos')]).specs.map((s) => s.name)).not.toContain('my_photos');
+  });
+
   it('keeps the per-editor path for an engine without verbs', () => {
     const old = [
       legacy('ps_ping'),
