@@ -16,8 +16,7 @@ interface SmallTool {
   /** The verb's arguments, from the small tool's. */
   to: (a: Args) => Args;
   /**
-   * Offered only where adjustments are live filters on a layer, with no step-by-step undo (GIMP, and Editmamei Cloud
-   * on it): true; only where they are layers of their own: false; left out: everywhere.
+   * Offered only where adjustments are live filters on a layer, with no step-by-step undo (GIMP): true; only where they are layers of their own: false; left out: everywhere.
    */
   liveFilters?: boolean;
 }
@@ -321,7 +320,7 @@ const own = (name: string): SmallTool | undefined => (Object.prototype.hasOwnPro
 export const isSmallTool = (name: string): boolean => own(name) !== undefined;
 
 export interface SmallToolOptions {
-  /** The editor adds adjustments as live filters on a layer and has no step-by-step undo: GIMP, and Editmamei Cloud. */
+  /** The editor adds adjustments as live filters on a layer and has no step-by-step undo: GIMP. */
   liveFilters?: boolean;
 }
 

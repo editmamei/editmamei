@@ -164,7 +164,7 @@ describe('the verb surface', () => {
   it("files a tool a host lists with no family by the engine's own family, and an unknown one last", () => {
     const unstamped = (name: string): ToolInfo => ({ name, description: name, inputSchema: { type: 'object' }, annotations: {} });
     // A host that serves make_graphic under its own name may list it without a family: it is still Design, so loading
-    // design gives it (filed last, it sat under Mindsets, and a design request never found it).
+    // design gives it. Filed last, a design request would not find it.
     const tools = [
       ...VERBS.filter((t) => t.name !== 'make_graphic'),
       unstamped('make_graphic'),

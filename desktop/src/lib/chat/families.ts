@@ -312,7 +312,7 @@ export function buildCatalog(specs: readonly ToolSpec[], opts: CatalogOptions = 
   for (const s of specs) {
     if (isCore(s.name) || s.name === LOAD_TOOLS) continue;
     // A verb with a family the chat does not know, or with none listed and none the engine knows, goes to the last family
-    // listed, so it is never lost.
+    // listed, so it is never lost. A verb of a family the chat never offers (NOT_IN_CHAT) is left out.
     const engineFamily = verbs ? familyOnSurface(s.name, verbs) : '';
     const id = verbs ? (engineFamily === 'editing' ? (PART_OF.get(s.name) ?? 'editing') : verbFamily(engineFamily)?.id) : familyOf(s.name);
     if (verbs && engineFamily && !id) continue;
