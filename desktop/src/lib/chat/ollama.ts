@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { errorCode, errorText } from '../errors';
 import { listenHere } from '../window-events';
 import type { ContextBudget } from './compact';
+import { NO_IMAGE_NOTE, OLDER_IMAGE_NOTE, newestImageIndex } from './images';
 import {
   CancelledError,
   type ChatMsg,
@@ -44,17 +45,7 @@ type OllamaMessage = {
   tool_name?: string;
 };
 
-export const NO_IMAGE_NOTE = '[An image was returned, but this model cannot see images. Use the numbers and text instead.]';
-export const OLDER_IMAGE_NOTE = '[An earlier image was left out to save the model\'s memory. Ask for a new preview if you need to see it again.]';
-
-/** Index of the last message that carries images, or -1. Only that one keeps its images for a vision model. */
-export function newestImageIndex(messages: ChatMsg[]): number {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if ((m.role === 'user' || m.role === 'tool') && m.images?.length) return i;
-  }
-  return -1;
-}
+export { NO_IMAGE_NOTE, OLDER_IMAGE_NOTE, newestImageIndex };
 
 /**
  * Local models have a small context and each image costs thousands of tokens, so a vision model is sent only the

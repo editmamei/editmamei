@@ -4,7 +4,7 @@ import { CancelledError, type ChatMsg, type PanelRef, type Provider, type ToolCa
 import type { Outcome } from './results';
 import { isChatDenied, type ApprovalNeed } from './tools';
 import { autoLoad, LOAD_TOOLS, loadedTools, runLoadTools, toolsNow, unknownToolText, type ToolCatalog } from './families';
-import { lengthStopSentence } from '../guidance';
+import { lengthStopSentence } from './local-model';
 
 /** The provider's safety checks declined the request, and no other model answered it. */
 export const REFUSAL_SENTENCE =
@@ -65,6 +65,83 @@ export interface TurnDeps {
 /** How a run ended: an answer, the person stopping it, the step limit, the same step repeated (stuck), or an error. */
 export type TurnEnd = 'done' | 'step_limit' | 'stuck' | 'stopped' | 'error';
 
+/**
+ * How a server's run ended: also 'pause' (out of time for this run, every call answered: run it again to go on) and
+ * 'halted' (a provider or tool runner threw TurnHalt).
+ */
+export type RunEnd = TurnEnd | 'pause' | 'halted';
+
+/**
+ * Thrown by a provider or a tool runner to end the turn on purpose (a limit was reached, the account signed out). The
+ * turn stops with `notice` shown to the person, and the calls not yet run are answered as not run.
+ */
+export class TurnHalt extends Error {
+  constructor(
+    readonly notice: string,
+    /** The thrower's own name for why, for its records; the loop does not read it. */
+    readonly reason = 'halted'
+  ) {
+    super(notice);
+    this.name = 'TurnHalt';
+  }
+}
+
+/** A run's counters. A server keeps them with the conversation, so a turn that pauses goes on where it was. */
+export interface TurnState {
+  /** Model replies so far in this turn. */
+  steps: number;
+  lastCalls: string;
+  repeats: number;
+  /** Failures in a row, by tool name. */
+  failures: Record<string, number>;
+}
+
+export const newTurnState = (): TurnState => ({ steps: 0, lastCalls: '', repeats: 0, failures: {} });
+
+export interface ServerTurnDeps extends TurnDeps {
+  /** Asked before each model call; true ends the run with 'pause'. */
+  shouldPause?: () => boolean;
+  /** Awaited after each model reply and each answered call, with the history as it stands: a server saves it here. */
+  onChange?: () => void | Promise<void>;
+  /** The counters, carried across pauses (updated in place). Left out: a fresh set. */
+  state?: TurnState;
+}
+
+/** The text of a call that was running when its run was cut short (a deploy, the platform moving the server). */
+export const INTERRUPTED_TEXT = 'Interrupted: this may or may not have run. Check the result before you go on.';
+/** The text of a call that was cut short before it started. */
+export const NOT_STARTED_TEXT = 'Not run: the turn was interrupted before this step.';
+
+/**
+ * Makes a history whose run was cut short valid to go on from: drops an empty reply placeholder, answers calls that were
+ * running as interrupted, and answers the newest reply's calls that never started. Returns whether it changed anything.
+ */
+export function settleInterrupted(history: ChatMsg[]): boolean {
+  let changed = false;
+  const last = history[history.length - 1];
+  if (last?.role === 'assistant' && !last.text && !last.toolCalls.length && !last.error) {
+    history.pop();
+    changed = true;
+  }
+  for (const m of history) {
+    if (m.role === 'tool' && m.pending) {
+      finish(m, { text: INTERRUPTED_TEXT, images: [], isError: true });
+      changed = true;
+    }
+  }
+  let at = history.length - 1;
+  while (at >= 0 && history[at].role !== 'assistant') at--;
+  if (at < 0) return changed;
+  const reply = history[at] as Assistant;
+  const answered = new Set(history.slice(at + 1).flatMap((m) => (m.role === 'tool' ? [m.callId] : [])));
+  for (const c of reply.toolCalls) {
+    if (answered.has(c.id)) continue;
+    history.push({ role: 'tool', callId: c.id, name: c.name, args: c.args, text: NOT_STARTED_TEXT, images: [], isError: true });
+    changed = true;
+  }
+  return changed;
+}
+
 type Assistant = Extract<ChatMsg, { role: 'assistant' }>;
 type Tool = Extract<ChatMsg, { role: 'tool' }>;
 
@@ -79,18 +156,35 @@ const isAbort = (e: unknown, signal: AbortSignal) =>
  * The user's message must already be the last entry.
  */
 export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortSignal): Promise<TurnEnd> {
+  const end = await run(history, deps, signal);
+  // Neither happens without a server's deps or a TurnHalt, which the app does not use.
+  return end === 'pause' || end === 'halted' ? 'error' : end;
+}
+
+/**
+ * The same turn for a server that runs it in pieces: it pauses when `shouldPause` says so, saves through `onChange`, and
+ * keeps its counters in `state`. To go on after a pause, call it again with the same history and state. After a run was
+ * cut short without a pause, call settleInterrupted first.
+ */
+export async function runServerTurn(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal): Promise<RunEnd> {
+  return run(history, deps, signal);
+}
+
+async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal): Promise<RunEnd> {
   const maxSteps = deps.maxSteps ?? DEFAULT_MAX_STEPS;
   const catalog = deps.catalog;
   const toolSet = catalog ? { all: catalog.specs, deferred: new Set(catalog.specs.map((s) => s.name).filter((n) => !catalog.core.has(n))) } : undefined;
-  let lastCalls = '';
-  let repeats = 0;
-  const failures = new Map<string, number>();
+  const state = deps.state ?? newTurnState();
+  const failures = state.failures;
   const tally = (name: string, failed: boolean) => {
-    if (failed) failures.set(name, (failures.get(name) ?? 0) + 1);
-    else failures.delete(name);
+    if (failed) failures[name] = (failures[name] ?? 0) + 1;
+    else delete failures[name];
   };
+  // Awaited only when there is one, so the app's turn keeps its timing.
+  const onChange = deps.onChange;
 
-  for (let step = 0; step < maxSteps; step++) {
+  for (; state.steps < maxSteps; state.steps++) {
+    if (deps.shouldPause?.()) return 'pause';
     history.push({ role: 'assistant', text: '', toolCalls: [] });
     const msg = history[history.length - 1] as Assistant; // the reactive proxy, so streamed text shows up
     // What is loaded comes from the conversation itself, so it holds across turns and in a reopened chat.
@@ -110,6 +204,11 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
         }
       });
     } catch (e) {
+      if (e instanceof TurnHalt) {
+        if (!msg.text) history.pop();
+        history.push({ role: 'notice', text: e.notice });
+        return 'halted';
+      }
       if (isAbort(e, signal)) {
         if (!msg.text) history.pop();
         history.push({ role: 'notice', text: 'Stopped.' });
@@ -126,6 +225,7 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
       msg.extraFrom = reply.extraFrom;
     }
     if (reply.notice) history.push({ role: 'notice', text: reply.notice });
+    if (onChange) await onChange();
     if (reply.stopReason === 'refusal') {
       msg.text = '';
       msg.toolCalls = [];
@@ -148,9 +248,9 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
     }
 
     const calls = JSON.stringify(reply.toolCalls.map((c) => [c.name, c.args]));
-    repeats = calls === lastCalls ? repeats + 1 : 1;
-    lastCalls = calls;
-    if (repeats >= STUCK_REPEATS) {
+    state.repeats = calls === state.lastCalls ? state.repeats + 1 : 1;
+    state.lastCalls = calls;
+    if (state.repeats >= STUCK_REPEATS) {
       if (msg.text.trim()) msg.toolCalls = [];
       else history.pop();
       history.push({
@@ -162,7 +262,10 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
 
     const tooMany = reply.toolCalls.length > MAX_CALLS_PER_REPLY;
     if (tooMany) msg.toolCalls = reply.toolCalls.slice(0, MAX_CALLS_PER_REPLY);
-    for (const call of msg.toolCalls) {
+    let halt: TurnHalt | null = null;
+    for (const [i, call] of msg.toolCalls.entries()) {
+      // The call before this one is answered now: a server saves it before the next one starts.
+      if (onChange && i > 0) await onChange();
       history.push({
         role: 'tool',
         callId: call.id,
@@ -174,6 +277,10 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
         pending: true
       });
       const card = history[history.length - 1] as Tool;
+      if (halt) {
+        finish(card, { text: `Not run: ${halt.notice}`, images: [], isError: true });
+        continue;
+      }
       if (signal.aborted) {
         finish(card, { text: 'Not run: the user stopped the turn.', images: [], isError: true });
         continue;
@@ -251,10 +358,20 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
         finish(card, run);
         tally(call.name, run.isError);
       } catch (e) {
+        if (e instanceof TurnHalt) {
+          halt = e;
+          finish(card, { text: e.notice, images: [], isError: true });
+          continue;
+        }
         const aborted = isAbort(e, signal);
         finish(card, { text: aborted ? 'Stopped by the user.' : errorText(e), images: [], isError: true });
         if (!aborted) tally(call.name, true);
       }
+    }
+    if (onChange && msg.toolCalls.length) await onChange();
+    if (halt) {
+      history.push({ role: 'notice', text: halt.notice });
+      return 'halted';
     }
     if (signal.aborted) {
       history.push({ role: 'notice', text: 'Stopped.' });
@@ -267,7 +384,7 @@ export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortS
       });
       return 'stuck';
     }
-    const failing = deps.maxFailures ? [...failures].find(([, n]) => n >= deps.maxFailures!) : undefined;
+    const failing = deps.maxFailures ? Object.entries(failures).find(([, n]) => n >= deps.maxFailures!) : undefined;
     if (failing) {
       history.push({
         role: 'notice',

@@ -17,7 +17,7 @@ import {
   writePaths,
   type ApprovalNeed
 } from './tools';
-import type { ToolInfo } from '../engine.svelte';
+import type { ToolInfo } from './types';
 import type { ToolCall } from './types';
 
 export type Answer = 'allow' | 'allow-chat' | 'allow-folder' | 'deny';

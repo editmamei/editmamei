@@ -14,6 +14,7 @@
 import type { ObjectSchema, ToolResult } from '../core/tool-registry.js';
 import type { Tier } from '../core/tool-tiers.js';
 import type { EditorDescription } from './editors.js';
+import type { FamilyId } from './verb-names.js';
 
 /** The editors built into the engine. */
 export type BuiltinEditorId = 'photoshop' | 'gimp' | 'photocraft';
@@ -52,9 +53,8 @@ export interface DocRef {
  */
 export type ConsistencyClass = 'exact' | 'calibrated' | 'intent' | 'mindset' | 'n/a';
 
-/** The verb families: how the surface is grouped for discovery. */
-export type FamilyId =
-  'help' | 'photos' | 'editing' | 'design' | 'video' | 'mindsets' | 'automation' | 'hosting';
+/** The verb families: how the surface is grouped for discovery (defined with the verb names). */
+export type { FamilyId };
 
 export interface FamilyInfo {
   id: FamilyId;

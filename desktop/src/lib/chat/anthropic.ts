@@ -1,8 +1,6 @@
-// Anthropic provider (Messages API through the Rust command; the key never reaches this code).
-import { errorCode, errorText } from '../errors';
-import { invoke } from '@tauri-apps/api/core';
+// Anthropic provider (Messages API). The app reaches it through the Rust command (anthropic-tauri.ts), so the key never
+// reaches this code; a server reaches it with fetchAnthropicIO.
 import {
-  CancelledError,
   type ChatMsg,
   type Provider,
   type ProviderReply,
@@ -12,7 +10,6 @@ import {
   type Usage
 } from './types';
 import { newestDocIndex, sendable, textWithoutPdfText } from './documents';
-import type { ModelListing } from './openai';
 
 /** The model chosen when the user has not picked one. Any model id can be typed in Settings. */
 export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5';
@@ -378,24 +375,3 @@ export function anthropicProvider(io: AnthropicIO, model: string): Provider {
   };
 }
 
-export function tauriAnthropicIO(): AnthropicIO {
-  return {
-    async chat(id, body, signal) {
-      const onAbort = () => void invoke('ai_cancel', { id });
-      signal.addEventListener('abort', onAbort);
-      try {
-        return await invoke('anthropic_chat', { id, body });
-      } catch (e) {
-        if (errorCode(e) === 'cancelled') throw new CancelledError();
-        throw new Error(errorText(e));
-      } finally {
-        signal.removeEventListener('abort', onAbort);
-      }
-    }
-  };
-}
-
-export const anthropicKeySet = (key: string) => invoke<void>('anthropic_key_set', { key });
-export const anthropicKeyClear = () => invoke<void>('anthropic_key_clear');
-export const anthropicKeyIsSet = () => invoke<boolean>('anthropic_key_is_set');
-export const anthropicModels = () => invoke<ModelListing[]>('anthropic_models');

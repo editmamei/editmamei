@@ -1,0 +1,28 @@
+{
+  "about": "The chat's shared core: the files that run outside the app too (the hosted chat runs them on a server). They import only each other: no Tauri, no Svelte, no other app code. tests/chat-core.test.ts checks it. Paths are from the repository root.",
+  "files": [
+    "desktop/src/lib/errors.ts",
+    "desktop/src/lib/chat/anthropic.ts",
+    "desktop/src/lib/chat/approvals.ts",
+    "desktop/src/lib/chat/compact.ts",
+    "desktop/src/lib/chat/describe.ts",
+    "desktop/src/lib/chat/documents.ts",
+    "desktop/src/lib/chat/families.ts",
+    "desktop/src/lib/chat/fetch-io.ts",
+    "desktop/src/lib/chat/history.ts",
+    "desktop/src/lib/chat/images.ts",
+    "desktop/src/lib/chat/local-model.ts",
+    "desktop/src/lib/chat/loop.ts",
+    "desktop/src/lib/chat/markdown.ts",
+    "desktop/src/lib/chat/openai.ts",
+    "desktop/src/lib/chat/preplan.ts",
+    "desktop/src/lib/chat/prompt.ts",
+    "desktop/src/lib/chat/responses.ts",
+    "desktop/src/lib/chat/results.ts",
+    "desktop/src/lib/chat/tools.ts",
+    "desktop/src/lib/chat/types.ts",
+    "desktop/src/lib/chat/verbs.ts",
+    "src/core/tool-groups.ts",
+    "src/verbs/verb-names.ts"
+  ]
+}

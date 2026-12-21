@@ -15,18 +15,13 @@
     REASONING_SETTINGS,
     isEditmameiAiBase,
     isLocalBase,
-    providerKeyClear,
-    providerKeySet,
-    providerModels,
-    providerRemove,
-    providerSave,
-    tauriOpenAIIO,
     testConnection,
     type ModelInfo,
     type ModelListing,
     type ProviderModel,
     type SavedProvider
   } from './openai';
+  import { providerKeyClear, providerKeySet, providerModels, providerRemove, providerSave, tauriOpenAIIO } from './openai-tauri';
   import { keychainName } from '../guidance';
   import { effectiveInfo, infoChips, modelLabel, newProviderModel, withReported } from './models';
   import { canListModels, destinationNote, saveBlocker } from './providerForm';

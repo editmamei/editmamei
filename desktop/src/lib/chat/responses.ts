@@ -1,7 +1,7 @@
 // OpenAI's Responses API, for providers whose newer models take tools only there. The request is stateless: the
 // provider stores nothing (Rust forces `store: false`), so the whole conversation goes each time, and a reasoning
 // model's encrypted reasoning goes back with it to keep its train of thought between tool calls.
-import { NO_IMAGE_NOTE, OLDER_IMAGE_NOTE } from './ollama';
+import { NO_IMAGE_NOTE, OLDER_IMAGE_NOTE } from './images';
 import { newestDocIndex, sendable, textWithoutPdfText } from './documents';
 import type { ChatMsg, DocumentPart, ProviderReply, ToolCall, ToolSpec, Usage } from './types';
 
