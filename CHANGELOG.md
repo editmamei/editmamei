@@ -10,6 +10,13 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Fixed
+
+- **Accented and non-Latin text arrives intact in Photoshop on macOS.** Text such as "Café" no longer turns into
+  "Caf√©" in the layer and its name.
+  - Applies to `text`, to some layer, group and checkpoint names, and to text inside the strings of an
+    `execute_script` script.
+
 ## [2.1.1] — 2026-12-18
 
 ### Changed

@@ -88,9 +88,9 @@ func TestJsLitBreakOutAttempts(t *testing.T) {
 	}
 }
 
-// jsLit must emit pure printable ASCII. The .jsx it feeds is written UTF-8
-// with no BOM and no #encoding directive, so ExtendScript decodes it by the
-// platform codepage: a raw 'ü' arrives mojibake and every comparison against
+// jsLit must emit pure printable ASCII. ExtendScript decodes a script file with
+// no BOM and no #encoding directive by the platform codepage: a raw 'ü' in one
+// arrives mojibake and every comparison against
 // it misses — which is what made deleting a German Photoshop's own
 // 'Farbfüllung 1' fail. \uXXXX survives any codepage and the parser restores
 // the exact character, so the round-trip assertion in assertInertLiteral is

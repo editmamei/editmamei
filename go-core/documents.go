@@ -135,10 +135,8 @@ func documentResolutionBlock(t DocTarget) string {
 		"      throw new Error('No open document matches ' + " + label + " + '. Open documents: ' + __mcpNames.join(', '));\n" +
 		"    }\n" +
 		"    if (__mcpMatches.length > 1) {\n" +
-		// ASCII only: this string is emitted straight into the .jsx, which is
-		// written UTF-8 with no BOM and no #encoding directive, so ExtendScript
-		// decodes it by the platform codepage and a non-ASCII dash arrives as
-		// mojibake.
+		// ASCII only: this string is emitted straight into the script, and a
+		// non-ASCII dash is right only if the script file's encoding is.
 		"      throw new Error(__mcpMatches.length + ' open documents share ' + " + label + " + '; target by id instead. Open documents: ' + __mcpNames.join(', '));\n" +
 		"    }\n" +
 		"    var doc = __mcpMatches[0];"

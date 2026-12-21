@@ -9,8 +9,9 @@
  * deterministically. The indirect coverage via tests/unit/extendscript
  * doesn't enumerate these cases.
  */
+import { runInNewContext } from 'node:vm';
 import { describe, it, expect } from 'vitest';
-import { jsLit, jsNum, jsBool } from '@editmamei/utils/jsx.js';
+import { asciiScript, jsLit, jsNum, jsBool } from '@editmamei/utils/jsx.js';
 
 describe('jsLit', () => {
   it('wraps a plain string in quotes', () => {
@@ -59,9 +60,9 @@ describe('jsLit', () => {
   });
 
   it('escapes non-ASCII so the emitted literal is pure ASCII', () => {
-    // The .jsx is written UTF-8 with no BOM and no #encoding directive, so
-    // ExtendScript decodes it by the platform codepage. A raw 'ü' arrives
-    // mojibake and a name comparison against it misses — which is what made
+    // ExtendScript decodes a script file with no BOM and no #encoding
+    // directive by the platform codepage. A raw 'ü' in one arrives mojibake
+    // and a name comparison against it misses — which is what made
     // deleting a German Photoshop's own 'Farbfüllung 1' fail. Pure-ASCII
     // output is codepage-immune, and the parser restores the character.
     const out = jsLit('Farbfüllung 1');
@@ -113,6 +114,34 @@ describe('jsLit', () => {
     const longStr = 'x'.repeat(10_000);
     const out = jsLit(longStr);
     expect(JSON.parse(out)).toBe(longStr);
+  });
+});
+
+describe('asciiScript', () => {
+  it.each([
+    ['accented text', `'Crème brûlée à Genève'`, 'Crème brûlée à Genève'],
+    ['text outside the Latin alphabet', `'한글 Ελληνικά'`, '한글 Ελληνικά'],
+    ['an astral character', `'🎨'`, '🎨'],
+    ['the first character above ASCII', `'\u0080'`, '\u0080'],
+    ['the last UTF-16 unit', `'\uffff'`, '\uffff'],
+    ['raw line and paragraph separators', `'a\u2028b\u2029c'`, 'a\u2028b\u2029c'],
+    ['an escape already written', `'\\u00e9'`, 'é'],
+    ['an escaped backslash before an accent', `'\\\\é'`, '\\é'],
+    ['a backslash directly before an accent', `'\\é'`, 'é'],
+    ['three backslashes before an accent', `'\\\\\\é'`, '\\é'],
+    ['a backslash directly before an astral character', `'\\🎨'`, '🎨'],
+    ['a regular expression', `/^\\é[à-ü]$/.test('éç')`, true],
+    ['a comment', `/* é \\é */ 1 // ü`, 1],
+  ])('keeps the value of %s', (_name, source, want) => {
+    const out = asciiScript(source);
+    // eslint-disable-next-line no-control-regex
+    expect(out).toMatch(/^[\x00-\x7f]*$/);
+    expect(runInNewContext(out)).toBe(want);
+  });
+
+  it('returns an ASCII script unchanged, line breaks and escapes included', () => {
+    const source = "var a = \"x\\n\\\\\";\r\n\tvar b = '\\'';\n";
+    expect(asciiScript(source)).toBe(source);
   });
 });
 

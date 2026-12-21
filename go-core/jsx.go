@@ -41,19 +41,20 @@ func jsLit(s string) string {
 // asciiEscape rewrites every character outside printable ASCII as a \uXXXX
 // escape.
 //
-// The emitted .jsx is written UTF-8 with no BOM and carries no `#encoding`
-// directive, so ExtendScript decodes it by the platform codepage. A raw 'ü'
-// therefore arrives mojibake and every comparison against it misses — the
-// inbound half of the same transport problem __notFoundMessage solves on the
-// way out. A \uXXXX escape is pure ASCII, survives any codepage, and the JS
-// parser turns it back into the exact character.
+// ExtendScript decodes a script file with no BOM and no `#encoding` directive by
+// the platform codepage, so a raw 'ü' in one arrives mojibake and every
+// comparison against it misses — the inbound half of the same transport problem
+// __notFoundMessage solves on the way out. A \uXXXX escape is pure ASCII,
+// survives any codepage, and the JS parser turns it back into the exact
+// character. The platform runners protect the finished script too; escaping here
+// keeps the literal right however it is sent.
 //
 // encoding/json escapes the control range but passes everything above ASCII
 // through as raw UTF-8, so this only ever rewrites what it left alone — it
 // cannot double-process an escape the encoder already wrote.
 //
 // Scope: this covers INTERPOLATED VALUES. A snippet's own source text can
-// still carry raw non-ASCII, which this does not touch.
+// still carry raw non-ASCII, which this does not touch; the runners handle it.
 //
 // Keep in lockstep with jsLit in src/utils/jsx.ts — both emit literals into
 // the same scripts on different paths, and a divergence stays invisible until

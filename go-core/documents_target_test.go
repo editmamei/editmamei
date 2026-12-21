@@ -72,9 +72,8 @@ func TestDocumentResolutionBlockRefusesAmbiguityAndIsAsciiOnly(t *testing.T) {
 	if !strings.Contains(block, "target by id instead") {
 		t.Error("the ambiguity error must tell the caller how to disambiguate")
 	}
-	// The emitted .jsx is written UTF-8 with no BOM and no #encoding directive,
-	// so ExtendScript decodes it by the platform codepage — a non-ASCII byte
-	// arrives as mojibake.
+	// ExtendScript decodes a script file with no BOM and no #encoding directive
+	// by the platform codepage, where a non-ASCII byte arrives as mojibake.
 	for i := 0; i < len(block); i++ {
 		if block[i] > 127 {
 			t.Fatalf("emitted JS must be ASCII-only; found byte %d at offset %d", block[i], i)
