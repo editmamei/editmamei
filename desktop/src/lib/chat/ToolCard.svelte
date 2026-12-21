@@ -2,7 +2,7 @@
   // One tool call: name, arguments, a one-line result summary, and the full result when expanded. It reads nothing from
   // the app: the screen around it passes the names it shows and, where a call can be asked about, the answers.
   import type { CardAnswers } from './approvals';
-  import { cardLabel, describeCall } from './describe';
+  import { cardLabel, describeCall, isLookup } from './describe';
   import { summarize } from './results';
   import { alwaysAsks, pathArgLines } from './tools';
   import type { ChatMsg } from './types';
@@ -29,7 +29,19 @@
    */
   const focusOnMount = (node: HTMLElement) => node.focus();
   const asking = $derived(call.approval?.state === 'asking' && !!answers);
-  const summary = $derived(call.approval?.state === 'asking' ? 'waiting for your answer' : call.approval?.state === 'denied' ? 'declined' : call.pending ? 'running...' : summarize({ text: call.text, images: call.images, isError: call.isError }));
+  const summary = $derived(
+    call.approval?.state === 'asking'
+      ? 'waiting for your answer'
+      : call.approval?.state === 'denied'
+        ? 'declined'
+        : call.pending
+          ? 'running...'
+          : !call.isError && isLookup(call.name)
+            ? ''
+            : summarize({ text: call.text, images: call.images, isError: call.isError })
+  );
+  /** A failed call's sentence shows whole (two lines at most), not cut to one. */
+  const failed = $derived(call.isError && !call.pending && call.approval?.state !== 'denied');
   const argText = $derived(JSON.stringify(call.args));
   const pathLines = $derived(pathArgLines(call.args));
   const grantFolder = $derived(asking && answers ? answers.folderToGrant(call.name, call.args) : null);
@@ -128,7 +140,11 @@
       class="h-2 w-2 shrink-0 rounded-full {call.pending ? 'animate-pulse bg-ochre' : call.isError ? 'bg-terracotta' : 'bg-celadon'}"
     ></span>
     <span class="max-w-[60%] min-w-0 shrink-0 truncate font-semibold" title={label} data-testid="tool-card-label">{label}</span>
-    <span class="min-w-0 flex-1 truncate text-brand-light">{summary}</span>
+    {#if failed}
+      <span class="line-clamp-2 min-w-0 flex-1 text-terracotta-ink" data-testid="tool-card-error">{summary}</span>
+    {:else}
+      <span class="min-w-0 flex-1 truncate text-brand-light">{summary}</span>
+    {/if}
     {#if call.images.length}
       <img
         src={`data:${call.images[0].mimeType};base64,${call.images[0].data}`}

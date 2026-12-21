@@ -1,22 +1,27 @@
 <script lang="ts">
   // The conversation as the chat shows it: the person's messages, the replies, the tool cards and the notices. It reads
   // nothing from the app, so a chat in a browser shows a conversation the same way: the screen passes the messages
-  // and what only it has (opening a file, answering a call that asks first, a panel under a tool card).
+  // and what only it has (opening a file, answering a call that asks first, a panel under a tool card, the next step
+  // after a notice). A run of tool calls folds into one row of steps (steps.ts).
   import type { Snippet } from 'svelte';
   import Markdown from './Markdown.svelte';
   import ToolCard from './ToolCard.svelte';
   import type { CardAnswers } from './approvals';
+  import { cardLabel } from './describe';
   import { panelSummary } from './markdown';
+  import { conversationItems, stepsCountText, stepsSummary } from './steps';
   import type { ChatMsg } from './types';
 
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
+  type Notice = Extract<ChatMsg, { role: 'notice' }>;
   let {
     messages,
     doc,
     editor,
     answers,
     openPath,
-    underTool
+    underTool,
+    afterNotice
   }: {
     messages: ChatMsg[];
     /** The document opened last, which the tool cards can name. */
@@ -25,12 +30,15 @@
     answers?: CardAnswers;
     /** Opens a file path in a reply; left out, paths are plain text. */
     openPath?: (path: string) => Promise<void>;
-    /** Shown under a tool card (the app's panels). */
+    /** Shown under a tool card (the app's panels). It stays in view when the card's row of steps is folded. */
     underTool?: Snippet<[Tool]>;
+    /** Shown inside a notice's card: the screen's next step for it (true: it is the newest message). */
+    afterNotice?: Snippet<[Notice, boolean]>;
   } = $props();
+  const items = $derived(conversationItems(messages));
 </script>
 
-{#each messages as m, i (i)}
+{#snippet message(m: ChatMsg, i: number)}
   {#if m.role === 'user'}
     <div class="flex flex-col items-end gap-1" data-testid="msg-user">
       {#if m.fromPanel}
@@ -84,6 +92,44 @@
       {@render underTool?.(m)}
     </div>
   {:else}
-    <p class="text-center text-xs text-brand-light" data-testid="msg-notice">{m.text}</p>
+    <div
+      class="mx-auto max-w-[85%] rounded-xl border border-prompt-border bg-cream px-4 py-2 text-center text-xs text-brand-light"
+      role="status"
+      data-testid="msg-notice"
+    >
+      <p>{m.text}</p>
+      {@render afterNotice?.(m, i === messages.length - 1)}
+    </div>
+  {/if}
+{/snippet}
+
+{#each items as item (item.kind === 'steps' ? `s${item.steps[0].i}` : `m${item.i}`)}
+  {#if item.kind === 'message'}
+    {@render message(item.m, item.i)}
+  {:else}
+    {@const s = stepsSummary(item.steps)}
+    <div class="max-w-[85%] space-y-2" data-testid="steps">
+      <details class="group/steps rounded-lg border border-prompt-border bg-cream text-xs" open={s.asking || undefined}>
+        <summary class="flex cursor-pointer list-none items-center gap-2 px-3 py-2" data-testid="steps-row">
+          <span class="h-2 w-2 shrink-0 rounded-full {s.running ? 'animate-pulse bg-ochre' : s.failed ? 'bg-terracotta' : 'bg-celadon'}"></span>
+          <span class="shrink-0 font-semibold" data-testid="steps-count">{s.running ? 'Working' : stepsCountText(s)}</span>
+          <span class="min-w-0 flex-1 truncate text-brand-light" data-testid="steps-newest"
+            >{s.running ? `${cardLabel(s.newest.name, s.newest.args, { doc, editor })} · ${stepsCountText(s)}` : cardLabel(s.newest.name, s.newest.args, { doc, editor })}</span
+          >
+          {#if s.image}
+            <img src={`data:${s.image.mimeType};base64,${s.image.data}`} alt="Newest result" class="h-8 w-8 shrink-0 rounded object-cover" />
+          {/if}
+          <span class="shrink-0 text-brand-light transition-transform group-open/steps:rotate-90" aria-hidden="true">&rsaquo;</span>
+        </summary>
+        <div class="space-y-1.5 border-t border-prompt-border p-2" data-testid="steps-cards">
+          {#each item.steps as step (step.i)}
+            <ToolCard call={step.m} {doc} {editor} {answers} />
+          {/each}
+        </div>
+      </details>
+      {#each item.steps as step (step.i)}
+        {@render underTool?.(step.m)}
+      {/each}
+    </div>
   {/if}
 {/each}
