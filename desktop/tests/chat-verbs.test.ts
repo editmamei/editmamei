@@ -174,7 +174,8 @@ describe('the verb surface', () => {
     const catalog = catalogOf(tools);
     expect(catalog.familyOf.get('make_graphic')?.id).toBe('design');
     expect(catalog.familyOf.get('manage_filters')?.id).toBe('effects');
-    expect(catalog.familyOf.get('host_only_tool')?.id).toBe(catalog.families.at(-1)?.id);
+    expect(catalog.families.at(-1)?.id).toBe('mindsets');
+    expect(catalog.familyOf.get('host_only_tool')?.id).toBe('mindsets');
     // A tool of a family the chat leaves out (hosting) is still never offered when it is listed with no family.
     expect(isChatDenied('my_photos')).toBe(false);
     expect(catalogOf([...tools, unstamped('my_photos')]).specs.map((s) => s.name)).not.toContain('my_photos');

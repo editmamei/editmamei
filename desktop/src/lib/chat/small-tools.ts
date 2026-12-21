@@ -284,7 +284,7 @@ export const SMALL_TOOLS: Readonly<Record<string, SmallTool>> = {
   },
   remove_adjustment: {
     description:
-      'Take off an adjustment you added (levels, curves, black and white and the like). Here an adjustment is a live filter on its layer, not a layer of its own, and there is no undo.',
+      'Take off an adjustment you added (levels, curves, black and white and the like). Here an adjustment is a live filter on its layer, not a layer of its own, and undo does not take it back.',
     settings: { filter_id: { type: 'integer', minimum: 1, description: 'Its id, from the answer that added it: "(id 123)".' } },
     verb: 'manage_filters',
     to: (a) => ({ op: 'remove', filter_id: a.filter_id }),

@@ -197,7 +197,7 @@ describe('small tools', () => {
     // inspect for the photo's size.
     expect(names).toEqual(expect.arrayContaining(['open_photo', 'inspect', 'history', 'manage_filters', 'make_graphic', 'export_photo']));
     expect(smallToolNames(offered).sort()).toEqual(forEditor(false));
-    for (const s of offered.filter((t) => isSmallTool(t.name))) {
+    for (const s of [...offered, ...withSmallTools(VERBS, { liveFilters: true })].filter((t) => isSmallTool(t.name))) {
       const schema = s.inputSchema as { properties: Record<string, unknown>; required: string[]; additionalProperties: boolean };
       expect(schema.required.sort(), s.name).toEqual(Object.keys(schema.properties).sort());
       expect(schema.additionalProperties).toBe(false);
