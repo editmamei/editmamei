@@ -30,8 +30,7 @@
  * § "Tool consolidation — the altitude rule".
  */
 
-import { VERB_FAMILIES } from '../verbs/verb-names.js';
-import type { FamilyId } from '../verbs/types.js';
+import { VERB_FAMILIES, type FamilyId } from '../verbs/verb-names.js';
 
 export type ToolGroup =
   | 'core'

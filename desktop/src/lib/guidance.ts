@@ -1,5 +1,7 @@
 // Plain-words guidance for the first-run screens: pure, so it is unit tested.
 import type { ClientReport } from './cli';
+import { RECOMMENDED_MODEL, lengthStopSentence } from './chat/local-model';
+import { panelSummary } from './chat/markdown';
 
 /** The engine's own error text as a sentence with a next step. */
 export function engineErrorSentence(raw: string): string {
@@ -208,18 +210,11 @@ export function thinkingText(seconds: number): string {
 
 export const LOCAL_MODEL_WAIT_NOTE = 'Local models can take a few minutes, especially the first reply.';
 
-/** The model Ollama is suggested to pull: vision and tools, no thinking. */
-export const RECOMMENDED_MODEL = 'qwen3-vl:4b-instruct';
-
 /** Shown in the chat header when the selected Ollama model thinks before it answers. */
 export const THINKING_MODEL_HINT = `This model thinks before it answers, which is slow on most computers and can use up its memory. A model without thinking, such as ${RECOMMENDED_MODEL}, answers faster.`;
 
-/** The error for a reply that stopped at the model's limit. A thinking model also gets the alternative named. */
-export function lengthStopSentence(thinkingModel: boolean): string {
-  const base =
-    'The model ran out of room before it answered (its hidden thinking can use a lot of it). Start a new chat, or raise the context size in Settings → AI providers (Ollama).';
-  return thinkingModel ? `${base} A model without thinking, such as ${RECOMMENDED_MODEL}, answers faster.` : base;
-}
+/** Kept with the chat's shared core (the tool loop says the sentence). */
+export { RECOMMENDED_MODEL, lengthStopSentence };
 
 /** True in the Linux app's window (WebKitGTK reports Linux; Android does not run this app). */
 export function isLinux(userAgent: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): boolean {
@@ -259,7 +254,4 @@ export const SPEC_LABELS: Record<string, string> = {
 };
 
 /** A panel's message split for display: its first line, and the rest (written for the model) for a Details toggle. */
-export function panelSummary(text: string): { first: string; rest: string } {
-  const lines = text.trim().split(/\r?\n/);
-  return { first: lines[0] ?? '', rest: lines.slice(1).join('\n').trim() };
-}
+export { panelSummary };

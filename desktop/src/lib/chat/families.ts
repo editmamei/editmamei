@@ -5,7 +5,7 @@
 // What is loaded is read from the conversation itself: each load is kept on its tool message (`loaded`). So a saved chat
 // reopens with the same tools, and the request a provider caches does not change shape between rounds.
 import { TOOL_GROUPS, type ToolGroup } from '../../../../src/core/tool-groups';
-import type { ToolInfo } from '../engine.svelte';
+import type { ToolInfo } from './types';
 import type { Outcome } from './results';
 import type { ChatMsg, ToolSpec } from './types';
 

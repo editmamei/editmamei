@@ -1,9 +1,7 @@
-// OpenAI-compatible provider (Chat Completions through the Rust command; the key and the address stay in Rust).
-import { errorCode, errorText } from '../errors';
-import { invoke } from '@tauri-apps/api/core';
-import { NO_IMAGE_NOTE, OLDER_IMAGE_NOTE, newestImageIndex } from './ollama';
+// OpenAI-compatible provider (Chat Completions or Responses). The app reaches it through the Rust command
+// (openai-tauri.ts), so the key and the address stay in Rust; a server reaches it with fetchOpenAIIO.
+import { NO_IMAGE_NOTE, OLDER_IMAGE_NOTE, newestImageIndex } from './images';
 import {
-  CancelledError,
   type ChatMsg,
   type Provider,
   type ProviderReply,
@@ -582,23 +580,6 @@ export async function testConnection(
   return { api: p.usedApi(), text: reply.text.trim().slice(0, 80), calledTool: reply.toolCalls.length > 0 };
 }
 
-export function tauriOpenAIIO(): OpenAIIO {
-  return {
-    async chat(id, providerId, body, signal, api = 'chat') {
-      const onAbort = () => void invoke('ai_cancel', { id });
-      signal.addEventListener('abort', onAbort);
-      try {
-        return await invoke('openai_chat', { id, providerId, body, api });
-      } catch (e) {
-        if (errorCode(e) === 'cancelled') throw new CancelledError();
-        throw new Error(errorText(e));
-      } finally {
-        signal.removeEventListener('abort', onAbort);
-      }
-    }
-  };
-}
-
 export interface ProviderDraft {
   id?: string;
   name: string;
@@ -611,19 +592,10 @@ export interface ProviderDraft {
   models?: ProviderModel[];
 }
 
-export const providersList = () => invoke<SavedProvider[]>('providers_list');
-export const providerSave = (input: ProviderDraft) => invoke<SavedProvider>('provider_save', { input });
-export const providerRemove = (id: string) => invoke<void>('provider_remove', { id });
-export const providerKeySet = (id: string, key: string) => invoke<void>('provider_key_set', { id, key });
-export const providerKeyClear = (id: string) => invoke<void>('provider_key_clear', { id });
-export const providerKeyIsSet = (id: string) => invoke<boolean>('provider_key_is_set', { id });
-export const providerModels = (id: string) => invoke<ModelListing[]>('provider_models', { id });
-
 export interface ProviderBalance {
   balance_usd: number;
   spent_today_usd: number | null;
 }
-export const providerBalance = (id: string) => invoke<ProviderBalance>('provider_balance', { id });
 
 /** Below this the footer says the balance is running low (a few edits left). */
 export const LOW_BALANCE_USD = 0.25;

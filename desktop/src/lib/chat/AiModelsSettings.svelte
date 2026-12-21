@@ -7,11 +7,13 @@
   import { onDestroy, onMount, tick } from 'svelte';
   import { chat } from './chat.svelte';
   import { aiSettings, saveAiSettings } from './settings.svelte';
-  import { ANTHROPIC_MODEL_SUGGESTIONS, anthropicKeyClear, anthropicKeySet, anthropicModels } from './anthropic';
+  import { ANTHROPIC_MODEL_SUGGESTIONS } from './anthropic';
+  import { anthropicKeyClear, anthropicKeySet, anthropicModels } from './anthropic-tauri';
   import { RECOMMENDED_MODEL, keychainName } from '../guidance';
   import ProviderEditor from './ProviderEditor.svelte';
   import ModelChecklist from './ModelChecklist.svelte';
-  import { PROVIDER_PRESETS, balanceLabel, isEditmameiAiBase, isLocalBase, providerRemove, type ModelListing, type ProviderModel } from './openai';
+  import { PROVIDER_PRESETS, balanceLabel, isEditmameiAiBase, isLocalBase, type ModelListing, type ProviderModel } from './openai';
+  import { providerRemove } from './openai-tauri';
   import { ollamaShow } from './ollama';
   import { openAiPrivacyPage, openPrivacyPage } from '../telemetry';
   import { modelLabel, type ModelEntry } from './models';

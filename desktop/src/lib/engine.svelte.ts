@@ -8,21 +8,12 @@ import { bump } from './telemetry';
 import { getSettings, getStatus, setConfig, type DefaultEditorSetting } from './cli';
 import { prefersGimp } from './chat/tools';
 import { isVerbSurface } from './chat/verbs';
+import type { ToolInfo } from './chat/types';
 import { pingFromStatus, pingTool } from './tool-names';
 import { moduleUpdateIn } from './module-update';
 
-/** What the chat needs to know about one engine tool. */
-export interface ToolInfo {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-  /** `_meta.ui.resourceUri` (or the flat `ui/resourceUri`): the panel page this tool's result is drawn in. */
-  panelUri?: string;
-  /** The tool's MCP annotations as the engine lists them (a missing flag is not the same as false). */
-  /** `_meta['editmamei/family']`: set on every tool of the engine's verb surface (Engine 2), absent on the per-editor surface. */
-  family?: string;
-  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint?: boolean };
-}
+/** What the chat needs to know about one engine tool; defined with the chat's shared core, which runs outside the app too. */
+export type { ToolInfo };
 
 export type EngineStatus = 'idle' | 'starting' | 'ready' | 'error';
 

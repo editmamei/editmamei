@@ -3,11 +3,8 @@ import { errorText } from '../errors';
 import { engine } from '../engine.svelte';
 import { updates } from '../updates.svelte';
 import { sanitizeBlocks } from '../panel-host';
-import {
-  anthropicKeyIsSet,
-  anthropicProvider,
-  tauriAnthropicIO
-} from './anthropic';
+import { anthropicProvider } from './anthropic';
+import { anthropicKeyIsSet, tauriAnthropicIO } from './anthropic-tauri';
 import {
   balanceLabel,
   isEditmameiAiBase,
@@ -15,14 +12,11 @@ import {
   isLocalBase,
   openaiProvider,
   promptCacheFor,
-  providerBalance,
-  providerKeyIsSet,
-  providersList,
-  tauriOpenAIIO,
   type ModelInfo,
   type ProviderModel,
   type SavedProvider
 } from './openai';
+import { providerBalance, providerKeyIsSet, providersList, tauriOpenAIIO } from './openai-tauri';
 import {
   choiceValue,
   configuredModels,

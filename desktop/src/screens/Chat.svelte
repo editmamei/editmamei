@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import Markdown from '../lib/chat/Markdown.svelte';
+  import Conversation from '../lib/chat/Conversation.svelte';
   import ToolCard from '../lib/chat/ToolCard.svelte';
+  import type { CardAnswers } from '../lib/chat/approvals';
   import ChatPanel from '../lib/chat/ChatPanel.svelte';
   import { chat } from '../lib/chat/chat.svelte';
   import CopyLine from '../lib/chat/CopyLine.svelte';
@@ -14,7 +15,6 @@
   import {
     engineErrorSentence,
     LOCAL_MODEL_WAIT_NOTE,
-    panelSummary,
     RECOMMENDED_MODEL,
     THINKING_MODEL_HINT,
     thinkingText
@@ -39,6 +39,15 @@
   /** A model that can look at photos and call tools, and worked in our tests. */
   const RECOMMENDED_PULL = `ollama pull ${RECOMMENDED_MODEL}`;
   const OLLAMA_DOWNLOAD = 'https://ollama.com/download';
+
+  /** A path in a reply opens on click; Rust decides what a click may open (files.rs). */
+  const openPath = (path: string) => invoke<string>('open_chat_path', { path }).then(() => {});
+  /** The answers a tool card that asks first offers. */
+  const answers: CardAnswers = {
+    decide: (callId, name, answer) => chat.decide(callId, name, answer),
+    allowAll: () => chat.allowAllTools(),
+    folderToGrant: (name, args) => chat.folderToGrant(name, args)
+  };
 
   let draft = $state('');
   let list: HTMLDivElement;
@@ -379,67 +388,15 @@
       {/if}
     {/if}
 
-    {#each chat.messages as m, i (i)}
-      {#if m.role === 'user'}
-        <div class="flex flex-col items-end gap-1" data-testid="msg-user">
-          {#if m.fromPanel}
-            <span class="rounded-full bg-sage px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase" data-testid="panel-chip"
-              >From the panel</span
-            >
-          {/if}
-          {#if m.fromPanel && panelSummary(m.shown ?? m.text).rest}
-            <!-- A panel's message is written for the model; the person sees its first line, the rest on request. -->
-            <div class="max-w-[80%] rounded-2xl bg-brand px-4 py-2 text-sm text-paper" data-testid="panel-message">
-              <div class="whitespace-pre-wrap">{panelSummary(m.shown ?? m.text).first}</div>
-              <details class="mt-1 text-xs opacity-80">
-                <summary class="cursor-pointer">Details</summary>
-                <div class="mt-1 whitespace-pre-wrap">{panelSummary(m.shown ?? m.text).rest}</div>
-              </details>
-            </div>
-          {:else if !m.attachments || m.shown}
-            <div class="max-w-[80%] rounded-2xl bg-brand px-4 py-2 text-sm whitespace-pre-wrap text-paper">{m.shown ?? m.text}</div>
-          {/if}
-          {#if m.attachments?.length}
-            <div class="flex max-w-[80%] flex-wrap justify-end gap-1" data-testid="msg-attachments">
-              {#each m.attachments as a, j (j)}
-                <span class="rounded-full border border-prompt-border bg-cream px-2 py-0.5 text-[11px]" title={a.name}
-                  >{a.kind === 'image' ? 'Photo' : a.kind === 'text' ? 'Text' : a.kind === 'document' ? 'Document' : 'File'}: {a.name}</span
-                >
-              {/each}
-            </div>
-          {/if}
-          {#if m.images?.length}
-            <div class="flex max-w-[80%] flex-wrap justify-end gap-1">
-              {#each m.images as img, j (j)}
-                <img
-                  src={`data:${img.mimeType};base64,${img.data}`}
-                  alt={m.fromPanel ? 'From the panel' : 'Attached'}
-                  class="max-h-40 rounded-lg border border-prompt-border"
-                />
-              {/each}
-            </div>
-          {/if}
-        </div>
-      {:else if m.role === 'assistant'}
-        {#if m.text || m.error}
-          <div class="max-w-[85%] rounded-2xl border border-prompt-border bg-prompt px-4 py-2" data-testid="msg-assistant">
-            {#if m.text}<Markdown text={m.text} />{/if}
-            {#if m.error}<p class="text-sm text-terracotta-ink" data-testid="msg-error">{m.error}</p>{/if}
-          </div>
-        {/if}
-      {:else if m.role === 'tool'}
-        <div class="max-w-[85%] space-y-2">
-          <ToolCard call={m} />
-          {#if m.panel && m.panelClosed}
-            <p class="text-xs text-brand-light" data-testid="panel-closed">Panel (closed): {toolTitle(m.panel.toolName)}</p>
-          {:else if m.panel}<ChatPanel panel={m.panel} />{/if}
-        </div>
-      {:else}
-        <p class="text-center text-xs text-brand-light" data-testid="msg-notice">{m.text}</p>
-      {/if}
-    {/each}
+    <Conversation messages={chat.messages} doc={chat.lastOpenedName} editor={engine.editor} {answers} {openPath}>
+      {#snippet underTool(m)}
+        {#if m.panel && m.panelClosed}
+          <p class="text-xs text-brand-light" data-testid="panel-closed">Panel (closed): {toolTitle(m.panel.toolName)}</p>
+        {:else if m.panel}<ChatPanel panel={m.panel} />{/if}
+      {/snippet}
+    </Conversation>
     {#each chat.panelCards as c (c.callId)}
-      <div class="max-w-[85%] space-y-2"><ToolCard call={c} /></div>
+      <div class="max-w-[85%] space-y-2"><ToolCard call={c} doc={chat.lastOpenedName} editor={engine.editor} {answers} /></div>
     {/each}
     {#each chat.pending as q (q.id)}
       <div class="flex flex-col items-end gap-1" data-testid="msg-queued">

@@ -123,3 +123,9 @@ export function parseMarkdown(src: string): Block[] {
   flush();
   return blocks;
 }
+
+/** A panel's message split for display: its first line, and the rest (written for the model) for a Details toggle. */
+export function panelSummary(text: string): { first: string; rest: string } {
+  const lines = text.trim().split(/\r?\n/);
+  return { first: lines[0] ?? '', rest: lines.slice(1).join('\n').trim() };
+}

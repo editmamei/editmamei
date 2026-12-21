@@ -102,6 +102,19 @@ export type ChatMsg =
   /** A line shown in the conversation that the model never sees (step cap reached, stopped). */
   | { role: 'notice'; text: string };
 
+/** A tool as the engine (or Connect) lists it. */
+export interface ToolInfo {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  /** `_meta.ui.resourceUri` (or the flat `ui/resourceUri`): the panel page this tool's result is drawn in. */
+  panelUri?: string;
+  /** `_meta['editmamei/family']`: set on every tool of the engine's verb surface (Engine 2), absent on the per-editor surface. */
+  family?: string;
+  /** The tool's MCP annotations as the engine lists them (a missing flag is not the same as false). */
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint?: boolean };
+}
+
 export interface ToolSpec {
   name: string;
   description: string;

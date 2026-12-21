@@ -17,10 +17,17 @@ import {
   writePaths,
   type ApprovalNeed
 } from './tools';
-import type { ToolInfo } from '../engine.svelte';
+import type { ToolInfo } from './types';
 import type { ToolCall } from './types';
 
 export type Answer = 'allow' | 'allow-chat' | 'allow-folder' | 'deny';
+/** What answers a tool card that asks first (ToolCard.svelte). */
+export interface CardAnswers {
+  decide(callId: string, name: string, answer: Answer): void;
+  allowAll(): void;
+  /** The folder "Allow this folder for this chat" would grant, or null to not offer it. */
+  folderToGrant(name: string, args: Record<string, unknown>): string | null;
+}
 /** The path with its links followed, or null when it is not there or not on this computer's own drives. */
 export type RealPath = (path: string) => Promise<string | null>;
 /** Whether anything is at the path itself, a link included, even one that leads nowhere. */

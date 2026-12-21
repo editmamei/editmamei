@@ -1,9 +1,13 @@
 /**
  * Verb names as plain data, with no runtime imports: the Desktop's webview bundles this file and
  * `core/tool-groups.ts`, and `catalog.ts` would pull every editor binding and Node's own modules
- * in with it. A test checks this list against `catalog.verbFamilies()`.
+ * in with it. A test checks this list against `catalog.verbFamilies()`. It imports nothing, so
+ * the chat's shared core can carry it alone.
  */
-import type { FamilyId } from './types.js';
+
+/** The verb families: how the surface is grouped for discovery. */
+export type FamilyId =
+  'help' | 'photos' | 'editing' | 'design' | 'video' | 'mindsets' | 'automation' | 'hosting';
 
 /** [verb, family] for every verb the engine defines, core, generated and host-only. */
 export const VERB_FAMILIES: readonly (readonly [string, FamilyId])[] = [

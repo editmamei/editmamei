@@ -1,5 +1,5 @@
 // Which engine tools the model is offered, and in what shape.
-import type { ToolInfo } from '../engine.svelte';
+import type { ToolInfo } from './types';
 import type { ToolSpec } from './types';
 import { TOOL_GROUPS } from '../../../../src/core/tool-groups';
 import { ESCAPE_HATCHES } from '../../../../src/verbs/verb-names';
