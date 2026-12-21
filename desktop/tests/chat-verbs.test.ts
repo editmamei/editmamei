@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApprovalPolicy } from '../src/lib/chat/approvals';
 import { describeCall } from '../src/lib/chat/describe';
-import { MINDSET_TOOL_SPEC_VERBS, planWithMindset, plannerOf } from '../src/lib/chat/preplan';
+import { LastPlan, MINDSET_TOOL_SPEC_VERBS, planWithMindset, plannerOf } from '../src/lib/chat/preplan';
 import {
   FOLDER_CALLS,
   approvalNeed,
@@ -423,18 +423,26 @@ describe('planning on verbs', () => {
       'request',
       'sees',
       'document',
+      'subject',
+      'story',
+      'op',
     ]);
     const calls: { name: string; args: Record<string, unknown> }[] = [];
+    const engineCall = async (name: string, args: Record<string, unknown>) => {
+      calls.push({ name, args });
+      return {
+        content: [{ type: 'text', text: 'the plan' }],
+        structuredContent: { suggestions: [{ mindset: 'm1', name: 'M1' }] },
+      };
+    };
+    const withImage = { request: 'make it better', document: 'gimp:3', image: 9 };
+    expect((await planWithMindset(withImage, 'plan_edit', engineCall, new LastPlan())).isError).toBe(true);
+    expect(calls).toEqual([]);
     const out = await planWithMindset(
-      { request: 'make it better', document: 'gimp:3', image: 9 },
+      { request: 'make it better', document: 'gimp:3' },
       'plan_edit',
-      async (name, args) => {
-        calls.push({ name, args });
-        return {
-          content: [{ type: 'text', text: 'the plan' }],
-          structuredContent: { suggestions: [{ mindset: 'm1', name: 'M1' }] },
-        };
-      }
+      engineCall,
+      new LastPlan()
     );
     expect(out.isError).toBeFalsy();
     expect(calls.map((c) => c.name)).toEqual(['plan_edit', 'plan_edit']);
@@ -454,6 +462,9 @@ describe('plain-words cards for verbs', () => {
     expect(describeCall('select', { mode: 'subject' })).toMatch(/main subject/);
     expect(describeCall('transform_image', { op: 'rotate', degrees: 90 })).toMatch(/clockwise/);
     expect(describeCall('status', {})).toMatch(/editors/);
+    expect(describeCall('plan_with_mindset', { op: 'review' })).toMatch(/^Review the edit/);
+    expect(describeCall('plan_with_mindset', { subject: [1, 2, 3, 4] })).toMatch(/^Mark the subject/);
+    expect(describeCall('plan_with_mindset', { request: 'x' })).toMatch(/^Plan an edit/);
   });
 });
 

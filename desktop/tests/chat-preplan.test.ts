@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   HIDDEN_FOR_APP_PLANNING,
+  LastPlan,
+  MINDSET_PROMPT,
   MINDSET_TOOL,
   MINDSET_TOOL_SPEC,
+  MINDSET_TOOL_SPEC_VERBS,
   firstSuggestion,
   planWithMindset,
   plannerOf
@@ -38,7 +41,7 @@ describe('app-side mindset planning', () => {
     const out = await planWithMindset(
       { request: '  make this waterfall look better  ', sees: ['waterfall', 'x'.repeat(80), 7, 'hills'] },
       'ps_plan_edit',
-      e.call
+      e.call, new LastPlan()
     );
     expect(e.calls).toEqual([
       {
@@ -55,44 +58,44 @@ describe('app-side mindset planning', () => {
   it('passes the whole plan on, past the usual 8000-character cut', async () => {
     const long = 'step '.repeat(3000); // 15000 characters
     const e = engine({ find: FOUND, plan: { content: text(long) } });
-    const out = await planWithMindset({ request: 'make it better' }, 'ps_plan_edit', e.call);
+    const out = await planWithMindset({ request: 'make it better' }, 'ps_plan_edit', e.call, new LastPlan());
     expect(out.text).toContain(long);
     expect(out.text).not.toContain('[truncated]');
   });
 
   it('falls back to the Family Photographer when find names nobody', async () => {
     const e = engine({ find: { content: text('none'), structuredContent: { suggestions: [] } }, plan: { content: text('P') } });
-    const out = await planWithMindset({ request: 'edit it', image: 7 }, 'gimp_plan_edit', e.call);
+    const out = await planWithMindset({ request: 'edit it', image: 7 }, 'gimp_plan_edit', e.call, new LastPlan());
     expect(e.calls[1]).toEqual({ name: 'gimp_plan_edit', args: { op: 'plan', mindset: 'family_photographer', image: 7 } });
     expect(out.text).toContain('The Family Photographer');
   });
 
   it('in GIMP, asks for the image before running anything; Photoshop never sends one', async () => {
     const e1 = engine({ find: FOUND, plan: { content: text('P') } });
-    const out1 = await planWithMindset({ request: 'edit it' }, 'gimp_plan_edit', e1.call);
+    const out1 = await planWithMindset({ request: 'edit it' }, 'gimp_plan_edit', e1.call, new LastPlan());
     expect(out1).toMatchObject({ isError: true });
     expect(out1.text).toContain('"image" is needed in GIMP');
     expect(e1.calls).toHaveLength(0);
     for (const bad of [0, -1, 1.5, '3']) {
-      expect((await planWithMindset({ request: 'x', image: bad }, 'gimp_plan_edit', engine({}).call)).isError).toBe(true);
+      expect((await planWithMindset({ request: 'x', image: bad }, 'gimp_plan_edit', engine({}).call, new LastPlan())).isError).toBe(true);
     }
     const e2 = engine({ find: FOUND, plan: { content: text('P') } });
-    await planWithMindset({ request: 'edit it', image: 7 }, 'ps_plan_edit', e2.call);
+    await planWithMindset({ request: 'edit it', image: 7 }, 'ps_plan_edit', e2.call, new LastPlan());
     expect(e2.calls[1]!.args).not.toHaveProperty('image');
   });
 
   it('passes errors through and asks for the words when they are missing', async () => {
     const noDoc: Raw = { content: text('no document is open in Photoshop'), isError: true };
     const e1 = engine({ find: FOUND, plan: noDoc });
-    const out1 = await planWithMindset({ request: 'fix it' }, 'ps_plan_edit', e1.call);
+    const out1 = await planWithMindset({ request: 'fix it' }, 'ps_plan_edit', e1.call, new LastPlan());
     expect(out1).toMatchObject({ isError: true, text: 'no document is open in Photoshop' });
 
     const e2 = engine({ find: noDoc });
-    expect((await planWithMindset({ request: 'fix it' }, 'ps_plan_edit', e2.call)).isError).toBe(true);
+    expect((await planWithMindset({ request: 'fix it' }, 'ps_plan_edit', e2.call, new LastPlan())).isError).toBe(true);
     expect(e2.calls).toHaveLength(1);
 
     const e3 = engine({});
-    const out3 = await planWithMindset({ request: '   ' }, 'ps_plan_edit', e3.call);
+    const out3 = await planWithMindset({ request: '   ' }, 'ps_plan_edit', e3.call, new LastPlan());
     expect(out3.isError).toBe(true);
     expect(e3.calls).toHaveLength(0);
   });
@@ -121,5 +124,118 @@ describe('app-side mindset planning', () => {
     expect(MINDSET_TOOL_SPEC.name).toBe(MINDSET_TOOL);
     expect(isChatDenied(MINDSET_TOOL)).toBe(false);
     expect([...HIDDEN_FOR_APP_PLANNING]).toEqual(['ps_plan_edit', 'ps_my_mindset', 'gimp_plan_edit', 'gimp_my_mindset', 'plan_edit', 'my_mindset']);
+  });
+});
+
+describe('marking the subject and reviewing', () => {
+  const request = 'make it great for a print';
+  const subject = [900, 470, 1880, 1180];
+  const story = [{ label: 'the reflection', box: [960, 1010, 1780, 1420] }];
+  const planned = (image: number): Raw => ({ content: text('THE WHOLE PLAN'), structuredContent: { document: `ps:${image}`, mindset: 'landscape_purist' } });
+
+  it('passes subject and story to the plan, so a crop has something to check', async () => {
+    const e = engine({ find: FOUND, plan: planned(5) });
+    const out = await planWithMindset({ request, document: 'ps:5', subject, story }, 'plan_edit', e.call, new LastPlan());
+    expect(e.calls[1]!.args).toEqual({
+      op: 'plan',
+      mindset: 'landscape_purist',
+      style: 'quiet',
+      job: 'travel',
+      document: 'ps:5',
+      subject,
+      story
+    });
+    expect(out.text).toContain('THE WHOLE PLAN');
+  });
+
+  it('marking after a plan keeps the mindset and does not repeat the plan', async () => {
+    const last = new LastPlan();
+    const e = engine({ find: FOUND, plan: planned(5) });
+    await planWithMindset({ request }, 'plan_edit', e.call, last);
+    const out = await planWithMindset({ request, document: 'ps:5', subject }, 'plan_edit', e.call, last);
+    expect(e.calls.map((c) => c.args.op)).toEqual(['find', 'plan', 'plan']);
+    expect(e.calls[2]!.args).toMatchObject({ mindset: 'landscape_purist', style: 'quiet', job: 'travel', subject });
+    expect(out.isError).toBe(false);
+    expect(out.text).toContain('Marked the subject.');
+    expect(out.text).not.toContain('THE WHOLE PLAN');
+  });
+
+  it('plans afresh for other words, another photo, after clear, and when asked again without marks', async () => {
+    const run = async (second: Record<string, unknown>, photo = 5, clear = false) => {
+      const last = new LastPlan();
+      const e = engine({ find: FOUND, plan: planned(5) });
+      await planWithMindset({ request, document: 'ps:5' }, 'plan_edit', e.call, last);
+      if (clear) last.clear();
+      const e2 = engine({ find: FOUND, plan: planned(photo) });
+      const out = await planWithMindset(second, 'plan_edit', e2.call, last);
+      expect(out.text).toContain('THE WHOLE PLAN');
+      return e2.calls.map((c) => c.args.op);
+    };
+    expect(await run({ request: 'now in black and white', document: 'ps:5', subject })).toEqual(['find', 'plan']);
+    expect(await run({ request, document: 'ps:6', subject }, 6)).toEqual(['find', 'plan']);
+    expect(await run({ request, document: 'ps:5', subject }, 5, true)).toEqual(['find', 'plan']);
+    expect(await run({ request, document: 'ps:5' })).toEqual(['find', 'plan']);
+    // No photo named and the active one changed: the engine's answer is for another photo, so the model gets its plan.
+    expect(await run({ request, subject }, 6)).toEqual(['plan']);
+  });
+
+  it('a mark the engine refuses is an error, not "marked"', async () => {
+    const last = new LastPlan();
+    await planWithMindset({ request }, 'plan_edit', engine({ find: FOUND, plan: planned(5) }).call, last);
+    const bad = engine({ plan: { content: text('"subject" must be [x1, y1, x2, y2] in pixels.'), isError: true } });
+    const out = await planWithMindset({ request, subject: [1, 2] }, 'plan_edit', bad.call, last);
+    expect(out).toMatchObject({ isError: true });
+    expect(out.text).toContain('must be [x1, y1, x2, y2]');
+  });
+
+  it('op=review runs the review of the named photo, never a plan', async () => {
+    const e = engine({ review: { content: text('2 warnings') } });
+    const out = await planWithMindset({ request, document: 'ps:5', op: 'review' }, 'plan_edit', e.call, new LastPlan());
+    expect(e.calls).toEqual([{ name: 'plan_edit', args: { op: 'review', document: 'ps:5' } }]);
+    expect(out.text).toBe('2 warnings');
+
+    const g = engine({ review: { content: text('ok') } });
+    await planWithMindset({ op: 'review', image: 7 }, 'gimp_plan_edit', g.call, new LastPlan());
+    expect(g.calls).toEqual([{ name: 'gimp_plan_edit', args: { op: 'review', image: 7 } }]);
+
+    const marks = engine({});
+    expect((await planWithMindset({ op: 'review', subject }, 'plan_edit', marks.call, new LastPlan())).isError).toBe(true);
+    expect(marks.calls).toHaveLength(0);
+  });
+
+  it('refuses what it does not take, and says so before anything runs', async () => {
+    const e = engine({ find: FOUND, plan: planned(5) });
+    const out = await planWithMindset({ request, mindset: 'darkroom_printer', style: 'rich_bw' }, 'plan_edit', e.call, new LastPlan());
+    expect(out.isError).toBe(true);
+    expect(out.text).toContain('has no "mindset", "style", so nothing was planned');
+    expect((await planWithMindset({ request, op: 'find' }, 'plan_edit', e.call, new LastPlan())).isError).toBe(true);
+    expect(e.calls).toHaveLength(0);
+    // Fields a model leaves empty are the same as not given.
+    const empty = { request, style: '', editor_options: {}, story: [], subject: null };
+    expect((await planWithMindset(empty, 'plan_edit', e.call, new LastPlan())).isError).toBe(false);
+    expect(e.calls[1]!.args).not.toHaveProperty('story');
+  });
+
+  it('a document id given as a number still names that photo; any other kind is refused, never dropped', async () => {
+    const e = engine({ find: FOUND, plan: planned(5), review: { content: text('ok') } });
+    await planWithMindset({ request, document: 1234, subject }, 'plan_edit', e.call, new LastPlan());
+    await planWithMindset({ op: 'review', document: 1234 }, 'plan_edit', e.call, new LastPlan());
+    expect(e.calls.slice(1).map((c) => [c.args.op, c.args.document])).toEqual([
+      ['plan', '1234'],
+      ['review', '1234']
+    ]);
+    const bad = engine({ find: FOUND, plan: planned(5) });
+    for (const document of [['ps:5'], { id: 5 }, true, '   ']) {
+      const out = await planWithMindset({ request, document, op: 'review' }, 'plan_edit', bad.call, new LastPlan());
+      expect(out.text).toContain('so nothing was reviewed');
+    }
+    expect(bad.calls).toHaveLength(0);
+  });
+
+  it('both surfaces offer the marks and the review, and the prompt says plan_edit means this tool', () => {
+    for (const spec of [MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS]) {
+      expect(Object.keys(spec.inputSchema.properties as object)).toEqual(expect.arrayContaining(['subject', 'story', 'op']));
+    }
+    expect(MINDSET_PROMPT).toContain(`says plan_edit, call ${MINDSET_TOOL}`);
   });
 });
