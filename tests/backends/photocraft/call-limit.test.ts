@@ -231,6 +231,17 @@ describe('a document after a call on it goes unanswered', () => {
     await expect(undo(pc, 0)).rejects.toThrow(/didn't answer in time/);
   });
 
+  it('has the same answer when the edit landed and only its count went unanswered', async () => {
+    let edited = false;
+    const { pc, edit } = await withLate((name, a) => {
+      if (a.id === 'select.all') edited = true;
+      return edited && name === 'doc_inspect';
+    });
+    await edit('select.all');
+    edited = false;
+    await expect(undo(pc, 0)).rejects.toThrow(/didn't answer in time/);
+  });
+
   it('claims only its own steps rolled back when an earlier part went unanswered', async () => {
     const { pc, backs } = await withLate((_n, a) => a.id === 'select.inverse');
     const link = await pc.connect();

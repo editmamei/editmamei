@@ -49,6 +49,12 @@ function isTimeout(e: unknown): boolean {
   return e instanceof Error && /-32001(?!\d)/.test(e.message);
 }
 
+/** Whether two folder paths name one folder; Windows ignores letter case. */
+function sameFolder(a: string, b: string): boolean {
+  const [x, y] = [resolve(a), resolve(b)];
+  return x === y || (process.platform === 'win32' && x.toLowerCase() === y.toLowerCase());
+}
+
 /** "a minute", "10 minutes", "45 seconds". */
 function waited(ms: number): string {
   if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} seconds`;
@@ -477,7 +483,7 @@ export class PhotoCraftBackend {
     const ours =
       !!this.grantedWriteRoot &&
       !!this.config.writeRoot &&
-      resolve(this.grantedWriteRoot) === resolve(this.config.writeRoot);
+      sameFolder(this.grantedWriteRoot, this.config.writeRoot);
     // agent_folders listed: the tool list was read, so the missing control_call means something.
     return ours && link.hasTool?.('agent_folders') ? 'headless' : 'unsure';
   }
@@ -652,7 +658,8 @@ export class PhotoCraftBackend {
       h.last = now;
       this.calls.set(p.index, h);
     } catch {
-      this.calls.delete(p.index);
+      if (this.unanswered) this.calls.set(p.index, { done: [], undone: [], unanswered: true });
+      else this.calls.delete(p.index);
     }
   }
 
