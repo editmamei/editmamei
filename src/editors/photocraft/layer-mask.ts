@@ -1,5 +1,6 @@
 /** layer_mask in PhotoCraft: pixel masks only (PhotoCraft's vector masks come from paths). */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import { readActive } from './inspect.js';
 import { layerState, pick, type Changed, type FoundLayer } from './layers.js';
 import { channels, layers, masks, type Step } from './steps.js';
 
@@ -111,6 +112,33 @@ export async function gradientMask(
   ];
   await pc.run('Mask gradient', steps);
   return { id: l.id, name: l.name };
+}
+
+/**
+ * A round fade on the mask: the layer fully shown at `center`, fully hidden from `radius` pixels
+ * out. Defaults as GIMP's: the document center, and half its shorter side. A layer with no mask
+ * gets one in the same step.
+ */
+export async function radialMask(
+  pc: PhotoCraftBackend,
+  index: number,
+  layer: string | undefined,
+  center: number[] | undefined,
+  radius: number | undefined
+): Promise<Changed & { center: number[]; radius: number }> {
+  const doc = await pc.editing(index);
+  const d = await readActive(pc);
+  const w = Number(d.width ?? doc.width);
+  const h = Number(d.height ?? doc.height);
+  const { l } = await target(pc, index, layer);
+  const c = center ?? [w / 2, h / 2];
+  const r = radius ?? Math.min(w, h) / 2;
+  const steps: Step[] = [
+    ...(l.hasMask ? [] : [masks.create(l.id, 'revealAll')]),
+    masks.gradient(l.id, c, [c[0] + r, c[1]], 'radial'),
+  ];
+  await pc.run('Mask gradient', steps);
+  return { id: l.id, name: l.name, center: c, radius: r };
 }
 
 export async function setMask(

@@ -4,7 +4,7 @@
  */
 import { defineVerb } from '../../define.js';
 import type { VerbSpec } from '../../types.js';
-import { COMBINE, POINT } from '../fields.js';
+import { COMBINE, LAYER, POINT } from '../fields.js';
 
 const PX_OPS = ['feather', 'expand', 'contract', 'border', 'smooth'] as const;
 
@@ -244,6 +244,15 @@ export const savedSelection = defineVerb({
       example: { op: 'delete', name: 'Sky' },
     },
     {
+      name: 'import',
+      consistency: 'exact',
+      summary:
+        'Keep a grayscale mask image as name (PhotoCraft): white selected, black not, gray partly. It is scaled to the document, or to layer’s box. The current selection is left alone.',
+      fields: ['file_path', 'name', 'layer'],
+      requires: ['file_path', 'name'],
+      example: { op: 'import', file_path: '⟦desktop|C:/Masks/⟧subject.png', name: 'Subject' },
+    },
+    {
       name: 'list',
       consistency: 'n/a',
       summary: 'The saved selections in the document. Read-only.',
@@ -262,6 +271,17 @@ export const savedSelection = defineVerb({
         description: 'duplicate: the copy’s name. Default the original’s name followed by " copy".',
       },
       combine: COMBINE,
+      file_path: {
+        type: 'string',
+        minLength: 1,
+        description:
+          'import: an absolute path to a PNG mask on this computer, white selected and black not.',
+      },
+      layer: {
+        ...LAYER,
+        description:
+          'import: a layer by its name; the mask covers that layer’s box instead of the whole document.',
+      },
     },
   },
   scope: 'document',

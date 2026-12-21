@@ -58,6 +58,8 @@ const EXPECTED_THROWS = new Set([
   'add_effect color_lookup',
   // The example bakes the Background, a pixel layer with nothing live on it in PhotoCraft.
   'bake in_place',
+  // No mask file at the example's path (tests/editors/photocraft-mask-file.test.ts runs real ones).
+  'saved_selection import',
 ]);
 
 /** The document the examples work on: the layers they name. */

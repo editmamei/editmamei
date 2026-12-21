@@ -203,7 +203,7 @@ export async function selectObject(
 }
 
 /** Load a mask file as `index`'s selection: open it, load its composite, close it. */
-async function loadMask(
+export async function loadMask(
   pc: PhotoCraftBackend,
   index: number,
   maskPath: string,

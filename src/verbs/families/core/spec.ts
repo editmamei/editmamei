@@ -1503,7 +1503,7 @@ export const layerMask = defineVerb({
       name: 'gradient',
       consistency: 'exact',
       summary:
-        'A new mask on layer fading from fully shown at from to fully hidden at to. Photoshop takes from and to on one row or one column. Or, in Photoshop, fade_to names the side that ends hidden, between fade_start and fade_end as fractions of fade_extent (the layer’s own pixels, or the canvas); with none of these it fades the layer downward. Or, in GIMP, center and radius_px make a round fade, fully shown at center and hidden at the radius.',
+        'A new mask on layer fading from fully shown at from to fully hidden at to. Photoshop takes from and to on one row or one column. Or, in Photoshop, fade_to names the side that ends hidden, between fade_start and fade_end as fractions of fade_extent (the layer’s own pixels, or the canvas); with none of these it fades the layer downward. Or, in GIMP and PhotoCraft, center and radius_px make a round fade, fully shown at center and hidden at the radius.',
       fields: [
         'layer',
         'from',
@@ -1553,13 +1553,13 @@ export const layerMask = defineVerb({
       center: {
         ...POINT,
         description:
-          'GIMP, instead of from and to: a round fade, fully shown at this [x, y] in document pixels. Default the image center.',
+          'GIMP and PhotoCraft, instead of from and to: a round fade, fully shown at this [x, y] in document pixels. Default the image center.',
       },
       radius_px: {
         type: 'number',
         exclusiveMinimum: 0,
         description:
-          'GIMP, with center: the distance in pixels at which the round fade is fully hidden. Default half the shorter side.',
+          'GIMP and PhotoCraft, with center: the distance in pixels at which the round fade is fully hidden. Default half the shorter side.',
       },
       fade_to: {
         type: 'string',

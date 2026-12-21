@@ -106,6 +106,8 @@ export function decodePng(buf: Buffer): DecodedImage {
     const len = buf.readUInt32BE(p);
     const kind = buf.toString('ascii', p + 4, p + 8);
     const d = buf.subarray(p + 8, p + 8 + len);
+    // One header, first: a later one would change the size after a caller checked it.
+    if ((p === 8) !== (kind === 'IHDR')) throw new Error('Damaged PNG (header).');
     if (kind === 'IHDR') {
       w = d.readUInt32BE(0);
       h = d.readUInt32BE(4);
@@ -122,7 +124,15 @@ export function decodePng(buf: Buffer): DecodedImage {
   }
   const bpp = channels * (depth / 8);
   const stride = w * bpp;
-  const raw = inflateSync(Buffer.concat(idat));
+  // Inflate no more than the header's size: a small file must not expand without bound.
+  const size = h * (stride + 1);
+  let raw: Buffer;
+  try {
+    raw = inflateSync(Buffer.concat(idat), { maxOutputLength: size });
+  } catch {
+    throw new Error('Damaged PNG (more or other data than its size).');
+  }
+  if (raw.length < size) throw new Error('Damaged PNG (data cut short).');
   const rows = Buffer.alloc(h * stride);
   for (let y = 0; y < h; y++) {
     const filter = raw[y * (stride + 1)];
