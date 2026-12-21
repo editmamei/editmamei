@@ -101,7 +101,7 @@ describe('runServerTurn', () => {
 
   it('ends on a TurnHalt from the provider, with its notice and no empty reply', async () => {
     const history: ChatMsg[] = [{ role: 'user', text: 'go' }];
-    const end = await runServerTurn(history, deps(scripted([new TurnHalt('This chat reached its limit.', 'chat_cap')])), signal());
+    const end = await runServerTurn(history, deps(scripted([new TurnHalt('This chat reached its limit.', 'limit')])), signal());
     expect(end).toBe('halted');
     expect(history).toEqual([
       { role: 'user', text: 'go' },
