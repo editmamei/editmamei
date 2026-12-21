@@ -58,6 +58,7 @@ import {
   type WorkMode
 } from './tools';
 import { buildCatalog, catalogText, verbFamilies, type ToolCatalog } from './families';
+import { SMALL_TOOLS_NOTE, smallToolsFor } from './small-tools';
 import { HistoryKeeper, restoreChat } from './history';
 import { chatLoad, chatSave, historyPrefs } from './history.svelte';
 import type { ChatMsg, Provider, ToolCall, Usage } from './types';
@@ -595,6 +596,7 @@ class ChatStore {
       noteModeChange(this.messages, mode);
       let catalog: ToolCatalog | undefined;
       let appPlans = false;
+      let small = false;
       // A model without tool support would answer 400 to a request that lists tools: send none.
       if (!this.warning) {
         const saved = provider.id === 'openai-compatible';
@@ -606,12 +608,17 @@ class ChatStore {
           ...specs.filter((t) => !HIDDEN_FOR_APP_PLANNING.has(t.name)),
           this.appPlanner() === PLAN_VERB ? MINDSET_TOOL_SPEC_VERBS : MINDSET_TOOL_SPEC
         ];
+        // Editmamei AI's models fill in only the settings a tool requires: they get small tools, each one action with
+        // every setting required, in place of the verbs those replace (small-tools.ts).
+        const withSmall = smallToolsFor(specs, { editmameiAi: this.usingEditmameiAi, verbSurface: !!engine.verbSurface });
+        specs = withSmall.specs;
+        small = withSmall.small;
         catalog = buildCatalog(specs, {
           gimp: prefersGimp(
             engine.tools.map((t) => t.name),
             engine.photoshopFound
           ),
-          extraCore: appPlans ? [MINDSET_TOOL] : [],
+          extraCore: [...(appPlans ? [MINDSET_TOOL] : []), ...withSmall.alwaysLoaded],
           verbFamilies: engine.verbSurface ? verbFamilies(engine.tools) : undefined
         });
       }
@@ -630,7 +637,9 @@ class ChatStore {
             editor: engine.verbSurface ? null : engine.hasTool('ps_ping') ? 'Photoshop' : 'GIMP'
           }) + (catalog ? `
 
-${catalogText(catalog)}` : '') + (appPlans ? `
+${catalogText(catalog)}` : '') + (small ? `
+
+${SMALL_TOOLS_NOTE}` : '') + (appPlans ? `
 
 ${MINDSET_PROMPT}` : '') + (workDir ? `
 
@@ -640,8 +649,9 @@ ${workFolderLine(aiSettings.workFolder)}` + (saveDir ? `
 
 ${exportDirLine(saveDir)}` : ''),
           thinkingModel: !hosted && this.thinking,
-          // Editmamei AI charges the person's balance per call: a tighter cap, and a pause on a tool that keeps failing.
+          // Editmamei AI: a tighter step cap, and a pause on a tool that keeps failing.
           ...(this.usingEditmameiAi ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),
+          ...(small ? { smallTools: true } : {}),
           runTool: (c, s) => this.runTool(c, s, mode),
           // A call Plan mode refuses is never asked about: runTool turns it down straight away.
           needsApproval: (c) =>

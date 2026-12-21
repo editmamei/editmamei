@@ -42,7 +42,16 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   select: ['mode'],
   transform_image: ['op', 'degrees', 'orientation'],
   load_tools: ['families'],
+  tool_guide: ['tool', 'query'],
+  make_graphic: ['op'],
+  new_canvas: ['width', 'height']
 };
+
+/** Calls that only look something up for the model: a card shows no result text for one that worked. */
+const LOOKUPS = new Set(['status', 'tool_guide', 'load_tools']);
+
+/** Whether a card leaves out the result text of a call that worked, because it only told the model something. */
+export const isLookup = (name: string): boolean => LOOKUPS.has(name.replace(/^(ps|gimp)_/, ''));
 
 const words = (s: string) => {
   const t = s.replace(/_/g, ' ');
@@ -193,6 +202,25 @@ export function describeCall(
       const list = labels.length > 1 ? `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}` : labels[0];
       return `Get the ${list} tools ready`;
     }
+    case 'tool_guide': {
+      const tool = str(args.tool);
+      const query = str(args.query);
+      if (tool) return `Read how to use ${toolTitle(tool).toLowerCase()}`;
+      return query ? `Look up a tool for "${query}"` : 'Read the tool guide';
+    }
+    case 'make_graphic':
+      if (op === 'build') return 'Build the design as layers';
+      return op === 'preview' ? 'Lay out the design and look at it' : 'Make a graphic';
+    case 'new_canvas':
+    case 'blank_canvas': {
+      const w = typeof args.width === 'number' ? args.width : undefined;
+      const h = typeof args.height === 'number' ? args.height : undefined;
+      return w && h ? `Start a blank canvas, ${w} by ${h} pixels` : 'Start a blank canvas';
+    }
+    case 'look':
+      return `Look at ${doc}`;
+    case 'look_closer':
+      return `Look closer at part of ${doc}`;
     default:
       return null;
   }
