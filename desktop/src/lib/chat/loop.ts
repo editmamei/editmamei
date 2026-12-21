@@ -5,6 +5,7 @@ import type { Outcome } from './results';
 import { isChatDenied, type ApprovalNeed } from './tools';
 import { autoLoad, LOAD_TOOLS, loadedTools, runLoadTools, toolsNow, unknownToolText, type ToolCatalog } from './families';
 import { lengthStopSentence } from './local-model';
+import { toVerbCall } from './small-tools';
 
 /** The provider's safety checks declined the request, and no other model answered it. */
 export const REFUSAL_SENTENCE =
@@ -60,6 +61,11 @@ export interface TurnDeps {
   thinkingModel?: boolean;
   /** Told the tokens of each request the provider reports them for (the context meter). */
   onUsage?: (usage: Usage) => void;
+  /**
+   * The model is offered small tools (small-tools.ts, withSmallTools): each call to one runs as its verb's call, and one
+   * missing a setting is refused with what it needs.
+   */
+  smallTools?: boolean;
 }
 
 /** How a run ended: an answer, the person stopping it, the step limit, the same step repeated (stuck), or an error. */
@@ -340,12 +346,20 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         tally(call.name, true);
         continue;
       }
-      if (call.invalid) {
-        finish(card, { text: call.invalid, images: [], isError: true });
+      // A small tool's call runs as its verb's call, so every check from here on sees the verb. The card and the model
+      // keep the call as it was made.
+      const verbCall = deps.smallTools ? toVerbCall(call) : call;
+      if (verbCall.invalid) {
+        finish(card, { text: verbCall.invalid, images: [], isError: true });
         tally(call.name, true);
         continue;
       }
-      const need = (await deps.needsApproval?.(call)) ?? null;
+      if (isChatDenied(verbCall.name)) {
+        finish(card, { text: `"${verbCall.name}" is not available in the chat.`, images: [], isError: true });
+        tally(call.name, true);
+        continue;
+      }
+      const need = (await deps.needsApproval?.(verbCall)) ?? null;
       if (signal.aborted) {
         finish(card, { text: 'Not run: the user stopped the turn.', images: [], isError: true });
         continue;
@@ -360,7 +374,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         if (onChange) await onChange();
         let ok = false;
         try {
-          ok = await deps.approve(call, signal);
+          ok = await deps.approve(verbCall, signal);
         } catch {
           ok = false;
         }
@@ -379,7 +393,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
       // Saved with this call pending (and allowed, if it asked) right before it runs: cut short from here on, it may have run.
       if (onChange) await onChange();
       try {
-        const run = await deps.runTool(call, signal);
+        const run = await deps.runTool(verbCall, signal);
         finish(card, run);
         tally(call.name, run.isError);
       } catch (e) {

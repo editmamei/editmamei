@@ -12,6 +12,7 @@ import { TOOL_GROUPS } from '../../src/core/tool-groups';
 import { TOOL_TIERS } from '../../src/core/tool-tiers';
 import { ALL_VERB_NAMES, FAMILIES } from '../../src/verbs/catalog';
 import { createVerbsModule } from '../../src/verbs/module';
+import { SMALL_TOOLS, toVerbCall } from '../src/lib/chat/small-tools';
 
 const root = resolve(__dirname, '../..');
 /** The Pro module source, when it sits next to this checkout or EDITMAMEI_PRO_SRC points at it. The Pro tools are defined only there. */
@@ -381,5 +382,38 @@ describe('file path arguments', () => {
     }
     expect(fields.size).toBeGreaterThan(3);
     for (const f of fields) expect(PATH_ARGS, `the engine checks "${f}" as a local path`).toContain(f);
+  });
+});
+
+describe('small tools', () => {
+  /** A full call to a small tool: every setting at its first allowed value. */
+  const sample = (settings: Record<string, Record<string, unknown>>): Record<string, unknown> =>
+    Object.fromEntries(
+      Object.entries(settings).map(([k, s]) => {
+        if (Array.isArray(s.enum)) return [k, s.enum[0]];
+        if (s.type === 'array') return [k, [[0, 0], [10, 0], [10, 10]]];
+        if (s.type === 'string') return [k, '#3a7bd5'];
+        return [k, typeof s.minimum === 'number' ? Math.max(s.minimum, 1) : 1];
+      })
+    );
+
+  it('each call a verb the engine defines, with settings the verb takes and an op, type or mode it knows', async () => {
+    const verbs = await verbSchemas();
+    let checked = 0;
+    for (const [name, tool] of Object.entries(SMALL_TOOLS)) {
+      const call = toVerbCall({ id: 'c', name, args: sample(tool.settings) });
+      expect(call.invalid, name).toBeUndefined();
+      expect(ALL_VERB_NAMES, `${name} calls ${call.name}`).toContain(call.name);
+      const schema = verbs.get(call.name) as { properties?: Record<string, { enum?: unknown[] }> } | undefined;
+      // A verb only the Pro module supplies has no source here.
+      if (!schema?.properties) continue;
+      for (const [arg, value] of Object.entries(call.args)) {
+        const prop = schema.properties[arg];
+        expect(prop, `${name}: ${call.name} takes "${arg}"`).toBeDefined();
+        if (['op', 'type', 'mode'].includes(arg) && Array.isArray(prop?.enum)) expect(prop.enum, `${name}: ${call.name} ${arg}=${String(value)}`).toContain(value);
+      }
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(10);
   });
 });

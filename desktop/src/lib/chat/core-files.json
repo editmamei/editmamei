@@ -24,6 +24,7 @@
     "desktop/src/lib/chat/prompt.ts",
     "desktop/src/lib/chat/responses.ts",
     "desktop/src/lib/chat/results.ts",
+    "desktop/src/lib/chat/small-tools.ts",
     "desktop/src/lib/chat/tools.ts",
     "desktop/src/lib/chat/types.ts",
     "desktop/src/lib/chat/verbs.ts",

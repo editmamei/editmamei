@@ -1,0 +1,284 @@
+import { describe, expect, it } from 'vitest';
+import { runTurn, type TurnDeps } from '../src/lib/chat/loop';
+import { isSmallTool, REPLACED_VERBS, SMALL_TOOLS, smallToolNames, toVerbCall, withSmallTools } from '../src/lib/chat/small-tools';
+import type { ChatMsg, Provider, ProviderReply, ToolCall, ToolSpec } from '../src/lib/chat/types';
+
+const spec = (name: string): ToolSpec => ({ name, description: `${name}.`, inputSchema: { type: 'object' } });
+const VERBS = [
+  'open_photo',
+  'inspect',
+  'preview',
+  'history',
+  'get_histogram',
+  'add_adjustment',
+  'develop',
+  'select',
+  'retouch',
+  'crop',
+  'transform_image',
+  'layer',
+  'new_canvas',
+  'make_graphic',
+  'export_photo'
+].map(spec);
+
+const box = { x: 10, y: 20, width: 300, height: 200 };
+const region = { x: 10, y: 20, width: 300, height: 200 };
+
+/** Every small tool, a full call to it, and the verb call it must make. */
+const CASES: Record<string, [Record<string, unknown>, string, Record<string, unknown>]> = {
+  look: [{}, 'preview', { max_px: 1024 }],
+  look_closer: [box, 'preview', { max_px: 1024, region }],
+  brightness_numbers: [{}, 'get_histogram', {}],
+  tone_and_color: [
+    { exposure: 0.3, contrast: 0, highlights: -40, shadows: 25, whites: 0, blacks: -10, temperature_shift: 0, tint: 0, clarity: 0, dehaze: 15, vibrance: 0 },
+    'develop',
+    { op: 'adjust_layer', exposure: 0.3, highlights: -40, shadows: 25, blacks: -10, dehaze: 15 }
+  ],
+  levels: [{ in_low: 8, in_high: 245, gamma: 1.1, name: 'Levels' }, 'add_adjustment', { type: 'levels', in_low: 8, in_high: 245, gamma: 1.1, name: 'Levels' }],
+  curves: [
+    { points: [[0, 0], [64, 54], [192, 204], [255, 255]], name: 'Contrast' },
+    'add_adjustment',
+    { type: 'curves', points: [[0, 0], [64, 54], [192, 204], [255, 255]], name: 'Contrast' }
+  ],
+  exposure: [{ exposure: 0.5, name: 'Lift' }, 'add_adjustment', { type: 'exposure', exposure: 0.5, name: 'Lift' }],
+  clarity_and_dehaze: [{ clarity: 25, dehaze: 10, name: 'Clarity' }, 'add_adjustment', { type: 'clarity', clarity: 25, dehaze: 10, name: 'Clarity' }],
+  warm_or_cool: [{ to_kelvin: 7500, name: 'Warm' }, 'add_adjustment', { type: 'color_temperature', from_kelvin: 6500, to_kelvin: 7500, name: 'Warm' }],
+  color_strength: [{ vibrance: 20, saturation: 0, name: 'Color' }, 'add_adjustment', { type: 'vibrance', vibrance: 20, saturation: 0, name: 'Color' }],
+  shift_color: [
+    { hue: -10, saturation: 15, lightness: 0, name: 'Water' },
+    'add_adjustment',
+    { type: 'hue_saturation', hue: -10, saturation: 15, lightness: 0, name: 'Water' }
+  ],
+  color_balance: [
+    { range: 'shadows', cyan_red: -5, magenta_green: 0, yellow_blue: 8, name: 'Cast' },
+    'add_adjustment',
+    { type: 'color_balance', range: 'shadows', cyan_red: -5, magenta_green: 0, yellow_blue: 8, name: 'Cast' }
+  ],
+  black_and_white: [
+    { reds: 40, yellows: 60, greens: 40, cyans: 60, blues: 20, magentas: 80 },
+    'add_adjustment',
+    { type: 'black_and_white', weights: { reds: 40, yellows: 60, greens: 40, cyans: 60, blues: 20, magentas: 80 } }
+  ],
+  select_area: [
+    { shape: 'ellipse', ...box, feather_px: 120, combine: 'replace' },
+    'select',
+    { mode: 'ellipse', region, feather_px: 120, combine: 'replace' }
+  ],
+  select_outline: [
+    { points: [[1, 1], [50, 1], [50, 40]], feather_px: 5, combine: 'add' },
+    'select',
+    { mode: 'polygon', points: [[1, 1], [50, 1], [50, 40]], feather_px: 5, combine: 'add' }
+  ],
+  select_color: [
+    { color: '#3a7bd5', fuzziness: 40, feather_px: 10, combine: 'replace' },
+    'select',
+    { mode: 'color_range', color: '#3a7bd5', fuzziness: 40, feather_px: 10, combine: 'replace' }
+  ],
+  select_automatically: [{ what: 'sky', feather_px: 30, combine: 'replace' }, 'select', { mode: 'sky', feather_px: 30, combine: 'replace' }],
+  select_object: [{ ...box, feather_px: 2, combine: 'subtract' }, 'select', { mode: 'object', region, feather_px: 2, combine: 'subtract' }],
+  invert_selection: [{}, 'select', { mode: 'invert' }],
+  deselect: [{}, 'select', { mode: 'none' }],
+  remove_selected: [{}, 'retouch', { op: 'fill' }],
+  crop: [box, 'crop', { region }],
+  crop_to_shape: [
+    { aspect: '16:9', keep_x: 5, keep_y: 6, keep_width: 70, keep_height: 80 },
+    'crop',
+    { aspect: '16:9', keep: [{ x: 5, y: 6, width: 70, height: 80 }] }
+  ],
+  straighten: [{ angle_degrees: -1.5 }, 'transform_image', { op: 'rotate', angle_degrees: -1.5 }],
+  sharpen: [{ amount: 400, radius_px: 0.2 }, 'develop', { op: 'adjust_layer', sharpening: { amount: 150, radius_px: 0.5 } }],
+  change_layer: [
+    { layer: 'Warm', opacity: 60, blend_mode: 'soft_light' },
+    'layer',
+    { op: 'set', layer: 'Warm', opacity: 60, blend_mode: 'soft_light' }
+  ],
+  delete_layer: [{ layer: 'Warm' }, 'layer', { op: 'delete', layer: 'Warm' }],
+  undo: [{ steps: 2 }, 'history', { op: 'undo', steps: 2 }],
+  blank_canvas: [{ width: 1080, height: 1350, background: 'transparent' }, 'new_canvas', { width: 1080, height: 1350, fill: 'transparent' }]
+};
+
+describe('small tools', () => {
+  it('each make the one verb call they stand for, keeping the call id', () => {
+    expect(Object.keys(CASES).sort()).toEqual(Object.keys(SMALL_TOOLS).sort());
+    for (const [name, [args, verb, verbArgs]] of Object.entries(CASES)) {
+      expect(toVerbCall({ id: `id-${name}`, name, args }), name).toEqual({ id: `id-${name}`, name: verb, args: verbArgs });
+    }
+  });
+
+  it('refuse a call missing a setting, naming every one it needs, and change nothing', () => {
+    const out = toVerbCall({ id: 'c', name: 'blank_canvas', args: { background: 'white', height: null } });
+    expect(out).toMatchObject({ id: 'c', name: 'blank_canvas', args: { background: 'white', height: null } });
+    expect(out.invalid).toBe('blank_canvas needs width, height. Nothing was changed. Send the call again with every setting filled in.');
+    // 0 is a setting, not a missing one.
+    expect(toVerbCall({ id: 'c', name: 'exposure', args: { exposure: 0, name: 'x' } }).invalid).toBeUndefined();
+  });
+
+  it('leave any other call, and a call the provider already marked invalid, as it is', () => {
+    const other: ToolCall = { id: 'c', name: 'make_graphic', args: { op: 'preview' } };
+    expect(toVerbCall(other)).toBe(other);
+    const broken: ToolCall = { id: 'c', name: 'crop', args: {}, invalid: 'not JSON' };
+    expect(toVerbCall(broken)).toBe(broken);
+    expect(isSmallTool('constructor')).toBe(false);
+    expect(isSmallTool('__proto__')).toBe(false);
+    expect(toVerbCall({ id: 'c', name: 'toString', args: {} }).name).toBe('toString');
+  });
+
+  it('are offered in place of the verbs they replace, with every setting required', () => {
+    const offered = withSmallTools(VERBS);
+    const names = offered.map((s) => s.name);
+    // A replaced verb is gone, unless a small tool has its name (crop): then only the small tool's spec is there.
+    for (const v of REPLACED_VERBS) {
+      if (isSmallTool(v)) expect(offered.filter((s) => s.name === v).map((s) => s.description), v).toEqual([SMALL_TOOLS[v].description]);
+      else expect(names, v).not.toContain(v);
+    }
+    // Kept: the verbs no small tool replaces, history for its checkpoints, and inspect for the photo's size.
+    expect(names).toEqual(expect.arrayContaining(['open_photo', 'inspect', 'history', 'make_graphic', 'export_photo']));
+    expect(smallToolNames(offered).sort()).toEqual(Object.keys(SMALL_TOOLS).sort());
+    for (const s of offered.filter((t) => isSmallTool(t.name))) {
+      const schema = s.inputSchema as { properties: Record<string, unknown>; required: string[]; additionalProperties: boolean };
+      expect(schema.required.sort(), s.name).toEqual(Object.keys(schema.properties).sort());
+      expect(schema.additionalProperties).toBe(false);
+    }
+  });
+
+  it('are offered only for verbs the chat has, and leave another tool surface alone', () => {
+    const some = withSmallTools([spec('preview'), spec('crop'), spec('export_photo')]);
+    expect(some.map((s) => s.name)).toEqual(['export_photo', 'look', 'look_closer', 'crop', 'crop_to_shape']);
+    const perEditor = [spec('ps_ping'), spec('ps_crop')];
+    expect(withSmallTools(perEditor)).toEqual(perEditor);
+  });
+});
+
+function scripted(replies: ProviderReply[]): Provider {
+  let i = 0;
+  return {
+    id: 'openai-compatible',
+    sendsImages: true,
+    async complete() {
+      return replies[Math.min(i++, replies.length - 1)];
+    }
+  };
+}
+
+describe('a turn with small tools', () => {
+  const offered = withSmallTools(VERBS);
+  const exposure: ToolCall = { id: 'e1', name: 'exposure', args: { exposure: 0.4, name: 'Lift' } };
+  const deps = (replies: ProviderReply[], extra: Partial<TurnDeps> = {}): TurnDeps => ({
+    provider: scripted(replies),
+    system: 's',
+    tools: offered,
+    smallTools: true,
+    runTool: async () => ({ text: 'done', images: [], isError: false }),
+    ...extra
+  });
+
+  it('runs the verb call, while the card and the model keep the call as it was made', async () => {
+    const ran: ToolCall[] = [];
+    const history: ChatMsg[] = [{ role: 'user', text: 'brighter' }];
+    const end = await runTurn(
+      history,
+      deps([{ text: '', toolCalls: [exposure] }, { text: 'Brighter.', toolCalls: [] }], {
+        runTool: async (c) => {
+          ran.push(c);
+          return { text: 'Added.', images: [], isError: false };
+        }
+      }),
+      new AbortController().signal
+    );
+    expect(end).toBe('done');
+    expect(ran).toEqual([{ id: 'e1', name: 'add_adjustment', args: { type: 'exposure', exposure: 0.4, name: 'Lift' } }]);
+    expect(history[1]).toMatchObject({ role: 'assistant', toolCalls: [exposure] });
+    expect(history[2]).toMatchObject({ role: 'tool', callId: 'e1', name: 'exposure', args: exposure.args, text: 'Added.', pending: false });
+  });
+
+  it('asks about the verb call, and runs nothing when the person declines', async () => {
+    const asked: ToolCall[] = [];
+    let ran = 0;
+    const history: ChatMsg[] = [{ role: 'user', text: 'brighter' }];
+    await runTurn(
+      history,
+      deps([{ text: '', toolCalls: [exposure] }, { text: 'OK.', toolCalls: [] }], {
+        needsApproval: (c) => {
+          asked.push(c);
+          return c.name === 'add_adjustment' ? { destructive: false, everyTime: true } : null;
+        },
+        approve: async (c) => {
+          asked.push(c);
+          return false;
+        },
+        runTool: async () => {
+          ran++;
+          return { text: '', images: [], isError: false };
+        }
+      }),
+      new AbortController().signal
+    );
+    expect(asked.map((c) => c.name)).toEqual(['add_adjustment', 'add_adjustment']);
+    expect(ran).toBe(0);
+    expect(history[2]).toMatchObject({ name: 'exposure', text: 'The user declined this action.', isError: true, approval: { state: 'denied' } });
+  });
+
+  it('is refused by Plan mode through the verb, as a call to the verb is', async () => {
+    const history: ChatMsg[] = [{ role: 'user', text: 'brighter' }];
+    await runTurn(
+      history,
+      deps([{ text: '', toolCalls: [exposure] }, { text: 'Here is the plan.', toolCalls: [] }], {
+        // As Desktop's runner does in Plan mode: a call that can change the photo is turned down by its tool's name.
+        runTool: async (c) =>
+          c.name === 'add_adjustment'
+            ? { text: `Plan mode is on, so "${c.name}" was not run: it can change the photo.`, images: [], isError: true }
+            : { text: 'ok', images: [], isError: false }
+      }),
+      new AbortController().signal
+    );
+    expect(history[2]).toMatchObject({ name: 'exposure', isError: true, text: 'Plan mode is on, so "add_adjustment" was not run: it can change the photo.' });
+  });
+
+  it('refuses a call missing a setting without running it, and pauses after three in a row', async () => {
+    let ran = 0;
+    const half: ToolCall = { id: 'b', name: 'blank_canvas', args: { background: 'white' } };
+    const history: ChatMsg[] = [{ role: 'user', text: 'a card' }];
+    const end = await runTurn(
+      history,
+      deps(
+        [
+          { text: '', toolCalls: [{ ...half, id: 'b1' }] },
+          { text: '', toolCalls: [{ ...half, id: 'b2', args: { background: 'black' } }] },
+          { text: '', toolCalls: [{ ...half, id: 'b3', args: { background: 'transparent' } }] }
+        ],
+        {
+          maxFailures: 3,
+          runTool: async () => {
+            ran++;
+            return { text: '', images: [], isError: false };
+          }
+        }
+      ),
+      new AbortController().signal
+    );
+    expect(ran).toBe(0);
+    expect(history[2]).toMatchObject({ name: 'blank_canvas', isError: true, text: expect.stringMatching(/^blank_canvas needs width, height\./) });
+    expect(end).toBe('stuck');
+    expect(history.at(-1)).toMatchObject({ role: 'notice', text: expect.stringContaining('"blank_canvas" failed 3 times in a row') });
+  });
+
+  it('without small tools on, a small tool name is unknown and nothing runs', async () => {
+    let ran = 0;
+    const history: ChatMsg[] = [{ role: 'user', text: 'brighter' }];
+    await runTurn(
+      history,
+      deps([{ text: '', toolCalls: [exposure] }, { text: 'OK.', toolCalls: [] }], {
+        tools: VERBS,
+        smallTools: false,
+        runTool: async () => {
+          ran++;
+          return { text: '', images: [], isError: false };
+        }
+      }),
+      new AbortController().signal
+    );
+    expect(ran).toBe(0);
+    expect(history[2]).toMatchObject({ name: 'exposure', isError: true, text: expect.stringContaining('Unknown tool "exposure"') });
+  });
+});
