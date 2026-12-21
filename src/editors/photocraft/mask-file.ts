@@ -138,10 +138,12 @@ function readBounded(path: string, max: number): Buffer {
     if (!fstatSync(fd).isFile()) {
       throw new PhotoCraftError('file_path is not a file. Nothing was changed.', 'bad_input');
     }
-    const buf = Buffer.alloc(max + 1);
+    // In chunks, so memory follows the file's real length, never the cap.
+    const parts: Buffer[] = [];
     let n = 0;
     for (;;) {
-      const got = readSync(fd, buf, n, buf.length - n, null);
+      const chunk = Buffer.alloc(1024 * 1024);
+      const got = readSync(fd, chunk, 0, chunk.length, null);
       if (got === 0) break;
       n += got;
       if (n > max) {
@@ -150,8 +152,9 @@ function readBounded(path: string, max: number): Buffer {
           'bad_input'
         );
       }
+      parts.push(chunk.subarray(0, got));
     }
-    return buf.subarray(0, n);
+    return Buffer.concat(parts, n);
   } catch (e) {
     if (e instanceof PhotoCraftError) throw e;
     throw new PhotoCraftError('The mask file could not be read. Nothing was changed.', 'bad_input');
