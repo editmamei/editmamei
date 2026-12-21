@@ -334,7 +334,8 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         const load = catalog ? autoLoad(call.name, catalog, loaded) : null;
         if (load) {
           finish(card, load);
-          if (load.loaded?.length) card.loaded = load.loaded;
+          // Set even when empty (loaded earlier in this reply): the screen leaves a held call out (steps.ts).
+          card.loaded = load.loaded ?? [];
           for (const n of load.loaded ?? []) loaded.add(n);
           continue;
         }

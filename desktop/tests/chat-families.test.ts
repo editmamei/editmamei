@@ -160,7 +160,8 @@ describe('runTurn with families', () => {
     expect(t.ran).toEqual([]);
     const second = t.history[3] as Extract<ChatMsg, { role: 'tool' }>;
     expect(second.text).toMatch(/loaded in this same reply/);
-    expect(second.loaded).toBeUndefined();
+    // Nothing new loaded, but marked as held while loading, so the screen leaves it out (steps.ts).
+    expect(second.loaded).toEqual([]);
   });
 
   it('an unknown tool is refused with the list of families, and a bad family name with the list of families', async () => {

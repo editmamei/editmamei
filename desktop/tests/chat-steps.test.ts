@@ -54,6 +54,9 @@ describe('the conversation layout', () => {
     const row = items[1];
     expect(row.kind === 'steps' && row.steps.map((s) => s.m.callId)).toEqual(['b', 'c']);
     expect(row.kind === 'steps' && stepsSummary(row.steps).failed).toBe(0);
+    // Held because its family was loaded earlier in the same reply: nothing new loaded, still left out.
+    const sameReply = tool('h', { isError: true, text: 'was loaded in this same reply', loaded: [] });
+    expect(conversationItems([sameReply, tool('i'), tool('j')]).flatMap((x) => (x.kind === 'steps' ? x.steps.map((s) => s.m.callId) : []))).toEqual(['i', 'j']);
     // A load the model asked for, and a call that failed for another reason, still show.
     const shown = conversationItems([tool('l', { name: 'load_tools', loaded: ['fill'] }), tool('f', { isError: true, text: 'No document.' })]);
     expect(shown.flatMap((x) => (x.kind === 'steps' ? x.steps.map((s) => s.m.callId) : []))).toEqual(['l', 'f']);

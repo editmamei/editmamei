@@ -24,7 +24,7 @@ const silent = (m: ChatMsg) => m.role === 'assistant' && !m.text && !m.error;
  * this one shows nothing and is not counted as one that didn't work.
  */
 export const heldWhileLoading = (m: ChatMsg): boolean =>
-  m.role === 'tool' && !m.pending && m.isError && !!m.loaded?.length;
+  m.role === 'tool' && !m.pending && m.isError && m.loaded !== undefined;
 
 export function conversationItems(messages: readonly ChatMsg[]): ConversationItem[] {
   const out: ConversationItem[] = [];

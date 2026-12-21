@@ -58,7 +58,7 @@ import {
   type WorkMode
 } from './tools';
 import { buildCatalog, catalogText, verbFamilies, type ToolCatalog } from './families';
-import { SMALL_TOOLS_NOTE, smallToolNames, withSmallTools } from './small-tools';
+import { SMALL_TOOLS_NOTE, smallToolsFor } from './small-tools';
 import { HistoryKeeper, restoreChat } from './history';
 import { chatLoad, chatSave, historyPrefs } from './history.svelte';
 import type { ChatMsg, Provider, ToolCall, Usage } from './types';
@@ -610,17 +610,15 @@ class ChatStore {
         ];
         // Editmamei AI's models fill in only the settings a tool requires: they get small tools, each one action with
         // every setting required, in place of the verbs those replace (small-tools.ts).
-        if (this.usingEditmameiAi && engine.verbSurface) {
-          specs = withSmallTools(specs);
-          small = smallToolNames(specs).length > 0;
-        }
+        const withSmall = smallToolsFor(specs, { editmameiAi: this.usingEditmameiAi, verbSurface: !!engine.verbSurface });
+        specs = withSmall.specs;
+        small = withSmall.small;
         catalog = buildCatalog(specs, {
           gimp: prefersGimp(
             engine.tools.map((t) => t.name),
             engine.photoshopFound
           ),
-          // Only when small tools are on: the verb crop shares its name with the small crop.
-          extraCore: [...(appPlans ? [MINDSET_TOOL] : []), ...(small ? smallToolNames(specs) : [])],
+          extraCore: [...(appPlans ? [MINDSET_TOOL] : []), ...withSmall.alwaysLoaded],
           verbFamilies: engine.verbSurface ? verbFamilies(engine.tools) : undefined
         });
       }
@@ -651,7 +649,7 @@ ${workFolderLine(aiSettings.workFolder)}` + (saveDir ? `
 
 ${exportDirLine(saveDir)}` : ''),
           thinkingModel: !hosted && this.thinking,
-          // Editmamei AI charges the person's balance per call: a tighter cap, and a pause on a tool that keeps failing.
+          // Editmamei AI: a tighter step cap, and a pause on a tool that keeps failing.
           ...(this.usingEditmameiAi ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),
           ...(small ? { smallTools: true } : {}),
           runTool: (c, s) => this.runTool(c, s, mode),

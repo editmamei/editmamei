@@ -47,8 +47,12 @@ const combine = str('replace starts a new selection; add, subtract or intersect 
   'intersect'
 ]);
 const layerName = str('A short name for the new layer.');
-const adjustment = (type: string, more: (a: Args) => Args = (a) => a) => (a: Args) => ({ type, ...more(a) });
-const BACKGROUNDS: Record<string, string> = { white: '#ffffff', black: '#000000', transparent: 'transparent' };
+const adjustment = (type: string, more: (a: Args) => Args = (a) => a) => (a: Args) => ({ ...more(a), type });
+const BACKGROUNDS = new Map([
+  ['white', '#ffffff'],
+  ['black', '#000000'],
+  ['transparent', 'transparent']
+]);
 
 export const SMALL_TOOLS: Readonly<Record<string, SmallTool>> = {
   look: { description: 'See the whole photo as it is now.', settings: {}, verb: 'preview', to: () => ({ max_px: 1024 }) },
@@ -81,7 +85,7 @@ export const SMALL_TOOLS: Readonly<Record<string, SmallTool>> = {
       vibrance: num('Above 0 lifts weak colors most.', -100, 100)
     },
     verb: 'develop',
-    to: (a) => ({ op: 'adjust_layer', ...Object.fromEntries(Object.entries(a).filter(([, v]) => v !== 0)) })
+    to: (a) => ({ ...Object.fromEntries(Object.entries(a).filter(([, v]) => v !== 0)), op: 'adjust_layer' })
   },
   levels: {
     description: 'Set the black point, white point and middle brightness. Inside the selection if there is one.',
@@ -122,7 +126,7 @@ export const SMALL_TOOLS: Readonly<Record<string, SmallTool>> = {
       name: layerName
     },
     verb: 'add_adjustment',
-    to: adjustment('color_temperature', (a) => ({ from_kelvin: 6500, ...a }))
+    to: adjustment('color_temperature', (a) => ({ ...a, from_kelvin: 6500 }))
   },
   color_strength: {
     description: 'Make colors richer or weaker. Inside the selection if there is one.',
@@ -248,7 +252,7 @@ export const SMALL_TOOLS: Readonly<Record<string, SmallTool>> = {
   },
   sharpen: {
     description: 'Sharpen the finished photo. Last step, once.',
-    settings: { amount: num('40 gentle, 100 strong.', 1, 500), radius_px: num('1 is usual.', 0.1, 10) },
+    settings: { amount: num('40 gentle, 100 strong.', 1, 150), radius_px: num('1 is usual.', 0.5, 3) },
     verb: 'develop',
     to: (a) => ({
       op: 'adjust_layer',
@@ -277,10 +281,10 @@ export const SMALL_TOOLS: Readonly<Record<string, SmallTool>> = {
     settings: {
       width: { type: 'integer', minimum: 1, maximum: 30000, description: 'Width in pixels, like 1080.' },
       height: { type: 'integer', minimum: 1, maximum: 30000, description: 'Height in pixels, like 1350.' },
-      background: str('The background color.', Object.keys(BACKGROUNDS))
+      background: str('The background color.', [...BACKGROUNDS.keys()])
     },
     verb: 'new_canvas',
-    to: (a) => ({ width: a.width, height: a.height, fill: BACKGROUNDS[String(a.background)] ?? '#ffffff' })
+    to: (a) => ({ width: a.width, height: a.height, fill: BACKGROUNDS.get(String(a.background)) ?? '#ffffff' })
   }
 };
 
@@ -320,20 +324,69 @@ export function withSmallTools(specs: readonly ToolSpec[]): ToolSpec[] {
 /** The names withSmallTools added, to keep them always loaded. */
 export const smallToolNames = (specs: readonly ToolSpec[]): string[] => specs.map((s) => s.name).filter(isSmallTool);
 
+/** A setting's value as the verb takes it: a number sent as text is read as the number. */
+const valueFor = (v: unknown, s: Schema): unknown =>
+  (s.type === 'number' || s.type === 'integer') && typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : v;
+
+/** What a value must be to fit its setting, or undefined when it fits. Ranges are left to the verb. */
+function misfit(v: unknown, s: Schema): string | undefined {
+  if (s.type === 'number' || s.type === 'integer') {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return 'a number';
+    return s.type === 'integer' && !Number.isInteger(v) ? 'a whole number' : undefined;
+  }
+  if (s.type === 'string') {
+    if (typeof v !== 'string') return 'text';
+    return Array.isArray(s.enum) && !s.enum.includes(v) ? `one of ${s.enum.join(', ')}` : undefined;
+  }
+  if (s.type === 'array') return Array.isArray(v) ? undefined : 'a list';
+  return undefined;
+}
+
 /**
- * The verb call a small tool's call becomes, keeping its id. A call missing a setting comes back `invalid`, so it is
- * refused with what it needs and nothing runs. Any other call comes back as it is.
+ * The verb call a small tool's call becomes, keeping its id. Only the tool's own settings reach the verb: anything else
+ * in the call is dropped, so a call can never choose the verb's action or reach its other settings. A call missing a
+ * setting, or with one that does not fit, comes back `invalid`, so it is refused with what it needs and nothing runs.
+ * Any other call comes back as it is.
  */
 export function toVerbCall(call: ToolCall): ToolCall {
   const tool = own(call.name);
   if (!tool || call.invalid) return call;
-  const need = Object.keys(tool.settings).filter((k) => call.args[k] === undefined || call.args[k] === null);
-  if (need.length)
+  const args: Args = {};
+  const need: string[] = [];
+  const wrong: string[] = [];
+  for (const [k, s] of Object.entries(tool.settings)) {
+    const given = Object.prototype.hasOwnProperty.call(call.args, k) ? call.args[k] : undefined;
+    if (given === undefined || given === null) {
+      need.push(k);
+      continue;
+    }
+    const v = valueFor(given, s);
+    const must = misfit(v, s);
+    if (must) wrong.push(`${k} must be ${must}`);
+    else Object.defineProperty(args, k, { value: v, enumerable: true, writable: true, configurable: true });
+  }
+  if (need.length || wrong.length)
     return {
       ...call,
-      invalid: `${call.name} needs ${need.join(', ')}. Nothing was changed. Send the call again with every setting filled in.`
+      invalid: `${[need.length ? `${call.name} needs ${need.join(', ')}.` : '', wrong.length ? `In ${call.name}, ${wrong.join('; ')}.` : '']
+        .filter(Boolean)
+        .join(' ')} Nothing was changed. Send the call again with every setting filled in.`
     };
-  return { ...call, name: tool.verb, args: tool.to(call.args) };
+  return { ...call, name: tool.verb, args: tool.to(args) };
+}
+
+/**
+ * The tools a chat offers and the names it always loads, with small tools on only for Editmamei AI on the verb surface.
+ * Small names join the always-loaded list only then: the verb crop shares its name with the small crop.
+ */
+export function smallToolsFor(
+  specs: readonly ToolSpec[],
+  { editmameiAi, verbSurface }: { editmameiAi: boolean; verbSurface: boolean }
+): { specs: ToolSpec[]; small: boolean; alwaysLoaded: string[] } {
+  if (!editmameiAi || !verbSurface) return { specs: [...specs], small: false, alwaysLoaded: [] };
+  const offered = withSmallTools(specs);
+  const names = smallToolNames(offered);
+  return { specs: offered, small: names.length > 0, alwaysLoaded: names };
 }
 
 /** For the system prompt with small tools on: a plan, a guide or a tool's answer speaks in verbs, which these replace. */

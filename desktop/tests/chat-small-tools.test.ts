@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runTurn, type TurnDeps } from '../src/lib/chat/loop';
-import { isSmallTool, REPLACED_VERBS, SMALL_TOOLS, smallToolNames, toVerbCall, withSmallTools } from '../src/lib/chat/small-tools';
+import { isSmallTool, REPLACED_VERBS, SMALL_TOOLS, smallToolNames, smallToolsFor, toVerbCall, withSmallTools } from '../src/lib/chat/small-tools';
 import type { ChatMsg, Provider, ProviderReply, ToolCall, ToolSpec } from '../src/lib/chat/types';
 
 const spec = (name: string): ToolSpec => ({ name, description: `${name}.`, inputSchema: { type: 'object' } });
@@ -112,6 +112,57 @@ describe('small tools', () => {
     expect(out.invalid).toBe('blank_canvas needs width, height. Nothing was changed. Send the call again with every setting filled in.');
     // 0 is a setting, not a missing one.
     expect(toVerbCall({ id: 'c', name: 'exposure', args: { exposure: 0, name: 'x' } }).invalid).toBeUndefined();
+  });
+
+  it('pass only their own settings to the verb, so a call cannot choose the verb\u2019s action or its other settings', () => {
+    const tone = { ...CASES.tone_and_color[0], op: 'adjust_file', file_path: 'C:/photos/raw.dng', editor_options: { x: 1 } };
+    expect(toVerbCall({ id: 'c', name: 'tone_and_color', args: tone })).toEqual({
+      id: 'c',
+      name: 'develop',
+      args: CASES.tone_and_color[2]
+    });
+    const levels = { ...CASES.levels[0], type: 'curves', cl_lut_name: 'x', editor_options: { gimp: 1 } };
+    expect(toVerbCall({ id: 'c', name: 'levels', args: levels }).args).toEqual(CASES.levels[2]);
+    const warm = { ...CASES.warm_or_cool[0], from_kelvin: 2000, type: 'curves' };
+    expect(toVerbCall({ id: 'c', name: 'warm_or_cool', args: warm }).args).toEqual(CASES.warm_or_cool[2]);
+    for (const [name, [args, verb, verbArgs]] of Object.entries(CASES)) {
+      const out = toVerbCall({ id: 'c', name, args: { ...args, op: 'read_file', type: 'x', mode: 'x', file_path: 'x' } });
+      expect(out, name).toEqual({ id: 'c', name: verb, args: verbArgs });
+    }
+  });
+
+  it('refuse a setting that does not fit, and read a number sent as text', () => {
+    expect(toVerbCall({ id: 'c', name: 'blank_canvas', args: { width: 1080, height: 1350, background: 'constructor' } }).invalid).toBe(
+      'In blank_canvas, background must be one of white, black, transparent. Nothing was changed. Send the call again with every setting filled in.'
+    );
+    expect(toVerbCall({ id: 'c', name: 'sharpen', args: { amount: 'abc', radius_px: 1 } }).invalid).toMatch(/^In sharpen, amount must be a number\./);
+    expect(toVerbCall({ id: 'c', name: 'undo', args: { steps: 1.5 } }).invalid).toMatch(/steps must be a whole number/);
+    expect(toVerbCall({ id: 'c', name: 'curves', args: { points: '0,0', name: 'x' } }).invalid).toMatch(/points must be a list/);
+    expect(toVerbCall({ id: 'c', name: 'delete_layer', args: { layer: 7 } }).invalid).toMatch(/layer must be text/);
+    expect(toVerbCall({ id: 'c', name: 'exposure', args: { exposure: ' 0.5 ', name: 'Lift' } }).args).toEqual({
+      type: 'exposure',
+      exposure: 0.5,
+      name: 'Lift'
+    });
+    // Missing and wrong together: both are named.
+    expect(toVerbCall({ id: 'c', name: 'blank_canvas', args: { width: 'wide', background: 'white' } }).invalid).toBe(
+      'blank_canvas needs height. In blank_canvas, width must be a number. Nothing was changed. Send the call again with every setting filled in.'
+    );
+  });
+
+  it('are on only for Editmamei AI on the verb surface, and only then always loaded', () => {
+    const on = smallToolsFor(VERBS, { editmameiAi: true, verbSurface: true });
+    expect(on.small).toBe(true);
+    expect(on.alwaysLoaded.sort()).toEqual(Object.keys(SMALL_TOOLS).sort());
+    for (const off of [
+      smallToolsFor(VERBS, { editmameiAi: false, verbSurface: true }),
+      smallToolsFor(VERBS, { editmameiAi: true, verbSurface: false })
+    ]) {
+      expect(off).toEqual({ specs: VERBS, small: false, alwaysLoaded: [] });
+    }
+    // The verb crop stays a verb, and is not always loaded, with small tools off.
+    const perEditor = smallToolsFor([spec('ps_ping')], { editmameiAi: true, verbSurface: true });
+    expect(perEditor).toEqual({ specs: [spec('ps_ping')], small: false, alwaysLoaded: [] });
   });
 
   it('leave any other call, and a call the provider already marked invalid, as it is', () => {
