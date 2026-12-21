@@ -3,6 +3,7 @@
  * (object detection + segmentation) placed as a real selection. An empty result is refused,
  * never left as a silent whole-image selection.
  */
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
@@ -198,7 +199,7 @@ export async function selectObject(
   if (on === 0) {
     throw new PhotoCraftError('The AI found nothing there. Nothing is selected.', 'command_failed');
   }
-  const maskPath = pc.writePath('.editmamei', `mask-${process.pid}-${Date.now()}.png`);
+  const maskPath = pc.writePath('.editmamei', `mask-${randomUUID()}.png`);
   mkdirSync(dirname(maskPath), { recursive: true });
   writeFileSync(maskPath, encodeGrayPng(gray, mask.width, mask.height));
   try {

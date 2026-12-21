@@ -3,7 +3,7 @@
  * process (as a host serving several conversations does) through withPhotoCraft, interleaved, and
  * checks each sees only its own documents, numbering and layers.
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -27,16 +27,26 @@ function flat(v: number): RgbaImage {
 const home = mkdtempSync(join(tmpdir(), 'em-pc-live-scopes-'));
 const backends: PhotoCraftBackend[] = [];
 
+/** This run's environment without any EDITMAMEI_* setting, as the other live suites start. */
+const cleanEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !k.startsWith('EDITMAMEI_'))
+);
+
+/**
+ * A conversation's own headless PhotoCraft, as a host makes one: it reads only its own folder
+ * and writes only inside it, so no conversation can reach another's files.
+ */
 function makeBackend(name: string): PhotoCraftBackend {
-  const writeRoot = join(home, name);
+  const own = join(home, name);
+  const writeRoot = join(own, 'out');
   mkdirSync(writeRoot, { recursive: true });
   const config = photoCraftConfigFromEnv({
-    ...process.env,
-    EDITMAMEI_PHOTOCRAFT: process.env.EDITMAMEI_PC_LIVE_MODE?.trim() || 'headless',
+    ...cleanEnv,
+    EDITMAMEI_PHOTOCRAFT: 'headless',
     EDITMAMEI_PHOTOCRAFT_WRITE_ROOT: writeRoot,
-    EDITMAMEI_PHOTOCRAFT_READ_ROOTS: home,
+    EDITMAMEI_PHOTOCRAFT_READ_ROOTS: own,
   });
-  if (!config) throw new Error('PhotoCraft is switched off in this environment.');
+  if (!config || config.mode !== 'headless') throw new Error('No headless PhotoCraft here.');
   const b = new PhotoCraftBackend(config);
   backends.push(b);
   return b;
@@ -76,22 +86,23 @@ let b: PhotoCraftBackend;
 const files: Record<string, string> = {};
 
 beforeAll(async () => {
-  for (const [name, v] of [
-    ['dark', 20],
-    ['light', 230],
-    ['mark', 255],
-  ] as const) {
-    files[name] = join(home, `${name}.png`);
-    writeFileSync(files[name], encodePng(flat(v), { alpha: false }));
-  }
   a = makeBackend('a');
   b = makeBackend('b');
+  for (const [name, owner, v] of [
+    ['dark', 'a', 20],
+    ['mark', 'a', 255],
+    ['light', 'b', 230],
+  ] as const) {
+    files[name] = join(home, owner, `${name}.png`);
+    writeFileSync(files[name], encodePng(flat(v), { alpha: false }));
+  }
   // Start both editors up front, so the timed calls below don't carry the start-up.
   await Promise.all([a.connect(), b.connect()]);
 }, START_TIMEOUT_MS);
 
 afterAll(async () => {
   await Promise.all(backends.map((x) => x.close().catch(() => undefined)));
+  rmSync(home, { recursive: true, force: true });
 });
 
 describe('two conversations, one process', () => {
@@ -124,6 +135,16 @@ describe('two conversations, one process', () => {
       const still = await call(b, 'inspect', 'document', {}, 'pc:0');
       expect(String(still.structuredContent?.name)).toMatch(/light/);
       await call(b, 'close_photo', 'default', {}, 'pc:0');
+    },
+    CALL_TIMEOUT_MS
+  );
+
+  it(
+    "refuses a conversation that opens a file in another conversation's folder",
+    async () => {
+      await expect(call(b, 'open_photo', 'default', { file_path: files.dark })).rejects.toThrow();
+      const docs = await withPhotoCraft(b, () => b.session());
+      expect(docs.documents).toHaveLength(0);
     },
     CALL_TIMEOUT_MS
   );

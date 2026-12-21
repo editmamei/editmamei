@@ -13,6 +13,8 @@ import {
 } from '@editmamei/editors/photocraft/connection.ts';
 import { segmenterFor } from '@editmamei/editors/photocraft/select.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
+import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
+import { VerbEngine } from '@editmamei/verbs/engine.ts';
 import { VerbError } from '@editmamei/verbs/types.ts';
 import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 
@@ -131,6 +133,57 @@ describe('withPhotoCraft', () => {
       expect(store.getStore()?.backend).toBe(own.backend);
     });
     expect(store.getStore()).toBeUndefined();
+  });
+});
+
+describe('the verb engine with a PhotoCraft per conversation', () => {
+  function engine() {
+    let key = '';
+    const e = new VerbEngine({
+      adapters: [photocraftAdapter],
+      invoke: async (): Promise<never> => {
+        throw new Error('no tools');
+      },
+      has: () => false,
+      sessionKey: () => key,
+    });
+    return { e, at: (k: string) => (key = k) };
+  }
+  const closePhoto = CORE_VERBS.find((v) => v.name === 'close_photo')!;
+  const pc0 = { editor: 'photocraft' as const, id: '0' };
+
+  it("forgets a closed document only in its own conversation: another's pc:0 is another document", async () => {
+    const a = fakePhotoCraft();
+    const b = fakePhotoCraft();
+    const { e, at } = engine();
+    at('a');
+    await withPhotoCraft(a.backend, async () => e.remember(pc0));
+    at('b');
+    await withPhotoCraft(b.backend, async () => e.remember(pc0));
+
+    at('a');
+    const r = await withPhotoCraft(a.backend, () => e.call(closePhoto, { document: 'pc:0' }));
+    expect(r.isError).toBeFalsy();
+    expect(e.recentDocument).toBeUndefined();
+    at('b');
+    expect(e.recentDocument).toEqual(pc0);
+    const closes = (f: typeof a) => f.sent.filter((c) => /close/i.test(c.id));
+    expect(closes(a)).toHaveLength(1);
+    expect(closes(b)).toHaveLength(0);
+  });
+
+  it('forgets a closed document in every conversation when they share one PhotoCraft', async () => {
+    const shared = fakePhotoCraft();
+    setPhotoCraft(shared.backend);
+    const { e, at } = engine();
+    at('a');
+    e.remember(pc0);
+    at('b');
+    e.remember(pc0);
+    at('a');
+    await e.call(closePhoto, { document: 'pc:0' });
+    at('b');
+    expect(e.recentDocument).toBeUndefined();
   });
 });
 

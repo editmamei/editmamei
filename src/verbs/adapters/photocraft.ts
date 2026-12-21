@@ -5,7 +5,12 @@
  * folders (verbs/families).
  */
 import { familyBindings } from '../families/index.js';
-import { asVerbError, photoCraft, photoCraftPresent } from '../../editors/photocraft/connection.js';
+import {
+  asVerbError,
+  inPhotoCraftScope,
+  photoCraft,
+  photoCraftPresent,
+} from '../../editors/photocraft/connection.js';
 import type { EditorAdapter } from '../types.js';
 import { ok } from './util.js';
 
@@ -15,6 +20,7 @@ export const photocraftAdapter: EditorAdapter = {
   editor: E,
   presenceTool: 'pc_ping',
   present: photoCraftPresent,
+  documentsPerConversation: inPhotoCraftScope,
   async ping() {
     try {
       const pc = photoCraft();

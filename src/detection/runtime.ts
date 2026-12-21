@@ -89,12 +89,28 @@ function configureOrt(): void {
 
 const sessions = new Map<string, Promise<staticOrt.InferenceSession>>();
 
+/**
+ * One run at a time on a session: a session is shared by everyone in the process (several
+ * conversations, when a host serves them from one process), and the single-threaded WASM backend
+ * is not known to be safe to enter twice.
+ */
+export function oneRunAtATime(s: staticOrt.InferenceSession): staticOrt.InferenceSession {
+  const run = s.run.bind(s);
+  let queue: Promise<unknown> = Promise.resolve();
+  s.run = ((...args: Parameters<typeof run>) => {
+    const r = queue.then(() => run(...args));
+    queue = r.catch(() => undefined);
+    return r;
+  }) as typeof s.run;
+  return s;
+}
+
 /** The host's own model loader: configure the bundled ort once, then session-cache. */
 function hostLoadModel(absPath: string): Promise<staticOrt.InferenceSession> {
   configureOrt();
   let p = sessions.get(absPath);
   if (!p) {
-    p = staticOrt.InferenceSession.create(absPath, { logSeverityLevel: 3 });
+    p = staticOrt.InferenceSession.create(absPath, { logSeverityLevel: 3 }).then(oneRunAtATime);
     sessions.set(absPath, p);
   }
   return p;

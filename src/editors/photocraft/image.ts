@@ -1,4 +1,5 @@
 /** Pixels in and out of PhotoCraft: its composite as an image, and masks as files it opens. */
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { deflateSync, inflateSync, crc32 } from 'node:zlib';
@@ -79,7 +80,7 @@ export function encodeGrayPng(gray: Uint8Array, width: number, height: number): 
 /** The active document's flattened composite, through a temporary JPEG in the write root. */
 export async function compositeOf(pc: PhotoCraftBackend): Promise<DecodedImage> {
   await pc.connect();
-  const tmp = pc.writePath('.editmamei', `composite-${process.pid}-${Date.now()}.jpg`);
+  const tmp = pc.writePath('.editmamei', `composite-${randomUUID()}.jpg`);
   mkdirSync(dirname(tmp), { recursive: true });
   try {
     // The window exports with the app's own JPEG settings and refuses a `quality`.
@@ -179,7 +180,7 @@ export function decodePng(buf: Buffer): DecodedImage {
  */
 export async function exactComposite(pc: PhotoCraftBackend): Promise<DecodedImage> {
   await pc.connect();
-  const tmp = pc.writePath('.editmamei', `exact-${process.pid}-${Date.now()}.png`);
+  const tmp = pc.writePath('.editmamei', `exact-${randomUUID()}.png`);
   mkdirSync(dirname(tmp), { recursive: true });
   try {
     await pc.call('doc_export', { path: tmp });

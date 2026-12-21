@@ -89,9 +89,14 @@ export class VerbEngine {
     return this.recentOf(this.keyNow()).doc;
   }
 
-  /** Forget a document (after it is closed), in every conversation that last used it. */
-  forget(doc: DocRef): void {
-    for (const r of this.sessions.values()) {
+  /**
+   * Forget a document (after it is closed), in every conversation that last used it; with
+   * `onlyIn`, in that conversation alone (its editor's documents are its own).
+   */
+  forget(doc: DocRef, onlyIn?: string): void {
+    const recents =
+      onlyIn === undefined ? [...this.sessions.values()] : [this.sessions.get(onlyIn) ?? {}];
+    for (const r of recents) {
       if (r.doc && r.doc.editor === doc.editor && r.doc.id === doc.id) r.doc = undefined;
     }
   }
@@ -380,7 +385,8 @@ export class VerbEngine {
         : doc;
     if (!result.isError && produced) {
       if (verb.name === 'close_photo') {
-        this.forget(produced);
+        const own = route.adapter.documentsPerConversation?.() === true && key !== undefined;
+        this.forget(produced, own ? key : undefined);
         route.adapter.history?.forget(produced);
         this.spans.delete(`${produced.editor}:${produced.id}`);
       } else this.remember(produced, key);

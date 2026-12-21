@@ -46,6 +46,11 @@ export function withPhotoCraft<T>(backend: PhotoCraftBackend | undefined, fn: ()
   return scopes.run({ backend }, fn);
 }
 
+/** Whether this call runs inside `withPhotoCraft`, so its documents are its conversation's own. */
+export function inPhotoCraftScope(): boolean {
+  return scopes.getStore() !== undefined;
+}
+
 /** The scoped connection inside `withPhotoCraft`, else the module-level one. */
 function active(): PhotoCraftBackend | undefined {
   const scope = scopes.getStore();
