@@ -240,11 +240,13 @@ describe('PhotoCraft export options', () => {
       withPhoto(async (document) => {
         const outside = join(engine.home, 'outside');
         mkdirSync(outside, { recursive: true });
-        symlinkSync(outside, join(engine.writeRoot, 'link'), 'junction');
+        // A name of its own: the folder can outlive a run.
+        const link = join(engine.writeRoot, `link-${process.pid}-${Date.now()}`);
+        symlinkSync(outside, link, 'junction');
         for (const name of ['x.png', 'x.psd']) {
           const r = await engine.call('export_photo', {
             document,
-            file_path: join(engine.writeRoot, 'link', name),
+            file_path: join(link, name),
           });
           expect(r.isError).toBe(true);
         }
