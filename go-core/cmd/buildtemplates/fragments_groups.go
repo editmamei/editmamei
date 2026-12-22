@@ -146,9 +146,11 @@ func init() {
   `,
 
 		// createGroup. Slots: 1=parentPathHelper, 2=hoistFromActiveGroupHelper,
-		// 3=getContextInfo, 4=normNameHelper, 5=name(jsLit), 6=into_active_group
-		// (jsBool), 7=layerNames move-block (built by the emitter; empty when
-		// none). Phase 4 (layer-placement bug): the Mk descriptor below carries
+		// 3=getContextInfo, 4=normNameHelper, 5=notFoundMessageHelper,
+		// 6=moveIntoGroupHelper, 7=requested layer names (JS array), 8=name(jsLit),
+		// 9=into_active_group (jsBool). Every name is found before anything is
+		// made, and a move that fails steps the document back, so a refused call
+		// leaves no group behind. Phase 4 (layer-placement bug): the Mk descriptor below carries
 		// no target reference, so with a group active PS nests the new group
 		// INSIDE it (native "relative to current target" rule) — contradicting
 		// this tool's documented "above the active layer" placement.
@@ -167,9 +169,10 @@ func init() {
     // Bug I em-dash tolerance — the same normName policy used by
     // moveLayerToGroup / selectLayer / deleteLayer. The LLM frequently
     // hands back layer names from a prior render with hyphen-minus where
-    // PS stored an em-dash (U+2014) or en-dash, and strict === silently
-    // turns the move into a notFound entry the caller can't distinguish
-    // from a real missing layer. See tests/tools/group-tools.test.ts.
+    // PS stored an em-dash (U+2014) or en-dash, and strict === would miss
+    // the layer. See tests/tools/group-tools.test.ts.
+    %s
+    %s
     %s
 
     function findLayerByName(layers, wantedNorm, depth) {
@@ -190,7 +193,16 @@ func init() {
       return null;
     }
 
+    var requested = %s;
+    var targets = [];
+    for (var ri = 0; ri < requested.length; ri++) {
+      var target = findLayerByName(doc.layers, normName(requested[ri]));
+      if (!target) throw new Error(__notFoundMessage('Layer', requested[ri], false));
+      targets.push(target);
+    }
+
     var __preMkActive = doc.activeLayer;
+    var __before = doc.activeHistoryState;
 
     // Mk LyrS — create a new group. PS has no target reference to attach
     // here, so it nests the new group inside the active layer's group when
@@ -209,16 +221,28 @@ func init() {
     var newGroup = doc.activeLayer;
     var __intoActiveGroup = %s;
     var __hoisted = __hoistFromActiveGroupIfNeeded(doc, __preMkActive, newGroup, __intoActiveGroup);
-    var movedCount = 0;
-    var notFound = [];
-
-    %s
+    try {
+      // With a layer inside a listed group active, the new group is made in
+      // that listed group: it comes out first, or neither could hold the other.
+      for (var ti = 0; ti < targets.length; ti++) {
+        if (targets[ti].typename === 'LayerSet' && __groupHolds(targets[ti], newGroup)) {
+          newGroup.move(targets[ti], ElementPlacement.PLACEBEFORE);
+          __hoisted = true;
+        }
+      }
+      // Reverse order, so the first listed name ends up on top.
+      for (var li = targets.length - 1; li >= 0; li--) {
+        __moveIntoGroup(doc, targets[li], newGroup);
+      }
+    } catch (eMove) {
+      doc.activeHistoryState = __before;
+      throw eMove;
+    }
 
     return {
       created: true,
       groupName: newGroup.name,
-      moved_count: movedCount,
-      not_found: notFound,
+      moved_count: targets.length,
       hoisted: __hoisted,
       parent_path: __parentPathOf(doc, newGroup),
       context: getContextInfo()
@@ -226,8 +250,8 @@ func init() {
   `,
 
 		// moveLayerToGroup. Slots: 1=getContextInfo, 2=normNameHelper,
-		// 3=notFoundMessageHelper, 4=layerName(jsLit), 5=groupName(jsLit),
-		// 6=layerName(jsLit), 7=groupName(jsLit).
+		// 3=notFoundMessageHelper, 4=moveIntoGroupHelper, 5=layerName(jsLit),
+		// 6=groupName(jsLit), 7=layerName(jsLit), 8=groupName(jsLit).
 		//
 		// The LAYER argument prefers an art layer, falling back to a group of
 		// the same name. deleteLayer refuses groups outright; move must not,
@@ -237,8 +261,8 @@ func init() {
 		// group share a name, the art layer wins instead of the tree order
 		// deciding, so naming a layer can no longer relocate a whole subtree
 		// by accident. findGroupByName is unaffected — that argument genuinely
-		// is a group, and the `layer === group` guard below still catches the
-		// move-into-itself case, which the fallback keeps reachable.
+		// is a group, and __moveIntoGroup refuses to move a group into itself,
+		// which the fallback keeps reachable.
 		vault.MoveToGroup: `
     %s
 
@@ -255,6 +279,7 @@ func init() {
     // terminates the comment mid-line, and the trailing comment text
     // then parses as code. go-core/golden_test.go's fixture comparison is
     // the regression pin (a parse-breaking body changes the emitted JSX).
+    %s
     %s
     %s
     var wantedLayerNorm = normName(%s);
@@ -306,9 +331,8 @@ func init() {
     if (!layer) throw new Error(__notFoundMessage('Layer', %s, false));
     var group = findGroupByName(doc.layers);
     if (!group) throw new Error(__notFoundMessage('Group', %s, true));
-    if (layer === group) throw new Error('Cannot move a group into itself');
 
-    layer.move(group, ElementPlacement.INSIDE);
+    __moveIntoGroup(doc, layer, group);
 
     return {
       moved: true,

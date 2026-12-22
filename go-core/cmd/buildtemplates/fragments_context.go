@@ -233,6 +233,42 @@ function __hoistFromActiveGroupIfNeeded(doc, preMkActive, newLayer, intoActiveGr
 }
 `,
 
+		// MoveInto — a layer moves with ElementPlacement.INSIDE, but Photoshop
+		// refuses that for a LayerSet ("Illegal Argument"), and accepts placing
+		// one before a layer. So a group is placed before a temporary layer at
+		// the top of the target, which works for an empty target too. Adding
+		// that layer selects it, and selecting a hidden layer again shows it,
+		// so both the selection and its visibility are put back.
+		vault.MoveInto: `
+function __groupHolds(group, wanted) {
+  for (var i = 0; i < group.layers.length; i++) {
+    var l = group.layers[i];
+    if (l === wanted) return true;
+    if (l.typename === 'LayerSet' && __groupHolds(l, wanted)) return true;
+  }
+  return false;
+}
+function __moveIntoGroup(doc, layer, group) {
+  if (layer.typename !== 'LayerSet') {
+    layer.move(group, ElementPlacement.INSIDE);
+    return;
+  }
+  if (layer === group || __groupHolds(layer, group)) {
+    throw new Error('Cannot move a group into itself or into a group inside it');
+  }
+  var active = doc.activeLayer;
+  var shown = active.visible;
+  var spot = group.artLayers.add();
+  try {
+    layer.move(spot, ElementPlacement.PLACEBEFORE);
+  } finally {
+    spot.remove();
+    doc.activeLayer = active;
+    if (active.visible !== shown) active.visible = shown;
+  }
+}
+`,
+
 		// LayerCountRecursive — recursive layer counter (Phase 4, 2026-07):
 		// doc.layers.length only counts TOP-LEVEL entries — a group nested three
 		// deep contributes exactly 1 to that count no matter how many

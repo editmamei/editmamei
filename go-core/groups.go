@@ -30,32 +30,13 @@ func releaseClippingMask() string {
 	return fmt.Sprintf(tpl[vault.ReleaseClip], helperFunctions(), getContextInfo())
 }
 
-// createGroup — when layerNames is non-empty, the emitter builds the
-// reverse-order move block (mirrors the TS `${layerNames && length > 0 ? …}`).
+// createGroup moves layerNames into the new group, the first on top.
 // intoActiveGroup (Phase 4 layer-placement-bug fix) suppresses the default
 // hoist-out-of-the-active-group behavior, keeping PS's native nesting.
 func createGroup(name string, layerNames []string, intoActiveGroup bool) string {
-	moveBlock := ""
-	if len(layerNames) > 0 {
-		quoted := make([]string, len(layerNames))
-		for i, n := range layerNames {
-			quoted[i] = jsLit(n)
-		}
-		moveBlock = "var requested = [" + strings.Join(quoted, ", ") + "];\n" +
-			"    // Move in reverse order so the first listed name ends up on top.\n" +
-			"    for (var li = requested.length - 1; li >= 0; li--) {\n" +
-			"      var lname = requested[li];\n" +
-			"      var ltarget = findLayerByName(doc.layers, normName(lname));\n" +
-			"      if (!ltarget) { notFound.push(lname); continue; }\n" +
-			"      // Skip if the layer IS the group itself (can't move a group into itself).\n" +
-			"      if (ltarget === newGroup) { notFound.push(lname); continue; }\n" +
-			"      try {\n" +
-			"        ltarget.move(newGroup, ElementPlacement.INSIDE);\n" +
-			"        movedCount++;\n" +
-			"      } catch (e) {\n" +
-			"        notFound.push(lname);\n" +
-			"      }\n" +
-			"    }"
+	quoted := make([]string, len(layerNames))
+	for i, n := range layerNames {
+		quoted[i] = jsLit(n)
 	}
 	return fmt.Sprintf(
 		tpl[vault.CreateGroup],
@@ -63,9 +44,11 @@ func createGroup(name string, layerNames []string, intoActiveGroup bool) string 
 		hoistFromActiveGroupHelper(),
 		getContextInfo(),
 		normNameHelper(),
+		notFoundMessageHelper(),
+		moveIntoGroupHelper(),
+		"["+strings.Join(quoted, ", ")+"]",
 		jsLit(name),
 		jsBool(intoActiveGroup),
-		moveBlock,
 	)
 }
 
@@ -76,6 +59,7 @@ func moveLayerToGroup(layerName, groupName string) string {
 		getContextInfo(),
 		normNameHelper(),
 		notFoundMessageHelper(),
+		moveIntoGroupHelper(),
 		ln, gn, ln, gn,
 	)
 }

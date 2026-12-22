@@ -35,7 +35,7 @@ const createGroupSchema: JsonSchemaObject = {
       type: 'array',
       items: { type: 'string' },
       description:
-        'Optional list of existing layer names to move into the new group. The first listed name ends up on top of the group stack. Layers not found are returned in `not_found`.',
+        'Optional list of existing layer names to move into the new group. The first listed name ends up on top of the group stack. A name that matches no layer is refused, and no group is made.',
     },
     into_active_group: {
       type: 'boolean',
@@ -195,11 +195,6 @@ export function createGroupTools(
             layerName: { type: 'string', description: 'op=add_layer: the moved layer.' },
             blendMode: { type: 'string', description: 'op=set_blend_mode: the mode applied.' },
             moved_count: { type: 'number', description: 'op=create: layers moved into it.' },
-            not_found: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'op=create: requested layer names that were not found.',
-            },
             hoisted: {
               type: 'boolean',
               description:
