@@ -36,6 +36,7 @@ describe('PhotoCraft in every language', () => {
       const round = await languageRound(call, 'photocraft', value, engine.writeRoot);
       expect(round).toEqual(expectedRound(value));
     },
-    CALL_TIMEOUT_MS
+    // A call gives up well before its test does, so a hang is reported with the verb that hung.
+    3 * CALL_TIMEOUT_MS
   );
 });

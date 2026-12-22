@@ -26,10 +26,18 @@ import { LANGUAGES } from '../fixtures/languages.ts';
 import { expectedRound, languageRound, type VerbCall } from '../fixtures/language-round.ts';
 import { readyGimpRegistry, LIVE_READY_TIMEOUT_MS } from './support.ts';
 
-const ROUND_TIMEOUT_MS = 60_000;
+/** A call gives up well before its test does, so a hang is reported with the verb that hung. */
+const CALL_TIMEOUT_MS = 60_000;
+const ROUND_TIMEOUT_MS = 3 * CALL_TIMEOUT_MS;
 
 const install: GimpInstall | null = await detectGimp();
 fx.home = mkdtempSync(join(tmpdir(), 'em-gimp-languages-home-'));
+
+/** Windows can hold a file for a moment after GIMP is done with it. */
+const remove = (path: string) =>
+  rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+
+afterAll(() => remove(fx.home));
 
 it('GIMP must actually be detected when EDITMAMEI_REQUIRE_GIMP=1 (languages)', () => {
   if (process.env.EDITMAMEI_REQUIRE_GIMP !== '1') return;
@@ -67,12 +75,11 @@ describe.skipIf(!install)('GIMP in every language', () => {
   afterAll(async () => {
     await client?.close();
     await server?.stop();
-    rmSync(folder, { recursive: true, force: true });
-    rmSync(fx.home, { recursive: true, force: true });
+    remove(folder);
   });
 
   const call: VerbCall = async (verb, args) => {
-    const r = await client.callTool({ name: verb, arguments: args }, { timeout: ROUND_TIMEOUT_MS });
+    const r = await client.callTool({ name: verb, arguments: args }, { timeout: CALL_TIMEOUT_MS });
     if (r.isError) throw new Error(`${verb} failed: ${JSON.stringify(r.content).slice(0, 800)}`);
     return (r.structuredContent ?? {}) as Record<string, unknown>;
   };

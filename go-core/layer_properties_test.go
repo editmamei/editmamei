@@ -181,7 +181,7 @@ func TestRenameLayerErrorDoesNotBlameTheLetters(t *testing.T) {
 			t.Errorf("renameLayer output missing %q", w)
 		}
 	}
-	if strings.Contains(out, "ASCII") {
-		t.Error("renameLayer must not blame non-ASCII characters")
+	if !strings.Contains(out, `' (after 1 retry)');`) {
+		t.Error("the error must end with what was asked and what was read, with no guess at a cause")
 	}
 }
