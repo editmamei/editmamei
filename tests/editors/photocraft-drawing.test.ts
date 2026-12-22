@@ -112,6 +112,52 @@ describe('PhotoCraft text', () => {
     expect(sent('type.create')).toMatchObject([{ font: 'Inter', fontStyle: 'Bold Italic' }]);
   });
 
+  it('takes a variable face by its own listed style beside fixed faces, and no other weight', async () => {
+    const { verb, sent } = setup({ fonts: ['Mixed'] });
+    for (const name of ['Mixed Thin', 'Mixed-Thin']) {
+      await verb('text', 'create', { text: 'A', at: [0, 0], font: name });
+      expect(sent('type.create').at(-1)).toMatchObject({ font: 'Mixed', fontStyle: 'Thin' });
+    }
+    for (const name of ['Mixed Black', 'Mixed-Light']) {
+      expect(await refusal(verb('text', 'create', { text: 'A', at: [0, 0], font: name }))).toMatch(
+        /Its styles: Bold, Regular, Thin\./
+      );
+    }
+  });
+
+  it('takes the PostScript name of a variable weight, in a family of two words too', async () => {
+    const { verb, sent } = setup({ fonts: ['Playfair Display', 'Arial', 'Arial Black'] });
+    const font = async (name: string) => {
+      await verb('text', 'create', { text: 'A', at: [0, 0], font: name });
+      const { font: family, fontStyle } = sent('type.create').at(-1)!;
+      return [family, fontStyle];
+    };
+    expect(await font('PlayfairDisplay-Bold')).toEqual(['Playfair Display', 'Bold']);
+    expect(await font('PlayfairDisplay-UltraBold')).toEqual(['Playfair Display', 'ExtraBold']);
+    // A family named like another one's weight is itself.
+    expect(await font('Arial Black')).toEqual(['Arial Black', undefined]);
+    expect(
+      await refusal(
+        verb('text', 'create', { text: 'A', at: [0, 0], font: 'PlayfairDisplay-Light' })
+      )
+    ).toMatch(/No font named "PlayfairDisplay-Light"/);
+  });
+
+  it('offers no weight for axes it can’t read, or past either end of one, and none twice', async () => {
+    const { verb } = setup({ fonts: ['Odd Axes', 'Narrow Range'] });
+    const styles = async (family: string) =>
+      /Its styles: (.*)\.$/.exec(
+        await refusal(verb('text', 'create', { text: 'A', at: [0, 0], font: `${family} Nothing` }))
+      )?.[1];
+    expect(await styles('Odd Axes')).toBe('Regular, Semi Bold, Italic');
+    expect(await styles('Narrow Range')).toBe('Demi Bold, Light, Regular, Medium, Bold');
+    expect(
+      await refusal(
+        verb('text', 'create', { text: 'A', at: [0, 0], font: 'Odd Axes Ultra Condensed' })
+      )
+    ).toMatch(/has no "ultra condensed" style/);
+  });
+
   it('puts a box at at, down to the canvas bottom without a height', async () => {
     const { verb, sent } = setup();
     await verb('text', 'create', { text: 'Words', at: [10, 20], box: { width: 60 } });

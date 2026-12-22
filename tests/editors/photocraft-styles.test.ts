@@ -291,6 +291,15 @@ describe('PhotoCraft inspect', () => {
     });
   });
 
+  it('lists only the faces PhotoCraft lists where fixed ones stand beside a variable font', async () => {
+    const { run } = setup({ fonts: ['Mixed'] });
+    const f = await run('inspect', 'fonts', { what: 'fonts', filter: 'mixed' });
+    expect(f.structuredContent).toEqual({
+      fonts: [{ family: 'Mixed', styles: ['Bold', 'Regular', 'Thin'] }],
+      count: 1,
+    });
+  });
+
   it('says whether the layer is a smart object', async () => {
     const { run } = setup();
     const no = await run('inspect', 'smart_object', { what: 'smart_object', layer: 'Title' });

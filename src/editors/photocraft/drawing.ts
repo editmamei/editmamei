@@ -45,20 +45,24 @@ const WEIGHTS: ReadonlyArray<[string, number]> = [
 
 /**
  * The styles a family has: the faces PhotoCraft lists, then the named weights its variable faces
- * reach. PhotoCraft lists a variable font as one face and draws every named weight it covers,
- * unless the family also has a fixed face of the same slant: then it draws the nearest fixed one.
- * An unknown style comes out as Regular. It says neither, so only what it really draws is listed.
+ * reach. PhotoCraft lists a variable font as one face for each slant and draws every named weight
+ * it covers. Beside a fixed face of the same slant it draws some of those weights from the fixed
+ * one, so there only the listed faces count, which it draws as they are. It reports neither that
+ * nor an unknown style, which comes out as Regular: a style is offered only when it is what is drawn.
  */
 export function stylesOf(faces: Face[]): string[] {
   const styles = faces.map((f) => f.style);
-  const weightAxis = (f: Face) => f.axes?.find(([tag]) => tag === 'wght');
+  const has = new Set(styles.map(styleKey));
+  const weightAxis = (f: Face) =>
+    Array.isArray(f.axes) ? f.axes.find((axis) => axis?.[0] === 'wght') : undefined;
   for (const f of faces) {
     const range = weightAxis(f);
     const slant = f.italic === true;
     if (!range || faces.some((o) => !weightAxis(o) && (o.italic === true) === slant)) continue;
     for (const [name, weight] of WEIGHTS) {
-      if (weight < range[1] || weight > range[3]) continue;
-      styles.push(!slant ? name : name === 'Regular' ? 'Italic' : `${name} Italic`);
+      if (!(weight >= range[1] && weight <= range[3])) continue;
+      const style = !slant ? name : name === 'Regular' ? 'Italic' : `${name} Italic`;
+      if (!has.has(styleKey(style))) styles.push(style);
     }
   }
   return [...new Set(styles)];
@@ -70,7 +74,7 @@ const styleKey = (s: string) =>
     .replace(/ /g, '')
     .replace('oblique', 'italic')
     .replace('demi', 'semi')
-    .replace('ultra', 'extra')
+    .replace(/ultra(?=light|bold)/, 'extra')
     .replace('heavy', 'black')
     .replace('normal', 'regular')
     .replace('regularitalic', 'italic');
@@ -104,6 +108,14 @@ export async function resolveFont(pc: PhotoCraftBackend, name: string): Promise<
   }
   // A PostScript name: look for the family whose name starts it.
   const ps = name.replace(/[\s_]/g, '');
+  const joined = families.find((f) =>
+    ps.toLowerCase().startsWith(f.replace(/\s/g, '').toLowerCase() + '-')
+  );
+  if (joined) {
+    const style = styleKey(ps.slice(ps.indexOf('-', joined.replace(/\s/g, '').length) + 1));
+    const named = stylesOf(await facesOf(pc, joined)).find((s) => styleKey(s) === style);
+    if (named) return { font: joined, fontStyle: named };
+  }
   for (const f of families.filter((x) =>
     ps.toLowerCase().startsWith(x.replace(/\s/g, '').toLowerCase().slice(0, 4))
   )) {

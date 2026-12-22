@@ -733,6 +733,35 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
             ],
           };
         }
+        if (params.family === 'Mixed') {
+          // A variable font listed by its lightest weight, beside two fixed ones.
+          return {
+            faces: [
+              { style: 'Bold', italic: false, postscriptName: 'Mixed-Bold', axes: [] },
+              { style: 'Regular', italic: false, postscriptName: 'Mixed-Regular', axes: [] },
+              {
+                style: 'Thin',
+                italic: false,
+                postscriptName: 'Mixed-Thin',
+                axes: [['wght', 100, 100, 900]],
+              },
+            ],
+          };
+        }
+        if (params.family === 'Odd Axes') {
+          return {
+            faces: [
+              { style: 'Regular', italic: false, axes: [['wght']] },
+              { style: 'Semi Bold', italic: false, axes: [['wdth', 75, 100, 125]] },
+              { style: 'Italic', italic: true, axes: 'wght' },
+            ],
+          };
+        }
+        if (params.family === 'Narrow Range') {
+          return {
+            faces: [{ style: 'Demi Bold', italic: false, axes: [['wght', 300, 600, 700]] }],
+          };
+        }
         if (params.family === 'Playfair Display') {
           return { faces: [{ style: 'Regular', italic: false, axes: [['wght', 400, 400, 900]] }] };
         }

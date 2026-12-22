@@ -12,9 +12,10 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
-- **Bold, light and italic text in variable fonts in PhotoCraft.** PhotoCraft lists a variable font as a single style,
-  so a name like "Montserrat Bold" was refused.
-  - `text` takes every named weight such a font reaches, Thin to Black, and `inspect what=fonts` lists them.
+- **Bold, light and italic text in variable fonts in PhotoCraft.** PhotoCraft lists a variable font as one style for
+  each slant, so a name like "Montserrat Bold" was refused.
+  - `text` takes every named weight such a font reaches, Thin to Black, and `inspect what=fonts` lists them. Where
+    fixed fonts of the same family and slant are installed too, only the styles PhotoCraft lists are taken.
 
 ## [2.1.2] — 2026-12-21
 
