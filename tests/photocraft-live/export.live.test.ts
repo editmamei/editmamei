@@ -128,9 +128,14 @@ describe('PhotoCraft export options', () => {
         expect(at(c, 5, 5)[3]).toBe(0);
         near(at(c, 40, 30), [255, 0, 0, 255]);
         near(at(c, 90, 30), [0, 0, 255, 128]);
-        // Nothing is left of the files written on the way.
+        // Nothing is left of the files written on the way. The other live suites can share this
+        // folder and work in it at the same time: what counts is a file that stays.
         const work = join(engine.writeRoot, '.editmamei');
-        expect(existsSync(work) ? readdirSync(work) : []).toEqual([]);
+        const files = () => (existsSync(work) ? readdirSync(work) : []);
+        const seen = files();
+        await expect
+          .poll(() => files().filter((f) => seen.includes(f)), { timeout: 20_000 })
+          .toEqual([]);
       }),
     CALL_TIMEOUT_MS
   );
