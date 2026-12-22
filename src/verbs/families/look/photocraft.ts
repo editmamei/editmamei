@@ -5,7 +5,7 @@
  * Filters. Each read leaves the document, its selection and its history as they were.
  */
 import { photoCraft } from '../../../editors/photocraft/connection.js';
-import { exactComposite } from '../../../editors/photocraft/image.js';
+import { exactComposite, jpegBase64 } from '../../../editors/photocraft/image.js';
 import { findLayer } from '../../../editors/photocraft/layers.js';
 import {
   beforeAndAfter,
@@ -17,7 +17,6 @@ import {
   resizeMask,
 } from '../../../editors/photocraft/look.js';
 import { renderPicture } from '../../../editors/photocraft/render.js';
-import { jpegBase64 } from '../../../editors/photocraft/image.js';
 import { direct, docIndex, result, str, type Args } from '../../adapters/photocraft-lib.js';
 import { ok } from '../../adapters/util.js';
 import { VerbError, type AdapterBindings } from '../../types.js';

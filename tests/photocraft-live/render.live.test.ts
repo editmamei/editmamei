@@ -60,38 +60,117 @@ async function box(x: number, y: number, w: number, h: number, color: string): P
 }
 
 describe('PhotoCraft pictures', () => {
-  it(
-    'a region is the same as that part of the whole, filters and adjustments included',
-    async () => {
-      const index = await newDocument(400, 300, 'white');
-      await run('filter.noise.addNoise', { amount: 60 });
-      await run('layer.smartObjects.convertToSmartObject');
-      await run('filter.blur.gaussianBlur', { radius: 12 });
-      await run('layer.new.layer', { name: 'Mark' });
-      await box(150, 90, 60, 60, '#cc3311');
-      await run('layer.layerStyle.dropShadow', { distance: 12, size: 10 });
-      await run('layer.newAdjustmentLayer.invert');
-      const whole = await exactComposite(pc);
-      const history = (await pc.readHistory()).names;
-      const region = { x: 140, y: 80, width: 90, height: 70 };
-      const part = await renderPicture(pc, index, { region });
-      expect([part.image.width, part.image.height]).toEqual([90, 70]);
-      let worst = 0;
-      for (let y = 0; y < 70; y++) {
-        for (let x = 0; x < 90; x++) {
-          const [a, b] = [at(part.image, x, y), at(whole, x + 140, y + 80)];
-          for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(a[c]! - b[c]!));
-        }
+  /** What a document shows, made by `make`, against the same region of the whole. */
+  async function sameAsWhole(make: () => Promise<unknown>): Promise<void> {
+    const index = await newDocument(400, 300, 'white');
+    await make();
+    const whole = await exactComposite(pc);
+    const history = (await pc.readHistory()).names;
+    const region = { x: 100, y: 100, width: 120, height: 90 };
+    const part = (await renderPicture(pc, index, { region, exact: true })).image;
+    expect([part.width, part.height]).toEqual([120, 90]);
+    let worst = 0;
+    for (let y = 0; y < 90; y++) {
+      for (let x = 0; x < 120; x++) {
+        const [a, b] = [at(part, x, y), at(whole, x + 100, y + 100)];
+        for (let c = 0; c < 4; c++) worst = Math.max(worst, Math.abs(a[c]! - b[c]!));
       }
-      expect(worst).toBeLessThanOrEqual(1);
-      expect((await pc.readHistory()).names).toEqual(history);
-      expect((await pc.session()).active).toBe(index);
+    }
+    expect(worst).toBeLessThanOrEqual(1);
+    expect((await pc.readHistory()).names).toEqual(history);
+    expect((await pc.session()).active).toBe(index);
+  }
+
+  /** A layer the region's edge cuts through. */
+  const mark = async () => {
+    await run('layer.new.layer', { name: 'Mark' });
+    await box(60, 60, 100, 80, '#cc3311');
+  };
+  const cases: Array<[string, () => Promise<unknown>]> = [
+    [
+      'a blur that looks past it, under an adjustment',
+      async () => {
+        await run('filter.noise.addNoise', { amount: 60 });
+        await run('layer.smartObjects.convertToSmartObject');
+        await run('filter.blur.gaussianBlur', { radius: 12 });
+        await run('layer.newAdjustmentLayer.invert');
+      },
+    ],
+    [
+      'a shadow on a layer its edge cuts',
+      async () => {
+        await mark();
+        await run('layer.layerStyle.dropShadow', { distance: 12, size: 10 });
+      },
+    ],
+    [
+      'a shadow that falls into it from a layer outside',
+      async () => {
+        await run('layer.new.layer', { name: 'Out' });
+        await box(40, 120, 55, 40, '#cc3311');
+        await run('layer.layerStyle.dropShadow', { distance: 14, size: 6, angle: 180 });
+      },
+    ],
+    [
+      'a stroke',
+      async () => {
+        await mark();
+        await run('layer.layerStyle.stroke', { size: 6, color: '#0000ff' });
+      },
+    ],
+    ['a gradient over the canvas', () => run('layer.newFillLayer.gradient', {})],
+    [
+      'text its edge cuts',
+      () => run('type.create', { text: 'Hello there', x: 60, y: 150, size: 50 }),
+    ],
+  ];
+  for (const [what, make] of cases) {
+    it(
+      `a region is the same as that part of the whole: ${what}`,
+      () => sameAsWhole(make),
+      CALL_TIMEOUT_MS
+    );
+  }
+
+  it(
+    'a layer in a clipped, faint, hidden group shows alone',
+    async () => {
+      const index = await newDocument(200, 150, 'white');
+      await run('layer.new.layer', { name: 'Base' });
+      await box(0, 0, 40, 40, '#00aa00');
+      await run('layer.new.layer', { name: 'Red' });
+      await box(60, 50, 80, 60, '#ff0000');
+      await run('layer.groupLayers', { name: 'Set' });
+      const all = (await layerState(pc)).all;
+      const [set, red] = ['Set', 'Red'].map((n) => all.find((l) => l.name === n)!);
+      await run('layer.setProps', { layer: set!.id, clipped: true, opacity: 0.4, visible: false });
+      for (const layer of [red!.id, set!.id]) {
+        const p = await renderPicture(pc, index, { layer });
+        expect(p.area).toEqual({ x: 60, y: 50, width: 80, height: 60 });
+        expect(at(p.image, 40, 30)).toEqual([255, 0, 0, 255]);
+      }
     },
     CALL_TIMEOUT_MS
   );
 
   it(
-    'one layer shows alone, though hidden, faint, clipped and in a group',
+    'a fill layer shows alone, as it is on the whole canvas',
+    async () => {
+      const index = await newDocument(400, 300, 'white');
+      await run('layer.newFillLayer.gradient', {});
+      const whole = await exactComposite(pc);
+      const fill = (await layerState(pc)).all.find((l) => l.kind === 'Fill')!;
+      const region = { x: 100, y: 100, width: 50, height: 50 };
+      const p = await renderPicture(pc, index, { layer: fill.id, region });
+      for (let c = 0; c < 3; c++) {
+        expect(Math.abs(at(p.image, 20, 20)[c]! - at(whole, 120, 120)[c]!)).toBeLessThanOrEqual(2);
+      }
+    },
+    CALL_TIMEOUT_MS
+  );
+
+  it(
+    'one layer shows alone, though hidden, faint and clipped',
     async () => {
       const index = await newDocument(200, 150, 'white');
       await run('layer.new.layer', { name: 'Base' });

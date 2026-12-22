@@ -553,6 +553,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         if (typeof params.visible === 'boolean') l.visible = params.visible;
         if (typeof params.opacity === 'number') l.opacity = params.opacity;
         if (typeof params.blend === 'string') l.blend = params.blend;
+        if (typeof params.clipped === 'boolean') l.clipped = params.clipped;
         return null;
       }
       case 'layer.groupLayers': {
@@ -926,18 +927,17 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
           writeComposite(String(args.path), state.layers.at(-1)?.visible === false, state.view);
           return { data: { path: args.path, warnings: [] }, images: [] };
         case 'render_preview': {
-          // Headless only; the fake's picture is small, so it is only ever shrunk by leaving out.
+          // Headless only. A picture it need not shrink keeps its transparency.
           const file = join(mkdtempSync(join(tmpdir(), 'pc-fake-')), 'picture.png');
           writeComposite(file, state.layers.at(-1)?.visible === false, state.view);
           const full = decodePng(readFileSync(file));
           rmSync(dirname(file), { recursive: true });
           const small = downscale(full, Number(args.max_side ?? 1024));
-          const png = small === full ? full : small;
           return {
             data: null,
             images: [
               {
-                data: encodePng(png.data, png.width, png.height).toString('base64'),
+                data: encodePng(small.data, small.width, small.height).toString('base64'),
                 mimeType: 'image/png',
               },
             ],

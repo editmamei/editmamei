@@ -1,8 +1,8 @@
 /**
  * Pictures of a PhotoCraft document to look at, made small inside PhotoCraft: the whole image, a
- * region, one layer on its own, or the image without its live edits. A large photo is never decoded
- * at full size here. To measure pixels use `exactComposite`: a picture's colors can differ from the
- * document's by a few levels.
+ * region, one layer on its own, or the image without its live edits. Headless, a large photo is not
+ * decoded at full size for a picture. To measure pixels use `exactComposite`: a picture's colors can
+ * differ from the document's by a few levels.
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import type { DecodedImage } from '../../detection/runtime.js';
@@ -34,7 +34,14 @@ export async function pictureOf(pc: PhotoCraftBackend, maxSide: number): Promise
   if (!(await pc.isHeadless())) return downscale(onWhite(await exactComposite(pc)), max);
   const shot = (await pc.call('render_preview', { max_side: max })).images[0];
   if (!shot) throw new PhotoCraftError('PhotoCraft returned no picture.', 'command_failed');
-  return onWhite(decodePng(Buffer.from(shot.data, 'base64')));
+  try {
+    return onWhite(decodePng(Buffer.from(shot.data, 'base64')));
+  } catch (e) {
+    throw new PhotoCraftError(
+      `PhotoCraft returned a picture that can't be read: ${e instanceof Error ? e.message : String(e)}`,
+      'command_failed'
+    );
+  }
 }
 
 export interface PictureRequest {
@@ -43,8 +50,9 @@ export interface PictureRequest {
   /** Only this rectangle, in document pixels; the part outside the canvas is left out. */
   region?: Rect;
   /**
-   * Only this layer (its id), as if it were shown, opaque and in Normal mode, with its own mask,
-   * styles and filters; the area is the part of it on the canvas.
+   * Only this layer or group (its id), as if it were shown, opaque and in Normal mode, with its own
+   * mask, styles, filters and fill opacity, and the masks of the groups it is in. The area is where
+   * its own pixels are on the canvas: a shadow past them is cut off.
    */
   layer?: number;
   /** false: without adjustment layers and Smart Filters. */
@@ -60,16 +68,56 @@ export interface Picture {
   document: { width: number; height: number };
 }
 
-/** A picture of document `index`, made active; the document and its History stay as they are. */
-export async function renderPicture(
+type Box = [number, number, number, number];
+
+/** Where the layer's own pixels are, [left, top, right, bottom]; a group's are its layers'. */
+function extentOf(l: FoundLayer, all: FoundLayer[], canvas: Box): Box | undefined {
+  if (l.group) {
+    const inside = all
+      .filter((x) => x.parent === l.id && x.visible)
+      .map((x) => extentOf(x, all, canvas))
+      .filter((b) => b !== undefined);
+    if (!inside.length) return undefined;
+    return [
+      Math.min(...inside.map((b) => b[0])),
+      Math.min(...inside.map((b) => b[1])),
+      Math.max(...inside.map((b) => b[2])),
+      Math.max(...inside.map((b) => b[3])),
+    ];
+  }
+  if (l.adjustment) return undefined;
+  const b = l.bounds;
+  if (!b) return l.kind === 'Fill' ? canvas : undefined;
+  if (!(b[2]! > 0 && b[3]! > 0)) return undefined;
+  return [Math.floor(b[0]!), Math.floor(b[1]!), Math.ceil(b[0]! + b[2]!), Math.ceil(b[1]! + b[3]!)];
+}
+
+/**
+ * A picture of document `index`, made active; the document and its History stay as they are. One
+ * call at a time, like a verb's: the steps act on the active document, so another call between them
+ * could make them land on the document itself.
+ */
+export function renderPicture(
   pc: PhotoCraftBackend,
   index: number,
   r: PictureRequest = {}
 ): Promise<Picture> {
-  await pc.target(index);
+  return pc.verbCall(() => render(pc, index, r));
+}
+
+async function render(pc: PhotoCraftBackend, index: number, r: PictureRequest): Promise<Picture> {
+  const partial = r.region !== undefined || r.layer !== undefined || r.liveEdits === false;
+  // A duplicate is made and changed for these: never behind a dialog in the person's window.
+  await (partial ? pc.editing(index) : pc.target(index));
   const d = await readActive(pc);
   const document = { width: Number(d.width), height: Number(d.height) };
   const [w, h] = [document.width, document.height];
+  if (!(w > 0 && h > 0)) {
+    throw new PhotoCraftError(
+      'PhotoCraft did not say how large the document is.',
+      'command_failed'
+    );
+  }
   const finish = () => (r.exact ? exactComposite(pc) : pictureOf(pc, r.maxSide ?? MAX_PICTURE_PX));
 
   const all = flatten(d.layers as RawLayer[] | undefined);
@@ -78,15 +126,13 @@ export async function renderPicture(
   if (r.layer !== undefined) {
     const l = all[at];
     if (!l) throw new PhotoCraftError('That layer is not in the document.', 'bad_input');
-    const b = l.bounds;
-    if (l.adjustment || !b || b[2]! <= 0 || b[3]! <= 0) {
-      throw new PhotoCraftError(`"${l.name}" has no pixels to show.`, 'bad_input');
-    }
+    const own = extentOf(l, all, [0, 0, w, h]);
+    if (!own) throw new PhotoCraftError(`"${l.name}" has no pixels to show.`, 'bad_input');
     box = [
-      Math.max(box[0], b[0]!),
-      Math.max(box[1], b[1]!),
-      Math.min(box[2], b[0]! + b[2]!),
-      Math.min(box[3], b[1]! + b[3]!),
+      Math.max(box[0], own[0]),
+      Math.max(box[1], own[1]),
+      Math.min(box[2], own[2]),
+      Math.min(box[3], own[3]),
     ];
     if (box[2] <= box[0] || box[3] <= box[1]) {
       throw new PhotoCraftError(`"${l.name}" has no pixels there on the canvas.`, 'bad_input');
@@ -101,19 +147,34 @@ export async function renderPicture(
   const picture = await inThrowaway(
     pc,
     index,
-    // Not merged: cropping the layers is far quicker than merging a large photo, and shows the same.
+    // Not merged: framing the layers is far quicker than merging a large photo, and shows the same.
     () => pc.command('image.duplicate', { name: 'Editmamei picture', mergedOnly: false }),
     async () => {
       if (r.layer !== undefined) await showOnly(pc, at, all[at]!.name);
       if (r.liveEdits === false) await switchOffLiveEdits(pc);
       if (!whole) {
-        const crop = image.crop(area);
-        await pc.command(crop.id, crop.params);
+        await setFills(pc);
+        const frame = image.frame(area);
+        await pc.command(frame.id, frame.params);
       }
       return finish();
     }
   );
   return { image: picture, area, document };
+}
+
+/**
+ * On a duplicate: turn a gradient or pattern fill layer that shows into pixels, with whatever else
+ * shows. It spans the canvas, so it would be drawn anew for a smaller one.
+ */
+async function setFills(pc: PhotoCraftBackend): Promise<void> {
+  const all = flatten((await readActive(pc)).layers as RawLayer[] | undefined);
+  const shows = (l: FoundLayer | undefined): boolean =>
+    !l || (l.visible && shows(all.find((x) => x.id === l.parent)));
+  const shown = all.filter((l) => !l.group && shows(l));
+  if (!shown.some((l) => l.kind === 'Fill')) return;
+  if (shown.length > 1) await pc.command('layer.mergeVisible', {});
+  else await pc.command('layer.rasterize.layer', { layer: shown[0]!.id });
 }
 
 /** On a duplicate: show the layer at `at` in walk order alone, plainly. */
@@ -134,14 +195,20 @@ async function showOnly(pc: PhotoCraftBackend, at: number, name: string): Promis
   const hide = copy.filter((l) => l.visible && !above.has(l.id) && !inside(l)).map((l) => l.id);
   if (hide.length) await pc.command('layer.setProps', { layers: hide, visible: false });
   for (const id of above) {
-    await pc.command('layer.setProps', { layer: id, visible: true, opacity: 1, blend: 'Normal' });
+    await pc.command('layer.setProps', {
+      layer: id,
+      visible: true,
+      opacity: 1,
+      blend: 'Normal',
+      // A clipped group or layer shows only where the hidden layer below it does.
+      clipped: false,
+    });
   }
   await pc.command('layer.setProps', {
     layer: target.id,
     visible: true,
     opacity: 1,
     blend: 'Normal',
-    // A clipped layer shows only where the hidden layer below it does.
     clipped: false,
   });
 }
