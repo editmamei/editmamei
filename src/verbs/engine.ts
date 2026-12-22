@@ -404,7 +404,10 @@ export class VerbEngine {
     return envelope(result, route.editor, produced, route.why, this.router.editors);
   }
 
-  /** The arguments with names spelled as the document spells them; as given when it can't be read. */
+  /**
+   * The arguments with names spelled as the document spells them; as given when it can't be read.
+   * GIMP says only once that a restart lost the open images, so that failure is passed on.
+   */
   private async asDocumentSpells(
     verb: VerbSpec,
     op: string,
@@ -417,7 +420,8 @@ export class VerbEngine {
       return await respell(verb.name, op, args, () =>
         adapter.documentNames!(doc, this.context(doc, adapter.editor))
       );
-    } catch {
+    } catch (e) {
+      if (e instanceof VerbError && e.message.includes('gimp_session_restarted')) throw e;
       return args;
     }
   }

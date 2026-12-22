@@ -10,17 +10,19 @@ import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import { gimpAdapter } from '@editmamei/verbs/adapters/gimp.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import { photoshopAdapter } from '@editmamei/verbs/adapters/photoshop.ts';
-import { ACCENTED_NAMES } from '@editmamei/verbs/adapters/photoshop-lib.ts';
+import { accentedNamesScript } from '@editmamei/verbs/adapters/photoshop-lib.ts';
 import { VerbEngine } from '@editmamei/verbs/engine.ts';
-import { namesExisting, respell } from '@editmamei/verbs/respell.ts';
+import { kindNamed, respell } from '@editmamei/verbs/respell.ts';
+import { VerbError, type DocumentNames } from '@editmamei/verbs/types.ts';
 import { LANGUAGES, USER_TEXT, freeTextFields } from '../fixtures/languages.ts';
 import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 
 const NFC = 'Verão 한글'.normalize('NFC');
 const NFD = NFC.normalize('NFD');
 
-const spelled = (names: string[], args: Record<string, unknown>, verb = 'layer', op = 'set') =>
-  respell(verb, op, args, async () => names);
+const none: DocumentNames = { layers: [], selections: [], paths: [] };
+const spelled = (layers: string[], args: Record<string, unknown>, verb = 'layer', op = 'set') =>
+  respell(verb, op, args, async () => ({ ...none, layers }));
 
 describe('respell', () => {
   it('uses the spelling the document has, either way round', async () => {
@@ -40,7 +42,7 @@ describe('respell', () => {
   });
 
   it('reads the document only for a name with two spellings', async () => {
-    const read = async (): Promise<string[]> => {
+    const read = async (): Promise<DocumentNames> => {
       throw new Error('read the document');
     };
     for (const layer of ['Curves 1', '夏祭', 'Straße']) {
@@ -63,9 +65,31 @@ describe('respell', () => {
 
   it('leaves a new name as typed', async () => {
     expect(await spelled([NFD], { layer: NFC, name: NFC })).toEqual({ layer: NFD, name: NFC });
-    const name = { name: NFC };
-    expect(await spelled([NFD], name, 'saved_selection', 'save')).toEqual(name);
-    expect(await spelled([NFD], name, 'saved_selection', 'load')).toEqual({ name: NFD });
+  });
+
+  it('compares a name with names of its own kind only', async () => {
+    const read = async () => ({ layers: [NFD], selections: [NFC], paths: [NFC] });
+    expect(await respell('layer', 'set', { layer: NFC }, read)).toEqual({ layer: NFD });
+    const flipped = async () => ({ layers: [NFC], selections: [NFD], paths: [NFC] });
+    expect(await respell('layer', 'set', { layer: NFC }, flipped)).toEqual({ layer: NFC });
+    const load = await respell('saved_selection', 'load', { name: NFC }, flipped);
+    expect(load).toEqual({ name: NFD });
+    const paths = async () => ({ layers: [NFC], selections: [NFC], paths: [NFD] });
+    expect(await respell('path', 'to_selection', { path: NFC }, paths)).toEqual({ path: NFD });
+  });
+
+  it('respells the name of a saved selection an op uses or replaces', async () => {
+    const read = async () => ({ ...none, selections: [NFD] });
+    for (const op of ['save', 'import', 'load', 'duplicate', 'delete']) {
+      const got = await respell('saved_selection', op, { name: NFC, new_name: NFC }, read);
+      expect(got, op).toEqual({ name: NFD, new_name: NFC });
+    }
+    expect(await respell('selection_preview', 'default', { name: NFC }, read)).toEqual({
+      name: NFD,
+    });
+    expect(await respell('modify_selection', 'feather', { save_as: NFC }, read)).toEqual({
+      save_as: NFD,
+    });
   });
 
   it('knows for every field that takes words whether it names something in the document', () => {
@@ -83,14 +107,14 @@ describe('respell', () => {
       'name',
       'new_name',
       'preset',
-      'save_as',
       'sky',
       'sky_name',
       'text',
     ];
     const fields = new Set(CORE_VERBS.flatMap(freeTextFields).filter((f) => USER_TEXT.has(f)));
     const unsorted = [...fields].filter(
-      (f) => namesExisting('any', 'any', f.replace('[]', '')) === NOT_IN_DOCUMENT.includes(f)
+      (f) =>
+        (kindNamed('any', 'any', f.replace('[]', '')) !== undefined) === NOT_IN_DOCUMENT.includes(f)
     );
     expect(unsorted).toEqual([]);
   });
@@ -112,7 +136,8 @@ describe('a layer whose accents are stored the other way', () => {
           structuredContent: (replies(tool, args) ?? {}) as Record<string, unknown>,
         };
       },
-      executeScript: async (body) => (body === ACCENTED_NAMES ? { names: [NFD] } : {}),
+      executeScript: async (body) =>
+        body === accentedNamesScript(1) ? { ...none, layers: [NFD] } : {},
     });
     return { verbs, sent };
   }
@@ -125,7 +150,7 @@ describe('a layer whose accents are stored the other way', () => {
 
   it('is found in GIMP, inside a group', async () => {
     const { verbs, sent } = engine((tool, args) =>
-      tool === 'gimp_inspect' && args.what === 'layers'
+      tool === 'gimp_inspect' && args.what === 'document'
         ? { layers: [{ name: 'Set', is_group: true, children: [{ name: NFD }] }] }
         : undefined
     );
@@ -142,9 +167,23 @@ describe('a layer whose accents are stored the other way', () => {
     expect(sent.at(-1)).toMatchObject({ tool: 'gimp_layer', args: { layer: NFC } });
   });
 
+  it('passes on that GIMP restarted, which it says only once', async () => {
+    const { verbs, sent } = engine((tool) => {
+      if (tool === 'gimp_inspect') {
+        throw new VerbError('gimp_session_restarted: reopen the file', 'edit_failed');
+      }
+      return undefined;
+    });
+    const r = await verbs.call(setLayer, { ...call, document: 'gimp:1' });
+    expect(r.isError).toBe(true);
+    expect(JSON.stringify(r.content)).toContain('gimp_session_restarted');
+    expect(sent.map((s) => s.tool)).toEqual(['gimp_inspect']);
+  });
+
   describe('in PhotoCraft', () => {
+    let pc: ReturnType<typeof fakePhotoCraft>;
     beforeAll(() => {
-      const pc = fakePhotoCraft({
+      pc = fakePhotoCraft({
         mode: 'headless',
         layers: [{ name: 'Set', children: [{ name: NFD }] }],
         savedSelections: [NFD],
@@ -164,6 +203,68 @@ describe('a layer whose accents are stored the other way', () => {
       const r = await verbs.call(verb, { ...args, document: 'pc:0' });
       expect(r.isError, JSON.stringify(r.content)).toBeFalsy();
     });
+  });
+});
+
+describe('the names Photoshop reports', () => {
+  const COMPONENT = 'component';
+  /** A document as the script sees it: layers by index, the Background at 0 when there is one. */
+  function names(doc: { background?: string; layers: string[] }, activeId = 7): DocumentNames {
+    const app = {
+      activeDocument: {
+        id: activeId,
+        channels: [
+          { name: 'Vermelhó', kind: COMPONENT },
+          { name: NFD, kind: 'masked' },
+          { name: 'Alpha 1', kind: 'masked' },
+        ],
+        pathItems: [{ name: 'Traço' }, { name: 'Path 1' }],
+      },
+    };
+    class ActionReference {
+      index?: number;
+      putProperty() {}
+      putEnumerated() {}
+      putIndex(_class: string, i: number) {
+        this.index = i;
+      }
+    }
+    const executeActionGet = ({ index }: ActionReference) => ({
+      getInteger: () => doc.layers.length,
+      getBoolean: () => doc.background !== undefined,
+      getString: () => {
+        const name = index === 0 ? doc.background : doc.layers[index! - 1];
+        if (name === undefined) throw new Error(`no layer ${index}`);
+        if (name === 'unreadable') throw new Error('unreadable');
+        return name;
+      },
+    });
+    const same = (s: string) => s;
+    return new Function(
+      'app',
+      'ActionReference',
+      'executeActionGet',
+      'ChannelType',
+      'charIDToTypeID',
+      'stringIDToTypeID',
+      accentedNamesScript(7)
+    )(app, ActionReference, executeActionGet, { COMPONENT }, same, same) as DocumentNames;
+  }
+
+  it('are those with letters outside ASCII, by kind, without the color channels', () => {
+    expect(names({ background: 'Plano de fundó', layers: ['Logo', NFD, '夏祭'] })).toEqual({
+      layers: ['Plano de fundó', NFD, '夏祭'],
+      selections: [NFD],
+      paths: ['Traço'],
+    });
+  });
+
+  it('skip a Background the document lacks, and a layer that cannot be read', () => {
+    expect(names({ layers: ['unreadable', NFC] }).layers).toEqual([NFC]);
+  });
+
+  it('are none when another document is active', () => {
+    expect(names({ layers: [NFC] }, 8)).toEqual(none);
   });
 });
 

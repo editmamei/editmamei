@@ -244,6 +244,14 @@ export function isDirect(b: Binding): boolean {
   return b.tool === undefined;
 }
 
+/** Names in a document. A layer, a saved selection and a path may share one. */
+export interface DocumentNames {
+  /** Layers and groups. */
+  layers: string[];
+  selections: string[];
+  paths: string[];
+}
+
 export interface EditorAdapter {
   editor: EditorId;
   /**
@@ -272,10 +280,10 @@ export interface EditorAdapter {
   /** Make `doc` the one the editor's own tools act on, when they act on the active document. */
   focus?(doc: DocRef, ctx: BindContext): Promise<void>;
   /**
-   * The names in a document that a call can point at (layers, groups, saved selections, paths),
-   * or at least those with letters outside ASCII. Read after `focus` (see respell.ts).
+   * The names in a document that a call can point at, or at least those with letters outside
+   * ASCII. Read after `focus` (see respell.ts), and never changes the document.
    */
-  documentNames?(doc: DocRef, ctx: BindContext): Promise<string[]>;
+  documentNames?(doc: DocRef, ctx: BindContext): Promise<DocumentNames>;
   /** Counts the editor's history in verb calls, so `history op=undo` undoes whole calls. */
   history?: HistoryTracker;
   /**

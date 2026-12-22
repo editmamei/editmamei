@@ -22,11 +22,13 @@ export const gimpAdapter: EditorAdapter = {
     return docs.map((d) => ({ id: String(d.image), name: `image ${d.image}`, active: false }));
   },
   async documentNames(doc, ctx) {
-    const image = Number(doc.id);
-    const layers = sc(await must(ctx, 'gimp_inspect', { what: 'layers', image })).layers;
-    const channels = sc(await must(ctx, 'gimp_inspect', { what: 'channels', image })).channels;
-    return [...flattenGimpLayers(layers), ...((channels as { name?: unknown }[]) ?? [])].map((x) =>
-      String(x.name)
-    );
+    // `document` lists the channels without measuring them, which `channels` does.
+    const r = sc(await must(ctx, 'gimp_inspect', { what: 'document', image: Number(doc.id) }));
+    const channels = (r.channels as { name: string }[] | undefined) ?? [];
+    return {
+      layers: flattenGimpLayers(r.layers).map((l) => String(l.name)),
+      selections: channels.map((c) => c.name),
+      paths: [],
+    };
   },
 };

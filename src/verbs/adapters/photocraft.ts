@@ -6,6 +6,7 @@
  */
 import { familyBindings } from '../families/index.js';
 import {
+  asOneCall,
   asVerbError,
   inPhotoCraftScope,
   photoCraft,
@@ -40,15 +41,18 @@ export const photocraftAdapter: EditorAdapter = {
     }
   },
   bindings: { ...familyBindings(E) },
-  async documentNames(doc) {
-    const pc = photoCraft();
-    const paths = await listPaths(pc, Number(doc.id));
-    const d = await readActive(pc);
-    return [
-      ...flatten(d.layers as RawLayer[] | undefined).map((l) => l.name),
-      ...(d.channels?.alpha ?? []).map((c) => c.name),
-      ...paths.names,
-    ];
+  documentNames(doc) {
+    // One call, so another call can't make its own document active between the reads.
+    return asOneCall(async () => {
+      const pc = photoCraft();
+      const paths = await listPaths(pc, Number(doc.id));
+      const d = await readActive(pc);
+      return {
+        layers: flatten(d.layers as RawLayer[] | undefined).map((l) => l.name),
+        selections: (d.channels?.alpha ?? []).map((c) => c.name),
+        paths: paths.names,
+      };
+    });
   },
   async listDocuments() {
     try {
