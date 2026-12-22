@@ -32,13 +32,13 @@ export function jsLit(value: unknown): string {
   // Every character outside printable ASCII is re-escaped as \uXXXX. On macOS
   // the emitted .jsx has no BOM and no `#encoding` directive, so ExtendScript
   // decodes it by the platform codepage: a raw 'ü' would arrive mojibake and
-  // every comparison against it miss. Both runners also protect the finished
-  // script (encodeScriptFile in windows-runner.ts, asciiScript below on macOS);
-  // escaping here keeps the literal right however it is sent. The escape is
-  // pure ASCII, survives any codepage, and the JS parser turns it back into
-  // the exact character. Astral characters need no special case here — JS
-  // strings are UTF-16, so each surrogate half escapes separately and the
-  // parser rejoins them; the Go twin, which iterates runes, does need one.
+  // every comparison against it miss. Both runners also escape the finished
+  // script (asciiScript below); escaping here keeps the literal right however
+  // it is sent. The escape is pure ASCII, survives any codepage, and the JS
+  // parser turns it back into the exact character. Astral characters need no
+  // special case here — JS strings are UTF-16, so each surrogate half escapes
+  // separately and the parser rejoins them; the Go twin, which iterates runes,
+  // does need one.
   // JSON.stringify has already escaped the control range, so this only ever
   // rewrites characters it left raw — it cannot double-process an escape.
   //
@@ -65,10 +65,11 @@ const ESCAPE_OR_ABOVE_ASCII = /\\[\s\S]|[\u0080-\uffff]/g;
 
 /**
  * A finished script with every non-ASCII character as a `\uXXXX` escape, so it
- * reads the same in any encoding. String literals keep their value, regular
+ * reads the same in any encoding and keeps the invisible format characters that
+ * ExtendScript drops from source. String literals keep their value, regular
  * expressions match the same text, and comments only change how they look.
- * Outside those, a non-ASCII character is not valid script once escaped (a
- * no-break space between two tokens, say).
+ * Between tokens, ExtendScript reads an escaped no-break or zero-width space
+ * as it reads the raw one.
  *
  * Escape sequences are matched whole because a backslash can sit directly
  * before a non-ASCII character: `\é` means `é`, and escaping only the letter

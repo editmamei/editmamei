@@ -2,8 +2,8 @@
  * Photoshop's scripts in every language, from the verb to the file the editor reads: the real tool
  * handlers, the real Go core and the real macOS runner, with that file read back the way macOS
  * Photoshop reads it (MacRoman, whatever the bytes are). Each script must match the one for plain
- * ASCII, apart from the value. Windows Photoshop reads UTF-8 behind a byte order mark, which one
- * case checks. tests/verbs/languages.test.ts sweeps the bindings alone, one language at a time.
+ * ASCII, apart from the value. Windows Photoshop is sent the same escapes behind a byte order
+ * mark, which one case checks. tests/verbs/languages.test.ts sweeps the bindings alone, one language at a time.
  */
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -149,6 +149,6 @@ describe.skipIf(!goCoreBinaryAvailable)('Photoshop scripts, in every language', 
 
   it('reads back on Windows as written', () => {
     const script = `var s = ${JSON.stringify(ALL_LANGUAGES)};`;
-    expect(asWindowsReads(encodeScriptFile(script))).toBe(script);
+    expect(unescaped(asWindowsReads(encodeScriptFile(script)))).toBe(script);
   });
 });

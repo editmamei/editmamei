@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 /**
@@ -50,10 +51,26 @@ beforeEach(() => {
 });
 
 describe('encodeScriptFile', () => {
-  it('writes UTF-8 behind a byte-order mark, keeping every character', () => {
+  it('writes ASCII behind a byte-order mark', () => {
     const bytes = encodeScriptFile(NON_ASCII);
     expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
-    expect(bytes.subarray(3).toString('utf8')).toBe(NON_ASCII);
+    expect(bytes.subarray(3).every((b) => b < 0x80)).toBe(true);
+  });
+
+  // ExtendScript drops these from a script's source without an error.
+  it.each([
+    ['a joined family emoji', '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'],
+    ['a Persian word with a non-joiner', '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645'],
+    ['direction marks', 'a\u200E\u200F\u202B\u202Cb'],
+    ['a word joiner, a zero-width no-break space and a soft hyphen', 'a\u2060\uFEFF\u00ADb'],
+    ['accents, Hangul and an astral character', '\u00FC \uD55C\uAE00 \u{1F600}'],
+  ])('keeps the value of %s, as an escape', (_name, value) => {
+    const source = encodeScriptFile(`(${JSON.stringify(value)})`)
+      .subarray(3)
+      .toString('latin1');
+    // eslint-disable-next-line no-control-regex
+    expect(source).toMatch(/^[\x00-\x7f]*$/);
+    expect(runInNewContext(source)).toBe(value);
   });
 });
 

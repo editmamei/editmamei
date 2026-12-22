@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
+import { asciiScript } from '../utils/jsx.js';
 import { Logger } from '../utils/logger.js';
 import { TempDir } from '../utils/temp.js';
 import { DEFAULT_SCRIPT_TIMEOUT_MS } from '../utils/operation-timeouts.js';
@@ -32,15 +33,16 @@ const PROG_ID_PATTERN = /^Photoshop\.Application(\.\d+)?$/;
 const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 
 /**
- * The bytes of a script file for `$.evalFile`: UTF-8 with a byte-order mark.
+ * The bytes of a script file for `$.evalFile`: ASCII, behind a UTF-8 byte-order mark.
  *
- * Without the mark, ExtendScript recognizes UTF-8 only from a file's opening
- * bytes and otherwise decodes it in the system code page. Wrapped scripts carry
- * non-ASCII text past that window, which a code page such as 949 rejects with
- * "Cannot convert" and 1252 decodes garbled.
+ * Every other character is escaped, because ExtendScript drops invisible format
+ * characters from a script's source, inside string literals too: the joiners that
+ * hold a family emoji together or a Persian word apart would be lost without an
+ * error. ASCII also reads the same in every system code page, and the mark says
+ * which encoding it is.
  */
 export function encodeScriptFile(script: string): Buffer {
-  return Buffer.concat([UTF8_BOM, Buffer.from(script, 'utf8')]);
+  return Buffer.concat([UTF8_BOM, Buffer.from(asciiScript(script), 'utf8')]);
 }
 
 /**
