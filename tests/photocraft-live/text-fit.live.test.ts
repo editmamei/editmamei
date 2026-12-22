@@ -1,0 +1,162 @@
+/**
+ * text fit on headless PhotoCraft, checked by the pixels: black words in a box on white stay inside
+ * it, a size larger does not fit, and one undo takes back the text and its fitting.
+ */
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { encodePng, type RgbaImage } from '@editmamei/verbs/reference/image.ts';
+import {
+  CALL_TIMEOUT_MS,
+  liveSettings,
+  openInPhotoCraft,
+  readImage,
+  requireMode,
+  startEngine,
+  START_TIMEOUT_MS,
+  type LiveEngine,
+} from './support.ts';
+
+const [W, H] = [800, 600];
+const BOX = { x: 100, y: 80, width: 500, height: 220 };
+const WORDS = 'When you finally fix the bug but find three more hiding behind it';
+let engine: LiveEngine;
+let blank: string;
+
+beforeAll(async () => {
+  engine = await startEngine('text-fit', liveSettings());
+  await requireMode(engine);
+  blank = join(engine.home, 'blank.png');
+  const data = new Uint8ClampedArray(W * H * 4).fill(255);
+  writeFileSync(blank, encodePng({ width: W, height: H, data }, { alpha: false }));
+  const warm = await openInPhotoCraft(engine, blank);
+  await engine.ok('close_photo', { document: warm });
+}, START_TIMEOUT_MS);
+
+afterAll(async () => {
+  await engine?.close();
+});
+
+async function withBlank(run: (document: string) => Promise<void>): Promise<void> {
+  const document = await openInPhotoCraft(engine, blank);
+  try {
+    await run(document);
+  } finally {
+    await engine.call('close_photo', { document });
+  }
+}
+
+const add = async (document: string, args: Record<string, unknown>) =>
+  (
+    await engine.ok('text', {
+      document,
+      op: 'create',
+      text: WORDS,
+      at: [BOX.x, BOX.y],
+      box: { width: BOX.width, height: BOX.height },
+      ...args,
+    })
+  ).structuredContent as Record<string, unknown>;
+
+async function picture(document: string, name: string): Promise<RgbaImage> {
+  const path = join(engine.writeRoot, `${name}.png`);
+  await engine.ok('export_photo', { document, file_path: path, overwrite: true });
+  return readImage(path);
+}
+
+/** The box around every pixel darker than mid gray. */
+function ink(img: RgbaImage): { left: number; top: number; right: number; bottom: number } {
+  const b = { left: img.width, top: img.height, right: -1, bottom: -1 };
+  for (let y = 0; y < img.height; y++) {
+    for (let x = 0; x < img.width; x++) {
+      if (img.data[(y * img.width + x) * 4]! > 127) continue;
+      b.left = Math.min(b.left, x);
+      b.right = Math.max(b.right, x);
+      b.top = Math.min(b.top, y);
+      b.bottom = Math.max(b.bottom, y);
+    }
+  }
+  return b;
+}
+
+describe('PhotoCraft text fit', () => {
+  it(
+    'fills the box with every word at the largest size that fits, whatever the alignment',
+    async () => {
+      for (const align of ['left', 'center', 'right']) {
+        await withBlank(async (document) => {
+          const r = await add(document, { size_px: 160, align, fit: true });
+          expect(r).toMatchObject({ fitted: true, word_split: false });
+          const size = Number(r.size_px);
+          expect(size).toBeGreaterThan(20);
+          expect(size).toBeLessThan(160);
+          const at = ink(await picture(document, `fit-${align}`));
+          expect(at.left).toBeGreaterThanOrEqual(BOX.x - 1);
+          expect(at.right).toBeLessThanOrEqual(BOX.x + BOX.width + 1);
+          expect(at.top).toBeGreaterThanOrEqual(BOX.y - 2);
+          expect(at.bottom).toBeLessThanOrEqual(BOX.y + BOX.height + 1);
+          // It fills most of the box, so it is not merely small.
+          expect(at.bottom - at.top).toBeGreaterThan(BOX.height * 0.6);
+        });
+        // One pixel more is one too many.
+        await withBlank(async (document) => {
+          const again = await add(document, { size_px: 160, align, fit: true });
+          const size = Number(again.size_px);
+          const up = (
+            await engine.ok('text', {
+              document,
+              op: 'set',
+              size_px: size + 1,
+              min_size_px: size + 1,
+              box: { width: BOX.width, height: BOX.height },
+              fit: true,
+            })
+          ).structuredContent as Record<string, unknown>;
+          expect(up.fitted === false || up.word_split === true).toBe(true);
+        });
+      }
+    },
+    CALL_TIMEOUT_MS
+  );
+
+  it(
+    'is one undo, and leaves no other document open',
+    () =>
+      withBlank(async (document) => {
+        const before = await picture(document, 'before');
+        await add(document, { size_px: 160, fit: true });
+        const open = (await engine.ok('inspect', { document, what: 'document' }))
+          .structuredContent as { layers: unknown[] };
+        expect(open.layers).toHaveLength(2);
+        await engine.ok('history', { document, op: 'undo' });
+        const after = await picture(document, 'after');
+        expect(Buffer.compare(Buffer.from(after.data), Buffer.from(before.data))).toBe(0);
+        // Documents are numbered in order: a duplicate left open would hold the next number.
+        const next = await openInPhotoCraft(engine, blank);
+        await engine.ok('close_photo', { document: next });
+        const number = (id: string) => Number(id.replace('pc:', ''));
+        expect(number(next)).toBe(number(document) + 1);
+      }),
+    CALL_TIMEOUT_MS
+  );
+
+  it(
+    'says when the words cannot fit, and refits new words from the size the text has',
+    () =>
+      withBlank(async (document) => {
+        const no = await add(document, {
+          text: WORDS.repeat(20),
+          size_px: 60,
+          min_size_px: 30,
+          fit: true,
+        });
+        expect(no).toMatchObject({ fitted: false, size_px: 30 });
+        const box = { width: BOX.width, height: BOX.height };
+        const set = (
+          await engine.ok('text', { document, op: 'set', text: 'Short', box, fit: true })
+        ).structuredContent;
+        expect(set).toMatchObject({ fitted: true, size_px: 30 });
+      }),
+    CALL_TIMEOUT_MS
+  );
+});

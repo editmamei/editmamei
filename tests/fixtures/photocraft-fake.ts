@@ -149,6 +149,42 @@ export interface FakeLayer {
   /** Its XMP packet (layer.xmpMetadata). */
   xmp?: string;
   children?: FakeLayer[];
+  /** A type layer's words, size in points and box, laid out by `layOut`. */
+  type?: { text: string; size: number; box?: number[] };
+}
+
+/**
+ * Lines as PhotoCraft's type.info lists them, for a font where every character is half its size
+ * wide and a line is 1.2 times its size tall. A word too long for a line is split, and a line past
+ * the bottom of the box is left out.
+ */
+function layOut(t: { text: string; size: number; box?: number[] }, pxPerPt: number) {
+  const px = t.size * pxPerPt;
+  const [, , width, height] = t.box ?? [0, 0, Infinity, Infinity];
+  const room = Math.max(1, Math.floor(width! / (px / 2)));
+  const chars = [...t.text];
+  const lines: Array<Record<string, number>> = [];
+  for (let start = 0; start < chars.length;) {
+    let end = Math.min(chars.length, start + room);
+    if (end < chars.length && chars[end] !== ' ') {
+      const space = chars.lastIndexOf(' ', end - 1);
+      if (space > start) end = space + 1;
+    } else if (chars[end] === ' ') end++;
+    const top = lines.length * px * 1.2;
+    if (top + px > height!) break;
+    const drawn = chars.slice(start, end).join('').trimEnd().length;
+    lines.push({
+      start,
+      end,
+      baseline: top + px * 0.8,
+      descent: px * 0.2,
+      ascent: px * 0.8,
+      x0: 0,
+      x1: (drawn * px) / 2,
+    });
+    start = end;
+  }
+  return lines;
 }
 
 /** layer.layerStyle.<command> and the name doc_inspect lists the style by. */
@@ -162,9 +198,10 @@ const STYLE_KINDS: Record<string, string> = {
 };
 
 /** Commands that read, or change no History row. */
-const NO_HISTORY = /^(history\.(newSnapshot|deleteSnapshot|selectState)|channel\.target)/;
+const NO_HISTORY =
+  /^(history\.(newSnapshot|deleteSnapshot|selectState)|channel\.target|type\.(info|fonts))/;
 /** Commands that leave PhotoCraft's change counter alone. */
-const NO_REVISION = /^history\.(newSnapshot|deleteSnapshot)$/;
+const NO_REVISION = /^(history\.(newSnapshot|deleteSnapshot)|type\.(info|fonts))$/;
 /** PhotoCraft's History: the 50 states it keeps, and the row before them. */
 const HISTORY_ROWS = 51;
 
@@ -600,12 +637,43 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
             : { faces: [{ style: 'Regular' }] };
         }
         return { families: ['Arial', 'Georgia', 'Impact'] };
+      case 'type.edit':
+      case 'type.setStyle': {
+        const l = layerOf(Number(params.layer));
+        if (!l) throw new Error('no such layer');
+        l.type ??= { text: l.name, size: 12 };
+        if (params.text !== undefined) l.type.text = String(params.text);
+        if (params.box !== undefined) l.type.box = params.box as number[];
+        if (params.size !== undefined) l.type.size = Number(params.size);
+        return null;
+      }
+      case 'type.info': {
+        const t = layerOf(Number(params.layer))?.type;
+        if (!t) throw new Error('not a type layer');
+        return {
+          text: t.text,
+          orientation: 'Horizontal',
+          pxPerPt: 1,
+          runs: [{ start: 0, end: t.text.length, style: { size_pt: t.size } }],
+          shape: t.box ? { Box: { x: 0, y: 0, width: t.box[2], height: t.box[3] } } : 'Point',
+          lines: layOut(t, 1),
+        };
+      }
       case 'type.create':
       case 'shape.create': {
         const l: FakeLayer = {
           ...pixel(String(params.name ?? params.text ?? 'Shape 1').slice(0, 40)),
           kind: id === 'type.create' ? 'Type' : 'Shape',
           bounds: [10, 10, 50, 20],
+          ...(id === 'type.create'
+            ? {
+                type: {
+                  text: String(params.text),
+                  size: Number(params.size ?? 12),
+                  ...(params.box ? { box: params.box as number[] } : {}),
+                },
+              }
+            : {}),
         };
         insertAbove(l);
         return { layer: l.id, bounds: [10, 10, 60, 30] };

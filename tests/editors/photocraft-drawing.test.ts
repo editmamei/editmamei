@@ -93,13 +93,10 @@ describe('PhotoCraft text', () => {
     );
   });
 
-  it('warps with PhotoCraft’s style names; refuses fit and on_object', async () => {
+  it('warps with PhotoCraft’s style names', async () => {
     const { verb, sent } = setup();
     await verb('text', 'set', { layer: 'Title', warp: { style: 'arc_lower', bend: -20 } });
     expect(sent('type.warpText')[0]).toMatchObject({ style: 'arcLower', bend: -20 });
-    expect(
-      await refusal(verb('text', 'set', { layer: 'Title', fit: true, box: { width: 9 } }))
-    ).toMatch(/leave out fit/);
   });
 });
 
