@@ -76,6 +76,110 @@ describe('PhotoCraft text', () => {
     expect(sent('type.create')).toHaveLength(1);
   });
 
+  it('takes the named weights of a variable font, and refuses one it does not reach', async () => {
+    const { verb, sent } = setup({ fonts: ['Montserrat', 'Playfair Display'] });
+    const font = async (name: string) => {
+      await verb('text', 'create', { text: 'A', at: [0, 0], font: name });
+      const { font: family, fontStyle } = sent('type.create').at(-1)!;
+      return [family, fontStyle];
+    };
+    expect(await font('Montserrat')).toEqual(['Montserrat', undefined]);
+    expect(await font('Montserrat Bold')).toEqual(['Montserrat', 'Bold']);
+    expect(await font('Montserrat-SemiBold')).toEqual(['Montserrat', 'SemiBold']);
+    expect(await font('montserrat demi bold italic')).toEqual(['Montserrat', 'SemiBold Italic']);
+    expect(await font('Montserrat Regular Italic')).toEqual(['Montserrat', 'Italic']);
+    expect(await font('Montserrat Heavy')).toEqual(['Montserrat', 'Black']);
+    expect(await font('Playfair Display Regular')).toEqual(['Playfair Display', 'Regular']);
+    const made = sent('type.create').length;
+    // Below its lightest weight, and a slant it has no face for.
+    for (const name of ['Playfair Display Light', 'Playfair Display Bold Italic']) {
+      expect(await refusal(verb('text', 'create', { text: 'A', at: [0, 0], font: name }))).toMatch(
+        /Its styles: Regular, Medium, SemiBold, Bold, ExtraBold, Black\./
+      );
+    }
+    expect(
+      await refusal(verb('text', 'create', { text: 'A', at: [0, 0], font: 'Arial Black' }))
+    ).toMatch(/Its styles: Regular, Bold\./);
+    expect(sent('type.create')).toHaveLength(made);
+  });
+
+  it('offers no variable weight where a fixed face of the same slant would be drawn', async () => {
+    const { verb, sent } = setup({ fonts: ['Inter'] });
+    expect(
+      await refusal(verb('text', 'create', { text: 'A', at: [0, 0], font: 'Inter Bold' }))
+    ).toMatch(/Its styles: Regular, SemiBold, Italic, Thin Italic,/);
+    await verb('text', 'create', { text: 'A', at: [0, 0], font: 'Inter Bold Italic' });
+    expect(sent('type.create')).toMatchObject([{ font: 'Inter', fontStyle: 'Bold Italic' }]);
+  });
+
+  it('takes a variable face by its own listed style beside fixed faces, and no other weight', async () => {
+    const { verb, sent } = setup({ fonts: ['Mixed'] });
+    for (const name of ['Mixed Thin', 'Mixed-Thin']) {
+      await verb('text', 'create', { text: 'A', at: [0, 0], font: name });
+      expect(sent('type.create').at(-1)).toMatchObject({ font: 'Mixed', fontStyle: 'Thin' });
+    }
+    for (const name of ['Mixed Black', 'Mixed-Light']) {
+      expect(await refusal(verb('text', 'create', { text: 'A', at: [0, 0], font: name }))).toMatch(
+        /Its styles: Bold, Regular, Thin\./
+      );
+    }
+  });
+
+  it('takes the PostScript name of a variable weight, in a family of two words too', async () => {
+    const { verb, sent } = setup({ fonts: ['Playfair Display', 'Arial', 'Arial Black'] });
+    const font = async (name: string) => {
+      await verb('text', 'create', { text: 'A', at: [0, 0], font: name });
+      const { font: family, fontStyle } = sent('type.create').at(-1)!;
+      return [family, fontStyle];
+    };
+    expect(await font('PlayfairDisplay-Bold')).toEqual(['Playfair Display', 'Bold']);
+    expect(await font('PlayfairDisplay-UltraBold')).toEqual(['Playfair Display', 'ExtraBold']);
+    // A family named like another one's weight is itself.
+    expect(await font('Arial Black')).toEqual(['Arial Black', undefined]);
+    expect(
+      await refusal(
+        verb('text', 'create', { text: 'A', at: [0, 0], font: 'PlayfairDisplay-Light' })
+      )
+    ).toMatch(/Playfair Display has no "Light" style.*Its styles: Regular, Medium,/);
+  });
+
+  it('takes the face a name spells out before another name for the same weight', async () => {
+    const { verb, sent } = setup({
+      fonts: ['Twin Sans', 'Playfair Display', 'Playfair Display Black'],
+    });
+    const font = async (name: string) => {
+      await verb('text', 'create', { text: 'A', at: [0, 0], font: name });
+      const { font: family, fontStyle } = sent('type.create').at(-1)!;
+      return [family, fontStyle];
+    };
+    // The family lists Black first and Heavy after it, as faces of their own.
+    for (const style of ['Black', 'Heavy', 'Black Italic', 'Heavy Italic']) {
+      const joined = style.replace(' ', '');
+      for (const name of [`Twin Sans ${style}`, `Twin Sans ${joined}`, `TwinSans-${joined}`]) {
+        expect([name, ...(await font(name))]).toEqual([name, 'Twin Sans', style]);
+      }
+    }
+    expect(await font('Twin Sans Heavy Oblique')).toEqual(['Twin Sans', 'Heavy Italic']);
+    // A face that has the PostScript name itself wins over a variable weight spelled the same.
+    expect(await font('PlayfairDisplay-Black')).toEqual(['Playfair Display Black', 'Regular']);
+    expect(await font('PlayfairDisplay-Bold')).toEqual(['Playfair Display', 'Bold']);
+  });
+
+  it('offers no weight for axes it can’t read, or past either end of one, and none twice', async () => {
+    const { verb } = setup({ fonts: ['Odd Axes', 'Narrow Range'] });
+    const styles = async (family: string) =>
+      /Its styles: (.*)\.$/.exec(
+        await refusal(verb('text', 'create', { text: 'A', at: [0, 0], font: `${family} Nothing` }))
+      )?.[1];
+    expect(await styles('Odd Axes')).toBe('Regular, Semi Bold, Italic');
+    expect(await styles('Narrow Range')).toBe('Demi Bold, Light, Regular, Medium, Bold');
+    expect(
+      await refusal(
+        verb('text', 'create', { text: 'A', at: [0, 0], font: 'Odd Axes Ultra Condensed' })
+      )
+    ).toMatch(/has no "ultra condensed" style/);
+  });
+
   it('puts a box at at, down to the canvas bottom without a height', async () => {
     const { verb, sent } = setup();
     await verb('text', 'create', { text: 'Words', at: [10, 20], box: { width: 60 } });
