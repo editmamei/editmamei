@@ -206,17 +206,11 @@ describe('what the chat never offers or runs', () => {
       expect(isChatDenied(n), n).toBe(true);
     }
     expect(isChatDenied('list_folder')).toBe(false);
-    // Recipe verbs are in the engine's automation group, whatever their family.
-    for (const n of [
-      'apply_look',
-      'my_looks',
-      'make',
-      'crop_for_platform',
-      'product_shot',
-      'check_listing',
-    ]) {
+    // Recipe verbs are in the engine's automation group, whatever their family. The two that only run a built-in recipe
+    // are offered; one that runs what someone saved is not.
+    for (const n of ['my_looks', 'make', 'crop_for_platform', 'check_listing'])
       expect(isChatDenied(n), n).toBe(true);
-    }
+    for (const n of ['apply_look', 'product_shot']) expect(isChatDenied(n), n).toBe(false);
   });
 
   it("keeps them out of both lists, and out of the approval policy's reach in every mode", () => {
@@ -228,10 +222,10 @@ describe('what the chat never offers or runs', () => {
         'batch',
         'ps_execute_script',
         'ps_report_problem',
-        'apply_look',
       ]) {
         expect(offered, n).not.toContain(n);
       }
+      expect(offered).toContain('apply_look');
     }
     const p = new ApprovalPolicy(
       () => undefined,

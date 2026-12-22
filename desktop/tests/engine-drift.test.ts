@@ -154,9 +154,10 @@ describe('the chat deny-list', () => {
     .filter(([, g]) => g === 'automation')
     .map(([n]) => n);
 
-  it('denies every tool in the engine automation group', () => {
+  it('denies every tool in the engine automation group but the two built-in recipes', () => {
     expect(automation.length).toBeGreaterThan(4);
-    for (const n of automation) expect(isChatDenied(n), `${n} is not denied`).toBe(true);
+    const offered = automation.filter((n) => !isChatDenied(n));
+    expect(offered.sort()).toEqual(['apply_look', 'product_shot']);
   });
 
   // Tools are moving to names without an editor prefix (make_video, make_sound). A script, action or batch tool renamed
