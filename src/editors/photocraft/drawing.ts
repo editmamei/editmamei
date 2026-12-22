@@ -22,6 +22,59 @@ const norm = (s: string) =>
     .replace(/[\s_-]+/g, ' ')
     .trim();
 
+export interface Face {
+  style: string;
+  postscriptName?: string;
+  italic?: boolean;
+  /** A variable font's axes: tag, lowest, default and highest value. */
+  axes?: Array<[string, number, number, number]>;
+}
+
+/** The weight names, each with its value on a variable font's weight axis. */
+const WEIGHTS: ReadonlyArray<[string, number]> = [
+  ['Thin', 100],
+  ['ExtraLight', 200],
+  ['Light', 300],
+  ['Regular', 400],
+  ['Medium', 500],
+  ['SemiBold', 600],
+  ['Bold', 700],
+  ['ExtraBold', 800],
+  ['Black', 900],
+];
+
+/**
+ * The styles a family has: the faces PhotoCraft lists, then the named weights its variable faces
+ * reach. PhotoCraft lists a variable font as one face and draws every named weight it covers,
+ * unless the family also has a fixed face of the same slant: then it draws the nearest fixed one.
+ * An unknown style comes out as Regular. It says neither, so only what it really draws is listed.
+ */
+export function stylesOf(faces: Face[]): string[] {
+  const styles = faces.map((f) => f.style);
+  const weightAxis = (f: Face) => f.axes?.find(([tag]) => tag === 'wght');
+  for (const f of faces) {
+    const range = weightAxis(f);
+    const slant = f.italic === true;
+    if (!range || faces.some((o) => !weightAxis(o) && (o.italic === true) === slant)) continue;
+    for (const [name, weight] of WEIGHTS) {
+      if (weight < range[1] || weight > range[3]) continue;
+      styles.push(!slant ? name : name === 'Regular' ? 'Italic' : `${name} Italic`);
+    }
+  }
+  return [...new Set(styles)];
+}
+
+/** One spelling per style: "Semi Bold", "semibold" and "Demi-Bold" are the same. */
+const styleKey = (s: string) =>
+  norm(s)
+    .replace(/ /g, '')
+    .replace('oblique', 'italic')
+    .replace('demi', 'semi')
+    .replace('ultra', 'extra')
+    .replace('heavy', 'black')
+    .replace('normal', 'regular')
+    .replace('regularitalic', 'italic');
+
 /**
  * A font name as PhotoCraft's family and style: "Arial" or "Arial Bold" (any case), or a
  * PostScript name ("Arial-BoldMT"). A name that matches nothing is refused with the closest.
@@ -41,8 +94,11 @@ export async function resolveFont(pc: PhotoCraftBackend, name: string): Promise<
       faces.find((f) => norm(f.style) === style) ??
       faces.find((f) => f.postscriptName?.toLowerCase() === ps);
     if (face) return { font: family, fontStyle: face.style };
+    const styles = stylesOf(faces);
+    const named = styles.find((s) => styleKey(s) === styleKey(style));
+    if (named) return { font: family, fontStyle: named };
     throw new PhotoCraftError(
-      `${family} has no "${style}" style in PhotoCraft. Its styles: ${faces.map((f) => f.style).join(', ')}.`,
+      `${family} has no "${style}" style in PhotoCraft. Its styles: ${styles.join(', ')}.`,
       'bad_input'
     );
   }
@@ -62,20 +118,8 @@ export async function resolveFont(pc: PhotoCraftBackend, name: string): Promise<
   );
 }
 
-async function facesOf(
-  pc: PhotoCraftBackend,
-  family: string
-): Promise<Array<{ style: string; postscriptName?: string }>> {
-  return (
-    (
-      await pc.command<{ faces?: Array<{ style: string; postscriptName?: string }> }>(
-        'type.fonts',
-        {
-          family,
-        }
-      )
-    )?.faces ?? []
-  );
+export async function facesOf(pc: PhotoCraftBackend, family: string): Promise<Face[]> {
+  return (await pc.command<{ faces?: Face[] }>('type.fonts', { family }))?.faces ?? [];
 }
 
 /** The few names nearest `name`: shared words first, then shared letters. */

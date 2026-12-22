@@ -76,6 +76,42 @@ describe('PhotoCraft text', () => {
     expect(sent('type.create')).toHaveLength(1);
   });
 
+  it('takes the named weights of a variable font, and refuses one it does not reach', async () => {
+    const { verb, sent } = setup({ fonts: ['Montserrat', 'Playfair Display'] });
+    const font = async (name: string) => {
+      await verb('text', 'create', { text: 'A', at: [0, 0], font: name });
+      const { font: family, fontStyle } = sent('type.create').at(-1)!;
+      return [family, fontStyle];
+    };
+    expect(await font('Montserrat')).toEqual(['Montserrat', undefined]);
+    expect(await font('Montserrat Bold')).toEqual(['Montserrat', 'Bold']);
+    expect(await font('Montserrat-SemiBold')).toEqual(['Montserrat', 'SemiBold']);
+    expect(await font('montserrat demi bold italic')).toEqual(['Montserrat', 'SemiBold Italic']);
+    expect(await font('Montserrat Regular Italic')).toEqual(['Montserrat', 'Italic']);
+    expect(await font('Montserrat Heavy')).toEqual(['Montserrat', 'Black']);
+    expect(await font('Playfair Display Regular')).toEqual(['Playfair Display', 'Regular']);
+    const made = sent('type.create').length;
+    // Below its lightest weight, and a slant it has no face for.
+    for (const name of ['Playfair Display Light', 'Playfair Display Bold Italic']) {
+      expect(await refusal(verb('text', 'create', { text: 'A', at: [0, 0], font: name }))).toMatch(
+        /Its styles: Regular, Medium, SemiBold, Bold, ExtraBold, Black\./
+      );
+    }
+    expect(
+      await refusal(verb('text', 'create', { text: 'A', at: [0, 0], font: 'Arial Black' }))
+    ).toMatch(/Its styles: Regular, Bold\./);
+    expect(sent('type.create')).toHaveLength(made);
+  });
+
+  it('offers no variable weight where a fixed face of the same slant would be drawn', async () => {
+    const { verb, sent } = setup({ fonts: ['Inter'] });
+    expect(
+      await refusal(verb('text', 'create', { text: 'A', at: [0, 0], font: 'Inter Bold' }))
+    ).toMatch(/Its styles: Regular, SemiBold, Italic, Thin Italic,/);
+    await verb('text', 'create', { text: 'A', at: [0, 0], font: 'Inter Bold Italic' });
+    expect(sent('type.create')).toMatchObject([{ font: 'Inter', fontStyle: 'Bold Italic' }]);
+  });
+
   it('puts a box at at, down to the canvas bottom without a height', async () => {
     const { verb, sent } = setup();
     await verb('text', 'create', { text: 'Words', at: [10, 20], box: { width: 60 } });

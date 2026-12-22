@@ -1,5 +1,6 @@
 /** inspect's reads in PhotoCraft beyond the document and layer list: one layer, metadata, fonts. */
 import type { PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import { facesOf, stylesOf } from './drawing.js';
 import { readActive } from './inspect.js';
 import { findLayer, type FoundLayer } from './layers.js';
 
@@ -54,8 +55,7 @@ export async function listFonts(
   if (!want || families.length > FACES_UP_TO) return families.map((family) => ({ family }));
   const out: Array<{ family: string; styles?: string[] }> = [];
   for (const family of families) {
-    const r = await pc.command<{ faces?: Array<{ style: string }> }>('type.fonts', { family });
-    out.push({ family, styles: (r?.faces ?? []).map((f) => f.style) });
+    out.push({ family, styles: stylesOf(await facesOf(pc, family)) });
   }
   return out;
 }

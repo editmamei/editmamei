@@ -713,6 +713,29 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         return { document: params.document, layers: [l.id] };
       }
       case 'type.fonts':
+        if (params.family === 'Montserrat') {
+          // A variable font: one listed face for each slant, every weight on its axis.
+          return {
+            faces: [
+              { style: 'Thin Italic', italic: true, axes: [['wght', 100, 100, 900]] },
+              { style: 'Thin', italic: false, axes: [['wght', 100, 100, 900]] },
+            ],
+          };
+        }
+        if (params.family === 'Inter') {
+          // Fixed upright faces beside a variable font: PhotoCraft draws uprights from the fixed ones.
+          return {
+            faces: [
+              { style: 'Regular', italic: false, axes: [] },
+              { style: 'SemiBold', italic: false, axes: [] },
+              { style: 'Italic', italic: true, axes: [['wght', 100, 400, 900]] },
+              { style: 'Regular', italic: false, axes: [['wght', 100, 400, 900]] },
+            ],
+          };
+        }
+        if (params.family === 'Playfair Display') {
+          return { faces: [{ style: 'Regular', italic: false, axes: [['wght', 400, 400, 900]] }] };
+        }
         if (typeof params.family === 'string') {
           return params.family === 'Arial'
             ? {
