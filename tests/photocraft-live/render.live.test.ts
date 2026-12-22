@@ -120,6 +120,43 @@ describe('PhotoCraft pictures', () => {
     ],
     ['a gradient over the canvas', () => run('layer.newFillLayer.gradient', {})],
     [
+      'a gradient, with a hidden layer active',
+      async () => {
+        await run('layer.newFillLayer.gradient', {});
+        await mark();
+        await run('layer.setProps', { visible: false });
+      },
+    ],
+    [
+      'a faint, multiplied gradient in a masked group, under an adjustment',
+      async () => {
+        await mark();
+        await run('layer.newFillLayer.gradient', {});
+        await run('layer.setProps', { opacity: 0.6, blend: 'Multiply' });
+        await run('layer.groupLayers', { name: 'Set' });
+        await run('select.rect', { x: 80, y: 80, width: 200, height: 70 });
+        await run('layer.layerMask.revealSelection');
+        await run('layer.newAdjustmentLayer.invert');
+      },
+    ],
+    [
+      'a gradient clipped to a layer its edge cuts',
+      async () => {
+        await mark();
+        await run('layer.newFillLayer.gradient', {});
+        await run('layer.setProps', { clipped: true });
+      },
+    ],
+    [
+      'a gradient over clear canvas',
+      async () => {
+        const all = (await layerState(pc)).all;
+        await run('layer.newFillLayer.gradient', {});
+        await run('layer.setProps', { opacity: 0.5 });
+        await run('layer.setProps', { layer: all[0]!.id, visible: false });
+      },
+    ],
+    [
       'text its edge cuts',
       () => run('type.create', { text: 'Hello there', x: 60, y: 150, size: 50 }),
     ],
@@ -154,6 +191,19 @@ describe('PhotoCraft pictures', () => {
   );
 
   it(
+    'the Background shows alone',
+    async () => {
+      const index = await newDocument(200, 150, 'white');
+      const [background] = (await layerState(pc)).all;
+      await mark();
+      const p = await renderPicture(pc, index, { layer: background!.id });
+      expect(p.area).toEqual({ x: 0, y: 0, width: 200, height: 150 });
+      expect(at(p.image, 100, 100)).toEqual([255, 255, 255, 255]);
+    },
+    CALL_TIMEOUT_MS
+  );
+
+  it(
     'a fill layer shows alone, as it is on the whole canvas',
     async () => {
       const index = await newDocument(400, 300, 'white');
@@ -161,10 +211,15 @@ describe('PhotoCraft pictures', () => {
       const whole = await exactComposite(pc);
       const fill = (await layerState(pc)).all.find((l) => l.kind === 'Fill')!;
       const region = { x: 100, y: 100, width: 50, height: 50 };
-      const p = await renderPicture(pc, index, { layer: fill.id, region });
-      for (let c = 0; c < 3; c++) {
-        expect(Math.abs(at(p.image, 20, 20)[c]! - at(whole, 120, 120)[c]!)).toBeLessThanOrEqual(2);
+      const p = (await renderPicture(pc, index, { layer: fill.id, region, exact: true })).image;
+      let worst = 0;
+      for (let y = 0; y < 50; y++) {
+        for (let x = 0; x < 50; x++) {
+          const [a, b] = [at(p, x, y), at(whole, x + 100, y + 100)];
+          for (let c = 0; c < 4; c++) worst = Math.max(worst, Math.abs(a[c]! - b[c]!));
+        }
       }
+      expect(worst).toBeLessThanOrEqual(1);
     },
     CALL_TIMEOUT_MS
   );

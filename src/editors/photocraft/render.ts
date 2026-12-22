@@ -10,7 +10,7 @@ import { decodePng, downscale, exactComposite } from './image.js';
 import { readActive } from './inspect.js';
 import { flatten, type FoundLayer, type RawLayer } from './layers.js';
 import { clipRect, inThrowaway, switchOffLiveEdits, type Rect } from './look.js';
-import { image } from './steps.js';
+import { image, layers } from './steps.js';
 
 /** The largest picture PhotoCraft's own preview makes, long side. */
 export const MAX_PICTURE_PX = 2048;
@@ -76,7 +76,9 @@ function extentOf(l: FoundLayer, all: FoundLayer[], canvas: Box): Box | undefine
     const inside = all
       .filter((x) => x.parent === l.id && x.visible)
       .map((x) => extentOf(x, all, canvas))
-      .filter((b) => b !== undefined);
+      .filter((b) => b !== undefined)
+      // A layer off the canvas shows nothing, and must not stretch the group's area.
+      .filter((b) => b[2] > 0 && b[3] > 0 && b[0] < canvas[2] && b[1] < canvas[3]);
     if (!inside.length) return undefined;
     return [
       Math.min(...inside.map((b) => b[0])),
@@ -164,8 +166,9 @@ async function render(pc: PhotoCraftBackend, index: number, r: PictureRequest): 
 }
 
 /**
- * On a duplicate: turn a gradient or pattern fill layer that shows into pixels, with whatever else
- * shows. It spans the canvas, so it would be drawn anew for a smaller one.
+ * On a duplicate: turn a fill layer that shows into pixels, with whatever else shows. A gradient or
+ * pattern spans the canvas, so it would be drawn anew for a smaller one. (PhotoCraft lists a solid
+ * color as the same kind of layer.)
  */
 async function setFills(pc: PhotoCraftBackend): Promise<void> {
   const all = flatten((await readActive(pc)).layers as RawLayer[] | undefined);
@@ -173,8 +176,8 @@ async function setFills(pc: PhotoCraftBackend): Promise<void> {
     !l || (l.visible && shows(all.find((x) => x.id === l.parent)));
   const shown = all.filter((l) => !l.group && shows(l));
   if (!shown.some((l) => l.kind === 'Fill')) return;
-  if (shown.length > 1) await pc.command('layer.mergeVisible', {});
-  else await pc.command('layer.rasterize.layer', { layer: shown[0]!.id });
+  const s = shown.length > 1 ? layers.mergeVisible() : layers.rasterize(shown[0]!.id);
+  await pc.command(s.id, s.params);
 }
 
 /** On a duplicate: show the layer at `at` in walk order alone, plainly. */

@@ -39,7 +39,7 @@ function setup(opts: FakeOptions = {}) {
 const grayAt = (img: { width: number; data: Uint8Array }, x: number, y = 0) =>
   img.data[(y * img.width + x) * 4];
 
-/** A gray PNG whose rows use the filters none, sub, up, average and Paeth in turn. */
+/** A PNG (gray, or RGB and RGBA by its bytes per pixel) whose rows use the filters none, sub, up, average and Paeth in turn. */
 function filteredPng(gray: Uint8Array, w: number, h: number, bpp = 1): Buffer {
   const raw = Buffer.alloc(h * (w + 1));
   // w counts bytes: a filter looks back one whole pixel, bpp bytes.
@@ -170,9 +170,10 @@ describe('renderPicture', () => {
     expect(p.area).toEqual({ x: 80, y: 10, width: 20, height: 30 });
     expect(shown).toEqual(['Set 1 Normal', 'Logo 1 Normal']);
     expect(kept()).toEqual(before);
-    const set = fake.sent.filter((c) => c.id === 'layer.setProps').at(-1)!.params;
-    expect(set).toMatchObject({ clipped: false });
-    expect(set.layer).not.toBe(logo.id);
+    // Neither the layer nor its group stays clipped to what is hidden.
+    const set = fake.sent.filter((c) => c.id === 'layer.setProps').map((c) => c.params);
+    expect(set.slice(-2).map((x) => x.clipped)).toEqual([false, false]);
+    expect(set.at(-1)!.layer).not.toBe(logo.id);
   });
 
   it('leaves out live edits when asked, on the duplicate', async () => {
@@ -238,7 +239,12 @@ describe('renderPicture', () => {
 
     const filled = setup({ layers: [{ name: 'Fade', kind: 'Fill' }] });
     await renderPicture(filled.pc, 0, { region });
-    expect(filled.fake.sent.map((c) => c.id)).toContain('layer.mergeVisible');
+    expect(filled.fake.sent.map((c) => c.id)).toEqual([
+      'image.duplicate',
+      'layer.mergeVisible',
+      'image.crop',
+      'file.close',
+    ]);
 
     const hidden = setup({
       layers: [{ name: 'Set', visible: false, children: [{ name: 'Fade', kind: 'Fill' }] }],
@@ -260,12 +266,25 @@ describe('renderPicture', () => {
             { name: 'A', bounds: [10, 20, 30, 10] },
             { name: 'B', bounds: [50, 40, 20, 30] },
             { name: 'Hidden', bounds: [0, 0, 100, 80], visible: false },
+            { name: 'Off', bounds: [0, 300, 100, 10] },
           ],
         },
       ],
     });
     const p = await renderPicture(pc, 0, { layer: fake.state.layers[0]!.id });
     expect(p.area).toEqual({ x: 10, y: 20, width: 60, height: 50 });
+  });
+
+  it('says so when PhotoCraft does not give the size of the document', async () => {
+    const { pc } = setup();
+    const link = await pc.connect();
+    const answer = link.callTool.bind(link);
+    link.callTool = async (name, args, ms) => {
+      const r = await answer(name, args, ms);
+      if (name === 'doc_inspect') delete (r.data as { width?: number }).width;
+      return r;
+    };
+    await expect(renderPicture(pc, 0)).rejects.toThrow(/did not say how large/);
   });
 
   it('says so when PhotoCraft gives no picture, or one that is not a PNG', async () => {
