@@ -67,8 +67,7 @@ const ESCAPE_OR_ABOVE_ASCII = /\\[\s\S]|[\u0080-\uffff]/g;
  * A finished script with every non-ASCII character as a `\uXXXX` escape, so it
  * reads the same in any encoding. String literals keep their value, regular
  * expressions match the same text, and comments only change how they look.
- * Outside those, a non-ASCII character is not valid script once escaped (a
- * no-break space between two tokens, say).
+ * An XML literal is the exception: ExtendScript keeps an escape in one as text.
  *
  * Escape sequences are matched whole because a backslash can sit directly
  * before a non-ASCII character: `\é` means `é`, and escaping only the letter
@@ -80,6 +79,27 @@ export function asciiScript(source: string): string {
     return code < 0x80 ? match : `\\u${code.toString(16).padStart(4, '0')}`;
   });
 }
+
+/** An escape sequence taken whole, or one invisible format character. */
+const ESCAPE_OR_FORMAT = /\\[\s\S]|\p{Cf}/gu;
+
+/**
+ * A finished script with its invisible format characters as `\uXXXX` escapes.
+ * ExtendScript drops the raw ones from a script's source without an error, string
+ * literals included: a family emoji falls apart without its joiners, and a Persian
+ * word loses the non-joiner inside it. Everything else stays as written. A stray one
+ * between tokens, which ExtendScript would skip, is a syntax error once escaped.
+ */
+export function escapeFormatCharacters(source: string): string {
+  return source.replace(ESCAPE_OR_FORMAT, (match) => {
+    // A backslash directly before the character means the character itself.
+    const ch = match.length > 1 && match.startsWith('\\') ? match.slice(1) : match;
+    if (!/^\p{Cf}$/u.test(ch)) return match;
+    return Array.from({ length: ch.length }, (_, i) => `\\u${hex4(ch.charCodeAt(i))}`).join('');
+  });
+}
+
+const hex4 = (code: number): string => code.toString(16).padStart(4, '0');
 
 /**
  * Render a value as a JSX-safe number literal.

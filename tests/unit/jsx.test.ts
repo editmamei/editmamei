@@ -11,7 +11,7 @@
  */
 import { runInNewContext } from 'node:vm';
 import { describe, it, expect } from 'vitest';
-import { asciiScript, jsLit, jsNum, jsBool } from '@editmamei/utils/jsx.js';
+import { asciiScript, escapeFormatCharacters, jsLit, jsNum, jsBool } from '@editmamei/utils/jsx.js';
 
 describe('jsLit', () => {
   it('wraps a plain string in quotes', () => {
@@ -142,6 +142,26 @@ describe('asciiScript', () => {
   it('returns an ASCII script unchanged, line breaks and escapes included', () => {
     const source = "var a = \"x\\n\\\\\";\r\n\tvar b = '\\'';\n";
     expect(asciiScript(source)).toBe(source);
+  });
+});
+
+describe('escapeFormatCharacters', () => {
+  const ZWJ = '\u200d';
+
+  it.each([
+    ['raw', `'a${ZWJ}b'`, `'a\\u200db'`],
+    ['directly after a backslash', `'a\\${ZWJ}b'`, `'a\\u200db'`],
+    ['after an escaped backslash', `'a\\\\${ZWJ}b'`, `'a\\\\\\u200db'`],
+    ['next to an escaped quote', `'\\'${ZWJ}'`, `'\\'\\u200d'`],
+  ])('escapes one %s, and the string keeps its value', (_name, source, want) => {
+    expect(escapeFormatCharacters(source)).toBe(want);
+    expect(runInNewContext(want)).toBe(runInNewContext(source));
+  });
+
+  it('leaves everything else as written, accents in an XML literal included', () => {
+    const source =
+      "var x = <name>Zo\u00eb</name>; // \u{1F3A8} \\\u{1F3A8}\r\nvar b = '\\\\ \u00a0\\u200d';";
+    expect(escapeFormatCharacters(source)).toBe(source);
   });
 });
 

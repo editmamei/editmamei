@@ -149,6 +149,6 @@ describe.skipIf(!goCoreBinaryAvailable)('Photoshop scripts, in every language', 
 
   it('reads back on Windows as written', () => {
     const script = `var s = ${JSON.stringify(ALL_LANGUAGES)};`;
-    expect(asWindowsReads(encodeScriptFile(script))).toBe(script);
+    expect(unescaped(asWindowsReads(encodeScriptFile(script)))).toBe(script);
   });
 });

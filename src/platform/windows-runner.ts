@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
+import { escapeFormatCharacters } from '../utils/jsx.js';
 import { Logger } from '../utils/logger.js';
 import { TempDir } from '../utils/temp.js';
 import { DEFAULT_SCRIPT_TIMEOUT_MS } from '../utils/operation-timeouts.js';
@@ -32,7 +33,8 @@ const PROG_ID_PATTERN = /^Photoshop\.Application(\.\d+)?$/;
 const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 
 /**
- * The bytes of a script file for `$.evalFile`: UTF-8 with a byte-order mark.
+ * The bytes of a script file for `$.evalFile`: UTF-8 with a byte-order mark,
+ * and invisible format characters escaped.
  *
  * Without the mark, ExtendScript recognizes UTF-8 only from a file's opening
  * bytes and otherwise decodes it in the system code page. Wrapped scripts carry
@@ -40,7 +42,7 @@ const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
  * "Cannot convert" and 1252 decodes garbled.
  */
 export function encodeScriptFile(script: string): Buffer {
-  return Buffer.concat([UTF8_BOM, Buffer.from(script, 'utf8')]);
+  return Buffer.concat([UTF8_BOM, Buffer.from(escapeFormatCharacters(script), 'utf8')]);
 }
 
 /**

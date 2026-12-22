@@ -19,6 +19,7 @@ on:
     paths:
       - 'src/backends/**'
       - 'src/tools/gimp-*.ts'
+      - 'src/verbs/**'
       - 'src/modules/gimp/**'
       - 'src/core/server.ts'
       - 'src/core/tool-tiers.ts'
@@ -39,6 +40,7 @@ on:
       - 'vitest.config.ts'
       - 'tests/gimp-live/**'
       - 'tests/fixtures/fake-gimp-session.ts'
+      - 'tests/fixtures/language*.ts'
       - '.github/workflows/gimp.yml'
   workflow_dispatch:
     inputs:
