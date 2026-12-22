@@ -6,13 +6,19 @@ import { ESCAPE_HATCHES } from '../../../../src/verbs/verb-names';
 import { isVerbSurface, verbTools } from './verbs';
 
 /**
- * Tools that run code or other tools (the "automation" group). The chat never offers them in any mode and
- * never runs them, whatever the model asks for: text a model read in a photo or a panel could steer it to one.
+ * The verbs the chat may offer although the engine groups them with its runners. Each runs one built-in recipe chosen from
+ * a short list, never steps from the call or from a saved recipe. An allowlist: a verb stays denied until it is named here.
+ */
+const BUILT_IN_RECIPES: ReadonlySet<string> = new Set(['apply_look', 'product_shot']);
+
+/**
+ * Tools that run code or other tools (the "automation" group, less BUILT_IN_RECIPES). The chat never offers them in any
+ * mode and never runs them, whatever the model asks for: text a model read in a photo or a panel could steer it to one.
  */
 export const CHAT_DENIED = new Set([
   // the engine's own automation group
   ...Object.entries(TOOL_GROUPS)
-    .filter(([, group]) => group === 'automation')
+    .filter(([name, group]) => group === 'automation' && !BUILT_IN_RECIPES.has(name))
     .map(([name]) => name),
   // names the group does not list yet, kept as a precaution
   'execute_script',

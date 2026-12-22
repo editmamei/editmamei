@@ -16,8 +16,9 @@ pub struct Filtered {
     pub replies: Vec<String>,
 }
 
-/// The same set and shape as `CHAT_DENIED` / `DENIED_SHAPE` in `src/lib/chat/tools.ts`: the engine's automation
-/// group (`src/core/tool-groups.ts`) plus a few GIMP names the group does not list.
+/// Covers everything `CHAT_DENIED` / `DENIED_SHAPE` in `src/lib/chat/tools.ts` denies, and more: the engine's automation
+/// group (`src/core/tool-groups.ts`) plus a few names the group does not list. `apply_look` and `product_shot` are denied
+/// here but not there: a server's chat may offer them, and no engine on this computer serves them.
 const DENIED_NAMES: [&str; 32] = [
     "ps_execute_script",
     "execute_script",

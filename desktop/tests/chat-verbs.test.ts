@@ -81,7 +81,9 @@ const VERBS: ToolInfo[] = [
   verb('text', 'design', ['text']),
   verb('plan_edit', 'mindsets', ['op', 'document']),
   verb('my_mindset', 'mindsets', ['op']),
-  verb('apply_look', 'mindsets', ['look']),
+  // Only a server lists these two, and marks them as changing the photo.
+  verb('apply_look', 'mindsets', ['look'], { destructiveHint: true }),
+  verb('product_shot', 'design', ['marketplace'], { destructiveHint: true }),
   // Tools served under their own names carry a family on the verb surface, as the server stamps it.
   verb('make_graphic', 'design', ['html']),
   verb('list_folder', 'photos', ['path']),
@@ -206,17 +208,10 @@ describe('what the chat never offers or runs', () => {
       expect(isChatDenied(n), n).toBe(true);
     }
     expect(isChatDenied('list_folder')).toBe(false);
-    // Recipe verbs are in the engine's automation group, whatever their family.
-    for (const n of [
-      'apply_look',
-      'my_looks',
-      'make',
-      'crop_for_platform',
-      'product_shot',
-      'check_listing',
-    ]) {
+    // Recipe verbs are in the engine's automation group, whatever their family. Only the two the chat names are offered.
+    for (const n of ['my_looks', 'make', 'crop_for_platform', 'check_listing'])
       expect(isChatDenied(n), n).toBe(true);
-    }
+    for (const n of ['apply_look', 'product_shot']) expect(isChatDenied(n), n).toBe(false);
   });
 
   it("keeps them out of both lists, and out of the approval policy's reach in every mode", () => {
@@ -228,7 +223,6 @@ describe('what the chat never offers or runs', () => {
         'batch',
         'ps_execute_script',
         'ps_report_problem',
-        'apply_look',
       ]) {
         expect(offered, n).not.toContain(n);
       }
@@ -242,6 +236,33 @@ describe('what the chat never offers or runs', () => {
         destructive: true,
         everyTime: true,
       });
+    }
+  });
+});
+
+describe('the two built-in recipes the chat offers', () => {
+  const lookup = (n: string) => VERBS.find((v) => v.name === n);
+
+  it('are listed, and load with their own families', () => {
+    expect(names(chatTools(VERBS))).toEqual(expect.arrayContaining(['apply_look', 'product_shot']));
+    const catalog = buildCatalog(
+      toolSpecsForView(chatTools(VERBS), toolView('hosted', false, false)),
+      { verbFamilies: verbFamilies(VERBS) }
+    );
+    expect(catalog.familyOf.get('apply_look')?.id).toBe('mindsets');
+    expect(catalog.familyOf.get('product_shot')?.id).toBe('design');
+  });
+
+  it('ask on every call unless everything is allowed, and Plan mode refuses them', async () => {
+    const p = new ApprovalPolicy(lookup);
+    for (const name of ['apply_look', 'product_shot']) {
+      const call = { id: name, name, args: {} };
+      expect(p.needs(call), name).toMatchObject({ destructive: true, everyTime: true });
+      const answer = p.ask(call, new AbortController().signal);
+      p.decide(call.id, name, 'allow-chat');
+      expect(await answer, name).toBe(true);
+      expect(p.needs(call), `${name}, after "allow for this chat"`).not.toBeNull();
+      expect(planRefuses(lookup(name), 'plan', 'plan'), name).toBe(true);
     }
   });
 });
