@@ -55,7 +55,7 @@ If `status` lists GIMP, that's a headless GIMP session running alongside (or ins
 
 Read `tool_guide` for each verb before using it on GIMP. It's a different workflow contract from Photoshop's (curve-per-channel rules, live filters vs. readback, mask/geometry ordering), and assuming Photoshop's rules apply will produce wrong results.
 
-Headless means there's no window to watch: follow progress through `preview`'s returned image rather than expecting a visible GIMP to update. Save early with `export_photo` to an `.xcf` file before a large or slow operation, since a timed-out call restarts the session and every open image and unsaved filter is lost. Crop, resize, rotate, and flip have no undo in this session; adjustments do, and are reversible or re-editable by `filter_id`.
+Headless means there's no window to watch: follow progress through `preview`'s returned image rather than expecting a visible GIMP to update. Before a large or slow operation, offer to save to an `.xcf` file with `export_photo`, since a timed-out call restarts the session and every open image and unsaved filter is lost. Crop, resize, rotate, and flip have no undo in this session; adjustments do, and are reversible or re-editable by `filter_id`.
 
 # PhotoCraft (third editor)
 

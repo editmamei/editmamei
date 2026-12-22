@@ -497,6 +497,12 @@ describe('text for where the editors run', () => {
     expect(VERBS_INSTRUCTIONS).toContain('(Photoshop, GIMP, PhotoCraft)');
   });
 
+  it('tells the AI to offer a save when the edit is done, on every host', () => {
+    const line = 'When done, offer to save (export_photo); never save unasked.';
+    expect(VERBS_INSTRUCTIONS).toContain(line);
+    expect(verbsInstructions(EditorSet.of([CLOUD]))).toContain(line);
+  });
+
   it('adds the host editor’s own paragraph, and leaves "Call status first" to the built-ins', () => {
     const paragraph = 'Photos arrive through request_upload; results leave as download links.';
     const withOwn = verbsInstructions(

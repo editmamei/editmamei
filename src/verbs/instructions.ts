@@ -36,7 +36,8 @@ const REST =
   'one this photo calls for (the user’s words first; the Family Photographer when nothing ' +
   'calls for another). Say which and why. A specific request gets exactly what was asked.\n' +
   'Keep the edits as layers: export_photo writes a flattened copy from the layered document, ' +
-  'so never flatten or merge a document to export it.';
+  'so never flatten or merge a document to export it.\n' +
+  'When done, offer to save (export_photo); never save unasked.';
 
 /** The server instructions for a surface serving `editors` (a host's own list, or the built-ins). */
 export function verbsInstructions(editors: EditorSet = BUILTIN_EDITORS): string {
