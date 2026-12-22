@@ -6,8 +6,8 @@ import { ESCAPE_HATCHES } from '../../../../src/verbs/verb-names';
 import { isVerbSurface, verbTools } from './verbs';
 
 /**
- * Verbs the engine groups with its runners that run one built-in recipe chosen from a short list, never steps the call or
- * a saved file supplies. The chat may offer them.
+ * The verbs the chat may offer although the engine groups them with its runners. Each runs one built-in recipe chosen from
+ * a short list, never steps from the call or from a saved recipe. An allowlist: a verb stays denied until it is named here.
  */
 const BUILT_IN_RECIPES: ReadonlySet<string> = new Set(['apply_look', 'product_shot']);
 

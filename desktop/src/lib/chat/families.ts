@@ -130,7 +130,7 @@ export const VERB_FAMILY_INFO: readonly { id: string; title: string; purpose: st
 ];
 const VERB_FAMILY_BY_ID = new Map(VERB_FAMILY_INFO.map((f) => [f.id, f]));
 
-/** The engine's families the chat never offers: its runners (CHAT_DENIED), and hosting, which only Connect serves. */
+/** The engine's families the chat never offers whole: its runners (CHAT_DENIED), and hosting, which only Connect serves. */
 const NOT_IN_CHAT = new Set(['automation', 'hosting']);
 
 /**
@@ -184,7 +184,7 @@ export function verbFamilies(tools: readonly Pick<ToolInfo, 'name' | 'family'>[]
   return new Map(tools.flatMap((t) => (t.family ? [[t.name, t.family] as [string, string]] : [])));
 }
 
-/** The family of each engine group's tools. Automation is never offered in the chat (CHAT_DENIED), so it has none. */
+/** The family of each engine group's tools. Automation has none: the two of it the chat offers (tools.ts) list their own. */
 const BY_GROUP: Record<ToolGroup, FamilyId | null> = {
   core: 'more',
   inspect: 'check',

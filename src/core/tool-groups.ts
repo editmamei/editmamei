@@ -157,7 +157,7 @@ export const GROUPS: Record<ToolGroup, GroupInfo> = {
 
 /**
  * Verbs that run a stored recipe of other tools: in the automation group whatever their family,
- * since what that group holds stays out of the Desktop chat.
+ * since what that group holds stays out of the chat unless the chat allows it by name.
  */
 const RECIPE_VERBS: readonly string[] = [
   'apply_look',
