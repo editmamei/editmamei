@@ -133,4 +133,4 @@ Fonts and recorded instruments are downloaded the first time they are needed, an
 
 ## Pricing
 
-Pricing and purchase options are at [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing): monthly, annual, or a one-time perpetual license, each covering two devices.
+Pricing and purchase options are at [editmamei.com/desktop/pricing](https://editmamei.com/desktop/pricing): monthly or annual, each covering two devices.
