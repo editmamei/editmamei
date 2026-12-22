@@ -12,8 +12,8 @@ import { isVerbSurface, verbTools } from './verbs';
 const BUILT_IN_RECIPES: ReadonlySet<string> = new Set(['apply_look', 'product_shot']);
 
 /**
- * Tools that run code or other tools (the "automation" group, less BUILT_IN_RECIPES). The chat never offers them in any mode and
- * never runs them, whatever the model asks for: text a model read in a photo or a panel could steer it to one.
+ * Tools that run code or other tools (the "automation" group, less BUILT_IN_RECIPES). The chat never offers them in any
+ * mode and never runs them, whatever the model asks for: text a model read in a photo or a panel could steer it to one.
  */
 export const CHAT_DENIED = new Set([
   // the engine's own automation group
