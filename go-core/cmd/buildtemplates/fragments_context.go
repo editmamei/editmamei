@@ -251,20 +251,23 @@ function __groupHolds(group, wanted, directly) {
   }
   return false;
 }
+// null when Photoshop can't say: then the selection is left alone.
 function __selectedIds() {
   var ref = new ActionReference();
   ref.putProperty(stringIDToTypeID('property'), stringIDToTypeID('targetLayersIDs'));
   ref.putEnumerated(stringIDToTypeID('document'), stringIDToTypeID('ordinal'), stringIDToTypeID('targetEnum'));
-  var d = executeActionGet(ref);
   var key = stringIDToTypeID('targetLayersIDs');
   var ids = [];
-  if (d.hasKey(key)) {
+  try {
+    var d = executeActionGet(ref);
+    if (!d.hasKey(key)) return null;
     var list = d.getList(key);
     for (var i = 0; i < list.count; i++) ids.push(list.getReference(i).getIdentifier());
-  }
+  } catch (eIds) { return null; }
   return ids;
 }
 function __selectIds(ids) {
+  if (ids === null) return;
   var ref = new ActionReference();
   var d = new ActionDescriptor();
   if (ids.length === 0) {
@@ -286,11 +289,11 @@ function __orPutBack(doc, change) {
   } catch (e) {
     var kept = '';
     try { doc.activeHistoryState = before; } catch (eBack) {
-      kept = ' The document could not be put back and may be partly changed.';
+      kept = '. The document could not be put back and may be partly changed.';
     }
     // A history state can bring back an older selection.
     try { __selectIds(selected); } catch (eSel) {}
-    if (kept) throw new Error(e.message + kept);
+    if (kept) throw new Error(String(e.message).replace(/[.]$/, '') + kept);
     throw e;
   }
 }
@@ -307,7 +310,8 @@ function __moveIntoGroup(layer, group) {
     try { layer.move(spot, ElementPlacement.PLACEBEFORE); } catch (eMove) { failed = eMove; }
     try { spot.remove(); } catch (eSpot) { failed = failed || eSpot; }
     if (failed) throw failed;
-    __selectIds(selected);
+    // The move is what was asked for: a selection that can't be put back doesn't undo it.
+    try { __selectIds(selected); } catch (eSel) {}
   }
   if (!__groupHolds(group, layer, true)) {
     throw new Error('Photoshop did not move "' + layer.name + '" into "' + group.name + '"');

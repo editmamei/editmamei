@@ -31,6 +31,7 @@ class ArtLayer {
   }
   move(to: ArtLayer, where: string) {
     if (this.name === 'Stuck') throw new Error('Move is not available');
+    if (this.name === 'Still') return;
     if (where === 'INSIDE') {
       if (this instanceof LayerSet) throw new Error('Illegal Argument');
       this.remove();
@@ -103,6 +104,7 @@ function run(script: string, tree: Tree[], active: string | string[], hidden: st
       };
     },
     set activeHistoryState(state: () => void) {
+      if (all.some((l) => l.name === 'No way back')) throw new Error('State is gone');
       state();
     },
   };
@@ -232,6 +234,7 @@ describe.skipIf(!goCoreBinaryAvailable)('a new group', () => {
   it('holds a listed group when it was to go into the active one', async () => {
     const script = await group('Outer', ['Inner'], { into_active_group: true });
     const r = run(script, [['Inner', ['a']], 'Photo'], 'Inner');
+    expect(r.error).toBe('');
     expect(r.tree).toEqual([['Outer', [['Inner', ['a']]]], 'Photo']);
   });
 
@@ -271,6 +274,13 @@ describe.skipIf(!goCoreBinaryAvailable)('a new group', () => {
     expect(r.tree).toEqual(tree);
     expect(r.active).toBe('Photo');
     expect(r.named('Photo').shown).toBe(false);
+  });
+
+  it('says so when a failed call cannot be taken back', async () => {
+    const r = run(await group('Outer', ['Stuck']), ['Stuck', 'No way back'], 'Stuck');
+    expect(r.error).toBe(
+      'Move is not available. The document could not be put back and may be partly changed.'
+    );
   });
 
   it('goes into its parent, not a layer or an older group of the same name', async () => {
@@ -353,6 +363,14 @@ describe.skipIf(!goCoreBinaryAvailable)('moving into a group', () => {
     const off = run(script, tree, 'off', ['Dark', 'off']);
     expect(off.named('off').shown).toBe(false);
     expect(off.named('Dark').shown).toBe(false);
+  });
+
+  it.each(['a layer', 'a group'])('is an error when %s silently stays put', async (what) => {
+    const tree: Tree[] = [what === 'a layer' ? 'Still' : ['Still', []], ['Outer', ['x']]];
+    const r = run(await into('Still', 'Outer'), tree, 'x');
+    expect(r.error).toBe('Photoshop did not move "Still" into "Outer"');
+    expect(r.tree).toEqual(tree);
+    expect(r.active).toBe('x');
   });
 
   it('is taken back when Photoshop refuses the move', async () => {
