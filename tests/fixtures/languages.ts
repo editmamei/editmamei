@@ -152,6 +152,8 @@ const BESIDE: Record<string, Record<string, unknown>> = {
   'apply_image selection_name': { channel: 'saved' },
   'apply_image selection_name2': { channel2: 'saved' },
   'replace_sky sky_file': { sky: undefined },
+  // A file, since the built-in skies are those of the Photoshop installed here.
+  'replace_sky sky_name': { sky: undefined, sky_file: 'C:/Skies/Evening.jpg' },
 };
 
 /** The call that puts `value` in one field of an op's example, checked as the server checks it. */

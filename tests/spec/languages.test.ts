@@ -67,10 +67,14 @@ const NOT_SENT: [RegExp, string][] = [
 /** Tools the server registers outside `ceFactories`: they work on files, not in Photoshop. */
 const NO_SCRIPT = new Set(['ps_develop_raw']);
 
+/** Ops whose tool refuses to run on the computer the tests run on. */
+const NOT_HERE = new Set(process.platform === 'darwin' ? ['relight preview'] : []);
+
 const cases: [string, (typeof CORE_VERBS)[number], string, string][] = [];
 for (const verb of CORE_VERBS) {
   if (NOT_YET_IN_NEW_FORM.has(verb.name)) continue;
   for (const { name: op, example } of verb.ops) {
+    if (NOT_HERE.has(`${verb.name} ${op}`)) continue;
     const binding = photoshopAdapter.bindings[verb.name]?.[op];
     if (!example || !binding || isDirect(binding) || NO_SCRIPT.has(binding.tool ?? '')) continue;
     for (const field of sweptFields(verb, op)) {
