@@ -30,9 +30,12 @@ export const MAX_CALLS_PER_REPLY = 24;
  * times in a row, since a model can loop on a failing tool with different arguments each time.
  */
 export const METERED_MAX_STEPS = 60;
-/** With `moveOn`: the tools one turn may switch off, and the repeats it may be told off for, before it pauses after all. */
-export const MOVE_ON_LIMIT = 4;
 export const METERED_MAX_FAILURES = 3;
+/**
+ * With `moveOn`: how many tools one turn may switch off, and, counted apart, how many of its steps may ask for what is not
+ * run (a repeat, or a tool that is switched off), before it pauses after all.
+ */
+export const MOVE_ON_LIMIT = 4;
 
 export interface ToolRun extends Outcome {
   panel?: PanelRef;
@@ -72,7 +75,8 @@ export interface TurnDeps {
   /**
    * Where nobody sits watching to say "continue": a tool that keeps failing is switched off for the rest of the turn and
    * a step repeated without end is not run, each with a word to the model, and the turn goes on without them. It pauses
-   * only once MOVE_ON_LIMIT is used up. Left out: it pauses at the first.
+   * once MOVE_ON_LIMIT is used up. A tool counts as failing by `maxFailures`, so without that none is switched off. Left
+   * out: it pauses at the first.
    */
   moveOn?: boolean;
 }
@@ -110,7 +114,7 @@ export interface TurnState {
   repeats: number;
   /** Failures in a row, by tool name. */
   failures: Record<string, number>;
-  /** With `moveOn`: the tools switched off for this turn, and how many repeats were not run. */
+  /** With `moveOn`: the tools switched off for this turn, and how many steps asked for a repeat or for one of them. */
   off?: string[];
   held?: number;
 }
@@ -302,8 +306,8 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
     const held = state.repeats >= STUCK_REPEATS && deps.moveOn === true && (state.held ?? 0) < MOVE_ON_LIMIT;
     if (held) {
       state.held = (state.held ?? 0) + 1;
-      state.repeats = 0;
-      state.lastCalls = '';
+      // One short of the limit, with lastCalls kept: the same step again is held at once, and any other starts a new count.
+      state.repeats = STUCK_REPEATS - 1;
     }
     if (state.repeats >= STUCK_REPEATS) {
       if (msg.text.trim()) msg.toolCalls = [];
@@ -318,6 +322,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
     const tooMany = reply.toolCalls.length > MAX_CALLS_PER_REPLY;
     if (tooMany) msg.toolCalls = reply.toolCalls.slice(0, MAX_CALLS_PER_REPLY);
     let halt: TurnHalt | null = null;
+    let askedOff: string | undefined;
     for (const call of msg.toolCalls) {
       history.push({
         role: 'tool',
@@ -343,6 +348,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         continue;
       }
       if (off.has(call.name)) {
+        askedOff = call.name;
         finish(card, { text: OFF_TEXT(call.name), images: [], isError: true });
         continue;
       }
@@ -458,6 +464,17 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         text: `The assistant asked for ${reply.toolCalls.length} steps at once, so it ran the first ${MAX_CALLS_PER_REPLY} and paused. Say "continue" to let it carry on, or tell it what to do differently.`
       });
       return 'stuck';
+    }
+    // Not a failure and, with other settings each time, not a repeat: without a count of its own nothing would end it.
+    if (askedOff !== undefined) {
+      state.held = (state.held ?? 0) + 1;
+      if (state.held > MOVE_ON_LIMIT) {
+        history.push({
+          role: 'notice',
+          text: `The assistant kept asking for "${askedOff}", which keeps failing, so it paused. Say "continue" to let it try again, or tell it what to do differently.`
+        });
+        return 'stuck';
+      }
     }
     let failing = deps.maxFailures ? Object.entries(failures).find(([, n]) => n >= deps.maxFailures!) : undefined;
     if (failing && deps.moveOn && off.size < MOVE_ON_LIMIT) {

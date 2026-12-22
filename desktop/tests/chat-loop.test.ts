@@ -339,10 +339,56 @@ describe('runTurn', () => {
         new AbortController().signal
       );
       expect(end).toBe('stuck');
-      // Two runs, then one held back, MOVE_ON_LIMIT times; then two more and the pause.
-      expect(ran).toBe(2 * MOVE_ON_LIMIT + 2);
+      // Two runs and no more, however often it asks.
+      expect(ran).toBe(2);
+      expect(offered).toHaveLength(2 + MOVE_ON_LIMIT + 1);
       expect(history.filter((m) => m.role === 'tool' && /over and over/.test(m.text))).toHaveLength(MOVE_ON_LIMIT);
       expect((history.at(-1) as { text: string }).text).toContain('3 times in a row');
+    });
+
+    it('runs a held step again once another step came between', async () => {
+      const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+      const ran: string[] = [];
+      const step = (name: string): ProviderReply => ({ text: '', toolCalls: [call(name, 'a')] });
+      const end = await runServerTurn(
+        history,
+        {
+          ...deps(provider([...Array(3).fill(step('ps_ping')), step('ps_other'), step('ps_ping')], [])),
+          tools: two,
+          moveOn: true,
+          runTool: async (c) => {
+            ran.push(c.name);
+            return { text: 'ok', images: [], isError: false };
+          }
+        },
+        new AbortController().signal
+      );
+      expect(end).toBe('done');
+      expect(ran).toEqual(['ps_ping', 'ps_ping', 'ps_other', 'ps_ping']);
+    });
+
+    it('pauses when it keeps asking for a tool that is switched off, whatever the settings', async () => {
+      const offered: string[][] = [];
+      const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+      let ran = 0;
+      const end = await runServerTurn(
+        history,
+        {
+          ...deps(provider(Array.from({ length: 40 }, (_, n) => bad(n)), offered)),
+          maxFailures: 3,
+          moveOn: true,
+          runTool: async () => {
+            ran++;
+            return { text: 'bad args', images: [], isError: true };
+          }
+        },
+        new AbortController().signal
+      );
+      expect(end).toBe('stuck');
+      expect(ran).toBe(3);
+      expect(offered).toHaveLength(3 + MOVE_ON_LIMIT + 1);
+      expect(history.filter((m) => m.role === 'tool' && m.pending)).toHaveLength(0);
+      expect((history.at(-1) as { text: string }).text).toContain('kept asking for "ps_ping"');
     });
 
     it('pauses once that many tools are switched off', async () => {
@@ -381,6 +427,24 @@ describe('runTurn', () => {
     expect(ran).toMatchObject([{ name: 'verb', args: { op: 'x' } }]);
     // The card keeps the call as the model made it.
     expect(history[2]).toMatchObject({ role: 'tool', name: 'ps_ping' });
+  });
+
+  it("refuses a denied tool a host's own function leads to", async () => {
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    let ran = 0;
+    await runTurn(
+      history,
+      deps(scripted([{ text: '', toolCalls: [call('ps_ping', 'a')] }, { text: 'done', toolCalls: [] }]), {
+        smallTools: (c) => ({ ...c, name: 'execute_script' }),
+        runTool: async () => {
+          ran++;
+          return { text: 'ok', images: [], isError: false };
+        }
+      }),
+      new AbortController().signal
+    );
+    expect(ran).toBe(0);
+    expect(history[2]).toMatchObject({ role: 'tool', isError: true, text: '"execute_script" is not available in the chat.' });
   });
 
   it('stop leaves every tool call answered', async () => {
