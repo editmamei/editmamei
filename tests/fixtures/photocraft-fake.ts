@@ -762,6 +762,22 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
             faces: [{ style: 'Demi Bold', italic: false, axes: [['wght', 300, 600, 700]] }],
           };
         }
+        if (params.family === 'Twin Sans') {
+          // Two faces whose names are two words for one weight.
+          return {
+            faces: ['Black', 'Heavy', 'Black Italic', 'Heavy Italic'].map((style) => ({
+              style,
+              italic: style.endsWith('Italic'),
+              postscriptName: `TwinSans-${style.replace(' ', '')}`,
+              axes: [],
+            })),
+          };
+        }
+        if (params.family === 'Playfair Display Black') {
+          return {
+            faces: [{ style: 'Regular', italic: false, postscriptName: 'PlayfairDisplay-Black' }],
+          };
+        }
         if (params.family === 'Playfair Display') {
           return { faces: [{ style: 'Regular', italic: false, axes: [['wght', 400, 400, 900]] }] };
         }

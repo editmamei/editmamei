@@ -140,7 +140,29 @@ describe('PhotoCraft text', () => {
       await refusal(
         verb('text', 'create', { text: 'A', at: [0, 0], font: 'PlayfairDisplay-Light' })
       )
-    ).toMatch(/No font named "PlayfairDisplay-Light"/);
+    ).toMatch(/Playfair Display has no "Light" style.*Its styles: Regular, Medium,/);
+  });
+
+  it('takes the face a name spells out before another name for the same weight', async () => {
+    const { verb, sent } = setup({
+      fonts: ['Twin Sans', 'Playfair Display', 'Playfair Display Black'],
+    });
+    const font = async (name: string) => {
+      await verb('text', 'create', { text: 'A', at: [0, 0], font: name });
+      const { font: family, fontStyle } = sent('type.create').at(-1)!;
+      return [family, fontStyle];
+    };
+    // The family lists Black first and Heavy after it, as faces of their own.
+    for (const style of ['Black', 'Heavy', 'Black Italic', 'Heavy Italic']) {
+      const joined = style.replace(' ', '');
+      for (const name of [`Twin Sans ${style}`, `Twin Sans ${joined}`, `TwinSans-${joined}`]) {
+        expect([name, ...(await font(name))]).toEqual([name, 'Twin Sans', style]);
+      }
+    }
+    expect(await font('Twin Sans Heavy Oblique')).toEqual(['Twin Sans', 'Heavy Italic']);
+    // A face that has the PostScript name itself wins over a variable weight spelled the same.
+    expect(await font('PlayfairDisplay-Black')).toEqual(['Playfair Display Black', 'Regular']);
+    expect(await font('PlayfairDisplay-Bold')).toEqual(['Playfair Display', 'Bold']);
   });
 
   it('offers no weight for axes it can’t read, or past either end of one, and none twice', async () => {

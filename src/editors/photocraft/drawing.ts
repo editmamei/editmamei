@@ -68,16 +68,33 @@ export function stylesOf(faces: Face[]): string[] {
   return [...new Set(styles)];
 }
 
-/** One spelling per style: "Semi Bold", "semibold" and "Demi-Bold" are the same. */
-const styleKey = (s: string) =>
-  norm(s)
-    .replace(/ /g, '')
+const letters = (s: string) => norm(s).replace(/ /g, '');
+
+/** A style with one word for its slant: "Bold Oblique" and "BoldItalic" are the same. */
+const slantKey = (s: string) =>
+  letters(s)
     .replace('oblique', 'italic')
-    .replace('demi', 'semi')
-    .replace(/ultra(?=light|bold)/, 'extra')
-    .replace('heavy', 'black')
     .replace('normal', 'regular')
     .replace('regularitalic', 'italic');
+
+/** One spelling per style: "Semi Bold", "semibold" and "Demi-Bold" are the same. */
+const styleKey = (s: string) =>
+  slantKey(s)
+    .replace('demi', 'semi')
+    .replace(/ultra(?=light|bold)/, 'extra')
+    .replace('heavy', 'black');
+
+/**
+ * The style `want` names, by the closest spelling. A family can hold both of two names for one
+ * weight ("Heavy" and "Black") as faces of their own, so those count as one only at the end.
+ */
+const styleNamed = (styles: string[], want: string): string | undefined => {
+  for (const key of [letters, slantKey, styleKey]) {
+    const named = styles.find((s) => key(s) === key(want));
+    if (named) return named;
+  }
+  return undefined;
+};
 
 /**
  * A font name as PhotoCraft's family and style: "Arial" or "Arial Bold" (any case), or a
@@ -99,23 +116,12 @@ export async function resolveFont(pc: PhotoCraftBackend, name: string): Promise<
       faces.find((f) => f.postscriptName?.toLowerCase() === ps);
     if (face) return { font: family, fontStyle: face.style };
     const styles = stylesOf(faces);
-    const named = styles.find((s) => styleKey(s) === styleKey(style));
+    const named = styleNamed(styles, style);
     if (named) return { font: family, fontStyle: named };
-    throw new PhotoCraftError(
-      `${family} has no "${style}" style in PhotoCraft. Its styles: ${styles.join(', ')}.`,
-      'bad_input'
-    );
+    throw noStyle(family, style, styles);
   }
-  // A PostScript name: look for the family whose name starts it.
+  // A PostScript name: the face that has it, in a family whose name starts it.
   const ps = name.replace(/[\s_]/g, '');
-  const joined = families.find((f) =>
-    ps.toLowerCase().startsWith(f.replace(/\s/g, '').toLowerCase() + '-')
-  );
-  if (joined) {
-    const style = styleKey(ps.slice(ps.indexOf('-', joined.replace(/\s/g, '').length) + 1));
-    const named = stylesOf(await facesOf(pc, joined)).find((s) => styleKey(s) === style);
-    if (named) return { font: joined, fontStyle: named };
-  }
   for (const f of families.filter((x) =>
     ps.toLowerCase().startsWith(x.replace(/\s/g, '').toLowerCase().slice(0, 4))
   )) {
@@ -124,11 +130,29 @@ export async function resolveFont(pc: PhotoCraftBackend, name: string): Promise<
     );
     if (face) return { font: f, fontStyle: face.style };
   }
+  // No face lists the PostScript name of a variable font's other weights: family, hyphen, style.
+  const joinedName = (f: string) => f.replace(/\s/g, '').toLowerCase() + '-';
+  const joined = families
+    .filter((f) => ps.toLowerCase().startsWith(joinedName(f)))
+    .sort((a, b) => b.length - a.length)[0];
+  if (joined) {
+    const style = ps.slice(joinedName(joined).length);
+    const styles = stylesOf(await facesOf(pc, joined));
+    const named = styleNamed(styles, style);
+    if (named) return { font: joined, fontStyle: named };
+    throw noStyle(joined, style, styles);
+  }
   throw new PhotoCraftError(
     `No font named "${name}" in PhotoCraft. Closest: ${closest(families, name).join(', ')}.`,
     'bad_input'
   );
 }
+
+const noStyle = (family: string, style: string, styles: string[]) =>
+  new PhotoCraftError(
+    `${family} has no "${style}" style in PhotoCraft. Its styles: ${styles.join(', ')}.`,
+    'bad_input'
+  );
 
 export async function facesOf(pc: PhotoCraftBackend, family: string): Promise<Face[]> {
   return (await pc.command<{ faces?: Face[] }>('type.fonts', { family }))?.faces ?? [];
