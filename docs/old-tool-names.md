@@ -419,6 +419,7 @@ A field keeps its name in the 2.0 tool unless it is listed here or below.
 | `ps_get_layer_bounds_diff target_top` | `compare region` | The rectangle is {x, y, width, height}, not its left, top, right and bottom edges. |
 | `ps_group confirm` | `layer layer` | ungroup names the group in layer and is itself the confirmation; there is no flag to leave off. |
 | `ps_group into_active_group` | `layer group` | Nesting in the active group needs its name: group names the group to go inside. |
+| `ps_group parent_group` | `layer group` |  |
 | `ps_move_layer_to_position layer_to_move` | `layer layer` |  |
 | `ps_path apply_to_active_layer` | `path in_place` |  |
 | `ps_path closed` | `path closed` | Its op (create_from_placement) is retired; path op=create takes closed. |

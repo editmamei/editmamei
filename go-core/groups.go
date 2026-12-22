@@ -30,13 +30,18 @@ func releaseClippingMask() string {
 	return fmt.Sprintf(tpl[vault.ReleaseClip], helperFunctions(), getContextInfo())
 }
 
-// createGroup moves layerNames into the new group, the first on top.
+// createGroup moves layerNames into the new group, the first on top, and the
+// new group into parentGroup when that isn't empty.
 // intoActiveGroup (Phase 4 layer-placement-bug fix) suppresses the default
 // hoist-out-of-the-active-group behavior, keeping PS's native nesting.
-func createGroup(name string, layerNames []string, intoActiveGroup bool) string {
+func createGroup(name string, layerNames []string, parentGroup string, intoActiveGroup bool) string {
 	quoted := make([]string, len(layerNames))
 	for i, n := range layerNames {
 		quoted[i] = jsLit(n)
+	}
+	parent := "null"
+	if parentGroup != "" {
+		parent = jsLit(parentGroup)
 	}
 	return fmt.Sprintf(
 		tpl[vault.CreateGroup],
@@ -47,8 +52,9 @@ func createGroup(name string, layerNames []string, intoActiveGroup bool) string 
 		notFoundMessageHelper(),
 		moveIntoGroupHelper(),
 		"["+strings.Join(quoted, ", ")+"]",
-		jsLit(name),
+		parent,
 		jsBool(intoActiveGroup),
+		jsLit(name),
 	)
 }
 

@@ -147,10 +147,13 @@ func init() {
 
 		// createGroup. Slots: 1=parentPathHelper, 2=hoistFromActiveGroupHelper,
 		// 3=getContextInfo, 4=normNameHelper, 5=notFoundMessageHelper,
-		// 6=moveIntoGroupHelper, 7=requested layer names (JS array), 8=name(jsLit),
-		// 9=into_active_group (jsBool). Every name is found before anything is
+		// 6=moveIntoGroupHelper, 7=requested layer names (JS array),
+		// 8=parent group name (jsLit, or null), 9=into_active_group (jsBool),
+		// 10=name(jsLit). The list and the parent are checked before anything is
 		// made, and a move that fails steps the document back, so a refused call
-		// leaves no group behind. Phase 4 (layer-placement bug): the Mk descriptor below carries
+		// leaves no group behind. The new group goes into its parent as the
+		// object just made, never by name: another layer can have that name.
+		// Phase 4 (layer-placement bug): the Mk descriptor below carries
 		// no target reference, so with a group active PS nests the new group
 		// INSIDE it (native "relative to current target" rule) — contradicting
 		// this tool's documented "above the active layer" placement.
@@ -175,17 +178,17 @@ func init() {
     %s
     %s
 
-    function findLayerByName(layers, wantedNorm, depth) {
+    function findLayerByName(layers, wantedNorm, groupsOnly, depth) {
       if (depth === undefined) depth = 0;
       if (depth > 32) return null;
       for (var i = 0; i < layers.length; i++) {
         var l = layers[i];
-        if (normName(l.name) === wantedNorm) return l;
         var isGroup = false;
         try { isGroup = (l instanceof LayerSet); } catch (e) {}
+        if ((isGroup || !groupsOnly) && normName(l.name) === wantedNorm) return l;
         if (isGroup) {
           try {
-            var found = findLayerByName(l.layers, wantedNorm, depth + 1);
+            var found = findLayerByName(l.layers, wantedNorm, groupsOnly, depth + 1);
             if (found) return found;
           } catch (e) {}
         }
@@ -196,33 +199,49 @@ func init() {
     var requested = %s;
     var targets = [];
     for (var ri = 0; ri < requested.length; ri++) {
-      var target = findLayerByName(doc.layers, normName(requested[ri]));
+      var target = findLayerByName(doc.layers, normName(requested[ri]), false);
       if (!target) throw new Error(__notFoundMessage('Layer', requested[ri], false));
       targets.push(target);
     }
+    var parentName = %s;
+    var parent = null;
+    if (parentName !== null) {
+      parent = findLayerByName(doc.layers, normName(parentName), true);
+      if (!parent) throw new Error(__notFoundMessage('Group', parentName, true));
+    }
+    for (var ci = 0; ci < targets.length; ci++) {
+      for (var cj = 0; cj < targets.length; cj++) {
+        if (ci !== cj && targets[ci] === targets[cj]) throw new Error('layers names a layer twice.');
+        if (targets[ci].typename === 'LayerSet' && __groupHolds(targets[ci], targets[cj])) {
+          throw new Error('"' + targets[cj].name + '" is already inside a group the list names: leave one of them out.');
+        }
+      }
+      if (parent && (targets[ci] === parent || (targets[ci].typename === 'LayerSet' && __groupHolds(targets[ci], parent)))) {
+        throw new Error('The new group cannot go into "' + parent.name + '" and also hold it: leave "' + targets[ci].name + '" out of layers.');
+      }
+    }
 
     var __preMkActive = doc.activeLayer;
-    var __preMkShown = __preMkActive.visible;
-    var __before = doc.activeHistoryState;
-
-    // Mk LyrS — create a new group. PS has no target reference to attach
-    // here, so it nests the new group inside the active layer's group when
-    // one is active. __hoistFromActiveGroupIfNeeded below moves the new
-    // group back out to sit ABOVE (a sibling of) that active group by
-    // default, matching this tool's documented placement.
-    var mkDesc = new ActionDescriptor();
-    var mkRef = new ActionReference();
-    mkRef.putClass(stringIDToTypeID('layerSection'));
-    mkDesc.putReference(charIDToTypeID('null'), mkRef);
-    var nameDesc = new ActionDescriptor();
-    nameDesc.putString(charIDToTypeID('Nm  '), %s);
-    mkDesc.putObject(charIDToTypeID('Usng'), stringIDToTypeID('layerSection'), nameDesc);
-    executeAction(charIDToTypeID('Mk  '), mkDesc, DialogModes.NO);
-
-    var newGroup = doc.activeLayer;
     var __intoActiveGroup = %s;
-    var __hoisted = __hoistFromActiveGroupIfNeeded(doc, __preMkActive, newGroup, __intoActiveGroup);
-    try {
+    var newGroup = null;
+    var __hoisted = false;
+    __orPutBack(doc, function () {
+      // Mk LyrS — create a new group. PS has no target reference to attach
+      // here, so it nests the new group inside the active layer's group when
+      // one is active. __hoistFromActiveGroupIfNeeded below moves the new
+      // group back out to sit ABOVE (a sibling of) that active group by
+      // default, matching this tool's documented placement.
+      var mkDesc = new ActionDescriptor();
+      var mkRef = new ActionReference();
+      mkRef.putClass(stringIDToTypeID('layerSection'));
+      mkDesc.putReference(charIDToTypeID('null'), mkRef);
+      var nameDesc = new ActionDescriptor();
+      nameDesc.putString(charIDToTypeID('Nm  '), %s);
+      mkDesc.putObject(charIDToTypeID('Usng'), stringIDToTypeID('layerSection'), nameDesc);
+      executeAction(charIDToTypeID('Mk  '), mkDesc, DialogModes.NO);
+
+      newGroup = doc.activeLayer;
+      __hoisted = __hoistFromActiveGroupIfNeeded(doc, __preMkActive, newGroup, __intoActiveGroup);
       // With a layer inside a listed group active, the new group is made in
       // that listed group: it comes out first, or neither could hold the other.
       for (var ti = 0; ti < targets.length; ti++) {
@@ -233,19 +252,15 @@ func init() {
       }
       // Reverse order, so the first listed name ends up on top.
       for (var li = targets.length - 1; li >= 0; li--) {
-        __moveIntoGroup(doc, targets[li], newGroup);
+        __moveIntoGroup(targets[li], newGroup);
       }
-    } catch (eMove) {
-      doc.activeHistoryState = __before;
-      // A history state can bring back an older selection.
-      try { __selectAsShown(doc, __preMkActive, __preMkShown); } catch (eSel) {}
-      throw eMove;
-    }
+      if (parent) __moveIntoGroup(newGroup, parent);
+    });
 
     return {
       created: true,
       groupName: newGroup.name,
-      moved_count: targets.length,
+      moved_count: newGroup.layers.length,
       hoisted: __hoisted,
       parent_path: __parentPathOf(doc, newGroup),
       context: getContextInfo()
@@ -335,7 +350,7 @@ func init() {
     var group = findGroupByName(doc.layers);
     if (!group) throw new Error(__notFoundMessage('Group', %s, true));
 
-    __moveIntoGroup(doc, layer, group);
+    __orPutBack(doc, function () { __moveIntoGroup(layer, group); });
 
     return {
       moved: true,

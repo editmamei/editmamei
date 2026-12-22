@@ -57,7 +57,7 @@ func TestAddAdjustmentLayerCarriesHoistAndParentPath(t *testing.T) {
 }
 
 func TestCreateGroupCarriesHoistAndParentPath(t *testing.T) {
-	outDefault := createGroup("edits", nil, false)
+	outDefault := createGroup("edits", nil, "", false)
 	wants := []string{
 		`var __preMkActive = doc.activeLayer;`,
 		`__hoistFromActiveGroupIfNeeded(doc, __preMkActive, newGroup, __intoActiveGroup);`,
@@ -72,7 +72,7 @@ func TestCreateGroupCarriesHoistAndParentPath(t *testing.T) {
 		}
 	}
 
-	outIntoGroup := createGroup("edits", nil, true)
+	outIntoGroup := createGroup("edits", nil, "", true)
 	if !strings.Contains(outIntoGroup, `var __intoActiveGroup = true;`) {
 		t.Errorf("createGroup(intoActiveGroup=true) should emit __intoActiveGroup = true")
 	}

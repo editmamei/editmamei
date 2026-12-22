@@ -113,8 +113,9 @@ func hoistFromActiveGroupHelper() string {
 	return tpl[vault.HoistGroup]
 }
 
-// moveIntoGroupHelper returns __groupHolds and __moveIntoGroup, which moves a
-// layer or a whole group to the top of a group.
+// moveIntoGroupHelper returns __moveIntoGroup, which moves a layer or a whole
+// group to the top of a group, __groupHolds, and __orPutBack, which takes a
+// change back when it fails.
 func moveIntoGroupHelper() string {
 	return tpl[vault.MoveInto]
 }

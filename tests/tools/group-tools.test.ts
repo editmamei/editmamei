@@ -145,15 +145,22 @@ describe('createGroupTools', () => {
     expect(build.params).toEqual({ name: 'edits', into_active_group: false });
   });
 
+  it('group op=create passes the parent group to the snippet', async () => {
+    const tools = createGroupTools(conn.asConnection(), snippetClient);
+    await callTool(tools, 'ps_group', { op: 'create', name: 'edits', parent_group: 'Outer' });
+    expect(snippetClient.lastBuild().params).toEqual({
+      name: 'edits',
+      into_active_group: false,
+      parentGroup: 'Outer',
+    });
+  });
+
   // ===========================================================================
   // Bug I (createGroup) — em-dash normalization regression pin
   //
-  // Session 2026-06-04 (IMG_1022 grade) created a group with a layers list
-  // ["Warm — 81", "Curves — S-pop", "Vibrance", "Levels — contrast"] and got
-  // moved_count=1 — only "Vibrance" (no em-dash) matched. The other three
-  // landed in notFound silently. moveLayerToGroup had been fixed for the same
-  // class of bug, but the fix didn't propagate to createGroup. This pin matches
-  // the existing one on op=add_layer below.
+  // A layer name with an em dash must reach the script unchanged: the script
+  // matches dashes loosely, and refuses the call when a listed name has no
+  // match. op=add_layer below has the same pin.
   // ===========================================================================
   it('group op=create passes em-dash layer names through to the snippet', async () => {
     const tools = createGroupTools(conn.asConnection(), snippetClient);

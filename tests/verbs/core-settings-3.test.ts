@@ -267,7 +267,7 @@ describe('add_adjustment placement and mask flags', () => {
 });
 
 describe('layer group inside a group', () => {
-  it('Photoshop makes the group, then moves it into the named one', async () => {
+  it('Photoshop makes the group in the named one, in one call', async () => {
     const x = run(photoshopAdapter, 'layer', 'group', ps, {
       op: 'group',
       name: 'Inner',
@@ -276,8 +276,7 @@ describe('layer group inside a group', () => {
     });
     await x.go();
     expect(sent(x.r, 'ps_group')).toEqual([
-      { op: 'create', name: 'Inner', layers: ['A'] },
-      { op: 'add_layer', layer_name: 'Inner', group_name: 'Outer' },
+      { op: 'create', name: 'Inner', layers: ['A'], parent_group: 'Outer' },
     ]);
     const bad = run(photoshopAdapter, 'layer', 'group', ps, { op: 'group', group: 'Outer' });
     expect(await refused(bad.go)).toBe('bad_input');

@@ -8,11 +8,21 @@ import { goBuild, goCoreBinaryAvailable } from './_helpers.ts';
 /** A layer by name, or a group as [name, its layers top first]. */
 type Tree = string | [string, Tree[]];
 
+let ids = 0;
+
 class ArtLayer {
   typename = 'ArtLayer';
-  visible = true;
+  id = ++ids;
+  /** Its own flag; `visible` counts the groups around it too, and sets only this. */
+  shown = true;
   parent!: { layers: ArtLayer[] };
   constructor(public name: string) {}
+  get visible(): boolean {
+    return this.shown && (!(this.parent instanceof ArtLayer) || this.parent.visible);
+  }
+  set visible(v: boolean) {
+    this.shown = v;
+  }
   get siblings() {
     return this.parent.layers;
   }
@@ -61,16 +71,16 @@ class LayerSet extends ArtLayer {
 }
 
 /** Runs `script` on a document of `tree` with `active` selected. */
-function run(script: string, tree: Tree[], active: string, hidden: string[] = []) {
-  let selected: ArtLayer;
+function run(script: string, tree: Tree[], active: string | string[], hidden: string[] = []) {
+  let picked: ArtLayer[] = [];
   const doc = {
     get activeLayer() {
-      return selected;
+      return picked[0]!;
     },
     // Selecting a hidden layer shows it.
     set activeLayer(l: ArtLayer) {
-      selected = l;
-      l.visible = true;
+      picked = [l];
+      l.shown = true;
     },
     get layers() {
       return root.layers;
@@ -89,7 +99,7 @@ function run(script: string, tree: Tree[], active: string, hidden: string[] = []
       // Photoshop can bring back an older selection than the one the state was read with.
       return () => {
         back();
-        selected = root.layers[0]!;
+        picked = [root.layers[0]!];
       };
     },
     set activeHistoryState(state: () => void) {
@@ -108,12 +118,29 @@ function run(script: string, tree: Tree[], active: string, hidden: string[] = []
   };
   build(root, tree);
   const named = (n: string) => all.find((l) => l.name === n)!;
-  doc.activeLayer = named(active);
-  for (const n of hidden) named(n).visible = false;
+  picked = [active].flat().map(named);
+  for (const n of hidden) named(n).shown = false;
 
+  class ActionReference {
+    ids: number[] = [];
+    putClass() {}
+    putProperty() {}
+    putEnumerated() {}
+    putIdentifier(_cls: string, id: number) {
+      this.ids.push(id);
+    }
+  }
   class ActionDescriptor {
     name = '';
-    putReference() {}
+    ids: number[] = [];
+    makeVisible = true;
+    putReference(_key: string, ref: ActionReference) {
+      this.ids = ref.ids;
+    }
+    putBoolean(key: string, value: boolean) {
+      expect(key).toBe('makeVisible');
+      this.makeVisible = value;
+    }
     putString(_key: string, value: string) {
       this.name = value;
     }
@@ -121,11 +148,24 @@ function run(script: string, tree: Tree[], active: string, hidden: string[] = []
       this.name = value.name;
     }
   }
+  const every = (g: LayerSet): ArtLayer[] =>
+    g.layers.flatMap((l) => (l instanceof LayerSet ? [l, ...every(l)] : [l]));
   /** Photoshop makes a group inside the selected group, else above the selected layer. */
   const executeAction = (event: string, d: ActionDescriptor) => {
+    if (event === 'selectNoLayers') {
+      picked = [];
+      return;
+    }
+    if (event === 'select') {
+      picked = every(root).filter((l) => d.ids.includes(l.id));
+      if (d.makeVisible) picked.forEach((l) => (l.shown = true));
+      return;
+    }
     expect(event).toBe('Mk  ');
     const made = new LayerSet(d.name, doc);
-    if (selected instanceof LayerSet) selected.put(made, 0);
+    const selected = picked[0];
+    if (!selected) root.put(made, 0);
+    else if (selected instanceof LayerSet) selected.put(made, 0);
     else (selected.parent as LayerSet).put(made, selected.siblings.indexOf(selected));
     doc.activeLayer = made;
   };
@@ -134,9 +174,14 @@ function run(script: string, tree: Tree[], active: string, hidden: string[] = []
     app: { documents: [doc], activeDocument: doc },
     LayerSet,
     ActionDescriptor,
-    ActionReference: class {
-      putClass() {}
-    },
+    ActionReference,
+    executeActionGet: () => ({
+      hasKey: () => true,
+      getList: () => ({
+        count: picked.length,
+        getReference: (i: number) => ({ getIdentifier: () => picked[i]!.id }),
+      }),
+    }),
     ElementPlacement: { INSIDE: 'INSIDE', PLACEBEFORE: 'PLACEBEFORE' },
     DialogModes: { NO: 'NO' },
     executeAction,
@@ -153,10 +198,17 @@ function run(script: string, tree: Tree[], active: string, hidden: string[] = []
   }
   const show = (list: ArtLayer[]): Tree[] =>
     list.map((l) => (l instanceof LayerSet ? [l.name, show(l.layers)] : l.name));
-  return { result, error, tree: show(root.layers), active: selected!.name, named };
+  return {
+    result,
+    error,
+    tree: show(root.layers),
+    active: picked.map((l) => l.name).join(),
+    named,
+  };
 }
 
-const group = (name: string, layerNames?: string[]) => goBuild('createGroup', { name, layerNames });
+const group = (name: string, layerNames?: string[], more: Record<string, unknown> = {}) =>
+  goBuild('createGroup', { name, layerNames, ...more });
 const into = (layerName: string, groupName: string) =>
   goBuild('moveLayerToGroup', { layerName, groupName });
 
@@ -174,7 +226,32 @@ describe.skipIf(!goCoreBinaryAvailable)('a new group', () => {
     const script = await group('Outer', ['Inner']);
     const r = run(script, [['Inner', ['a']], 'Photo'], on);
     expect(r.error).toBe('');
-    expect(r.tree).toContainEqual(['Outer', [['Inner', ['a']]]]);
+    expect(r.tree).toEqual([['Outer', [['Inner', ['a']]]], 'Photo']);
+  });
+
+  it('holds a listed group when it was to go into the active one', async () => {
+    const script = await group('Outer', ['Inner'], { into_active_group: true });
+    const r = run(script, [['Inner', ['a']], 'Photo'], 'Inner');
+    expect(r.tree).toEqual([['Outer', [['Inner', ['a']]]], 'Photo']);
+  });
+
+  it('finds a listed name whatever its case and dashes', async () => {
+    const r = run(
+      await group('Outer', ['sky - warm']),
+      [['Sky \u2014 Warm', []], 'Photo'],
+      'Photo'
+    );
+    expect(r.tree).toEqual([['Outer', [['Sky \u2014 Warm', []]]], 'Photo']);
+  });
+
+  it.each([
+    ['a layer twice', ['Photo', 'photo'], /^layers names a layer twice\.$/],
+    ['a group and a layer in it', ['Inner', 'a'], /^"a" is already inside a group the list names/],
+  ])('is not made when the list names %s', async (_what, layers, says) => {
+    const tree: Tree[] = [['Inner', ['a']], 'Photo'];
+    const r = run(await group('Outer', layers), tree, 'Photo');
+    expect(r.error).toMatch(says);
+    expect(r.tree).toEqual(tree);
   });
 
   it('is not made when a listed name is missing', async () => {
@@ -184,12 +261,38 @@ describe.skipIf(!goCoreBinaryAvailable)('a new group', () => {
     expect(r.tree).toEqual(tree);
   });
 
-  it('is taken back when a layer cannot be moved', async () => {
-    const tree: Tree[] = [['Inner', ['a']], 'Stuck', 'Photo'];
-    const r = run(await group('Outer', ['Stuck', 'Inner']), tree, 'Photo');
+  it.each([
+    ['layer', 'Stuck'],
+    ['group', ['Stuck', ['s']]],
+  ] as [string, Tree][])('is taken back when a %s cannot be moved', async (_kind, stuck) => {
+    const tree: Tree[] = [['Inner', ['a']], stuck, 'Photo'];
+    const r = run(await group('Outer', ['Stuck', 'Inner']), tree, 'Photo', ['Photo']);
     expect(r.error).toBe('Move is not available');
     expect(r.tree).toEqual(tree);
     expect(r.active).toBe('Photo');
+    expect(r.named('Photo').shown).toBe(false);
+  });
+
+  it('goes into its parent, not a layer or an older group of the same name', async () => {
+    const script = await group('Sky', ['Sky'], { parentGroup: 'Outer' });
+    const r = run(script, ['Sky', ['Sky', ['old']], ['Outer', ['x']], 'Photo'], 'Photo');
+    expect(r.error).toBe('');
+    expect(r.tree).toEqual([['Sky', ['old']], ['Outer', [['Sky', ['Sky']], 'x']], 'Photo']);
+    expect(r.result).toMatchObject({ moved_count: 1, parent_path: ['Outer'] });
+    expect(r.active).toBe('Sky');
+  });
+
+  it.each(['Outer', 'Kid'])('is not made in a parent it would hold: %s', async (parentGroup) => {
+    const tree: Tree[] = [['Outer', [['Kid', []]]], 'Photo'];
+    const r = run(await group('New', ['Outer'], { parentGroup }), tree, 'Photo');
+    expect(r.error).toMatch(/^The new group cannot go into ".*" and also hold it/);
+    expect(r.tree).toEqual(tree);
+  });
+
+  it('is not made when its parent is missing or only a layer', async () => {
+    const r = run(await group('New', ['Photo'], { parentGroup: 'x' }), ['x', 'Photo'], 'Photo');
+    expect(r.error).toMatch(/^Group not found: x/);
+    expect(r.tree).toEqual(['x', 'Photo']);
   });
 
   it('is empty when no layers are listed', async () => {
@@ -223,7 +326,41 @@ describe.skipIf(!goCoreBinaryAvailable)('moving into a group', () => {
     const script = await into('Inner', 'Outer');
     const r = run(script, [['Inner', []], ['Outer', []], 'Photo'], 'Photo', ['Photo']);
     expect(r.active).toBe('Photo');
-    expect(r.named('Photo').visible).toBe(false);
+    expect(r.named('Photo').shown).toBe(false);
+  });
+
+  it.each([
+    ['nothing', []],
+    ['several layers', ['Photo', 'Glow']],
+  ] as [string, string[]][])('keeps %s selected', async (_what, on) => {
+    const r = run(
+      await into('Inner', 'Outer'),
+      [['Inner', []], ['Outer', []], 'Photo', 'Glow'],
+      on
+    );
+    expect(r.error).toBe('');
+    expect(r.active).toBe(on.join());
+  });
+
+  it('leaves the own visibility of layers in a hidden group as it was', async () => {
+    const script = await into('Inner', 'Outer');
+    const tree: Tree[] = [
+      ['Dark', [['Inner', []], 'off']],
+      ['Outer', []],
+    ];
+    const out = run(script, tree, 'Inner', ['Dark']);
+    expect(out.named('Inner').visible).toBe(true);
+    const off = run(script, tree, 'off', ['Dark', 'off']);
+    expect(off.named('off').shown).toBe(false);
+    expect(off.named('Dark').shown).toBe(false);
+  });
+
+  it('is taken back when Photoshop refuses the move', async () => {
+    const tree: Tree[] = [['Stuck', ['s']], ['Outer', ['x']], 'Photo'];
+    const r = run(await into('Stuck', 'Outer'), tree, 'Photo');
+    expect(r.error).toBe('Move is not available');
+    expect(r.tree).toEqual(tree);
+    expect(r.active).toBe('Photo');
   });
 
   it.each(['Outer', 'Kid'])('refuses to move a group into itself or its own: %s', async (to) => {

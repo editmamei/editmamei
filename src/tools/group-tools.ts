@@ -35,7 +35,12 @@ const createGroupSchema: JsonSchemaObject = {
       type: 'array',
       items: { type: 'string' },
       description:
-        'Optional list of existing layer names to move into the new group. The first listed name ends up on top of the group stack. A name that matches no layer is refused, and no group is made.',
+        'Optional list of existing layer names to move into the new group. The first listed name ends up on top of the group stack. A name that matches no layer, a layer named twice, or a layer listed with a group that holds it is refused, and no group is made.',
+    },
+    parent_group: {
+      type: 'string',
+      description:
+        'Existing group to put the new group in, at its top (recursive search). It decides the place, whatever into_active_group says. Not a group listed in layers, or one inside it.',
     },
     into_active_group: {
       type: 'boolean',
@@ -346,6 +351,7 @@ async function createGroup(
       const intoActiveGroup = (args.into_active_group as boolean) ?? false;
       const params: Record<string, unknown> = { name, into_active_group: intoActiveGroup };
       if (layers !== undefined) params.layerNames = layers;
+      if (args.parent_group !== undefined) params.parentGroup = args.parent_group;
       return params;
     },
     successText: (result, args) => {

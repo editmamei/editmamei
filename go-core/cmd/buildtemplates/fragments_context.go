@@ -237,37 +237,80 @@ function __hoistFromActiveGroupIfNeeded(doc, preMkActive, newLayer, intoActiveGr
 		// refuses that for a LayerSet ("Illegal Argument"), and accepts placing
 		// one before a layer. So a group is placed before a temporary layer at
 		// the top of the target, which works for an empty target too. Adding
-		// that layer selects it, and selecting a hidden layer again shows it,
-		// so both the selection and its visibility are put back.
+		// that layer selects it, so the selection is put back by layer id with
+		// makeVisible false: setting activeLayer shows a hidden layer, and
+		// .visible can't put that back, because it reads the groups around a
+		// layer too. __orPutBack runs a change and, when it throws, steps the
+		// document and the selection back before passing the error on.
 		vault.MoveInto: `
-function __groupHolds(group, wanted) {
+function __groupHolds(group, wanted, directly) {
   for (var i = 0; i < group.layers.length; i++) {
     var l = group.layers[i];
     if (l === wanted) return true;
-    if (l.typename === 'LayerSet' && __groupHolds(l, wanted)) return true;
+    if (!directly && l.typename === 'LayerSet' && __groupHolds(l, wanted)) return true;
   }
   return false;
 }
-function __selectAsShown(doc, layer, shown) {
-  doc.activeLayer = layer;
-  if (layer.visible !== shown) layer.visible = shown;
+function __selectedIds() {
+  var ref = new ActionReference();
+  ref.putProperty(stringIDToTypeID('property'), stringIDToTypeID('targetLayersIDs'));
+  ref.putEnumerated(stringIDToTypeID('document'), stringIDToTypeID('ordinal'), stringIDToTypeID('targetEnum'));
+  var d = executeActionGet(ref);
+  var key = stringIDToTypeID('targetLayersIDs');
+  var ids = [];
+  if (d.hasKey(key)) {
+    var list = d.getList(key);
+    for (var i = 0; i < list.count; i++) ids.push(list.getReference(i).getIdentifier());
+  }
+  return ids;
 }
-function __moveIntoGroup(doc, layer, group) {
-  if (layer.typename !== 'LayerSet') {
-    layer.move(group, ElementPlacement.INSIDE);
+function __selectIds(ids) {
+  var ref = new ActionReference();
+  var d = new ActionDescriptor();
+  if (ids.length === 0) {
+    ref.putEnumerated(stringIDToTypeID('layer'), stringIDToTypeID('ordinal'), stringIDToTypeID('targetEnum'));
+    d.putReference(stringIDToTypeID('null'), ref);
+    executeAction(stringIDToTypeID('selectNoLayers'), d, DialogModes.NO);
     return;
   }
-  if (layer === group || __groupHolds(layer, group)) {
-    throw new Error('Cannot move a group into itself or into a group inside it');
-  }
-  var active = doc.activeLayer;
-  var shown = active.visible;
-  var spot = group.artLayers.add();
+  for (var i = 0; i < ids.length; i++) ref.putIdentifier(stringIDToTypeID('layer'), ids[i]);
+  d.putReference(stringIDToTypeID('null'), ref);
+  d.putBoolean(stringIDToTypeID('makeVisible'), false);
+  executeAction(stringIDToTypeID('select'), d, DialogModes.NO);
+}
+function __orPutBack(doc, change) {
+  var selected = __selectedIds();
+  var before = doc.activeHistoryState;
   try {
-    layer.move(spot, ElementPlacement.PLACEBEFORE);
-  } finally {
-    spot.remove();
-    __selectAsShown(doc, active, shown);
+    change();
+  } catch (e) {
+    var kept = '';
+    try { doc.activeHistoryState = before; } catch (eBack) {
+      kept = ' The document could not be put back and may be partly changed.';
+    }
+    // A history state can bring back an older selection.
+    try { __selectIds(selected); } catch (eSel) {}
+    if (kept) throw new Error(e.message + kept);
+    throw e;
+  }
+}
+function __moveIntoGroup(layer, group) {
+  if (layer.typename !== 'LayerSet') {
+    layer.move(group, ElementPlacement.INSIDE);
+  } else {
+    if (layer === group || __groupHolds(layer, group)) {
+      throw new Error('Cannot move a group into itself or into a group inside it');
+    }
+    var selected = __selectedIds();
+    var spot = group.artLayers.add();
+    var failed = null;
+    try { layer.move(spot, ElementPlacement.PLACEBEFORE); } catch (eMove) { failed = eMove; }
+    try { spot.remove(); } catch (eSpot) { failed = failed || eSpot; }
+    if (failed) throw failed;
+    __selectIds(selected);
+  }
+  if (!__groupHolds(group, layer, true)) {
+    throw new Error('Photoshop did not move "' + layer.name + '" into "' + group.name + '"');
   }
 }
 `,

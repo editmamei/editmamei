@@ -1043,22 +1043,20 @@ const layerOps: Record<string, Binding> = {
     }
     return ctx.invoke('ps_merge', { mode: 'flatten' });
   }),
-  group: bind(
-    'ps_group',
-    async (a, ctx) => {
-      if (a.group === undefined) {
-        return ctx.invoke('ps_group', { op: 'create', ...pick(a, 'name', 'layers') });
-      }
-      if (typeof a.name !== 'string') {
-        throw new VerbError('group needs name: the new group to move into it.', 'bad_input');
-      }
-      await requireGroup(ctx, a.group);
-      const r = await must(ctx, 'ps_group', { op: 'create', ...pick(a, 'name', 'layers') });
-      await must(ctx, 'ps_group', { op: 'add_layer', layer_name: a.name, group_name: a.group });
-      return r;
-    },
-    { alsoTools: ['ps_group'] }
-  ),
+  group: bind('ps_group', async (a, ctx) => {
+    if (a.group === undefined) {
+      return ctx.invoke('ps_group', { op: 'create', ...pick(a, 'name', 'layers') });
+    }
+    if (typeof a.name !== 'string') {
+      throw new VerbError('group needs name: the new group to move into it.', 'bad_input');
+    }
+    await requireGroup(ctx, a.group);
+    return ctx.invoke('ps_group', {
+      op: 'create',
+      ...pick(a, 'name', 'layers'),
+      parent_group: a.group,
+    });
+  }),
   ungroup: bind('ps_group', (a, ctx) =>
     ctx.invoke('ps_group', { op: 'ungroup', name: a.layer, confirm: true })
   ),
