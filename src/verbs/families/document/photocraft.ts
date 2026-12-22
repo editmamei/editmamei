@@ -113,12 +113,15 @@ const resize = direct(async (a, ctx) => {
 });
 
 const canvasSize = direct(async (a, ctx) => {
-  refuseUnsupported(a, ['offset'], 'places the image by anchor only');
-  refuseFields(E, 'canvas_size', a, ['width', 'height', 'anchor', 'fill']);
+  refuseFields(E, 'canvas_size', a, ['width', 'height', 'anchor', 'offset', 'fill']);
+  if (a.offset !== undefined && a.anchor !== undefined) {
+    throw new VerbError('Give anchor or offset, not both.', 'bad_input');
+  }
   const r = await pcCanvasSize(photoCraft(), docIndex(ctx), {
     width: Number(a.width),
     height: Number(a.height),
     anchor: ANCHOR[String(a.anchor ?? 'center')],
+    ...(a.offset !== undefined ? { offset: a.offset as [number, number] } : {}),
     ...(typeof a.fill === 'string' ? { fill: a.fill } : {}),
   });
   const notes = [

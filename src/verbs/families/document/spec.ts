@@ -191,7 +191,7 @@ export const canvasSize = defineVerb({
       name: 'default',
       consistency: 'exact',
       summary:
-        'width and height are required; anchor says where the image sits (default center), or offset puts its top-left corner at a point instead (GIMP); fill colors the added space.',
+        'width and height are required; anchor says where the image sits (default center), or offset puts its top-left corner at a point instead (GIMP, PhotoCraft); fill colors the added space.',
       fields: ['width', 'height', 'anchor', 'offset', 'fill'],
       requires: ['width', 'height'],
       example: { width: 4200, height: 3000, anchor: 'center', fill: '#ffffff' },
@@ -210,7 +210,7 @@ export const canvasSize = defineVerb({
       offset: {
         ...POINT,
         description:
-          'Instead of anchor: where the image’s top-left corner lands in the new canvas, [x, y] in pixels. It must keep the image inside the canvas. Photoshop and PhotoCraft take anchor only.',
+          'Instead of anchor: where the image’s top-left corner lands in the new canvas, [x, y] in pixels. It must keep the image inside the canvas. Photoshop takes anchor only.',
       },
       fill: {
         ...FILL,

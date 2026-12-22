@@ -80,7 +80,7 @@ Outside any such call the engine uses the one PhotoCraft it was started with, so
 
 PhotoCraft opens only photos inside its read folders and writes only inside its write folder. Headless, those are the folders above: your home folder to read, `Pictures/Editmamei` to write. In the PhotoCraft window, PhotoCraft's own AI agent folder settings apply, and Editmamei writes where they allow. A write outside the write folder is refused, and the error names the folder.
 
-`export_photo` picks the format from the extension: `.psd` keeps layers (and the open document becomes that file); `.jpg`, `.png`, `.webp` and `.tif` are flattened copies.
+`export_photo` picks the format from the extension: `.psd` keeps layers (and the open document becomes that file); `.jpg`, `.png`, `.webp` and `.tif` are flattened copies. Transparent areas go onto white unless you ask to keep them (`.png` and `.webp`). `bit_depth` writes 8 or 16 bits from a copy, so the open document keeps its own; a `.psd` written that way leaves the open document as it is.
 
 - In the PhotoCraft window, JPEG and WebP quality can come from PhotoCraft's own export settings. `export_photo` warns when it couldn't use the quality you asked for.
 - A big save can take a while. Headless, Editmamei waits up to 10 minutes for PhotoCraft to finish one step; in the PhotoCraft window, or when it can't tell whether a window is open, it waits a minute, since a longer wait there is usually a dialog. When it stops waiting it says so: PhotoCraft may still finish the step, so check the document before trying again.

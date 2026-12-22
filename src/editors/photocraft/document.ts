@@ -142,7 +142,7 @@ const FILL_LAYER = 'Canvas Fill';
 export async function canvasSize(
   pc: PhotoCraftBackend,
   index: number,
-  o: Size & { anchor: Anchor; fill?: string }
+  o: Size & { anchor: Anchor; offset?: [number, number]; fill?: string }
 ): Promise<CanvasResult> {
   await pc.editing(index);
   const s = await layerState(pc);
@@ -153,14 +153,24 @@ export async function canvasSize(
   const steps: Step[] = [];
   const unlocked = background && fill === 'transparent';
   if (unlocked) steps.push(unlockBackground());
-  steps.push(
-    image.canvasSize(
-      o.width,
-      o.height,
-      o.anchor,
-      background && !unlocked ? (color ?? 'white') : undefined
-    )
-  );
+  const space = background && !unlocked ? (color ?? 'white') : undefined;
+  if (o.offset) {
+    // Canvas Size places by anchor only: first the space above and to the left, then the rest.
+    const now = await sizeNow(pc);
+    const [x, y] = o.offset.map(Math.round);
+    const [right, bottomEdge] = [x + now.width, y + now.height];
+    if (x < 0 || y < 0 || right > o.width || bottomEdge > o.height) {
+      throw new PhotoCraftError(
+        `offset [${x}, ${y}] puts the ${now.width}x${now.height} image outside the ${o.width}x${o.height} canvas. Nothing was changed.`,
+        'bad_input'
+      );
+    }
+    if (x > 0 || y > 0) steps.push(image.canvasSize(right, bottomEdge, 'bottomRight', space));
+    steps.push(image.canvasSize(o.width, o.height, 'topLeft', space));
+  } else {
+    steps.push(image.canvasSize(o.width, o.height, o.anchor, space));
+  }
+  const sized = steps.length - 1;
   const fillLayer = !background && color !== undefined && bottom !== undefined;
   if (fillLayer) {
     steps.push(
@@ -172,7 +182,7 @@ export async function canvasSize(
   }
   const res = await pc.run('Canvas size', steps);
   return {
-    ...(await sizeAfter(pc, res[unlocked ? 1 : 0])),
+    ...(await sizeAfter(pc, res[sized])),
     unlocked,
     ...(fillLayer ? { fillLayer: FILL_LAYER } : {}),
   };

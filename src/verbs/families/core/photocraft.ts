@@ -1342,20 +1342,46 @@ export const photocraftCore: AdapterBindings = {
   history: historyBindings,
   export_photo: {
     default: direct(async (a, ctx) => {
-      refuseFields(E, 'export_photo', a, ['file_path', 'quality', 'overwrite']);
+      refuseFields(E, 'export_photo', a, [
+        'file_path',
+        'quality',
+        'transparent',
+        'bit_depth',
+        'lossless',
+        'overwrite',
+      ]);
       // A bare name lands in the output folder; anything else must be on this computer's drives,
       // checked before any file system call touches it.
       const raw = a.file_path;
       const bareName =
         typeof raw === 'string' && !raw.startsWith('~') && localPathProblem(raw) === 'relative';
       const path = bareName ? raw : requireLocalPath('file_path', raw);
+      const only = (field: string, given: boolean, ext: RegExp, what: string) => {
+        if (given && !ext.test(path)) {
+          throw new VerbError(`${field} is for ${what} files: this file is not one.`, 'bad_input', {
+            fields: [field],
+          });
+        }
+      };
+      only('transparent', a.transparent === true, /\.(png|webp)$/i, '.png and .webp');
+      only('lossless', a.lossless !== undefined, /\.webp$/i, '.webp');
+      only('bit_depth', a.bit_depth !== undefined, /\.(png|tiff?|psd)$/i, '.png, .tif and .psd');
       const quality = typeof a.quality === 'number' ? a.quality : undefined;
       const r = await exportPhoto(photoCraft(), docIndex(ctx), path, quality, {
         overwrite: a.overwrite === true,
+        transparent: a.transparent === true,
+        lossless: a.lossless === true,
+        ...(a.bit_depth !== undefined ? { bitDepth: Number(a.bit_depth) as 8 | 16 } : {}),
       });
       return result(
         `Saved ${r.name} to ${r.path}.` + (r.warnings.length ? ` (${r.warnings.join('; ')})` : ''),
-        { path: r.path, warnings: r.warnings }
+        {
+          path: r.path,
+          warnings: r.warnings,
+          ...(r.facts.alpha !== undefined ? { transparent: r.facts.alpha } : {}),
+          ...(r.facts.depth !== undefined ? { bit_depth: r.facts.depth } : {}),
+          ...(r.facts.lossless !== undefined ? { lossless: r.facts.lossless } : {}),
+        }
       );
     }),
   },
