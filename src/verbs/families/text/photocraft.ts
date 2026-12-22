@@ -192,6 +192,7 @@ export const photocraftText: AdapterBindings = {
         style: await styleOf(a),
         ...(boxOf(a) ? { box: boxOf(a) } : {}),
         ...(warpOf(a) ? { warp: warpOf(a) } : {}),
+        fit: a.fit === true,
       });
       return fittedResult(a, docIndex(ctx), `Changed the text layer "${r.name}".`, r);
     }),

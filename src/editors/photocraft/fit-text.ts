@@ -12,10 +12,12 @@ import { step } from './steps.js';
 export interface TypeInfo {
   text: string;
   orientation?: string;
+  /** Maps the text's own space, where its box and lines are, onto the document. */
+  transform?: number[];
   /** Document pixels per point. */
   pxPerPt?: number;
   runs?: Array<{ style?: { size_pt?: number } }>;
-  shape?: { Box?: { width: number; height: number } } | string;
+  shape?: { Box?: { x?: number; y?: number; width: number; height: number } } | string;
   /** start and end count characters (code points) of `text`. */
   lines?: Array<{
     start: number;
@@ -50,8 +52,9 @@ export function fitOf(info: TypeInfo): Fit {
   const last = lines[lines.length - 1];
   if (!last || last.end < length) return 'no';
   if (last.baseline + last.descent > box.height + SLACK_PX) return 'no';
-  // One character alone on its line and still too wide: no line break can help it.
-  if (lines.some((l) => l.end - l.start === 1 && l.x1 - l.x0 > box.width + SLACK_PX)) return 'no';
+  // PhotoCraft breaks a line that is too wide wherever it can: one still too wide is a character
+  // (an emoji of several code points, a big letter) wider than the box.
+  if (lines.some((l) => Math.abs(l.x1 - l.x0) > box.width + SLACK_PX)) return 'no';
   const split = lines.some(
     (l) => l.end < length && inWord(chars[l.end - 1]) && inWord(chars[l.end])
   );
@@ -89,6 +92,63 @@ export interface FitResult {
 /** The smallest size tried when none is given, as the text verb says. */
 export const DEFAULT_MIN_PX = 8;
 
+const infoOf = (pc: PhotoCraftBackend, layer: number) =>
+  pc.command<TypeInfo>('type.info', { layer });
+
+/** The document point the text's box starts at; undefined for point text, which has no box. */
+export async function boxOrigin(
+  pc: PhotoCraftBackend,
+  layer: number
+): Promise<[number, number] | undefined> {
+  const info = await infoOf(pc, layer);
+  const box = typeof info.shape === 'object' ? info.shape.Box : undefined;
+  if (!box) return undefined;
+  const [a, b, c, d, e, f] = info.transform ?? [1, 0, 0, 1, 0, 0];
+  const [x, y] = [box.x ?? 0, box.y ?? 0];
+  return [a! * x + c! * y + e!, b! * x + d! * y + f!];
+}
+
+/** The different sizes in the text, in document pixels, largest first. */
+function sizesOf(info: TypeInfo): number[] {
+  if (!(Number(info.pxPerPt) > 0)) {
+    throw new PhotoCraftError(
+      'PhotoCraft did not say how large the text is in pixels.',
+      'command_failed'
+    );
+  }
+  const sizes = (info.runs ?? []).map((r) => Number(r.style?.size_pt) * info.pxPerPt!);
+  return [...new Set(sizes.filter((s) => s > 0))].sort((a, b) => b - a);
+}
+
+/**
+ * Refuse text that can't be fitted, before anything changes: vertical text, text scaled or turned
+ * as a layer (its size isn't in document pixels), and text of several sizes when none is given to
+ * set it all to.
+ */
+export async function requireFittable(
+  pc: PhotoCraftBackend,
+  layer: number,
+  maxPx?: number
+): Promise<void> {
+  const info = await infoOf(pc, layer);
+  const refuse = (why: string) => {
+    throw new PhotoCraftError(why, 'bad_input');
+  };
+  if (/^vertical/i.test(info.orientation ?? '')) {
+    refuse('fit works on horizontal text; this layer is vertical. Nothing was changed.');
+  }
+  const [a, b, c, d] = info.transform ?? [1, 0, 0, 1];
+  if ([a! - 1, b!, c!, d! - 1].some((v) => Math.abs(v) > 1e-4)) {
+    refuse('fit works on text that has not been scaled or rotated. Nothing was changed.');
+  }
+  const sizes = sizesOf(info);
+  if (maxPx === undefined && sizes.length > 1) {
+    refuse(
+      `The text has several sizes (${sizes.map((s) => `${Math.round(s)} px`).join(', ')}), and fit sets one: give size_px, the largest to try. Nothing was changed.`
+    );
+  }
+}
+
 /**
  * Shrink the text layer `id` of document `index` to the largest size, at most `maxPx` (default its
  * size now), at which its words fit its box.
@@ -99,25 +159,20 @@ export async function fitText(
   id: number,
   o: { maxPx?: number; minPx?: number }
 ): Promise<FitResult> {
-  const infoOf = (layer: number) => pc.command<TypeInfo>('type.info', { layer });
-  const now = await infoOf(id);
-  if (/^vertical/i.test(now.orientation ?? '')) {
-    throw new PhotoCraftError('fit works on horizontal text; this layer is vertical.', 'bad_input');
-  }
+  const now = await infoOf(pc, id);
   if (typeof now.shape !== 'object' || !now.shape.Box) {
     throw new PhotoCraftError('PhotoCraft gave the text no box to fit.', 'command_failed');
   }
-  const pxPerPt = now.pxPerPt || 1;
-  const sizes = (now.runs ?? []).map((r) => Number(r.style?.size_pt)).filter((s) => s > 0);
-  const max = o.maxPx ?? Math.max(...sizes, 0) * pxPerPt;
-  if (!(max > 0)) {
+  const max = o.maxPx ?? sizesOf(now)[0];
+  const pxPerPt = Number(now.pxPerPt);
+  if (max === undefined || !(pxPerPt > 0)) {
     throw new PhotoCraftError('PhotoCraft did not say what size the text is.', 'command_failed');
   }
   const min = Math.min(o.minPx ?? DEFAULT_MIN_PX, max);
   const style = (layer: number, px: number) => step('type.setStyle', { layer, size: px / pxPerPt });
 
   const at = (await layerState(pc)).all.findIndex((l) => l.id === id);
-  const found = await inThrowaway(
+  const sizePx = await inThrowaway(
     pc,
     index,
     () => pc.command('image.duplicate', { name: 'Editmamei fit', mergedOnly: false }),
@@ -133,16 +188,18 @@ export async function fitText(
         if (known) return known;
         const s = style(copy.id, px);
         await pc.command(s.id, s.params);
-        const fit = fitOf(await infoOf(copy.id));
+        const fit = fitOf(await infoOf(pc, copy.id));
         tried.set(px, fit);
         return fit;
       };
       const whole = await largest(max, min, async (px) => (await fitAt(px)) === 'whole');
-      if (whole !== undefined) return { sizePx: whole, fitted: true, splitsWord: false };
-      const split = await largest(max, min, async (px) => (await fitAt(px)) !== 'no');
-      return { sizePx: split ?? min, fitted: split !== undefined, splitsWord: split !== undefined };
+      return whole ?? (await largest(max, min, async (px) => (await fitAt(px)) !== 'no')) ?? min;
     }
   );
-  await pc.run('Fit text', [style(id, found.sizePx)]);
-  return found;
+  // The document has to be the active one again: the layer's id can mean another layer elsewhere.
+  await pc.editing(index);
+  await pc.run('Fit text', [style(id, sizePx)]);
+  const set = await infoOf(pc, id);
+  const fit = fitOf(set);
+  return { sizePx: sizesOf(set)[0] ?? sizePx, fitted: fit !== 'no', splitsWord: fit === 'split' };
 }

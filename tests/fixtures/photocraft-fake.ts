@@ -111,6 +111,8 @@ export interface FakeOptions {
   paths?: string[];
   /** Recorded actions: each command a step plays. Default: one harmless action. */
   actions?: FakeAction[];
+  /** The documents' resolution. Default 72. */
+  ppi?: number;
 }
 
 export interface FakeAction {
@@ -272,6 +274,39 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     workPath: false,
   };
   if (state.layers.length > 1) state.activeLayer = state.layers[0].id;
+  /**
+   * What a duplicate holds of its own while another document is active, by document index; the
+   * documents the fake starts with, or opens, share one set of layers. `null` holds that set.
+   */
+  const CONTENT = ['layers', 'activeLayer', 'selectedLayers', 'history', 'current'] as const;
+  type Content = Pick<typeof state, (typeof CONTENT)[number]> & { revision: number };
+  const kept = new Map<number | null, Content>();
+  const duplicates = new Set<number>();
+  const contentNow = (): Content => ({
+    layers: state.layers,
+    activeLayer: state.activeLayer,
+    selectedLayers: state.selectedLayers,
+    history: state.history,
+    current: state.current,
+    revision: state.revision,
+  });
+  /** Make document `index` active, with its own layers and History when it is a duplicate. */
+  function activate(index: number): void {
+    const slot = (i: number) => (duplicates.has(i) ? i : null);
+    const [from, to] = [slot(state.active), slot(index)];
+    if (from !== to) {
+      kept.set(from, contentNow());
+      Object.assign(state, kept.get(to));
+    }
+    state.active = index;
+  }
+  /** Copies of layers under ids of their own. */
+  const copyLayers = (list: FakeLayer[]): FakeLayer[] =>
+    list.map((l) => ({
+      ...structuredClone(l),
+      id: nextId++,
+      ...(l.children ? { children: copyLayers(l.children) } : {}),
+    }));
   const ids = Object.keys(CATALOGUE.commands).filter((id) => !(opts.missing ?? []).includes(id));
   const session = () => ({ active: state.active, documents: state.documents });
 
@@ -286,6 +321,8 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     }
     return null;
   }
+  const flat = (list: FakeLayer[]): FakeLayer[] =>
+    list.flatMap((l) => [l, ...flat(l.children ?? [])]);
   const layerOf = (id: number) => {
     const w = where(id);
     return w ? w.list[w.at] : undefined;
@@ -365,7 +402,21 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         const from = state.documents.find((d) => d.index === state.active) ?? state.documents[0];
         const index = Math.max(-1, ...state.documents.map((d) => d.index)) + 1;
         state.documents.push({ ...from, index, name: 'Untitled', dirty: false, path: null });
-        state.active = index;
+        if (id === 'image.duplicate') {
+          const at = flat(state.layers).findIndex((l) => l.id === state.activeLayer);
+          const layers = copyLayers(state.layers);
+          const activeLayer = flat(layers)[at]?.id ?? layers[0]!.id;
+          duplicates.add(index);
+          kept.set(index, {
+            layers,
+            activeLayer,
+            selectedLayers: [activeLayer],
+            history: ['Duplicate Image'],
+            current: 0,
+            revision: 1,
+          });
+        }
+        activate(index);
         return { document: index };
       }
       case 'file.new': {
@@ -653,10 +704,11 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         return {
           text: t.text,
           orientation: 'Horizontal',
-          pxPerPt: 1,
+          pxPerPt: (opts.ppi ?? 72) / 72,
+          transform: [1, 0, 0, 1, t.box?.[0] ?? 0, t.box?.[1] ?? 0],
           runs: [{ start: 0, end: t.text.length, style: { size_pt: t.size } }],
           shape: t.box ? { Box: { x: 0, y: 0, width: t.box[2], height: t.box[3] } } : 'Point',
-          lines: layOut(t, 1),
+          lines: layOut(t, (opts.ppi ?? 72) / 72),
         };
       }
       case 'type.create':
@@ -802,7 +854,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         case 'ui_menu_invoke': {
           const i =
             typeof args.index === 'number' ? args.index : Number(String(args.id).split('.').pop());
-          state.active = i;
+          activate(i);
           return { data: {}, images: [] };
         }
         case 'doc_open': {
@@ -830,6 +882,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
               height: 80,
               mode: 'RGB',
               depth: 8,
+              resolution: opts.ppi ?? 72,
               hasSelection: state.hasSelection,
               selectionBounds: state.hasSelection ? [0, 0, 10, 10] : null,
               history: state.history.slice(0, state.current + 1),

@@ -7,7 +7,7 @@ import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { fitOf, largest, type TypeInfo } from '@editmamei/editors/photocraft/fit-text.ts';
 import { undo } from '@editmamei/editors/photocraft/history.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
-import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
+import { fakePhotoCraft, type FakeOptions } from '../fixtures/photocraft-fake.ts';
 
 afterEach(() => setPhotoCraft(undefined));
 
@@ -19,8 +19,8 @@ const ctx = {
   has: () => false,
 };
 
-function setup() {
-  const fake = fakePhotoCraft({ mode: 'headless', layers: [{ name: 'Logo' }] });
+function setup(opts: FakeOptions = {}) {
+  const fake = fakePhotoCraft({ mode: 'headless', layers: [{ name: 'Logo' }], ...opts });
   setPhotoCraft(fake.backend);
   const text = (op: string, args: Record<string, unknown>) =>
     photocraftAdapter.bindings.text![op]!.run({ op, ...args }, ctx) as Promise<{
@@ -153,18 +153,146 @@ describe('text fit on PhotoCraft', () => {
     expect(fake.sent).toEqual([]);
   });
 
-  it('refuses vertical text', async () => {
-    const { fake, text } = setup();
+  /** Answer type.info with these changes. */
+  async function saying(fake: ReturnType<typeof setup>['fake'], change: Partial<TypeInfo>) {
     const link = await fake.backend.connect();
     const answer = link.callTool.bind(link);
     link.callTool = async (name, args, ms) => {
       const r = await answer(name, args, ms);
-      if (args.id === 'type.info') (r.data as TypeInfo).orientation = 'Vertical';
+      if (args.id === 'type.info') Object.assign(r.data as TypeInfo, change);
+      return r;
+    };
+  }
+
+  it('refuses vertical, scaled or turned text, and text of several sizes, before any change', async () => {
+    const cases: Array<[Partial<TypeInfo>, RegExp]> = [
+      [{ orientation: 'Vertical' }, /vertical/],
+      [{ transform: [2, 0, 0, 2, 0, 0] }, /scaled or rotated/],
+      [{ transform: [0, 1, -1, 0, 0, 0] }, /scaled or rotated/],
+      [
+        { runs: [{ style: { size_pt: 80 } }, { style: { size_pt: 20 } }] },
+        /several sizes \(80 px, 20 px\)/,
+      ],
+    ];
+    for (const [change, why] of cases) {
+      const { fake, text } = setup();
+      await text('create', { text: 'ab', at: [0, 0], box: BOX });
+      const before = fake.state.history.length;
+      await saying(fake, change);
+      await expect(text('set', { text: 'cd', box: BOX, fit: true })).rejects.toThrow(why);
+      expect(fake.state.history).toHaveLength(before);
+    }
+  });
+
+  it('sets text of several sizes to one when a size is given', async () => {
+    const { fake, text } = setup();
+    await text('create', { text: 'ab', at: [0, 0], box: BOX });
+    await saying(fake, { runs: [{ style: { size_pt: 30 } }, { style: { size_pt: 20 } }] });
+    await expect(text('set', { size_px: 30, box: BOX, fit: true })).resolves.toBeDefined();
+  });
+
+  it('keeps the corner of the box through every set, not the corner of the ink', async () => {
+    const { fake, text } = setup();
+    await text('create', { text: 'ab', at: [30, 40], align: 'center', box: BOX });
+    for (let i = 0; i < 2; i++) await text('set', { box: BOX, fit: true });
+    const boxes = fake.sent.filter((c) => c.id === 'type.edit').map((c) => c.params.box);
+    expect(boxes).toEqual([
+      [30, 40, 100, 60],
+      [30, 40, 100, 60],
+    ]);
+  });
+
+  it('works in document pixels at any print resolution', async () => {
+    const { text, sizes } = setup({ ppi: 300 });
+    const r = await text('create', {
+      text: 'aaaa bbbb',
+      at: [0, 0],
+      size_px: 90,
+      box: BOX,
+      fit: true,
+    });
+    expect(r.structuredContent).toMatchObject({ size_px: 27, fitted: true });
+    expect(sizes().at(-1)!.size).toBeCloseTo((27 * 72) / 300, 5);
+  });
+
+  it('finds the text on the duplicate by its place, in a group and beside its namesake', async () => {
+    const { fake, text, sizes } = setup({
+      layers: [
+        { name: 'Title', kind: 'Type' },
+        { name: 'Set', children: [{ name: 'Inner', kind: 'Type' }, { name: 'Photo' }] },
+      ],
+    });
+    const inner = fake.state.layers[1]!.children![0]!;
+    inner.type = { text: 'aaaa bbbb', size: 90, box: [0, 0, 100, 60] };
+    const title = structuredClone(fake.state.layers[0]);
+    const r = await text('set', { layer: 'Inner', box: BOX, fit: true });
+    expect(r.structuredContent).toMatchObject({ size_px: 27, fitted: true });
+    expect(inner.type.size).toBe(27);
+    expect(fake.state.layers[0]).toEqual(title);
+    expect(sizes().filter((s) => s.document === 0)).toHaveLength(1);
+  });
+
+  const timeout = () => Object.assign(new Error('Request timed out'), { code: 'REQUEST_TIMEOUT' });
+  for (const [what, hits] of [
+    ['the duplicate', (id: unknown) => id === 'image.duplicate'],
+    ['a try', (id: unknown, onCopy: boolean) => id === 'type.setStyle' && onCopy],
+    ['a read', (id: unknown, onCopy: boolean) => id === 'type.info' && onCopy],
+    ['the last step', (id: unknown, onCopy: boolean) => id === 'type.setStyle' && !onCopy],
+  ] as const) {
+    for (const late of [false, true]) {
+      it(`${what} ${late ? 'going unanswered' : 'failing'} leaves no wrong claim or stray edit`, async () => {
+        const { fake, text } = setup();
+        await text('create', { text: 'first', at: [0, 0] });
+        const names = () => fake.state.layers.map((l) => l.name);
+        const link = await fake.backend.connect();
+        const answer = link.callTool.bind(link);
+        link.callTool = async (name, args, ms) => {
+          const hit = hits(args.id, fake.state.active !== 0);
+          if (hit && !late) throw new Error('boom');
+          const r = await answer(name, args, ms);
+          if (hit) throw timeout();
+          return r;
+        };
+        await expect(
+          text('create', { text: 'aaaa bbbb', at: [0, 0], size_px: 90, box: BOX, fit: true })
+        ).rejects.toThrow(late ? /did not answer/ : /boom/);
+        link.callTool = answer;
+        // An unanswered duplicate can't be named, so it stays open; any other is closed.
+        if (late && what === 'the duplicate') return;
+        expect(fake.state.documents.map((d) => d.index)).toEqual([0, 1]);
+        expect(fake.state.active).toBe(0);
+        if (late) {
+          await expect(undo(fake.backend, 0)).rejects.toThrow(/didn't answer in time/);
+        } else {
+          expect(names()[0]).toBe('aaaa bbbb');
+          expect(fake.state.history[fake.state.current]).toMatch(/type\.create|layer\.translate/);
+          await undo(fake.backend, 0);
+          expect((await fake.backend.readHistory()).names).toEqual(['Open']);
+        }
+      });
+    }
+  }
+
+  it('does not write when the document cannot be put back in front', async () => {
+    const { fake, text } = setup();
+    const link = await fake.backend.connect();
+    const answer = link.callTool.bind(link);
+    let closed = false;
+    link.callTool = async (name, args, ms) => {
+      if (closed && name === 'doc_select') throw new Error('no such tab');
+      const r = await answer(name, args, ms);
+      if (args.id === 'file.close') {
+        closed = true;
+        fake.state.active = 1;
+      }
       return r;
     };
     await expect(
-      text('create', { text: 'x', at: [0, 0], box: BOX, fit: true })
-    ).rejects.toMatchObject({ code: 'bad_input' });
+      text('create', { text: 'aaaa bbbb', at: [0, 0], size_px: 90, box: BOX, fit: true })
+    ).rejects.toThrow(/no such tab/);
+    expect(
+      fake.ranOn.filter((c) => c.id === 'type.setStyle' && [0, 1].includes(c.document))
+    ).toEqual([]);
   });
 
   it('gives new text 48 px when no size is asked for', async () => {
@@ -212,6 +340,9 @@ describe('fitOf', () => {
   it('refuses a character wider than the box, a line left out, and text with no box', () => {
     expect(of('W', [line(0, 1, 20, 101)])).toBe('no');
     expect(of('W', [line(0, 1, 20, 100)])).toBe('whole');
+    // Several code points, or a space after it, is still one character too wide.
+    expect(of('❤️', [line(0, 2, 20, 281)])).toBe('no');
+    expect(of('W i', [line(0, 2, 20, 101), line(2, 3)])).toBe('no');
     expect(of('ab cd', [line(0, 3)])).toBe('no');
     expect(of('ab', [])).toBe('no');
     expect(fitOf({ text: 'ab', lines: [line(0, 2)], shape: 'Point' })).toBe('no');

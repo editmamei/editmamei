@@ -141,6 +141,60 @@ describe('PhotoCraft text fit', () => {
   );
 
   it(
+    'keeps centered text in its place through every refit',
+    () =>
+      withBlank(async (document) => {
+        const box = { width: BOX.width, height: BOX.height };
+        await add(document, { text: 'Sale now', size_px: 60, align: 'center', fit: true });
+        const first = ink(await picture(document, 'center-1'));
+        for (let i = 0; i < 2; i++)
+          await engine.ok('text', { document, op: 'set', box, fit: true });
+        expect(ink(await picture(document, 'center-2'))).toEqual(first);
+        expect(Math.abs((first.left + first.right) / 2 - (BOX.x + BOX.width / 2))).toBeLessThan(3);
+      }),
+    CALL_TIMEOUT_MS
+  );
+
+  it(
+    'fits the same at 300 ppi as at 72',
+    async () => {
+      const sizes = [];
+      for (const ppi of [72, 300]) {
+        const document = String(
+          (await engine.ok('new_canvas', { width: W, height: H, ppi, fill: '#ffffff' }))
+            .structuredContent!.document
+        );
+        try {
+          const r = await add(document, { size_px: 160, fit: true });
+          expect(r.fitted).toBe(true);
+          sizes.push(Number(r.size_px));
+          const at = ink(await picture(document, `ppi-${ppi}`));
+          expect(at.bottom).toBeLessThanOrEqual(BOX.y + BOX.height + 1);
+        } finally {
+          await engine.call('close_photo', { document });
+        }
+      }
+      expect(Math.abs(sizes[0]! - sizes[1]!)).toBeLessThanOrEqual(1);
+    },
+    CALL_TIMEOUT_MS
+  );
+
+  it(
+    'shrinks an emoji to the width of its box, and refuses scaled text',
+    () =>
+      withBlank(async (document) => {
+        const box = { width: 100, height: 400 };
+        const r = await add(document, { text: '❤️ W i', size_px: 300, box, fit: true });
+        expect(r.fitted).toBe(true);
+        expect(ink(await picture(document, 'emoji')).right).toBeLessThanOrEqual(BOX.x + 101);
+        await engine.ok('transform_layer', { document, op: 'scale', percent: 150 });
+        const no = await engine.call('text', { document, op: 'set', box, fit: true });
+        expect(no.isError).toBe(true);
+      }),
+    CALL_TIMEOUT_MS
+  );
+
+  it(
     'says when the words cannot fit, and refits new words from the size the text has',
     () =>
       withBlank(async (document) => {

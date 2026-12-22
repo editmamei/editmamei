@@ -4,6 +4,7 @@
  * saved paths.
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import { boxOrigin, requireFittable } from './fit-text.js';
 import { readActive } from './inspect.js';
 import { findLayer, layerState, pick } from './layers.js';
 import { layers, step, transform, type Point, type Step } from './steps.js';
@@ -185,15 +186,25 @@ export async function setText(
   pc: PhotoCraftBackend,
   index: number,
   layerName: string | undefined,
-  change: { text?: string; style: TextStyle; box?: { width: number; height?: number }; warp?: Warp }
+  change: {
+    text?: string;
+    style: TextStyle;
+    box?: { width: number; height?: number };
+    warp?: Warp;
+    /** The text will be shrunk to its box: refuse, before any change, text that can't be. */
+    fit?: boolean;
+  }
 ): Promise<{ id: number; name: string; bounds: number[] | null }> {
   const l = await findLayer(pc, index, layerName);
   if (l.kind !== 'Type') {
     throw new PhotoCraftError(`${l.name} is not a text layer.`, 'bad_input');
   }
+  if (change.fit) await requireFittable(pc, l.id, change.style.sizePx);
   const k = await ptPerPx(pc);
   const styled = styleParams(change.style, k);
+  // Re-boxed, text that has a box keeps its corner; its ink starts elsewhere (centered words).
   const b = l.bounds ?? [0, 0, 0, 0];
+  const corner = (change.box && (await boxOrigin(pc, l.id))) || [b[0], b[1]];
   const steps: Step[] = [
     ...(change.text !== undefined || change.box
       ? [
@@ -201,7 +212,7 @@ export async function setText(
             layer: l.id,
             ...(change.text !== undefined ? { text: change.text } : {}),
             ...(change.box
-              ? { box: [b[0], b[1], change.box.width, change.box.height ?? Math.max(1, b[3])] }
+              ? { box: [...corner, change.box.width, change.box.height ?? Math.max(1, b[3])] }
               : {}),
           }),
         ]
