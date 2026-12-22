@@ -7,7 +7,7 @@ import type { ToolCall, ToolSpec } from './types';
 type Args = Record<string, unknown>;
 type Schema = Record<string, unknown>;
 
-interface SmallTool {
+export interface SmallTool {
   description: string;
   /** Every setting, all required. */
   settings: Record<string, Schema>;
@@ -371,7 +371,12 @@ function misfit(v: unknown, s: Schema): string | undefined {
  */
 export function toVerbCall(call: ToolCall): ToolCall {
   const tool = own(call.name);
-  if (!tool || call.invalid) return call;
+  return tool ? asVerbCall(tool, call) : call;
+}
+
+/** The verb call one small tool's call becomes (toVerbCall), for a host that brings small tools of its own. */
+export function asVerbCall(tool: SmallTool, call: ToolCall): ToolCall {
+  if (call.invalid) return call;
   const args: Args = {};
   const need: string[] = [];
   const wrong: string[] = [];

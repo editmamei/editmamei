@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { CUT_OFF_SENTENCE, HOSTED_LENGTH_SENTENCE, MAX_CALLS_PER_REPLY, REFUSAL_SENTENCE, runTurn, type TurnDeps } from '../src/lib/chat/loop';
+import {
+  CUT_OFF_SENTENCE,
+  HOSTED_LENGTH_SENTENCE,
+  MAX_CALLS_PER_REPLY,
+  MOVE_ON_LIMIT,
+  newTurnState,
+  REFUSAL_SENTENCE,
+  runServerTurn,
+  runTurn,
+  type TurnDeps
+} from '../src/lib/chat/loop';
 import { approvalNeed, chatTools, pathArgLines, compactDescription, compactSchema, isChatDenied, lightSchema, prefersGimp, toToolSpecs } from '../src/lib/chat/tools';
 import { outcomeFromResult, summarize } from '../src/lib/chat/results';
-import { CancelledError, type ChatMsg, type Provider, type ProviderReply } from '../src/lib/chat/types';
+import { CancelledError, type ChatMsg, type Provider, type ProviderReply, type ToolCall } from '../src/lib/chat/types';
 
 const tools = [{ name: 'ps_ping', description: 'd', inputSchema: { type: 'object' } }];
 
@@ -262,6 +272,179 @@ describe('runTurn', () => {
     });
     expect(declined).toBe('done');
     expect(asked).toBe(6);
+  });
+
+  describe('with moveOn, where nobody watches', () => {
+    const two = [...tools, { name: 'ps_other', description: 'd', inputSchema: { type: 'object' } }];
+    /** Answers with `reply` until the script runs out; keeps the tool names each request offered. */
+    const provider = (steps: ProviderReply[], offered: string[][]): Provider => ({
+      id: 'openai-compatible',
+      sendsImages: false,
+      complete: async (r) => {
+        offered.push(r.tools.map((t) => t.name));
+        return steps[offered.length - 1] ?? { text: 'done', toolCalls: [] };
+      }
+    });
+    const bad = (n: number, name = 'ps_ping'): ProviderReply => ({ text: '', toolCalls: [{ id: `${name}${n}`, name, args: { n } }] });
+
+    it('switches off a tool that keeps failing, says so, and goes on to the end', async () => {
+      const offered: string[][] = [];
+      const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+      const ran: string[] = [];
+      const state = newTurnState();
+      const end = await runServerTurn(
+        history,
+        {
+          ...deps(provider([bad(1), bad(2), bad(3), bad(4), { text: '', toolCalls: [call('ps_other', 'o')] }], offered)),
+          tools: two,
+          maxFailures: 3,
+          moveOn: true,
+          state,
+          runTool: async (c) => {
+            ran.push(c.name);
+            return { text: c.name === 'ps_ping' ? 'bad args' : 'ok', images: [], isError: c.name === 'ps_ping' };
+          }
+        },
+        new AbortController().signal
+      );
+      expect(end).toBe('done');
+      // Offered until its third failure, never after; a fourth call to it is answered without running.
+      expect(offered.map((o) => o.includes('ps_ping'))).toEqual([true, true, true, false, false, false]);
+      expect(ran).toEqual(['ps_ping', 'ps_ping', 'ps_ping', 'ps_other']);
+      const cards = history.filter((m) => m.role === 'tool') as Array<{ text: string }>;
+      expect(cards[1]!.text).toBe('bad args');
+      expect(cards[2]!.text).toMatch(/^bad args\n\nps_ping keeps failing, so it is switched off/);
+      expect(cards[3]!.text).toMatch(/^ps_ping keeps failing/);
+      expect(history.some((m) => m.role === 'notice')).toBe(false);
+      expect(state.off).toEqual(['ps_ping']);
+      // The next message starts with everything again.
+      expect(newTurnState().off).toBeUndefined();
+    });
+
+    it('does not run a step for the third time in a row, and pauses only once its patience is used up', async () => {
+      const offered: string[][] = [];
+      const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+      let ran = 0;
+      const same = Array.from({ length: 40 }, () => ({ text: '', toolCalls: [call('ps_ping', 'a')] }));
+      const end = await runServerTurn(
+        history,
+        {
+          ...deps(provider(same, offered)),
+          moveOn: true,
+          runTool: async () => {
+            ran++;
+            return { text: 'pong', images: [], isError: false };
+          }
+        },
+        new AbortController().signal
+      );
+      expect(end).toBe('stuck');
+      // Two runs and no more, however often it asks.
+      expect(ran).toBe(2);
+      expect(offered).toHaveLength(2 + MOVE_ON_LIMIT + 1);
+      expect(history.filter((m) => m.role === 'tool' && /over and over/.test(m.text))).toHaveLength(MOVE_ON_LIMIT);
+      expect((history.at(-1) as { text: string }).text).toContain('3 times in a row');
+    });
+
+    it('runs a held step again once another step came between', async () => {
+      const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+      const ran: string[] = [];
+      const step = (name: string): ProviderReply => ({ text: '', toolCalls: [call(name, 'a')] });
+      const end = await runServerTurn(
+        history,
+        {
+          ...deps(provider([...Array(3).fill(step('ps_ping')), step('ps_other'), step('ps_ping')], [])),
+          tools: two,
+          moveOn: true,
+          runTool: async (c) => {
+            ran.push(c.name);
+            return { text: 'ok', images: [], isError: false };
+          }
+        },
+        new AbortController().signal
+      );
+      expect(end).toBe('done');
+      expect(ran).toEqual(['ps_ping', 'ps_ping', 'ps_other', 'ps_ping']);
+    });
+
+    it('pauses when it keeps asking for a tool that is switched off, whatever the settings', async () => {
+      const offered: string[][] = [];
+      const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+      let ran = 0;
+      const end = await runServerTurn(
+        history,
+        {
+          ...deps(provider(Array.from({ length: 40 }, (_, n) => bad(n)), offered)),
+          maxFailures: 3,
+          moveOn: true,
+          runTool: async () => {
+            ran++;
+            return { text: 'bad args', images: [], isError: true };
+          }
+        },
+        new AbortController().signal
+      );
+      expect(end).toBe('stuck');
+      expect(ran).toBe(3);
+      expect(offered).toHaveLength(3 + MOVE_ON_LIMIT + 1);
+      expect(history.filter((m) => m.role === 'tool' && m.pending)).toHaveLength(0);
+      expect((history.at(-1) as { text: string }).text).toContain('kept asking for "ps_ping"');
+    });
+
+    it('pauses once that many tools are switched off', async () => {
+      const names = Array.from({ length: MOVE_ON_LIMIT + 1 }, (_, i) => `t${i}`);
+      const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+      const end = await runServerTurn(
+        history,
+        {
+          ...deps(provider(names.map((n, i) => bad(i, n)), [])),
+          tools: names.map((name) => ({ name, description: 'd', inputSchema: { type: 'object' } })),
+          maxFailures: 1,
+          moveOn: true,
+          runTool: async () => ({ text: 'no', images: [], isError: true })
+        },
+        new AbortController().signal
+      );
+      expect(end).toBe('stuck');
+      expect((history.at(-1) as { text: string }).text).toContain(`"t${MOVE_ON_LIMIT}" failed`);
+    });
+  });
+
+  it("runs a host's own small tools through its function", async () => {
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    const ran: ToolCall[] = [];
+    await runTurn(
+      history,
+      deps(scripted([{ text: '', toolCalls: [call('ps_ping', 'a')] }, { text: 'done', toolCalls: [] }]), {
+        smallTools: (c) => ({ ...c, name: 'verb', args: { op: 'x' } }),
+        runTool: async (c) => {
+          ran.push(c);
+          return { text: 'ok', images: [], isError: false };
+        }
+      }),
+      new AbortController().signal
+    );
+    expect(ran).toMatchObject([{ name: 'verb', args: { op: 'x' } }]);
+    // The card keeps the call as the model made it.
+    expect(history[2]).toMatchObject({ role: 'tool', name: 'ps_ping' });
+  });
+
+  it("refuses a denied tool a host's own function leads to", async () => {
+    const history: ChatMsg[] = [{ role: 'user', text: 'x' }];
+    let ran = 0;
+    await runTurn(
+      history,
+      deps(scripted([{ text: '', toolCalls: [call('ps_ping', 'a')] }, { text: 'done', toolCalls: [] }]), {
+        smallTools: (c) => ({ ...c, name: 'execute_script' }),
+        runTool: async () => {
+          ran++;
+          return { text: 'ok', images: [], isError: false };
+        }
+      }),
+      new AbortController().signal
+    );
+    expect(ran).toBe(0);
+    expect(history[2]).toMatchObject({ role: 'tool', isError: true, text: '"execute_script" is not available in the chat.' });
   });
 
   it('stop leaves every tool call answered', async () => {
