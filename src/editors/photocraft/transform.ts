@@ -184,13 +184,13 @@ export async function placeImage(
   const after: Step[] = [];
   if (req.size) {
     const l = (await layerState(pc)).all.find((x) => x.id === id);
-    const b = l?.bounds;
-    if (b) {
+    if (l?.bounds) {
       const [w, h] = req.size(opened.width, opened.height);
+      // The whole picture takes the size, see-through edges included: the layer's box is only its visible part.
       after.push(
         transform.toQuad(
           id,
-          [b[0], b[1], b[0] + b[2], b[1] + b[3]],
+          [at[0], at[1], at[0] + opened.width, at[1] + opened.height],
           corners({ x: at[0], y: at[1], width: w, height: h }),
           req.interpolation
         )

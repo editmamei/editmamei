@@ -179,6 +179,17 @@ describe('PhotoCraft place_image', () => {
     expect(r.structuredContent).toMatchObject({ layer: 'Logo 2' });
   });
 
+  it('sizes the whole picture, see-through edges included, not the part that shows', async () => {
+    // A 64 x 48 file with something only in its middle.
+    const { verb, sent } = setup({ layers: [], placedBox: [16, 12, 32, 24] });
+    await verb('place_image', 'default', {
+      file_path: 'C:/in/cut.png',
+      at: [40, 30],
+      width_px: 32,
+    });
+    expect(sent('edit.transform')[0]!.rect).toEqual([40, 30, 104, 78]);
+  });
+
   it('refuses a file that is already open, and leaves that document alone', async () => {
     const { fake, verb, sent } = setup({ layers: [], reopenShowsOpen: true });
     fake.state.documents[1]!.path = 'C:/in/other.jpg';

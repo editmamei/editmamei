@@ -315,7 +315,7 @@ export const photocraftLayers: AdapterBindings = {
         }
       );
       return result(
-        `Placed "${r.name}" as a smart object. Its box is ${JSON.stringify(r.bounds)} (x, y, width, height).`,
+        `Placed "${r.name}" as a smart object. The part that shows is at ${JSON.stringify(r.bounds)} (x, y, width, height).`,
         { layer: r.name, bounds: r.bounds }
       );
     }),

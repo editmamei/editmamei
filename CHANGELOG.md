@@ -16,6 +16,10 @@ earlier versions are preserved in the archived wiki repository's
   each slant, so a name like "Montserrat Bold" was refused.
   - `text` takes every named weight such a font reaches, Thin to Black, and `inspect what=fonts` lists them. Where
     fixed fonts of the same family and slant are installed too, only the styles PhotoCraft lists are taken.
+- **Cut-outs and logos with a clear margin placed at the wrong size in PhotoCraft.** The size went to the part of the
+  picture that shows, so the picture came out too large and off its place.
+  - `place_image` with `width_px`, `height_px` or `scale_percent` now sizes the whole picture, see-through edges
+    included.
 
 ## [2.1.2] — 2026-12-21
 
