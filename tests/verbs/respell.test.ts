@@ -181,9 +181,8 @@ describe('a layer whose accents are stored the other way', () => {
   });
 
   describe('in PhotoCraft', () => {
-    let pc: ReturnType<typeof fakePhotoCraft>;
     beforeAll(() => {
-      pc = fakePhotoCraft({
+      const pc = fakePhotoCraft({
         mode: 'headless',
         layers: [{ name: 'Set', children: [{ name: NFD }] }],
         savedSelections: [NFD],
