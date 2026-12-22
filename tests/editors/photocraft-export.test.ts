@@ -2,7 +2,16 @@
  * export_photo on PhotoCraft: transparency, bit depth and lossless WebP. What the open document
  * isn't is made on a duplicate, and the written file's own header is what the result reports.
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -134,7 +143,7 @@ describe('export_photo transparency on PhotoCraft', () => {
     await expect(save('a.tif', { transparent: true })).rejects.toMatchObject({ code: 'bad_input' });
   });
 
-  it('puts a TIFF onto white the same way, with no option the window might refuse', async () => {
+  it('puts a TIFF onto white the same way, and sends PhotoCraft only its path', async () => {
     const { save, ids, writes } = setup({ background: false });
     await save('a.tif');
     expect(ids().filter((id) => COPY.test(id))).toEqual([
@@ -227,6 +236,63 @@ describe('an export that fails part way on PhotoCraft', () => {
       });
     }
   }
+
+  it('replaces the old file once the new one is done, and leaves nothing else', async () => {
+    const { save } = setup({ background: false });
+    writeFileSync(join(dir, 'a.png'), old);
+    await expect(save('a.png')).rejects.toMatchObject({ code: 'bad_input' });
+    expect(readFileSync(join(dir, 'a.png'), 'utf8')).toBe(old);
+    await save('a.png', { overwrite: true });
+    expect(factsOf(readFileSync(join(dir, 'a.png')))).toMatchObject({ depth: 8 });
+    expect(readdirSync(join(dir, '.editmamei'))).toEqual([]);
+  });
+
+  it('refuses a file that appeared, or a folder that became a link out, while it worked', async () => {
+    const a = setup();
+    await a.intercept((name, _args, answered) => {
+      if (name === 'doc_export' && answered) writeFileSync(join(dir, 'a.png'), old);
+    });
+    await expect(a.save('a.png')).rejects.toThrow(/exists/);
+    expect(readFileSync(join(dir, 'a.png'), 'utf8')).toBe(old);
+
+    const b = setup();
+    const outside = mkdtempSync(join(tmpdir(), 'em-pc-outside-'));
+    try {
+      await b.intercept((name, _args, answered) => {
+        if (name !== 'doc_export' || !answered) return;
+        rmSync(join(dir, 'sub'), { recursive: true });
+        symlinkSync(outside, join(dir, 'sub'), 'junction');
+      });
+      await expect(b.save('sub/b.png')).rejects.toThrow(/inside the PhotoCraft output folder/);
+      expect(readdirSync(outside)).toEqual([]);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+    expect(readdirSync(join(dir, '.editmamei'))).toEqual([]);
+  });
+
+  it('says why when the file cannot be put in place, by the name it was asked for', async () => {
+    const a = setup();
+    mkdirSync(join(dir, 'a.png'));
+    writeFileSync(join(dir, 'a.png', 'kept'), old);
+    await expect(a.save('a.png', { overwrite: true })).rejects.toThrow(/Could not write .*a\.png/);
+    expect(existsSync(join(dir, 'a.png', 'kept'))).toBe(true);
+    expect(readdirSync(join(dir, '.editmamei'))).toEqual([]);
+
+    const b = setup();
+    await b.intercept((name, args, answered) => {
+      if (name === 'doc_export' && answered) rmSync(String(args.path));
+    });
+    await expect(b.save('b.png')).rejects.toThrow(/wrote no file for .*b\.png/);
+
+    const c = setup();
+    await c.intercept((name, args) => {
+      if (name === 'doc_export') throw new Error(`refused ${String(args.path)}`);
+    });
+    const e = (await c.save('c.png').catch((x: unknown) => x)) as Error;
+    expect(e.message).toMatch(/c\.png/);
+    expect(e.message).not.toMatch(/export-[0-9a-f]{8}-/);
+  });
 
   it('refuses before anything runs when this PhotoCraft lacks a step', async () => {
     const { save, ids } = setup({ background: false, missing: ['layer.flattenImage'] });
@@ -363,31 +429,45 @@ describe('what a file says of itself', () => {
     psd.write('8BPS', 'latin1');
     psd.writeUInt16BE(16, 22);
     expect(factsOf(psd)).toEqual({ depth: 16 });
-    const tiff = (le: boolean, bits: number, extra?: number) => {
-      const b = Buffer.alloc(80);
+    /** Tags as [id, values], each a list of 16-bit numbers. */
+    const tiff = (le: boolean, tags: Array<[number, number[]]>) => {
+      const b = Buffer.alloc(200);
       const u16 = (v: number, at: number) => (le ? b.writeUInt16LE(v, at) : b.writeUInt16BE(v, at));
       const u32 = (v: number, at: number) => (le ? b.writeUInt32LE(v, at) : b.writeUInt32BE(v, at));
       b.write(le ? 'II' : 'MM', 'latin1');
       u16(42, 2);
       u32(30, 4);
-      u16(extra === undefined ? 1 : 2, 30);
-      // Three BitsPerSample values, kept at 60; one ExtraSamples value in its tag.
-      [258, 3].forEach((v, i) => u16(v, 32 + i * 2));
-      u32(3, 36);
-      u32(60, 40);
-      u16(bits, 60);
-      if (extra !== undefined) {
-        [338, 3].forEach((v, i) => u16(v, 44 + i * 2));
-        u32(1, 48);
-        u16(extra, 52);
-      }
+      u16(tags.length, 30);
+      let far = 120;
+      tags.forEach(([id, values], i) => {
+        const at = 32 + i * 12;
+        u16(id, at);
+        u16(3, at + 2);
+        u32(values.length, at + 4);
+        const to = values.length <= 2 ? at + 8 : far;
+        if (values.length > 2) {
+          u32(far, at + 8);
+          far += values.length * 2;
+        }
+        values.forEach((v, k) => u16(v, to + k * 2));
+      });
       return b;
     };
+    const rgb = (n: number, bits = 8): Array<[number, number[]]> => [
+      [258, new Array(n).fill(bits)],
+      [262, [2]],
+      [277, [n]],
+    ];
     for (const le of [true, false]) {
-      expect(factsOf(tiff(le, 16))).toEqual({ depth: 16, alpha: false });
-      expect(factsOf(tiff(le, 8, 2))).toEqual({ depth: 8, alpha: true });
-      expect(factsOf(tiff(le, 8, 0))).toEqual({ depth: 8, alpha: false });
-      expect(factsOf(tiff(le, 8, 2).subarray(0, 50))).toEqual({});
+      const of = (tags: Array<[number, number[]]>) => factsOf(tiff(le, tags));
+      expect(of(rgb(3, 16))).toEqual({ depth: 16, alpha: false });
+      expect(of([...rgb(4), [338, [2]]])).toEqual({ depth: 8, alpha: true });
+      // A saved selection is an extra channel, not alpha; alpha can come after one.
+      expect(of([...rgb(4), [338, [0]]])).toEqual({ depth: 8, alpha: false });
+      expect(of([...rgb(5), [338, [0, 1]]])).toEqual({ depth: 8, alpha: true });
+      // A fourth channel that nothing explains.
+      expect(of(rgb(4))).toEqual({ depth: 8 });
+      expect(factsOf(tiff(le, rgb(3)).subarray(0, 50))).toEqual({});
     }
   });
 

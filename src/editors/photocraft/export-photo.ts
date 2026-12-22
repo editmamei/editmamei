@@ -1,7 +1,8 @@
 /** export_photo in PhotoCraft. */
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
-import { dirname, extname, isAbsolute } from 'node:path';
+import { basename, dirname, extname, isAbsolute } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { pathPlatform, windowsNameProblem } from '../../utils/local-path.js';
 import { fileFacts, type FileFacts } from './file-facts.js';
@@ -26,6 +27,51 @@ export interface ExportOptions {
   bitDepth?: 8 | 16;
   /** .webp without loss. */
   lossless?: boolean;
+}
+
+function requireInside(pc: PhotoCraftBackend, path: string): void {
+  if (pc.insideWriteRoot(path)) return;
+  throw new PhotoCraftError(
+    `path must be inside the PhotoCraft output folder (${pc.writeRoot || 'none granted'}).`,
+    'bad_input'
+  );
+}
+
+function requireFree(full: string, overwrite?: boolean): void {
+  if (overwrite || !existsSync(full)) return;
+  throw new PhotoCraftError(
+    `${full} exists. Pass overwrite true to replace it, or pick another name.`,
+    'bad_input'
+  );
+}
+
+/**
+ * On Windows a file just written can be held for a moment (antivirus, the search indexer), and
+ * moving it fails until it is let go: about a second in all.
+ */
+const MOVE_TRIES = 10;
+const MOVE_WAIT_MS = 100;
+
+/** Move a finished file into place, replacing what is there. */
+async function moveIntoPlace(part: string, full: string): Promise<void> {
+  for (let i = 1; ; i++) {
+    try {
+      return renameSync(part, full);
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? 'unknown error';
+      if (code === 'ENOENT') {
+        throw new PhotoCraftError(`PhotoCraft wrote no file for ${full}.`, 'command_failed');
+      }
+      const held = ['EBUSY', 'EPERM', 'EACCES'].includes(code);
+      if (!held || process.platform !== 'win32' || i === MOVE_TRIES) {
+        throw new PhotoCraftError(
+          `Could not write ${full} (${code})${held ? ': it may be open in another program' : ''}.`,
+          'command_failed'
+        );
+      }
+      await sleep(MOVE_WAIT_MS);
+    }
+  }
 }
 
 /** How many layers the active document has, those inside groups included. */
@@ -61,24 +107,14 @@ export async function exportPhoto(
 ): Promise<Exported> {
   // Connected first: the folder PhotoCraft grants is known only then (see writeRoot).
   await pc.connect();
-  if (!pc.insideWriteRoot(path)) {
-    throw new PhotoCraftError(
-      `path must be inside the PhotoCraft output folder (${pc.writeRoot || 'none granted'}).`,
-      'bad_input'
-    );
-  }
+  requireInside(pc, path);
   const full = isAbsolute(path) ? path : pc.writePath(path);
   // A bare name gets the file-name rule every other path gets (no stream or device names).
   const nameProblem = windowsNameProblem(full, pathPlatform());
   if (nameProblem)
     throw new PhotoCraftError(`file_path ${nameProblem}, got "${path}".`, 'bad_input');
   // PhotoCraft replaces a file without asking: check here, as the other editors do.
-  if (!opts.overwrite && existsSync(full)) {
-    throw new PhotoCraftError(
-      `${full} exists. Pass overwrite true to replace it, or pick another name.`,
-      'bad_input'
-    );
-  }
+  requireFree(full, opts.overwrite);
   mkdirSync(dirname(full), { recursive: true });
   const doc = await pc.editing(index);
   const layered = /\.(psd|psb|pcraft)$/i.test(full);
@@ -91,14 +127,14 @@ export async function exportPhoto(
     opts.bitDepth !== undefined && opts.bitDepth !== Number(here.depth) ? opts.bitDepth : undefined;
   const warnings: string[] = [];
 
-  const save = (tool: 'doc_save' | 'doc_export', path: string) =>
+  const save = (tool: 'doc_save' | 'doc_export', to: string) =>
     pc.exportCall<{ path?: string; warnings?: string[] }>(
       tool,
-      { path },
+      { path: to },
       lossy ? (quality ?? 92) : undefined
     );
   /** Write a duplicate, made what the file needs. */
-  const saveCopy = (path: string, flat: boolean) => {
+  const saveCopy = (to: string, flat: boolean) => {
     const steps = [
       // A palette has no room for white or for 16 bits.
       ...(/^indexed/i.test(String(here.mode)) ? [image.mode('rgb')] : []),
@@ -116,7 +152,7 @@ export async function exportPhoto(
         if (layered && (await layerCount(pc)) < before) {
           warnings.push(`PhotoCraft merged layers to write ${opts.bitDepth} bits per channel.`);
         }
-        return save('doc_export', path);
+        return save('doc_export', to);
       }
     );
   };
@@ -127,9 +163,10 @@ export async function exportPhoto(
     // The open document becomes this file, so it is saved under its own name.
     written = await save('doc_save', full);
     facts = fileFacts(full);
+    warnings.push(...(written.outcome.data?.warnings ?? []));
   } else {
-    // Written beside its place and moved there once it is right: a failed or late export never
-    // touches the file it was to replace.
+    // Written to a working file and moved into place once it is right: a failed or late export
+    // never touches the file it was to replace.
     const part = pc.writePath('.editmamei', `export-${randomUUID()}${extname(full)}`);
     mkdirSync(dirname(part), { recursive: true });
     try {
@@ -142,20 +179,28 @@ export async function exportPhoto(
         written = await saveCopy(part, true);
         facts = fileFacts(part);
       }
-      try {
-        renameSync(part, full);
-      } catch (e) {
-        throw new PhotoCraftError(
-          `Could not write ${full} (${(e as { code?: string }).code ?? 'unknown error'}): it may be open in another program.`,
-          'command_failed'
-        );
-      }
+      // Again, now: a link or a file could have come up while PhotoCraft worked.
+      requireInside(pc, full);
+      requireFree(full, opts.overwrite);
+      await moveIntoPlace(part, full);
+    } catch (e) {
+      // The caller knows the file by its own name.
+      if (e instanceof Error) e.message = e.message.replaceAll(basename(part), basename(full));
+      throw e;
     } finally {
-      rmSync(part, { force: true });
+      try {
+        rmSync(part, { force: true });
+      } catch {
+        // Still held: the error or the result is what matters.
+      }
     }
+    warnings.push(
+      ...(written.outcome.data?.warnings ?? []).map((w) =>
+        w.replaceAll(basename(part), basename(full))
+      )
+    );
   }
   const qualityApplied = written.qualityApplied;
-  warnings.push(...(written.outcome.data?.warnings ?? []));
   if (onWhite && facts.alpha !== false) {
     warnings.push(
       facts.alpha

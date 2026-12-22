@@ -2,7 +2,7 @@
  * export_photo's transparency, bit depth and lossless WebP, and canvas_size's offset, checked by
  * the written pixels: a clear canvas with a red square, exported each way.
  */
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -225,6 +225,25 @@ describe('PhotoCraft export options', () => {
             Buffer.from(readImage(direct.path).data)
           )
         ).toBe(0);
+      }),
+    CALL_TIMEOUT_MS
+  );
+
+  it(
+    'refuses a path that leaves the output folder through a link, with nothing written there',
+    () =>
+      withPhoto(async (document) => {
+        const outside = join(engine.home, 'outside');
+        mkdirSync(outside, { recursive: true });
+        symlinkSync(outside, join(engine.writeRoot, 'link'), 'junction');
+        for (const name of ['x.png', 'x.psd']) {
+          const r = await engine.call('export_photo', {
+            document,
+            file_path: join(engine.writeRoot, 'link', name),
+          });
+          expect(r.isError).toBe(true);
+        }
+        expect(readdirSync(outside)).toEqual([]);
       }),
     CALL_TIMEOUT_MS
   );

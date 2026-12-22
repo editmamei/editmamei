@@ -53,7 +53,13 @@ function webpFacts(read: ReadAt): FileFacts {
   return extended === undefined ? {} : { alpha: extended };
 }
 
-/** The first picture's BitsPerSample (258) and ExtraSamples (338; 1 and 2 are alpha). */
+/** Color channels by TIFF PhotometricInterpretation: gray, RGB, palette, CMYK, YCbCr, Lab. */
+const TIFF_CHANNELS: Record<number, number> = { 0: 1, 1: 1, 2: 3, 3: 1, 5: 4, 6: 3, 8: 3 };
+
+/**
+ * The first picture's BitsPerSample (258), and alpha from ExtraSamples (338; 1 and 2 are alpha) or,
+ * without that tag, from having no channel (277) beyond its color's own (262).
+ */
 function tiffFacts(read: ReadAt): FileFacts {
   const head = read(0, 8);
   if (head.length < 8) return {};
@@ -67,18 +73,28 @@ function tiffFacts(read: ReadAt): FileFacts {
   const n = Math.min(u16(count, 0), MAX_PARTS);
   const tags = read(dir + 2, n * 12);
   if (tags.length < n * 12) return {};
-  const facts: FileFacts = { alpha: false };
+  const got: Record<number, number[]> = {};
   for (let i = 0; i < n; i++) {
     const tag = u16(tags, i * 12);
-    if (tag !== 258 && tag !== 338) continue;
-    const values = u32(tags, i * 12 + 4);
+    if (![258, 262, 277, 338].includes(tag)) continue;
+    const values = Math.min(u32(tags, i * 12 + 4), 16);
     // Up to two 16-bit values stand in the tag itself; more are elsewhere in the file.
-    const first = values <= 2 ? tags.subarray(i * 12 + 8) : read(u32(tags, i * 12 + 8), 2);
-    if (first.length < 2) return {};
-    if (tag === 258) facts.depth = u16(first, 0);
-    else facts.alpha = u16(first, 0) === 1 || u16(first, 0) === 2;
+    const at = values <= 2 ? tags.subarray(i * 12 + 8) : read(u32(tags, i * 12 + 8), values * 2);
+    if (at.length < values * 2) return {};
+    got[tag] = Array.from({ length: values }, (_, k) => u16(at, k * 2));
   }
-  return facts;
+  const depth = got[258]?.[0];
+  const channels = TIFF_CHANNELS[got[262]?.[0] ?? -1];
+  // A channel nothing explains might be alpha: that is not known, rather than none.
+  const alpha = got[338]
+    ? got[338].some((v) => v === 1 || v === 2)
+    : channels !== undefined && (got[277]?.[0] ?? 1) <= channels
+      ? false
+      : undefined;
+  return {
+    ...(depth !== undefined ? { depth } : {}),
+    ...(alpha !== undefined ? { alpha } : {}),
+  };
 }
 
 /** Facts for a .png, .webp, .tif or .psd by content; empty for anything else, or a file cut short. */
