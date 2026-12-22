@@ -226,7 +226,8 @@ every tool is declared up front and the unloaded ones are deferred, so the cache
 and `anthropic.ts` convert the conversation for each API. A tool the chat does not have is refused without reaching the engine.
 Tools that run code or other tools (`ps_execute_script`, `ps_play_action`, `ps_batch`, `ps_sequence`, `gimp_batch`) are never offered in any
 mode and are refused if the model asks for them (`CHAT_DENIED` in `tools.ts`). Two verbs of the same group, `apply_look` and `product_shot`,
-only run a built-in recipe and may be offered where a server lists them; the app's own gate (`gate.rs`) still refuses them. A tool whose MCP annotations do not say `readOnlyHint: true`
+only run a built-in recipe and may be offered where a server lists them; the app's own gate (`gate.rs`) still refuses them.
+A tool whose MCP annotations do not say `readOnlyHint: true`
 shows an Allow / Deny card in the conversation before it runs; Deny gives the model "The user declined this action."; "Allow for this chat"
 is offered for non-destructive tools only (`destructiveHint: true` always asks). A panel's `updateModelContext` is kept as context for the
 next message the user sends (shown as a "From the panel" chip); only a panel's `ui/message` starts a turn.

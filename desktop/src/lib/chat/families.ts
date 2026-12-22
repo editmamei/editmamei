@@ -130,7 +130,7 @@ export const VERB_FAMILY_INFO: readonly { id: string; title: string; purpose: st
 ];
 const VERB_FAMILY_BY_ID = new Map(VERB_FAMILY_INFO.map((f) => [f.id, f]));
 
-/** The engine's families the chat never offers whole: its runners (CHAT_DENIED), and hosting, which only Connect serves. */
+/** The engine's families the chat never offers: its runners (CHAT_DENIED), and hosting, which only Connect serves. */
 const NOT_IN_CHAT = new Set(['automation', 'hosting']);
 
 /**

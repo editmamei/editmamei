@@ -253,7 +253,7 @@ describe('the two built-in recipes the chat offers', () => {
     expect(catalog.familyOf.get('product_shot')?.id).toBe('design');
   });
 
-  it('ask on every call, and Plan mode refuses them', async () => {
+  it('ask on every call unless everything is allowed, and Plan mode refuses them', async () => {
     const p = new ApprovalPolicy(lookup);
     for (const name of ['apply_look', 'product_shot']) {
       const call = { id: name, name, args: {} };
