@@ -13,7 +13,8 @@ import { isDirect, VerbError } from '@editmamei/verbs/types.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { PINNED_COMMANDS } from '@editmamei/backends/photocraft/backend.ts';
-import { CATALOGUE, fakePhotoCraft, type FakeOptions } from '../fixtures/photocraft-fake.ts';
+import { CATALOGUE, fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
+import { BEFORE, LAYERS, SETUP, type Call } from '../fixtures/photocraft-examples.ts';
 import { setRawMachine } from '@editmamei/verbs/raw-develop.ts';
 import { setPathPlatformForTests } from '@editmamei/utils/local-path.ts';
 import { resolvePlaces } from '@editmamei/verbs/places.ts';
@@ -61,79 +62,6 @@ const EXPECTED_THROWS = new Set([
   // No mask file at the example's path (tests/editors/photocraft-mask-file.test.ts runs real ones).
   'saved_selection import',
 ]);
-
-/** The document the examples work on: the layers they name. */
-const LAYERS: FakeOptions['layers'] = [
-  { name: 'Logo' },
-  { name: 'Title' },
-  { name: 'Badge', hasMask: true },
-  { name: 'Dodge', hasMask: true },
-  { name: 'Vibrance 1', adjustment: 'vibrance' },
-  { name: 'Curves 1', adjustment: 'curves', hasMask: true },
-  { name: 'Sky edits', children: [{ name: 'Sky' }] },
-  { name: 'Photo' },
-  { name: 'Poster' },
-  { name: 'Portrait', smart: true },
-  { name: 'Summer Sale', kind: 'Type' },
-  { name: 'Pasted person' },
-];
-
-/** What an example needs beyond that document. */
-const SETUP: Record<string, FakeOptions> = {
-  ...Object.fromEntries(
-    [
-      'feather',
-      'expand',
-      'contract',
-      'border',
-      'smooth',
-      'harden',
-      'grow',
-      'similar',
-      'refine_edge',
-      'transform',
-    ].map((op) => [`modify_selection ${op}`, { hasSelection: true }])
-  ),
-  'saved_selection save': { hasSelection: true },
-  'path from_selection': { hasSelection: true },
-  ...Object.fromEntries(
-    ['to_selection', 'stroke', 'fill', 'clip', 'delete'].map((op) => [
-      `path ${op}`,
-      { paths: ['Subject outline', 'Arc'] },
-    ])
-  ),
-  'saved_selection load': { savedSelections: ['Sky'] },
-  'saved_selection duplicate': { savedSelections: ['Sky'] },
-  'saved_selection delete': { savedSelections: ['Sky'] },
-  'select invert': { hasSelection: true },
-  'smart_object copy': {
-    layers: LAYERS!.map((l) => (l.name === 'Logo' ? { ...l, smart: true } : l)),
-  },
-  'layer copy_selection': { hasSelection: true },
-  'layer_mask create': {
-    hasSelection: true,
-    layers: LAYERS!.map((l) => (l.name === 'Curves 1' ? { ...l, hasMask: false } : l)),
-  },
-};
-
-type Call = [verb: string, op: string, args: Record<string, unknown>];
-
-/** Calls an example needs made first: undo needs an edit to undo, redo an undo. */
-const FILTERED: Call[] = [['add_effect', 'gaussian_blur', { type: 'gaussian_blur', radius_px: 2 }]];
-
-const BEFORE: Record<string, Call[]> = {
-  'manage_filters show': FILTERED,
-  'manage_filters hide': FILTERED,
-  'manage_filters remove': FILTERED,
-  'manage_filters set_blend': FILTERED,
-  'layer_style set': [['layer_style', 'add', { op: 'add', layer: 'Title', style: 'drop_shadow' }]],
-  'layer_style remove': [['layer_style', 'add', { op: 'add', layer: 'Title', style: 'stroke' }]],
-  'history undo': [['layer', 'create', { op: 'create', name: 'A' }]],
-  'history redo': [
-    ['layer', 'create', { op: 'create', name: 'A' }],
-    ['history', 'undo', { op: 'undo' }],
-  ],
-};
 
 const CTX = {
   doc: { editor: 'photocraft' as const, id: '0' },
