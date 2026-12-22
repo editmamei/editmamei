@@ -54,6 +54,20 @@ export const SELECTION_NOW = `return {selected:${HAS_SELECTION}};`;
 export const AM =
   'function c(s){return charIDToTypeID(s);} function t(s){return stringIDToTypeID(s);}';
 
+/**
+ * The active document's layer, group, channel and path names with letters outside ASCII. Layers are
+ * read by index, one property each, which stays fast where walking the DOM is slow. Index 0 is the
+ * Background, and reading it throws in a document without one.
+ */
+export const ACCENTED_NAMES = `${AM}
+var d=app.activeDocument,out=[];function add(n){if(/[^\\x00-\\x7f]/.test(n))out.push(String(n));}
+var r=new ActionReference();r.putProperty(t('property'),t('numberOfLayers'));r.putEnumerated(t('document'),t('ordinal'),t('targetEnum'));
+var n=executeActionGet(r).getInteger(t('numberOfLayers'));
+for(var i=0;i<=n;i++){try{var l=new ActionReference();l.putProperty(t('property'),t('name'));l.putIndex(t('layer'),i);add(executeActionGet(l).getString(t('name')));}catch(e){}}
+for(var j=0;j<d.channels.length;j++)add(d.channels[j].name);
+for(var k=0;k<d.pathItems.length;k++)add(d.pathItems[k].name);
+return {names:out};`;
+
 /** Curves adjustment layer with custom points on one channel. */
 export function curvesScript(points: [number, number][], channel: string, name?: string): string {
   return curvesLayerScript([{ channel, points }], name);

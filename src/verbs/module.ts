@@ -271,6 +271,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     if (!adapters.some((x) => x.editor === from) && !hiddenBases.some((x) => x.editor === from)) {
       hiddenBases.push(...cloneAdapters([BUILTIN_ADAPTERS[from]]));
     }
+    a.documentNames ??= BUILTIN_ADAPTERS[from].documentNames;
     const omit = a.derive.omit ?? [];
     derived.push({
       adapter: a,

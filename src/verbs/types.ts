@@ -271,6 +271,11 @@ export interface EditorAdapter {
   listDocuments(ctx: BindContext): Promise<{ id: string; name: string; active: boolean }[]>;
   /** Make `doc` the one the editor's own tools act on, when they act on the active document. */
   focus?(doc: DocRef, ctx: BindContext): Promise<void>;
+  /**
+   * The names in a document that a call can point at (layers, groups, saved selections, paths),
+   * or at least those with letters outside ASCII. Read after `focus` (see respell.ts).
+   */
+  documentNames?(doc: DocRef, ctx: BindContext): Promise<string[]>;
   /** Counts the editor's history in verb calls, so `history op=undo` undoes whole calls. */
   history?: HistoryTracker;
   /**

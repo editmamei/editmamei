@@ -11,6 +11,9 @@ import {
   photoCraft,
   photoCraftPresent,
 } from '../../editors/photocraft/connection.js';
+import { listPaths } from '../../editors/photocraft/drawing.js';
+import { readActive } from '../../editors/photocraft/inspect.js';
+import { flatten, type RawLayer } from '../../editors/photocraft/layers.js';
 import type { EditorAdapter } from '../types.js';
 import { ok } from './util.js';
 
@@ -37,6 +40,16 @@ export const photocraftAdapter: EditorAdapter = {
     }
   },
   bindings: { ...familyBindings(E) },
+  async documentNames(doc) {
+    const pc = photoCraft();
+    const paths = await listPaths(pc, Number(doc.id));
+    const d = await readActive(pc);
+    return [
+      ...flatten(d.layers as RawLayer[] | undefined).map((l) => l.name),
+      ...(d.channels?.alpha ?? []).map((c) => c.name),
+      ...paths.names,
+    ];
+  },
   async listDocuments() {
     try {
       const s = await photoCraft().session();

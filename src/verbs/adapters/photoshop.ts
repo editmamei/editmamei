@@ -5,6 +5,7 @@
 import { familyBindings } from '../families/index.js';
 import { focusDocument, photoshopHistory } from '../families/core/ps-history.js';
 import type { EditorAdapter } from '../types.js';
+import { ACCENTED_NAMES, script } from './photoshop-lib.js';
 import { must, sc } from './util.js';
 
 export { BW_LUMINANCE, temperatureCurves } from './photoshop-lib.js';
@@ -20,6 +21,9 @@ export const photoshopAdapter: EditorAdapter = {
     const r = await must(ctx, 'ps_document', { op: 'list' });
     const docs = (sc(r).documents as { id: number; name: string; active: boolean }[]) ?? [];
     return docs.map((d) => ({ id: String(d.id), name: d.name, active: d.active }));
+  },
+  async documentNames(_doc, ctx) {
+    return ((await script(ctx, ACCENTED_NAMES)) as { names: string[] }).names;
   },
   async focus(doc, ctx) {
     await focusDocument(doc, ctx, false);
