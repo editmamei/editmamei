@@ -44,9 +44,8 @@ earlier versions are preserved in the archived wiki repository's
   "Caf√©" in the layer and its name.
   - Applies to `text`, to some layer, group and checkpoint names, and to text inside the strings of an
     `execute_script` script.
-- **Large photos work in PhotoCraft.** Previews, and finding or selecting an object, no longer fail on photos of about
-  48 megapixels.
-  - Applies to `preview`, `find_objects`, `select` and `selection_preview`.
+- **Large photos work in PhotoCraft.** Previews and finding objects no longer fail on photos of about 48 megapixels.
+  - Applies to `preview`, `find_objects` and `selection_preview`.
 - **Long saves finish in PhotoCraft.** Without a window open, one step may take up to 10 minutes instead of one.
   - When PhotoCraft doesn't answer in time, the result says it may still be working, and `history op=undo` says the
     edit went unanswered instead of that there was none.

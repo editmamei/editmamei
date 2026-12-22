@@ -6,7 +6,7 @@
   "mcpName": "io.github.editmamei/editmamei-photoshop-mcp",
   "editmamei": {
     "fixesByVersion": {
-      "2.1.2": ["preview", "select", "find_objects", "export_photo"],
+      "2.1.2": ["preview", "find_objects", "export_photo"],
       "2.1.1": ["text", "run_steps"],
       "2.0.2": ["run_steps", "text", "path", "layer", "shape"],
       "1.11.6": ["ps_select"]
