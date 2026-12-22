@@ -120,6 +120,8 @@ export interface FakeOptions {
   fonts?: string[];
   /** Recorded actions: each command a step plays. Default: one harmless action. */
   actions?: FakeAction[];
+  /** The part of a placed 64 x 48 file that shows, as [x, y, width, height] in it. Default: all of it. */
+  placedBox?: [number, number, number, number];
   /** The documents' resolution. Default 72. */
   ppi?: number;
 }
@@ -704,10 +706,11 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         };
       case 'layer.copyToDocument': {
         const [dx, dy] = (params.offset as number[] | undefined) ?? [0, 0];
+        const box = opts.placedBox ?? [0, 0, 64, 48];
         const l: FakeLayer = {
           ...pixel(String(params.name ?? 'Layer 1')),
           kind: 'Smart Object',
-          bounds: [dx, dy, 64, 48],
+          bounds: [dx + box[0], dy + box[1], box[2], box[3]],
         };
         insertAbove(l);
         return { document: params.document, layers: [l.id] };
