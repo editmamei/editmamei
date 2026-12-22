@@ -29,6 +29,7 @@ import { readyGimpRegistry, LIVE_READY_TIMEOUT_MS } from './support.ts';
 /** A call gives up well before its test does, so a hang is reported with the verb that hung. */
 const CALL_TIMEOUT_MS = 60_000;
 const ROUND_TIMEOUT_MS = 3 * CALL_TIMEOUT_MS;
+const FONTS_TIMEOUT_MS = 5 * CALL_TIMEOUT_MS;
 
 const install: GimpInstall | null = await detectGimp();
 fx.home = mkdtempSync(join(tmpdir(), 'em-gimp-languages-home-'));
@@ -70,7 +71,8 @@ describe.skipIf(!install)('GIMP in every language', () => {
     inside.serve(far);
     client = new Client({ name: 'editmamei-gimp-languages', version: '0' });
     await client.connect(near);
-  }, LIVE_READY_TIMEOUT_MS);
+    await loadFonts();
+  }, LIVE_READY_TIMEOUT_MS + FONTS_TIMEOUT_MS);
 
   afterAll(async () => {
     await client?.close();
@@ -83,6 +85,31 @@ describe.skipIf(!install)('GIMP in every language', () => {
     if (r.isError) throw new Error(`${verb} failed: ${JSON.stringify(r.content).slice(0, 800)}`);
     return (r.structuredContent ?? {}) as Record<string, unknown>;
   };
+
+  /**
+   * Draws every sample once. GIMP loads a font when it is first needed, and on a slow machine the
+   * emoji font alone can outlast a call. The engine then says GIMP is still working, and the next
+   * call waits for it.
+   */
+  async function loadFonts(): Promise<void> {
+    const deadline = Date.now() + FONTS_TIMEOUT_MS - CALL_TIMEOUT_MS;
+    const { document } = await call('new_canvas', { width: 900, height: 200, editor: 'gimp' });
+    for (const [language, text] of Object.entries(LANGUAGES)) {
+      const start = Date.now();
+      let step = () => call('text', { document, op: 'create', text, at: [20, 20] });
+      for (;;) {
+        try {
+          await step();
+          break;
+        } catch (e) {
+          if (!/gimp_still_working/.test(String(e)) || Date.now() > deadline) throw e;
+          step = () => call('inspect', { document, what: 'layers' });
+        }
+      }
+      console.log(`[gimp fonts] ${language} drawn in ${Date.now() - start}ms`);
+    }
+    await call('close_photo', { document });
+  }
 
   it.each(Object.entries(LANGUAGES))(
     '%s comes back as it was written',
