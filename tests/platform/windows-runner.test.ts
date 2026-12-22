@@ -51,10 +51,10 @@ beforeEach(() => {
 });
 
 describe('encodeScriptFile', () => {
-  it('writes ASCII behind a byte-order mark', () => {
+  it('writes UTF-8 behind a byte-order mark, keeping every visible character', () => {
     const bytes = encodeScriptFile(NON_ASCII);
     expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
-    expect(bytes.subarray(3).every((b) => b < 0x80)).toBe(true);
+    expect(bytes.subarray(3).toString('utf8')).toBe(NON_ASCII);
   });
 
   // ExtendScript drops these from a script's source without an error.
@@ -63,13 +63,12 @@ describe('encodeScriptFile', () => {
     ['a Persian word with a non-joiner', '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645'],
     ['direction marks', 'a\u200E\u200F\u202B\u202Cb'],
     ['a word joiner, a zero-width no-break space and a soft hyphen', 'a\u2060\uFEFF\u00ADb'],
-    ['accents, Hangul and an astral character', '\u00FC \uD55C\uAE00 \u{1F600}'],
+    ['a flag spelled in tag characters', '\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}'],
   ])('keeps the value of %s, as an escape', (_name, value) => {
     const source = encodeScriptFile(`(${JSON.stringify(value)})`)
       .subarray(3)
-      .toString('latin1');
-    // eslint-disable-next-line no-control-regex
-    expect(source).toMatch(/^[\x00-\x7f]*$/);
+      .toString('utf8');
+    expect(source).not.toMatch(/\p{Cf}/u);
     expect(runInNewContext(source)).toBe(value);
   });
 });

@@ -32,13 +32,13 @@ export function jsLit(value: unknown): string {
   // Every character outside printable ASCII is re-escaped as \uXXXX. On macOS
   // the emitted .jsx has no BOM and no `#encoding` directive, so ExtendScript
   // decodes it by the platform codepage: a raw 'ü' would arrive mojibake and
-  // every comparison against it miss. Both runners also escape the finished
-  // script (asciiScript below); escaping here keeps the literal right however
-  // it is sent. The escape is pure ASCII, survives any codepage, and the JS
-  // parser turns it back into the exact character. Astral characters need no
-  // special case here — JS strings are UTF-16, so each surrogate half escapes
-  // separately and the parser rejoins them; the Go twin, which iterates runes,
-  // does need one.
+  // every comparison against it miss. Both runners also protect the finished
+  // script (encodeScriptFile in windows-runner.ts, asciiScript below on macOS);
+  // escaping here keeps the literal right however it is sent. The escape is
+  // pure ASCII, survives any codepage, and the JS parser turns it back into
+  // the exact character. Astral characters need no special case here — JS
+  // strings are UTF-16, so each surrogate half escapes separately and the
+  // parser rejoins them; the Go twin, which iterates runes, does need one.
   // JSON.stringify has already escaped the control range, so this only ever
   // rewrites characters it left raw — it cannot double-process an escape.
   //
@@ -65,11 +65,9 @@ const ESCAPE_OR_ABOVE_ASCII = /\\[\s\S]|[\u0080-\uffff]/g;
 
 /**
  * A finished script with every non-ASCII character as a `\uXXXX` escape, so it
- * reads the same in any encoding and keeps the invisible format characters that
- * ExtendScript drops from source. String literals keep their value, regular
+ * reads the same in any encoding. String literals keep their value, regular
  * expressions match the same text, and comments only change how they look.
- * Between tokens, ExtendScript reads an escaped no-break or zero-width space
- * as it reads the raw one.
+ * An XML literal is the exception: ExtendScript keeps an escape in one as text.
  *
  * Escape sequences are matched whole because a backslash can sit directly
  * before a non-ASCII character: `\é` means `é`, and escaping only the letter
@@ -81,6 +79,27 @@ export function asciiScript(source: string): string {
     return code < 0x80 ? match : `\\u${code.toString(16).padStart(4, '0')}`;
   });
 }
+
+/** An escape sequence taken whole, or one invisible format character. */
+const ESCAPE_OR_FORMAT = /\\[\s\S]|\p{Cf}/gu;
+
+/**
+ * A finished script with its invisible format characters as `\uXXXX` escapes.
+ * ExtendScript drops the raw ones from a script's source without an error, string
+ * literals included: a family emoji falls apart without its joiners, and a Persian
+ * word loses the non-joiner inside it. Everything else stays as written. A stray one
+ * between tokens, which ExtendScript would skip, is a syntax error once escaped.
+ */
+export function escapeFormatCharacters(source: string): string {
+  return source.replace(ESCAPE_OR_FORMAT, (match) => {
+    // A backslash directly before the character means the character itself.
+    const ch = match.length > 1 && match.startsWith('\\') ? match.slice(1) : match;
+    if (!/^\p{Cf}$/u.test(ch)) return match;
+    return Array.from({ length: ch.length }, (_, i) => `\\u${hex4(ch.charCodeAt(i))}`).join('');
+  });
+}
+
+const hex4 = (code: number): string => code.toString(16).padStart(4, '0');
 
 /**
  * Render a value as a JSX-safe number literal.
