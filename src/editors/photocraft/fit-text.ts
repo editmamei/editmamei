@@ -95,17 +95,17 @@ export const DEFAULT_MIN_PX = 8;
 const infoOf = (pc: PhotoCraftBackend, layer: number) =>
   pc.command<TypeInfo>('type.info', { layer });
 
-/** The document point the text's box starts at; undefined for point text, which has no box. */
-export async function boxOrigin(
+/** Where in the document the text's box starts, and its height; undefined for point text. */
+export async function boxOf(
   pc: PhotoCraftBackend,
   layer: number
-): Promise<[number, number] | undefined> {
+): Promise<{ corner: [number, number]; height: number } | undefined> {
   const info = await infoOf(pc, layer);
   const box = typeof info.shape === 'object' ? info.shape.Box : undefined;
   if (!box) return undefined;
   const [a, b, c, d, e, f] = info.transform ?? [1, 0, 0, 1, 0, 0];
   const [x, y] = [box.x ?? 0, box.y ?? 0];
-  return [a! * x + c! * y + e!, b! * x + d! * y + f!];
+  return { corner: [a! * x + c! * y + e!, b! * x + d! * y + f!], height: box.height };
 }
 
 /** The different sizes in the text, in document pixels, largest first. */

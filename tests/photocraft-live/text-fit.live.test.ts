@@ -13,6 +13,7 @@ import {
   readImage,
   requireMode,
   startEngine,
+  textOf,
   START_TIMEOUT_MS,
   type LiveEngine,
 } from './support.ts';
@@ -64,12 +65,13 @@ async function picture(document: string, name: string): Promise<RgbaImage> {
   return readImage(path);
 }
 
-/** The box around every pixel darker than mid gray. */
+/** The box around every pixel that is not near white, in any channel. */
 function ink(img: RgbaImage): { left: number; top: number; right: number; bottom: number } {
   const b = { left: img.width, top: img.height, right: -1, bottom: -1 };
   for (let y = 0; y < img.height; y++) {
     for (let x = 0; x < img.width; x++) {
-      if (img.data[(y * img.width + x) * 4]! > 127) continue;
+      const at = (y * img.width + x) * 4;
+      if (Math.min(img.data[at]!, img.data[at + 1]!, img.data[at + 2]!) > 127) continue;
       b.left = Math.min(b.left, x);
       b.right = Math.max(b.right, x);
       b.top = Math.min(b.top, y);
@@ -170,6 +172,10 @@ describe('PhotoCraft text fit', () => {
           sizes.push(Number(r.size_px));
           const at = ink(await picture(document, `ppi-${ppi}`));
           expect(at.bottom).toBeLessThanOrEqual(BOX.y + BOX.height + 1);
+          const box = { width: BOX.width, height: BOX.height };
+          const again = await engine.ok('text', { document, op: 'set', box, fit: true });
+          expect(again.structuredContent!.size_px).toBe(r.size_px);
+          expect(ink(await picture(document, `ppi-${ppi}-again`))).toEqual(at);
         } finally {
           await engine.call('close_photo', { document });
         }
@@ -190,6 +196,11 @@ describe('PhotoCraft text fit', () => {
         await engine.ok('transform_layer', { document, op: 'scale', percent: 150 });
         const no = await engine.call('text', { document, op: 'set', box, fit: true });
         expect(no.isError).toBe(true);
+        expect(textOf(no)).toMatch(/scaled or rotated/);
+        // Its box can still be set, and it stays where it is.
+        const before = ink(await picture(document, 'scaled-1'));
+        await engine.ok('text', { document, op: 'set', box });
+        expect(ink(await picture(document, 'scaled-2'))).toEqual(before);
       }),
     CALL_TIMEOUT_MS
   );

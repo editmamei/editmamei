@@ -379,6 +379,10 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         return { changed: true, current: state.history[state.current], state: state.current };
       case 'file.close':
         state.documents = state.documents.filter((d) => d.index !== params.document);
+        // A closed duplicate leaves the shared set showing; its number is free for another document.
+        if (state.active === params.document) activate(state.documents[0]?.index ?? 0);
+        duplicates.delete(Number(params.document));
+        kept.delete(Number(params.document));
         return null;
       case 'actions.list':
         return {

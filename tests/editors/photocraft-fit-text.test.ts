@@ -185,10 +185,44 @@ describe('text fit on PhotoCraft', () => {
   });
 
   it('sets text of several sizes to one when a size is given', async () => {
-    const { fake, text } = setup();
-    await text('create', { text: 'ab', at: [0, 0], box: BOX });
-    await saying(fake, { runs: [{ style: { size_pt: 30 } }, { style: { size_pt: 20 } }] });
-    await expect(text('set', { size_px: 30, box: BOX, fit: true })).resolves.toBeDefined();
+    const { fake, text, sizes } = setup();
+    await text('create', { text: 'ab', at: [0, 0], size_px: 30, box: BOX });
+    const link = await fake.backend.connect();
+    const answer = link.callTool.bind(link);
+    link.callTool = async (name, args, ms) => {
+      const r = await answer(name, args, ms);
+      // Two sizes until one is set on the document.
+      if (args.id === 'type.info' && !sizes().some((x) => x.document === 0)) {
+        (r.data as TypeInfo).runs = [{ style: { size_pt: 30 } }, { style: { size_pt: 20 } }];
+      }
+      return r;
+    };
+    const r = await text('set', { size_px: 25, box: BOX, fit: true });
+    expect(
+      sizes()
+        .filter((x) => x.document === 0)
+        .at(-1)!.size
+    ).toBe(25);
+    expect(r.structuredContent).toMatchObject({ size_px: 25, fitted: true });
+  });
+
+  it('puts the box of scaled or turned text back at its own corner, and keeps a height not given', async () => {
+    for (const [transform, corner] of [
+      [
+        [1.5, 0, 0, 1.5, 300, 200],
+        [315, 206],
+      ],
+      [
+        [0, 1, -1, 0, 600, 300],
+        [596, 310],
+      ],
+    ]) {
+      const { fake, text } = setup();
+      await text('create', { text: 'ab', at: [0, 0], box: BOX });
+      await saying(fake, { transform, shape: { Box: { x: 10, y: 4, width: 100, height: 60 } } });
+      await text('set', { box: { width: 70 } });
+      expect(fake.sent.find((c) => c.id === 'type.edit')!.params.box).toEqual([...corner!, 70, 60]);
+    }
   });
 
   it('keeps the corner of the box through every set, not the corner of the ink', async () => {
@@ -241,9 +275,8 @@ describe('text fit on PhotoCraft', () => {
   ] as const) {
     for (const late of [false, true]) {
       it(`${what} ${late ? 'going unanswered' : 'failing'} leaves no wrong claim or stray edit`, async () => {
-        const { fake, text } = setup();
+        const { fake, text, sizes } = setup();
         await text('create', { text: 'first', at: [0, 0] });
-        const names = () => fake.state.layers.map((l) => l.name);
         const link = await fake.backend.connect();
         const answer = link.callTool.bind(link);
         link.callTool = async (name, args, ms) => {
@@ -258,14 +291,16 @@ describe('text fit on PhotoCraft', () => {
         ).rejects.toThrow(late ? /did not answer/ : /boom/);
         link.callTool = answer;
         // An unanswered duplicate can't be named, so it stays open; any other is closed.
-        if (late && what === 'the duplicate') return;
+        if (late && what === 'the duplicate') {
+          expect(sizes()).toEqual([]);
+          return;
+        }
         expect(fake.state.documents.map((d) => d.index)).toEqual([0, 1]);
         expect(fake.state.active).toBe(0);
         if (late) {
           await expect(undo(fake.backend, 0)).rejects.toThrow(/didn't answer in time/);
         } else {
-          expect(names()[0]).toBe('aaaa bbbb');
-          expect(fake.state.history[fake.state.current]).toMatch(/type\.create|layer\.translate/);
+          // Stepped back to the first text: one undo is then all there is.
           await undo(fake.backend, 0);
           expect((await fake.backend.readHistory()).names).toEqual(['Open']);
         }

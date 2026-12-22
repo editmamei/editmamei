@@ -4,7 +4,7 @@
  * saved paths.
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
-import { boxOrigin, requireFittable } from './fit-text.js';
+import { boxOf, requireFittable } from './fit-text.js';
 import { readActive } from './inspect.js';
 import { findLayer, layerState, pick } from './layers.js';
 import { layers, step, transform, type Point, type Step } from './steps.js';
@@ -202,9 +202,11 @@ export async function setText(
   if (change.fit) await requireFittable(pc, l.id, change.style.sizePx);
   const k = await ptPerPx(pc);
   const styled = styleParams(change.style, k);
-  // Re-boxed, text that has a box keeps its corner; its ink starts elsewhere (centered words).
+  // Re-boxed, text that has a box keeps its corner, and its height when none is given: its ink
+  // starts elsewhere (centered words) and is shorter than its lines.
   const b = l.bounds ?? [0, 0, 0, 0];
-  const corner = (change.box && (await boxOrigin(pc, l.id))) || [b[0], b[1]];
+  const had = change.box ? await boxOf(pc, l.id) : undefined;
+  const corner = had?.corner ?? [b[0], b[1]];
   const steps: Step[] = [
     ...(change.text !== undefined || change.box
       ? [
@@ -212,7 +214,13 @@ export async function setText(
             layer: l.id,
             ...(change.text !== undefined ? { text: change.text } : {}),
             ...(change.box
-              ? { box: [...corner, change.box.width, change.box.height ?? Math.max(1, b[3])] }
+              ? {
+                  box: [
+                    ...corner,
+                    change.box.width,
+                    change.box.height ?? had?.height ?? Math.max(1, b[3]),
+                  ],
+                }
               : {}),
           }),
         ]
