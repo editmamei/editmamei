@@ -2,12 +2,12 @@
  * export_photo on PhotoCraft: transparency, bit depth and lossless WebP. What the open document
  * isn't is made on a duplicate, and the written file's own header is what the result reports.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
-import { factsOf, fileFacts } from '@editmamei/editors/photocraft/file-facts.ts';
+import { factsFrom, fileFacts } from '@editmamei/editors/photocraft/file-facts.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import { fakePhotoCraft, type FakeOptions } from '../fixtures/photocraft-fake.ts';
 
@@ -38,9 +38,38 @@ function setup(opts: FakeOptions = {}) {
       ctx
     ) as Promise<{ structuredContent: Record<string, unknown> & { warnings: string[] } }>;
   const ids = () => fake.sent.map((c) => c.id);
+  /** Step in on PhotoCraft's answers: `on` may throw, or change the file just written. */
+  const intercept = async (
+    on: (name: string, args: Record<string, unknown>, answered: boolean) => void
+  ) => {
+    const link = await fake.backend.connect();
+    const answer = link.callTool.bind(link);
+    link.callTool = async (name, args, ms) => {
+      on(name, args, false);
+      const r = await answer(name, args, ms);
+      on(name, args, true);
+      return r;
+    };
+  };
   const writes = () => fake.log.filter((c) => /^doc_(export|save)$/.test(c.tool));
-  return { fake, save, ids, writes };
+  return { fake, save, ids, intercept, writes };
 }
+
+const chunk = (id: string, body: number[]) => {
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(body.length);
+  return Buffer.concat([
+    Buffer.from(id, 'latin1'),
+    size,
+    Buffer.from([...body, ...(body.length % 2 ? [0] : [])]),
+  ]);
+};
+const webp = (...chunks: Buffer[]) =>
+  Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBP', 'latin1'), ...chunks]);
+const vp8l = (alpha: boolean) => chunk('VP8L', [0x2f, 0, 0, 0, alpha ? 0x10 : 0, 0, 0, 0]);
+const vp8 = chunk('VP8 ', new Array(12).fill(0));
+const ext = (alpha: boolean) => chunk('VP8X', [alpha ? 0x10 : 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+const factsOf = (b: Buffer) => factsFrom((at, n) => b.subarray(at, at + n));
 
 /** What export does to a duplicate, in order. */
 const COPY = /^(image\.duplicate|image\.mode\.|layer\.flattenImage|file\.close)/;
@@ -73,8 +102,7 @@ describe('export_photo transparency on PhotoCraft', () => {
     await save('a.png');
     expect(ids()).toContain('layer.flattenImage');
     // Known from the layers, so nothing is written first to find out.
-    expect(writes()[0].args.path).toBe(join(dir, 'a.png'));
-    expect(fake.ranOn.findIndex((c) => c.id === 'image.duplicate')).toBeGreaterThanOrEqual(0);
+    expect(writes()).toHaveLength(1);
     expect(fake.log.findIndex((c) => c.args.id === 'image.duplicate')).toBeLessThan(
       fake.log.findIndex((c) => c.tool === 'doc_export')
     );
@@ -106,11 +134,104 @@ describe('export_photo transparency on PhotoCraft', () => {
     await expect(save('a.tif', { transparent: true })).rejects.toMatchObject({ code: 'bad_input' });
   });
 
-  it('writes a TIFF onto white itself', async () => {
+  it('puts a TIFF onto white the same way, with no option the window might refuse', async () => {
     const { save, ids, writes } = setup({ background: false });
     await save('a.tif');
+    expect(ids().filter((id) => COPY.test(id))).toEqual([
+      'image.duplicate',
+      'layer.flattenImage',
+      'file.close',
+    ]);
+    expect(Object.keys(writes()[0].args)).toEqual(['path']);
+  });
+
+  it('leaves a JPEG to PhotoCraft, which puts it onto white itself', async () => {
+    const { save, ids } = setup({ background: false });
+    await save('a.jpg');
     expect(ids().filter((id) => COPY.test(id))).toEqual([]);
-    expect(writes()[0].args.tiffTransparency).toBe(false);
+  });
+
+  it('says when the file is still clear, or could not be checked', async () => {
+    const a = setup({ background: false });
+    // A gray PNG with a tRNS chunk before its picture.
+    await a.intercept((name, args, answered) => {
+      if (name === 'doc_export' && answered) writeFileSync(String(args.path), png(0, 8, true));
+    });
+    const r = await a.save('a.png');
+    expect(r.structuredContent.transparent).toBe(true);
+    expect(r.structuredContent.warnings.join()).toMatch(/still has transparent areas/);
+
+    const b = setup();
+    await b.intercept((name, args, answered) => {
+      if (name === 'doc_export' && answered) writeFileSync(String(args.path), 'not a picture');
+    });
+    const u = await b.save('b.png');
+    expect(u.structuredContent).not.toHaveProperty('transparent');
+    expect(u.structuredContent.warnings.join()).toMatch(/could not be checked/);
+  });
+});
+
+/** The start of a PNG: header, an optional tRNS, then the picture's chunk. */
+function png(color: number, depth: number, trns = false): Buffer {
+  const part = (id: string, n: number) => {
+    const b = Buffer.alloc(12 + n);
+    b.writeUInt32BE(n);
+    b.write(id, 4, 'latin1');
+    return b;
+  };
+  const head = part('IHDR', 13);
+  head[16] = depth;
+  head[17] = color;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    head,
+    part('iCCP', 7),
+    ...(trns ? [part('tRNS', 2)] : []),
+    part('IDAT', 4),
+  ]);
+}
+
+describe('an export that fails part way on PhotoCraft', () => {
+  const old = 'the file that was there';
+  const timeout = () => Object.assign(new Error('Request timed out'), { code: 'REQUEST_TIMEOUT' });
+
+  for (const [what, fails] of [
+    ['the duplicate', (_n: string, a: Record<string, unknown>) => a.id === 'image.duplicate'],
+    ['the flatten', (_n: string, a: Record<string, unknown>) => a.id === 'layer.flattenImage'],
+    ['the bit depth', (_n: string, a: Record<string, unknown>) => a.id === 'image.mode.bits16'],
+    ['the write', (n: string) => n === 'doc_export'],
+  ] as const) {
+    for (const late of [false, true]) {
+      it(`${what} ${late ? 'goes unanswered' : 'fails'}: the old file and the document stay`, async () => {
+        const { fake, save, intercept } = setup({ background: false });
+        writeFileSync(join(dir, 'a.png'), old);
+        // Late: PhotoCraft did it, but the answer never came.
+        await intercept((name, args, answered) => {
+          if (answered === late && fails(name, args)) throw late ? timeout() : new Error('boom');
+        });
+        await expect(save('a.png', { overwrite: true, bit_depth: 16 })).rejects.toThrow(
+          late ? /did not answer/ : /boom/
+        );
+        expect(readFileSync(join(dir, 'a.png'), 'utf8')).toBe(old);
+        expect(
+          existsSync(join(dir, '.editmamei')) ? readdirSync(join(dir, '.editmamei')) : []
+        ).toEqual([]);
+        for (const c of fake.ranOn) {
+          if (/^(layer\.flattenImage|image\.mode\.)/.test(c.id)) expect(c.document).not.toBe(0);
+        }
+        // An unanswered duplicate can't be named, so it can't be closed; any other one is.
+        if (!(late && what === 'the duplicate')) {
+          expect(fake.state.active).toBe(0);
+          expect(fake.state.documents.some((d) => d.name === 'Untitled')).toBe(false);
+        }
+      });
+    }
+  }
+
+  it('refuses before anything runs when this PhotoCraft lacks a step', async () => {
+    const { save, ids } = setup({ background: false, missing: ['layer.flattenImage'] });
+    await expect(save('a.png')).rejects.toThrow(/has no layer\.flattenImage/);
+    expect(ids()).not.toContain('image.duplicate');
   });
 });
 
@@ -124,6 +245,34 @@ describe('export_photo bit_depth and lossless on PhotoCraft', () => {
       'file.close',
     ]);
     expect(fake.ranOn.find((c) => c.id === 'image.mode.bits16')!.document).not.toBe(0);
+  });
+
+  it('makes an indexed document RGB first: a palette takes neither white nor 16 bits', async () => {
+    const { fake, save, ids } = setup({ background: false });
+    const link = await fake.backend.connect();
+    const answer = link.callTool.bind(link);
+    link.callTool = async (name, args, ms) => {
+      const r = await answer(name, args, ms);
+      if (name === 'doc_inspect') (r.data as { mode: string }).mode = 'Indexed';
+      return r;
+    };
+    await save('a.png', { bit_depth: 16 });
+    expect(ids().filter((id) => COPY.test(id))).toEqual([
+      'image.duplicate',
+      'image.mode.rgb',
+      'image.mode.bits16',
+      'layer.flattenImage',
+      'file.close',
+    ]);
+  });
+
+  it('says so when PhotoCraft merges the layers of a .psd to change its depth', async () => {
+    const { fake, save, intercept } = setup({ layers: [{ name: 'Logo' }] });
+    await intercept((_name, args, answered) => {
+      if (args.id === 'image.mode.bits16' && answered) fake.state.layers.shift();
+    });
+    const r = await save('a.psd', { bit_depth: 16 });
+    expect(r.structuredContent.warnings.join()).toMatch(/merged layers to write 16 bits/);
   });
 
   it('needs no duplicate when the document has that depth already', async () => {
@@ -151,12 +300,29 @@ describe('export_photo bit_depth and lossless on PhotoCraft', () => {
   });
 
   it('sends no quality for a lossless .webp, and says a given one was not used', async () => {
-    const { save, writes } = setup();
+    const { save, intercept, writes } = setup();
+    await intercept((name, args, answered) => {
+      if (name === 'doc_export' && answered) writeFileSync(String(args.path), webp(vp8l(false)));
+    });
     const r = await save('a.webp', { lossless: true, quality: 80 });
     expect(writes()[0].args).not.toHaveProperty('quality');
-    expect(r.structuredContent.warnings.join()).toMatch(/quality was not used/);
+    expect(r.structuredContent).toMatchObject({
+      lossless: true,
+      warnings: ['quality was not used: the file is lossless.'],
+    });
     await save('b.webp', { lossless: false, quality: 80 });
     expect(writes()[1].args.quality).toBe(80);
+  });
+
+  it('says only that the file has loss when the window writes it that way', async () => {
+    const { save, intercept } = setup({ mode: 'bridge' });
+    await intercept((name, args, answered) => {
+      if (name === 'doc_export' && answered) writeFileSync(String(args.path), webp(vp8));
+    });
+    const r = await save('a.webp', { lossless: true, quality: 80 });
+    expect(r.structuredContent.lossless).toBe(false);
+    expect(r.structuredContent.warnings).toHaveLength(1);
+    expect(r.structuredContent.warnings[0]).toMatch(/did not write this \.webp without loss/);
   });
 
   it('refuses each on a format that has no such thing, before writing', async () => {
@@ -173,21 +339,6 @@ describe('export_photo bit_depth and lossless on PhotoCraft', () => {
 });
 
 describe('what a file says of itself', () => {
-  const chunk = (id: string, body: number[]) => {
-    const size = Buffer.alloc(4);
-    size.writeUInt32LE(body.length);
-    return Buffer.concat([
-      Buffer.from(id, 'latin1'),
-      size,
-      Buffer.from([...body, ...(body.length % 2 ? [0] : [])]),
-    ]);
-  };
-  const webp = (...chunks: Buffer[]) =>
-    Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBP', 'latin1'), ...chunks]);
-  const vp8l = (alpha: boolean) => chunk('VP8L', [0x2f, 0, 0, 0, alpha ? 0x10 : 0, 0, 0, 0]);
-  const vp8 = chunk('VP8 ', new Array(12).fill(0));
-  const ext = (alpha: boolean) => chunk('VP8X', [alpha ? 0x10 : 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-
   it('reads a WebP, simple or extended, past an odd-sized chunk', () => {
     expect(factsOf(webp(vp8l(true)))).toEqual({ lossless: true, alpha: true });
     expect(factsOf(webp(vp8l(false)))).toEqual({ lossless: true, alpha: false });
@@ -197,6 +348,47 @@ describe('what a file says of itself', () => {
       alpha: true,
     });
     expect(factsOf(webp(ext(false), vp8l(false)))).toEqual({ lossless: true, alpha: false });
+  });
+
+  it('reads a PNG, a tRNS chunk and a palette included', () => {
+    expect(factsOf(png(2, 8))).toEqual({ depth: 8, alpha: false });
+    expect(factsOf(png(6, 16))).toEqual({ depth: 16, alpha: true });
+    expect(factsOf(png(4, 8))).toEqual({ depth: 8, alpha: true });
+    expect(factsOf(png(3, 2, true))).toEqual({ depth: 8, alpha: true });
+    expect(factsOf(png(2, 8).subarray(0, 40))).toEqual({ depth: 8 });
+  });
+
+  it('reads a PSD and a TIFF of either byte order', () => {
+    const psd = Buffer.alloc(26);
+    psd.write('8BPS', 'latin1');
+    psd.writeUInt16BE(16, 22);
+    expect(factsOf(psd)).toEqual({ depth: 16 });
+    const tiff = (le: boolean, bits: number, extra?: number) => {
+      const b = Buffer.alloc(80);
+      const u16 = (v: number, at: number) => (le ? b.writeUInt16LE(v, at) : b.writeUInt16BE(v, at));
+      const u32 = (v: number, at: number) => (le ? b.writeUInt32LE(v, at) : b.writeUInt32BE(v, at));
+      b.write(le ? 'II' : 'MM', 'latin1');
+      u16(42, 2);
+      u32(30, 4);
+      u16(extra === undefined ? 1 : 2, 30);
+      // Three BitsPerSample values, kept at 60; one ExtraSamples value in its tag.
+      [258, 3].forEach((v, i) => u16(v, 32 + i * 2));
+      u32(3, 36);
+      u32(60, 40);
+      u16(bits, 60);
+      if (extra !== undefined) {
+        [338, 3].forEach((v, i) => u16(v, 44 + i * 2));
+        u32(1, 48);
+        u16(extra, 52);
+      }
+      return b;
+    };
+    for (const le of [true, false]) {
+      expect(factsOf(tiff(le, 16))).toEqual({ depth: 16, alpha: false });
+      expect(factsOf(tiff(le, 8, 2))).toEqual({ depth: 8, alpha: true });
+      expect(factsOf(tiff(le, 8, 0))).toEqual({ depth: 8, alpha: false });
+      expect(factsOf(tiff(le, 8, 2).subarray(0, 50))).toEqual({});
+    }
   });
 
   it('claims nothing for other files, a header cut short, or no file', () => {
@@ -220,6 +412,31 @@ describe('canvas_size offset on PhotoCraft', () => {
     expect(sent).toEqual([
       { width: 140, height: 110, anchor: 'bottomRight', extensionColor: '#ff0000' },
       { width: 300, height: 200, anchor: 'topLeft', extensionColor: '#ff0000' },
+    ]);
+  });
+
+  it('fills or clears the space with the steps around it', async () => {
+    const layered = setup({ background: false });
+    const r = (await size({ width: 300, height: 200, offset: [40, 30], fill: '#ff0000' })) as {
+      structuredContent: Record<string, unknown>;
+    };
+    expect(r.structuredContent.fill_layer).toBeDefined();
+    const ids = layered.fake.sent.map((c) => c.id);
+    expect(ids.lastIndexOf('image.canvasSize')).toBeLessThan(ids.indexOf('layer.new.layer'));
+    expect(ids.filter((id) => id === 'image.canvasSize')).toHaveLength(2);
+
+    const plain = setup();
+    const clear = (await size({
+      width: 300,
+      height: 200,
+      offset: [40, 30],
+      fill: 'transparent',
+    })) as { structuredContent: Record<string, unknown> };
+    expect(clear.structuredContent.background_unlocked).toBe(true);
+    const sent = plain.fake.sent.filter((c) => c.id === 'image.canvasSize').map((c) => c.params);
+    expect(sent).toEqual([
+      { width: 140, height: 110, anchor: 'bottomRight' },
+      { width: 300, height: 200, anchor: 'topLeft' },
     ]);
   });
 

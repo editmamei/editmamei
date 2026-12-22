@@ -193,6 +193,8 @@ describe('PhotoCraft binding contract', () => {
   const PLAIN: [string, string, Record<string, unknown>][] = [
     ['close_photo', 'default', {}],
     ['export_photo', 'default', { file_path: 'out/plain.psd' }],
+    ['export_photo', 'default', { file_path: 'out/deep.png', bit_depth: 16 }],
+    ['export_photo', 'default', { file_path: 'out/deep.psd', bit_depth: 16 }],
     ['add_adjustment', 'color_lookup', { type: 'color_lookup', lut: 'warm' }],
     ['crop', 'default', { region: { x: 10, y: 0, width: 50, height: 40 } }],
     ['crop', 'default', { aspect: '1:1' }],
@@ -227,6 +229,7 @@ describe('PhotoCraft binding contract', () => {
     ['add_effect', 'displace', { type: 'displace', file_path: 'C:/m.psd', map_fit: 'tile' }],
     ['resize', 'default', { width: 50, resample: 'bicubic_sharper' }],
     ['canvas_size', 'default', { width: 200, height: 100, fill: 'transparent' }],
+    ['canvas_size', 'default', { width: 200, height: 100, offset: [10, 5] }],
     ['canvas_size', 'default', { width: 200, height: 100, anchor: 'top_left', fill: '#ff0000' }],
     ['transform_image', 'rotate', { op: 'rotate', angle_degrees: -15 }],
     ['transform_image', 'rotate', { op: 'rotate', angle_degrees: 180 }],

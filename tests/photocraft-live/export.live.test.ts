@@ -2,10 +2,11 @@
  * export_photo's transparency, bit depth and lossless WebP, and canvas_size's offset, checked by
  * the written pixels: a clear canvas with a red square, exported each way.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { crc32, deflateSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { factsOf } from '@editmamei/editors/photocraft/file-facts.ts';
+import { fileFacts } from '@editmamei/editors/photocraft/file-facts.ts';
 import { encodePng, type RgbaImage } from '@editmamei/verbs/reference/image.ts';
 import {
   CALL_TIMEOUT_MS,
@@ -21,6 +22,7 @@ import {
 const [W, H] = [120, 90];
 let engine: LiveEngine;
 let square: string;
+let palette: string;
 
 /** Clear, with a solid red square at [20, 10] to [60, 50], and a half-clear one beside it. */
 function picture(): RgbaImage {
@@ -32,11 +34,34 @@ function picture(): RgbaImage {
   return { width: W, height: H, data };
 }
 
+/** A 16 x 8 palette PNG: the left half a clear entry, the right half red. */
+function palettePng(): Buffer {
+  const part = (id: string, body: Buffer) => {
+    const b = Buffer.alloc(12 + body.length);
+    b.writeUInt32BE(body.length);
+    b.write(id, 4, 'latin1');
+    body.copy(b, 8);
+    b.writeUInt32BE(crc32(b.subarray(4, 8 + body.length)), 8 + body.length);
+    return b;
+  };
+  const row = [0, ...Array.from({ length: 16 }, (_, x) => (x < 8 ? 0 : 1))];
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    part('IHDR', Buffer.from([0, 0, 0, 16, 0, 0, 0, 8, 8, 3, 0, 0, 0])),
+    part('PLTE', Buffer.from([0, 0, 255, 255, 0, 0])),
+    part('tRNS', Buffer.from([0])),
+    part('IDAT', deflateSync(Buffer.from(Array.from({ length: 8 }, () => row).flat()))),
+    part('IEND', Buffer.alloc(0)),
+  ]);
+}
+
 beforeAll(async () => {
   engine = await startEngine('export', liveSettings());
   await requireMode(engine);
   square = join(engine.home, 'square.png');
   writeFileSync(square, encodePng(picture(), { alpha: true }));
+  palette = join(engine.home, 'palette.png');
+  writeFileSync(palette, palettePng());
   const warm = await openInPhotoCraft(engine, square);
   await engine.ok('close_photo', { document: warm });
 }, START_TIMEOUT_MS);
@@ -56,11 +81,11 @@ async function save(document: string, name: string, args: Record<string, unknown
     overwrite: true,
     ...args,
   });
-  return { path, facts: factsOf(readFileSync(path)), said: r.structuredContent ?? {} };
+  return { path, facts: fileFacts(path), said: r.structuredContent ?? {} };
 }
 
-async function withPhoto(run: (document: string) => Promise<void>): Promise<void> {
-  const document = await openInPhotoCraft(engine, square);
+async function withPhoto(run: (document: string) => Promise<void>, file = square): Promise<void> {
+  const document = await openInPhotoCraft(engine, file);
   try {
     await run(document);
   } finally {
@@ -84,12 +109,28 @@ describe('PhotoCraft export options', () => {
         near(at(f, 40, 30), [255, 0, 0, 255]);
         near(at(f, 90, 30), [127, 127, 255, 255]);
 
+        // A TIFF goes onto white too: PhotoCraft reads it back as the flat PNG.
+        for (const bits of [undefined, 16]) {
+          const tif = await save(document, 'flat.tif', bits ? { bit_depth: bits } : {});
+          expect(tif.facts).toEqual({ alpha: false, depth: bits ?? 8 });
+          expect(tif.said.warnings).toEqual([]);
+          const back = await openInPhotoCraft(engine, tif.path);
+          const t = readImage((await save(back, 'tif-back.png')).path);
+          await engine.ok('close_photo', { document: back });
+          near(at(t, 5, 5), [255, 255, 255, 255]);
+          near(at(t, 40, 30), [255, 0, 0, 255]);
+          near(at(t, 90, 30), [127, 127, 255, 255]);
+        }
+
         const clear = await save(document, 'clear.png', { transparent: true });
         expect(clear.said).toMatchObject({ transparent: true });
         const c = readImage(clear.path);
         expect(at(c, 5, 5)[3]).toBe(0);
         near(at(c, 40, 30), [255, 0, 0, 255]);
         near(at(c, 90, 30), [0, 0, 255, 128]);
+        // Nothing is left of the files written on the way.
+        const work = join(engine.writeRoot, '.editmamei');
+        expect(existsSync(work) ? readdirSync(work) : []).toEqual([]);
       }),
     CALL_TIMEOUT_MS
   );
@@ -98,7 +139,13 @@ describe('PhotoCraft export options', () => {
     'writes 16 bits from an 8-bit document, and leaves the document and its undo as they were',
     () =>
       withPhoto(async (document) => {
+        await engine.ok('select', {
+          document,
+          mode: 'rectangle',
+          region: { x: 30, y: 20, width: 40, height: 20 },
+        });
         await engine.ok('add_adjustment', { document, type: 'invert' });
+        const shown = readImage((await save(document, 'shown.png')).path);
         const look = async () =>
           (await engine.ok('inspect', { document, what: 'document' })).structuredContent!;
         const before = await look();
@@ -117,10 +164,42 @@ describe('PhotoCraft export options', () => {
         const copy = await openInPhotoCraft(engine, psd.path);
         const reopened = (await engine.ok('inspect', { document: copy, what: 'layers' }))
           .structuredContent!;
+        const again = readImage((await save(copy, 'again.png', { bit_depth: 8 })).path);
         await engine.ok('close_photo', { document: copy });
-        expect((reopened.layers as unknown[]).length).toBe((before.layers as unknown[]).length);
         expect(reopened.depth).toBe(16);
+        const kinds = (d: Record<string, unknown>) =>
+          (d.layers as Array<Record<string, unknown>>).map((l) => [
+            l.name,
+            l.kind,
+            l.adjustment,
+            l.mask,
+          ]);
+        expect(kinds(reopened)).toEqual(kinds(before));
+        for (const [x, y] of [
+          [5, 5],
+          [40, 30],
+          [25, 15],
+          [90, 30],
+        ]) {
+          near(at(again, x, y), at(shown, x, y));
+        }
       }),
+    CALL_TIMEOUT_MS
+  );
+
+  it(
+    'puts an indexed document onto white, and writes it at 16 bits',
+    () =>
+      withPhoto(async (document) => {
+        const info = (await engine.ok('inspect', { document, what: 'document' }))
+          .structuredContent!;
+        expect(String(info.mode)).toMatch(/indexed/i);
+        const { path, facts, said } = await save(document, 'indexed.png', { bit_depth: 16 });
+        expect(facts).toEqual({ alpha: false, depth: 16 });
+        expect(said.warnings).toEqual([]);
+        near(at(readImage(path), 1, 1), [255, 255, 255, 255]);
+        near(at(readImage(path), 12, 1), [255, 0, 0, 255]);
+      }, palette),
     CALL_TIMEOUT_MS
   );
 
