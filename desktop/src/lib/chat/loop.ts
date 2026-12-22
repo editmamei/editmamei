@@ -30,6 +30,8 @@ export const MAX_CALLS_PER_REPLY = 24;
  * times in a row, since a model can loop on a failing tool with different arguments each time.
  */
 export const METERED_MAX_STEPS = 60;
+/** With `moveOn`: the tools one turn may switch off, and the repeats it may be told off for, before it pauses after all. */
+export const MOVE_ON_LIMIT = 4;
 export const METERED_MAX_FAILURES = 3;
 
 export interface ToolRun extends Outcome {
@@ -63,9 +65,16 @@ export interface TurnDeps {
   onUsage?: (usage: Usage) => void;
   /**
    * The model is offered small tools (small-tools.ts, withSmallTools): each call to one runs as its verb's call, and one
-   * missing a setting is refused with what it needs.
+   * missing a setting is refused with what it needs. A function stands in for toVerbCall, for a host with small tools of
+   * its own.
    */
-  smallTools?: boolean;
+  smallTools?: boolean | ((call: ToolCall) => ToolCall);
+  /**
+   * Where nobody sits watching to say "continue": a tool that keeps failing is switched off for the rest of the turn and
+   * a step repeated without end is not run, each with a word to the model, and the turn goes on without them. It pauses
+   * only once MOVE_ON_LIMIT is used up. Left out: it pauses at the first.
+   */
+  moveOn?: boolean;
 }
 
 /** How a run ended: an answer, the person stopping it, the step limit, the same step repeated (stuck), or an error. */
@@ -101,6 +110,9 @@ export interface TurnState {
   repeats: number;
   /** Failures in a row, by tool name. */
   failures: Record<string, number>;
+  /** With `moveOn`: the tools switched off for this turn, and how many repeats were not run. */
+  off?: string[];
+  held?: number;
 }
 
 /** A fresh set of counters: one for each message the person sends, kept across that turn's pauses. */
@@ -170,6 +182,12 @@ export function settleInterrupted(history: ChatMsg[]): boolean {
 type Assistant = Extract<ChatMsg, { role: 'assistant' }>;
 type Tool = Extract<ChatMsg, { role: 'tool' }>;
 
+/** With `moveOn`, what the model reads for a step it keeps repeating, and for a tool that keeps failing. */
+const HELD_TEXT =
+  'Not run: you have done exactly this over and over, and the answer will not change. Go on to the next step. If the work is done, export it if you have not, then say so.';
+const OFF_TEXT = (name: string) =>
+  `${name} keeps failing, so it is switched off for now. Do that part another way or leave it out, and finish the rest.`;
+
 /** What the model sees: the conversation without the notices. */
 export const modelView = (history: ChatMsg[]): ChatMsg[] => history.filter((m) => m.role !== 'notice');
 
@@ -218,7 +236,8 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
     const msg = history[history.length - 1] as Assistant; // the reactive proxy, so streamed text shows up
     // What is loaded comes from the conversation itself, so it holds across turns and in a reopened chat.
     const loaded = catalog ? loadedTools(history, catalog) : new Set<string>();
-    const tools = catalog ? toolsNow(catalog, loaded) : deps.tools;
+    const off = new Set(state.off);
+    const tools = (catalog ? toolsNow(catalog, loaded) : deps.tools).filter((t) => !off.has(t.name));
     const offered = new Set(tools.map((t) => t.name));
     let reply;
     try {
@@ -279,6 +298,13 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
     const calls = JSON.stringify(reply.toolCalls.map((c) => [c.name, c.args]));
     state.repeats = calls === state.lastCalls ? state.repeats + 1 : 1;
     state.lastCalls = calls;
+    // The step itself is not run again; the model is told so, and goes on.
+    const held = state.repeats >= STUCK_REPEATS && deps.moveOn === true && (state.held ?? 0) < MOVE_ON_LIMIT;
+    if (held) {
+      state.held = (state.held ?? 0) + 1;
+      state.repeats = 0;
+      state.lastCalls = '';
+    }
     if (state.repeats >= STUCK_REPEATS) {
       if (msg.text.trim()) msg.toolCalls = [];
       else history.pop();
@@ -310,6 +336,14 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
       }
       if (signal.aborted) {
         finish(card, { text: 'Not run: the user stopped the turn.', images: [], isError: true });
+        continue;
+      }
+      if (held) {
+        finish(card, { text: HELD_TEXT, images: [], isError: true });
+        continue;
+      }
+      if (off.has(call.name)) {
+        finish(card, { text: OFF_TEXT(call.name), images: [], isError: true });
         continue;
       }
       if (isChatDenied(call.name)) {
@@ -349,7 +383,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
       }
       // A small tool's call runs as its verb's call, so every check from here on sees the verb. The card and the model
       // keep the call as it was made.
-      const verbCall = deps.smallTools ? toVerbCall(call) : call;
+      const verbCall = typeof deps.smallTools === 'function' ? deps.smallTools(call) : deps.smallTools ? toVerbCall(call) : call;
       if (verbCall.invalid) {
         finish(card, { text: verbCall.invalid, images: [], isError: true });
         tally(call.name, true);
@@ -425,7 +459,16 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
       });
       return 'stuck';
     }
-    const failing = deps.maxFailures ? Object.entries(failures).find(([, n]) => n >= deps.maxFailures!) : undefined;
+    let failing = deps.maxFailures ? Object.entries(failures).find(([, n]) => n >= deps.maxFailures!) : undefined;
+    if (failing && deps.moveOn && off.size < MOVE_ON_LIMIT) {
+      const [name] = failing;
+      state.off = [...off, name];
+      tally(name, false);
+      const card = [...history].reverse().find((m): m is Tool => m.role === 'tool' && m.name === name);
+      if (card) card.text += `\n\n${OFF_TEXT(name)}`;
+      if (onChange) await onChange();
+      failing = undefined;
+    }
     if (failing) {
       history.push({
         role: 'notice',
