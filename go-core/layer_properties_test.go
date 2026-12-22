@@ -167,29 +167,21 @@ func TestSetLayerVisibilityDegradesOnUnreadableVerification(t *testing.T) {
 	}
 }
 
-// F7 (2026-07 QA review) — confirmed live: a non-ASCII layer name (e.g.
-// containing accented letters or a middle dot) round-trips lossily through
-// Photoshop's ExtendScript layer naming. The verification correctly detects
-// the mismatch and still throws (the rename really did not do what was
-// asked), but the error must name the non-ASCII cause explicitly instead of
-// leaving the caller to guess from a generic "did not verify" message.
-func TestRenameLayerExplainsNonAsciiMismatch(t *testing.T) {
+// Photoshop keeps accented, non-Latin and emoji layer names whole, so a rename
+// that did not land has another cause: the error must not blame the letters or
+// send the caller to an English name.
+func TestRenameLayerErrorDoesNotBlameTheLetters(t *testing.T) {
 	out := renameLayer(`Café · test`)
 
-	wants := []string{
-		`/[^\x00-\x7F]/.test(__requested)`,
-		`non-ASCII characters`,
+	for _, w := range []string{
+		`if (!__verified) {`,
 		`'Layer rename did not verify: requested '`,
-	}
-	for _, w := range wants {
+	} {
 		if !strings.Contains(out, w) {
 			t.Errorf("renameLayer output missing %q", w)
 		}
 	}
-	// Single throw expression (not split across intermediate statements) so
-	// the base did-not-verify message is always thrown, with the non-ASCII
-	// explanation appended conditionally — never replacing it.
-	if !strings.Contains(out, `if (!__verified) {`) {
-		t.Error("renameLayer must still hard-error on persistent mismatch")
+	if strings.Contains(out, "ASCII") {
+		t.Error("renameLayer must not blame non-ASCII characters")
 	}
 }

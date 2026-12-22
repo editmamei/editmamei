@@ -38,6 +38,7 @@ on:
       - 'package-lock.json'
       - 'vitest.config.ts'
       - 'tests/photocraft-live/**'
+      - 'tests/fixtures/language*.ts'
       - '.github/workflows/photocraft.yml'
   workflow_dispatch:
   # The downloads are pinned (URL and checksum below), so this does not follow new PhotoCraft

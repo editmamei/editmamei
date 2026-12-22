@@ -342,14 +342,8 @@ func init() {
       __verified = (__actual === __requested);
     }
 
-    // F7 (2026-07 QA review): non-ASCII layer names round-trip lossily
-    // through Photoshop's ExtendScript layer naming (confirmed live:
-    // non-ASCII variants read back with '?' substitutions). The rename
-    // genuinely did not verify — that error stands — but detect the
-    // non-ASCII case and say so explicitly instead of leaving the caller
-    // to guess at the cause from a generic mismatch message.
     if (!__verified) {
-      throw new Error('Layer rename did not verify: requested ' + __requested + ', actual ' + __actual + ' (after 1 retry)' + (/[^\x00-\x7F]/.test(__requested) ? '. The requested name contains non-ASCII characters, which can round-trip lossily through Photoshop\'s ExtendScript layer naming (accented letters or other special characters may be replaced with "?"). Try an ASCII-only name.' : ''));
+      throw new Error('Layer rename did not verify: requested ' + __requested + ', actual ' + __actual + ' (after 1 retry)');
     }
 
     return {

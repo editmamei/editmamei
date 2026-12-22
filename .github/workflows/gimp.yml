@@ -39,6 +39,7 @@ on:
       - 'vitest.config.ts'
       - 'tests/gimp-live/**'
       - 'tests/fixtures/fake-gimp-session.ts'
+      - 'tests/fixtures/language*.ts'
       - '.github/workflows/gimp.yml'
   workflow_dispatch:
     inputs:
