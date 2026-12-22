@@ -4,6 +4,7 @@
  * saved paths.
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import { boxOf, requireFittable } from './fit-text.js';
 import { readActive } from './inspect.js';
 import { findLayer, layerState, pick } from './layers.js';
 import { layers, step, transform, type Point, type Step } from './steps.js';
@@ -127,6 +128,9 @@ const warpStep = (layer: number, w: Warp) =>
     ...(w.bend !== undefined ? { bend: w.bend } : {}),
   });
 
+/** The size of new text when none is given, as the text verb says. */
+const DEFAULT_TEXT_PX = 48;
+
 /**
  * A new type layer whose top-left corner is at `at`: point text grows to fit its words; a box
  * (width, and height or down to the canvas bottom) wraps them.
@@ -139,11 +143,11 @@ export async function createText(
   style: TextStyle,
   box?: { width: number; height?: number },
   warp?: Warp
-): Promise<{ name: string; bounds: number[] | null }> {
+): Promise<{ id: number; name: string; bounds: number[] | null }> {
   await pc.editing(index);
   const k = await ptPerPx(pc);
   const d = await readActive(pc);
-  const sizePx = style.sizePx ?? 12 / k;
+  const sizePx = style.sizePx ?? DEFAULT_TEXT_PX;
   const params = {
     text,
     ...styleParams({ ...style, sizePx }, k),
@@ -173,7 +177,7 @@ export async function createText(
       ]);
     }
     const l = (await layerState(pc)).all.find((x) => x.id === made.layer);
-    return { name: l?.name ?? text, bounds: l?.bounds ?? null };
+    return { id: made.layer, name: l?.name ?? text, bounds: l?.bounds ?? null };
   });
 }
 
@@ -182,15 +186,27 @@ export async function setText(
   pc: PhotoCraftBackend,
   index: number,
   layerName: string | undefined,
-  change: { text?: string; style: TextStyle; box?: { width: number; height?: number }; warp?: Warp }
-): Promise<{ name: string; bounds: number[] | null }> {
+  change: {
+    text?: string;
+    style: TextStyle;
+    box?: { width: number; height?: number };
+    warp?: Warp;
+    /** The text will be shrunk to its box: refuse, before any change, text that can't be. */
+    fit?: boolean;
+  }
+): Promise<{ id: number; name: string; bounds: number[] | null }> {
   const l = await findLayer(pc, index, layerName);
   if (l.kind !== 'Type') {
     throw new PhotoCraftError(`${l.name} is not a text layer.`, 'bad_input');
   }
+  if (change.fit) await requireFittable(pc, l.id, change.style.sizePx);
   const k = await ptPerPx(pc);
   const styled = styleParams(change.style, k);
+  // Re-boxed, text that has a box keeps its corner, and its height when none is given: its ink
+  // starts elsewhere (centered words) and is shorter than its lines.
   const b = l.bounds ?? [0, 0, 0, 0];
+  const had = change.box ? await boxOf(pc, l.id) : undefined;
+  const corner = had?.corner ?? [b[0], b[1]];
   const steps: Step[] = [
     ...(change.text !== undefined || change.box
       ? [
@@ -198,7 +214,13 @@ export async function setText(
             layer: l.id,
             ...(change.text !== undefined ? { text: change.text } : {}),
             ...(change.box
-              ? { box: [b[0], b[1], change.box.width, change.box.height ?? Math.max(1, b[3])] }
+              ? {
+                  box: [
+                    ...corner,
+                    change.box.width,
+                    change.box.height ?? had?.height ?? Math.max(1, b[3]),
+                  ],
+                }
               : {}),
           }),
         ]
@@ -210,7 +232,7 @@ export async function setText(
     throw new PhotoCraftError('Nothing to change: give text, a style, box or warp.', 'bad_input');
   await pc.run('Edit text', steps);
   const after = (await layerState(pc)).all.find((x) => x.id === l.id);
-  return { name: after?.name ?? l.name, bounds: after?.bounds ?? null };
+  return { id: l.id, name: after?.name ?? l.name, bounds: after?.bounds ?? null };
 }
 
 // ── shape ───────────────────────────────────────────────────────────────────

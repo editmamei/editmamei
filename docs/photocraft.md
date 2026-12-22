@@ -94,7 +94,7 @@ Most tools and ops run the same as in Photoshop. The [tools list](tools.md) mark
 
 - No `retouch op=generative_remove` and no `replace_sky`: both are Photoshop features.
 - `develop` works on a layer (`adjust_layer`, `read_layer`) and opens raw files (`open_raw`), but doesn't read or write a raw file's own settings or presets.
-- `text` places text by position, not `on_object`, and doesn't warp it.
+- `text` places text by position, not `on_object`. `fit` shrinks text to its box, but not text that was scaled or rotated as a layer.
 - Clarity is a Camera Raw Smart Filter, because PhotoCraft has no Clarity adjustment layer.
 - `relight` adds one light, kept as an editable filter.
 - `actions` lists and plays the Actions in the PhotoCraft window; a headless session has none.

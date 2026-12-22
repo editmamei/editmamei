@@ -66,7 +66,7 @@ export const text = defineVerb({
       name: 'create',
       consistency: 'intent',
       summary:
-        'A new text layer: text at at, with font, size_px, color and align. Defaults: the editor’s own font, 48 px, black, left. box wraps it in a fixed box; fit shrinks it to fill the box (GIMP). on_object, in place of at, centers it on a thing by name and sizes it to its width (Photoshop); warp bends it (Photoshop).',
+        'A new text layer: text at at, with font, size_px, color and align. Defaults: the editor’s own font, 48 px, black, left. box wraps it in a fixed box; fit shrinks it to fill the box (GIMP, PhotoCraft). on_object, in place of at, centers it on a thing by name and sizes it to its width (Photoshop); warp bends it (Photoshop, PhotoCraft).',
       fields: [
         'text',
         'at',
@@ -199,7 +199,7 @@ export const text = defineVerb({
       box: {
         type: 'object',
         description:
-          'Leave it out for a headline or a caption: the layer then grows to fit its words. A box, in pixels, is for a paragraph: the text wraps at width and sits at the top, and the box stays through later edits. GIMP and PhotoCraft: height is optional. Photoshop: height is required, and text taller than the box is cut off.',
+          'Leave it out for a headline or a caption: the layer then grows to fit its words. A box, in pixels, is for a paragraph: the text wraps at width and sits at the top, and the box stays through later edits. GIMP and PhotoCraft: height is optional. Photoshop: height is required, and text taller than the box is cut off, as it is in PhotoCraft.',
         properties: {
           width: { type: 'integer', minimum: 1, maximum: 30000, description: 'Width in pixels.' },
           height: { type: 'integer', minimum: 1, maximum: 30000, description: 'Height in pixels.' },
@@ -210,7 +210,7 @@ export const text = defineVerb({
       fit: {
         type: 'boolean',
         description:
-          'Shrink the text to about the largest size, at most size_px (set: the current size), at which it fits inside box (which then needs height). The result says fitted false when even min_size_px overflows. GIMP only. Default false.',
+          'Shrink the text to about the largest size, at most size_px (set: the current size), at which it fits inside box (which then needs height). The result says fitted false when even min_size_px overflows; in PhotoCraft it keeps words whole where a smaller size can, and the result says when none does. GIMP and PhotoCraft. Default false.',
       },
       min_size_px: {
         type: 'number',

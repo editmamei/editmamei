@@ -19,6 +19,8 @@ import {
   type TextStyle,
   type Warp,
 } from '../../../editors/photocraft/drawing.js';
+import { fitText } from '../../../editors/photocraft/fit-text.js';
+import { layerState } from '../../../editors/photocraft/layers.js';
 import type { Point } from '../../../editors/photocraft/steps.js';
 import { guides } from '../../../editors/photocraft/steps.js';
 import { changeGuides } from '../../../editors/photocraft/transform.js';
@@ -95,6 +97,45 @@ async function styleOf(a: Args): Promise<TextStyle> {
 }
 
 const boxOf = (a: Args) => a.box as { width: number; height?: number } | undefined;
+/** Refuse fit or min_size_px without what they need, before anything changes. */
+function checkFit(a: Args): void {
+  if (a.fit !== true && a.min_size_px !== undefined) {
+    throw new VerbError('min_size_px goes with fit true.', 'bad_input', {
+      fields: ['min_size_px'],
+    });
+  }
+  if (a.fit === true && boxOf(a)?.height === undefined) {
+    throw new VerbError('fit needs a box with width and height.', 'bad_input', {
+      fields: ['box'],
+    });
+  }
+}
+
+/** The result for a text layer, shrunk to its box first when `fit` asks for it. */
+async function fittedResult(
+  a: Args,
+  index: number,
+  did: string,
+  r: { id: number; name: string; bounds: number[] | null }
+) {
+  if (a.fit !== true) return result(did, { layer: r.name, bounds: r.bounds });
+  const pc = photoCraft();
+  const f = await fitText(pc, index, r.id, {
+    ...(a.size_px !== undefined ? { maxPx: Number(a.size_px) } : {}),
+    ...(a.min_size_px !== undefined ? { minPx: Number(a.min_size_px) } : {}),
+  });
+  const bounds = (await layerState(pc)).all.find((l) => l.id === r.id)?.bounds ?? null;
+  const size = Math.round(f.sizePx * 100) / 100;
+  return result(
+    `${did} ` +
+      (!f.fitted
+        ? `It does NOT fit: even at ${size} px the text overflows the box and is cut off.`
+        : `Fitted to the box at ${size} px.` +
+          (f.splitsWord ? ' A word is split across lines: a wider box would keep it whole.' : '')),
+    { layer: r.name, bounds, size_px: size, fitted: f.fitted, word_split: f.splitsWord }
+  );
+}
+
 const warpOf = (a: Args) => a.warp as Warp | undefined;
 
 /** An outline from stroke and stroke_px: 2 px when only a color is given, none when neither. */
@@ -128,7 +169,7 @@ export const photocraftText: AdapterBindings = {
   text: {
     create: direct(async (a, ctx) => {
       refuseUnsupported(a, ['on_object'], 'places text by at');
-      refuseUnsupported(a, ['fit', 'min_size_px'], 'has no fit-to-box sizing');
+      checkFit(a);
       if (a.at === undefined)
         throw new VerbError('create needs at.', 'bad_input', { fields: ['at'] });
       const at = a.at as number[];
@@ -141,20 +182,19 @@ export const photocraftText: AdapterBindings = {
         boxOf(a),
         warpOf(a)
       );
-      return result(`Added the text layer "${r.name}". Its box is ${JSON.stringify(r.bounds)}.`, {
-        layer: r.name,
-        bounds: r.bounds,
-      });
+      const where = a.fit === true ? '' : ` Its box is ${JSON.stringify(r.bounds)}.`;
+      return fittedResult(a, docIndex(ctx), `Added the text layer "${r.name}".${where}`, r);
     }),
     set: direct(async (a, ctx) => {
-      refuseUnsupported(a, ['fit', 'min_size_px'], 'has no fit-to-box sizing');
+      checkFit(a);
       const r = await setText(photoCraft(), docIndex(ctx), str(a.layer), {
         ...(a.text !== undefined ? { text: String(a.text) } : {}),
         style: await styleOf(a),
         ...(boxOf(a) ? { box: boxOf(a) } : {}),
         ...(warpOf(a) ? { warp: warpOf(a) } : {}),
+        fit: a.fit === true,
       });
-      return result(`Changed the text layer "${r.name}".`, { layer: r.name, bounds: r.bounds });
+      return fittedResult(a, docIndex(ctx), `Changed the text layer "${r.name}".`, r);
     }),
   },
   shape: {

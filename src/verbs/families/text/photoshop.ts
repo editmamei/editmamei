@@ -148,7 +148,7 @@ function checkBox(a: Args, mustHaveHeight: boolean): void {
   const lacking = ['fit', 'min_size_px'].filter((k) => a[k] !== undefined);
   if (lacking.length) {
     throw new VerbError(
-      `Fitting text to a box isn’t available through Editmamei yet in Photoshop: leave out ${lacking.join(' and ')}, or use GIMP.`,
+      `Fitting text to a box isn’t available through Editmamei yet in Photoshop: leave out ${lacking.join(' and ')}, or use GIMP or PhotoCraft.`,
       'unsupported_field',
       { editor: 'photoshop', fields: lacking }
     );
