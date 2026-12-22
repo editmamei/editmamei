@@ -63,6 +63,7 @@ export const coreFamily: Family = {
       field: 'group',
       note: 'Nesting in the active group needs its name: group names the group to go inside.',
     },
+    'ps_group.parent_group': { verb: 'layer', field: 'group' },
     'ps_add_adjustment_layer.into_active_group': {
       verb: 'add_adjustment',
       field: 'group',

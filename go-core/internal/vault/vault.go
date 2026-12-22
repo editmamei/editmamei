@@ -95,6 +95,10 @@ const (
 	ParentPath = "hpp"
 	HoistGroup = "hhg"
 
+	// MoveInto moves a layer or a group into a group (createGroup,
+	// moveLayerToGroup).
+	MoveInto = "hmi"
+
 	// text family
 	CreateText  = "tx1" // createTextLayer
 	SetFont     = "tx2" // setTextFont

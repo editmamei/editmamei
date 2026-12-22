@@ -35,7 +35,12 @@ const createGroupSchema: JsonSchemaObject = {
       type: 'array',
       items: { type: 'string' },
       description:
-        'Optional list of existing layer names to move into the new group. The first listed name ends up on top of the group stack. Layers not found are returned in `not_found`.',
+        'Optional list of existing layer names to move into the new group. The first listed name ends up on top of the group stack. A name that matches no layer, a layer named twice, or a layer listed with a group that holds it is refused, and no group is made.',
+    },
+    parent_group: {
+      type: 'string',
+      description:
+        'Existing group to put the new group in, at its top (recursive search). It decides the place, whatever into_active_group says. Not a group listed in layers, or one inside it.',
     },
     into_active_group: {
       type: 'boolean',
@@ -195,11 +200,6 @@ export function createGroupTools(
             layerName: { type: 'string', description: 'op=add_layer: the moved layer.' },
             blendMode: { type: 'string', description: 'op=set_blend_mode: the mode applied.' },
             moved_count: { type: 'number', description: 'op=create: layers moved into it.' },
-            not_found: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'op=create: requested layer names that were not found.',
-            },
             hoisted: {
               type: 'boolean',
               description:
@@ -351,6 +351,7 @@ async function createGroup(
       const intoActiveGroup = (args.into_active_group as boolean) ?? false;
       const params: Record<string, unknown> = { name, into_active_group: intoActiveGroup };
       if (layers !== undefined) params.layerNames = layers;
+      if (args.parent_group !== undefined) params.parentGroup = args.parent_group;
       return params;
     },
     successText: (result, args) => {

@@ -16,6 +16,7 @@ func buildGroups(name string, params map[string]any) (string, bool, error) {
 		return createGroup(
 			strParam(params, "name", ""),
 			strSliceParam(params, "layerNames"),
+			strParam(params, "parentGroup", ""),
 			boolParam(params, "into_active_group", false),
 		), true, nil
 	case "moveLayerToGroup":

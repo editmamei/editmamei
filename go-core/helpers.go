@@ -113,6 +113,13 @@ func hoistFromActiveGroupHelper() string {
 	return tpl[vault.HoistGroup]
 }
 
+// moveIntoGroupHelper returns __moveIntoGroup, which moves a layer or a whole
+// group to the top of a group, __groupHolds, and __orPutBack, which takes a
+// change back when it fails.
+func moveIntoGroupHelper() string {
+	return tpl[vault.MoveInto]
+}
+
 // duplicateForOp returns the auto-duplicate-first fragment, or the
 // apply-to-active branch when applyToActiveLayer is true.
 func duplicateForOp(opName string, applyToActiveLayer bool) string {

@@ -7,6 +7,7 @@ import {
   photoshopHistory,
   resetPhotoshopHistory,
   statesAdded,
+  setTrackedHistory,
   trackedHistory,
 } from '@editmamei/verbs/families/core/ps-history.ts';
 import { gradientArgs } from '@editmamei/verbs/families/core/photoshop.ts';
@@ -86,6 +87,22 @@ describe('the Photoshop history tracker', () => {
     mark = await photoshopHistory.before(doc, c);
     await photoshopHistory.after(doc, c, mark);
     expect(trackedHistory(doc)?.undo).toEqual([1]);
+  });
+
+  it('drops the redo record when a failed call replaced the undone states', async () => {
+    const undone = { names: ['Open', 'New Group'], index: 0, next: 7 };
+    for (const failed of [
+      { names: ['Open', 'New Group', 'Move'], index: 0, next: 8 },
+      // The same names again: only the id tells them apart.
+      { ...undone, next: 8 },
+    ]) {
+      const c = ctx([undone, undone, undone, failed]);
+      setTrackedHistory(doc, { undo: [], redo: [1], last: undone });
+      await photoshopHistory.after(doc, c, await photoshopHistory.before(doc, c));
+      expect(trackedHistory(doc)?.redo).toEqual([1]);
+      await photoshopHistory.after(doc, c, await photoshopHistory.before(doc, c));
+      expect(trackedHistory(doc)?.redo).toEqual([]);
+    }
   });
 
   it('around a changing call: focus and the history before in one script, then one after', async () => {

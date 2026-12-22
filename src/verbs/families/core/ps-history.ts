@@ -18,6 +18,8 @@ export interface HistoryRead {
   names: string[];
   /** Index of the current state in `names`; -1 when a snapshot is current. */
   index: number;
+  /** The id of the undone state after the current one: another call can leave the same names. */
+  next?: number;
 }
 
 interface DocHistory {
@@ -33,10 +35,14 @@ const docs = new Map<string, DocHistory>();
 
 const key = (doc: DocRef) => `${doc.editor}:${doc.id}`;
 
+// An action reference counts states from 1, snapshots included, so the one after `at` is at+2.
 export const READ_HISTORY = `var d=app.activeDocument;var hs=d.historyStates;var cur=d.activeHistoryState;
-var names=[];var idx=-1;
-for(var i=0;i<hs.length;i++){if(hs[i].snapshot)continue;if(hs[i]===cur)idx=names.length;names.push(String(hs[i].name));}
-return {names:names,index:idx};`;
+var names=[];var idx=-1;var at=0;
+for(var i=0;i<hs.length;i++){if(hs[i].snapshot)continue;if(hs[i]===cur){idx=names.length;at=i;}names.push(String(hs[i].name));}
+var next=null;
+if(idx>=0&&idx+1<names.length)try{var hr=new ActionReference();hr.putIndex(stringIDToTypeID('historyState'),at+2);
+next=executeActionGet(hr).getInteger(stringIDToTypeID('ID'));}catch(e){}
+return {names:names,index:idx,next:next};`;
 
 export async function readHistory(ctx: BindContext): Promise<HistoryRead | undefined> {
   try {
@@ -49,7 +55,11 @@ export async function readHistory(ctx: BindContext): Promise<HistoryRead | undef
 function asHistory(v: unknown): HistoryRead | undefined {
   const r = v as Partial<HistoryRead> | undefined;
   if (!r || !Array.isArray(r.names) || typeof r.index !== 'number') return undefined;
-  return { names: r.names.map(String), index: r.index };
+  return {
+    names: r.names.map(String),
+    index: r.index,
+    ...(typeof r.next === 'number' ? { next: r.next } : {}),
+  };
 }
 
 /**
@@ -113,6 +123,7 @@ export function sameHistory(a: HistoryRead | undefined, b: HistoryRead | undefin
     a !== undefined &&
     b !== undefined &&
     a.index === b.index &&
+    a.next === b.next &&
     a.names.length === b.names.length &&
     a.names.every((n, i) => b.names[i] === n)
   );
@@ -146,6 +157,10 @@ export const photoshopHistory: HistoryTracker = {
     // would make the next undo take back nothing instead of the call before it.
     if (added > 0) {
       h.undo.push(added);
+      h.redo = [];
+    } else if (!sameHistory(before, now)) {
+      // Nothing was added, but the undone states are others now: a call that failed part way and
+      // was stepped back. Redo would bring back what that call made.
       h.redo = [];
     }
     h.last = now;
