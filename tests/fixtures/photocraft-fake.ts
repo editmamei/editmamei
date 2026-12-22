@@ -9,12 +9,17 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { encode as encodeJpeg } from 'jpeg-js';
+import { afterAll } from 'vitest';
 import {
   PhotoCraftBackend,
   type PhotoCraftConfig,
   type PhotoCraftLink,
 } from '@editmamei/backends/photocraft/backend.ts';
 import { decodePng, downscale, encodeGrayPng } from '@editmamei/editors/photocraft/image.ts';
+
+/** Holds every fake's output folder, and is removed when the test file ends. */
+const OUTPUT = mkdtempSync(join(tmpdir(), 'pc-test-'));
+afterAll(() => rmSync(OUTPUT, { recursive: true, force: true, maxRetries: 3 }));
 
 /** An 8-bit RGBA PNG. */
 function encodePng(rgba: Uint8Array, w: number, h: number): Buffer {
@@ -111,6 +116,8 @@ export interface FakeOptions {
   savedSelections?: string[];
   /** Saved paths the document starts with. */
   paths?: string[];
+  /** Font families installed besides Arial, Georgia and Impact. */
+  fonts?: string[];
   /** Recorded actions: each command a step plays. Default: one harmless action. */
   actions?: FakeAction[];
   /** The documents' resolution. Default 72. */
@@ -716,7 +723,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
               }
             : { faces: [{ style: 'Regular' }] };
         }
-        return { families: ['Arial', 'Georgia', 'Impact'] };
+        return { families: ['Arial', 'Georgia', 'Impact', ...(opts.fonts ?? [])] };
       case 'type.edit':
       case 'type.setStyle': {
         const l = layerOf(Number(params.layer));
@@ -979,7 +986,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     cli: 'photocraft-cli',
     mode: opts.mode ?? 'bridge',
     port: 1,
-    writeRoot: mkdtempSync(join(tmpdir(), 'pc-test-')),
+    writeRoot: mkdtempSync(join(OUTPUT, 'out-')),
     readRoots: [],
   };
   const backend = new PhotoCraftBackend(config, { openLink: async () => link });
