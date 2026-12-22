@@ -1,5 +1,5 @@
 /**
- * Text in the languages the sweeps send through every tool (tests/verbs/languages.test.ts,
+ * Text in the languages the sweeps send through the verbs (tests/verbs/languages.test.ts,
  * tests/editors/photocraft-languages.test.ts, tests/spec/languages.test.ts), and how a sweep puts a
  * sample in a call and compares what came out.
  *

@@ -61,7 +61,7 @@ const asWindowsReads = (file: Buffer): string =>
 const NOT_SENT: [RegExp, string][] = [
   [/^add_effect (?!grain )\w+ edit$/, "edit is a Smart Filter's number there"],
   [/^replace_sky replace sky$/, 'looked up among the skies installed with Photoshop'],
-  [/^develop open_raw file_path$/, 'the raw file is developed outside Photoshop'],
+  [/^develop open_raw file_path$/, "Camera Raw's tool is not registered here"],
 ];
 
 /** Tools the server registers outside `ceFactories`: they work on files, not in Photoshop. */

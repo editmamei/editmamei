@@ -1,5 +1,5 @@
 /**
- * Every PhotoCraft tool, in every language of tests/fixtures/languages.ts: each field that takes
+ * The PhotoCraft verbs in every language of tests/fixtures/languages.ts: each field that takes
  * the user's own words or a path is given a sample, and what PhotoCraft is sent must be what it is
  * sent for plain ASCII, apart from the value. tests/verbs/languages.test.ts does the same for
  * Photoshop and GIMP.
