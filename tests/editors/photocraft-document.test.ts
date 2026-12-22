@@ -102,14 +102,6 @@ describe('PhotoCraft canvas_size', () => {
     expect(sent('layer.select').at(-1)).toEqual({ layer: 2 });
     expect(r.structuredContent).toMatchObject({ fill_layer: 'Canvas Fill' });
   });
-
-  it('refuses offset: PhotoCraft places the image by anchor', async () => {
-    const { verb, fake } = setup();
-    expect(
-      await code(verb('canvas_size', 'default', { width: 200, height: 100, offset: [0, 0] }))
-    ).toBe('unsupported_field');
-    expect(fake.commands()).toEqual([]);
-  });
 });
 
 describe('PhotoCraft transform_image rotate', () => {

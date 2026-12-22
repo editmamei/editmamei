@@ -21,6 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { namedInside, reallyInside } from '../../utils/inside-folder.js';
 import { localPathProblem } from '../../utils/local-path.js';
 import { Logger } from '../../utils/logger.js';
 import { currentToolBudget } from '../../utils/tool-budget-context.js';
@@ -833,12 +834,14 @@ export class PhotoCraftBackend {
     return join(this.writeRoot, ...parts);
   }
 
-  /** True when `p` resolves inside the write folder (exports may only go there). */
+  /**
+   * True when `p` is inside the write folder, by name and with its links followed (exports may only
+   * go there). The engine moves finished files into place itself, so it holds PhotoCraft's own line.
+   */
   insideWriteRoot(p: string): boolean {
     if (!this.writeRoot) return false;
-    const root = resolve(this.writeRoot).toLowerCase();
-    const full = resolve(isAbsolute(p) ? p : join(this.writeRoot, p)).toLowerCase();
-    return full === root || full.startsWith(root + (process.platform === 'win32' ? '\\' : '/'));
+    const full = resolve(isAbsolute(p) ? p : join(this.writeRoot, p));
+    return namedInside(this.writeRoot, full) && reallyInside(this.writeRoot, full);
   }
 }
 

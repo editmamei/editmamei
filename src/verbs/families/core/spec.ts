@@ -1605,7 +1605,7 @@ export const exportPhoto = defineVerb({
       name: 'default',
       consistency: 'n/a',
       summary:
-        'file_path is required; quality for .jpg, .webp and .pdf; long_edge_px downsizes the copy; color_profile srgb converts for the web; transparent keeps transparency in .png; ppi sets the print size; png_compression and tiff_compression pick the file size against speed (PNG, TIFF); maximize_compatibility and keep_scene_channels shape a .psd (Photoshop); overwrite replaces a file this session did not write.',
+        'file_path is required; quality for .jpg, .webp and .pdf; long_edge_px downsizes the copy; color_profile srgb converts for the web; transparent keeps transparency in .png and .webp; ppi sets the print size; png_compression and tiff_compression pick the file size against speed (PNG, TIFF); maximize_compatibility and keep_scene_channels shape a .psd (Photoshop); overwrite replaces a file this session did not write.',
       fields: [
         'file_path',
         'quality',
@@ -1658,7 +1658,8 @@ export const exportPhoto = defineVerb({
       },
       transparent: {
         type: 'boolean',
-        description: 'Keep transparent areas (.png). Default false: flattened onto white.',
+        description:
+          'Keep transparent areas (.png; .webp in GIMP and PhotoCraft). Default false: flattened onto white.',
       },
       ppi: {
         type: 'number',
@@ -1685,12 +1686,13 @@ export const exportPhoto = defineVerb({
       },
       lossless: {
         type: 'boolean',
-        description: '.webp only (GIMP): encode without loss. Default false.',
+        description: '.webp only (GIMP, PhotoCraft): encode without loss. Default false.',
       },
       bit_depth: {
         type: 'integer',
         enum: [8, 16],
-        description: '.png, .tif and .psd only (GIMP): bits per channel to write. Default 8.',
+        description:
+          '.png, .tif and .psd only (GIMP, PhotoCraft): bits per channel to write. Default 8 in GIMP, the document’s own in PhotoCraft.',
       },
       tiff_compression: {
         type: 'string',

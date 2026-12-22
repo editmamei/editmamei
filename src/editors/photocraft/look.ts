@@ -77,11 +77,14 @@ export async function inThrowaway<T>(
   make: () => Promise<unknown>,
   read: (doc: number) => Promise<T>
 ): Promise<T> {
+  const before = (await pc.session()).documents.length;
   const made = (await make()) as { document?: unknown } | undefined;
   let doc = typeof made?.document === 'number' ? made.document : undefined;
   if (doc === undefined) {
+    // Only a document that wasn't there before is the working copy: it is changed and discarded.
     const s = await pc.session();
-    doc = s.active !== null && s.active !== index ? s.active : undefined;
+    const grew = s.documents.length > before;
+    doc = grew && s.active !== null && s.active !== index ? s.active : undefined;
   }
   if (doc === undefined) {
     throw new PhotoCraftError('PhotoCraft made no working copy to read.', 'command_failed');
