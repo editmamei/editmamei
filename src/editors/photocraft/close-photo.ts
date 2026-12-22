@@ -1,5 +1,8 @@
 /** close_photo in PhotoCraft. */
-import type { PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import {
+  PhotoCraftUnansweredError,
+  type PhotoCraftBackend,
+} from '../../backends/photocraft/backend.js';
 import { file } from './steps.js';
 
 /**
@@ -10,7 +13,13 @@ export async function closePhoto(pc: PhotoCraftBackend, index: number): Promise<
   const doc = await pc.editing(index);
   const close = file.close(doc.index);
   pc.requireCommands([close.id]);
-  await pc.command(close.id, close.params);
+  try {
+    await pc.command(close.id, close.params);
+  } catch (e) {
+    // It may still close, and renumber the rest.
+    if (e instanceof PhotoCraftUnansweredError) pc.forgetHistory();
+    throw e;
+  }
   pc.forgetHistory();
   return { name: doc.name };
 }

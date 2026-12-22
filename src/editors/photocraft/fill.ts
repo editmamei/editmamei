@@ -3,7 +3,11 @@
  * color fill in place, or add an editable color or gradient fill layer, placed and masked as an
  * adjustment layer is.
  */
-import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import {
+  PhotoCraftError,
+  PhotoCraftUnansweredError,
+  type PhotoCraftBackend,
+} from '../../backends/photocraft/backend.js';
 import { findLayer, layerState, pick } from './layers.js';
 import {
   BLEND_NAMES,
@@ -99,6 +103,9 @@ export async function fillWithColor(
     try {
       await pc.run('Recolor fill', [layer.setSolidFill(l.id, color)]);
     } catch (e) {
+      // Only PhotoCraft refusing the step says anything about the layer.
+      if (e instanceof PhotoCraftUnansweredError) throw e;
+      if (e instanceof PhotoCraftError && e.code !== 'command_failed') throw e;
       throw new PhotoCraftError(
         `${l.name} is a gradient or pattern fill: color recolors a solid color fill or shape layer, or paints a pixel layer. (${e instanceof Error ? e.message : String(e)})`,
         'bad_input'

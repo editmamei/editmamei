@@ -29,7 +29,11 @@ export async function undo(pc: PhotoCraftBackend, index: number, steps = 1): Pro
       calls?.lost
         ? "PhotoCraft's History is full of rows with the same names, so Editmamei can't tell " +
             'which rows the last edit made. Use history checkpoint and restore instead. Nothing was changed.'
-        : 'Nothing to undo: no edit made through Editmamei in this document this session.',
+        : calls?.unanswered
+          ? "PhotoCraft didn't answer in time during an Editmamei edit, so how much of it was made " +
+            "is unknown and undo by steps can't go back past it. Check the document, or use history " +
+            'checkpoint and restore. Nothing was changed.'
+          : 'Nothing to undo: no edit made through Editmamei in this document this session.',
       'bad_input'
     );
   }

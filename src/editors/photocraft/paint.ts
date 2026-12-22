@@ -346,7 +346,8 @@ async function onArea(
     try {
       await a.make?.();
     } catch (e) {
-      if (a.after.length) await pc.run('Restore selection', a.after);
+      // The failure is the news, not a restore that fails after it.
+      if (a.after.length) await pc.run('Restore selection', a.after).catch(() => undefined);
       throw e;
     }
     if (!(await layerState(pc)).hasSelection) {
@@ -357,11 +358,15 @@ async function onArea(
       );
     }
   }
+  let done: unknown[];
   try {
-    return await pc.run(label, steps);
-  } finally {
-    if (a.after.length) await pc.run('Restore selection', a.after);
+    done = await pc.run(label, steps);
+  } catch (e) {
+    if (a.after.length) await pc.run('Restore selection', a.after).catch(() => undefined);
+    throw e;
   }
+  if (a.after.length) await pc.run('Restore selection', a.after);
+  return done;
 }
 
 export interface FillRequest {
