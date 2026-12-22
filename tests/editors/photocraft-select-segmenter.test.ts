@@ -5,23 +5,30 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const made: Array<{ calls: number }> = [];
+const asked: Array<{ seen: number[]; box: number[]; width: number; height: number }> = [];
 
 vi.mock('@editmamei/detection/sam-segmenter.ts', () => ({
   OnnxSamSegmenter: class {
     calls = 0;
+    seen: number[] = [];
     constructor() {
       made.push(this);
     }
-    async segment(img: { width: number; height: number }) {
+    async encodeImage(img: { width: number; height: number }) {
       this.calls++;
-      const mask = new Uint8Array(img.width * img.height);
+      this.seen = [img.width, img.height];
+      return 'embedding';
+    }
+    async segmentBox(_embedding: unknown, box: number[], width: number, height: number) {
+      asked.push({ seen: this.seen, box, width, height });
+      const mask = new Uint8Array(width * height);
       // A block in the middle, so the selection is neither empty nor everything.
-      for (let y = Math.floor(img.height / 4); y < Math.floor((3 * img.height) / 4); y++) {
-        for (let x = Math.floor(img.width / 4); x < Math.floor((3 * img.width) / 4); x++) {
-          mask[y * img.width + x] = 1;
+      for (let y = Math.floor(height / 4); y < Math.floor((3 * height) / 4); y++) {
+        for (let x = Math.floor(width / 4); x < Math.floor((3 * width) / 4); x++) {
+          mask[y * width + x] = 1;
         }
       }
-      return { mask, width: img.width, height: img.height, iou: 0.9 };
+      return { mask, width, height, iou: 0.9 };
     }
   },
 }));
@@ -31,6 +38,7 @@ const { fakePhotoCraft } = await import('../fixtures/photocraft-fake.ts');
 
 afterEach(() => {
   made.length = 0;
+  asked.length = 0;
 });
 
 describe('selectObject segmenter', () => {
@@ -43,5 +51,19 @@ describe('selectObject segmenter', () => {
     await selectObject(a, 0, box);
     expect(made).toHaveLength(2);
     expect(made.map((s) => s.calls)).toEqual([2, 1]);
+  });
+
+  it('shows the AI a picture, and asks for the mask in document pixels', async () => {
+    const pc = fakePhotoCraft({ mode: 'headless' }).backend;
+    const link = await pc.connect();
+    const answer = link.callTool.bind(link);
+    // A document four times the size of the picture PhotoCraft gives of it.
+    link.callTool = async (name, args, ms) => {
+      const r = await answer(name, args, ms);
+      if (name === 'doc_inspect') Object.assign(r.data as object, { width: 400, height: 320 });
+      return r;
+    };
+    await selectObject(pc, 0, { box: [40, 40, 240, 200] });
+    expect(asked).toEqual([{ seen: [100, 80], box: [40, 40, 240, 200], width: 400, height: 320 }]);
   });
 });
