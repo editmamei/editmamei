@@ -128,9 +128,14 @@ describe('PhotoCraft export options', () => {
         expect(at(c, 5, 5)[3]).toBe(0);
         near(at(c, 40, 30), [255, 0, 0, 255]);
         near(at(c, 90, 30), [0, 0, 255, 128]);
-        // Nothing is left of the files written on the way.
+        // Nothing is left of the files written on the way. The other live suites can share this
+        // folder and work in it at the same time: what counts is a file that stays.
         const work = join(engine.writeRoot, '.editmamei');
-        expect(existsSync(work) ? readdirSync(work) : []).toEqual([]);
+        const files = () => (existsSync(work) ? readdirSync(work) : []);
+        const seen = files();
+        await expect
+          .poll(() => files().filter((f) => seen.includes(f)), { timeout: 20_000 })
+          .toEqual([]);
       }),
     CALL_TIMEOUT_MS
   );
@@ -235,11 +240,13 @@ describe('PhotoCraft export options', () => {
       withPhoto(async (document) => {
         const outside = join(engine.home, 'outside');
         mkdirSync(outside, { recursive: true });
-        symlinkSync(outside, join(engine.writeRoot, 'link'), 'junction');
+        // A name of its own: the folder can outlive a run.
+        const link = join(engine.writeRoot, `link-${process.pid}-${Date.now()}`);
+        symlinkSync(outside, link, 'junction');
         for (const name of ['x.png', 'x.psd']) {
           const r = await engine.call('export_photo', {
             document,
-            file_path: join(engine.writeRoot, 'link', name),
+            file_path: join(link, name),
           });
           expect(r.isError).toBe(true);
         }

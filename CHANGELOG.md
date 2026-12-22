@@ -10,12 +10,51 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [2.1.2] — 2026-12-21
+
+### Added
+
+- **Text that shrinks to fit its box in PhotoCraft.** Give a box and ask for a fit, and the text takes the largest
+  size at which every word shows.
+  - `text` takes `fit` and `min_size_px`. Words stay whole where a smaller size can keep them so, and the result says
+    when none can.
+- **Transparent, 16-bit and lossless exports in PhotoCraft.** Each is made from a copy where the file needs what the
+  photo isn't, so the open photo stays as it is.
+  - `export_photo` takes `transparent` (PNG and WebP), `bit_depth` (PNG, TIFF and PSD) and `lossless` (WebP).
+  - The result reports what the written file holds, and warns when a setting could not be met.
+- **A close look at one part of a photo in PhotoCraft.** A preview can show a region instead of the whole image.
+  - `preview` takes `region`.
+- **Round fades and exact placement in PhotoCraft.** A layer mask can fade out from a point, and the image can sit at
+  an exact spot on a larger canvas.
+  - `layer_mask op=gradient` takes `center` and `radius_px`; `canvas_size` takes `offset`.
+- **One PhotoCraft per conversation, for programs built on Editmamei.** A program that serves several conversations
+  from one process can give each its own.
+  - [docs/photocraft.md](docs/photocraft.md) says how.
+
+### Changed
+
+- **Transparent areas go onto white in PhotoCraft exports.** PNG, WebP and TIFF files kept them before, whatever was
+  asked.
+  - Pass `transparent: true` to `export_photo` to keep them in a PNG or WebP.
+- **New text in PhotoCraft is 48 px when no size is given.** It was 12 points.
+
 ### Fixed
 
 - **Accented and non-Latin text arrives intact in Photoshop on macOS.** Text such as "Café" no longer turns into
   "Caf√©" in the layer and its name.
   - Applies to `text`, to some layer, group and checkpoint names, and to text inside the strings of an
     `execute_script` script.
+- **Large photos work in PhotoCraft.** Previews and finding objects no longer fail on photos of about 48 megapixels.
+  - Applies to `preview`, `find_objects` and `selection_preview`.
+- **Long saves finish in PhotoCraft.** Without a window open, one step may take up to 10 minutes instead of one.
+  - When PhotoCraft doesn't answer in time, the result says it may still be working, and `history op=undo` says the
+    edit went unanswered instead of that there was none.
+- **Centered text stays put when its box changes in PhotoCraft.** Setting a box on text that already had one moved the
+  words.
+- **Positions read off a preview land in the right place.** Every preview says how its pixels map to the photo's, in
+  Photoshop, GIMP and PhotoCraft.
+- **PhotoCraft exports stay in the output folder.** A path that leaves it through a link is refused, and a failed
+  flattened export leaves the old file alone.
 
 ## [2.1.1] — 2026-12-18
 

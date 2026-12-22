@@ -1,15 +1,15 @@
 {
   "name": "editmamei",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "private": true,
   "description": "Photoshop, GIMP and PhotoCraft MCP server for AI photo editing, layer by layer with real tools",
   "mcpName": "io.github.editmamei/editmamei-photoshop-mcp",
   "editmamei": {
     "fixesByVersion": {
+      "2.1.2": ["preview", "find_objects", "export_photo"],
       "2.1.1": ["text", "run_steps"],
       "2.0.2": ["run_steps", "text", "path", "layer", "shape"],
-      "1.11.6": ["ps_select"],
-      "1.11.1": ["ps_create_document", "ps_document", "ps_inspect"]
+      "1.11.6": ["ps_select"]
     }
   },
   "main": "dist/index.js",
