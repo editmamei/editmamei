@@ -19,10 +19,12 @@ import {
 } from '../fixtures/photocraft-fake.ts';
 import { BEFORE, LAYERS, SETUP } from '../fixtures/photocraft-examples.ts';
 import {
+  ABSENT,
   LANGUAGES,
   PLAIN,
   callWith,
   carriesValue,
+  lacksField,
   outcomeOf,
   sweptFields,
   type Outcome,
@@ -39,6 +41,7 @@ beforeAll(() => {
 afterAll(() => {
   setPathPlatformForTests(undefined);
   setRawMachine(undefined);
+  setPhotoCraft(undefined);
 });
 
 /**
@@ -132,20 +135,20 @@ for (const verb of CORE_VERBS) {
   }
 }
 
-/** Run one case; without `there`, the document lacks what the value names. */
-async function run(c: (typeof cases)[number], value: string, there = true): Promise<Outcome> {
+/** Run one case on a document where the layer, or whatever the field names, is called `name`. */
+async function run(c: (typeof cases)[number], value: string, name = value): Promise<Outcome> {
   const { verb, op, field } = c;
   const key = `${verb.name} ${op}`;
   const example = verb.ops.find((o) => o.name === op)!.example as Record<string, unknown>;
   const old = [example[field.replace('[]', '')]].flat()[0];
-  const pc = fakePhotoCraft({
-    mode: 'headless',
-    ...documentFor(key, there ? field : '', there ? value : 'Something else', there ? old : null),
-  });
+  const pc = fakePhotoCraft({ mode: 'headless', ...documentFor(key, field, name, old) });
   setPhotoCraft(pc.backend);
-  for (const [name, bo, args] of renamed(BEFORE[key] ?? [], there ? old : null, value)) {
-    const before = CORE_VERBS.find((v) => v.name === name)!;
-    await photocraftAdapter.bindings[name]![bo]!.run(checkVerbArgs(before, bo, args), CTX);
+  for (const [first, firstOp, args] of renamed(BEFORE[key] ?? [], old, name)) {
+    const before = CORE_VERBS.find((v) => v.name === first)!;
+    await photocraftAdapter.bindings[first]![firstOp]!.run(
+      checkVerbArgs(before, firstOp, args),
+      CTX
+    );
   }
   const from = pc.log.length;
   const args = callWith(verb, op, field, value, INSTEAD[key]);
@@ -154,7 +157,7 @@ async function run(c: (typeof cases)[number], value: string, there = true): Prom
     args.file_path = String(args.file_path).replace('C:/Photos/', '');
   }
   return outcomeOf(
-    value,
+    [value, name],
     // An export lands under a made-up name first, so the files it leaves count as sent.
     () => [
       ...pc.log.slice(from),
@@ -175,15 +178,13 @@ describe('PhotoCraft, in every language', () => {
       expect(await run(c, sample), `${key} in ${language}`).toEqual(plain);
     }
 
-    // The comparison means nothing for a value that is dropped: it is sent, it finds what it
-    // names, or the call says no.
+    // The comparison means nothing for a field nobody reads: its value is sent, or naming
+    // something the document lacks changes the answer, or the editor says it lacks the field.
     const noted = NOT_SENT.some(([re]) => re.test(key));
-    const without = await run(c, PLAIN, false);
-    const answer = (o: Outcome) => JSON.stringify(c.verb.name === 'inspect' ? o : o.refusal);
-    const reached = carriesValue(plain.sent) || answer(plain) !== answer(without);
-    const lacksField = /^unsupported_(field|op)$/.test(plain.refusal?.code ?? '');
+    const reached =
+      carriesValue(plain) || JSON.stringify(plain) !== JSON.stringify(await run(c, ABSENT, PLAIN));
     expect(
-      reached || lacksField || noted,
+      reached || lacksField(plain, c.field) || noted,
       `${key}: ${JSON.stringify(plain.refusal ?? 'ignored')}`
     ).toBe(true);
     if (noted) expect(reached, `${key} is sent: take it off NOT_SENT`).toBe(false);

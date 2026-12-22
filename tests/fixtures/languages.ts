@@ -15,7 +15,10 @@ import { VerbError, type VerbSpec } from '@editmamei/verbs/types.ts';
 /** The ASCII value every sample is compared with. */
 export const PLAIN = 'Quick zebra 7';
 
-/** Composed (NFC) text, as a keyboard types it. Each is here for the letters its comment names. */
+/** A value no document here has, for the check that a field is read at all. */
+export const ABSENT = 'Slow otter 4';
+
+/** Composed (NFC) text, but for the last. Each is here for the letters its comment names. */
 export const LANGUAGES: Record<string, string> = {
   // Accents, tildes and a cedilla, upper and lower case.
   Portuguese: 'PROMOÇÃO de verão até às três',
@@ -27,7 +30,7 @@ export const LANGUAGES: Record<string, string> = {
   German: 'Größe der Straßenlöwen',
   // Kanji, both kana, a long vowel mark and full-width punctuation.
   Japanese: '夏のセール、東京タワー',
-  // Syllables that macOS file names store as separate letters.
+  // Syllables made of several letters.
   Korean: '여름 할인 행사',
   // Ligature, accents and a typographic apostrophe.
   French: 'L’œuvre brûlée à Noël',
@@ -37,6 +40,8 @@ export const LANGUAGES: Record<string, string> = {
   Vietnamese: 'Phở đặc biệt mùa hè ướt',
   // Outside the 16-bit range: a joined family, a skin tone and a flag.
   Emoji: 'Beach 🏖️ 👨‍👩‍👧 👋🏽 🇧🇷',
+  // Letters and marks stored apart (NFD), as some macOS file names have them.
+  Decomposed: 'Cafe\u0301 a\u0300 la cre\u0300me \u1112\u1161\u11ab',
 };
 
 /** Every sample in one value, for a path where each call is too slow to repeat per language. */
@@ -189,7 +194,10 @@ function withValue(
   return { ...example, [field]: valueFor(field, value, example[field]) };
 }
 
-/** `\uXXXX` escapes turned back into characters, so two spellings of one script compare equal. */
+/**
+ * A script with its `\uXXXX` escapes as characters, so two spellings of it compare equal. For
+ * scripts only: in a tool's arguments or an editor's answer, an escape is the bug to catch.
+ */
 export function unescaped(script: string): string {
   return script.replace(/\\(?:u([0-9a-fA-F]{4})|[\s\S])/g, (match, hex?: string) =>
     hex ? String.fromCharCode(parseInt(hex, 16)) : match
@@ -201,22 +209,24 @@ export const SLOT = '⟪value⟫';
 
 /** What differs from call to call: temporary folders and files, helper channels and timings. */
 const PER_CALL: [RegExp, string][] = [
-  [/(editmamei-[a-z-]+|pc-test|out)-[A-Za-z0-9]{6}(?![A-Za-z0-9])/g, '$1-*'],
+  [/(?<=[\\/])(editmamei-[a-z-]+|pc-test|out)-[A-Za-z0-9]{6}(?=[\\/])/g, '$1-*'],
   [/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '*'],
   [/editmamei-(keep|harden)-\d+-\d+/g, 'editmamei-$1-*'],
   [/\b\d+ ms\b/g, '* ms'],
 ];
 const stable = (s: string): string => PER_CALL.reduce((t, [re, to]) => t.replace(re, to), s);
 
-/** Everything in `sent` with the value replaced by SLOT, scripts and object keys included. */
-export function withoutValue(sent: unknown, value: string): unknown {
-  if (typeof sent === 'string') return stable(unescaped(sent).split(value).join(SLOT));
-  if (Array.isArray(sent)) return sent.map((v) => withoutValue(v, value));
+/** Everything in `sent`, object keys included, with each of `values` replaced by SLOT. */
+function withoutValues(sent: unknown, values: string[]): unknown {
+  if (typeof sent === 'string') {
+    return stable(values.reduce((t, value) => t.split(value).join(SLOT), sent));
+  }
+  if (Array.isArray(sent)) return sent.map((v) => withoutValues(v, values));
   if (sent !== null && typeof sent === 'object') {
     return Object.fromEntries(
       Object.entries(sent).map(([k, v]) => [
-        withoutValue(k, value) as string,
-        withoutValue(v, value),
+        withoutValues(k, values) as string,
+        withoutValues(v, values),
       ])
     );
   }
@@ -227,12 +237,12 @@ export function withoutValue(sent: unknown, value: string): unknown {
 export interface Outcome {
   sent: unknown;
   result?: unknown;
-  refusal?: { message: string; code?: string };
+  refusal?: { message: string; code?: string; fields?: unknown };
 }
 
-/** Run a call and record its result or refusal, with the value taken out. */
+/** Run a call and record its result or refusal, with `values` taken out. */
 export async function outcomeOf(
-  value: string,
+  values: string[],
   sent: () => unknown,
   call: () => Promise<unknown>
 ): Promise<Outcome> {
@@ -243,13 +253,17 @@ export async function outcomeOf(
   } catch (e) {
     refusal = {
       message: e instanceof Error ? e.message : String(e),
-      ...(e instanceof VerbError ? { code: e.code } : {}),
+      ...(e instanceof VerbError ? { code: e.code, fields: e.extra.fields } : {}),
     };
   }
   const all = { sent: sent(), result, refusal };
-  return JSON.parse(JSON.stringify(withoutValue(all, value))) as Outcome;
+  return JSON.parse(JSON.stringify(withoutValues(all, values))) as Outcome;
 }
 
-/** Whether the value is anywhere in what `withoutValue` returned. */
-export const carriesValue = (neutral: unknown): boolean =>
-  JSON.stringify(neutral ?? null).includes(SLOT);
+/** Whether the value was sent. */
+export const carriesValue = (o: Outcome): boolean => JSON.stringify(o.sent).includes(SLOT);
+
+/** Whether the call was refused because the editor lacks this very field. */
+export const lacksField = (o: Outcome, field: string): boolean =>
+  o.refusal?.code === 'unsupported_field' &&
+  [o.refusal.fields ?? []].flat().includes(field.replace(/[[.].*$/, ''));

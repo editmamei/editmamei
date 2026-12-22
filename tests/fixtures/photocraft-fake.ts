@@ -19,7 +19,7 @@ import { decodePng, downscale, encodeGrayPng } from '@editmamei/editors/photocra
 
 /** Holds every fake's output folder, and is removed when the test file ends. */
 const OUTPUT = mkdtempSync(join(tmpdir(), 'pc-test-'));
-afterAll(() => rmSync(OUTPUT, { recursive: true, force: true }));
+afterAll(() => rmSync(OUTPUT, { recursive: true, force: true, maxRetries: 3 }));
 
 /** An 8-bit RGBA PNG. */
 function encodePng(rgba: Uint8Array, w: number, h: number): Buffer {
