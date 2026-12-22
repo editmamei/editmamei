@@ -30,10 +30,11 @@ const NON_ASCII = /[^ -~]/g;
  */
 export function jsLit(value: unknown): string {
   // Every character outside printable ASCII is re-escaped as \uXXXX. On macOS
-  // the emitted .jsx is written UTF-8 with no BOM and carries no `#encoding`
-  // directive, so ExtendScript can decode it by the platform codepage: a raw 'ü'
-  // arrives mojibake and every comparison against it misses. (Windows writes a
-  // BOM; see encodeScriptFile in windows-runner.ts.) The escape is
+  // the emitted .jsx has no BOM and no `#encoding` directive, so ExtendScript
+  // decodes it by the platform codepage: a raw 'ü' would arrive mojibake and
+  // every comparison against it miss. Both runners also protect the finished
+  // script (encodeScriptFile in windows-runner.ts, asciiScript below on macOS);
+  // escaping here keeps the literal right however it is sent. The escape is
   // pure ASCII, survives any codepage, and the JS parser turns it back into
   // the exact character. Astral characters need no special case here — JS
   // strings are UTF-16, so each surrogate half escapes separately and the
@@ -42,7 +43,7 @@ export function jsLit(value: unknown): string {
   // rewrites characters it left raw — it cannot double-process an escape.
   //
   // Scope: this covers INTERPOLATED VALUES. A snippet's own source text can
-  // still carry raw non-ASCII, which this does not touch.
+  // still carry raw non-ASCII, which this does not touch; asciiScript does.
   //
   // Keep in lockstep with jsLit in go-core/jsx.go — the Go core emits the same
   // literals on its own path and a divergence is invisible until a non-ASCII
@@ -54,6 +55,30 @@ export function jsLit(value: unknown): string {
     NON_ASCII,
     (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
   );
+}
+
+/**
+ * An escape sequence in script source, taken whole, or one UTF-16 unit above ASCII.
+ * /g like NON_ASCII above: for `String.prototype.replace` only, never `.test()`.
+ */
+const ESCAPE_OR_ABOVE_ASCII = /\\[\s\S]|[\u0080-\uffff]/g;
+
+/**
+ * A finished script with every non-ASCII character as a `\uXXXX` escape, so it
+ * reads the same in any encoding. String literals keep their value, regular
+ * expressions match the same text, and comments only change how they look.
+ * Outside those, a non-ASCII character is not valid script once escaped (a
+ * no-break space between two tokens, say).
+ *
+ * Escape sequences are matched whole because a backslash can sit directly
+ * before a non-ASCII character: `\é` means `é`, and escaping only the letter
+ * would leave `\\u00e9`, a backslash followed by plain text.
+ */
+export function asciiScript(source: string): string {
+  return source.replace(ESCAPE_OR_ABOVE_ASCII, (match) => {
+    const code = match.charCodeAt(match.length - 1);
+    return code < 0x80 ? match : `\\u${code.toString(16).padStart(4, '0')}`;
+  });
 }
 
 /**

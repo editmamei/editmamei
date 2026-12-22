@@ -1,12 +1,28 @@
-import { describe, it, expect } from 'vitest';
-import { MacOSScriptRunner } from '@editmamei/platform/macos-runner.ts';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { describe, it, expect, vi } from 'vitest';
 import type { PhotoshopInfo } from '@editmamei/platform/ports.ts';
+import { textScript } from '@editmamei/verbs/families/text/photoshop.ts';
 
 /**
  * As on Windows, what is verifiable without a live Photoshop is the wrapper
- * this composes. The `osascript` child path is exercised through the spawn seam
- * in `run-child.test.ts`.
+ * this composes and the script file it writes. `osascript` is stubbed here; the
+ * child path is exercised through the spawn seam in `run-child.test.ts`.
  */
+const child = vi.hoisted(() => ({ script: null as Buffer | null }));
+
+vi.mock('@editmamei/platform/run-child.ts', () => ({
+  runChildWithTimeout: vi.fn(async (_cmd: string, args: string[]) => {
+    // Read the script while it exists: the runner removes it afterwards.
+    child.script = await readFile(join(dirname(args[0]!), 'script.jsx'));
+    return { stdout: 'pong', stderr: '', exitCode: 0, signal: null };
+  }),
+}));
+
+const { MacOSScriptRunner } = await import('@editmamei/platform/macos-runner.ts');
+type MacOSScriptRunner = InstanceType<typeof MacOSScriptRunner>;
+
 type PrivateRunner = {
   buildAppleScriptWrapper(scriptPath: string, timeoutMs?: number): string;
 };
@@ -163,6 +179,29 @@ describe('MacOSScriptRunner — AppleScript wrapper', () => {
     const wrapper = runner.buildAppleScriptWrapper(scriptPath);
     expect(wrapper).toContain(encodeURI(scriptPath));
     expect(wrapper).not.toContain('%27');
+  });
+});
+
+describe('MacOSScriptRunner — the script file', () => {
+  /** The script as Photoshop on macOS reads it: the file's bytes decoded as MacRoman. */
+  async function readByPhotoshop(script: string): Promise<string> {
+    child.script = null;
+    await readyRunner().run(script);
+    return new TextDecoder('macintosh').decode(child.script!);
+  }
+
+  it('delivers the accented text of a text layer intact', async () => {
+    const text = 'Crème brûlée à Genève';
+    const read = await readByPhotoshop(textScript({ text, at: [0, 0] }, true));
+    const line = read.split('\n').find((l) => l.startsWith('T.contents='))!;
+    const T = { contents: '' };
+    runInNewContext(line, { T });
+    expect(T.contents).toBe(text);
+  });
+
+  it('delivers non-ASCII written straight into a script intact', async () => {
+    const read = await readByPhotoshop(`'Farbfüllung 1 — 한글 🎨'`);
+    expect(runInNewContext(read)).toBe('Farbfüllung 1 — 한글 🎨');
   });
 });
 

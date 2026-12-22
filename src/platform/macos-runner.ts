@@ -2,6 +2,7 @@ import { exec, spawn } from 'child_process';
 import { promisify } from 'util';
 import { Logger } from '../utils/logger.js';
 import { TempDir } from '../utils/temp.js';
+import { asciiScript } from '../utils/jsx.js';
 import { DEFAULT_SCRIPT_TIMEOUT_MS } from '../utils/operation-timeouts.js';
 import { ScriptQueue } from './script-queue.js';
 import type { PhotoshopInfo, PlatformAdapter } from './ports.js';
@@ -89,7 +90,10 @@ export class MacOSScriptRunner implements PlatformAdapter {
   private async runOnce(script: string, timeoutMs: number): Promise<unknown> {
     const dir = await TempDir.create('editmamei-mac-');
     try {
-      const scriptPath = await dir.write('script.jsx', script);
+      // Photoshop on macOS decodes a script file in the system encoding, so
+      // "é" sent as UTF-8 arrives as "√©". Pure ASCII reads the same in all of
+      // them. Done here, it covers every script, whatever built it.
+      const scriptPath = await dir.write('script.jsx', asciiScript(script));
       const wrapperPath = await dir.write(
         'run.scpt',
         this.buildAppleScriptWrapper(scriptPath, timeoutMs)

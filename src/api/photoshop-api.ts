@@ -178,9 +178,9 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
   // produces routes through here, errors included, so this covers messages as
   // well as values. It does NOT cover the Windows runner's own COM failures
   // (editmamei-core com prints those straight to stdout), nor raw
-  // non-ASCII in a snippet's own source text. That reaches Photoshop in the
-  // script file, which Windows writes with a byte-order mark
-  // (encodeScriptFile in windows-runner.ts); macOS does not yet.
+  // non-ASCII in a snippet's own source text. That is the runners' job, in the
+  // script file: Windows writes a byte-order mark (encodeScriptFile in
+  // windows-runner.ts), macOS escapes to ASCII (asciiScript in utils/jsx.ts).
   function __mcpJsonEncode(v, __depth) {
     if (__depth === undefined) __depth = 0;
     if (__depth > 32) return '"<<truncated:max-depth>>"';
