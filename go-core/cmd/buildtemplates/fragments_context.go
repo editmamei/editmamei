@@ -248,6 +248,10 @@ function __groupHolds(group, wanted) {
   }
   return false;
 }
+function __selectAsShown(doc, layer, shown) {
+  doc.activeLayer = layer;
+  if (layer.visible !== shown) layer.visible = shown;
+}
 function __moveIntoGroup(doc, layer, group) {
   if (layer.typename !== 'LayerSet') {
     layer.move(group, ElementPlacement.INSIDE);
@@ -263,8 +267,7 @@ function __moveIntoGroup(doc, layer, group) {
     layer.move(spot, ElementPlacement.PLACEBEFORE);
   } finally {
     spot.remove();
-    doc.activeLayer = active;
-    if (active.visible !== shown) active.visible = shown;
+    __selectAsShown(doc, active, shown);
   }
 }
 `,

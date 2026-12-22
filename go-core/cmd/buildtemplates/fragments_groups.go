@@ -202,6 +202,7 @@ func init() {
     }
 
     var __preMkActive = doc.activeLayer;
+    var __preMkShown = __preMkActive.visible;
     var __before = doc.activeHistoryState;
 
     // Mk LyrS — create a new group. PS has no target reference to attach
@@ -236,6 +237,8 @@ func init() {
       }
     } catch (eMove) {
       doc.activeHistoryState = __before;
+      // A history state can bring back an older selection.
+      try { __selectAsShown(doc, __preMkActive, __preMkShown); } catch (eSel) {}
       throw eMove;
     }
 

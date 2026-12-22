@@ -86,10 +86,10 @@ function run(script: string, tree: Tree[], active: string, hidden: string[] = []
         };
       };
       const back = save(root);
-      const was = selected;
+      // Photoshop can bring back an older selection than the one the state was read with.
       return () => {
         back();
-        selected = was;
+        selected = root.layers[0]!;
       };
     },
     set activeHistoryState(state: () => void) {
@@ -189,6 +189,7 @@ describe.skipIf(!goCoreBinaryAvailable)('a new group', () => {
     const r = run(await group('Outer', ['Stuck', 'Inner']), tree, 'Photo');
     expect(r.error).toBe('Move is not available');
     expect(r.tree).toEqual(tree);
+    expect(r.active).toBe('Photo');
   });
 
   it('is empty when no layers are listed', async () => {
