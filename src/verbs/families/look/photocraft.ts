@@ -5,7 +5,7 @@
  * Filters. Each read leaves the document, its selection and its history as they were.
  */
 import { photoCraft } from '../../../editors/photocraft/connection.js';
-import { compositeOf, exactComposite } from '../../../editors/photocraft/image.js';
+import { exactComposite, jpegBase64 } from '../../../editors/photocraft/image.js';
 import { findLayer } from '../../../editors/photocraft/layers.js';
 import {
   beforeAndAfter,
@@ -14,8 +14,9 @@ import {
   selectionView,
   type Bins,
   type Rect,
+  resizeMask,
 } from '../../../editors/photocraft/look.js';
-import { jpegBase64 } from '../../../editors/photocraft/image.js';
+import { renderPicture } from '../../../editors/photocraft/render.js';
 import { direct, docIndex, result, str, type Args } from '../../adapters/photocraft-lib.js';
 import { ok } from '../../adapters/util.js';
 import { VerbError, type AdapterBindings } from '../../types.js';
@@ -152,12 +153,13 @@ const selectionPreview = direct(async (a, ctx) => {
   const pc = photoCraft();
   const sel = await selectionMask(pc, index, str(a.name));
   if (!sel) return nothingSelected();
-  let img;
+  let shown;
   if (view === 'overlay') {
-    await pc.editing(index);
-    img = await compositeOf(pc);
-  }
-  const shown = selectionView(img, sel, view, maxSide);
+    const { image: img } = await renderPicture(pc, index, { maxSide });
+    const { width, height } = img;
+    const mask = resizeMask(sel, width, height);
+    shown = selectionView(img, { mask, width, height }, view, maxSide);
+  } else shown = selectionView(undefined, sel, view, maxSide);
   return selectionImages(result('', {}, shown), view);
 });
 

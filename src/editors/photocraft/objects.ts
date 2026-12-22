@@ -1,7 +1,7 @@
 /** Objects in a PhotoCraft document, found on this computer from its composite (document pixels). */
 import type { PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { detectObjects } from '../../detection/object-detector.js';
-import { compositeOf } from './image.js';
+import { renderPicture } from './render.js';
 
 export interface FoundObject {
   label: string;
@@ -16,15 +16,14 @@ export async function findObjectsIn(
   minConfidence = 0.4
 ): Promise<{ width: number; height: number; objects: FoundObject[] }> {
   await pc.editing(index);
-  const img = await compositeOf(pc);
+  const { image: img, document } = await renderPicture(pc, index);
   const det = await detectObjects('', { threshold: minConfidence }, img);
-  // The composite is exported at full size, so its pixels are the document's.
+  const [sx, sy] = [document.width / img.width, document.height / img.height];
   return {
-    width: det.width,
-    height: det.height,
+    ...document,
     objects: det.objects.map((o) => ({
       label: o.label,
-      bbox: o.bbox.map(Number) as [number, number, number, number],
+      bbox: o.bbox.map((v, i) => Number(v) * (i % 2 ? sy : sx)) as [number, number, number, number],
       confidence: o.confidence,
     })),
   };

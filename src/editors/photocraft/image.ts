@@ -5,7 +5,7 @@ import { dirname } from 'node:path';
 import { deflateSync, inflateSync, crc32 } from 'node:zlib';
 import { encode as encodeJpeg } from 'jpeg-js';
 import type { PhotoCraftBackend } from '../../backends/photocraft/backend.js';
-import { decodeJpegBuffer, type DecodedImage } from '../../detection/runtime.js';
+import type { DecodedImage } from '../../detection/runtime.js';
 
 /** Box-average downscale of an RGBA image so its long side is at most `maxSide`. */
 export function downscale(img: DecodedImage, maxSide: number): DecodedImage {
@@ -77,20 +77,6 @@ export function encodeGrayPng(gray: Uint8Array, width: number, height: number): 
   ]);
 }
 
-/** The active document's flattened composite, through a temporary JPEG in the write root. */
-export async function compositeOf(pc: PhotoCraftBackend): Promise<DecodedImage> {
-  await pc.connect();
-  const tmp = pc.writePath('.editmamei', `composite-${randomUUID()}.jpg`);
-  mkdirSync(dirname(tmp), { recursive: true });
-  try {
-    // The window exports with the app's own JPEG settings and refuses a `quality`.
-    await pc.exportCall('doc_export', { path: tmp }, 95);
-    return decodeJpegBuffer(readFileSync(tmp));
-  } finally {
-    rmSync(tmp, { force: true });
-  }
-}
-
 /**
  * Decode a PNG to RGBA: 8- or 16-bit (16 keeps the high byte), gray, gray-alpha, RGB or RGBA,
  * not interlaced. What PhotoCraft writes for a composite or a channel.
@@ -134,15 +120,15 @@ export function decodePng(buf: Buffer): DecodedImage {
     throw new Error('Damaged PNG (more or other data than its size).');
   }
   if (raw.length < size) throw new Error('Damaged PNG (data cut short).');
-  const rows = Buffer.alloc(h * stride);
+  // Unfiltered in place, row by row: a large photo is held once, not twice.
   for (let y = 0; y < h; y++) {
     const filter = raw[y * (stride + 1)];
     const src = y * (stride + 1) + 1;
-    const at = y * stride;
+    const up = src - (stride + 1);
     for (let x = 0; x < stride; x++) {
-      const a = x >= bpp ? rows[at + x - bpp] : 0;
-      const b = y ? rows[at - stride + x] : 0;
-      const c = x >= bpp && y ? rows[at - stride + x - bpp] : 0;
+      const a = x >= bpp ? raw[src + x - bpp] : 0;
+      const b = y ? raw[up + x] : 0;
+      const c = x >= bpp && y ? raw[up + x - bpp] : 0;
       let v = raw[src + x];
       if (filter === 1) v += a;
       else if (filter === 2) v += b;
@@ -154,14 +140,14 @@ export function decodePng(buf: Buffer): DecodedImage {
           pc = Math.abs(pp - c);
         v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
       }
-      rows[at + x] = v & 255;
+      raw[src + x] = v & 255;
     }
   }
   const step = depth / 8;
   const out = new Uint8Array(w * h * 4);
   for (let i = 0, o = 0; i < w * h; i++, o += 4) {
-    const s = i * bpp;
-    const v = (k: number) => rows[s + k * step];
+    const s = i * bpp + Math.floor(i / w) + 1;
+    const v = (k: number) => raw[s + k * step];
     if (channels >= 3) {
       out[o] = v(0);
       out[o + 1] = v(1);
@@ -190,7 +176,7 @@ export async function exactComposite(pc: PhotoCraftBackend): Promise<DecodedImag
   }
 }
 
-/** A small JPEG of the composite with the mask tinted red: what was selected, at a glance. */
+/** A small JPEG of the image with the mask (its size) tinted red: what was selected, at a glance. */
 export function maskOverlay(img: DecodedImage, mask: Uint8Array, maxSide = 640): string {
   const tinted = new Uint8Array(img.data);
   for (let i = 0, p = 0; i < mask.length; i++, p += 4) {

@@ -34,7 +34,7 @@ afterAll(() => setPathPlatformForTests(undefined));
  * is looked at and listed here.
  */
 const EXPECTED_THROWS = new Set([
-  // The fake writes no composite file for the preview to read back.
+  // The example's region lies outside the stand-in's 100 x 80 document.
   'preview default',
   // The examples set options PhotoCraft refuses rather than drops (save, color_profile).
   'close_photo default',
@@ -192,6 +192,7 @@ describe('PhotoCraft binding contract', () => {
   /** Calls PhotoCraft takes, for ops whose own example it refuses: their commands get checked too. */
   const PLAIN: [string, string, Record<string, unknown>][] = [
     ['close_photo', 'default', {}],
+    ['preview', 'default', { region: { x: 10, y: 10, width: 50, height: 40 } }],
     ['export_photo', 'default', { file_path: 'out/plain.psd' }],
     ['export_photo', 'default', { file_path: 'out/deep.png', bit_depth: 16 }],
     ['export_photo', 'default', { file_path: 'out/deep.psd', bit_depth: 16 }],

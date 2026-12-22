@@ -4,7 +4,7 @@
  * saved catalogue (tests/fixtures/photocraft/commands.json), and records every engine command the
  * engine sends, alone or in a batch.
  */
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
@@ -14,7 +14,7 @@ import {
   type PhotoCraftConfig,
   type PhotoCraftLink,
 } from '@editmamei/backends/photocraft/backend.ts';
-import { encodeGrayPng } from '@editmamei/editors/photocraft/image.ts';
+import { decodePng, downscale, encodeGrayPng } from '@editmamei/editors/photocraft/image.ts';
 
 /** An 8-bit RGBA PNG. */
 function encodePng(rgba: Uint8Array, w: number, h: number): Buffer {
@@ -46,15 +46,17 @@ function encodePng(rgba: Uint8Array, w: number, h: number): Buffer {
  * The composite the fake exports: 100 by 80, dark on the left to light on the right. With the
  * bottom layer hidden (a layer measured on its own), the left half is transparent.
  */
-function writeComposite(path: string, leftClear = false): void {
-  const [w, h] = [100, 80];
+function writeComposite(path: string, leftClear = false, view = [0, 0, 100, 80]): void {
+  const [left, , w, h] = view as [number, number, number, number];
   const gray = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) gray[y * w + x] = Math.round(x * 2.5);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) gray[y * w + x] = Math.round((left + x) * 2.5);
+  }
   mkdirSync(dirname(path), { recursive: true });
   if (/\.png$/i.test(path)) {
     if (!leftClear) return writeFileSync(path, encodeGrayPng(gray, w, h));
     const rgba = new Uint8Array(w * h * 4);
-    gray.forEach((v, i) => rgba.set([v, v, v, i % w < w / 2 ? 0 : 255], i * 4));
+    gray.forEach((v, i) => rgba.set([v, v, v, left + (i % w) < 50 ? 0 : 255], i * 4));
     return writeFileSync(path, encodePng(rgba, w, h));
   }
   const rgba = new Uint8Array(w * h * 4);
@@ -254,6 +256,8 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     layers: [...(opts.layers ?? []).map(make), background] as FakeLayer[],
     activeLayer: 1,
     selectedLayers: [1] as number[],
+    /** The part of the 100 x 80 picture this document shows: a crop on a duplicate narrows it. */
+    view: [0, 0, 100, 80] as number[],
     /** Every History row, redo rows included; `current` is the row the document is at. */
     history: ['Open'] as string[],
     current: 0,
@@ -278,7 +282,14 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
    * What a duplicate holds of its own while another document is active, by document index; the
    * documents the fake starts with, or opens, share one set of layers. `null` holds that set.
    */
-  const CONTENT = ['layers', 'activeLayer', 'selectedLayers', 'history', 'current'] as const;
+  const CONTENT = [
+    'layers',
+    'activeLayer',
+    'selectedLayers',
+    'history',
+    'current',
+    'view',
+  ] as const;
   type Content = Pick<typeof state, (typeof CONTENT)[number]> & { revision: number };
   const kept = new Map<number | null, Content>();
   const duplicates = new Set<number>();
@@ -288,6 +299,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     selectedLayers: state.selectedLayers,
     history: state.history,
     current: state.current,
+    view: state.view,
     revision: state.revision,
   });
   /** Make document `index` active, with its own layers and History when it is a duplicate. */
@@ -401,6 +413,17 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         if (id === 'actions.get') return { name: a.name, steps: a.steps, set: a.set };
         return { action: a.name, ran: a.steps.length };
       }
+      case 'image.crop':
+        if (duplicates.has(state.active)) {
+          const [x, y] = state.view as [number, number];
+          state.view = [
+            x + Number(params.x),
+            y + Number(params.y),
+            Number(params.width),
+            Number(params.height),
+          ];
+        }
+        return { documentWidth: params.width, documentHeight: params.height };
       case 'image.duplicate':
       case 'image.calculations': {
         const from = state.documents.find((d) => d.index === state.active) ?? state.documents[0];
@@ -417,6 +440,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
             selectedLayers: [activeLayer],
             history: ['Duplicate Image'],
             current: 0,
+            view: state.view,
             revision: 1,
           });
         }
@@ -529,6 +553,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         if (typeof params.visible === 'boolean') l.visible = params.visible;
         if (typeof params.opacity === 'number') l.opacity = params.opacity;
         if (typeof params.blend === 'string') l.blend = params.blend;
+        if (typeof params.clipped === 'boolean') l.clipped = params.clipped;
         return null;
       }
       case 'layer.groupLayers': {
@@ -882,8 +907,8 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         case 'doc_inspect':
           return {
             data: {
-              width: 100,
-              height: 80,
+              width: state.view[2],
+              height: state.view[3],
               mode: 'RGB',
               depth: 8,
               resolution: opts.ppi ?? 72,
@@ -899,8 +924,25 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
             images: [],
           };
         case 'doc_export':
-          writeComposite(String(args.path), state.layers.at(-1)?.visible === false);
+          writeComposite(String(args.path), state.layers.at(-1)?.visible === false, state.view);
           return { data: { path: args.path, warnings: [] }, images: [] };
+        case 'render_preview': {
+          // Headless only. A picture it need not shrink keeps its transparency.
+          const file = join(mkdtempSync(join(tmpdir(), 'pc-fake-')), 'picture.png');
+          writeComposite(file, state.layers.at(-1)?.visible === false, state.view);
+          const full = decodePng(readFileSync(file));
+          rmSync(dirname(file), { recursive: true });
+          const small = downscale(full, Number(args.max_side ?? 1024));
+          return {
+            data: null,
+            images: [
+              {
+                data: encodePng(small.data, small.width, small.height).toString('base64'),
+                mimeType: 'image/png',
+              },
+            ],
+          };
+        }
         case 'doc_save':
           return { data: { path: args.path, warnings: [] }, images: [] };
         case 'command_run':

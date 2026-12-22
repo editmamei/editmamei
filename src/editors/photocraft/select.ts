@@ -9,7 +9,9 @@ import { dirname } from 'node:path';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { OnnxSamSegmenter } from '../../detection/sam-segmenter.js';
 import { detectObjects } from '../../detection/object-detector.js';
-import { compositeOf, encodeGrayPng, maskOverlay } from './image.js';
+import { encodeGrayPng, maskOverlay } from './image.js';
+import { resizeMask } from './look.js';
+import { renderPicture } from './render.js';
 import { readActive } from './inspect.js';
 import { openNew } from './open-photo.js';
 import { file, select, type Combine, type Step } from './steps.js';
@@ -151,22 +153,30 @@ export async function selectObject(
   m: Modifiers = {}
 ): Promise<ObjectSelected> {
   await pc.editing(index);
-  const img = await compositeOf(pc);
+  // The AI looks at a picture; its prompts and its mask are in the document's own pixels.
+  const { image: img, document } = await renderPicture(pc, index);
+  const { width: w, height: h } = document;
   const sam = segmenterFor(pc);
+  const boxed = async (box: Box) => sam.segmentBox(await sam.encodeImage(img), box, w, h);
   let mask: { mask: Uint8Array; width: number; height: number; iou: number };
   let found: Record<string, unknown>;
   if ('box' in prompt) {
-    mask = await sam.segment(img, prompt.box);
+    mask = await boxed(prompt.box);
     found = { prompt: 'box', box: prompt.box };
   } else if ('point' in prompt) {
     const [x, y] = prompt.point;
     const bg = prompt.exclude ? [{ x: prompt.exclude[0], y: prompt.exclude[1] }] : [];
-    mask = await sam.segmentPoints(img, [{ x, y }], bg);
+    mask = await sam.segmentPointsAt(await sam.encodeImage(img), [{ x, y }], bg, w, h);
     found = { prompt: 'point', point: [x, y] };
   } else {
     const want = prompt.label.trim().toLowerCase();
     const det = await detectObjects('', { threshold: 0.3 }, img);
-    const matches = det.objects.filter((o) => o.label === want);
+    const matches = det.objects
+      .filter((o) => o.label === want)
+      .map((o) => ({
+        ...o,
+        bbox: o.bbox.map((v, i) => (v * (i % 2 ? h : w)) / (i % 2 ? img.height : img.width)) as Box,
+      }));
     if (!matches.length) {
       const seen = [...new Set(det.objects.map((o) => o.label))];
       throw new PhotoCraftError(
@@ -181,7 +191,7 @@ export async function selectObject(
         'bad_input'
       );
     }
-    mask = await sam.segment(img, hit.bbox as Box);
+    mask = await boxed(hit.bbox);
     found = {
       prompt: 'label',
       label: want,
@@ -213,7 +223,10 @@ export async function selectObject(
     ...(await result(pc, Number((on / gray.length).toFixed(4)))),
     found,
     maskQuality: Number(mask.iou.toFixed(3)),
-    overlay: maskOverlay(img, mask.mask),
+    overlay: maskOverlay(
+      img,
+      resizeMask({ ...mask, mask: gray }, img.width, img.height).map((v) => (v > 127 ? 1 : 0))
+    ),
   };
 }
 

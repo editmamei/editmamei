@@ -378,6 +378,9 @@ export type ColorMode = 'rgb' | 'grayscale' | 'cmyk' | 'lab';
 /** Whole-document commands (the Image menu). Sizes are in pixels. */
 export const image = {
   crop: (r: { x: number; y: number; width: number; height: number }) => step('image.crop', r),
+  /** Crop, keeping the layers' pixels past the frame: shadows and strokes at its edge stay right. */
+  frame: (r: { x: number; y: number; width: number; height: number }) =>
+    step('image.crop', { ...r, deleteCroppedPixels: false }),
   /** Image Size; one side alone keeps the aspect ratio. */
   size: (o: { width?: number; height?: number; resample?: Resample }) => step('image.imageSize', o),
   /** Fit Image: the largest size inside width by height, keeping the aspect ratio. */

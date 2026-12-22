@@ -489,6 +489,11 @@ export class PhotoCraftBackend {
     return ours && link.hasTool?.('agent_folders') ? 'headless' : 'unsure';
   }
 
+  /** Whether this session is known to be headless, and not PhotoCraft's window. */
+  async isHeadless(): Promise<boolean> {
+    return this.sessionKind(await this.connect()) === 'headless';
+  }
+
   /**
    * How long the next call may take. Headless, a host that lets the work outlast its reply
    * (`waitDeadline`) decides; a tool's own `deadline` does not, because PhotoCraft finishes a call

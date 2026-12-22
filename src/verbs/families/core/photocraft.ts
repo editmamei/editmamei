@@ -1320,13 +1320,20 @@ export const photocraftCore: AdapterBindings = {
   },
   preview: {
     default: direct(async (a, ctx) => {
-      refuseFields(E, 'preview', a, ['max_px']);
+      refuseFields(E, 'preview', a, ['max_px', 'region']);
       const maxSide =
         a.max_px !== undefined ? Math.min(2048, Math.max(256, Number(a.max_px))) : undefined;
-      const p = await previewImage(photoCraft(), docIndex(ctx), maxSide);
-      const scale = previewScale({ document: p.document, picture: p });
+      const region = a.region as
+        { x: number; y: number; width: number; height: number } | undefined;
+      const p = await previewImage(photoCraft(), docIndex(ctx), maxSide, region);
+      const { x, y, width, height } = p.area;
+      const scale = previewScale({
+        document: p.document,
+        picture: p,
+        ...(region ? { shown: { left: x, top: y, right: x + width, bottom: y + height } } : {}),
+      });
       return result(
-        `${p.name}, flattened, ${p.width}x${p.height}.${scale ? ` ${scale.positions}` : ''}`,
+        `${p.name}, ${region ? 'a region, ' : ''}flattened, ${p.width}x${p.height}.${scale ? ` ${scale.positions}` : ''}`,
         { view: 'image', width: p.width, height: p.height, ...scale },
         { data: p.jpeg, mimeType: 'image/jpeg' }
       );
