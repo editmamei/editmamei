@@ -98,6 +98,15 @@ describe('a host editor list', () => {
     expect(text(r)).toMatch(/^\[Editmamei Cloud cloud:7\]/);
   });
 
+  it('looks up accented names in the document, as its base editor does', async () => {
+    const { registered, calls } = host([CLOUD]);
+    const set = { op: 'set', visible: false, document: 'cloud:7' };
+    await registered.get('layer')!.handler({ ...set, layer: 'Logo' });
+    expect(calls).not.toContain('gimp_inspect');
+    await registered.get('layer')!.handler({ ...set, layer: 'Céu' });
+    expect(calls).toContain('gimp_inspect');
+  });
+
   it('refuses the base editor and its ids: only the host’s editors are loaded', async () => {
     const { registered } = host([CLOUD]);
     const asked = await registered

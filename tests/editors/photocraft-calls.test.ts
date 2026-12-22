@@ -35,6 +35,30 @@ describe('PhotoCraft verb calls', () => {
     ]);
   });
 
+  it("reads one document's names without moving a call at work in another", async () => {
+    const fake = fakePhotoCraft({ layers: [{ name: 'Logo' }] });
+    setPhotoCraft(fake.backend);
+    const pc = fake.backend;
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const edit = pc.verbCall(async () => {
+      await pc.editing(0);
+      await pc.run('First', [{ id: 'select.all', params: {} }]);
+      await held;
+      await pc.run('Second', [{ id: 'select.inverse', params: {} }]);
+    });
+    const names = photocraftAdapter.documentNames!({ editor: 'photocraft', id: '1' }, ctxFor('1'));
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    await edit;
+    expect((await names).layers).toContain('Logo');
+    const made = fake.ranOn.filter((c) => c.id.startsWith('select.'));
+    expect(made).toEqual([
+      { id: 'select.all', document: 0 },
+      { id: 'select.inverse', document: 0 },
+    ]);
+  });
+
   it('steps a call that fails part way back to where it began', async () => {
     const fake = fakePhotoCraft({ batchFailsAt: 1 });
     setPhotoCraft(fake.backend);

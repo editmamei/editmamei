@@ -5,6 +5,7 @@
  *   resolve the document (editor-tagged id, or the session's recent one, or the editor's active);
  *   route   to an editor (router.ts) and its binding;
  *   focus   the document, for editors whose own tools act on the active one;
+ *   respell names the document stores with their accents spelled the other way (respell.ts);
  *   run     the binding;
  *   wrap    the result in one envelope: the editor, the document, and why that editor.
  */
@@ -15,6 +16,7 @@ import { formatDoc, parseDoc } from './documents.js';
 import { BUILTIN_EDITORS, type EditorSet, isBuiltinEditor } from './editors.js';
 import { guideHint } from './guide-text.js';
 import { rewriteLegacyNames } from './legacy.js';
+import { respell } from './respell.js';
 import { parseEditor, Router } from './router.js';
 import {
   VerbError,
@@ -348,7 +350,10 @@ export class VerbEngine {
     };
     let result: ToolResult;
     try {
-      result = await route.binding.run(inner, runCtx);
+      result = await route.binding.run(
+        await this.asDocumentSpells(verb, op, inner, doc, route.adapter),
+        runCtx
+      );
     } finally {
       for (const step of deferred.reverse()) {
         try {
@@ -397,6 +402,28 @@ export class VerbEngine {
       } else this.remember(produced, key);
     }
     return envelope(result, route.editor, produced, route.why, this.router.editors);
+  }
+
+  /**
+   * The arguments with names spelled as the document spells them; as given when it can't be read.
+   * GIMP says only once that a restart lost the open images, so that failure is passed on.
+   */
+  private async asDocumentSpells(
+    verb: VerbSpec,
+    op: string,
+    args: Record<string, unknown>,
+    doc: DocRef | undefined,
+    adapter: EditorAdapter
+  ): Promise<Record<string, unknown>> {
+    if (!doc || !adapter.documentNames) return args;
+    try {
+      return await respell(verb.name, op, args, () =>
+        adapter.documentNames!(doc, this.context(doc, adapter.editor))
+      );
+    } catch (e) {
+      if (e instanceof VerbError && e.message.includes('gimp_session_restarted')) throw e;
+      return args;
+    }
   }
 
   private fieldsOf(tool: string): Set<string> {

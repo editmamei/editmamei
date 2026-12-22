@@ -6,11 +6,15 @@
  */
 import { familyBindings } from '../families/index.js';
 import {
+  asOneCall,
   asVerbError,
   inPhotoCraftScope,
   photoCraft,
   photoCraftPresent,
 } from '../../editors/photocraft/connection.js';
+import { listPaths } from '../../editors/photocraft/drawing.js';
+import { readActive } from '../../editors/photocraft/inspect.js';
+import { flatten, type RawLayer } from '../../editors/photocraft/layers.js';
 import type { EditorAdapter } from '../types.js';
 import { ok } from './util.js';
 
@@ -37,6 +41,19 @@ export const photocraftAdapter: EditorAdapter = {
     }
   },
   bindings: { ...familyBindings(E) },
+  documentNames(doc) {
+    // One call, so another call can't make its own document active between the reads.
+    return asOneCall(async () => {
+      const pc = photoCraft();
+      const paths = await listPaths(pc, Number(doc.id));
+      const d = await readActive(pc);
+      return {
+        layers: flatten(d.layers as RawLayer[] | undefined).map((l) => l.name),
+        selections: (d.channels?.alpha ?? []).map((c) => c.name),
+        paths: paths.names,
+      };
+    });
+  },
   async listDocuments() {
     try {
       const s = await photoCraft().session();

@@ -54,6 +54,27 @@ export const SELECTION_NOW = `return {selected:${HAS_SELECTION}};`;
 export const AM =
   'function c(s){return charIDToTypeID(s);} function t(s){return stringIDToTypeID(s);}';
 
+/**
+ * Document `id`'s layer and group, channel, and path names with letters outside ASCII; none when
+ * another document is active. Layers are read by index, one property each, which stays fast where
+ * walking the DOM is slow. Index 0 is the Background, and is there only in a document that has one.
+ */
+export function accentedNamesScript(id: number): string {
+  return `${AM}
+var d=app.activeDocument,out={layers:[],selections:[],paths:[]};
+if(d.id!==${id})return out;
+function add(to,n){if(/[^\\x00-\\x7f]/.test(n))to.push(String(n));}
+var r=new ActionReference();r.putEnumerated(t('document'),t('ordinal'),t('targetEnum'));
+var info=executeActionGet(r),n=info.getInteger(t('numberOfLayers'));
+for(var i=info.getBoolean(t('hasBackgroundLayer'))?0:1;i<=n;i++){
+var l=new ActionReference();l.putProperty(t('property'),t('name'));l.putIndex(t('layer'),i);
+var nm;try{nm=executeActionGet(l).getString(t('name'));}catch(e){continue;}
+add(out.layers,nm);}
+for(var j=0;j<d.channels.length;j++)if(d.channels[j].kind!==ChannelType.COMPONENT)add(out.selections,d.channels[j].name);
+for(var k=0;k<d.pathItems.length;k++)add(out.paths,d.pathItems[k].name);
+return out;`;
+}
+
 /** Curves adjustment layer with custom points on one channel. */
 export function curvesScript(points: [number, number][], channel: string, name?: string): string {
   return curvesLayerScript([{ channel, points }], name);

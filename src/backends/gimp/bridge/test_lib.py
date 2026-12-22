@@ -3153,6 +3153,12 @@ class TestResolveFont(unittest.TestCase):
         self.assertEqual(lib.resolve_font('Inter Italic Bold', FONT_NAMES)[0], 'Inter Bold Italic')
         self.assertEqual(lib.resolve_font('Sans_serif', FONT_NAMES)[0], 'Sans-serif')
 
+    def test_a_family_in_any_script_matches_itself(self):
+        for family in ('Verão', 'الصَّيف', 'गर्मी', '東京タワー', '여름', 'İstanbul ışığı', 'Straße'):
+            names = FONT_NAMES + [family + ' Bold', family + ' Regular']
+            self.assertEqual(lib.resolve_font(family, names), (family + ' Regular', 'family+regular'))
+            self.assertEqual(lib.resolve_font(family + ' bold', names), (family + ' Bold', 'name'))
+
     def test_a_prefix_of_an_unrelated_name_is_not_a_family(self):
         with self.assertRaises(ValueError):
             lib.resolve_font('Open', FONT_NAMES)

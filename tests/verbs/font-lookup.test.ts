@@ -1,6 +1,7 @@
 /** findFont, the ExtendScript font lookup, run against a fake font list. */
 import { describe, expect, it } from 'vitest';
 import { FONT_LOOKUP } from '@editmamei/verbs/families/text/photoshop.ts';
+import { LANGUAGES } from '../fixtures/languages.ts';
 
 type Font = { family: string; style: string; postScriptName: string; name: string };
 
@@ -23,9 +24,10 @@ const FONTS: Font[] = [
   font('Мириад', 'Regular', 'MyriadCyr-Regular', 'Мириад Regular'),
 ];
 
-const findFont = new Function('app', `${FONT_LOOKUP}\nreturn findFont;`)({ fonts: FONTS }) as (
-  want: string
-) => string;
+const finder = (fonts: Font[]) =>
+  new Function('app', `${FONT_LOOKUP}\nreturn findFont;`)({ fonts }) as (want: string) => string;
+
+const findFont = finder(FONTS);
 
 describe('findFont', () => {
   it('matches family and style, PostScript and full names, ignoring case and separators', () => {
@@ -42,6 +44,19 @@ describe('findFont', () => {
     expect(findFont('Мириад')).toBe('MyriadCyr-Regular');
     expect(findFont('游ゴシック')).toBe('YuGothic-Regular');
     expect(() => findFont('ヒラギノ角ゴ')).toThrow(/No installed font matches/);
+  });
+
+  it('finds a family named in any language, and its bold', () => {
+    const find = finder(
+      Object.entries(LANGUAGES).flatMap(([id, family]) => [
+        font(family, 'Bold', `${id}-Bold`),
+        font(family, 'Regular', `${id}-Regular`),
+      ])
+    );
+    for (const [id, family] of Object.entries(LANGUAGES)) {
+      expect(find(family)).toBe(`${id}-Regular`);
+      expect(find(`${family} Bold`)).toBe(`${id}-Bold`);
+    }
   });
 
   it('lists the family\u2019s styles for a style it lacks', () => {
