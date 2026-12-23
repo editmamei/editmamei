@@ -1,16 +1,42 @@
 @import 'tailwindcss';
 
-/* Bricolage Grotesque (OFL), self-hosted variable woff2. */
+/* Editmamei Wink, our own typeface (OFL): Wink for headings and the name, Wink Text for everything read. One file per weight. */
 @font-face {
-  font-family: 'Bricolage Grotesque';
+  font-family: 'Editmamei Wink Text';
   font-style: normal;
-  font-weight: 200 800;
+  font-weight: 400;
   font-display: swap;
-  src: url('./assets/fonts/bricolage-grotesque-latin.woff2') format('woff2');
-  unicode-range:
-    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  src: url('./assets/fonts/editmamei-wink-text-regular.woff2') format('woff2');
 }
+@font-face {
+  font-family: 'Editmamei Wink Text';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('./assets/fonts/editmamei-wink-text-medium.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Editmamei Wink Text';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('./assets/fonts/editmamei-wink-text-semibold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Editmamei Wink Text';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./assets/fonts/editmamei-wink-text-bold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Editmamei Wink';
+  font-style: normal;
+  font-weight: 700 799;
+  font-display: swap;
+  src: url('./assets/fonts/editmamei-wink-bold.woff2') format('woff2');
+}
+/* Letters Wink lacks (Polish, Czech, Turkish and more) come from Bricolage Grotesque, the font it grew out of. */
 @font-face {
   font-family: 'Bricolage Grotesque';
   font-style: normal;
@@ -25,7 +51,11 @@
 
 @theme {
   --font-sans:
-    'Bricolage Grotesque', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    'Editmamei Wink Text', 'Bricolage Grotesque', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-headline:
+    'Editmamei Wink', 'Bricolage Grotesque', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* For headings, which Wink already sets close. */
+  --tracking-tight: 0em;
 
   --color-brand: #143731;
   --color-brand-light: #1f4d44;
@@ -56,6 +86,11 @@ body {
   background: var(--color-paper);
   color: var(--color-brand);
   overflow: hidden;
+}
+
+/* Headings, from the size where the closer letters still read well. The small uppercase labels stay in Wink Text. */
+:is(h1, h2, h3):is(.text-lg, .text-xl, .text-2xl, .text-3xl) {
+  font-family: var(--font-headline);
 }
 
 /* Checkboxes, radios and range sliders in the brand colour, not the browser's blue. */
