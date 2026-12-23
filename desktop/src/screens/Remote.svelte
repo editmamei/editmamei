@@ -1,12 +1,11 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { remote } from '../lib/remote-state.svelte';
-  import { entryText, missing, OUTCOMES, phaseText } from '../lib/remote';
+  import { entryText, missing, OUTCOMES, phaseText, SWITCHES, when } from '../lib/remote';
 
   const s = $derived(remote.status);
   const off = $derived(s?.phase === 'off');
   const need = $derived(s ? missing(s) : '');
-  const time = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
   let forgetting = $state(false);
   let keepButton = $state<HTMLButtonElement>();
@@ -24,8 +23,8 @@
 <h1 class="text-2xl font-bold tracking-tight">Remote control</h1>
 <p class="mt-2 max-w-2xl text-sm text-brand-light">
   Edit the photos on this computer from Editmamei Chat, or another AI app on any device. PhotoCraft does the work here. The AI
-  app sees previews of the photos it opens, and the names of the files in the folders you share. The photo files stay on this
-  computer.
+  app sees the names of the files in the folders you share, and previews of the photos it opens unless you switch that off. The
+  photo files stay on this computer.
 </p>
 
 {#if s}
@@ -78,6 +77,26 @@
     {/if}
   </section>
 
+  <section class={card} data-testid="remote-allow">
+    <div class={head}>What AI apps may do here</div>
+    <div class="mt-3 space-y-3">
+      {#each SWITCHES as w (w.key)}
+        <label class="flex items-start gap-3 text-sm">
+          <input
+            type="checkbox"
+            class="mt-1"
+            data-testid="remote-allow-{w.key}"
+            checked={s.allow[w.key]}
+            disabled={!off || !!remote.busy}
+            onchange={(e) => void remote.setAllow({ ...s.allow, [w.key]: e.currentTarget.checked })}
+          />
+          <span>{w.label}<span class="block text-xs text-brand-light">{w.hint}</span></span>
+        </label>
+      {/each}
+    </div>
+    {#if !off}<p class="mt-3 text-xs text-brand-light">Turn off Remote control to change these.</p>{/if}
+  </section>
+
   <section class={card} data-testid="remote-folders">
     <div class={head}>Folders AI apps can open</div>
     {#if s.folders.length}
@@ -125,16 +144,21 @@
   <section class={card} data-testid="remote-activity">
     <div class={head}>What AI apps did here</div>
     {#if s.activity.length}
-      <ul class="mt-3 space-y-1.5 text-sm">
+      <ul class="mt-3 max-h-96 space-y-1.5 overflow-y-auto text-sm">
         {#each s.activity as a, i (`${a.at}-${s.activity.length - i}`)}
           <li class="flex items-baseline gap-3">
-            <span class="w-16 shrink-0 text-xs text-brand-light">{time(a.at)}</span>
+            <span class="w-28 shrink-0 text-xs text-brand-light">{when(a.at)}</span>
             <span class="min-w-0 flex-1 truncate" title="{a.app}: {entryText(a)}">{entryText(a)}</span>
             <span class="shrink-0 text-xs {a.outcome === 'done' ? 'text-brand-light' : 'text-terracotta-ink'}">{OUTCOMES[a.outcome]}</span>
           </li>
         {/each}
       </ul>
-      <p class="mt-3 text-xs text-brand-light">This list is kept only until the app closes. The editing engine keeps its usual log on this computer.</p>
+      <div class="mt-3 flex items-center justify-between gap-4">
+        <p class="text-xs text-brand-light">This list stays on this computer. The editing engine also keeps its usual log here.</p>
+        <button type="button" data-testid="remote-clear" disabled={!!remote.busy} onclick={() => void remote.call('remote_clear_activity')} class="{quiet} shrink-0">
+          Clear the list
+        </button>
+      </div>
     {:else}
       <p class="mt-2 text-sm text-brand-light">Nothing yet.</p>
     {/if}

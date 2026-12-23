@@ -7,6 +7,7 @@
 //! - Calls run one at a time in an engine of their own, held to PhotoCraft (`engine`).
 //! - The computer's private key is made here and kept in the system keychain.
 
+mod activity;
 mod engine;
 mod jws;
 mod link;
@@ -15,7 +16,7 @@ mod policy;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,10 +28,11 @@ use crate::connect::{ConnectState, Endpoints, KeyringStore, open_sign_in};
 use crate::error::AppError;
 use crate::files::{check_folder_at, local_path, windows_system_roots};
 use crate::util::now_secs;
+use activity::{Activity, Entry, Outcome};
 use engine::{CallEnd, Engine, ROOTS_SEPARATOR};
 use jws::{DeviceKey, Grant, Jwk, Used};
 use link::{End, Event};
-use policy::{Decision, Shared};
+use policy::{Allow, Decision, Shared};
 
 /// The Connect this build signs in to. Only a build with the feature has one.
 #[cfg(feature = "remote")]
@@ -41,11 +43,11 @@ const CONNECT: Option<&str> = None;
 const DEVICES_PATH: &str = "/desktop/devices";
 const LEAVE_PATH: &str = "/desktop/devices/leave";
 const CONFIG_FILE: &str = "remote.json";
+const ACTIVITY_FILE: &str = "remote-activity.json";
 const STATUS_EVENT: &str = "remote://status";
 /// Calls that may wait while one runs.
 const MAX_WAITING: usize = 5;
 const MAX_FOLDERS: usize = 20;
-const MAX_ACTIVITY: usize = 50;
 
 // ---------------------------------------------------------------------------------------------
 // What is kept
@@ -61,6 +63,8 @@ struct Choices {
     /// Edits show in PhotoCraft's own window. Then whatever is open in it can be seen and edited too.
     #[serde(default)]
     in_window: bool,
+    #[serde(default)]
+    allow: Allow,
 }
 
 /// This computer's place in the person's account, in the system keychain. No `Debug`: it holds the private key.
@@ -140,16 +144,6 @@ enum Phase {
 }
 
 #[derive(Serialize, Clone)]
-struct Entry {
-    at: u64,
-    app: String,
-    verb: String,
-    about: String,
-    outcome: &'static str,
-    ms: u64,
-}
-
-#[derive(Serialize, Clone)]
 struct Current {
     app: String,
     verb: String,
@@ -162,7 +156,7 @@ struct Now {
     phase: Phase,
     message: Option<String>,
     current: Option<Current>,
-    activity: VecDeque<Entry>,
+    activity: Activity,
     /// Turns it off.
     quit: Option<watch::Sender<bool>>,
     /// Stops the call that is running.
@@ -238,6 +232,7 @@ pub struct Status {
     folders: Vec<PathBuf>,
     output: Option<PathBuf>,
     in_window: bool,
+    allow: Allow,
     current: Option<Current>,
     /// Newest first.
     activity: Vec<Entry>,
@@ -251,7 +246,12 @@ fn status(app: &AppHandle) -> Status {
         Choices::default()
     };
     let linked = matches!(state.identity(), Ok(Some(_)));
-    let now = state.now.lock().unwrap();
+    let mut now = state.now.lock().unwrap();
+    if state.connect.is_some()
+        && let Some(f) = activity_path(app)
+    {
+        now.activity.read(&f);
+    }
     Status {
         available: state.connect.is_some(),
         phase: now.phase,
@@ -261,8 +261,9 @@ fn status(app: &AppHandle) -> Status {
         folders: choices.folders,
         output: choices.output,
         in_window: choices.in_window,
+        allow: choices.allow,
         current: now.current.clone(),
-        activity: now.activity.iter().cloned().collect(),
+        activity: now.activity.list(),
     }
 }
 
@@ -284,6 +285,31 @@ fn choices_path(app: &AppHandle) -> Result<PathBuf, String> {
         .app_config_dir()
         .map(|d| d.join(CONFIG_FILE))
         .map_err(|_| "The app's settings folder is unknown.".into())
+}
+
+/// Beside what the app keeps for this computer alone, so it does not travel with a roaming profile.
+fn activity_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_local_data_dir()
+        .ok()
+        .map(|d| d.join(ACTIVITY_FILE))
+}
+
+/// The edit that was running has ended: it goes on the person's list.
+fn ended(app: &AppHandle, n: &mut Now, outcome: Outcome, ms: Option<u64>) {
+    n.stop = None;
+    let (Some(c), Some(file)) = (n.current.take(), activity_path(app)) else {
+        return;
+    };
+    let entry = Entry {
+        at: c.since,
+        app: c.app,
+        verb: c.verb,
+        about: c.about,
+        outcome,
+        ms: ms.unwrap_or_else(|| now_secs().saturating_sub(c.since) * 1000),
+    };
+    n.activity.add(&file, entry);
 }
 
 fn read_choices(app: &AppHandle) -> Choices {
@@ -341,6 +367,7 @@ fn shared_now(c: &Choices) -> Result<Shared, String> {
     Ok(Shared {
         folders: c.folders.iter().map(same).collect::<Result<_, _>>()?,
         output: same(output)?,
+        allow: c.allow,
     })
 }
 
@@ -498,7 +525,7 @@ impl Session {
     }
 
     /// Runs one call: what to answer, what it was about, and how it went.
-    async fn run(&self, call: &Call) -> (String, &'static str) {
+    async fn run(&self, call: &Call) -> (String, Outcome) {
         let (verb, args) = (call.grant.verb.clone(), call.grant.args.clone());
         let shared = self.shared.clone();
         let decided = tokio::task::spawn_blocking(move || policy::decide(&verb, &args, &shared))
@@ -506,8 +533,8 @@ impl Session {
             .unwrap_or_else(|_| Err("That could not be checked.".into()));
         let result = |r: &Value| json!({ "t": "result", "id": call.id, "result": r }).to_string();
         let (verb, args, about) = match decided {
-            Err(why) => return (result(&refusal(&why)), "refused"),
-            Ok(Decision::Answer(v)) => return (result(&v), "done"),
+            Err(why) => return (result(&refusal(&why)), Outcome::Refused),
+            Ok(Decision::Answer(v)) => return (result(&v), Outcome::Done),
             Ok(Decision::Run { verb, args, about }) => (verb, args, about),
         };
         update(&self.app, |n| {
@@ -517,7 +544,7 @@ impl Session {
         });
         let engine = match self.engine().await {
             Ok(e) => e,
-            Err(why) => return (error_text(&call.id, "engine", &why), "failed"),
+            Err(why) => return (error_text(&call.id, "engine", &why), Outcome::Failed),
         };
         let (mut stop, mut quit) = (call.stop.subscribe(), self.quit.clone());
         let stopped = async move {
@@ -528,23 +555,33 @@ impl Session {
             }
         };
         match engine.call(&verb, args, call.grant.ms, stopped).await {
-            CallEnd::Done(r) => {
+            CallEnd::Done(mut r) => {
+                if !self.shared.allow.preview {
+                    policy::words_only(&mut r);
+                }
                 let failed = r["isError"] == true;
                 let text = result(&r);
                 if text.len() > link::MAX_OUT {
                     let why = "The answer is too large to send. Ask for a smaller preview.";
-                    return (error_text(&call.id, "failed", why), "failed");
+                    return (error_text(&call.id, "failed", why), Outcome::Failed);
                 }
-                (text, if failed { "failed" } else { "done" })
+                (
+                    text,
+                    if failed {
+                        Outcome::Failed
+                    } else {
+                        Outcome::Done
+                    },
+                )
             }
-            CallEnd::Failed(why) => (error_text(&call.id, "failed", &why), "failed"),
+            CallEnd::Failed(why) => (error_text(&call.id, "failed", &why), Outcome::Failed),
             CallEnd::Stopped => (
                 error_text(
                     &call.id,
                     "canceled",
                     "Stopped on the computer. Open the photo again to go on.",
                 ),
-                "stopped",
+                Outcome::Stopped,
             ),
         }
     }
@@ -565,18 +602,12 @@ impl Session {
                 });
                 let (text, outcome) = self.run(&call).await;
                 update(&self.app, |n| {
-                    n.stop = None;
-                    if let Some(c) = n.current.take() {
-                        n.activity.push_front(Entry {
-                            at: since,
-                            app: c.app,
-                            verb: c.verb,
-                            about: c.about,
-                            outcome,
-                            ms: began.elapsed().as_millis() as u64,
-                        });
-                        n.activity.truncate(MAX_ACTIVITY);
-                    }
+                    ended(
+                        &self.app,
+                        n,
+                        outcome,
+                        Some(began.elapsed().as_millis() as u64),
+                    );
                 });
                 self.say(call.on, text);
             } else {
@@ -815,6 +846,18 @@ pub async fn remote_set_window(app: AppHandle, on: bool) -> Result<Status, AppEr
     .await?
 }
 
+/// What an AI app may do here: see previews, edit, save.
+#[tauri::command]
+pub async fn remote_set_allow(app: AppHandle, allow: Allow) -> Result<Status, AppError> {
+    off_thread(move || {
+        change(&app, |c| {
+            c.allow = allow;
+            Ok(())
+        })
+    })
+    .await?
+}
+
 /// Signs in when this computer has not been added yet, starts the engine, then connects.
 #[tauri::command]
 pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
@@ -892,17 +935,7 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
                 e.stop();
             }
             // The edit that was running ends with its engine.
-            if let Some(c) = n.current.take() {
-                n.activity.push_front(Entry {
-                    at: c.since,
-                    app: c.app,
-                    verb: c.verb,
-                    about: c.about,
-                    outcome: "stopped",
-                    ms: now_secs().saturating_sub(c.since) * 1000,
-                });
-            }
-            n.stop = None;
+            ended(&a, n, Outcome::Stopped, None);
             n.quit = None;
             n.phase = Phase::Off;
             n.message = message.map(str::to_string);
@@ -938,6 +971,19 @@ pub async fn remote_cancel(app: AppHandle) -> Result<Status, AppError> {
         s.send_replace(true);
     }
     remote_status(app).await
+}
+
+/// Empties the list of what AI apps did here, on the disk too.
+#[tauri::command]
+pub async fn remote_clear_activity(app: AppHandle) -> Result<Status, AppError> {
+    off_thread(move || {
+        let state = app.state::<RemoteState>();
+        state.connect()?;
+        let file = activity_path(&app).ok_or("The app's folder is unknown.")?;
+        state.now.lock().unwrap().activity.clear(&file)?;
+        Ok(status(&app))
+    })
+    .await?
 }
 
 /// Takes this computer out of the account and deletes its key. The key goes even when Connect cannot be reached: without
@@ -981,6 +1027,7 @@ pub fn on_exit(app: &AppHandle) {
         if let Some(q) = &now.quit {
             q.send_replace(true);
         }
+        ended(app, &mut now, Outcome::Stopped, None);
         now.engine.take()
     };
     if let Some(e) = engine {

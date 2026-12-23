@@ -39,6 +39,8 @@ pub enum CallEnd {
 /// What stands between two folders in the engine's list of them.
 pub const ROOTS_SEPARATOR: &str = if cfg!(windows) { ";" } else { ":" };
 
+const GUARD: &str = "EDITMAMEI_REMOTE_CONTROL";
+
 /// The engine's environment: PhotoCraft only, and where it may read and write.
 pub fn env(shared: &Shared, in_window: bool) -> Vec<(&'static str, OsString)> {
     let mut roots = OsString::new();
@@ -59,6 +61,8 @@ pub fn env(shared: &Shared, in_window: bool) -> Vec<(&'static str, OsString)> {
             "EDITMAMEI_PHOTOCRAFT_WRITE_ROOT",
             shared.output.clone().into_os_string(),
         ),
+        // The engine's own check of every call, beside `policy::decide`.
+        (GUARD, shared.allow.words().into()),
     ]
 }
 
@@ -202,6 +206,15 @@ impl Engine {
         if loaded("photoshop") || loaded("gimp") {
             return Err(
                 "This engine cannot be held to PhotoCraft. Update Editmamei Desktop.".into(),
+            );
+        }
+        // Asked for something no remote call may do, it has to say no by itself. One that does not know how is not used.
+        let refused = self
+            .answer("tools/call", json!({"name":"run_steps","arguments":{}}))
+            .await?;
+        if refused["structuredContent"]["code"] != "remote_refused" {
+            return Err(
+                "This engine does not check remote calls. Update Editmamei Desktop.".into(),
             );
         }
         if !loaded("photocraft") {

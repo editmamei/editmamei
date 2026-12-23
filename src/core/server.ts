@@ -17,6 +17,7 @@ import { TOOL_TIERS, tierOf } from './tool-tiers.js';
 import { groupOf, GROUPS, type ToolGroup } from './tool-groups.js';
 import { CAMERA_RAW_TOOL, RAW_DEVELOP_TOOL, VERB_SCRIPT_TOOL } from './tool-activity.js';
 import { hasImageContent, withholdImages } from './preview-privacy.js';
+import { remoteGuardFromEnv, remoteRefusal } from './remote-guard.js';
 import { EDITION } from '../edition.js';
 import { VERSION } from '../version.js';
 import { Session } from './session.js';
@@ -420,7 +421,9 @@ export class EditmameiServer {
    * replace it without touching the real settings file.
    */
   private previewsAllowed: () => boolean = () =>
-    loadSettings().settings.privacy.send_previews_to_llm;
+    (this.remoteGuard?.previews ?? true) && loadSettings().settings.privacy.send_previews_to_llm;
+  /** Set in an engine that serves calls from another device: what those may never do is refused here. */
+  private readonly remoteGuard = remoteGuardFromEnv();
   // The host/community Go snippet core seam — the CE go-core binary, used by the
   // CE module's tools, by the Pro module's composite client as the fallback for
   // the community snippets its handlers build, and by the server's own pingState
@@ -1298,7 +1301,8 @@ export class EditmameiServer {
    * the per-editor tools stay registered because the verbs run them.
    */
   private advertisedTools(): ReturnType<ToolRegistry['list']> {
-    const all = this.toolRegistry.list();
+    const guard = this.remoteGuard;
+    const all = this.toolRegistry.list().filter((t) => !guard || guard.offers(t.name));
     if (this.surfaceMode !== 'verbs' || !this.verbsModule) return all;
     const verbs = this.verbsModule.registered;
     // A per-editor tool is hidden only when the verb that replaces it is registered here; one no
@@ -1325,6 +1329,9 @@ export class EditmameiServer {
   }
 
   private async handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    // First, so nothing below runs for a call that may never come from another device.
+    const barred = this.remoteGuard?.problem(name, args);
+    if (barred !== undefined) return remoteRefusal(barred);
     // On the verbs surface a client's own call to an old per-editor name is refused with the verb
     // to call. Steps inside run_steps, and the verbs' own calls, never come through here. Only
     // when that verb is registered in this session: otherwise the old name still runs, so no

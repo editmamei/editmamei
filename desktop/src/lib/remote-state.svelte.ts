@@ -1,6 +1,14 @@
 import { errorCode, errorText } from './errors';
 import { listenHere } from './window-events';
-import { remoteCall, remoteRemoveFolder, remoteSetWindow, type RemoteCommand, type RemoteStatus } from './remote';
+import {
+  remoteCall,
+  remoteRemoveFolder,
+  remoteSetAllow,
+  remoteSetWindow,
+  type RemoteAllow,
+  type RemoteCommand,
+  type RemoteStatus
+} from './remote';
 
 /** Remote control, shared by its page and the sidebar. Rust sends the whole status at every change. */
 class Remote {
@@ -38,6 +46,7 @@ class Remote {
 
   call = (command: RemoteCommand) => this.run(command, () => remoteCall(command));
   removeFolder = (path: string) => this.run('remote_remove_folder', () => remoteRemoveFolder(path));
+  setAllow = (allow: RemoteAllow) => this.run('remote_set_allow', () => remoteSetAllow(allow));
   setWindow = (on: boolean) => this.run('remote_set_window', () => remoteSetWindow(on));
 }
 

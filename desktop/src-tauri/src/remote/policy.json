@@ -44,6 +44,7 @@
    ]
   },
   "preview": {
+   "needs": "preview",
    "fields": [
     "max_px",
     "region",
@@ -53,6 +54,7 @@
    ]
   },
   "select": {
+   "needs": "edit",
    "fields": [
     "mode",
     "region",
@@ -80,6 +82,7 @@
    ]
   },
   "add_adjustment": {
+   "needs": "edit",
    "fields": [
     "type",
     "layer",
@@ -135,6 +138,7 @@
    ]
   },
   "layer": {
+   "needs": "edit",
    "fields": [
     "op",
     "layer",
@@ -173,6 +177,7 @@
    ]
   },
   "layer_mask": {
+   "needs": "edit",
    "fields": [
     "op",
     "layer",
@@ -200,6 +205,7 @@
    ]
   },
   "export_photo": {
+   "needs": "save",
    "fields": [
     "file_path",
     "quality",
@@ -218,6 +224,7 @@
    ]
   },
   "history": {
+   "needs": "edit",
    "fields": [
     "op",
     "steps",
@@ -233,6 +240,7 @@
    ]
   },
   "retouch": {
+   "needs": "edit",
    "fields": [
     "op",
     "layer",
@@ -286,6 +294,7 @@
    ]
   },
   "text": {
+   "needs": "edit",
    "fields": [
     "op",
     "layer",
@@ -308,6 +317,7 @@
    ]
   },
   "shape": {
+   "needs": "edit",
    "fields": [
     "op",
     "region",
@@ -326,6 +336,10 @@
    ]
   },
   "layer_style": {
+   "needs": "edit",
+   "look_ops": [
+    "list"
+   ],
    "fields": [
     "op",
     "layer",
@@ -348,6 +362,7 @@
    ]
   },
   "smart_object": {
+   "needs": "edit",
    "fields": [
     "op",
     "layer",
@@ -359,6 +374,7 @@
    ]
   },
   "transform_layer": {
+   "needs": "edit",
    "fields": [
     "op",
     "layer",
@@ -391,6 +407,7 @@
    ]
   },
   "place_image": {
+   "needs": "edit",
    "fields": [
     "file_path",
     "at",
@@ -406,6 +423,7 @@
    ]
   },
   "modify_selection": {
+   "needs": "edit",
    "fields": [
     "op",
     "px",
@@ -439,6 +457,10 @@
    ]
   },
   "saved_selection": {
+   "needs": "edit",
+   "look_ops": [
+    "list"
+   ],
    "fields": [
     "op",
     "name",
@@ -455,6 +477,7 @@
    ]
   },
   "selection_preview": {
+   "needs": "preview",
    "fields": [
     "view",
     "name",
@@ -463,6 +486,7 @@
    ]
   },
   "new_canvas": {
+   "needs": "edit",
    "fields": [
     "width",
     "height",
@@ -474,6 +498,7 @@
    ]
   },
   "crop": {
+   "needs": "edit",
    "fields": [
     "region",
     "aspect",
@@ -483,6 +508,7 @@
    ]
   },
   "resize": {
+   "needs": "edit",
    "fields": [
     "long_edge_px",
     "width",
@@ -492,6 +518,7 @@
    ]
   },
   "canvas_size": {
+   "needs": "edit",
    "fields": [
     "width",
     "height",
@@ -502,6 +529,7 @@
    ]
   },
   "transform_image": {
+   "needs": "edit",
    "fields": [
     "op",
     "angle_degrees",
@@ -515,6 +543,7 @@
    ]
   },
   "convert_mode": {
+   "needs": "edit",
    "fields": [
     "color_mode",
     "bit_depth",
@@ -533,6 +562,7 @@
    ]
   },
   "compare": {
+   "needs": "preview",
    "fields": [
     "op",
     "region",
@@ -552,6 +582,7 @@
    ]
   },
   "add_effect": {
+   "needs": "edit",
    "fields": [
     "type",
     "layer",
@@ -642,6 +673,10 @@
    ]
   },
   "manage_filters": {
+   "needs": "edit",
+   "look_ops": [
+    "list"
+   ],
    "fields": [
     "op",
     "layer",
@@ -660,6 +695,7 @@
    ]
   },
   "bake": {
+   "needs": "edit",
    "fields": [
     "op",
     "layer",
@@ -672,6 +708,7 @@
    ]
   },
   "fill": {
+   "needs": "edit",
    "fields": [
     "op",
     "layer",
@@ -703,6 +740,7 @@
    ]
   },
   "match_layer": {
+   "needs": "edit",
    "fields": [
     "layer",
     "reference",
@@ -715,6 +753,7 @@
    ]
   },
   "paint": {
+   "needs": "edit",
    "fields": [
     "tool",
     "layer",

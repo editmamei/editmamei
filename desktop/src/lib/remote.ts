@@ -14,6 +14,13 @@ export interface RemoteEntry {
   ms: number;
 }
 
+/** What an AI app may do here. Finding and opening photos in the shared folders is always part of it. */
+export interface RemoteAllow {
+  preview: boolean;
+  edit: boolean;
+  save: boolean;
+}
+
 export interface RemoteStatus {
   /** False in every version without the feature: the page is not shown. */
   available: boolean;
@@ -24,6 +31,7 @@ export interface RemoteStatus {
   folders: string[];
   output: string | null;
   in_window: boolean;
+  allow: RemoteAllow;
   current: { app: string; verb: string; about: string; since: number } | null;
   activity: RemoteEntry[];
 }
@@ -35,11 +43,27 @@ export type RemoteCommand =
   | 'remote_turn_on'
   | 'remote_turn_off'
   | 'remote_cancel'
+  | 'remote_clear_activity'
   | 'remote_forget';
 
 export const remoteCall = (command: RemoteCommand) => invoke<RemoteStatus>(command);
 export const remoteRemoveFolder = (path: string) => invoke<RemoteStatus>('remote_remove_folder', { path });
 export const remoteSetWindow = (on: boolean) => invoke<RemoteStatus>('remote_set_window', { on });
+
+export const remoteSetAllow = (allow: RemoteAllow) => invoke<RemoteStatus>('remote_set_allow', { allow });
+
+export const SWITCHES: { key: keyof RemoteAllow; label: string; hint: string }[] = [
+  { key: 'preview', label: 'See previews', hint: 'Small copies of the photos it opens are sent to the AI app. Off: it works from text and numbers alone.' },
+  { key: 'edit', label: 'Edit', hint: 'Change photos that are open for it. Off: it can only look.' },
+  { key: 'save', label: 'Save', hint: 'Make new files in the folder you choose below.' }
+];
+
+/** When something was done: the time alone today, with the day before that. */
+export function when(at: number, now = new Date()): string {
+  const d = new Date(at * 1000);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+}
 
 /** "open_photo" as a person reads it, with what it was about: "Open photo: beach.jpg". */
 export function entryText(e: Pick<RemoteEntry, 'verb' | 'about'>): string {

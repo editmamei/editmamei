@@ -2,7 +2,7 @@
 //! editmamei-remote, scripts/desktop-tools.mjs) names every verb, op and field there is; anything else is refused. A
 //! field that names a file is held to the folders the person shared, by its real place on the disk and not its text.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,6 +13,12 @@ use crate::files::local_path;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Rule {
+    /// The person's switch it is under. None: it only looks.
+    #[serde(default)]
+    needs: Option<Need>,
+    /// Ops of it that only look, whatever the switch says.
+    #[serde(default)]
+    look_ops: Vec<String>,
     fields: Vec<String>,
     #[serde(default)]
     ops: Vec<String>,
@@ -25,6 +31,57 @@ struct Rule {
     /// Fields that name a new file.
     #[serde(default)]
     write: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+enum Need {
+    Preview,
+    Edit,
+    Save,
+}
+
+/// What the person lets an AI app do here. Finding and opening photos in the shared folders is always part of it.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Allow {
+    pub preview: bool,
+    pub edit: bool,
+    pub save: bool,
+}
+
+impl Default for Allow {
+    fn default() -> Self {
+        Self {
+            preview: true,
+            edit: true,
+            save: true,
+        }
+    }
+}
+
+impl Allow {
+    fn has(self, n: Need) -> bool {
+        match n {
+            Need::Preview => self.preview,
+            Need::Edit => self.edit,
+            Need::Save => self.save,
+        }
+    }
+
+    /// As the engine takes it (its `core/remote-guard.ts`).
+    pub fn words(self) -> String {
+        let mut words = vec!["look"];
+        for (on, word) in [
+            (self.preview, "preview"),
+            (self.edit, "edit"),
+            (self.save, "save"),
+        ] {
+            if on {
+                words.push(word);
+            }
+        }
+        words.join(",")
+    }
 }
 
 #[derive(Deserialize)]
@@ -49,6 +106,7 @@ const MAX_ARGS: usize = 200 * 1024;
 pub struct Shared {
     pub folders: Vec<PathBuf>,
     pub output: PathBuf,
+    pub allow: Allow,
 }
 
 #[derive(Debug, PartialEq)]
@@ -191,6 +249,21 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
     {
         return Err(format!("{verb} has no such op here."));
     }
+    if let Some(need) = rule.needs
+        && !shared.allow.has(need)
+        && !op
+            .and_then(Value::as_str)
+            .is_some_and(|o| rule.look_ops.iter().any(|l| l == o))
+    {
+        let what = match need {
+            Need::Preview => "Seeing previews",
+            Need::Edit => "Editing",
+            Need::Save => "Saving photos",
+        };
+        return Err(format!(
+            "{what} is switched off on this computer. The person can switch it on under Remote control in Editmamei Desktop."
+        ));
+    }
     if let Some(d) = args.get("document")
         && !d.as_str().is_some_and(|d| {
             d.strip_prefix("pc:").is_some_and(|n| {
@@ -252,6 +325,39 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
     })
 }
 
+/// Takes out of a result everything but words when the person has switched previews off, whichever verb it came from.
+pub fn words_only(result: &mut Value) {
+    if let Some(o) = result.as_object_mut() {
+        o.retain(|k, _| ["content", "structuredContent", "isError"].contains(&k.as_str()));
+    }
+    if let Some(c) = result.get_mut("content").and_then(Value::as_array_mut) {
+        c.retain(|b| b["type"] == "text");
+    }
+    if let Some(s) = result.get_mut("structuredContent") {
+        no_pictures(s);
+    }
+}
+
+/// A picture is a block with its bytes and what they are, however deep it sits.
+fn no_pictures(v: &mut Value) {
+    let picture = |v: &Value| {
+        (v["data"].is_string() || v["blob"].is_string()) && v["mimeType"].is_string()
+            || v["type"] == "resource" && v["resource"]["blob"].is_string()
+    };
+    match v {
+        Value::Array(a) => {
+            a.retain(|x| !picture(x));
+            a.iter_mut().for_each(no_pictures);
+        }
+        Value::Object(o) => {
+            o.retain(|_, x| !picture(x));
+            o.values_mut().for_each(no_pictures);
+        }
+        Value::String(s) if s.starts_with("data:image/") => s.clear(),
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,6 +393,7 @@ mod tests {
         let shared = Shared {
             folders: vec![real("Photos")],
             output: real("Out"),
+            allow: Allow::default(),
         };
         Place {
             root: local_path(&root.to_string_lossy()).unwrap(),
@@ -363,6 +470,60 @@ mod tests {
                 assert!(!v.fields.iter().any(|x| x == f), "{f}");
             }
         }
+    }
+
+    #[test]
+    fn a_switch_that_is_off_refuses_what_is_under_it() {
+        let mut p = place("switches");
+        let photo = at(&p, "Photos/a.jpg");
+        let calls = [
+            ("preview", json!({})),
+            ("compare", json!({"op": "before_after"})),
+            ("add_adjustment", json!({"type": "curves"})),
+            ("layer_style", json!({"op": "add"})),
+            ("place_image", json!({"file_path": photo})),
+            ("export_photo", json!({"file_path": "x.jpg"})),
+        ];
+        let mut refused = |allow: Allow| {
+            p.shared.allow = allow;
+            assert!(run(&p, "open_photo", json!({"file_path": photo})).is_ok());
+            assert!(run(&p, "layer_style", json!({"op": "list"})).is_ok());
+            calls
+                .iter()
+                .filter(|(v, a)| run(&p, v, a.clone()).is_err())
+                .map(|(v, _)| *v)
+                .collect::<Vec<_>>()
+        };
+        let all = Allow::default();
+        assert!(refused(all).is_empty());
+        assert_eq!(
+            refused(Allow {
+                preview: false,
+                ..all
+            }),
+            ["preview", "compare"]
+        );
+        assert_eq!(
+            refused(Allow { edit: false, ..all }),
+            ["add_adjustment", "layer_style", "place_image"]
+        );
+        assert_eq!(refused(Allow { save: false, ..all }), ["export_photo"]);
+        assert_eq!(all.words(), "look,preview,edit,save");
+        assert_eq!(Allow { edit: false, ..all }.words(), "look,preview,save");
+    }
+
+    #[test]
+    fn no_picture_leaves_while_previews_are_off() {
+        let picture = json!({"type": "image", "data": "AAAA", "mimeType": "image/png"});
+        let mut r = json!({
+            "content": [{"type": "text", "text": "Done."}, picture, {"type": "resource", "resource": {"blob": "AAAA"}}],
+            "structuredContent": {"width": 10, "last": {"content": [picture], "thumb": picture}, "src": "data:image/png;base64,AAAA"},
+            "_meta": {"picture": "AAAA"},
+        });
+        words_only(&mut r);
+        assert_eq!(r["content"], json!([{"type": "text", "text": "Done."}]));
+        assert_eq!(r["structuredContent"]["width"], 10);
+        assert!(!r.to_string().contains("AAAA"));
     }
 
     #[test]
