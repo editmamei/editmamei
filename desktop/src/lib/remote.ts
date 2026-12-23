@@ -89,6 +89,13 @@ export const OUTCOMES: Record<RemoteEntry['outcome'], string> = {
   stopped: 'Stopped'
 };
 
+/** When the computer may go to sleep. Only Windows is kept awake during an edit (session.rs). */
+export function sleepText(userAgent: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): string {
+  return /windows/i.test(userAgent)
+    ? 'The computer stays awake while an edit runs, but it can go to sleep between edits.'
+    : 'Nothing can be edited while the computer sleeps, so keep it awake for as long as you need it.';
+}
+
 /** What is still to choose before it can be turned on; empty when nothing is. */
 export function missing(s: Pick<RemoteStatus, 'folders' | 'output'>): string {
   if (!s.folders.length) return 'Share a folder of photos first.';

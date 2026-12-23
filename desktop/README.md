@@ -245,6 +245,29 @@ panel" message and starts the model's next turn. The chat declares MCP Apps supp
 Model text is rendered through a small markdown tree (`markdown.ts`) with Svelte text bindings; there is no `{@html}` anywhere, and
 `tests/chat-render.test.ts` renders hostile replies to prove they stay inert.
 
+## Remote control
+
+An AI app edits photos on this computer while the person is somewhere else. It is a build feature (`--features remote`) that needs
+the address of a Connect service at build time (`EDITMAMEI_REMOTE_CONNECT`). A build without the feature has no address to connect
+to: the status says `available: false`, the page is not shown and it cannot be turned on. The code is in `src-tauri/src/remote/`.
+
+- **The line** (`link.rs`): one outgoing WebSocket over TLS 1.3. Nothing listens on a port. It is off each time the app opens, and
+  the person turns it on.
+- **Who may ask** (`jws.rs`, `policy.rs`): each call carries a short-lived grant signed for this computer, this verb and these
+  arguments, and is used once. The computer proves itself with a key that stays in the OS keychain.
+- **What may be asked** (`policy.rs`, `policy.json`): a fixed list of verbs and fields, checked here whatever the service allowed.
+  Photos open only from the folders the person shared; finished photos are new files in one chosen folder. The person's switches
+  (previews, edits, saving) are checked in the same place.
+- **What does the work** (`engine.rs`): an engine of its own, held to PhotoCraft without a window, separate from the chat's engine
+  and from any editor the person has open. It is stopped when remote control is turned off.
+- **Open photos** (`documents.rs`, `session.rs`): each photo has an id that is never used again, so one app closing a photo does not
+  move the edits of another. When remote control ends, photos with work that is in no file are kept as new layered files in the
+  chosen folder, and the page says which.
+- **What was done** (`activity.rs`): a list on this computer only, which the person can clear.
+
+A step that is stopped has 20 seconds to end before the engine is stopped with it. Turning off allows 15 seconds when there is
+unsaved work and 5 when there is none.
+
 ## Notes
 
 - Size: onnxruntime-web ships four wasm variants; Node loads only `ort-wasm-simd-threaded.{mjs,wasm}`. Staging now deletes the

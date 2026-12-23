@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { remote } from '../lib/remote-state.svelte';
-  import { entryText, missing, OUTCOMES, phaseText, SWITCHES, when } from '../lib/remote';
+  import { entryText, missing, OUTCOMES, phaseText, sleepText, SWITCHES, when } from '../lib/remote';
 
   const s = $derived(remote.status);
   const off = $derived(s?.phase === 'off');
@@ -65,8 +65,7 @@
         {s.linked ? '' : 'The first time, your browser opens so you can sign in to Editmamei Connect. '}It stays on until you turn it
         off or close this app, and it is off each time the app opens.
       {:else if s.phase === 'on'}
-        Your AI apps can edit photos here now. Keep this app open. The computer stays awake while an edit runs, but it can go to
-        sleep between edits.
+        Your AI apps can edit photos here now. Keep this app open. {sleepText()}
       {:else if s.phase === 'stopping'}
         Nothing more can come in. Photos that are still open are being kept with their layers.
       {/if}

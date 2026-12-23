@@ -13,14 +13,13 @@ mod engine;
 mod jws;
 mod link;
 mod policy;
+mod session;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, Url};
 use tokio::sync::{mpsc, watch};
@@ -30,11 +29,11 @@ use crate::error::AppError;
 use crate::files::{check_folder_at, local_path, windows_system_roots};
 use crate::util::now_secs;
 use activity::{Activity, Entry, Outcome};
-use documents::Open;
-use engine::{CallEnd, Engine, ROOTS_SEPARATOR};
+use engine::{Engine, ROOTS_SEPARATOR};
 use jws::{DeviceKey, Grant, Jwk, Used};
 use link::{End, Event};
-use policy::{Allow, Decision, Shared};
+use policy::{Allow, Shared};
+use session::{Call, ENDING, Editor, Host, KEEPING, Session};
 
 /// The Connect this build signs in to. Only a build with the feature has one.
 #[cfg(feature = "remote")]
@@ -50,12 +49,8 @@ const STATUS_EVENT: &str = "remote://status";
 /// Calls that may wait while one runs.
 const MAX_WAITING: usize = 5;
 const MAX_FOLDERS: usize = 20;
-/// How long asking the engine what is open may take.
-const ASK: Duration = Duration::from_secs(10);
-/// How long the calls have to end once remote control does.
-const ENDING: Duration = Duration::from_secs(22);
-/// How long keeping the open photos may take, for all of them.
-const KEEPING: Duration = Duration::from_secs(60);
+/// How long the app may take to close while photos are being kept.
+const EXIT: Duration = Duration::from_secs(20);
 /// How often in a row the relay may say it does not know this computer before that is believed: a clock is often wrong
 /// for a moment after a sleep.
 const UNKNOWN_TRIES: u32 = 6;
@@ -124,14 +119,28 @@ fn relay_name(relay: &Url) -> String {
     }
 }
 
+fn name_from(system: &str) -> String {
+    let name = system.trim().trim_end_matches(".local");
+    match name {
+        "" | "localhost" => "My computer".into(),
+        n => n.chars().take(60).collect(),
+    }
+}
+
 fn computer_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .ok()
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "My computer".into())
-        .chars()
-        .take(60)
-        .collect()
+    static NAME: OnceLock<String> = OnceLock::new();
+    let find = || {
+        let name = if cfg!(windows) {
+            std::env::var("COMPUTERNAME").ok()
+        } else {
+            std::process::Command::new("hostname")
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        };
+        name_from(name.as_deref().unwrap_or(""))
+    };
+    NAME.get_or_init(find).clone()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -174,6 +183,8 @@ struct Now {
     /// Stops the call that is running.
     stop: Option<Arc<watch::Sender<bool>>>,
     engine: Option<Arc<Engine>>,
+    /// This computer has been added to an account. Read from the keychain once, then kept up to date.
+    linked: Option<bool>,
 }
 
 pub struct RemoteState {
@@ -221,11 +232,13 @@ impl RemoteState {
     }
 
     fn forget_identity(&self) -> Result<(), String> {
-        crate::keystore::store()
+        let gone = crate::keystore::store()
             .delete(&account(&self.connect()?.origin()))
             .map_err(|_| {
                 "This computer's key could not be removed from the system keychain.".into()
-            })
+            });
+        self.now.lock().unwrap().linked = None;
+        gone
     }
 
     fn is_off(&self) -> bool {
@@ -257,8 +270,10 @@ fn status(app: &AppHandle) -> Status {
     } else {
         Choices::default()
     };
-    let linked = matches!(state.identity(), Ok(Some(_)));
+    let known = state.now.lock().unwrap().linked;
+    let linked = known.unwrap_or_else(|| matches!(state.identity(), Ok(Some(_))));
     let mut now = state.now.lock().unwrap();
+    now.linked.get_or_insert(linked);
     if state.connect.is_some()
         && let Some(f) = activity_path(app)
     {
@@ -387,8 +402,10 @@ fn shared_now(c: &Choices) -> Result<Shared, String> {
 // Adding this computer to the account
 // ---------------------------------------------------------------------------------------------
 
-async fn add_computer(connect: &ConnectState) -> Result<Identity, String> {
-    let token = connect.one_time_token(DEVICES_PATH, open_sign_in).await?;
+/// `token`: the person's sign-in for it, good once. Not to be dropped half way: Connect may have the computer by then.
+async fn add_computer(app: &AppHandle, token: String) -> Result<Identity, String> {
+    let state = app.state::<RemoteState>();
+    let connect = state.connect()?;
     let key = DeviceKey::generate()?;
     let origin = connect.origin();
     let ath = {
@@ -415,6 +432,7 @@ async fn add_computer(connect: &ConnectState) -> Result<Identity, String> {
     crate::keystore::store()
         .write(&account(&origin), &text)
         .map_err(|_| "This computer's key could not be saved to the system keychain.")?;
+    state.now.lock().unwrap().linked = Some(true);
     Ok(id)
 }
 
@@ -422,392 +440,78 @@ async fn add_computer(connect: &ConnectState) -> Result<Identity, String> {
 // While it is on
 // ---------------------------------------------------------------------------------------------
 
-struct Call {
-    id: String,
-    grant: Grant,
-    /// The connection it came on. Its answer goes on no other.
-    on: u64,
-    stop: Arc<watch::Sender<bool>>,
-}
-
-struct Session {
+/// The app, as the calls see it.
+struct App {
     app: AppHandle,
     id: Identity,
     shared: Shared,
-    /// The photos that are open, as AI apps know them.
-    photos: Mutex<Open>,
-    /// Those of them that are in a layered file as they are now.
-    in_file: Mutex<HashSet<u32>>,
-    /// Which connection is open; 0 is none.
-    open: AtomicU64,
-    out: mpsc::Sender<String>,
-    calls: Mutex<HashMap<String, Arc<watch::Sender<bool>>>>,
-    /// Turned off. The calls watch it themselves, so that none runs on while the line is still closing.
-    quit: watch::Receiver<bool>,
 }
 
-fn error_text(id: &str, code: &str, message: &str) -> String {
-    json!({ "t": "error", "id": id, "code": code, "message": message.chars().take(900).collect::<String>() })
-        .to_string()
-}
+impl Host for App {
+    type Editor = Engine;
 
-fn refusal(text: &str) -> Value {
-    json!({ "isError": true, "content": [{ "type": "text", "text": text }] })
-}
-
-impl Session {
-    /// A call has arrived: checked at once, while its grant is fresh, then queued.
-    fn take(&self, id: String, grant: &str, queue: &mpsc::Sender<Call>) {
-        let on = self.open.load(Ordering::SeqCst);
-        let checked = jws::check_grant(
+    fn check(&self, grant: &str, id: &str) -> Option<Grant> {
+        jws::check_grant(
             grant,
             &self.id.grant_keys,
             &self.id.issuer,
             &self.id.device_id,
-            &id,
+            id,
             &mut self.app.state::<RemoteState>().used.lock().unwrap(),
             now_secs(),
-        );
-        let Some(grant) = checked else {
-            self.say(
-                on,
-                error_text(
-                    &id,
-                    "bad_grant",
-                    "This computer did not accept the request. Check that its clock is right.",
-                ),
-            );
-            return;
-        };
-        let stop = Arc::new(watch::channel(false).0);
-        self.calls.lock().unwrap().insert(id.clone(), stop.clone());
-        let call = Call {
-            id: id.clone(),
-            grant,
-            on,
-            stop,
-        };
-        if queue.try_send(call).is_err() {
-            self.calls.lock().unwrap().remove(&id);
-            self.say(
-                on,
-                error_text(
-                    &id,
-                    "busy",
-                    "The computer is busy with other edits. Wait for one to finish.",
-                ),
-            );
-        }
+        )
     }
 
-    fn cancel(&self, id: &str) {
-        if let Some(stop) = self.calls.lock().unwrap().get(id) {
-            stop.send_replace(true);
-        }
+    async fn start_editor(&self) -> Result<Arc<Engine>, String> {
+        start_engine(&self.app, &self.shared).await
     }
 
-    /// The connection is gone, and with it everyone who asked: what has not started does not start. The edit that is
-    /// running finishes.
-    fn drop_waiting(&self, running: Option<&str>) {
-        for (id, stop) in self.calls.lock().unwrap().iter() {
-            if Some(id.as_str()) != running {
-                stop.send_replace(true);
-            }
-        }
+    fn holds(&self, editor: &Arc<Engine>) {
+        self.app.state::<RemoteState>().now.lock().unwrap().engine = Some(editor.clone());
     }
 
-    fn say(&self, on: u64, text: String) {
-        if on != 0 && self.open.load(Ordering::SeqCst) == on {
-            // Full only if the line is stuck, and then it is about to end.
-            let _ = self.out.try_send(text);
-        }
+    fn began(&self, grant: &Grant, stop: &Arc<watch::Sender<bool>>) {
+        update(&self.app, |n| {
+            n.current = Some(Current {
+                app: grant.app.clone(),
+                verb: grant.verb.clone(),
+                about: String::new(),
+                since: now_secs(),
+            });
+            n.stop = Some(stop.clone());
+        });
     }
 
-    async fn engine(&self) -> Result<Arc<Engine>, String> {
-        const OFF: &str = "Remote control was turned off.";
-        if *self.quit.borrow() {
-            return Err(OFF.into());
-        }
-        let state = self.app.state::<RemoteState>();
-        let have = state.now.lock().unwrap().engine.clone();
-        if let Some(e) = have.filter(|e| e.alive()) {
-            return Ok(e);
-        }
-        self.photos.lock().unwrap().clear();
-        let e = start_engine(&self.app, &self.shared).await?;
-        if *self.quit.borrow() {
-            e.stop();
-            return Err(OFF.into());
-        }
-        state.now.lock().unwrap().engine = Some(e.clone());
-        Ok(e)
-    }
-
-    /// Runs one call: what to answer, what it was about, and how it went.
-    async fn run(&self, call: &Call) -> (String, Outcome) {
-        let (verb, args) = (call.grant.verb.clone(), call.grant.args.clone());
-        let shared = self.shared.clone();
-        let decided = tokio::task::spawn_blocking(move || policy::decide(&verb, &args, &shared))
-            .await
-            .unwrap_or_else(|_| Err("That could not be checked.".into()));
-        let result = |r: &Value| json!({ "t": "result", "id": call.id, "result": r }).to_string();
-        let (verb, args, about) = match decided {
-            Err(why) => return (result(&refusal(&why)), Outcome::Refused),
-            Ok(Decision::Answer(v)) => return (result(&v), Outcome::Done),
-            Ok(Decision::Run { verb, args, about }) => (verb, args, about),
-        };
+    fn about(&self, about: String) {
         update(&self.app, |n| {
             if let Some(c) = &mut n.current {
                 c.about = about;
             }
         });
-        let mut quit = self.quit.clone();
-        let engine = tokio::select! {
-            e = self.engine() => e,
-            _ = link::asked(&mut quit) => Err("Remote control was turned off.".into()),
+    }
+
+    fn ended(&self, outcome: Outcome, ms: u64) {
+        update(&self.app, |n| ended(&self.app, n, outcome, Some(ms)));
+    }
+
+    fn saved(&self, file: &str, ms: u64) {
+        let entry = Entry {
+            at: now_secs(),
+            app: "Editmamei Desktop".into(),
+            verb: "export_photo".into(),
+            about: file.into(),
+            outcome: Outcome::Done,
+            ms,
         };
-        let engine = match engine {
-            Ok(e) => e,
-            Err(why) => return (error_text(&call.id, "engine", &why), Outcome::Failed),
-        };
-        let mut args = args;
-        let mut place = None;
-        if policy::names_a_photo(&verb) {
-            match self.photos.lock().unwrap().aim(&mut args) {
-                Ok(p) => place = p,
-                Err(why) => return (result(&refusal(&why)), Outcome::Failed),
+        update(&self.app, |n| {
+            if let Some(file) = activity_path(&self.app) {
+                n.activity.add(&file, entry);
             }
-        }
-        let layered = args
-            .get("file_path")
-            .and_then(Value::as_str)
-            .is_some_and(|f| f.to_ascii_lowercase().ends_with(".psd"));
-        let (mut stop, mut quit) = (call.stop.subscribe(), self.quit.clone());
-        // Held by the call itself, so it cannot end without being told.
-        let stopped = async move {
-            let _ = stop.wait_for(|s| *s).await;
-        };
-        let off = async move { link::asked(&mut quit).await };
-        let end = engine.call(&verb, args, call.grant.ms, stopped, off).await;
-        let saved = layered
-            && verb == "export_photo"
-            && matches!(&end, CallEnd::Done(r) if r["isError"] != true);
-        let names = self.settle(&engine, &verb, place, saved).await;
-        match end {
-            CallEnd::Done(mut r) => {
-                documents::rename(&mut r, &names);
-                if !self.shared.allow.preview {
-                    policy::words_only(&mut r);
-                }
-                let failed = r["isError"] == true;
-                let text = result(&r);
-                if text.len() > link::MAX_OUT {
-                    let why = "The answer is too large to send. Ask for a smaller preview.";
-                    return (error_text(&call.id, "failed", why), Outcome::Failed);
-                }
-                (
-                    text,
-                    if failed {
-                        Outcome::Failed
-                    } else {
-                        Outcome::Done
-                    },
-                )
-            }
-            CallEnd::Failed(why) => (error_text(&call.id, "failed", &why), Outcome::Failed),
-            CallEnd::Stopped { kept } => {
-                let why = if kept {
-                    "The step that was running may have been done; the photo is still open."
-                } else {
-                    "The photos that were open for it are closed, without saving."
-                };
-                (error_text(&call.id, "canceled", why), Outcome::Stopped)
-            }
-        }
+        });
     }
 
-    /// Finds out what is open after a call, and gives the numbers to read its result with.
-    async fn settle(
-        &self,
-        engine: &Engine,
-        verb: &str,
-        place: Option<usize>,
-        saved: bool,
-    ) -> Vec<u32> {
-        let before = self.photos.lock().unwrap().names();
-        let this = place.and_then(|p| before.get(p));
-        if saved {
-            self.in_file.lock().unwrap().extend(this);
-        }
-        if !policy::edits(verb) && !["open_photo", "close_photo"].contains(&verb) {
-            return before;
-        }
-        if let Some(id) = this {
-            self.in_file.lock().unwrap().remove(id);
-        }
-        if !engine.alive() {
-            return before;
-        }
-        let Some(open) = engine.documents(ASK).await else {
-            // Not knowing what is open, nothing more is done with it.
-            engine.stop();
-            return before;
-        };
-        let closed = place.filter(|_| verb == "close_photo" && open.len() < before.len());
-        let mut photos = self.photos.lock().unwrap();
-        photos.settle(open.len(), closed);
-        if closed.is_some() {
-            before
-        } else {
-            photos.names()
-        }
-    }
-
-    /// Remote control is ending: every photo with work on it that is in no file yet is kept with its layers, in the folder
-    /// for finished photos. What to tell the person.
-    async fn keep_open_photos(&self, engine: &Engine) -> Option<String> {
-        let until = Instant::now() + KEEPING;
-        let left = || until.saturating_duration_since(Instant::now());
-        let ids = self.photos.lock().unwrap().names();
-        let (mut kept, mut lost) = (Vec::new(), 0);
-        for (place, (document, name)) in engine.documents(ASK).await?.into_iter().enumerate() {
-            let in_file = ids
-                .get(place)
-                .is_some_and(|id| self.in_file.lock().unwrap().contains(id));
-            let seen = engine
-                .own("inspect", json!({ "document": document }), left().min(ASK))
-                .await;
-            // Only opened, and nothing done since.
-            let as_it_was = seen
-                .as_ref()
-                .and_then(|s| s["structuredContent"]["history"].as_array())
-                .is_some_and(|h| h.len() <= 1);
-            if in_file || as_it_was {
-                continue;
-            }
-            let began = Instant::now();
-            let file = policy::unfinished_file(&name, &self.shared.output)
-                .filter(|_| self.shared.allow.save);
-            let done = match &file {
-                Some(f) => engine
-                    .own(
-                        "export_photo",
-                        json!({ "file_path": f, "document": document }),
-                        left(),
-                    )
-                    .await
-                    .is_some(),
-                None => false,
-            };
-            match file.as_ref().and_then(|f| f.file_name()).filter(|_| done) {
-                Some(f) => {
-                    let about = f.to_string_lossy().into_owned();
-                    let entry = Entry {
-                        at: now_secs(),
-                        app: "Editmamei Desktop".into(),
-                        verb: "export_photo".into(),
-                        about: about.clone(),
-                        outcome: Outcome::Done,
-                        ms: began.elapsed().as_millis() as u64,
-                    };
-                    update(&self.app, |n| {
-                        if let Some(file) = activity_path(&self.app) {
-                            n.activity.add(&file, entry);
-                        }
-                    });
-                    kept.push(about);
-                }
-                None => lost += 1,
-            }
-        }
-        kept_text(&kept, lost, self.shared.allow.save)
-    }
-
-    /// The calls, one at a time and in order.
-    async fn work(self: Arc<Self>, mut queue: mpsc::Receiver<Call>) {
-        while let Some(call) = queue.recv().await {
-            if !*call.stop.borrow() && !*self.quit.borrow() {
-                let (since, began) = (now_secs(), Instant::now());
-                update(&self.app, |n| {
-                    n.current = Some(Current {
-                        app: call.grant.app.clone(),
-                        verb: call.grant.verb.clone(),
-                        about: String::new(),
-                        since,
-                    });
-                    n.stop = Some(call.stop.clone());
-                });
-                let (text, outcome) = tokio::select! {
-                    r = self.run(&call) => r,
-                    _ = stay_awake() => unreachable!("it has no end"),
-                };
-                update(&self.app, |n| {
-                    ended(
-                        &self.app,
-                        n,
-                        outcome,
-                        Some(began.elapsed().as_millis() as u64),
-                    );
-                });
-                self.say(call.on, text);
-            } else {
-                self.say(
-                    call.on,
-                    error_text(&call.id, "canceled", "Canceled before it started."),
-                );
-            }
-            self.calls.lock().unwrap().remove(&call.id);
-        }
-    }
-}
-
-/// What became of the photos that were open.
-fn kept_text(kept: &[String], lost: usize, may_save: bool) -> Option<String> {
-    let mut say = Vec::new();
-    match kept {
-        [] => {}
-        [one] => say.push(format!(
-            "The photo that was open is kept with its layers, in your folder for finished photos: \"{one}\"."
-        )),
-        many => say.push(format!(
-            "The {} photos that were open are kept with their layers, in your folder for finished photos. Their names end in \"(unfinished)\".",
-            many.len()
-        )),
-    }
-    let why = if may_save {
-        "could not be kept"
-    } else {
-        "closed without being kept, because Save is switched off"
-    };
-    match lost {
-        0 => {}
-        1 => say.push(format!(
-            "One open photo {}{why}.",
-            if may_save { "" } else { "was " }
-        )),
-        n => say.push(format!(
-            "{n} open photos {}{why}.",
-            if may_save { "" } else { "were " }
-        )),
-    }
-    (!say.is_empty()).then(|| say.join(" "))
-}
-
-/// For as long as an edit runs, the computer does not go to sleep by itself: the person at work is somewhere else, and
-/// it would look idle. The screen may still turn off.
-async fn stay_awake() {
-    loop {
-        #[cfg(windows)]
-        {
-            #[link(name = "kernel32")]
-            unsafe extern "system" {
-                fn SetThreadExecutionState(flags: u32) -> u32;
-            }
-            const ES_SYSTEM_REQUIRED: u32 = 1;
-            // SAFETY: it takes a number, and only starts the system's idle time over.
-            unsafe { SetThreadExecutionState(ES_SYSTEM_REQUIRED) };
-        }
-        tokio::time::sleep(Duration::from_secs(30)).await;
+    fn tell(&self, text: String) {
+        update(&self.app, |n| n.kept = Some(text));
     }
 }
 
@@ -816,24 +520,91 @@ async fn start_engine(app: &AppHandle, shared: &Shared) -> Result<Arc<Engine>, S
     Engine::start(&launcher, crate::engine::engine_env_for(app), shared).await
 }
 
+/// How often it has tried, and been refused, since it was last connected.
+#[derive(Default)]
+struct Tries {
+    waits: u32,
+    unknown: u32,
+}
+
+#[derive(Debug, PartialEq)]
+enum Next {
+    /// It is over. What to tell the person, unless they asked for it.
+    Stop(Option<&'static str>),
+    /// Try again after `link::wait_before` this many tries.
+    Again(u32, &'static str),
+}
+
+/// What to do now that a connection has ended. `up`: how long it was open, if it was.
+fn next(end: &End, up: Option<Duration>, tries: &mut Tries) -> Next {
+    if up.is_some() {
+        tries.unknown = 0;
+    }
+    let say = match end {
+        End::Asked => return Next::Stop(None),
+        End::Removed => return Next::Stop(Some("This computer was removed from your account.")),
+        End::Replaced => {
+            return Next::Stop(Some(
+                "Remote control was turned on by another copy of this app.",
+            ));
+        }
+        End::Unknown if tries.unknown + 1 < UNKNOWN_TRIES => {
+            tries.unknown += 1;
+            "The connection was not accepted. Trying again."
+        }
+        End::Unknown => {
+            return Next::Stop(Some(
+                "Your account does not know this computer. Check that its clock is right. If it is, forget this computer below, then turn it on again.",
+            ));
+        }
+        End::TooOld => {
+            return Next::Stop(Some(
+                "Remote control needs a newer Editmamei Desktop. Update the app, then turn it on again.",
+            ));
+        }
+        End::NoPlan => {
+            return Next::Stop(Some(
+                "Your Editmamei plan does not include remote control now. Your account shows your plan. Once it includes it, turn this on again.",
+            ));
+        }
+        End::Blocked => {
+            tries.waits = tries.waits.max(6);
+            "The relay is not letting this computer in for a while. It connects by itself later. If this goes on, update Editmamei Desktop."
+        }
+        End::Off => {
+            tries.waits = tries.waits.max(6);
+            "Remote control is switched off for everyone at the moment. It connects by itself when it is back."
+        }
+        End::Lost => {
+            if up.is_some_and(|t| t > Duration::from_secs(60)) {
+                tries.waits = 0;
+            }
+            "The connection was lost. Trying again."
+        }
+    };
+    let n = tries.waits;
+    tries.waits += 1;
+    Next::Again(n, say)
+}
+
 /// Keeps the line open until the person turns it off or the account no longer wants this computer. What to tell them.
 async fn hold(
-    session: Arc<Session>,
+    session: Arc<Session<App>>,
     key: DeviceKey,
     engine: String,
     mut out: mpsc::Receiver<String>,
     queue: mpsc::Sender<Call>,
     mut quit: watch::Receiver<bool>,
 ) -> Option<&'static str> {
-    let app = session.app.clone();
-    let Ok(relay) = session.id.relay.parse::<Url>() else {
+    let app = session.host.app.clone();
+    let Ok(relay) = session.host.id.relay.parse::<Url>() else {
         return Some(
             "The relay's address is not valid. Forget this computer, then turn it on again.",
         );
     };
     let name = relay_name(&relay);
     let hello = json!({ "t": "hello", "app": env!("CARGO_PKG_VERSION"), "engine": engine, "editors": ["photocraft"] });
-    let (mut tries, mut line, mut unknown) = (0u32, 0u64, 0u32);
+    let (mut tries, mut line) = (Tries::default(), 0u64);
     loop {
         line += 1;
         let up_at: Mutex<Option<Instant>> = Mutex::new(None);
@@ -841,7 +612,7 @@ async fn hold(
             key.sign(
                 jws::CONNECT,
                 &name,
-                json!({ "iss": session.id.device_id }),
+                json!({ "iss": session.host.id.device_id }),
                 now_secs(),
             )
         };
@@ -854,7 +625,7 @@ async fn hold(
             |e| match e {
                 Event::Up => {
                     *up_at.lock().unwrap() = Some(Instant::now());
-                    session.open.store(line, Ordering::SeqCst);
+                    session.up(line);
                     show(&app, Phase::On, None);
                 }
                 Event::Execute { id, grant } => session.take(id, &grant, &queue),
@@ -862,73 +633,22 @@ async fn hold(
             },
         )
         .await;
-        session.open.store(0, Ordering::SeqCst);
-        let state = app.state::<RemoteState>();
-        let running = state.now.lock().unwrap().stop.clone();
-        let running = session
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(_, s)| running.as_ref().is_some_and(|r| Arc::ptr_eq(r, s)))
-            .map(|(id, _)| id.clone());
-        session.drop_waiting(running.as_deref());
-        if up_at.lock().unwrap().is_some() {
-            unknown = 0;
+        session.down();
+        if end == End::Removed {
+            let _ = app.state::<RemoteState>().forget_identity();
         }
-        let say = match end {
-            End::Asked => return None,
-            End::Removed => {
-                let _ = state.forget_identity();
-                return Some("This computer was removed from your account.");
-            }
-            End::Replaced => {
-                return Some("Remote control was turned on by another copy of this app.");
-            }
-            End::Unknown if unknown + 1 < UNKNOWN_TRIES => {
-                unknown += 1;
-                "The connection was not accepted. Trying again."
-            }
-            End::Unknown => {
-                return Some(
-                    "Your account does not know this computer. Check that its clock is right. If it is, forget this computer below, then turn it on again.",
-                );
-            }
-            End::TooOld => {
-                return Some(
-                    "Remote control needs a newer Editmamei Desktop. Update the app, then turn it on again.",
-                );
-            }
-            End::NoPlan => {
-                return Some(
-                    "Your Editmamei plan does not include remote control now. Your account shows your plan. Once it includes it, turn this on again.",
-                );
-            }
-            End::Blocked => {
-                tries = tries.max(6);
-                "The relay is not letting this computer in for a while. It connects by itself later. If this goes on, update Editmamei Desktop."
-            }
-            End::Off => {
-                tries = tries.max(6);
-                "Remote control is switched off for everyone at the moment. It connects by itself when it is back."
-            }
-            End::Lost => {
-                if up_at
-                    .lock()
-                    .unwrap()
-                    .is_some_and(|t| t.elapsed() > Duration::from_secs(60))
-                {
-                    tries = 0;
-                }
-                "The connection was lost. Trying again."
+        let up = up_at.lock().unwrap().map(|t| t.elapsed());
+        let n = match next(&end, up, &mut tries) {
+            Next::Stop(say) => return say,
+            Next::Again(n, say) => {
+                show(&app, Phase::Waiting, Some(say));
+                n
             }
         };
-        show(&app, Phase::Waiting, Some(say));
         tokio::select! {
-            _ = tokio::time::sleep(link::wait_before(tries)) => {}
+            _ = tokio::time::sleep(link::wait_before(n)) => {}
             _ = link::asked(&mut quit) => return None,
         }
-        tries += 1;
     }
 }
 
@@ -956,6 +676,10 @@ fn change(
 ) -> Result<Status, AppError> {
     let state = app.state::<RemoteState>();
     state.connect()?;
+    // Held while turning on reads them, so that no change goes unseen.
+    let Ok(_turn) = state.turn.try_lock() else {
+        return Err("Remote control is starting or stopping. Try again in a moment.".into());
+    };
     if !state.is_off() {
         return Err("Turn off Remote control first.".into());
     }
@@ -1076,7 +800,12 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
             Some(id) => id,
             None => {
                 show(&app, Phase::SignIn, None);
-                let id = add_computer(connect).await?;
+                let token = connect.one_time_token(DEVICES_PATH, open_sign_in).await?;
+                let a = app.clone();
+                // Goes on by itself when this is turned off now, so that the account never lists a computer without a key.
+                let id = tokio::spawn(async move { add_computer(&a, token).await })
+                    .await
+                    .map_err(|_| "This computer could not be added. Try again.")??;
                 show(&app, Phase::Starting, None);
                 id
             }
@@ -1102,37 +831,21 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
         }
     };
     let version = engine.version().to_string();
-    update(&app, |n| n.engine = Some(engine));
+    update(&app, |n| n.engine = Some(engine.clone()));
     let (out_tx, out_rx) = mpsc::channel(32);
     let (queue_tx, queue_rx) = mpsc::channel(MAX_WAITING);
-    let session = Arc::new(Session {
+    let host = App {
         app: app.clone(),
         id,
-        shared,
-        photos: Mutex::default(),
-        in_file: Mutex::default(),
-        open: AtomicU64::new(0),
-        out: out_tx,
-        calls: Mutex::default(),
-        quit: quit.clone(),
-    });
+        shared: shared.clone(),
+    };
+    let session = Arc::new(Session::new(host, shared, engine, out_tx, quit.clone()));
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut worker = tokio::spawn(session.clone().work(queue_rx));
+        let worker = tokio::spawn(session.clone().work(queue_rx));
         let message = hold(session.clone(), key, version, out_rx, queue_tx, quit).await;
         show(&a, Phase::Stopping, None);
-        // Nothing more comes in. What waits does not start; the step that is running may end by itself, so that the photo
-        // can be kept.
-        session.drop_waiting(None);
-        if tokio::time::timeout(ENDING, &mut worker).await.is_err() {
-            worker.abort();
-            let _ = worker.await;
-        }
-        let engine = a.state::<RemoteState>().now.lock().unwrap().engine.clone();
-        let kept = match engine.filter(|e| e.alive()) {
-            Some(e) => session.keep_open_photos(&e).await,
-            None => None,
-        };
+        let kept = session.finish(worker).await;
         update(&a, |n| {
             if let Some(e) = n.engine.take() {
                 e.stop();
@@ -1142,7 +855,7 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
             n.quit = None;
             n.phase = Phase::Off;
             n.message = message.map(str::to_string);
-            n.kept = kept;
+            n.kept = kept.or(n.kept.take());
         });
     });
     remote_status(app.clone()).await
@@ -1160,6 +873,13 @@ async fn turn_off(app: &AppHandle) {
             return;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Before an update is installed: on Windows the installer ends the app with no chance to keep anything.
+pub async fn before_update(app: &AppHandle) {
+    if !app.state::<RemoteState>().is_off() {
+        turn_off(app).await;
     }
 }
 
@@ -1230,7 +950,7 @@ pub fn on_exit(app: &AppHandle) {
     if let Some(q) = &state.now.lock().unwrap().quit {
         q.send_replace(true);
     }
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + EXIT;
     while !state.is_off() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -1278,6 +998,14 @@ mod tests {
     }
 
     #[test]
+    fn a_computer_has_a_name_people_know() {
+        assert_eq!(name_from("STUDIO-PC"), "STUDIO-PC");
+        assert_eq!(name_from("Studio.local\n"), "Studio");
+        assert_eq!(name_from("localhost"), "My computer");
+        assert_eq!(name_from(" "), "My computer");
+    }
+
+    #[test]
     fn a_proof_to_the_relay_names_its_https_origin() {
         let name = |u: &str| relay_name(&u.parse().unwrap());
         assert_eq!(
@@ -1315,29 +1043,47 @@ mod tests {
     }
 
     #[test]
-    fn the_person_hears_what_became_of_their_open_photos() {
-        let one = ["a (unfinished).psd".to_string()];
-        let two = [one[0].clone(), "b (unfinished).psd".to_string()];
-        assert_eq!(kept_text(&[], 0, true), None);
-        assert!(
-            kept_text(&one, 0, true)
-                .unwrap()
-                .contains("\"a (unfinished).psd\"")
-        );
-        assert!(
-            kept_text(&two, 0, true)
-                .unwrap()
-                .starts_with("The 2 photos")
-        );
-        let some = kept_text(&one, 1, true).unwrap();
-        assert!(
-            some.ends_with("One open photo could not be kept."),
-            "{some}"
-        );
-        let none = kept_text(&[], 2, false).unwrap();
+    fn a_refused_connection_is_tried_again_before_it_gives_up() {
+        let mut t = Tries::default();
+        for _ in 1..UNKNOWN_TRIES {
+            assert!(matches!(next(&End::Unknown, None, &mut t), Next::Again(..)));
+        }
+        assert!(matches!(
+            next(&End::Unknown, None, &mut t),
+            Next::Stop(Some(_))
+        ));
+        // A good connection in between starts the count over.
+        let mut t = Tries::default();
+        for _ in 0..3 * UNKNOWN_TRIES {
+            assert!(matches!(next(&End::Unknown, None, &mut t), Next::Again(..)));
+            next(&End::Lost, Some(Duration::from_secs(1)), &mut t);
+        }
+    }
+
+    #[test]
+    fn it_waits_longer_each_time_and_starts_over_after_a_good_minute() {
+        let mut t = Tries::default();
+        let mut wait =
+            |end: End, up: Option<u64>| match next(&end, up.map(Duration::from_secs), &mut t) {
+                Next::Again(n, _) => n,
+                stop => panic!("{stop:?}"),
+            };
+        assert_eq!([wait(End::Lost, None), wait(End::Lost, None)], [0, 1]);
+        assert_eq!(wait(End::Lost, Some(60)), 2);
+        assert_eq!(wait(End::Lost, Some(61)), 0);
+        assert_eq!(wait(End::Blocked, None), 6);
+        assert_eq!(wait(End::Off, None), 7);
+    }
+
+    #[test]
+    fn what_the_account_decided_is_not_argued_with() {
+        for end in [End::Removed, End::Replaced, End::TooOld, End::NoPlan] {
+            let n = next(&end, Some(Duration::from_secs(5)), &mut Tries::default());
+            assert!(matches!(n, Next::Stop(Some(_))), "{end:?}");
+        }
         assert_eq!(
-            none,
-            "2 open photos were closed without being kept, because Save is switched off."
+            next(&End::Asked, None, &mut Tries::default()),
+            Next::Stop(None)
         );
     }
 

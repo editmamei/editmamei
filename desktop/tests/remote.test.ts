@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import { entryText, missing, phaseText, SWITCHES, when } from '../src/lib/remote';
+import { describe, expect, it, vi } from 'vitest';
+import { render } from 'svelte/server';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
+
+import Sidebar from '../src/lib/Sidebar.svelte';
+import { remote } from '../src/lib/remote-state.svelte';
+import { entryText, missing, phaseText, sleepText, SWITCHES, when, type RemoteStatus } from '../src/lib/remote';
 
 describe('the Remote control page', () => {
   it('says what an AI app did in words', () => {
@@ -23,6 +29,23 @@ describe('the Remote control page', () => {
     expect(when(at(new Date(2026, 4, 10, 9, 5)), now)).not.toContain('May');
     expect(when(at(new Date(2026, 4, 9, 9, 5)), now)).toContain('9');
     expect(when(at(new Date(2026, 4, 9, 9, 5)), now).length).toBeGreaterThan(when(at(new Date(2026, 4, 10, 9, 5)), now).length);
+  });
+
+  it('promises to keep only a Windows computer awake', () => {
+    expect(sleepText('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toContain('stays awake');
+    for (const other of ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'Mozilla/5.0 (X11; Linux x86_64)', '']) {
+      expect(sleepText(other)).not.toContain('stays awake');
+    }
+  });
+
+  it('is in the sidebar only where the app has it', () => {
+    const sidebar = () => render(Sidebar, { props: { current: 'home', onselect: () => {} } }).body;
+    expect(sidebar()).not.toContain('nav-remote');
+    remote.status = { available: false, phase: 'off' } as RemoteStatus;
+    expect(sidebar()).not.toContain('nav-remote');
+    remote.status = { available: true, phase: 'off' } as RemoteStatus;
+    expect(sidebar()).toContain('nav-remote');
+    remote.status = null;
   });
 
   it('never calls a lost connection "On"', () => {

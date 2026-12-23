@@ -1,5 +1,5 @@
 //! The line to the relay: one outbound WebSocket, opened from here and never answered from outside. It says who this
-//! computer is, takes signed calls, and gives back what they did. Protocol: editmamei-remote, relay/PROTOCOL.md.
+//! computer is, takes signed calls, and gives back what they did, in messages of its own (`FromRelay`).
 
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::Url;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
@@ -94,7 +95,7 @@ async fn open(url: &Url, proof: &str) -> Result<WebSocketStream<Tls>, End> {
     let verifier =
         rustls_platform_verifier::Verifier::new(provider.clone()).map_err(|_| End::Lost)?;
     let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|_| End::Lost)?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
@@ -126,7 +127,7 @@ async fn open(url: &Url, proof: &str) -> Result<WebSocketStream<Tls>, End> {
     }
 }
 
-/// Resolves when the person turns it off.
+/// Resolves when `quit` is set. Whoever could set it being gone counts as set.
 pub async fn asked(quit: &mut watch::Receiver<bool>) {
     let _ = quit.wait_for(|q| *q).await;
 }
@@ -150,6 +151,18 @@ pub async fn run(
         },
         _ = asked(quit) => return End::Asked,
     };
+    talk(ws, proof, hello, outbox, quit, on).await
+}
+
+/// The conversation, once the connection is open.
+async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: WebSocketStream<S>,
+    proof: impl Fn() -> Result<String, String>,
+    hello: Value,
+    outbox: &mut mpsc::Receiver<String>,
+    quit: &mut watch::Receiver<bool>,
+    on: impl Fn(Event),
+) -> End {
     // Answers left over from the last connection are for calls the relay has already given up on.
     while outbox.try_recv().is_ok() {}
     let (mut tx, mut rx) = ws.split();
@@ -285,6 +298,149 @@ mod tests {
         );
         assert_eq!(at("ws://relay.invalid/v1/connect"), None);
         assert_eq!(at("https://relay.invalid/"), None);
+    }
+
+    type End2 = WebSocketStream<tokio::io::DuplexStream>;
+
+    /// A line over memory: this computer's side runs, the relay's side is handed back.
+    async fn line(
+        on: impl Fn(Event) + Send + 'static,
+    ) -> (
+        End2,
+        mpsc::Sender<String>,
+        watch::Sender<bool>,
+        tokio::task::JoinHandle<End>,
+    ) {
+        use tokio_tungstenite::tungstenite::protocol::Role;
+        let (a, b) = tokio::io::duplex(1 << 20);
+        let ours = WebSocketStream::from_raw_socket(a, Role::Client, None).await;
+        let relay = WebSocketStream::from_raw_socket(b, Role::Server, None).await;
+        let (out, mut outbox) = mpsc::channel(4);
+        let (quit, mut asked) = watch::channel(false);
+        let task = tokio::spawn(async move {
+            let proof = || Ok("proof".to_string());
+            talk(
+                ours,
+                proof,
+                json!({"t":"hello"}),
+                &mut outbox,
+                &mut asked,
+                on,
+            )
+            .await
+        });
+        (relay, out, quit, task)
+    }
+
+    /// The next message that is not a ping.
+    async fn read(relay: &mut End2) -> Value {
+        loop {
+            match relay.next().await.unwrap().unwrap() {
+                Message::Text(t) if t.as_str() == "ping" => {
+                    relay.send(Message::text("pong")).await.unwrap();
+                }
+                Message::Text(t) => return serde_json::from_str(&t).unwrap(),
+                _ => {}
+            }
+        }
+    }
+
+    async fn tell(relay: &mut End2, m: Value) {
+        relay.send(Message::text(m.to_string())).await.unwrap();
+    }
+
+    const RENEW_MS: u64 = 15 * 60_000;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_line_says_hello_and_carries_calls_both_ways() {
+        let (heard, mut events) = mpsc::unbounded_channel();
+        let on = move |e: Event| {
+            let _ = heard.send(match e {
+                Event::Up => "up".to_string(),
+                Event::Execute { id, grant } => format!("execute {id} {grant}"),
+                Event::Cancel { id } => format!("cancel {id}"),
+            });
+        };
+        let (mut relay, out, quit, task) = line(on).await;
+        tell(
+            &mut relay,
+            json!({"t":"ready","now":5,"renew_by":5 + RENEW_MS}),
+        )
+        .await;
+        assert_eq!(read(&mut relay).await["t"], "hello");
+        tell(&mut relay, json!({"t":"execute","id":"c1","grant":"g"})).await;
+        tell(&mut relay, json!({"t":"cancel","id":"c1"})).await;
+        for expected in ["up", "execute c1 g", "cancel c1"] {
+            assert_eq!(events.recv().await.unwrap(), expected);
+        }
+        out.send(json!({"t":"result"}).to_string()).await.unwrap();
+        assert_eq!(read(&mut relay).await["t"], "result");
+        quit.send_replace(true);
+        assert_eq!(task.await.unwrap(), End::Asked);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_line_renews_itself_before_its_time_and_again() {
+        let (mut relay, _out, _quit, _task) = line(|_| {}).await;
+        tell(&mut relay, json!({"t":"ready","now":0,"renew_by":RENEW_MS})).await;
+        read(&mut relay).await;
+        let mut by = RENEW_MS;
+        for _ in 0..3 {
+            let began = Instant::now();
+            assert_eq!(read(&mut relay).await["t"], "renew");
+            let took = began.elapsed().as_millis() as u64;
+            assert!((RENEW_MS - 180_000..RENEW_MS).contains(&took), "{took}");
+            by += took;
+            tell(&mut relay, json!({"t":"renewed","renew_by":by})).await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_line_ends_the_way_the_relay_says() {
+        for (why, end) in [
+            ("removed", End::Removed),
+            ("replaced", End::Replaced),
+            ("off", End::Off),
+            ("update", End::TooOld),
+            ("protocol", End::Blocked),
+            ("plan", End::NoPlan),
+            ("expired", End::Lost),
+        ] {
+            let (mut relay, _out, _quit, task) = line(|_| {}).await;
+            tell(&mut relay, json!({"t":"bye","why":why})).await;
+            assert_eq!(task.await.unwrap(), end, "{why}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_line_that_says_what_it_should_not_ends() {
+        let ready = json!({"t":"ready","now":0,"renew_by":RENEW_MS});
+        let call = json!({"t":"execute","id":"c1","grant":"g"});
+        for said in [
+            vec![json!({"t":"run"})],
+            // A call before it is ready.
+            vec![call],
+            vec![ready.clone(), ready],
+        ] {
+            let (mut relay, _out, _quit, task) = line(|e| {
+                assert!(!matches!(e, Event::Execute { .. }));
+            })
+            .await;
+            for m in said {
+                tell(&mut relay, m).await;
+            }
+            assert_eq!(task.await.unwrap(), End::Lost);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_line_that_goes_silent_ends() {
+        let (mut relay, _out, _quit, task) = line(|_| {}).await;
+        tell(&mut relay, json!({"t":"ready","now":0,"renew_by":RENEW_MS})).await;
+        let began = Instant::now();
+        assert_eq!(task.await.unwrap(), End::Lost);
+        let took = began.elapsed();
+        assert!(took > SILENT && took <= SILENT + PING_EVERY, "{took:?}");
     }
 
     #[test]

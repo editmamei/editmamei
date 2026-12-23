@@ -199,7 +199,7 @@ pub async fn update_install(
         .update
         .take()
         .ok_or("No update has been found. Check for updates first.")?;
-    if install(&update).await.is_err() {
+    if install(&app, &update).await.is_err() {
         pending.0.lock().unwrap().put_back(update);
         telemetry.update_failed(crate::util::now_secs());
         return Err(AppError::from(
@@ -211,15 +211,14 @@ pub async fn update_install(
 }
 
 /// Every platform and package installs through the plugin, except an app installed from the .rpm (see `rpm`).
-async fn install(update: &Update) -> Result<(), ()> {
+async fn install(app: &AppHandle, update: &Update) -> Result<(), ()> {
     #[cfg(target_os = "linux")]
     if rpm::wanted().await {
         return rpm::install(update).await;
     }
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|_| ())
+    let bytes = update.download(|_, _| {}, || {}).await.map_err(|_| ())?;
+    crate::remote::before_update(app).await;
+    update.install(bytes).map_err(|_| ())
 }
 
 /// The .rpm path. The plugin installs with `rpm -U`, which rpm 6 (Fedora 43 and later) refuses for a package that

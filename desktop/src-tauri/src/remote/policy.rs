@@ -1,6 +1,6 @@
-//! What an AI app may do on this computer, decided here whatever Connect or the relay sent. `policy.json` (made by
-//! editmamei-remote, scripts/desktop-tools.mjs) names every verb, op and field there is; anything else is refused. A
-//! field that names a file is held to the folders the person shared, by its real place on the disk and not its text.
+//! What an AI app may do on this computer, decided here whatever Connect or the relay sent. `policy.json` (a generated
+//! list) names every verb, op and field there is; anything else is refused. A field that names a file is held to the
+//! folders the person shared, by its real place on the disk and not its text.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -166,10 +166,14 @@ fn new_file(raw: &str, output: &Path) -> Result<PathBuf, String> {
     let reserved = ["con", "prn", "aux", "nul", "conin$", "conout$"]
         .iter()
         .any(|r| device.eq_ignore_ascii_case(r))
-        || (device.chars().count() == 4
-            && ["com", "lpt"]
-                .iter()
-                .any(|p| device.to_ascii_lowercase().starts_with(p)));
+        || ["com", "lpt"].iter().any(|p| {
+            device
+                .to_ascii_lowercase()
+                .strip_prefix(p)
+                .is_some_and(|n| {
+                    n.chars().count() == 1 && n.contains(|c| "0123456789¹²³".contains(c))
+                })
+        });
     let plain = |c: char| c.is_alphanumeric() || " ._-()+,&'".contains(c);
     if stem.trim().is_empty()
         || raw.chars().count() > 120
@@ -471,6 +475,9 @@ mod tests {
         assert_eq!(kept("con"), "con (unfinished).psd");
         assert_eq!(kept(" . "), "photo (unfinished).psd");
         assert!(kept(&"n".repeat(300)).len() < 110);
+        let named = |n: &str| new_file(n, &p.shared.output).is_ok();
+        assert!(named("comp.jpg") && named("lptx.jpg") && named("com10.jpg"));
+        assert!(!named("com1.jpg") && !named("LPT9.jpg") && !named("com¹.jpg"));
     }
 
     #[test]

@@ -6,33 +6,37 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
 use super::policy::Shared;
+use super::session::Editor;
 use crate::engine::{kill_tree, read_line_lossy};
 use crate::util::no_window;
 
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a stopped step has to end by itself, before the editor is closed and the open photos with it.
-const LAST_CHANCE: Duration = Duration::from_secs(20);
-/// The same when remote control is turned off: the line is closed already, and this is only so the photo can be kept.
-const OFF_CHANCE: Duration = Duration::from_secs(5);
+pub const LAST_CHANCE: Duration = Duration::from_secs(20);
+/// Messages that may wait for the engine to read them.
+const MAX_UNREAD: usize = 16;
 
-struct Limits {
-    run: Duration,
-    stop: Duration,
-    off: Duration,
+pub struct Limits {
+    pub run: Duration,
+    pub stop: Duration,
+    /// Once remote control is turned off: the line is closed already, and this is only so the photo can be kept.
+    pub off: Duration,
 }
 
 type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
 pub struct Engine {
     child: Mutex<Option<Child>>,
-    stdin: Mutex<ChildStdin>,
+    /// To the thread that writes to it: an engine that reads nothing holds up that thread and nothing else.
+    to: SyncSender<String>,
     waiting: Waiting,
     alive: Arc<AtomicBool>,
     next: AtomicU64,
@@ -77,6 +81,23 @@ pub fn env(shared: &Shared) -> Vec<(&'static str, OsString)> {
     ]
 }
 
+/// Passes messages on until the engine, or this side, is gone.
+fn writer(mut pipe: impl Write + Send + 'static) -> SyncSender<String> {
+    let (to, lines) = sync_channel::<String>(MAX_UNREAD);
+    std::thread::spawn(move || {
+        for line in lines {
+            if pipe
+                .write_all(line.as_bytes())
+                .and_then(|_| pipe.flush())
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
+    to
+}
+
 impl Engine {
     /// Starts it and waits until it answers with PhotoCraft connected.
     pub async fn start(
@@ -106,7 +127,7 @@ impl Engine {
         let alive = Arc::new(AtomicBool::new(true));
         let me = Arc::new(Self {
             child: Mutex::new(Some(child)),
-            stdin: Mutex::new(stdin),
+            to: writer(stdin),
             waiting: waiting.clone(),
             alive: alive.clone(),
             next: AtomicU64::new(1),
@@ -145,20 +166,9 @@ impl Engine {
         self.version.get().map_or("", String::as_str)
     }
 
-    pub fn alive(&self) -> bool {
-        self.alive.load(Ordering::SeqCst)
-    }
-
-    /// Ends it and everything it started. Safe to call twice.
-    pub fn stop(&self) {
-        self.alive.store(false, Ordering::SeqCst);
-        if let Some(c) = self.child.lock().unwrap().take() {
-            std::thread::spawn(move || kill_tree(c));
-        }
-    }
-
     /// As `stop`, but done when it returns: the app is closing.
     pub fn stop_now(&self) {
+        self.alive.store(false, Ordering::SeqCst);
         if let Some(c) = self.child.lock().unwrap().take() {
             kill_tree(c);
         }
@@ -167,9 +177,8 @@ impl Engine {
     fn write(&self, m: &Value) -> Result<(), String> {
         let mut line = m.to_string();
         line.push('\n');
-        let mut pipe = self.stdin.lock().unwrap();
-        pipe.write_all(line.as_bytes())
-            .and_then(|_| pipe.flush())
+        self.to
+            .try_send(line)
             .map_err(|_| "The editing engine stopped answering.".to_string())
     }
 
@@ -234,7 +243,7 @@ impl Engine {
     }
 
     /// A call of this app's own, not an AI app's: what is open, or a photo to keep. None when it did not work.
-    pub async fn own(&self, verb: &str, args: Value, within: Duration) -> Option<Value> {
+    async fn own(&self, verb: &str, args: Value, within: Duration) -> Option<Value> {
         let rx = self
             .ask("tools/call", json!({"name":verb,"arguments":args}))
             .ok()?;
@@ -242,9 +251,27 @@ impl Engine {
         let r = m.get_mut("result")?.take();
         (r["isError"] != true).then_some(r)
     }
+}
 
-    /// The photos that are open in it: what the engine calls each, and its name.
-    pub async fn documents(&self, within: Duration) -> Option<Vec<(String, String)>> {
+impl Editor for Engine {
+    fn alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst)
+    }
+
+    /// Ends it and everything it started. Safe to call twice.
+    fn stop(&self) {
+        self.alive.store(false, Ordering::SeqCst);
+        if let Some(c) = self.child.lock().unwrap().take() {
+            std::thread::spawn(move || kill_tree(c));
+        }
+    }
+
+    async fn keep(&self, document: &str, file: &Path, within: Duration) -> bool {
+        let args = json!({ "file_path": file, "document": document });
+        self.own("export_photo", args, within).await.is_some()
+    }
+
+    async fn documents(&self, within: Duration) -> Option<Vec<(String, String)>> {
         let status = self.own("status", json!({}), within).await?;
         let text = |v: &Value| v.as_str().unwrap_or("").to_string();
         Some(
@@ -257,13 +284,14 @@ impl Engine {
     }
 
     /// Runs one call the policy has passed. Ends early when `stop` resolves, and soon after `quit` does.
-    pub async fn call(
+    async fn call(
         &self,
         verb: &str,
         args: Map<String, Value>,
         ms: u64,
-        stop: impl Future<Output = ()>,
-        quit: impl Future<Output = ()>,
+        off: Duration,
+        stop: impl Future<Output = ()> + Send,
+        quit: impl Future<Output = ()> + Send,
     ) -> CallEnd {
         let mut rx = match self.ask("tools/call", json!({"name":verb,"arguments":args})) {
             Ok(rx) => rx,
@@ -275,7 +303,7 @@ impl Engine {
         let limits = Limits {
             run: Duration::from_millis(ms),
             stop: LAST_CHANCE,
-            off: OFF_CHANCE,
+            off,
         };
         let (end, over) = ended(&mut rx, stop, quit, limits).await;
         // A canceled MCP request gets no answer, so there is no telling when it ended. Its engine goes instead, and nothing
@@ -291,7 +319,7 @@ const GONE: &str =
     "The editing engine stopped. The next call starts it again; open the photo again then.";
 
 /// How a call ended, and whether the engine is done with it.
-async fn ended(
+pub async fn ended(
     rx: &mut oneshot::Receiver<Value>,
     stop: impl Future<Output = ()>,
     quit: impl Future<Output = ()>,
@@ -349,6 +377,29 @@ mod tests {
 
     fn limits(run: Duration, stop: Duration, off: Duration) -> Limits {
         Limits { run, stop, off }
+    }
+
+    /// A pipe nobody reads from.
+    struct Stuck(std::sync::mpsc::Receiver<()>);
+    impl Write for Stuck {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            let _ = self.0.recv();
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_engine_that_reads_nothing_holds_nobody_up() {
+        let (free, stuck) = std::sync::mpsc::channel();
+        let to = writer(Stuck(stuck));
+        let began = std::time::Instant::now();
+        let taken = (0..200).take_while(|_| to.try_send("x".repeat(100_000)).is_ok());
+        assert!((MAX_UNREAD..=MAX_UNREAD + 1).contains(&taken.count()));
+        assert!(began.elapsed() < Duration::from_secs(5));
+        drop(free);
     }
 
     #[tokio::test]

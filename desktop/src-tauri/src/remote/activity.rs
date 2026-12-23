@@ -1,5 +1,6 @@
 //! What AI apps did on this computer, kept on this computer only: a small file that the person can clear. It names the
-//! app, the verb, the photo's file name and how it went, never a setting, a folder or a picture.
+//! app, the verb, the photo or the shared folder it was about (its own name, not where it is) and how it went, never a
+//! setting or a picture.
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
