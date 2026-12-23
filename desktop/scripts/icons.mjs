@@ -6,7 +6,14 @@
 // `tauri icon` makes a whole set from one picture, so it runs once for each. The small pictures of the
 // second set then replace those of the first, one by one inside icon.ico and icon.icns too.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -92,22 +99,24 @@ function build() {
       const out = join(work, name);
       execFileSync(process.execPath, [cli, 'icon', join(tauriDir, name), '-o', out], {
         cwd: desktop,
-        stdio: 'ignore',
+        stdio: ['ignore', 'ignore', 'inherit'],
       });
       return (file) => readFileSync(join(out, file));
     });
     // Only the files already in the set: `tauri icon` also makes phone icons, which the app doesn't use.
-    for (const file of readdirSync(target)) {
+    const files = readdirSync(target).filter((file) => /\.(png|ico|icns)$/.test(file));
+    const built = files.map((file) => {
       let bytes = large(file);
       if (file.endsWith('.ico')) bytes = mergeIco(bytes, small(file));
       else if (file.endsWith('.icns')) bytes = mergeIcns(bytes, small(file));
       else if (pngWidth(bytes) <= SMALL_UP_TO) bytes = small(file);
-      writeFileSync(join(target, file), bytes);
-      console.log(`wrote icons/${file}`);
-    }
+      return { file, bytes };
+    });
+    for (const { file, bytes } of built) writeFileSync(join(target, file), bytes);
+    console.log(`wrote ${built.length} files in src-tauri/icons`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) build();
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) build();

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain .mjs build script, no types
 import * as script from '../scripts/icons.mjs';
@@ -14,6 +15,33 @@ const { mergeIcns, mergeIco, readIcns, readIco, SMALL_UP_TO } = script as {
 
 const icon = (name: string) =>
   readFileSync(fileURLToPath(new URL(`../src-tauri/icons/${name}`, import.meta.url)));
+
+/** One pixel, as [red, green, blue, alpha], of a PNG with 8 bits a channel and no interlacing. */
+function pixel(png: Buffer, x: number, y: number): number[] {
+  expect([...png.subarray(24, 29)]).toEqual([8, 6, 0, 0, 0]);
+  const parts: Buffer[] = [];
+  for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at)) {
+    if (png.toString('latin1', at + 4, at + 8) === 'IDAT')
+      parts.push(png.subarray(at + 8, at + 8 + png.readUInt32BE(at)));
+  }
+  const rows = inflateSync(Buffer.concat(parts));
+  const stride = png.readUInt32BE(16) * 4;
+  let above = Buffer.alloc(stride);
+  for (let row = 0; ; row++) {
+    const start = row * (stride + 1);
+    const line = Buffer.from(rows.subarray(start + 1, start + 1 + stride));
+    for (let i = 0; i < stride; i++) {
+      const a = i < 4 ? 0 : line[i - 4];
+      const b = above[i];
+      const c = i < 4 ? 0 : above[i - 4];
+      const [pa, pb, pc] = [Math.abs(b - c), Math.abs(a - c), Math.abs(a + b - 2 * c)];
+      const paeth = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      line[i] += [0, a, b, (a + b) >> 1, paeth][rows[start]];
+    }
+    if (row === y) return [...line.subarray(x * 4, x * 4 + 4)];
+    above = line;
+  }
+}
 
 /** An .ico whose picture of each size is that many bytes of `fill`. */
 function ico(sizes: number[], fill: number): Buffer {
@@ -68,10 +96,14 @@ describe('the app icon set', () => {
     expect(() => mergeIcns(icns(['ic11'], 1), icns(['ic09'], 2))).toThrow(/ic11/);
   });
 
-  it('was built by the script: the small pictures match across the files', () => {
+  it('was built by the script: the small pictures show the small drawing', () => {
     const pictures = new Map(readIco(icon('icon.ico')).map((p) => [p.size, p.data]));
     expect([...pictures.keys()].sort((a, b) => a - b)).toEqual([16, 24, 32, 48, 64, 256]);
     expect(SMALL_UP_TO).toBeGreaterThanOrEqual(64);
+    // The ring of the small drawing sits further out: here it is dark green, and the other one is still white.
+    for (const png of [icon('64x64.png'), pictures.get(64)!])
+      expect(pixel(png, 11, 32)[0], 'run `npm run icons`, not `tauri icon`').toBeLessThan(128);
+    expect(pixel(icon('128x128.png'), 22, 64)[0]).toBeGreaterThan(200);
     const mac = new Map(readIcns(icon('icon.icns')).map((e) => [e.type, e.bytes.subarray(8)]));
     expect(mac.get('ic12')?.equals(icon('64x64.png'))).toBe(true);
     expect(mac.get('ic11')?.equals(icon('32x32.png'))).toBe(true);
