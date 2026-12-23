@@ -73,6 +73,8 @@ pub trait Host: Send + Sync + 'static {
     fn ended(&self, outcome: Outcome, ms: u64);
     /// An open photo was kept in this file.
     fn saved(&self, file: &str, ms: u64);
+    /// So many open photos closed with work on them that was not kept. It has to last: nobody may be looking now.
+    fn lost(&self, photos: usize);
     /// Something about the open photos that the person has to know.
     fn tell(&self, text: String);
 }
@@ -220,7 +222,7 @@ impl<H: Host> Session<H> {
 
     /// The editor ended while remote control stays on: the photos in it are closed. The person hears of work that went
     /// with them.
-    fn lost(&self) -> bool {
+    pub fn lost(&self) -> bool {
         let n = self.photos.lock().unwrap().lose();
         self.tell_lost(n);
         n > 0
@@ -232,6 +234,7 @@ impl<H: Host> Session<H> {
             1 => "One open photo was".to_string(),
             _ => format!("{n} open photos were"),
         };
+        self.host.lost(n);
         self.host.tell(format!(
             "{what} closed without being kept, because the editing engine stopped."
         ));
@@ -273,7 +276,7 @@ impl<H: Host> Session<H> {
                 Err(why) => return (error_text(&call.id, "engine", &why), Outcome::Failed),
             },
         };
-        let (mut place, mut photo, mut marked, mut work) = (None, None, false, false);
+        let (mut place, mut photo, mut work) = (None, None, false);
         {
             let mut photos = self.photos.lock().unwrap();
             if policy::names_a_photo(&verb) {
@@ -283,13 +286,14 @@ impl<H: Host> Session<H> {
                 }
                 photo = place.and_then(|p| photos.open.names().get(p).copied());
             }
-            // Nothing stands between this and the call.
-            if *call.stop.borrow() || self.off() {
+            // Nothing stands between this and the call. Whoever asked may have gone while the editor started.
+            let gone = self.open.load(Ordering::SeqCst) != call.on;
+            if gone || *call.stop.borrow() || self.off() {
                 return early();
             }
-            // Before it runs: one that is cut off may have been done.
+            // Before it runs: one that is cut off, or fails, may have been done in part.
             if let Some(id) = photo.filter(|_| policy::edits(&verb)) {
-                marked = photos.unsaved.insert(id);
+                photos.unsaved.insert(id);
             }
             work |= !photos.unsaved.is_empty();
         }
@@ -308,11 +312,11 @@ impl<H: Host> Session<H> {
                 async move { link::asked(&mut quit).await },
             )
             .await;
-        if let (CallEnd::Done(r), Some(id)) = (&end, photo) {
-            // Refused by the editor, or in a file now.
-            if (failed(r) && marked) || (layered && !failed(r)) {
-                self.photos.lock().unwrap().unsaved.remove(&id);
-            }
+        if let (CallEnd::Done(r), Some(id)) = (&end, photo)
+            && layered
+            && !failed(r)
+        {
+            self.photos.lock().unwrap().unsaved.remove(&id);
         }
         let names = self.settle(&editor, &verb, place).await;
         // When it was turned off, what became of the photos is said once, at the end.
@@ -437,10 +441,7 @@ impl<H: Host> Session<H> {
         let editor = editor();
         let said = match editor.as_ref().filter(|e| e.alive()) {
             Some(e) => self.keep_open_photos(e).await,
-            None => {
-                let lost = self.photos.lock().unwrap().lose();
-                kept_text(&[], lost, true)
-            }
+            None => self.over(&[], true),
         };
         if let Some(e) = editor {
             e.stop();
@@ -448,22 +449,38 @@ impl<H: Host> Session<H> {
         said
     }
 
-    /// Every photo with work on it that is in no file yet is kept with its layers, in the folder for finished photos.
+    /// The open photos are closed, and these were kept. What to tell the person.
+    fn over(&self, kept: &[String], may_save: bool) -> Option<String> {
+        let lost = self.photos.lock().unwrap().lose();
+        if lost > 0 {
+            self.host.lost(lost);
+        }
+        kept_text(kept, lost, may_save)
+    }
+
+    /// Every photo with work on it that is in no file yet is kept with its layers, in the folder for finished photos. Each
+    /// counts as unsaved until it is, so that `lost` is right whenever this is cut short.
     async fn keep_open_photos(&self, editor: &H::Editor) -> Option<String> {
         let until = Instant::now() + KEEPING;
-        let (ids, unsaved) = {
-            let mut p = self.photos.lock().unwrap();
-            (p.open.names(), std::mem::take(&mut p.unsaved))
-        };
-        if unsaved.is_empty() {
+        if self.photos.lock().unwrap().unsaved.is_empty() {
             return None;
         }
         let open = editor.documents(ASK).await.unwrap_or_default();
-        // When they do not match, each may be the one with work on it.
-        let known = open.len() == ids.len();
+        let ids = {
+            let mut p = self.photos.lock().unwrap();
+            let ids = p.open.names();
+            if open.len() == ids.len() {
+                ids
+            } else {
+                // They do not match, so each may be the one with work on it: from here they go by their place.
+                let all = p.unsaved.len().max(open.len()) as u32;
+                p.unsaved = (0..all).collect();
+                (0..all).collect()
+            }
+        };
         let mut kept = Vec::new();
-        for (place, (document, name)) in open.iter().enumerate() {
-            if known && !unsaved.contains(&ids[place]) {
+        for ((document, name), id) in open.iter().zip(ids) {
+            if !self.photos.lock().unwrap().unsaved.contains(&id) {
                 continue;
             }
             let file = policy::unfinished_file(name, &self.shared.output)
@@ -472,6 +489,7 @@ impl<H: Host> Session<H> {
             let began = Instant::now();
             let left = until.saturating_duration_since(began);
             if editor.keep(document, &file, left).await {
+                self.photos.lock().unwrap().unsaved.remove(&id);
                 let name = file
                     .file_name()
                     .unwrap_or_default()
@@ -481,12 +499,7 @@ impl<H: Host> Session<H> {
                 kept.push(name);
             }
         }
-        let all = if known {
-            unsaved.len()
-        } else {
-            unsaved.len().max(open.len())
-        };
-        kept_text(&kept, all - kept.len(), self.shared.allow.save)
+        self.over(&kept, self.shared.allow.save)
     }
 }
 

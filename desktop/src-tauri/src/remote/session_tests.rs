@@ -14,6 +14,8 @@ enum Step {
     After(Duration),
     Refused,
     Never,
+    /// It does not even end when it is told to.
+    Stuck,
 }
 
 /// Holds photos as the engine does, by their place in a list, and ends its steps by the engine's own rules.
@@ -24,6 +26,10 @@ struct Desk {
     step: Mutex<Step>,
     seen: Mutex<Vec<(String, Value)>>,
     kept: Mutex<Vec<(String, PathBuf)>>,
+    /// How long keeping a photo takes.
+    keep_takes: Mutex<Duration>,
+    /// Photos it cannot keep, by its name for them.
+    unkeepable: Mutex<Vec<String>>,
 }
 
 impl Desk {
@@ -34,6 +40,8 @@ impl Desk {
             step: Mutex::new(Step::After(Duration::ZERO)),
             seen: Mutex::default(),
             kept: Mutex::default(),
+            keep_takes: Mutex::default(),
+            unkeepable: Mutex::default(),
         })
     }
     fn verbs(&self) -> Vec<String> {
@@ -80,12 +88,15 @@ impl Editor for Desk {
             .lock()
             .unwrap()
             .push((verb.into(), Value::Object(args.clone())));
+        if matches!(step, Step::Stuck) {
+            std::future::pending::<()>().await;
+        }
         let (tx, mut rx) = oneshot::channel();
         let answer = async {
             match step {
                 Step::After(d) => tokio::time::sleep(d).await,
                 Step::Refused => {}
-                Step::Never => std::future::pending().await,
+                Step::Never | Step::Stuck => std::future::pending().await,
             }
             if let Some(open) = self.open.lock().unwrap().as_mut() {
                 match verb {
@@ -133,7 +144,13 @@ impl Editor for Desk {
                 .collect(),
         )
     }
-    async fn keep(&self, document: &str, file: &Path, _: Duration) -> bool {
+    async fn keep(&self, document: &str, file: &Path, within: Duration) -> bool {
+        let takes = *self.keep_takes.lock().unwrap();
+        tokio::time::sleep(takes.min(within)).await;
+        let cannot = self.unkeepable.lock().unwrap().contains(&document.into());
+        if cannot || takes > within || !self.alive() {
+            return false;
+        }
         self.kept
             .lock()
             .unwrap()
@@ -148,6 +165,7 @@ struct Stage {
     start_takes: Mutex<Duration>,
     told: Mutex<Vec<String>>,
     saved: Mutex<Vec<String>>,
+    lost: Mutex<Vec<usize>>,
     outcomes: Mutex<Vec<Outcome>>,
 }
 
@@ -177,6 +195,9 @@ impl Host for Arc<Stage> {
     }
     fn saved(&self, file: &str, _: u64) {
         self.saved.lock().unwrap().push(file.into());
+    }
+    fn lost(&self, photos: usize) {
+        self.lost.lock().unwrap().push(photos);
     }
     fn tell(&self, text: String) {
         self.told.lock().unwrap().push(text);
@@ -223,6 +244,7 @@ fn rig(tag: &str, allow: Allow) -> Rig {
         start_takes: Mutex::default(),
         told: Mutex::default(),
         saved: Mutex::default(),
+        lost: Mutex::default(),
         outcomes: Mutex::default(),
     });
     let desk = Desk::new();
@@ -309,6 +331,9 @@ impl Rig {
     fn unsaved(&self) -> usize {
         self.session.photos.lock().unwrap().unsaved.len()
     }
+    fn lost(&self) -> Vec<usize> {
+        self.stage.lost.lock().unwrap().clone()
+    }
     fn told(&self) -> String {
         self.stage.told.lock().unwrap().join(" ")
     }
@@ -365,6 +390,7 @@ async fn a_step_that_does_not_end_costs_the_open_work_and_that_is_said() {
     let began = Instant::now();
     let said = r.finish(true).await.unwrap();
     assert_eq!(said, "2 open photos could not be kept.");
+    assert_eq!(r.lost(), [2]);
     assert!(began.elapsed() < OFF_WITH_WORK + Duration::from_secs(1));
     assert!(!r.desk.alive() && r.desk.kept().is_empty());
 }
@@ -409,6 +435,7 @@ async fn with_save_switched_off_nothing_is_written_and_that_is_said() {
     r.edit(&a).await;
     let said = r.finish(true).await.unwrap();
     assert!(said.contains("Save is switched off"), "{said}");
+    assert_eq!(r.lost(), [1]);
     assert!(r.desk.kept().is_empty());
 }
 
@@ -430,6 +457,99 @@ async fn work_lost_while_it_stays_on_is_told_to_both_sides() {
     let old = r.edit(&a).await;
     assert_eq!(old["result"]["isError"], true);
     assert_eq!(r.finish(true).await, None);
+    assert_eq!(r.lost(), [1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_loss_is_put_on_the_list_and_a_kept_photo_after_it_too() {
+    let mut r = rig("each", Allow::default());
+    for n in 1..=2 {
+        let a = r.open("a.jpg").await;
+        r.edit(&a).await;
+        let desk = r.stage.desks.lock().unwrap().last().cloned();
+        desk.unwrap_or(r.desk.clone()).stop();
+        r.open("b.jpg").await;
+        assert_eq!(r.lost().len(), n);
+    }
+    let ids = r.session.photos.lock().unwrap().open.names();
+    r.edit(&format!("pc:{}", ids[0])).await;
+    let said = r.finish(true).await.unwrap();
+    assert!(said.contains("b (unfinished).psd"), "{said}");
+    assert_eq!(r.lost(), [1, 1]);
+    assert_eq!(r.stage.saved.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_photo_that_cannot_be_kept_is_said_beside_those_that_are() {
+    let mut r = rig("mixed", Allow::default());
+    for f in ["a.jpg", "b.jpg"] {
+        let id = r.open(f).await;
+        r.edit(&id).await;
+    }
+    r.desk.unkeepable.lock().unwrap().push("pc:0".into());
+    let said = r.finish(true).await.unwrap();
+    assert!(said.contains("b (unfinished).psd"), "{said}");
+    assert!(
+        said.ends_with("One open photo could not be kept."),
+        "{said}"
+    );
+    assert_eq!(r.lost(), [1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn keeping_the_photos_ends_in_time_and_the_rest_are_said() {
+    let mut r = rig("slow", Allow::default());
+    for f in ["a.jpg", "b.jpg", "a.jpg"] {
+        let id = r.open(f).await;
+        r.edit(&id).await;
+    }
+    *r.desk.keep_takes.lock().unwrap() = Duration::from_secs(25);
+    let began = Instant::now();
+    r.finish(true).await;
+    let took = began.elapsed();
+    assert!(
+        took >= KEEPING && took < KEEPING + Duration::from_secs(1),
+        "{took:?}"
+    );
+    assert_eq!(r.desk.kept(), ["pc:0", "pc:1"]);
+    assert_eq!(r.lost(), [1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn when_the_app_ends_first_what_is_not_kept_by_then_is_lost_once() {
+    let mut r = rig("first", Allow::default());
+    for f in ["a.jpg", "b.jpg"] {
+        let id = r.open(f).await;
+        r.edit(&id).await;
+    }
+    *r.desk.keep_takes.lock().unwrap() = Duration::from_secs(15);
+    let (session, desk) = (r.session.clone(), r.desk.clone());
+    let app_ends = async {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        desk.stop();
+        assert!(session.lost());
+    };
+    tokio::join!(r.finish(true), app_ends);
+    assert_eq!(r.desk.kept(), ["pc:0"]);
+    assert_eq!(r.lost(), [1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_that_nothing_ends_does_not_keep_it_on() {
+    let mut r = rig("stuck", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.desk.next(Step::Stuck);
+    r.send("crop", json!({ "document": a }));
+    r.a_moment().await;
+    let began = Instant::now();
+    r.finish(true).await;
+    let took = began.elapsed();
+    assert!(
+        took >= ENDING && took < ENDING + Duration::from_secs(1),
+        "{took:?}"
+    );
+    assert!(!r.desk.alive());
+    assert_eq!(r.lost(), [1]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -458,13 +578,7 @@ async fn it_knows_which_work_is_in_no_file() {
     let mut r = rig("unsaved", Allow::default());
     let a = r.open("a.jpg").await;
     assert_eq!(r.unsaved(), 0);
-    // An edit the editor refuses changes nothing.
-    r.desk.next(Step::Refused);
-    r.edit(&a).await;
-    assert_eq!(r.unsaved(), 0);
-    r.desk.next(Step::After(Duration::ZERO));
-    r.edit(&a).await;
-    assert_eq!(r.unsaved(), 1);
+    // An edit that fails may have been done in part.
     r.desk.next(Step::Refused);
     r.edit(&a).await;
     assert_eq!(r.unsaved(), 1);
@@ -565,6 +679,24 @@ async fn a_call_stopped_while_the_editor_starts_never_reaches_it() {
         assert!(r.stage.desks.lock().unwrap().is_empty());
         assert!(r.desk.verbs().is_empty());
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_whose_line_drops_while_the_editor_starts_never_reaches_it() {
+    let mut r = rig("start-down", Allow::default());
+    r.desk.stop();
+    *r.stage.start_takes.lock().unwrap() = Duration::from_secs(40);
+    let file = r.session.shared.folders[0].join("a.jpg");
+    r.send("open_photo", json!({ "file_path": file }));
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    r.session.down();
+    r.session.up(2);
+    tokio::time::sleep(MINUTE).await;
+    let desk = r.stage.desks.lock().unwrap()[0].clone();
+    assert!(desk.verbs().is_empty());
+    // The next one, on the new line, is done.
+    r.open("b.jpg").await;
+    assert_eq!(desk.verbs(), ["open_photo"]);
 }
 
 #[tokio::test(start_paused = true)]

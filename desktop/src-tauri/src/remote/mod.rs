@@ -174,10 +174,11 @@ struct Current {
 struct Now {
     phase: Phase,
     message: Option<String>,
-    /// What became of the photos that were open when it was last turned off.
+    /// What became of open photos since it was last turned on.
     kept: Option<String>,
     current: Option<Current>,
     activity: Activity,
+    session: Option<Arc<Session<App>>>,
     /// Turns it off.
     quit: Option<watch::Sender<bool>>,
     /// Stops the call that is running.
@@ -185,6 +186,16 @@ struct Now {
     engine: Option<Arc<Engine>>,
     /// This computer has been added to an account. Read from the keychain once, then kept up to date.
     linked: Option<bool>,
+}
+
+impl Now {
+    /// Added to what the person was told before: they may not have read it yet.
+    fn tell(&mut self, text: String) {
+        self.kept = Some(match self.kept.take() {
+            Some(before) => format!("{before} {text}"),
+            None => text,
+        });
+    }
 }
 
 pub struct RemoteState {
@@ -495,12 +506,28 @@ impl Host for App {
     }
 
     fn saved(&self, file: &str, ms: u64) {
+        self.list("export_photo", file.into(), Outcome::Done, ms);
+    }
+
+    fn lost(&self, photos: usize) {
+        let about = lost_text(photos);
+        self.list("keep_open_photos", about, Outcome::Failed, 0);
+    }
+
+    fn tell(&self, text: String) {
+        update(&self.app, |n| n.tell(text));
+    }
+}
+
+impl App {
+    /// Puts what the app itself did on the person's list, on the disk too.
+    fn list(&self, verb: &str, about: String, outcome: Outcome, ms: u64) {
         let entry = Entry {
             at: now_secs(),
             app: "Editmamei Desktop".into(),
-            verb: "export_photo".into(),
-            about: file.into(),
-            outcome: Outcome::Done,
+            verb: verb.into(),
+            about,
+            outcome,
             ms,
         };
         update(&self.app, |n| {
@@ -509,9 +536,12 @@ impl Host for App {
             }
         });
     }
+}
 
-    fn tell(&self, text: String) {
-        update(&self.app, |n| n.kept = Some(text));
+fn lost_text(photos: usize) -> String {
+    match photos {
+        1 => "1 was not kept".into(),
+        n => format!("{n} were not kept"),
     }
 }
 
@@ -840,6 +870,7 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
         shared: shared.clone(),
     };
     let session = Arc::new(Session::new(host, shared, engine, out_tx, quit.clone()));
+    update(&app, |n| n.session = Some(session.clone()));
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
         let worker = tokio::spawn(session.clone().work(queue_rx));
@@ -853,9 +884,12 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
             // The edit that was running ends with its engine.
             ended(&a, n, Outcome::Stopped, None);
             n.quit = None;
+            n.session = None;
             n.phase = Phase::Off;
             n.message = message.map(str::to_string);
-            n.kept = kept.or(n.kept.take());
+            if let Some(text) = kept {
+                n.tell(text);
+            }
         });
     });
     remote_status(app.clone()).await
@@ -880,6 +914,7 @@ async fn turn_off(app: &AppHandle) {
 pub async fn before_update(app: &AppHandle) {
     if !app.state::<RemoteState>().is_off() {
         turn_off(app).await;
+        cut_off(app);
     }
 }
 
@@ -954,19 +989,41 @@ pub fn on_exit(app: &AppHandle) {
     while !state.is_off() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
-    let engine = {
+    cut_off(app);
+}
+
+/// The app ends now, whatever is still going on: the engine goes, and work that is not kept by now is on the person's list.
+fn cut_off(app: &AppHandle) {
+    let state = app.state::<RemoteState>();
+    let (engine, session) = {
         let mut now = state.now.lock().unwrap();
         ended(app, &mut now, Outcome::Stopped, None);
-        now.engine.take()
+        (now.engine.take(), now.session.take())
     };
     if let Some(e) = engine {
         e.stop_now();
+    }
+    if let Some(s) = session {
+        s.lost();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_later_notice_does_not_take_the_place_of_one_not_read_yet() {
+        let mut now = Now::default();
+        now.tell("One open photo was closed.".into());
+        now.tell("The photo that was open is kept.".into());
+        assert_eq!(
+            now.kept.as_deref(),
+            Some("One open photo was closed. The photo that was open is kept.")
+        );
+        assert_eq!(lost_text(1), "1 was not kept");
+        assert_eq!(lost_text(2), "2 were not kept");
+    }
 
     const HOME: &str = "https://connect.invalid";
 

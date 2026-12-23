@@ -263,7 +263,8 @@ to: the status says `available: false`, the page is not shown and it cannot be t
 - **Open photos** (`documents.rs`, `session.rs`): each photo has an id that is never used again, so one app closing a photo does not
   move the edits of another. When remote control ends, photos with work that is in no file are kept as new layered files in the
   chosen folder, and the page says which.
-- **What was done** (`activity.rs`): a list on this computer only, which the person can clear.
+- **What was done** (`activity.rs`): a list on this computer only, which the person can clear. Open photos that could not be kept
+  are on it too, so that it is still said after the app was closed.
 
 A step that is stopped has 20 seconds to end before the engine is stopped with it. Turning off allows 15 seconds when there is
 unsaved work and 5 when there is none.
