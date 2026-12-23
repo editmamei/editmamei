@@ -173,6 +173,15 @@ describe('discard accounting', () => {
     expect(readOutboxWithDiscards({ dir })).toMatchObject({ discarded: 1 });
   });
 
+  it('counts a line that parses to something other than an event as a discard', () => {
+    const dir = freshDir();
+    appendOutboxSync([usage('photoshop_a')], { dir });
+    appendFileSync(outboxPath({ dir }), 'null\n7\n', 'utf8');
+    const read = readOutboxWithDiscards({ dir });
+    expect(read.events).toHaveLength(1);
+    expect(read.discarded).toBe(2);
+  });
+
   it('returns 0 from an append that lands cleanly', () => {
     const dir = freshDir();
     expect(appendOutboxSync([usage('photoshop_a')], { dir })).toBe(0);

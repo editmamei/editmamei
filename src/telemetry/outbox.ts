@@ -300,7 +300,10 @@ function parseOutbox(raw: string): OutboxRead {
     const trimmed = line.trim();
     if (trimmed.length === 0) continue;
     try {
-      events.push(JSON.parse(trimmed) as TelemetryEvent);
+      const event = JSON.parse(trimmed) as TelemetryEvent | null;
+      // A line that parses to something other than an event is as corrupt as one that doesn't.
+      if (typeof event === 'object' && event !== null) events.push(event);
+      else discarded += 1;
     } catch {
       discarded += 1;
     }
