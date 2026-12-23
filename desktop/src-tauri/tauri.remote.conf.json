@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Editmamei Desktop Remote",
+  "identifier": "com.editmamei.desktop.remote",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "visible": false,
+        "title": "Editmamei Desktop (remote control trial)",
+        "width": 1080,
+        "height": 720,
+        "minWidth": 820,
+        "minHeight": 560
+      }
+    ]
+  },
+  "bundle": { "createUpdaterArtifacts": false },
+  "plugins": { "updater": { "endpoints": [] } }
+}

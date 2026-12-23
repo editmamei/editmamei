@@ -923,6 +923,91 @@ impl ConnectState {
     where
         F: FnOnce(&str) -> Result<(), String>,
     {
+        let reply = self.authorize(open, timeout, &self.endpoints.mcp()).await?;
+        let replaced = {
+            // Not while a refresh or an unlink is in flight: neither may write over a fresh sign-in, or the reverse.
+            let _turn = self.refresh_lock.lock().await;
+            let before = self.store.load().ok().flatten();
+            self.store.save(&Stored {
+                client_id: Some(CLIENT_ID.to_string()),
+                access_token: Some(reply.access_token),
+                refresh_token: reply.refresh_token,
+                expires_at: Some(now_secs() + reply.expires_in),
+            })?;
+            before
+        };
+        // A sign-in under another client id is not used again: the server need not keep it.
+        if let Some(old) = replaced.filter(|s| s.has_tokens() && !s.is_ours()) {
+            let _ = tokio::time::timeout(Duration::from_secs(5), self.revoke(&old)).await;
+        }
+        self.set_notice(None);
+        Ok(self.status())
+    }
+
+    /// A sign-in for one address of the server, used at once and never kept.
+    pub async fn one_time_token<F>(&self, path: &str, open: F) -> Result<String, String>
+    where
+        F: FnOnce(&str) -> Result<(), String>,
+    {
+        let reply = self
+            .authorize(open, LINK_TIMEOUT, &self.endpoints.at(path))
+            .await?;
+        Ok(reply.access_token)
+    }
+
+    pub fn origin(&self) -> String {
+        self.endpoints.base.origin().ascii_serialization()
+    }
+
+    /// A request to one of the server's own paths, by an app part that adds its own proof. `?` and a query may follow the
+    /// path. It follows no redirect.
+    pub(crate) fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let (path, query) = match path.split_once('?') {
+            Some((p, q)) => (p, Some(q)),
+            None => (path, None),
+        };
+        let mut url = self.endpoints.at(path);
+        url.set_query(query);
+        self.http.request(method, url)
+    }
+
+    /// Posts JSON to one of the server's own paths. The status and what it answered (null when that was not JSON).
+    pub async fn post_json(
+        &self,
+        path: &str,
+        bearer: Option<&str>,
+        body: &Value,
+    ) -> Result<(u16, Value), String> {
+        let mut req = self
+            .http
+            .post(self.endpoints.at(path))
+            .timeout(Duration::from_secs(20))
+            .json(body);
+        if let Some(t) = bearer {
+            req = req.bearer_auth(t);
+        }
+        let res = req
+            .send()
+            .await
+            .map_err(|_| "Editmamei Connect could not be reached.".to_string())?;
+        let status = res.status().as_u16();
+        let bytes = read_capped(res, MAX_JSON).await?;
+        Ok((
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        ))
+    }
+
+    /// The browser sign-in for `resource`.
+    async fn authorize<F>(
+        &self,
+        open: F,
+        timeout: Duration,
+        resource: &Url,
+    ) -> Result<TokenReply, String>
+    where
+        F: FnOnce(&str) -> Result<(), String>,
+    {
         if self.linking.swap(true, Ordering::SeqCst) {
             return Err(
                 "A sign-in is already open. Finish it in your browser, or wait a few minutes."
@@ -948,7 +1033,7 @@ impl ConnectState {
             &redirect,
             &pkce_challenge(&verifier),
             &state,
-            &self.endpoints.mcp(),
+            resource,
         );
         if !self.authorize_accepted(&url).await? {
             return Err("Editmamei did not accept the sign-in request. Try again.".into());
@@ -981,7 +1066,7 @@ impl ConnectState {
                     ("redirect_uri", &redirect),
                     ("client_id", CLIENT_ID),
                     ("code_verifier", &verifier),
-                    ("resource", self.endpoints.mcp().as_str()),
+                    ("resource", resource.as_str()),
                 ],
             )
             .await
@@ -993,24 +1078,7 @@ impl ConnectState {
                     "Editmamei could not be reached to finish the sign-in.".to_string()
                 }
             })?;
-        let replaced = {
-            // Not while a refresh or an unlink is in flight: neither may write over a fresh sign-in, or the reverse.
-            let _turn = self.refresh_lock.lock().await;
-            let before = self.store.load().ok().flatten();
-            self.store.save(&Stored {
-                client_id: Some(CLIENT_ID.to_string()),
-                access_token: Some(reply.access_token),
-                refresh_token: reply.refresh_token,
-                expires_at: Some(now_secs() + reply.expires_in),
-            })?;
-            before
-        };
-        // A sign-in under another client id is not used again: the server need not keep it.
-        if let Some(old) = replaced.filter(|s| s.has_tokens() && !s.is_ours()) {
-            let _ = tokio::time::timeout(Duration::from_secs(5), self.revoke(&old)).await;
-        }
-        self.set_notice(None);
-        Ok(self.status())
+        Ok(reply)
     }
 
     /// Revokes what the server holds (best effort, short timeouts) and deletes the keychain entry, even when the
@@ -1286,19 +1354,24 @@ pub fn connect_link_cancel(state: State<'_, ConnectState>) {
     state.cancel_link();
 }
 
+/// Shows a sign-in page in the browser.
+pub fn open_sign_in(url: &str) -> Result<(), String> {
+    let ok = url.starts_with("https://") || url.starts_with("http://127.0.0.1");
+    if !ok {
+        return Err("The sign-in address is not acceptable.".to_string());
+    }
+    // Debug builds only: a test signs in from a browser it drives, and reads the address here.
+    #[cfg(debug_assertions)]
+    if let Some(p) = std::env::var_os("EDITMAMEI_SIGN_IN_FILE") {
+        return std::fs::write(p, url).map_err(|_| "The address could not be written.".into());
+    }
+    tauri_plugin_opener::open_url(url, None::<&str>)
+        .map_err(|_| "The browser could not be opened.".to_string())
+}
+
 #[tauri::command]
 pub async fn connect_link(state: State<'_, ConnectState>) -> Result<Status, AppError> {
-    state
-        .link(|url| {
-            let ok = url.starts_with("https://") || url.starts_with("http://127.0.0.1");
-            if !ok {
-                return Err("The sign-in address is not acceptable.".to_string());
-            }
-            tauri_plugin_opener::open_url(url, None::<&str>)
-                .map_err(|_| "The browser could not be opened.".to_string())
-        })
-        .await
-        .map_err(AppError::from)
+    state.link(open_sign_in).await.map_err(AppError::from)
 }
 
 #[tauri::command]

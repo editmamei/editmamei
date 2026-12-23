@@ -20,6 +20,7 @@ mod keystore;
 mod mindsets;
 mod nix;
 mod providers;
+mod remote;
 mod report;
 #[cfg(unix)]
 mod shim;
@@ -29,14 +30,37 @@ mod updater;
 mod upgrade;
 mod util;
 
-use tauri::{AppHandle, Manager, RunEvent};
+use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder, WindowEvent};
 
-fn show_main(app: &AppHandle) {
+/// Shows the window, and makes it when the app was started without one.
+pub(crate) fn show_main(app: &AppHandle) {
+    if app.get_webview_window("main").is_some() {
+        return bring_up(app);
+    }
+    // Windows cannot make a window from inside an event handler.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = make_main(&app) {
+            eprintln!("The window could not be opened: {e}");
+        }
+        bring_up(&app);
+    });
+}
+
+fn bring_up(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+    remote::window_shown(app);
+}
+
+/// The main window, still hidden (tauri.conf.json). The app counts as in use from here on.
+fn make_main(app: &AppHandle) -> tauri::Result<()> {
+    WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?.build()?;
+    telemetry::start(app);
+    Ok(())
 }
 
 fn main() {
@@ -48,6 +72,7 @@ fn main() {
     // The Windows uninstaller runs this binary with the flag: one event, no window, never a failure.
     if std::env::args().any(|a| a == "--report-uninstall") {
         telemetry::report_uninstall();
+        remote::on_uninstall();
         std::process::exit(0);
     }
     // Known WebKitGTK bug: with the NVIDIA driver the DMA-BUF renderer can leave the window blank. Turning it off
@@ -68,6 +93,9 @@ fn main() {
     }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if remote::started_again(app, &argv) {
+                return;
+            }
             // The frontend routes argv (e.g. `--setup`) from the event below.
             show_main(app);
             use tauri::Emitter;
@@ -81,6 +109,7 @@ fn main() {
         .manage(connect::ConnectState::default())
         .manage(account_ai::AccountAi::default())
         .manage(telemetry::Telemetry::default())
+        .manage(remote::RemoteState::default())
         .setup(|app| {
             // First: it tells a new install from an earlier one by files the rest of the app writes.
             update_prefs::start(app.handle());
@@ -88,9 +117,13 @@ fn main() {
             if let Ok(dir) = app.path().app_config_dir() {
                 keystore::init(dir.join("keys-index.json"));
             }
-            // The main window starts hidden (tauri.conf.json).
-            show_main(app.handle());
-            telemetry::start(app.handle());
+            if remote::starts_in_background(app.handle()) {
+                remote::start_in_background(app.handle());
+            } else {
+                make_main(app.handle())?;
+                bring_up(app.handle());
+            }
+            remote::resume(app.handle());
             #[cfg(feature = "ipc-probe")]
             ipc_probe::start(app.handle());
             // macOS and Linux: rewrite the AI apps' shim, and move entries an earlier version pointed at the launcher.
@@ -184,15 +217,47 @@ fn main() {
             update_prefs::update_settings_set,
             updater::update_check,
             updater::update_check_at_launch,
-            updater::update_install
+            updater::update_install,
+            remote::remote_status,
+            remote::remote_add_folder,
+            remote::remote_remove_folder,
+            remote::remote_choose_output,
+            remote::remote_set_allow,
+            remote::remote_set_at_login,
+            remote::remote_clear_activity,
+            remote::remote_turn_on,
+            remote::remote_turn_off,
+            remote::remote_cancel,
+            remote::remote_forget,
+            remote::remote_folder_on,
+            remote::remote_folder_off,
+            remote::remote_folder_choose,
+            remote::remote_folder_answer,
+            remote::remote_folder_again,
+            remote::remote_folder_open,
+            remote::remote_folder_at_login,
+            remote::remote_included,
+            remote::remote_stored,
+            remote::remote_stored_small,
+            remote::remote_stored_file
         ])
         .build(tauri::generate_context!())
         .expect("error while building Editmamei Desktop");
 
-    app.run(|handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(|handle, event| match event {
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::CloseRequested { api, .. },
+            ..
+        } if label == "main" => remote::on_close(handle, &api),
+        // The Dock icon.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => show_main(handle),
+        RunEvent::Exit => {
             engine::kill(&handle.state::<engine::EngineState>());
+            remote::on_exit(handle);
             telemetry::on_exit(handle);
         }
+        _ => {}
     });
 }

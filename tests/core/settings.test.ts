@@ -621,6 +621,9 @@ describe('applyEditorEnvOverride (Claude Desktop manifest toggle)', () => {
   });
 
   it('overrides the pin on a recognized value, non-mutating', () => {
+    expect(applyEditorEnvOverride(base, { EDITMAMEI_EDITOR: 'photocraft' }).editor).toBe(
+      'photocraft'
+    );
     const out = applyEditorEnvOverride(base, { EDITMAMEI_EDITOR: 'gimp' });
     expect(out.editor).toBe('gimp');
     expect(base.editor).toBe('auto'); // original untouched

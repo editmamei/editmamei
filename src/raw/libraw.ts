@@ -80,6 +80,7 @@ export const RAW_EXTENSIONS: readonly string[] = [
   'mos',
   'kdc',
   'dcr',
+  'mrw',
 ];
 
 /** The lower-case extension without its dot when `name` is a raw camera file, else undefined. */

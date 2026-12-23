@@ -19,6 +19,7 @@ import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { EditorId } from '../verbs/types.js';
+import { isRemote } from '../core/remote-guard.js';
 import {
   locateProgram,
   notInstalledSentence,
@@ -27,7 +28,8 @@ import {
   type DiscoverDeps,
   type ExternalDeveloper,
 } from './external.js';
-import { librawDir, resolveLibRaw, type LibRawTools } from './libraw.js';
+import { librawDir, resolveLibRaw, type LibRawTools, type Runner } from './libraw.js';
+import { sandboxRunner, sandboxedLibRaw } from './sandbox.js';
 
 export type RawDeveloperId = 'camera_raw' | 'darktable' | 'rawtherapee' | 'libraw';
 export const RAW_DEVELOPERS: readonly RawDeveloperId[] = [
@@ -226,12 +228,30 @@ export function engineLibRaw(): LibRawTools | undefined {
   return resolveLibRaw(librawDir(join(here, '..', 'bin')));
 }
 
+/** LibRaw as WebAssembly, where the app that carries this engine put it. */
+function engineSandbox(): LibRawTools | undefined {
+  const here = dirname(fileURLToPath(import.meta.url));
+  return sandboxedLibRaw(join(here, '..', 'bin', 'libraw', 'wasm'));
+}
+
 export interface Machine {
   discover: DiscoverDeps;
   libraw: LibRawTools | undefined;
+  run?: Runner;
 }
 
-export const realMachine = (): Machine => ({ discover: realDiscover(), libraw: engineLibRaw() });
+export const realMachine = (): Machine =>
+  isRemote() ? remoteMachine() : { discover: realDiscover(), libraw: engineLibRaw() };
+
+/**
+ * For calls from another device: the sandboxed LibRaw or nothing. No installed program is looked
+ * for, and no settings file beside the photo is read.
+ */
+export const remoteMachine = (libraw = engineSandbox()): Machine => ({
+  discover: { platform: process.platform, env: {}, isFile: () => false, readDir: () => [] },
+  libraw,
+  run: sandboxRunner,
+});
 
 /** The developers installed here (Camera Raw is left to the caller, which knows Photoshop). */
 export function installedDevelopers(m: Machine): { id: RawDeveloperId; path?: string }[] {

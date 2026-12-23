@@ -31,6 +31,7 @@
 *.ps1 text eol=crlf
 
 # Binary — never touched.
+*.wasm binary
 *.png binary
 *.jpg binary
 *.jpeg binary

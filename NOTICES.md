@@ -159,6 +159,16 @@ license; the license file published with each release, which also lists the
 licenses of the components built into the binary, is
 <https://github.com/nodejs/node/blob/main/LICENSE>.
 
+### LibRaw
+
+The app carries LibRaw's own sample programs `dcraw_emu` and `raw-identify`
+(LibRaw 0.22.3, unmodified), built to WebAssembly, to develop raw camera files.
+LibRaw is released under the LGPL-2.1 or the CDDL-1.0, at your choice. The
+source, the build script, both licenses and the components linked in (libjpeg,
+zlib, and Emscripten's runtime with musl and libc++) are named in
+`desktop/libraw/SOURCE.md`, which the app carries too. This software is based in
+part on the work of the Independent JPEG Group.
+
 ### Fonts
 
 The fonts that compose pages may use are bundled into the app, so they are never

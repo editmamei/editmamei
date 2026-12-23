@@ -1,0 +1,1793 @@
+//! Remote control: the person's AI app edits photos on this computer through Editmamei Connect.
+//!
+//! - It is off until the person turns it on, and off again at the next launch, unless they chose "Start with Windows"
+//!   (`at_login`). While it is on the app goes on with its window closed (`background`). Nothing listens: this side
+//!   opens one connection out, to the relay (`link`).
+//! - Every call carries a grant Connect signed for this computer, once (`jws::check_grant`); the relay cannot make one.
+//!   Then this computer's own list decides (`policy::decide`): which verbs, and only the folders the person shared.
+//! - Calls run one at a time in an engine of their own, held to PhotoCraft (`engine`).
+//! - The computer's private key is made here and kept in the system keychain.
+
+mod activity;
+mod at_login;
+#[cfg(feature = "remote")]
+mod background;
+mod documents;
+mod engine;
+#[cfg_attr(not(all(windows, feature = "remote")), path = "folder/none.rs")]
+mod folder;
+mod jws;
+mod link;
+mod photos;
+mod policy;
+mod session;
+mod stored;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, Url};
+use tokio::sync::{mpsc, watch};
+
+use crate::connect::{ConnectState, Endpoints, KeyringStore, open_sign_in};
+use crate::error::AppError;
+use crate::files::{check_folder_at, local_path, windows_system_roots};
+use crate::util::now_secs;
+use activity::{Activity, Entry, Outcome};
+use engine::{Engine, ROOTS_SEPARATOR};
+use jws::{DeviceKey, Grant, Jwk, Used};
+use link::{End, Event};
+use photos::{Me, Origins};
+use policy::{Allow, Shared};
+use session::{Call, ENDING, Editor, Host, KEEPING, Session, stay_awake};
+
+/// The Connect this build signs in to. Only a build with the feature has one.
+#[cfg(feature = "remote")]
+const CONNECT: Option<&str> = Some(env!("EDITMAMEI_REMOTE_CONNECT"));
+#[cfg(not(feature = "remote"))]
+const CONNECT: Option<&str> = None;
+
+const DEVICES_PATH: &str = "/desktop/devices";
+const LEAVE_PATH: &str = "/desktop/devices/leave";
+const CONFIG_FILE: &str = "remote.json";
+const ACTIVITY_FILE: &str = "remote-activity.json";
+const USED_FILE: &str = "remote-used.json";
+const ORIGINS_FILE: &str = "remote-photos.json";
+const STATUS_EVENT: &str = "remote://status";
+/// Calls that may wait while one runs.
+const MAX_WAITING: usize = 5;
+const MAX_FOLDERS: usize = 20;
+/// How long the app may take to close while photos are being kept.
+const EXIT: Duration = Duration::from_secs(20);
+/// How often it tries to turn itself on after Windows started the app, and how long it waits in between: a folder on
+/// another drive may not be there yet.
+const START_TRIES: u32 = 5;
+const START_AGAIN: Duration = Duration::from_secs(30);
+/// How often in a row the relay may say it does not know this computer before that is believed: a clock is often wrong
+/// for a moment after a sleep.
+const UNKNOWN_TRIES: u32 = 6;
+
+// ---------------------------------------------------------------------------------------------
+// What is kept
+// ---------------------------------------------------------------------------------------------
+
+/// The person's choices. Not secret: a file in the app's settings folder.
+#[derive(Serialize, Deserialize, Default, Clone)]
+struct Choices {
+    #[serde(default)]
+    folders: Vec<PathBuf>,
+    #[serde(default)]
+    output: Option<PathBuf>,
+    #[serde(default)]
+    allow: Allow,
+    /// The person has been told that the app goes on with its window closed.
+    #[serde(default)]
+    told_background: bool,
+}
+
+/// This computer's place in the person's account, in the system keychain. No `Debug`: it holds the private key.
+#[derive(Serialize, Deserialize, Clone)]
+struct Identity {
+    device_id: String,
+    user: String,
+    issuer: String,
+    relay: String,
+    grant_keys: Vec<Jwk>,
+    key: String,
+}
+
+fn account(origin: &str) -> String {
+    format!("editmamei-remote@{origin}")
+}
+
+/// What Connect answered when this computer was added, held to what this build may talk to.
+fn identity_from(v: &Value, origin: &str, key: &DeviceKey) -> Option<Identity> {
+    let text = |k: &str| {
+        v[k].as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 300)
+            .map(str::to_string)
+    };
+    let id = Identity {
+        device_id: text("device_id")?,
+        user: text("user")?,
+        issuer: text("issuer")?,
+        relay: text("relay")?,
+        grant_keys: serde_json::from_value(v["grant_keys"].clone()).ok()?,
+        key: key.to_text(),
+    };
+    let relay: Url = id.relay.parse().ok()?;
+    let ok = id.issuer == origin
+        && relay.scheme() == "wss"
+        && relay.username().is_empty()
+        && relay.password().is_none()
+        && !id.grant_keys.is_empty()
+        && id.grant_keys.iter().all(|k| k.kid.is_some());
+    ok.then_some(id)
+}
+
+/// The relay's own name, as a proof to it is addressed.
+fn relay_name(relay: &Url) -> String {
+    let host = relay.host_str().unwrap_or("");
+    match relay.port() {
+        Some(p) => format!("https://{host}:{p}"),
+        None => format!("https://{host}"),
+    }
+}
+
+fn name_from(system: &str) -> String {
+    let name = system.trim().trim_end_matches(".local");
+    match name {
+        "" | "localhost" => "My computer".into(),
+        n => n.chars().take(60).collect(),
+    }
+}
+
+fn computer_name() -> String {
+    static NAME: OnceLock<String> = OnceLock::new();
+    let find = || {
+        let name = if cfg!(windows) {
+            std::env::var("COMPUTERNAME").ok()
+        } else {
+            std::process::Command::new("hostname")
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        };
+        name_from(name.as_deref().unwrap_or(""))
+    };
+    NAME.get_or_init(find).clone()
+}
+
+// ---------------------------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Serialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+enum Phase {
+    #[default]
+    Off,
+    /// Waiting for the person to finish in their browser.
+    SignIn,
+    Starting,
+    On,
+    /// No connection now; it tries again by itself.
+    Waiting,
+    /// Nothing more comes in. The open photos are being kept.
+    Stopping,
+}
+
+#[derive(Serialize, Clone)]
+struct Current {
+    app: String,
+    verb: String,
+    about: String,
+    since: u64,
+}
+
+#[derive(Default)]
+struct Now {
+    phase: Phase,
+    message: Option<String>,
+    /// What became of open photos since it was last turned on.
+    kept: Option<String>,
+    current: Option<Current>,
+    activity: Activity,
+    session: Option<Arc<Session<App>>>,
+    /// Turns it off.
+    quit: Option<watch::Sender<bool>>,
+    /// Stops the call that is running.
+    stop: Option<Arc<watch::Sender<bool>>>,
+    engine: Option<Arc<Engine>>,
+    /// This computer has been added to an account. Read from the keychain once, then kept up to date.
+    linked: Option<bool>,
+}
+
+impl Now {
+    /// Added to what the person was told before: they may not have read it yet.
+    fn tell(&mut self, text: String) {
+        self.kept = Some(match self.kept.take() {
+            Some(before) => format!("{before} {text}"),
+            None => text,
+        });
+    }
+}
+
+pub struct RemoteState {
+    /// None in a build without the feature: then nothing here does anything.
+    connect: Option<Arc<ConnectState>>,
+    now: Mutex<Now>,
+    /// Grants already taken: neither turning it off and on nor starting the app again makes one good again.
+    used: Mutex<Used>,
+    /// Which files here are photos of the account.
+    origins: Mutex<Origins>,
+    /// The photo storage as a folder here.
+    #[cfg(all(windows, feature = "remote"))]
+    folder: folder::State,
+    /// One of turn on, turn off and forget at a time.
+    turn: tokio::sync::Mutex<()>,
+    /// Ends the sign-in that is open in the browser for the photo folder.
+    signing: Mutex<Option<watch::Sender<bool>>>,
+    /// The icon as it is now.
+    #[cfg(feature = "remote")]
+    drawn: Mutex<Option<background::Look>>,
+}
+
+impl Default for RemoteState {
+    fn default() -> Self {
+        let connect = CONNECT.map(|base| {
+            let endpoints = Endpoints::new(base).expect("the remote address is valid");
+            let store = Arc::new(KeyringStore::for_endpoints(&endpoints));
+            Arc::new(ConnectState::new(endpoints, store))
+        });
+        Self {
+            connect,
+            now: Mutex::default(),
+            used: Mutex::default(),
+            origins: Mutex::default(),
+            #[cfg(all(windows, feature = "remote"))]
+            folder: folder::State::default(),
+            turn: tokio::sync::Mutex::new(()),
+            signing: Mutex::default(),
+            #[cfg(feature = "remote")]
+            drawn: Mutex::default(),
+        }
+    }
+}
+
+impl RemoteState {
+    fn connect(&self) -> Result<&Arc<ConnectState>, String> {
+        self.connect
+            .as_ref()
+            .ok_or_else(|| "Remote control is not in this version.".to_string())
+    }
+
+    fn identity(&self) -> Result<Option<Identity>, String> {
+        let origin = self.connect()?.origin();
+        match crate::keystore::store().read(&account(&origin)) {
+            Ok(Some(t)) => Ok(serde_json::from_str::<Identity>(&t)
+                .ok()
+                .filter(|i| i.issuer == origin)),
+            Ok(None) => Ok(None),
+            Err(_) => Err("The system keychain could not be read.".into()),
+        }
+    }
+
+    fn forget_identity(&self) -> Result<(), String> {
+        let gone = crate::keystore::store()
+            .delete(&account(&self.connect()?.origin()))
+            .map_err(|_| {
+                "This computer's key could not be removed from the system keychain.".into()
+            });
+        self.now.lock().unwrap().linked = None;
+        gone
+    }
+
+    fn is_off(&self) -> bool {
+        self.now.lock().unwrap().phase == Phase::Off
+    }
+}
+
+#[derive(Serialize, Clone)]
+pub struct Status {
+    available: bool,
+    phase: Phase,
+    message: Option<String>,
+    kept: Option<String>,
+    computer: String,
+    /// This computer has been added to an account.
+    linked: bool,
+    folders: Vec<PathBuf>,
+    output: Option<PathBuf>,
+    /// A chosen folder that is the person's whole home folder, or holds it: far more than photos.
+    whole_home: Option<PathBuf>,
+    allow: Allow,
+    /// It turns on when the person signs in to the computer. None where the app cannot do that.
+    at_login: Option<bool>,
+    current: Option<Current>,
+    /// Newest first.
+    activity: Vec<Entry>,
+    /// The person's photo storage as a folder here. None where the app cannot do that.
+    photo_folder: Option<folder::Shown>,
+}
+
+fn status(app: &AppHandle) -> Status {
+    let state = app.state::<RemoteState>();
+    let choices = if state.connect.is_some() {
+        read_choices(app)
+    } else {
+        Choices::default()
+    };
+    let known = state.now.lock().unwrap().linked;
+    let linked = known.unwrap_or_else(|| matches!(state.identity(), Ok(Some(_))));
+    let photo_folder = state.connect.as_ref().and_then(|_| folder::shown(app));
+    let mut now = state.now.lock().unwrap();
+    now.linked.get_or_insert(linked);
+    if state.connect.is_some()
+        && let Some(f) = activity_path(app)
+    {
+        now.activity.read(&f);
+    }
+    Status {
+        available: state.connect.is_some(),
+        phase: now.phase,
+        message: now.message.clone(),
+        kept: now.kept.clone(),
+        computer: computer_name(),
+        linked,
+        whole_home: app
+            .path()
+            .home_dir()
+            .ok()
+            .and_then(|h| holds_home(&choices, &h)),
+        folders: choices.folders,
+        output: choices.output,
+        allow: choices.allow,
+        at_login: state
+            .connect
+            .as_ref()
+            .and_then(|_| at_login::is_on(&login_name(app), BACKGROUND)),
+        current: now.current.clone(),
+        activity: now.activity.list(),
+        photo_folder,
+    }
+}
+
+/// Changes what is happening now, and tells the window.
+fn update(app: &AppHandle, f: impl FnOnce(&mut Now)) {
+    f(&mut app.state::<RemoteState>().now.lock().unwrap());
+    let _ = app.emit_to("main", STATUS_EVENT, status(app));
+    #[cfg(feature = "remote")]
+    background::refresh(app);
+}
+
+fn show(app: &AppHandle, phase: Phase, message: Option<&str>) {
+    update(app, |n| {
+        n.phase = phase;
+        n.message = message.map(str::to_string);
+    });
+}
+
+fn choices_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|d| d.join(CONFIG_FILE))
+        .map_err(|_| "The app's settings folder is unknown.".into())
+}
+
+/// Beside what the app keeps for this computer alone, so it does not travel with a roaming profile.
+fn own_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
+    app.path().app_local_data_dir().ok().map(|d| d.join(name))
+}
+
+fn activity_path(app: &AppHandle) -> Option<PathBuf> {
+    own_file(app, ACTIVITY_FILE)
+}
+
+/// The edit that was running has ended: it goes on the person's list.
+fn ended(app: &AppHandle, n: &mut Now, outcome: Outcome, ms: Option<u64>) {
+    n.stop = None;
+    let (Some(c), Some(file)) = (n.current.take(), activity_path(app)) else {
+        return;
+    };
+    let entry = Entry {
+        at: c.since,
+        app: c.app,
+        verb: c.verb,
+        about: c.about,
+        outcome,
+        ms: ms.unwrap_or_else(|| now_secs().saturating_sub(c.since) * 1000),
+    };
+    n.activity.add(&file, entry);
+}
+
+fn read_choices(app: &AppHandle) -> Choices {
+    choices_path(app)
+        .ok()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn write_choices(app: &AppHandle, c: &Choices) -> Result<(), String> {
+    const NO: &str = "That choice could not be saved.";
+    let path = choices_path(app)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|_| NO)?;
+    }
+    let text = serde_json::to_vec_pretty(c).map_err(|_| NO)?;
+    let part = path.with_extension("json.part");
+    std::fs::write(&part, text).map_err(|_| NO)?;
+    std::fs::rename(&part, &path).map_err(|_| NO)?;
+    Ok(())
+}
+
+/// A folder the person may share: a real one, not a whole drive and not the system's, as its own real path.
+fn sharable(raw: &Path) -> Result<PathBuf, String> {
+    let raw = raw.to_string_lossy();
+    // The engine takes its folders as one list.
+    if raw.contains(ROOTS_SEPARATOR) {
+        return Err(format!(
+            "A folder with \"{ROOTS_SEPARATOR}\" in its path cannot be shared."
+        ));
+    }
+    check_folder_at(&raw, &windows_system_roots())?;
+    let real = local_path(&raw)?;
+    if at_login::startup_folders().iter().any(|s| is_in(&real, s)) {
+        return Err(
+            "Windows opens everything in that folder when you sign in. Pick another folder.".into(),
+        );
+    }
+    Ok(real)
+}
+
+/// Whether `p` is `folder` or inside it. Both are real paths; Windows does not tell capitals apart.
+fn is_in(p: &Path, folder: &Path) -> bool {
+    if cfg!(windows) {
+        let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        low(p).starts_with(low(folder))
+    } else {
+        p.starts_with(folder)
+    }
+}
+
+/// The first chosen folder that takes in all of the person's home folder. AI apps read from the output folder too.
+fn holds_home(c: &Choices, home: &Path) -> Option<PathBuf> {
+    let home = local_path(&home.to_string_lossy()).ok()?;
+    c.folders
+        .iter()
+        .chain(&c.output)
+        .find(|f| is_in(&home, f))
+        .cloned()
+}
+
+/// The shared folders as they are now: a folder that has since become a link to elsewhere is caught here.
+fn shared_now(c: &Choices) -> Result<Shared, String> {
+    if c.folders.is_empty() {
+        return Err("Choose at least one folder to share.".into());
+    }
+    let output = c
+        .output
+        .as_ref()
+        .ok_or("Choose the folder where finished photos are saved.")?;
+    let same = |p: &PathBuf| -> Result<PathBuf, String> {
+        match sharable(p) {
+            Ok(real) if real == *p => Ok(real),
+            _ => Err(format!(
+                "\"{}\" is not there any more, or has changed. Remove it and choose it again.",
+                p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()
+            )),
+        }
+    };
+    Ok(Shared {
+        folders: c.folders.iter().map(same).collect::<Result<_, _>>()?,
+        output: same(output)?,
+        allow: c.allow,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Adding this computer to the account
+// ---------------------------------------------------------------------------------------------
+
+/// `token`: the person's sign-in for it, good once. Not to be dropped half way: Connect may have the computer by then.
+async fn add_computer(app: &AppHandle, token: String) -> Result<Identity, String> {
+    let state = app.state::<RemoteState>();
+    let connect = state.connect()?;
+    let key = DeviceKey::generate()?;
+    let origin = connect.origin();
+    let ath = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
+    };
+    let proof = key.sign(jws::ENROLL, &origin, json!({ "ath": ath }), now_secs())?;
+    let body = json!({ "jwk": key.jwk(), "name": computer_name(), "proof": proof });
+    let (status, answer) = connect.post_json(DEVICES_PATH, Some(&token), &body).await?;
+    match status {
+        200 => {}
+        403 => return Err(
+            "Your Editmamei plan does not include remote control. Your account shows your plan."
+                .into(),
+        ),
+        _ if answer["error"] == "bad_proof" => {
+            return Err("Connect did not accept this computer. Check that its clock is right, then try again.".into());
+        }
+        _ => return Err("Editmamei Connect did not add this computer. Try again.".into()),
+    }
+    let id = identity_from(&answer, &origin, &key)
+        .ok_or("Editmamei Connect did not answer as expected.")?;
+    let text = serde_json::to_string(&id).map_err(|_| "Could not save this computer's key.")?;
+    crate::keystore::store()
+        .write(&account(&origin), &text)
+        .map_err(|_| "This computer's key could not be saved to the system keychain.")?;
+    state.now.lock().unwrap().linked = Some(true);
+    Ok(id)
+}
+
+/// The same, to its end even when nobody waits for it any more: the account never lists a computer without a key.
+async fn added(app: &AppHandle, token: String) -> Result<Identity, String> {
+    let app = app.clone();
+    tokio::spawn(async move { add_computer(&app, token).await })
+        .await
+        .map_err(|_| "This computer could not be added. Try again.")?
+}
+
+/// The person signs in, for the photo folder alone. Nothing happens when this computer is in their account already.
+async fn sign_in_for_folder(app: &AppHandle) -> Result<(), AppError> {
+    let state = app.state::<RemoteState>();
+    let connect = state.connect()?;
+    let Ok(_turn) = state.turn.try_lock() else {
+        return Err("Remote control is starting or stopping. Try again in a moment.".into());
+    };
+    if state.identity()?.is_some() {
+        return Ok(());
+    }
+    let (quit, mut quits) = watch::channel(false);
+    *state.signing.lock().unwrap() = Some(quit);
+    folder::signing_in(app, true);
+    let token = tokio::select! {
+        biased;
+        _ = link::asked(&mut quits) => Err(AppError::cancelled()),
+        t = connect.one_time_token(DEVICES_PATH, open_sign_in) => t.map_err(AppError::from),
+    };
+    state.signing.lock().unwrap().take();
+    let done = match token {
+        Ok(t) => added(app, t).await.map(|_| ()).map_err(AppError::from),
+        Err(e) => Err(e),
+    };
+    folder::signing_in(app, false);
+    done
+}
+
+// ---------------------------------------------------------------------------------------------
+// While it is on
+// ---------------------------------------------------------------------------------------------
+
+/// The app, as the calls see it.
+#[derive(Clone)]
+struct App {
+    app: AppHandle,
+    id: Identity,
+    shared: Shared,
+}
+
+impl Host for App {
+    type Editor = Engine;
+
+    fn check(&self, grant: &str, id: &str) -> Option<Grant> {
+        let state = self.app.state::<RemoteState>();
+        let mut used = state.used.lock().unwrap();
+        if let Some(file) = own_file(&self.app, USED_FILE) {
+            used.keep_in(file);
+        }
+        jws::check_grant(
+            grant,
+            &self.id.grant_keys,
+            &self.id.issuer,
+            &self.id.device_id,
+            id,
+            &mut used,
+            now_secs(),
+        )
+    }
+
+    async fn start_editor(&self) -> Result<Arc<Engine>, String> {
+        start_engine(&self.app, &self.shared).await
+    }
+
+    fn holds(&self, editor: &Arc<Engine>) {
+        self.app.state::<RemoteState>().now.lock().unwrap().engine = Some(editor.clone());
+    }
+
+    fn began(&self, grant: &Grant, stop: &Arc<watch::Sender<bool>>) {
+        update(&self.app, |n| {
+            n.current = Some(Current {
+                app: grant.app.clone(),
+                verb: grant.verb.clone(),
+                about: String::new(),
+                since: now_secs(),
+            });
+            n.stop = Some(stop.clone());
+        });
+    }
+
+    fn about(&self, about: String) {
+        update(&self.app, |n| {
+            if let Some(c) = &mut n.current {
+                c.about = about;
+            }
+        });
+    }
+
+    fn ended(&self, outcome: Outcome, ms: u64) {
+        update(&self.app, |n| ended(&self.app, n, outcome, Some(ms)));
+    }
+
+    fn saved(&self, file: &str, ms: u64) {
+        self.list("export_photo", file.into(), Outcome::Done, ms);
+    }
+
+    async fn fetch(&self, id: &str) -> Result<PathBuf, String> {
+        let state = self.app.state::<RemoteState>();
+        let own = own_file(&self.app, ORIGINS_FILE).ok_or("The app's folder is unknown.")?;
+        if let Some(file) = state.origins.lock().unwrap().copy(&own, id) {
+            return Ok(file);
+        }
+        let began = Instant::now();
+        let key = DeviceKey::from_text(&self.id.key)?;
+        let me = me(state.connect()?, &self.id, &key);
+        let file = me.get(id, &self.shared.output).await?;
+        state.origins.lock().unwrap().add(&own, &file, id, true);
+        let ms = began.elapsed().as_millis() as u64;
+        self.list("get_photo", name_of(&file), Outcome::Done, ms);
+        Ok(file)
+    }
+
+    fn origin(&self, file: &Path) -> Option<String> {
+        let state = self.app.state::<RemoteState>();
+        let own = own_file(&self.app, ORIGINS_FILE)?;
+        let known = state.origins.lock().unwrap().of(&own, file);
+        known.or_else(|| folder::origin(&self.app, file))
+    }
+
+    fn made_from(&self, file: &Path, id: &str) {
+        let state = self.app.state::<RemoteState>();
+        if let Some(own) = own_file(&self.app, ORIGINS_FILE) {
+            state.origins.lock().unwrap().add(&own, file, id, false);
+        }
+    }
+
+    fn send(&self, file: &Path, from: Option<&str>) -> Result<String, String> {
+        const OFF: &str = "Remote control is turning off.";
+        let state = self.app.state::<RemoteState>();
+        let quit = state
+            .now
+            .lock()
+            .unwrap()
+            .quit
+            .as_ref()
+            .map(|q| q.subscribe());
+        let mut quit = quit.ok_or(OFF)?;
+        if std::fs::metadata(file).is_ok_and(|m| m.len() > photos::MAX_BYTES) {
+            return Err("It is too large to send.".into());
+        }
+        let key = DeviceKey::from_text(&self.id.key)?;
+        let id = photos::new_id()?;
+        let (host, file, to) = (self.clone(), file.to_path_buf(), id.clone());
+        let from = from.map(str::to_string);
+        tauri::async_runtime::spawn(async move {
+            let began = Instant::now();
+            let state = host.app.state::<RemoteState>();
+            let Ok(connect) = state.connect() else { return };
+            let me = me(connect, &host.id, &key);
+            let sent = tokio::select! {
+                biased;
+                // Off is off: nothing leaves after it.
+                _ = link::asked(&mut quit) => Err(OFF.to_string()),
+                r = me.put(&to, &file, from.as_deref()) => r,
+                _ = stay_awake() => unreachable!("it has no end"),
+            };
+            let name = name_of(&file);
+            let outcome = match &sent {
+                Ok(_) => Outcome::Done,
+                Err(_) => Outcome::Failed,
+            };
+            host.list(
+                "send_photo",
+                name.clone(),
+                outcome,
+                began.elapsed().as_millis() as u64,
+            );
+            match sent {
+                Ok(photos::Kept::There) => {}
+                Ok(photos::Kept::StorageFull) => host.tell(format!(
+                    "Your photo storage is full. \"{name}\" is saved here, and in your account for 24 hours."
+                )),
+                Err(why) => host.tell(format!(
+                    "\"{name}\" is saved here, but was not sent to your account. {why}"
+                )),
+            }
+        });
+        Ok(id)
+    }
+
+    fn lost(&self, photos: usize) {
+        let about = lost_text(photos);
+        self.list("keep_open_photos", about, Outcome::Failed, 0);
+    }
+
+    fn tell(&self, text: String) {
+        update(&self.app, |n| n.tell(text));
+    }
+}
+
+impl App {
+    /// Puts what the app itself did on the person's list, on the disk too.
+    fn list(&self, verb: &str, about: String, outcome: Outcome, ms: u64) {
+        let entry = Entry {
+            at: now_secs(),
+            app: "Editmamei Desktop".into(),
+            verb: verb.into(),
+            about,
+            outcome,
+            ms,
+        };
+        update(&self.app, |n| {
+            if let Some(file) = activity_path(&self.app) {
+                n.activity.add(&file, entry);
+            }
+        });
+    }
+}
+
+fn me<'a>(connect: &'a ConnectState, id: &'a Identity, key: &'a DeviceKey) -> Me<'a> {
+    Me {
+        connect,
+        key,
+        device: &id.device_id,
+        user: &id.user,
+    }
+}
+
+fn name_of(file: &Path) -> String {
+    file.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn lost_text(photos: usize) -> String {
+    match photos {
+        1 => "1 was not kept".into(),
+        n => format!("{n} were not kept"),
+    }
+}
+
+async fn start_engine(app: &AppHandle, shared: &Shared) -> Result<Arc<Engine>, String> {
+    let launcher = crate::engine::find_launcher(app)?;
+    Engine::start(&launcher, crate::engine::engine_env_for(app), shared).await
+}
+
+/// How often it has tried, and been refused, since it was last connected.
+#[derive(Default)]
+struct Tries {
+    waits: u32,
+    unknown: u32,
+}
+
+#[derive(Debug, PartialEq)]
+enum Next {
+    /// It is over. What to tell the person, unless they asked for it.
+    Stop(Option<&'static str>),
+    /// Try again after `link::wait_before` this many tries.
+    Again(u32, &'static str),
+}
+
+/// What to do now that a connection has ended. `up`: how long it was open, if it was.
+fn next(end: &End, up: Option<Duration>, tries: &mut Tries) -> Next {
+    if up.is_some() {
+        tries.unknown = 0;
+    }
+    let say = match end {
+        End::Asked => return Next::Stop(None),
+        End::Removed => {
+            return Next::Stop(Some(
+                "This computer was removed from your account. To use it again, forget it below, then turn it on.",
+            ));
+        }
+        End::Replaced => {
+            return Next::Stop(Some(
+                "Remote control was turned on by another copy of this app.",
+            ));
+        }
+        End::Unknown if tries.unknown + 1 < UNKNOWN_TRIES => {
+            tries.unknown += 1;
+            "The connection was not accepted. Trying again."
+        }
+        End::Unknown => {
+            return Next::Stop(Some(
+                "Your account does not know this computer. Check that its clock is right. If it is, forget this computer below, then turn it on again.",
+            ));
+        }
+        End::TooOld => {
+            return Next::Stop(Some(
+                "Remote control needs a newer Editmamei Desktop. Update the app, then turn it on again.",
+            ));
+        }
+        End::NoPlan => {
+            return Next::Stop(Some(
+                "Your Editmamei plan does not include remote control now. Your account shows your plan. Once it includes it, turn this on again.",
+            ));
+        }
+        End::Blocked => {
+            tries.waits = tries.waits.max(6);
+            "The relay is not letting this computer in for a while. It connects by itself later. If this goes on, update Editmamei Desktop."
+        }
+        End::Off => {
+            tries.waits = tries.waits.max(6);
+            "Remote control is switched off for everyone at the moment. It connects by itself when it is back."
+        }
+        End::Lost => {
+            if up.is_some_and(|t| t > Duration::from_secs(60)) {
+                tries.waits = 0;
+            }
+            "The connection was lost. Trying again."
+        }
+    };
+    let n = tries.waits;
+    tries.waits += 1;
+    Next::Again(n, say)
+}
+
+/// Keeps the line open until the person turns it off or the account no longer wants this computer. What to tell them.
+async fn hold(
+    session: Arc<Session<App>>,
+    key: DeviceKey,
+    engine: String,
+    mut out: mpsc::Receiver<String>,
+    queue: mpsc::Sender<Call>,
+    mut quit: watch::Receiver<bool>,
+) -> Option<&'static str> {
+    let app = session.host.app.clone();
+    let Ok(relay) = session.host.id.relay.parse::<Url>() else {
+        return Some(
+            "The relay's address is not valid. Forget this computer, then turn it on again.",
+        );
+    };
+    let name = relay_name(&relay);
+    let hello = json!({ "t": "hello", "app": env!("CARGO_PKG_VERSION"), "engine": engine, "editors": ["photocraft"] });
+    let (mut tries, mut line) = (Tries::default(), 0u64);
+    loop {
+        line += 1;
+        let up_at: Mutex<Option<Instant>> = Mutex::new(None);
+        let proof = || {
+            key.sign(
+                jws::CONNECT,
+                &name,
+                json!({ "iss": session.host.id.device_id }),
+                now_secs(),
+            )
+        };
+        let end = link::run(
+            &relay,
+            proof,
+            hello.clone(),
+            &mut out,
+            &mut quit,
+            |e| match e {
+                Event::Up => {
+                    *up_at.lock().unwrap() = Some(Instant::now());
+                    session.up(line);
+                    show(&app, Phase::On, None);
+                }
+                Event::Execute { id, grant } => session.take(id, &grant, &queue),
+                Event::Cancel { id } => session.cancel(&id),
+            },
+        )
+        .await;
+        // The key stays even when the relay says the computer was removed: only the person has it deleted, since the
+        // relay's word is not signed.
+        session.down();
+        let up = up_at.lock().unwrap().map(|t| t.elapsed());
+        let n = match next(&end, up, &mut tries) {
+            Next::Stop(say) => return say,
+            Next::Again(n, say) => {
+                show(&app, Phase::Waiting, Some(say));
+                n
+            }
+        };
+        tokio::select! {
+            _ = tokio::time::sleep(link::wait_before(n)) => {}
+            _ = link::asked(&mut quit) => return None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Commands
+// ---------------------------------------------------------------------------------------------
+
+async fn off_thread<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|_| AppError::from("That could not be done. Try again."))
+}
+
+#[tauri::command]
+pub async fn remote_status(app: AppHandle) -> Result<Status, AppError> {
+    off_thread(move || status(&app)).await
+}
+
+/// Folders change only while it is off, so what is on screen is what is in force.
+fn change(
+    app: &AppHandle,
+    f: impl FnOnce(&mut Choices) -> Result<(), String>,
+) -> Result<Status, AppError> {
+    let state = app.state::<RemoteState>();
+    state.connect()?;
+    // Held while turning on reads them, so that no change goes unseen.
+    let Ok(_turn) = state.turn.try_lock() else {
+        return Err("Remote control is starting or stopping. Try again in a moment.".into());
+    };
+    if !state.is_off() {
+        return Err("Turn off Remote control first.".into());
+    }
+    let mut c = read_choices(app);
+    f(&mut c)?;
+    write_choices(app, &c)?;
+    Ok(status(app))
+}
+
+/// The system's folder picker. The window cannot name a folder itself: only the person can add one.
+async fn pick_folder(
+    window: tauri::WebviewWindow,
+    title: &'static str,
+) -> Result<Option<PathBuf>, AppError> {
+    use tauri_plugin_dialog::DialogExt;
+    off_thread(move || {
+        window
+            .dialog()
+            .file()
+            .set_title(title)
+            .set_parent(&window)
+            .blocking_pick_folder()
+            .and_then(|p| p.into_path().ok())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remote_add_folder(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<Status, AppError> {
+    app.state::<RemoteState>().connect()?;
+    let Some(p) = pick_folder(window, "Share a folder of photos").await? else {
+        return remote_status(app).await;
+    };
+    off_thread(move || {
+        change(&app, |c| {
+            let real = sharable(&p)?;
+            if c.folders.len() >= MAX_FOLDERS {
+                return Err("That is as many folders as can be shared.".into());
+            }
+            if !c.folders.contains(&real) {
+                c.folders.push(real);
+            }
+            Ok(())
+        })
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn remote_choose_output(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<Status, AppError> {
+    app.state::<RemoteState>().connect()?;
+    let Some(p) = pick_folder(window, "Where finished photos are saved").await? else {
+        return remote_status(app).await;
+    };
+    off_thread(move || {
+        change(&app, |c| {
+            let real = sharable(&p)?;
+            if folder::overlaps(&app, &real) {
+                return Err(
+                    "Your photo folder is there. Choose another place for finished photos.".into(),
+                );
+            }
+            c.output = Some(real);
+            Ok(())
+        })
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn remote_remove_folder(app: AppHandle, path: PathBuf) -> Result<Status, AppError> {
+    off_thread(move || {
+        change(&app, |c| {
+            c.folders.retain(|f| *f != path);
+            Ok(())
+        })
+    })
+    .await?
+}
+
+/// What an AI app may do here: see previews, edit, save.
+#[tauri::command]
+pub async fn remote_set_allow(app: AppHandle, allow: Allow) -> Result<Status, AppError> {
+    off_thread(move || {
+        change(&app, |c| {
+            c.allow = allow;
+            Ok(())
+        })
+    })
+    .await?
+}
+
+/// The name of the entry in Windows' list of programs to start.
+fn login_name(app: &AppHandle) -> String {
+    let c = app.config();
+    c.product_name.clone().unwrap_or(c.identifier.clone())
+}
+
+/// Whether the app starts, with remote control on, when the person signs in to the computer. Only for a computer that is
+/// in their account: a sign-in needs them there.
+#[tauri::command]
+pub async fn remote_set_at_login(app: AppHandle, on: bool) -> Result<Status, AppError> {
+    off_thread(move || {
+        let state = app.state::<RemoteState>();
+        state.connect()?;
+        if on && state.identity()?.is_none() {
+            return Err("Turn on Remote control once first, so you can sign in.".into());
+        }
+        at_login::set(&login_name(&app), BACKGROUND, on)?;
+        Ok(status(&app))
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
+    turn_on(&app, true).await?;
+    remote_status(app).await
+}
+
+/// Signs in when this computer has not been added yet, starts the engine, then connects. Without the person `there` it
+/// never signs in: a browser would open by itself.
+async fn turn_on(app: &AppHandle, there: bool) -> Result<(), AppError> {
+    let app = app.clone();
+    let state = app.state::<RemoteState>();
+    let connect = state.connect()?;
+    let Ok(_turn) = state.turn.try_lock() else {
+        return Err("Remote control is already starting or stopping.".into());
+    };
+    if !state.is_off() {
+        return Ok(());
+    }
+    let choices = read_choices(&app);
+    let shared = {
+        let c = choices.clone();
+        off_thread(move || shared_now(&c)).await??
+    };
+    let (quit_tx, quit) = watch::channel(false);
+    update(&app, |n| {
+        n.phase = Phase::Starting;
+        n.message = None;
+        n.kept = None;
+        n.quit = Some(quit_tx);
+    });
+    let prepare = async {
+        let id = match state.identity()? {
+            Some(id) => id,
+            None if !there => return Err("Turn it on here once, so you can sign in.".into()),
+            None => {
+                show(&app, Phase::SignIn, None);
+                let token = connect.one_time_token(DEVICES_PATH, open_sign_in).await?;
+                let id = added(&app, token).await?;
+                show(&app, Phase::Starting, None);
+                id
+            }
+        };
+        let key = DeviceKey::from_text(&id.key)?;
+        let engine = start_engine(&app, &shared).await?;
+        Ok::<_, String>((id, key, engine))
+    };
+    let mut stopped = quit.clone();
+    let ready = tokio::select! {
+        r = prepare => r.map_err(AppError::from),
+        _ = link::asked(&mut stopped) => Err(AppError::cancelled()),
+    };
+    let (id, key, engine) = match ready {
+        Ok(x) => x,
+        Err(e) => {
+            update(&app, |n| {
+                n.phase = Phase::Off;
+                n.message = None;
+                n.quit = None;
+            });
+            return Err(e);
+        }
+    };
+    let version = engine.version().to_string();
+    update(&app, |n| n.engine = Some(engine.clone()));
+    let (out_tx, out_rx) = mpsc::channel(32);
+    let (queue_tx, queue_rx) = mpsc::channel(MAX_WAITING);
+    let host = App {
+        app: app.clone(),
+        id,
+        shared: shared.clone(),
+    };
+    let session = Arc::new(Session::new(host, shared, engine, out_tx, quit.clone()));
+    update(&app, |n| n.session = Some(session.clone()));
+    let a = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let worker = tokio::spawn(session.clone().work(queue_rx));
+        let message = hold(session.clone(), key, version, out_rx, queue_tx, quit).await;
+        show(&a, Phase::Stopping, None);
+        let kept = session.finish(worker).await;
+        update(&a, |n| {
+            if let Some(e) = n.engine.take() {
+                e.stop();
+            }
+            // The edit that was running ends with its engine.
+            ended(&a, n, Outcome::Stopped, None);
+            n.quit = None;
+            n.session = None;
+            n.phase = Phase::Off;
+            n.message = message.map(str::to_string);
+            if let Some(text) = kept {
+                n.tell(text);
+            }
+        });
+    });
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Without the window
+// ---------------------------------------------------------------------------------------------
+
+pub use at_login::FLAG as BACKGROUND;
+pub use folder::bring;
+
+/// Windows started the app because the person chose that here. The word alone is not enough.
+pub fn starts_in_background(app: &AppHandle) -> bool {
+    let told = |flag: &str| std::env::args().any(|a| a == flag);
+    told(BACKGROUND) && turns_on_at_login(app)
+        || told(folder::BACKGROUND) && folder::starts_at_login(app)
+}
+
+fn turns_on_at_login(app: &AppHandle) -> bool {
+    app.state::<RemoteState>().connect.is_some()
+        && at_login::is_on(&login_name(app), BACKGROUND) == Some(true)
+}
+
+/// Windows starts an app that already runs. Whether that is what this start was: then there is nothing to show.
+pub fn started_again(app: &AppHandle, args: &[String]) -> bool {
+    let told = |flag: &str| args.iter().any(|a| a == flag);
+    // The photo folder's own entry may have been first.
+    if told(BACKGROUND) && app.get_webview_window("main").is_none() && turns_on_at_login(app) {
+        start_in_background(app);
+    }
+    told(BACKGROUND) || told(folder::BACKGROUND)
+}
+
+/// What goes on from the last time the app ran, with a window or without.
+pub fn resume(app: &AppHandle) {
+    if app.state::<RemoteState>().connect.is_some() {
+        folder::resume(app);
+    }
+}
+
+/// The app is being removed from this computer.
+pub fn on_uninstall() {
+    if CONNECT.is_some() {
+        folder::on_uninstall();
+    }
+}
+
+/// Turns remote control on with no window open, if that is how the app was started. Why it did not is on the page and
+/// beside the clock.
+pub fn start_in_background(app: &AppHandle) {
+    if !turns_on_at_login(app) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for n in 0..START_TRIES {
+            if n > 0 {
+                tokio::time::sleep(START_AGAIN).await;
+                // The person has opened the app since: it is theirs to turn on now.
+                if app.get_webview_window("main").is_some() {
+                    return;
+                }
+            }
+            match turn_on(&app, false).await {
+                Ok(()) => return,
+                Err(e) if e.code == "cancelled" => return,
+                Err(e) => {
+                    let why = format!("Remote control did not turn on by itself. {}", e.message);
+                    show(&app, Phase::Off, Some(&why));
+                }
+            }
+        }
+    });
+}
+
+/// Whether the app goes on when its window closes. Not while it is turning off: `on_exit` waits for the open photos.
+#[cfg(feature = "remote")]
+fn goes_on(phase: Phase, folder: bool) -> bool {
+    folder || !matches!(phase, Phase::Off | Phase::Stopping)
+}
+
+#[cfg(feature = "remote")]
+#[derive(PartialEq, Debug)]
+enum Closing {
+    End,
+    /// Its icon beside the clock stays.
+    Hide,
+    /// There may be no icon to see, so the window stays in the task bar: the app never runs unseen.
+    Minimize,
+}
+
+/// `icon`: it is known to be drawn. Many Linux desktops take an icon and show it nowhere, with no error.
+#[cfg(feature = "remote")]
+fn closing(phase: Phase, folder: bool, icon: bool, linux: bool) -> Closing {
+    match (goes_on(phase, folder), icon && !linux) {
+        (false, _) => Closing::End,
+        (true, true) => Closing::Hide,
+        (true, false) => Closing::Minimize,
+    }
+}
+
+/// The window is closing. While remote control or the photo folder is on the app goes on without it.
+pub fn on_close(app: &AppHandle, api: &tauri::CloseRequestApi) {
+    #[cfg(feature = "remote")]
+    if let Some(w) = app.get_webview_window("main") {
+        let state = app.state::<RemoteState>();
+        let phase = state.now.lock().unwrap().phase;
+        let folder = folder::on_now(app).0;
+        let icon = state.drawn.lock().unwrap().is_some();
+        let how = closing(phase, folder, icon, cfg!(target_os = "linux"));
+        if how == Closing::End {
+            return;
+        }
+        api.prevent_close();
+        let _ = if how == Closing::Hide {
+            w.hide()
+        } else {
+            w.minimize()
+        };
+        background::refresh(app);
+        let mut c = read_choices(app);
+        if !c.told_background {
+            use tauri_plugin_dialog::DialogExt;
+            c.told_background = true;
+            let _ = write_choices(app, &c);
+            app.dialog()
+                .message(background::told_text(
+                    how == Closing::Hide,
+                    goes_on(phase, false),
+                    folder,
+                ))
+                .title("Editmamei Desktop")
+                .show(|_| {});
+        }
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = (app, api);
+}
+
+/// The window can be seen again.
+pub fn window_shown(app: &AppHandle) {
+    #[cfg(feature = "remote")]
+    background::refresh(app);
+    #[cfg(not(feature = "remote"))]
+    let _ = app;
+}
+
+/// Turns it off and waits until it is: the edit that is running is stopped, and the open photos are kept.
+async fn turn_off(app: &AppHandle) {
+    let state = app.state::<RemoteState>();
+    if let Some(q) = &state.now.lock().unwrap().quit {
+        q.send_replace(true);
+    }
+    let until = Instant::now() + ENDING + KEEPING;
+    while Instant::now() < until {
+        if state.is_off() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Before an update is installed: on Windows the installer ends the app with no chance to keep anything.
+pub async fn before_update(app: &AppHandle) {
+    let a = app.clone();
+    let _ = off_thread(move || folder::stop(&a)).await;
+    if !app.state::<RemoteState>().is_off() {
+        turn_off(app).await;
+        cut_off(app);
+    }
+}
+
+#[tauri::command]
+pub async fn remote_turn_off(app: AppHandle) -> Result<Status, AppError> {
+    turn_off(&app).await;
+    remote_status(app).await
+}
+
+/// Stops the edit that is running, and leaves remote control on.
+#[tauri::command]
+pub async fn remote_cancel(app: AppHandle) -> Result<Status, AppError> {
+    stop_edit(&app);
+    remote_status(app).await
+}
+
+fn stop_edit(app: &AppHandle) {
+    if let Some(s) = &app.state::<RemoteState>().now.lock().unwrap().stop {
+        s.send_replace(true);
+    }
+}
+
+/// Empties the list of what AI apps did here, on the disk too.
+#[tauri::command]
+pub async fn remote_clear_activity(app: AppHandle) -> Result<Status, AppError> {
+    off_thread(move || {
+        let state = app.state::<RemoteState>();
+        state.connect()?;
+        let file = activity_path(&app).ok_or("The app's folder is unknown.")?;
+        state.now.lock().unwrap().activity.clear(&file)?;
+        Ok(status(&app))
+    })
+    .await?
+}
+
+/// Takes this computer out of the account and deletes its key. The key goes even when Connect cannot be reached: without
+/// it, nothing can connect as this computer.
+#[tauri::command]
+pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
+    let a = app.clone();
+    off_thread(move || folder::turn_off(&a)).await??;
+    turn_off(&app).await;
+    let state = app.state::<RemoteState>();
+    let connect = state.connect()?;
+    let _turn = state.turn.lock().await;
+    if !state.is_off() {
+        return Err("Remote control is still stopping. Try again in a moment.".into());
+    }
+    let mut told = true;
+    if let Some(id) = state.identity()? {
+        told = false;
+        let proof = DeviceKey::from_text(&id.key).and_then(|k| {
+            let who = json!({ "iss": id.device_id, "sub": id.user });
+            k.sign(jws::LEAVE, &connect.origin(), who, now_secs())
+        });
+        if let Ok(proof) = proof {
+            let body = json!({ "proof": proof });
+            told = matches!(
+                connect.post_json(LEAVE_PATH, None, &body).await,
+                Ok((200, _))
+            );
+        }
+        state.forget_identity()?;
+    }
+    // Which photos of that account the files here were made from.
+    *state.origins.lock().unwrap() = Origins::default();
+    if let Some(file) = own_file(&app, ORIGINS_FILE) {
+        let _ = std::fs::remove_file(file);
+    }
+    if at_login::is_on(&login_name(&app), BACKGROUND) == Some(true) {
+        let _ = at_login::set(&login_name(&app), BACKGROUND, false);
+    }
+    let message = (!told).then_some("This computer's key is deleted. Editmamei Connect could not be told, so your account may still list it.");
+    show(&app, Phase::Off, message);
+    remote_status(app.clone()).await
+}
+
+// ---------------------------------------------------------------------------------------------
+// The photo folder
+// ---------------------------------------------------------------------------------------------
+
+async fn with_folder(
+    app: AppHandle,
+    f: impl FnOnce(&AppHandle) -> Result<(), String> + Send + 'static,
+) -> Result<Status, AppError> {
+    off_thread(move || {
+        app.state::<RemoteState>().connect()?;
+        f(&app)?;
+        Ok(status(&app))
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn remote_folder_on(app: AppHandle) -> Result<Status, AppError> {
+    sign_in_for_folder(&app).await?;
+    with_folder(app, folder::turn_on).await
+}
+
+#[tauri::command]
+pub async fn remote_folder_off(app: AppHandle) -> Result<Status, AppError> {
+    if let Some(signing) = app.state::<RemoteState>().signing.lock().unwrap().take() {
+        signing.send_replace(true);
+    }
+    with_folder(app, folder::turn_off).await
+}
+
+#[tauri::command]
+pub async fn remote_folder_choose(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<Status, AppError> {
+    app.state::<RemoteState>().connect()?;
+    let Some(p) = pick_folder(window, "Where the photo folder goes").await? else {
+        return remote_status(app).await;
+    };
+    with_folder(app, move |a| folder::choose(a, &p)).await
+}
+
+/// The person's answer to a question the page showed them.
+#[tauri::command]
+pub async fn remote_folder_answer(
+    app: AppHandle,
+    yes: bool,
+    question: folder::Question,
+) -> Result<Status, AppError> {
+    with_folder(app, move |a| {
+        folder::answer(a, yes, question);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remote_folder_again(app: AppHandle) -> Result<Status, AppError> {
+    with_folder(app, |a| {
+        folder::again(a);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remote_folder_open(app: AppHandle) -> Result<Status, AppError> {
+    with_folder(app, folder::show_in_explorer).await
+}
+
+#[tauri::command]
+pub async fn remote_folder_at_login(app: AppHandle, on: bool) -> Result<Status, AppError> {
+    with_folder(app, move |a| folder::set_at_login(a, on)).await
+}
+
+// ---------------------------------------------------------------------------------------------
+// The photos of the account, in the window
+// ---------------------------------------------------------------------------------------------
+
+/// Whether the person's plan has remote control and photo storage: the window shows the pages for them to nobody else. None
+/// when the account could not be asked.
+#[tauri::command]
+pub async fn remote_included(app: AppHandle) -> Result<Option<stored::Included>, AppError> {
+    let state = app.state::<RemoteState>();
+    let Some(connect) = &state.connect else {
+        return Ok(Some(stored::Included::default()));
+    };
+    let account = app.state::<ConnectState>();
+    if account.origin() != connect.origin() {
+        // A build for a test server is only ever given to someone who is to try it.
+        return Ok(Some(stored::Included {
+            computer: true,
+            storage: true,
+        }));
+    }
+    Ok(stored::included(&account).await)
+}
+
+async fn as_computer(app: &AppHandle) -> Result<(Arc<ConnectState>, Identity), AppError> {
+    let a = app.clone();
+    off_thread(move || {
+        let state = a.state::<RemoteState>();
+        let id = state.identity()?;
+        let id = id.ok_or("This computer is not in your account.")?;
+        Ok((state.connect()?.clone(), id))
+    })
+    .await?
+}
+
+/// What the person keeps in their account, newest first, a page at a time.
+#[tauri::command]
+pub async fn remote_stored(
+    app: AppHandle,
+    after: Option<String>,
+) -> Result<stored::Page, AppError> {
+    let (connect, id) = as_computer(&app).await?;
+    let key = DeviceKey::from_text(&id.key)?;
+    let mut page = stored::page(&me(&connect, &id, &key), after.as_deref()).await?;
+    for p in &mut page.photos {
+        if let Some((_, album)) = folder::place(&app, &p.id) {
+            (p.here, p.album) = (true, album);
+        }
+    }
+    Ok(page)
+}
+
+#[tauri::command]
+pub async fn remote_stored_small(app: AppHandle, id: String) -> Result<String, AppError> {
+    let (connect, who) = as_computer(&app).await?;
+    let key = DeviceKey::from_text(&who.key)?;
+    Ok(stored::small(&me(&connect, &who, &key), &id).await?)
+}
+
+/// The file that this photo is in the photo folder, downloaded if it was not.
+#[tauri::command]
+pub async fn remote_stored_file(app: AppHandle, id: String) -> Result<PathBuf, AppError> {
+    off_thread(move || {
+        let (file, _) = folder::place(&app, &id)
+            .ok_or("That photo is not in your photo folder yet. Try again in a moment.")?;
+        if !folder::bring(&file) {
+            return Err("That photo could not be downloaded. Try again.".into());
+        }
+        Ok(file)
+    })
+    .await?
+}
+
+/// The app is closing: the open photos are kept if that goes quickly, and nothing may be left editing.
+pub fn on_exit(app: &AppHandle) {
+    let state = app.state::<RemoteState>();
+    // First, so that a waiting call does not start another engine.
+    if let Some(q) = &state.now.lock().unwrap().quit {
+        q.send_replace(true);
+    }
+    folder::stop(app);
+    let until = Instant::now() + EXIT;
+    while !state.is_off() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    cut_off(app);
+}
+
+/// The app ends now, whatever is still going on: the engine goes, and work that is not kept by now is on the person's list.
+fn cut_off(app: &AppHandle) {
+    let state = app.state::<RemoteState>();
+    let (engine, session) = {
+        let mut now = state.now.lock().unwrap();
+        ended(app, &mut now, Outcome::Stopped, None);
+        (now.engine.take(), now.session.take())
+    };
+    if let Some(e) = engine {
+        e.stop_now();
+    }
+    if let Some(s) = session {
+        s.lost();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_later_notice_does_not_take_the_place_of_one_not_read_yet() {
+        let mut now = Now::default();
+        now.tell("One open photo was closed.".into());
+        now.tell("The photo that was open is kept.".into());
+        assert_eq!(
+            now.kept.as_deref(),
+            Some("One open photo was closed. The photo that was open is kept.")
+        );
+        assert_eq!(lost_text(1), "1 was not kept");
+        assert_eq!(lost_text(2), "2 were not kept");
+    }
+
+    #[test]
+    #[cfg(feature = "remote")]
+    fn closing_the_window_ends_the_app_only_when_nothing_is_on() {
+        for phase in [Phase::SignIn, Phase::Starting, Phase::On, Phase::Waiting] {
+            assert!(goes_on(phase, false), "{phase:?}");
+        }
+        assert!(!goes_on(Phase::Off, false) && !goes_on(Phase::Stopping, false));
+        assert!(goes_on(Phase::Off, true) && goes_on(Phase::Stopping, true));
+    }
+
+    const HOME: &str = "https://connect.invalid";
+
+    fn answer() -> Value {
+        json!({
+            "device_id": "d1", "user": "u1", "issuer": HOME, "relay": "wss://relay.invalid/v1/connect",
+            "grant_keys": [{ "kty": "EC", "crv": "P-256", "x": "x", "y": "y", "kid": "k1" }],
+        })
+    }
+
+    #[test]
+    fn what_connect_answers_is_held_to_its_own_name_and_a_secure_relay() {
+        let key = DeviceKey::generate().unwrap();
+        let with = |k: &str, v: Value| {
+            let mut a = answer();
+            a[k] = v;
+            identity_from(&a, HOME, &key).is_some()
+        };
+        assert!(identity_from(&answer(), HOME, &key).is_some());
+        assert!(!with("issuer", json!("https://other.invalid")));
+        assert!(!with("relay", json!("ws://relay.invalid/v1/connect")));
+        assert!(!with("relay", json!("wss://user:pass@relay.invalid/")));
+        assert!(!with("grant_keys", json!([])));
+        assert!(!with(
+            "grant_keys",
+            json!([{ "kty": "EC", "crv": "P-256", "x": "x", "y": "y" }])
+        ));
+        assert!(!with("device_id", json!("")));
+    }
+
+    #[test]
+    fn a_computer_has_a_name_people_know() {
+        assert_eq!(name_from("STUDIO-PC"), "STUDIO-PC");
+        assert_eq!(name_from("Studio.local\n"), "Studio");
+        assert_eq!(name_from("localhost"), "My computer");
+        assert_eq!(name_from(" "), "My computer");
+    }
+
+    #[test]
+    fn a_proof_to_the_relay_names_its_https_origin() {
+        let name = |u: &str| relay_name(&u.parse().unwrap());
+        assert_eq!(
+            name("wss://relay.invalid/v1/connect"),
+            "https://relay.invalid"
+        );
+        assert_eq!(
+            name("wss://relay.invalid:8443/v1/connect"),
+            "https://relay.invalid:8443"
+        );
+    }
+
+    #[test]
+    fn it_needs_folders_that_are_still_there() {
+        let root =
+            std::env::temp_dir().join(format!("editmamei-remote-choices-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Photos")).unwrap();
+        std::fs::create_dir_all(root.join("Out")).unwrap();
+        let real = |d: &str| sharable(&root.join(d)).unwrap();
+        let mut c = Choices::default();
+        assert!(shared_now(&c).is_err());
+        c.folders.push(real("Photos"));
+        assert!(shared_now(&c).is_err());
+        c.output = Some(real("Out"));
+        assert_eq!(shared_now(&c).unwrap().folders.len(), 1);
+        let two = format!("A{ROOTS_SEPARATOR}B");
+        assert!(
+            sharable(&root.join(two))
+                .unwrap_err()
+                .contains("cannot be shared")
+        );
+        c.folders.push(root.join("Gone"));
+        assert!(shared_now(&c).unwrap_err().contains("Gone"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(all(windows, feature = "remote"))]
+    fn a_folder_windows_runs_at_sign_in_is_never_shared() {
+        // The real one, only looked at.
+        let all = at_login::startup_folders();
+        let startup = all.first().expect("this account has a Startup folder");
+        for raw in [
+            startup.clone(),
+            PathBuf::from(startup.to_string_lossy().to_uppercase()),
+        ] {
+            assert!(sharable(&raw).unwrap_err().contains("when you sign in"));
+        }
+        // A computer where it was chosen before does not turn on with it.
+        let photos = std::env::temp_dir();
+        let c = Choices {
+            folders: vec![sharable(&photos).unwrap()],
+            output: Some(startup.clone()),
+            ..Choices::default()
+        };
+        assert!(shared_now(&c).is_err());
+    }
+
+    #[test]
+    fn sharing_the_whole_home_folder_is_told_apart_from_a_folder_in_it() {
+        let root =
+            std::env::temp_dir().join(format!("editmamei-remote-home-{}", std::process::id()));
+        let home = root.join("Users").join("sample");
+        std::fs::create_dir_all(home.join("Pictures")).unwrap();
+        let real = |p: &Path| local_path(&p.to_string_lossy()).unwrap();
+        let held = |folders: &[&Path], output: Option<&Path>| {
+            let c = Choices {
+                folders: folders.iter().map(|p| real(p)).collect(),
+                output: output.map(real),
+                ..Choices::default()
+            };
+            holds_home(&c, &home)
+        };
+        let pictures = home.join("Pictures");
+        assert_eq!(held(&[&pictures], Some(&pictures)), None);
+        assert_eq!(held(&[&pictures, &home], None), Some(real(&home)));
+        let above = root.join("Users");
+        assert_eq!(held(&[&above], None), Some(real(&above)));
+        // Finished photos are read back from there, so it counts as well.
+        assert_eq!(held(&[&pictures], Some(&home)), Some(real(&home)));
+        // A name that only begins the same.
+        let other = root.join("Users").join("sam");
+        std::fs::create_dir_all(&other).unwrap();
+        assert_eq!(held(&[&other], None), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_refused_connection_is_tried_again_before_it_gives_up() {
+        let mut t = Tries::default();
+        for _ in 1..UNKNOWN_TRIES {
+            assert!(matches!(next(&End::Unknown, None, &mut t), Next::Again(..)));
+        }
+        assert!(matches!(
+            next(&End::Unknown, None, &mut t),
+            Next::Stop(Some(_))
+        ));
+        // A good connection in between starts the count over.
+        let mut t = Tries::default();
+        for _ in 0..3 * UNKNOWN_TRIES {
+            assert!(matches!(next(&End::Unknown, None, &mut t), Next::Again(..)));
+            next(&End::Lost, Some(Duration::from_secs(1)), &mut t);
+        }
+    }
+
+    #[test]
+    fn it_waits_longer_each_time_and_starts_over_after_a_good_minute() {
+        let mut t = Tries::default();
+        let mut wait =
+            |end: End, up: Option<u64>| match next(&end, up.map(Duration::from_secs), &mut t) {
+                Next::Again(n, _) => n,
+                stop => panic!("{stop:?}"),
+            };
+        assert_eq!([wait(End::Lost, None), wait(End::Lost, None)], [0, 1]);
+        assert_eq!(wait(End::Lost, Some(60)), 2);
+        assert_eq!(wait(End::Lost, Some(61)), 0);
+        assert_eq!(wait(End::Blocked, None), 6);
+        assert_eq!(wait(End::Off, None), 7);
+    }
+
+    #[test]
+    #[cfg(feature = "remote")]
+    fn closing_the_window_never_leaves_the_app_running_unseen() {
+        for phase in [Phase::On, Phase::Waiting, Phase::Starting, Phase::SignIn] {
+            assert_eq!(closing(phase, false, true, false), Closing::Hide);
+            assert_eq!(closing(phase, false, false, false), Closing::Minimize);
+            assert_eq!(closing(phase, false, true, true), Closing::Minimize);
+        }
+        for phase in [Phase::Off, Phase::Stopping] {
+            assert_eq!(closing(phase, false, false, false), Closing::End);
+            assert_eq!(closing(phase, true, true, false), Closing::Hide);
+        }
+    }
+
+    #[test]
+    fn what_the_account_decided_is_not_argued_with() {
+        for end in [End::Removed, End::Replaced, End::TooOld, End::NoPlan] {
+            let n = next(&end, Some(Duration::from_secs(5)), &mut Tries::default());
+            assert!(matches!(n, Next::Stop(Some(_))), "{end:?}");
+        }
+        assert_eq!(
+            next(&End::Asked, None, &mut Tries::default()),
+            Next::Stop(None)
+        );
+    }
+
+    /// A release has no remote control: every command that would do something refuses.
+    #[test]
+    #[cfg(not(feature = "remote"))]
+    fn it_is_not_in_a_release() {
+        let s = RemoteState::default();
+        assert!(s.connect().is_err());
+        assert!(s.identity().is_err());
+    }
+}

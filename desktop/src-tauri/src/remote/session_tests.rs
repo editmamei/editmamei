@@ -1,0 +1,1120 @@
+use super::super::engine::{Limits, ended};
+use super::super::policy::Allow;
+use super::*;
+use crate::files::local_path;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use tokio::sync::oneshot;
+
+const MINUTE: Duration = Duration::from_secs(60);
+
+/// How the stand-in's next steps go.
+#[derive(Clone, Copy)]
+enum Step {
+    After(Duration),
+    Refused,
+    Never,
+    /// It does not even end when it is told to.
+    Stuck,
+}
+
+/// Holds photos as the engine does, by their place in a list, and ends its steps by the engine's own rules.
+struct Desk {
+    alive: AtomicBool,
+    /// None: it does not say what is open.
+    open: Mutex<Option<Vec<String>>>,
+    step: Mutex<Step>,
+    seen: Mutex<Vec<(String, Value)>>,
+    kept: Mutex<Vec<(String, PathBuf)>>,
+    /// How long keeping a photo takes.
+    keep_takes: Mutex<Duration>,
+    /// Photos it cannot keep, by its name for them.
+    unkeepable: Mutex<Vec<String>>,
+}
+
+impl Desk {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            alive: AtomicBool::new(true),
+            open: Mutex::new(Some(vec![])),
+            step: Mutex::new(Step::After(Duration::ZERO)),
+            seen: Mutex::default(),
+            kept: Mutex::default(),
+            keep_takes: Mutex::default(),
+            unkeepable: Mutex::default(),
+        })
+    }
+    fn verbs(&self) -> Vec<String> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.0.clone())
+            .collect()
+    }
+    fn next(&self, step: Step) {
+        *self.step.lock().unwrap() = step;
+    }
+    fn kept(&self) -> Vec<String> {
+        self.kept
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|k| k.0.clone())
+            .collect()
+    }
+}
+
+impl Editor for Desk {
+    fn alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst)
+    }
+    fn stop(&self) {
+        self.alive.store(false, Ordering::SeqCst);
+    }
+    async fn call(
+        &self,
+        verb: &str,
+        args: Map<String, Value>,
+        ms: u64,
+        off: Duration,
+        stop: impl Future<Output = ()> + Send,
+        quit: impl Future<Output = ()> + Send,
+    ) -> CallEnd {
+        let at = |d: &Value| d.as_str().and_then(|d| d[3..].parse::<usize>().ok());
+        let place = args.get("document").and_then(at);
+        let step = *self.step.lock().unwrap();
+        self.seen
+            .lock()
+            .unwrap()
+            .push((verb.into(), Value::Object(args.clone())));
+        if matches!(step, Step::Stuck) {
+            std::future::pending::<()>().await;
+        }
+        let (tx, mut rx) = oneshot::channel();
+        let answer = async {
+            match step {
+                Step::After(d) => tokio::time::sleep(d).await,
+                Step::Refused => {}
+                Step::Never | Step::Stuck => std::future::pending().await,
+            }
+            if let Some(open) = self.open.lock().unwrap().as_mut() {
+                match verb {
+                    "open_photo" => open.push(args["file_path"].as_str().unwrap().into()),
+                    "close_photo" => drop(open.remove(place.unwrap())),
+                    _ => {}
+                }
+            }
+            let document = format!("pc:{}", place.unwrap_or(0));
+            let r = json!({ "isError": matches!(step, Step::Refused), "structuredContent": { "document": document } });
+            let _ = tx.send(json!({ "result": r }));
+            std::future::pending::<()>().await
+        };
+        let limits = Limits {
+            run: Duration::from_millis(ms),
+            stop: LAST_CHANCE,
+            off,
+        };
+        let (end, over) = tokio::select! {
+            x = ended(&mut rx, stop, quit, limits) => x,
+            _ = answer => unreachable!(),
+        };
+        if !over {
+            self.stop();
+        }
+        end
+    }
+    async fn documents(&self, within: Duration) -> Option<Vec<(String, String)>> {
+        let open = self.open.lock().unwrap().clone();
+        let Some(open) = open else {
+            tokio::time::sleep(within).await;
+            return None;
+        };
+        let name = |f: &String| {
+            Path::new(f)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        Some(
+            open.iter()
+                .enumerate()
+                .map(|(i, f)| (format!("pc:{i}"), name(f)))
+                .collect(),
+        )
+    }
+    async fn keep(&self, document: &str, file: &Path, within: Duration) -> bool {
+        let takes = *self.keep_takes.lock().unwrap();
+        tokio::time::sleep(takes.min(within)).await;
+        let cannot = self.unkeepable.lock().unwrap().contains(&document.into());
+        if cannot || takes > within || !self.alive() {
+            return false;
+        }
+        std::fs::write(file, "x").unwrap();
+        self.kept
+            .lock()
+            .unwrap()
+            .push((document.into(), file.into()));
+        true
+    }
+}
+
+/// A grant here is the call itself, as text.
+struct Stage {
+    desks: Mutex<Vec<Arc<Desk>>>,
+    start_takes: Mutex<Duration>,
+    told: Mutex<Vec<String>>,
+    saved: Mutex<Vec<String>>,
+    lost: Mutex<Vec<usize>>,
+    outcomes: Mutex<Vec<Outcome>>,
+    /// The photos of the account, by id: where each is once it is copied here.
+    account: Mutex<HashMap<String, PathBuf>>,
+    fetch_takes: Mutex<Duration>,
+    fetched: Mutex<Vec<String>>,
+    origins: Mutex<HashMap<PathBuf, String>>,
+    sent: Mutex<Vec<PathBuf>>,
+    sent_from: Mutex<Vec<Option<String>>>,
+}
+
+impl Host for Arc<Stage> {
+    type Editor = Desk;
+    fn check(&self, grant: &str, _: &str) -> Option<Grant> {
+        let v: Value = serde_json::from_str(grant).ok()?;
+        Some(Grant {
+            app: "Trial".into(),
+            verb: v["verb"].as_str()?.into(),
+            args: v["args"].as_object()?.clone(),
+            ms: 180_000,
+        })
+    }
+    async fn start_editor(&self) -> Result<Arc<Desk>, String> {
+        let takes = *self.start_takes.lock().unwrap();
+        tokio::time::sleep(takes).await;
+        let desk = Desk::new();
+        self.desks.lock().unwrap().push(desk.clone());
+        Ok(desk)
+    }
+    fn holds(&self, _: &Arc<Desk>) {}
+    fn began(&self, _: &Grant, _: &Arc<watch::Sender<bool>>) {}
+    fn about(&self, _: String) {}
+    fn ended(&self, outcome: Outcome, _: u64) {
+        self.outcomes.lock().unwrap().push(outcome);
+    }
+    fn saved(&self, file: &str, _: u64) {
+        self.saved.lock().unwrap().push(file.into());
+    }
+    async fn fetch(&self, id: &str) -> Result<PathBuf, String> {
+        let takes = *self.fetch_takes.lock().unwrap();
+        tokio::time::sleep(takes).await;
+        let file = self.account.lock().unwrap().get(id).cloned();
+        let file = file.ok_or("That photo is not in the account any more.")?;
+        self.fetched.lock().unwrap().push(id.into());
+        self.made_from(&file, id);
+        Ok(file)
+    }
+    fn origin(&self, file: &Path) -> Option<String> {
+        self.origins.lock().unwrap().get(file).cloned()
+    }
+    fn made_from(&self, file: &Path, id: &str) {
+        self.origins.lock().unwrap().insert(file.into(), id.into());
+    }
+    fn send(&self, file: &Path, from: Option<&str>) -> Result<String, String> {
+        self.sent.lock().unwrap().push(file.into());
+        self.sent_from
+            .lock()
+            .unwrap()
+            .push(from.map(str::to_string));
+        Ok("f".repeat(32))
+    }
+    fn lost(&self, photos: usize) {
+        self.lost.lock().unwrap().push(photos);
+    }
+    fn tell(&self, text: String) {
+        self.told.lock().unwrap().push(text);
+    }
+}
+
+struct Rig {
+    root: PathBuf,
+    stage: Arc<Stage>,
+    desk: Arc<Desk>,
+    session: Arc<Session<Arc<Stage>>>,
+    queue: mpsc::Sender<Call>,
+    answers: mpsc::Receiver<String>,
+    quit: watch::Sender<bool>,
+    worker: Option<JoinHandle<()>>,
+    calls: usize,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn rig(tag: &str, allow: Allow) -> Rig {
+    let root = std::env::temp_dir().join(format!(
+        "editmamei-remote-session-{tag}-{}",
+        std::process::id()
+    ));
+    for d in ["Photos", "Out"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    for f in ["a.jpg", "b.jpg"] {
+        std::fs::write(root.join("Photos").join(f), "x").unwrap();
+    }
+    let real = |d: &str| local_path(&root.join(d).to_string_lossy()).unwrap();
+    let shared = Shared {
+        folders: vec![real("Photos")],
+        output: real("Out"),
+        allow,
+    };
+    let stage = Arc::new(Stage {
+        desks: Mutex::default(),
+        start_takes: Mutex::default(),
+        told: Mutex::default(),
+        saved: Mutex::default(),
+        lost: Mutex::default(),
+        outcomes: Mutex::default(),
+        account: Mutex::default(),
+        fetch_takes: Mutex::default(),
+        fetched: Mutex::default(),
+        origins: Mutex::default(),
+        sent: Mutex::default(),
+        sent_from: Mutex::default(),
+    });
+    let desk = Desk::new();
+    let (out, answers) = mpsc::channel(32);
+    let (queue, waiting) = mpsc::channel(5);
+    let (quit, asked) = watch::channel(false);
+    let session = Arc::new(Session::new(
+        stage.clone(),
+        shared,
+        desk.clone(),
+        out,
+        asked,
+    ));
+    session.up(1);
+    let worker = Some(tokio::spawn(session.clone().work(waiting)));
+    Rig {
+        root,
+        stage,
+        desk,
+        session,
+        queue,
+        answers,
+        quit,
+        worker,
+        calls: 0,
+    }
+}
+
+impl Rig {
+    /// Sends a call and does not wait for it.
+    fn send(&mut self, verb: &str, args: Value) -> String {
+        self.calls += 1;
+        let id = format!("c{}", self.calls);
+        let grant = json!({ "verb": verb, "args": args }).to_string();
+        self.session.take(id.clone(), &grant, &self.queue);
+        id
+    }
+    async fn answer(&mut self) -> Value {
+        let text = tokio::time::timeout(10 * MINUTE, self.answers.recv()).await;
+        serde_json::from_str(&text.expect("an answer").unwrap()).unwrap()
+    }
+    async fn ask(&mut self, verb: &str, args: Value) -> Value {
+        let id = self.send(verb, args);
+        let a = self.answer().await;
+        assert_eq!(a["id"], id);
+        a
+    }
+    /// Opens a photo; its id.
+    async fn open(&mut self, name: &str) -> String {
+        let file = self.session.shared.folders[0].join(name);
+        let a = self.ask("open_photo", json!({ "file_path": file })).await;
+        assert_eq!(a["t"], "result", "{a}");
+        let ids = self.session.photos.lock().unwrap().open.names();
+        format!("pc:{}", ids.last().unwrap())
+    }
+    async fn edit(&mut self, document: &str) -> Value {
+        self.ask(
+            "add_adjustment",
+            json!({ "type": "invert", "document": document }),
+        )
+        .await
+    }
+    /// Lets the worker get on with what it has.
+    async fn a_moment(&self) {
+        let n = self.desk.seen.lock().unwrap().len();
+        for _ in 0..2000 {
+            if self.desk.seen.lock().unwrap().len() > n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        panic!("the step did not begin");
+    }
+    /// Remote control ends. `quit`: the person turned it off.
+    async fn finish(&mut self, quit: bool) -> Option<String> {
+        if quit {
+            self.quit.send_replace(true);
+        }
+        self.session.down();
+        // The line holds the way in, and is gone.
+        self.queue = mpsc::channel(1).0;
+        self.session.finish(self.worker.take().unwrap()).await
+    }
+    fn unsaved(&self) -> usize {
+        self.session.photos.lock().unwrap().unsaved.len()
+    }
+    fn lost(&self) -> Vec<usize> {
+        self.stage.lost.lock().unwrap().clone()
+    }
+    fn told(&self) -> String {
+        self.stage.told.lock().unwrap().join(" ")
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn turning_off_keeps_the_photo_with_work_on_it_and_no_other() {
+    let mut r = rig("idle", Allow::default());
+    let a = r.open("a.jpg").await;
+    let b = r.open("b.jpg").await;
+    assert_ne!(a, b);
+    r.edit(&b).await;
+    let said = r.finish(true).await.unwrap();
+    assert!(said.contains("\"b (unfinished).psd\""), "{said}");
+    assert_eq!(r.desk.kept(), ["pc:1"]);
+    assert_eq!(*r.stage.saved.lock().unwrap(), ["b (unfinished).psd"]);
+    assert!(!r.desk.alive());
+}
+
+/// What an app hears that goes on with a photo after remote control was turned off and on.
+async fn goes_on_with(r: &mut Rig, document: &str, shared: Shared) -> String {
+    let (out, answers) = mpsc::channel(32);
+    let (queue, waiting) = mpsc::channel(5);
+    let (quit, asked) = watch::channel(false);
+    r.desk = Desk::new();
+    r.session = Arc::new(Session::new(
+        r.stage.clone(),
+        shared,
+        r.desk.clone(),
+        out,
+        asked,
+    ));
+    r.session.up(1);
+    r.worker = Some(tokio::spawn(r.session.clone().work(waiting)));
+    (r.queue, r.answers, r.quit) = (queue, answers, quit);
+    let a = r
+        .ask(
+            "export_photo",
+            json!({ "file_path": "done.jpg", "document": document }),
+        )
+        .await;
+    assert_eq!(a["result"]["isError"], true, "{a}");
+    assert!(r.desk.verbs().is_empty());
+    a["result"]["content"][0]["text"].as_str().unwrap().into()
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_off_and_on_an_app_hears_where_its_photo_was_kept() {
+    let mut r = rig("goeson", Allow::default());
+    let shared = r.session.shared.clone();
+    let a = r.open("a.jpg").await;
+    let b = r.open("b.jpg").await;
+    r.edit(&b).await;
+    r.finish(true).await.unwrap();
+    let file = shared.output.join("b (unfinished).psd");
+    let said = goes_on_with(&mut r, &b, shared.clone()).await;
+    assert!(said.contains(&*file.to_string_lossy()), "{said}");
+    // It can be opened as it was told.
+    let opened = r.ask("open_photo", json!({ "file_path": file })).await;
+    assert_ne!(opened["result"]["isError"], true, "{opened}");
+    // One that had no edits was not kept.
+    let said = goes_on_with(&mut r, &a, shared.clone()).await;
+    assert!(said.contains("not open here any more"), "{said}");
+    // The person chose another folder since: the old one is not named.
+    let elsewhere = Shared {
+        output: shared.folders[0].clone(),
+        ..shared.clone()
+    };
+    let said = goes_on_with(&mut r, &b, elsewhere).await;
+    assert!(said.contains("not open here any more"), "{said}");
+    // The person deleted it.
+    std::fs::remove_file(&file).unwrap();
+    let said = goes_on_with(&mut r, &b, shared).await;
+    assert!(said.contains("not open here any more"), "{said}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn when_the_photos_do_not_match_no_app_is_sent_to_a_file() {
+    let mut r = rig("nomatch", Allow::default());
+    let shared = r.session.shared.clone();
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    r.desk
+        .open
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .push("c.jpg".into());
+    assert!(r.finish(true).await.unwrap().contains("(unfinished)"));
+    for d in [a.as_str(), "pc:0", "pc:1"] {
+        let said = goes_on_with(&mut r, d, shared.clone()).await;
+        assert!(said.contains("not open here any more"), "{said}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn photos_are_kept_too_when_the_account_ends_it() {
+    let mut r = rig("ended", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    assert!(
+        r.finish(false)
+            .await
+            .unwrap()
+            .contains("a (unfinished).psd")
+    );
+    assert!(!r.desk.alive());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_that_ends_in_time_is_in_the_kept_photo() {
+    let mut r = rig("intime", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.desk
+        .next(Step::After(OFF_WITH_WORK - Duration::from_secs(1)));
+    r.send("add_adjustment", json!({ "type": "invert", "document": a }));
+    r.a_moment().await;
+    assert!(r.finish(true).await.unwrap().contains("a (unfinished).psd"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_that_does_not_end_costs_the_open_work_and_that_is_said() {
+    let mut r = rig("late", Allow::default());
+    let a = r.open("a.jpg").await;
+    let b = r.open("b.jpg").await;
+    r.edit(&a).await;
+    r.desk.next(Step::Never);
+    r.send("crop", json!({ "document": b }));
+    r.a_moment().await;
+    let began = Instant::now();
+    let said = r.finish(true).await.unwrap();
+    assert_eq!(said, "2 open photos could not be kept.");
+    assert_eq!(r.lost(), [2]);
+    assert!(began.elapsed() < OFF_WITH_WORK + Duration::from_secs(1));
+    assert!(!r.desk.alive() && r.desk.kept().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_nothing_to_keep_off_waits_less() {
+    let mut r = rig("less", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.desk.next(Step::Never);
+    r.send("preview", json!({ "document": a }));
+    r.a_moment().await;
+    let began = Instant::now();
+    assert_eq!(r.finish(true).await, None);
+    assert!(began.elapsed() < OFF + Duration::from_secs(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_is_gone_or_silent_at_the_end_is_said() {
+    let mut r = rig("gone", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    r.desk.stop();
+    let said = r.finish(true).await.unwrap();
+    assert_eq!(said, "One open photo could not be kept.");
+
+    let mut r = rig("silent", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    *r.desk.open.lock().unwrap() = None;
+    let said = r.finish(true).await.unwrap();
+    assert_eq!(said, "One open photo could not be kept.");
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_save_switched_off_nothing_is_written_and_that_is_said() {
+    let allow = Allow {
+        save: false,
+        ..Allow::default()
+    };
+    let mut r = rig("nosave", allow);
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    let said = r.finish(true).await.unwrap();
+    assert!(said.contains("Save is switched off"), "{said}");
+    assert_eq!(r.lost(), [1]);
+    assert!(r.desk.kept().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn work_lost_while_it_stays_on_is_told_to_both_sides() {
+    let mut r = rig("while", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    // It stops saying what is open.
+    *r.desk.open.lock().unwrap() = None;
+    let answer = r.edit(&a).await;
+    assert_eq!(answer["t"], "error");
+    let text = answer["message"].as_str().unwrap();
+    assert!(text.contains("stopped after it") && text.contains("is gone"));
+    assert!(r.told().starts_with("One open photo was closed"));
+    // The next call has an editor of its own, and the old id names nothing in it.
+    let b = r.open("b.jpg").await;
+    assert_ne!(a, b);
+    let old = r.edit(&a).await;
+    assert_eq!(old["result"]["isError"], true);
+    assert_eq!(r.finish(true).await, None);
+    assert_eq!(r.lost(), [1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_loss_is_put_on_the_list_and_a_kept_photo_after_it_too() {
+    let mut r = rig("each", Allow::default());
+    for n in 1..=2 {
+        let a = r.open("a.jpg").await;
+        r.edit(&a).await;
+        let desk = r.stage.desks.lock().unwrap().last().cloned();
+        desk.unwrap_or(r.desk.clone()).stop();
+        r.open("b.jpg").await;
+        assert_eq!(r.lost().len(), n);
+    }
+    let ids = r.session.photos.lock().unwrap().open.names();
+    r.edit(&format!("pc:{}", ids[0])).await;
+    let said = r.finish(true).await.unwrap();
+    assert!(said.contains("b (unfinished).psd"), "{said}");
+    assert_eq!(r.lost(), [1, 1]);
+    assert_eq!(r.stage.saved.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_photo_that_cannot_be_kept_is_said_beside_those_that_are() {
+    let mut r = rig("mixed", Allow::default());
+    for f in ["a.jpg", "b.jpg"] {
+        let id = r.open(f).await;
+        r.edit(&id).await;
+    }
+    r.desk.unkeepable.lock().unwrap().push("pc:0".into());
+    let said = r.finish(true).await.unwrap();
+    assert!(said.contains("b (unfinished).psd"), "{said}");
+    assert!(
+        said.ends_with("One open photo could not be kept."),
+        "{said}"
+    );
+    assert_eq!(r.lost(), [1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn keeping_the_photos_ends_in_time_and_the_rest_are_said() {
+    let mut r = rig("slow", Allow::default());
+    for f in ["a.jpg", "b.jpg", "a.jpg"] {
+        let id = r.open(f).await;
+        r.edit(&id).await;
+    }
+    *r.desk.keep_takes.lock().unwrap() = Duration::from_secs(25);
+    let began = Instant::now();
+    r.finish(true).await;
+    let took = began.elapsed();
+    assert!(
+        took >= KEEPING && took < KEEPING + Duration::from_secs(1),
+        "{took:?}"
+    );
+    assert_eq!(r.desk.kept(), ["pc:0", "pc:1"]);
+    assert_eq!(r.lost(), [1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn when_the_app_ends_first_what_is_not_kept_by_then_is_lost_once() {
+    let mut r = rig("first", Allow::default());
+    for f in ["a.jpg", "b.jpg"] {
+        let id = r.open(f).await;
+        r.edit(&id).await;
+    }
+    *r.desk.keep_takes.lock().unwrap() = Duration::from_secs(15);
+    let (session, desk) = (r.session.clone(), r.desk.clone());
+    let app_ends = async {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        desk.stop();
+        assert!(session.lost());
+    };
+    tokio::join!(r.finish(true), app_ends);
+    assert_eq!(r.desk.kept(), ["pc:0"]);
+    assert_eq!(r.lost(), [1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_that_nothing_ends_does_not_keep_it_on() {
+    let mut r = rig("stuck", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.desk.next(Step::Stuck);
+    r.send("crop", json!({ "document": a }));
+    r.a_moment().await;
+    let began = Instant::now();
+    r.finish(true).await;
+    let took = began.elapsed();
+    assert!(
+        took >= ENDING && took < ENDING + Duration::from_secs(1),
+        "{took:?}"
+    );
+    assert!(!r.desk.alive());
+    assert_eq!(r.lost(), [1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_ended_between_calls_is_told_at_the_next() {
+    let mut r = rig("between", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    r.desk.stop();
+    r.open("b.jpg").await;
+    assert!(r.told().contains("without being kept"));
+    assert_eq!(r.unsaved(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_photo_that_vanished_with_work_on_it_is_told() {
+    let mut r = rig("vanished", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    *r.desk.open.lock().unwrap() = Some(vec![]);
+    r.edit(&a).await;
+    assert!(r.told().starts_with("One open photo was closed"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_knows_which_work_is_in_no_file() {
+    let mut r = rig("unsaved", Allow::default());
+    let a = r.open("a.jpg").await;
+    assert_eq!(r.unsaved(), 0);
+    // An edit that fails may have been done in part.
+    r.desk.next(Step::Refused);
+    r.edit(&a).await;
+    assert_eq!(r.unsaved(), 1);
+    r.desk.next(Step::After(Duration::ZERO));
+    let save = |f: &str| json!({ "file_path": f, "document": a });
+    // A flat file has no layers in it.
+    r.ask("export_photo", save("x.jpg")).await;
+    assert_eq!(r.unsaved(), 1);
+    r.ask("export_photo", save("x.psd")).await;
+    assert_eq!(r.unsaved(), 0);
+    r.edit(&a).await;
+    assert_eq!(r.unsaved(), 1);
+    r.ask("close_photo", json!({ "document": a })).await;
+    assert_eq!(r.unsaved(), 0);
+    assert_eq!(r.told(), "");
+}
+
+#[tokio::test(start_paused = true)]
+async fn closing_a_photo_by_a_call_never_throws_away_its_edits() {
+    let mut r = rig("close", Allow::default());
+    let close = |d: &str| json!({ "document": d });
+    // Edited and in no file: kept first, from the photo that is meant.
+    let _a = r.open("a.jpg").await;
+    let b = r.open("b.jpg").await;
+    r.edit(&b).await;
+    let answer = r.ask("close_photo", close(&b)).await;
+    assert_ne!(answer["result"]["isError"], true, "{answer}");
+    assert_eq!(r.desk.kept(), ["pc:1"]);
+    assert_eq!(*r.stage.saved.lock().unwrap(), ["b (unfinished).psd"]);
+    let after = r.edit(&b).await.to_string();
+    assert!(after.contains("b (unfinished).psd"), "{after}");
+    // Nothing to keep: never edited, or saved since, flat or not.
+    let b = r.open("b.jpg").await;
+    r.ask("close_photo", close(&b)).await;
+    let b = r.open("b.jpg").await;
+    r.edit(&b).await;
+    r.ask(
+        "export_photo",
+        json!({ "file_path": "x.jpg", "document": b }),
+    )
+    .await;
+    r.ask("close_photo", close(&b)).await;
+    assert_eq!(r.desk.kept().len(), 1);
+    // It cannot be kept: it stays open, and still counts.
+    let b = r.open("b.jpg").await;
+    r.edit(&b).await;
+    r.desk.unkeepable.lock().unwrap().push("pc:1".into());
+    let answer = r.ask("close_photo", close(&b)).await;
+    assert_eq!(answer["result"]["isError"], true);
+    assert_eq!(r.desk.verbs().last().unwrap(), "add_adjustment");
+    assert_eq!((r.unsaved(), r.lost().len()), (1, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_save_switched_off_the_person_hears_of_a_photo_closed_with_edits() {
+    let mut r = rig(
+        "close-off",
+        Allow {
+            save: false,
+            ..Allow::default()
+        },
+    );
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    r.ask("close_photo", json!({ "document": a })).await;
+    assert_eq!(r.lost(), [1]);
+    assert!(r.told().contains("Save is switched off"), "{}", r.told());
+    assert!(r.desk.kept().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_a_close_while_it_keeps_the_photo_leaves_it_open() {
+    let mut r = rig("close-stop", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    *r.desk.keep_takes.lock().unwrap() = Duration::from_secs(20);
+    let id = r.send("close_photo", json!({ "document": a }));
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    r.session.cancel(&id);
+    assert_eq!(r.answer().await["code"], "canceled");
+    assert!(!r.desk.verbs().contains(&"close_photo".to_string()));
+    assert_eq!(r.unsaved(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stopped_edit_counts_as_work() {
+    let mut r = rig("stopped", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.desk.next(Step::After(Duration::from_secs(10)));
+    let id = r.send("crop", json!({ "document": a }));
+    r.a_moment().await;
+    r.session.cancel(&id);
+    let answer = r.answer().await;
+    assert_eq!(answer["code"], "canceled");
+    assert!(answer["message"].as_str().unwrap().contains("still open"));
+    assert_eq!(r.unsaved(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_app_closing_its_photo_does_not_move_the_edits_of_another() {
+    let mut r = rig("two", Allow::default());
+    let a = r.open("a.jpg").await;
+    let b = r.open("b.jpg").await;
+    r.ask("close_photo", json!({ "document": a })).await;
+    let answer = r.edit(&b).await;
+    assert_eq!(answer["result"]["structuredContent"]["document"], b);
+    let seen = r.desk.seen.lock().unwrap().last().unwrap().1.clone();
+    assert_eq!(seen["document"], "pc:0");
+    assert!(r.finish(true).await.unwrap().contains("b (unfinished)"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_never_starts_once_it_is_stopped_or_over() {
+    let two = async |tag: &str| {
+        let mut r = rig(tag, Allow::default());
+        let a = r.open("a.jpg").await;
+        r.desk.next(Step::After(Duration::from_secs(3)));
+        r.send("crop", json!({ "document": a }));
+        r.a_moment().await;
+        let id = r.send("fill", json!({ "document": a }));
+        (r, id)
+    };
+    // The AI app stops the one that waits.
+    let (mut r, id) = two("wait-stop").await;
+    r.session.cancel(&id);
+    assert_eq!(r.answer().await["t"], "result");
+    assert_eq!(r.answer().await["code"], "canceled");
+    assert!(!r.desk.verbs().contains(&"fill".into()));
+    // The line is lost: the one that runs goes on, and nobody is told on the next connection.
+    let (mut r, _) = two("wait-line").await;
+    r.session.down();
+    r.session.up(2);
+    tokio::time::sleep(MINUTE).await;
+    assert!(!r.desk.verbs().contains(&"fill".into()));
+    assert_eq!(
+        *r.stage.outcomes.lock().unwrap(),
+        [Outcome::Done, Outcome::Done]
+    );
+    assert!(r.answers.try_recv().is_err());
+    assert_eq!(r.ask("status", json!({})).await["t"], "result");
+    // It is turned off.
+    let (mut r, _) = two("wait-off").await;
+    r.finish(true).await;
+    assert!(!r.desk.verbs().contains(&"fill".into()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_stopped_while_the_editor_starts_never_reaches_it() {
+    for off in [false, true] {
+        let mut r = rig(if off { "start-off" } else { "start" }, Allow::default());
+        r.desk.stop();
+        *r.stage.start_takes.lock().unwrap() = Duration::from_secs(40);
+        let file = r.session.shared.folders[0].join("a.jpg");
+        let id = r.send("open_photo", json!({ "file_path": file }));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let began = Instant::now();
+        if off {
+            r.finish(true).await;
+        } else {
+            r.session.cancel(&id);
+            assert_eq!(r.answer().await["code"], "canceled");
+        }
+        assert!(began.elapsed() < Duration::from_secs(1));
+        tokio::time::sleep(MINUTE).await;
+        assert!(r.stage.desks.lock().unwrap().is_empty());
+        assert!(r.desk.verbs().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_whose_line_drops_while_the_editor_starts_never_reaches_it() {
+    let mut r = rig("start-down", Allow::default());
+    r.desk.stop();
+    *r.stage.start_takes.lock().unwrap() = Duration::from_secs(40);
+    let file = r.session.shared.folders[0].join("a.jpg");
+    r.send("open_photo", json!({ "file_path": file }));
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    r.session.down();
+    r.session.up(2);
+    tokio::time::sleep(MINUTE).await;
+    let desk = r.stage.desks.lock().unwrap()[0].clone();
+    assert!(desk.verbs().is_empty());
+    // The next one, on the new line, is done.
+    r.open("b.jpg").await;
+    assert_eq!(desk.verbs(), ["open_photo"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn more_than_can_wait_are_told_so() {
+    let mut r = rig("busy", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.desk.next(Step::After(MINUTE));
+    r.send("crop", json!({ "document": a }));
+    r.a_moment().await;
+    for _ in 0..5 {
+        r.send("preview", json!({ "document": a }));
+    }
+    let last = r.send("preview", json!({ "document": a }));
+    let answer = r.answer().await;
+    assert_eq!(
+        (&answer["id"], &answer["code"]),
+        (&json!(last), &json!("busy"))
+    );
+}
+
+#[test]
+fn the_person_hears_what_became_of_their_open_photos() {
+    let one = ["a (unfinished).psd".to_string()];
+    let two = [one[0].clone(), "b (unfinished).psd".to_string()];
+    assert_eq!(kept_text(&[], 0, true), None);
+    let text = kept_text(&two, 0, true).unwrap();
+    assert!(text.starts_with("The 2 photos"), "{text}");
+    let some = kept_text(&one, 1, true).unwrap();
+    assert!(
+        some.ends_with("One open photo could not be kept."),
+        "{some}"
+    );
+    let none = kept_text(&[], 2, false).unwrap();
+    let why = "2 open photos were closed without being kept, because Save is switched off.";
+    assert_eq!(none, why);
+}
+
+const PHONE: &str = "0011223344aabbcc";
+
+/// Someone who lets photo files in and out.
+const BOTH_WAYS: Allow = Allow {
+    preview: true,
+    edit: true,
+    save: true,
+    receive: true,
+    send: true,
+};
+
+impl Rig {
+    /// Puts a photo in the account, and says where it goes on this computer.
+    fn on_the_phone(&self) -> PathBuf {
+        let dir = self.session.shared.output.join("From my account");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = local_path(&dir.to_string_lossy())
+            .unwrap()
+            .join("beach.jpg");
+        std::fs::write(&file, "x").unwrap();
+        self.stage
+            .account
+            .lock()
+            .unwrap()
+            .insert(PHONE.into(), file.clone());
+        file
+    }
+    async fn open_from_phone(&mut self) -> Value {
+        self.ask(
+            "open_photo",
+            json!({ "file_path": format!("upload:{PHONE}") }),
+        )
+        .await
+    }
+    async fn export(&mut self, name: &str, more: Value) -> Value {
+        let mut args = json!({ "file_path": name });
+        args.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        self.ask("export_photo", args).await
+    }
+    fn sent(&self) -> Vec<String> {
+        self.stage
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|f| f.file_name().unwrap().to_string_lossy().into_owned())
+            .collect()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_photo_from_the_phone_is_copied_here_then_opened_by_its_path() {
+    let mut r = rig("phone-open", BOTH_WAYS);
+    let file = r.on_the_phone();
+    let a = r.open_from_phone().await;
+    assert_eq!(a["t"], "result", "{a}");
+    assert_ne!(a["result"]["isError"], true);
+    let seen = r.desk.seen.lock().unwrap()[0].clone();
+    assert_eq!(seen.0, "open_photo");
+    assert_eq!(seen.1["file_path"], json!(file));
+    assert_eq!(*r.stage.fetched.lock().unwrap(), [PHONE]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn photo_files_come_and_go_only_when_the_person_has_said_so() {
+    assert!(!Allow::default().receive && !Allow::default().send);
+    // What was chosen before there were these two switches says nothing about them.
+    let old: Allow =
+        serde_json::from_value(json!({ "preview": true, "edit": true, "save": true })).unwrap();
+    assert_eq!(old, Allow::default());
+
+    let mut r = rig("phone-off", Allow::default());
+    r.on_the_phone();
+    let a = r.open_from_phone().await;
+    assert_eq!(a["result"]["isError"], true);
+    assert!(a.to_string().contains("switched off"));
+    assert!(r.stage.fetched.lock().unwrap().is_empty());
+    assert!(r.desk.seen.lock().unwrap().is_empty());
+
+    r.open("a.jpg").await;
+    let a = r.export("x.jpg", json!({ "send_to_account": true })).await;
+    assert_ne!(
+        a["result"]["isError"], true,
+        "it is saved here all the same"
+    );
+    assert!(a.to_string().contains("on this computer only"));
+    assert!(a["result"]["structuredContent"]["sent_to_account"].is_null());
+    assert!(r.sent().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_photo_that_cannot_be_copied_opens_nothing_and_says_why() {
+    let mut r = rig("phone-gone", BOTH_WAYS);
+    let a = r.open_from_phone().await;
+    assert!(a.to_string().contains("not in the account any more"));
+    r.on_the_phone();
+    *r.stage.fetch_takes.lock().unwrap() = 10 * MINUTE;
+    let a = r.open_from_phone().await;
+    assert!(a.to_string().contains("took too long"));
+    assert!(r.desk.seen.lock().unwrap().is_empty());
+    assert_eq!(
+        *r.stage.outcomes.lock().unwrap(),
+        [Outcome::Failed, Outcome::Failed]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copied_photo_is_held_to_the_shared_folders_like_any_other() {
+    let mut r = rig("phone-rules", BOTH_WAYS);
+    let outside = local_path(&r.root.to_string_lossy()).unwrap().join("d.jpg");
+    std::fs::write(&outside, "x").unwrap();
+    r.stage
+        .account
+        .lock()
+        .unwrap()
+        .insert(PHONE.into(), outside);
+    let a = r.open_from_phone().await;
+    assert_eq!(a["result"]["isError"], true);
+    assert!(r.desk.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn turning_it_off_ends_the_copying() {
+    let mut r = rig("phone-quit", BOTH_WAYS);
+    r.on_the_phone();
+    *r.stage.fetch_takes.lock().unwrap() = MINUTE;
+    r.send(
+        "open_photo",
+        json!({ "file_path": format!("upload:{PHONE}") }),
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    r.quit.send_replace(true);
+    let a = r.answer().await;
+    assert_eq!(
+        (a["t"].as_str(), a["code"].as_str()),
+        (Some("error"), Some("canceled"))
+    );
+    assert!(r.stage.fetched.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_finished_photo_goes_back_where_it_came_from_and_no_other_does() {
+    let mut r = rig("phone-back", BOTH_WAYS);
+    r.on_the_phone();
+    r.open("a.jpg").await;
+    let a = r.export("mine.jpg", json!({})).await;
+    assert!(a["result"]["structuredContent"]["sent_to_account"].is_null());
+    assert!(r.sent().is_empty());
+    // Asked for, it goes, and the engine hears nothing of that.
+    r.export("asked.jpg", json!({ "send_to_account": true }))
+        .await;
+    assert_eq!(r.sent(), ["asked.jpg"]);
+    let seen = r.desk.seen.lock().unwrap().last().unwrap().clone();
+    assert!(seen.1.get("send_to_account").is_none());
+
+    r.open_from_phone().await;
+    let phone = format!("pc:{}", r.session.photos.lock().unwrap().open.names()[1]);
+    let a = r
+        .export("beach-edited.jpg", json!({ "document": phone }))
+        .await;
+    assert_eq!(
+        a["result"]["structuredContent"]["sent_to_account"],
+        format!("storage:{}", "f".repeat(32))
+    );
+    assert_eq!(r.sent(), ["asked.jpg", "beach-edited.jpg"]);
+    // The account hears which photo it was made from, so the two stand together there.
+    assert_eq!(
+        *r.stage.sent_from.lock().unwrap(),
+        [None, Some(PHONE.to_string())]
+    );
+    // Layers stay here.
+    let a = r.export("beach.psd", json!({ "document": phone })).await;
+    assert!(a.to_string().contains("on this computer only"));
+    assert_eq!(r.sent().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_goes_to_the_account_when_the_save_failed() {
+    let mut r = rig("phone-fail", BOTH_WAYS);
+    r.on_the_phone();
+    r.open_from_phone().await;
+    r.desk.next(Step::Refused);
+    let a = r.export("x.jpg", json!({ "send_to_account": true })).await;
+    assert_eq!(a["result"]["isError"], true);
+    assert!(r.sent().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn kept_work_on_a_photo_from_the_phone_still_knows_where_it_came_from() {
+    let mut r = rig("phone-kept", BOTH_WAYS);
+    r.on_the_phone();
+    r.open_from_phone().await;
+    let id = format!("pc:{}", r.session.photos.lock().unwrap().open.names()[0]);
+    r.edit(&id).await;
+    r.ask("close_photo", json!({ "document": id })).await;
+    let kept = r.session.shared.output.join("beach (unfinished).psd");
+    assert_eq!(r.stage.origin(&kept).as_deref(), Some(PHONE));
+    r.ask("open_photo", json!({ "file_path": kept })).await;
+    r.export("again.jpg", json!({})).await;
+    assert_eq!(r.sent(), ["again.jpg"]);
+}

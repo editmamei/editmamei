@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { getVersion } from '@tauri-apps/api/app';
-  import { screens, type ScreenId } from './nav';
+  import { remoteScreen, screens, type ScreenId } from './nav';
   import { account } from './account.svelte';
   import { chat } from './chat/chat.svelte';
   import { shownCredits } from './chat/credits';
   import { connectLinkState as link } from './connect-state.svelte';
   import { edition } from './edition.svelte';
+  import { remote } from './remote-state.svelte';
   import { planBadge } from './gating';
   import { openSettings } from './nav.svelte';
   import ProBadge from './ProBadge.svelte';
@@ -29,7 +30,7 @@
     <div class="text-xs text-paper/60">Desktop</div>
   </div>
   <ul class="flex flex-col gap-1">
-    {#each screens as s (s.id)}
+    {#each remote.shown ? [...screens, remoteScreen] : screens as s (s.id)}
       <li>
         <button
           type="button"
@@ -49,6 +50,14 @@
             >
               {chat.waitingForApproval ? 'Needs you' : 'Working'}
             </span>
+          {/if}
+          {#if s.id === 'remote' && remote.status && remote.status.phase !== 'off'}
+            <span
+              data-testid="remote-badge"
+              class="rounded-full px-2 py-0.5 text-[10px] font-semibold {remote.status.current
+                ? 'animate-pulse bg-ochre text-brand'
+                : 'bg-paper/20 text-paper'}">{remote.status.current ? 'Editing' : remote.status.phase === 'on' ? 'On' : '...'}</span
+            >
           {/if}
           {#if s.id === 'mindsets' && edition.isFree}<ProBadge />{/if}
         </button>

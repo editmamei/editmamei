@@ -894,7 +894,8 @@ pub struct Telemetry {
 
 impl Default for Telemetry {
     fn default() -> Self {
-        Self::with_enabled(!cfg!(debug_assertions) && !cfg!(test))
+        // A trial build with remote control is not a release either.
+        Self::with_enabled(!cfg!(debug_assertions) && !cfg!(test) && !cfg!(feature = "remote"))
     }
 }
 

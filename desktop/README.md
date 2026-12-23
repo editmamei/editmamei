@@ -1,6 +1,6 @@
 # Editmamei Desktop (prototype, phases D0 to D3)
 
-A Tauri 2 + Svelte 5 desktop shell around the bundled Editmamei MCP engine. The app starts its own engine child over stdio. Nothing listens on a port and no background service is installed.
+A Tauri 2 + Svelte 5 desktop shell around the bundled Editmamei MCP engine. The app starts its own engine child over stdio. Nothing listens on a port and no background service is installed. With [remote control](#remote-control) on, the app itself goes on running while its window is closed.
 
 ## Layout
 
@@ -244,6 +244,76 @@ The conversation is kept in memory only. A tool result whose tool has `_meta.ui.
 panel" message and starts the model's next turn. The chat declares MCP Apps support to the engine, so `ps_mark_up` returns the panel.
 Model text is rendered through a small markdown tree (`markdown.ts`) with Svelte text bindings; there is no `{@html}` anywhere, and
 `tests/chat-render.test.ts` renders hostile replies to prove they stay inert.
+
+## Remote control
+
+An AI app edits photos on this computer while the person is somewhere else. It is a build feature (`--features remote`) that needs
+the address of a Connect service at build time (`EDITMAMEI_REMOTE_CONNECT`). A build without the feature has no address to connect
+to: the status says `available: false`, nothing of it is shown and it cannot be turned on. A build with it shows it to an account that
+includes it (`GET /desktop/included`, asked with the app's own sign-in), and to a computer that is in an account already, so that it
+can always be turned off. The code is in `src-tauri/src/remote/`.
+
+- **The line** (`link.rs`): one outgoing WebSocket over TLS 1.3. Nothing listens on a port. It is off until
+  the person turns it on.
+- **With the window closed** (`background.rs`, `at_login.rs`): while it is on, closing the window hides it and the app goes on, with an
+  icon beside the clock that opens the app, stops the edit, turns remote control off or quits. The icon is there whenever the app
+  runs without a window; where it may not be drawn (Linux, or the system refused it), the window is minimized instead. "Start with Windows" is a switch that is off until the person sets it: an entry in their own list of
+  startup programs, gone after an uninstall. A start by Windows opens no window and no browser. Windows only; elsewhere the page
+  has no such switch.
+- **Who may ask** (`jws.rs`, `policy.rs`): each call carries a short-lived grant signed for this computer, this verb and these
+  arguments, and is used once, also after the app was started again. The computer proves itself with a key that stays in the OS keychain,
+  until the person presses Forget this computer.
+- **What may be asked** (`policy.rs`, `policy.json`): a fixed list of verbs and fields, checked here whatever the service allowed.
+  Photos open only from the folders the person shared; finished photos are new files in one chosen folder. The person's switches
+  (previews, edits, saving) are checked in the same place.
+- **Photo files** (`photos.rs`): two more switches, both off until the person sets them. With the first, a photo that the person added
+  in their account is copied to `From my account` in the chosen folder when an app opens it as `upload:<id>` (kept for a day) or
+  `storage:<id>` (kept for as long as they like), and is then held to the same rules as any other file. With the second, a finished
+  photo that came from the account goes back there after it is saved, named as made from that one, and any other only when the
+  app was asked to send it. Files with layers stay here. The files go over HTTPS to and from the Connect service, never over
+  the line, and each request is signed with this computer's key. A name from outside is only ever a file name, its first bytes say what kind it
+  is, and nothing is written over.
+- **Raw camera files** (`libraw/`, the engine's `src/raw/sandbox.ts`): opened with `open_photo` and developed at 16 bits by LibRaw built to
+  WebAssembly, because the file may be made by anyone and LibRaw is C++. It runs in a thread of its own with a time limit, sees one
+  file in memory, and has no way to the disk, a program or the network. No other raw developer on the computer is used, and no
+  settings file beside the photo. A format it cannot read is refused (Sigma X3F, Nikon's high efficiency NEF).
+- **Which folders can be chosen** (`sharable` in `mod.rs`): no drive, no system folder, no network folder, and not the person's
+  Startup folder, whose files Windows opens at every sign-in. Their whole home folder can be, and the page then says what that shows.
+- **What does the work** (`engine.rs`): an engine of its own, held to PhotoCraft without a window, separate from the chat's engine
+  and from any editor the person has open. It is stopped when remote control is turned off.
+- **Open photos** (`documents.rs`, `session.rs`): each photo has an id that is never used again, so one app closing a photo does not
+  move the edits of another. A photo that an app closes with edits that were never saved is kept first, and stays open if that
+  fails. When remote control ends, photos with work that is in no file are kept as new layered files in the
+  chosen folder, and the page says which.
+- **The photo folder** (`folder/`, Windows only): the photo storage of the person's account as a folder in File Explorer, made with
+  Windows' own Cloud Files. It is on the Cloud photos page, off until the person turns it on, and does not need remote control to be
+  on. Turning it on signs this computer in to their account when it is in none, and starts the app with Windows from then on, without
+  a window: photos that are not downloaded can be opened only while it runs. The page has a switch for that, and what the person says
+  there stays when the folder is turned off and on again. Each photo is there once, with its real size and date: in the folder of an album, or beside those
+  folders. Its bytes come when a program opens it, and "Always keep on this device" and "Free up space" work as in other cloud
+  folders. While it is on, the app goes on with its window closed, as it does for remote control.
+  - `plan.rs` compares the folder, the account and what was last the same in both, and does nothing itself; `sync.rs` carries it out
+    one step at a time; `shell.rs` is Windows; `line.rs` is the account, each request signed with this computer's key.
+  - A photo that is saved again is stored as a new version and the original stays beside it. A later save replaces only the version that
+    this folder made. A photo that is deleted goes to the trash of the account. More than 10 going at once is a question
+    first, on either side.
+  - Some programs write to a file and put its date back. So a file that Windows does not say is unchanged is read, and only one with the
+    same bytes as its photo counts as that photo.
+  - A file that cannot be kept (another kind, over 100 MB, in a folder inside a folder, no room) stays where it is, and the page says why.
+  - The folder is looked at every few seconds. The account is asked every 10 seconds while someone used the computer in the last 5
+    minutes or photos are coming, and every minute otherwise. A folder that was deleted, moved or replaced
+    never counts as deleted photos.
+  - Turned off, and when the app is uninstalled: photos that are only in the account leave the folder, downloaded ones stay as ordinary files.
+  - The tests of `shell.rs` make a cloud folder of their own in the temporary folder, so they run only when asked for:
+    `cargo test --features remote -- --ignored shell`. `FOLDER_SEEDS=1-100000` runs more of the random histories in `tests.rs`.
+- **The photos of the account in the window** (`stored.rs`, `src/lib/StoredPhotos.svelte`): the list and the small pictures, asked for by
+  this computer with its key. The window names a photo by its id and gets text and pictures, never an address or a token. "Open in"
+  opens the file in the photo folder, so what is saved over it goes to the account.
+- **What was done** (`activity.rs`): a list on this computer only, which the person can clear. Open photos that could not be kept
+  are on it too, so that it is still said after the app was closed.
+
+A step that is stopped has 20 seconds to end before the engine is stopped with it. Turning off allows 15 seconds when there is
+unsaved work and 5 when there is none.
 
 ## Notes
 

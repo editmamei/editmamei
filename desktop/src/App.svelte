@@ -6,6 +6,9 @@
   import Mindsets from './screens/Mindsets.svelte';
   import Chat from './screens/Chat.svelte';
   import FromConnect from './screens/FromConnect.svelte';
+  import Remote from './screens/Remote.svelte';
+  import { connectLinkState as link } from './lib/connect-state.svelte';
+  import { remote } from './lib/remote-state.svelte';
   import Account from './screens/Account.svelte';
   import { listenHere } from './lib/window-events';
   import { nav, openSettings, wantsSetup } from './lib/nav.svelte';
@@ -32,6 +35,14 @@
 
   // On its own, so neither the window nor the engine waits for it.
   onMount(() => void updates.start());
+
+  onMount(() => remote.start());
+  onMount(() => void link.refresh());
+  // Another person may have signed in, with another plan.
+  $effect(() => {
+    void link.linked;
+    void remote.ask();
+  });
 
   // A new tab or Settings section starts at the top.
   let main: HTMLElement | undefined = $state();
@@ -124,6 +135,8 @@
           <Mindsets />
         {:else if nav.current === 'connect'}
           <FromConnect />
+        {:else if nav.current === 'remote'}
+          <Remote />
         {:else if nav.current === 'account'}
           <Account />
         {/if}

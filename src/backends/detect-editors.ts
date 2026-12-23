@@ -200,6 +200,15 @@ export function resolveEditorRegistration(
       gimpDetectionTimedOut: detected.timedOut,
     };
   }
+  // PhotoCraft registers on its own setting (`photoCraftConfigFromEnv`); this pin leaves the other two out.
+  if (effective === 'photocraft') {
+    return {
+      registerPhotoshop: false,
+      registerGimp: false,
+      gimpInstall: null,
+      gimpDetectionTimedOut: false,
+    };
+  }
   if (effective === 'photoshop') {
     return {
       registerPhotoshop: true,

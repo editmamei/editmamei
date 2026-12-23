@@ -5,10 +5,14 @@
  * (`pc:<index>`); layers by name. An adjustment is confined to the selection when this session
  * made one in that document.
  */
+import { resolve } from 'node:path';
 import { previewScale } from '../../../core/preview-scale.js';
 import { localPathProblem, requireLocalPath } from '../../../utils/local-path.js';
 import { photoCraft } from '../../../editors/photocraft/connection.js';
 import { openPhoto } from '../../../editors/photocraft/open-photo.js';
+import { openDeveloped } from '../../../editors/photocraft/develop.js';
+import { rawExtension } from '../../../raw/libraw.js';
+import { developAndOpen } from '../../raw-develop.js';
 import { closePhoto } from '../../../editors/photocraft/close-photo.js';
 import { inspectDocument } from '../../../editors/photocraft/inspect.js';
 import { previewImage } from '../../../editors/photocraft/preview.js';
@@ -1282,9 +1286,46 @@ const SELECT_MODES: SelectMode[] = [
   'named_object',
 ];
 
+/** A raw file, which PhotoCraft can't read: developed first, then opened. */
+async function openRaw(a: Record<string, unknown>): Promise<ToolResult> {
+  refuseFields(E, 'open_photo', a, ['file_path', 'bit_depth']);
+  if (a.bit_depth === 32) {
+    throw new VerbError(
+      'A raw file develops at 8 or 16 bits: use bit_depth 8 or 16.',
+      'unsupported_field',
+      { editor: E, fields: ['bit_depth'] }
+    );
+  }
+  const pc = photoCraft();
+  await pc.connect();
+  // One spelling for the check and the read: the system follows a link before a `..` after it.
+  const file_path = resolve(requireLocalPath('file_path', a.file_path));
+  // PhotoCraft holds this line only for the files that it opens itself.
+  if (!pc.insideReadRoots(file_path)) {
+    throw new VerbError(
+      `file_path is outside the folders PhotoCraft may read (${pc.readRoots.join(', ') || 'none'}). Nothing was opened.`,
+      'bad_input',
+      { fields: ['file_path'] }
+    );
+  }
+  return developAndOpen({ file_path, bit_depth: a.bit_depth }, E, {
+    openTiff: async (tiff) => {
+      const d = await openDeveloped(pc, tiff);
+      return result(`Opened ${d.name}.`, {
+        document: `pc:${d.index}`,
+        name: d.name,
+        width: d.width,
+        height: d.height,
+      });
+    },
+  });
+}
+
 export const photocraftCore: AdapterBindings = {
   open_photo: {
     default: direct(async (a, _ctx) => {
+      if (typeof a.file_path === 'string' && rawExtension(a.file_path) !== undefined)
+        return openRaw(a);
       refuseFields(E, 'open_photo', a, ['file_path']);
       const d = await openPhoto(photoCraft(), requireLocalPath('file_path', a.file_path));
       return result(

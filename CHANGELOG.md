@@ -12,6 +12,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Added
 
+- **Raw files open in PhotoCraft with `open_photo`.** They are developed at 16 bits first by the raw developer that is
+  installed, as in GIMP. `bit_depth` 8 opens a smaller one. The file is in a folder PhotoCraft may read.
 - **Editmamei AI in the Desktop chat, with your Editmamei account.** Sign in and the chat is ready: Inkling and Claude
   Haiku, with no key to paste. Your own API key and Ollama work as before, and a model you already chose stays chosen.
   - A new Account page shows the credits left, what used them, and your next free ones.

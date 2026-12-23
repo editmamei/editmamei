@@ -1,0 +1,218 @@
+/**
+ * An engine that serves calls from another device (Editmamei Desktop's Remote control) refuses, by itself, what such
+ * a call may never do. Whoever started it has checked each call already; this is a second list, kept here on purpose, so
+ * one mistake in the first does not open the rest of the engine.
+ *
+ * On when `EDITMAMEI_REMOTE_CONTROL` is set, to the things the person allows: `preview`, `edit`, `save`, or `look` for
+ * none of them. An unknown word allows nothing. It is read once, at start, and no call can change it.
+ */
+import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { basename, delimiter, dirname, extname, isAbsolute, relative, sep } from 'node:path';
+import type { ToolResult } from './tool-registry.js';
+import { localPathProblem } from '../utils/local-path.js';
+import { rawExtension } from '../raw/libraw.js';
+
+export type RemoteNeed = 'look' | 'preview' | 'edit' | 'save';
+
+interface RemoteRule {
+  need: RemoteNeed;
+  /** Ops that only read, so they need nothing switched on. */
+  look?: readonly string[];
+  /** Ops that never run here. */
+  never?: readonly string[];
+  /** What its `file_path` or `path` names. A verb without one takes neither field. */
+  path?: 'read' | 'folder' | 'write';
+  /** It takes a raw camera file too. */
+  raw?: true;
+}
+
+/** Every verb a remote call may use. One that is not here is refused, a new one too until someone adds it. */
+export const REMOTE_VERBS: Readonly<Record<string, RemoteRule>> = {
+  status: { need: 'look' },
+  tool_guide: { need: 'look' },
+  list_folder: { need: 'look', path: 'folder' },
+  open_photo: { need: 'look', path: 'read', raw: true },
+  close_photo: { need: 'look' },
+  inspect: { need: 'look' },
+  get_histogram: { need: 'look' },
+  find_objects: { need: 'look' },
+  preview: { need: 'preview' },
+  selection_preview: { need: 'preview' },
+  compare: { need: 'preview' },
+  select: { need: 'edit' },
+  add_adjustment: { need: 'edit' },
+  layer: { need: 'edit' },
+  layer_mask: { need: 'edit' },
+  history: { need: 'edit' },
+  retouch: { need: 'edit', never: ['generative_remove'] },
+  text: { need: 'edit' },
+  shape: { need: 'edit' },
+  layer_style: { need: 'edit', look: ['list'] },
+  smart_object: { need: 'edit' },
+  transform_layer: { need: 'edit' },
+  place_image: { need: 'edit', path: 'read' },
+  modify_selection: { need: 'edit' },
+  saved_selection: { need: 'edit', look: ['list'], never: ['import'] },
+  new_canvas: { need: 'edit' },
+  crop: { need: 'edit' },
+  resize: { need: 'edit' },
+  canvas_size: { need: 'edit' },
+  transform_image: { need: 'edit' },
+  convert_mode: { need: 'edit' },
+  add_effect: { need: 'edit' },
+  manage_filters: { need: 'edit', look: ['list'] },
+  bake: { need: 'edit' },
+  fill: { need: 'edit' },
+  match_layer: { need: 'edit' },
+  paint: { need: 'edit' },
+  export_photo: { need: 'save', path: 'write' },
+};
+
+/** Fields that reach past a verb: another editor, its own tools, a file of settings, or a file that is already there. */
+export const REMOTE_NEVER_FIELDS: readonly string[] = [
+  'editor',
+  'editor_options',
+  'confirm_adobe_credits',
+  'overwrite',
+  'save',
+  'lut',
+  'raw_setup',
+  'suppress_dialogs',
+];
+
+const SAVED = new Set(['.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.psd']);
+const OPENED = new Set([...SAVED, '.heic', '.heif', '.hif']);
+
+const SWITCHED_OFF: Record<Exclude<RemoteNeed, 'look'>, string> = {
+  preview: 'Previews are switched off for Remote control on this computer.',
+  edit: 'Edits are switched off for Remote control on this computer.',
+  save: 'Saving is switched off for Remote control on this computer.',
+};
+
+/** The place itself, links followed, or undefined when it is not a local place that exists. */
+function real(path: string): string | undefined {
+  if (localPathProblem(path)) return undefined;
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return undefined;
+  }
+}
+
+function within(path: string, folder: string): boolean {
+  const r = relative(folder, path);
+  return r === '' || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r));
+}
+
+export class RemoteGuard {
+  private readonly allowed: ReadonlySet<string>;
+
+  constructor(
+    allowed: string,
+    private readonly readRoots: readonly string[],
+    private readonly writeRoot: string | undefined
+  ) {
+    this.allowed = new Set(allowed.split(',').map((w) => w.trim().toLowerCase()));
+  }
+
+  get previews(): boolean {
+    return this.allowed.has('preview');
+  }
+
+  offers(verb: string): boolean {
+    return Object.hasOwn(REMOTE_VERBS, verb);
+  }
+
+  /** Why this call is refused, or undefined when it may run. */
+  problem(verb: string, args: Record<string, unknown>): string | undefined {
+    if (!this.offers(verb)) return 'That cannot be done through Remote control.';
+    const rule = REMOTE_VERBS[verb];
+    const never = REMOTE_NEVER_FIELDS.find((f) => args[f] !== undefined);
+    if (never) return `${verb} takes no ${never} through Remote control.`;
+    // Help names an op of another verb, and only reads about it.
+    const op = verb === 'tool_guide' ? undefined : (args.op ?? undefined);
+    if (op !== undefined && typeof op !== 'string') return 'op must be text.';
+    if (op !== undefined && rule.never?.includes(op))
+      return `${verb} op=${op} cannot be done through Remote control.`;
+    if (rule.need !== 'look' && !(op !== undefined && rule.look?.includes(op))) {
+      if (!this.allowed.has(rule.need)) return SWITCHED_OFF[rule.need];
+    }
+    return this.pathProblem(rule, args);
+  }
+
+  private pathProblem(rule: RemoteRule, args: Record<string, unknown>): string | undefined {
+    const field = rule.path === 'folder' ? 'path' : 'file_path';
+    for (const f of ['path', 'file_path'])
+      if (args[f] !== undefined && !(rule.path && f === field))
+        return `This takes no ${f} through Remote control.`;
+    if (!rule.path) return undefined;
+    const value = args[field];
+    if (typeof value !== 'string' || !value) return `${field} is needed.`;
+    if (rule.path === 'write') return this.newFileProblem(value);
+    const at = real(value);
+    // One answer for "not there" and "not shared".
+    const roots = [...this.readRoots, ...(this.writeRoot ? [this.writeRoot] : [])];
+    if (
+      !at ||
+      !roots.some((r) => {
+        const root = real(r);
+        return root !== undefined && within(at, root);
+      })
+    )
+      return 'That is not in a folder shared for Remote control.';
+    if (
+      rule.path === 'read' &&
+      !(
+        statSync(at).isFile() &&
+        (OPENED.has(extname(at).toLowerCase()) || (rule.raw && rawExtension(at) !== undefined))
+      )
+    )
+      return 'Only photos can be opened through Remote control.';
+    return undefined;
+  }
+
+  /** A save makes a new photo straight in the output folder, never over anything. */
+  private newFileProblem(path: string): string | undefined {
+    const root = this.writeRoot ? real(this.writeRoot) : undefined;
+    const name = basename(path);
+    if (
+      !root ||
+      localPathProblem(path) ||
+      real(dirname(path)) !== root ||
+      name.includes(':') ||
+      !SAVED.has(extname(name).toLowerCase())
+    )
+      return 'Remote control saves photos to its own output folder only.';
+    // Anything there counts, a broken link too: a save would go through it.
+    return lstatSync(path, { throwIfNoEntry: false })
+      ? 'There is already a file with that name.'
+      : undefined;
+  }
+}
+
+/** Whether this engine serves calls from another device. */
+export const isRemote = (env: Record<string, string | undefined> = process.env): boolean =>
+  env.EDITMAMEI_REMOTE_CONTROL !== undefined;
+
+/** The guard this process runs under, or undefined for an engine that serves the person's own apps. */
+export function remoteGuardFromEnv(
+  env: Record<string, string | undefined> = process.env
+): RemoteGuard | undefined {
+  const allowed = env.EDITMAMEI_REMOTE_CONTROL;
+  if (allowed === undefined) return undefined;
+  const list = (env.EDITMAMEI_PHOTOCRAFT_READ_ROOTS ?? '').split(delimiter).map((s) => s.trim());
+  return new RemoteGuard(
+    allowed,
+    list.filter(Boolean),
+    env.EDITMAMEI_PHOTOCRAFT_WRITE_ROOT?.trim() || undefined
+  );
+}
+
+/** The refusal of a call the guard does not pass. Desktop looks for the code before it uses an engine. */
+export function remoteRefusal(message: string): ToolResult {
+  return {
+    content: [{ type: 'text', text: message }],
+    isError: true,
+    structuredContent: { code: 'remote_refused', message },
+  };
+}

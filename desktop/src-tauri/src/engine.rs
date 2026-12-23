@@ -35,7 +35,7 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Reads one line as bytes, so invalid UTF-8 cannot end the stream; the trailing line break (LF or CRLF) is removed.
 /// `None` at end of stream or on a read error.
-fn read_line_lossy<R: BufRead>(r: &mut R) -> Option<String> {
+pub(crate) fn read_line_lossy<R: BufRead>(r: &mut R) -> Option<String> {
     let mut buf = Vec::new();
     match r.read_until(10u8, &mut buf) {
         Ok(0) | Err(_) => None,
@@ -123,8 +123,8 @@ pub(crate) fn engine_env_for(app: &AppHandle) -> Vec<(&'static str, OsString)> {
 
 /// Kills the child and its descendants (launcher -> node -> engine core). On Unix the launcher
 /// replaces itself with Node and the child leads its own process group, so one group kill reaches all.
-fn kill_running(mut r: Running) {
-    let pid = r.child.id();
+pub(crate) fn kill_tree(mut child: Child) {
+    let pid = child.id();
     #[cfg(windows)]
     {
         let mut cmd = Command::new("taskkill");
@@ -140,9 +140,13 @@ fn kill_running(mut r: Running) {
             .stderr(Stdio::null())
             .status();
     }
-    let _ = r.child.kill();
-    let _ = r.child.wait();
+    let _ = child.kill();
+    let _ = child.wait();
     let _ = pid;
+}
+
+fn kill_running(r: Running) {
+    kill_tree(r.child);
 }
 
 /// Kills every engine child (the app is exiting).
