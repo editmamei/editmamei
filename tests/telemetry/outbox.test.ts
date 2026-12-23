@@ -176,10 +176,10 @@ describe('discard accounting', () => {
   it('counts a line that parses to something other than an event as a discard', () => {
     const dir = freshDir();
     appendOutboxSync([usage('photoshop_a')], { dir });
-    appendFileSync(outboxPath({ dir }), 'null\n7\n', 'utf8');
+    appendFileSync(outboxPath({ dir }), 'null\n7\n[]\n{}\n', 'utf8');
     const read = readOutboxWithDiscards({ dir });
     expect(read.events).toHaveLength(1);
-    expect(read.discarded).toBe(2);
+    expect(read.discarded).toBe(4);
   });
 
   it('returns 0 from an append that lands cleanly', () => {
