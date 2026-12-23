@@ -7,8 +7,9 @@ install (the `editmamei` MCP server), not about the
 [editmamei.com](https://editmamei.com) website, which has its own
 [privacy policy](https://editmamei.com/privacy).
 
-The short version: your photos aren't uploaded to us. What Editmamei sends to its own
-servers is content-free usage data, tied to a random install ID (documented field-for-field
+The short version: your photos aren't uploaded to us, unless you choose
+[Editmamei AI](#your-ai-assistant-is-a-cloud-service) as the AI in the Desktop app's chat. What
+Editmamei sends to its own servers is otherwise content-free usage data, tied to a random install ID (documented field-for-field
 below, and you can switch it off with one command). If you have Pro, your license key also goes
 to a third-party licensing service, and to Editmamei's delivery endpoint on each startup (see
 [Pro](#pro)). (When your AI assistant needs to see an edit, a preview goes to
@@ -18,7 +19,11 @@ that assistant, along with tool results; covered under "Your AI assistant is a c
 
 ## What Editmamei never sends to us
 
-There is one line Editmamei does not cross, on any setting or edition:
+There is one exception to this section: Editmamei AI, an AI you can choose in the Desktop app's
+chat. Editmamei runs that service, so what the chat sends goes to Editmamei, as it would to any other
+AI provider you choose. See [Your AI assistant is a cloud service](#your-ai-assistant-is-a-cloud-service).
+
+Apart from that, there is one line Editmamei does not cross, on any setting or edition:
 
 - **Your images.** No photos, previews, thumbnails, layer renders, or other pixel data are ever
   sent to Editmamei.
@@ -35,7 +40,7 @@ channel, or a value you gave a tool, and that name is sent as written. See
 [Diagnostic event](#diagnostic-event-only-if-you-opt-in).
 
 The previews your AI assistant looks at are a separate matter: that's your AI client talking
-to its own cloud, not Editmamei. See [Your AI assistant is a cloud service](#your-ai-assistant-is-a-cloud-service).
+to its own cloud, not Editmamei, unless the AI you chose is Editmamei AI. See [Your AI assistant is a cloud service](#your-ai-assistant-is-a-cloud-service).
 
 ---
 
@@ -749,7 +754,7 @@ counts described under "App counts", with no install ID.
 |---|---|
 | `v`, `type`, `install_id`, `ts_bucket`, `app_version`, `platform` | As above. |
 | `open_s` | Seconds the app was open, up to a day. A session that crosses midnight is closed and a new one starts. |
-| `screen_home`, `screen_chat`, `screen_mindsets`, `screen_connect`, `screen_settings` | How many times each of the app's five screens was opened. Nothing about what was on them. |
+| `screen_home`, `screen_chat`, `screen_mindsets`, `screen_connect`, `screen_settings` | How many times Home, Chat, Mindsets, Cloud photos and Settings were opened. Nothing about what was on them. |
 | `chat_runs` | How many times you sent something to the chat. |
 | `chat_steps`, `chat_tool_calls` | How many model replies and editing-tool calls those runs made. A count, never which tools or with what. |
 | `runs_plan`, `runs_edit` | Runs in Plan mode and in Edit mode. |
@@ -835,6 +840,9 @@ A model's name is something you typed or picked, so it is treated as text that m
   it is sent as `custom`, and its name never leaves your computer.
 
 ### What the app never sends
+
+The app's own events never carry any of this. The chat is separate: what you write there and the photos
+in it go to the AI you chose, which is Editmamei's own service if you chose Editmamei AI.
 
 - What you type or what the assistant says: no chat text, prompts or replies.
 - Your API keys, or the addresses of the providers you add.
