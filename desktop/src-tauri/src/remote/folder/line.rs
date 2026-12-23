@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 
+use super::hash::Parts;
 use super::plan::{Cloud, Id, Photo, Place};
 use super::sync::{Fail, Sending, There};
 use crate::connect::ConnectState;
@@ -227,7 +228,7 @@ impl Line {
                 .map_err(|_| Fail::Later(UNREACHED.into()))?;
             match res.status().as_u16() {
                 200 if res.content_length() == Some(size) => {}
-                200 => return Err(Fail::Changed),
+                200 | 404 => return Err(Fail::Changed),
                 s => return Err(refused(s)),
             }
             let mut have = 0;
@@ -383,6 +384,19 @@ impl There for Line {
 
     fn new_id(&mut self) -> Result<Id, Fail> {
         photos::new_id().map_err(Fail::Later)
+    }
+
+    fn hash(&mut self, id: &str, bytes: u64) -> Result<String, Fail> {
+        let mut parts = Parts::default();
+        self.read(id, bytes, |b| {
+            parts.add(b);
+            true
+        })?;
+        Ok(parts.done())
+    }
+
+    fn stopped(&self) -> bool {
+        *self.quit.borrow()
     }
 }
 

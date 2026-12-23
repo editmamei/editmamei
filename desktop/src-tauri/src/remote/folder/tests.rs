@@ -29,6 +29,18 @@ struct World {
     lose: Vec<bool>,
     /// Calls that changed something in the account.
     calls: Vec<String>,
+    /// The account does not know what the bytes of the photos are that it is given from here on.
+    bare: bool,
+    /// Photos whose bytes were read from the account only to know them.
+    read: usize,
+    /// The account has these on its list and does not give them.
+    lost: BTreeSet<Id>,
+    /// Files that cannot be marked.
+    stuck: BTreeSet<Place>,
+    /// Put in a file right after it was sent, with its old date.
+    sneak: Option<String>,
+    /// The folder is switched off after so many calls.
+    stop_after: Option<usize>,
 }
 
 type W = Rc<RefCell<World>>;
@@ -109,7 +121,7 @@ impl World {
             bytes: text.len() as u64,
             at: 0,
             original: None,
-            hash: Some(hash(text)),
+            hash: (!self.bare).then(|| hash(text)),
             albums: albums.iter().map(|a| a.to_string()).collect(),
         };
         self.photos.insert(id.clone(), (p, text.into()));
@@ -227,14 +239,27 @@ impl Here for Pc {
         w.files.remove(at);
         Ok(())
     }
-    fn bind(&mut self, id: &str, at: &Place, was: (u64, u64)) -> Result<(), String> {
+    fn bind(
+        &mut self,
+        id: &str,
+        at: &Place,
+        was: (u64, u64),
+        want: Option<&str>,
+    ) -> Result<bool, String> {
         let mut w = self.0.borrow_mut();
+        if w.stuck.contains(at) {
+            return Err("in use".into());
+        }
         let f = w.files.get_mut(at).ok_or("gone")?;
         if (f.text.len() as u64, f.written) != was {
             return Err("changed".into());
         }
+        assert_eq!(f.here, want.is_some(), "marked without a look at its bytes");
+        if want.is_some_and(|h| h != hash(&f.text)) {
+            return Ok(false);
+        }
         (f.id, f.clean) = (Some(id.into()), true);
-        Ok(())
+        Ok(true)
     }
     fn hash(&mut self, at: &Place, was: (u64, u64)) -> Option<String> {
         let w = self.0.borrow();
@@ -244,6 +269,10 @@ impl Here for Pc {
             .filter(|f| (f.text.len() as u64, f.written) == was)?;
         assert!(f.here, "a file with nothing in it is read");
         Some(hash(&f.text))
+    }
+    fn hash_if_clean(&mut self, at: &Place, was: (u64, u64)) -> Option<String> {
+        let clean = self.0.borrow().files.get(at)?.clean;
+        clean.then(|| self.hash(at, was))?
     }
 }
 
@@ -320,6 +349,9 @@ impl There for Net {
                     albums: album.iter().map(|a| a.to_string()).collect(),
                 };
                 w.photos.insert(s.id.into(), (p, f.text));
+                if let Some(text) = w.sneak.take() {
+                    w.files.get_mut(s.at).unwrap().text = text;
+                }
                 Ok(s.id.into())
             },
         )
@@ -400,6 +432,21 @@ impl There for Net {
     }
     fn new_id(&mut self) -> Result<Id, Fail> {
         Ok(self.0.borrow_mut().id())
+    }
+    fn hash(&mut self, id: &str, bytes: u64) -> Result<String, Fail> {
+        let mut w = self.0.borrow_mut();
+        if w.lose.pop().is_some() {
+            return Err(Fail::Later("no answer".into()));
+        }
+        w.read += 1;
+        let p = w.photos.get(id).filter(|_| !w.lost.contains(id));
+        let (_, text) = p.ok_or(Fail::Changed)?;
+        assert_eq!(text.len() as u64, bytes);
+        Ok(hash(text))
+    }
+    fn stopped(&self) -> bool {
+        let w = self.0.borrow();
+        w.stop_after.is_some_and(|n| w.calls.len() >= n)
     }
 }
 
@@ -745,14 +792,19 @@ fn many_of_a_large_folder_gone_in_the_account_are_a_question_as_well() {
 
 #[test]
 fn an_edit_that_keeps_the_size_and_the_date_is_an_edit() {
-    for (gone, renamed, marked) in [
+    for (gone, renamed, marked, bare) in [
         (false, false, true),
         (false, true, true),
         (false, false, false),
         (true, false, true),
         (true, false, false),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|case| [(case, false), (case, true)])
+    .map(|((a, b, c), bare)| (a, b, c, bare))
+    {
         let mut r = Rig::new();
+        r.w().bare = bare;
         let id = r.w().add("a.jpg", "one", &[]);
         r.settle();
         {
@@ -806,6 +858,119 @@ fn a_file_that_only_lost_its_mark_is_not_sent_again() {
     r.w().photos.remove(&id);
     r.settle();
     assert_eq!((r.show(), r.calls()), (vec!["a.jpg".into()], vec![]));
+}
+
+#[test]
+fn a_photo_the_account_has_no_hash_of_is_not_taken_for_an_edit() {
+    let unmark = |r: &Rig| r.w().files.values_mut().for_each(|f| f.clean = false);
+    for looked in [true, false] {
+        let mut r = Rig::new();
+        r.w().bare = true;
+        let id = r.w().add("a.jpg", "one", &[]);
+        r.settle();
+        r.w().files.values_mut().for_each(|f| f.here = true);
+        if looked {
+            // While the file says that it is the photo, its own bytes tell.
+            r.settle();
+        }
+        for _ in 0..2 {
+            unmark(&r);
+            r.settle();
+            r.agrees();
+        }
+        // Else the account's do, read once.
+        assert_eq!((r.calls(), r.w().read), (vec![], usize::from(!looked)));
+        // Only its date is another one.
+        let written = r.w().tick();
+        r.w()
+            .files
+            .values_mut()
+            .for_each(|f| (f.written, f.clean) = (written, false));
+        r.settle();
+        assert_eq!(r.calls(), Vec::<String>::new());
+        // Gone in the account, it goes here and does not come back.
+        unmark(&r);
+        r.w().photos.remove(&id);
+        r.settle();
+        assert_eq!((r.show().len(), r.calls()), (0, vec![]));
+    }
+}
+
+#[test]
+fn a_photo_the_account_does_not_give_is_sent_from_here() {
+    let mut r = Rig::new();
+    r.w().bare = true;
+    let id = r.w().add("a.jpg", "one", &[]);
+    r.settle();
+    r.w().lost.insert(id);
+    r.w()
+        .files
+        .values_mut()
+        .for_each(|f| (f.here, f.clean) = (true, false));
+    r.settle();
+    // Twice before that is so, and once more when it is sent.
+    assert_eq!(
+        (r.calls(), r.w().read),
+        (vec!["send a.jpg from true".into()], 3)
+    );
+}
+
+#[test]
+fn a_file_that_cannot_be_marked_keeps_no_other_from_going() {
+    for (n, asks) in [(MANY - 1, false), (MANY, true)] {
+        let mut r = Rig::new();
+        many(&mut r, 20);
+        r.w().files.values_mut().for_each(|f| f.here = true);
+        r.settle();
+        let at = r.w().files.keys().next().unwrap().clone();
+        r.w().stuck.insert(at.clone());
+        r.w().files.get_mut(&at).unwrap().clean = false;
+        // It and `n` others.
+        let gone: Vec<Id> = {
+            let w = r.w();
+            let ids = w.files.values().map(|f| f.id.clone().unwrap());
+            ids.take(n + 1).collect()
+        };
+        r.w().photos.retain(|id, _| !gone.contains(id));
+        let first = r.round().unwrap();
+        for _ in 0..3 {
+            // It counts, from the first look on.
+            assert_eq!(r.round().unwrap().ask, first.ask);
+        }
+        if asks {
+            assert!(matches!(&first.ask, Some(Ask::Remove(ids)) if ids.len() == n + 1));
+            assert_eq!(r.show().len(), 20);
+            r.answer(true);
+            r.round().unwrap();
+        }
+        assert_eq!(r.show().len(), 20 - n);
+        r.w().stuck.clear();
+        r.settle();
+        r.agrees();
+        assert_eq!(r.show().len(), 19 - n);
+    }
+}
+
+#[test]
+fn what_is_written_while_a_file_is_sent_is_not_lost() {
+    let mut r = Rig::new();
+    r.w().write(None, "a.jpg", "one");
+    r.w().sneak = Some("two".into());
+    r.settle();
+    r.agrees();
+    assert_eq!(texts(&r.w()), ["one", "two"].map(String::from).into());
+}
+
+#[test]
+fn nothing_more_is_begun_once_it_is_switched_off() {
+    let mut r = Rig::new();
+    for i in 0..5 {
+        r.w().write(None, &format!("{i}.jpg"), &format!("text {i}"));
+    }
+    r.round().unwrap();
+    r.w().stop_after = Some(2);
+    assert!(matches!(r.round(), Err(Fail::Stop)));
+    assert_eq!(r.calls().len(), 2);
 }
 
 #[test]
@@ -1082,6 +1247,7 @@ fn something(w: &mut World, d: &mut Dice) {
         }
         12 => {
             let album = d.of(&albums);
+            w.bare = d.to(3) == 0;
             w.add(name, &text, &album.iter().collect::<Vec<_>>());
         }
         13 => {
@@ -1255,8 +1421,19 @@ fn the_folder_stays_one_persons_and_a_no_to_starting_with_windows_is_kept() {
     assert_eq!((s.on, s.login), (false, None));
     s.off(true);
     assert_eq!(s.login, Some(false));
-    // Settings that name nobody.
+    // Settings that name nobody: what is known of the folder does.
     assert!(super::Settings::default().is_theirs("two").is_ok());
+    let kept = || super::Kept {
+        user: "one".into(),
+        folder: "C:/Photos".into(),
+        exe: Some("app.exe".into()),
+        ..Default::default()
+    };
+    let of = |user: &str, root: &str| kept().of(user, std::path::Path::new(root));
+    assert!(of("one", "C:/Photos").is_ok_and(|k| k.exe.is_some()));
+    assert!(of("two", "C:/Photos").is_err());
+    // Another folder: nothing is known of it.
+    assert!(of("two", "C:/Else").is_ok_and(|k| k.exe.is_none() && k.user == "two"));
 }
 
 #[test]

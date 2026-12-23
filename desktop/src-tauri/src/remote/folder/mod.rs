@@ -5,6 +5,7 @@
 //! - It needs this computer to be in their account (`Identity`), and does not need remote control to be on.
 //! - `plan` says what is to be done, `sync` does it, `shell` is Windows and `line` is the account.
 
+mod hash;
 mod line;
 mod plan;
 mod shell;
@@ -82,11 +83,13 @@ impl Settings {
 
     /// The files in it are one person's: they never go to the account of another who signed in since.
     fn is_theirs(&self, user: &str) -> Result<(), String> {
-        const OTHER: &str = "The photo folder is another account's. Switch it off, then on again with a new folder.";
         let same = self.user.as_deref().is_none_or(|u| u == user);
         same.then_some(()).ok_or_else(|| OTHER.into())
     }
 }
+
+const OTHER: &str =
+    "The photo folder is another account's. Switch it off, then on again with a new folder.";
 
 /// What was last the same on both sides, for one folder and one person.
 #[derive(Serialize, Deserialize, Default)]
@@ -98,6 +101,23 @@ struct Kept {
     /// The app that Windows was told of, for its icon.
     exe: Option<PathBuf>,
     base: Base,
+}
+
+impl Kept {
+    /// What is known of this folder. Nothing, when it is of another one.
+    fn of(self, user: &str, root: &Path) -> Result<Self, String> {
+        if self.folder != root {
+            return Ok(Self {
+                user: user.into(),
+                folder: root.into(),
+                ..Self::default()
+            });
+        }
+        // The settings say whose it is too, and can be lost.
+        (self.user == user)
+            .then_some(self)
+            .ok_or_else(|| OTHER.into())
+    }
 }
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {
@@ -414,14 +434,7 @@ fn open(
         return Err(GONE.into());
     }
     let file = own_file(app, KNOWN_FILE);
-    let mut kept: Kept = read(file.clone());
-    if kept.user != identity.user || kept.folder != root {
-        kept = Kept {
-            user: identity.user.clone(),
-            folder: root.into(),
-            ..Kept::default()
-        };
-    }
+    let mut kept = read::<Kept>(file.clone()).of(&identity.user, root)?;
     let is = which(root).ok_or(GONE)?;
     if kept.is.is_some_and(|i| i != is) {
         // Another folder with its name. Nobody deleted the photos that are not in this one.
@@ -732,12 +745,13 @@ pub fn turn_on(app: &AppHandle) -> Result<(), String> {
         }
     })?;
     let on = || {
-        if ours && let Some(f) = own_file(app, KNOWN_FILE) {
-            // What is not in it now was not deleted by anyone.
-            let kept = Kept {
-                is: None,
-                ..read(Some(f.clone()))
-            };
+        if let Some(f) = own_file(app, KNOWN_FILE) {
+            // What is not in it now was not deleted by anyone. Of an empty folder nothing is known, whoever had it before.
+            let mut kept = Kept::default();
+            if ours {
+                kept = read(Some(f.clone()));
+                kept.is = None;
+            }
             write_own(&f, &kept).map_err(|_| "That choice could not be saved.")?;
         }
         let s = Settings {

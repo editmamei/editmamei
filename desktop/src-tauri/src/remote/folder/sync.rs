@@ -25,9 +25,19 @@ pub trait Here {
     /// Unless it is not (bytes, written) any more.
     fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<(), String>;
     /// The file is this photo from now on, and the same as in the account. Unless it is not (bytes, written) any more.
-    fn bind(&mut self, id: &str, at: &Place, was: (u64, u64)) -> Result<(), String>;
+    /// `hash`: what its bytes have to be, looked at while nobody can write to it; false when they are others. None only when
+    /// nothing of it is here.
+    fn bind(
+        &mut self,
+        id: &str,
+        at: &Place,
+        was: (u64, u64),
+        hash: Option<&str>,
+    ) -> Result<bool, String>;
     /// None while someone writes it, or when it is not (bytes, written) any more.
     fn hash(&mut self, at: &Place, was: (u64, u64)) -> Option<String>;
+    /// The same, and None too when it does not say that it is what the account has.
+    fn hash_if_clean(&mut self, at: &Place, was: (u64, u64)) -> Option<String>;
 }
 
 /// Why the account did not do something.
@@ -70,6 +80,10 @@ pub trait There {
     fn rename_album(&mut self, album: &str, name: &str) -> Result<String, Fail>;
     fn drop_album(&mut self, album: &str) -> Result<(), Fail>;
     fn new_id(&mut self) -> Result<Id, Fail>;
+    /// What the bytes of a photo are, for one that came without a hash: all of it is read. `Fail::Changed`: it is not there.
+    fn hash(&mut self, id: &str, bytes: u64) -> Result<String, Fail>;
+    /// The folder is being switched off: nothing more is begun.
+    fn stopped(&self) -> bool;
 }
 
 /// What a look came to.
@@ -94,6 +108,8 @@ pub struct Sync {
     /// The account as it is, for as long as nothing here changed it.
     cloud: Option<Cloud>,
     asked: Option<Ask>,
+    /// Photos on the list that the account did not give when it was asked for their bytes.
+    unread: BTreeSet<Id>,
 }
 
 impl Sync {
@@ -169,11 +185,14 @@ impl Sync {
         let mut done = Done {
             ask: ask.clone(),
             left,
-            soon: soon || !acts.is_empty(),
+            soon: soon || acts.iter().any(|a| !matches!(a, Act::Weigh { .. })),
             photos: 0,
         };
         self.asked = ask;
         for act in acts {
+            if there.stopped() {
+                return Err(Fail::Stop);
+            }
             let r = self.act(act, &cloud, here, there, keep);
             match r {
                 // The file or the photo is not what it was: the next look sees what it is.
@@ -199,6 +218,7 @@ impl Sync {
             act,
             Act::Create { .. }
                 | Act::Bind { .. }
+                | Act::Weigh { .. }
                 | Act::Learn { .. }
                 | Act::Forget { .. }
                 | Act::ForgetDir { .. }
@@ -259,15 +279,25 @@ impl Sync {
                 bytes,
                 written,
             } => {
-                let was = (bytes, written);
-                let hash = here.hash(&at, was).ok_or(Fail::Changed)?;
-                let Some(k) = self.base.photos.get_mut(&id) else {
-                    return Ok(());
+                let same = match self.hash_of(&id, bytes, cloud, there)? {
+                    Some(hash) => here
+                        .bind(&id, &at, (bytes, written), Some(&hash))
+                        .map_err(|_| Fail::Changed)?,
+                    None => false,
                 };
-                if k.hash.as_ref() == Some(&hash) {
-                    disk(here.bind(&id, &at, was))?;
-                } else {
+                if let Some(k) = self.base.photos.get_mut(&id).filter(|_| !same) {
                     k.written = 0;
+                }
+            }
+            Act::Weigh {
+                id,
+                at,
+                bytes,
+                written,
+            } => {
+                let hash = here.hash_if_clean(&at, (bytes, written));
+                if let Some(k) = self.base.photos.get_mut(&id) {
+                    k.hash = hash;
                 }
             }
             Act::Bind {
@@ -275,7 +305,7 @@ impl Sync {
                 at,
                 bytes,
                 written,
-            } => disk(here.bind(&id, &at, (bytes, written)))?,
+            } => disk(here.bind(&id, &at, (bytes, written), None).map(|_| ()))?,
             Act::Send {
                 at,
                 bytes,
@@ -403,6 +433,31 @@ impl Sync {
         Some(album.clone())
     }
 
+    /// What the bytes of a known photo are. The account is asked for them when nobody knows, once.
+    fn hash_of(
+        &mut self,
+        id: &Id,
+        bytes: u64,
+        cloud: &Cloud,
+        there: &mut impl There,
+    ) -> Result<Option<String>, Fail> {
+        let Some(k) = self.base.photos.get_mut(id) else {
+            return Ok(None);
+        };
+        if k.hash.is_none() && cloud.photos.get(id).is_some_and(|p| p.bytes == bytes) {
+            match there.hash(id, bytes) {
+                Ok(hash) => k.hash = Some(hash),
+                // On the list twice and not to be had: what is here counts as something else, so that it is kept.
+                Err(Fail::Changed) if !self.unread.insert(id.clone()) => {}
+                Err(e) => {
+                    self.cloud = None;
+                    return Err(e);
+                }
+            }
+        }
+        Ok(k.hash.clone())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn send(
         &mut self,
@@ -417,6 +472,9 @@ impl Sync {
         keep: &mut impl FnMut(&Base, bool),
     ) -> Result<(), Fail> {
         let hash = here.hash(&at, was).ok_or(Fail::Changed)?;
+        if let Some(id) = &from {
+            self.hash_of(id, was.0, cloud, there)?;
+        }
         let is = |id: &Id| cloud.photos.get(id).and_then(|p| p.hash.as_ref()) == Some(&hash);
         let known = |name: String, mine: bool| Known {
             dir: dir.clone(),
@@ -437,7 +495,9 @@ impl Sync {
                 .photos
                 .get(id)
                 .map_or(at.file.clone(), |k| k.name.clone());
-            here.bind(id, &at, was).map_err(|_| Fail::Changed)?;
+            if here.bind(id, &at, was, Some(&hash)) != Ok(true) {
+                return Err(Fail::Changed);
+            }
             let dir = self.base.photos.get(id).and_then(|k| k.dir.clone());
             let file = self
                 .base
@@ -515,12 +575,17 @@ impl Sync {
         self.base.photos.insert(id.clone(), known(name, mine));
         // Before the file is marked: a mark that is missing is made up for at the next look, a photo nobody knows of is not.
         keep(&self.base, true);
-        here.bind(&id, &at, was).map_err(|_| Fail::Changed)
+        // Without a mark too when it was written to since it was sent.
+        match here.bind(&id, &at, was, Some(&hash)) {
+            Ok(true) => Ok(()),
+            _ => Err(Fail::Changed),
+        }
     }
 
     /// Room may have been made, or a name come free: what was refused is tried again.
     pub fn again(&mut self) {
         self.notes.refused.clear();
+        self.unread.clear();
         self.notes.no_album = BTreeSet::new();
     }
 }

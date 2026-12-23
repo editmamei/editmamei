@@ -249,8 +249,8 @@ Model text is rendered through a small markdown tree (`markdown.ts`) with Svelte
 
 An AI app edits photos on this computer while the person is somewhere else. It is a build feature (`--features remote`) that needs
 the address of a Connect service at build time (`EDITMAMEI_REMOTE_CONNECT`). A build without the feature has no address to connect
-to: the status says `available: false`, nothing of it is shown and it cannot be turned on. A build with it shows it to an account whose
-plan has it (`GET /desktop/included`, asked with the app's own sign-in), and to a computer that is in an account already, so that it
+to: the status says `available: false`, nothing of it is shown and it cannot be turned on. A build with it shows it to an account that
+includes it (`GET /desktop/included`, asked with the app's own sign-in), and to a computer that is in an account already, so that it
 can always be turned off. The code is in `src-tauri/src/remote/`.
 
 - **The line** (`link.rs`): one outgoing WebSocket over TLS 1.3. Nothing listens on a port. It is off until
@@ -297,6 +297,8 @@ can always be turned off. The code is in `src-tauri/src/remote/`.
   - A photo that is saved again is stored as a new version and the original stays beside it. A later save replaces only the version that
     this folder made. A photo that is deleted goes to the trash of the account. More than 10 going at once is a question
     first, on either side.
+  - Some programs write to a file and put its date back. So a file that Windows does not say is unchanged is read, and only one with the
+    same bytes as its photo counts as that photo.
   - A file that cannot be kept (another kind, over 100 MB, in a folder inside a folder, no room) stays where it is, and the page says why.
   - The folder is looked at every few seconds. The account is asked every 10 seconds while someone used the computer in the last 5
     minutes or photos are coming, and every minute otherwise. A folder that was deleted, moved or replaced

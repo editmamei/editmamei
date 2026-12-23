@@ -4,6 +4,7 @@
 use super::*;
 use crate::remote::folder::plan::{Base, Cloud, Id, Photo};
 use crate::remote::folder::sync::{Done, Fail, Sending, Sync, There};
+use sha2::{Digest, Sha256};
 use std::process::Command;
 
 const A: &str = "0000000000000000000000000000000a";
@@ -16,14 +17,9 @@ fn bytes(seed: u8, n: usize) -> Vec<u8> {
 }
 
 fn hash_of(b: &[u8]) -> String {
-    let mut whole = Sha256::new();
-    b.chunks(HASH_PART)
-        .for_each(|c| whole.update(Sha256::digest(c)));
-    whole
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    let mut parts = Parts::default();
+    parts.add(b);
+    parts.done()
 }
 
 type Held = (Cloud, BTreeMap<Id, Vec<u8>>, u32);
@@ -124,6 +120,13 @@ impl There for Net {
         let mut n = self.0.lock().unwrap();
         n.2 += 1;
         Ok(format!("{:032x}", 0xf000 + n.2))
+    }
+    fn hash(&mut self, id: &str, _: u64) -> Result<String, Fail> {
+        let n = self.0.lock().unwrap();
+        Ok(hash_of(n.1.get(id).ok_or(Fail::Changed)?))
+    }
+    fn stopped(&self) -> bool {
+        false
     }
 }
 
@@ -440,14 +443,74 @@ fn an_edit_that_keeps_the_size_and_the_date_is_not_lost() {
     assert!(r.shell.remove(&at, (f.bytes, f.written)).is_err());
     assert!(!r.file(None, "a.jpg").clean);
     // Noticed after a while without that.
-    let long_ago = Instant::now().checked_sub(SAID).unwrap();
-    for s in r.shell.seen.values_mut() {
-        s.when = long_ago;
-    }
+    r.shell.good_for = Duration::ZERO;
     r.settle();
     let n = r.net.0.lock().unwrap().0.photos.clone();
     let made = |id: &str| n.values().any(|p| p.original.as_deref() == Some(id));
     assert!(n.len() == 4 && made(A) && made(B), "{n:#?}");
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn a_file_is_marked_again_while_it_is_shown_or_read_only_and_not_while_it_is_written() {
+    let mut r = Rig::new("hold");
+    r.net.add(A, "a.jpg", bytes(1, 300_000), &[]);
+    r.net.add(B, "b.jpg", bytes(2, 200_000), &[]);
+    r.net.add(C, "c.jpg", bytes(3, 100_000), &[]);
+    // One that the account has no hash of.
+    r.net.0.lock().unwrap().0.photos.get_mut(A).unwrap().hash = None;
+    r.settle();
+    r.other("Get-FileHash a.jpg, b.jpg, c.jpg | Out-Null");
+    r.settle();
+    assert_eq!(
+        r.sync.base.photos[A].hash,
+        Some(hash_of(&bytes(1, 300_000)))
+    );
+    r.other("Rename-Item a.jpg d.jpg; Rename-Item b.jpg e.jpg; attrib +r e.jpg; Rename-Item c.jpg f.jpg");
+    let shown = |name: &str, mode: u32| {
+        let mut o = OpenOptions::new();
+        o.read(true)
+            .share_mode(mode)
+            .open(r.root.join(name))
+            .unwrap()
+    };
+    // As a viewer that lets nobody write meanwhile.
+    let viewer = shown("d.jpg", READ);
+    let mut o = OpenOptions::new();
+    let writer = o.append(true).share_mode(7).open(r.root.join("f.jpg"));
+    let writer = writer.unwrap();
+    for _ in 0..4 {
+        r.round();
+    }
+    let [d, e, f] = ["d.jpg", "e.jpg", "f.jpg"].map(|n| r.file(None, n));
+    assert!(d.clean && e.clean && !f.clean, "{d:?} {e:?} {f:?}");
+    assert!(
+        std::fs::metadata(r.root.join("e.jpg"))
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+    drop((viewer, writer));
+    r.settle();
+    assert!(r.file(None, "f.jpg").clean);
+    // None of them was sent.
+    assert_eq!(r.net.names(), ["d.jpg", "e.jpg", "f.jpg"]);
+    // One that is not clean any more says nothing of the photo's bytes.
+    let f = r.file(None, "f.jpg");
+    r.other("Add-Content f.jpg more -NoNewline");
+    let now = r.file(None, "f.jpg");
+    let at = Place::new(None, "f.jpg");
+    assert_eq!(r.shell.hash_if_clean(&at, (now.bytes, now.written)), None);
+    assert_eq!(
+        r.shell.bind(C, &at, (now.bytes, now.written), Some("0")),
+        Ok(false)
+    );
+    assert!(
+        r.shell
+            .bind(C, &at, (f.bytes, f.written), Some("0"))
+            .is_err()
+    );
+    r.other("attrib -r e.jpg");
 }
 
 #[test]

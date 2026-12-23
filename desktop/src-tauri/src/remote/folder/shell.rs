@@ -12,7 +12,6 @@ use cloud_filter::root::{
     SyncRootIdBuilder, SyncRootInfo,
 };
 use cloud_filter::utility::{FileTime, WriteAt};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{File as Open, Metadata as Meta, OpenOptions};
 use std::io::Read;
@@ -23,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Storage::FileSystem as fs;
 
+use super::hash::Parts;
 use super::line::{READ, path_in};
 use super::plan::{Dir, Disk, File, Place, Why};
 use super::sync::Here;
@@ -43,7 +43,6 @@ const ALBUM: &str = "a:";
 const DEEPEST: usize = 12;
 /// What is given to Windows at once: whole blocks of 4 KiB.
 const PIECE: usize = 1024 * 1024;
-const HASH_PART: usize = 8 * 1024 * 1024;
 /// How long what a file that is here said of itself is good for. A program can write to one and put its date back, and then
 /// nothing in the folder's list differs.
 const SAID: Duration = Duration::from_secs(5 * 60);
@@ -162,6 +161,8 @@ pub struct Shell {
     /// The folder itself, not another one that has its name now.
     is: (u32, u64),
     seen: BTreeMap<PathBuf, Seen>,
+    /// `SAID`.
+    good_for: Duration,
     /// Files that are being brought here because the person wants them kept.
     coming: Arc<Mutex<HashSet<PathBuf>>>,
     /// Files that the person wants kept here (`true`), or only in the account.
@@ -177,6 +178,35 @@ fn blob(kind: &str, id: &str) -> Vec<u8> {
 pub fn state(file: &Open) -> Option<(u64, u64)> {
     let m = file.metadata().ok()?;
     Some((m.file_size(), m.last_write_time()))
+}
+
+/// Opens a file so that nobody can write to it for as long as it is open, to read it and to mark it. Not to write to it
+/// either: that would fail for one that is read-only, or that another program has open to show it.
+fn hold(path: &Path) -> Result<Open, String> {
+    // Whoever may only change what is in a file has no right to change its access.
+    let open = |right| {
+        let mut o = OpenOptions::new();
+        o.access_mode(fs::FILE_GENERIC_READ | right)
+            .share_mode(READ);
+        o.open(path)
+    };
+    said(
+        open(fs::WRITE_DAC).or_else(|_| open(fs::FILE_WRITE_DATA)),
+        "The file is in use.",
+    )
+}
+
+/// What its bytes are, when it is (bytes, written).
+fn hash(file: &mut Open, was: (u64, u64)) -> Option<String> {
+    let mut parts = Parts::default();
+    let mut piece = vec![0; PIECE];
+    loop {
+        match file.read(&mut piece).ok()? {
+            0 => break,
+            n => parts.add(&piece[..n]),
+        }
+    }
+    (state(file)? == was).then(|| parts.done())
 }
 
 /// Which file or folder on the disk this is, whatever its name.
@@ -296,6 +326,7 @@ impl Shell {
             root: root.into(),
             is: which(root).ok_or(super::GONE)?,
             seen: BTreeMap::new(),
+            good_for: SAID,
             coming: Arc::default(),
             wished: Vec::new(),
             connection: None,
@@ -325,7 +356,7 @@ impl Shell {
             .seen
             .get(path)
             .filter(|s| s.as_it_was == as_it_was && s.clean)
-            .filter(|s| as_it_was.2 & RECALL != 0 || m.is_dir() || s.when.elapsed() < SAID)
+            .filter(|s| as_it_was.2 & RECALL != 0 || m.is_dir() || s.when.elapsed() < self.good_for)
         {
             return (s.id.clone(), s.clean);
         }
@@ -477,24 +508,8 @@ impl Shell {
     }
 
     /// Marks a file or a folder as this photo or album, the same as in the account.
-    fn mark(
-        path: &Path,
-        kind: &str,
-        id: &str,
-        dir: bool,
-        was: Option<(u64, u64)>,
-    ) -> Result<(), String> {
-        const NO: &str = "The file is in use.";
-        // Nobody else has it open to write meanwhile, so what is marked is what was sent.
-        let options = Placeholder::options().write_access();
-        let options = if dir { options } else { options.exclusive() };
-        let mut p = said(options.open(path), NO)?;
-        if let Some(was) = was {
-            let m = std::fs::metadata(path).map_err(|_| NO)?;
-            if (m.file_size(), m.last_write_time()) != was {
-                return Err("The file has changed.".into());
-            }
-        }
+    fn mark(mut p: Placeholder, kind: &str, id: &str) -> Result<(), String> {
+        const NO: &str = "It could not be marked.";
         let b = blob(kind, id);
         let done = if said(p.info(), NO)?.is_some() {
             p.update(UpdateOptions::default().blob(&b).mark_in_sync(), None)
@@ -529,7 +544,8 @@ impl Here for Shell {
             _ => {}
         }
         self.seen.remove(&path);
-        Self::mark(&path, ALBUM, album, true, None)
+        let dir = Placeholder::options().write_access().open(&path);
+        Self::mark(said(dir, "The folder is in use.")?, ALBUM, album)
     }
 
     fn rename_dir(&mut self, from: &str, to: &str) -> Result<(), String> {
@@ -585,10 +601,26 @@ impl Here for Shell {
         )
     }
 
-    fn bind(&mut self, id: &str, at: &Place, was: (u64, u64)) -> Result<(), String> {
+    fn bind(
+        &mut self,
+        id: &str,
+        at: &Place,
+        was: (u64, u64),
+        want: Option<&str>,
+    ) -> Result<bool, String> {
+        const CHANGED: &str = "The file has changed.";
         let path = self.path(at);
         self.seen.remove(&path);
-        Self::mark(&path, PHOTO, id, false, Some(was))
+        let mut file = hold(&path)?;
+        if state(&file) != Some(was) {
+            return Err(CHANGED.into());
+        }
+        if let Some(want) = want
+            && hash(&mut file, was).ok_or(CHANGED)? != want
+        {
+            return Ok(false);
+        }
+        Self::mark(Placeholder::from(file), PHOTO, id).map(|()| true)
     }
 
     fn hash(&mut self, at: &Place, was: (u64, u64)) -> Option<String> {
@@ -597,30 +629,15 @@ impl Here for Shell {
             .share_mode(READ)
             .open(self.path(at))
             .ok()?;
-        let mut whole = Sha256::new();
-        let mut part = vec![0; HASH_PART];
-        loop {
-            let mut have = 0;
-            while have < part.len() {
-                match file.read(&mut part[have..]).ok()? {
-                    0 => break,
-                    n => have += n,
-                }
-            }
-            if have > 0 {
-                whole.update(Sha256::digest(&part[..have]));
-            }
-            if have < part.len() {
-                break;
-            }
-        }
-        (state(&file)? == was).then(|| {
-            whole
-                .finalize()
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect()
-        })
+        hash(&mut file, was)
+    }
+
+    fn hash_if_clean(&mut self, at: &Place, was: (u64, u64)) -> Option<String> {
+        let p = Placeholder::from(hold(&self.path(at)).ok()?);
+        // Nobody can write to it from here on.
+        let clean = p.info().ok()??.is_in_sync();
+        let mut file = Open::try_from(p).ok()?;
+        clean.then(|| hash(&mut file, was))?
     }
 }
 

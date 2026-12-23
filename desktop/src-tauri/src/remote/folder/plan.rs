@@ -14,6 +14,9 @@ pub type Id = String;
 /// More photos than this going at once is a question first.
 pub const MANY: usize = 10;
 
+/// At most so many files are read at one look only to know their bytes.
+const WEIGHED: usize = 5;
+
 // ---- in the account
 
 #[derive(Clone, Debug, PartialEq)]
@@ -205,6 +208,13 @@ pub enum Act {
     /// The file has the size and the date of this photo. It is to say that it is the photo if its bytes are the same too:
     /// some programs write to a file and put its date back.
     Check {
+        id: Id,
+        at: Place,
+        bytes: u64,
+        written: u64,
+    },
+    /// Its bytes are not known, and it says that they are the photo's: they are looked at while it does.
+    Weigh {
         id: Id,
         at: Place,
         bytes: u64,
@@ -521,9 +531,10 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
     }
 
     let mut need_albums = BTreeSet::new();
-    let (mut gone_here, mut gone_there) = (Vec::new(), Vec::new());
-    // Photos gone in the account whose files are not known to be unchanged yet.
-    let mut in_doubt = false;
+    let mut weighed = 0;
+    let mut gone_here = Vec::new();
+    // `None`: the file is not known to be unchanged yet. It counts, and stays until it is.
+    let mut gone_there: Vec<(Id, Option<Place>)> = Vec::new();
     for (id, known) in &base.photos {
         let there = cloud.photos.get(id);
         let Some(&f) = files.get(id.as_str()) else {
@@ -554,10 +565,10 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
                 out.acts.push(Act::Forget { id: id.clone() });
                 loose.push(f);
             } else if f.here && !says {
-                in_doubt = true;
+                gone_there.push((id.clone(), None));
                 out.acts.push(check());
             } else {
-                gone_there.push((id.clone(), f.at.clone()));
+                gone_there.push((id.clone(), Some(f.at.clone())));
             }
             continue;
         };
@@ -609,6 +620,14 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         }
         if !says && f.here {
             out.acts.push(check());
+        } else if f.here && known.hash.is_none() && weighed < WEIGHED {
+            weighed += 1;
+            out.acts.push(Act::Weigh {
+                id: id.clone(),
+                at: f.at.clone(),
+                bytes: f.bytes,
+                written: f.written,
+            });
         } else if !says {
             out.acts.push(Act::Bind {
                 id: id.clone(),
@@ -809,14 +828,11 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
     let ids: Vec<Id> = gone_there.iter().map(|(id, _)| id.clone()).collect();
     if asks(&ids) {
         out.ask.get_or_insert(Ask::Remove(ids));
-    } else if in_doubt {
-        // All of them at one look, so that many are not taken for a few.
-        out.soon = true;
     } else {
         out.acts.extend(
             gone_there
                 .into_iter()
-                .map(|(id, at)| Act::Remove { id, at }),
+                .filter_map(|(id, at)| Some(Act::Remove { id, at: at? })),
         );
     }
     out.acts.extend(ends);
