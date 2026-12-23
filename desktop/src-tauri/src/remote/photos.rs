@@ -47,7 +47,8 @@ impl Me<'_> {
         self.ask_at(method, &format!("/desktop/photos/{id}"), "")
     }
 
-    /// One request. What it signs is good for this method and this path only.
+    /// One request. What it signs is good for this method and this path only, and once when it changes something. The
+    /// names of these headers matter: a server's log leaves out the value of one with "auth" in its name.
     pub fn ask_at(
         &self,
         method: reqwest::Method,
@@ -62,7 +63,7 @@ impl Me<'_> {
         Ok(self
             .connect
             .request(method, &format!("{path}{query}"))
-            .header("x-computer-proof", proof))
+            .header("x-computer-auth", proof))
     }
 
     /// Copies a photo of the account into `output`'s own folder for them. The new file.
@@ -146,7 +147,7 @@ impl Me<'_> {
         let mut ask = self
             .ask(reqwest::Method::PUT, id)
             .map_err(|e| (e, true))?
-            .header("x-upload-filename", name);
+            .header("x-auth-filename", name);
         if let Some(from) = from {
             ask = ask.header("x-made-from", from);
         }

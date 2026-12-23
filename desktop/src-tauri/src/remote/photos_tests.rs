@@ -17,10 +17,10 @@ pub(in crate::remote) struct Seen {
 }
 
 pub(in crate::remote) struct Account {
-    connect: ConnectState,
-    key: DeviceKey,
+    pub(in crate::remote) connect: Arc<ConnectState>,
+    pub(in crate::remote) key: DeviceKey,
     pub(in crate::remote) seen: Arc<Mutex<Vec<Seen>>>,
-    out: PathBuf,
+    pub(in crate::remote) out: PathBuf,
 }
 
 impl Drop for Account {
@@ -72,8 +72,8 @@ pub(in crate::remote) async fn account(tag: &str, answers: Vec<Vec<u8>>) -> Acco
                 let mut all = all.lock().unwrap();
                 all.push(Seen {
                     first: head.lines().next().unwrap().into(),
-                    proof: field("x-computer-proof"),
-                    name: field("x-upload-filename"),
+                    proof: field("x-computer-auth"),
+                    name: field("x-auth-filename"),
                     from: field("x-made-from"),
                     body: buf[end..].to_vec(),
                 });
@@ -89,7 +89,7 @@ pub(in crate::remote) async fn account(tag: &str, answers: Vec<Vec<u8>>) -> Acco
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
     Account {
-        connect: ConnectState::new(endpoints, store),
+        connect: Arc::new(ConnectState::new(endpoints, store)),
         key: DeviceKey::generate().unwrap(),
         seen,
         out: local_path(&out.to_string_lossy()).unwrap(),

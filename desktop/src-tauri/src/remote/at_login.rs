@@ -24,11 +24,13 @@ mod imp {
 
     pub(super) fn is_on_at(root: &Key, name: &str, command: &str) -> bool {
         let entry = root.open(RUN).and_then(|k| k.get_string(name));
-        let switched_off = root
-            .open(APPROVED)
-            .and_then(|k| k.get_value(name))
-            .is_ok_and(|v| v.first().is_some_and(|b| b & 1 == 1));
-        entry.is_ok_and(|e| e == command) && !switched_off
+        entry.is_ok_and(|e| e == command) && !switched_off_at(root, name)
+    }
+
+    pub(super) fn switched_off_at(root: &Key, name: &str) -> bool {
+        let there = root.open(RUN).is_ok_and(|k| k.get_type(name).is_ok());
+        let mark = root.open(APPROVED).and_then(|k| k.get_value(name));
+        there && mark.is_ok_and(|v| v.first().is_some_and(|b| b & 1 == 1))
     }
 
     pub(super) fn set_at(root: &Key, name: &str, command: &str, on: bool) -> Result<(), String> {
@@ -72,6 +74,11 @@ mod imp {
         Some(is_on_at(CURRENT_USER, name, &command(flag)?))
     }
 
+    /// The person switched it off in Task Manager or in Settings.
+    pub fn switched_off(name: &str) -> bool {
+        switched_off_at(CURRENT_USER, name)
+    }
+
     pub fn set(name: &str, flag: &str, on: bool) -> Result<(), String> {
         let command = command(flag).ok_or("The app's own path is unknown.")?;
         set_at(CURRENT_USER, name, &command, on)
@@ -101,10 +108,11 @@ mod imp {
             };
             mark(2).unwrap();
             assert!(is_on_at(&root, name, mine));
+            assert!(!switched_off_at(&root, name));
             mark(3).unwrap();
-            assert!(!is_on_at(&root, name, mine));
+            assert!(!is_on_at(&root, name, mine) && switched_off_at(&root, name));
             set_at(&root, name, mine, true).unwrap();
-            assert!(is_on_at(&root, name, mine));
+            assert!(is_on_at(&root, name, mine) && !switched_off_at(&root, name));
             set_at(&root, name, mine, false).unwrap();
             assert!(!is_on_at(&root, name, mine));
             CURRENT_USER.remove_tree(&path).unwrap();
@@ -134,4 +142,6 @@ mod imp {
     }
 }
 
+#[cfg(all(windows, feature = "remote"))]
+pub use imp::switched_off;
 pub use imp::{is_on, set, startup_folders};

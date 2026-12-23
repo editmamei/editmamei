@@ -124,10 +124,14 @@ pub struct Known {
     /// Its name in the account.
     pub name: String,
     pub bytes: u64,
+    /// 0: the file has other bytes than the photo, whatever its size and date.
     pub written: u64,
     /// A version that was saved in this folder: the next one takes its place.
     #[serde(default)]
     pub mine: bool,
+    /// What its bytes are, for when the account has the photo no more.
+    #[serde(default)]
+    pub hash: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -198,7 +202,15 @@ pub enum Act {
         id: Id,
         at: Place,
     },
-    /// The file is this photo, unchanged, and is to say so.
+    /// The file has the size and the date of this photo. It is to say that it is the photo if its bytes are the same too:
+    /// some programs write to a file and put its date back.
+    Check {
+        id: Id,
+        at: Place,
+        bytes: u64,
+        written: u64,
+    },
+    /// Nothing of the file is here, and it is to say that it is this photo.
     Bind {
         id: Id,
         at: Place,
@@ -510,6 +522,8 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
 
     let mut need_albums = BTreeSet::new();
     let (mut gone_here, mut gone_there) = (Vec::new(), Vec::new());
+    // Photos gone in the account whose files are not known to be unchanged yet.
+    let mut in_doubt = false;
     for (id, known) in &base.photos {
         let there = cloud.photos.get(id);
         let Some(&f) = files.get(id.as_str()) else {
@@ -527,11 +541,21 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         };
         let differs = (f.bytes, f.written) != (known.bytes, known.written);
         let changed = differs && f.here;
+        let says = f.id.as_deref() == Some(id) && f.clean;
+        let check = || Act::Check {
+            id: id.clone(),
+            at: f.at.clone(),
+            bytes: f.bytes,
+            written: f.written,
+        };
         let Some(p) = there else {
             if changed {
                 // Saved again since: what is here is the only one there is.
                 out.acts.push(Act::Forget { id: id.clone() });
                 loose.push(f);
+            } else if f.here && !says {
+                in_doubt = true;
+                out.acts.push(check());
             } else {
                 gone_there.push((id.clone(), f.at.clone()));
             }
@@ -583,7 +607,9 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
                 known,
             });
         }
-        if f.id.as_deref() != Some(id) || !f.clean {
+        if !says && f.here {
+            out.acts.push(check());
+        } else if !says {
             out.acts.push(Act::Bind {
                 id: id.clone(),
                 at: f.at.clone(),
@@ -735,6 +761,7 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
                 // Never the date of a file that is changed: then it is looked into.
                 written: if f.here && !f.clean { 0 } else { f.written },
                 mine: false,
+                hash: p.hash.clone(),
             };
             out.acts.push(Act::Learn {
                 id: id.clone(),
@@ -780,8 +807,11 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         out.acts.push(Act::Trash { ids: gone_here });
     }
     let ids: Vec<Id> = gone_there.iter().map(|(id, _)| id.clone()).collect();
-    if ids.len() * 2 >= base.photos.len() && asks(&ids) {
+    if asks(&ids) {
         out.ask.get_or_insert(Ask::Remove(ids));
+    } else if in_doubt {
+        // All of them at one look, so that many are not taken for a few.
+        out.soon = true;
     } else {
         out.acts.extend(
             gone_there

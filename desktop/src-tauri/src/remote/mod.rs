@@ -1380,6 +1380,11 @@ pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
         }
         state.forget_identity()?;
     }
+    // Which photos of that account the files here were made from.
+    *state.origins.lock().unwrap() = Origins::default();
+    if let Some(file) = own_file(&app, ORIGINS_FILE) {
+        let _ = std::fs::remove_file(file);
+    }
     if at_login::is_on(&login_name(&app), BACKGROUND) == Some(true) {
         let _ = at_login::set(&login_name(&app), BACKGROUND, false);
     }

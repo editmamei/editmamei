@@ -70,6 +70,24 @@ struct Settings {
     login: Option<bool>,
 }
 
+impl Settings {
+    /// `no`: they switched the entry off in Windows. Its mark goes with the entry when the folder is switched off, so it is
+    /// kept here, or the next time on would start with Windows again.
+    fn off(&mut self, no: bool) {
+        self.on = false;
+        if no {
+            self.login = Some(false);
+        }
+    }
+
+    /// The files in it are one person's: they never go to the account of another who signed in since.
+    fn is_theirs(&self, user: &str) -> Result<(), String> {
+        const OTHER: &str = "The photo folder is another account's. Switch it off, then on again with a new folder.";
+        let same = self.user.as_deref().is_none_or(|u| u == user);
+        same.then_some(()).ok_or_else(|| OTHER.into())
+    }
+}
+
 /// What was last the same on both sides, for one folder and one person.
 #[derive(Serialize, Deserialize, Default)]
 struct Kept {
@@ -168,6 +186,8 @@ pub enum Kind {
 pub struct Question {
     kind: Kind,
     count: usize,
+    /// Which photos: a yes to these is no yes to as many others.
+    of: u32,
 }
 
 #[derive(Serialize, Clone, PartialEq, Debug)]
@@ -389,6 +409,7 @@ fn open(
     quit: &watch::Receiver<bool>,
 ) -> Result<Open, String> {
     let identity = identity(app)?;
+    settings(app).is_theirs(&identity.user)?;
     if sharable(root).as_deref() != Ok(root) {
         return Err(GONE.into());
     }
@@ -478,6 +499,14 @@ fn listen(words: &Receiver<Word>, wait: Duration, nudges: bool) -> Word {
     }
 }
 
+/// A short mark of these photos, in whatever order.
+fn of(ids: &[Id]) -> u32 {
+    let mut ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    ids.sort_unstable();
+    let all = Sha256::digest(ids.join(" "));
+    u32::from_be_bytes([all[0], all[1], all[2], all[3]])
+}
+
 fn question(ask: &Option<Ask>) -> Option<Question> {
     let (kind, ids) = match ask.as_ref()? {
         Ask::Trash(ids) => (Kind::Trash, ids),
@@ -486,6 +515,7 @@ fn question(ask: &Option<Ask>) -> Option<Question> {
     Some(Question {
         kind,
         count: ids.len(),
+        of: of(ids),
     })
 }
 
@@ -741,7 +771,7 @@ pub fn turn_off(app: &AppHandle) -> Result<(), String> {
     if !stop(app) {
         return Err("The photo folder is still finishing something. Try again in a moment.".into());
     }
-    s.on = false;
+    s.off(at_login::switched_off(&entry_name(app)));
     save(app, &s)?;
     let _ = at_login::set(&entry_name(app), BACKGROUND, false);
     state.folder.ids.lock().unwrap().clear();

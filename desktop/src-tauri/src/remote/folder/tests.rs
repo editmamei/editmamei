@@ -221,7 +221,7 @@ impl Here for Pc {
     fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<(), String> {
         let mut w = self.0.borrow_mut();
         let f = w.files.get(at).ok_or("gone")?;
-        if (f.text.len() as u64, f.written) != was {
+        if (f.text.len() as u64, f.written) != was || (f.here && !f.clean) {
             return Err("changed".into());
         }
         w.files.remove(at);
@@ -710,6 +710,105 @@ fn many_photos_gone_in_the_account_at_once_are_a_question_too() {
 }
 
 #[test]
+fn many_of_a_large_folder_gone_in_the_account_are_a_question_as_well() {
+    for (n, yes) in [(MANY, true), (MANY + 1, true), (MANY + 1, false)] {
+        let mut r = Rig::new();
+        many(&mut r, 100);
+        r.w().files.values_mut().for_each(|f| f.here = true);
+        // One was renamed by a program, and Windows does not say of it that it is unchanged.
+        r.w().files.values_mut().next().unwrap().clean = false;
+        let gone: Vec<Id> = {
+            let w = r.w();
+            w.files
+                .values()
+                .take(n)
+                .map(|f| f.id.clone().unwrap())
+                .collect()
+        };
+        for id in &gone {
+            r.w().photos.remove(id);
+        }
+        let d = r.settle();
+        if n == MANY {
+            assert_eq!((d.ask, r.w().files.len()), (None, 100 - n));
+            continue;
+        }
+        assert!(matches!(d.ask, Some(Ask::Remove(ids)) if ids.len() == n));
+        assert_eq!(r.w().files.len(), 100);
+        r.answer(yes);
+        assert_eq!(r.settle().ask, None);
+        r.agrees();
+        let left = if yes { 100 - n } else { 100 };
+        assert_eq!((r.show().len(), r.count().0), (left, left));
+    }
+}
+
+#[test]
+fn an_edit_that_keeps_the_size_and_the_date_is_an_edit() {
+    for (gone, renamed, marked) in [
+        (false, false, true),
+        (false, true, true),
+        (false, false, false),
+        (true, false, true),
+        (true, false, false),
+    ] {
+        let mut r = Rig::new();
+        let id = r.w().add("a.jpg", "one", &[]);
+        r.settle();
+        {
+            let mut w = r.w();
+            let mut f = w.files.remove(&Place::new(None, "a.jpg")).unwrap();
+            (f.text, f.here, f.clean) = ("two".into(), true, false);
+            if !marked {
+                f.id = None;
+            }
+            let name = if renamed { "b.jpg" } else { "a.jpg" };
+            w.files.insert(Place::new(None, name), f);
+            if gone {
+                let p = w.photos.remove(&id).unwrap();
+                w.trash.insert(id.clone(), p);
+            }
+        }
+        r.settle();
+        r.agrees();
+        let w = r.w();
+        let edit = w.photos.values().find(|p| p.1 == "two").unwrap();
+        let original = (!gone).then_some(&id);
+        assert_eq!(edit.0.original.as_ref(), original, "{gone} {renamed}");
+        assert_eq!(w.photos.contains_key(&id), !gone);
+    }
+}
+
+#[test]
+fn a_file_that_only_lost_its_mark_is_not_sent_again() {
+    let mut r = Rig::new();
+    r.w().add("a.jpg", "one", &[]);
+    r.settle();
+    r.w().files.values_mut().for_each(|f| f.here = true);
+    // The account does not know what a second one with the same bytes is.
+    r.w().write(None, "b.jpg", "one");
+    r.settle();
+    r.calls();
+    let renamed = Place::new(None, "c.jpg");
+    {
+        let mut w = r.w();
+        let mut f = w.files.remove(&Place::new(None, "b.jpg")).unwrap();
+        f.clean = false;
+        w.files.insert(renamed.clone(), f);
+        w.files.values_mut().for_each(|f| f.clean = false);
+    }
+    r.settle();
+    r.agrees();
+    assert_eq!(r.calls(), ["rename c.jpg"]);
+    // Gone in the account, it goes here too.
+    let id = r.w().files[&renamed].id.clone().unwrap();
+    r.w().files.get_mut(&renamed).unwrap().clean = false;
+    r.w().photos.remove(&id);
+    r.settle();
+    assert_eq!((r.show(), r.calls()), (vec!["a.jpg".into()], vec![]));
+}
+
+#[test]
 fn a_photo_changed_here_and_gone_there_is_kept() {
     let mut r = Rig::new();
     let id = r.w().add("a.jpg", "one", &[]);
@@ -909,7 +1008,7 @@ fn something(w: &mut World, d: &mut Dice) {
     let name = NAMES[d.to(NAMES.len())];
     let text = format!("t{}", d.to(12));
     let dir = if d.to(2) == 0 { None } else { d.of(&dirs) };
-    match d.to(17) {
+    match d.to(18) {
         0 | 1 => {
             let at = Place::new(dir.as_deref(), name);
             if !w.taken(&at) {
@@ -1008,6 +1107,18 @@ fn something(w: &mut World, d: &mut Dice) {
                 all.sort();
             }
         }
+        16 => {
+            // Written to by a program that puts the date back.
+            if let Some(at) = d.of(&files) {
+                let f = w.files.get_mut(&at).unwrap();
+                if f.text.len() == text.len() {
+                    (f.text, f.here, f.clean) = (text, true, false);
+                    if d.to(2) == 0 {
+                        f.id = None;
+                    }
+                }
+            }
+        }
         _ => {
             let name = DIRS[d.to(DIRS.len())];
             let free = !w
@@ -1067,7 +1178,13 @@ fn whatever_happens_both_sides_agree_in_the_end_and_nothing_is_lost() {
                     r.restart();
                 }
             }
-            let before = texts(&r.w());
+            let mut before = texts(&r.w());
+            // What someone wrote on this computer, too.
+            let wrote = |(at, f): (&Place, &F)| {
+                let deep = at.dir.as_deref().is_some_and(|d| d.contains('\\'));
+                (f.here && !deep).then(|| f.text.clone())
+            };
+            before.extend(r.w().files.iter().filter_map(wrote));
             while r.settle().ask.is_some() {
                 let yes = d.to(2) == 0;
                 r.answer(yes);
@@ -1117,6 +1234,32 @@ fn the_account_is_asked_often_only_while_someone_may_be_waiting() {
 }
 
 #[test]
+fn a_yes_to_some_photos_is_none_to_as_many_others() {
+    use super::question;
+    let ids = |all: [&str; 2]| all.map(str::to_string).to_vec();
+    let of = |all: [&str; 2]| question(&Some(Ask::Remove(ids(all))));
+    assert_eq!(of(["a", "b"]), of(["b", "a"]));
+    assert_ne!(of(["a", "b"]), of(["a", "c"]));
+    assert_ne!(of(["a", "b"]), question(&Some(Ask::Trash(ids(["a", "b"])))));
+}
+
+#[test]
+fn the_folder_stays_one_persons_and_a_no_to_starting_with_windows_is_kept() {
+    let mut s = super::Settings {
+        on: true,
+        user: Some("one".into()),
+        ..Default::default()
+    };
+    assert!(s.is_theirs("one").is_ok() && s.is_theirs("two").is_err());
+    s.off(false);
+    assert_eq!((s.on, s.login), (false, None));
+    s.off(true);
+    assert_eq!(s.login, Some(false));
+    // Settings that name nobody.
+    assert!(super::Settings::default().is_theirs("two").is_ok());
+}
+
+#[test]
 fn it_waits_for_what_counts_and_pauses_longer_after_each_failure() {
     use super::{AGAIN, Kind, Question, Word, after, listen};
     use std::time::{Duration, Instant};
@@ -1125,6 +1268,7 @@ fn it_waits_for_what_counts_and_pauses_longer_after_each_failure() {
     let q = Question {
         kind: Kind::Trash,
         count: 11,
+        of: 7,
     };
     // While the account is not reached, what is done in the folder does not make it ask sooner. An answer does.
     say.send(Word::Nudge).unwrap();

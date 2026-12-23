@@ -176,16 +176,16 @@ describe('the Remote control page', () => {
 
   it('asks before many photos go, and says which side they are gone from', () => {
     expect(folderCard({})).not.toContain('photo-folder-question');
-    const trash = folderCard({ question: { kind: 'trash', count: 24 } });
+    const trash = folderCard({ question: { kind: 'trash', count: 24, of: 7 } });
     expect(trash).toContain('24 photos are gone from the folder');
     expect(trash).toContain('Bring them back');
-    const remove = folderCard({ question: { kind: 'remove', count: 24 } });
+    const remove = folderCard({ question: { kind: 'remove', count: 24, of: 7 } });
     expect(remove).toContain('24 photos are gone from your account');
     expect(remove).toContain('Keep what is here');
   });
 
   it('answers the question that was on the page', async () => {
-    const q = { kind: 'trash', count: 24 } as const;
+    const q = { kind: 'trash', count: 24, of: 7 } as const;
     await remote.answerFolder(false, q);
     expect(invoke).toHaveBeenLastCalledWith('remote_folder_answer', { yes: false, question: q });
   });

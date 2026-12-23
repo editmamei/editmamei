@@ -316,7 +316,7 @@ impl There for Line {
                     &format!("/desktop/photos/{}", s.id),
                     "",
                 )?
-                .header("x-upload-filename", photos::encoded(&s.at.file))
+                .header("x-auth-filename", photos::encoded(&s.at.file))
                 .header("x-photo-kind", kind);
             for (name, value) in headers.into_iter().filter_map(|(n, v)| Some((n, v?))) {
                 ask = ask.header(name, value);
@@ -388,3 +388,7 @@ impl There for Line {
 
 /// Others may read the file meanwhile, and not write to it.
 pub const READ: u32 = 1;
+
+#[cfg(test)]
+#[path = "line_tests.rs"]
+mod tests;

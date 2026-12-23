@@ -141,6 +141,12 @@ impl Sync {
         {
             self.cloud = Some(c);
         }
+        for (id, p) in self.cloud.iter().flat_map(|c| &c.photos) {
+            // A photo never has other bytes than it had.
+            if let (Some(k), Some(hash)) = (self.base.photos.get_mut(id), &p.hash) {
+                k.hash.get_or_insert_with(|| hash.clone());
+            }
+        }
         let mut disk = here.look().map_err(Fail::Later)?;
         for f in &mut disk.files {
             f.steady = self.last.get(&f.at) == Some(&(f.bytes, f.written));
@@ -228,6 +234,7 @@ impl Sync {
                     bytes: p.bytes,
                     written,
                     mine: false,
+                    hash: p.hash.clone(),
                 };
                 self.base.photos.insert(id, known);
             }
@@ -245,6 +252,23 @@ impl Sync {
                 let was = self.last.get(&at).copied().unwrap_or_default();
                 disk(here.remove(&at, was))?;
                 self.base.photos.remove(&id);
+            }
+            Act::Check {
+                id,
+                at,
+                bytes,
+                written,
+            } => {
+                let was = (bytes, written);
+                let hash = here.hash(&at, was).ok_or(Fail::Changed)?;
+                let Some(k) = self.base.photos.get_mut(&id) else {
+                    return Ok(());
+                };
+                if k.hash.as_ref() == Some(&hash) {
+                    disk(here.bind(&id, &at, was))?;
+                } else {
+                    k.written = 0;
+                }
             }
             Act::Bind {
                 id,
@@ -401,8 +425,11 @@ impl Sync {
             bytes: was.0,
             written: was.1,
             mine,
+            hash: Some(hash.clone()),
         };
-        if let Some(id) = from.as_ref().filter(|id| is(id)) {
+        let was_sent =
+            |id: &Id| self.base.photos.get(id).and_then(|k| k.hash.as_ref()) == Some(&hash);
+        if let Some(id) = from.as_ref().filter(|id| is(id) || was_sent(id)) {
             // Saved again without a change.
             let mine = matches!(how, How::Version { mine: true });
             let name = self

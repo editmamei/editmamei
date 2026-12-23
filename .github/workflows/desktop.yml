@@ -188,6 +188,12 @@ jobs:
           EDITMAMEI_REMOTE_CONNECT: https://connect.editmamei.com
         run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --features remote
 
+      # Each registers a cloud folder of its own with Windows and takes it back, so they are not part of an ordinary run.
+      - name: the photo folder with Windows
+        env:
+          EDITMAMEI_REMOTE_CONNECT: https://connect.editmamei.com
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --features remote -- --ignored folder::shell
+
   # The same Rust checks on Linux, where the app has its own code paths (the window workaround, the package layout).
   checks-linux:
     name: clippy (linux)

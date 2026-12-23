@@ -416,6 +416,42 @@ fn what_changes_in_the_account_changes_the_files() {
 
 #[test]
 #[ignore = "registers a cloud folder with Windows"]
+fn an_edit_that_keeps_the_size_and_the_date_is_not_lost() {
+    let mut r = Rig::new("date");
+    r.net.add(A, "a.jpg", bytes(1, 300_000), &[]);
+    r.net.add(B, "b.jpg", bytes(2, 200_000), &[]);
+    r.settle();
+    r.other("Get-FileHash a.jpg, b.jpg | Out-Null");
+    r.settle();
+    let edit = |r: &Rig, name: &str| {
+        r.other(&format!(
+            "$was = (Get-Item {name}).LastWriteTimeUtc
+            $f = [IO.File]::Open(\"$PWD\\{name}\", 'Open', 'Write'); $f.WriteByte(250); $f.Close()
+            (Get-Item {name}).LastWriteTimeUtc = $was"
+        ))
+    };
+    let was = r.file(None, "a.jpg");
+    edit(&r, "a.jpg");
+    edit(&r, "b.jpg");
+    let f = r.file(None, "a.jpg");
+    assert_eq!((f.bytes, f.written, f.here), (was.bytes, was.written, true));
+    // Gone in the account before anyone noticed: it does not go here.
+    let at = Place::new(None, "a.jpg");
+    assert!(r.shell.remove(&at, (f.bytes, f.written)).is_err());
+    assert!(!r.file(None, "a.jpg").clean);
+    // Noticed after a while without that.
+    let long_ago = Instant::now().checked_sub(SAID).unwrap();
+    for s in r.shell.seen.values_mut() {
+        s.when = long_ago;
+    }
+    r.settle();
+    let n = r.net.0.lock().unwrap().0.photos.clone();
+    let made = |id: &str| n.values().any(|p| p.original.as_deref() == Some(id));
+    assert!(n.len() == 4 && made(A) && made(B), "{n:#?}");
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
 fn keeping_a_photo_here_and_freeing_its_space() {
     let mut r = Rig::new("wish");
     let a = bytes(1, 3_000_000);

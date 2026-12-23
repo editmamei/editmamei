@@ -20,7 +20,7 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Storage::FileSystem as fs;
 
 use super::line::{READ, path_in};
@@ -44,6 +44,9 @@ const DEEPEST: usize = 12;
 /// What is given to Windows at once: whole blocks of 4 KiB.
 const PIECE: usize = 1024 * 1024;
 const HASH_PART: usize = 8 * 1024 * 1024;
+/// How long what a file that is here said of itself is good for. A program can write to one and put its date back, and then
+/// nothing in the folder's list differs.
+const SAID: Duration = Duration::from_secs(5 * 60);
 
 /// How long nobody has touched the keyboard or the mouse.
 pub fn idle() -> Duration {
@@ -144,10 +147,12 @@ impl SyncFilter for Filter {
     }
 }
 
-/// What was read of a file when it was last opened to look: good for as long as nothing the folder says of it differs.
+/// What was read of a file when it was last opened to look: good for as long as nothing the folder says of it differs, and
+/// for `SAID` at most when its bytes are here.
 #[derive(Clone)]
 struct Seen {
     as_it_was: (u64, u64, u32),
+    when: Instant,
     id: Option<String>,
     clean: bool,
 }
@@ -320,6 +325,7 @@ impl Shell {
             .seen
             .get(path)
             .filter(|s| s.as_it_was == as_it_was && s.clean)
+            .filter(|s| as_it_was.2 & RECALL != 0 || m.is_dir() || s.when.elapsed() < SAID)
         {
             return (s.id.clone(), s.clean);
         }
@@ -334,6 +340,7 @@ impl Shell {
         let clean = info.is_some_and(|i| i.is_in_sync());
         let seen = Seen {
             as_it_was,
+            when: Instant::now(),
             id: id.clone(),
             clean,
         };
@@ -564,6 +571,13 @@ impl Here for Shell {
         let m = std::fs::symlink_metadata(&path).map_err(|_| "It is gone.")?;
         if (m.file_size(), m.last_write_time()) != was {
             return Err("The file has changed.".into());
+        }
+        if m.file_attributes() & RECALL == 0 {
+            // Its bytes are here: only while they are still the photo's.
+            self.seen.remove(&path);
+            if !self.says(&path, &m, PHOTO).1 {
+                return Err("The file has changed.".into());
+            }
         }
         said(
             std::fs::remove_file(&path),

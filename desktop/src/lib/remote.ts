@@ -50,6 +50,8 @@ export interface Included {
 export interface FolderQuestion {
   kind: 'trash' | 'remove';
   count: number;
+  /** Which photos, as a number to give back with the answer. */
+  of: number;
 }
 
 export interface RemoteStatus {
