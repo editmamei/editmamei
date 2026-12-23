@@ -17,7 +17,7 @@ path = "src/bin/editmamei-engine.rs"
 [features]
 # Tests only, never in a release: the panel-isolation check (src/ipc_probe.rs, run by the Desktop workflow).
 ipc-probe = []
-# Remote control: an AI app works on this computer through a relay (src/remote/). Off in every release. Needs
+# Remote control: an AI app works on this computer through a relay (src/remote/). In the Windows release only. Needs
 # EDITMAMEI_REMOTE_CONNECT, the server's address, when it is built.
 remote = ["tauri/tray-icon", "dep:windows-registry", "dep:cloud-filter", "dep:windows-sys"]
 

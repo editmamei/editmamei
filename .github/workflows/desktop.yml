@@ -177,6 +177,17 @@ jobs:
       - name: Rust tests
         run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
 
+      # As the Windows release is built, with remote control and the photo folder.
+      - name: clippy with remote control
+        env:
+          EDITMAMEI_REMOTE_CONNECT: https://connect.editmamei.com
+        run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --features remote --all-targets -- -D warnings
+
+      - name: Rust tests with remote control
+        env:
+          EDITMAMEI_REMOTE_CONNECT: https://connect.editmamei.com
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --features remote
+
   # The same Rust checks on Linux, where the app has its own code paths (the window workaround, the package layout).
   checks-linux:
     name: clippy (linux)
@@ -399,6 +410,7 @@ jobs:
             installer: desktop/src-tauri/target/release/bundle/nsis/*.exe
             # The NSIS installer is also the Windows update file, so nothing more to upload: this line only excludes.
             update: '!**/*.sig'
+            features: --features remote
           # The .deb is the installer and the .rpm rides along in the same artifact; neither has a separate update file.
           - name: linux-x64
             os: ubuntu-22.04
@@ -418,7 +430,9 @@ jobs:
       # GitHub's macOS runners have a Finder session, so run it.
       TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
       # The app build's arguments, in one place so the step before the build can check them.
-      TAURI_BUILD_ARGS: --config src-tauri/tauri.ci.conf.json
+      TAURI_BUILD_ARGS: --config src-tauri/tauri.ci.conf.json ${{ matrix.features }}
+      # The account that remote control and the photo folder work with. Read only by a build with that feature.
+      EDITMAMEI_REMOTE_CONNECT: https://connect.editmamei.com
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
