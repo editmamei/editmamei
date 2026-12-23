@@ -41,6 +41,8 @@ earlier versions are preserved in the archived wiki repository's
   moving a group into another one failed.
   - Applies to `layer` with `op=group`, and with `op=reorder` and `position: inside`. A name that doesn't exist, or a
     group moved into itself, is refused before anything changes.
+  - `op=group` now takes every layer in the list or none. With the Background layer in it, the call is refused and the
+    photo stays as it was, where the other layers were grouped without it before.
 - **Joined emoji and Persian text stay whole in Photoshop on Windows.** A family emoji came out as separate people, and
   Persian words lost the character that joins their parts.
 - **Accented names are found however they were typed.** An accent can be stored as part of the letter or as a separate
