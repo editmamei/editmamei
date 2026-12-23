@@ -75,21 +75,26 @@ impl Activity {
     }
 
     fn write(&self, file: &Path) -> std::io::Result<()> {
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let part = file.with_extension("json.part");
-        let _ = std::fs::remove_file(&part);
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        serde_json::to_writer(options.open(&part)?, &self.entries)?;
-        std::fs::rename(&part, file)
+        write_own(file, &self.entries)
     }
+}
+
+/// Writes a small file that only this person can read, whole or not at all.
+pub fn write_own(file: &Path, what: &impl Serialize) -> std::io::Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let part = file.with_extension("json.part");
+    let _ = std::fs::remove_file(&part);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    serde_json::to_writer(options.open(&part)?, what)?;
+    std::fs::rename(&part, file)
 }
 
 #[cfg(test)]

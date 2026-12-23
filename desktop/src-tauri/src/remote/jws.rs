@@ -11,6 +11,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 pub const ENROLL: &str = "emc-enroll+jwt";
 pub const CONNECT: &str = "emc-connect+jwt";
@@ -127,12 +128,33 @@ pub struct Grant {
 
 /// Grants already used, until they could no longer be used again anyway.
 #[derive(Default)]
-pub struct Used(HashMap<String, i64>);
+pub struct Used {
+    until: HashMap<String, i64>,
+    file: Option<PathBuf>,
+}
 
 impl Used {
+    /// Keeps them in this file too, so that starting the app again does not make one good again. Read once.
+    pub fn keep_in(&mut self, file: PathBuf) {
+        if self.file.is_some() {
+            return;
+        }
+        let kept: HashMap<String, i64> = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        self.until.extend(kept);
+        self.file = Some(file);
+    }
+
     fn take(&mut self, id: &str, until: i64, now: i64) -> bool {
-        self.0.retain(|_, t| *t >= now);
-        self.0.insert(id.to_string(), until).is_none()
+        self.until.retain(|_, t| *t >= now);
+        let new = self.until.insert(id.to_string(), until).is_none();
+        if let Some(file) = self.file.as_ref().filter(|_| new) {
+            // A disk that takes nothing does not stop the work: until the app ends, they are known here.
+            let _ = super::activity::write_own(file, &self.until);
+        }
+        new
     }
 }
 
@@ -238,6 +260,30 @@ mod tests {
         assert_eq!(check(&t, &k, &mut used, NOW + 5), None);
         // Still remembered at the last moment its time would allow it.
         assert_eq!(check(&t, &k, &mut used, NOW + 60 + 90), None);
+    }
+
+    #[test]
+    fn starting_the_app_again_does_not_make_a_grant_good_again() {
+        let dir =
+            std::env::temp_dir().join(format!("editmamei-remote-used-{}", std::process::id()));
+        let file = dir.join("remote-used.json");
+        let app = || {
+            let mut used = Used::default();
+            used.keep_in(file.clone());
+            used
+        };
+        let key = DeviceKey::generate().unwrap();
+        let k = keys(&key);
+        let t = grant_with(&key, GRANT, json!({}));
+        assert!(check(&t, &k, &mut app(), NOW + 5).is_some());
+        assert_eq!(check(&t, &k, &mut app(), NOW + 5), None);
+        // It holds only what could still be used.
+        assert!(app().take("later", 2 * NOW as i64, NOW as i64 + 1000));
+        assert_eq!(app().until.len(), 1);
+        // A file that cannot be read counts as empty.
+        std::fs::write(&file, "{").unwrap();
+        assert!(check(&t, &k, &mut app(), NOW + 5).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

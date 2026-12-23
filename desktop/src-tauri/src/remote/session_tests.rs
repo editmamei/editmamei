@@ -597,6 +597,71 @@ async fn it_knows_which_work_is_in_no_file() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn closing_a_photo_by_a_call_never_throws_away_its_edits() {
+    let mut r = rig("close", Allow::default());
+    let close = |d: &str| json!({ "document": d });
+    // Edited and in no file: kept first, from the photo that is meant.
+    let _a = r.open("a.jpg").await;
+    let b = r.open("b.jpg").await;
+    r.edit(&b).await;
+    let answer = r.ask("close_photo", close(&b)).await;
+    assert_ne!(answer["result"]["isError"], true, "{answer}");
+    assert_eq!(r.desk.kept(), ["pc:1"]);
+    assert_eq!(*r.stage.saved.lock().unwrap(), ["b (unfinished).psd"]);
+    // Nothing to keep: never edited, or saved since, flat or not.
+    let b = r.open("b.jpg").await;
+    r.ask("close_photo", close(&b)).await;
+    let b = r.open("b.jpg").await;
+    r.edit(&b).await;
+    r.ask(
+        "export_photo",
+        json!({ "file_path": "x.jpg", "document": b }),
+    )
+    .await;
+    r.ask("close_photo", close(&b)).await;
+    assert_eq!(r.desk.kept().len(), 1);
+    // It cannot be kept: it stays open, and still counts.
+    let b = r.open("b.jpg").await;
+    r.edit(&b).await;
+    r.desk.unkeepable.lock().unwrap().push("pc:1".into());
+    let answer = r.ask("close_photo", close(&b)).await;
+    assert_eq!(answer["result"]["isError"], true);
+    assert_eq!(r.desk.verbs().last().unwrap(), "add_adjustment");
+    assert_eq!((r.unsaved(), r.lost().len()), (1, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_save_switched_off_the_person_hears_of_a_photo_closed_with_edits() {
+    let mut r = rig(
+        "close-off",
+        Allow {
+            save: false,
+            ..Allow::default()
+        },
+    );
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    r.ask("close_photo", json!({ "document": a })).await;
+    assert_eq!(r.lost(), [1]);
+    assert!(r.told().contains("Save is switched off"), "{}", r.told());
+    assert!(r.desk.kept().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_a_close_while_it_keeps_the_photo_leaves_it_open() {
+    let mut r = rig("close-stop", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    *r.desk.keep_takes.lock().unwrap() = Duration::from_secs(20);
+    let id = r.send("close_photo", json!({ "document": a }));
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    r.session.cancel(&id);
+    assert_eq!(r.answer().await["code"], "canceled");
+    assert!(!r.desk.verbs().contains(&"close_photo".to_string()));
+    assert_eq!(r.unsaved(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_stopped_edit_counts_as_work() {
     let mut r = rig("stopped", Allow::default());
     let a = r.open("a.jpg").await;

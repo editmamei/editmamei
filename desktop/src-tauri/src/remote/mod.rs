@@ -49,6 +49,7 @@ const DEVICES_PATH: &str = "/desktop/devices";
 const LEAVE_PATH: &str = "/desktop/devices/leave";
 const CONFIG_FILE: &str = "remote.json";
 const ACTIVITY_FILE: &str = "remote-activity.json";
+const USED_FILE: &str = "remote-used.json";
 const STATUS_EVENT: &str = "remote://status";
 /// Calls that may wait while one runs.
 const MAX_WAITING: usize = 5;
@@ -213,7 +214,7 @@ pub struct RemoteState {
     /// None in a build without the feature: then nothing here does anything.
     connect: Option<ConnectState>,
     now: Mutex<Now>,
-    /// Grants already taken, for as long as the app runs: turning it off and on does not make one good again.
+    /// Grants already taken: neither turning it off and on nor starting the app again makes one good again.
     used: Mutex<Used>,
     /// One of turn on, turn off and forget at a time.
     turn: tokio::sync::Mutex<()>,
@@ -350,11 +351,12 @@ fn choices_path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Beside what the app keeps for this computer alone, so it does not travel with a roaming profile.
+fn own_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
+    app.path().app_local_data_dir().ok().map(|d| d.join(name))
+}
+
 fn activity_path(app: &AppHandle) -> Option<PathBuf> {
-    app.path()
-        .app_local_data_dir()
-        .ok()
-        .map(|d| d.join(ACTIVITY_FILE))
+    own_file(app, ACTIVITY_FILE)
 }
 
 /// The edit that was running has ended: it goes on the person's list.
@@ -486,13 +488,18 @@ impl Host for App {
     type Editor = Engine;
 
     fn check(&self, grant: &str, id: &str) -> Option<Grant> {
+        let state = self.app.state::<RemoteState>();
+        let mut used = state.used.lock().unwrap();
+        if let Some(file) = own_file(&self.app, USED_FILE) {
+            used.keep_in(file);
+        }
         jws::check_grant(
             grant,
             &self.id.grant_keys,
             &self.id.issuer,
             &self.id.device_id,
             id,
-            &mut self.app.state::<RemoteState>().used.lock().unwrap(),
+            &mut used,
             now_secs(),
         )
     }
@@ -596,7 +603,11 @@ fn next(end: &End, up: Option<Duration>, tries: &mut Tries) -> Next {
     }
     let say = match end {
         End::Asked => return Next::Stop(None),
-        End::Removed => return Next::Stop(Some("This computer was removed from your account.")),
+        End::Removed => {
+            return Next::Stop(Some(
+                "This computer was removed from your account. To use it again, forget it below, then turn it on.",
+            ));
+        }
         End::Replaced => {
             return Next::Stop(Some(
                 "Remote control was turned on by another copy of this app.",
@@ -687,10 +698,9 @@ async fn hold(
             },
         )
         .await;
+        // The key stays even when the relay says the computer was removed: only the person has it deleted, since the
+        // relay's word is not signed.
         session.down();
-        if end == End::Removed {
-            let _ = app.state::<RemoteState>().forget_identity();
-        }
         let up = up_at.lock().unwrap().map(|t| t.elapsed());
         let n = match next(&end, up, &mut tries) {
             Next::Stop(say) => return say,
@@ -987,19 +997,48 @@ pub fn start_in_background(app: &AppHandle) {
 }
 
 /// Whether the app goes on when its window closes. Not while it is turning off: `on_exit` waits for the open photos.
+#[cfg(feature = "remote")]
 fn goes_on(phase: Phase) -> bool {
     !matches!(phase, Phase::Off | Phase::Stopping)
 }
 
-/// The window is closing. While remote control is on it is hidden, and the app goes on.
-pub fn on_close(app: &AppHandle, api: &tauri::CloseRequestApi) {
-    if !goes_on(app.state::<RemoteState>().now.lock().unwrap().phase) {
-        return;
+#[cfg(feature = "remote")]
+#[derive(PartialEq, Debug)]
+enum Closing {
+    End,
+    /// Its icon beside the clock stays.
+    Hide,
+    /// There may be no icon to see, so the window stays in the task bar: the app never runs unseen.
+    Minimize,
+}
+
+/// `icon`: it is known to be drawn. Many Linux desktops take an icon and show it nowhere, with no error.
+#[cfg(feature = "remote")]
+fn closing(phase: Phase, icon: bool, linux: bool) -> Closing {
+    match (goes_on(phase), icon && !linux) {
+        (false, _) => Closing::End,
+        (true, true) => Closing::Hide,
+        (true, false) => Closing::Minimize,
     }
+}
+
+/// The window is closing. While remote control is on the app goes on without it.
+pub fn on_close(app: &AppHandle, api: &tauri::CloseRequestApi) {
     #[cfg(feature = "remote")]
     if let Some(w) = app.get_webview_window("main") {
+        let state = app.state::<RemoteState>();
+        let phase = state.now.lock().unwrap().phase;
+        let icon = state.drawn.lock().unwrap().is_some();
+        let how = closing(phase, icon, cfg!(target_os = "linux"));
+        if how == Closing::End {
+            return;
+        }
         api.prevent_close();
-        let _ = w.hide();
+        let _ = if how == Closing::Hide {
+            w.hide()
+        } else {
+            w.minimize()
+        };
         background::refresh(app);
         let mut c = read_choices(app);
         if !c.told_background {
@@ -1007,13 +1046,13 @@ pub fn on_close(app: &AppHandle, api: &tauri::CloseRequestApi) {
             c.told_background = true;
             let _ = write_choices(app, &c);
             app.dialog()
-                .message(background::told_text())
+                .message(background::told_text(how == Closing::Hide))
                 .title("Editmamei Desktop")
                 .show(|_| {});
         }
     }
     #[cfg(not(feature = "remote"))]
-    let _ = api;
+    let _ = (app, api);
 }
 
 /// The window can be seen again.
@@ -1162,6 +1201,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "remote")]
     fn closing_the_window_ends_the_app_only_when_nothing_is_on() {
         for phase in [Phase::SignIn, Phase::Starting, Phase::On, Phase::Waiting] {
             assert!(goes_on(phase), "{phase:?}");
@@ -1274,6 +1314,19 @@ mod tests {
         assert_eq!(wait(End::Lost, Some(61)), 0);
         assert_eq!(wait(End::Blocked, None), 6);
         assert_eq!(wait(End::Off, None), 7);
+    }
+
+    #[test]
+    #[cfg(feature = "remote")]
+    fn closing_the_window_never_leaves_the_app_running_unseen() {
+        for phase in [Phase::On, Phase::Waiting, Phase::Starting, Phase::SignIn] {
+            assert_eq!(closing(phase, true, false), Closing::Hide);
+            assert_eq!(closing(phase, false, false), Closing::Minimize);
+            assert_eq!(closing(phase, true, true), Closing::Minimize);
+        }
+        for phase in [Phase::Off, Phase::Stopping] {
+            assert_eq!(closing(phase, false, false), Closing::End);
+        }
     }
 
     #[test]

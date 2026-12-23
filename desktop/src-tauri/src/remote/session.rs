@@ -92,12 +92,15 @@ pub struct Call {
 struct Photos {
     open: Open,
     unsaved: HashSet<u32>,
+    /// Those with work that is in no file at all, not even a flat one.
+    unexported: HashSet<u32>,
 }
 
 impl Photos {
     /// They are closed. How many had work that was not kept.
     fn lose(&mut self) -> usize {
         self.open.clear();
+        self.unexported.clear();
         std::mem::take(&mut self.unsaved).len()
     }
 }
@@ -240,6 +243,55 @@ impl<H: Host> Session<H> {
         ));
     }
 
+    /// An AI app is closing a photo. Work on it that was never saved is kept as a new file first: words in a photo may
+    /// have talked the app into it. What stands in the way of closing it, if anything.
+    async fn keep_before_closing(
+        &self,
+        editor: &H::Editor,
+        args: &Map<String, Value>,
+        within: Duration,
+    ) -> Result<(), String> {
+        let work = {
+            let photos = self.photos.lock().unwrap();
+            // One that is not open is answered by the call itself.
+            let place = photos.open.aim(&mut args.clone()).ok().flatten();
+            place
+                .and_then(|p| Some((p, *photos.open.names().get(p)?)))
+                .filter(|(_, id)| photos.unexported.contains(id))
+        };
+        let Some((place, id)) = work else {
+            return Ok(());
+        };
+        if !self.shared.allow.save {
+            self.host.lost(1);
+            self.host.tell(
+                "An AI app closed a photo with edits that were not saved, because Save is switched off."
+                    .into(),
+            );
+            return Ok(());
+        }
+        const NO: &str = "This photo has edits that are not saved, and they could not be kept. It is still open: export it, then close it.";
+        let began = Instant::now();
+        let open = editor.documents(ASK).await.ok_or(NO)?;
+        let (document, name) = open.get(place).ok_or(NO)?;
+        let file = policy::unfinished_file(name, &self.shared.output).ok_or(NO)?;
+        if !editor.keep(document, &file, within).await {
+            return Err(NO.into());
+        }
+        {
+            let mut photos = self.photos.lock().unwrap();
+            photos.unsaved.remove(&id);
+            photos.unexported.remove(&id);
+        }
+        let name = file
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.host.saved(&name, began.elapsed().as_millis() as u64);
+        Ok(())
+    }
+
     /// Runs one call: what to answer, and how it went.
     async fn run(&self, call: &Call) -> (String, Outcome) {
         let result = |r: &Value| json!({ "t": "result", "id": call.id, "result": r }).to_string();
@@ -276,6 +328,20 @@ impl<H: Host> Session<H> {
                 Err(why) => return (error_text(&call.id, "engine", &why), Outcome::Failed),
             },
         };
+        let mut ms = call.grant.ms;
+        if verb == "close_photo" {
+            let (began, within) = (Instant::now(), Duration::from_millis(ms / 2));
+            tokio::select! {
+                biased;
+                _ = ended() => return early(),
+                r = self.keep_before_closing(&editor, &args, within) => if let Err(why) = r {
+                    return (result(&refusal(&why)), Outcome::Failed);
+                },
+            }
+            ms = ms
+                .saturating_sub(began.elapsed().as_millis() as u64)
+                .max(1_000);
+        }
         let (mut place, mut photo, mut work) = (None, None, false);
         {
             let mut photos = self.photos.lock().unwrap();
@@ -294,10 +360,12 @@ impl<H: Host> Session<H> {
             // Before it runs: one that is cut off, or fails, may have been done in part.
             if let Some(id) = photo.filter(|_| policy::edits(&verb)) {
                 photos.unsaved.insert(id);
+                photos.unexported.insert(id);
             }
             work |= !photos.unsaved.is_empty();
         }
-        let layered = verb == "export_photo"
+        let saved = verb == "export_photo";
+        let layered = saved
             && args["file_path"]
                 .as_str()
                 .is_some_and(|f| f.to_ascii_lowercase().ends_with(".psd"));
@@ -306,17 +374,21 @@ impl<H: Host> Session<H> {
             .call(
                 &verb,
                 args,
-                call.grant.ms,
+                ms,
                 if work { OFF_WITH_WORK } else { OFF },
                 async move { link::asked(&mut stop).await },
                 async move { link::asked(&mut quit).await },
             )
             .await;
         if let (CallEnd::Done(r), Some(id)) = (&end, photo)
-            && layered
+            && saved
             && !failed(r)
         {
-            self.photos.lock().unwrap().unsaved.remove(&id);
+            let mut photos = self.photos.lock().unwrap();
+            photos.unexported.remove(&id);
+            if layered {
+                photos.unsaved.remove(&id);
+            }
         }
         let names = self.settle(&editor, &verb, place).await;
         // When it was turned off, what became of the photos is said once, at the end.
@@ -389,11 +461,13 @@ impl<H: Host> Session<H> {
         let now = photos.open.names();
         if let Some(id) = closed.and_then(|p| before.get(p)) {
             photos.unsaved.remove(id);
+            photos.unexported.remove(id);
         }
         let had = photos.unsaved.len();
         if photos.unsaved.iter().any(|id| !now.contains(id)) {
             // Which is which is not known any more: each may be the one with work on it.
             photos.unsaved = now.iter().copied().collect();
+            photos.unexported = photos.unsaved.clone();
         }
         let gone = had.saturating_sub(photos.unsaved.len());
         drop(photos);

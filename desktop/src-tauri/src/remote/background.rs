@@ -128,7 +128,13 @@ fn chosen(app: &AppHandle, id: &str) {
     }
 }
 
-pub fn told_text() -> String {
+/// `hidden`: the window is gone, and the icon is what is left.
+pub fn told_text(hidden: bool) -> String {
+    if !hidden {
+        return format!(
+            "Remote control is still on, so {NAME} keeps running, and its window stays here. To close it, turn off Remote control first."
+        );
+    }
     let place = if cfg!(target_os = "macos") {
         "the menu bar"
     } else if cfg!(windows) {
