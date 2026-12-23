@@ -1,6 +1,6 @@
 # Editmamei Desktop (prototype, phases D0 to D3)
 
-A Tauri 2 + Svelte 5 desktop shell around the bundled Editmamei MCP engine. The app starts its own engine child over stdio. Nothing listens on a port and no background service is installed.
+A Tauri 2 + Svelte 5 desktop shell around the bundled Editmamei MCP engine. The app starts its own engine child over stdio. Nothing listens on a port and no background service is installed. With [remote control](#remote-control) on, the app itself goes on running while its window is closed.
 
 ## Layout
 
@@ -251,8 +251,13 @@ An AI app edits photos on this computer while the person is somewhere else. It i
 the address of a Connect service at build time (`EDITMAMEI_REMOTE_CONNECT`). A build without the feature has no address to connect
 to: the status says `available: false`, the page is not shown and it cannot be turned on. The code is in `src-tauri/src/remote/`.
 
-- **The line** (`link.rs`): one outgoing WebSocket over TLS 1.3. Nothing listens on a port. It is off each time the app opens, and
+- **The line** (`link.rs`): one outgoing WebSocket over TLS 1.3. Nothing listens on a port. It is off until
   the person turns it on.
+- **With the window closed** (`background.rs`, `at_login.rs`): while it is on, closing the window hides it and the app goes on, with an
+  icon beside the clock that opens the app, stops the edit, turns remote control off or quits. The icon is there whenever the app
+  runs without a window. "Start with Windows" is a switch that is off until the person sets it: an entry in their own list of
+  startup programs, gone after an uninstall. A start by Windows opens no window and no browser. Windows only; elsewhere the page
+  has no such switch.
 - **Who may ask** (`jws.rs`, `policy.rs`): each call carries a short-lived grant signed for this computer, this verb and these
   arguments, and is used once. The computer proves itself with a key that stays in the OS keychain.
 - **What may be asked** (`policy.rs`, `policy.json`): a fixed list of verbs and fields, checked here whatever the service allowed.

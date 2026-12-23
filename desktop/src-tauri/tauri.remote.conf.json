@@ -6,6 +6,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "visible": false,
         "title": "Editmamei Desktop (remote control trial)",
         "width": 1080,

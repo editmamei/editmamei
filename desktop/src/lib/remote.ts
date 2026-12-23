@@ -33,6 +33,8 @@ export interface RemoteStatus {
   folders: string[];
   output: string | null;
   allow: RemoteAllow;
+  /** It turns on when the person signs in to the computer. Null where the app cannot do that. */
+  at_login: boolean | null;
   current: { app: string; verb: string; about: string; since: number } | null;
   activity: RemoteEntry[];
 }
@@ -51,6 +53,8 @@ export const remoteCall = (command: RemoteCommand) => invoke<RemoteStatus>(comma
 export const remoteRemoveFolder = (path: string) => invoke<RemoteStatus>('remote_remove_folder', { path });
 
 export const remoteSetAllow = (allow: RemoteAllow) => invoke<RemoteStatus>('remote_set_allow', { allow });
+
+export const remoteSetAtLogin = (on: boolean) => invoke<RemoteStatus>('remote_set_at_login', { on });
 
 export const SWITCHES: { key: keyof RemoteAllow; label: string; hint: string }[] = [
   { key: 'preview', label: 'See previews', hint: 'Small copies of the photos it opens are sent to the AI app. Off: it works from text and numbers alone.' },
@@ -94,6 +98,12 @@ export function sleepText(userAgent: string = typeof navigator === 'undefined' ?
   return /windows/i.test(userAgent)
     ? 'The computer stays awake while an edit runs, but it can go to sleep between edits.'
     : 'Nothing can be edited while the computer sleeps, so keep it awake for as long as you need it.';
+}
+
+/** What becomes of it when the window is closed or the app is opened again. */
+export function staysText(atLogin: boolean | null): string {
+  const next = atLogin ? 'it turns on again when you sign in to Windows.' : 'it is off when the app opens again.';
+  return `It stays on with this window closed, until you turn it off or quit the app from its icon by the clock. After that, ${next}`;
 }
 
 /** What is still to choose before it can be turned on; empty when nothing is. */

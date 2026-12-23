@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { remote } from '../lib/remote-state.svelte';
-  import { entryText, missing, OUTCOMES, phaseText, sleepText, SWITCHES, when } from '../lib/remote';
+  import { entryText, missing, OUTCOMES, phaseText, sleepText, staysText, SWITCHES, when } from '../lib/remote';
 
   const s = $derived(remote.status);
   const off = $derived(s?.phase === 'off');
@@ -62,10 +62,9 @@
       {:else if off && need}
         {need}
       {:else if off}
-        {s.linked ? '' : 'The first time, your browser opens so you can sign in to Editmamei Connect. '}It stays on until you turn it
-        off or close this app, and it is off each time the app opens.
+        {s.linked ? '' : 'The first time, your browser opens so you can sign in to Editmamei Connect. '}{staysText(s.at_login)}
       {:else if s.phase === 'on'}
-        Your AI apps can edit photos here now. Keep this app open. {sleepText()}
+        Your AI apps can edit photos here now, also while this window is closed. {sleepText()}
       {:else if s.phase === 'stopping'}
         Nothing more can come in. Photos that are still open are being kept with their layers.
       {/if}
@@ -100,6 +99,27 @@
     </div>
     {#if !off}<p class="mt-3 text-xs text-brand-light">Turn off Remote control to change these.</p>{/if}
   </section>
+
+  {#if s.at_login !== null}
+    <section class={card} data-testid="remote-at-login-card">
+      <div class={head}>When you sign in to Windows</div>
+      <label class="mt-3 flex items-start gap-3 text-sm">
+        <input
+          type="checkbox"
+          class="mt-1"
+          data-testid="remote-at-login"
+          checked={s.at_login}
+          disabled={(!s.linked && !s.at_login) || !!remote.busy}
+          onchange={(e) => void remote.setAtLogin(e.currentTarget.checked)}
+        />
+        <span
+          >Start Editmamei Desktop with Remote control on<span class="block text-xs text-brand-light"
+            >No window opens. An icon by the clock shows that it is on, and turns it off.{s.linked ? '' : ' Turn on Remote control once first, so you can sign in.'}</span
+          ></span
+        >
+      </label>
+    </section>
+  {/if}
 
   <section class={card} data-testid="remote-folders">
     <div class={head}>Folders AI apps can open</div>

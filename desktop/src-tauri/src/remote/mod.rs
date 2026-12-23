@@ -1,13 +1,17 @@
 //! Remote control: the person's AI app edits photos on this computer through Editmamei Connect.
 //!
-//! - It is off at every launch, and on only while the person has it on in this window. Nothing listens: this side opens
-//!   one connection out, to the relay (`link`).
+//! - It is off until the person turns it on, and off again at the next launch, unless they chose "Start with Windows"
+//!   (`at_login`). While it is on the app goes on with its window closed (`background`). Nothing listens: this side
+//!   opens one connection out, to the relay (`link`).
 //! - Every call carries a grant Connect signed for this computer, once (`jws::check_grant`); the relay cannot make one.
 //!   Then this computer's own list decides (`policy::decide`): which verbs, and only the folders the person shared.
 //! - Calls run one at a time in an engine of their own, held to PhotoCraft (`engine`).
 //! - The computer's private key is made here and kept in the system keychain.
 
 mod activity;
+mod at_login;
+#[cfg(feature = "remote")]
+mod background;
 mod documents;
 mod engine;
 mod jws;
@@ -51,6 +55,10 @@ const MAX_WAITING: usize = 5;
 const MAX_FOLDERS: usize = 20;
 /// How long the app may take to close while photos are being kept.
 const EXIT: Duration = Duration::from_secs(20);
+/// How often it tries to turn itself on after Windows started the app, and how long it waits in between: a folder on
+/// another drive may not be there yet.
+const START_TRIES: u32 = 5;
+const START_AGAIN: Duration = Duration::from_secs(30);
 /// How often in a row the relay may say it does not know this computer before that is believed: a clock is often wrong
 /// for a moment after a sleep.
 const UNKNOWN_TRIES: u32 = 6;
@@ -68,6 +76,9 @@ struct Choices {
     output: Option<PathBuf>,
     #[serde(default)]
     allow: Allow,
+    /// The person has been told that the app goes on with its window closed.
+    #[serde(default)]
+    told_background: bool,
 }
 
 /// This computer's place in the person's account, in the system keychain. No `Debug`: it holds the private key.
@@ -206,6 +217,9 @@ pub struct RemoteState {
     used: Mutex<Used>,
     /// One of turn on, turn off and forget at a time.
     turn: tokio::sync::Mutex<()>,
+    /// The icon as it is now.
+    #[cfg(feature = "remote")]
+    drawn: Mutex<Option<background::Look>>,
 }
 
 impl Default for RemoteState {
@@ -220,6 +234,8 @@ impl Default for RemoteState {
             now: Mutex::default(),
             used: Mutex::default(),
             turn: tokio::sync::Mutex::new(()),
+            #[cfg(feature = "remote")]
+            drawn: Mutex::default(),
         }
     }
 }
@@ -269,6 +285,8 @@ pub struct Status {
     folders: Vec<PathBuf>,
     output: Option<PathBuf>,
     allow: Allow,
+    /// It turns on when the person signs in to the computer. None where the app cannot do that.
+    at_login: Option<bool>,
     current: Option<Current>,
     /// Newest first.
     activity: Vec<Entry>,
@@ -300,6 +318,10 @@ fn status(app: &AppHandle) -> Status {
         folders: choices.folders,
         output: choices.output,
         allow: choices.allow,
+        at_login: state
+            .connect
+            .as_ref()
+            .and_then(|_| at_login::is_on(&login_name(app))),
         current: now.current.clone(),
         activity: now.activity.list(),
     }
@@ -309,6 +331,8 @@ fn status(app: &AppHandle) -> Status {
 fn update(app: &AppHandle, f: impl FnOnce(&mut Now)) {
     f(&mut app.state::<RemoteState>().now.lock().unwrap());
     let _ = app.emit_to("main", STATUS_EVENT, status(app));
+    #[cfg(feature = "remote")]
+    background::refresh(app);
 }
 
 fn show(app: &AppHandle, phase: Phase, message: Option<&str>) {
@@ -802,16 +826,45 @@ pub async fn remote_set_allow(app: AppHandle, allow: Allow) -> Result<Status, Ap
     .await?
 }
 
-/// Signs in when this computer has not been added yet, starts the engine, then connects.
+/// The name of the entry in Windows' list of programs to start.
+fn login_name(app: &AppHandle) -> String {
+    let c = app.config();
+    c.product_name.clone().unwrap_or(c.identifier.clone())
+}
+
+/// Whether the app starts, with remote control on, when the person signs in to the computer. Only for a computer that is
+/// in their account: a sign-in needs them there.
+#[tauri::command]
+pub async fn remote_set_at_login(app: AppHandle, on: bool) -> Result<Status, AppError> {
+    off_thread(move || {
+        let state = app.state::<RemoteState>();
+        state.connect()?;
+        if on && state.identity()?.is_none() {
+            return Err("Turn on Remote control once first, so you can sign in.".into());
+        }
+        at_login::set(&login_name(&app), on)?;
+        Ok(status(&app))
+    })
+    .await?
+}
+
 #[tauri::command]
 pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
+    turn_on(&app, true).await?;
+    remote_status(app).await
+}
+
+/// Signs in when this computer has not been added yet, starts the engine, then connects. Without the person `there` it
+/// never signs in: a browser would open by itself.
+async fn turn_on(app: &AppHandle, there: bool) -> Result<(), AppError> {
+    let app = app.clone();
     let state = app.state::<RemoteState>();
     let connect = state.connect()?;
     let Ok(_turn) = state.turn.try_lock() else {
         return Err("Remote control is already starting or stopping.".into());
     };
     if !state.is_off() {
-        return remote_status(app.clone()).await;
+        return Ok(());
     }
     let choices = read_choices(&app);
     let shared = {
@@ -828,6 +881,7 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
     let prepare = async {
         let id = match state.identity()? {
             Some(id) => id,
+            None if !there => return Err("Turn it on here once, so you can sign in.".into()),
             None => {
                 show(&app, Phase::SignIn, None);
                 let token = connect.one_time_token(DEVICES_PATH, open_sign_in).await?;
@@ -892,7 +946,82 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
             }
         });
     });
-    remote_status(app.clone()).await
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Without the window
+// ---------------------------------------------------------------------------------------------
+
+pub use at_login::FLAG as BACKGROUND;
+
+/// Windows started the app because the person chose that here. The word alone is not enough.
+pub fn starts_in_background(app: &AppHandle) -> bool {
+    app.state::<RemoteState>().connect.is_some()
+        && std::env::args().any(|a| a == BACKGROUND)
+        && at_login::is_on(&login_name(app)) == Some(true)
+}
+
+/// Turns remote control on with no window open. Why it did not is on the page and beside the clock.
+pub fn start_in_background(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for n in 0..START_TRIES {
+            if n > 0 {
+                tokio::time::sleep(START_AGAIN).await;
+                // The person has opened the app since: it is theirs to turn on now.
+                if app.get_webview_window("main").is_some() {
+                    return;
+                }
+            }
+            match turn_on(&app, false).await {
+                Ok(()) => return,
+                Err(e) if e.code == "cancelled" => return,
+                Err(e) => {
+                    let why = format!("Remote control did not turn on by itself. {}", e.message);
+                    show(&app, Phase::Off, Some(&why));
+                }
+            }
+        }
+    });
+}
+
+/// Whether the app goes on when its window closes. Not while it is turning off: `on_exit` waits for the open photos.
+fn goes_on(phase: Phase) -> bool {
+    !matches!(phase, Phase::Off | Phase::Stopping)
+}
+
+/// The window is closing. While remote control is on it is hidden, and the app goes on.
+pub fn on_close(app: &AppHandle, api: &tauri::CloseRequestApi) {
+    if !goes_on(app.state::<RemoteState>().now.lock().unwrap().phase) {
+        return;
+    }
+    #[cfg(feature = "remote")]
+    if let Some(w) = app.get_webview_window("main") {
+        api.prevent_close();
+        let _ = w.hide();
+        background::refresh(app);
+        let mut c = read_choices(app);
+        if !c.told_background {
+            use tauri_plugin_dialog::DialogExt;
+            c.told_background = true;
+            let _ = write_choices(app, &c);
+            app.dialog()
+                .message(background::told_text())
+                .title("Editmamei Desktop")
+                .show(|_| {});
+        }
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = api;
+}
+
+/// The window can be seen again.
+pub fn window_shown(app: &AppHandle) {
+    #[cfg(feature = "remote")]
+    background::refresh(app);
+    #[cfg(not(feature = "remote"))]
+    let _ = app;
 }
 
 /// Turns it off and waits until it is: the edit that is running is stopped, and the open photos are kept.
@@ -927,10 +1056,14 @@ pub async fn remote_turn_off(app: AppHandle) -> Result<Status, AppError> {
 /// Stops the edit that is running, and leaves remote control on.
 #[tauri::command]
 pub async fn remote_cancel(app: AppHandle) -> Result<Status, AppError> {
+    stop_edit(&app);
+    remote_status(app).await
+}
+
+fn stop_edit(app: &AppHandle) {
     if let Some(s) = &app.state::<RemoteState>().now.lock().unwrap().stop {
         s.send_replace(true);
     }
-    remote_status(app).await
 }
 
 /// Empties the list of what AI apps did here, on the disk too.
@@ -972,6 +1105,9 @@ pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
             );
         }
         state.forget_identity()?;
+    }
+    if at_login::is_on(&login_name(&app)) == Some(true) {
+        let _ = at_login::set(&login_name(&app), false);
     }
     let message = (!told).then_some("This computer's key is deleted. Editmamei Connect could not be told, so your account may still list it.");
     show(&app, Phase::Off, message);
@@ -1023,6 +1159,14 @@ mod tests {
         );
         assert_eq!(lost_text(1), "1 was not kept");
         assert_eq!(lost_text(2), "2 were not kept");
+    }
+
+    #[test]
+    fn closing_the_window_ends_the_app_only_when_nothing_is_on() {
+        for phase in [Phase::SignIn, Phase::Starting, Phase::On, Phase::Waiting] {
+            assert!(goes_on(phase), "{phase:?}");
+        }
+        assert!(!goes_on(Phase::Off) && !goes_on(Phase::Stopping));
     }
 
     const HOME: &str = "https://connect.invalid";

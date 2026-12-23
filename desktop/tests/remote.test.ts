@@ -5,7 +5,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
 
 import Sidebar from '../src/lib/Sidebar.svelte';
 import { remote } from '../src/lib/remote-state.svelte';
-import { entryText, missing, phaseText, sleepText, SWITCHES, when, type RemoteStatus } from '../src/lib/remote';
+import { entryText, missing, phaseText, sleepText, staysText, SWITCHES, when, type RemoteStatus } from '../src/lib/remote';
 
 describe('the Remote control page', () => {
   it('says what an AI app did in words', () => {
@@ -36,6 +36,13 @@ describe('the Remote control page', () => {
     for (const other of ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'Mozilla/5.0 (X11; Linux x86_64)', '']) {
       expect(sleepText(other)).not.toContain('stays awake');
     }
+  });
+
+  it('says that it goes on with the window closed, and when it is on again', () => {
+    for (const on of [true, false, null]) expect(staysText(on)).toContain('window closed');
+    expect(staysText(true)).toContain('turns on again when you sign in to Windows');
+    expect(staysText(false)).toContain('it is off when the app opens again');
+    expect(staysText(null)).not.toContain('sign in to Windows');
   });
 
   it('is in the sidebar only where the app has it', () => {

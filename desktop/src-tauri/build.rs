@@ -87,6 +87,7 @@ const APP_COMMANDS: &[&str] = &[
     "remote_remove_folder",
     "remote_choose_output",
     "remote_set_allow",
+    "remote_set_at_login",
     "remote_clear_activity",
     "remote_turn_on",
     "remote_turn_off",
