@@ -47,7 +47,8 @@
     "resources": {
       "resources/engine": "engine",
       "resources/teasers": "teasers",
-      "resources/fonts": "fonts"
+      "resources/fonts": "fonts",
+      "../src/assets/fonts/OFL.txt": "licenses/interface-fonts-OFL.txt"
     },
     "macOS": {
       "dmg": {

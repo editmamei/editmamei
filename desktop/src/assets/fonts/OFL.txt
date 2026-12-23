@@ -1,6 +1,6 @@
 Copyright 2026 Editmamei (https://editmamei.com), with Reserved Font Name "Editmamei Wink".
-bricolage-grotesque-latin-ext.woff2: Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage).
 Its design started from Bricolage Grotesque, Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage).
+bricolage-grotesque-latin-ext.woff2: Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage).
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
