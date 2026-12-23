@@ -15,7 +15,11 @@ earlier versions are preserved in the archived wiki repository's
 - **Editmamei AI in the Desktop chat, with your Editmamei account.** Sign in and the chat is ready: Inkling and Claude
   Haiku, with no key to paste. Your own API key and Ollama work as before, and a model you already chose stays chosen.
   - A new Account page shows the credits left, what used them, and your next free ones.
-  - If you had already signed in to Editmamei Connect in the app, sign in once more.
+  - If you had already signed in to Editmamei Connect in the app, sign in once more, or remove the old sign-in on
+    the Account page.
+- **Editmamei Desktop looks for updates when it opens.** It shows what is new and installs only when you say so.
+  - After updating from an earlier version, the app asks first. On a new install it is on. The switch is in Settings,
+    under General.
 
 ### Changed
 

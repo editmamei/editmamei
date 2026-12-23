@@ -128,6 +128,13 @@ describe('gettingStarted', () => {
     expect(blocked.detail).toBe('Ollama is not running.');
     expect(gettingStarted(base({ chat: { provider: 'anthropic', loaded: false, blocker: '' } }))[3].state).toBe('done');
   });
+  it('does not ask anyone to sign in while the saved keys are still being read', () => {
+    for (const provider of ['anthropic', 'openai-compatible'] as const) {
+      const step = gettingStarted(base({ chat: { provider, loaded: false, blocker: 'Sign in to use Editmamei AI.' } }))[3];
+      expect(step.state).toBe('checking');
+      expect(step.detail).not.toContain('Sign in');
+    }
+  });
   it('names Editmamei AI rather than calling it your own provider', () => {
     const account = gettingStarted(base({ chat: { provider: 'editmamei', loaded: true, blocker: '' } }))[3];
     expect(account).toMatchObject({ state: 'done', detail: 'Chat is ready, using Editmamei AI with your credits.' });

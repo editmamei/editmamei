@@ -126,9 +126,9 @@ export function gettingStarted(i: StartInput): Step[] {
   }
 
   const chat: Step = { id: 'chat', title: 'Chat model ready', state: 'todo', detail: '', action: { id: 'models', label: 'Go to AI providers' } };
-  if (!i.chat.loaded && (i.chat.provider === 'ollama' || i.chat.provider === 'editmamei')) {
+  if (!i.chat.loaded && (i.chat.blocker || i.chat.provider === 'ollama' || i.chat.provider === 'editmamei')) {
     chat.state = 'checking';
-    chat.detail = i.chat.provider === 'ollama' ? 'Looking for Ollama...' : 'Checking your sign-in...';
+    chat.detail = i.chat.provider === 'editmamei' ? 'Checking your sign-in...' : 'Looking for your AI...';
   } else if (!i.chat.blocker) {
     chat.state = 'done';
     chat.detail = i.chat.provider === 'anthropic'

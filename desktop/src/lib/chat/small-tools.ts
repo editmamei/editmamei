@@ -52,6 +52,12 @@ const combine = str('replace starts a new selection; add, subtract or intersect 
 ]);
 const layerName = str('A short name for it.');
 const adjustment = (type: string, more: (a: Args) => Args = (a) => a) => (a: Args) => ({ ...more(a), type });
+/** Quarter and half turns, in degrees clockwise. */
+const TURNS = new Map([
+  ['right', 90],
+  ['left', -90],
+  ['upside_down', 180]
+]);
 const BACKGROUNDS = new Map([
   ['white', '#ffffff'],
   ['black', '#000000'],
@@ -249,10 +255,22 @@ export const SMALL_TOOLS: Readonly<Record<string, SmallTool>> = {
     to: (a) => ({ aspect: a.aspect, keep: [{ x: a.keep_x, y: a.keep_y, width: a.keep_width, height: a.keep_height }] })
   },
   straighten: {
-    description: 'Turn the photo to level it.',
+    description: 'Turn the photo a little to level it.',
     settings: { angle_degrees: num('Clockwise; below 0 is counterclockwise.', -45, 45) },
     verb: 'transform_image',
     to: (a) => ({ op: 'rotate', angle_degrees: a.angle_degrees })
+  },
+  turn_photo: {
+    description: 'Turn a photo that lies on its side or is upside down.',
+    settings: { turn: str('Which way.', [...TURNS.keys()]) },
+    verb: 'transform_image',
+    to: (a) => ({ op: 'rotate', angle_degrees: TURNS.get(String(a.turn)) })
+  },
+  mirror_photo: {
+    description: 'Mirror the whole photo.',
+    settings: { direction: str('horizontal swaps left and right, vertical swaps top and bottom.', ['horizontal', 'vertical']) },
+    verb: 'transform_image',
+    to: (a) => ({ op: 'flip', direction: a.direction })
   },
   sharpen: {
     description: 'Sharpen the finished photo. Last step, once.',
@@ -417,4 +435,4 @@ export function smallToolsFor(
 
 /** For the system prompt with small tools on: a plan, a guide or a tool's answer speaks in verbs, which these replace. */
 export const SMALL_TOOLS_NOTE =
-  'Plans, guides and tool answers may name tools you do not have. Use yours: preview is look (or look_closer); get_histogram is brightness_numbers; add_adjustment type=levels, curves, exposure, vibrance, black_and_white or color_balance are your levels, curves, exposure, color_strength, black_and_white and color_balance; type=clarity is clarity_and_dehaze; type=hue_saturation is shift_color; develop is tone_and_color; select mode=... is your select tools; retouch is remove_selected; crop is crop or crop_to_shape; transform_image op=rotate is straighten; smart_sharpen is sharpen; layer op=set is change_layer; new_canvas is blank_canvas. Skip steps none of your tools can do.';
+  'Plans, guides and tool answers may name tools you do not have. Use yours: preview is look (or look_closer); get_histogram is brightness_numbers; add_adjustment type=levels, curves, exposure, vibrance, black_and_white or color_balance are your levels, curves, exposure, color_strength, black_and_white and color_balance; type=clarity is clarity_and_dehaze; type=hue_saturation is shift_color; develop is tone_and_color; select mode=... is your select tools; retouch is remove_selected; crop is crop or crop_to_shape; transform_image op=rotate is straighten, or turn_photo for a quarter or half turn, and op=flip is mirror_photo; smart_sharpen is sharpen; layer op=set is change_layer; new_canvas is blank_canvas. Skip steps none of your tools can do.';

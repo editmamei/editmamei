@@ -80,6 +80,8 @@ class ChatStore {
   ollamaModels = $state.raw<OllamaModelInfo[]>([]);
   ollamaError = $state('');
   ollamaLoaded = $state(false);
+  /** The saved keys and providers have been read at least once. */
+  private keysRead = $state(false);
   keySet = $state(false);
   /** The saved OpenAI-compatible providers, and which of them have a key. */
   providers = $state.raw<SavedProvider[]>([]);
@@ -264,13 +266,21 @@ class ChatStore {
 
   /** What the chat waits to hear before it can say whether it is ready. */
   get checking(): boolean {
-    if (this.usingAccount) return link.status === null && !link.error;
-    return aiSettings.provider === 'ollama' && !this.ollamaLoaded;
+    if (this.usingAccount) return this.signInUnknown;
+    if (!this.keysRead || (aiSettings.provider === 'ollama' && !this.ollamaLoaded)) return true;
+    // Without a model: until everything that could bring one has answered, so nobody's own setup looks lost.
+    return !this.entries.length && (!this.ollamaLoaded || this.signInUnknown);
+  }
+
+  /** The sign-in has not been read yet: on a Mac the keychain may be asking the person first. */
+  private get signInUnknown(): boolean {
+    return link.status === null && !link.error;
   }
 
   /** Signing in is what the chat needs: it is set to the person's account, or has no model at all. */
   get needsSignIn(): boolean {
-    return !link.linked && !this.checking && (this.usingAccount || !this.entries.length);
+    if (link.linked || this.checking) return false;
+    return this.usingAccount || !this.entries.length;
   }
 
   /** The balance line for the chat footer, or '' when it is not known or the chat uses another provider. */
@@ -380,6 +390,7 @@ class ChatStore {
       return 'Sign in to your Editmamei account to use Editmamei AI.';
     }
     if (!this.choiceValid) {
+      if (this.checking) return 'Looking for your AI...';
       if (!this.entries.length) return 'Sign in to use Editmamei AI, or add an AI provider in Settings → AI providers.';
       return this.choices.length ? 'Choose a model.' : 'Switch on a model in Settings → AI providers.';
     }
@@ -412,7 +423,6 @@ class ChatStore {
   async refresh(): Promise<void> {
     const seq = ++this.refreshSeq;
     void userHome().then((h) => (this.home = h));
-    await link.refresh();
     let keySet = false;
     try {
       keySet = await anthropicKeyIsSet();
@@ -433,18 +443,14 @@ class ChatStore {
     } catch {
       providers = [];
     }
-    let models: OllamaModelInfo[] = [];
-    let error = '';
-    try {
-      await setAllowRemote(aiSettings.allowRemote);
-      models = await ollamaList(aiSettings.ollamaUrl);
-    } catch (e) {
-      error = errorText(e);
-    }
+    // After the keys and not waited for: on a Mac the keychain may ask the person first, and while it does, no other
+    // key can be read. Their own keys and Ollama don't depend on the answer.
+    const signIn = link.refresh();
     if (seq !== this.refreshSeq) return;
     this.keySet = keySet;
     this.providers = providers;
     this.providerKeys = providerKeys;
+    this.keysRead = true;
     // A provider that was removed is un-chosen, never swapped for another one the person didn't pick (that could
     // send the conversation to a different host). A list that failed to load changes nothing.
     if (
@@ -456,6 +462,16 @@ class ChatStore {
       aiSettings.providerId = '';
       saveAiSettings();
     }
+    // After the keys: an Ollama address that does not answer takes seconds to give up.
+    let models: OllamaModelInfo[] = [];
+    let error = '';
+    try {
+      await setAllowRemote(aiSettings.allowRemote);
+      models = await ollamaList(aiSettings.ollamaUrl);
+    } catch (e) {
+      error = errorText(e);
+    }
+    if (seq !== this.refreshSeq) return;
     this.ollamaModels = models;
     this.ollamaError = error;
     if (!error && !models.some((m) => m.name === aiSettings.ollamaModel)) {
@@ -466,6 +482,7 @@ class ChatStore {
     this.ollamaLoaded = true;
     await this.refreshCapabilities();
     void this.refreshBalances();
+    await signIn;
     if (this.usingAccount) void account.refresh();
   }
 
@@ -665,7 +682,11 @@ class ChatStore {
         ];
         // Editmamei AI's open models fill in only the settings a tool requires: they get small tools, each one action with
         // every setting required, in place of the verbs those replace (small-tools.ts).
-        const withSmall = smallToolsFor(specs, { editmameiAi: this.usingOpenModel, verbSurface: !!engine.verbSurface });
+        const withSmall = smallToolsFor(specs, {
+          editmameiAi: this.usingOpenModel,
+          verbSurface: !!engine.verbSurface,
+          liveFilters: engine.editor === 'GIMP'
+        });
         specs = withSmall.specs;
         small = withSmall.small;
         catalog = buildCatalog(specs, {
