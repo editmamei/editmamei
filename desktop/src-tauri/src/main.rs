@@ -223,6 +223,7 @@ fn main() {
             remote::remote_remove_folder,
             remote::remote_choose_output,
             remote::remote_set_allow,
+            remote::remote_set_editor,
             remote::remote_set_at_login,
             remote::remote_clear_activity,
             remote::remote_turn_on,

@@ -3,7 +3,7 @@ use super::super::policy::Allow;
 use super::*;
 use crate::files::local_path;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU32};
 use tokio::sync::oneshot;
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -30,11 +30,41 @@ struct Desk {
     keep_takes: Mutex<Duration>,
     /// Photos it cannot keep, by its name for them.
     unkeepable: Mutex<Vec<String>>,
+    /// The person's Photoshop: this one works in there, and what is open outlives it.
+    shop: Option<Arc<Shop>>,
+}
+
+/// Photoshop, with what the person and the calls have open.
+#[derive(Default)]
+struct Shop {
+    /// Id and file of each.
+    open: Mutex<Vec<(u32, String)>>,
+    last: AtomicU32,
+    /// A dialog is open: it answers nothing.
+    busy: AtomicBool,
+    /// Checkpoints it was asked for.
+    marks: Mutex<Vec<String>>,
+}
+
+impl Shop {
+    fn open(&self, file: &str) -> String {
+        let id = 11 + self.last.fetch_add(1, Ordering::SeqCst);
+        self.open.lock().unwrap().push((id, file.into()));
+        format!("ps:{id}")
+    }
+    fn close(&self, document: &str) {
+        let is = |o: &(u32, String)| format!("ps:{}", o.0) == document;
+        self.open.lock().unwrap().retain(|o| !is(o));
+    }
+    fn busy(&self, busy: bool) {
+        self.busy.store(busy, Ordering::SeqCst);
+    }
 }
 
 impl Desk {
-    fn new() -> Arc<Self> {
+    fn on(shop: Option<Arc<Shop>>) -> Arc<Self> {
         Arc::new(Self {
+            shop,
             alive: AtomicBool::new(true),
             open: Mutex::new(Some(vec![])),
             step: Mutex::new(Step::After(Duration::ZERO)),
@@ -98,14 +128,28 @@ impl Editor for Desk {
                 Step::Refused => {}
                 Step::Never | Step::Stuck => std::future::pending().await,
             }
-            if let Some(open) = self.open.lock().unwrap().as_mut() {
+            if let (None, Some(open)) = (&self.shop, self.open.lock().unwrap().as_mut()) {
                 match verb {
                     "open_photo" => open.push(args["file_path"].as_str().unwrap().into()),
                     "close_photo" => drop(open.remove(place.unwrap())),
                     _ => {}
                 }
             }
-            let document = format!("pc:{}", place.unwrap_or(0));
+            let mut document = format!("pc:{}", place.unwrap_or(0));
+            if let Some(shop) = &self.shop {
+                document = match verb {
+                    "open_photo" => shop.open(args["file_path"].as_str().unwrap()),
+                    "new_canvas" => shop.open("Untitled-1"),
+                    _ => args
+                        .get("document")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .into(),
+                };
+                if verb == "close_photo" && !matches!(step, Step::Refused) {
+                    shop.close(&document);
+                }
+            }
             let r = json!({ "isError": matches!(step, Step::Refused), "structuredContent": { "document": document } });
             let _ = tx.send(json!({ "result": r }));
             std::future::pending::<()>().await
@@ -137,12 +181,22 @@ impl Editor for Desk {
                 .to_string_lossy()
                 .into_owned()
         };
+        if let Some(shop) = &self.shop {
+            let open = shop.open.lock().unwrap();
+            let list = open.iter().map(|(id, f)| (format!("ps:{id}"), name(f)));
+            return (!shop.busy.load(Ordering::SeqCst)).then(|| list.collect());
+        }
         Some(
             open.iter()
                 .enumerate()
                 .map(|(i, f)| (format!("pc:{i}"), name(f)))
                 .collect(),
         )
+    }
+    async fn mark(&self, document: &str, _: Duration) -> bool {
+        let shop = self.shop.as_ref().unwrap();
+        shop.marks.lock().unwrap().push(document.into());
+        !self.unkeepable.lock().unwrap().contains(&document.into())
     }
     async fn keep(&self, document: &str, file: &Path, within: Duration) -> bool {
         let takes = *self.keep_takes.lock().unwrap();
@@ -162,6 +216,9 @@ impl Editor for Desk {
 
 /// A grant here is the call itself, as text.
 struct Stage {
+    shop: Option<Arc<Shop>>,
+    /// The photos each editor was told are ours.
+    ours: Mutex<Vec<Vec<String>>>,
     desks: Mutex<Vec<Arc<Desk>>>,
     start_takes: Mutex<Duration>,
     told: Mutex<Vec<String>>,
@@ -188,10 +245,11 @@ impl Host for Arc<Stage> {
             ms: 180_000,
         })
     }
-    async fn start_editor(&self) -> Result<Arc<Desk>, String> {
+    async fn start_editor(&self, ours: &[String]) -> Result<Arc<Desk>, String> {
+        self.ours.lock().unwrap().push(ours.into());
         let takes = *self.start_takes.lock().unwrap();
         tokio::time::sleep(takes).await;
-        let desk = Desk::new();
+        let desk = Desk::on(self.shop.clone());
         self.desks.lock().unwrap().push(desk.clone());
         Ok(desk)
     }
@@ -254,6 +312,10 @@ impl Drop for Rig {
 }
 
 fn rig(tag: &str, allow: Allow) -> Rig {
+    rig_on(tag, allow, None, true)
+}
+
+fn rig_on(tag: &str, allow: Allow, shop: Option<Arc<Shop>>, open_too: bool) -> Rig {
     let root = std::env::temp_dir().join(format!(
         "editmamei-remote-session-{tag}-{}",
         std::process::id()
@@ -269,8 +331,15 @@ fn rig(tag: &str, allow: Allow) -> Rig {
         folders: vec![real("Photos")],
         output: real("Out"),
         allow,
+        editor: match shop {
+            Some(_) => EditorApp::Photoshop,
+            None => EditorApp::Photocraft,
+        },
+        open_too,
     };
     let stage = Arc::new(Stage {
+        shop: shop.clone(),
+        ours: Mutex::default(),
         desks: Mutex::default(),
         start_takes: Mutex::default(),
         told: Mutex::default(),
@@ -284,7 +353,7 @@ fn rig(tag: &str, allow: Allow) -> Rig {
         sent: Mutex::default(),
         sent_from: Mutex::default(),
     });
-    let desk = Desk::new();
+    let desk = Desk::on(shop);
     let (out, answers) = mpsc::channel(32);
     let (queue, waiting) = mpsc::channel(5);
     let (quit, asked) = watch::channel(false);
@@ -294,6 +363,7 @@ fn rig(tag: &str, allow: Allow) -> Rig {
         desk.clone(),
         out,
         asked,
+        Photos::default(),
     ));
     session.up(1);
     let worker = Some(tokio::spawn(session.clone().work(waiting)));
@@ -334,7 +404,7 @@ impl Rig {
         let file = self.session.shared.folders[0].join(name);
         let a = self.ask("open_photo", json!({ "file_path": file })).await;
         assert_eq!(a["t"], "result", "{a}");
-        let ids = self.session.photos.lock().unwrap().open.names();
+        let ids = self.session.photos.lock().unwrap().open.ids();
         format!("pc:{}", ids.last().unwrap())
     }
     async fn edit(&mut self, document: &str) -> Value {
@@ -390,22 +460,29 @@ async fn turning_off_keeps_the_photo_with_work_on_it_and_no_other() {
     assert!(!r.desk.alive());
 }
 
-/// What an app hears that goes on with a photo after remote control was turned off and on.
-async fn goes_on_with(r: &mut Rig, document: &str, shared: Shared) -> String {
+/// Remote control is turned on again.
+fn on_again(r: &mut Rig, shared: Shared) {
     let (out, answers) = mpsc::channel(32);
     let (queue, waiting) = mpsc::channel(5);
     let (quit, asked) = watch::channel(false);
-    r.desk = Desk::new();
+    r.desk = Desk::on(r.stage.shop.clone());
+    let left = r.session.leaves().go_on(&shared);
     r.session = Arc::new(Session::new(
         r.stage.clone(),
         shared,
         r.desk.clone(),
         out,
         asked,
+        left,
     ));
     r.session.up(1);
     r.worker = Some(tokio::spawn(r.session.clone().work(waiting)));
     (r.queue, r.answers, r.quit) = (queue, answers, quit);
+}
+
+/// What an app hears that goes on with a photo after remote control was turned off and on.
+async fn goes_on_with(r: &mut Rig, document: &str, shared: Shared) -> String {
+    on_again(r, shared);
     let a = r
         .ask(
             "export_photo",
@@ -585,7 +662,7 @@ async fn each_loss_is_put_on_the_list_and_a_kept_photo_after_it_too() {
         r.open("b.jpg").await;
         assert_eq!(r.lost().len(), n);
     }
-    let ids = r.session.photos.lock().unwrap().open.names();
+    let ids = r.session.photos.lock().unwrap().open.ids();
     r.edit(&format!("pc:{}", ids[0])).await;
     let said = r.finish(true).await.unwrap();
     assert!(said.contains("b (unfinished).psd"), "{said}");
@@ -1073,7 +1150,7 @@ async fn a_finished_photo_goes_back_where_it_came_from_and_no_other_does() {
     assert!(seen.1.get("send_to_account").is_none());
 
     r.open_from_phone().await;
-    let phone = format!("pc:{}", r.session.photos.lock().unwrap().open.names()[1]);
+    let phone = format!("pc:{}", r.session.photos.lock().unwrap().open.ids()[1]);
     let a = r
         .export("beach-edited.jpg", json!({ "document": phone }))
         .await;
@@ -1109,7 +1186,7 @@ async fn kept_work_on_a_photo_from_the_phone_still_knows_where_it_came_from() {
     let mut r = rig("phone-kept", BOTH_WAYS);
     r.on_the_phone();
     r.open_from_phone().await;
-    let id = format!("pc:{}", r.session.photos.lock().unwrap().open.names()[0]);
+    let id = format!("pc:{}", r.session.photos.lock().unwrap().open.ids()[0]);
     r.edit(&id).await;
     r.ask("close_photo", json!({ "document": id })).await;
     let kept = r.session.shared.output.join("beach (unfinished).psd");
@@ -1117,4 +1194,195 @@ async fn kept_work_on_a_photo_from_the_phone_still_knows_where_it_came_from() {
     r.ask("open_photo", json!({ "file_path": kept })).await;
     r.export("again.jpg", json!({})).await;
     assert_eq!(r.sent(), ["again.jpg"]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// In the Photoshop that the person has open
+// ---------------------------------------------------------------------------------------------
+
+fn in_photoshop(tag: &str, open_too: bool) -> (Rig, Arc<Shop>) {
+    let shop = Arc::new(Shop::default());
+    let r = rig_on(tag, BOTH_WAYS, Some(shop.clone()), open_too);
+    (r, shop)
+}
+
+impl Rig {
+    /// The number AI apps know a photo in Photoshop by, once a call has seen it.
+    async fn number(&mut self, document: &str) -> Option<String> {
+        self.ask("status", json!({})).await;
+        let names = self.session.photos.lock().unwrap().open.names();
+        let one = names.iter().find(|n| n.0 == document)?;
+        Some(format!("pc:{}", one.1))
+    }
+    /// What the engine was last asked, and about which photo.
+    fn last(&self) -> (String, Value) {
+        let seen = self.desk.seen.lock().unwrap().last().unwrap().clone();
+        (seen.0, seen.1["document"].clone())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn in_photoshop_an_edit_lands_on_its_photo_whatever_the_person_does() {
+    let (mut r, shop) = in_photoshop("ps-aim", true);
+    let theirs = shop.open("C:/x/tax.psd");
+    let a = r.open("a.jpg").await;
+    let b = r.open("b.jpg").await;
+    let answer = r.edit(&b).await;
+    assert_eq!(answer["result"]["structuredContent"]["document"], b);
+    assert_eq!(r.last().1, "ps:13");
+    // The person closes one: the numbers of the others stay.
+    shop.close(&theirs);
+    r.edit(&a).await;
+    assert_eq!(r.last().1, "ps:12");
+    // Photoshop was started again, and uses that id for another photo.
+    *shop.open.lock().unwrap() = vec![(12, "C:/x/other.jpg".into())];
+    let n = r.desk.verbs().len();
+    let answer = r.edit(&a).await;
+    assert_eq!(answer["result"]["isError"], true, "{answer}");
+    assert_eq!(r.desk.verbs().len(), n);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_persons_own_photo_gets_a_checkpoint_before_its_first_edit_and_is_never_closed() {
+    let (mut r, shop) = in_photoshop("ps-theirs", true);
+    let theirs = shop.open("C:/x/tax.psd");
+    let id = r.number(&theirs).await.unwrap();
+    r.ask("preview", json!({ "document": id })).await;
+    r.ask("layer_style", json!({ "document": id, "op": "list" }))
+        .await;
+    assert!(shop.marks.lock().unwrap().is_empty(), "looking needs none");
+    r.edit(&id).await;
+    r.edit(&id).await;
+    assert_eq!(*shop.marks.lock().unwrap(), std::slice::from_ref(&theirs));
+    let answer = r.ask("close_photo", json!({ "document": id })).await;
+    assert_eq!(answer["result"]["isError"], true);
+    assert!(!r.desk.verbs().contains(&"close_photo".to_string()));
+    assert!(r.desk.kept().is_empty());
+    // One that was opened here needs none, and can be closed.
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    r.ask("close_photo", json!({ "document": a })).await;
+    assert_eq!(shop.marks.lock().unwrap().len(), 1);
+    assert_eq!(r.desk.kept(), ["ps:12"], "its edits were in no file");
+    assert_eq!(shop.open.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_a_checkpoint_the_persons_own_photo_is_not_edited() {
+    let (mut r, shop) = in_photoshop("ps-nomark", true);
+    let theirs = shop.open("C:/x/tax.psd");
+    let id = r.number(&theirs).await.unwrap();
+    r.desk.unkeepable.lock().unwrap().push(theirs);
+    for _ in 0..2 {
+        let answer = r.edit(&id).await;
+        assert!(answer.to_string().contains("was not edited"), "{answer}");
+    }
+    assert!(!r.desk.verbs().contains(&"add_adjustment".to_string()));
+    assert_eq!(shop.marks.lock().unwrap().len(), 2);
+    assert_eq!(r.unsaved(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_photoshop_that_does_not_answer_gets_no_edit_and_loses_no_photo() {
+    let (mut r, shop) = in_photoshop("ps-busy", true);
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    let n = r.desk.verbs().len();
+    shop.busy(true);
+    for args in [
+        json!({ "document": a, "type": "invert" }),
+        json!({ "type": "invert" }),
+    ] {
+        let answer = r.ask("add_adjustment", args).await;
+        assert!(answer.to_string().contains("dialog open"), "{answer}");
+    }
+    assert_eq!(r.desk.verbs().len(), n);
+    // What only asks goes through, and says it itself.
+    assert_eq!(r.ask("status", json!({})).await["t"], "result");
+    shop.busy(false);
+    assert_ne!(r.edit(&a).await["result"]["isError"], true);
+    assert!(r.desk.alive() && r.told().is_empty() && r.lost().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_photos_in_photoshop_outlive_the_engine() {
+    let (mut r, shop) = in_photoshop("ps-engine", true);
+    shop.open("C:/x/tax.psd");
+    let a = r.open("a.jpg").await;
+    r.desk.next(Step::Never);
+    let answer = r.edit(&a).await;
+    let text = answer["message"].as_str().unwrap();
+    assert!(text.contains("may still finish"), "{text}");
+    assert!(!text.contains("closed") && !text.contains("gone"), "{text}");
+    assert!(!r.desk.alive());
+    // The next one is told which photos are ours, and goes on with the same number.
+    r.edit(&a).await;
+    assert_eq!(*r.stage.ours.lock().unwrap(), [["ps:12"]]);
+    let desk = r.stage.desks.lock().unwrap()[0].clone();
+    assert_eq!(desk.verbs(), ["add_adjustment"]);
+    assert!(r.told().is_empty() && r.lost().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn turning_it_off_leaves_photoshop_as_it_is() {
+    let (mut r, shop) = in_photoshop("ps-off", true);
+    let theirs = shop.open("C:/x/tax.psd");
+    r.on_the_phone();
+    r.open_from_phone().await;
+    let phone = r.number("ps:12").await.unwrap();
+    r.edit(&phone).await;
+    let said = r.finish(true).await.unwrap();
+    assert!(said.contains("still open in Photoshop"), "{said}");
+    assert!(r.desk.kept().is_empty() && r.lost().is_empty());
+    assert_eq!(shop.open.lock().unwrap().len(), 2);
+    // Turned on again, an app goes on with the same photo, which still knows where it came from.
+    let shared = r.session.shared.clone();
+    on_again(&mut r, shared.clone());
+    let a = r.export("done.jpg", json!({ "document": phone })).await;
+    assert_ne!(a["result"]["isError"], true, "{a}");
+    assert_eq!(r.sent(), ["done.jpg"]);
+    let other = r.number(&theirs).await.unwrap();
+    r.finish(true).await;
+    // Held to ours by then, the other one is gone for it.
+    let own = Shared {
+        open_too: false,
+        ..shared.clone()
+    };
+    shop.close(&theirs);
+    on_again(&mut r, own);
+    assert_eq!(r.session.photos.lock().unwrap().ours(), ["ps:12"]);
+    assert_eq!(r.edit(&other).await["result"]["isError"], true);
+    r.finish(true).await;
+    // With the other editor, none of it holds.
+    let craft = Shared {
+        editor: EditorApp::Photocraft,
+        ..shared
+    };
+    assert!(r.session.leaves().go_on(&craft).ours().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_photo_that_the_person_closes_in_photoshop_is_told_only_when_it_was_not_saved() {
+    let (mut r, shop) = in_photoshop("ps-closed", true);
+    let a = r.open("a.jpg").await;
+    let b = r.open("b.jpg").await;
+    r.edit(&a).await;
+    r.export("x.jpg", json!({ "document": a })).await;
+    shop.close("ps:11");
+    r.edit(&b).await;
+    assert_eq!(r.told(), "");
+    shop.close("ps:12");
+    assert!(r.number("ps:12").await.is_none());
+    assert!(r.told().contains("not open in Photoshop any more"));
+    assert_eq!(r.unsaved(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_photo_that_was_open_already_stays_the_persons() {
+    let (r, _) = in_photoshop("ps-already", true);
+    let said = |already: bool| json!({ "structuredContent": { "document": "ps:40", "already_open": already } });
+    r.session.settle_by_answer("open_photo", &said(true), None);
+    assert!(r.session.photos.lock().unwrap().ours().is_empty());
+    r.session.settle_by_answer("open_photo", &said(false), None);
+    assert_eq!(r.session.photos.lock().unwrap().ours(), ["ps:40"]);
 }

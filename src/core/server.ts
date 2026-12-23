@@ -18,6 +18,8 @@ import { groupOf, GROUPS, type ToolGroup } from './tool-groups.js';
 import { CAMERA_RAW_TOOL, RAW_DEVELOP_TOOL, VERB_SCRIPT_TOOL } from './tool-activity.js';
 import { hasImageContent, withholdImages } from './preview-privacy.js';
 import { remoteGuardFromEnv, remoteRefusal } from './remote-guard.js';
+import { photoshopId, remoteDocuments } from './remote-documents.js';
+import { steadily } from './steady-document.js';
 import { EDITION } from '../edition.js';
 import { VERSION } from '../version.js';
 import { Session } from './session.js';
@@ -423,7 +425,7 @@ export class EditmameiServer {
   private previewsAllowed: () => boolean = () =>
     (this.remoteGuard?.previews ?? true) && loadSettings().settings.privacy.send_previews_to_llm;
   /** Set in an engine that serves calls from another device: what those may never do is refused here. */
-  private readonly remoteGuard = remoteGuardFromEnv();
+  private readonly remoteGuard = remoteGuardFromEnv(process.env, remoteDocuments());
   // The host/community Go snippet core seam — the CE go-core binary, used by the
   // CE module's tools, by the Pro module's composite client as the fallback for
   // the community snippets its handlers build, and by the server's own pingState
@@ -740,6 +742,18 @@ export class EditmameiServer {
         if (process.env.VITEST !== undefined || process.env.NODE_ENV === 'test') return null;
         return licenseAdvisory(advisoryOpts);
       });
+
+    const ours = remoteDocuments();
+    if (ours) {
+      ours.photoshop = async () => {
+        const connection = this.session.getConnection();
+        if (!(await connection.ensureDetected().catch(() => null))) return 'absent';
+        // A busy computer can be too slow to say, which reads as "no". Taken for closed, every open photo would be
+        // forgotten, so it is asked again first.
+        for (let n = 0; n < 3; n++) if (await connection.isCurrentlyRunning()) return 'running';
+        return 'closed';
+      };
+    }
 
     this.registerTools();
   }
@@ -1364,7 +1378,14 @@ export class EditmameiServer {
       }
     }
     try {
-      const result = await this.kernel.callTool(name, args);
+      const run = () => this.kernel.callTool(name, args);
+      const ours = remoteDocuments();
+      const result = await (ours ? steadily(run) : run());
+      if (ours && !result.isError && (name === 'open_photo' || name === 'new_canvas')) {
+        const made = result.structuredContent as Record<string, unknown> | undefined;
+        const id = photoshopId(made?.document);
+        if (id !== undefined && made?.already_open !== true) ours.add(id);
+      }
       // Update session activity
       this.session.updateActivity();
       this.trackRawDevelopState(name, result);

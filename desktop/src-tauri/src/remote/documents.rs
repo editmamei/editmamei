@@ -1,12 +1,16 @@
-//! What AI apps call the open photos. The engine names one by its place in the list ("pc:0"), and the places move when a
-//! photo closes: with two apps at work, the next edit of one would land on the photo of the other. So each photo gets a
-//! number of its own here, never used again, and every id is changed on its way in and out.
+//! What AI apps call the open photos: "pc:" and a number of the app's own, never used again, whichever editor is at work.
+//! Every id is changed on its way in and out. PhotoCraft names a photo by its place in the list ("pc:0"), and the places
+//! move when a photo closes: with two apps at work, the next edit of one would land on the photo of the other. Photoshop
+//! has an id for each ("ps:12") that stays, but uses them again after a restart, so there a photo is known by its id and
+//! its name together.
 
 use serde_json::{Map, Value};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+
+use super::policy::EditorApp;
 
 const PREFIX: &str = "pc:";
 /// The first numbers are left out: they are places, and an id from before cannot be taken for one.
@@ -38,10 +42,26 @@ fn number(document: &str) -> Option<u32> {
     document.strip_prefix(PREFIX)?.parse().ok()
 }
 
-/// The numbers of the open photos, in the engine's order.
+#[derive(Clone, Debug)]
+pub struct Photo {
+    /// The number AI apps know it by.
+    pub id: u32,
+    /// The engine's name for it.
+    pub document: String,
+    /// Empty until the engine has listed it.
+    name: String,
+    /// It was opened, or made, through remote control. In Photoshop the others are the person's own.
+    pub ours: bool,
+    /// A checkpoint was set in it before the first edit.
+    pub marked: bool,
+}
+
+/// The open photos, in the engine's order.
 #[derive(Default)]
 pub struct Open {
-    ids: Vec<u32>,
+    photos: Vec<Photo>,
+    /// What Photoshop calls photos that took over the id of one of ours, where only ours may be reached.
+    aside: Vec<String>,
 }
 
 /// Goes up for as long as the app runs, from somewhere new each time: an id an AI app still has from an earlier day
@@ -57,10 +77,20 @@ fn next() -> u32 {
     NEXT.fetch_add(1, Ordering::SeqCst)
 }
 
+fn photo(document: String, name: &str, ours: bool) -> Photo {
+    Photo {
+        id: next(),
+        document,
+        name: name.into(),
+        ours,
+        marked: false,
+    }
+}
+
 impl Open {
     /// Nothing is open: the engine is a new one.
     pub fn clear(&mut self) {
-        self.ids.clear();
+        self.photos.clear();
     }
 
     /// Puts the engine's name for the photo in a call's `document`, and says which place it is. With none given, the
@@ -69,57 +99,131 @@ impl Open {
         let place = match args.get("document").and_then(Value::as_str) {
             Some(d) => {
                 let n = number(d);
-                self.ids.iter().position(|id| Some(*id) == n).ok_or(
+                self.photos.iter().position(|p| Some(p.id) == n).ok_or(
                     "That photo is not open here any more. status lists what is; open_photo opens it again.",
                 )?
             }
-            None if self.ids.len() > 1 => {
+            None if self.photos.len() > 1 => {
                 return Err(
                     "More than one photo is open here. Say which one with document; status lists them.".into(),
                 );
             }
-            None if self.ids.is_empty() => return Ok(None),
+            None if self.photos.is_empty() => return Ok(None),
             None => 0,
         };
-        args.insert("document".into(), format!("{PREFIX}{place}").into());
+        args.insert(
+            "document".into(),
+            self.photos[place].document.clone().into(),
+        );
         Ok(Some(place))
     }
 
-    /// After a call: `count` photos are open now, and `closed` is the place of the one it closed. When that does not add
-    /// up, every photo gets a new number, so an old id names nothing rather than the wrong photo.
+    pub fn get(&self, place: usize) -> Option<&Photo> {
+        self.photos.get(place)
+    }
+
+    /// PhotoCraft, after a call: `count` photos are open now, and `closed` is the place of the one it closed. When that
+    /// does not add up, every photo gets a new number, so an old id names nothing rather than the wrong photo.
     pub fn settle(&mut self, count: usize, closed: Option<usize>) {
-        if let Some(i) = closed.filter(|i| *i < self.ids.len()) {
-            self.ids.remove(i);
+        if let Some(i) = closed.filter(|i| *i < self.photos.len()) {
+            self.photos.remove(i);
         }
-        if count < self.ids.len() {
-            self.ids.clear();
+        if count < self.photos.len() {
+            self.photos.clear();
         }
         // New ones go at the end of the engine's list.
-        while self.ids.len() < count {
-            self.ids.push(next());
+        while self.photos.len() < count {
+            self.photos.push(photo(String::new(), "", true));
+        }
+        for (place, p) in self.photos.iter_mut().enumerate() {
+            p.document = format!("{PREFIX}{place}");
         }
     }
 
-    /// The numbers as they are now, to read a result with.
-    pub fn names(&self) -> Vec<u32> {
-        self.ids.clone()
+    /// Photoshop: `open` is what it has open, each with its id and name. `all`: photos that the person opened are in it.
+    /// The numbers that name nothing now, and whether that photo is closed: another name with the same id may be the
+    /// same photo saved under it, or another one after Photoshop started again. It gets a new number either way.
+    pub fn is_now(&mut self, open: &[(String, String)], all: bool) -> Vec<(u32, bool)> {
+        let before = std::mem::take(&mut self.photos);
+        self.aside.retain(|d| open.iter().any(|o| o.0 == *d));
+        for (document, name) in open {
+            match before.iter().find(|p| p.document == *document) {
+                Some(p) if p.name == *name || p.name.is_empty() => self.photos.push(Photo {
+                    name: name.clone(),
+                    ..p.clone()
+                }),
+                Some(_) if !all => self.aside.push(document.clone()),
+                _ if self.aside.contains(document) => {}
+                _ => self.photos.push(photo(document.clone(), name, !all)),
+            }
+        }
+        let gone = |p: &Photo| {
+            let here = self.photos.iter().any(|n| n.id == p.id);
+            (!here).then(|| (p.id, !open.iter().any(|o| o.0 == p.document)))
+        };
+        before.iter().filter_map(gone).collect()
+    }
+
+    /// Photoshop: a call opened or made this photo, or, with `ours` false, found it open. Its number.
+    pub fn opened(&mut self, document: &str, ours: bool) -> u32 {
+        if let Some(p) = self.photos.iter_mut().find(|p| p.document == document) {
+            p.ours |= ours;
+            return p.id;
+        }
+        self.photos.push(photo(document.into(), "", ours));
+        self.photos[self.photos.len() - 1].id
+    }
+
+    pub fn closed(&mut self, id: u32) {
+        self.photos.retain(|p| p.id != id);
+    }
+
+    pub fn mark(&mut self, id: u32) {
+        if let Some(p) = self.photos.iter_mut().find(|p| p.id == id) {
+            p.marked = true;
+        }
+    }
+
+    /// Only the photos that were opened through remote control are to be reached from now on.
+    pub fn only_ours(&mut self) {
+        self.photos.retain(|p| p.ours);
+    }
+
+    /// The engine's names for the photos that were opened through remote control.
+    pub fn ours(&self) -> Vec<String> {
+        let ours = self.photos.iter().filter(|p| p.ours);
+        ours.map(|p| p.document.clone()).collect()
+    }
+
+    /// The numbers as they are now.
+    pub fn ids(&self) -> Vec<u32> {
+        self.photos.iter().map(|p| p.id).collect()
+    }
+
+    /// The engine's names and the numbers as they are now, to read a result with.
+    pub fn names(&self) -> Names {
+        let name = |p: &Photo| (p.document.clone(), p.id);
+        self.photos.iter().map(name).collect()
     }
 }
 
+/// The engine's name for each open photo, and its number.
+pub type Names = Vec<(String, u32)>;
+
 /// Changes the engine's names for photos in a result to the numbers AI apps know.
-pub fn rename(v: &mut Value, names: &[u32]) {
+pub fn rename(v: &mut Value, names: &Names, editor: EditorApp) {
     match v {
         Value::String(s) => {
-            if let Some(new) = renamed(s, names) {
+            if let Some(new) = renamed(s, names, editor) {
                 *s = new;
             }
         }
-        Value::Array(a) => a.iter_mut().for_each(|x| rename(x, names)),
+        Value::Array(a) => a.iter_mut().for_each(|x| rename(x, names, editor)),
         Value::Object(o) => {
             for (k, x) in o.iter_mut() {
                 // A picture's bytes hold no names, and are long.
                 if k != "data" && k != "blob" {
-                    rename(x, names);
+                    rename(x, names, editor);
                 }
             }
         }
@@ -127,26 +231,27 @@ pub fn rename(v: &mut Value, names: &[u32]) {
     }
 }
 
-fn renamed(s: &str, names: &[u32]) -> Option<String> {
+fn renamed(s: &str, names: &Names, editor: EditorApp) -> Option<String> {
+    let prefix = editor.prefix();
     let mut out = String::new();
     let mut rest = s;
     let mut changed = false;
-    while let Some(at) = rest.find(PREFIX) {
-        let after = &rest[at + PREFIX.len()..];
+    while let Some(at) = rest.find(prefix) {
+        let after = &rest[at + prefix.len()..];
         let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        let name = &rest[at..at + prefix.len() + digits];
         // Only as a word of its own.
-        let apart = !rest[..at].ends_with(|c: char| c.is_alphanumeric());
-        out.push_str(&rest[..at + PREFIX.len()]);
-        match after[..digits]
-            .parse::<usize>()
-            .ok()
-            .and_then(|i| names.get(i))
-        {
+        let apart = digits > 0 && !rest[..at].ends_with(|c: char| c.is_alphanumeric());
+        let known = names.iter().find(|n| n.0 == name).map(|n| n.1);
+        // An id of Photoshop's own is of no use to an AI app: one that has no number becomes one that names nothing.
+        let new = known.or((editor == EditorApp::Photoshop).then_some(0));
+        out.push_str(&rest[..at]);
+        match new {
             Some(n) if apart => {
-                out.push_str(&n.to_string());
+                out.push_str(&format!("{PREFIX}{n}"));
                 changed = true;
             }
-            _ => out.push_str(&after[..digits]),
+            _ => out.push_str(name),
         }
         rest = &after[digits..];
     }
@@ -169,7 +274,7 @@ mod tests {
         let mut o = Open::default();
         o.settle(1, None);
         o.settle(2, None);
-        let ids = o.names();
+        let ids = o.ids();
         let second = json!({ "document": format!("pc:{}", ids[1]) });
         assert_eq!(aimed(&o, second.clone()).unwrap(), "pc:1");
         o.settle(1, Some(0));
@@ -194,12 +299,12 @@ mod tests {
     fn when_the_count_does_not_add_up_no_old_id_is_good() {
         let mut o = Open::default();
         o.settle(3, None);
-        let old = o.names();
+        let old = o.ids();
         o.settle(2, None);
-        assert!(o.names().iter().all(|n| !old.contains(n)));
+        assert!(o.ids().iter().all(|n| !old.contains(n)));
         o.clear();
         o.settle(1, None);
-        assert!(!old.contains(&o.names()[0]));
+        assert!(!old.contains(&o.ids()[0]));
     }
 
     #[test]
@@ -208,7 +313,8 @@ mod tests {
             "content": [{ "type": "text", "text": "Opened pc:1, xpc:0, pc:7 and {\"document\":\"pc:0\"}" }, { "type": "image", "data": "pc:0" }],
             "structuredContent": { "documents": [{ "document": "pc:0" }], "n": 1 },
         });
-        rename(&mut r, &[1500, 1501]);
+        let names = vec![("pc:0".to_string(), 1500), ("pc:1".to_string(), 1501)];
+        rename(&mut r, &names, EditorApp::Photocraft);
         assert_eq!(
             r["content"][0]["text"],
             "Opened pc:1501, xpc:0, pc:7 and {\"document\":\"pc:1500\"}"
@@ -218,5 +324,71 @@ mod tests {
             r["structuredContent"]["documents"][0]["document"],
             "pc:1500"
         );
+    }
+
+    fn list(open: &[(u32, &str)]) -> Vec<(String, String)> {
+        let one = |(id, name): &(u32, &str)| (format!("ps:{id}"), name.to_string());
+        open.iter().map(one).collect()
+    }
+
+    #[test]
+    fn a_photo_in_photoshop_keeps_its_number_wherever_it_stands() {
+        let mut o = Open::default();
+        let a = o.opened("ps:12", true);
+        assert_eq!(o.opened("ps:12", false), a);
+        assert!(
+            o.is_now(&list(&[(12, "a.jpg"), (15, "b.jpg")]), true)
+                .is_empty()
+        );
+        let b = o.ids()[1];
+        assert!(
+            o.is_now(&list(&[(15, "b.jpg"), (12, "a.jpg")]), true)
+                .is_empty()
+        );
+        assert_eq!(o.ids(), [b, a]);
+        assert_eq!(
+            aimed(&o, json!({ "document": format!("pc:{a}") })).unwrap(),
+            "ps:12"
+        );
+        // The one the person opened is not ours, and never becomes it by being listed.
+        assert_eq!(o.ours(), ["ps:12"]);
+        assert_eq!(o.is_now(&list(&[(15, "b.jpg")]), true), [(a, true)]);
+    }
+
+    #[test]
+    fn an_id_that_photoshop_uses_again_is_another_photo() {
+        let mut o = Open::default();
+        let a = o.opened("ps:12", true);
+        o.is_now(&list(&[(12, "a.jpg")]), true);
+        assert_eq!(o.is_now(&list(&[(12, "tax.psd")]), true), [(a, false)]);
+        assert_ne!(o.ids(), [a]);
+        assert!(o.ours().is_empty());
+        // Where only ours may be reached, it is not reached, however often it is listed.
+        let mut o = Open::default();
+        o.opened("ps:12", true);
+        o.is_now(&list(&[(12, "a.jpg")]), false);
+        for _ in 0..3 {
+            o.is_now(&list(&[(12, "tax.psd")]), false);
+            assert!(o.ids().is_empty() && o.ours().is_empty());
+        }
+        // Closed, the id is free for one of ours.
+        o.is_now(&[], false);
+        o.is_now(&list(&[(12, "c.jpg")]), false);
+        assert_eq!(o.ours(), ["ps:12"]);
+    }
+
+    #[test]
+    fn no_id_of_photoshops_own_reaches_an_app() {
+        let names = vec![("ps:1".to_string(), 1500), ("ps:12".to_string(), 1501)];
+        let mut r = json!([
+            "[Photoshop ps:12] steps:3 https://x ps:1, ps:123 \"ps:<id>\"",
+            { "document": "ps:1", "other": "pc:0" }
+        ]);
+        rename(&mut r, &names, EditorApp::Photoshop);
+        assert_eq!(
+            r[0],
+            "[Photoshop pc:1501] steps:3 https://x pc:1500, pc:0 \"ps:<id>\""
+        );
+        assert_eq!(r[1], json!({ "document": "pc:1500", "other": "pc:0" }));
     }
 }

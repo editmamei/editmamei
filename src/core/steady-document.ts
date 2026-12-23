@@ -1,0 +1,46 @@
+/**
+ * Keeps the scripts of one call on one Photoshop document. A verb is often several scripts, and each acts on whatever
+ * document is active when it runs: when someone, or another program, makes another document active in between, the rest
+ * of the edit lands on that one and still reports success for the first.
+ *
+ * Inside `steadily`, each script reports which document it left active, and the next one makes that one active again
+ * before it does anything. Photoshop runs a script to its end before it takes anything else, so nothing gets in between
+ * the check and the work.
+ */
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+interface Steady {
+  /** The document the last script left active. Undefined until one has said. */
+  active?: number;
+}
+
+const calls = new AsyncLocalStorage<Steady>();
+
+export function steadily<T>(run: () => Promise<T>): Promise<T> {
+  return calls.run({}, run);
+}
+
+/** Said when the document is gone. The script that found out has done nothing. */
+export const DOCUMENT_GONE =
+  'The photo this step was working on was closed in Photoshop. What was left of the step was not done.';
+
+/** What the next script of this call runs first, or nothing outside `steadily`. */
+export function holdDocument(): string {
+  const id = calls.getStore()?.active;
+  if (id === undefined) return '';
+  return `(function(){
+      var at = null;
+      try { if (app.documents.length) at = app.activeDocument.id; } catch (e) {}
+      if (at === ${id}) return;
+      for (var i = 0; i < app.documents.length; i++) {
+        if (app.documents[i].id === ${id}) { app.activeDocument = app.documents[i]; return; }
+      }
+      throw new Error(${JSON.stringify(DOCUMENT_GONE)});
+    })();`;
+}
+
+/** A script of this call has ended with this document active. Null or nothing: none is open. */
+export function leftActive(id: unknown): void {
+  const call = calls.getStore();
+  if (call) call.active = typeof id === 'number' && Number.isInteger(id) ? id : undefined;
+}

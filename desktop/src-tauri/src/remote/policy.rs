@@ -122,12 +122,47 @@ const MAX_ARGS: usize = 200 * 1024;
 /// The field that asks for a finished photo to go to the person's account too. The app's own: the engine never sees it.
 pub const SEND: &str = "send_to_account";
 
-/// Where an AI app may read and write. All of them real paths (`files::local_path`).
+/// What does the edits: PhotoCraft, one of its own and out of sight, or the Photoshop that the person has open.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum EditorApp {
+    #[default]
+    Photocraft,
+    Photoshop,
+}
+
+impl EditorApp {
+    /// As the engine and the relay know it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Photocraft => "photocraft",
+            Self::Photoshop => "photoshop",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Photocraft => "PhotoCraft",
+            Self::Photoshop => "Photoshop",
+        }
+    }
+    /// What the engine puts before its id of a photo.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::Photocraft => "pc:",
+            Self::Photoshop => "ps:",
+        }
+    }
+}
+
+/// Where an AI app may read and write, and what does the edits. All of them real paths (`files::local_path`).
 #[derive(Clone, Default, Debug)]
 pub struct Shared {
     pub folders: Vec<PathBuf>,
     pub output: PathBuf,
     pub allow: Allow,
+    pub editor: EditorApp,
+    /// Photoshop: AI apps see and edit the photos that the person has open there too.
+    pub open_too: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -305,6 +340,13 @@ pub fn edits(verb: &str) -> bool {
         .verbs
         .get(verb)
         .is_some_and(|r| r.needs == Some(Need::Edit))
+}
+
+/// Whether this call may change an open photo: one that only lists does not.
+pub fn changes(verb: &str, args: &Map<String, Value>) -> bool {
+    let op = args.get("op").and_then(Value::as_str);
+    let looks = |r: &Rule| op.is_some_and(|o| r.look_ops.iter().any(|l| l == o));
+    edits(verb) && !policy().verbs.get(verb).is_some_and(looks)
 }
 
 /// Whether a call of this verb is about one open photo.
@@ -535,6 +577,7 @@ mod tests {
             folders: vec![real("Photos")],
             output: real("Out"),
             allow: Allow::default(),
+            ..Shared::default()
         };
         Place {
             root: local_path(&root.to_string_lossy()).unwrap(),

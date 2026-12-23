@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { remote } from '../lib/remote-state.svelte';
-  import { entryText, homeText, missing, OUTCOMES, phaseText, sleepText, staysText, SWITCHES, when } from '../lib/remote';
+  import { EDITORS, entryText, homeText, missing, OPEN_TOO, OUTCOMES, phaseText, sleepText, staysText, SWITCHES, when } from '../lib/remote';
 
   const s = $derived(remote.status);
   const off = $derived(s?.phase === 'off');
@@ -22,7 +22,7 @@
 
 <h1 class="text-2xl font-bold tracking-tight">Remote control</h1>
 <p class="mt-2 max-w-2xl text-sm text-brand-light">
-  Edit the photos on this computer from Editmamei Chat, or another AI app on any device. PhotoCraft does the work here. The AI
+  Edit the photos on this computer from Editmamei Chat, or another AI app on any device. {s?.editor === 'photoshop' ? 'Photoshop' : 'PhotoCraft'} does the work here. The AI
   app sees the names of the files in the folders you share, and previews of the photos it opens unless you switch that off. The
   photo files stay on this computer unless you switch on sending them.
 </p>
@@ -66,7 +66,7 @@
       {:else if s.phase === 'on'}
         Your AI apps can edit photos here now, also while this window is closed. {sleepText()}
       {:else if s.phase === 'stopping'}
-        Nothing more can come in. Photos that are still open are being kept with their layers.
+        Nothing more can come in. {s.editor === 'photoshop' ? 'Your photos stay open in Photoshop.' : 'Photos that are still open are being kept with their layers.'}
       {/if}
     </p>
     {#if s.message}<p class="mt-2 text-sm text-terracotta-ink" data-testid="remote-message">{s.message}</p>{/if}
@@ -79,6 +79,43 @@
       </div>
     {/if}
   </section>
+
+  {#if s.has_photoshop}
+    <section class={card} data-testid="remote-editor">
+      <div class={head}>What does the edits</div>
+      <div class="mt-3 space-y-3" role="radiogroup" aria-label="What does the edits">
+        {#each EDITORS as e (e.key)}
+          <label class="flex items-start gap-3 text-sm">
+            <input
+              type="radio"
+              name="remote-editor"
+              class="mt-1"
+              data-testid="remote-editor-{e.key}"
+              value={e.key}
+              checked={s.editor === e.key}
+              disabled={!off || !!remote.busy}
+              onchange={() => void remote.setEditor(e.key, s.open_too)}
+            />
+            <span>{e.label}<span class="block text-xs text-brand-light">{e.hint}</span></span>
+          </label>
+        {/each}
+      </div>
+      {#if s.editor === 'photoshop'}
+        <label class="mt-4 flex items-start gap-3 border-t border-prompt-border pt-4 text-sm">
+          <input
+            type="checkbox"
+            class="mt-1"
+            data-testid="remote-open-too"
+            checked={s.open_too}
+            disabled={!off || !!remote.busy}
+            onchange={(e) => void remote.setEditor(s.editor, e.currentTarget.checked)}
+          />
+          <span>{OPEN_TOO.label}<span class="block text-xs text-brand-light">{OPEN_TOO.hint}</span></span>
+        </label>
+      {/if}
+      {#if !off}<p class="mt-3 text-xs text-brand-light">Turn off Remote control to change these.</p>{/if}
+    </section>
+  {/if}
 
   <section class={card} data-testid="remote-allow">
     <div class={head}>What AI apps may do here</div>
