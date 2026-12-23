@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
 
 const invoke = vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => null);
-vi.mock('@tauri-apps/api/core', () => ({ invoke: (cmd: string, args?: unknown) => invoke(cmd, args) }));
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (cmd: string, args?: unknown) => invoke(cmd, args),
+}));
 
 import Account from '../src/screens/Account.svelte';
 import Sidebar from '../src/lib/Sidebar.svelte';
@@ -16,13 +18,20 @@ import { engine } from '../src/lib/engine.svelte';
 import { signIn, signOut } from '../src/lib/sign-in';
 
 const status = (linked: boolean, message: string | null = null) => ({ linked, message }) as never;
-const page = (c: typeof Account | typeof SignIn) => render(c as typeof Account).body.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ');
+/** The page's HTML without the comments Svelte leaves between its parts. */
+const bare = (html: string): string =>
+  html
+    .split('<!--')
+    .map((part, i) => (i === 0 ? part : part.slice(part.indexOf('-->') + 3)))
+    .join('')
+    .replace(/\s+/g, ' ');
+const page = (c: typeof Account | typeof SignIn) => bare(render(c as typeof Account).body);
 const sidebar = () =>
-  render(Sidebar, { props: { current: 'health', onselect: () => {} } as never }).body.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ');
+  bare(render(Sidebar, { props: { current: 'health', onselect: () => {} } as never }).body);
 const credits = {
   of: 250,
   topUp: { to: 100, at: Date.UTC(2030, 1, 5) },
-  used: { since: Date.UTC(2030, 0, 5), edits: 12.2, ai: 30.3 }
+  used: { since: Date.UTC(2030, 0, 5), edits: 12.2, ai: 30.3 },
 };
 
 beforeEach(() => {
@@ -110,7 +119,7 @@ describe('signing in', () => {
         providers_list: [],
         ollama_list: [],
         anthropic_key_is_set: false,
-        ...more
+        ...more,
       };
       if (all[cmd] instanceof Error) throw { code: 'failed', message: (all[cmd] as Error).message };
       return all[cmd] ?? null;
@@ -136,7 +145,10 @@ describe('signing in', () => {
   });
 
   it('changes nothing when the sign-in did not finish', async () => {
-    answers({ connect_link: new Error('The sign-in was not finished.'), connect_status: status(false) });
+    answers({
+      connect_link: new Error('The sign-in was not finished.'),
+      connect_status: status(false),
+    });
     await signIn();
     expect(aiSettings.provider).toBe('ollama');
     expect(link.error).toBe('The sign-in was not finished.');
@@ -186,7 +198,11 @@ describe('signing in', () => {
     const late: ((v: unknown) => void)[] = [];
     invoke.mockImplementation(() => new Promise((r) => late.push(r)));
     const both = [account.refresh(), account.refresh()];
-    const says = (n: number) => ({ status: 200, body: { credits_left: n, credits }, credits_left: null });
+    const says = (n: number) => ({
+      status: 200,
+      body: { credits_left: n, credits },
+      credits_left: null,
+    });
     late[1](says(20));
     late[0](says(50));
     await Promise.all(both);
