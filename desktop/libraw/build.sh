@@ -37,4 +37,6 @@ for prog in dcraw_emu raw-identify; do
     -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=5MB -sFORCE_FILESYSTEM \
     -sEXPORTED_RUNTIME_METHODS=FS,callMain
 done
+# The same bytes whichever system it was built on, as git keeps them.
+sed -i 's/\r$//' "$HERE"/dcraw_emu.mjs "$HERE"/raw-identify.mjs
 sha256sum "$HERE"/*.wasm "$HERE"/dcraw_emu.mjs "$HERE"/raw-identify.mjs

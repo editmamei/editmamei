@@ -13,8 +13,8 @@ runs one of them in a worker thread, with one file in and one file out.
 - To rebuild: run `build.sh`, then put the new sums here. `tests/raw/sandbox.test.ts` compares them.
 
 ```
-a747f6fc480f5194a35194b841e377ca788726def50fd02871177c4b990c7d59  dcraw_emu.mjs
+fa8a562e43d93adcf1263101f855d17441baeef9863297f426971f070c299bbe  dcraw_emu.mjs
 8f7ed83a8244d9ce9738068afad66d14c4de4fe494db8f41d63d6e1b6f8900cc  dcraw_emu.wasm
-781db0e42beecc4ad32187e961ed54822c287047ec8ed16f1a5d0def90767630  raw-identify.mjs
+fb31c3c4a4aaf09a9dced535bc7ca581043c07dad5f726c0188da60e0807a074  raw-identify.mjs
 9809702d77791d340c7d25c79c9af1db401ade3ba6ab7c45ff69369f8806468d  raw-identify.wasm
 ```
