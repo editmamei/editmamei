@@ -270,7 +270,7 @@ export interface OutboxRead {
   events: TelemetryEvent[];
   /**
    * Events this read discarded and did NOT return: the MAX_OUTBOX_EVENTS bound dropping
-   * oldest, plus corrupt lines that failed to parse. The caller deletes the file once the
+   * oldest, plus corrupt lines that are not an event. The caller deletes the file once the
    * returned events are delivered, so anything counted here is gone for good — which is
    * exactly why it has to be reported rather than silently swallowed.
    */
@@ -300,7 +300,10 @@ function parseOutbox(raw: string): OutboxRead {
     const trimmed = line.trim();
     if (trimmed.length === 0) continue;
     try {
-      events.push(JSON.parse(trimmed) as TelemetryEvent);
+      const event = JSON.parse(trimmed) as TelemetryEvent | null;
+      // A line that parses to something other than an event is as corrupt as one that doesn't.
+      if (event !== null && typeof event.type === 'string') events.push(event);
+      else discarded += 1;
     } catch {
       discarded += 1;
     }
