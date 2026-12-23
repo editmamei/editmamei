@@ -46,6 +46,11 @@
       <li>The photos you edited in the cloud, ready to open here.</li>
     </ul>
     <SignIn />
+    {#if link.status?.old}
+      <button type="button" onclick={() => void signOut()} disabled={link.unlinking || link.linking} data-testid="account-remove-old" class="mt-3 {button}"
+        >{link.unlinking ? 'Removing...' : 'Remove the old sign-in'}</button
+      >
+    {/if}
   </section>
   <p class="mt-3 max-w-xl text-xs text-brand-light">
     You don't need an account to edit on this computer, or to use the chat with your own key or Ollama.

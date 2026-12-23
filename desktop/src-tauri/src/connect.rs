@@ -647,6 +647,8 @@ pub struct Status {
     pub linked: bool,
     /// Why the link is not there when it ended on its own (never a secret).
     pub message: Option<String>,
+    /// A sign-in from before the app had its own is stored: it can only be replaced or removed.
+    pub old: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -708,18 +710,22 @@ fn status_of(store: &dyn Store, notice: Option<String>) -> Status {
         Ok(Some(s)) if s.has_tokens() && s.is_ours() => Status {
             linked: true,
             message: None,
+            old: false,
         },
         Ok(Some(s)) if s.has_tokens() => Status {
             linked: false,
             message: Some(SIGN_IN_ONCE_MORE.to_string()),
+            old: true,
         },
         Ok(_) => Status {
             linked: false,
             message: notice,
+            old: false,
         },
         Err(e) => Status {
             linked: false,
             message: Some(e),
+            old: false,
         },
     }
 }

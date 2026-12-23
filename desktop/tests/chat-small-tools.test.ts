@@ -95,6 +95,8 @@ const CASES: Record<string, [Record<string, unknown>, string, Record<string, unk
     { aspect: '16:9', keep: [{ x: 5, y: 6, width: 70, height: 80 }] }
   ],
   straighten: [{ angle_degrees: -1.5 }, 'transform_image', { op: 'rotate', angle_degrees: -1.5 }],
+  turn_photo: [{ turn: 'left' }, 'transform_image', { op: 'rotate', angle_degrees: -90 }],
+  mirror_photo: [{ direction: 'horizontal' }, 'transform_image', { op: 'flip', direction: 'horizontal' }],
   sharpen: [{ amount: 400, radius_px: 0.2 }, 'develop', { op: 'adjust_layer', sharpening: { amount: 150, radius_px: 0.5 } }],
   change_layer: [
     { layer: 'Warm', opacity: 60, blend_mode: 'soft_light' },
@@ -113,6 +115,12 @@ describe('small tools', () => {
     for (const [name, [args, verb, verbArgs]] of Object.entries(CASES)) {
       expect(toVerbCall({ id: `id-${name}`, name, args }), name).toEqual({ id: `id-${name}`, name: verb, args: verbArgs });
     }
+  });
+
+  it('turn a photo the way they say', () => {
+    const angle = (turn: string) => toVerbCall({ id: 'c', name: 'turn_photo', args: { turn } }).args;
+    expect(angle('right')).toEqual({ op: 'rotate', angle_degrees: 90 });
+    expect(angle('upside_down')).toEqual({ op: 'rotate', angle_degrees: 180 });
   });
 
   it('refuse a call missing a setting, naming every one it needs, and change nothing', () => {

@@ -13,6 +13,8 @@ export interface ConnectStatus {
   linked: boolean;
   /** Why the link ended on its own (a sentence), when it did. */
   message: string | null;
+  /** A sign-in from before the app had its own is stored: it can only be replaced or removed. */
+  old?: boolean;
 }
 
 interface HttpOut {

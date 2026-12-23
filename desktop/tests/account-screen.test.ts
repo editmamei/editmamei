@@ -52,6 +52,13 @@ describe('the Account page', () => {
     expect(html).not.toContain('data-testid="account-credits"');
   });
 
+  it('can remove a sign-in from an earlier version without signing in again', () => {
+    link.status = status(false, 'Sign in once more.');
+    expect(page(Account)).not.toContain('data-testid="account-remove-old"');
+    link.status = { linked: false, message: 'Sign in once more.', old: true };
+    expect(page(Account)).toContain('Remove the old sign-in');
+  });
+
   it('shows the credits left, and use that adds up', () => {
     link.status = status(true);
     account.left = 199.9;
@@ -105,6 +112,70 @@ describe('the sign-in card', () => {
     expect(page(SignIn)).toContain('Sign in once more.');
     link.linking = true;
     expect(page(SignIn)).toContain('data-testid="account-cancel"');
+  });
+});
+
+describe('opening the app', () => {
+  it('has a person\u2019s own key ready while the keychain still asks about the sign-in and Ollama does not answer', async () => {
+    let answer: (v: unknown) => void = () => {};
+    let ollama: (v: unknown) => void = () => {};
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'connect_status') return new Promise((r) => (answer = r));
+      if (cmd === 'ollama_list') return new Promise((r) => (ollama = r));
+      if (cmd === 'providers_list') return [];
+      return cmd === 'anthropic_key_is_set' ? true : null;
+    });
+    chat.keySet = false;
+    aiSettings.provider = 'anthropic';
+    const opening = chat.refresh();
+    await vi.waitFor(() => expect(chat.keySet).toBe(true));
+    expect(chat.blocker).toBe('');
+    expect(chat.needsSignIn).toBe(false);
+    await vi.waitFor(() => expect(invoke.mock.calls.map((c) => c[0])).toContain('ollama_list'));
+    ollama([]);
+    answer(status(false));
+    await opening;
+    expect(chat.needsSignIn).toBe(false);
+  });
+
+  it.each(['anthropic', 'ollama'] as const)('says nothing about signing in until the sign-in has been read (%s)', async (provider) => {
+    let answer: (v: unknown) => void = () => {};
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'connect_status') return new Promise((r) => (answer = r));
+      if (cmd === 'providers_list' || cmd === 'ollama_list') return [];
+      return cmd === 'anthropic_key_is_set' ? false : null;
+    });
+    chat.keySet = true;
+    chat.ollamaLoaded = false;
+    aiSettings.provider = provider;
+    const opening = chat.refresh();
+    await vi.waitFor(() => expect(chat.ollamaLoaded).toBe(true));
+    expect(chat.keySet).toBe(false);
+    expect(chat.checking).toBe(true);
+    expect(chat.blocker).not.toContain('Sign in');
+    expect(chat.needsSignIn).toBe(false);
+    answer(status(false));
+    await opening;
+    expect(chat.checking).toBe(false);
+    expect(chat.blocker).toContain('Sign in');
+    expect(chat.needsSignIn).toBe(true);
+  });
+
+  it('reads the saved keys before the sign-in, whose keychain question holds up every other key', async () => {
+    invoke.mockClear();
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'connect_status') return status(false);
+      if (cmd === 'providers_list') return [{ id: 'p1', name: 'P', kind: 'custom', base_url: 'https://ai.example', models: [] }];
+      return cmd === 'ollama_list' ? [] : false;
+    });
+    await chat.refresh();
+    const calls = invoke.mock.calls.map((c) => c[0]);
+    const signIn = calls.indexOf('connect_status');
+    expect(calls).toContain('provider_key_is_set');
+    expect(signIn).toBeGreaterThan(calls.indexOf('anthropic_key_is_set'));
+    expect(signIn).toBeGreaterThan(calls.lastIndexOf('provider_key_is_set'));
+    chat.providers = [];
+    chat.providerKeys = {};
   });
 });
 
