@@ -10,6 +10,7 @@ import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { basename, delimiter, dirname, extname, isAbsolute, relative, sep } from 'node:path';
 import type { ToolResult } from './tool-registry.js';
 import { localPathProblem } from '../utils/local-path.js';
+import { rawExtension } from '../raw/libraw.js';
 
 export type RemoteNeed = 'look' | 'preview' | 'edit' | 'save';
 
@@ -21,6 +22,8 @@ interface RemoteRule {
   never?: readonly string[];
   /** What its `file_path` or `path` names. A verb without one takes neither field. */
   path?: 'read' | 'folder' | 'write';
+  /** It takes a raw camera file too. */
+  raw?: true;
 }
 
 /** Every verb a remote call may use. One that is not here is refused, a new one too until someone adds it. */
@@ -28,7 +31,7 @@ export const REMOTE_VERBS: Readonly<Record<string, RemoteRule>> = {
   status: { need: 'look' },
   tool_guide: { need: 'look' },
   list_folder: { need: 'look', path: 'folder' },
-  open_photo: { need: 'look', path: 'read' },
+  open_photo: { need: 'look', path: 'read', raw: true },
   close_photo: { need: 'look' },
   inspect: { need: 'look' },
   get_histogram: { need: 'look' },
@@ -77,7 +80,8 @@ export const REMOTE_NEVER_FIELDS: readonly string[] = [
   'suppress_dialogs',
 ];
 
-const PHOTO = new Set(['.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.psd']);
+const SAVED = new Set(['.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.psd']);
+const OPENED = new Set([...SAVED, '.heic', '.heif', '.hif']);
 
 const SWITCHED_OFF: Record<Exclude<RemoteNeed, 'look'>, string> = {
   preview: 'Previews are switched off for Remote control on this computer.',
@@ -156,7 +160,13 @@ export class RemoteGuard {
       })
     )
       return 'That is not in a folder shared for Remote control.';
-    if (rule.path === 'read' && !(statSync(at).isFile() && PHOTO.has(extname(at).toLowerCase())))
+    if (
+      rule.path === 'read' &&
+      !(
+        statSync(at).isFile() &&
+        (OPENED.has(extname(at).toLowerCase()) || (rule.raw && rawExtension(at) !== undefined))
+      )
+    )
       return 'Only photos can be opened through Remote control.';
     return undefined;
   }
@@ -170,7 +180,7 @@ export class RemoteGuard {
       localPathProblem(path) ||
       real(dirname(path)) !== root ||
       name.includes(':') ||
-      !PHOTO.has(extname(name).toLowerCase())
+      !SAVED.has(extname(name).toLowerCase())
     )
       return 'Remote control saves photos to its own output folder only.';
     // Anything there counts, a broken link too: a save would go through it.
@@ -179,6 +189,10 @@ export class RemoteGuard {
       : undefined;
   }
 }
+
+/** Whether this engine serves calls from another device. */
+export const isRemote = (env: Record<string, string | undefined> = process.env): boolean =>
+  env.EDITMAMEI_REMOTE_CONTROL !== undefined;
 
 /** The guard this process runs under, or undefined for an engine that serves the person's own apps. */
 export function remoteGuardFromEnv(

@@ -36,6 +36,8 @@ beforeAll(() => {
   for (const d of ['Photos', 'Photos2', 'Out', 'Private']) mkdirSync(join(root, d));
   for (const f of [
     'Photos/a.jpg',
+    'Photos/phone.HEIC',
+    'Photos/raw.NEF',
     'Photos/notes.txt',
     'Photos2/c.jpg',
     'Private/d.jpg',
@@ -104,6 +106,10 @@ describe('the engine that serves another device', () => {
   it('opens photos in the shared folders only', () => {
     const open = (file_path: unknown) => guard().problem('open_photo', { file_path });
     expect(open(join(photos, 'a.jpg'))).toBeUndefined();
+    expect(open(join(photos, 'phone.HEIC'))).toBeUndefined();
+    const raw = { file_path: join(photos, 'raw.NEF') };
+    expect(guard().problem('open_photo', raw)).toBeUndefined();
+    expect(guard().problem('place_image', raw)).toBeDefined();
     for (const f of [
       join(root, 'Private', 'd.jpg'),
       join(root, 'Photos2', 'c.jpg'),
@@ -135,6 +141,8 @@ describe('the engine that serves another device', () => {
       join(photos, 'new.jpg'),
       join(out, 'sub', 'new.jpg'),
       join(out, 'new.exe'),
+      join(out, 'new.heic'),
+      join(out, 'new.nef'),
       `${join(out, 'new.exe')}:x.jpg`,
       `${out}/../new.jpg`,
       'new.jpg',
@@ -157,6 +165,7 @@ describe('the engine that serves another device', () => {
           ops?: string[];
           fields: string[];
           read?: string[];
+          raw?: boolean;
           folder?: string[];
           write?: string[];
         }
@@ -177,6 +186,7 @@ describe('the engine that serves another device', () => {
       ).toEqual([]);
       const path = v.read ? 'read' : v.folder ? 'folder' : v.write ? 'write' : undefined;
       expect(mine.path, name).toBe(path);
+      expect(mine.raw, name).toBe(v.raw);
     }
   });
 });

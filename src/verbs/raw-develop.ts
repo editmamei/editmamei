@@ -30,7 +30,6 @@ import {
   rawErrorSentence,
   rawExtension,
   withDevelopedRaw,
-  type Runner,
 } from '../raw/libraw.js';
 import { sc } from './adapters/util.js';
 import { labelOf } from './editors.js';
@@ -38,9 +37,9 @@ import { VerbError, type EditorId } from './types.js';
 
 type Args = Record<string, unknown>;
 
-let machine: () => Machine & { run?: Runner } = realMachine;
+let machine: () => Machine = realMachine;
 /** Tests: what the developers see of this machine (programs, LibRaw, a fake runner). */
-export function setRawMachine(m: (() => Machine & { run?: Runner }) | undefined): void {
+export function setRawMachine(m: (() => Machine) | undefined): void {
   machine = m ?? realMachine;
 }
 

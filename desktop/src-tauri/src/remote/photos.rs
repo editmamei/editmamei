@@ -185,6 +185,9 @@ fn folder(output: &Path) -> Result<PathBuf, String> {
     Ok(there)
 }
 
+/// The kinds of HEIF that hold a photo as phones and cameras write it. AVIF is not one.
+const HEIF: [&[u8; 4]; 6] = [b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1"];
+
 /// The extensions a photo's first bytes allow, the usual one first.
 fn kinds(head: &[u8]) -> Option<&'static [&'static str]> {
     let at = |i: usize, s: &[u8]| head.get(i..i + s.len()) == Some(s);
@@ -198,8 +201,26 @@ fn kinds(head: &[u8]) -> Option<&'static [&'static str]> {
         Some(&["tif", "tiff"])
     } else if at(0, b"8BPS\0\x01") {
         Some(&["psd"])
+    } else if at(4, b"ftyp") && HEIF.iter().any(|b| at(8, *b)) {
+        Some(&["heic", "heif", "hif"])
     } else {
         None
+    }
+}
+
+/// Whether these are the first bytes of a raw file with this extension, as its camera family writes them.
+fn raw_kind(ext: &str, head: &[u8]) -> bool {
+    let at = |i: usize, s: &[u8]| head.get(i..i + s.len()) == Some(s);
+    let tiff = at(0, b"II*\0") || at(0, b"MM\0*");
+    match ext {
+        "cr3" => at(4, b"ftypcrx "),
+        "raf" => at(0, b"FUJIFILMCCD-RAW"),
+        "orf" => at(0, b"IIRO") || at(0, b"IIRS") || at(0, b"MMOR"),
+        "rw2" => at(0, b"IIU\0"),
+        "rwl" => at(0, b"IIU\0") || tiff,
+        "crw" => at(0, b"II\x1a\0") && at(6, b"HEAPCCDR"),
+        "mrw" => at(0, b"\0MRM"),
+        _ => tiff,
     }
 }
 
@@ -214,17 +235,21 @@ struct New {
 impl New {
     /// `name`: what the account calls it. Its kind goes by its first bytes.
     fn create(dir: &Path, name: &str, head: &[u8]) -> Result<Self, String> {
-        const KIND: &str = "That photo is of a kind that cannot be opened on this computer yet. JPEG, PNG, WebP, TIFF and PSD can.";
-        let kinds = kinds(head).ok_or(KIND)?;
+        const KIND: &str = "That photo is of a kind that cannot be opened on this computer. JPEG, PNG, WebP, TIFF, HEIC, PSD and most raw camera files can.";
         let ext = name
             .rsplit_once('.')
             .map(|(_, e)| e.to_ascii_lowercase())
             .unwrap_or_default();
-        // Most raw files begin as a TIFF does: only the name tells.
         if !ext.is_empty() && !policy::opens(&ext) {
             return Err(KIND.into());
         }
-        let ext = kinds.iter().find(|k| **k == ext).unwrap_or(&kinds[0]);
+        // Most raw files begin as a TIFF does: only the name tells them apart.
+        let ext = if policy::is_raw(&ext) {
+            raw_kind(&ext, head).then_some(ext.as_str()).ok_or(KIND)?
+        } else {
+            let kinds = kinds(head).ok_or(KIND)?;
+            kinds.iter().find(|k| **k == ext).unwrap_or(&kinds[0])
+        };
         const NO: &str = "The photo could not be saved on this computer.";
         for _ in 0..3 {
             let at = policy::free_file(name, ext, dir).ok_or(NO)?;

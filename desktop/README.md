@@ -270,6 +270,10 @@ to: the status says `available: false`, the page is not shown and it cannot be t
   any other only when the app was asked to send it. Files with layers stay here. The files go over HTTPS to and from the Connect service, never over
   the line, and each request is signed with this computer's key. A name from outside is only ever a file name, its first bytes say what kind it
   is, and nothing is written over.
+- **Raw camera files** (`libraw/`, the engine's `src/raw/sandbox.ts`): opened with `open_photo` and developed at 16 bits by LibRaw built to
+  WebAssembly, because the file may be made by anyone and LibRaw is C++. It runs in a thread of its own with a time limit, sees one
+  file in memory, and has no way to the disk, a program or the network. No other raw developer on the computer is used, and no
+  settings file beside the photo. A format it cannot read is refused (Sigma X3F, Nikon's high efficiency NEF).
 - **Which folders can be chosen** (`sharable` in `mod.rs`): no drive, no system folder, no network folder, and not the person's
   Startup folder, whose files Windows opens at every sign-in. Their whole home folder can be, and the page then says what that shows.
 - **What does the work** (`engine.rs`): an engine of its own, held to PhotoCraft without a window, separate from the chat's engine

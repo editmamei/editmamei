@@ -27,7 +27,8 @@
    ],
    "read": [
     "file_path"
-   ]
+   ],
+   "raw": true
   },
   "close_photo": {
    "fields": [

@@ -184,6 +184,10 @@ if (existsSync(coreDir)) {
   if (keep && !existsSync(join(coreDir, keep))) throw new Error(`the engine has no Go core for ${target} (${keep})`);
   for (const f of readdirSync(coreDir)) if (f.startsWith('editmamei-core-') && f !== keep) rmSync(join(coreDir, f));
 }
+// 3b. the sandboxed raw decoder, where the engine looks for it (src/raw/developers.ts): the same files on every platform.
+const libraw = join(desktop, 'libraw');
+for (const f of ['run.mjs', 'dcraw_emu.mjs', 'dcraw_emu.wasm', 'raw-identify.mjs', 'raw-identify.wasm', 'SOURCE.md', 'COPYRIGHT', 'LICENSE.LGPL', 'LICENSE.CDDL'])
+  cpSync(join(libraw, f), join(out, 'dist', 'bin', 'libraw', 'wasm', f));
 const edition = /EDITION\s*=\s*'(\w+)'/.exec(readFileSync(join(out, 'dist', 'edition.js'), 'utf8'))?.[1] ?? 'unknown';
 console.log(`engine edition: ${edition}`);
 

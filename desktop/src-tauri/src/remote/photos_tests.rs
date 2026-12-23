@@ -184,12 +184,18 @@ async fn a_name_from_outside_is_only_ever_a_name() {
 #[tokio::test]
 async fn what_is_no_photo_or_not_whole_leaves_nothing_behind() {
     let html = b"<html>this is no photo</html>";
-    let heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic";
+    let avif = b"\0\0\0\x18ftypavif\0\0\0\0mif1avif";
     let raw = b"II*\0 a raw file begins as a TIFF does";
+    let sigma = b"FOVb and what follows it";
     for (what, a) in [
         ("html", answer(200, "a.jpg", html.len(), html)),
-        ("heic", answer(200, "a.heic", heic.len(), heic)),
-        ("raw", answer(200, "a.nef", raw.len(), raw)),
+        ("avif", answer(200, "a.heic", avif.len(), avif)),
+        ("no such raw", answer(200, "a.raf", raw.len(), raw)),
+        (
+            "a raw that is a JPEG",
+            answer(200, "a.nef", JPEG.len(), JPEG),
+        ),
+        ("sigma", answer(200, "a.x3f", sigma.len(), sigma)),
         ("a program", answer(200, "a.exe", JPEG.len(), JPEG)),
         ("empty", answer(200, "a.jpg", 0, b"")),
         ("cut off", answer(200, "a.jpg", JPEG.len() + 1, JPEG)),
@@ -209,6 +215,43 @@ async fn what_is_no_photo_or_not_whole_leaves_nothing_behind() {
         let a = account("bad", vec![a]).await;
         assert!(a.get().await.is_err(), "{what}");
         assert!(a.files().is_empty(), "{what}");
+    }
+}
+
+#[tokio::test]
+async fn a_photo_from_a_phone_keeps_its_kind() {
+    for (given, made) in [
+        ("IMG_1.HEIC", "IMG_1.heic"),
+        ("IMG_1.heif", "IMG_1.heif"),
+        ("DSC_1.HIF", "DSC_1.hif"),
+        ("IMG_1.jpg", "IMG_1.heic"),
+    ] {
+        for brand in HEIF {
+            let mut b = b"\0\0\0\x18ftyp".to_vec();
+            b.extend_from_slice(brand);
+            b.extend_from_slice(b"\0\0\0\0mif1heic");
+            let a = account("phone", vec![answer(200, given, b.len(), &b)]).await;
+            a.get().await.unwrap();
+            assert_eq!(a.files(), [made], "{given}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_raw_file_keeps_its_name_when_its_bytes_agree() {
+    for (given, made, head) in [
+        ("DSC_1.NEF", "DSC_1.nef", &b"MM\0*\0\0\0\x08"[..]),
+        ("a.dng", "a.dng", b"II*\0\x08\0\0\0"),
+        ("a.CR3", "a.cr3", b"\0\0\0\x18ftypcrx \0\0\0\x01"),
+        ("a.RAF", "a.raf", b"FUJIFILMCCD-RAW 0201"),
+        ("a.orf", "a.orf", b"IIRO\x08\0\0\0"),
+        ("a.rw2", "a.rw2", b"IIU\0\x18\0\0\0"),
+        ("a.crw", "a.crw", b"II\x1a\0\0\0HEAPCCDR"),
+        ("a.mrw", "a.mrw", b"\0MRM\0\0\0\0"),
+    ] {
+        let a = account("raw", vec![answer(200, given, head.len(), head)]).await;
+        a.get().await.unwrap();
+        assert_eq!(a.files(), [made], "{given}");
     }
 }
 

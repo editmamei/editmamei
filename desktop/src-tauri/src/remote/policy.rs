@@ -25,6 +25,9 @@ struct Rule {
     /// Fields that name a file to read.
     #[serde(default)]
     read: Vec<String>,
+    /// What it reads may be a raw camera file.
+    #[serde(default)]
+    raw: bool,
     /// Fields that name a folder to list.
     #[serde(default)]
     folder: Vec<String>,
@@ -105,8 +108,15 @@ fn policy() -> &'static Policy {
     })
 }
 
-/// The photos an AI app may open. Raw files are not here yet: a developer program would run on them.
-const OPEN_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff", "psd"];
+/// The photos an AI app may open.
+const OPEN_EXTS: &[&str] = &[
+    "jpg", "jpeg", "png", "webp", "tif", "tiff", "psd", "heic", "heif", "hif",
+];
+/// Raw camera files, which a verb with `raw` in its rule opens too. The engine develops them in its sandboxed decoder.
+const RAW_EXTS: &[&str] = &[
+    "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef",
+    "srw", "erf", "kdc", "dcr", "mos", "mrw", "3fr", "iiq", "rwl",
+];
 const SAVE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff", "psd"];
 const MAX_ARGS: usize = 200 * 1024;
 /// The field that asks for a finished photo to go to the person's account too. The app's own: the engine never sees it.
@@ -174,6 +184,10 @@ fn ext_of(p: &Path) -> String {
 
 /// A new file's name: a plain one with an extension that can be saved, in the output folder, and not taken.
 fn new_file(raw: &str, output: &Path) -> Result<PathBuf, String> {
+    new_file_of(|e| SAVE_EXTS.contains(&e), raw, output)
+}
+
+fn new_file_of(ok: fn(&str) -> bool, raw: &str, output: &Path) -> Result<PathBuf, String> {
     let stem = raw.rsplit_once('.').map_or("", |(s, _)| s);
     let device = stem.split('.').next().unwrap_or("").trim_end();
     let reserved = ["con", "prn", "aux", "nul", "conin$", "conout$"]
@@ -193,7 +207,7 @@ fn new_file(raw: &str, output: &Path) -> Result<PathBuf, String> {
         || raw.starts_with([' ', '.'])
         || !raw.chars().all(plain)
         || reserved
-        || !SAVE_EXTS.contains(&ext_of(Path::new(raw)).as_str())
+        || !ok(&ext_of(Path::new(raw)))
     {
         return Err("file_path takes the new file's name only, such as \"harbor-edited.jpg\", ending in .jpg, .png, .webp, .tif or .psd.".into());
     }
@@ -229,7 +243,7 @@ fn plain_stem(name: &str) -> String {
     }
 }
 
-/// A name in `dir` that is not taken, as close to `name` as can be.
+/// A name in `dir` that is not taken, as close to `name` as can be, for a photo that can be opened here.
 pub fn free_file(name: &str, ext: &str, dir: &Path) -> Option<PathBuf> {
     let stem = plain_stem(name);
     // A name that Windows keeps for a device gets a number too, which makes it an ordinary one.
@@ -239,13 +253,18 @@ pub fn free_file(name: &str, ext: &str, dir: &Path) -> Option<PathBuf> {
         } else {
             format!(" ({n})")
         };
-        new_file(&format!("{stem}{n}.{ext}"), dir).ok()
+        new_file_of(opens, &format!("{stem}{n}.{ext}"), dir).ok()
     })
+}
+
+/// Whether this is the extension of a raw camera file that can be opened here.
+pub fn is_raw(ext: &str) -> bool {
+    RAW_EXTS.contains(&ext)
 }
 
 /// Whether a photo with this extension can be opened here.
 pub fn opens(ext: &str) -> bool {
-    OPEN_EXTS.contains(&ext)
+    OPEN_EXTS.contains(&ext) || is_raw(ext)
 }
 
 /// The id in "upload:<id>", which names a photo of the person's account.
@@ -408,9 +427,14 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
         if !real.is_file() {
             return Err("That is a folder, not a photo.".into());
         }
-        if !OPEN_EXTS.contains(&ext_of(&real).as_str()) {
+        let ext = ext_of(&real);
+        if is_raw(&ext) && !rule.raw {
+            return Err("A raw camera file has to be opened with open_photo.".into());
+        }
+        if !opens(&ext) {
             return Err(
-                "Only .jpg, .png, .webp, .tif and .psd files can be opened from here.".into(),
+                "Only .jpg, .png, .webp, .tif, .heic, .psd and raw camera files can be opened from here."
+                    .into(),
             );
         }
         about = name(&real);
@@ -491,7 +515,9 @@ mod tests {
             "Photos/a.jpg",
             "Photos/Trip/b.PNG",
             "Photos/notes.txt",
-            "Photos/raw.cr2",
+            "Photos/raw.CR2",
+            "Photos/sigma.x3f",
+            "Photos/phone.HEIC",
             "Photos2/c.jpg",
             "Private/d.jpg",
             "Out/done.jpg",
@@ -724,7 +750,12 @@ mod tests {
     #[test]
     fn files_are_opened_only_from_the_shared_folders() {
         let p = place("read");
-        for f in ["Photos/a.jpg", "Photos/Trip/b.PNG", "Out/done.jpg"] {
+        for f in [
+            "Photos/a.jpg",
+            "Photos/Trip/b.PNG",
+            "Photos/phone.HEIC",
+            "Out/done.jpg",
+        ] {
             assert!(
                 run(&p, "open_photo", json!({"file_path": at(&p, f)})).is_ok(),
                 "{f}"
@@ -736,7 +767,7 @@ mod tests {
             at(&p, "Photos2/c.jpg"),
             at(&p, "Photos/none.jpg"),
             at(&p, "Photos/notes.txt"),
-            at(&p, "Photos/raw.cr2"),
+            at(&p, "Photos/sigma.x3f"),
             at(&p, "Photos"),
             up,
             "a.jpg".into(),
@@ -751,6 +782,20 @@ mod tests {
         }
         assert!(run(&p, "open_photo", json!({})).is_err());
         assert!(run(&p, "open_photo", json!({"file_path": ["x"]})).is_err());
+    }
+
+    #[test]
+    fn a_raw_file_is_opened_and_not_placed_or_saved() {
+        let p = place("raw");
+        let raw = json!({"file_path": at(&p, "Photos/raw.CR2")});
+        assert!(run(&p, "open_photo", raw.clone()).is_ok());
+        assert!(
+            run(&p, "place_image", raw)
+                .unwrap_err()
+                .contains("open_photo")
+        );
+        assert!(run(&p, "export_photo", json!({"file_path": "a.cr2"})).is_err());
+        assert!(run(&p, "export_photo", json!({"file_path": "a.heic"})).is_err());
     }
 
     /// What is outside answers the same whether or not it is there.
