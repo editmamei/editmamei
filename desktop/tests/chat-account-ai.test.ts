@@ -73,6 +73,13 @@ describe('askAccount', () => {
     expect(s.waits).toEqual([]);
   });
 
+  it('says to start a new chat when one holds more pictures than the service takes', async () => {
+    const s = service({ status: 400, body: { error: { code: 'invalid_request', message: 'Too many images.' } }, credits_left: null });
+    const e = await ask(s, undefined, 'haiku').catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(TurnHalt);
+    expect((e as Error).message).toBe(TOO_LONG_TEXT);
+  });
+
   it('waits its turn when the model is busy, for as long as the service says, and then goes on', async () => {
     const s = service(refused(429, 'model_busy', { wait_ms: 7_000, people: 12 }), refused(429, 'model_busy', { wait_ms: 5 }), ok());
     expect(await ask(s)).toEqual({ fine: true });

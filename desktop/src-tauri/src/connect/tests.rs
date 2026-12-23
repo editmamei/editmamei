@@ -771,7 +771,8 @@ async fn the_link_flow_signs_in_as_this_app_and_stores_tokens_in_the_store() {
         app.status(),
         Status {
             linked: false,
-            message: None
+            message: None,
+            old: false
         }
     );
     let st = app.link(browser(true)).await.unwrap();
@@ -1184,6 +1185,7 @@ async fn a_sign_in_under_another_client_id_is_not_used_and_says_why() {
     *store.0.lock().unwrap() = Some(older_sign_in());
     let st = app.status();
     assert!(!st.linked);
+    assert!(st.old);
     assert!(st.message.unwrap().contains("Sign in once more"));
     let mcp = app.endpoints.mcp();
     let e = app
@@ -1192,6 +1194,19 @@ async fn a_sign_in_under_another_client_id_is_not_used_and_says_why() {
         .unwrap_err();
     assert!(e.contains("Sign in once more"));
     assert!(f.state.lock().unwrap().mcp_auth.is_empty());
+}
+
+#[tokio::test]
+async fn an_older_sign_in_can_be_removed_without_signing_in_again() {
+    let f = fake().await;
+    let (app, store) = unlinked(&f);
+    *store.0.lock().unwrap() = Some(older_sign_in());
+    let st = app.unlink().await.unwrap();
+    assert_eq!((st.linked, st.old, st.message), (false, false, None));
+    assert!(store.0.lock().unwrap().is_none());
+    let mut revoked = f.state.lock().unwrap().revoked.clone();
+    revoked.sort();
+    assert_eq!(revoked, vec!["old-access", "old-refresh"]);
 }
 
 #[tokio::test]

@@ -92,7 +92,8 @@ function ending(model: AccountModelId, status: number, r: Refusal): Error {
   if (r.code === 'model_busy') return new TurnHalt(MODEL_BUSY_TEXT, r.code);
   if (r.code === 'rate_limited') return new TurnHalt(RATE_TEXT, r.code);
   if (r.code === 'day_cap') return new TurnHalt(DAY_CAP_TEXT, r.code);
-  if (r.code === 'too_long') return new TurnHalt(TOO_LONG_TEXT, r.code);
+  // Too many pictures in one chat has the code of any refused request, and every later message would be refused as well.
+  if (r.code === 'too_long' || (status === 400 && r.message === 'Too many images.')) return new TurnHalt(TOO_LONG_TEXT, r.code);
   if (status >= 500) return new Error(DOWN_TEXT);
   // The core reads the status and the words after it: a part of the request that was refused is left out and asked again.
   return new Error(`${model === 'haiku' ? 'Anthropic' : 'Editmamei AI'} answered with status ${status}. ${r.message}`.trim());
