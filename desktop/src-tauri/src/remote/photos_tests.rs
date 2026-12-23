@@ -12,6 +12,7 @@ struct Seen {
     first: String,
     proof: String,
     name: String,
+    from: String,
     body: Vec<u8>,
 }
 
@@ -73,6 +74,7 @@ async fn account(tag: &str, answers: Vec<Vec<u8>>) -> Account {
                     first: head.lines().next().unwrap().into(),
                     proof: field("x-computer-proof"),
                     name: field("x-upload-filename"),
+                    from: field("x-made-from"),
                     body: buf[end..].to_vec(),
                 });
                 all.len() - 1
@@ -326,7 +328,7 @@ async fn a_folder_that_is_a_link_to_elsewhere_takes_nothing() {
 }
 
 /// Sends one file against these answers, with the waits between tries passing by themselves.
-async fn put(tag: &str, answers: Vec<u16>) -> (Result<(), String>, Vec<Seen>) {
+async fn put(tag: &str, answers: Vec<u16>) -> (Result<Kept, String>, Vec<Seen>) {
     let a = account(
         tag,
         answers.iter().map(|s| answer(*s, "", 0, b"")).collect(),
@@ -334,7 +336,7 @@ async fn put(tag: &str, answers: Vec<u16>) -> (Result<(), String>, Vec<Seen>) {
     .await;
     let file = a.out.join("\u{c9}t\u{e9} 1.jpg");
     std::fs::write(&file, JPEG).unwrap();
-    let r = a.me().put(ID, &file).await;
+    let r = a.me().put(ID, &file, Some(ID)).await;
     let seen = std::mem::take(&mut *a.seen.lock().unwrap());
     (r, seen)
 }
@@ -342,12 +344,30 @@ async fn put(tag: &str, answers: Vec<u16>) -> (Result<(), String>, Vec<Seen>) {
 #[tokio::test]
 async fn a_finished_photo_is_sent_whole_under_its_name() {
     let (r, seen) = put("send", vec![201]).await;
-    assert_eq!(r, Ok(()));
+    assert_eq!(r, Ok(Kept::There));
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].first, format!("PUT /desktop/photos/{ID} HTTP/1.1"));
     assert_eq!(seen[0].name, "%C3%89t%C3%A9%201.jpg");
+    assert_eq!(seen[0].from, ID);
     assert_eq!(seen[0].body, JPEG);
     assert_eq!(claims(&seen[0].proof)["htm"], "PUT");
+}
+
+#[tokio::test]
+async fn it_says_when_the_storage_is_full() {
+    for (said, kept) in [
+        (
+            &br#"{"source":"upload:x","storage_full":true}"#[..],
+            Kept::StorageFull,
+        ),
+        (br#"{"source":"storage:x"}"#, Kept::There),
+        (br#"{"storage_full":"#, Kept::There),
+    ] {
+        let a = account("full", vec![answer(201, "", said.len(), said)]).await;
+        let file = a.out.join("a.jpg");
+        std::fs::write(&file, JPEG).unwrap();
+        assert_eq!(a.me().put(ID, &file, None).await, Ok(kept));
+    }
 }
 
 #[tokio::test]
@@ -369,17 +389,18 @@ async fn sending_goes_on_after_a_broken_line_with_a_new_proof_each_time() {
     let file = a.out.join("a.jpg");
     std::fs::write(&file, JPEG).unwrap();
     for _ in 0..3 {
-        assert!(!a.me().put_once(ID, &file).await.unwrap_err().1);
+        assert!(!a.me().put_once(ID, &file, None).await.unwrap_err().1);
     }
-    assert_eq!(a.me().put_once(ID, &file).await, Ok(()));
+    assert_eq!(a.me().put_once(ID, &file, None).await, Ok(Kept::There));
     let gone = a.out.join("gone.jpg");
-    assert!(a.me().put_once(ID, &gone).await.unwrap_err().1);
+    assert!(a.me().put_once(ID, &gone, None).await.unwrap_err().1);
     let seen = a.seen.lock().unwrap();
     let one: std::collections::HashSet<String> = seen
         .iter()
         .map(|s| claims(&s.proof)["jti"].to_string())
         .collect();
     assert_eq!(one.len(), 4);
+    assert!(seen.iter().all(|s| s.from.is_empty()));
     assert!(seen.iter().all(|s| s.first == seen[0].first));
 }
 
@@ -417,7 +438,7 @@ fn it_knows_after_a_restart_which_files_came_from_the_account() {
 fn ids_are_the_accounts_kind_and_never_the_same() {
     let (a, b) = (new_id().unwrap(), new_id().unwrap());
     assert!(
-        a.len() == 16
+        a.len() == 32
             && a.bytes()
                 .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
     );

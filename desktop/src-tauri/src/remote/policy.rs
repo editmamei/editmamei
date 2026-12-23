@@ -267,11 +267,17 @@ pub fn opens(ext: &str) -> bool {
     OPEN_EXTS.contains(&ext) || is_raw(ext)
 }
 
-/// The id in "upload:<id>", which names a photo of the person's account.
+/// The id in "upload:<id>" or "storage:<id>", which name a photo of the person's account: one that is there for a day, or
+/// one they keep.
 fn account_photo(raw: &str) -> Option<&str> {
-    raw.trim()
-        .strip_prefix("upload:")
-        .filter(|id| id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    let (kind, id) = raw.trim().split_once(':')?;
+    let len = match kind {
+        "upload" => 16,
+        "storage" => 32,
+        _ => return None,
+    };
+    let hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+    (id.len() == len && id.bytes().all(hex)).then_some(id)
 }
 
 /// Where to keep the layers of a photo that is open when remote control ends: beside the finished ones, never over
@@ -685,11 +691,17 @@ mod tests {
         let why = ask(&p, "open_photo", &format!("upload:{id}")).unwrap_err();
         assert!(why.contains("switched off"), "{why}");
         p.shared.allow.receive = true;
+        let kept = id.repeat(2);
         for v in ["open_photo", "place_image"] {
-            let Ok(Decision::Fetch { field, id: got }) = ask(&p, v, &format!("upload:{id}")) else {
-                panic!("{v}")
-            };
-            assert_eq!((field.as_str(), got.as_str()), ("file_path", id));
+            for (f, id) in [
+                (format!("upload:{id}"), id),
+                (format!("storage:{kept}"), &kept),
+            ] {
+                let Ok(Decision::Fetch { field, id: got }) = ask(&p, v, &f) else {
+                    panic!("{v} {f}")
+                };
+                assert_eq!((field.as_str(), got.as_str()), ("file_path", id));
+            }
         }
         for f in [
             "upload:".to_string(),
@@ -699,6 +711,9 @@ mod tests {
             format!("upload:../{}", &id[3..]),
             format!("UPLOAD:{id}"),
             format!("sample:{id}"),
+            format!("upload:{kept}"),
+            format!("storage:{id}"),
+            format!("storage:{kept}/"),
         ] {
             assert!(ask(&p, "open_photo", &f).is_err(), "{f}");
         }

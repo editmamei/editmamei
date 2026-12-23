@@ -79,8 +79,9 @@ pub trait Host: Send + Sync + 'static {
     fn origin(&self, file: &Path) -> Option<String>;
     /// `file` was made from photo `id` of the account.
     fn made_from(&self, file: &Path, id: &str);
-    /// Sends a finished photo to the account while the calls go on. Its id there.
-    fn send(&self, file: &Path) -> Result<String, String>;
+    /// Sends a finished photo to the account while the calls go on. Its id there. `from`: the photo of the account it was
+    /// made from.
+    fn send(&self, file: &Path, from: Option<&str>) -> Result<String, String>;
     /// So many open photos closed with work on them that was not kept. It has to last: nobody may be looking now.
     fn lost(&self, photos: usize);
     /// Something about the open photos that the person has to know.
@@ -151,7 +152,7 @@ fn say_sent(r: &mut Value, text: &str, id: &str) {
         if !r["structuredContent"].is_object() {
             r["structuredContent"] = json!({});
         }
-        r["structuredContent"]["sent_to_account"] = format!("upload:{id}").into();
+        r["structuredContent"]["sent_to_account"] = format!("storage:{id}").into();
     }
 }
 
@@ -332,9 +333,8 @@ impl<H: Host> Session<H> {
     /// A finished photo goes to the person's account when it came from there, or when the app asked for it. What to add
     /// to the answer, and its id there.
     fn send_on(&self, file: &Path, photo: Option<u32>, asked: bool) -> Option<(String, String)> {
-        let from_there =
-            photo.is_some_and(|id| self.photos.lock().unwrap().origins.contains_key(&id));
-        if !asked && !from_there {
+        let from = photo.and_then(|id| self.photos.lock().unwrap().origins.get(&id).cloned());
+        if !asked && from.is_none() {
             return None;
         }
         let not = |why: &str| {
@@ -354,7 +354,7 @@ impl<H: Host> Session<H> {
                 "A file with layers is not sent to their account: export a .jpg, .png, .webp or .tif for that.",
             );
         }
-        match self.host.send(file) {
+        match self.host.send(file, from.as_deref()) {
             Ok(id) => Some((
                 "It is also on its way to the person's account, where they can download it.".into(),
                 id,

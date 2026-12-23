@@ -174,6 +174,7 @@ struct Stage {
     fetched: Mutex<Vec<String>>,
     origins: Mutex<HashMap<PathBuf, String>>,
     sent: Mutex<Vec<PathBuf>>,
+    sent_from: Mutex<Vec<Option<String>>>,
 }
 
 impl Host for Arc<Stage> {
@@ -218,9 +219,13 @@ impl Host for Arc<Stage> {
     fn made_from(&self, file: &Path, id: &str) {
         self.origins.lock().unwrap().insert(file.into(), id.into());
     }
-    fn send(&self, file: &Path) -> Result<String, String> {
+    fn send(&self, file: &Path, from: Option<&str>) -> Result<String, String> {
         self.sent.lock().unwrap().push(file.into());
-        Ok("f".repeat(16))
+        self.sent_from
+            .lock()
+            .unwrap()
+            .push(from.map(str::to_string));
+        Ok("f".repeat(32))
     }
     fn lost(&self, photos: usize) {
         self.lost.lock().unwrap().push(photos);
@@ -277,6 +282,7 @@ fn rig(tag: &str, allow: Allow) -> Rig {
         fetched: Mutex::default(),
         origins: Mutex::default(),
         sent: Mutex::default(),
+        sent_from: Mutex::default(),
     });
     let desk = Desk::new();
     let (out, answers) = mpsc::channel(32);
@@ -1073,9 +1079,14 @@ async fn a_finished_photo_goes_back_where_it_came_from_and_no_other_does() {
         .await;
     assert_eq!(
         a["result"]["structuredContent"]["sent_to_account"],
-        format!("upload:{}", "f".repeat(16))
+        format!("storage:{}", "f".repeat(32))
     );
     assert_eq!(r.sent(), ["asked.jpg", "beach-edited.jpg"]);
+    // The account hears which photo it was made from, so the two stand together there.
+    assert_eq!(
+        *r.stage.sent_from.lock().unwrap(),
+        [None, Some(PHONE.to_string())]
+    );
     // Layers stay here.
     let a = r.export("beach.psd", json!({ "document": phone })).await;
     assert!(a.to_string().contains("on this computer only"));

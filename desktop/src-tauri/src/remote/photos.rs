@@ -66,7 +66,7 @@ impl Me<'_> {
             .map_err(|_| UNREACHED.to_string())?;
         match res.status().as_u16() {
             200 => {}
-            404 => return Err("That photo is not in the account any more. One added in a chat is there for 24 hours: ask the person to add it again.".into()),
+            404 => return Err("That photo is not in the account any more. It may have been deleted, or kept for 24 hours only: ask the person to add it again.".into()),
             s => return Err(refused(s)),
         }
         let len = res
@@ -103,12 +103,12 @@ impl Me<'_> {
     }
 
     /// Sends a finished photo to the account under `id`, trying again when the way there is broken. The same id each
-    /// time, so it is one photo there however often it arrives.
-    pub async fn put(&self, id: &str, file: &Path) -> Result<(), String> {
+    /// time, so it is one photo there however often it arrives. `from`: the photo of the account it was made from.
+    pub async fn put(&self, id: &str, file: &Path, from: Option<&str>) -> Result<Kept, String> {
         let mut again = SEND_AGAIN.iter();
         loop {
-            let (why, last) = match self.put_once(id, file).await {
-                Ok(()) => return Ok(()),
+            let (why, last) = match self.put_once(id, file, from).await {
+                Ok(kept) => return Ok(kept),
                 Err(x) => x,
             };
             let Some(wait) = again.next().filter(|_| !last) else {
@@ -119,7 +119,12 @@ impl Me<'_> {
     }
 
     /// Why it did not work, and whether trying again is no use.
-    async fn put_once(&self, id: &str, file: &Path) -> Result<(), (String, bool)> {
+    async fn put_once(
+        &self,
+        id: &str,
+        file: &Path,
+        from: Option<&str>,
+    ) -> Result<Kept, (String, bool)> {
         let gone = |_| ("The file could not be read.".to_string(), true);
         let name = file
             .file_name()
@@ -129,17 +134,29 @@ impl Me<'_> {
             return Err(("It is too large to send.".into(), true));
         }
         let bytes = std::fs::read(file).map_err(gone)?;
-        let res = self
+        let mut ask = self
             .ask(reqwest::Method::PUT, id)
             .map_err(|e| (e, true))?
-            .header("x-upload-filename", name)
+            .header("x-upload-filename", name);
+        if let Some(from) = from {
+            ask = ask.header("x-made-from", from);
+        }
+        let res = ask
             .timeout(SEND)
             .body(bytes)
             .send()
             .await
             .map_err(|_| (UNREACHED.to_string(), false))?;
         match res.status().as_u16() {
-            200 | 201 => Ok(()),
+            200 | 201 => {
+                // It is there: an answer that cannot be read only leaves out how long.
+                let said: serde_json::Value = res.json().await.unwrap_or_default();
+                Ok(if said["storage_full"] == true {
+                    Kept::StorageFull
+                } else {
+                    Kept::There
+                })
+            }
             // Cut off on the way, still arriving, too many at once, or not there just now.
             s @ (400 | 409 | 429 | 500..) => Err((refused(s), false)),
             413 => Err((
@@ -150,6 +167,14 @@ impl Me<'_> {
             s => Err((refused(s), true)),
         }
     }
+}
+
+/// Where a photo that was sent is now.
+#[derive(Debug, PartialEq)]
+pub enum Kept {
+    There,
+    /// For 24 hours only: the person's photo storage has no room for it.
+    StorageFull,
 }
 
 fn refused(status: u16) -> String {
@@ -301,9 +326,9 @@ impl Drop for New {
     }
 }
 
-/// An id for a photo that this computer sends: 16 hex digits, as every upload has, drawn here.
+/// An id for a photo that this computer sends: 32 hex digits, as every stored photo has, drawn here.
 pub fn new_id() -> Result<String, String> {
-    let mut b = [0u8; 8];
+    let mut b = [0u8; 16];
     getrandom::fill(&mut b).map_err(|_| "The system could not make a random value.".to_string())?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }

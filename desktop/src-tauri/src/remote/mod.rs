@@ -609,7 +609,7 @@ impl Host for App {
         }
     }
 
-    fn send(&self, file: &Path) -> Result<String, String> {
+    fn send(&self, file: &Path, from: Option<&str>) -> Result<String, String> {
         const OFF: &str = "Remote control is turning off.";
         let state = self.app.state::<RemoteState>();
         let quit = state
@@ -626,6 +626,7 @@ impl Host for App {
         let key = DeviceKey::from_text(&self.id.key)?;
         let id = photos::new_id()?;
         let (host, file, to) = (self.clone(), file.to_path_buf(), id.clone());
+        let from = from.map(str::to_string);
         tauri::async_runtime::spawn(async move {
             let began = Instant::now();
             let state = host.app.state::<RemoteState>();
@@ -635,12 +636,12 @@ impl Host for App {
                 biased;
                 // Off is off: nothing leaves after it.
                 _ = link::asked(&mut quit) => Err(OFF.to_string()),
-                r = me.put(&to, &file) => r,
+                r = me.put(&to, &file, from.as_deref()) => r,
                 _ = stay_awake() => unreachable!("it has no end"),
             };
             let name = name_of(&file);
             let outcome = match &sent {
-                Ok(()) => Outcome::Done,
+                Ok(_) => Outcome::Done,
                 Err(_) => Outcome::Failed,
             };
             host.list(
@@ -649,10 +650,14 @@ impl Host for App {
                 outcome,
                 began.elapsed().as_millis() as u64,
             );
-            if let Err(why) = sent {
-                host.tell(format!(
+            match sent {
+                Ok(photos::Kept::There) => {}
+                Ok(photos::Kept::StorageFull) => host.tell(format!(
+                    "Your photo storage is full. \"{name}\" is saved here, and in your account for 24 hours."
+                )),
+                Err(why) => host.tell(format!(
                     "\"{name}\" is saved here, but was not sent to your account. {why}"
-                ));
+                )),
             }
         });
         Ok(id)

@@ -265,9 +265,10 @@ to: the status says `available: false`, the page is not shown and it cannot be t
   Photos open only from the folders the person shared; finished photos are new files in one chosen folder. The person's switches
   (previews, edits, saving) are checked in the same place.
 - **Photo files** (`photos.rs`): two more switches, both off until the person sets them. With the first, a photo that the person added
-  in their account is copied to `From my account` in the chosen folder when an app opens it as `upload:<id>`, and is then held to the same
-  rules as any other file. With the second, a finished photo that came from the account goes back there after it is saved, and
-  any other only when the app was asked to send it. Files with layers stay here. The files go over HTTPS to and from the Connect service, never over
+  in their account is copied to `From my account` in the chosen folder when an app opens it as `upload:<id>` (kept for a day) or
+  `storage:<id>` (kept for as long as they like), and is then held to the same rules as any other file. With the second, a finished
+  photo that came from the account goes back there after it is saved, named as made from that one, and any other only when the
+  app was asked to send it. Files with layers stay here. The files go over HTTPS to and from the Connect service, never over
   the line, and each request is signed with this computer's key. A name from outside is only ever a file name, its first bytes say what kind it
   is, and nothing is written over.
 - **Raw camera files** (`libraw/`, the engine's `src/raw/sandbox.ts`): opened with `open_photo` and developed at 16 bits by LibRaw built to
