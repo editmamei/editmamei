@@ -170,6 +170,20 @@ pub fn which(path: &Path) -> Option<(u32, u64)> {
     ))
 }
 
+/// Before this app itself reads a file: brings the photo here, when it is one of the folder's and only in the account.
+pub fn bring(file: &Path) {
+    let away = std::fs::metadata(file).is_ok_and(|m| m.file_attributes() & RECALL != 0);
+    if !away {
+        return;
+    }
+    if let Ok(mut p) = Placeholder::open(file)
+        && let Ok(Some(i)) = p.info()
+        && photo_of(i.blob()).is_some()
+    {
+        let _ = p.hydrate(..);
+    }
+}
+
 /// Renames without ever writing over what is there.
 fn move_new(from: &Path, to: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
@@ -264,7 +278,8 @@ impl Shell {
     /// From here on Windows asks `fetch` for the bytes of a photo that a program opens.
     pub fn connect(&mut self, fetch: Fetch, nudge: Nudge) -> Result<(), String> {
         let filter = Filter { fetch, nudge };
-        // This app reads no photo by accident only to look at it.
+        // Windows would bring a whole photo each time this app opens a file only to look at its marks. Where the app
+        // itself wants the bytes it asks for them first (`bring`).
         let c = Session::new()
             .block_implicit_hydration()
             .connect(&self.root, filter);

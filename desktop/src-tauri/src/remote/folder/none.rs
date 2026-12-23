@@ -66,3 +66,5 @@ pub fn set_at_login(_: &AppHandle, _: bool) -> Result<(), String> {
 }
 
 pub fn on_uninstall() {}
+
+pub fn bring(_: &Path) {}

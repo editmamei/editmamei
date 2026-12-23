@@ -27,6 +27,7 @@ use super::{
 };
 use line::Line;
 use plan::{Ask, Base, Disk, Id, Why};
+pub use shell::bring;
 use shell::{Shell, which};
 use sync::{Done, Fail, Here, Sync};
 

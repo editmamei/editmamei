@@ -369,6 +369,7 @@ fn read_attachment_at(raw: &str) -> Result<Attachment, String> {
         if meta.len() > MAX_IMAGE_BYTES {
             return Err(too_big);
         }
+        crate::remote::bring(&p);
         let bytes = read_capped(&p, MAX_IMAGE_BYTES, &name, &too_big)?;
         return Ok(Attachment {
             name,

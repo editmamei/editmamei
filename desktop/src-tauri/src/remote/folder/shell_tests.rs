@@ -8,6 +8,7 @@ use std::process::Command;
 
 const A: &str = "0000000000000000000000000000000a";
 const B: &str = "0000000000000000000000000000000b";
+const C: &str = "0000000000000000000000000000000c";
 const ALBUM_1: &str = "000000000000000000000000000000a1";
 
 fn bytes(seed: u8, n: usize) -> Vec<u8> {
@@ -243,6 +244,8 @@ fn a_photo_shows_with_its_size_and_date_and_comes_when_it_is_opened() {
         .insert(ALBUM_1.into(), "Coast".into());
     r.net.add(A, "beach.jpg", a.clone(), &[ALBUM_1]);
     r.net.add(B, "small.png", b.clone(), &[]);
+    let c = bytes(3, 2_500_000);
+    r.net.add(C, "third.jpg", c.clone(), &[]);
     r.settle();
     let f = r.file(Some("Coast"), "beach.jpg");
     assert_eq!(
@@ -266,9 +269,13 @@ fn a_photo_shows_with_its_size_and_date_and_comes_when_it_is_opened() {
     );
     let at = Place::new(Some("Coast"), "beach.jpg");
     assert_eq!(r.shell.hash(&at, (f.bytes, f.written)), Some(hash_of(&a)));
+    // And as this app reads one, for the chat. Looking at the folder brought none here.
+    assert!(!r.file(None, "third.jpg").here);
+    super::bring(&r.root.join("third.jpg"));
+    assert!(std::fs::read(r.root.join("third.jpg")).unwrap() == c);
     // Opening it changed nothing in the account.
     r.settle();
-    assert_eq!(r.net.names(), ["beach.jpg", "small.png"]);
+    assert_eq!(r.net.names(), ["beach.jpg", "small.png", "third.jpg"]);
 }
 
 #[test]

@@ -1121,6 +1121,7 @@ async fn turn_on(app: &AppHandle, there: bool) -> Result<(), AppError> {
 // ---------------------------------------------------------------------------------------------
 
 pub use at_login::FLAG as BACKGROUND;
+pub use folder::bring;
 
 /// Windows started the app because the person chose that here. The word alone is not enough.
 pub fn starts_in_background(app: &AppHandle) -> bool {
