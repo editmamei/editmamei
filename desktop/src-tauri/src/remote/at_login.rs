@@ -3,6 +3,8 @@
 
 /// The start is Windows' own: no window opens, and remote control turns itself on.
 pub const FLAG: &str = "--background";
+/// The same for the photo folder alone, which has an entry of its own.
+pub const PHOTOS_FLAG: &str = "--cloud-photos";
 
 #[cfg(all(windows, feature = "remote"))]
 mod imp {
@@ -15,9 +17,9 @@ mod imp {
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
     /// Quoted: the path has spaces.
-    fn command() -> Option<String> {
+    fn command(flag: &str) -> Option<String> {
         let exe = std::env::current_exe().ok()?;
-        Some(format!("\"{}\" {}", exe.to_str()?, super::FLAG))
+        Some(format!("\"{}\" {}", exe.to_str()?, flag))
     }
 
     pub(super) fn is_on_at(root: &Key, name: &str, command: &str) -> bool {
@@ -66,12 +68,12 @@ mod imp {
     }
 
     /// None where the app cannot do it.
-    pub fn is_on(name: &str) -> Option<bool> {
-        Some(is_on_at(CURRENT_USER, name, &command()?))
+    pub fn is_on(name: &str, flag: &str) -> Option<bool> {
+        Some(is_on_at(CURRENT_USER, name, &command(flag)?))
     }
 
-    pub fn set(name: &str, on: bool) -> Result<(), String> {
-        let command = command().ok_or("The app's own path is unknown.")?;
+    pub fn set(name: &str, flag: &str, on: bool) -> Result<(), String> {
+        let command = command(flag).ok_or("The app's own path is unknown.")?;
         set_at(CURRENT_USER, name, &command, on)
     }
 
@@ -110,7 +112,7 @@ mod imp {
 
         #[test]
         fn windows_is_given_a_quoted_path() {
-            let c = command().unwrap();
+            let c = command(crate::remote::at_login::FLAG).unwrap();
             assert!(c.starts_with('"') && c.ends_with("\" --background"), "{c}");
         }
     }
@@ -123,11 +125,11 @@ mod imp {
         Vec::new()
     }
 
-    pub fn is_on(_: &str) -> Option<bool> {
+    pub fn is_on(_: &str, _: &str) -> Option<bool> {
         None
     }
 
-    pub fn set(_: &str, _: bool) -> Result<(), String> {
+    pub fn set(_: &str, _: &str, _: bool) -> Result<(), String> {
         Err("This version cannot start by itself when you sign in to the computer.".into())
     }
 }

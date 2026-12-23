@@ -72,6 +72,7 @@ fn main() {
     // The Windows uninstaller runs this binary with the flag: one event, no window, never a failure.
     if std::env::args().any(|a| a == "--report-uninstall") {
         telemetry::report_uninstall();
+        remote::on_uninstall();
         std::process::exit(0);
     }
     // Known WebKitGTK bug: with the NVIDIA driver the DMA-BUF renderer can leave the window blank. Turning it off
@@ -92,8 +93,7 @@ fn main() {
     }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            // Windows starting an app that already runs: there is nothing to show.
-            if argv.iter().any(|a| a == remote::BACKGROUND) {
+            if remote::started_again(app, &argv) {
                 return;
             }
             // The frontend routes argv (e.g. `--setup`) from the event below.
@@ -123,6 +123,7 @@ fn main() {
                 make_main(app.handle())?;
                 bring_up(app.handle());
             }
+            remote::resume(app.handle());
             #[cfg(feature = "ipc-probe")]
             ipc_probe::start(app.handle());
             // macOS and Linux: rewrite the AI apps' shim, and move entries an earlier version pointed at the launcher.
@@ -227,7 +228,14 @@ fn main() {
             remote::remote_turn_on,
             remote::remote_turn_off,
             remote::remote_cancel,
-            remote::remote_forget
+            remote::remote_forget,
+            remote::remote_folder_on,
+            remote::remote_folder_off,
+            remote::remote_folder_choose,
+            remote::remote_folder_answer,
+            remote::remote_folder_again,
+            remote::remote_folder_open,
+            remote::remote_folder_at_login
         ])
         .build(tauri::generate_context!())
         .expect("error while building Editmamei Desktop");

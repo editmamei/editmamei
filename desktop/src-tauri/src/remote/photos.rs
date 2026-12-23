@@ -24,14 +24,14 @@ const FOLDER: &str = "From my account";
 /// The most a photo may weigh, either way.
 pub const MAX_BYTES: u64 = 100 * 1024 * 1024;
 /// How long sending one may take.
-const SEND: Duration = Duration::from_secs(15 * 60);
+pub const SEND: Duration = Duration::from_secs(15 * 60);
 /// How long it waits before each new try at sending.
 const SEND_AGAIN: [Duration; 3] = [
     Duration::from_secs(5),
     Duration::from_secs(30),
     Duration::from_secs(120),
 ];
-const UNREACHED: &str = "Editmamei Connect could not be reached.";
+pub const UNREACHED: &str = "Editmamei Connect could not be reached.";
 
 /// This computer, as it signs its requests.
 pub struct Me<'a> {
@@ -42,9 +42,18 @@ pub struct Me<'a> {
 }
 
 impl Me<'_> {
-    /// One request for one photo. What it signs is good for this method and this photo only.
+    /// One request for one photo.
     fn ask(&self, method: reqwest::Method, id: &str) -> Result<reqwest::RequestBuilder, String> {
-        let path = format!("/desktop/photos/{id}");
+        self.ask_at(method, &format!("/desktop/photos/{id}"), "")
+    }
+
+    /// One request. What it signs is good for this method and this path only.
+    pub fn ask_at(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        query: &str,
+    ) -> Result<reqwest::RequestBuilder, String> {
         let claims =
             json!({ "iss": self.device, "sub": self.user, "htm": method.as_str(), "htu": path });
         let proof = self
@@ -52,7 +61,7 @@ impl Me<'_> {
             .sign(jws::PHOTO, &self.connect.origin(), claims, now_secs())?;
         Ok(self
             .connect
-            .request(method, &path)
+            .request(method, &format!("{path}{query}"))
             .header("x-computer-proof", proof))
     }
 
@@ -177,7 +186,7 @@ pub enum Kept {
     StorageFull,
 }
 
-fn refused(status: u16) -> String {
+pub fn refused(status: u16) -> String {
     match status {
         401 => "The account did not accept this computer. Check that its clock is right.".into(),
         403 => "The Editmamei plan does not include remote control now.".into(),
@@ -333,7 +342,7 @@ pub fn new_id() -> Result<String, String> {
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
-fn encoded(s: &str) -> String {
+pub fn encoded(s: &str) -> String {
     s.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {

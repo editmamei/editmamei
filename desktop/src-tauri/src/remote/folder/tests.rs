@@ -1,0 +1,1131 @@
+//! The folder and the account as a model, and what has to be true of them whatever happens to either.
+
+use super::plan::*;
+use super::sync::*;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+#[derive(Clone, Debug)]
+struct F {
+    text: String,
+    here: bool,
+    clean: bool,
+    written: u64,
+    id: Option<Id>,
+}
+
+#[derive(Default, Debug)]
+struct World {
+    dirs: BTreeMap<String, Option<Id>>,
+    files: BTreeMap<Place, F>,
+    photos: BTreeMap<Id, (Photo, String)>,
+    trash: BTreeMap<Id, (Photo, String)>,
+    albums: BTreeMap<Id, String>,
+    n: u64,
+    clock: u64,
+    room: u64,
+    /// The answers of the account from here on: gone after it did what was asked, or before.
+    lose: Vec<bool>,
+    /// Calls that changed something in the account.
+    calls: Vec<String>,
+}
+
+type W = Rc<RefCell<World>>;
+struct Pc(W);
+struct Net(W);
+
+fn hash(text: &str) -> String {
+    format!("h:{text}")
+}
+
+impl World {
+    fn id(&mut self) -> Id {
+        self.n += 1;
+        // Not in the order they were made in.
+        format!("{:08x}", (self.n as u32).wrapping_mul(2_654_435_761))
+    }
+    fn tick(&mut self) -> u64 {
+        self.clock += 1;
+        self.clock
+    }
+    fn taken(&self, at: &Place) -> bool {
+        let low = |p: &Place| {
+            (
+                p.dir.as_ref().map(|d| d.to_lowercase()),
+                p.file.to_lowercase(),
+            )
+        };
+        self.files.keys().any(|k| low(k) == low(at))
+            || (at.dir.is_none() && self.dir(&at.file).is_some())
+    }
+    fn dir(&self, file: &str) -> Option<String> {
+        self.dirs
+            .keys()
+            .find(|d| d.to_lowercase() == file.to_lowercase())
+            .cloned()
+    }
+    fn move_dir(&mut self, from: &str, to: &str) {
+        let inside = format!("{from}\\");
+        let new = |d: &str| {
+            if d == from {
+                Some(to.to_string())
+            } else {
+                d.strip_prefix(&inside).map(|rest| format!("{to}\\{rest}"))
+            }
+        };
+        self.dirs = std::mem::take(&mut self.dirs)
+            .into_iter()
+            .map(|(d, id)| (new(&d).unwrap_or(d), id))
+            .collect();
+        self.files = std::mem::take(&mut self.files)
+            .into_iter()
+            .map(|(mut at, f)| {
+                if let Some(to) = at.dir.as_deref().and_then(new) {
+                    at.dir = Some(to);
+                }
+                (at, f)
+            })
+            .collect();
+    }
+    // What a person does.
+    fn write(&mut self, dir: Option<&str>, file: &str, text: &str) {
+        let written = self.tick();
+        self.files.insert(
+            Place::new(dir, file),
+            F {
+                text: text.into(),
+                here: true,
+                clean: false,
+                written,
+                id: None,
+            },
+        );
+    }
+    fn add(&mut self, name: &str, text: &str, albums: &[&Id]) -> Id {
+        let id = self.id();
+        let p = Photo {
+            name: name.into(),
+            bytes: text.len() as u64,
+            at: 0,
+            original: None,
+            hash: Some(hash(text)),
+            albums: albums.iter().map(|a| a.to_string()).collect(),
+        };
+        self.photos.insert(id.clone(), (p, text.into()));
+        id
+    }
+    fn at(&self, id: &str) -> Vec<Place> {
+        self.files
+            .iter()
+            .filter(|(_, f)| f.id.as_deref() == Some(id))
+            .map(|(at, _)| at.clone())
+            .collect()
+    }
+    fn show(&self) -> Vec<String> {
+        self.files.keys().map(Place::text).collect()
+    }
+}
+
+impl Here for Pc {
+    fn look(&mut self) -> Result<Disk, String> {
+        let w = self.0.borrow();
+        let deep = |d: &str| d.contains('\\');
+        Ok(Disk {
+            dirs: w
+                .dirs
+                .iter()
+                .map(|(file, id)| Dir {
+                    file: file.clone(),
+                    deep: deep(file),
+                    id: id.clone(),
+                })
+                .collect(),
+            files: w
+                .files
+                .iter()
+                .map(|(at, f)| File {
+                    at: at.clone(),
+                    deep: at.dir.as_deref().is_some_and(deep),
+                    bytes: f.text.len() as u64,
+                    written: f.written,
+                    id: f.id.clone(),
+                    here: f.here,
+                    clean: f.clean,
+                    steady: false,
+                    not: at.file.ends_with(".txt").then_some(Why::Kind),
+                    hidden: at.file.starts_with('.'),
+                })
+                .collect(),
+        })
+    }
+    fn make_dir(&mut self, album: &str, file: &str) -> Result<(), String> {
+        let mut w = self.0.borrow_mut();
+        let file = w.dir(file).unwrap_or(file.into());
+        w.dirs.insert(file, Some(album.into()));
+        Ok(())
+    }
+    fn rename_dir(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let mut w = self.0.borrow_mut();
+        assert!(
+            from.to_lowercase() == to.to_lowercase() || !w.taken(&Place::new(None, to)),
+            "{to} is taken"
+        );
+        w.move_dir(from, to);
+        Ok(())
+    }
+    fn remove_dir(&mut self, file: &str) -> bool {
+        let mut w = self.0.borrow_mut();
+        let inside = format!("{file}\\");
+        let empty = !w.files.keys().any(|k| {
+            k.dir
+                .as_deref()
+                .is_some_and(|d| d == file || d.starts_with(&inside))
+        }) && !w.dirs.keys().any(|d| d.starts_with(&inside));
+        if empty {
+            w.dirs.remove(file);
+        }
+        empty
+    }
+    fn create(&mut self, id: &str, at: &Place, bytes: u64, _: i64) -> Result<u64, String> {
+        let mut w = self.0.borrow_mut();
+        assert!(!w.taken(at), "{} is taken", at.text());
+        assert!(
+            at.dir.as_ref().is_none_or(|d| w.dirs.contains_key(d)),
+            "no folder {:?}",
+            at.dir
+        );
+        let (written, text) = (w.tick(), w.photos.get(id).map(|p| p.1.clone()));
+        let text = text.unwrap_or("x".repeat(bytes as usize));
+        w.files.insert(
+            at.clone(),
+            F {
+                text,
+                here: false,
+                clean: true,
+                written,
+                id: Some(id.into()),
+            },
+        );
+        Ok(written)
+    }
+    fn rename(&mut self, from: &Place, to: &Place) -> Result<(), String> {
+        let mut w = self.0.borrow_mut();
+        let mut f = w.files.remove(from).ok_or("gone")?;
+        // As Windows does.
+        f.clean = false;
+        assert!(!w.taken(to), "{} is taken", to.text());
+        w.files.insert(to.clone(), f);
+        Ok(())
+    }
+    fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<(), String> {
+        let mut w = self.0.borrow_mut();
+        let f = w.files.get(at).ok_or("gone")?;
+        if (f.text.len() as u64, f.written) != was {
+            return Err("changed".into());
+        }
+        w.files.remove(at);
+        Ok(())
+    }
+    fn bind(&mut self, id: &str, at: &Place, was: (u64, u64)) -> Result<(), String> {
+        let mut w = self.0.borrow_mut();
+        let f = w.files.get_mut(at).ok_or("gone")?;
+        if (f.text.len() as u64, f.written) != was {
+            return Err("changed".into());
+        }
+        (f.id, f.clean) = (Some(id.into()), true);
+        Ok(())
+    }
+    fn hash(&mut self, at: &Place, was: (u64, u64)) -> Option<String> {
+        let w = self.0.borrow();
+        let f = w
+            .files
+            .get(at)
+            .filter(|f| (f.text.len() as u64, f.written) == was)?;
+        assert!(f.here, "a file with nothing in it is read");
+        Some(hash(&f.text))
+    }
+}
+
+impl Net {
+    /// Whether the answer gets lost, and whether that is after the work was done.
+    fn does<T>(
+        &self,
+        what: String,
+        f: impl FnOnce(&mut World) -> Result<T, Fail>,
+    ) -> Result<T, Fail> {
+        let mut w = self.0.borrow_mut();
+        let lost = || Fail::Later("no answer".into());
+        match w.lose.pop() {
+            Some(false) => Err(lost()),
+            Some(true) => {
+                let _ = f(&mut w);
+                Err(lost())
+            }
+            None => {
+                w.calls.push(what);
+                f(&mut w)
+            }
+        }
+    }
+}
+
+const NO: fn() -> Fail = || Fail::No("no".into());
+
+impl There for Net {
+    fn look(&mut self, _: bool) -> Result<Option<Cloud>, Fail> {
+        let w = self.0.borrow();
+        Ok(Some(Cloud {
+            photos: w
+                .photos
+                .iter()
+                .map(|(id, p)| (id.clone(), p.0.clone()))
+                .collect(),
+            albums: w.albums.clone(),
+            room: w.room,
+        }))
+    }
+    fn send(&mut self, s: Sending) -> Result<Id, Fail> {
+        self.does(
+            format!("send {} from {}", s.at.text(), s.from.is_some()),
+            |w| {
+                let f = w.files.get(s.at).cloned().ok_or(Fail::Changed)?;
+                if (f.text.len() as u64, f.written) != s.was {
+                    return Err(Fail::Changed);
+                }
+                if s.was.0 > w.room {
+                    return Err(Fail::Full);
+                }
+                let edit = s.from.is_some();
+                let same = w.photos.iter().find(|(_, (p, _))| {
+                    s.hash.is_some() && p.hash.as_deref() == s.hash && p.original.is_some() == edit
+                });
+                if let Some((id, _)) = same {
+                    return Ok(id.clone());
+                }
+                // The original of the one it was made from, or that one.
+                let original = s.from.map(|from| {
+                    let known = w.photos.get(from).or(w.trash.get(from));
+                    known
+                        .and_then(|(p, _)| p.original.clone())
+                        .unwrap_or(from.into())
+                });
+                let album = s.album.filter(|a| w.albums.contains_key(*a));
+                let p = Photo {
+                    name: s.at.file.clone(),
+                    bytes: s.was.0,
+                    at: 0,
+                    original,
+                    hash: s.hash.map(str::to_string),
+                    albums: album.iter().map(|a| a.to_string()).collect(),
+                };
+                w.photos.insert(s.id.into(), (p, f.text));
+                Ok(s.id.into())
+            },
+        )
+    }
+    fn rename(&mut self, id: &str, name: &str) -> Result<String, Fail> {
+        self.does(format!("rename {name}"), |w| {
+            let p = w.photos.get_mut(id).ok_or_else(NO)?;
+            p.0.name = if name.ends_with(".jpg") {
+                name.into()
+            } else {
+                format!("{name}.jpg")
+            };
+            Ok(p.0.name.clone())
+        })
+    }
+    fn rearrange(&mut self, id: &str, from: Option<&str>, to: Option<&str>) -> Result<(), Fail> {
+        self.does("rearrange".into(), |w| {
+            if [from, to]
+                .iter()
+                .flatten()
+                .any(|a| !w.albums.contains_key(*a))
+            {
+                return Err(NO());
+            }
+            let (p, _) = w.photos.get_mut(id).ok_or_else(NO)?;
+            p.albums
+                .retain(|a| (from.is_some() || to.is_some()) && Some(a.as_str()) != from);
+            if let Some(to) = to.filter(|t| !p.albums.iter().any(|a| a == t)) {
+                p.albums.push(to.into());
+                p.albums.sort();
+            }
+            Ok(())
+        })
+    }
+    fn trash(&mut self, ids: &[Id]) -> Result<(), Fail> {
+        self.does(format!("trash {}", ids.len()), |w| {
+            for id in ids {
+                if let Some(p) = w.photos.remove(id) {
+                    w.trash.insert(id.clone(), p);
+                }
+            }
+            Ok(())
+        })
+    }
+    fn new_album(&mut self, name: &str) -> Result<(Id, String), Fail> {
+        self.does(format!("album {name}"), |w| {
+            if w.albums
+                .values()
+                .any(|a| a.to_lowercase() == name.to_lowercase())
+            {
+                return Err(NO());
+            }
+            let id = w.id();
+            w.albums.insert(id.clone(), name.into());
+            Ok((id, name.into()))
+        })
+    }
+    fn rename_album(&mut self, album: &str, name: &str) -> Result<String, Fail> {
+        self.does(format!("rename album {name}"), |w| {
+            if w.albums
+                .iter()
+                .any(|(id, a)| id != album && a.to_lowercase() == name.to_lowercase())
+            {
+                return Err(NO());
+            }
+            *w.albums.get_mut(album).ok_or_else(NO)? = name.into();
+            Ok(name.into())
+        })
+    }
+    fn drop_album(&mut self, album: &str) -> Result<(), Fail> {
+        self.does("drop album".into(), |w| {
+            w.albums.remove(album).ok_or_else(NO)?;
+            for (p, _) in w.photos.values_mut().chain(w.trash.values_mut()) {
+                p.albums.retain(|a| a != album);
+            }
+            Ok(())
+        })
+    }
+    fn new_id(&mut self) -> Result<Id, Fail> {
+        Ok(self.0.borrow_mut().id())
+    }
+}
+
+struct Rig {
+    w: W,
+    s: Sync,
+    kept: Base,
+    /// The app ends before it keeps what need not be kept at once.
+    late: bool,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let w = World {
+            room: 1_000_000,
+            ..World::default()
+        };
+        Self {
+            w: Rc::new(RefCell::new(w)),
+            s: Sync::default(),
+            kept: Base::default(),
+            late: false,
+        }
+    }
+    fn w(&self) -> std::cell::RefMut<'_, World> {
+        self.w.borrow_mut()
+    }
+    fn round(&mut self) -> Result<Done, Fail> {
+        let (kept, late) = (&mut self.kept, self.late);
+        self.s.round(
+            &mut Pc(self.w.clone()),
+            &mut Net(self.w.clone()),
+            true,
+            &mut |b, now| {
+                if now || !late {
+                    *kept = b.clone();
+                }
+            },
+        )
+    }
+    /// Until nothing more happens. The question it ends with, if there is one.
+    fn settle(&mut self) -> Done {
+        for _ in 0..40 {
+            match self.round() {
+                Ok(d) if !d.soon => return d,
+                Ok(_) | Err(Fail::Later(_)) => {}
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+        panic!("it never settles: {:#?}\n{:#?}", self.w, self.s.base)
+    }
+    /// The app ended at this moment: what was kept is all there is.
+    fn restart(&mut self) {
+        self.s = Sync::new(self.kept.clone());
+    }
+    fn answer(&mut self, yes: bool) {
+        let kept = &mut self.kept;
+        self.s.answer(yes, &mut |b, _| *kept = b.clone());
+    }
+    fn show(&self) -> Vec<String> {
+        self.w().show()
+    }
+    /// Photos, photos in the trash, albums.
+    fn count(&self) -> (usize, usize, usize) {
+        let w = self.w();
+        (w.photos.len(), w.trash.len(), w.albums.len())
+    }
+    fn calls(&self) -> Vec<String> {
+        std::mem::take(&mut self.w().calls)
+    }
+
+    /// Both sides show the same, each photo once.
+    fn agrees(&self) {
+        let w = self.w();
+        for (id, (p, text)) in &w.photos {
+            let at = w.at(id);
+            let deep = |a: &Id| {
+                w.dirs
+                    .iter()
+                    .any(|(d, x)| x.as_ref() == Some(a) && d.contains('\\'))
+            };
+            // Its folder was moved into another one: until it is back, nothing comes into it.
+            let was_in = self.s.base.photos.get(id).and_then(|k| k.dir.as_ref());
+            let waits = p.albums.iter().chain(was_in).any(deep);
+            if at.is_empty() && waits {
+                continue;
+            }
+            assert_eq!(at.len(), 1, "{} {id} is at {at:?}", p.name);
+            let f = &w.files[&at[0]];
+            if at[0].dir.as_deref().is_some_and(|d| d.contains('\\')) {
+                continue;
+            }
+            assert_eq!(f.text, *text, "{id}");
+            if waits {
+                continue;
+            }
+            let Some(dir) = &at[0].dir else {
+                assert!(p.albums.is_empty(), "{id} is in no folder");
+                continue;
+            };
+            if !dir.contains('\\') {
+                let album = w.dirs[dir].as_ref().expect("the folder of an album");
+                assert!(p.albums.contains(album), "{id} in {dir}");
+            }
+        }
+        for (at, f) in &w.files {
+            let away =
+                at.file.ends_with(".txt") || at.dir.as_deref().is_some_and(|d| d.contains('\\'));
+            if !away {
+                let id =
+                    f.id.as_ref()
+                        .unwrap_or_else(|| panic!("{} is no photo", at.text()));
+                assert!(
+                    w.photos.contains_key(id),
+                    "{} is a photo that is gone",
+                    at.text()
+                );
+                assert!(f.clean, "{} still waits", at.text());
+            }
+        }
+        for (id, name) in &w.albums {
+            assert_eq!(
+                w.dirs.values().filter(|d| d.as_ref() == Some(id)).count(),
+                1,
+                "the folder of {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_photos_of_the_account_show_up_once_each_in_the_folder_of_their_album() {
+    let mut r = Rig::new();
+    {
+        let mut w = r.w();
+        w.albums.insert("a1".into(), "Coast".into());
+        w.albums.insert("a2".into(), "Zoo".into());
+        let (a, z) = ("a1".to_string(), "a2".to_string());
+        w.add("beach.jpg", "one", &[&a, &z]);
+        w.add("home.jpg", "two2", &[]);
+        w.add("Beach.jpg", "three", &[&a]);
+    }
+    assert!(r.settle().ask.is_none());
+    r.agrees();
+    let show = r.show();
+    assert_eq!(show.len(), 3, "{show:?}");
+    assert!(
+        show.contains(&"home.jpg".into()) && show.iter().any(|s| s.ends_with(" (2).jpg")),
+        "{show:?}"
+    );
+    // Nothing of it is on the disk, and nothing was sent back.
+    assert!(r.w().files.values().all(|f| !f.here));
+    assert_eq!(r.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn a_file_put_here_is_a_new_photo_in_its_album() {
+    let mut r = Rig::new();
+    r.w().write(None, "a.jpg", "one");
+    r.w().dirs.insert("Coast".into(), None);
+    r.w().dirs.insert("Empty".into(), None);
+    r.w().write(Some("Coast"), "b.jpg", "two2");
+    r.w().write(None, "notes.txt", "x");
+    r.w().write(None, ".hidden.jpg", "secret");
+    // Seen for the first time: it may still be growing.
+    r.round().unwrap();
+    assert_eq!(r.calls(), Vec::<String>::new());
+    let d = r.settle();
+    assert_eq!(d.left, [(Place::new(None, "notes.txt"), Why::Kind)]);
+    r.w().files.remove(&Place::new(None, ".hidden.jpg"));
+    r.agrees();
+    let w = r.w();
+    assert_eq!(w.albums.values().collect::<Vec<_>>(), ["Coast"]);
+    let b = w.photos.values().find(|p| p.0.name == "b.jpg").unwrap();
+    assert_eq!((b.0.albums.len(), &b.0.original), (1, &None));
+}
+
+#[test]
+fn a_file_that_still_grows_is_not_sent() {
+    let mut r = Rig::new();
+    for n in 1..6 {
+        r.w().write(None, "a.jpg", &"x".repeat(n));
+        assert!(r.round().unwrap().soon);
+    }
+    assert_eq!(r.calls(), Vec::<String>::new());
+    r.settle();
+    assert_eq!(r.calls(), ["send a.jpg from false"]);
+}
+
+#[test]
+fn saving_a_photo_again_makes_a_version_and_keeps_the_original() {
+    let mut r = Rig::new();
+    let id = r.w().add("a.jpg", "one", &[]);
+    r.settle();
+    let at = Place::new(None, "a.jpg");
+    let save = |r: &mut Rig, text: &str, replace: bool| {
+        let mut w = r.w();
+        let written = w.tick();
+        let f = w.files.get_mut(&at).unwrap();
+        (f.text, f.here, f.clean, f.written) = (text.into(), true, false, written);
+        if replace {
+            // Many programs write a new file and put it in the old one's place.
+            f.id = None;
+        }
+        drop(w);
+        r.settle();
+        r.agrees();
+    };
+    save(&mut r, "one better", false);
+    assert_eq!(r.show(), ["a (original).jpg", "a.jpg"]);
+    assert_eq!(
+        r.w().files[&Place::new(None, "a (original).jpg")]
+            .id
+            .as_ref(),
+        Some(&id)
+    );
+    // The next one takes the place of the version before, never of the original.
+    for (n, text) in ["one better still", "one best"].iter().enumerate() {
+        save(&mut r, text, n == 0);
+        let w = r.w();
+        assert_eq!((w.photos.len(), w.trash.len()), (2, n + 1));
+        assert!(w.photos.contains_key(&id));
+        let version = w.photos.values().find(|p| p.1 == *text).unwrap();
+        assert_eq!(version.0.original.as_ref(), Some(&id));
+    }
+    // Written again with the same in it: nothing to do.
+    r.calls();
+    save(&mut r, "one best", true);
+    assert_eq!(r.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn what_is_deleted_here_goes_to_the_trash_after_two_looks() {
+    let mut r = Rig::new();
+    let id = r.w().add("a.jpg", "one", &[]);
+    r.settle();
+    let at = Place::new(None, "a.jpg");
+    let f = r.w().files.remove(&at).unwrap();
+    assert!(r.round().unwrap().soon);
+    // Back again before the second one, as a program does that replaces a file.
+    r.w().files.insert(at.clone(), f);
+    r.settle();
+    assert_eq!(r.w().photos.len(), 1);
+    r.w().files.remove(&at);
+    r.settle();
+    let w = r.w();
+    assert!(w.photos.is_empty() && w.trash.contains_key(&id));
+}
+
+fn many(r: &mut Rig, n: usize) {
+    r.w().albums.insert("a1".into(), "Coast".into());
+    for i in 0..n {
+        r.w()
+            .add(&format!("{i}.jpg"), &format!("text {i}"), &[&"a1".into()]);
+    }
+    r.settle();
+}
+
+#[test]
+fn many_photos_gone_here_are_a_question_first() {
+    for (n, yes) in [(MANY, true), (MANY + 1, true), (MANY + 1, false)] {
+        let mut r = Rig::new();
+        many(&mut r, n);
+        r.w().files.clear();
+        r.w().dirs.clear();
+        let d = r.settle();
+        if n == MANY {
+            let w = r.w();
+            assert!(d.ask.is_none() && w.photos.is_empty() && w.albums.is_empty());
+            continue;
+        }
+        let Some(Ask::Trash(ids)) = d.ask else {
+            panic!()
+        };
+        assert_eq!((ids.len(), r.count()), (n, (n, 0, 1)));
+        // The question is still there after a restart.
+        r.restart();
+        assert!(r.settle().ask.is_some());
+        r.answer(yes);
+        assert!(r.settle().ask.is_none());
+        r.agrees();
+        assert_eq!(r.count(), if yes { (0, n, 0) } else { (n, 0, 1) });
+    }
+}
+
+#[test]
+fn many_photos_gone_in_the_account_at_once_are_a_question_too() {
+    for yes in [true, false] {
+        let mut r = Rig::new();
+        many(&mut r, 12);
+        let kept = Place::new(Some("Coast"), "3.jpg");
+        r.w().files.get_mut(&kept).unwrap().here = true;
+        let photos = std::mem::take(&mut r.w().photos);
+        r.w().trash.extend(photos);
+        assert_eq!(
+            r.settle()
+                .ask
+                .map(|a| matches!(a, Ask::Remove(ids) if ids.len() == 12)),
+            Some(true)
+        );
+        assert_eq!(r.w().files.len(), 12);
+        r.answer(yes);
+        r.settle();
+        r.agrees();
+        // No: what is on this computer is a photo again. The others were never here.
+        assert_eq!(r.show(), if yes { vec![] } else { vec![kept.text()] });
+    }
+}
+
+#[test]
+fn a_photo_changed_here_and_gone_there_is_kept() {
+    let mut r = Rig::new();
+    let id = r.w().add("a.jpg", "one", &[]);
+    r.settle();
+    let mut w = r.w();
+    let written = w.tick();
+    let f = w.files.get_mut(&Place::new(None, "a.jpg")).unwrap();
+    (f.text, f.here, f.clean, f.written) = ("mine".into(), true, false, written);
+    let p = w.photos.remove(&id).unwrap();
+    w.trash.insert(id, p);
+    drop(w);
+    r.settle();
+    r.agrees();
+    assert_eq!(
+        r.w()
+            .photos
+            .values()
+            .map(|p| p.1.as_str())
+            .collect::<Vec<_>>(),
+        ["mine"]
+    );
+}
+
+#[test]
+fn names_and_folders_go_both_ways() {
+    let mut r = Rig::new();
+    r.w().albums.insert("a1".into(), "Coast".into());
+    r.w().albums.insert("a2".into(), "Zoo".into());
+    let id = r.w().add("a.jpg", "one", &[&"a1".into(), &"a2".into()]);
+    r.settle();
+    assert_eq!(r.show(), ["Coast\\a.jpg"]);
+    let mv = |r: &mut Rig, from: (Option<&str>, &str), to: (Option<&str>, &str)| {
+        let f = r.w().files.remove(&Place::new(from.0, from.1)).unwrap();
+        r.w().files.insert(Place::new(to.0, to.1), f);
+        r.settle();
+        r.agrees();
+    };
+    mv(&mut r, (Some("Coast"), "a.jpg"), (Some("Coast"), "b.jpg"));
+    assert_eq!(r.w().photos[&id].0.name, "b.jpg");
+    // Out of the one folder and into the other: it stays in the albums it was not taken out of.
+    mv(&mut r, (Some("Coast"), "b.jpg"), (Some("Zoo"), "b.jpg"));
+    assert_eq!(r.w().photos[&id].0.albums, ["a2"]);
+    r.w().photos.get_mut(&id).unwrap().0.albums = vec!["a1".into(), "a2".into()];
+    r.settle();
+    assert_eq!(r.show(), ["Zoo\\b.jpg"]);
+    // Beside the folders: in no album.
+    mv(&mut r, (Some("Zoo"), "b.jpg"), (None, "b.jpg"));
+    assert!(r.w().photos[&id].0.albums.is_empty());
+    r.w().move_dir("Coast", "Seaside");
+    r.settle();
+    assert_eq!(r.w().albums["a1"], "Seaside");
+    {
+        let mut w = r.w();
+        w.albums.insert("a2".into(), "What? A zoo".into());
+        let p = &mut w.photos.get_mut(&id).unwrap().0;
+        (p.name, p.albums) = ("c.jpg".into(), vec!["a2".into()]);
+    }
+    r.settle();
+    assert_eq!(r.show(), ["What_ A zoo\\c.jpg"]);
+    r.w().albums.clear();
+    r.w().photos.get_mut(&id).unwrap().0.albums.clear();
+    r.settle();
+    assert_eq!(r.show(), ["c.jpg"]);
+    assert_eq!(r.w().dirs.len(), 0);
+    // Two albums cannot have one name: the folder keeps its own.
+    r.w().albums.insert("a3".into(), "One".into());
+    r.w().albums.insert("a4".into(), "Two".into());
+    r.settle();
+    let one = r.w().dirs.remove("One").unwrap();
+    let two = r.w().dirs.remove("Two").unwrap();
+    r.w().dirs.insert("one".into(), two);
+    r.w().dirs.insert("Uno".into(), one);
+    r.settle();
+    r.agrees();
+}
+
+#[test]
+fn a_folder_inside_a_folder_is_left_alone_and_nothing_of_it_is_lost() {
+    let mut r = Rig::new();
+    many(&mut r, 3);
+    r.w().dirs.insert("Year".into(), None);
+    r.w().write(Some("Year"), "x.jpg", "year");
+    r.w().move_dir("Coast", "Year\\Coast");
+    let d = r.settle();
+    assert_eq!((d.left.len(), r.count()), (3, (4, 0, 2)));
+    assert!(d.left.iter().all(|l| l.1 == Why::TooDeep));
+    r.w().move_dir("Year\\Coast", "Coast");
+    assert_eq!(r.settle().left, []);
+    r.agrees();
+}
+
+#[test]
+fn a_copy_is_a_photo_of_its_own() {
+    let mut r = Rig::new();
+    r.w().add("a.jpg", "one", &[]);
+    r.settle();
+    r.w().write(None, "a - Copy.jpg", "one");
+    // Two at once, too.
+    r.w().write(None, "b.jpg", "bee");
+    r.w().write(None, "b - Copy.jpg", "bee");
+    let d = r.settle();
+    r.agrees();
+    assert_eq!((r.w().photos.len(), d.left.len()), (4, 0));
+}
+
+#[test]
+fn without_room_a_file_waits_and_is_not_sent_again_and_again() {
+    let mut r = Rig::new();
+    r.w().room = 3;
+    r.w().write(None, "a.jpg", "four");
+    r.settle();
+    assert_eq!(r.settle().left, [(Place::new(None, "a.jpg"), Why::NoRoom)]);
+    assert_eq!(r.calls(), Vec::<String>::new());
+    r.w().room = 100;
+    r.s.again();
+    r.settle();
+    r.agrees();
+}
+
+#[test]
+fn what_is_switched_off_and_on_again_finds_its_files() {
+    let mut r = Rig::new();
+    many(&mut r, 4);
+    r.w().write(Some("Coast"), "new.jpg", "new");
+    r.settle();
+    r.calls();
+    // Off: what was only in the account goes from the folder, and the files that stay are ordinary ones.
+    let off = |r: &Rig| {
+        let mut w = r.w();
+        let stays = Place::new(Some("Coast"), "2.jpg");
+        w.files.get_mut(&stays).unwrap().here = true;
+        w.files.retain(|_, f| f.here);
+        w.files.values_mut().for_each(|f| f.id = None);
+        w.dirs.values_mut().for_each(|d| *d = None);
+    };
+    off(&r);
+    let base = super::still_there(r.kept.clone(), &Pc(r.w.clone()).look().unwrap());
+    r.s = Sync::new(base);
+    assert!(r.settle().ask.is_none());
+    r.agrees();
+    // The same when nothing at all is known any more.
+    off(&r);
+    r.s = Sync::default();
+    r.settle();
+    r.agrees();
+    assert_eq!((r.count(), r.calls()), ((5, 0, 1), vec![]));
+}
+
+#[test]
+fn names_fit_windows() {
+    for (name, is) in [
+        ("beach.jpg", "beach.jpg"),
+        ("a/b:c?.jpg", "a_b_c_.jpg"),
+        ("CON.jpg", "_CON.jpg"),
+        ("com1", "_com1"),
+        ("com10.jpg", "com10.jpg"),
+        ("Trip. ", "Trip"),
+        ("...", "_"),
+        ("~$x.jpg", "_~$x.jpg"),
+        ("a\u{1}b.jpg", "a_b.jpg"),
+        ("Été 港.jpg", "Été 港.jpg"),
+    ] {
+        assert_eq!(fit(name), is, "{name}");
+    }
+    let long = fit(&format!("{}.jpeg", "🌊".repeat(300)));
+    assert!(long.ends_with("🌊.jpeg") && long.encode_utf16().count() <= 180);
+}
+
+struct Dice(u64);
+impl Dice {
+    fn to(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+    fn of<T: Clone>(&mut self, all: &[T]) -> Option<T> {
+        (!all.is_empty()).then(|| all[self.to(all.len())].clone())
+    }
+}
+
+/// One thing that the person, another device or a program does.
+fn something(w: &mut World, d: &mut Dice) {
+    const NAMES: [&str; 6] = [
+        "a.jpg",
+        "A.jpg",
+        "b.jpg",
+        "a (2).jpg",
+        "a (original).jpg",
+        "c.png",
+    ];
+    const DIRS: [&str; 4] = ["Coast", "coast", "Zoo", "New folder"];
+    let files: Vec<Place> = w.files.keys().cloned().collect();
+    let dirs: Vec<String> = w.dirs.keys().cloned().collect();
+    let photos: Vec<Id> = w.photos.keys().cloned().collect();
+    let albums: Vec<Id> = w.albums.keys().cloned().collect();
+    let name = NAMES[d.to(NAMES.len())];
+    let text = format!("t{}", d.to(12));
+    let dir = if d.to(2) == 0 { None } else { d.of(&dirs) };
+    match d.to(17) {
+        0 | 1 => {
+            let at = Place::new(dir.as_deref(), name);
+            if !w.taken(&at) {
+                w.write(dir.as_deref(), name, &text);
+            }
+        }
+        2 | 3 => {
+            // Saved again, in place or by putting another in its place.
+            if let Some(at) = d.of(&files) {
+                let written = w.tick();
+                let f = w.files.get_mut(&at).unwrap();
+                (f.text, f.here, f.clean, f.written) = (text, true, false, written);
+                if d.to(2) == 0 {
+                    f.id = None;
+                }
+            }
+        }
+        4 | 5 => {
+            if let Some(from) = d.of(&files) {
+                let to = Place::new(dir.as_deref(), name);
+                if !w.taken(&to) {
+                    let mut f = w.files.remove(&from).unwrap();
+                    f.clean = false;
+                    w.files.insert(to, f);
+                }
+            }
+        }
+        6 => {
+            if let Some(at) = d.of(&files) {
+                w.files.remove(&at);
+            }
+        }
+        7 => {
+            // Opened, so that all of it is here.
+            if let Some(at) = d.of(&files) {
+                w.files.get_mut(&at).unwrap().here = true;
+            }
+        }
+        8 => {
+            let name = DIRS[d.to(DIRS.len())];
+            if !w.taken(&Place::new(None, name)) {
+                w.dirs.insert(name.into(), None);
+            }
+        }
+        9 => {
+            let name = DIRS[d.to(DIRS.len())];
+            if let Some(from) = d.of(&dirs)
+                && !w.taken(&Place::new(None, name))
+            {
+                w.move_dir(&from, name);
+            }
+        }
+        10 => {
+            if let (Some(from), Some(to)) = (d.of(&dirs), d.of(&dirs)) {
+                let at = format!("{to}\\{}", from.rsplit('\\').next().unwrap());
+                if from != to && !to.starts_with(&format!("{from}\\")) && w.dir(&at).is_none() {
+                    w.move_dir(&from, &at);
+                }
+            }
+        }
+        11 => {
+            if let Some(gone) = d.of(&dirs) {
+                let inside = format!("{gone}\\");
+                w.dirs.retain(|d, _| *d != gone && !d.starts_with(&inside));
+                w.files.retain(|at, _| {
+                    !at.dir
+                        .as_ref()
+                        .is_some_and(|d| *d == gone || d.starts_with(&inside))
+                });
+            }
+        }
+        12 => {
+            let album = d.of(&albums);
+            w.add(name, &text, &album.iter().collect::<Vec<_>>());
+        }
+        13 => {
+            if let Some(id) = d.of(&photos) {
+                let p = w.photos.remove(&id).unwrap();
+                w.trash.insert(id, p);
+            } else if let Some((id, p)) = w.trash.pop_first() {
+                w.photos.insert(id, p);
+            }
+        }
+        14 => {
+            if let Some(id) = d.of(&photos) {
+                w.photos.get_mut(&id).unwrap().0.name = name.into();
+            }
+        }
+        15 => {
+            if let (Some(id), Some(a)) = (d.of(&photos), d.of(&albums)) {
+                let all = &mut w.photos.get_mut(&id).unwrap().0.albums;
+                match all.iter().position(|x| *x == a) {
+                    Some(i) => drop(all.remove(i)),
+                    None => all.push(a),
+                }
+                all.sort();
+            }
+        }
+        _ => {
+            let name = DIRS[d.to(DIRS.len())];
+            let free = !w
+                .albums
+                .values()
+                .any(|a| a.to_lowercase() == name.to_lowercase());
+            match (d.of(&albums), d.to(3)) {
+                (Some(a), 0) => {
+                    w.albums.remove(&a);
+                    for (p, _) in w.photos.values_mut().chain(w.trash.values_mut()) {
+                        p.albums.retain(|x| *x != a);
+                    }
+                }
+                (Some(a), 1) if free => drop(w.albums.insert(a, name.into())),
+                _ if free => {
+                    let id = w.id();
+                    w.albums.insert(id, name.into());
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Everything the account has, its trash included.
+fn texts(w: &World) -> BTreeSet<String> {
+    w.photos
+        .values()
+        .chain(w.trash.values())
+        .map(|p| p.1.clone())
+        .collect()
+}
+
+#[test]
+fn whatever_happens_both_sides_agree_in_the_end_and_nothing_is_lost() {
+    // Which ones, for a longer run: FOLDER_SEEDS=4001-100000.
+    let range = std::env::var("FOLDER_SEEDS").ok();
+    let (from, to) = range
+        .as_deref()
+        .and_then(|r| r.split_once('-'))
+        .unwrap_or(("1", "4000"));
+    for seed in from.parse::<u64>().unwrap()..=to.parse().unwrap() {
+        let mut d = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut r = Rig::new();
+        for _ in 0..3 {
+            r.late = d.to(2) == 0;
+            for _ in 0..d.to(12) + 1 {
+                something(&mut r.w(), &mut d);
+                if d.to(3) == 0 {
+                    // Answers get lost, and the app ends at any moment.
+                    let lose = (0..d.to(3)).map(|_| d.to(2) == 0).collect();
+                    r.w().lose = lose;
+                    let _ = r.round();
+                    r.w().lose.clear();
+                }
+                if d.to(8) == 0 {
+                    r.restart();
+                }
+            }
+            let before = texts(&r.w());
+            while r.settle().ask.is_some() {
+                let yes = d.to(2) == 0;
+                r.answer(yes);
+            }
+            // A file that could not go is tried again when it is asked for.
+            r.s.again();
+            r.settle();
+            let seen = format!(
+                "seed {seed} {:?}
+{:?}
+{:?}",
+                r.w,
+                r.s.base,
+                r.kept == r.s.base
+            );
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| r.agrees())).is_err() {
+                panic!("{seen}");
+            }
+            r.agrees();
+            let after = texts(&r.w());
+            assert!(before.is_subset(&after), "seed {seed}");
+            for (at, f) in &r.w().files {
+                let deep = at.dir.as_deref().is_some_and(|d| d.contains('\\'));
+                assert!(
+                    deep || after.contains(&f.text),
+                    "seed {seed}: {}",
+                    at.text()
+                );
+            }
+            // Nothing is done over and over.
+            r.calls();
+            r.settle();
+            assert_eq!(r.calls(), Vec::<String>::new(), "seed {seed}");
+        }
+    }
+}
+
+#[test]
+fn it_waits_for_what_counts_and_pauses_longer_after_each_failure() {
+    use super::{AGAIN, Kind, Question, Word, after, listen};
+    use std::time::{Duration, Instant};
+    let (say, words) = std::sync::mpsc::channel();
+    let long = Duration::from_secs(600);
+    let q = Question {
+        kind: Kind::Trash,
+        count: 11,
+    };
+    // While the account is not reached, what is done in the folder does not make it ask sooner. An answer does.
+    say.send(Word::Nudge).unwrap();
+    say.send(Word::Answer(true, q)).unwrap();
+    assert!(matches!(listen(&words, long, false), Word::Answer(true, a) if a == q));
+    // Else it looks soon after, once for all that was done.
+    (0..3).for_each(|_| say.send(Word::Nudge).unwrap());
+    let began = Instant::now();
+    assert!(matches!(listen(&words, long, true), Word::Nudge));
+    assert!(began.elapsed() < Duration::from_secs(30) && words.try_recv().is_err());
+    drop(say);
+    assert!(matches!(listen(&words, long, true), Word::Stop));
+    assert_eq!(after(0), Duration::from_secs(AGAIN[0]));
+    assert_eq!(after(99), Duration::from_secs(300));
+}

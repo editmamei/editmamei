@@ -218,7 +218,11 @@ async fn install(app: &AppHandle, update: &Update) -> Result<(), ()> {
     }
     let bytes = update.download(|_, _| {}, || {}).await.map_err(|_| ())?;
     crate::remote::before_update(app).await;
-    update.install(bytes).map_err(|_| ())
+    let done = update.install(bytes).map_err(|_| ());
+    if done.is_err() {
+        crate::remote::resume(app);
+    }
+    done
 }
 
 /// The .rpm path. The plugin installs with `rpm -U`, which rpm 6 (Fedora 43 and later) refuses for a package that

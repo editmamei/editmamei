@@ -1,0 +1,488 @@
+//! With Windows itself: each test registers a cloud folder of its own in the temporary folder and takes it back, so they
+//! run only when asked for (`cargo test --features remote -- --ignored shell`).
+
+use super::*;
+use crate::remote::folder::plan::{Base, Cloud, Id, Photo};
+use crate::remote::folder::sync::{Done, Fail, Sending, Sync, There};
+use std::process::Command;
+
+const A: &str = "0000000000000000000000000000000a";
+const B: &str = "0000000000000000000000000000000b";
+const ALBUM_1: &str = "000000000000000000000000000000a1";
+
+fn bytes(seed: u8, n: usize) -> Vec<u8> {
+    (0..n).map(|i| (i / 7) as u8 ^ seed).collect()
+}
+
+fn hash_of(b: &[u8]) -> String {
+    let mut whole = Sha256::new();
+    b.chunks(HASH_PART)
+        .for_each(|c| whole.update(Sha256::digest(c)));
+    whole
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+type Held = (Cloud, BTreeMap<Id, Vec<u8>>, u32);
+
+/// An account in memory, and the folder it is sent files from.
+#[derive(Clone, Default)]
+struct Net(Arc<Mutex<Held>>, PathBuf);
+
+impl Net {
+    fn add(&self, id: &str, name: &str, b: Vec<u8>, albums: &[&str]) {
+        let mut n = self.0.lock().unwrap();
+        let p = Photo {
+            name: name.into(),
+            bytes: b.len() as u64,
+            at: 1_700_000_000_000,
+            original: None,
+            hash: Some(hash_of(&b)),
+            albums: albums.iter().map(|a| a.to_string()).collect(),
+        };
+        n.0.photos.insert(id.into(), p);
+        n.1.insert(id.into(), b);
+    }
+    fn names(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .0
+            .photos
+            .values()
+            .map(|p| p.name.clone())
+            .collect()
+    }
+}
+
+impl There for Net {
+    fn look(&mut self, _: bool) -> Result<Option<Cloud>, Fail> {
+        Ok(Some(Cloud {
+            room: 1 << 30,
+            ..self.0.lock().unwrap().0.clone()
+        }))
+    }
+    fn send(&mut self, s: Sending) -> Result<Id, Fail> {
+        let b = std::fs::read(path_in(&self.1, s.at)).unwrap();
+        self.add(
+            s.id,
+            &s.at.file,
+            b,
+            &s.album.into_iter().collect::<Vec<_>>(),
+        );
+        self.0
+            .lock()
+            .unwrap()
+            .0
+            .photos
+            .get_mut(s.id)
+            .unwrap()
+            .original = s.from.map(str::to_string);
+        Ok(s.id.into())
+    }
+    fn rename(&mut self, id: &str, name: &str) -> Result<String, Fail> {
+        self.0.lock().unwrap().0.photos.get_mut(id).unwrap().name = name.into();
+        Ok(name.into())
+    }
+    fn rearrange(&mut self, id: &str, _: Option<&str>, to: Option<&str>) -> Result<(), Fail> {
+        self.0.lock().unwrap().0.photos.get_mut(id).unwrap().albums =
+            to.into_iter().map(str::to_string).collect();
+        Ok(())
+    }
+    fn trash(&mut self, ids: &[Id]) -> Result<(), Fail> {
+        ids.iter()
+            .for_each(|i| drop(self.0.lock().unwrap().0.photos.remove(i)));
+        Ok(())
+    }
+    fn new_album(&mut self, name: &str) -> Result<(Id, String), Fail> {
+        let id = self.new_id()?;
+        self.0
+            .lock()
+            .unwrap()
+            .0
+            .albums
+            .insert(id.clone(), name.into());
+        Ok((id, name.into()))
+    }
+    fn rename_album(&mut self, album: &str, name: &str) -> Result<String, Fail> {
+        self.0
+            .lock()
+            .unwrap()
+            .0
+            .albums
+            .insert(album.into(), name.into());
+        Ok(name.into())
+    }
+    fn drop_album(&mut self, album: &str) -> Result<(), Fail> {
+        self.0.lock().unwrap().0.albums.remove(album);
+        Ok(())
+    }
+    fn new_id(&mut self) -> Result<Id, Fail> {
+        let mut n = self.0.lock().unwrap();
+        n.2 += 1;
+        Ok(format!("{:032x}", 0xf000 + n.2))
+    }
+}
+
+struct Rig {
+    root: PathBuf,
+    who: String,
+    net: Net,
+    shell: Shell,
+    sync: Sync,
+    /// Last, so that nothing is connected any more.
+    _left: Left,
+}
+
+/// Takes back what a test registered and made, whatever became of the test.
+struct Left(PathBuf, String);
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        let gone = Shell::unregister(&self.1);
+        let _ = std::fs::remove_dir_all(&self.0);
+        if !std::thread::panicking() {
+            gone.unwrap();
+        }
+    }
+}
+
+impl Rig {
+    fn new(name: &str) -> Self {
+        let who = format!("test-{name}-{}", std::process::id());
+        let root = std::env::temp_dir().join(format!("editmamei-{who}"));
+        std::fs::create_dir(&root).unwrap();
+        let root = crate::files::local_path(&root.to_string_lossy()).unwrap();
+        assert!(!Shell::is_ours(&root, &who));
+        let _left = Left(root.clone(), who.clone());
+        Shell::register(&root, &who).unwrap();
+        assert!(Shell::is_ours(&root, &who));
+        let net = Net(Arc::default(), root.clone());
+        let shell = Self::connected(&root, &net);
+        Self {
+            root,
+            who,
+            net,
+            shell,
+            sync: Sync::default(),
+            _left,
+        }
+    }
+    fn connected(root: &Path, net: &Net) -> Shell {
+        let mut shell = Shell::new(root).unwrap();
+        let from = net.clone();
+        let fetch: Fetch = Arc::new(move |id, size, take| {
+            let b = from
+                .0
+                .lock()
+                .unwrap()
+                .1
+                .get(id)
+                .cloned()
+                .unwrap_or_default();
+            assert_eq!(b.len() as u64, size);
+            // As a network brings it: in pieces of no particular size.
+            b.chunks(70_001).all(take) || true
+        });
+        shell.connect(fetch, Box::new(|| {})).unwrap();
+        shell
+    }
+    fn round(&mut self) -> (Done, bool) {
+        let d = self
+            .sync
+            .round(&mut self.shell, &mut self.net, true, &mut |_, _| {})
+            .unwrap();
+        (d, self.shell.wishes())
+    }
+    fn settle(&mut self) -> Done {
+        for _ in 0..50 {
+            let (d, more) = self.round();
+            if !d.soon && !more {
+                return d;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        panic!("it never settles: {:#?}", self.shell.look())
+    }
+    fn file(&mut self, dir: Option<&str>, name: &str) -> File {
+        let at = Place::new(dir, name);
+        let disk = self.shell.look().unwrap();
+        let f = disk.files.iter().find(|f| f.at == at);
+        f.unwrap_or_else(|| panic!("{} in {disk:#?}", at.text()))
+            .clone()
+    }
+    /// As another program does it: what this one does itself Windows treats differently.
+    fn other(&self, script: &str) -> String {
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .current_dir(&self.root)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{script}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().into()
+    }
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn a_photo_shows_with_its_size_and_date_and_comes_when_it_is_opened() {
+    let mut r = Rig::new("open");
+    let (a, b) = (bytes(1, 5_000_003), bytes(2, 4096));
+    r.net
+        .0
+        .lock()
+        .unwrap()
+        .0
+        .albums
+        .insert(ALBUM_1.into(), "Coast".into());
+    r.net.add(A, "beach.jpg", a.clone(), &[ALBUM_1]);
+    r.net.add(B, "small.png", b.clone(), &[]);
+    r.settle();
+    let f = r.file(Some("Coast"), "beach.jpg");
+    assert_eq!(
+        (f.bytes, f.here, f.clean, f.id.as_deref()),
+        (a.len() as u64, false, true, Some(A))
+    );
+    assert_eq!(f.written, disk_time(1_700_000_000_000));
+    // The whole file, as another program reads it.
+    let sum = |b: &[u8]| {
+        Sha256::digest(b)
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect::<String>()
+    };
+    assert_eq!(r.other("(Get-FileHash Coast\\beach.jpg).Hash"), sum(&a));
+    assert_eq!(r.other("(Get-FileHash small.png).Hash"), sum(&b));
+    let f = r.file(Some("Coast"), "beach.jpg");
+    assert_eq!(
+        (f.here, f.clean, f.written),
+        (true, true, disk_time(1_700_000_000_000))
+    );
+    let at = Place::new(Some("Coast"), "beach.jpg");
+    assert_eq!(r.shell.hash(&at, (f.bytes, f.written)), Some(hash_of(&a)));
+    // Opening it changed nothing in the account.
+    r.settle();
+    assert_eq!(r.net.names(), ["beach.jpg", "small.png"]);
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn what_the_person_does_in_explorer_reaches_the_account() {
+    let mut r = Rig::new("do");
+    r.net
+        .0
+        .lock()
+        .unwrap()
+        .0
+        .albums
+        .insert(ALBUM_1.into(), "Coast".into());
+    r.net.add(A, "a.jpg", bytes(1, 300_000), &[ALBUM_1]);
+    r.net.add(B, "b.jpg", bytes(2, 200_000), &[]);
+    r.settle();
+    r.other("Rename-Item Coast\\a.jpg c.jpg; Move-Item b.jpg Coast\\b.jpg");
+    r.settle();
+    assert_eq!(r.net.names(), ["c.jpg", "b.jpg"]);
+    // Neither had to be brought here for that.
+    let (a, b) = (
+        r.file(Some("Coast"), "c.jpg"),
+        r.file(Some("Coast"), "b.jpg"),
+    );
+    assert_eq!(
+        (a.here, a.clean, b.here, b.clean),
+        (false, true, false, true)
+    );
+    // Saved again, by writing to it.
+    r.other("Add-Content Coast\\c.jpg more -NoNewline");
+    r.settle();
+    let made = r
+        .net
+        .0
+        .lock()
+        .unwrap()
+        .0
+        .photos
+        .values()
+        .find(|p| p.original.is_some())
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        (made.name.as_str(), made.bytes, made.original.as_deref()),
+        ("c.jpg", 300_004, Some(A))
+    );
+    assert_eq!(
+        r.file(Some("Coast"), "c (original).jpg").id.as_deref(),
+        Some(A)
+    );
+    let f = r.file(Some("Coast"), "c.jpg");
+    assert!(f.clean && f.here && f.id.as_deref() != Some(A));
+    // A new file, a new folder, and one deleted.
+    r.other("mkdir Trip | Out-Null; Copy-Item Coast\\c.jpg Trip\\d.jpg; Remove-Item Coast\\b.jpg");
+    r.settle();
+    let n = r.net.names();
+    assert!(
+        n.contains(&"d.jpg".into()) && !n.contains(&"b.jpg".into()),
+        "{n:?}"
+    );
+    assert!(
+        r.net
+            .0
+            .lock()
+            .unwrap()
+            .0
+            .albums
+            .values()
+            .any(|a| a == "Trip")
+    );
+    // A file someone still writes to is left until they are done.
+    let hold = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .share_mode(7)
+        .open(r.root.join("e.jpg"))
+        .unwrap();
+    std::fs::write(r.root.join("e.jpg"), bytes(3, 5000)).unwrap();
+    for _ in 0..4 {
+        r.round();
+    }
+    assert!(!r.net.names().contains(&"e.jpg".into()));
+    drop(hold);
+    r.settle();
+    assert!(r.net.names().contains(&"e.jpg".into()));
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn what_changes_in_the_account_changes_the_files() {
+    let mut r = Rig::new("there");
+    r.net
+        .0
+        .lock()
+        .unwrap()
+        .0
+        .albums
+        .insert(ALBUM_1.into(), "Coast".into());
+    r.net.add(A, "a.jpg", bytes(1, 300_000), &[ALBUM_1]);
+    r.net.add(B, "b.jpg", bytes(2, 200_000), &[ALBUM_1]);
+    r.settle();
+    {
+        let mut n = r.net.0.lock().unwrap();
+        n.0.albums.insert(ALBUM_1.into(), "Seaside".into());
+        n.0.photos.get_mut(A).unwrap().name = "z.jpg".into();
+        n.0.photos.remove(B);
+    }
+    r.settle();
+    let disk = r.shell.look().unwrap();
+    assert_eq!(
+        disk.files.iter().map(|f| f.at.text()).collect::<Vec<_>>(),
+        ["Seaside\\z.jpg"]
+    );
+    assert!(!disk.files[0].here && disk.files[0].clean);
+    r.net.0.lock().unwrap().0.albums.clear();
+    r.net
+        .0
+        .lock()
+        .unwrap()
+        .0
+        .photos
+        .get_mut(A)
+        .unwrap()
+        .albums
+        .clear();
+    r.settle();
+    let disk = r.shell.look().unwrap();
+    assert_eq!(
+        (disk.files[0].at.text(), disk.dirs.len()),
+        ("z.jpg".into(), 0)
+    );
+    // Nothing is ever written over.
+    std::fs::write(r.root.join("y.jpg"), "mine").unwrap();
+    let to = |s: &str| Place::new(None, s);
+    assert!(r.shell.rename(&to("z.jpg"), &to("y.jpg")).is_err());
+    assert_eq!(std::fs::read(r.root.join("y.jpg")).unwrap(), b"mine");
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn keeping_a_photo_here_and_freeing_its_space() {
+    let mut r = Rig::new("wish");
+    let a = bytes(1, 3_000_000);
+    r.net.add(A, "a.jpg", a.clone(), &[]);
+    r.settle();
+    r.other("attrib +p -u a.jpg");
+    r.settle();
+    assert!(r.file(None, "a.jpg").here);
+    r.other("attrib +u -p a.jpg");
+    r.settle();
+    assert!(!r.file(None, "a.jpg").here);
+    // Opened after that, it stays: the wish was for once.
+    r.other("Get-FileHash a.jpg | Out-Null");
+    r.settle();
+    assert!(r.file(None, "a.jpg").here);
+    // One that was changed does not lose what is in it.
+    r.other("Add-Content a.jpg more -NoNewline; attrib +u a.jpg");
+    r.shell.look().unwrap();
+    r.shell.wishes();
+    assert_eq!(
+        std::fs::read(r.root.join("a.jpg")).unwrap().len(),
+        a.len() + 4
+    );
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn it_goes_on_after_a_restart_and_leaves_what_is_here_when_it_is_switched_off() {
+    let mut r = Rig::new("off");
+    r.net.add(A, "a.jpg", bytes(1, 300_000), &[]);
+    r.net.add(B, "b.jpg", bytes(2, 200_000), &[]);
+    r.settle();
+    r.other("Get-FileHash a.jpg | Out-Null");
+    // The app ended, and nothing is known.
+    r.shell.connection = None;
+    r.sync = Sync::default();
+    // An update of the app registers it again: the files stay what they are.
+    Shell::register(&r.root, &r.who).unwrap();
+    r.shell = Rig::connected(&r.root, &r.net);
+    r.settle();
+    assert_eq!(
+        (r.net.names().len(), r.shell.look().unwrap().files.len()),
+        (2, 2)
+    );
+    assert_eq!(
+        r.other("(Get-Item b.jpg).Length; (Get-FileHash b.jpg).Hash.Length"),
+        "200000\r\n64"
+    );
+    r.other("attrib +u b.jpg");
+    r.settle();
+    let base: Base = r.sync.base.clone();
+    // Off.
+    r.shell.connection = None;
+    Shell::unregister(&r.who).unwrap();
+    let left: Vec<_> = std::fs::read_dir(&r.root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["a.jpg"]);
+    assert!(!Shell::is_ours(&r.root, &r.who));
+    // On again: the one that stayed is the photo it was.
+    Shell::register(&r.root, &r.who).unwrap();
+    r.shell = Rig::connected(&r.root, &r.net);
+    let disk = r.shell.look().unwrap();
+    r.sync = Sync::new(crate::remote::folder::still_there(base, &disk));
+    r.settle();
+    assert_eq!(r.net.names(), ["a.jpg", "b.jpg"]);
+    assert_eq!(r.file(None, "a.jpg").id.as_deref(), Some(A));
+    // The folder itself gone is no wish to delete the photos.
+    std::fs::rename(&r.root, r.root.with_extension("moved")).unwrap();
+    assert!(r.shell.look().is_err());
+    std::fs::create_dir(&r.root).unwrap();
+    assert!(r.shell.look().is_err());
+    std::fs::remove_dir(&r.root).unwrap();
+    std::fs::rename(r.root.with_extension("moved"), &r.root).unwrap();
+    assert!(r.shell.look().is_ok());
+}

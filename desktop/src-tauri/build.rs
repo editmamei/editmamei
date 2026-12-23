@@ -93,6 +93,13 @@ const APP_COMMANDS: &[&str] = &[
     "remote_turn_off",
     "remote_cancel",
     "remote_forget",
+    "remote_folder_on",
+    "remote_folder_off",
+    "remote_folder_choose",
+    "remote_folder_answer",
+    "remote_folder_again",
+    "remote_folder_open",
+    "remote_folder_at_login",
 ];
 
 fn main() {

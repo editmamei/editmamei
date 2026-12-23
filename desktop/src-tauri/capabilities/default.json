@@ -96,6 +96,13 @@
     "allow-remote-turn-on",
     "allow-remote-turn-off",
     "allow-remote-cancel",
-    "allow-remote-forget"
+    "allow-remote-forget",
+    "allow-remote-folder-on",
+    "allow-remote-folder-off",
+    "allow-remote-folder-choose",
+    "allow-remote-folder-answer",
+    "allow-remote-folder-again",
+    "allow-remote-folder-open",
+    "allow-remote-folder-at-login"
   ]
 }

@@ -283,6 +283,22 @@ to: the status says `available: false`, the page is not shown and it cannot be t
   move the edits of another. A photo that an app closes with edits that were never saved is kept first, and stays open if that
   fails. When remote control ends, photos with work that is in no file are kept as new layered files in the
   chosen folder, and the page says which.
+- **The photo folder** (`folder/`, Windows only): the photo storage of the person's account as a folder in File Explorer, made with
+  Windows' own Cloud Files. It is off until the person turns it on, needs this computer to be in their account, and does not need
+  remote control to be on. Each photo is there once, with its real size and date: in the folder of an album, or beside those
+  folders. Its bytes come when a program opens it, and "Always keep on this device" and "Free up space" work as in other cloud
+  folders. While it is on, the app goes on with its window closed, as it does for remote control.
+  - `plan.rs` compares the folder, the account and what was last the same in both, and does nothing itself; `sync.rs` carries it out
+    one step at a time; `shell.rs` is Windows; `line.rs` is the account, each request signed with this computer's key.
+  - A photo that is saved again is stored as a new version and the original stays beside it. A later save replaces only the version that
+    this folder made. A photo that is deleted goes to the trash of the account. More than 10 going at once is a question
+    first, on either side.
+  - A file that cannot be kept (another kind, over 100 MB, in a folder inside a folder, no room) stays where it is, and the page says why.
+  - The folder is looked at every few seconds and the account every minute. A folder that was deleted, moved or replaced
+    never counts as deleted photos.
+  - Turned off, and when the app is uninstalled: photos that are only in the account leave the folder, downloaded ones stay as ordinary files.
+  - The tests of `shell.rs` make a cloud folder of their own in the temporary folder, so they run only when asked for:
+    `cargo test --features remote -- --ignored shell`. `FOLDER_SEEDS=1-100000` runs more of the random histories in `tests.rs`.
 - **What was done** (`activity.rs`): a list on this computer only, which the person can clear. Open photos that could not be kept
   are on it too, so that it is still said after the app was closed.
 

@@ -14,6 +14,8 @@ mod at_login;
 mod background;
 mod documents;
 mod engine;
+#[cfg_attr(not(all(windows, feature = "remote")), path = "folder/none.rs")]
+mod folder;
 mod jws;
 mod link;
 mod photos;
@@ -215,12 +217,15 @@ impl Now {
 
 pub struct RemoteState {
     /// None in a build without the feature: then nothing here does anything.
-    connect: Option<ConnectState>,
+    connect: Option<Arc<ConnectState>>,
     now: Mutex<Now>,
     /// Grants already taken: neither turning it off and on nor starting the app again makes one good again.
     used: Mutex<Used>,
     /// Which files here are photos of the account.
     origins: Mutex<Origins>,
+    /// The photo storage as a folder here.
+    #[cfg(all(windows, feature = "remote"))]
+    folder: folder::State,
     /// One of turn on, turn off and forget at a time.
     turn: tokio::sync::Mutex<()>,
     /// The icon as it is now.
@@ -233,13 +238,15 @@ impl Default for RemoteState {
         let connect = CONNECT.map(|base| {
             let endpoints = Endpoints::new(base).expect("the remote address is valid");
             let store = Arc::new(KeyringStore::for_endpoints(&endpoints));
-            ConnectState::new(endpoints, store)
+            Arc::new(ConnectState::new(endpoints, store))
         });
         Self {
             connect,
             now: Mutex::default(),
             used: Mutex::default(),
             origins: Mutex::default(),
+            #[cfg(all(windows, feature = "remote"))]
+            folder: folder::State::default(),
             turn: tokio::sync::Mutex::new(()),
             #[cfg(feature = "remote")]
             drawn: Mutex::default(),
@@ -248,7 +255,7 @@ impl Default for RemoteState {
 }
 
 impl RemoteState {
-    fn connect(&self) -> Result<&ConnectState, String> {
+    fn connect(&self) -> Result<&Arc<ConnectState>, String> {
         self.connect
             .as_ref()
             .ok_or_else(|| "Remote control is not in this version.".to_string())
@@ -299,6 +306,8 @@ pub struct Status {
     current: Option<Current>,
     /// Newest first.
     activity: Vec<Entry>,
+    /// The person's photo storage as a folder here. None where the app cannot do that.
+    photo_folder: Option<folder::Shown>,
 }
 
 fn status(app: &AppHandle) -> Status {
@@ -310,6 +319,7 @@ fn status(app: &AppHandle) -> Status {
     };
     let known = state.now.lock().unwrap().linked;
     let linked = known.unwrap_or_else(|| matches!(state.identity(), Ok(Some(_))));
+    let photo_folder = state.connect.as_ref().and_then(|_| folder::shown(app));
     let mut now = state.now.lock().unwrap();
     now.linked.get_or_insert(linked);
     if state.connect.is_some()
@@ -335,9 +345,10 @@ fn status(app: &AppHandle) -> Status {
         at_login: state
             .connect
             .as_ref()
-            .and_then(|_| at_login::is_on(&login_name(app))),
+            .and_then(|_| at_login::is_on(&login_name(app), BACKGROUND)),
         current: now.current.clone(),
         activity: now.activity.list(),
+        photo_folder,
     }
 }
 
@@ -599,7 +610,8 @@ impl Host for App {
     fn origin(&self, file: &Path) -> Option<String> {
         let state = self.app.state::<RemoteState>();
         let own = own_file(&self.app, ORIGINS_FILE)?;
-        state.origins.lock().unwrap().of(&own, file)
+        let known = state.origins.lock().unwrap().of(&own, file);
+        known.or_else(|| folder::origin(&self.app, file))
     }
 
     fn made_from(&self, file: &Path, id: &str) {
@@ -945,7 +957,13 @@ pub async fn remote_choose_output(
     };
     off_thread(move || {
         change(&app, |c| {
-            c.output = Some(sharable(&p)?);
+            let real = sharable(&p)?;
+            if folder::overlaps(&app, &real) {
+                return Err(
+                    "Your photo folder is there. Choose another place for finished photos.".into(),
+                );
+            }
+            c.output = Some(real);
             Ok(())
         })
     })
@@ -991,7 +1009,7 @@ pub async fn remote_set_at_login(app: AppHandle, on: bool) -> Result<Status, App
         if on && state.identity()?.is_none() {
             return Err("Turn on Remote control once first, so you can sign in.".into());
         }
-        at_login::set(&login_name(&app), on)?;
+        at_login::set(&login_name(&app), BACKGROUND, on)?;
         Ok(status(&app))
     })
     .await?
@@ -1106,13 +1124,46 @@ pub use at_login::FLAG as BACKGROUND;
 
 /// Windows started the app because the person chose that here. The word alone is not enough.
 pub fn starts_in_background(app: &AppHandle) -> bool {
-    app.state::<RemoteState>().connect.is_some()
-        && std::env::args().any(|a| a == BACKGROUND)
-        && at_login::is_on(&login_name(app)) == Some(true)
+    let told = |flag: &str| std::env::args().any(|a| a == flag);
+    told(BACKGROUND) && turns_on_at_login(app)
+        || told(folder::BACKGROUND) && folder::starts_at_login(app)
 }
 
-/// Turns remote control on with no window open. Why it did not is on the page and beside the clock.
+fn turns_on_at_login(app: &AppHandle) -> bool {
+    app.state::<RemoteState>().connect.is_some()
+        && at_login::is_on(&login_name(app), BACKGROUND) == Some(true)
+}
+
+/// Windows starts an app that already runs. Whether that is what this start was: then there is nothing to show.
+pub fn started_again(app: &AppHandle, args: &[String]) -> bool {
+    let told = |flag: &str| args.iter().any(|a| a == flag);
+    // The photo folder's own entry may have been first.
+    if told(BACKGROUND) && app.get_webview_window("main").is_none() && turns_on_at_login(app) {
+        start_in_background(app);
+    }
+    told(BACKGROUND) || told(folder::BACKGROUND)
+}
+
+/// What goes on from the last time the app ran, with a window or without.
+pub fn resume(app: &AppHandle) {
+    if app.state::<RemoteState>().connect.is_some() {
+        folder::resume(app);
+    }
+}
+
+/// The app is being removed from this computer.
+pub fn on_uninstall() {
+    if CONNECT.is_some() {
+        folder::on_uninstall();
+    }
+}
+
+/// Turns remote control on with no window open, if that is how the app was started. Why it did not is on the page and
+/// beside the clock.
 pub fn start_in_background(app: &AppHandle) {
+    if !turns_on_at_login(app) {
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         for n in 0..START_TRIES {
@@ -1137,8 +1188,8 @@ pub fn start_in_background(app: &AppHandle) {
 
 /// Whether the app goes on when its window closes. Not while it is turning off: `on_exit` waits for the open photos.
 #[cfg(feature = "remote")]
-fn goes_on(phase: Phase) -> bool {
-    !matches!(phase, Phase::Off | Phase::Stopping)
+fn goes_on(phase: Phase, folder: bool) -> bool {
+    folder || !matches!(phase, Phase::Off | Phase::Stopping)
 }
 
 #[cfg(feature = "remote")]
@@ -1153,22 +1204,23 @@ enum Closing {
 
 /// `icon`: it is known to be drawn. Many Linux desktops take an icon and show it nowhere, with no error.
 #[cfg(feature = "remote")]
-fn closing(phase: Phase, icon: bool, linux: bool) -> Closing {
-    match (goes_on(phase), icon && !linux) {
+fn closing(phase: Phase, folder: bool, icon: bool, linux: bool) -> Closing {
+    match (goes_on(phase, folder), icon && !linux) {
         (false, _) => Closing::End,
         (true, true) => Closing::Hide,
         (true, false) => Closing::Minimize,
     }
 }
 
-/// The window is closing. While remote control is on the app goes on without it.
+/// The window is closing. While remote control or the photo folder is on the app goes on without it.
 pub fn on_close(app: &AppHandle, api: &tauri::CloseRequestApi) {
     #[cfg(feature = "remote")]
     if let Some(w) = app.get_webview_window("main") {
         let state = app.state::<RemoteState>();
         let phase = state.now.lock().unwrap().phase;
+        let folder = folder::on_now(app).0;
         let icon = state.drawn.lock().unwrap().is_some();
-        let how = closing(phase, icon, cfg!(target_os = "linux"));
+        let how = closing(phase, folder, icon, cfg!(target_os = "linux"));
         if how == Closing::End {
             return;
         }
@@ -1185,7 +1237,11 @@ pub fn on_close(app: &AppHandle, api: &tauri::CloseRequestApi) {
             c.told_background = true;
             let _ = write_choices(app, &c);
             app.dialog()
-                .message(background::told_text(how == Closing::Hide))
+                .message(background::told_text(
+                    how == Closing::Hide,
+                    goes_on(phase, false),
+                    folder,
+                ))
                 .title("Editmamei Desktop")
                 .show(|_| {});
         }
@@ -1219,6 +1275,8 @@ async fn turn_off(app: &AppHandle) {
 
 /// Before an update is installed: on Windows the installer ends the app with no chance to keep anything.
 pub async fn before_update(app: &AppHandle) {
+    let a = app.clone();
+    let _ = off_thread(move || folder::stop(&a)).await;
     if !app.state::<RemoteState>().is_off() {
         turn_off(app).await;
         cut_off(app);
@@ -1261,6 +1319,8 @@ pub async fn remote_clear_activity(app: AppHandle) -> Result<Status, AppError> {
 /// it, nothing can connect as this computer.
 #[tauri::command]
 pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
+    let a = app.clone();
+    off_thread(move || folder::turn_off(&a)).await??;
     turn_off(&app).await;
     let state = app.state::<RemoteState>();
     let connect = state.connect()?;
@@ -1284,12 +1344,83 @@ pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
         }
         state.forget_identity()?;
     }
-    if at_login::is_on(&login_name(&app)) == Some(true) {
-        let _ = at_login::set(&login_name(&app), false);
+    if at_login::is_on(&login_name(&app), BACKGROUND) == Some(true) {
+        let _ = at_login::set(&login_name(&app), BACKGROUND, false);
     }
     let message = (!told).then_some("This computer's key is deleted. Editmamei Connect could not be told, so your account may still list it.");
     show(&app, Phase::Off, message);
     remote_status(app.clone()).await
+}
+
+// ---------------------------------------------------------------------------------------------
+// The photo folder
+// ---------------------------------------------------------------------------------------------
+
+async fn with_folder(
+    app: AppHandle,
+    f: impl FnOnce(&AppHandle) -> Result<(), String> + Send + 'static,
+) -> Result<Status, AppError> {
+    off_thread(move || {
+        app.state::<RemoteState>().connect()?;
+        f(&app)?;
+        Ok(status(&app))
+    })
+    .await?
+}
+
+#[tauri::command]
+pub async fn remote_folder_on(app: AppHandle) -> Result<Status, AppError> {
+    with_folder(app, folder::turn_on).await
+}
+
+#[tauri::command]
+pub async fn remote_folder_off(app: AppHandle) -> Result<Status, AppError> {
+    with_folder(app, folder::turn_off).await
+}
+
+#[tauri::command]
+pub async fn remote_folder_choose(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<Status, AppError> {
+    app.state::<RemoteState>().connect()?;
+    let Some(p) = pick_folder(window, "Where the photo folder goes").await? else {
+        return remote_status(app).await;
+    };
+    with_folder(app, move |a| folder::choose(a, &p)).await
+}
+
+/// The person's answer to a question the page showed them.
+#[tauri::command]
+pub async fn remote_folder_answer(
+    app: AppHandle,
+    yes: bool,
+    question: folder::Question,
+) -> Result<Status, AppError> {
+    with_folder(app, move |a| {
+        folder::answer(a, yes, question);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remote_folder_again(app: AppHandle) -> Result<Status, AppError> {
+    with_folder(app, |a| {
+        folder::again(a);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remote_folder_open(app: AppHandle) -> Result<Status, AppError> {
+    with_folder(app, folder::show_in_explorer).await
+}
+
+#[tauri::command]
+pub async fn remote_folder_at_login(app: AppHandle, on: bool) -> Result<Status, AppError> {
+    with_folder(app, move |a| folder::set_at_login(a, on)).await
 }
 
 /// The app is closing: the open photos are kept if that goes quickly, and nothing may be left editing.
@@ -1299,6 +1430,7 @@ pub fn on_exit(app: &AppHandle) {
     if let Some(q) = &state.now.lock().unwrap().quit {
         q.send_replace(true);
     }
+    folder::stop(app);
     let until = Instant::now() + EXIT;
     while !state.is_off() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
@@ -1343,9 +1475,10 @@ mod tests {
     #[cfg(feature = "remote")]
     fn closing_the_window_ends_the_app_only_when_nothing_is_on() {
         for phase in [Phase::SignIn, Phase::Starting, Phase::On, Phase::Waiting] {
-            assert!(goes_on(phase), "{phase:?}");
+            assert!(goes_on(phase, false), "{phase:?}");
         }
-        assert!(!goes_on(Phase::Off) && !goes_on(Phase::Stopping));
+        assert!(!goes_on(Phase::Off, false) && !goes_on(Phase::Stopping, false));
+        assert!(goes_on(Phase::Off, true) && goes_on(Phase::Stopping, true));
     }
 
     const HOME: &str = "https://connect.invalid";
@@ -1510,12 +1643,13 @@ mod tests {
     #[cfg(feature = "remote")]
     fn closing_the_window_never_leaves_the_app_running_unseen() {
         for phase in [Phase::On, Phase::Waiting, Phase::Starting, Phase::SignIn] {
-            assert_eq!(closing(phase, true, false), Closing::Hide);
-            assert_eq!(closing(phase, false, false), Closing::Minimize);
-            assert_eq!(closing(phase, true, true), Closing::Minimize);
+            assert_eq!(closing(phase, false, true, false), Closing::Hide);
+            assert_eq!(closing(phase, false, false, false), Closing::Minimize);
+            assert_eq!(closing(phase, false, true, true), Closing::Minimize);
         }
         for phase in [Phase::Off, Phase::Stopping] {
-            assert_eq!(closing(phase, false, false), Closing::End);
+            assert_eq!(closing(phase, false, false, false), Closing::End);
+            assert_eq!(closing(phase, true, true, false), Closing::Hide);
         }
     }
 

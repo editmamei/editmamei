@@ -3,10 +3,11 @@ import { render } from 'svelte/server';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
 
+import { invoke } from '@tauri-apps/api/core';
 import Sidebar from '../src/lib/Sidebar.svelte';
 import Remote from '../src/screens/Remote.svelte';
 import { remote } from '../src/lib/remote-state.svelte';
-import { entryText, missing, phaseText, sleepText, staysText, SWITCHES, when, type RemoteStatus } from '../src/lib/remote';
+import { entryText, folderText, LEFT, missing, phaseText, sleepText, staysText, SWITCHES, when, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
 
 describe('the Remote control page', () => {
   it('says what an AI app did in words', () => {
@@ -71,7 +72,8 @@ describe('the Remote control page', () => {
         allow: { preview: true, edit: true, save: true, receive: false, send: false },
         at_login: null,
         current: null,
-        activity: []
+        activity: [],
+        photo_folder: null
       };
       const { body } = render(Remote);
       remote.status = null;
@@ -85,5 +87,77 @@ describe('the Remote control page', () => {
 
   it('never calls a lost connection "On"', () => {
     expect(phaseText('waiting')).toBe('Reconnecting');
+  });
+
+  const folder = (over: Partial<PhotoFolder>): PhotoFolder => ({
+    stage: 'on',
+    folder: 'C:\\Users\\sample\\Editmamei Photos',
+    message: null,
+    photos: 12,
+    question: null,
+    left: [],
+    left_count: 0,
+    at_login: false,
+    ...over
+  });
+  const folderCard = (over: Partial<PhotoFolder> | null, linked = true) => {
+    remote.status = {
+      available: true,
+      phase: 'off',
+      message: null,
+      kept: null,
+      computer: 'STUDIO-PC',
+      linked,
+      folders: [],
+      output: null,
+      whole_home: null,
+      allow: { preview: true, edit: true, save: true, receive: false, send: false },
+      at_login: false,
+      current: null,
+      activity: [],
+      photo_folder: over && folder(over)
+    };
+    const { body } = render(Remote);
+    remote.status = null;
+    return body;
+  };
+  const button = (body: string, id: string) => new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`).exec(body)?.[0] ?? '';
+
+  it('has the photo folder only where the app can make one', () => {
+    expect(folderCard(null)).not.toContain('photo-folder');
+    expect(folderCard({ stage: 'off' })).toContain('photo-folder-on');
+  });
+
+  it('turns the photo folder on only for a computer that is in the account', () => {
+    expect(button(folderCard({ stage: 'off' }, false), 'photo-folder-on')).toContain('disabled');
+    expect(button(folderCard({ stage: 'off' }, true), 'photo-folder-on')).not.toContain('disabled=""');
+  });
+
+  it('asks before many photos go, and says which side they are gone from', () => {
+    expect(folderCard({})).not.toContain('photo-folder-question');
+    const trash = folderCard({ question: { kind: 'trash', count: 24 } });
+    expect(trash).toContain('24 photos are gone from the folder');
+    expect(trash).toContain('Bring them back');
+    const remove = folderCard({ question: { kind: 'remove', count: 24 } });
+    expect(remove).toContain('24 photos are gone from your account');
+    expect(remove).toContain('Keep what is here');
+  });
+
+  it('answers the question that was on the page', async () => {
+    const q = { kind: 'trash', count: 24 } as const;
+    await remote.answerFolder(false, q);
+    expect(invoke).toHaveBeenLastCalledWith('remote_folder_answer', { yes: false, question: q });
+  });
+
+  it('names the files that are only here, with the reason, and counts the others', () => {
+    const body = folderCard({ left: [{ file: 'Trip\\notes.txt', why: 'kind' }], left_count: 3 });
+    expect(body).toContain('notes.txt');
+    expect(body).toContain(LEFT.kind);
+    expect(body).toContain('And 2 more');
+  });
+
+  it('never calls a folder that waits on', () => {
+    expect(folderText({ stage: 'waiting', photos: 3 })).toBe('Waiting');
+    expect(folderText({ stage: 'on', photos: 1 })).toBe('On, 1 photo');
   });
 });

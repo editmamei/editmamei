@@ -1,0 +1,808 @@
+//! What has to be done so that the folder on this computer and the person's photo storage show the same: `plan` compares
+//! both with what was last known of them. It does nothing itself, and looks at nothing but what it is given.
+//!
+//! - A photo is one file: in the folder of an album that it is in, or beside those folders when it is in none.
+//! - A change on one side is made on the other. What was done here counts before what was done there at the same time.
+//! - A file that was saved again is a new photo, made from the one before: nothing stored is written over.
+//! - Neither side loses more than a few photos at once without the person's yes.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+pub type Id = String;
+
+/// More photos than this going at once is a question first.
+pub const MANY: usize = 10;
+
+// ---- in the account
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Photo {
+    pub name: String,
+    pub bytes: u64,
+    /// When it was taken, or else added, in milliseconds since 1970.
+    pub at: i64,
+    pub original: Option<Id>,
+    pub hash: Option<String>,
+    /// Always in the same order.
+    pub albums: Vec<Id>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cloud {
+    pub photos: BTreeMap<Id, Photo>,
+    /// Their names.
+    pub albums: BTreeMap<Id, String>,
+    /// Bytes that can still be kept.
+    pub room: u64,
+}
+
+// ---- on this computer
+
+/// A file of the folder. `dir`: the folder it is in, by its name, or by its path when that is deeper than one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Place {
+    pub dir: Option<String>,
+    pub file: String,
+}
+
+impl Place {
+    pub fn new(dir: Option<&str>, file: &str) -> Self {
+        Self {
+            dir: dir.map(str::to_string),
+            file: file.into(),
+        }
+    }
+
+    pub fn text(&self) -> String {
+        match &self.dir {
+            Some(d) => format!("{d}\\{}", self.file),
+            None => self.file.clone(),
+        }
+    }
+}
+
+/// Why a file is not in the account.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// Not a photo of a kind that is kept.
+    Kind,
+    TooLarge,
+    /// In a folder inside a folder.
+    TooDeep,
+    NoRoom,
+    /// Its folder could not become an album.
+    NoAlbum,
+    /// The account did not take it.
+    Refused,
+}
+
+#[derive(Clone, Debug)]
+pub struct File {
+    pub at: Place,
+    pub deep: bool,
+    pub bytes: u64,
+    /// When it was last written, as the disk counts.
+    pub written: u64,
+    /// The photo it says it is.
+    pub id: Option<Id>,
+    /// All of it is on the disk.
+    pub here: bool,
+    /// Nobody wrote to it since it was marked as that photo.
+    pub clean: bool,
+    /// It was the same when last looked at.
+    pub steady: bool,
+    /// It cannot go to the account.
+    pub not: Option<Why>,
+    /// A file of the system's or a program's own: nobody has to know of it.
+    pub hidden: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Dir {
+    /// Its name, or its path when it is in another folder.
+    pub file: String,
+    pub deep: bool,
+    pub id: Option<Id>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Disk {
+    pub files: Vec<File>,
+    pub dirs: Vec<Dir>,
+}
+
+// ---- what was last known
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Known {
+    /// The album whose folder it is in.
+    pub dir: Option<Id>,
+    /// Its name on the disk, which can differ from `name`: two photos may have one name there.
+    pub file: String,
+    /// Its name in the account.
+    pub name: String,
+    pub bytes: u64,
+    pub written: u64,
+    /// A version that was saved in this folder: the next one takes its place.
+    #[serde(default)]
+    pub mine: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KnownDir {
+    pub file: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Base {
+    pub photos: BTreeMap<Id, Known>,
+    pub dirs: BTreeMap<Id, KnownDir>,
+    /// Versions saved here that a later one took the place of: still to go to the trash.
+    #[serde(default)]
+    pub old: BTreeSet<Id>,
+}
+
+/// What earlier looks and the person said.
+#[derive(Default)]
+pub struct Notes {
+    /// Photos and albums that were not here at the last look either.
+    pub missing: BTreeSet<Id>,
+    /// Photos that the person agreed to lose, on either side.
+    pub agreed: BTreeSet<Id>,
+    /// Files that could not go to the account, as they were then.
+    pub refused: BTreeMap<Place, (u64, u64, Why)>,
+    /// Folders that could not become albums.
+    pub no_album: BTreeSet<String>,
+}
+
+// ---- what to do
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum How {
+    New,
+    Version { mine: bool },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    // Here.
+    /// The folder of an album: made, or an ordinary one that is there becomes it.
+    MakeDir {
+        album: Id,
+        file: String,
+    },
+    RenameDir {
+        album: Id,
+        from: String,
+        to: String,
+    },
+    /// Only when it is empty.
+    RemoveDir {
+        album: Id,
+        file: String,
+    },
+    Create {
+        id: Id,
+        at: Place,
+    },
+    Move {
+        id: Id,
+        from: Place,
+        to: Place,
+        dir: Option<Id>,
+    },
+    Remove {
+        id: Id,
+        at: Place,
+    },
+    /// The file is this photo, unchanged, and is to say so.
+    Bind {
+        id: Id,
+        at: Place,
+        bytes: u64,
+        written: u64,
+    },
+    // In the account.
+    Send {
+        at: Place,
+        bytes: u64,
+        written: u64,
+        dir: Option<Id>,
+        from: Option<Id>,
+        how: How,
+    },
+    Rename {
+        id: Id,
+        name: String,
+    },
+    Rearrange {
+        id: Id,
+        from: Option<Id>,
+        to: Option<Id>,
+    },
+    Trash {
+        ids: Vec<Id>,
+    },
+    NewAlbum {
+        file: String,
+    },
+    RenameAlbum {
+        album: Id,
+        name: String,
+    },
+    DropAlbum {
+        album: Id,
+    },
+    // Only what is known.
+    Learn {
+        id: Id,
+        known: Known,
+    },
+    Forget {
+        id: Id,
+    },
+    ForgetDir {
+        album: Id,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// These are gone here. Do they go to the trash in the account?
+    Trash(Vec<Id>),
+    /// These are gone in the account. Do they go here?
+    Remove(Vec<Id>),
+}
+
+#[derive(Debug, Default)]
+pub struct Plan {
+    pub acts: Vec<Act>,
+    pub ask: Option<Ask>,
+    pub left: Vec<(Place, Why)>,
+    /// Photos and albums that are not here at this look.
+    pub missing: BTreeSet<Id>,
+    /// Something is still changing or has to be seen twice: look again soon.
+    pub soon: bool,
+}
+
+// ---- names
+
+fn low(s: &str) -> String {
+    s.to_lowercase()
+}
+
+/// `name` as Windows can have it for a file or a folder.
+pub fn fit(name: &str) -> String {
+    const MAX: usize = 180;
+    let plain: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let plain = plain.trim().trim_end_matches(['.', ' ']);
+    let (stem, ext) = parts(plain);
+    let room = MAX.saturating_sub(ext.encode_utf16().count());
+    let mut units = 0;
+    let short: String = stem
+        .chars()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units <= room
+        })
+        .collect();
+    let first = low(short.split('.').next().unwrap_or("").trim_end());
+    let device = matches!(
+        first.as_str(),
+        "con" | "prn" | "aux" | "nul" | "conin$" | "conout$"
+    ) || (first.chars().count() == 4
+        && (first.starts_with("com") || first.starts_with("lpt"))
+        && first.ends_with(|c: char| c.is_ascii_digit() || "¹²³".contains(c)));
+    let short = short.trim_end();
+    if device || short.is_empty() || short.starts_with("~$") || low(plain) == "desktop.ini" {
+        return format!("_{short}{ext}");
+    }
+    format!("{short}{ext}")
+}
+
+/// "a.b.jpg" as "a.b" and ".jpg".
+fn parts(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(i) if i > 0 && name.len() - i <= 9 => name.split_at(i),
+        _ => (name, ""),
+    }
+}
+
+/// The names that are taken in each folder; `None` is the root, whose folders take names too.
+struct Names(HashMap<Option<String>, HashSet<String>>);
+
+impl Names {
+    fn of(disk: &Disk) -> Self {
+        let mut all: HashMap<Option<String>, HashSet<String>> = HashMap::new();
+        for f in &disk.files {
+            let dir = f.at.dir.as_deref().map(low);
+            all.entry(dir).or_default().insert(low(&f.at.file));
+        }
+        for d in disk.dirs.iter().filter(|d| !d.deep) {
+            all.entry(None).or_default().insert(low(&d.file));
+        }
+        Self(all)
+    }
+
+    fn has(&self, dir: Option<&str>, file: &str) -> bool {
+        self.0
+            .get(&dir.map(low))
+            .is_some_and(|n| n.contains(&low(file)))
+    }
+
+    /// The first of "a.jpg", "a (2).jpg", ... that nothing has, now taken. `tag`: "a (original).jpg" comes before those.
+    fn free(&mut self, dir: Option<&str>, file: &str, tag: Option<&str>) -> String {
+        let (stem, ext) = parts(file);
+        let tagged = tag.map(|t| format!("{stem} ({t}){ext}"));
+        let numbered = (2..).map(|n| format!("{stem} ({n}){ext}"));
+        let name = std::iter::once(file.to_string())
+            .chain(tagged)
+            .chain(numbered)
+            .find(|n| !self.has(dir, n))
+            .expect("the numbers have no end");
+        let taken = self.0.entry(dir.map(low)).or_default();
+        taken.insert(low(&name));
+        name
+    }
+}
+
+// ---- the plan
+
+/// The album of a folder: `None` when it is none yet.
+type DirOf<'a> = HashMap<&'a str, Option<&'a str>>;
+
+pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
+    let mut out = Plan::default();
+    let mut names = Names::of(disk);
+
+    // The folders first. Their names are in the place of every file, so with any to be changed the files wait for the next look.
+    let mut folder: HashMap<&str, &Dir> = HashMap::new();
+    for d in &disk.dirs {
+        if let Some(id) = d.id.as_deref()
+            && (base.dirs.contains_key(id) || cloud.albums.contains_key(id))
+        {
+            folder.entry(id).or_insert(d);
+        }
+    }
+    let bound: HashSet<&str> = folder.values().map(|d| d.file.as_str()).collect();
+    let mut plain: Vec<&Dir> = disk
+        .dirs
+        .iter()
+        .filter(|d| !d.deep && !bound.contains(d.file.as_str()))
+        .collect();
+    let mut take = |name: &str| -> Option<&Dir> {
+        let i = plain.iter().position(|d| low(&d.file) == low(name))?;
+        Some(plain.remove(i))
+    };
+    let mut acts = Vec::new();
+    let mut ends = Vec::new();
+    for (album, known) in &base.dirs {
+        let there = cloud.albums.get(album);
+        let mut here = folder.get(album.as_str()).copied();
+        if here.is_none()
+            && let Some(d) = take(&known.file)
+        {
+            // It lost its mark, as when the folder was switched off for a while.
+            if there.is_some() {
+                acts.push(Act::MakeDir {
+                    album: album.clone(),
+                    file: d.file.clone(),
+                });
+            }
+            folder.insert(album, d);
+            here = Some(d);
+        }
+        match (here, there) {
+            (None, None) => acts.push(Act::ForgetDir {
+                album: album.clone(),
+            }),
+            (None, Some(_)) => {
+                out.missing.insert(album.clone());
+                if notes.missing.contains(album) {
+                    ends.push(Act::DropAlbum {
+                        album: album.clone(),
+                    });
+                } else {
+                    out.soon = true;
+                }
+            }
+            (Some(d), None) => ends.push(Act::RemoveDir {
+                album: album.clone(),
+                file: d.file.clone(),
+            }),
+            // Moved into another folder: left alone until it is back.
+            (Some(d), Some(_)) if d.deep => {}
+            (Some(d), Some(name)) => {
+                if d.file != known.file {
+                    acts.push(Act::RenameAlbum {
+                        album: album.clone(),
+                        name: d.file.clone(),
+                    });
+                } else if *name != known.name {
+                    let want = fit(name);
+                    let to = if low(&want) == low(&d.file) {
+                        want
+                    } else {
+                        names.free(None, &want, None)
+                    };
+                    acts.push(Act::RenameDir {
+                        album: album.clone(),
+                        from: d.file.clone(),
+                        to,
+                    });
+                }
+            }
+        }
+    }
+    for (album, name) in cloud
+        .albums
+        .iter()
+        .filter(|(a, _)| !base.dirs.contains_key(*a))
+    {
+        let file = match folder.get(album.as_str()) {
+            Some(d) if d.deep => continue,
+            Some(d) => d.file.clone(),
+            None => match take(&fit(name)) {
+                Some(d) => d.file.clone(),
+                None => names.free(None, &fit(name), None),
+            },
+        };
+        acts.push(Act::MakeDir {
+            album: album.clone(),
+            file,
+        });
+    }
+    if !acts.is_empty() {
+        out.acts = acts;
+        out.soon = true;
+        return out;
+    }
+    let mut dir_of: DirOf = disk.dirs.iter().map(|d| (d.file.as_str(), None)).collect();
+    for (album, d) in &folder {
+        dir_of.insert(&d.file, Some(album));
+    }
+
+    // Which file is which photo: by what it says it is, else by where it was.
+    let mut files: HashMap<&str, &File> = HashMap::new();
+    let mut loose: Vec<&File> = Vec::new();
+    for f in &disk.files {
+        match f.id.as_deref() {
+            Some(id)
+                if (base.photos.contains_key(id) || cloud.photos.contains_key(id))
+                    && !files.contains_key(id) =>
+            {
+                files.insert(id, f);
+            }
+            _ => loose.push(f),
+        }
+    }
+    for (id, known) in &base.photos {
+        if files.contains_key(id.as_str()) {
+            continue;
+        }
+        let dir = match &known.dir {
+            None => None,
+            Some(a) => match folder.get(a.as_str()) {
+                Some(d) => Some(low(&d.file)),
+                None => continue,
+            },
+        };
+        // One with nothing in it stands for another photo, whatever its name.
+        let same = |f: &&File| {
+            f.here && f.at.dir.as_deref().map(low) == dir && low(&f.at.file) == low(&known.file)
+        };
+        if let Some(i) = loose.iter().position(same) {
+            files.insert(id, loose.remove(i));
+        }
+    }
+
+    let mut need_albums = BTreeSet::new();
+    let (mut gone_here, mut gone_there) = (Vec::new(), Vec::new());
+    for (id, known) in &base.photos {
+        let there = cloud.photos.get(id);
+        let Some(&f) = files.get(id.as_str()) else {
+            if there.is_none() {
+                out.acts.push(Act::Forget { id: id.clone() });
+                continue;
+            }
+            out.missing.insert(id.clone());
+            if notes.missing.contains(id) {
+                gone_here.push(id.clone());
+            } else {
+                out.soon = true;
+            }
+            continue;
+        };
+        let differs = (f.bytes, f.written) != (known.bytes, known.written);
+        let changed = differs && f.here;
+        let Some(p) = there else {
+            if changed {
+                // Saved again since: what is here is the only one there is.
+                out.acts.push(Act::Forget { id: id.clone() });
+                loose.push(f);
+            } else {
+                gone_there.push((id.clone(), f.at.clone()));
+            }
+            continue;
+        };
+        if f.deep {
+            out.left.push((f.at.clone(), Why::TooDeep));
+            continue;
+        }
+        let album =
+            f.at.dir
+                .as_deref()
+                .and_then(|d| dir_of.get(d).copied().flatten());
+        let new_dir = f.at.dir.as_deref().filter(|_| album.is_none());
+        if let Some(d) = new_dir {
+            if notes.no_album.contains(d) {
+                out.left.push((f.at.clone(), Why::NoAlbum));
+            } else {
+                need_albums.insert(d.to_string());
+            }
+            continue;
+        }
+        if changed {
+            if let Some(why) = held(f, notes) {
+                out.left.push((f.at.clone(), why));
+            } else if f.steady {
+                out.acts.push(Act::Send {
+                    at: f.at.clone(),
+                    bytes: f.bytes,
+                    written: f.written,
+                    dir: album.map(str::to_string),
+                    from: Some(id.clone()),
+                    how: How::Version { mine: known.mine },
+                });
+            } else {
+                out.soon = true;
+            }
+            continue;
+        }
+        if differs {
+            // Only its date: nothing of it is here to have changed.
+            let known = Known {
+                bytes: f.bytes,
+                written: f.written,
+                ..known.clone()
+            };
+            out.acts.push(Act::Learn {
+                id: id.clone(),
+                known,
+            });
+        }
+        if f.id.as_deref() != Some(id) || !f.clean {
+            out.acts.push(Act::Bind {
+                id: id.clone(),
+                at: f.at.clone(),
+                bytes: f.bytes,
+                written: f.written,
+            });
+        }
+        let mut to = f.at.clone();
+        let mut to_dir = album;
+        if album != known.dir.as_deref() {
+            // Beside the folders is in no album at all, so there it leaves every one.
+            let from = known
+                .dir
+                .clone()
+                .filter(|d| album.is_some() && p.albums.contains(d));
+            out.acts.push(Act::Rearrange {
+                id: id.clone(),
+                from,
+                to: album.map(str::to_string),
+            });
+        } else {
+            let want = home(p, known.dir.as_deref());
+            if want != album {
+                match want.map(|w| folder.get(w)) {
+                    // Its folder is gone here, or lies too deep: it stays until that is settled.
+                    Some(None) => {}
+                    Some(Some(d)) if d.deep => {}
+                    Some(Some(d)) => (to.dir, to_dir) = (Some(d.file.clone()), want),
+                    None => (to.dir, to_dir) = (None, None),
+                }
+            }
+        }
+        if f.at.file != known.file {
+            out.acts.push(Act::Rename {
+                id: id.clone(),
+                name: f.at.file.clone(),
+            });
+        } else if p.name != known.name {
+            to.file = fit(&p.name);
+        }
+        if to != f.at {
+            let only_case = to.dir == f.at.dir && low(&to.file) == low(&f.at.file);
+            if !only_case {
+                to.file = names.free(to.dir.as_deref(), &to.file, None);
+            }
+            out.acts.push(Act::Move {
+                id: id.clone(),
+                from: f.at.clone(),
+                to,
+                dir: to_dir.map(str::to_string),
+            });
+        } else if p.name != known.name && f.at.file == known.file {
+            // The new name makes the same one on the disk.
+            let known = Known {
+                name: p.name.clone(),
+                ..known.clone()
+            };
+            out.acts.push(Act::Learn {
+                id: id.clone(),
+                known,
+            });
+        }
+    }
+
+    // Files that no photo is known for. One may be a photo that was here before: those of its size are not made yet.
+    let mut maybe: HashSet<u64> = HashSet::new();
+    for f in loose {
+        if f.hidden {
+            continue;
+        }
+        let why = if f.deep {
+            Some(Why::TooDeep)
+        } else {
+            held(f, notes)
+        };
+        if let Some(why) = why {
+            out.left.push((f.at.clone(), why));
+            continue;
+        }
+        if !f.here {
+            // It stands for a photo that nobody has any more: there is nothing in it.
+            if let Some(id) = &f.id {
+                out.acts.push(Act::Remove {
+                    id: id.clone(),
+                    at: f.at.clone(),
+                });
+            }
+            continue;
+        }
+        let album =
+            f.at.dir
+                .as_deref()
+                .and_then(|d| dir_of.get(d).copied().flatten());
+        if let Some(d) = f.at.dir.as_deref().filter(|_| album.is_none()) {
+            maybe.insert(f.bytes);
+            if notes.no_album.contains(d) {
+                out.left.push((f.at.clone(), Why::NoAlbum));
+            } else if f.steady && f.bytes > 0 {
+                need_albums.insert(d.to_string());
+            } else {
+                out.soon = true;
+            }
+            continue;
+        }
+        maybe.insert(f.bytes);
+        if !f.steady || f.bytes == 0 {
+            // An empty file is one that a program has only begun.
+            out.soon |= !f.steady;
+            continue;
+        }
+        out.acts.push(Act::Send {
+            at: f.at.clone(),
+            bytes: f.bytes,
+            written: f.written,
+            dir: album.map(str::to_string),
+            from: None,
+            how: How::New,
+        });
+    }
+
+    // Photos that are not here yet. A version comes before its original, which then gets the longer name.
+    let mut new: Vec<(&Id, &Photo)> = cloud
+        .photos
+        .iter()
+        .filter(|(id, _)| !base.photos.contains_key(*id) && !base.old.contains(*id))
+        .collect();
+    new.sort_by_key(|(_, p)| p.original.is_none());
+    let same_name: HashSet<(&str, String)> = cloud
+        .photos
+        .values()
+        .filter_map(|p| Some((p.original.as_deref()?, low(&fit(&p.name)))))
+        .collect();
+    for (id, p) in new {
+        if let Some(f) = files.get(id.as_str()) {
+            // It says what it is, though nothing is known of it any more.
+            if f.deep {
+                out.left.push((f.at.clone(), Why::TooDeep));
+                continue;
+            }
+            let dir =
+                f.at.dir
+                    .as_deref()
+                    .and_then(|d| dir_of.get(d).copied().flatten());
+            let known = Known {
+                dir: dir.map(str::to_string),
+                file: f.at.file.clone(),
+                name: p.name.clone(),
+                bytes: p.bytes,
+                // Never the date of a file that is changed: then it is looked into.
+                written: if f.here && !f.clean { 0 } else { f.written },
+                mine: false,
+            };
+            out.acts.push(Act::Learn {
+                id: id.clone(),
+                known,
+            });
+            continue;
+        }
+        if maybe.contains(&p.bytes) && p.hash.is_some() {
+            out.soon = true;
+            continue;
+        }
+        let dir = match home(p, None) {
+            None => None,
+            Some(a) => match folder.get(a) {
+                Some(d) if !d.deep => Some(d.file.as_str()),
+                _ => continue,
+            },
+        };
+        let file = fit(&p.name);
+        let tag = same_name
+            .contains(&(id.as_str(), low(&file)))
+            .then_some("original");
+        let file = names.free(dir, &file, tag);
+        out.acts.push(Act::Create {
+            id: id.clone(),
+            at: Place::new(dir, &file),
+        });
+    }
+
+    out.acts
+        .extend(need_albums.into_iter().map(|file| Act::NewAlbum { file }));
+    let old: Vec<Id> = base.old.iter().cloned().collect();
+    if !old.is_empty() {
+        out.acts.push(Act::Trash { ids: old });
+    }
+
+    // Last, what is lost on one side or the other.
+    let asks = |ids: &[Id]| ids.len() > MANY && !ids.iter().all(|i| notes.agreed.contains(i));
+    if asks(&gone_here) {
+        out.ask = Some(Ask::Trash(gone_here));
+        ends.retain(|a| !matches!(a, Act::DropAlbum { .. }));
+    } else if !gone_here.is_empty() {
+        out.acts.push(Act::Trash { ids: gone_here });
+    }
+    let ids: Vec<Id> = gone_there.iter().map(|(id, _)| id.clone()).collect();
+    if ids.len() * 2 >= base.photos.len() && asks(&ids) {
+        out.ask.get_or_insert(Ask::Remove(ids));
+    } else {
+        out.acts.extend(
+            gone_there
+                .into_iter()
+                .map(|(id, at)| Act::Remove { id, at }),
+        );
+    }
+    out.acts.extend(ends);
+    out
+}
+
+/// The album whose folder a photo belongs in: the one it is in already, else the first.
+fn home<'a>(p: &'a Photo, now: Option<&str>) -> Option<&'a str> {
+    let same = p.albums.iter().find(|a| Some(a.as_str()) == now);
+    same.or(p.albums.first()).map(String::as_str)
+}
+
+/// Why this file does not go to the account, as long as it is what it was when that was found.
+fn held(f: &File, notes: &Notes) -> Option<Why> {
+    f.not.or_else(|| {
+        let (bytes, written, why) = notes.refused.get(&f.at)?;
+        ((*bytes, *written) == (f.bytes, f.written)).then_some(*why)
+    })
+}

@@ -16,14 +16,19 @@ pub struct Look {
     /// An edit is running, so it can be stopped.
     working: bool,
     can_turn_off: bool,
+    folder: bool,
 }
 
 /// None: no icon.
-fn look(phase: Phase, working: bool, window_open: bool) -> Option<Look> {
-    if phase == Phase::Off && window_open {
+///
+/// `folder`: the photo folder is on. `asks`: it needs an answer.
+fn look(phase: Phase, working: bool, folder: bool, asks: bool, window_open: bool) -> Option<Look> {
+    if phase == Phase::Off && !folder && window_open {
         return None;
     }
     let line = match phase {
+        Phase::Off | Phase::On if asks && !working => "Your photo folder has a question",
+        Phase::Off if folder => "Your photo folder is on",
         Phase::Off => "Remote control is off",
         Phase::SignIn | Phase::Starting => "Remote control is starting",
         Phase::On if working => "An AI app is working here",
@@ -35,6 +40,7 @@ fn look(phase: Phase, working: bool, window_open: bool) -> Option<Look> {
         line,
         working,
         can_turn_off: !matches!(phase, Phase::Off | Phase::Stopping),
+        folder,
     })
 }
 
@@ -53,7 +59,8 @@ fn draw(app: &AppHandle) {
     let open = app
         .get_webview_window("main")
         .is_some_and(|w| w.is_visible().unwrap_or(true));
-    let new = look(phase, working, open);
+    let (folder, asks) = super::folder::on_now(app);
+    let new = look(phase, working, folder, asks, open);
     let mut drawn = state.drawn.lock().unwrap();
     if *drawn == new {
         return;
@@ -79,6 +86,7 @@ fn put(app: &AppHandle, l: &Look) -> tauri::Result<()> {
             &item("line", l.line, false)?,
             &PredefinedMenuItem::separator(app)?,
             &item("open", &format!("Open {NAME}"), true)?,
+            &item("folder", "Open the photo folder", l.folder)?,
             &item("stop", "Stop this edit", l.working)?,
             &item("off", "Turn off Remote control", l.can_turn_off)?,
             &PredefinedMenuItem::separator(app)?,
@@ -114,6 +122,7 @@ fn put(app: &AppHandle, l: &Look) -> tauri::Result<()> {
 fn chosen(app: &AppHandle, id: &str) {
     match id {
         "open" => crate::show_main(app),
+        "folder" => drop(super::folder::show_in_explorer(app)),
         "stop" => super::stop_edit(app),
         "off" => {
             let app = app.clone();
@@ -129,10 +138,15 @@ fn chosen(app: &AppHandle, id: &str) {
 }
 
 /// `hidden`: the window is gone, and the icon is what is left.
-pub fn told_text(hidden: bool) -> String {
+pub fn told_text(hidden: bool, remote: bool, folder: bool) -> String {
+    let (on, off) = match (remote, folder) {
+        (true, true) => ("Remote control and your photo folder are still on", "them"),
+        (false, true) => ("Your photo folder is still on", "the photo folder"),
+        _ => ("Remote control is still on", "Remote control"),
+    };
     if !hidden {
         return format!(
-            "Remote control is still on, so {NAME} keeps running, and its window stays here. To close it, turn off Remote control first."
+            "{on}, so {NAME} keeps running, and its window stays here. To close it, turn off {off} first."
         );
     }
     let place = if cfg!(target_os = "macos") {
@@ -143,7 +157,7 @@ pub fn told_text(hidden: bool) -> String {
         "the system tray"
     };
     format!(
-        "Remote control is still on, so {NAME} keeps running with its window closed. Its icon is in {place}: open the app, turn off Remote control or quit from there."
+        "{on}, so {NAME} keeps running with its window closed. Its icon is in {place}: open the app or quit from there."
     )
 }
 
@@ -154,18 +168,34 @@ mod tests {
     #[test]
     fn the_icon_is_there_whenever_the_app_could_run_unseen() {
         use Phase::*;
-        assert_eq!(look(Off, false, true), None);
+        assert_eq!(look(Off, false, false, false, true), None);
+        assert!(look(Off, false, true, false, true).is_some());
         for phase in [Off, SignIn, Starting, On, Waiting, Stopping] {
-            assert!(look(phase, false, false).is_some(), "{phase:?}");
+            assert!(
+                look(phase, false, false, false, false).is_some(),
+                "{phase:?}"
+            );
             if phase != Off {
-                assert!(look(phase, false, true).is_some(), "{phase:?}");
+                assert!(
+                    look(phase, false, false, false, true).is_some(),
+                    "{phase:?}"
+                );
             }
         }
     }
 
     #[test]
     fn it_offers_only_what_can_be_done_now() {
-        let l = |p, w| look(p, w, false).unwrap();
+        let l = |p, w| look(p, w, false, false, false).unwrap();
+        // The folder's question is not said over an edit, nor over a lost connection.
+        let asks = |p, w| {
+            look(p, w, true, true, false)
+                .unwrap()
+                .line
+                .contains("question")
+        };
+        assert!(asks(Phase::Off, false) && asks(Phase::On, false));
+        assert!(!asks(Phase::On, true) && !asks(Phase::Waiting, false));
         assert!(l(Phase::On, true).working && l(Phase::On, true).can_turn_off);
         assert_ne!(l(Phase::On, true).line, l(Phase::On, false).line);
         assert!(l(Phase::Waiting, false).can_turn_off);

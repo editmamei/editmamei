@@ -25,6 +25,25 @@ export interface RemoteAllow {
   send: boolean;
 }
 
+/** The person's photo storage as a folder on this computer (src-tauri/src/remote/folder/). */
+export interface PhotoFolder {
+  stage: 'off' | 'starting' | 'on' | 'waiting';
+  folder: string;
+  message: string | null;
+  photos: number;
+  question: FolderQuestion | null;
+  /** Files that did not go to the account: some of them by name, and how many there are. */
+  left: { file: string; why: keyof typeof LEFT }[];
+  left_count: number;
+  at_login: boolean;
+}
+
+/** `trash`: photos are gone from the folder. `remove`: photos are gone from the account. */
+export interface FolderQuestion {
+  kind: 'trash' | 'remove';
+  count: number;
+}
+
 export interface RemoteStatus {
   /** False in every version without the feature: the page is not shown. */
   available: boolean;
@@ -43,6 +62,8 @@ export interface RemoteStatus {
   at_login: boolean | null;
   current: { app: string; verb: string; about: string; since: number } | null;
   activity: RemoteEntry[];
+  /** Null where the app cannot do that. */
+  photo_folder: PhotoFolder | null;
 }
 
 export type RemoteCommand =
@@ -53,7 +74,12 @@ export type RemoteCommand =
   | 'remote_turn_off'
   | 'remote_cancel'
   | 'remote_clear_activity'
-  | 'remote_forget';
+  | 'remote_forget'
+  | 'remote_folder_on'
+  | 'remote_folder_off'
+  | 'remote_folder_choose'
+  | 'remote_folder_again'
+  | 'remote_folder_open';
 
 export const remoteCall = (command: RemoteCommand) => invoke<RemoteStatus>(command);
 export const remoteRemoveFolder = (path: string) => invoke<RemoteStatus>('remote_remove_folder', { path });
@@ -61,6 +87,43 @@ export const remoteRemoveFolder = (path: string) => invoke<RemoteStatus>('remote
 export const remoteSetAllow = (allow: RemoteAllow) => invoke<RemoteStatus>('remote_set_allow', { allow });
 
 export const remoteSetAtLogin = (on: boolean) => invoke<RemoteStatus>('remote_set_at_login', { on });
+
+export const folderAnswer = (yes: boolean, question: FolderQuestion) =>
+  invoke<RemoteStatus>('remote_folder_answer', { yes, question });
+
+export const folderAtLogin = (on: boolean) => invoke<RemoteStatus>('remote_folder_at_login', { on });
+
+/** Why a file is not in the account. */
+export const LEFT = {
+  kind: 'Not a photo of a kind that can be kept',
+  too_large: 'Larger than 100 MB',
+  too_deep: 'In a folder inside a folder. Move it up one level',
+  no_room: 'Your storage is full',
+  no_album: 'Its folder could not become an album. Give the folder another name',
+  refused: 'Your account did not take it'
+} as const;
+
+const photos = (n: number) => (n === 1 ? '1 photo' : `${n.toLocaleString()} photos`);
+
+export function folderText(f: Pick<PhotoFolder, 'stage' | 'photos'>): string {
+  if (f.stage === 'off') return 'Off';
+  if (f.stage === 'starting') return 'Starting';
+  return f.stage === 'waiting' ? 'Waiting' : `On, ${photos(f.photos)}`;
+}
+
+export function folderQuestion(q: FolderQuestion): { ask: string; yes: string; no: string } {
+  return q.kind === 'trash'
+    ? {
+        ask: `${photos(q.count)} are gone from the folder. Move them to the trash of your account too? They stay in the trash for 30 days.`,
+        yes: 'Move to trash',
+        no: 'Bring them back'
+      }
+    : {
+        ask: `${photos(q.count)} are gone from your account. Remove them from this computer too?`,
+        yes: 'Remove them here',
+        no: 'Keep what is here'
+      };
+}
 
 export const SWITCHES: { key: keyof RemoteAllow; label: string; hint: string }[] = [
   { key: 'preview', label: 'See previews', hint: 'Small copies of the photos it opens are sent to the AI app. Off: it works from text and numbers alone.' },

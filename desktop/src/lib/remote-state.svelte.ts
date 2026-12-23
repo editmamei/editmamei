@@ -1,10 +1,13 @@
 import { errorCode, errorText } from './errors';
 import { listenHere } from './window-events';
 import {
+  folderAnswer,
+  folderAtLogin,
   remoteCall,
   remoteRemoveFolder,
   remoteSetAllow,
   remoteSetAtLogin,
+  type FolderQuestion,
   type RemoteAllow,
   type RemoteCommand,
   type RemoteStatus
@@ -48,6 +51,8 @@ class Remote {
   removeFolder = (path: string) => this.run('remote_remove_folder', () => remoteRemoveFolder(path));
   setAllow = (allow: RemoteAllow) => this.run('remote_set_allow', () => remoteSetAllow(allow));
   setAtLogin = (on: boolean) => this.run('remote_set_at_login', () => remoteSetAtLogin(on));
+  answerFolder = (yes: boolean, q: FolderQuestion) => this.run('remote_folder_answer', () => folderAnswer(yes, q));
+  setFolderAtLogin = (on: boolean) => this.run('remote_folder_at_login', () => folderAtLogin(on));
 }
 
 export const remote = new Remote();

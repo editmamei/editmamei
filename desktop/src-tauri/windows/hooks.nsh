@@ -30,7 +30,8 @@
   ${EndIf}
 
   ; After the restore: one usage event saying the app was uninstalled (the app sends it only when Usage statistics are on,
-  ; with a 3 second limit, and always exits 0), so nothing here can hold up or fail the uninstall.
+  ; with a 3 second limit, and always exits 0), so nothing here can hold up or fail the uninstall. It also gives Windows
+  ; the photo folder back as an ordinary one.
   !insertmacro EDITMAMEI_IF_REAL_UNINSTALL
   ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
     nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --report-uninstall'
@@ -135,6 +136,8 @@
 !macro NSIS_HOOK_POSTUNINSTALL
   ; A real uninstall removes every engine folder; an "uninstall before installing" step leaves them for the launcher.
   !insertmacro EDITMAMEI_IF_REAL_UNINSTALL
+    ; The photo folder's own entry in the programs that start with Windows (src-tauri/src/remote/folder).
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME} photos"
     RMDir /r "$INSTDIR\engine"
     RMDir /r "$INSTDIR\engine-new"
     ; Holds only the bundled mindset previews, including any an older version shipped.
