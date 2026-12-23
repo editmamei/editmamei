@@ -87,7 +87,7 @@ export interface InstallSettings {
 }
 
 /** Which editor(s) `detectEditors()` + boot registration should honor. `'auto'` (default) is the detection-driven matrix. */
-export type EditorPin = 'auto' | 'photoshop' | 'gimp';
+export type EditorPin = 'auto' | 'photoshop' | 'gimp' | 'photocraft';
 
 /** Which loaded editor a verb call goes to when nothing else decides it (Engine 2). */
 export type DefaultEditor = 'photoshop' | 'gimp' | 'photocraft';
@@ -172,7 +172,7 @@ export function isInstallId(v: unknown): v is string {
   return typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
 }
 
-const EDITOR_PINS: readonly EditorPin[] = ['auto', 'photoshop', 'gimp'];
+const EDITOR_PINS: readonly EditorPin[] = ['auto', 'photoshop', 'gimp', 'photocraft'];
 export const DEFAULT_EDITORS: readonly DefaultEditor[] = ['photoshop', 'gimp', 'photocraft'];
 
 /** The `default_editor` value in `raw`, or undefined for anything else. */

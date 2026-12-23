@@ -135,6 +135,17 @@ describe('resolveEditorRegistration', () => {
     }
   });
 
+  it("pin 'photocraft' leaves Photoshop and GIMP out, whatever was detected", () => {
+    for (const detected of [FOUND, NOT_FOUND, TIMED_OUT]) {
+      expect(resolveEditorRegistration(detected, 'photocraft')).toEqual({
+        registerPhotoshop: false,
+        registerGimp: false,
+        gimpInstall: null,
+        gimpDetectionTimedOut: false,
+      });
+    }
+  });
+
   it("pin 'gimp' always registers gimp_* and NEVER ps_*, regardless of detection — even with no install found", () => {
     expect(resolveEditorRegistration(NOT_FOUND, 'gimp')).toEqual({
       registerPhotoshop: false,

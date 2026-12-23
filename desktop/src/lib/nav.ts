@@ -1,4 +1,4 @@
-export type ScreenId = 'home' | 'chat' | 'mindsets' | 'connect' | 'settings';
+export type ScreenId = 'home' | 'chat' | 'mindsets' | 'connect' | 'remote' | 'settings';
 
 /** The sidebar's tabs. Settings is not among them: it sits at the foot of the sidebar with the plan badge. */
 export const screens: { id: Exclude<ScreenId, 'settings'>; label: string }[] = [
@@ -7,6 +7,9 @@ export const screens: { id: Exclude<ScreenId, 'settings'>; label: string }[] = [
   { id: 'mindsets', label: 'Mindsets' },
   { id: 'connect', label: 'Editmamei Connect' }
 ];
+
+/** Shown only by a version that has it (remote-state.svelte.ts). */
+export const remoteScreen: (typeof screens)[number] = { id: 'remote', label: 'Remote control' };
 
 export type SettingsSection = 'apps' | 'plan' | 'models' | 'general' | 'about';
 

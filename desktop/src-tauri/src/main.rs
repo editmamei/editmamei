@@ -19,6 +19,7 @@ mod keystore;
 mod mindsets;
 mod nix;
 mod providers;
+mod remote;
 mod report;
 #[cfg(unix)]
 mod shim;
@@ -79,6 +80,7 @@ fn main() {
         .manage(ai::AiState::default())
         .manage(connect::ConnectState::default())
         .manage(telemetry::Telemetry::default())
+        .manage(remote::RemoteState::default())
         .setup(|app| {
             // First: it tells a new install from an earlier one by files the rest of the app writes.
             update_prefs::start(app.handle());
@@ -179,7 +181,16 @@ fn main() {
             update_prefs::update_settings_set,
             updater::update_check,
             updater::update_check_at_launch,
-            updater::update_install
+            updater::update_install,
+            remote::remote_status,
+            remote::remote_add_folder,
+            remote::remote_remove_folder,
+            remote::remote_choose_output,
+            remote::remote_set_window,
+            remote::remote_turn_on,
+            remote::remote_turn_off,
+            remote::remote_cancel,
+            remote::remote_forget
         ])
         .build(tauri::generate_context!())
         .expect("error while building Editmamei Desktop");
@@ -187,6 +198,7 @@ fn main() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             engine::kill(&handle.state::<engine::EngineState>());
+            remote::on_exit(handle);
             telemetry::on_exit(handle);
         }
     });

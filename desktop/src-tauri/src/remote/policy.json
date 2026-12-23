@@ -1,0 +1,736 @@
+{
+ "version": 1,
+ "verbs": {
+  "status": {
+   "fields": []
+  },
+  "tool_guide": {
+   "fields": [
+    "tool",
+    "op",
+    "query"
+   ]
+  },
+  "list_folder": {
+   "fields": [
+    "path",
+    "kind"
+   ],
+   "folder": [
+    "path"
+   ]
+  },
+  "open_photo": {
+   "fields": [
+    "file_path",
+    "bit_depth"
+   ],
+   "read": [
+    "file_path"
+   ]
+  },
+  "close_photo": {
+   "fields": [
+    "document"
+   ]
+  },
+  "inspect": {
+   "fields": [
+    "what",
+    "filter",
+    "sections",
+    "layer",
+    "document"
+   ]
+  },
+  "preview": {
+   "fields": [
+    "max_px",
+    "region",
+    "quality",
+    "annotations",
+    "document"
+   ]
+  },
+  "select": {
+   "fields": [
+    "mode",
+    "region",
+    "points",
+    "point",
+    "color",
+    "fuzziness",
+    "contiguous",
+    "layer",
+    "faces",
+    "in_focus_px",
+    "soft_edge",
+    "range",
+    "tolerance",
+    "label",
+    "which",
+    "anti_alias",
+    "sample_all_layers",
+    "invert",
+    "lower_limit",
+    "upper_limit",
+    "combine",
+    "feather_px",
+    "document"
+   ]
+  },
+  "add_adjustment": {
+   "fields": [
+    "type",
+    "layer",
+    "name",
+    "mask_from_selection",
+    "invert_mask",
+    "clip_to_below",
+    "group",
+    "edit",
+    "channel",
+    "preset",
+    "points",
+    "in_low",
+    "in_high",
+    "gamma",
+    "out_low",
+    "out_high",
+    "exposure",
+    "offset",
+    "brightness",
+    "contrast",
+    "hue",
+    "saturation",
+    "lightness",
+    "range",
+    "cyan_red",
+    "magenta_green",
+    "yellow_blue",
+    "preserve_luminosity",
+    "vibrance",
+    "scale",
+    "from_kelvin",
+    "to_kelvin",
+    "color",
+    "density",
+    "clarity",
+    "dehaze",
+    "levels_count",
+    "level",
+    "reverse",
+    "dither",
+    "stops",
+    "monochrome",
+    "red",
+    "green",
+    "blue",
+    "gray",
+    "colors",
+    "method",
+    "weights",
+    "tint",
+    "document"
+   ]
+  },
+  "layer": {
+   "fields": [
+    "op",
+    "layer",
+    "name",
+    "fill",
+    "width_px",
+    "height_px",
+    "opacity",
+    "fill_opacity",
+    "blend_mode",
+    "blend_space",
+    "visible",
+    "discard_hidden",
+    "locked",
+    "clipped",
+    "position",
+    "relative_to",
+    "layers",
+    "group",
+    "document"
+   ],
+   "ops": [
+    "create",
+    "duplicate",
+    "delete",
+    "set",
+    "reorder",
+    "merge_down",
+    "merge_visible",
+    "stamp_visible",
+    "flatten",
+    "group",
+    "ungroup",
+    "rasterize",
+    "copy_selection"
+   ]
+  },
+  "layer_mask": {
+   "fields": [
+    "op",
+    "layer",
+    "source",
+    "kind",
+    "enabled",
+    "linked",
+    "from",
+    "to",
+    "center",
+    "radius_px",
+    "fade_to",
+    "fade_start",
+    "fade_end",
+    "fade_extent",
+    "document"
+   ],
+   "ops": [
+    "create",
+    "invert",
+    "delete",
+    "apply",
+    "gradient",
+    "set"
+   ]
+  },
+  "export_photo": {
+   "fields": [
+    "file_path",
+    "quality",
+    "long_edge_px",
+    "color_profile",
+    "transparent",
+    "ppi",
+    "png_compression",
+    "lossless",
+    "bit_depth",
+    "tiff_compression",
+    "document"
+   ],
+   "write": [
+    "file_path"
+   ]
+  },
+  "history": {
+   "fields": [
+    "op",
+    "steps",
+    "checkpoint_id",
+    "document"
+   ],
+   "ops": [
+    "undo",
+    "redo",
+    "checkpoint",
+    "restore",
+    "delete"
+   ]
+  },
+  "retouch": {
+   "fields": [
+    "op",
+    "layer",
+    "in_place",
+    "region",
+    "object",
+    "around",
+    "color_adaptation",
+    "rotate",
+    "scale",
+    "mirror",
+    "opacity",
+    "blend_mode",
+    "smoothing",
+    "sample_all_layers",
+    "respect_transparency",
+    "use_source",
+    "reshuffle",
+    "offset_px",
+    "structure",
+    "color_amount",
+    "points",
+    "size_px",
+    "flow",
+    "brush",
+    "source_layer",
+    "hardness_pct",
+    "spots",
+    "document"
+   ],
+   "ops": [
+    "fill",
+    "patch",
+    "move",
+    "heal",
+    "clone",
+    "spot_heal"
+   ]
+  },
+  "find_objects": {
+   "fields": [
+    "kind",
+    "label",
+    "min_confidence",
+    "min_face_confidence",
+    "min_object_confidence",
+    "max_px",
+    "max_objects",
+    "show_boxes",
+    "document"
+   ]
+  },
+  "text": {
+   "fields": [
+    "op",
+    "layer",
+    "text",
+    "at",
+    "on_object",
+    "warp",
+    "font",
+    "size_px",
+    "color",
+    "align",
+    "box",
+    "fit",
+    "min_size_px",
+    "document"
+   ],
+   "ops": [
+    "create",
+    "set"
+   ]
+  },
+  "shape": {
+   "fields": [
+    "op",
+    "region",
+    "points",
+    "fill",
+    "stroke",
+    "stroke_px",
+    "corner_radius_px",
+    "group",
+    "document"
+   ],
+   "ops": [
+    "rectangle",
+    "ellipse",
+    "line"
+   ]
+  },
+  "layer_style": {
+   "fields": [
+    "op",
+    "layer",
+    "style",
+    "color",
+    "opacity",
+    "size_px",
+    "spread_percent",
+    "angle_degrees",
+    "distance_px",
+    "position",
+    "document"
+   ],
+   "ops": [
+    "add",
+    "set",
+    "remove",
+    "clear",
+    "list"
+   ]
+  },
+  "smart_object": {
+   "fields": [
+    "op",
+    "layer",
+    "document"
+   ],
+   "ops": [
+    "convert",
+    "copy"
+   ]
+  },
+  "transform_layer": {
+   "fields": [
+    "op",
+    "layer",
+    "to",
+    "by",
+    "anchor",
+    "percent",
+    "width_percent",
+    "height_percent",
+    "region",
+    "cover",
+    "angle_degrees",
+    "direction",
+    "horizontal_degrees",
+    "vertical_degrees",
+    "corners",
+    "from_selection",
+    "interpolation",
+    "document"
+   ],
+   "ops": [
+    "move",
+    "scale",
+    "fit",
+    "rotate",
+    "flip",
+    "skew",
+    "free",
+    "distort"
+   ]
+  },
+  "place_image": {
+   "fields": [
+    "file_path",
+    "at",
+    "width_px",
+    "height_px",
+    "scale_percent",
+    "name",
+    "group",
+    "document"
+   ],
+   "read": [
+    "file_path"
+   ]
+  },
+  "modify_selection": {
+   "fields": [
+    "op",
+    "px",
+    "tolerance",
+    "at_canvas_bounds",
+    "anti_alias",
+    "edge_radius_px",
+    "smoothness",
+    "feather_px",
+    "contrast",
+    "shift_edge",
+    "decontaminate",
+    "width_percent",
+    "height_percent",
+    "angle_degrees",
+    "by",
+    "save_as",
+    "document"
+   ],
+   "ops": [
+    "feather",
+    "expand",
+    "contract",
+    "border",
+    "smooth",
+    "harden",
+    "grow",
+    "similar",
+    "refine_edge",
+    "transform"
+   ]
+  },
+  "saved_selection": {
+   "fields": [
+    "op",
+    "name",
+    "new_name",
+    "combine",
+    "document"
+   ],
+   "ops": [
+    "save",
+    "load",
+    "duplicate",
+    "delete",
+    "list"
+   ]
+  },
+  "selection_preview": {
+   "fields": [
+    "view",
+    "name",
+    "max_px",
+    "document"
+   ]
+  },
+  "new_canvas": {
+   "fields": [
+    "width",
+    "height",
+    "color_mode",
+    "fill",
+    "bit_depth",
+    "ppi",
+    "name"
+   ]
+  },
+  "crop": {
+   "fields": [
+    "region",
+    "aspect",
+    "keep",
+    "platform",
+    "document"
+   ]
+  },
+  "resize": {
+   "fields": [
+    "long_edge_px",
+    "width",
+    "height",
+    "resample",
+    "document"
+   ]
+  },
+  "canvas_size": {
+   "fields": [
+    "width",
+    "height",
+    "anchor",
+    "offset",
+    "fill",
+    "document"
+   ]
+  },
+  "transform_image": {
+   "fields": [
+    "op",
+    "angle_degrees",
+    "direction",
+    "expand",
+    "document"
+   ],
+   "ops": [
+    "rotate",
+    "flip"
+   ]
+  },
+  "convert_mode": {
+   "fields": [
+    "color_mode",
+    "bit_depth",
+    "screen_lpi",
+    "screen_angle_degrees",
+    "dot_shape",
+    "document"
+   ]
+  },
+  "get_histogram": {
+   "fields": [
+    "channels",
+    "region",
+    "selected_only",
+    "document"
+   ]
+  },
+  "compare": {
+   "fields": [
+    "op",
+    "region",
+    "a",
+    "b",
+    "layer",
+    "channels",
+    "max_px",
+    "include_previews",
+    "tolerance_px",
+    "document"
+   ],
+   "ops": [
+    "before_after",
+    "regions",
+    "layer_to_region"
+   ]
+  },
+  "add_effect": {
+   "fields": [
+    "type",
+    "layer",
+    "edit",
+    "smart",
+    "opacity",
+    "radius_px",
+    "length_px",
+    "angle_degrees",
+    "amount",
+    "threshold",
+    "style",
+    "cell_size_px",
+    "center",
+    "strength",
+    "preserve_details",
+    "color_noise",
+    "remove_blur",
+    "distribution",
+    "monochrome",
+    "shift_px",
+    "horizontal_scale",
+    "vertical_scale",
+    "name",
+    "iris_curvature",
+    "iris_rotation_degrees",
+    "specular_brightness",
+    "specular_threshold",
+    "focal_distance",
+    "invert_depth",
+    "shadow_fade",
+    "highlight_fade",
+    "sharpen_details",
+    "remove_jpeg_artifact",
+    "per_channel",
+    "ridges",
+    "seed",
+    "variance",
+    "fiber_strength",
+    "brush_scale",
+    "bristle_detail",
+    "light_direction_degrees",
+    "shine",
+    "lighting",
+    "alpha_noise",
+    "feather",
+    "midpoint",
+    "iris_shape",
+    "depth_source",
+    "center_percent",
+    "wave_generators",
+    "wavelength_min",
+    "wavelength_max",
+    "amplitude_min",
+    "amplitude_max",
+    "polar_conversion",
+    "wind_method",
+    "wind_direction",
+    "screen_angles_degrees",
+    "relief_height_px",
+    "contour_level",
+    "tile_count",
+    "contour_edge",
+    "tile_offset_percent",
+    "on_copy",
+    "render_quality",
+    "ripple_size",
+    "undefined_areas",
+    "preserve_shape",
+    "map_fit",
+    "stylization",
+    "cleanliness",
+    "shadows",
+    "highlights",
+    "shadow_width",
+    "highlight_width",
+    "shadow_radius_px",
+    "highlight_radius_px",
+    "color_correction",
+    "highlight_color_correction",
+    "midtone_contrast",
+    "black_clip_percent",
+    "white_clip_percent",
+    "white_point_shift",
+    "grain_size",
+    "roughness",
+    "document"
+   ]
+  },
+  "manage_filters": {
+   "fields": [
+    "op",
+    "layer",
+    "filter_id",
+    "filter_ids",
+    "opacity",
+    "blend_mode",
+    "document"
+   ],
+   "ops": [
+    "list",
+    "show",
+    "hide",
+    "remove",
+    "set_blend"
+   ]
+  },
+  "bake": {
+   "fields": [
+    "op",
+    "layer",
+    "all",
+    "document"
+   ],
+   "ops": [
+    "in_place",
+    "new_layer"
+   ]
+  },
+  "fill": {
+   "fields": [
+    "op",
+    "layer",
+    "color",
+    "name",
+    "blend_mode",
+    "opacity",
+    "stops",
+    "angle_degrees",
+    "group",
+    "mask_from_selection",
+    "invert_mask",
+    "start",
+    "end",
+    "center",
+    "radius_px",
+    "style",
+    "scale_percent",
+    "reverse",
+    "dither",
+    "offset_percent",
+    "opacity_stops",
+    "document"
+   ],
+   "ops": [
+    "color",
+    "color_layer",
+    "gradient_layer"
+   ]
+  },
+  "match_layer": {
+   "fields": [
+    "layer",
+    "reference",
+    "match",
+    "strength",
+    "surround_px",
+    "edge_contract_px",
+    "edge_feather_px",
+    "document"
+   ]
+  },
+  "paint": {
+   "fields": [
+    "tool",
+    "layer",
+    "points",
+    "handles",
+    "closed",
+    "size_px",
+    "color",
+    "hardness",
+    "opacity",
+    "flow",
+    "jitter_px",
+    "in_place",
+    "brush",
+    "document"
+   ]
+  }
+ }
+}

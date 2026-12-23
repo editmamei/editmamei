@@ -79,6 +79,15 @@ const APP_COMMANDS: &[&str] = &[
     "update_check",
     "update_check_at_launch",
     "update_install",
+    "remote_status",
+    "remote_add_folder",
+    "remote_remove_folder",
+    "remote_choose_output",
+    "remote_set_window",
+    "remote_turn_on",
+    "remote_turn_off",
+    "remote_cancel",
+    "remote_forget",
 ];
 
 fn main() {

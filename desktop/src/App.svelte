@@ -6,6 +6,8 @@
   import Mindsets from './screens/Mindsets.svelte';
   import Chat from './screens/Chat.svelte';
   import FromConnect from './screens/FromConnect.svelte';
+  import Remote from './screens/Remote.svelte';
+  import { remote } from './lib/remote-state.svelte';
   import { listenHere } from './lib/window-events';
   import { nav, openSettings, wantsSetup } from './lib/nav.svelte';
   import { edition } from './lib/edition.svelte';
@@ -31,6 +33,8 @@
 
   // On its own, so neither the window nor the engine waits for it.
   onMount(() => void updates.start());
+
+  onMount(() => remote.start());
 
   // A new tab or Settings section starts at the top.
   let main: HTMLElement | undefined = $state();
@@ -123,6 +127,8 @@
           <Mindsets />
         {:else if nav.current === 'connect'}
           <FromConnect />
+        {:else if nav.current === 'remote'}
+          <Remote />
         {/if}
       </div>
     {/if}

@@ -102,7 +102,7 @@ fn check_raw(raw: &str) -> Result<&Path, String> {
 }
 
 /// The resolved local path, or why not. A link that leads to a network share is refused like a network path.
-fn local_path(raw: &str) -> Result<PathBuf, String> {
+pub(crate) fn local_path(raw: &str) -> Result<PathBuf, String> {
     let p = check_raw(raw)?;
     let canon = std::fs::canonicalize(p).map_err(|_| "That file is not there.".to_string())?;
     strip_verbatim(&canon)
@@ -250,7 +250,7 @@ fn in_system_folder(p: &Path, windows_roots: &[PathBuf]) -> bool {
 }
 
 /// The Windows folders that belong to the system (from the environment, with the usual defaults).
-fn windows_system_roots() -> Vec<PathBuf> {
+pub(crate) fn windows_system_roots() -> Vec<PathBuf> {
     let env = |k: &str, d: &str| PathBuf::from(std::env::var(k).unwrap_or_else(|_| d.to_string()));
     vec![
         env("SystemRoot", r"C:\Windows"),
@@ -262,7 +262,7 @@ fn windows_system_roots() -> Vec<PathBuf> {
 
 /// Whether a folder can be saved as the working folder or the export folder: its text has no control character, it is
 /// there and is a folder, and it is not a drive or system folder. The reason is a sentence for the person.
-fn check_folder_at(raw: &str, windows_roots: &[PathBuf]) -> Result<(), String> {
+pub(crate) fn check_folder_at(raw: &str, windows_roots: &[PathBuf]) -> Result<(), String> {
     if raw.chars().any(char::is_control) {
         return Err(
             "That path has a line break or another hidden character in it. Type it again.".into(),

@@ -17,6 +17,9 @@ path = "src/bin/editmamei-engine.rs"
 [features]
 # Tests only, never in a release: the panel-isolation check (src/ipc_probe.rs, run by the Desktop workflow).
 ipc-probe = []
+# Remote control: an AI app works on this computer through a relay (src/remote/). Off in every release. Needs
+# EDITMAMEI_REMOTE_CONNECT, the server's address, when it is built.
+remote = []
 
 [build-dependencies]
 tauri-build = { version = "=2.8.0", features = [] }
@@ -36,6 +39,12 @@ sha2 = "=0.11.3"
 base64 = "=0.23.1"
 getrandom = "=0.4.3"
 tokio = { version = "=1.54.1", features = ["net", "io-util", "time", "rt", "macros", "sync"] }
+# The remote line's WebSocket and its signatures. All but tokio-tungstenite are already in the tree through reqwest.
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+tokio-rustls = { version = "=0.26.6", default-features = false }
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-platform-verifier = "=0.7.1"
+aws-lc-rs = { version = "=1.19.0", default-features = false }
 pdf-extract = "=0.12.1"
 zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 quick-xml = "=0.42.0"

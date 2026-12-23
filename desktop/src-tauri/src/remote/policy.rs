@@ -1,0 +1,523 @@
+//! What an AI app may do on this computer, decided here whatever Connect or the relay sent. `policy.json` (made by
+//! editmamei-remote, scripts/desktop-tools.mjs) names every verb, op and field there is; anything else is refused. A
+//! field that names a file is held to the folders the person shared, by its real place on the disk and not its text.
+
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use crate::files::local_path;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    fields: Vec<String>,
+    #[serde(default)]
+    ops: Vec<String>,
+    /// Fields that name a file to read.
+    #[serde(default)]
+    read: Vec<String>,
+    /// Fields that name a folder to list.
+    #[serde(default)]
+    folder: Vec<String>,
+    /// Fields that name a new file.
+    #[serde(default)]
+    write: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Policy {
+    verbs: HashMap<String, Rule>,
+}
+
+fn policy() -> &'static Policy {
+    static POLICY: OnceLock<Policy> = OnceLock::new();
+    POLICY.get_or_init(|| {
+        serde_json::from_str(include_str!("policy.json")).expect("the policy is part of the app")
+    })
+}
+
+/// The photos an AI app may open. Raw files are not here yet: a developer program would run on them.
+const OPEN_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff", "psd"];
+const SAVE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff", "psd"];
+const MAX_ARGS: usize = 200 * 1024;
+
+/// Where an AI app may read and write. All of them real paths (`files::local_path`).
+#[derive(Clone, Default, Debug)]
+pub struct Shared {
+    pub folders: Vec<PathBuf>,
+    pub output: PathBuf,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Decision {
+    /// Give this to the engine.
+    Run {
+        verb: String,
+        args: Map<String, Value>,
+        /// For the person's own list of what was done.
+        about: String,
+    },
+    /// Answered here, without the engine.
+    Answer(Value),
+}
+
+/// Whether `path` is `folder` or in it. Both must be real paths; compared part by part, so `Photos2` is not in `Photos`.
+fn within(path: &Path, folder: &Path) -> bool {
+    !folder.as_os_str().is_empty() && path.starts_with(folder)
+}
+
+impl Shared {
+    /// Folders an AI app may read from: the shared ones and its own output. Resolved again at each use, so a folder
+    /// that has since become a link to somewhere else is not followed there.
+    fn readable(&self) -> Vec<&PathBuf> {
+        self.folders
+            .iter()
+            .chain([&self.output])
+            .filter(|f| local_path(&f.to_string_lossy()).is_ok_and(|now| now == **f))
+            .collect()
+    }
+
+    fn real_within(&self, raw: &str) -> Result<PathBuf, String> {
+        // One answer for "not there" and "not shared": what is outside the shared folders is not theirs to learn.
+        let no = || {
+            "That is not in a folder this computer shares. list_folder with no path says which are."
+                .to_string()
+        };
+        let real = local_path(raw).map_err(|_| no())?;
+        self.readable()
+            .iter()
+            .any(|f| within(&real, f))
+            .then_some(real)
+            .ok_or_else(no)
+    }
+}
+
+fn ext_of(p: &Path) -> String {
+    p.extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+/// A new file's name: a plain one with an extension that can be saved, in the output folder, and not taken.
+fn new_file(raw: &str, output: &Path) -> Result<PathBuf, String> {
+    let stem = raw.rsplit_once('.').map_or("", |(s, _)| s);
+    let device = stem.split('.').next().unwrap_or("").trim_end();
+    let reserved = ["con", "prn", "aux", "nul", "conin$", "conout$"]
+        .iter()
+        .any(|r| device.eq_ignore_ascii_case(r))
+        || (device.chars().count() == 4
+            && ["com", "lpt"]
+                .iter()
+                .any(|p| device.to_ascii_lowercase().starts_with(p)));
+    let plain = |c: char| c.is_alphanumeric() || " ._-()+,&'".contains(c);
+    if stem.trim().is_empty()
+        || raw.chars().count() > 120
+        || raw.starts_with([' ', '.'])
+        || !raw.chars().all(plain)
+        || reserved
+        || !SAVE_EXTS.contains(&ext_of(Path::new(raw)).as_str())
+    {
+        return Err("file_path takes the new file's name only, such as \"harbor-edited.jpg\", ending in .jpg, .png, .webp, .tif or .psd.".into());
+    }
+    let real = local_path(&output.to_string_lossy())
+        .map_err(|_| "The output folder on this computer is not there.".to_string())?;
+    if real != output {
+        return Err("The output folder on this computer has moved.".into());
+    }
+    let at = output.join(raw);
+    // Anything there counts, a broken link too: a save would go through it.
+    match std::fs::symlink_metadata(&at) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(at),
+        _ => {
+            Err("There is already a file with that name in the output folder. Pick another.".into())
+        }
+    }
+}
+
+fn shared_list(shared: &Shared) -> Value {
+    let list = |v: &[String]| {
+        v.iter()
+            .map(|f| format!("- {f}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let output = shared.output.to_string_lossy().into_owned();
+    let folders: Vec<String> = shared
+        .readable()
+        .iter()
+        .map(|f| f.to_string_lossy().into_owned())
+        .filter(|f| *f != output)
+        .collect();
+    let text = if folders.is_empty() {
+        format!(
+            "No folder of photos is shared yet. Ask the person to add one under Remote control in Editmamei Desktop.\nSaved files go to: {output}"
+        )
+    } else {
+        format!(
+            "Shared folders:\n{}\nSaved files go to: {output}",
+            list(&folders)
+        )
+    };
+    json!({ "content": [{ "type": "text", "text": text }], "structuredContent": { "folders": folders, "output_folder": output } })
+}
+
+/// Decides one call. `Err` is a sentence for the AI app.
+pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<Decision, String> {
+    let rule = policy()
+        .verbs
+        .get(verb)
+        .ok_or("That is not something an AI app may do on this computer.")?;
+    if serde_json::to_string(args).map_or(true, |s| s.len() > MAX_ARGS) {
+        return Err("Those settings are too long.".into());
+    }
+    if let Some(k) = args.keys().find(|k| !rule.fields.contains(k)) {
+        let k: String = k
+            .chars()
+            .filter(|c| c.is_ascii_graphic())
+            .take(40)
+            .collect();
+        return Err(format!("{verb} has no field \"{k}\" here."));
+    }
+    let op = args.get("op");
+    if let Some(op) = op
+        && !op.as_str().is_some_and(|o| rule.ops.iter().any(|r| r == o))
+    {
+        return Err(format!("{verb} has no such op here."));
+    }
+    if let Some(d) = args.get("document")
+        && !d.as_str().is_some_and(|d| {
+            d.strip_prefix("pc:").is_some_and(|n| {
+                (1..=6).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+    {
+        return Err("document takes an id like \"pc:0\", as open_photo gave it.".into());
+    }
+
+    let mut out = args.clone();
+    let mut about = op.and_then(Value::as_str).unwrap_or("").to_string();
+    let text = |f: &str| match args.get(f) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.as_str())),
+        Some(_) => Err(format!("{f} must be text.")),
+    };
+    let name = |p: &Path| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    for f in &rule.folder {
+        // No path, or an empty one: which folders there are.
+        let Some(raw) = text(f)?.filter(|s| !s.trim().is_empty()) else {
+            return Ok(Decision::Answer(shared_list(shared)));
+        };
+        let real = shared.real_within(raw)?;
+        if !real.is_dir() {
+            return Err("That is a file, not a folder.".into());
+        }
+        about = name(&real);
+        out.insert(f.clone(), real.to_string_lossy().into());
+    }
+    for f in &rule.read {
+        let raw = text(f)?.ok_or_else(|| format!("{f} is needed."))?;
+        let real = shared.real_within(raw)?;
+        if !real.is_file() {
+            return Err("That is a folder, not a photo.".into());
+        }
+        if !OPEN_EXTS.contains(&ext_of(&real).as_str()) {
+            return Err(
+                "Only .jpg, .png, .webp, .tif and .psd files can be opened from here.".into(),
+            );
+        }
+        about = name(&real);
+        out.insert(f.clone(), real.to_string_lossy().into());
+    }
+    for f in &rule.write {
+        let raw = text(f)?.ok_or_else(|| format!("{f} is needed."))?;
+        let at = new_file(raw, &shared.output)?;
+        about = name(&at);
+        out.insert(f.clone(), at.to_string_lossy().into());
+    }
+    Ok(Decision::Run {
+        verb: verb.to_string(),
+        args: out,
+        about,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Place {
+        root: PathBuf,
+        shared: Shared,
+    }
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn place(tag: &str) -> Place {
+        let root =
+            std::env::temp_dir().join(format!("editmamei-remote-{tag}-{}", std::process::id()));
+        for d in ["Photos/Trip", "Photos2", "Out", "Private"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        for f in [
+            "Photos/a.jpg",
+            "Photos/Trip/b.PNG",
+            "Photos/notes.txt",
+            "Photos/raw.cr2",
+            "Photos2/c.jpg",
+            "Private/d.jpg",
+            "Out/done.jpg",
+        ] {
+            std::fs::write(root.join(f), "x").unwrap();
+        }
+        let real = |d: &str| local_path(&root.join(d).to_string_lossy()).unwrap();
+        let shared = Shared {
+            folders: vec![real("Photos")],
+            output: real("Out"),
+        };
+        Place {
+            root: local_path(&root.to_string_lossy()).unwrap(),
+            shared,
+        }
+    }
+
+    fn run(p: &Place, verb: &str, args: Value) -> Result<Decision, String> {
+        decide(verb, args.as_object().unwrap(), &p.shared)
+    }
+    fn at(p: &Place, f: &str) -> String {
+        f.split('/')
+            .fold(p.root.clone(), |a, b| a.join(b))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn nothing_that_runs_code_or_other_tools_is_allowed() {
+        let p = place("verbs");
+        for v in [
+            "run_steps",
+            "actions",
+            "batch",
+            "develop",
+            "make_video",
+            "make_sound",
+            "report_problem",
+            "edit_set",
+            "my_mindset",
+            "execute_script",
+            "pc_run_steps",
+            "Preview",
+            "",
+            "ps_open",
+        ] {
+            assert!(run(&p, v, json!({})).is_err(), "{v}");
+            assert!(!policy().verbs.contains_key(v), "{v}");
+        }
+        assert!(run(&p, "preview", json!({"max_px": 800})).is_ok());
+    }
+
+    #[test]
+    fn a_field_or_op_that_is_not_listed_is_refused() {
+        let p = place("fields");
+        for (v, a) in [
+            ("preview", json!({"editor": "photoshop"})),
+            ("preview", json!({"editor_options": {"path": "x"}})),
+            (
+                "export_photo",
+                json!({"file_path": "a.jpg", "overwrite": true}),
+            ),
+            ("close_photo", json!({"save": true})),
+            (
+                "add_adjustment",
+                json!({"type": "color_lookup", "lut": "C:/x.cube"}),
+            ),
+            (
+                "add_effect",
+                json!({"type": "displace", "file_path": "C:/x.psd"}),
+            ),
+            ("saved_selection", json!({"op": "import", "name": "x"})),
+            ("retouch", json!({"op": "generative_remove"})),
+            ("retouch", json!({"op": 3})),
+            ("preview", json!({"document": "ps:12"})),
+            ("preview", json!({"document": "pc:"})),
+        ] {
+            assert!(run(&p, v, a.clone()).is_err(), "{v} {a}");
+        }
+        for v in policy().verbs.values() {
+            for f in ["editor", "editor_options", "overwrite", "save", "lut"] {
+                assert!(!v.fields.iter().any(|x| x == f), "{f}");
+            }
+        }
+    }
+
+    #[test]
+    fn files_are_opened_only_from_the_shared_folders() {
+        let p = place("read");
+        for f in ["Photos/a.jpg", "Photos/Trip/b.PNG", "Out/done.jpg"] {
+            assert!(
+                run(&p, "open_photo", json!({"file_path": at(&p, f)})).is_ok(),
+                "{f}"
+            );
+        }
+        let up = format!("{}/../Private/d.jpg", at(&p, "Photos"));
+        for f in [
+            at(&p, "Private/d.jpg"),
+            at(&p, "Photos2/c.jpg"),
+            at(&p, "Photos/none.jpg"),
+            at(&p, "Photos/notes.txt"),
+            at(&p, "Photos/raw.cr2"),
+            at(&p, "Photos"),
+            up,
+            "a.jpg".into(),
+            String::new(),
+            r"\\host\share\a.jpg".into(),
+            "//host/share/a.jpg".into(),
+            r"\\?\C:\Windows\win.ini".into(),
+        ] {
+            for v in ["open_photo", "place_image"] {
+                assert!(run(&p, v, json!({"file_path": f})).is_err(), "{v} {f}");
+            }
+        }
+        assert!(run(&p, "open_photo", json!({})).is_err());
+        assert!(run(&p, "open_photo", json!({"file_path": ["x"]})).is_err());
+    }
+
+    /// What is outside answers the same whether or not it is there.
+    #[test]
+    fn a_place_outside_tells_nothing() {
+        let p = place("quiet");
+        let there = run(
+            &p,
+            "open_photo",
+            json!({"file_path": at(&p, "Private/d.jpg")}),
+        );
+        let not = run(
+            &p,
+            "open_photo",
+            json!({"file_path": at(&p, "Private/zzz.jpg")}),
+        );
+        assert_eq!(there, not);
+    }
+
+    #[test]
+    fn folders_are_listed_only_when_shared() {
+        let p = place("list");
+        let Ok(Decision::Answer(a)) = run(&p, "list_folder", json!({})) else {
+            panic!()
+        };
+        assert_eq!(a["structuredContent"]["folders"], json!([at(&p, "Photos")]));
+        assert_eq!(
+            a["structuredContent"]["output_folder"],
+            json!(at(&p, "Out"))
+        );
+        assert!(run(&p, "list_folder", json!({"path": at(&p, "Photos/Trip")})).is_ok());
+        for d in [
+            at(&p, "Private"),
+            p.root.to_string_lossy().into_owned(),
+            at(&p, "Photos/a.jpg"),
+            format!("{}/..", at(&p, "Photos")),
+            "C:\\".into(),
+            "/".into(),
+        ] {
+            assert!(run(&p, "list_folder", json!({"path": d})).is_err(), "{d}");
+        }
+    }
+
+    #[test]
+    fn a_link_does_not_lead_out_of_a_shared_folder() {
+        let p = place("link");
+        let link = p.root.join("Photos").join("way-out");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(p.root.join("Private"), &link).unwrap();
+        #[cfg(windows)]
+        {
+            // A junction needs no rights, unlike a symlink.
+            let ok = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(p.root.join("Private"))
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok);
+        }
+        assert!(
+            run(
+                &p,
+                "open_photo",
+                json!({"file_path": at(&p, "Photos/way-out/d.jpg")})
+            )
+            .is_err()
+        );
+        assert!(run(&p, "list_folder", json!({"path": at(&p, "Photos/way-out")})).is_err());
+        // The link goes first, so clearing up cannot follow it.
+        #[cfg(windows)]
+        std::fs::remove_dir(&link).unwrap();
+        #[cfg(unix)]
+        std::fs::remove_file(&link).unwrap();
+    }
+
+    #[test]
+    fn a_save_is_a_new_plain_name_in_the_output_folder() {
+        let p = place("write");
+        let Ok(Decision::Run { args, about, .. }) = run(
+            &p,
+            "export_photo",
+            json!({"file_path": "Harbor (1).jpg", "quality": 90}),
+        ) else {
+            panic!()
+        };
+        assert_eq!(args["file_path"], json!(at(&p, "Out/Harbor (1).jpg")));
+        assert_eq!(about, "Harbor (1).jpg");
+        for f in [
+            "done.jpg",
+            "DONE.JPG",
+            "../x.jpg",
+            "sub/x.jpg",
+            "sub\\x.jpg",
+            "C:\\x.jpg",
+            "x.jpg:y.jpg",
+            "x.exe",
+            "x",
+            ".jpg",
+            ".x.jpg",
+            " x.jpg",
+            "con.jpg",
+            "COM1.jpg",
+            "nul.a.jpg",
+            "x.jpg ",
+            "x.jpg.",
+            "a\nb.jpg",
+            "a*b.jpg",
+            "",
+        ] {
+            #[cfg(not(windows))]
+            if f == "DONE.JPG" {
+                continue;
+            }
+            assert!(
+                run(&p, "export_photo", json!({"file_path": f})).is_err(),
+                "{f:?}"
+            );
+        }
+        assert!(
+            run(
+                &p,
+                "export_photo",
+                json!({"file_path": at(&p, "Out/x.jpg")})
+            )
+            .is_err()
+        );
+        assert!(run(&p, "export_photo", json!({})).is_err());
+    }
+}

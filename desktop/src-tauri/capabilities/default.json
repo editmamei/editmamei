@@ -82,6 +82,15 @@
     "allow-update-settings-set",
     "allow-update-check",
     "allow-update-check-at-launch",
-    "allow-update-install"
+    "allow-update-install",
+    "allow-remote-status",
+    "allow-remote-add-folder",
+    "allow-remote-remove-folder",
+    "allow-remote-choose-output",
+    "allow-remote-set-window",
+    "allow-remote-turn-on",
+    "allow-remote-turn-off",
+    "allow-remote-cancel",
+    "allow-remote-forget"
   ]
 }
