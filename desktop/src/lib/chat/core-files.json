@@ -10,6 +10,7 @@
     "desktop/src/lib/chat/anthropic.ts",
     "desktop/src/lib/chat/approvals.ts",
     "desktop/src/lib/chat/compact.ts",
+    "desktop/src/lib/chat/credits.ts",
     "desktop/src/lib/chat/describe.ts",
     "desktop/src/lib/chat/documents.ts",
     "desktop/src/lib/chat/families.ts",

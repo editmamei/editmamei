@@ -11,6 +11,11 @@
   import { modelLabel } from '../lib/chat/models';
   import { historyPrefs } from '../lib/chat/history.svelte';
   import { aiSettings, saveAiSettings } from '../lib/chat/settings.svelte';
+  import { account, openAccountPage } from '../lib/account.svelte';
+  import { queuedText, SIGNED_OUT_TEXT } from '../lib/chat/account-ai';
+  import { asksToBuy, creditsLeftText, LOW_CREDITS } from '../lib/chat/credits';
+  import SignIn from '../lib/SignIn.svelte';
+  import { connectLinkState as link } from '../lib/connect-state.svelte';
   import { engine } from '../lib/engine.svelte';
   import {
     engineErrorSentence,
@@ -66,6 +71,12 @@
     const id = setInterval(() => (elapsed = Math.floor((Date.now() - t0) / 1000)), 1000);
     return () => clearInterval(id);
   });
+
+  let buyError = $state('');
+  function buy() {
+    buyError = '';
+    openAccountPage('credits').catch((e) => (buyError = errorText(e)));
+  }
 
   async function useAnthropicInstead() {
     const hasKey = await chat.useAnthropic();
@@ -329,12 +340,28 @@
     <!-- One readable column on a wide window; the scroll bar stays at the window's edge. -->
     <div class="mx-auto w-full max-w-4xl space-y-3" data-testid="chat-column">
     {#if !chat.messages.length}
-      {#if chat.blocker && (aiSettings.provider !== 'ollama' || chat.ollamaLoaded)}
+      {#if chat.needsSignIn}
+        <section class="mx-auto mt-6 max-w-xl rounded-xl border border-prompt-border bg-prompt p-6" data-testid="chat-sign-in">
+          <h2 class="text-lg font-bold tracking-tight">Sign in to start</h2>
+          <p class="mt-2 mb-4 text-sm text-brand-light">
+            Your Editmamei account comes with Editmamei AI, so there is no key to paste. New accounts come with free credits.
+            Your photos are edited here, in {engine.editor}; the AI sees previews of them.
+          </p>
+          <SignIn />
+          <p class="mt-4 border-t border-prompt-border pt-3 text-xs text-brand-light">
+            Rather not? Use your own API key, or Ollama running on this computer.
+            <button type="button" onclick={() => openSettings('models')} data-testid="chat-own-key" class="font-semibold text-brand underline">Add an AI provider</button>
+          </p>
+          <p class="mt-2 text-xs text-brand-light" data-testid="chat-subscription-hint">
+            Have a Claude subscription? Use Claude Desktop or Claude Code with Editmamei: Settings → AI apps.
+          </p>
+        </section>
+      {:else if chat.blocker && !chat.checking}
         <section class="mx-auto mt-6 max-w-xl rounded-xl border border-prompt-border bg-prompt p-6" data-testid="chat-empty">
-          <h2 class="text-lg font-bold tracking-tight">Bring your own model</h2>
+          <h2 class="text-lg font-bold tracking-tight">Choose an AI model</h2>
           <p class="mt-2 text-sm text-brand-light">
-            This chat works with an AI model you choose: Ollama running on this computer, or your own API key from
-            Anthropic, OpenAI, Google Gemini, OpenRouter or another provider that speaks the OpenAI API.
+            This chat works with an AI model you choose: Editmamei AI on your Editmamei account, Ollama running on this
+            computer, or your own API key from Anthropic, OpenAI, Google Gemini, OpenRouter or another provider that speaks the OpenAI API.
           </p>
           <p class="mt-3 text-sm text-terracotta-ink" data-testid="chat-blocker">{chat.blocker}</p>
           <p class="mt-2 text-xs text-brand-light" data-testid="chat-subscription-hint">
@@ -420,6 +447,14 @@
             <p class="text-xs text-brand-light" data-testid="panel-closed">Panel (closed): {toolTitle(m.panel.toolName)}</p>
           {:else if m.panel}<ChatPanel panel={m.panel} />{/if}
         {/snippet}
+        {#snippet afterNotice(n, last)}
+          {#if last && asksToBuy(n.text)}
+            <button type="button" onclick={buy} data-testid="notice-buy" class="mt-2 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-accent hover:bg-brand-light">Buy credits</button>
+            {#if buyError}<p class="mt-1 text-terracotta-ink">{buyError}</p>{/if}
+          {:else if last && n.text === SIGNED_OUT_TEXT && !link.linked}
+            <div class="mt-2 text-left"><SignIn /></div>
+          {/if}
+        {/snippet}
       </Conversation>
     {/key}
     {#each chat.panelCards as c (c.callId)}
@@ -448,7 +483,7 @@
     {/each}
     {#if chat.awaitingModel}
       <div class="text-xs text-brand-light" data-testid="msg-thinking" role="status">
-        <div>{thinkingText(elapsed)}</div>
+        <div>{chat.sharing !== null ? queuedText(chat.sharing) : thinkingText(elapsed)}</div>
         {#if elapsed >= 10 && aiSettings.provider === 'ollama'}
           <div class="mt-0.5" data-testid="msg-thinking-note">{LOCAL_MODEL_WAIT_NOTE}</div>
         {/if}
@@ -574,6 +609,13 @@
         >
       {/if}
     </div>
+    {#if chat.usingAccount && account.left !== null && account.left < LOW_CREDITS}
+      <p class="mt-1 text-[11px] text-terracotta-ink" data-testid="chat-low-credits">
+        {creditsLeftText(account.left)}.
+        <button type="button" onclick={buy} class="font-semibold underline">Buy credits</button>
+        {#if buyError}{buyError}{/if}
+      </p>
+    {/if}
     {#if chat.balanceText}
       <p class="mt-1 text-[11px] text-brand-light/80" data-testid="chat-balance">{chat.balanceText}</p>
     {/if}

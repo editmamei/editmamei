@@ -1,7 +1,7 @@
 // What is Pro on Desktop, and how the app shows it. Pure, so it is unit tested.
 import type { Edition } from './edition';
 
-/** The Pro features, as the Plan and license page lists them. Linking Editmamei Connect, opening its photos and the chat are Free. */
+/** The Pro features, as the Plan and license page lists them. Signing in, the cloud photos and the chat are Free. */
 export const PRO_ADDS: { id: string; title: string; text: string }[] = [
   { id: 'mindsets', title: 'Mindsets', text: 'Plan an edit with a mindset, edit a whole set of photos, and build your own.' },
   { id: 'layouts', title: 'Layouts', text: 'Compose a page or a post from your photos.' }

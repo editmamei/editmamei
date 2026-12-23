@@ -312,6 +312,20 @@ export function imageBudget(messages: ChatMsg[], max: number): Set<number> {
   return kept;
 }
 
+/**
+ * No message with more than `max` images: the first ones stay, and the model is told about the others. A request with
+ * more is refused, and the message would be sent again with every later one.
+ */
+export function withinImageLimit(messages: ChatMsg[], max: number): ChatMsg[] {
+  return messages.map((m) => {
+    if (m.role !== 'user' && m.role !== 'tool') return m;
+    const images = (m.images ?? []).filter((i) => IMAGE_TYPES.has(i.mimeType));
+    if (images.length <= max) return m;
+    const note = `[You see the first ${max} of these ${images.length} images. Tell the person, and ask for the others in another message if you need them.]`;
+    return { ...m, images: images.slice(0, max), text: m.text ? `${m.text}\n${note}` : note };
+  });
+}
+
 /** Editmamei AI takes up to 4 images a request (its MAX_IMAGES): the newest previews stay in the conversation. */
 export const EDITMAMEI_AI_MAX_IMAGES = 4;
 
@@ -463,7 +477,8 @@ export function openaiProvider(io: OpenAIIO, opts: OpenAIOptions): OpenAIProvide
     id: 'openai-compatible',
     sendsImages: opts.sendsImages,
     usedApi: () => last,
-    async complete(req: ProviderRequest): Promise<ProviderReply> {
+    async complete(asked: ProviderRequest): Promise<ProviderReply> {
+      const req = opts.maxImages === undefined ? asked : { ...asked, messages: withinImageLimit(asked.messages, opts.maxImages) };
       let api: 'chat' | 'responses' = choice === 'responses' || (choice === 'auto' && toResponses.has(pair)) ? 'responses' : 'chat';
       let switched = false;
       let missing = false;

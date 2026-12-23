@@ -1,4 +1,4 @@
-//! Unit tests, and the full link flow against a local fake of Editmamei Connect (discovery, registration,
+//! Unit tests, and the full link flow against a local fake of Editmamei Connect (discovery,
 //! authorize redirect, token, refresh, revoke, an MCP endpoint answering `my_photos`, and a `/files/` download).
 //! The fake's address goes in through `Endpoints::new`; no environment variable is involved.
 
@@ -339,14 +339,12 @@ fn json_resp(status: u16, v: serde_json::Value) -> Resp {
 }
 
 #[derive(Default)]
-struct FakeState {
-    registers: u32,
-    last_register: String,
+pub(crate) struct FakeState {
     challenge: String,
     redirect: String,
     state: String,
     n: u32,
-    access: String,
+    pub(crate) access: String,
     refresh: String,
     expires_in: u64,
     refresh_calls: u32,
@@ -357,17 +355,43 @@ struct FakeState {
     file_size: usize,
     file_auth: Vec<bool>,
     evil_meta: bool,
-    invalid_client: bool,
     token_delay_ms: u64,
     /// Signalled when a token request arrives, so a test can act while it is in flight.
     token_started: Arc<tokio::sync::Notify>,
     redirect_to: Option<String>,
+    ai_delay_ms: u64,
+    /// Signalled when an Editmamei AI request arrives.
+    ai_started: Arc<tokio::sync::Notify>,
+    /// The sign-in each Editmamei AI request came with, and the version it named.
+    pub(crate) ai_auth: Vec<String>,
+    pub(crate) ai_app: Vec<String>,
+    /// What Editmamei AI refuses every request with.
+    pub(crate) ai_refusal: Option<(u16, serde_json::Value)>,
 }
 
-struct Fake {
-    base: String,
-    state: Arc<Mutex<FakeState>>,
+pub(crate) struct Fake {
+    pub(crate) base: String,
+    pub(crate) state: Arc<Mutex<FakeState>>,
     task: tokio::task::JoinHandle<()>,
+}
+
+impl Fake {
+    /// The sign-in in `store` has run out, and renewing it takes `ms`. The signal fires when the renewal arrives.
+    pub(crate) fn slow_renewal(&self, store: &MemStore, ms: u64) -> Arc<tokio::sync::Notify> {
+        store.0.lock().unwrap().as_mut().unwrap().expires_at = Some(0);
+        let mut s = self.state.lock().unwrap();
+        s.token_delay_ms = ms;
+        // The sign-in also asked for a token; start from a fresh signal.
+        s.token_started = Arc::default();
+        s.token_started.clone()
+    }
+
+    /// Editmamei AI takes `ms` to answer. The signal fires when a request arrives.
+    pub(crate) fn slow_answer(&self, ms: u64) -> Arc<tokio::sync::Notify> {
+        let mut s = self.state.lock().unwrap();
+        s.ai_delay_ms = ms;
+        s.ai_started.clone()
+    }
 }
 
 impl Drop for Fake {
@@ -407,7 +431,6 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
                 "issuer": format!("{base}/"),
                 "authorization_endpoint": format!("{base}/authorize"),
                 "token_endpoint": if s.evil_meta { "https://evil.example/token".to_string() } else { format!("{base}/token") },
-                "registration_endpoint": format!("{base}/register"),
                 "revocation_endpoint": format!("{base}/revoke"),
                 "response_types_supported": ["code"],
                 "code_challenge_methods_supported": ["S256"],
@@ -415,14 +438,9 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
                 "grant_types_supported": ["authorization_code", "refresh_token"],
             }),
         ),
-        ("POST", "/register") => {
-            s.registers += 1;
-            s.last_register = r.body.clone();
-            json_resp(201, serde_json::json!({"client_id": "fake-client"}))
-        }
         ("GET", "/authorize") => {
             let q = query_of(query);
-            if q.get("client_id").map(String::as_str) != Some("fake-client")
+            if q.get("client_id").map(String::as_str) != Some(CLIENT_ID)
                 || q.get("response_type").map(String::as_str) != Some("code")
                 || q.get("code_challenge_method").map(String::as_str) != Some("S256")
             {
@@ -446,7 +464,7 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
         }
         ("POST", "/token") => {
             let f = query_of(&r.body);
-            if s.invalid_client || f.get("client_id").map(String::as_str) != Some("fake-client") {
+            if f.get("client_id").map(String::as_str) != Some(CLIENT_ID) {
                 return json_resp(400, serde_json::json!({"error":"invalid_client"}));
             }
             match f.get("grant_type").map(String::as_str) {
@@ -519,6 +537,26 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
                 _ => Resp { status: 202, headers: vec![], body: vec![] },
             }
         }
+        ("GET", "/v1/credits") | ("POST", "/v1/chat/completions" | "/v1/messages") => {
+            let auth = r.headers.get("authorization").cloned().unwrap_or_default();
+            s.ai_auth.push(auth.clone());
+            s.ai_app.push(
+                r.headers
+                    .get("x-editmamei-app")
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+            if auth != format!("Bearer {}", s.access) {
+                return json_resp(401, serde_json::json!({"error": {"code": "signed_out"}}));
+            }
+            if let Some((status, body)) = &s.ai_refusal {
+                return json_resp(*status, body.clone());
+            }
+            let mut resp = json_resp(200, serde_json::json!({"credits_left": 41.5}));
+            resp.headers
+                .push(("x-editmamei-credits-left".into(), "41.5".into()));
+            resp
+        }
         ("GET", p) if p == format!("/files/{TOKEN}/edited.jpg") => {
             s.file_auth.push(r.headers.contains_key("authorization"));
             if let Some(to) = &s.redirect_to {
@@ -587,6 +625,10 @@ async fn serve(mut sock: TcpStream, base: String, st: Arc<Mutex<FakeState>>) {
         let s = st.lock().unwrap();
         s.token_started.notify_one();
         s.token_delay_ms
+    } else if target.starts_with("/v1/") {
+        let s = st.lock().unwrap();
+        s.ai_started.notify_one();
+        s.ai_delay_ms
     } else {
         0
     };
@@ -617,7 +659,7 @@ async fn serve(mut sock: TcpStream, base: String, st: Arc<Mutex<FakeState>>) {
     let _ = sock.shutdown().await;
 }
 
-async fn fake() -> Fake {
+pub(crate) async fn fake() -> Fake {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let state = Arc::new(Mutex::new(FakeState {
@@ -637,7 +679,7 @@ async fn fake() -> Fake {
     Fake { base, state, task }
 }
 
-struct MemStore(Mutex<Option<Stored>>);
+pub(crate) struct MemStore(Mutex<Option<Stored>>);
 impl Store for MemStore {
     fn load(&self) -> Result<Option<Stored>, String> {
         Ok(self.0.lock().unwrap().clone())
@@ -652,7 +694,7 @@ impl Store for MemStore {
     }
 }
 
-fn app(fake: &Fake) -> (ConnectState, Arc<MemStore>) {
+pub(crate) fn unlinked(fake: &Fake) -> (ConnectState, Arc<MemStore>) {
     let store = Arc::new(MemStore(Mutex::new(None)));
     (
         ConnectState::new(Endpoints::new(&fake.base).unwrap(), store.clone()),
@@ -711,8 +753,8 @@ fn browser(noise: bool) -> impl FnOnce(&str) -> Result<(), String> {
     }
 }
 
-async fn linked(f: &Fake) -> (ConnectState, Arc<MemStore>) {
-    let (app, store) = app(f);
+pub(crate) async fn linked(f: &Fake) -> (ConnectState, Arc<MemStore>) {
+    let (app, store) = unlinked(f);
     app.link(browser(false)).await.unwrap();
     (app, store)
 }
@@ -722,9 +764,9 @@ async fn linked(f: &Fake) -> (ConnectState, Arc<MemStore>) {
 // ---------------------------------------------------------------------------------------------
 
 #[tokio::test]
-async fn the_link_flow_registers_signs_in_and_stores_tokens_in_the_store() {
+async fn the_link_flow_signs_in_as_this_app_and_stores_tokens_in_the_store() {
     let f = fake().await;
-    let (app, store) = app(&f);
+    let (app, store) = unlinked(&f);
     assert_eq!(
         app.status(),
         Status {
@@ -735,33 +777,20 @@ async fn the_link_flow_registers_signs_in_and_stores_tokens_in_the_store() {
     let st = app.link(browser(true)).await.unwrap();
     assert!(st.linked);
     let saved = store.0.lock().unwrap().clone().unwrap();
-    assert_eq!(saved.client_id.as_deref(), Some("fake-client"));
+    assert_eq!(saved.client_id.as_deref(), Some(CLIENT_ID));
     assert_eq!(saved.access_token.as_deref(), Some("at1"));
     assert_eq!(saved.refresh_token.as_deref(), Some("rt1"));
     assert!(saved.expires_at.unwrap() > now_secs() + 3000);
     // the status carries no secret
     let shown = serde_json::to_string(&st).unwrap();
-    assert!(!shown.contains("at1") && !shown.contains("rt1") && !shown.contains("fake-client"));
-    // the registration said what it is
-    let reg: serde_json::Value =
-        serde_json::from_str(&f.state.lock().unwrap().last_register).unwrap();
-    assert_eq!(reg["client_name"], "Editmamei Desktop");
-    assert_eq!(reg["token_endpoint_auth_method"], "none");
-    assert!(
-        reg["redirect_uris"][0]
-            .as_str()
-            .unwrap()
-            .starts_with("http://127.0.0.1:")
-    );
-    assert!(
-        reg["redirect_uris"][0]
-            .as_str()
-            .unwrap()
-            .ends_with("/callback")
-    );
-    // linking again reuses the stored client
+    assert!(!shown.contains("at1") && !shown.contains("rt1") && !shown.contains("client.json"));
+    // the callback is this computer, on the port of the moment
+    let redirect: Url = f.state.lock().unwrap().redirect.parse().unwrap();
+    assert_eq!(redirect.host_str(), Some("127.0.0.1"));
+    assert_eq!((redirect.scheme(), redirect.path()), ("http", "/callback"));
+    assert!(redirect.port().is_some());
+    // signing in again replaces the tokens
     app.link(browser(false)).await.unwrap();
-    assert_eq!(f.state.lock().unwrap().registers, 1);
     assert_eq!(
         store
             .0
@@ -778,7 +807,7 @@ async fn the_link_flow_registers_signs_in_and_stores_tokens_in_the_store() {
 #[tokio::test]
 async fn the_listener_closes_after_the_callback() {
     let f = fake().await;
-    let (app, _) = app(&f);
+    let (app, _) = unlinked(&f);
     app.link(browser(false)).await.unwrap();
     let port = Url::parse(&f.state.lock().unwrap().redirect)
         .unwrap()
@@ -788,17 +817,14 @@ async fn the_listener_closes_after_the_callback() {
 }
 
 #[tokio::test]
-async fn a_sign_in_that_never_finishes_times_out_and_keeps_the_client() {
+async fn a_sign_in_that_never_finishes_times_out_and_keeps_the_last_one() {
     let f = fake().await;
     let (app, store) = linked(&f).await;
-    let kept = store.0.lock().unwrap().clone().unwrap().client_id;
     let r = app.link_with(|_| Ok(()), Duration::from_millis(300)).await;
     assert!(r.unwrap_err().contains("5 minutes"));
-    // the client id and the tokens stay: the authorize probe already catches a client the server forgot
-    let s = store.0.lock().unwrap().clone().unwrap();
-    assert!(kept.is_some());
-    assert_eq!(s.client_id, kept);
-    assert!(s.access_token.is_some());
+    // the sign-in from before stays
+    assert!(store.0.lock().unwrap().clone().unwrap().is_ours());
+    assert!(app.status().linked);
     // and a second sign-in at the same time is refused while one is open
     let (opened_tx, opened_rx) = tokio::sync::oneshot::channel::<()>();
     let a = app.link_with(
@@ -819,7 +845,7 @@ async fn a_sign_in_that_never_finishes_times_out_and_keeps_the_client() {
 #[tokio::test]
 async fn a_denied_sign_in_ends_with_a_message() {
     let f = fake().await;
-    let (app, store) = app(&f);
+    let (app, store) = unlinked(&f);
     let open = |url: &str| {
         let url = url.to_string();
         tokio::spawn(async move {
@@ -857,13 +883,8 @@ async fn a_denied_sign_in_ends_with_a_message() {
     };
     let e = app.link(open).await.unwrap_err();
     assert!(e.contains("access_denied"));
-    // signed out, but the newly registered client is kept, so the next Link registers nothing new
-    let s = store.0.lock().unwrap().clone().unwrap();
-    assert!(s.client_id.is_some());
-    assert!(!s.has_tokens());
-    let registers = f.state.lock().unwrap().registers;
+    assert!(store.0.lock().unwrap().is_none());
     app.link(browser(false)).await.unwrap();
-    assert_eq!(f.state.lock().unwrap().registers, registers);
 }
 
 #[tokio::test]
@@ -1006,7 +1027,7 @@ async fn parallel_calls_share_one_refresh() {
 }
 
 #[tokio::test]
-async fn a_refused_refresh_signs_out_and_keeps_only_the_client_id() {
+async fn a_refused_refresh_signs_out_and_keeps_nothing() {
     let f = fake().await;
     let (app, store) = linked(&f).await;
     store.0.lock().unwrap().as_mut().unwrap().expires_at = Some(0);
@@ -1017,9 +1038,7 @@ async fn a_refused_refresh_signs_out_and_keeps_only_the_client_id() {
         .await
         .unwrap_err();
     assert!(e.contains("sign-in has ended"));
-    let s = store.0.lock().unwrap().clone().unwrap();
-    assert!(!s.has_tokens());
-    assert_eq!(s.client_id.as_deref(), Some("fake-client"));
+    assert!(store.0.lock().unwrap().is_none());
     let st = app.status();
     assert!(!st.linked);
     assert!(st.message.unwrap().contains("sign-in has ended"));
@@ -1055,10 +1074,7 @@ async fn unlinking_revokes_both_tokens_and_deletes_the_entry() {
     let (app, store) = linked(&f).await;
     let st = app.unlink().await.unwrap();
     assert!(!st.linked);
-    // only the tokens go; the registration stays for the next link
-    let kept = store.0.lock().unwrap().clone().unwrap();
-    assert!(!kept.has_tokens());
-    assert_eq!(kept.client_id.as_deref(), Some("fake-client"));
+    assert!(store.0.lock().unwrap().is_none());
     let mut revoked = f.state.lock().unwrap().revoked.clone();
     revoked.sort();
     assert_eq!(revoked, vec!["at1", "rt1"]);
@@ -1072,26 +1088,26 @@ async fn unlinking_works_offline() {
     drop(f);
     let st = app.unlink().await.unwrap();
     assert!(!st.linked);
-    assert!(!store.0.lock().unwrap().clone().unwrap().has_tokens());
+    assert!(store.0.lock().unwrap().is_none());
 }
 
 #[tokio::test]
 async fn a_never_linked_app_is_told_so() {
     let f = fake().await;
-    let (app, _) = app(&f);
+    let (app, _) = unlinked(&f);
     let mcp = app.endpoints.mcp();
     let e = app
         .proxy("POST", mcp.as_str(), &[], Some(&call("my_photos")))
         .await
         .unwrap_err();
-    assert!(e.contains("not linked"));
+    assert!(e.contains("not signed in"));
 }
 
 #[tokio::test]
 async fn a_discovery_that_points_elsewhere_is_refused() {
     let f = fake().await;
     f.state.lock().unwrap().evil_meta = true;
-    let (app, store) = app(&f);
+    let (app, store) = unlinked(&f);
     let opened = Arc::new(AtomicBool::new(false));
     let o = opened.clone();
     let e = app
@@ -1151,76 +1167,58 @@ async fn a_download_over_the_cap_is_refused_and_leaves_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[tokio::test]
-async fn a_client_the_server_forgot_is_replaced_without_waiting() {
-    let f = fake().await;
-    let (app, store) = app(&f);
-    *store.0.lock().unwrap() = Some(Stored {
-        client_id: Some("dead".into()),
-        ..Stored::default()
-    });
-    let t0 = std::time::Instant::now();
-    let st = app.link(browser(false)).await.unwrap();
-    assert!(st.linked);
-    assert!(t0.elapsed() < Duration::from_secs(20));
-    assert_eq!(f.state.lock().unwrap().registers, 1);
-    assert_eq!(
-        store
-            .0
-            .lock()
-            .unwrap()
-            .clone()
-            .unwrap()
-            .client_id
-            .as_deref(),
-        Some("fake-client")
-    );
+/// A sign-in from before this app had an identity of its own: it was made under a client id the server handed out.
+fn older_sign_in() -> Stored {
+    Stored {
+        client_id: Some("registered-client".into()),
+        access_token: Some("old-access".into()),
+        refresh_token: Some("old-refresh".into()),
+        expires_at: Some(now_secs() + 3000),
+    }
 }
 
 #[tokio::test]
-async fn invalid_client_on_refresh_drops_the_client_id_and_the_next_link_registers_again() {
+async fn a_sign_in_under_another_client_id_is_not_used_and_says_why() {
     let f = fake().await;
-    let (app, store) = linked(&f).await;
-    store.0.lock().unwrap().as_mut().unwrap().expires_at = Some(0);
-    f.state.lock().unwrap().invalid_client = true;
+    let (app, store) = unlinked(&f);
+    *store.0.lock().unwrap() = Some(older_sign_in());
+    let st = app.status();
+    assert!(!st.linked);
+    assert!(st.message.unwrap().contains("Sign in once more"));
     let mcp = app.endpoints.mcp();
     let e = app
         .proxy("POST", mcp.as_str(), &[], Some(&call("my_photos")))
         .await
         .unwrap_err();
-    assert!(e.contains("sign-in has ended"));
-    let s = store.0.lock().unwrap().clone().unwrap();
-    assert!(!s.has_tokens());
-    assert_eq!(s.client_id, None);
-    f.state.lock().unwrap().invalid_client = false;
-    app.link(browser(false)).await.unwrap();
-    assert_eq!(f.state.lock().unwrap().registers, 2);
-    assert!(app.status().linked);
+    assert!(e.contains("Sign in once more"));
+    assert!(f.state.lock().unwrap().mcp_auth.is_empty());
 }
 
 #[tokio::test]
-async fn other_refusals_keep_the_client_id() {
+async fn signing_in_once_more_replaces_the_older_sign_in_and_revokes_it() {
     let f = fake().await;
-    let (app, store) = linked(&f).await;
-    store.0.lock().unwrap().as_mut().unwrap().expires_at = Some(0);
-    f.state.lock().unwrap().reject_refresh = true;
-    let mcp = app.endpoints.mcp();
-    assert!(
-        app.proxy("POST", mcp.as_str(), &[], Some(&call("my_photos")))
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        store
-            .0
-            .lock()
-            .unwrap()
-            .clone()
-            .unwrap()
-            .client_id
-            .as_deref(),
-        Some("fake-client")
-    );
+    let (app, store) = unlinked(&f);
+    *store.0.lock().unwrap() = Some(older_sign_in());
+    let st = app.link(browser(false)).await.unwrap();
+    assert_eq!((st.linked, st.message), (true, None));
+    assert!(store.0.lock().unwrap().clone().unwrap().is_ours());
+    let mut revoked = f.state.lock().unwrap().revoked.clone();
+    revoked.sort();
+    assert_eq!(revoked, vec!["old-access", "old-refresh"]);
+    // a sign-in of this app is replaced without revoking anything (no screen offers that: it signs out first)
+    app.link(browser(false)).await.unwrap();
+    assert_eq!(f.state.lock().unwrap().revoked.len(), 2);
+}
+
+#[tokio::test]
+async fn an_older_sign_in_can_be_signed_out_too() {
+    let f = fake().await;
+    let (app, store) = unlinked(&f);
+    *store.0.lock().unwrap() = Some(older_sign_in());
+    app.unlink().await.unwrap();
+    assert!(store.0.lock().unwrap().is_none());
+    assert_eq!(f.state.lock().unwrap().revoked.len(), 2);
+    assert_eq!(app.status().message, None);
 }
 
 #[tokio::test]
@@ -1228,11 +1226,7 @@ async fn unlinking_during_a_refresh_stays_unlinked() {
     let f = fake().await;
     let (app, store) = linked(&f).await;
     let app = Arc::new(app);
-    store.0.lock().unwrap().as_mut().unwrap().expires_at = Some(0);
-    f.state.lock().unwrap().token_delay_ms = 400;
-    // The sign-in that made this app also asked for a token; start from a fresh signal.
-    let token_started = Arc::new(tokio::sync::Notify::new());
-    f.state.lock().unwrap().token_started = token_started.clone();
+    let token_started = f.slow_renewal(&store, 400);
     let mcp = app.endpoints.mcp();
     let body = call("my_photos");
     let a = app.clone();
@@ -1247,7 +1241,7 @@ async fn unlinking_during_a_refresh_stays_unlinked() {
     let _ = refreshing.await.unwrap();
     // the refresh finished first and unlink then revoked what it had written
     assert!(!app.status().linked);
-    assert!(!store.0.lock().unwrap().clone().unwrap().has_tokens());
+    assert!(store.0.lock().unwrap().is_none());
     let revoked = f.state.lock().unwrap().revoked.clone();
     assert!(revoked.contains(&"at2".to_string()) && revoked.contains(&"rt2".to_string()));
 }
@@ -1255,7 +1249,7 @@ async fn unlinking_during_a_refresh_stays_unlinked() {
 #[tokio::test]
 async fn cancelling_a_sign_in_ends_it_and_frees_the_guard() {
     let f = fake().await;
-    let (app, _) = app(&f);
+    let (app, _) = unlinked(&f);
     let app = Arc::new(app);
     let a = app.clone();
     let (opened_tx, opened_rx) = tokio::sync::oneshot::channel::<()>();

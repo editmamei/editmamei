@@ -1,4 +1,4 @@
-// Editmamei Connect from the window. Everything with a token or a network address is a Rust command:
+// The person's Editmamei account and cloud photos (Editmamei Connect) from the window. Everything with a token or a network address is a Rust command:
 // the window only calls them, and gives the MCP client a `fetch` that routes through `connect_http`.
 import { errorText } from './errors';
 import { invoke } from '@tauri-apps/api/core';
@@ -154,7 +154,7 @@ export async function listConnectPhotos(call: Invoke = invoke as Invoke): Promis
         .map((c) => (c.type === 'text' ? c.text : ''))
         .join(' ')
         .trim();
-      throw new Error(text || 'Editmamei Connect could not list your photos.');
+      throw new Error(text || 'Your cloud photos could not be listed.');
     }
     return parsePhotoLists(res.structuredContent);
   } finally {

@@ -12,7 +12,7 @@
     type PhotoLists
   } from '../lib/connect';
   import { connectLinkState as link } from '../lib/connect-state.svelte';
-  import ConnectAccount from '../lib/ConnectAccount.svelte';
+  import SignIn from '../lib/SignIn.svelte';
 
   let loading = $state(false);
   let error = $state('');
@@ -77,7 +77,7 @@
 </script>
 
 <div class="flex items-center justify-between">
-  <h1 class="text-3xl font-bold tracking-tight">Editmamei Connect</h1>
+  <h1 class="text-3xl font-bold tracking-tight">Cloud photos</h1>
   {#if link.status?.linked}
     <button
       type="button"
@@ -90,9 +90,17 @@
     </button>
   {/if}
 </div>
-<p class="mt-1 text-sm text-brand-light">Your edited photos on Editmamei Connect, ready to open in {engine.editor}.</p>
+<p class="mt-1 text-sm text-brand-light">
+  The photos you edited with Editmamei in the cloud, in the web chat or an AI app, ready to open in {engine.editor}.
+  Opening them here uses no credits.
+</p>
 
-<div class="mt-6"><ConnectAccount /></div>
+{#if !link.linked}
+  <section class="mt-6 max-w-xl rounded-xl border border-prompt-border bg-prompt p-5">
+    <p class="mb-4 text-sm">Sign in to your Editmamei account to see them.</p>
+    <SignIn />
+  </section>
+{/if}
 
 {#if link.status?.linked}
   {#if error}
@@ -107,7 +115,7 @@
       <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Edited photos</div>
       {#if photos.downloads.length === 0}
         <p class="mt-2 text-sm text-brand-light" data-testid="connect-no-downloads">
-          None to download right now. Export a photo on Editmamei Connect and it appears here.
+          None to download right now. When you export a photo in the cloud, it appears here.
         </p>
       {/if}
       <ul class="mt-2 max-w-2xl space-y-2" data-testid="connect-downloads">
@@ -134,7 +142,7 @@
     <section class="mt-8">
       <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Originals you uploaded</div>
       <p class="mt-2 text-sm text-brand-light" data-testid="connect-originals-note">
-        To bring an original here, export it on Editmamei Connect first.
+        To bring an original here, export it in the cloud first.
       </p>
       {#if photos.uploads.length}
         <ul class="mt-2 max-w-2xl space-y-1 text-sm" data-testid="connect-uploads">
