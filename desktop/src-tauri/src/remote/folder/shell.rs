@@ -20,6 +20,7 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use windows_sys::Win32::Storage::FileSystem as fs;
 
 use super::line::{READ, path_in};
@@ -43,6 +44,25 @@ const DEEPEST: usize = 12;
 /// What is given to Windows at once: whole blocks of 4 KiB.
 const PIECE: usize = 1024 * 1024;
 const HASH_PART: usize = 8 * 1024 * 1024;
+
+/// How long nobody has touched the keyboard or the mouse.
+pub fn idle() -> Duration {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut last = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: it is given a struct of the size it says, and only writes to it.
+    let ticks = unsafe {
+        if GetLastInputInfo(&mut last) == 0 {
+            return Duration::MAX;
+        }
+        GetTickCount()
+    };
+    // Both start over after 49 days.
+    Duration::from_millis(ticks.wrapping_sub(last.dwTime).into())
+}
 
 fn said<T, E: std::fmt::Display>(r: Result<T, E>, what: &str) -> Result<T, String> {
     r.map_err(|e| format!("{what} ({e})"))
@@ -171,10 +191,11 @@ pub fn which(path: &Path) -> Option<(u32, u64)> {
 }
 
 /// Before this app itself reads a file: brings the photo here, when it is one of the folder's and only in the account.
-pub fn bring(file: &Path) {
-    let away = std::fs::metadata(file).is_ok_and(|m| m.file_attributes() & RECALL != 0);
-    if !away {
-        return;
+/// Whether all of it is here now.
+pub fn bring(file: &Path) -> bool {
+    let away = || std::fs::metadata(file).is_ok_and(|m| m.file_attributes() & RECALL != 0);
+    if !away() {
+        return true;
     }
     if let Ok(mut p) = Placeholder::open(file)
         && let Ok(Some(i)) = p.info()
@@ -182,6 +203,7 @@ pub fn bring(file: &Path) {
     {
         let _ = p.hydrate(..);
     }
+    !away()
 }
 
 /// Renames without ever writing over what is there.

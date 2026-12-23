@@ -21,6 +21,7 @@ mod link;
 mod photos;
 mod policy;
 mod session;
+mod stored;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -228,6 +229,8 @@ pub struct RemoteState {
     folder: folder::State,
     /// One of turn on, turn off and forget at a time.
     turn: tokio::sync::Mutex<()>,
+    /// Ends the sign-in that is open in the browser for the photo folder.
+    signing: Mutex<Option<watch::Sender<bool>>>,
     /// The icon as it is now.
     #[cfg(feature = "remote")]
     drawn: Mutex<Option<background::Look>>,
@@ -248,6 +251,7 @@ impl Default for RemoteState {
             #[cfg(all(windows, feature = "remote"))]
             folder: folder::State::default(),
             turn: tokio::sync::Mutex::new(()),
+            signing: Mutex::default(),
             #[cfg(feature = "remote")]
             drawn: Mutex::default(),
         }
@@ -521,6 +525,41 @@ async fn add_computer(app: &AppHandle, token: String) -> Result<Identity, String
         .map_err(|_| "This computer's key could not be saved to the system keychain.")?;
     state.now.lock().unwrap().linked = Some(true);
     Ok(id)
+}
+
+/// The same, to its end even when nobody waits for it any more: the account never lists a computer without a key.
+async fn added(app: &AppHandle, token: String) -> Result<Identity, String> {
+    let app = app.clone();
+    tokio::spawn(async move { add_computer(&app, token).await })
+        .await
+        .map_err(|_| "This computer could not be added. Try again.")?
+}
+
+/// The person signs in, for the photo folder alone. Nothing happens when this computer is in their account already.
+async fn sign_in_for_folder(app: &AppHandle) -> Result<(), AppError> {
+    let state = app.state::<RemoteState>();
+    let connect = state.connect()?;
+    let Ok(_turn) = state.turn.try_lock() else {
+        return Err("Remote control is starting or stopping. Try again in a moment.".into());
+    };
+    if state.identity()?.is_some() {
+        return Ok(());
+    }
+    let (quit, mut quits) = watch::channel(false);
+    *state.signing.lock().unwrap() = Some(quit);
+    folder::signing_in(app, true);
+    let token = tokio::select! {
+        biased;
+        _ = link::asked(&mut quits) => Err(AppError::cancelled()),
+        t = connect.one_time_token(DEVICES_PATH, open_sign_in) => t.map_err(AppError::from),
+    };
+    state.signing.lock().unwrap().take();
+    let done = match token {
+        Ok(t) => added(app, t).await.map(|_| ()).map_err(AppError::from),
+        Err(e) => Err(e),
+    };
+    folder::signing_in(app, false);
+    done
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1052,11 +1091,7 @@ async fn turn_on(app: &AppHandle, there: bool) -> Result<(), AppError> {
             None => {
                 show(&app, Phase::SignIn, None);
                 let token = connect.one_time_token(DEVICES_PATH, open_sign_in).await?;
-                let a = app.clone();
-                // Goes on by itself when this is turned off now, so that the account never lists a computer without a key.
-                let id = tokio::spawn(async move { add_computer(&a, token).await })
-                    .await
-                    .map_err(|_| "This computer could not be added. Try again.")??;
+                let id = added(&app, token).await?;
                 show(&app, Phase::Starting, None);
                 id
             }
@@ -1371,11 +1406,15 @@ async fn with_folder(
 
 #[tauri::command]
 pub async fn remote_folder_on(app: AppHandle) -> Result<Status, AppError> {
+    sign_in_for_folder(&app).await?;
     with_folder(app, folder::turn_on).await
 }
 
 #[tauri::command]
 pub async fn remote_folder_off(app: AppHandle) -> Result<Status, AppError> {
+    if let Some(signing) = app.state::<RemoteState>().signing.lock().unwrap().take() {
+        signing.send_replace(true);
+    }
     with_folder(app, folder::turn_off).await
 }
 
@@ -1422,6 +1461,78 @@ pub async fn remote_folder_open(app: AppHandle) -> Result<Status, AppError> {
 #[tauri::command]
 pub async fn remote_folder_at_login(app: AppHandle, on: bool) -> Result<Status, AppError> {
     with_folder(app, move |a| folder::set_at_login(a, on)).await
+}
+
+// ---------------------------------------------------------------------------------------------
+// The photos of the account, in the window
+// ---------------------------------------------------------------------------------------------
+
+/// Whether the person's plan has remote control and photo storage: the window shows the pages for them to nobody else. None
+/// when the account could not be asked.
+#[tauri::command]
+pub async fn remote_included(app: AppHandle) -> Result<Option<stored::Included>, AppError> {
+    let state = app.state::<RemoteState>();
+    let Some(connect) = &state.connect else {
+        return Ok(Some(stored::Included::default()));
+    };
+    let account = app.state::<ConnectState>();
+    if account.origin() != connect.origin() {
+        // A build for a test server is only ever given to someone who is to try it.
+        return Ok(Some(stored::Included {
+            computer: true,
+            storage: true,
+        }));
+    }
+    Ok(stored::included(&account).await)
+}
+
+async fn as_computer(app: &AppHandle) -> Result<(Arc<ConnectState>, Identity), AppError> {
+    let a = app.clone();
+    off_thread(move || {
+        let state = a.state::<RemoteState>();
+        let id = state.identity()?;
+        let id = id.ok_or("This computer is not in your account.")?;
+        Ok((state.connect()?.clone(), id))
+    })
+    .await?
+}
+
+/// What the person keeps in their account, newest first, a page at a time.
+#[tauri::command]
+pub async fn remote_stored(
+    app: AppHandle,
+    after: Option<String>,
+) -> Result<stored::Page, AppError> {
+    let (connect, id) = as_computer(&app).await?;
+    let key = DeviceKey::from_text(&id.key)?;
+    let mut page = stored::page(&me(&connect, &id, &key), after.as_deref()).await?;
+    for p in &mut page.photos {
+        if let Some((_, album)) = folder::place(&app, &p.id) {
+            (p.here, p.album) = (true, album);
+        }
+    }
+    Ok(page)
+}
+
+#[tauri::command]
+pub async fn remote_stored_small(app: AppHandle, id: String) -> Result<String, AppError> {
+    let (connect, who) = as_computer(&app).await?;
+    let key = DeviceKey::from_text(&who.key)?;
+    Ok(stored::small(&me(&connect, &who, &key), &id).await?)
+}
+
+/// The file that this photo is in the photo folder, downloaded if it was not.
+#[tauri::command]
+pub async fn remote_stored_file(app: AppHandle, id: String) -> Result<PathBuf, AppError> {
+    off_thread(move || {
+        let (file, _) = folder::place(&app, &id)
+            .ok_or("That photo is not in your photo folder yet. Try again in a moment.")?;
+        if !folder::bring(&file) {
+            return Err("That photo could not be downloaded. Try again.".into());
+        }
+        Ok(file)
+    })
+    .await?
 }
 
 /// The app is closing: the open photos are kept if that goes quickly, and nothing may be left editing.

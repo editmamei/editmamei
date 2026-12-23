@@ -1,7 +1,7 @@
 //! Where the photo folder is not there yet: every other system than Windows, and every version without the feature.
 
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
 pub use super::at_login::PHOTOS_FLAG as BACKGROUND;
@@ -21,6 +21,12 @@ pub fn shown(_: &AppHandle) -> Option<Shown> {
 pub fn origin(_: &AppHandle, _: &Path) -> Option<String> {
     None
 }
+
+pub fn place(_: &AppHandle, _: &str) -> Option<(PathBuf, Option<String>)> {
+    None
+}
+
+pub fn signing_in(_: &AppHandle, _: bool) {}
 
 pub fn overlaps(_: &AppHandle, _: &Path) -> bool {
     false
@@ -67,4 +73,6 @@ pub fn set_at_login(_: &AppHandle, _: bool) -> Result<(), String> {
 
 pub fn on_uninstall() {}
 
-pub fn bring(_: &Path) {}
+pub fn bring(_: &Path) -> bool {
+    true
+}

@@ -5,9 +5,15 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
 
 import { invoke } from '@tauri-apps/api/core';
 import Sidebar from '../src/lib/Sidebar.svelte';
+import FromConnect from '../src/screens/FromConnect.svelte';
 import Remote from '../src/screens/Remote.svelte';
 import { remote } from '../src/lib/remote-state.svelte';
-import { entryText, folderText, LEFT, missing, phaseText, sleepText, staysText, SWITCHES, when, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
+import { entryText, folderText, LEFT, missing, phaseText, sleepText, staysText, SWITCHES, when, type Included, type PhotoFolder, type RemoteStatus } from '../src/lib/remote';
+
+const plan = async (has: Included | null) => {
+  vi.mocked(invoke).mockResolvedValueOnce(has);
+  await remote.ask();
+};
 
 describe('the Remote control page', () => {
   it('says what an AI app did in words', () => {
@@ -47,12 +53,22 @@ describe('the Remote control page', () => {
     expect(staysText(null)).not.toContain('sign in to Windows');
   });
 
-  it('is in the sidebar only where the app has it', () => {
+  it('is in the sidebar only for a person who has it', async () => {
     const sidebar = () => render(Sidebar, { props: { current: 'home', onselect: () => {} } }).body;
     expect(sidebar()).not.toContain('nav-remote');
     remote.status = { available: false, phase: 'off' } as RemoteStatus;
     expect(sidebar()).not.toContain('nav-remote');
-    remote.status = { available: true, phase: 'off' } as RemoteStatus;
+    remote.status = { available: true, phase: 'off', linked: false } as RemoteStatus;
+    expect(sidebar()).not.toContain('nav-remote');
+    await plan({ computer: true, storage: true });
+    expect(sidebar()).toContain('nav-remote');
+    // An account that cannot be asked just now has what it had.
+    await plan(null);
+    expect(sidebar()).toContain('nav-remote');
+    await plan({ computer: false, storage: false });
+    expect(sidebar()).not.toContain('nav-remote');
+    // A computer that is in the account can always be turned off and taken out.
+    remote.status = { available: true, phase: 'off', linked: true } as RemoteStatus;
     expect(sidebar()).toContain('nav-remote');
     remote.status = null;
   });
@@ -97,6 +113,7 @@ describe('the Remote control page', () => {
     question: null,
     left: [],
     left_count: 0,
+    rev: 1,
     at_login: false,
     ...over
   });
@@ -117,7 +134,7 @@ describe('the Remote control page', () => {
       activity: [],
       photo_folder: over && folder(over)
     };
-    const { body } = render(Remote);
+    const { body } = render(FromConnect);
     remote.status = null;
     return body;
   };
@@ -128,9 +145,33 @@ describe('the Remote control page', () => {
     expect(folderCard({ stage: 'off' })).toContain('photo-folder-on');
   });
 
-  it('turns the photo folder on only for a computer that is in the account', () => {
-    expect(button(folderCard({ stage: 'off' }, false), 'photo-folder-on')).toContain('disabled');
-    expect(button(folderCard({ stage: 'off' }, true), 'photo-folder-on')).not.toContain('disabled=""');
+  it('is turned on in one step, also by someone who never used remote control', async () => {
+    await plan({ computer: true, storage: true });
+    const card = folderCard({ stage: 'off' }, false);
+    expect(button(card, 'photo-folder-on')).not.toContain('disabled=""');
+    expect(card).toContain('Your browser opens once');
+    const waiting = folderCard({ stage: 'sign_in' }, false);
+    expect(waiting).toContain('photo-folder-cancel');
+    expect(waiting).toContain('Finish signing in in your browser');
+  });
+
+  it('says when the plan has no storage, and is not there at all without the plan', async () => {
+    await plan({ computer: true, storage: false });
+    expect(button(folderCard({ stage: 'off' }), 'photo-folder-on')).toContain('disabled=""');
+    expect(folderCard({ stage: 'off' })).toContain('does not include photo storage');
+    await plan({ computer: false, storage: false });
+    expect(folderCard({ stage: 'off' }, false)).not.toContain('photo-folder');
+    await plan({ computer: true, storage: true });
+  });
+
+  it('keeps what went wrong with the folder off the page of remote control', async () => {
+    vi.mocked(invoke).mockRejectedValueOnce(new Error('The folder could not be made.'));
+    await remote.call('remote_folder_on');
+    expect(remote.error).toBe('');
+    expect(folderCard({ stage: 'off' })).toContain('The folder could not be made.');
+    vi.mocked(invoke).mockResolvedValueOnce(null);
+    await remote.call('remote_folder_on');
+    expect(remote.folderError).toBe('');
   });
 
   it('asks before many photos go, and says which side they are gone from', () => {

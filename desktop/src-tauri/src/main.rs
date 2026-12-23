@@ -235,7 +235,11 @@ fn main() {
             remote::remote_folder_answer,
             remote::remote_folder_again,
             remote::remote_folder_open,
-            remote::remote_folder_at_login
+            remote::remote_folder_at_login,
+            remote::remote_included,
+            remote::remote_stored,
+            remote::remote_stored_small,
+            remote::remote_stored_file
         ])
         .build(tauri::generate_context!())
         .expect("error while building Editmamei Desktop");

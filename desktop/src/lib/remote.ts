@@ -27,7 +27,7 @@ export interface RemoteAllow {
 
 /** The person's photo storage as a folder on this computer (src-tauri/src/remote/folder/). */
 export interface PhotoFolder {
-  stage: 'off' | 'starting' | 'on' | 'waiting';
+  stage: 'off' | 'sign_in' | 'starting' | 'on' | 'waiting';
   folder: string;
   message: string | null;
   photos: number;
@@ -35,7 +35,15 @@ export interface PhotoFolder {
   /** Files that did not go to the account: some of them by name, and how many there are. */
   left: { file: string; why: keyof typeof LEFT }[];
   left_count: number;
+  /** Another number whenever the photos in the account are not what they were. */
+  rev: number | null;
   at_login: boolean;
+}
+
+/** What the person's plan has. */
+export interface Included {
+  computer: boolean;
+  storage: boolean;
 }
 
 /** `trash`: photos are gone from the folder. `remove`: photos are gone from the account. */
@@ -45,7 +53,7 @@ export interface FolderQuestion {
 }
 
 export interface RemoteStatus {
-  /** False in every version without the feature: the page is not shown. */
+  /** False in every version without the feature. */
   available: boolean;
   phase: RemotePhase;
   message: string | null;
@@ -82,6 +90,8 @@ export type RemoteCommand =
   | 'remote_folder_open';
 
 export const remoteCall = (command: RemoteCommand) => invoke<RemoteStatus>(command);
+/** Null when the account could not be asked. */
+export const remoteIncluded = () => invoke<Included | null>('remote_included');
 export const remoteRemoveFolder = (path: string) => invoke<RemoteStatus>('remote_remove_folder', { path });
 
 export const remoteSetAllow = (allow: RemoteAllow) => invoke<RemoteStatus>('remote_set_allow', { allow });
@@ -107,6 +117,7 @@ const photos = (n: number) => (n === 1 ? '1 photo' : `${n.toLocaleString()} phot
 
 export function folderText(f: Pick<PhotoFolder, 'stage' | 'photos'>): string {
   if (f.stage === 'off') return 'Off';
+  if (f.stage === 'sign_in') return 'Waiting for your browser';
   if (f.stage === 'starting') return 'Starting';
   return f.stage === 'waiting' ? 'Waiting' : `On, ${photos(f.photos)}`;
 }

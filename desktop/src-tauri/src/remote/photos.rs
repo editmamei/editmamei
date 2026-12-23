@@ -428,4 +428,4 @@ impl Origins {
 
 #[cfg(test)]
 #[path = "photos_tests.rs"]
-mod tests;
+pub(super) mod tests;

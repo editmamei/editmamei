@@ -1106,6 +1106,17 @@ fn whatever_happens_both_sides_agree_in_the_end_and_nothing_is_lost() {
 }
 
 #[test]
+fn the_account_is_asked_often_only_while_someone_may_be_waiting() {
+    use super::{NEAR, POLL, QUICK, pace};
+    use std::time::Duration;
+    let second = Duration::from_secs(1);
+    assert_eq!(pace(Duration::ZERO), QUICK);
+    assert_eq!(pace(NEAR - second), QUICK);
+    assert_eq!(pace(NEAR), POLL);
+    assert_eq!(pace(Duration::MAX), POLL);
+}
+
+#[test]
 fn it_waits_for_what_counts_and_pauses_longer_after_each_failure() {
     use super::{AGAIN, Kind, Question, Word, after, listen};
     use std::time::{Duration, Instant};

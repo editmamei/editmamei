@@ -100,6 +100,10 @@ const APP_COMMANDS: &[&str] = &[
     "remote_folder_again",
     "remote_folder_open",
     "remote_folder_at_login",
+    "remote_included",
+    "remote_stored",
+    "remote_stored_small",
+    "remote_stored_file",
 ];
 
 fn main() {

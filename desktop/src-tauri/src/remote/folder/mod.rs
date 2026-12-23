@@ -28,7 +28,7 @@ use super::{
 use line::Line;
 use plan::{Ask, Base, Disk, Id, Why};
 pub use shell::bring;
-use shell::{Shell, which};
+use shell::{Shell, idle, which};
 use sync::{Done, Fail, Here, Sync};
 
 pub use at_login::PHOTOS_FLAG as BACKGROUND;
@@ -37,8 +37,11 @@ const SETTINGS_FILE: &str = "photo-folder.json";
 const KNOWN_FILE: &str = "photo-folder-known.json";
 /// The folder's own name, where the person did not choose an empty one.
 const FOLDER: &str = "Editmamei Photos";
-/// How often the account is asked.
+/// How often the account is asked, and how often while someone is at the computer or photos are coming.
 const POLL: Duration = Duration::from_secs(60);
+const QUICK: Duration = Duration::from_secs(10);
+/// For this long after the last touch of the keyboard or the mouse, or the last change, somebody may be waiting.
+const NEAR: Duration = Duration::from_secs(5 * 60);
 /// How often the folder is looked at, and how soon again while something is changing.
 const LOOK: Duration = Duration::from_secs(5);
 const SOON: Duration = Duration::from_secs(2);
@@ -63,6 +66,8 @@ struct Settings {
     folder: Option<PathBuf>,
     /// Whose photos are in it.
     user: Option<String>,
+    /// Whether it starts with Windows, once the person has said so. Until then it does.
+    login: Option<bool>,
 }
 
 /// What was last the same on both sides, for one folder and one person.
@@ -142,6 +147,8 @@ fn still_there(mut base: Base, disk: &Disk) -> Base {
 enum Stage {
     #[default]
     Off,
+    /// Waiting for the person to finish in their browser. Nothing is on yet.
+    SignIn,
     Starting,
     On,
     /// It could not go on. It tries again by itself.
@@ -178,6 +185,8 @@ struct Live {
     left: Vec<Left>,
     /// All of them, the ones not listed too.
     left_count: usize,
+    /// Another number whenever the photos in the account are not what they were.
+    rev: Option<u64>,
 }
 
 /// The folder as the window shows it.
@@ -190,6 +199,7 @@ pub struct Shown {
     question: Option<Question>,
     left: Vec<Left>,
     left_count: usize,
+    rev: Option<u64>,
     at_login: bool,
 }
 
@@ -215,6 +225,8 @@ pub struct State {
     live: Mutex<Live>,
     /// Which photo each file is, by its path in small letters.
     ids: Mutex<HashMap<String, Id>>,
+    /// And where each photo is.
+    files: Mutex<HashMap<Id, PathBuf>>,
 }
 
 fn state(app: &AppHandle) -> tauri::State<'_, RemoteState> {
@@ -249,6 +261,7 @@ pub fn shown(app: &AppHandle) -> Option<Shown> {
         question: live.question,
         left: live.left,
         left_count: live.left_count,
+        rev: live.rev,
         at_login: starts_at_login(app),
     })
 }
@@ -257,7 +270,27 @@ pub fn shown(app: &AppHandle) -> Option<Shown> {
 pub fn on_now(app: &AppHandle) -> (bool, bool) {
     let state = state(app);
     let live = state.folder.live.lock().unwrap();
-    (live.stage != Stage::Off, live.question.is_some())
+    let on = !matches!(live.stage, Stage::Off | Stage::SignIn);
+    (on, live.question.is_some())
+}
+
+/// Where this photo of the account is in the folder, and the folder of its album.
+pub fn place(app: &AppHandle, id: &str) -> Option<(PathBuf, Option<String>)> {
+    let file = state(app).folder.files.lock().unwrap().get(id).cloned()?;
+    let root = settings(app).folder?;
+    let dir = file.parent().filter(|d| *d != root);
+    let album = dir.and_then(|d| d.file_name());
+    let album = album.map(|n| n.to_string_lossy().into_owned());
+    Some((file, album))
+}
+
+/// The person signs in first, in their browser: this computer is not in their account yet.
+pub fn signing_in(app: &AppHandle, on: bool) {
+    set(app, |l| match (l.stage, on) {
+        (Stage::Off, true) => l.stage = Stage::SignIn,
+        (Stage::SignIn, false) => l.stage = Stage::Off,
+        _ => {}
+    });
 }
 
 /// The photo of the account that a file in the folder is.
@@ -313,13 +346,19 @@ impl Keeper {
                 None => root.clone(),
                 Some(a) => root.join(&base.dirs.get(a)?.file),
             };
-            Some(dir.join(&k.file).to_string_lossy().to_lowercase())
+            Some(dir.join(&k.file))
         };
-        let ids = base
+        let files: HashMap<Id, PathBuf> = base
             .photos
             .iter()
-            .filter_map(|(id, k)| Some((path(k)?, id.clone())));
-        *state(&self.app).folder.ids.lock().unwrap() = ids.collect();
+            .filter_map(|(id, k)| Some((id.clone(), path(k)?)))
+            .collect();
+        let ids = files
+            .iter()
+            .map(|(id, f)| (f.to_string_lossy().to_lowercase(), id.clone()));
+        let state = state(&self.app);
+        *state.folder.ids.lock().unwrap() = ids.collect();
+        *state.folder.files.lock().unwrap() = files;
         set(&self.app, |l| l.photos = base.photos.len());
     }
 }
@@ -336,7 +375,10 @@ const GONE: &str =
 
 fn identity(app: &AppHandle) -> Result<Identity, String> {
     let id = state(app).identity()?;
-    id.ok_or_else(|| "This computer is not in your account. Switch the folder off, then turn on Remote control once so you can sign in.".into())
+    id.ok_or_else(|| {
+        "This computer is not in your account. Switch the folder off and on again to sign in."
+            .into()
+    })
 }
 
 /// Takes the folder up again as it was left.
@@ -413,6 +455,11 @@ fn open(
     })
 }
 
+/// How long after it was last asked the account is asked again. `quiet`: since anyone touched the computer, or anything changed.
+fn pace(quiet: Duration) -> Duration {
+    if quiet < NEAR { QUICK } else { POLL }
+}
+
 fn after(fails: usize) -> Duration {
     Duration::from_secs(AGAIN[fails.min(AGAIN.len() - 1)])
 }
@@ -442,9 +489,10 @@ fn question(ask: &Option<Ask>) -> Option<Question> {
     })
 }
 
-fn show_done(app: &AppHandle, done: Done) {
+fn show_done(app: &AppHandle, done: Done, rev: Option<u64>) {
     set(app, |l| {
         l.stage = Stage::On;
+        l.rev = rev;
         l.message = None;
         l.photos = done.photos;
         l.question = question(&done.ask);
@@ -501,10 +549,14 @@ fn go_on(app: &AppHandle, o: Open, words: &Receiver<Word>) -> bool {
         mut sync,
         mut keeper,
     } = o;
-    let (mut fails, mut poll_at) = (0, Instant::now());
-    let mut asked = None;
+    let (mut fails, mut polled) = (0, None::<Instant>);
+    let (mut asked, mut changed) = (None, Instant::now());
     loop {
-        let (began, poll) = (Instant::now(), Instant::now() >= poll_at);
+        let began = Instant::now();
+        // Looked at again at each turn, so that it is asked at once when the person comes back to the computer.
+        let pace = pace(idle().min(changed.elapsed()));
+        let poll = polled.is_none_or(|t| t.elapsed() >= pace);
+        let rev = line.known;
         let r = sync.round(&mut shell, &mut line, poll, &mut |b, now| {
             keeper.keep(b, now)
         });
@@ -516,18 +568,21 @@ fn go_on(app: &AppHandle, o: Open, words: &Receiver<Word>) -> bool {
             Err(Fail::Later(why)) => {
                 waiting(app, why);
                 fails += 1;
-                poll_at = Instant::now();
+                polled = None;
                 (after(fails - 1), false)
             }
             Err(Fail::Changed | Fail::Full | Fail::No(_)) => (SOON, true),
             Ok(done) => {
                 fails = 0;
                 if poll {
-                    poll_at = Instant::now() + POLL;
+                    polled = Some(Instant::now());
                 }
                 asked = question(&done.ask);
                 let soon = done.soon || more;
-                show_done(app, done);
+                if soon || line.known != rev {
+                    changed = Instant::now();
+                }
+                show_done(app, done, line.known);
                 // A folder that takes long to look at is looked at less often.
                 let calm = LOOK.max(began.elapsed() * 20).min(POLL);
                 (if soon { SOON } else { calm }, true)
@@ -543,7 +598,7 @@ fn go_on(app: &AppHandle, o: Open, words: &Receiver<Word>) -> bool {
             }
             Word::Again => {
                 sync.again();
-                poll_at = Instant::now();
+                polled = None;
             }
             Word::Answer(..) | Word::Nudge => {}
         }
@@ -617,8 +672,9 @@ pub fn turn_on(app: &AppHandle) -> Result<(), String> {
     }
     let id = state
         .identity()?
-        .ok_or("Turn on Remote control once first, so you can sign in.")?;
-    let folder = settings(app).folder.unwrap_or_else(|| default_folder(app));
+        .ok_or("Sign in first, so this computer is in your account.")?;
+    let was = settings(app);
+    let folder = was.folder.unwrap_or_else(|| default_folder(app));
     let made = match std::fs::create_dir(&folder) {
         Ok(()) => true,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
@@ -658,12 +714,18 @@ pub fn turn_on(app: &AppHandle) -> Result<(), String> {
             on: true,
             folder: Some(root.clone()),
             user: Some(id.user.clone()),
+            login: was.login,
         };
         save(app, &s)
     };
     on().inspect_err(|_| {
         let _ = Shell::unregister(&who());
     })?;
+    if was.login != Some(false) {
+        // Without it the photos that are not downloaded could not be opened after the next start of Windows. The page has
+        // the switch, and shows it off when this did not work.
+        let _ = at_login::set(&entry_name(app), BACKGROUND, true);
+    }
     start(app, root);
     Ok(())
 }
@@ -683,6 +745,7 @@ pub fn turn_off(app: &AppHandle) -> Result<(), String> {
     save(app, &s)?;
     let _ = at_login::set(&entry_name(app), BACKGROUND, false);
     state.folder.ids.lock().unwrap().clear();
+    state.folder.files.lock().unwrap().clear();
     let gone = Shell::unregister(&who());
     set(app, |l| {
         *l = Live {
@@ -752,10 +815,15 @@ pub fn starts_at_login(app: &AppHandle) -> bool {
 }
 
 pub fn set_at_login(app: &AppHandle, on: bool) -> Result<(), String> {
-    if on && !settings(app).on {
+    let state = state(app);
+    let _turn = state.folder.turn.lock().unwrap();
+    let mut s = settings(app);
+    if on && !s.on {
         return Err("Switch the photo folder on first.".into());
     }
-    at_login::set(&entry_name(app), BACKGROUND, on)
+    at_login::set(&entry_name(app), BACKGROUND, on)?;
+    s.login = Some(on);
+    save(app, &s)
 }
 
 /// The app is being removed from this computer: Windows shows an ordinary folder again.

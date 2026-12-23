@@ -8,18 +8,18 @@ const ID: &str = "0011223344aabbcc";
 const JPEG: &[u8] = b"\xff\xd8\xff\xe0 the bytes of a photo";
 
 /// One request as it arrived.
-struct Seen {
-    first: String,
-    proof: String,
+pub(in crate::remote) struct Seen {
+    pub(in crate::remote) first: String,
+    pub(in crate::remote) proof: String,
     name: String,
     from: String,
     body: Vec<u8>,
 }
 
-struct Account {
+pub(in crate::remote) struct Account {
     connect: ConnectState,
     key: DeviceKey,
-    seen: Arc<Mutex<Vec<Seen>>>,
+    pub(in crate::remote) seen: Arc<Mutex<Vec<Seen>>>,
     out: PathBuf,
 }
 
@@ -29,7 +29,7 @@ impl Drop for Account {
     }
 }
 
-fn answer(status: u16, name: &str, len: usize, body: &[u8]) -> Vec<u8> {
+pub(in crate::remote) fn answer(status: u16, name: &str, len: usize, body: &[u8]) -> Vec<u8> {
     let head = format!(
         "HTTP/1.1 {status} X\r\nContent-Length: {len}\r\nX-Upload-Filename: {name}\r\nConnection: close\r\n\r\n"
     );
@@ -37,7 +37,7 @@ fn answer(status: u16, name: &str, len: usize, body: &[u8]) -> Vec<u8> {
 }
 
 /// An account that gives these answers, one a request, the last one for good.
-async fn account(tag: &str, answers: Vec<Vec<u8>>) -> Account {
+pub(in crate::remote) async fn account(tag: &str, answers: Vec<Vec<u8>>) -> Account {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
@@ -97,7 +97,7 @@ async fn account(tag: &str, answers: Vec<Vec<u8>>) -> Account {
 }
 
 impl Account {
-    fn me(&self) -> Me<'_> {
+    pub(in crate::remote) fn me(&self) -> Me<'_> {
         Me {
             connect: &self.connect,
             key: &self.key,
@@ -121,7 +121,7 @@ impl Account {
     }
 }
 
-fn claims(proof: &str) -> serde_json::Value {
+pub(in crate::remote) fn claims(proof: &str) -> serde_json::Value {
     use base64::Engine as _;
     let part = proof.split('.').nth(1).unwrap();
     let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD

@@ -8,7 +8,7 @@ export const screens: { id: Exclude<ScreenId, 'account' | 'settings'>; label: st
   { id: 'connect', label: 'Cloud photos' }
 ];
 
-/** Shown only by a version that has it (remote-state.svelte.ts). */
+/** Shown only to a person who has it (remote-state.svelte.ts). */
 export const remoteScreen: (typeof screens)[number] = { id: 'remote', label: 'Remote control' };
 
 export type SettingsSection = 'apps' | 'plan' | 'models' | 'general' | 'about';

@@ -4,10 +4,12 @@ import {
   folderAnswer,
   folderAtLogin,
   remoteCall,
+  remoteIncluded,
   remoteRemoveFolder,
   remoteSetAllow,
   remoteSetAtLogin,
   type FolderQuestion,
+  type Included,
   type RemoteAllow,
   type RemoteCommand,
   type RemoteStatus
@@ -16,13 +18,30 @@ import {
 /** Remote control, shared by its page and the sidebar. Rust sends the whole status at every change. */
 class Remote {
   status = $state<RemoteStatus | null>(null);
+  /** What went wrong last on the page of remote control, and with the photo folder. */
   error = $state('');
+  folderError = $state('');
   /** The command in progress. */
   busy = $state<string>('');
 
-  /** Whether the page is there at all. */
-  get available(): boolean {
-    return this.status?.available ?? false;
+  /** What the plan has, as last heard. */
+  private included = $state<Included | null>(null);
+
+  /** Whether the person sees any of it: their plan has it, or this computer is in their account already, so that it can always
+   * be turned off. */
+  get shown(): boolean {
+    return !!this.status?.available && (this.status.linked || !!this.included?.computer);
+  }
+
+  /** Only a clear no is one: an account that could not be asked may well have it. */
+  get hasStorage(): boolean {
+    return this.included?.storage !== false;
+  }
+
+  /** Asks the account what the plan has. An answer that did not come leaves the last one. */
+  async ask(): Promise<void> {
+    const now = await remoteIncluded().catch(() => null);
+    if (now) this.included = now;
   }
 
   /** Reads the status once and follows it. Returns how to stop. */
@@ -35,13 +54,17 @@ class Remote {
   }
 
   private async run(name: string, f: () => Promise<RemoteStatus>): Promise<void> {
-    this.error = '';
+    const folder = name.startsWith('remote_folder');
+    if (folder) this.folderError = '';
+    else this.error = '';
     this.busy = name;
     try {
       this.status = await f();
     } catch (e) {
       // Turned off while it was starting: that is what the person asked for.
-      if (errorCode(e) !== 'cancelled') this.error = errorText(e);
+      if (errorCode(e) === 'cancelled') return;
+      if (folder) this.folderError = errorText(e);
+      else this.error = errorText(e);
     } finally {
       if (this.busy === name) this.busy = '';
     }

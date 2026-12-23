@@ -249,7 +249,9 @@ Model text is rendered through a small markdown tree (`markdown.ts`) with Svelte
 
 An AI app edits photos on this computer while the person is somewhere else. It is a build feature (`--features remote`) that needs
 the address of a Connect service at build time (`EDITMAMEI_REMOTE_CONNECT`). A build without the feature has no address to connect
-to: the status says `available: false`, the page is not shown and it cannot be turned on. The code is in `src-tauri/src/remote/`.
+to: the status says `available: false`, nothing of it is shown and it cannot be turned on. A build with it shows it to an account whose
+plan has it (`GET /desktop/included`, asked with the app's own sign-in), and to a computer that is in an account already, so that it
+can always be turned off. The code is in `src-tauri/src/remote/`.
 
 - **The line** (`link.rs`): one outgoing WebSocket over TLS 1.3. Nothing listens on a port. It is off until
   the person turns it on.
@@ -284,8 +286,10 @@ to: the status says `available: false`, the page is not shown and it cannot be t
   fails. When remote control ends, photos with work that is in no file are kept as new layered files in the
   chosen folder, and the page says which.
 - **The photo folder** (`folder/`, Windows only): the photo storage of the person's account as a folder in File Explorer, made with
-  Windows' own Cloud Files. It is off until the person turns it on, needs this computer to be in their account, and does not need
-  remote control to be on. Each photo is there once, with its real size and date: in the folder of an album, or beside those
+  Windows' own Cloud Files. It is on the Cloud photos page, off until the person turns it on, and does not need remote control to be
+  on. Turning it on signs this computer in to their account when it is in none, and starts the app with Windows from then on, without
+  a window: photos that are not downloaded can be opened only while it runs. The page has a switch for that, and what the person says
+  there stays when the folder is turned off and on again. Each photo is there once, with its real size and date: in the folder of an album, or beside those
   folders. Its bytes come when a program opens it, and "Always keep on this device" and "Free up space" work as in other cloud
   folders. While it is on, the app goes on with its window closed, as it does for remote control.
   - `plan.rs` compares the folder, the account and what was last the same in both, and does nothing itself; `sync.rs` carries it out
@@ -294,11 +298,15 @@ to: the status says `available: false`, the page is not shown and it cannot be t
     this folder made. A photo that is deleted goes to the trash of the account. More than 10 going at once is a question
     first, on either side.
   - A file that cannot be kept (another kind, over 100 MB, in a folder inside a folder, no room) stays where it is, and the page says why.
-  - The folder is looked at every few seconds and the account every minute. A folder that was deleted, moved or replaced
+  - The folder is looked at every few seconds. The account is asked every 10 seconds while someone used the computer in the last 5
+    minutes or photos are coming, and every minute otherwise. A folder that was deleted, moved or replaced
     never counts as deleted photos.
   - Turned off, and when the app is uninstalled: photos that are only in the account leave the folder, downloaded ones stay as ordinary files.
   - The tests of `shell.rs` make a cloud folder of their own in the temporary folder, so they run only when asked for:
     `cargo test --features remote -- --ignored shell`. `FOLDER_SEEDS=1-100000` runs more of the random histories in `tests.rs`.
+- **The photos of the account in the window** (`stored.rs`, `src/lib/StoredPhotos.svelte`): the list and the small pictures, asked for by
+  this computer with its key. The window names a photo by its id and gets text and pictures, never an address or a token. "Open in"
+  opens the file in the photo folder, so what is saved over it goes to the account.
 - **What was done** (`activity.rs`): a list on this computer only, which the person can clear. Open photos that could not be kept
   are on it too, so that it is still said after the app was closed.
 

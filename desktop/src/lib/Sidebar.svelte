@@ -30,7 +30,7 @@
     <div class="text-xs text-paper/60">Desktop</div>
   </div>
   <ul class="flex flex-col gap-1">
-    {#each remote.available ? [...screens, remoteScreen] : screens as s (s.id)}
+    {#each remote.shown ? [...screens, remoteScreen] : screens as s (s.id)}
       <li>
         <button
           type="button"

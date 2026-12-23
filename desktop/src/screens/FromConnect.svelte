@@ -13,6 +13,10 @@
   } from '../lib/connect';
   import { connectLinkState as link } from '../lib/connect-state.svelte';
   import SignIn from '../lib/SignIn.svelte';
+  import PhotoFolder from '../lib/PhotoFolder.svelte';
+  import { remote } from '../lib/remote-state.svelte';
+  import { stored } from '../lib/stored.svelte';
+  import StoredPhotos from '../lib/StoredPhotos.svelte';
 
   let loading = $state(false);
   let error = $state('');
@@ -41,6 +45,7 @@
   onMount(() => {
     void engine.connect();
     void link.refresh();
+    void remote.ask();
   });
 
   // The photos load once the account is linked (at start, or when it is linked just now) and clear when it is unlinked.
@@ -57,17 +62,26 @@
     }
   });
 
+  // This computer may be in another account the next time.
+  $effect(() => {
+    if (remote.status && !remote.status.linked) stored.clear();
+  });
+
+  async function openFile(path: string, name: string) {
+    notice = '';
+    await engine.ready();
+    const editor = engine.editor;
+    const out = await engine.callTool(openTool((n) => engine.hasTool(n), editor), { file_path: path });
+    if (out.isError) throw new Error(out.text || `${editor} could not open the photo. Make sure it is open, then try again.`);
+    notice = `Opened ${name} in ${editor}. It is saved at ${path}.`;
+  }
+
   async function openInEditor(d: DownloadItem) {
     opening = d.url;
     error = '';
     notice = '';
     try {
-      const path = await connectDownload(d.url);
-      await engine.ready();
-      const editor = engine.editor;
-      const out = await engine.callTool(openTool((n) => engine.hasTool(n), editor), { file_path: path });
-      if (out.isError) throw new Error(out.text || `${editor} could not open the photo. Make sure it is open, then try again.`);
-      notice = `Opened ${d.name} in ${editor}. It is saved at ${path}.`;
+      await openFile(await connectDownload(d.url), d.name);
     } catch (e) {
       error = sentence(e);
     } finally {
@@ -91,13 +105,28 @@
   {/if}
 </div>
 <p class="mt-1 text-sm text-brand-light">
-  The photos you edited with Editmamei in the cloud, in the web chat or an AI app, ready to open in {engine.editor}.
-  Opening them here uses no credits.
+  {#if remote.shown}
+    The photos in your Editmamei account, on this computer and ready to open in {engine.editor}. Opening them here uses no credits.
+  {:else}
+    The photos you edited with Editmamei in the cloud, in the web chat or an AI app, ready to open in {engine.editor}.
+    Opening them here uses no credits.
+  {/if}
 </p>
+
+{#if notice}
+  <p class="mt-4 text-sm font-medium" role="status" data-testid="connect-notice">{notice}</p>
+{/if}
+
+{#if remote.shown}
+  <PhotoFolder />
+  {#if remote.status?.linked}<StoredPhotos open={openFile} />{/if}
+{/if}
 
 {#if !link.linked}
   <section class="mt-6 max-w-xl rounded-xl border border-prompt-border bg-prompt p-5">
-    <p class="mb-4 text-sm">Sign in to your Editmamei account to see them.</p>
+    <p class="mb-4 text-sm">
+      {remote.shown ? 'Sign in to your Editmamei account to see what you exported in the last 24 hours.' : 'Sign in to your Editmamei account to see them.'}
+    </p>
     <SignIn />
   </section>
 {/if}
@@ -106,13 +135,9 @@
   {#if error}
     <p class="mt-4 text-sm text-terracotta-ink" data-testid="connect-error">{error}</p>
   {/if}
-  {#if notice}
-    <p class="mt-4 text-sm font-medium" data-testid="connect-notice">{notice}</p>
-  {/if}
-
   {#if photos}
-    <section class="mt-6">
-      <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Edited photos</div>
+    <section class="mt-8">
+      <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Exported in the last 24 hours</div>
       {#if photos.downloads.length === 0}
         <p class="mt-2 text-sm text-brand-light" data-testid="connect-no-downloads">
           None to download right now. When you export a photo in the cloud, it appears here.
@@ -139,24 +164,26 @@
       </ul>
     </section>
 
-    <section class="mt-8">
-      <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Originals you uploaded</div>
-      <p class="mt-2 text-sm text-brand-light" data-testid="connect-originals-note">
-        To bring an original here, export it in the cloud first.
-      </p>
-      {#if photos.uploads.length}
-        <ul class="mt-2 max-w-2xl space-y-1 text-sm" data-testid="connect-uploads">
-          {#each photos.uploads as u, i (i)}
-            <li class="flex justify-between gap-3 text-brand-light">
-              <span class="truncate">{u.name}</span>
-              <span class="shrink-0 text-xs">{u.format}{u.bytes ? ', ' + sizeLabel(u.bytes) : ''}</span>
-            </li>
-          {/each}
-        </ul>
-      {:else}
-        <p class="mt-1 text-xs text-brand-light">No uploads right now (each lasts 24 hours).</p>
-      {/if}
-    </section>
+    {#if !stored.storage}
+      <section class="mt-8">
+        <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">Originals you uploaded</div>
+        <p class="mt-2 text-sm text-brand-light" data-testid="connect-originals-note">
+          To bring an original here, export it in the cloud first.
+        </p>
+        {#if photos.uploads.length}
+          <ul class="mt-2 max-w-2xl space-y-1 text-sm" data-testid="connect-uploads">
+            {#each photos.uploads as u, i (i)}
+              <li class="flex justify-between gap-3 text-brand-light">
+                <span class="truncate">{u.name}</span>
+                <span class="shrink-0 text-xs">{u.format}{u.bytes ? ', ' + sizeLabel(u.bytes) : ''}</span>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="mt-1 text-xs text-brand-light">No uploads right now (each lasts 24 hours).</p>
+        {/if}
+      </section>
+    {/if}
   {:else if loading}
     <p class="mt-6 text-sm text-brand-light">Loading...</p>
   {/if}

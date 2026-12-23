@@ -7,6 +7,7 @@
   import Chat from './screens/Chat.svelte';
   import FromConnect from './screens/FromConnect.svelte';
   import Remote from './screens/Remote.svelte';
+  import { connectLinkState as link } from './lib/connect-state.svelte';
   import { remote } from './lib/remote-state.svelte';
   import Account from './screens/Account.svelte';
   import { listenHere } from './lib/window-events';
@@ -36,6 +37,12 @@
   onMount(() => void updates.start());
 
   onMount(() => remote.start());
+  onMount(() => void link.refresh());
+  // Another person may have signed in, with another plan.
+  $effect(() => {
+    void link.linked;
+    void remote.ask();
+  });
 
   // A new tab or Settings section starts at the top.
   let main: HTMLElement | undefined = $state();

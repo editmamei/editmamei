@@ -367,6 +367,8 @@ pub(crate) struct FakeState {
     pub(crate) ai_app: Vec<String>,
     /// What Editmamei AI refuses every request with.
     pub(crate) ai_refusal: Option<(u16, serde_json::Value)>,
+    /// What it says that the plan has. None: it has no such address.
+    pub(crate) included: Option<(u16, serde_json::Value)>,
 }
 
 pub(crate) struct Fake {
@@ -556,6 +558,13 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
             resp.headers
                 .push(("x-editmamei-credits-left".into(), "41.5".into()));
             resp
+        }
+        ("GET", "/desktop/included") if s.included.is_some() => {
+            let (status, body) = s.included.clone().unwrap();
+            match r.headers.get("authorization") {
+                Some(a) if *a == format!("Bearer {}", s.access) => json_resp(status, body),
+                _ => json_resp(401, serde_json::json!({"error": "invalid_token"})),
+            }
         }
         ("GET", p) if p == format!("/files/{TOKEN}/edited.jpg") => {
             s.file_auth.push(r.headers.contains_key("authorization"));
