@@ -2,7 +2,7 @@
 // shows what it says and passes on the person's choices. It holds no key and no token.
 import { invoke } from '@tauri-apps/api/core';
 
-export type RemotePhase = 'off' | 'sign_in' | 'starting' | 'on' | 'waiting';
+export type RemotePhase = 'off' | 'sign_in' | 'starting' | 'on' | 'waiting' | 'stopping';
 
 export interface RemoteEntry {
   /** Seconds since the Unix epoch. */
@@ -30,7 +30,6 @@ export interface RemoteStatus {
   linked: boolean;
   folders: string[];
   output: string | null;
-  in_window: boolean;
   allow: RemoteAllow;
   current: { app: string; verb: string; about: string; since: number } | null;
   activity: RemoteEntry[];
@@ -48,7 +47,6 @@ export type RemoteCommand =
 
 export const remoteCall = (command: RemoteCommand) => invoke<RemoteStatus>(command);
 export const remoteRemoveFolder = (path: string) => invoke<RemoteStatus>('remote_remove_folder', { path });
-export const remoteSetWindow = (on: boolean) => invoke<RemoteStatus>('remote_set_window', { on });
 
 export const remoteSetAllow = (allow: RemoteAllow) => invoke<RemoteStatus>('remote_set_allow', { allow });
 
@@ -77,7 +75,8 @@ const PHASES: Record<RemotePhase, string> = {
   sign_in: 'Waiting for your browser',
   starting: 'Starting',
   on: 'On',
-  waiting: 'Reconnecting'
+  waiting: 'Reconnecting',
+  stopping: 'Turning off'
 };
 export const phaseText = (p: RemotePhase): string => PHASES[p];
 

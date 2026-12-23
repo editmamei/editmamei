@@ -4,7 +4,6 @@ import {
   remoteCall,
   remoteRemoveFolder,
   remoteSetAllow,
-  remoteSetWindow,
   type RemoteAllow,
   type RemoteCommand,
   type RemoteStatus
@@ -47,7 +46,6 @@ class Remote {
   call = (command: RemoteCommand) => this.run(command, () => remoteCall(command));
   removeFolder = (path: string) => this.run('remote_remove_folder', () => remoteRemoveFolder(path));
   setAllow = (allow: RemoteAllow) => this.run('remote_set_allow', () => remoteSetAllow(allow));
-  setWindow = (on: boolean) => this.run('remote_set_window', () => remoteSetWindow(on));
 }
 
 export const remote = new Remote();

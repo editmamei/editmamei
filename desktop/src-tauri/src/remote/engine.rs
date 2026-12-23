@@ -18,7 +18,15 @@ use crate::util::no_window;
 
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a stopped step has to end by itself, before the editor is closed and the open photos with it.
-const LAST_CHANCE: Duration = Duration::from_secs(5);
+const LAST_CHANCE: Duration = Duration::from_secs(20);
+/// The same when remote control is turned off: the line is closed already, and this is only so the photo can be kept.
+const OFF_CHANCE: Duration = Duration::from_secs(5);
+
+struct Limits {
+    run: Duration,
+    stop: Duration,
+    off: Duration,
+}
 
 type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
@@ -47,7 +55,7 @@ pub const ROOTS_SEPARATOR: &str = if cfg!(windows) { ";" } else { ":" };
 const GUARD: &str = "EDITMAMEI_REMOTE_CONTROL";
 
 /// The engine's environment: PhotoCraft only, and where it may read and write.
-pub fn env(shared: &Shared, in_window: bool) -> Vec<(&'static str, OsString)> {
+pub fn env(shared: &Shared) -> Vec<(&'static str, OsString)> {
     let mut roots = OsString::new();
     for f in shared.folders.iter().chain([&shared.output]) {
         if !roots.is_empty() {
@@ -57,10 +65,8 @@ pub fn env(shared: &Shared, in_window: bool) -> Vec<(&'static str, OsString)> {
     }
     vec![
         ("EDITMAMEI_EDITOR", "photocraft".into()),
-        (
-            "EDITMAMEI_PHOTOCRAFT",
-            if in_window { "auto" } else { "headless" }.into(),
-        ),
+        // A PhotoCraft of its own, out of sight: never the one the person has open.
+        ("EDITMAMEI_PHOTOCRAFT", "headless".into()),
         ("EDITMAMEI_PHOTOCRAFT_READ_ROOTS", roots),
         (
             "EDITMAMEI_PHOTOCRAFT_WRITE_ROOT",
@@ -77,7 +83,6 @@ impl Engine {
         launcher: &Path,
         base: Vec<(&'static str, OsString)>,
         shared: &Shared,
-        in_window: bool,
     ) -> Result<Arc<Self>, String> {
         const NO: &str = "The editing engine could not start. Restart the app.";
         let mut cmd = Command::new(launcher);
@@ -85,7 +90,7 @@ impl Engine {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .envs(base)
-            .envs(env(shared, in_window));
+            .envs(env(shared));
         no_window(&mut cmd);
         #[cfg(unix)]
         {
@@ -228,7 +233,30 @@ impl Engine {
         Ok(())
     }
 
-    /// Runs one call the policy has passed. Ends early when `stop` resolves, and at once when `quit` does.
+    /// A call of this app's own, not an AI app's: what is open, or a photo to keep. None when it did not work.
+    pub async fn own(&self, verb: &str, args: Value, within: Duration) -> Option<Value> {
+        let rx = self
+            .ask("tools/call", json!({"name":verb,"arguments":args}))
+            .ok()?;
+        let mut m = tokio::time::timeout(within, rx).await.ok()?.ok()?;
+        let r = m.get_mut("result")?.take();
+        (r["isError"] != true).then_some(r)
+    }
+
+    /// The photos that are open in it: what the engine calls each, and its name.
+    pub async fn documents(&self, within: Duration) -> Option<Vec<(String, String)>> {
+        let status = self.own("status", json!({}), within).await?;
+        let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+        Some(
+            status["structuredContent"]["documents"]
+                .as_array()?
+                .iter()
+                .map(|d| (text(&d["document"]), text(&d["name"])))
+                .collect(),
+        )
+    }
+
+    /// Runs one call the policy has passed. Ends early when `stop` resolves, and soon after `quit` does.
     pub async fn call(
         &self,
         verb: &str,
@@ -244,7 +272,12 @@ impl Engine {
                 return CallEnd::Failed(GONE.into());
             }
         };
-        let (end, over) = ended(&mut rx, stop, quit, Duration::from_millis(ms), LAST_CHANCE).await;
+        let limits = Limits {
+            run: Duration::from_millis(ms),
+            stop: LAST_CHANCE,
+            off: OFF_CHANCE,
+        };
+        let (end, over) = ended(&mut rx, stop, quit, limits).await;
         // A canceled MCP request gets no answer, so there is no telling when it ended. Its engine goes instead, and nothing
         // is left editing behind the person's back.
         if !over {
@@ -262,8 +295,7 @@ async fn ended(
     rx: &mut oneshot::Receiver<Value>,
     stop: impl Future<Output = ()>,
     quit: impl Future<Output = ()>,
-    limit: Duration,
-    last_chance: Duration,
+    limits: Limits,
 ) -> (CallEnd, bool) {
     let done = |r: Result<Value, oneshot::error::RecvError>| match r {
         Ok(mut m) if m.get("result").is_some_and(Value::is_object) => {
@@ -279,16 +311,23 @@ async fn ended(
         ),
         Err(_) => CallEnd::Failed(GONE.into()),
     };
+    /// The step may still end by itself, for this long.
+    async fn last(rx: &mut oneshot::Receiver<Value>, chance: Duration) -> (CallEnd, bool) {
+        match tokio::time::timeout(chance, rx).await {
+            Ok(r) => (CallEnd::Stopped { kept: r.is_ok() }, true),
+            Err(_) => (CallEnd::Stopped { kept: false }, false),
+        }
+    }
     tokio::pin!(quit);
     tokio::select! {
         r = &mut *rx => (done(r), true),
-        _ = &mut quit => (CallEnd::Stopped { kept: false }, false),
+        _ = &mut quit => last(rx, limits.off).await,
         _ = stop => tokio::select! {
             r = &mut *rx => (CallEnd::Stopped { kept: r.is_ok() }, true),
-            _ = &mut quit => (CallEnd::Stopped { kept: false }, false),
-            _ = tokio::time::sleep(last_chance) => (CallEnd::Stopped { kept: false }, false),
+            _ = &mut quit => last(rx, limits.off).await,
+            _ = tokio::time::sleep(limits.stop) => (CallEnd::Stopped { kept: false }, false),
         },
-        _ = tokio::time::sleep(limit) => {
+        _ = tokio::time::sleep(limits.run) => {
             (CallEnd::Failed("It took too long and was stopped. Open the photo again.".into()), false)
         }
     }
@@ -308,6 +347,10 @@ mod tests {
     const SOON: Duration = Duration::from_millis(20);
     const LONG: Duration = Duration::from_secs(20);
 
+    fn limits(run: Duration, stop: Duration, off: Duration) -> Limits {
+        Limits { run, stop, off }
+    }
+
     #[tokio::test]
     async fn a_stopped_step_that_ends_by_itself_keeps_the_photos_open() {
         let (tx, mut rx) = oneshot::channel();
@@ -315,33 +358,44 @@ mod tests {
             tokio::time::sleep(SOON).await;
             let _ = tx.send(json!({"result": {}}));
         });
-        let (end, over) = ended(&mut rx, ready(()), pending(), LONG, LONG).await;
+        let (end, over) = ended(&mut rx, ready(()), pending(), limits(LONG, LONG, LONG)).await;
         assert!(over && matches!(end, CallEnd::Stopped { kept: true }));
     }
 
     #[tokio::test]
     async fn a_stopped_step_that_does_not_end_has_its_engine_closed() {
         let (_tx, mut rx) = oneshot::channel();
-        let (end, over) = ended(&mut rx, ready(()), pending(), LONG, SOON).await;
+        let (end, over) = ended(&mut rx, ready(()), pending(), limits(LONG, SOON, LONG)).await;
         assert!(!over && matches!(end, CallEnd::Stopped { kept: false }));
     }
 
     #[tokio::test]
-    async fn turning_it_off_waits_for_nothing_even_after_a_stop() {
+    async fn turning_it_off_waits_only_a_moment_even_after_a_stop() {
         let began = std::time::Instant::now();
         let (_tx, mut rx) = oneshot::channel();
-        let (end, over) = ended(&mut rx, pending(), ready(()), LONG, LONG).await;
+        let (end, over) = ended(&mut rx, pending(), ready(()), limits(LONG, LONG, SOON)).await;
         assert!(!over && matches!(end, CallEnd::Stopped { kept: false }));
         let quit = tokio::time::sleep(SOON);
-        let (end, over) = ended(&mut rx, ready(()), quit, LONG, LONG).await;
+        let (end, over) = ended(&mut rx, ready(()), quit, limits(LONG, LONG, SOON)).await;
         assert!(!over && matches!(end, CallEnd::Stopped { kept: false }));
         assert!(began.elapsed() < Duration::from_secs(5));
     }
 
     #[tokio::test]
+    async fn a_step_that_ends_while_it_is_turned_off_keeps_the_photos_open() {
+        let (tx, mut rx) = oneshot::channel();
+        tokio::spawn(async move {
+            tokio::time::sleep(SOON).await;
+            let _ = tx.send(json!({"result": {}}));
+        });
+        let (end, over) = ended(&mut rx, pending(), ready(()), limits(LONG, LONG, LONG)).await;
+        assert!(over && matches!(end, CallEnd::Stopped { kept: true }));
+    }
+
+    #[tokio::test]
     async fn a_step_past_its_time_has_its_engine_closed() {
         let (_tx, mut rx) = oneshot::channel();
-        let (end, over) = ended(&mut rx, pending(), pending(), SOON, LONG).await;
+        let (end, over) = ended(&mut rx, pending(), pending(), limits(SOON, LONG, LONG)).await;
         assert!(!over && matches!(end, CallEnd::Failed(_)));
     }
 }

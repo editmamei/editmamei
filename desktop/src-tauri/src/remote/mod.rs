@@ -8,6 +8,7 @@
 //! - The computer's private key is made here and kept in the system keychain.
 
 mod activity;
+mod documents;
 mod engine;
 mod jws;
 mod link;
@@ -16,7 +17,7 @@ mod policy;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,6 +30,7 @@ use crate::error::AppError;
 use crate::files::{check_folder_at, local_path, windows_system_roots};
 use crate::util::now_secs;
 use activity::{Activity, Entry, Outcome};
+use documents::Open;
 use engine::{CallEnd, Engine, ROOTS_SEPARATOR};
 use jws::{DeviceKey, Grant, Jwk, Used};
 use link::{End, Event};
@@ -48,6 +50,15 @@ const STATUS_EVENT: &str = "remote://status";
 /// Calls that may wait while one runs.
 const MAX_WAITING: usize = 5;
 const MAX_FOLDERS: usize = 20;
+/// How long asking the engine what is open may take.
+const ASK: Duration = Duration::from_secs(10);
+/// How long the calls have to end once remote control does.
+const ENDING: Duration = Duration::from_secs(22);
+/// How long keeping the open photos may take, for all of them.
+const KEEPING: Duration = Duration::from_secs(60);
+/// How often in a row the relay may say it does not know this computer before that is believed: a clock is often wrong
+/// for a moment after a sleep.
+const UNKNOWN_TRIES: u32 = 6;
 
 // ---------------------------------------------------------------------------------------------
 // What is kept
@@ -60,9 +71,6 @@ struct Choices {
     folders: Vec<PathBuf>,
     #[serde(default)]
     output: Option<PathBuf>,
-    /// Edits show in PhotoCraft's own window. Then whatever is open in it can be seen and edited too.
-    #[serde(default)]
-    in_window: bool,
     #[serde(default)]
     allow: Allow,
 }
@@ -141,6 +149,8 @@ enum Phase {
     On,
     /// No connection now; it tries again by itself.
     Waiting,
+    /// Nothing more comes in. The open photos are being kept.
+    Stopping,
 }
 
 #[derive(Serialize, Clone)]
@@ -231,7 +241,6 @@ pub struct Status {
     linked: bool,
     folders: Vec<PathBuf>,
     output: Option<PathBuf>,
-    in_window: bool,
     allow: Allow,
     current: Option<Current>,
     /// Newest first.
@@ -260,7 +269,6 @@ fn status(app: &AppHandle) -> Status {
         linked,
         folders: choices.folders,
         output: choices.output,
-        in_window: choices.in_window,
         allow: choices.allow,
         current: now.current.clone(),
         activity: now.activity.list(),
@@ -422,7 +430,10 @@ struct Session {
     app: AppHandle,
     id: Identity,
     shared: Shared,
-    in_window: bool,
+    /// The photos that are open, as AI apps know them.
+    photos: Mutex<Open>,
+    /// Those of them that are in a layered file as they are now.
+    in_file: Mutex<HashSet<u32>>,
     /// Which connection is open; 0 is none.
     open: AtomicU64,
     out: mpsc::Sender<String>,
@@ -518,7 +529,8 @@ impl Session {
         if let Some(e) = have.filter(|e| e.alive()) {
             return Ok(e);
         }
-        let e = start_engine(&self.app, &self.shared, self.in_window).await?;
+        self.photos.lock().unwrap().clear();
+        let e = start_engine(&self.app, &self.shared).await?;
         if *self.quit.borrow() {
             e.stop();
             return Err(OFF.into());
@@ -545,18 +557,41 @@ impl Session {
                 c.about = about;
             }
         });
-        let engine = match self.engine().await {
+        let mut quit = self.quit.clone();
+        let engine = tokio::select! {
+            e = self.engine() => e,
+            _ = link::asked(&mut quit) => Err("Remote control was turned off.".into()),
+        };
+        let engine = match engine {
             Ok(e) => e,
             Err(why) => return (error_text(&call.id, "engine", &why), Outcome::Failed),
         };
+        let mut args = args;
+        let mut place = None;
+        if policy::names_a_photo(&verb) {
+            match self.photos.lock().unwrap().aim(&mut args) {
+                Ok(p) => place = p,
+                Err(why) => return (result(&refusal(&why)), Outcome::Failed),
+            }
+        }
+        let layered = args
+            .get("file_path")
+            .and_then(Value::as_str)
+            .is_some_and(|f| f.to_ascii_lowercase().ends_with(".psd"));
         let (mut stop, mut quit) = (call.stop.subscribe(), self.quit.clone());
         // Held by the call itself, so it cannot end without being told.
         let stopped = async move {
             let _ = stop.wait_for(|s| *s).await;
         };
         let off = async move { link::asked(&mut quit).await };
-        match engine.call(&verb, args, call.grant.ms, stopped, off).await {
+        let end = engine.call(&verb, args, call.grant.ms, stopped, off).await;
+        let saved = layered
+            && verb == "export_photo"
+            && matches!(&end, CallEnd::Done(r) if r["isError"] != true);
+        let names = self.settle(&engine, &verb, place, saved).await;
+        match end {
             CallEnd::Done(mut r) => {
+                documents::rename(&mut r, &names);
                 if !self.shared.allow.preview {
                     policy::words_only(&mut r);
                 }
@@ -587,6 +622,103 @@ impl Session {
         }
     }
 
+    /// Finds out what is open after a call, and gives the numbers to read its result with.
+    async fn settle(
+        &self,
+        engine: &Engine,
+        verb: &str,
+        place: Option<usize>,
+        saved: bool,
+    ) -> Vec<u32> {
+        let before = self.photos.lock().unwrap().names();
+        let this = place.and_then(|p| before.get(p));
+        if saved {
+            self.in_file.lock().unwrap().extend(this);
+        }
+        if !policy::edits(verb) && !["open_photo", "close_photo"].contains(&verb) {
+            return before;
+        }
+        if let Some(id) = this {
+            self.in_file.lock().unwrap().remove(id);
+        }
+        if !engine.alive() {
+            return before;
+        }
+        let Some(open) = engine.documents(ASK).await else {
+            // Not knowing what is open, nothing more is done with it.
+            engine.stop();
+            return before;
+        };
+        let closed = place.filter(|_| verb == "close_photo" && open.len() < before.len());
+        let mut photos = self.photos.lock().unwrap();
+        photos.settle(open.len(), closed);
+        if closed.is_some() {
+            before
+        } else {
+            photos.names()
+        }
+    }
+
+    /// Remote control is ending: every photo with work on it that is in no file yet is kept with its layers, in the folder
+    /// for finished photos. What to tell the person.
+    async fn keep_open_photos(&self, engine: &Engine) -> Option<String> {
+        let until = Instant::now() + KEEPING;
+        let left = || until.saturating_duration_since(Instant::now());
+        let ids = self.photos.lock().unwrap().names();
+        let (mut kept, mut lost) = (Vec::new(), 0);
+        for (place, (document, name)) in engine.documents(ASK).await?.into_iter().enumerate() {
+            let in_file = ids
+                .get(place)
+                .is_some_and(|id| self.in_file.lock().unwrap().contains(id));
+            let seen = engine
+                .own("inspect", json!({ "document": document }), left().min(ASK))
+                .await;
+            // Only opened, and nothing done since.
+            let as_it_was = seen
+                .as_ref()
+                .and_then(|s| s["structuredContent"]["history"].as_array())
+                .is_some_and(|h| h.len() <= 1);
+            if in_file || as_it_was {
+                continue;
+            }
+            let began = Instant::now();
+            let file = policy::unfinished_file(&name, &self.shared.output)
+                .filter(|_| self.shared.allow.save);
+            let done = match &file {
+                Some(f) => engine
+                    .own(
+                        "export_photo",
+                        json!({ "file_path": f, "document": document }),
+                        left(),
+                    )
+                    .await
+                    .is_some(),
+                None => false,
+            };
+            match file.as_ref().and_then(|f| f.file_name()).filter(|_| done) {
+                Some(f) => {
+                    let about = f.to_string_lossy().into_owned();
+                    let entry = Entry {
+                        at: now_secs(),
+                        app: "Editmamei Desktop".into(),
+                        verb: "export_photo".into(),
+                        about: about.clone(),
+                        outcome: Outcome::Done,
+                        ms: began.elapsed().as_millis() as u64,
+                    };
+                    update(&self.app, |n| {
+                        if let Some(file) = activity_path(&self.app) {
+                            n.activity.add(&file, entry);
+                        }
+                    });
+                    kept.push(about);
+                }
+                None => lost += 1,
+            }
+        }
+        kept_text(&kept, lost, self.shared.allow.save)
+    }
+
     /// The calls, one at a time and in order.
     async fn work(self: Arc<Self>, mut queue: mpsc::Receiver<Call>) {
         while let Some(call) = queue.recv().await {
@@ -601,7 +733,10 @@ impl Session {
                     });
                     n.stop = Some(call.stop.clone());
                 });
-                let (text, outcome) = self.run(&call).await;
+                let (text, outcome) = tokio::select! {
+                    r = self.run(&call) => r,
+                    _ = stay_awake() => unreachable!("it has no end"),
+                };
                 update(&self.app, |n| {
                     ended(
                         &self.app,
@@ -622,19 +757,59 @@ impl Session {
     }
 }
 
-async fn start_engine(
-    app: &AppHandle,
-    shared: &Shared,
-    in_window: bool,
-) -> Result<Arc<Engine>, String> {
+/// What became of the photos that were open.
+fn kept_text(kept: &[String], lost: usize, may_save: bool) -> Option<String> {
+    let mut say = Vec::new();
+    match kept {
+        [] => {}
+        [one] => say.push(format!(
+            "The photo that was open is kept with its layers, with your finished photos: \"{one}\"."
+        )),
+        many => say.push(format!(
+            "The {} photos that were open are kept with their layers, with your finished photos. Their names end in \"(unfinished)\".",
+            many.len()
+        )),
+    }
+    let why = if may_save {
+        "could not be kept"
+    } else {
+        "closed without being kept, because Save is switched off"
+    };
+    match lost {
+        0 => {}
+        1 => say.push(format!(
+            "One open photo {}{why}.",
+            if may_save { "" } else { "was " }
+        )),
+        n => say.push(format!(
+            "{n} open photos {}{why}.",
+            if may_save { "" } else { "were " }
+        )),
+    }
+    (!say.is_empty()).then(|| say.join(" "))
+}
+
+/// For as long as an edit runs, the computer does not go to sleep by itself: the person at work is somewhere else, and
+/// it would look idle. The screen may still turn off.
+async fn stay_awake() {
+    loop {
+        #[cfg(windows)]
+        {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn SetThreadExecutionState(flags: u32) -> u32;
+            }
+            const ES_SYSTEM_REQUIRED: u32 = 1;
+            // SAFETY: it takes a number, and only starts the system's idle time over.
+            unsafe { SetThreadExecutionState(ES_SYSTEM_REQUIRED) };
+        }
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+async fn start_engine(app: &AppHandle, shared: &Shared) -> Result<Arc<Engine>, String> {
     let launcher = crate::engine::find_launcher(app)?;
-    Engine::start(
-        &launcher,
-        crate::engine::engine_env_for(app),
-        shared,
-        in_window,
-    )
-    .await
+    Engine::start(&launcher, crate::engine::engine_env_for(app), shared).await
 }
 
 /// Keeps the line open until the person turns it off or the account no longer wants this computer. What to tell them.
@@ -654,7 +829,7 @@ async fn hold(
     };
     let name = relay_name(&relay);
     let hello = json!({ "t": "hello", "app": env!("CARGO_PKG_VERSION"), "engine": engine, "editors": ["photocraft"] });
-    let (mut tries, mut line) = (0u32, 0u64);
+    let (mut tries, mut line, mut unknown) = (0u32, 0u64, 0u32);
     loop {
         line += 1;
         let up_at: Mutex<Option<Instant>> = Mutex::new(None);
@@ -694,6 +869,9 @@ async fn hold(
             .find(|(_, s)| running.as_ref().is_some_and(|r| Arc::ptr_eq(r, s)))
             .map(|(id, _)| id.clone());
         session.drop_waiting(running.as_deref());
+        if up_at.lock().unwrap().is_some() {
+            unknown = 0;
+        }
         let say = match end {
             End::Asked => return None,
             End::Removed => {
@@ -702,6 +880,10 @@ async fn hold(
             }
             End::Replaced => {
                 return Some("Remote control was turned on by another copy of this app.");
+            }
+            End::Unknown if unknown + 1 < UNKNOWN_TRIES => {
+                unknown += 1;
+                "The connection was not accepted. Trying again."
             }
             End::Unknown => {
                 return Some(
@@ -763,7 +945,7 @@ pub async fn remote_status(app: AppHandle) -> Result<Status, AppError> {
     off_thread(move || status(&app)).await
 }
 
-/// Folders and the window choice change only while it is off, so what is on screen is what is in force.
+/// Folders change only while it is off, so what is on screen is what is in force.
 fn change(
     app: &AppHandle,
     f: impl FnOnce(&mut Choices) -> Result<(), String>,
@@ -850,17 +1032,6 @@ pub async fn remote_remove_folder(app: AppHandle, path: PathBuf) -> Result<Statu
     .await?
 }
 
-#[tauri::command]
-pub async fn remote_set_window(app: AppHandle, on: bool) -> Result<Status, AppError> {
-    off_thread(move || {
-        change(&app, |c| {
-            c.in_window = on;
-            Ok(())
-        })
-    })
-    .await?
-}
-
 /// What an AI app may do here: see previews, edit, save.
 #[tauri::command]
 pub async fn remote_set_allow(app: AppHandle, allow: Allow) -> Result<Status, AppError> {
@@ -906,7 +1077,7 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
             }
         };
         let key = DeviceKey::from_text(&id.key)?;
-        let engine = start_engine(&app, &shared, choices.in_window).await?;
+        let engine = start_engine(&app, &shared).await?;
         Ok::<_, String>((id, key, engine))
     };
     let mut stopped = quit.clone();
@@ -933,7 +1104,8 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
         app: app.clone(),
         id,
         shared,
-        in_window: choices.in_window,
+        photos: Mutex::default(),
+        in_file: Mutex::default(),
         open: AtomicU64::new(0),
         out: out_tx,
         calls: Mutex::default(),
@@ -941,10 +1113,26 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
     });
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
-        let worker = tokio::spawn(session.clone().work(queue_rx));
-        let message = hold(session, key, version, out_rx, queue_tx, quit).await;
-        worker.abort();
-        let _ = worker.await;
+        let mut worker = tokio::spawn(session.clone().work(queue_rx));
+        let message = hold(session.clone(), key, version, out_rx, queue_tx, quit).await;
+        show(&a, Phase::Stopping, None);
+        // Nothing more comes in. What waits does not start; the step that is running may end by itself, so that the photo
+        // can be kept.
+        session.drop_waiting(None);
+        if tokio::time::timeout(ENDING, &mut worker).await.is_err() {
+            worker.abort();
+            let _ = worker.await;
+        }
+        let engine = a.state::<RemoteState>().now.lock().unwrap().engine.clone();
+        let kept = match engine.filter(|e| e.alive()) {
+            Some(e) => session.keep_open_photos(&e).await,
+            None => None,
+        };
+        let message = [message.map(str::to_string), kept]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
         update(&a, |n| {
             if let Some(e) = n.engine.take() {
                 e.stop();
@@ -953,19 +1141,20 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
             ended(&a, n, Outcome::Stopped, None);
             n.quit = None;
             n.phase = Phase::Off;
-            n.message = message.map(str::to_string);
+            n.message = (!message.is_empty()).then_some(message);
         });
     });
     remote_status(app.clone()).await
 }
 
-/// Turns it off and waits until it is: the edit that is running is stopped.
+/// Turns it off and waits until it is: the edit that is running is stopped, and the open photos are kept.
 async fn turn_off(app: &AppHandle) {
     let state = app.state::<RemoteState>();
     if let Some(q) = &state.now.lock().unwrap().quit {
         q.send_replace(true);
     }
-    for _ in 0..100 {
+    let until = Instant::now() + ENDING + KEEPING;
+    while Instant::now() < until {
         if state.is_off() {
             return;
         }
@@ -1033,15 +1222,19 @@ pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
     remote_status(app.clone()).await
 }
 
-/// The app is closing: nothing may be left editing.
+/// The app is closing: the open photos are kept if that goes quickly, and nothing may be left editing.
 pub fn on_exit(app: &AppHandle) {
+    let state = app.state::<RemoteState>();
+    // First, so that a waiting call does not start another engine.
+    if let Some(q) = &state.now.lock().unwrap().quit {
+        q.send_replace(true);
+    }
+    let until = Instant::now() + Duration::from_secs(10);
+    while !state.is_off() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let engine = {
-        let state = app.state::<RemoteState>();
         let mut now = state.now.lock().unwrap();
-        // First, so that a waiting call does not start another engine.
-        if let Some(q) = &now.quit {
-            q.send_replace(true);
-        }
         ended(app, &mut now, Outcome::Stopped, None);
         now.engine.take()
     };
@@ -1118,6 +1311,33 @@ mod tests {
         c.folders.push(root.join("Gone"));
         assert!(shared_now(&c).unwrap_err().contains("Gone"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_person_hears_what_became_of_their_open_photos() {
+        let one = ["a (unfinished).psd".to_string()];
+        let two = [one[0].clone(), "b (unfinished).psd".to_string()];
+        assert_eq!(kept_text(&[], 0, true), None);
+        assert!(
+            kept_text(&one, 0, true)
+                .unwrap()
+                .contains("\"a (unfinished).psd\"")
+        );
+        assert!(
+            kept_text(&two, 0, true)
+                .unwrap()
+                .starts_with("The 2 photos")
+        );
+        let some = kept_text(&one, 1, true).unwrap();
+        assert!(
+            some.ends_with("One open photo could not be kept."),
+            "{some}"
+        );
+        let none = kept_text(&[], 2, false).unwrap();
+        assert_eq!(
+            none,
+            "2 open photos were closed without being kept, because Save is switched off."
+        );
     }
 
     /// A release has no remote control: every command that would do something refuses.

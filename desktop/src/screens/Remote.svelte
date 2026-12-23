@@ -48,8 +48,9 @@
         <button
           type="button"
           data-testid="remote-off"
+          disabled={s.phase === 'stopping'}
           onclick={() => void remote.call('remote_turn_off')}
-          class="rounded-lg bg-terracotta-ink px-4 py-2 text-sm font-semibold text-white"
+          class="rounded-lg bg-terracotta-ink px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
         >
           Turn off
         </button>
@@ -64,7 +65,10 @@
         {s.linked ? '' : 'The first time, your browser opens so you can sign in to Editmamei Connect. '}It stays on until you turn it
         off or close this app, and it is off each time the app opens.
       {:else if s.phase === 'on'}
-        Your AI apps can edit photos here now. Keep this app open and the computer awake.
+        Your AI apps can edit photos here now. Keep this app open. The computer stays awake while an edit runs, but it can go to
+        sleep between edits.
+      {:else if s.phase === 'stopping'}
+        Nothing more can come in. Photos that are still open are being kept with their layers.
       {/if}
     </p>
     {#if s.message}<p class="mt-2 text-sm text-terracotta-ink" data-testid="remote-message">{s.message}</p>{/if}
@@ -121,23 +125,6 @@
     <button type="button" data-testid="remote-choose" disabled={!off || !!remote.busy} onclick={() => void remote.call('remote_choose_output')} class="{quiet} mt-3">
       {s.output ? 'Change' : 'Choose a folder'}
     </button>
-
-    <label class="mt-6 flex items-start gap-3 text-sm">
-      <input
-        type="checkbox"
-        class="mt-1"
-        data-testid="remote-window"
-        checked={s.in_window}
-        disabled={!off || !!remote.busy}
-        onchange={(e) => void remote.setWindow(e.currentTarget.checked)}
-      />
-      <span>
-        Show the edits in PhotoCraft's window
-        <span class="block text-xs text-brand-light">
-          Watch each edit happen. An AI app can then also see and edit anything else you have open in PhotoCraft.
-        </span>
-      </span>
-    </label>
     {#if !off}<p class="mt-3 text-xs text-brand-light">Turn off Remote control to change these.</p>{/if}
   </section>
 

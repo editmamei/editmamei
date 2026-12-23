@@ -195,6 +195,50 @@ fn new_file(raw: &str, output: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// Where to keep the layers of a photo that is open when remote control ends: beside the finished ones, never over
+/// anything.
+pub fn unfinished_file(name: &str, output: &Path) -> Option<PathBuf> {
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    // One that was kept before is not named twice over.
+    let stem = stem.split(" (unfinished").next().unwrap_or("");
+    let plain = |c: char| {
+        if c.is_alphanumeric() || " ._-()+,&'".contains(c) {
+            c
+        } else {
+            '_'
+        }
+    };
+    let stem: String = stem.chars().map(plain).take(80).collect();
+    let stem = match stem.trim_matches([' ', '.']) {
+        "" => "photo",
+        s => s,
+    };
+    (1..=99).find_map(|n| {
+        let n = if n == 1 {
+            String::new()
+        } else {
+            format!(" {n}")
+        };
+        new_file(&format!("{stem} (unfinished{n}).psd"), output).ok()
+    })
+}
+
+/// Whether a call of this verb may change an open photo.
+pub fn edits(verb: &str) -> bool {
+    policy()
+        .verbs
+        .get(verb)
+        .is_some_and(|r| r.needs == Some(Need::Edit))
+}
+
+/// Whether a call of this verb is about one open photo.
+pub fn names_a_photo(verb: &str) -> bool {
+    policy()
+        .verbs
+        .get(verb)
+        .is_some_and(|r| r.fields.iter().any(|f| f == "document"))
+}
+
 fn shared_list(shared: &Shared) -> Value {
     let list = |v: &[String]| {
         v.iter()
@@ -409,6 +453,31 @@ mod tests {
             .fold(p.root.clone(), |a, b| a.join(b))
             .to_string_lossy()
             .into_owned()
+    }
+
+    #[test]
+    fn unfinished_work_is_kept_beside_the_finished_and_never_over_it() {
+        let p = place("unfinished");
+        let kept = |n: &str| {
+            let at = unfinished_file(n, &p.shared.output).unwrap();
+            assert_eq!(at.parent().unwrap(), p.shared.output);
+            at.file_name().unwrap().to_string_lossy().into_owned()
+        };
+        assert_eq!(kept("a.jpg"), "a (unfinished).psd");
+        std::fs::write(p.shared.output.join("a (unfinished).psd"), "x").unwrap();
+        assert_eq!(kept("a.jpg"), "a (unfinished 2).psd");
+        assert_eq!(kept("a (unfinished).psd"), "a (unfinished 2).psd");
+        assert_eq!(kept("..\\..\\up:x.jpg"), "_.._up_x (unfinished).psd");
+        assert_eq!(kept("con"), "con (unfinished).psd");
+        assert_eq!(kept(" . "), "photo (unfinished).psd");
+        assert!(kept(&"n".repeat(300)).len() < 110);
+    }
+
+    #[test]
+    fn it_knows_which_verbs_change_a_photo_and_which_name_one() {
+        assert!(edits("crop") && edits("history") && !edits("preview") && !edits("export_photo"));
+        assert!(names_a_photo("close_photo") && names_a_photo("preview"));
+        assert!(!names_a_photo("open_photo") && !names_a_photo("status") && !names_a_photo("gone"));
     }
 
     #[test]

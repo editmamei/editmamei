@@ -191,7 +191,6 @@ fn main() {
             remote::remote_add_folder,
             remote::remote_remove_folder,
             remote::remote_choose_output,
-            remote::remote_set_window,
             remote::remote_set_allow,
             remote::remote_clear_activity,
             remote::remote_turn_on,

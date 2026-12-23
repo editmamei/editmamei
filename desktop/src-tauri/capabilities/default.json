@@ -90,7 +90,6 @@
     "allow-remote-add-folder",
     "allow-remote-remove-folder",
     "allow-remote-choose-output",
-    "allow-remote-set-window",
     "allow-remote-set-allow",
     "allow-remote-clear-activity",
     "allow-remote-turn-on",
