@@ -17,6 +17,8 @@ use crate::engine::{kill_tree, read_line_lossy};
 use crate::util::no_window;
 
 const START_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a stopped step has to end by itself, before the editor is closed and the open photos with it.
+const LAST_CHANCE: Duration = Duration::from_secs(5);
 
 type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
@@ -33,7 +35,10 @@ pub enum CallEnd {
     Done(Value),
     /// The engine stopped, or the call ran out of time: part of it may have been done.
     Failed(String),
-    Stopped,
+    /// `kept`: it ended by itself in time, so the photos are still open.
+    Stopped {
+        kept: bool,
+    },
 }
 
 /// What stands between two folders in the engine's list of them.
@@ -223,16 +228,15 @@ impl Engine {
         Ok(())
     }
 
-    /// Runs one call the policy has passed. Ends early when `stop` resolves.
+    /// Runs one call the policy has passed. Ends early when `stop` resolves, and at once when `quit` does.
     pub async fn call(
         &self,
         verb: &str,
         args: Map<String, Value>,
         ms: u64,
         stop: impl Future<Output = ()>,
+        quit: impl Future<Output = ()>,
     ) -> CallEnd {
-        const GONE: &str =
-            "The editing engine stopped. The next call starts it again; open the photo again then.";
         let mut rx = match self.ask("tools/call", json!({"name":verb,"arguments":args})) {
             Ok(rx) => rx,
             Err(_) => {
@@ -240,34 +244,104 @@ impl Engine {
                 return CallEnd::Failed(GONE.into());
             }
         };
-        let done = |r: Result<Value, oneshot::error::RecvError>| match r {
-            Ok(mut m) if m.get("result").is_some_and(Value::is_object) => {
-                CallEnd::Done(m["result"].take())
-            }
-            Ok(m) => CallEnd::Failed(
-                m["error"]["message"]
-                    .as_str()
-                    .unwrap_or("The editing engine gave no answer.")
-                    .chars()
-                    .take(500)
-                    .collect(),
-            ),
-            Err(_) => CallEnd::Failed(GONE.into()),
-        };
-        let end = tokio::select! {
-            r = &mut rx => return done(r),
-            _ = stop => CallEnd::Stopped,
-            _ = tokio::time::sleep(Duration::from_millis(ms)) => CallEnd::Failed("It took too long and was stopped. Open the photo again.".into()),
-        };
+        let (end, over) = ended(&mut rx, stop, quit, Duration::from_millis(ms), LAST_CHANCE).await;
         // A canceled MCP request gets no answer, so there is no telling when it ended. Its engine goes instead, and nothing
         // is left editing behind the person's back.
-        self.stop();
+        if !over {
+            self.stop();
+        }
         end
+    }
+}
+
+const GONE: &str =
+    "The editing engine stopped. The next call starts it again; open the photo again then.";
+
+/// How a call ended, and whether the engine is done with it.
+async fn ended(
+    rx: &mut oneshot::Receiver<Value>,
+    stop: impl Future<Output = ()>,
+    quit: impl Future<Output = ()>,
+    limit: Duration,
+    last_chance: Duration,
+) -> (CallEnd, bool) {
+    let done = |r: Result<Value, oneshot::error::RecvError>| match r {
+        Ok(mut m) if m.get("result").is_some_and(Value::is_object) => {
+            CallEnd::Done(m["result"].take())
+        }
+        Ok(m) => CallEnd::Failed(
+            m["error"]["message"]
+                .as_str()
+                .unwrap_or("The editing engine gave no answer.")
+                .chars()
+                .take(500)
+                .collect(),
+        ),
+        Err(_) => CallEnd::Failed(GONE.into()),
+    };
+    tokio::pin!(quit);
+    tokio::select! {
+        r = &mut *rx => (done(r), true),
+        _ = &mut quit => (CallEnd::Stopped { kept: false }, false),
+        _ = stop => tokio::select! {
+            r = &mut *rx => (CallEnd::Stopped { kept: r.is_ok() }, true),
+            _ = &mut quit => (CallEnd::Stopped { kept: false }, false),
+            _ = tokio::time::sleep(last_chance) => (CallEnd::Stopped { kept: false }, false),
+        },
+        _ = tokio::time::sleep(limit) => {
+            (CallEnd::Failed("It took too long and was stopped. Open the photo again.".into()), false)
+        }
     }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::{pending, ready};
+
+    const SOON: Duration = Duration::from_millis(20);
+    const LONG: Duration = Duration::from_secs(20);
+
+    #[tokio::test]
+    async fn a_stopped_step_that_ends_by_itself_keeps_the_photos_open() {
+        let (tx, mut rx) = oneshot::channel();
+        tokio::spawn(async move {
+            tokio::time::sleep(SOON).await;
+            let _ = tx.send(json!({"result": {}}));
+        });
+        let (end, over) = ended(&mut rx, ready(()), pending(), LONG, LONG).await;
+        assert!(over && matches!(end, CallEnd::Stopped { kept: true }));
+    }
+
+    #[tokio::test]
+    async fn a_stopped_step_that_does_not_end_has_its_engine_closed() {
+        let (_tx, mut rx) = oneshot::channel();
+        let (end, over) = ended(&mut rx, ready(()), pending(), LONG, SOON).await;
+        assert!(!over && matches!(end, CallEnd::Stopped { kept: false }));
+    }
+
+    #[tokio::test]
+    async fn turning_it_off_waits_for_nothing_even_after_a_stop() {
+        let began = std::time::Instant::now();
+        let (_tx, mut rx) = oneshot::channel();
+        let (end, over) = ended(&mut rx, pending(), ready(()), LONG, LONG).await;
+        assert!(!over && matches!(end, CallEnd::Stopped { kept: false }));
+        let quit = tokio::time::sleep(SOON);
+        let (end, over) = ended(&mut rx, ready(()), quit, LONG, LONG).await;
+        assert!(!over && matches!(end, CallEnd::Stopped { kept: false }));
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn a_step_past_its_time_has_its_engine_closed() {
+        let (_tx, mut rx) = oneshot::channel();
+        let (end, over) = ended(&mut rx, pending(), pending(), SOON, LONG).await;
+        assert!(!over && matches!(end, CallEnd::Failed(_)));
     }
 }

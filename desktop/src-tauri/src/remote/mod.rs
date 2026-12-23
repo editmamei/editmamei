@@ -547,14 +547,12 @@ impl Session {
             Err(why) => return (error_text(&call.id, "engine", &why), Outcome::Failed),
         };
         let (mut stop, mut quit) = (call.stop.subscribe(), self.quit.clone());
+        // Held by the call itself, so it cannot end without being told.
         let stopped = async move {
-            tokio::select! {
-                // Held by the call itself, so it cannot end without being told.
-                _ = stop.wait_for(|s| *s) => {}
-                _ = link::asked(&mut quit) => {}
-            }
+            let _ = stop.wait_for(|s| *s).await;
         };
-        match engine.call(&verb, args, call.grant.ms, stopped).await {
+        let off = async move { link::asked(&mut quit).await };
+        match engine.call(&verb, args, call.grant.ms, stopped, off).await {
             CallEnd::Done(mut r) => {
                 if !self.shared.allow.preview {
                     policy::words_only(&mut r);
@@ -575,14 +573,14 @@ impl Session {
                 )
             }
             CallEnd::Failed(why) => (error_text(&call.id, "failed", &why), Outcome::Failed),
-            CallEnd::Stopped => (
-                error_text(
-                    &call.id,
-                    "canceled",
-                    "Stopped on the computer. Open the photo again to go on.",
-                ),
-                Outcome::Stopped,
-            ),
+            CallEnd::Stopped { kept } => {
+                let why = if kept {
+                    "The step that was running may have been done; the photo is still open."
+                } else {
+                    "The photos that were open for it are closed, without saving."
+                };
+                (error_text(&call.id, "canceled", why), Outcome::Stopped)
+            }
         }
     }
 
