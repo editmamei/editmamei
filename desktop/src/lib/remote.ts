@@ -25,6 +25,9 @@ export interface RemoteAllow {
   send: boolean;
 }
 
+/** What does the edits: the Photoshop that the person has open, or a PhotoCraft of its own, out of sight. */
+export type RemoteEditor = 'photoshop' | 'photocraft';
+
 /** The person's photo storage as a folder on this computer (src-tauri/src/remote/folder/). */
 export interface PhotoFolder {
   stage: 'off' | 'sign_in' | 'starting' | 'on' | 'waiting';
@@ -68,6 +71,11 @@ export interface RemoteStatus {
   /** A chosen folder that is the person's whole home folder, or holds it. */
   whole_home: string | null;
   allow: RemoteAllow;
+  editor: RemoteEditor;
+  /** Photoshop: AI apps see and edit the photos that are open there already. */
+  open_too: boolean;
+  /** Whether there is a Photoshop for this kind of computer. */
+  has_photoshop: boolean;
   /** It turns on when the person signs in to the computer. Null where the app cannot do that. */
   at_login: boolean | null;
   current: { app: string; verb: string; about: string; since: number } | null;
@@ -97,6 +105,9 @@ export const remoteIncluded = () => invoke<Included | null>('remote_included');
 export const remoteRemoveFolder = (path: string) => invoke<RemoteStatus>('remote_remove_folder', { path });
 
 export const remoteSetAllow = (allow: RemoteAllow) => invoke<RemoteStatus>('remote_set_allow', { allow });
+
+export const remoteSetEditor = (editor: RemoteEditor, openToo: boolean) =>
+  invoke<RemoteStatus>('remote_set_editor', { editor, openToo });
 
 export const remoteSetAtLogin = (on: boolean) => invoke<RemoteStatus>('remote_set_at_login', { on });
 
@@ -137,6 +148,16 @@ export function folderQuestion(q: FolderQuestion): { ask: string; yes: string; n
         no: 'Keep what is here'
       };
 }
+
+export const EDITORS: { key: RemoteEditor; label: string; hint: string }[] = [
+  { key: 'photoshop', label: 'Photoshop', hint: 'The Photoshop you have open, so you can go on with the same photos and layers there. It starts by itself when it is closed.' },
+  { key: 'photocraft', label: 'PhotoCraft', hint: 'A PhotoCraft of its own, out of sight. It never touches what you have open.' }
+];
+
+export const OPEN_TOO = {
+  label: 'Photos that are already open in Photoshop',
+  hint: 'AI apps can see and edit these too. They never close them or save over them, and a checkpoint is set before the first edit of each. Off: AI apps reach only the photos they open themselves.'
+};
 
 export const SWITCHES: { key: keyof RemoteAllow; label: string; hint: string }[] = [
   { key: 'preview', label: 'See previews', hint: 'Small copies of the photos it opens are sent to the AI app. Off: it works from text and numbers alone.' },

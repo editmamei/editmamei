@@ -1,5 +1,6 @@
-//! An engine of its own for remote calls: PhotoCraft alone, held to the shared folders, and separate from the app's
-//! chat, so neither sees the other's documents. Only `policy::decide` hands it calls.
+//! An engine of its own for remote calls, held to the shared folders and to one editor: a PhotoCraft of its own, out of
+//! sight, or the Photoshop that the person has open. It is separate from the app's chat. Only `policy::decide` hands it
+//! calls.
 
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -13,7 +14,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
-use super::policy::Shared;
+use super::documents::{Found, Listed, Ours};
+use super::policy::{EditorApp, Shared};
 use super::session::Editor;
 use crate::engine::{kill_tree, read_line_lossy};
 use crate::util::no_window;
@@ -41,12 +43,17 @@ pub struct Engine {
     alive: Arc<AtomicBool>,
     next: AtomicU64,
     version: OnceLock<String>,
+    editor: EditorApp,
 }
 
 pub enum CallEnd {
     Done(Value),
-    /// The engine stopped, or the call ran out of time: part of it may have been done.
+    /// The engine's own answer.
     Failed(String),
+    /// The engine stopped: part of the call may have been done.
+    Gone,
+    /// It ran out of time, and its engine was ended.
+    TooLong,
     /// `kept`: it ended by itself in time, so the photos are still open.
     Stopped {
         kept: bool,
@@ -58,8 +65,9 @@ pub const ROOTS_SEPARATOR: &str = if cfg!(windows) { ";" } else { ":" };
 
 const GUARD: &str = "EDITMAMEI_REMOTE_CONTROL";
 
-/// The engine's environment: PhotoCraft only, and where it may read and write.
-pub fn env(shared: &Shared) -> Vec<(&'static str, OsString)> {
+/// The engine's environment: one editor only, and where it may read and write. `ours`: what Photoshop calls the photos that
+/// were opened there through remote control by an engine before this one.
+pub fn env(shared: &Shared, ours: &Ours) -> Vec<(&'static str, OsString)> {
     let mut roots = OsString::new();
     for f in shared.folders.iter().chain([&shared.output]) {
         if !roots.is_empty() {
@@ -67,10 +75,19 @@ pub fn env(shared: &Shared) -> Vec<(&'static str, OsString)> {
         }
         roots.push(f);
     }
-    vec![
-        ("EDITMAMEI_EDITOR", "photocraft".into()),
+    let documents = if shared.open_too { "all" } else { "own" };
+    let mut vars: Vec<(&'static str, OsString)> = match shared.editor {
         // A PhotoCraft of its own, out of sight: never the one the person has open.
-        ("EDITMAMEI_PHOTOCRAFT", "headless".into()),
+        EditorApp::Photocraft => vec![("EDITMAMEI_PHOTOCRAFT", "headless".into())],
+        EditorApp::Photoshop => vec![
+            ("EDITMAMEI_PHOTOCRAFT", "off".into()),
+            ("EDITMAMEI_REMOTE_DOCUMENTS", documents.into()),
+            ("EDITMAMEI_REMOTE_OPENED", ours.documents.join(",").into()),
+            ("EDITMAMEI_REMOTE_RUN", ours.run.clone().into()),
+        ],
+    };
+    vars.extend([
+        ("EDITMAMEI_EDITOR", shared.editor.id().into()),
         ("EDITMAMEI_PHOTOCRAFT_READ_ROOTS", roots),
         (
             "EDITMAMEI_PHOTOCRAFT_WRITE_ROOT",
@@ -78,7 +95,8 @@ pub fn env(shared: &Shared) -> Vec<(&'static str, OsString)> {
         ),
         // The engine's own check of every call, beside `policy::decide`.
         (GUARD, shared.allow.words().into()),
-    ]
+    ]);
+    vars
 }
 
 /// Passes messages on until the engine, or this side, is gone.
@@ -99,11 +117,12 @@ fn writer(mut pipe: impl Write + Send + 'static) -> SyncSender<String> {
 }
 
 impl Engine {
-    /// Starts it and waits until it answers with PhotoCraft connected.
+    /// Starts it and waits until it answers with its editor there. Photoshop may be closed: the first photo opens it.
     pub async fn start(
         launcher: &Path,
         base: Vec<(&'static str, OsString)>,
         shared: &Shared,
+        ours: &Ours,
     ) -> Result<Arc<Self>, String> {
         const NO: &str = "The editing engine could not start. Restart the app.";
         let mut cmd = Command::new(launcher);
@@ -111,7 +130,7 @@ impl Engine {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .envs(base)
-            .envs(env(shared));
+            .envs(env(shared, ours));
         no_window(&mut cmd);
         #[cfg(unix)]
         {
@@ -132,6 +151,7 @@ impl Engine {
             alive: alive.clone(),
             next: AtomicU64::new(1),
             version: OnceLock::new(),
+            editor: shared.editor,
         });
         let weak = Arc::downgrade(&me);
         std::thread::spawn(move || {
@@ -155,7 +175,7 @@ impl Engine {
             // Dropping them ends every wait.
             waiting.lock().unwrap().clear();
         });
-        if let Err(e) = me.hello().await {
+        if let Err(e) = me.hello(shared.editor).await {
             me.stop();
             return Err(e);
         }
@@ -203,7 +223,7 @@ impl Engine {
         }
     }
 
-    async fn hello(&self) -> Result<(), String> {
+    async fn hello(&self, editor: EditorApp) -> Result<(), String> {
         let init = self
             .answer(
                 "initialize",
@@ -216,17 +236,9 @@ impl Engine {
         let status = self
             .answer("tools/call", json!({"name":"status","arguments":{}}))
             .await?;
-        let editors = status["structuredContent"]["editors"].as_array();
-        let loaded = |name: &str| {
-            editors.is_some_and(|a| a.iter().any(|e| e["editor"] == name && e["loaded"] == true))
-        };
-        // The pin to PhotoCraft is what keeps a remote call out of the other editors: an engine that does not know it
-        // is not used at all.
-        if loaded("photoshop") || loaded("gimp") {
-            return Err(
-                "This engine cannot be held to PhotoCraft. Update Editmamei Desktop.".into(),
-            );
-        }
+        // The pin to one editor is what keeps a remote call out of the others: an engine that does not know it is not
+        // used at all.
+        let there = the_editor(&status, editor)?;
         // Asked for something no remote call may do, it has to say no by itself. One that does not know how is not used.
         let refused = self
             .answer("tools/call", json!({"name":"run_steps","arguments":{}}))
@@ -236,8 +248,24 @@ impl Engine {
                 "This engine does not check remote calls. Update Editmamei Desktop.".into(),
             );
         }
-        if !loaded("photocraft") {
-            return Err("PhotoCraft was not found on this computer. Install it, then turn on Remote control again.".into());
+        // The person's Photoshop may have photos open that nobody named: an engine that would take the active one is not
+        // used. This call only looks, whatever becomes of it.
+        if editor == EditorApp::Photoshop {
+            let refused = self
+                .answer("tools/call", json!({"name":"get_histogram","arguments":{}}))
+                .await?;
+            if refused["structuredContent"]["code"] != "remote_refused" {
+                return Err(
+                    "This engine does not tell your open photos apart. Update Editmamei Desktop."
+                        .into(),
+                );
+            }
+        }
+        if !there {
+            return Err(format!(
+                "{} was not found on this computer. Install it, then turn on Remote control again.",
+                editor.name()
+            ));
         }
         Ok(())
     }
@@ -271,16 +299,17 @@ impl Editor for Engine {
         self.own("export_photo", args, within).await.is_some()
     }
 
-    async fn documents(&self, within: Duration) -> Option<Vec<(String, String)>> {
-        let status = self.own("status", json!({}), within).await?;
-        let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-        Some(
-            status["structuredContent"]["documents"]
-                .as_array()?
-                .iter()
-                .map(|d| (text(&d["document"]), text(&d["name"])))
-                .collect(),
-        )
+    async fn mark(&self, document: &str, within: Duration) -> bool {
+        let args = json!({ "op": "checkpoint", "document": document });
+        self.own("history", args, within).await.is_some()
+    }
+
+    async fn documents(&self, within: Duration) -> Option<Listed> {
+        let (verb, args) = match self.editor {
+            EditorApp::Photocraft => ("status", json!({})),
+            EditorApp::Photoshop => ("inspect", json!({ "what": "documents" })),
+        };
+        listed(&self.own(verb, args, within).await?, self.editor)
     }
 
     /// Runs one call the policy has passed. Ends early when `stop` resolves, and soon after `quit` does.
@@ -297,7 +326,7 @@ impl Editor for Engine {
             Ok(rx) => rx,
             Err(_) => {
                 self.stop();
-                return CallEnd::Failed(GONE.into());
+                return CallEnd::Gone;
             }
         };
         let limits = Limits {
@@ -315,8 +344,46 @@ impl Editor for Engine {
     }
 }
 
-const GONE: &str =
-    "The editing engine stopped. The next call starts it again; open the photo again then.";
+/// Whether the one editor this engine is held to is on this computer. An engine with another one in it is refused.
+fn the_editor(status: &Value, editor: EditorApp) -> Result<bool, String> {
+    let mut there = false;
+    let editors = status["structuredContent"]["editors"].as_array();
+    for e in editors
+        .into_iter()
+        .flatten()
+        .filter(|e| e["loaded"] == true)
+    {
+        if e["editor"] != editor.id() {
+            return Err(format!(
+                "This engine cannot be held to {}. Update Editmamei Desktop.",
+                editor.name()
+            ));
+        }
+        there = e["not_running"] != "absent";
+    }
+    Ok(there)
+}
+
+/// The open photos in an answer. None when Photoshop did not say, which is not the same as nothing open.
+fn listed(answer: &Value, editor: EditorApp) -> Option<Listed> {
+    let found = &answer["structuredContent"];
+    let silent = found["unreachable"]
+        .as_array()
+        .is_none_or(|u| !u.is_empty());
+    if editor == EditorApp::Photoshop && silent {
+        return None;
+    }
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let one = |d: &Value| Found {
+        document: text(&d["document"]),
+        name: text(&d["name"]),
+        unsaved: d["unsaved"] != false,
+    };
+    Some(Listed {
+        run: text(&found["run"]),
+        photos: found["documents"].as_array()?.iter().map(one).collect(),
+    })
+}
 
 /// How a call ended, and whether the engine is done with it.
 pub async fn ended(
@@ -337,7 +404,7 @@ pub async fn ended(
                 .take(500)
                 .collect(),
         ),
-        Err(_) => CallEnd::Failed(GONE.into()),
+        Err(_) => CallEnd::Gone,
     };
     /// The step may still end by itself, for this long.
     async fn last(rx: &mut oneshot::Receiver<Value>, chance: Duration) -> (CallEnd, bool) {
@@ -355,9 +422,7 @@ pub async fn ended(
             _ = &mut quit => last(rx, limits.off).await,
             _ = tokio::time::sleep(limits.stop) => (CallEnd::Stopped { kept: false }, false),
         },
-        _ = tokio::time::sleep(limits.run) => {
-            (CallEnd::Failed("It took too long and was stopped. Open the photo again.".into()), false)
-        }
+        _ = tokio::time::sleep(limits.run) => (CallEnd::TooLong, false),
     }
 }
 
@@ -447,6 +512,78 @@ mod tests {
     async fn a_step_past_its_time_has_its_engine_closed() {
         let (_tx, mut rx) = oneshot::channel();
         let (end, over) = ended(&mut rx, pending(), pending(), limits(SOON, LONG, LONG)).await;
-        assert!(!over && matches!(end, CallEnd::Failed(_)));
+        assert!(!over && matches!(end, CallEnd::TooLong));
+    }
+
+    #[test]
+    fn an_engine_is_held_to_the_editor_that_was_chosen() {
+        let vars = |editor, open_too| -> HashMap<&'static str, OsString> {
+            let shared = Shared {
+                editor,
+                open_too,
+                ..Shared::default()
+            };
+            let ours = Ours {
+                run: "400".into(),
+                documents: vec!["ps:12".into(), "ps:15".into()],
+            };
+            env(&shared, &ours).into_iter().collect()
+        };
+        let craft = vars(EditorApp::Photocraft, true);
+        assert_eq!(craft["EDITMAMEI_EDITOR"], "photocraft");
+        assert_eq!(craft["EDITMAMEI_PHOTOCRAFT"], "headless");
+        assert!(!craft.contains_key("EDITMAMEI_REMOTE_DOCUMENTS"));
+        let shop = vars(EditorApp::Photoshop, false);
+        assert_eq!(shop["EDITMAMEI_EDITOR"], "photoshop");
+        assert_eq!(shop["EDITMAMEI_PHOTOCRAFT"], "off");
+        assert_eq!(shop["EDITMAMEI_REMOTE_DOCUMENTS"], "own");
+        assert_eq!(shop["EDITMAMEI_REMOTE_OPENED"], "ps:12,ps:15");
+        assert_eq!(shop["EDITMAMEI_REMOTE_RUN"], "400");
+        assert!(shop.contains_key(GUARD));
+        let all = vars(EditorApp::Photoshop, true);
+        assert_eq!(all["EDITMAMEI_REMOTE_DOCUMENTS"], "all");
+
+        let status = |editors: Value| json!({ "structuredContent": { "editors": editors } });
+        let has = |name: &str, loaded: bool| json!({ "editor": name, "loaded": loaded });
+        let only = status(json!([has("photoshop", true), has("gimp", false)]));
+        assert_eq!(the_editor(&only, EditorApp::Photoshop), Ok(true));
+        assert!(the_editor(&only, EditorApp::Photocraft).is_err());
+        let both = status(json!([has("photoshop", true), has("photocraft", true)]));
+        assert!(the_editor(&both, EditorApp::Photoshop).is_err());
+        assert!(the_editor(&both, EditorApp::Photocraft).is_err());
+        let none = status(json!([has("photoshop", false)]));
+        assert_eq!(the_editor(&none, EditorApp::Photoshop), Ok(false));
+        let state =
+            |s: &str| status(json!([{ "editor": "photoshop", "loaded": true, "not_running": s }]));
+        assert_eq!(the_editor(&state("closed"), EditorApp::Photoshop), Ok(true));
+        assert_eq!(
+            the_editor(&state("absent"), EditorApp::Photoshop),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn a_photoshop_that_does_not_answer_is_not_one_with_nothing_open() {
+        let said = |unreachable: Value| {
+            // One that does not say whether it is saved counts as one that is not.
+            let two = json!([
+                { "document": "ps:12", "name": "a.jpg", "unsaved": false },
+                { "document": "ps:15", "name": "b.jpg" }
+            ]);
+            json!({ "structuredContent": { "documents": two, "unreachable": unreachable, "run": "400" } })
+        };
+        let one = |document: &str, name: &str, unsaved| Found {
+            document: document.into(),
+            name: name.into(),
+            unsaved,
+        };
+        let two = Listed {
+            run: "400".into(),
+            photos: vec![one("ps:12", "a.jpg", false), one("ps:15", "b.jpg", true)],
+        };
+        assert_eq!(listed(&said(json!([])), EditorApp::Photoshop), Some(two));
+        for silent in [json!(["Photoshop: busy"]), Value::Null] {
+            assert_eq!(listed(&said(silent), EditorApp::Photoshop), None);
+        }
     }
 }

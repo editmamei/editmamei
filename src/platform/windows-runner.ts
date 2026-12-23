@@ -45,6 +45,10 @@ export function encodeScriptFile(script: string): Buffer {
   return Buffer.concat([UTF8_BOM, Buffer.from(escapeFormatCharacters(script), 'utf8')]);
 }
 
+/** The ids in tasklist's CSV. With no such process it prints a sentence in the system's language instead. */
+export const processIdsIn = (csv: string): number[] =>
+  [...csv.matchAll(/^"photoshop\.exe","(\d+)"/gim)].map((m) => Number(m[1]));
+
 /**
  * Why the core binary could not be started, as an error worth reading: Windows
  * refusing it (an application-control or antivirus block), or the file missing
@@ -168,6 +172,19 @@ export class WindowsScriptRunner implements PlatformAdapter {
       // tasklist is missing, refused to run, or exceeded its own timeout;
       // treat as "cannot confirm".
       return false;
+    }
+  }
+
+  async processIds(): Promise<number[] | undefined> {
+    try {
+      const { stdout } = await execFileAsync(
+        windowsSystemTool('tasklist.exe'),
+        ['/FI', 'IMAGENAME eq Photoshop.exe', '/FO', 'CSV', '/NH'],
+        { timeout: IS_RUNNING_EXEC_TIMEOUT_MS, windowsHide: true }
+      );
+      return processIdsIn(stdout);
+    } catch {
+      return undefined;
     }
   }
 

@@ -9,13 +9,16 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   REMOTE_NEVER_FIELDS,
   REMOTE_VERBS,
   remoteGuardFromEnv,
-  type RemoteGuard,
+  RemoteGuard,
 } from '@editmamei/core/remote-guard.ts';
+import { RemoteDocuments, setRemoteDocuments } from '@editmamei/core/remote-documents.ts';
+import { holdDocument, leftActive } from '@editmamei/core/steady-document.ts';
+import { processIdsIn } from '@editmamei/platform/windows-runner.ts';
 import { EditmameiServer } from '@editmamei/core/server.ts';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
 
@@ -243,4 +246,182 @@ describe('the server under the guard', () => {
     await s.handleToolCall('run_steps', {});
     expect(ran).toEqual(['run_steps']);
   });
+
+  describe('in the person’s own Photoshop', () => {
+    afterEach(() => setRemoteDocuments(undefined));
+    const inPhotoshop = (docs: RemoteDocuments | undefined) => {
+      setRemoteDocuments(docs);
+      for (const [k, v] of Object.entries(env('preview,edit,save'))) vi.stubEnv(k, v);
+      vi.stubEnv('EDITMAMEI_REMOTE_CONTROL', docs ? 'preview,edit,save' : undefined);
+      try {
+        const s = new EditmameiServer() as unknown as Inside;
+        if (docs) docs.photoshop = async () => ({ state: 'running', ids: ['77'] });
+        return s;
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    };
+    const answers = (s: Inside, name: string, handler: () => Promise<ToolResult>) =>
+      s.toolRegistry.register(name, { ...tool(name, []), handler });
+    const told = (document: string, more = {}) => ({
+      content: [],
+      structuredContent: { document, ...more },
+    });
+
+    it('holds each call to its document, and only there', async () => {
+      const held: string[] = [];
+      const call = async (docs: RemoteDocuments | undefined) => {
+        const s = inPhotoshop(docs);
+        answers(s, 'inspect', async () => {
+          held.push(holdDocument());
+          leftActive(7);
+          held.push(holdDocument());
+          return told('ps:7');
+        });
+        await s.handleToolCall('inspect', { document: 'ps:7' });
+      };
+      await call(new RemoteDocuments(true));
+      expect(held[0]).toBe('');
+      expect(held[1]).toContain('=== 7');
+      held.length = 0;
+      await call(undefined);
+      expect(held).toEqual(['', '']);
+    });
+
+    it('takes a photo for its own only when the call opened it', async () => {
+      const docs = new RemoteDocuments(false);
+      const s = inPhotoshop(docs);
+      const file_path = join(photos, 'a.jpg');
+      const opens = async (r: ToolResult) => {
+        answers(s, 'open_photo', async () => r);
+        return s.handleToolCall('open_photo', { file_path });
+      };
+      await opens(told('ps:1', { already_open: true }));
+      await opens({ ...told('ps:2'), isError: true });
+      const r = await opens(told('ps:3'));
+      expect([1, 2, 3].filter((id) => docs.isOurs(id))).toEqual([3]);
+      // Which Photoshop it is open in, for the engine after this one.
+      expect(r.structuredContent).toEqual({ document: 'ps:3', run: '77' });
+      answers(s, 'new_canvas', async () => told('ps:4'));
+      await s.handleToolCall('new_canvas', {});
+      expect(docs.isOurs(4)).toBe(true);
+    });
+
+    it('says no path outside the shared folders, in a failure either', async () => {
+      const s = inPhotoshop(new RemoteDocuments(true));
+      const secret = join(root, 'Private', 'x y.psd');
+      const shared = join(photos, 'a.jpg');
+      const fields = { document: { full_path: secret }, files: [shared, 'C:\\Users\\me\\b.nef'] };
+      answers(s, 'inspect', async () => ({
+        content: [{ type: 'text', text: `Metadata:\n${JSON.stringify(fields, null, 2)}` }],
+        structuredContent: fields,
+      }));
+      const r = await s.handleToolCall('inspect', { document: 'ps:1' });
+      const cut = { document: { full_path: 'x y.psd' }, files: [shared, 'b.nef'] };
+      expect(r.structuredContent).toEqual(cut);
+      const text = (r.content[0] as { text: string }).text;
+      expect(JSON.parse(text.slice(text.indexOf('{')))).toEqual(cut);
+      answers(s, 'inspect', async () => {
+        throw new Error(`Could not open "${secret}" (or ${secret}): 1/2 of http://a.b/c read`);
+      });
+      const failed = await s.handleToolCall('inspect', { document: 'ps:1' });
+      expect((failed.content[0] as { text: string }).text).toContain(
+        'Could not open "x y.psd" (or x y.psd): 1/2 of http://a.b/c read'
+      );
+    });
+
+    it('tells the shared folders from the others, whatever they are called', () => {
+      // Straight to the guard: the list in the environment is parted by a colon on a Mac.
+      const guard = new RemoteGuard(
+        '',
+        ["C:\\Users\\me\\Mom's photos", 'D:\\A (1)+b', '\\\\nas\\Share', 'E:\\'],
+        "C:\\Users\\me\\Mom's out"
+      );
+      const whole = [
+        "C:\\Users\\me\\Mom's photos",
+        "C:\\Users\\me\\Mom's photos\\Bob's day\\a b.jpg",
+        "c:/users/me/mom's photos/a.jpg",
+        "C:\\Users\\me\\Mom's out\\done.jpg",
+        'D:\\A (1)+b\\home\\x.jpg',
+        "D:\\A (1)+b\\James'\\a\\x.jpg",
+        '\\\\nas\\Share\\x.jpg',
+        'E:\\x\\y.jpg',
+      ];
+      const cut = {
+        "D:\\Bob's divorce\\papers.psd": 'papers.psd',
+        "D:\\Users'\\a\\papers.psd": 'papers.psd',
+        "C:\\Users\\me\\Mom's photos 2\\x.jpg": 'x.jpg',
+        "C:\\Users\\me\\Mom's photosé\\x.jpg": 'x.jpg',
+        "C:\\Users\\me\\Mom's": "Mom's",
+        '\\\\nas\\Shared\\x.jpg': 'x.jpg',
+        '\\\\other\\Share\\x.jpg': 'x.jpg',
+        '/Users/me/Desktop/x.jpg': 'x.jpg',
+        '~/Desktop/x.jpg': 'x.jpg',
+        '/c/Users/me/x.jpg': 'x.jpg',
+        'C:\\x.jpg': 'x.jpg',
+      };
+      const said = (v: unknown) => {
+        const text = (t: string) => [{ type: 'text' as const, text: t }];
+        const r = guard.withoutPaths({
+          content: [...text(JSON.stringify(v)), ...text(JSON.stringify(JSON.stringify(v)))],
+          structuredContent: { v },
+        });
+        const [once, twice] = r.content.map((c) => (c as { text: string }).text);
+        return { field: r.structuredContent!.v, once, twice };
+      };
+      for (const p of whole) {
+        const { field, once } = said(p);
+        expect([field, JSON.parse(once)], p).toEqual([p, p]);
+      }
+      for (const [p, name] of Object.entries(cut)) {
+        const { field, once, twice } = said(p);
+        expect([field, JSON.parse(once)], p).toEqual([name, name]);
+        expect(twice, p).not.toMatch(/Users|divorce|Desktop|nas|other/);
+      }
+      // In a sentence, several on a line.
+      const line = (t: string) => said(t).field;
+      expect(line("Read D:\\A (1)+b\\x.jpg and 'D:\\Tax\\y.psd' or (\\\\pc\\z\\w.psd)")).toBe(
+        "Read D:\\A (1)+b\\x.jpg and 'w.psd)"
+      );
+      expect(line('D:\\A (1)+b has 2 photos')).toBe('D:\\A (1)+b has 2 photos');
+      expect(line('See https://a.b/home/x and 1/2, f/2.8, 16:9')).toBe(
+        'See https://a.b/home/x and 1/2, f/2.8, 16:9'
+      );
+    });
+
+    it('leaves a list of a shared folder whole', async () => {
+      const s = inPhotoshop(new RemoteDocuments(true));
+      const r = await s.handleToolCall('list_folder', { path: photos });
+      const text = (r.content[0] as { text: string }).text;
+      expect(r.isError ?? false, text).toBe(false);
+      expect(text).toContain(photos);
+      expect(JSON.stringify(r.structuredContent)).toContain(JSON.stringify(photos).slice(1, -1));
+    });
+
+    it('does not take a computer that says nothing for a closed Photoshop', async () => {
+      const docs = new RemoteDocuments(true);
+      setRemoteDocuments(docs);
+      const s = new EditmameiServer() as unknown as {
+        session: { getConnection(): Record<string, unknown> };
+      };
+      const said: (number[] | undefined)[] = [];
+      s.session.getConnection = () => ({
+        ensureDetected: async () => ({}),
+        processIds: async () => said.shift(),
+      });
+      said.push(undefined, undefined, [5]);
+      expect(await docs.photoshop()).toEqual({ state: 'running', ids: ['5'] });
+      said.push([]);
+      expect(await docs.photoshop()).toEqual({ state: 'closed' });
+      await expect(docs.photoshop()).rejects.toThrow(/did not say/);
+    });
+  });
+});
+
+it('reads the processes of Photoshop from tasklist', () => {
+  const line = (id: number) => `"Photoshop.exe","${id}","Console","1","1,181,188 K"`;
+  expect(processIdsIn(`${line(3868)}\r\n${line(41)}\r\n`)).toEqual([3868, 41]);
+  expect(processIdsIn('INFO: No tasks are running which match the specified criteria.')).toEqual(
+    []
+  );
 });

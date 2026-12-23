@@ -43,6 +43,7 @@ import { normalizeCall } from './check-args.js';
 import { runSteps } from './steps.js';
 import { defaultEditorSetting } from './router.js';
 import { rawDevelopersHere } from './raw-develop.js';
+import { remoteDocuments } from '../core/remote-documents.js';
 import { hasPlaceMarks, resolvePlaces, type Place, type SurfaceText } from './places.js';
 import { DEVELOPER_LABEL, type RawDeveloperId } from '../raw/developers.js';
 import { DEFAULT_SCRIPT_TIMEOUT_MS, TOOL_TIMEOUT_BUDGETS_MS } from '../utils/operation-timeouts.js';
@@ -106,6 +107,8 @@ export interface EditorDetail {
   starting?: boolean;
   /** Whether the editor's session is new (cold), running (warm) or started again (restarted), when its ping says. */
   session_state?: 'cold' | 'warm' | 'restarted';
+  /** Set when the editor was not asked, because asking would start it: not on this computer, or closed. */
+  not_running?: 'absent' | 'closed';
 }
 
 const SESSION_STATES: ReadonlySet<unknown> = new Set(['cold', 'warm', 'restarted']);
@@ -639,7 +642,13 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   }
 
   async function documentsEverywhere(): Promise<ToolResult> {
-    const out: { document: string; editor: EditorId; name: string; active: boolean }[] = [];
+    const out: {
+      document: string;
+      editor: EditorId;
+      name: string;
+      active: boolean;
+      unsaved?: boolean;
+    }[] = [];
     const notes: string[] = [];
     // Every editor at once, each time-boxed: one that is still starting (GIMP's first launch)
     // must not hold up the others' answer.
@@ -666,9 +675,11 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           editor,
           name: d.name,
           active: d.active,
+          ...(d.unsaved === undefined ? {} : { unsaved: d.unsaved }),
         });
       }
     });
+    const run = remoteDocuments()?.run;
     const lines = out.map((d) => `${d.document}  ${d.name}${d.active ? ' (active)' : ''}`);
     return {
       content: [
@@ -679,7 +690,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
             (notes.length ? `\nNot reachable: ${notes.join('; ')}` : ''),
         },
       ],
-      structuredContent: { documents: out, unreachable: notes },
+      structuredContent: { documents: out, unreachable: notes, ...(run ? { run } : {}) },
     };
   }
 
@@ -696,6 +707,27 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     await Promise.all(
       loaded.map(async (editor) => {
         const adapter = engine!.router.adapter(editor)!;
+        const remote = editor === 'photoshop' ? remoteDocuments() : undefined;
+        if (remote) {
+          const there = await remote.photoshop().then(
+            (now) => now.state,
+            () => undefined
+          );
+          if (there !== 'running') {
+            const why =
+              there === 'closed'
+                ? 'It is closed, and starts when a photo is opened.'
+                : there === 'absent'
+                  ? 'It was not found on this computer.'
+                  : 'This computer did not say whether it runs.';
+            out[editor] = {
+              ...editorDetail(editor, undefined),
+              ...(there ? { not_running: there } : {}),
+              notes: [why],
+            };
+            return;
+          }
+        }
         const ping = adapter.ping
           ? await withTimeout(adapter.ping(), LIST_TIMEOUT_MS, 'did not answer in time').catch(
               () => undefined
@@ -752,9 +784,13 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     const label = (e: (typeof editors)[number]) => {
       const state = !e.loaded
         ? 'not connected'
-        : e.starting
-          ? 'starting'
-          : `connected${e.version ? ` (${e.version})` : ''}`;
+        : e.not_running
+          ? e.not_running === 'closed'
+            ? 'closed'
+            : 'not found'
+          : e.starting
+            ? 'starting'
+            : `connected${e.version ? ` (${e.version})` : ''}`;
       return `${editorSet.label(e.editor)} ${state}`;
     };
     const extra = editors.flatMap((e) => [

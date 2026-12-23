@@ -289,6 +289,9 @@ var d=new ActionDescriptor();var r=new ActionReference();r.putClass(c('SnpS'));d
 var r2=new ActionReference();r2.putProperty(c('HstS'),c('CrnH'));d.putReference(c('From'),r2);
 d.putString(c('Nm  '),${JSON.stringify(name)});d.putEnumerated(c('Usng'),c('HstS'),c('FllD'));
 executeAction(c('Mk  '),d,DialogModes.NO);
+var hs=app.activeDocument.historyStates;var there=false;
+for(var i=0;i<hs.length;i++)if(hs[i].snapshot&&String(hs[i].name)===${JSON.stringify(name)})there=true;
+if(!there)throw new Error('Photoshop made no checkpoint.');
 return {checkpoint_id: ${JSON.stringify(name)}};`;
 }
 

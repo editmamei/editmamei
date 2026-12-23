@@ -69,6 +69,12 @@ export interface AppLifecycle {
   isRunning(): Promise<boolean>;
 
   /**
+   * The process ids of every Photoshop that runs, so one that was started again can be told from the one before. Undefined
+   * when it could not be found out, which is not the same as none.
+   */
+  processIds?(): Promise<number[] | undefined>;
+
+  /**
    * Start Photoshop and resolve once it has been given time to come up.
    *
    * This resolves on a timer, not on readiness — there is no cheap signal for

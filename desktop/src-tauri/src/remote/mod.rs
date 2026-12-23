@@ -37,12 +37,13 @@ use crate::error::AppError;
 use crate::files::{check_folder_at, local_path, windows_system_roots};
 use crate::util::now_secs;
 use activity::{Activity, Entry, Outcome};
+use documents::Ours;
 use engine::{Engine, ROOTS_SEPARATOR};
 use jws::{DeviceKey, Grant, Jwk, Used};
 use link::{End, Event};
 use photos::{Me, Origins};
-use policy::{Allow, Shared};
-use session::{Call, ENDING, Editor, Host, KEEPING, Session, stay_awake};
+use policy::{Allow, EditorApp, Shared};
+use session::{Call, ENDING, Editor, Host, KEEPING, Photos, Session, stay_awake};
 
 /// The Connect this build signs in to. Only a build with the feature has one.
 #[cfg(feature = "remote")]
@@ -60,6 +61,8 @@ const STATUS_EVENT: &str = "remote://status";
 /// Calls that may wait while one runs.
 const MAX_WAITING: usize = 5;
 const MAX_FOLDERS: usize = 20;
+/// On a Mac there is no telling yet whether Photoshop was started again, and with that whose the open photos are.
+const HAS_PHOTOSHOP: bool = cfg!(windows);
 /// How long the app may take to close while photos are being kept.
 const EXIT: Duration = Duration::from_secs(20);
 /// How often it tries to turn itself on after Windows started the app, and how long it waits in between: a folder on
@@ -83,6 +86,12 @@ struct Choices {
     output: Option<PathBuf>,
     #[serde(default)]
     allow: Allow,
+    /// What does the edits.
+    #[serde(default)]
+    editor: EditorApp,
+    /// Photoshop: not only the photos that were opened through remote control. What is not here yet counts as yes.
+    #[serde(default)]
+    only_own: bool,
     /// The person has been told that the app goes on with its window closed.
     #[serde(default)]
     told_background: bool,
@@ -224,6 +233,8 @@ pub struct RemoteState {
     used: Mutex<Used>,
     /// Which files here are photos of the account.
     origins: Mutex<Origins>,
+    /// The photos that were open in Photoshop when remote control ended. They still are.
+    left: Mutex<Photos>,
     /// The photo storage as a folder here.
     #[cfg(all(windows, feature = "remote"))]
     folder: folder::State,
@@ -248,6 +259,7 @@ impl Default for RemoteState {
             now: Mutex::default(),
             used: Mutex::default(),
             origins: Mutex::default(),
+            left: Mutex::default(),
             #[cfg(all(windows, feature = "remote"))]
             folder: folder::State::default(),
             turn: tokio::sync::Mutex::new(()),
@@ -305,6 +317,11 @@ pub struct Status {
     /// A chosen folder that is the person's whole home folder, or holds it: far more than photos.
     whole_home: Option<PathBuf>,
     allow: Allow,
+    editor: EditorApp,
+    /// Photoshop: AI apps see and edit the photos that the person has open there too.
+    open_too: bool,
+    /// Whether there is a Photoshop for this kind of computer.
+    has_photoshop: bool,
     /// It turns on when the person signs in to the computer. None where the app cannot do that.
     at_login: Option<bool>,
     current: Option<Current>,
@@ -346,6 +363,9 @@ fn status(app: &AppHandle) -> Status {
         folders: choices.folders,
         output: choices.output,
         allow: choices.allow,
+        editor: choices.editor,
+        open_too: !choices.only_own,
+        has_photoshop: HAS_PHOTOSHOP,
         at_login: state
             .connect
             .as_ref()
@@ -486,6 +506,8 @@ fn shared_now(c: &Choices) -> Result<Shared, String> {
         folders: c.folders.iter().map(same).collect::<Result<_, _>>()?,
         output: same(output)?,
         allow: c.allow,
+        editor: c.editor,
+        open_too: !c.only_own,
     })
 }
 
@@ -594,8 +616,8 @@ impl Host for App {
         )
     }
 
-    async fn start_editor(&self) -> Result<Arc<Engine>, String> {
-        start_engine(&self.app, &self.shared).await
+    async fn start_editor(&self, ours: &Ours) -> Result<Arc<Engine>, String> {
+        start_engine(&self.app, &self.shared, ours).await
     }
 
     fn holds(&self, editor: &Arc<Engine>) {
@@ -766,9 +788,13 @@ fn lost_text(photos: usize) -> String {
     }
 }
 
-async fn start_engine(app: &AppHandle, shared: &Shared) -> Result<Arc<Engine>, String> {
+async fn start_engine(
+    app: &AppHandle,
+    shared: &Shared,
+    ours: &Ours,
+) -> Result<Arc<Engine>, String> {
     let launcher = crate::engine::find_launcher(app)?;
-    Engine::start(&launcher, crate::engine::engine_env_for(app), shared).await
+    Engine::start(&launcher, crate::engine::engine_env_for(app), shared, ours).await
 }
 
 /// How often it has tried, and been refused, since it was last connected.
@@ -858,7 +884,7 @@ async fn hold(
         );
     };
     let name = relay_name(&relay);
-    let hello = json!({ "t": "hello", "app": env!("CARGO_PKG_VERSION"), "engine": engine, "editors": ["photocraft"] });
+    let hello = json!({ "t": "hello", "app": env!("CARGO_PKG_VERSION"), "engine": engine, "editors": [session.host.shared.editor.id()] });
     let (mut tries, mut line) = (Tries::default(), 0u64);
     loop {
         line += 1;
@@ -1032,6 +1058,26 @@ pub async fn remote_set_allow(app: AppHandle, allow: Allow) -> Result<Status, Ap
     .await?
 }
 
+/// What does the edits, and whether AI apps get at the photos that are open in Photoshop already.
+#[tauri::command]
+pub async fn remote_set_editor(
+    app: AppHandle,
+    editor: EditorApp,
+    open_too: bool,
+) -> Result<Status, AppError> {
+    off_thread(move || {
+        if editor == EditorApp::Photoshop && !HAS_PHOTOSHOP {
+            return Err("There is no Photoshop for this computer.".into());
+        }
+        change(&app, |c| {
+            c.editor = editor;
+            c.only_own = !open_too;
+            Ok(())
+        })
+    })
+    .await?
+}
+
 /// The name of the entry in Windows' list of programs to start.
 fn login_name(app: &AppHandle) -> String {
     let c = app.config();
@@ -1097,7 +1143,12 @@ async fn turn_on(app: &AppHandle, there: bool) -> Result<(), AppError> {
             }
         };
         let key = DeviceKey::from_text(&id.key)?;
-        let engine = start_engine(&app, &shared).await?;
+        let ours = {
+            let mut left = state.left.lock().unwrap();
+            *left = std::mem::take(&mut *left).go_on(&shared);
+            left.ours()
+        };
+        let engine = start_engine(&app, &shared, &ours).await?;
         Ok::<_, String>((id, key, engine))
     };
     let mut stopped = quit.clone();
@@ -1125,7 +1176,15 @@ async fn turn_on(app: &AppHandle, there: bool) -> Result<(), AppError> {
         id,
         shared: shared.clone(),
     };
-    let session = Arc::new(Session::new(host, shared, engine, out_tx, quit.clone()));
+    let left = std::mem::take(&mut *state.left.lock().unwrap());
+    let session = Arc::new(Session::new(
+        host,
+        shared,
+        engine,
+        out_tx,
+        quit.clone(),
+        left,
+    ));
     update(&app, |n| n.session = Some(session.clone()));
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -1133,6 +1192,7 @@ async fn turn_on(app: &AppHandle, there: bool) -> Result<(), AppError> {
         let message = hold(session.clone(), key, version, out_rx, queue_tx, quit).await;
         show(&a, Phase::Stopping, None);
         let kept = session.finish(worker).await;
+        *a.state::<RemoteState>().left.lock().unwrap() = session.leaves();
         update(&a, |n| {
             if let Some(e) = n.engine.take() {
                 e.stop();
@@ -1382,6 +1442,7 @@ pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
     }
     // Which photos of that account the files here were made from.
     *state.origins.lock().unwrap() = Origins::default();
+    *state.left.lock().unwrap() = Photos::default();
     if let Some(file) = own_file(&app, ORIGINS_FILE) {
         let _ = std::fs::remove_file(file);
     }
@@ -1692,6 +1753,26 @@ mod tests {
             ..Choices::default()
         };
         assert!(shared_now(&c).is_err());
+    }
+
+    #[test]
+    fn a_computer_that_was_set_up_before_keeps_photocraft_until_the_person_changes_it() {
+        let old: Choices = serde_json::from_value(json!({ "folders": [] })).unwrap();
+        let photos = sharable(&std::env::temp_dir()).unwrap();
+        let shared = |c: Choices| {
+            shared_now(&Choices {
+                folders: vec![photos.clone()],
+                output: Some(photos.clone()),
+                ..c
+            })
+            .unwrap()
+        };
+        assert_eq!(shared(old).editor, EditorApp::Photocraft);
+        // Chosen now, Photoshop comes with what is open there, unless the person says no.
+        let new = |v: Value| shared(serde_json::from_value(v).unwrap());
+        let all = new(json!({ "editor": "photoshop" }));
+        assert!(all.editor == EditorApp::Photoshop && all.open_too);
+        assert!(!new(json!({ "editor": "photoshop", "only_own": true })).open_too);
     }
 
     #[test]

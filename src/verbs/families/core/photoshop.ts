@@ -4,6 +4,8 @@
  * Selection by box and explicit masks run small Action Manager scripts, because no ps_* tool
  * covers them.
  */
+import { copyFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
 import {
@@ -67,6 +69,11 @@ import { selectNamedObject } from './named-object.js';
 import { SIDECAR_DEVELOPABLE_EXTENSIONS } from '../../../utils/xmp-crs.js';
 import { requireLocalPath } from '../../../utils/local-path.js';
 import { readRawIso } from '../../../utils/exif-reader.js';
+import { TempDir } from '../../../utils/temp.js';
+import { isScriptTimeoutMessage } from '../../../utils/operation-timeouts.js';
+import { isRemote } from '../../../core/remote-guard.js';
+import { remoteDocuments } from '../../../core/remote-documents.js';
+import { resolveSidecarPath } from '../../../raw/sidecar-path.js';
 import { js } from '../text/photoshop.js';
 import { withCameraRawReport } from '../../raw-develop.js';
 import { describePsLayer, readLayerScript, type PsLayerRead } from './ps-layer.js';
@@ -1273,6 +1280,8 @@ const exportPhoto = bind(
       return ctx.invoke('ps_save_psd', {
         output_path: path,
         ...pick(a, 'overwrite', 'maximize_compatibility', 'keep_scene_channels'),
+        // The open photo may be the person's own, and a copy of it is no reason to change it.
+        ...(remoteDocuments() ? { keep_scene_channels: true } : {}),
       });
     }
     const format = ext === 'jpg' || ext === 'jpeg' ? 'jpeg' : ext;
@@ -1408,6 +1417,18 @@ export function rememberedRaw(path: string): boolean {
   return [...RAW_DOCS.keys()].some((file) => samePath(file, path));
 }
 
+/** Opening a file that is open already gives that document: refused when it is one that is left out of Remote control. */
+function refuseLeftOut(id: number): void {
+  const remote = remoteDocuments();
+  if (remote && !remote.all && !remote.isOurs(id)) {
+    throw new VerbError(
+      'That photo is already open in Photoshop on this computer, and photos that were open before are left out of Remote control.',
+      'edit_failed',
+      { editor: E }
+    );
+  }
+}
+
 /** Forget every raw document (tests). */
 export function forgetRawDocuments(): void {
   RAW_DOCS.clear();
@@ -1504,12 +1525,43 @@ export async function openRaw(
   const already =
     docs.find((d) => d.path && samePath(d.path, path)) ?? docs.find((d) => d.id === known);
   if (already) {
+    refuseLeftOut(already.id);
     return ok(`${already.name} is already open.`, {
       document: `ps:${already.id}`,
       document_name: already.name,
       already_open: true,
     });
   }
+  if (!isRemote()) return developRaw(a, ctx, path, path, settings);
+  // Nothing is written beside a photo from another device: the settings go beside a copy. The smart object holds the raw
+  // itself, so the copy is not needed once it is open.
+  const dir = await TempDir.create('editmamei-raw-');
+  let reading = false;
+  try {
+    const copy = dir.path(basename(path));
+    await copyFile(path, copy);
+    const settingsFile = await resolveSidecarPath(path);
+    await copyFile(settingsFile, dir.path(basename(settingsFile))).catch((e: unknown) => {
+      if ((e as { code?: string }).code !== 'ENOENT') throw e;
+    });
+    return await developRaw(a, ctx, path, rawFilePath(copy), settings);
+  } catch (e) {
+    // Photoshop goes on opening it after the time for the call is up.
+    reading = e instanceof Error && isScriptTimeoutMessage(e.message);
+    throw e;
+  } finally {
+    if (!reading) await dir.cleanup();
+  }
+}
+
+/** `source`: the raw as the person knows it. `path`: the file that is developed and opened, the same one or a copy. */
+async function developRaw(
+  a: Record<string, unknown>,
+  ctx: BindContext,
+  source: string,
+  path: string,
+  settings?: Record<string, unknown>
+): Promise<ToolResult> {
   const read = await ctx.invoke('ps_develop_raw', { mode: 'read', file_path: path });
   if (read.isError) return read;
   // ps_develop_raw read warns when no sidecar exists. One that exists is someone's work: kept.
@@ -1532,7 +1584,7 @@ export async function openRaw(
       note = 'A sidecar could not be written beside it, so the starting pass was not applied.';
     } else {
       used =
-        'a starting pass saved in a new sidecar: Camera Raw Auto, the lens profile, capture sharpening' +
+        `a starting pass${source === path ? ' saved in a new sidecar' : ''}: Camera Raw Auto, the lens profile, capture sharpening` +
         (typeof start.summary.iso === 'number'
           ? ` and noise reduction for ISO ${start.summary.iso}`
           : ' and color noise reduction (the ISO could not be read)');
@@ -1557,7 +1609,7 @@ export async function openRaw(
       'edit_failed'
     );
   }
-  if (got.smart) RAW_DOCS.set(path, { id: got.id, name: got.name });
+  if (got.smart) RAW_DOCS.set(source, { id: got.id, name: got.name });
   return ok(
     `Opened ${got.name} as a ${bits}-bit ${got.smart ? 'raw smart object' : 'layer'}, developed with ${used}.` +
       (note ? ` ${note}` : ''),
@@ -1596,6 +1648,11 @@ export const photoshopCore: AdapterBindings = {
         ) {
           return withCameraRawReport(await openRaw(a, ctx));
         }
+        const before = remoteDocuments()
+          ? ((sc(await must(ctx, 'ps_document', { op: 'list' })).documents as ListedDoc[]) ?? [])
+          : undefined;
+        const same = before?.find((d) => d.path && samePath(d.path, String(a.file_path)));
+        if (same) refuseLeftOut(same.id);
         const r = await ctx.invoke(
           'ps_open_document',
           pick(a, 'file_path', 'bit_depth', 'suppress_dialogs')
@@ -1605,27 +1662,40 @@ export const photoshopCore: AdapterBindings = {
         const list = sc(await must(ctx, 'ps_document', { op: 'list' }));
         const docs =
           (list.documents as { id: number; name: string; path?: string; active: boolean }[]) ?? [];
+        const added = before ? docs.filter((d) => !before.some((b) => b.id === d.id)) : [];
         const opened =
           docs.find((d) => d.path && samePath(d.path, String(a.file_path))) ??
-          docs.find((d) => d.active && d.name === sc(r).document_name);
+          docs.find((d) => d.active && d.name === sc(r).document_name) ??
+          (added.length === 1 ? added[0] : undefined);
         if (!opened) {
           return withFields(r, {
             document_note:
               'Opened, but its document id is unclear. inspect what=documents lists them.',
           });
         }
-        return withFields(r, { document: `ps:${opened.id}` });
+        // Not every way of opening says that the file was open already.
+        const known =
+          before && (sc(r).already_open === true || before.some((b) => b.id === opened.id));
+        if (known) refuseLeftOut(opened.id);
+        return withFields(r, {
+          document: `ps:${opened.id}`,
+          ...(known ? { already_open: true } : {}),
+        });
       },
       { needs: ['ps_document'] }
     ),
   },
   close_photo: {
-    default: bind('ps_close_document', (a, ctx) =>
-      ctx.invoke('ps_close_document', {
+    default: bind('ps_close_document', async (a, ctx) => {
+      const r = await ctx.invoke('ps_close_document', {
         ...(ctx.doc ? { id: Number(ctx.doc.id) } : {}),
         ...pick(a, 'save', 'overwrite'),
-      })
-    ),
+      });
+      if (!remoteDocuments() || !r.structuredContent) return r;
+      // Read after the close, so it is about whichever document is active now.
+      const { context: _, ...rest } = r.structuredContent as Record<string, unknown>;
+      return { ...r, structuredContent: rest };
+    }),
   },
   inspect: {
     document: bind('ps_inspect', (_a, ctx) =>

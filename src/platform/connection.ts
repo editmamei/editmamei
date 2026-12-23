@@ -318,4 +318,11 @@ export class PhotoshopConnection {
       return false;
     }
   }
+
+  /** The ids of every Photoshop process, or undefined when that could not be found out. It starts nothing. */
+  async processIds(): Promise<number[] | undefined> {
+    const { adapter } = this.host;
+    if (adapter.processIds) return adapter.processIds();
+    return (await this.isCurrentlyRunning()) ? [0] : [];
+  }
 }
