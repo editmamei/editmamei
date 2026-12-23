@@ -12,10 +12,6 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Added
 
-- **A mask image as a selection in PhotoCraft.** A grayscale PNG, such as one made in another program, becomes a saved
-  selection: white is selected, black is not, and gray is partly selected.
-  - `saved_selection` takes `op=import` with `file_path` and `name`, and `layer` to fit the mask to one layer instead
-    of the whole photo. The PNG has 8 or 16 bits per channel, and is in a folder PhotoCraft may read.
 - **Editmamei AI in the Desktop chat, with your Editmamei account.** Sign in and the chat is ready: Inkling and Claude
   Haiku, with no key to paste. Your own API key and Ollama work as before, and a model you already chose stays chosen.
   - A new Account page shows the credits left, what used them, and your next free ones.
@@ -25,8 +21,31 @@ earlier versions are preserved in the archived wiki repository's
 
 - **Cloud photos in Editmamei Desktop.** The Editmamei Connect screen has a new name, and works as before.
 
+## [2.1.3] — 2026-12-23
+
+### Added
+
+- **A mask image as a selection in PhotoCraft.** A grayscale PNG, such as one made in another program, becomes a saved
+  selection: white is selected, black is not, and gray is partly selected.
+  - `saved_selection` takes `op=import` with `file_path` and `name`, and `layer` to fit the mask to one layer instead
+    of the whole photo. The PNG has 8 or 16 bits per channel, and is in a folder PhotoCraft may read.
+
+### Changed
+
+- **An offer to save when an edit is done.** Your AI app is now told to offer a save at the end, and never to save
+  unasked.
+
 ### Fixed
 
+- **Groups go inside groups in Photoshop.** Grouping a group left an empty group behind and reported success, and
+  moving a group into another one failed.
+  - Applies to `layer` with `op=group`, and with `op=reorder` and `position: inside`. A name that doesn't exist, or a
+    group moved into itself, is refused before anything changes.
+- **Joined emoji and Persian text stay whole in Photoshop on Windows.** A family emoji came out as separate people, and
+  Persian words lost the character that joins their parts.
+- **Accented names are found however they were typed.** An accent can be stored as part of the letter or as a separate
+  mark. The two look the same, but a name stored one way could not be found by the other.
+  - Applies to layers, groups, saved selections and paths, in Photoshop, GIMP and PhotoCraft.
 - **Bold, light and italic text in variable fonts in PhotoCraft.** PhotoCraft lists a variable font as one style for
   each slant, so a name like "Montserrat Bold" was refused.
   - `text` takes every named weight such a font reaches, Thin to Black, and `inspect what=fonts` lists them. Where
