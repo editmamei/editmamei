@@ -104,7 +104,7 @@ export interface PhotoCraftConfig {
    * PhotoCraft must also be allowed to READ it (one of its read roots).
    */
   writeRoot: string;
-  /** Headless: the read roots granted to the engine session. */
+  /** The folders PhotoCraft may read. Bridge: as the person set them in the window. */
   readRoots: string[];
 }
 
@@ -341,6 +341,8 @@ export class PhotoCraftBackend {
   private connecting: Promise<PhotoCraftLink> | null = null;
   /** The write folder PhotoCraft reported at connect time; undefined until then or when unknown. */
   private grantedWriteRoot: string | undefined;
+  /** The read folders PhotoCraft reported at connect time; undefined until then or when unknown. */
+  private grantedReadRoots: string[] | undefined;
   /** Every command id PhotoCraft listed at connect time. */
   private known = new Set<string>();
   /** Pinned ids PhotoCraft did not list (a version drift). */
@@ -415,15 +417,16 @@ export class PhotoCraftBackend {
   }
 
   /**
-   * The folder PhotoCraft actually lets this session write, as its `agent_folders` reports it. In
-   * the PhotoCraft window the app's own folder settings apply, not the ones the engine passed, so
-   * the engine writes where PhotoCraft allows. Read in auto mode only: headless gets the
-   * engine's folders, and bridge users name the window's folders in the settings. A PhotoCraft
-   * without the tool keeps the configured folder; a report with no write folder means none
-   * (writes are then refused with a reason).
+   * The folders PhotoCraft actually lets this session read and write, as its `agent_folders`
+   * reports them. In the PhotoCraft window the app's own folder settings apply, not the ones the
+   * engine passed, so the engine keeps to what PhotoCraft allows. Read in auto mode only: headless
+   * gets the engine's folders, and bridge users name the window's folders in the settings. A
+   * PhotoCraft without the tool keeps the configured folders; a report with no write folder means
+   * none (writes are then refused with a reason).
    */
   private async readGrantedFolders(link: PhotoCraftLink): Promise<void> {
     this.grantedWriteRoot = undefined;
+    this.grantedReadRoots = undefined;
     if (this.config.mode !== 'auto') return;
     let data: unknown;
     try {
@@ -431,7 +434,13 @@ export class PhotoCraftBackend {
     } catch {
       return;
     }
-    if (typeof data !== 'object' || data === null || !('write_folder' in data)) return;
+    if (typeof data !== 'object' || data === null) return;
+    if ('read_folders' in data && Array.isArray(data.read_folders)) {
+      this.grantedReadRoots = data.read_folders.filter(
+        (f): f is string => typeof f === 'string' && !localPathProblem(f)
+      );
+    }
+    if (!('write_folder' in data)) return;
     const named = typeof data.write_folder === 'string' ? data.write_folder.trim() : '';
     // Only an absolute local folder: anything else can't bound a write, so it counts as none.
     const granted = named && !localPathProblem(named) ? named : '';
@@ -448,6 +457,16 @@ export class PhotoCraftBackend {
   /** Where this session's files go: the folder PhotoCraft granted, else the configured one. */
   get writeRoot(): string {
     return this.grantedWriteRoot ?? this.config.writeRoot;
+  }
+
+  /**
+   * The folders this session may read from: those PhotoCraft granted, else the configured ones. The
+   * write folder is always one of them, as it is for PhotoCraft (see photoCraftCliArgs).
+   */
+  get readRoots(): string[] {
+    const roots = this.grantedReadRoots ?? this.config.readRoots;
+    const own = this.writeRoot;
+    return own && !roots.some((r) => sameFolder(r, own)) ? [...roots, own] : [...roots];
   }
 
   async close(): Promise<void> {
@@ -847,6 +866,16 @@ export class PhotoCraftBackend {
     if (!this.writeRoot) return false;
     const full = resolve(isAbsolute(p) ? p : join(this.writeRoot, p));
     return namedInside(this.writeRoot, full) && reallyInside(this.writeRoot, full);
+  }
+
+  /**
+   * True when the absolute path `p` is inside a folder this session may read, by name and with its
+   * links followed. For a file the engine reads itself: PhotoCraft holds this line only for the
+   * files it opens. Connect first: PhotoCraft's own folders are known only then.
+   */
+  insideReadRoots(p: string): boolean {
+    const full = resolve(p);
+    return this.readRoots.some((root) => namedInside(root, full) && reallyInside(root, full));
   }
 }
 
