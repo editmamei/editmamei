@@ -285,6 +285,8 @@ pub struct Status {
     linked: bool,
     folders: Vec<PathBuf>,
     output: Option<PathBuf>,
+    /// A chosen folder that is the person's whole home folder, or holds it: far more than photos.
+    whole_home: Option<PathBuf>,
     allow: Allow,
     /// It turns on when the person signs in to the computer. None where the app cannot do that.
     at_login: Option<bool>,
@@ -316,6 +318,11 @@ fn status(app: &AppHandle) -> Status {
         kept: now.kept.clone(),
         computer: computer_name(),
         linked,
+        whole_home: app
+            .path()
+            .home_dir()
+            .ok()
+            .and_then(|h| holds_home(&choices, &h)),
         folders: choices.folders,
         output: choices.output,
         allow: choices.allow,
@@ -407,7 +414,33 @@ fn sharable(raw: &Path) -> Result<PathBuf, String> {
         ));
     }
     check_folder_at(&raw, &windows_system_roots())?;
-    local_path(&raw)
+    let real = local_path(&raw)?;
+    if at_login::startup_folders().iter().any(|s| is_in(&real, s)) {
+        return Err(
+            "Windows opens everything in that folder when you sign in. Pick another folder.".into(),
+        );
+    }
+    Ok(real)
+}
+
+/// Whether `p` is `folder` or inside it. Both are real paths; Windows does not tell capitals apart.
+fn is_in(p: &Path, folder: &Path) -> bool {
+    if cfg!(windows) {
+        let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        low(p).starts_with(low(folder))
+    } else {
+        p.starts_with(folder)
+    }
+}
+
+/// The first chosen folder that takes in all of the person's home folder. AI apps read from the output folder too.
+fn holds_home(c: &Choices, home: &Path) -> Option<PathBuf> {
+    let home = local_path(&home.to_string_lossy()).ok()?;
+    c.folders
+        .iter()
+        .chain(&c.output)
+        .find(|f| is_in(&home, f))
+        .cloned()
 }
 
 /// The shared folders as they are now: a folder that has since become a link to elsewhere is caught here.
@@ -1280,6 +1313,57 @@ mod tests {
         );
         c.folders.push(root.join("Gone"));
         assert!(shared_now(&c).unwrap_err().contains("Gone"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(all(windows, feature = "remote"))]
+    fn a_folder_windows_runs_at_sign_in_is_never_shared() {
+        // The real one, only looked at.
+        let all = at_login::startup_folders();
+        let startup = all.first().expect("this account has a Startup folder");
+        for raw in [
+            startup.clone(),
+            PathBuf::from(startup.to_string_lossy().to_uppercase()),
+        ] {
+            assert!(sharable(&raw).unwrap_err().contains("when you sign in"));
+        }
+        // A computer where it was chosen before does not turn on with it.
+        let photos = std::env::temp_dir();
+        let c = Choices {
+            folders: vec![sharable(&photos).unwrap()],
+            output: Some(startup.clone()),
+            ..Choices::default()
+        };
+        assert!(shared_now(&c).is_err());
+    }
+
+    #[test]
+    fn sharing_the_whole_home_folder_is_told_apart_from_a_folder_in_it() {
+        let root =
+            std::env::temp_dir().join(format!("editmamei-remote-home-{}", std::process::id()));
+        let home = root.join("Users").join("sample");
+        std::fs::create_dir_all(home.join("Pictures")).unwrap();
+        let real = |p: &Path| local_path(&p.to_string_lossy()).unwrap();
+        let held = |folders: &[&Path], output: Option<&Path>| {
+            let c = Choices {
+                folders: folders.iter().map(|p| real(p)).collect(),
+                output: output.map(real),
+                ..Choices::default()
+            };
+            holds_home(&c, &home)
+        };
+        let pictures = home.join("Pictures");
+        assert_eq!(held(&[&pictures], Some(&pictures)), None);
+        assert_eq!(held(&[&pictures, &home], None), Some(real(&home)));
+        let above = root.join("Users");
+        assert_eq!(held(&[&above], None), Some(real(&above)));
+        // Finished photos are read back from there, so it counts as well.
+        assert_eq!(held(&[&pictures], Some(&home)), Some(real(&home)));
+        // A name that only begins the same.
+        let other = root.join("Users").join("sam");
+        std::fs::create_dir_all(&other).unwrap();
+        assert_eq!(held(&[&other], None), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 

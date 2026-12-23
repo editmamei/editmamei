@@ -32,6 +32,8 @@ export interface RemoteStatus {
   linked: boolean;
   folders: string[];
   output: string | null;
+  /** A chosen folder that is the person's whole home folder, or holds it. */
+  whole_home: string | null;
   allow: RemoteAllow;
   /** It turns on when the person signs in to the computer. Null where the app cannot do that. */
   at_login: boolean | null;
@@ -105,6 +107,10 @@ export function staysText(atLogin: boolean | null): string {
   const next = atLogin ? 'it turns on again when you sign in to Windows.' : 'it is off when the app opens again.';
   return `It stays on with this window closed, until you turn it off or quit the app from its icon by the clock. After that, ${next}`;
 }
+
+/** For someone who shares far more than photos. */
+export const homeText = (folder: string): string =>
+  `${folder} holds your whole home folder. AI apps can see the names of all the files in it, and open any photo there. It is safer to choose only the folders your photos are in.`;
 
 /** What is still to choose before it can be turned on; empty when nothing is. */
 export function missing(s: Pick<RemoteStatus, 'folders' | 'output'>): string {

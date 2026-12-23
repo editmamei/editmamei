@@ -6,6 +6,7 @@ pub const FLAG: &str = "--background";
 
 #[cfg(all(windows, feature = "remote"))]
 mod imp {
+    use std::path::PathBuf;
     use windows_registry::{CURRENT_USER, Key};
 
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -45,6 +46,23 @@ mod imp {
             run.get_type(name).is_err()
         };
         ok.then_some(()).ok_or_else(|| NO.into())
+    }
+
+    /// The person's Startup folder, as its real path: where Windows says it is, and where it is when nobody moved it.
+    pub fn startup_folders() -> Vec<PathBuf> {
+        const FOLDERS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders";
+        let said = CURRENT_USER
+            .open(FOLDERS)
+            .and_then(|k| k.get_string("Startup"))
+            .ok();
+        let usual = std::env::var("APPDATA")
+            .ok()
+            .map(|d| format!(r"{d}\Microsoft\Windows\Start Menu\Programs\Startup"));
+        [said, usual]
+            .into_iter()
+            .flatten()
+            .filter_map(|p| crate::files::local_path(&p).ok())
+            .collect()
     }
 
     /// None where the app cannot do it.
@@ -100,6 +118,11 @@ mod imp {
 
 #[cfg(not(all(windows, feature = "remote")))]
 mod imp {
+    /// Only Windows opens whatever lies in a folder.
+    pub fn startup_folders() -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
     pub fn is_on(_: &str) -> Option<bool> {
         None
     }
@@ -109,4 +132,4 @@ mod imp {
     }
 }
 
-pub use imp::{is_on, set};
+pub use imp::{is_on, set, startup_folders};

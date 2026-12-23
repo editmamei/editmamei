@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { remote } from '../lib/remote-state.svelte';
-  import { entryText, missing, OUTCOMES, phaseText, sleepText, staysText, SWITCHES, when } from '../lib/remote';
+  import { entryText, homeText, missing, OUTCOMES, phaseText, sleepText, staysText, SWITCHES, when } from '../lib/remote';
 
   const s = $derived(remote.status);
   const off = $derived(s?.phase === 'off');
@@ -145,6 +145,7 @@
     <button type="button" data-testid="remote-choose" disabled={!off || !!remote.busy} onclick={() => void remote.call('remote_choose_output')} class="{quiet} mt-3">
       {s.output ? 'Change' : 'Choose a folder'}
     </button>
+    {#if s.whole_home}<p class="mt-3 text-sm text-terracotta-ink" role="status" data-testid="remote-whole-home">{homeText(s.whole_home)}</p>{/if}
     {#if !off}<p class="mt-3 text-xs text-brand-light">Turn off Remote control to change these.</p>{/if}
   </section>
 

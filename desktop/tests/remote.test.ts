@@ -4,6 +4,7 @@ import { render } from 'svelte/server';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
 
 import Sidebar from '../src/lib/Sidebar.svelte';
+import Remote from '../src/screens/Remote.svelte';
 import { remote } from '../src/lib/remote-state.svelte';
 import { entryText, missing, phaseText, sleepText, staysText, SWITCHES, when, type RemoteStatus } from '../src/lib/remote';
 
@@ -53,6 +54,33 @@ describe('the Remote control page', () => {
     remote.status = { available: true, phase: 'off' } as RemoteStatus;
     expect(sidebar()).toContain('nav-remote');
     remote.status = null;
+  });
+
+  it('warns about a shared home folder, and only then', () => {
+    const page = (whole_home: string | null) => {
+      remote.status = {
+        available: true,
+        phase: 'off',
+        message: null,
+        kept: null,
+        computer: 'STUDIO-PC',
+        linked: false,
+        folders: ['C:\\Users\\sample'],
+        output: null,
+        whole_home,
+        allow: { preview: true, edit: true, save: true },
+        at_login: null,
+        current: null,
+        activity: []
+      };
+      const { body } = render(Remote);
+      remote.status = null;
+      return body;
+    };
+    expect(page(null)).not.toContain('remote-whole-home');
+    const warned = page('C:\\Users\\sample');
+    expect(warned).toContain('remote-whole-home');
+    expect(warned).toContain('C:\\Users\\sample holds your whole home folder');
   });
 
   it('never calls a lost connection "On"', () => {
