@@ -31,12 +31,13 @@
  *    in `mergeCrsIntoSidecar`, not here.
  */
 import { readFile, writeFile, copyFile, access, readdir, stat } from 'node:fs/promises';
-import { basename, dirname, extname, isAbsolute, join } from 'node:path';
+import { basename, extname, isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
 import { ToolDefinition, ToolResult } from '../core/tool-registry.js';
 import { validateArgs, type JsonSchemaObject, type JsonSchemaProperty } from '../utils/validate.js';
 import { toolErrorResult } from '../utils/tool-helpers.js';
 import { requireLocalPath } from '../utils/local-path.js';
+import { resolveSidecarPath } from '../raw/sidecar-path.js';
 import {
   CRS_FIELDS,
   SIDECAR_DEVELOPABLE_EXTENSIONS,
@@ -397,30 +398,6 @@ export function collectChanges(args: Record<string, unknown>): CrsChanges {
     }
   }
   return { fields, curves };
-}
-
-/**
- * Where Camera Raw looks for the sidecar: the basename with its extension
- * replaced by `.xmp` (NOT the full filename plus `.xmp`).
- *
- * An existing sidecar's case is matched exactly rather than assumed. On a
- * case-sensitive volume, writing `26.xmp` next to an existing `26.XMP` would
- * leave the old one authoritative and the new one ignored — the edit would
- * appear to do nothing.
- */
-export async function resolveSidecarPath(rawPath: string): Promise<string> {
-  const dir = dirname(rawPath);
-  const stem = basename(rawPath, extname(rawPath));
-  const preferred = join(dir, `${stem}.xmp`);
-  try {
-    const entries = await readdir(dir);
-    const match = entries.find((e) => e.toLowerCase() === `${stem}.xmp`.toLowerCase());
-    if (match) return join(dir, match);
-  } catch {
-    // Unreadable directory: fall through to the conventional name and let the
-    // write itself produce the real error.
-  }
-  return preferred;
 }
 
 async function exists(p: string): Promise<boolean> {

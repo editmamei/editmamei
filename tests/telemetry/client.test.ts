@@ -1170,6 +1170,61 @@ describe('flushOutboxOnStartup', () => {
     expect(readOutbox({ dir })).toHaveLength(0); // not kept for a later send either
   });
 
+  it('sends only the stored diagnostics when usage is now off and diagnostics are on', async () => {
+    const dir = freshOutboxDir();
+    const failRec = recorder({ fail: true });
+    const c1 = makeClient(makeSettings({ diagnostics: true }), failRec, { outboxDir: dir });
+    c1.recordCall({ tool: 'photoshop_a', success: false, duration_ms: 1, error_class: 'other' });
+    c1.recordDiagnostic({ tool: 'photoshop_a', error_class: 'other', error_message: 'boom' });
+    await c1.flush(); // fails → both events land in the outbox
+    await c1.shutdown(); // summary → outbox
+    const stored = readOutbox({ dir }).map((e) => e.type);
+    expect(stored).toEqual(expect.arrayContaining(['usage', 'diagnostic', 'session_summary']));
+
+    const okRec = recorder();
+    const c2 = makeClient(makeSettings({ usage: false, diagnostics: true }), okRec, {
+      outboxDir: dir,
+    });
+    await c2.flushOutboxOnStartup();
+    expect(okRec.batches.flat().map((e) => e.type)).toEqual(['diagnostic']);
+    expect(readOutbox({ dir })).toHaveLength(0); // the usage events are gone, not kept
+    expect(readdirSync(dir).filter((n) => n.includes('draining'))).toEqual([]);
+  });
+
+  it('keeps only the diagnostics for later when that send fails', async () => {
+    const dir = freshOutboxDir();
+    const failRec = recorder({ fail: true });
+    const c1 = makeClient(makeSettings({ diagnostics: true }), failRec, { outboxDir: dir });
+    c1.recordCall({ tool: 'photoshop_a', success: false, duration_ms: 1, error_class: 'other' });
+    c1.recordDiagnostic({ tool: 'photoshop_a', error_class: 'other', error_message: 'boom' });
+    await c1.flush(); // fails → both events land in the outbox
+
+    const stillFailing = recorder({ fail: true });
+    const c2 = makeClient(makeSettings({ usage: false, diagnostics: true }), stillFailing, {
+      outboxDir: dir,
+    });
+    await c2.flushOutboxOnStartup();
+    expect(readOutbox({ dir }).map((e) => e.type)).toEqual(['diagnostic']);
+  });
+
+  it('sends nothing stored when usage and diagnostics are both off', async () => {
+    const dir = freshOutboxDir();
+    const failRec = recorder({ fail: true });
+    const c1 = makeClient(makeSettings({ diagnostics: true }), failRec, { outboxDir: dir });
+    c1.recordCall({ tool: 'photoshop_a', success: false, duration_ms: 1, error_class: 'other' });
+    c1.recordDiagnostic({ tool: 'photoshop_a', error_class: 'other', error_message: 'boom' });
+    await c1.flush(); // fails → both events land in the outbox
+
+    const okRec = recorder();
+    const c2 = makeClient(makeSettings({ usage: false, diagnostics: false }), okRec, {
+      outboxDir: dir,
+    });
+    await c2.flushOutboxOnStartup();
+    expect(okRec.batches).toHaveLength(0);
+    expect(readOutbox({ dir })).toHaveLength(0);
+    expect(readdirSync(dir).filter((n) => n.includes('draining'))).toEqual([]);
+  });
+
   it('sends stored diagnostics while diagnostics consent stands', async () => {
     const dir = freshOutboxDir();
     const failRec = recorder({ fail: true });

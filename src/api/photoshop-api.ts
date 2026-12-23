@@ -1,4 +1,5 @@
 import { Logger } from '../utils/logger.js';
+import { holdDocument } from '../core/steady-document.js';
 import { PhotoshopConnection } from '../platform/connection.js';
 
 export interface PhotoshopAPI {
@@ -82,6 +83,16 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
       // which per-tool guards never did. Deliberately generic: this layer does
       // not know which tool called it.
       const msg = err instanceof Error ? err.message : String(err);
+      // RPC_E_SERVERCALL_RETRYLATER: Photoshop turned this script away before it ran. The ones before it may have run:
+      // an edit is often several.
+      if (/0x8001010A/i.test(msg)) {
+        throw new Error(
+          'Photoshop is busy: a dialog is open in it and waits for an answer, or it is still working on something. ' +
+            'It took nothing more, and an edit that was under way may be done in part: look at the photo before you do it again. ' +
+            'If it stays busy, someone has to answer the dialog on the computer.',
+          { cause: err }
+        );
+      }
       if (msg.trim().length === 0) {
         throw new Error(
           'Photoshop returned an empty error — the script failed with no message. ' +
@@ -162,6 +173,10 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
     return 'LayerKind.UNKNOWN';
   }
 
+  function __activeId() {
+    try { return app.documents.length ? app.activeDocument.id : null; } catch (e) { return null; }
+  }
+
   // In-script JSON encoder. ExtendScript Photoshop has no JSON object, so
   // we walk the result tree ourselves. Handles strings (with escape),
   // numbers, booleans, null/undefined, arrays, and plain objects. Cycles
@@ -233,6 +248,7 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
     try { app.preferences.typeUnits = TypeUnits.POINTS; } catch (e) {}
     try { app.displayDialogs = DialogModes.NO; } catch (e) {}
 
+    ${holdDocument()}
     var result = (function() {
       ${script}
     })();
@@ -250,7 +266,7 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
     // is never confused with how it ended. A script that legitimately returns
     // a string beginning with the failure marker used to come back as a thrown
     // error; inside an envelope it round-trips untouched.
-    return __mcpJsonEncode({ __em: 1, ok: true, value: result });
+    return __mcpJsonEncode({ __em: 1, ok: true, value: result, active: __activeId() });
   } catch (error) {
     // Photoshop's error carries more than a message. Passing the number and
     // line through means a failure can be identified rather than string-matched
@@ -264,7 +280,8 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
     return __mcpJsonEncode({
       __em: 1,
       ok: false,
-      error: { message: __message, number: __number, line: __line }
+      error: { message: __message, number: __number, line: __line },
+      active: __activeId()
     });
   } finally {
     try { if (__originalRulerUnits !== null) app.preferences.rulerUnits = __originalRulerUnits; } catch (e) {}

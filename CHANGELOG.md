@@ -44,6 +44,12 @@ earlier versions are preserved in the archived wiki repository's
   is no longer offered Photoshop's `png_compression`.
 - **Cloud photos in Editmamei Desktop.** The Editmamei Connect screen has a new name, and works as before.
 
+### Fixed
+
+- **Saved diagnostics, if you turned them on, are sent when usage statistics are off.** The two settings are independent,
+  but the next start deleted saved diagnostics whenever usage was off. With diagnostics off, they are deleted unsent, as
+  before.
+
 ## [2.1.3] — 2026-12-23
 
 ### Added

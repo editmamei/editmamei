@@ -820,8 +820,9 @@ export class TelemetryClient {
    *      is not delivered is appended back to the live outbox, so the batches that did land
    *      are never sent a second time, and an append a sibling made meanwhile is kept.
    *
-   * Respects CURRENT consent: if usage telemetry is now off, the backlog is dropped unsent,
-   * and stored feature-detail or diagnostic events are dropped while their setting is off.
+   * Respects CURRENT consent, one setting at a time: a stored event is dropped unsent while
+   * its own setting is off. Usage and diagnostics are independent, so with usage off the
+   * stored diagnostics still go while diagnostics are on.
    * Best-effort and fire-and-forget — never throws, never blocks boot.
    */
   async flushOutboxOnStartup(): Promise<void> {
@@ -847,26 +848,20 @@ export class TelemetryClient {
         claimed.release([]);
         return;
       }
-      // Consent is read live: a user who turned usage off between sessions doesn't want the
-      // backlog sent. (Everything in the outbox was consented when recorded, but respect now.)
-      if (!this.settings.telemetry.usage) {
-        claimed.release([]);
-        return;
-      }
+      // A stored event is sent only while the setting it was recorded under is still on.
+      // Every type but these two belongs to usage.
+      const { usage: usageOn, diagnostics: diagnosticsOn } = this.settings.telemetry;
+      const featuresOn = featureDetailsEnabled(this.settings);
+      const allowed = pending.filter((event) => {
+        if (event.type === 'diagnostic') return diagnosticsOn;
+        if (event.type === 'feature_usage') return usageOn && featuresOn;
+        return usageOn;
+      });
       // Filter ONCE, up front, over the whole backlog — not per batch inside the loop.
       // Filtering per batch counts only the slices the loop actually reached, so a drain that
       // breaks early would silently discard the unsafe events beyond the break when it wrote
       // the remainder back, with nothing counting them. One filter, one count, and the
       // remainder is already safe by construction.
-      // Each opt-in category is checked against its own current setting, the same way usage
-      // is above: a stored event is sent only while the consent it was recorded under stands.
-      const featuresOn = featureDetailsEnabled(this.settings);
-      const diagnosticsOn = this.settings.telemetry.diagnostics;
-      const allowed = pending.filter(
-        (event) =>
-          (featuresOn || event.type !== 'feature_usage') &&
-          (diagnosticsOn || event.type !== 'diagnostic')
-      );
       const sendable = allowed.filter(isContentSafe);
       this.droppedUnsafe += allowed.length - sendable.length;
       // How many of `sendable` are delivered. Used to hand back ONLY the undelivered

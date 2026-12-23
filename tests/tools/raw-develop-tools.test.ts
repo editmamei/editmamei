@@ -13,13 +13,13 @@ import { join } from 'node:path';
 import {
   createRawDevelopTools,
   collectChanges,
-  resolveSidecarPath,
   presetRoot,
   listPresets,
   resolvePreset,
   SIDECAR_DEVELOPABLE_EXTENSIONS,
   type InvokeTool,
 } from '@editmamei/tools/raw-develop-tools.ts';
+import { resolveSidecarPath } from '@editmamei/raw/sidecar-path.ts';
 import { callTool, indexTools, textOf } from '../fixtures/tool-helpers.ts';
 import { setPathPlatformForTests } from '@editmamei/utils/local-path.ts';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';

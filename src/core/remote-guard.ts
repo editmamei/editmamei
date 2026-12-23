@@ -11,6 +11,7 @@ import { basename, delimiter, dirname, extname, isAbsolute, relative, sep } from
 import type { ToolResult } from './tool-registry.js';
 import { localPathProblem } from '../utils/local-path.js';
 import { rawExtension } from '../raw/libraw.js';
+import { photoshopId, remoteDocumentsFromEnv, type RemoteDocuments } from './remote-documents.js';
 
 export type RemoteNeed = 'look' | 'preview' | 'edit' | 'save';
 
@@ -80,8 +81,48 @@ export const REMOTE_NEVER_FIELDS: readonly string[] = [
   'suppress_dialogs',
 ];
 
+/** Verbs that work on no open document. */
+const NO_DOCUMENT = new Set(['status', 'tool_guide', 'list_folder', 'open_photo', 'new_canvas']);
+
 const SAVED = new Set(['.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.psd']);
 const OPENED = new Set([...SAVED, '.heic', '.heif', '.hif']);
+
+/**
+ * Where a full path begins: a drive, a network place, or a folder of a Mac. In a text that holds JSON, each backslash is
+ * there twice, and a new line is a letter. An apostrophe after a letter is part of a name.
+ */
+const PATH_START =
+  /(?:\b|(?<=\\[nrt]))[A-Za-z]:[\\/]|(?<=^|[\s"(=,]|(?<!\w)')(?:\\{2,8}(?=\w)|~\/|(?:\/[A-Za-z])?\/(?:Users|Volumes|home|private|var|tmp)\/)/g;
+
+/** Finds a folder at the start of a text, however its slashes are written, and not one that only begins like it. */
+const atStart = (folder: string): RegExp => {
+  const names = folder.replace(/[\\/]+$/, '').split(/[\\/]+/);
+  const name = (n: string) => n.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+  return new RegExp(
+    `^${names.map(name).join('[\\\\/]+')}(?=[\\\\/]|$|[^\\p{L}\\p{N}_][^\\\\/]*$)`,
+    'iu'
+  );
+};
+
+/**
+ * `text` with each full path cut down to its last name, but for those in the folders that `shared` finds. A name may hold
+ * most of what a sentence does, so of several paths on a line only the last name may be left.
+ */
+function withoutFolders(text: string, shared: readonly RegExp[]): string {
+  let out = '';
+  let at = 0;
+  for (const start of text.matchAll(PATH_START)) {
+    if (start.index < at) continue;
+    const from = start.index + start[0].length;
+    const path = start[0] + /^[^"<>|:*?\r\n]*/.exec(text.slice(from))![0];
+    const root = shared.map((r) => r.exec(path)?.[0]).find((r) => r !== undefined);
+    // The last slash may be the one that escapes a quote.
+    const name = path.replace(/[\\/]+$/, '').search(/[^\\/]*$/);
+    out += text.slice(at, start.index) + (root ?? '');
+    at = start.index + (root?.length ?? name);
+  }
+  return out + text.slice(at);
+}
 
 const SWITCHED_OFF: Record<Exclude<RemoteNeed, 'look'>, string> = {
   preview: 'Previews are switched off for Remote control on this computer.',
@@ -110,7 +151,9 @@ export class RemoteGuard {
   constructor(
     allowed: string,
     private readonly readRoots: readonly string[],
-    private readonly writeRoot: string | undefined
+    private readonly writeRoot: string | undefined,
+    /** Set when the editor is the person's own Photoshop. */
+    private readonly documents?: RemoteDocuments
   ) {
     this.allowed = new Set(allowed.split(',').map((w) => w.trim().toLowerCase()));
   }
@@ -137,7 +180,57 @@ export class RemoteGuard {
     if (rule.need !== 'look' && !(op !== undefined && rule.look?.includes(op))) {
       if (!this.allowed.has(rule.need)) return SWITCHED_OFF[rule.need];
     }
-    return this.pathProblem(rule, args);
+    return this.documentProblem(verb, args) ?? this.pathProblem(rule, args);
+  }
+
+  /**
+   * In the person's own Photoshop a call names its document: left out, it would reach whichever one is active. One that
+   * was open before is never closed from another device, and its checkpoints stay.
+   */
+  private documentProblem(verb: string, args: Record<string, unknown>): string | undefined {
+    if (!this.documents || NO_DOCUMENT.has(verb)) return undefined;
+    if (verb === 'inspect' && (args.what === 'documents' || args.what === 'fonts')) {
+      if (args.document === undefined) return undefined;
+    }
+    if (args.document === undefined) return 'Open a photo first, or say which one with document.';
+    const id = photoshopId(args.document);
+    if (id === undefined) return 'That is not a photo open in Photoshop.';
+    if (this.documents.isOurs(id)) return undefined;
+    if (!this.documents.all) return 'That photo is not open for Remote control.';
+    if (verb === 'close_photo')
+      return 'That photo was open in Photoshop before. Only the person at the computer closes it.';
+    if (verb === 'history' && args.op === 'delete')
+      return 'The checkpoints of a photo that was open before stay.';
+    // These two only look, but on the way they change the selection, or go a step back in the history.
+    if (
+      (verb === 'get_histogram' && (args.selected_only ?? false) !== false) ||
+      (verb === 'selection_preview' && args.name !== undefined)
+    )
+      return `${verb} takes no ${verb === 'get_histogram' ? 'selected_only' : 'name'} on a photo that was open before.`;
+    return undefined;
+  }
+
+  /**
+   * An answer without where the person keeps their files: a path outside the shared folders is cut down to the file's
+   * name, in the fields and in the text.
+   */
+  withoutPaths(result: ToolResult): ToolResult {
+    const roots = [...this.readRoots, ...(this.writeRoot ? [this.writeRoot] : [])];
+    const shared = roots.flatMap((r) => [r, real(r) ?? r]).map(atStart);
+    const cut = (text: string) => withoutFolders(text, shared);
+    const each = (v: unknown): unknown => {
+      if (typeof v === 'string') return cut(v);
+      if (Array.isArray(v)) return v.map(each);
+      if (v === null || typeof v !== 'object') return v;
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, each(x)]));
+    };
+    return {
+      ...result,
+      content: result.content.map((c) => (c.type === 'text' ? { ...c, text: cut(c.text) } : c)),
+      ...(result.structuredContent
+        ? { structuredContent: each(result.structuredContent) as Record<string, unknown> }
+        : {}),
+    };
   }
 
   private pathProblem(rule: RemoteRule, args: Record<string, unknown>): string | undefined {
@@ -196,7 +289,8 @@ export const isRemote = (env: Record<string, string | undefined> = process.env):
 
 /** The guard this process runs under, or undefined for an engine that serves the person's own apps. */
 export function remoteGuardFromEnv(
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = process.env,
+  documents: RemoteDocuments | undefined = remoteDocumentsFromEnv(env)
 ): RemoteGuard | undefined {
   const allowed = env.EDITMAMEI_REMOTE_CONTROL;
   if (allowed === undefined) return undefined;
@@ -204,7 +298,8 @@ export function remoteGuardFromEnv(
   return new RemoteGuard(
     allowed,
     list.filter(Boolean),
-    env.EDITMAMEI_PHOTOCRAFT_WRITE_ROOT?.trim() || undefined
+    env.EDITMAMEI_PHOTOCRAFT_WRITE_ROOT?.trim() || undefined,
+    documents
   );
 }
 

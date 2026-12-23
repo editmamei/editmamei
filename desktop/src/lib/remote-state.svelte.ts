@@ -8,10 +8,12 @@ import {
   remoteRemoveFolder,
   remoteSetAllow,
   remoteSetAtLogin,
+  remoteSetEditor,
   type FolderQuestion,
   type Included,
   type RemoteAllow,
   type RemoteCommand,
+  type RemoteEditor,
   type RemoteStatus
 } from './remote';
 
@@ -73,6 +75,7 @@ class Remote {
   call = (command: RemoteCommand) => this.run(command, () => remoteCall(command));
   removeFolder = (path: string) => this.run('remote_remove_folder', () => remoteRemoveFolder(path));
   setAllow = (allow: RemoteAllow) => this.run('remote_set_allow', () => remoteSetAllow(allow));
+  setEditor = (editor: RemoteEditor, openToo: boolean) => this.run('remote_set_editor', () => remoteSetEditor(editor, openToo));
   setAtLogin = (on: boolean) => this.run('remote_set_at_login', () => remoteSetAtLogin(on));
   answerFolder = (yes: boolean, q: FolderQuestion) => this.run('remote_folder_answer', () => folderAnswer(yes, q));
   setFolderAtLogin = (on: boolean) => this.run('remote_folder_at_login', () => folderAtLogin(on));

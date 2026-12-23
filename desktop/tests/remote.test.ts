@@ -86,6 +86,9 @@ describe('the Remote control page', () => {
         output: null,
         whole_home,
         allow: { preview: true, edit: true, save: true, receive: false, send: false },
+        editor: 'photocraft',
+        open_too: true,
+        has_photoshop: true,
         at_login: null,
         current: null,
         activity: [],
@@ -99,6 +102,43 @@ describe('the Remote control page', () => {
     const warned = page('C:\\Users\\sample');
     expect(warned).toContain('remote-whole-home');
     expect(warned).toContain('C:\\Users\\sample holds your whole home folder');
+  });
+
+  it('lets the person choose what does the edits, and what is open in Photoshop only there', () => {
+    const page = (over: Partial<RemoteStatus>) => {
+      remote.status = {
+        available: true,
+        phase: 'off',
+        folders: [],
+        activity: [],
+        allow: { preview: true, edit: true, save: true, receive: false, send: false },
+        editor: 'photocraft',
+        open_too: true,
+        has_photoshop: true,
+        at_login: null,
+        ...over
+      } as RemoteStatus;
+      const { body } = render(Remote);
+      remote.status = null;
+      return body;
+    };
+    const input = (body: string, id: string) => new RegExp(`<input[^>]*data-testid="${id}"[^>]*>`).exec(body)?.[0] ?? '';
+    const craft = page({});
+    expect(craft).toContain('PhotoCraft does the work here');
+    expect(input(craft, 'remote-editor-photocraft')).toContain('checked');
+    expect(input(craft, 'remote-editor-photoshop')).not.toContain('checked');
+    expect(craft).not.toContain('remote-open-too');
+    const shop = page({ editor: 'photoshop' });
+    expect(shop).toContain('Photoshop does the work here');
+    expect(input(shop, 'remote-open-too')).toContain('checked');
+    expect(input(page({ editor: 'photoshop', open_too: false }), 'remote-open-too')).not.toContain('checked');
+    // Only while it is off, and only where there is a Photoshop.
+    for (const id of ['remote-editor-photoshop', 'remote-open-too']) {
+      expect(input(shop, id)).not.toContain('disabled');
+      expect(input(page({ editor: 'photoshop', phase: 'on' }), id)).toContain('disabled');
+    }
+    expect(page({ has_photoshop: false })).not.toContain('remote-editor');
+    expect(page({ editor: 'photoshop', phase: 'stopping' })).toContain('stay open in Photoshop');
   });
 
   it('never calls a lost connection "On"', () => {
@@ -129,6 +169,9 @@ describe('the Remote control page', () => {
       output: null,
       whole_home: null,
       allow: { preview: true, edit: true, save: true, receive: false, send: false },
+      editor: 'photocraft',
+      open_too: true,
+      has_photoshop: true,
       at_login: false,
       current: null,
       activity: [],
