@@ -119,6 +119,8 @@ class ChatStore {
   private lastCache = $state<Pick<Usage, 'input' | 'cached'> | null>(null);
   /** Editmamei AI is busy and the turn waits its turn: how many people share the model (0: not known); null when it does not wait. */
   sharing = $state<number | null>(null);
+  /** The running turn is on the person's account. */
+  private onAccount = false;
   /** Saves the conversation on this computer after each finished turn. */
   private history = new HistoryKeeper({
     save: chatSave,
@@ -251,8 +253,13 @@ class ChatStore {
   }
 
   /** Whether an open model of Editmamei AI answers: it gets the short tool list, small tools and the app's planning. Claude does not. */
-  private get usingOpenModel(): boolean {
+  get usingOpenModel(): boolean {
     return this.usingEditmameiKey || (this.usingAccount && aiSettings.editmameiModel === 'inkling');
+  }
+
+  /** Whether Editmamei AI answers at all, on the account or through a key: a turn then has a tighter step cap and pauses on a tool that keeps failing. */
+  get metered(): boolean {
+    return this.usingEditmameiKey || this.usingAccount;
   }
 
   /** What the chat waits to hear before it can say whether it is ready. */
@@ -480,7 +487,7 @@ class ChatStore {
   private provider(): Provider {
     if (this.usingAccount) {
       return accountProvider(aiSettings.editmameiModel, tauriAccountIO(), {
-        left: (n) => (account.left = n),
+        left: account.listen(),
         waiting: (people) => (this.sharing = people),
         signedOut: () => void link.refresh()
       });
@@ -625,6 +632,7 @@ class ChatStore {
     this.busy = true;
     const abort = new AbortController();
     this.abort = abort;
+    this.onAccount = this.usingAccount;
     const from = this.messages.length;
     const mode = this.workMode;
     const target = this.target();
@@ -696,8 +704,7 @@ ${workFolderLine(aiSettings.workFolder)}` + (saveDir ? `
 
 ${exportDirLine(saveDir)}` : ''),
           thinkingModel: !hosted && this.thinking,
-          // Editmamei AI: a tighter step cap, and a pause on a tool that keeps failing.
-          ...(this.usingEditmameiKey || this.usingAccount ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),
+          ...(this.metered ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),
           ...(small ? { smallTools: true } : {}),
           runTool: (c, s) => this.runTool(c, s, mode),
           // A call Plan mode refuses is never asked about: runTool turns it down straight away.
@@ -843,6 +850,11 @@ ${exportDirLine(saveDir)}` : ''),
     }
     this.messages.push(msg);
     await this.runLoop();
+  }
+
+  /** The person signs out, or someone signs in: a turn their account pays for ends here, whatever the picker says now. */
+  stopAccountTurn(): void {
+    if (this.busy && this.onAccount) this.stop();
   }
 
   stop(): void {

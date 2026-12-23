@@ -9,7 +9,7 @@
 //!
 //! Only a debug build reads `EDITMAMEI_AI_URL` (a staging service or a local fake); a release build ignores it.
 
-use futures_util::future::Abortable;
+use futures_util::future::{AbortRegistration, Abortable};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
@@ -24,7 +24,8 @@ use crate::providers::{chat_body, collect_capped};
 
 const LIVE_BASE: &str = "https://ai.editmamei.com";
 const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
-const CHAT_TIMEOUT: Duration = Duration::from_secs(300);
+/// Longer than an answer takes: one this app gave up on is charged all the same. Stop is there before that.
+const CHAT_TIMEOUT: Duration = Duration::from_secs(600);
 const CREDITS_TIMEOUT: Duration = Duration::from_secs(15);
 /// What the person has left after an answer.
 const CREDITS_LEFT: &str = "x-editmamei-credits-left";
@@ -186,18 +187,34 @@ fn failure(connect: &ConnectState, message: String) -> AppError {
     }
 }
 
-/// Sends `ask` in a task of its own, so that whoever waits for it can stop waiting.
-async fn sent(app: &AppHandle, ask: Ask, stopped: Arc<AtomicBool>) -> Result<Answer, AppError> {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let connect = app.state::<ConnectState>();
-        app.state::<AccountAi>()
-            .ask(&connect, &ask, &stopped)
-            .await
-            .map_err(|e| failure(&connect, e))
-    })
-    .await
-    .map_err(|_| AppError::from("Editmamei AI: The request could not be sent."))?
+/// Sends `ask` as the signed-in person.
+async fn sent(app: AppHandle, ask: Ask, stopped: Arc<AtomicBool>) -> Result<Answer, AppError> {
+    let connect = app.state::<ConnectState>();
+    app.state::<AccountAi>()
+        .ask(&connect, &ask, &stopped)
+        .await
+        .map_err(|e| failure(&connect, e))
+}
+
+/// Runs a request in a task of its own and waits for it until `reg` is aborted. The task goes on then: a renewal of the
+/// sign-in finishes and is kept, and the flag the request gets says not to send it any more.
+async fn stoppable<F, Fut>(reg: AbortRegistration, request: F) -> Result<Answer, AppError>
+where
+    F: FnOnce(Arc<AtomicBool>) -> Fut,
+    Fut: Future<Output = Result<Answer, AppError>> + Send + 'static,
+{
+    let stopped = Arc::new(AtomicBool::new(false));
+    // Started inside, so a request that was stopped already never starts.
+    let waiting = async { tauri::async_runtime::spawn(request(stopped.clone())).await };
+    match Abortable::new(waiting, reg).await {
+        Ok(done) => done
+            .map_err(|_| AppError::from("Editmamei AI: The request could not be sent."))
+            .and_then(|r| r),
+        Err(_) => {
+            stopped.store(true, Ordering::SeqCst);
+            Err(AppError::cancelled())
+        }
+    }
 }
 
 /// What the person has left, and what the account page shows beside it.
@@ -208,7 +225,7 @@ pub async fn account_credits(app: AppHandle) -> Result<Answer, AppError> {
         body: None,
         timeout: CREDITS_TIMEOUT,
     };
-    sent(&app, ask, Arc::default()).await
+    sent(app, ask, Arc::default()).await
 }
 
 /// One model request, paid for with the person's credits. `ai_cancel` with the same id stops waiting for it.
@@ -220,18 +237,14 @@ pub async fn account_chat(
     model: AccountModel,
     body: Value,
 ) -> Result<Answer, AppError> {
-    let ask = chat_ask(model, &body)?;
+    // Before the body is encoded, which takes a moment with photos in it: a Stop in that time counts.
     let reg = state.register(&id)?;
-    let stopped = Arc::new(AtomicBool::new(false));
-    let out = Abortable::new(sent(&app, ask, stopped.clone()), reg).await;
+    let out = match chat_ask(model, &body) {
+        Ok(ask) => stoppable(reg, |stopped| sent(app, ask, stopped)).await,
+        Err(e) => Err(e.into()),
+    };
     state.unregister(&id);
-    match out {
-        Ok(r) => r,
-        Err(_) => {
-            stopped.store(true, Ordering::SeqCst);
-            Err(AppError::cancelled())
-        }
-    }
+    out
 }
 
 #[cfg(test)]
@@ -380,6 +393,91 @@ mod tests {
                 .is_err()
         );
         assert!(f.state.lock().unwrap().ai_auth.is_empty());
+    }
+
+    /// A credits request as the commands send one, for a test that stops it.
+    fn asking(
+        ai: &Arc<AccountAi>,
+        connect: &Arc<ConnectState>,
+    ) -> impl FnOnce(
+        Arc<AtomicBool>,
+    ) -> futures_util::future::BoxFuture<'static, Result<Answer, AppError>>
+    + use<> {
+        let (ai, connect) = (ai.clone(), connect.clone());
+        move |stopped| {
+            Box::pin(async move {
+                ai.ask(&connect, &credits(), &stopped)
+                    .await
+                    .map_err(AppError::from)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_while_the_sign_in_is_renewed_keeps_the_renewal_and_sends_nothing() {
+        let f = fake().await;
+        let (connect, store) = linked(&f).await;
+        let started = f.slow_renewal(&store, 300);
+        let (connect, ai) = (
+            Arc::new(connect),
+            Arc::new(AccountAi::new(f.base.parse().unwrap())),
+        );
+        let state = AiState::default();
+        let waiting = tokio::spawn(stoppable(
+            state.register("a").unwrap(),
+            asking(&ai, &connect),
+        ));
+        started.notified().await;
+        state.cancel("a");
+        assert_eq!(waiting.await.unwrap().unwrap_err().code, "cancelled");
+        // The renewal ends after that, and the request would have been next.
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert!(f.state.lock().unwrap().ai_auth.is_empty());
+        // The new sign-in was kept: the next request goes through with it.
+        let out = stoppable(state.register("b").unwrap(), asking(&ai, &connect)).await;
+        assert_eq!(out.unwrap().status, 200);
+        assert_eq!(f.state.lock().unwrap().ai_auth, vec!["Bearer at2"]);
+    }
+
+    #[tokio::test]
+    async fn a_stop_that_comes_before_its_request_still_stops_it() {
+        let f = fake().await;
+        let (connect, _) = linked(&f).await;
+        let (connect, ai) = (
+            Arc::new(connect),
+            Arc::new(AccountAi::new(f.base.parse().unwrap())),
+        );
+        let state = AiState::default();
+        state.cancel("a");
+        let out = stoppable(state.register("a").unwrap(), asking(&ai, &connect)).await;
+        assert_eq!(out.unwrap_err().code, "cancelled");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(f.state.lock().unwrap().ai_auth.is_empty());
+        // Only that one: the id is forgotten with it, and another request is not touched.
+        for id in ["a", "b"] {
+            let out = stoppable(state.register(id).unwrap(), asking(&ai, &connect)).await;
+            assert_eq!(out.unwrap().status, 200);
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_during_an_answer_ends_the_wait_at_once() {
+        let f = fake().await;
+        let (connect, _) = linked(&f).await;
+        let started = f.slow_answer(5_000);
+        let (connect, ai) = (
+            Arc::new(connect),
+            Arc::new(AccountAi::new(f.base.parse().unwrap())),
+        );
+        let state = AiState::default();
+        let waiting = tokio::spawn(stoppable(
+            state.register("a").unwrap(),
+            asking(&ai, &connect),
+        ));
+        started.notified().await;
+        state.cancel("a");
+        let out = tokio::time::timeout(Duration::from_secs(2), waiting).await;
+        assert_eq!(out.unwrap().unwrap().unwrap_err().code, "cancelled");
     }
 
     #[tokio::test]

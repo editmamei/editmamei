@@ -6,7 +6,7 @@ import { anthropicProvider } from './anthropic';
 import { PAY_TEXT, type PayProblem } from './credits';
 import { TurnHalt } from './loop';
 import { EDITMAMEI_AI_BASE, EDITMAMEI_AI_MAX_IMAGES, openaiProvider, promptCacheFor } from './openai';
-import { CancelledError, type Provider } from './types';
+import { CancelledError, type ChatMsg, type Provider } from './types';
 
 /** The models, in the picker's order. The first is the one a new sign-in starts on. */
 export const ACCOUNT_MODELS = [
@@ -51,7 +51,7 @@ export const MODEL_BUSY_TEXT =
   'Inkling is very busy right now. Say "continue" to pick up where this stopped, or switch to Claude Haiku at the top of the chat.';
 export const RATE_TEXT = 'Editmamei AI is busy right now. Say "continue" in a minute to pick up where this stopped.';
 export const DAY_CAP_TEXT = 'Editmamei AI has reached its limit for today. Try again tomorrow, or choose another AI provider.';
-export const TOO_LONG_TEXT = 'This chat has gotten too long for Editmamei AI. Start a new chat to keep editing.';
+export const TOO_LONG_TEXT = 'This is more than Editmamei AI can read at once. Start a new chat, or attach less.';
 export const DOWN_TEXT = 'Editmamei AI is not available right now. Try again in a few minutes.';
 
 /** What the chat says while an answer waits for its turn. */
@@ -60,7 +60,7 @@ export const queuedText = (people: number): string =>
     ? `Busy right now. ${people} people are sharing Inkling, so this takes a little longer`
     : 'Inkling is busy. Your edit goes on in a moment';
 
-/** Refusals that pass by themselves, and how long to wait before each new try. Nothing was charged. */
+/** Refusals that pass by themselves, and how long to wait before each new try. */
 const PASSING: Record<string, readonly number[]> = {
   rate_limited: [5_000, 10_000, 20_000, 30_000],
   upstream_unavailable: [3_000, 10_000]
@@ -124,7 +124,7 @@ export async function askAccount(
       signal.removeEventListener('abort', onAbort);
     }
   };
-  let tries = 0;
+  const tries: Record<string, number> = {};
   let inLine = 0;
   let waiting = false;
   try {
@@ -132,13 +132,12 @@ export async function askAccount(
       const a = await send();
       if (typeof a.credits_left === 'number') on.left(a.credits_left);
       if (a.status === 200) return a.body;
-      if (a.status === 401) {
-        on.signedOut();
-        throw new TurnHalt(SIGNED_OUT_TEXT, 'signed_out');
-      }
+      // Rust renewed the sign-in and the service still refused it: the fault is not the person's, and the sign-in stands.
+      // One that ended comes as an error with the code `signed_out`.
+      if (a.status === 401) throw new Error(DOWN_TEXT);
       const r = refusalOf(a.body);
       let again: number | undefined;
-      if (r.code !== 'model_busy') again = PASSING[r.code]?.[tries++];
+      if (r.code !== 'model_busy') again = PASSING[r.code]?.[(tries[r.code] = (tries[r.code] ?? 0) + 1) - 1];
       else if (inLine < IN_LINE_MS) inLine += again = turnIn(r.wait_ms);
       if (again === undefined) throw ending(model, a.status, r);
       if (r.code === 'model_busy') {
@@ -160,8 +159,30 @@ export async function askAccount(
 const thinkingHard = (body: unknown): unknown =>
   typeof body === 'object' && body && 'output_config' in body ? { ...body, output_config: { effort: HAIKU_EFFORT } } : body;
 
+/** The service takes text and images. A PDF's text is in the message already, so the file itself stays out. */
+const withoutFiles = (messages: ChatMsg[]): ChatMsg[] =>
+  messages.map((m) => (m.role === 'user' && m.documents ? { ...m, documents: undefined } : m));
+
 /** The chat's model on the person's account. */
 export function accountProvider(model: AccountModelId, io: AccountIO, on: AccountEvents): Provider {
+  const core = coreProvider(model, io, on);
+  return {
+    ...core,
+    async complete(req) {
+      try {
+        return await core.complete({ ...req, messages: withoutFiles(req.messages) });
+      } catch (e) {
+        // The core knows Claude's refusals by this name; the person uses Editmamei AI.
+        if (e instanceof Error && e.message.startsWith(CLAUDE_SAID)) throw new Error(`Editmamei AI${e.message.slice('Anthropic'.length)}`);
+        throw e;
+      }
+    }
+  };
+}
+
+const CLAUDE_SAID = 'Anthropic answered with status ';
+
+function coreProvider(model: AccountModelId, io: AccountIO, on: AccountEvents): Provider {
   if (model === 'haiku')
     return anthropicProvider({ chat: (_id, body, signal) => askAccount('haiku', thinkingHard(body), signal, io, on) }, HAIKU);
   return openaiProvider(

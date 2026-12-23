@@ -215,6 +215,18 @@ describe('launch snapshot', () => {
     expect(info.chat).toEqual({ kind: 'ollama', model: 'qwen3-vl:4b-instruct' });
   });
 
+  it('counts Editmamei AI once, and only for a chat set to it, so a sign-in by itself does not show', () => {
+    const signedIn = { value: 'editmamei', kind: 'editmamei' as const, name: 'Editmamei AI', models: ['inkling', 'haiku'], status: '', ok: true };
+    const key = { value: 'saved:c', kind: 'saved' as const, id: 'c', name: 'Editmamei AI', models: ['editmamei-ai'], status: '', ok: true };
+    const ai = { kind: 'other' as const, model: 'editmamei-ai' };
+    const count = (entries: LaunchInput['entries'], chat: LaunchInput['chat']) =>
+      launchInfo({ ...base, entries, chat, providers: [{ id: 'c', base_url: 'https://ai.editmamei.com/v1' }] }).models;
+    expect(count([signedIn], null)).toEqual([]);
+    expect(count([signedIn], ai)).toEqual([ai]);
+    expect(count([key], ai)).toEqual([ai]);
+    expect(count([signedIn, key], ai)).toEqual([ai]);
+  });
+
   it('sends at most 50 models of each kind', () => {
     const many = Array.from({ length: 60 }, (_, i) => `m${i}`);
     const info = launchInfo({

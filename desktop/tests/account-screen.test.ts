@@ -12,6 +12,7 @@ import { account } from '../src/lib/account.svelte';
 import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { chat } from '../src/lib/chat/chat.svelte';
 import { aiSettings } from '../src/lib/chat/settings.svelte';
+import { engine } from '../src/lib/engine.svelte';
 import { signIn, signOut } from '../src/lib/sign-in';
 
 const status = (linked: boolean, message: string | null = null) => ({ linked, message }) as never;
@@ -151,6 +152,89 @@ describe('signing in', () => {
     expect(account.credits).toBeNull();
     expect(chat.needsSignIn).toBe(true);
     expect(chat.blocker).toContain('Sign in');
+  });
+
+  it('does not open a second sign-in while one is waiting, and keeps the first one going', async () => {
+    let finish: (v: unknown) => void = () => {};
+    answers({ connect_link: new Promise((r) => (finish = r)) });
+    const first = signIn();
+    await signIn();
+    expect(link.linking).toBe(true);
+    expect(link.error).toBe('');
+    expect(invoke.mock.calls.filter((c) => c[0] === 'connect_link')).toHaveLength(1);
+    finish(status(true));
+    await first;
+    expect(link.linked).toBe(true);
+  });
+
+  it('takes the credits left from an answer only while the same person is signed in', async () => {
+    answers();
+    link.status = status(true);
+    const heard = account.listen();
+    heard(30);
+    expect(account.left).toBe(30);
+    await signOut();
+    heard(29);
+    expect(account.left).toBeNull();
+    account.listen()(5);
+    expect(account.left).toBe(5);
+  });
+
+  it('keeps the newest of two reads, whichever ends last', async () => {
+    answers();
+    link.status = status(true);
+    const late: ((v: unknown) => void)[] = [];
+    invoke.mockImplementation(() => new Promise((r) => late.push(r)));
+    const both = [account.refresh(), account.refresh()];
+    const says = (n: number) => ({ status: 200, body: { credits_left: n, credits }, credits_left: null });
+    late[1](says(20));
+    late[0](says(50));
+    await Promise.all(both);
+    expect(account.left).toBe(20);
+    expect(account.loading).toBe(false);
+  });
+
+  it('ends a turn the account pays for when its person signs out, and sends nothing for the next one', async () => {
+    let answer: (v: unknown) => void = () => {};
+    const asked: string[] = [];
+    answers();
+    const usual = invoke.getMockImplementation()!;
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === 'account_chat') {
+        asked.push((args as { id: string }).id);
+        return new Promise((r) => (answer = r));
+      }
+      return usual(cmd, args);
+    });
+    vi.spyOn(engine, 'ready').mockResolvedValue(undefined as never);
+    vi.spyOn(engine, 'checkEditors').mockResolvedValue(undefined as never);
+    await signIn();
+    const turn = chat.send('Warm this up');
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    // The picker may say something else by now: the turn is still the account's.
+    aiSettings.provider = 'ollama';
+    await signOut();
+    expect(invoke.mock.calls).toContainEqual(['ai_cancel', { id: asked[0] }]);
+    // Someone else signs in before the old answer comes, a busy one that would be asked again.
+    await signIn();
+    answer({ status: 429, body: { error: { code: 'model_busy', wait_ms: 1 } }, credits_left: 3 });
+    await turn;
+    expect(asked).toHaveLength(1);
+    expect(chat.busy).toBe(false);
+    expect(account.left).not.toBe(3);
+    vi.restoreAllMocks();
+  });
+
+  it('gives Inkling the small tools and Claude Haiku the full ones, both with the tighter limits', () => {
+    link.status = status(true);
+    aiSettings.provider = 'editmamei';
+    aiSettings.editmameiModel = 'inkling';
+    expect([chat.usingOpenModel, chat.metered]).toEqual([true, true]);
+    aiSettings.editmameiModel = 'haiku';
+    expect([chat.usingOpenModel, chat.metered]).toEqual([false, true]);
+    aiSettings.editmameiModel = 'inkling';
+    aiSettings.provider = 'ollama';
+    expect([chat.usingOpenModel, chat.metered]).toEqual([false, false]);
   });
 
   it('drops credits that arrive after a sign-out', async () => {

@@ -37,15 +37,17 @@ class Account {
   loading = $state(false);
   /** Counts sign-ins and sign-outs: an answer that was asked for before one is nobody's. */
   private era = 0;
+  /** The newest read of the credits; an older one that ends later is dropped. */
+  private reading = 0;
 
   /** Reads the credits. Does nothing when nobody is signed in. */
   async refresh(): Promise<void> {
     if (!link.linked) return;
-    const era = this.era;
+    const reading = ++this.reading;
     this.loading = true;
     try {
       const a = await invoke<AccountAnswer>('account_credits');
-      if (era !== this.era) return;
+      if (reading !== this.reading) return;
       const body = (a.body ?? {}) as { credits_left?: unknown; credits?: unknown };
       if (a.status === 200 && typeof body.credits_left === 'number' && Number.isFinite(body.credits_left)) {
         this.left = body.credits_left;
@@ -55,17 +57,26 @@ class Account {
         this.error = 'Your credits could not be read just now. Try again in a minute.';
       }
     } catch (e) {
-      if (era !== this.era) return;
+      if (reading !== this.reading) return;
       this.error = errorText(e);
       if (errorCode(e) === 'signed_out') await link.refresh();
     } finally {
-      if (era === this.era) this.loading = false;
+      if (reading === this.reading) this.loading = false;
     }
+  }
+
+  /** Takes the credits left from the answers of one chat turn, for as long as the same person is signed in. */
+  listen(): (left: number) => void {
+    const era = this.era;
+    return (left) => {
+      if (era === this.era) this.left = left;
+    };
   }
 
   /** Forgets what was shown: another person may sign in next. */
   clear(): void {
     this.era++;
+    this.reading++;
     this.left = null;
     this.credits = null;
     this.error = '';

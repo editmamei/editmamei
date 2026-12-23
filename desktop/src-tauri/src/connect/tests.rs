@@ -1,4 +1,4 @@
-//! Unit tests, and the full link flow against a local fake of Editmamei Connect (discovery, registration,
+//! Unit tests, and the full link flow against a local fake of Editmamei Connect (discovery,
 //! authorize redirect, token, refresh, revoke, an MCP endpoint answering `my_photos`, and a `/files/` download).
 //! The fake's address goes in through `Endpoints::new`; no environment variable is involved.
 
@@ -359,6 +359,9 @@ pub(crate) struct FakeState {
     /// Signalled when a token request arrives, so a test can act while it is in flight.
     token_started: Arc<tokio::sync::Notify>,
     redirect_to: Option<String>,
+    ai_delay_ms: u64,
+    /// Signalled when an Editmamei AI request arrives.
+    ai_started: Arc<tokio::sync::Notify>,
     /// The sign-in each Editmamei AI request came with, and the version it named.
     pub(crate) ai_auth: Vec<String>,
     pub(crate) ai_app: Vec<String>,
@@ -370,6 +373,25 @@ pub(crate) struct Fake {
     pub(crate) base: String,
     pub(crate) state: Arc<Mutex<FakeState>>,
     task: tokio::task::JoinHandle<()>,
+}
+
+impl Fake {
+    /// The sign-in in `store` has run out, and renewing it takes `ms`. The signal fires when the renewal arrives.
+    pub(crate) fn slow_renewal(&self, store: &MemStore, ms: u64) -> Arc<tokio::sync::Notify> {
+        store.0.lock().unwrap().as_mut().unwrap().expires_at = Some(0);
+        let mut s = self.state.lock().unwrap();
+        s.token_delay_ms = ms;
+        // The sign-in also asked for a token; start from a fresh signal.
+        s.token_started = Arc::default();
+        s.token_started.clone()
+    }
+
+    /// Editmamei AI takes `ms` to answer. The signal fires when a request arrives.
+    pub(crate) fn slow_answer(&self, ms: u64) -> Arc<tokio::sync::Notify> {
+        let mut s = self.state.lock().unwrap();
+        s.ai_delay_ms = ms;
+        s.ai_started.clone()
+    }
 }
 
 impl Drop for Fake {
@@ -603,6 +625,10 @@ async fn serve(mut sock: TcpStream, base: String, st: Arc<Mutex<FakeState>>) {
         let s = st.lock().unwrap();
         s.token_started.notify_one();
         s.token_delay_ms
+    } else if target.starts_with("/v1/") {
+        let s = st.lock().unwrap();
+        s.ai_started.notify_one();
+        s.ai_delay_ms
     } else {
         0
     };
@@ -1179,7 +1205,7 @@ async fn signing_in_once_more_replaces_the_older_sign_in_and_revokes_it() {
     let mut revoked = f.state.lock().unwrap().revoked.clone();
     revoked.sort();
     assert_eq!(revoked, vec!["old-access", "old-refresh"]);
-    // a sign-in of this app is replaced without revoking anything: the server ends the older one itself
+    // a sign-in of this app is replaced without revoking anything (no screen offers that: it signs out first)
     app.link(browser(false)).await.unwrap();
     assert_eq!(f.state.lock().unwrap().revoked.len(), 2);
 }
@@ -1200,11 +1226,7 @@ async fn unlinking_during_a_refresh_stays_unlinked() {
     let f = fake().await;
     let (app, store) = linked(&f).await;
     let app = Arc::new(app);
-    store.0.lock().unwrap().as_mut().unwrap().expires_at = Some(0);
-    f.state.lock().unwrap().token_delay_ms = 400;
-    // The sign-in that made this app also asked for a token; start from a fresh signal.
-    let token_started = Arc::new(tokio::sync::Notify::new());
-    f.state.lock().unwrap().token_started = token_started.clone();
+    let token_started = f.slow_renewal(&store, 400);
     let mcp = app.endpoints.mcp();
     let body = call("my_photos");
     let a = app.clone();

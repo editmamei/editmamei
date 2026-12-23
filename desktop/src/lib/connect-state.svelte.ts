@@ -27,6 +27,8 @@ class ConnectLink {
 
   /** Signs in through the browser; true once it is done. */
   async link(): Promise<boolean> {
+    // One is open already: it goes on, with its Cancel.
+    if (this.linking) return false;
     this.error = '';
     this.linking = true;
     try {

@@ -179,7 +179,8 @@ export function launchInfo(i: LaunchInput): LaunchInfo {
   const perKind = new Map<string, number>();
   const models: ModelRef[] = i.entries
     .flatMap((e) => {
-      if (e.kind === 'editmamei') return [EDITMAMEI_AI];
+      // A sign-in brings these models to everyone, so they count only for a chat set to them, and once beside a key.
+      if (e.kind === 'editmamei') return [];
       const p = e.kind === 'saved' ? i.providers.find((x) => x.id === e.id) : undefined;
       const kind: ModelRef['kind'] = e.kind === 'saved' ? (p ? providerKindOfBase(p.base_url) : 'other') : e.kind;
       return e.models.map((model) => ({ kind, model }));
@@ -189,6 +190,7 @@ export function launchInfo(i: LaunchInput): LaunchInfo {
       perKind.set(m.kind, n);
       return n <= LAUNCH_MODELS_PER_KIND;
     });
+  if (i.chat?.model === EDITMAMEI_AI.model && !models.some((m) => m.model === EDITMAMEI_AI.model)) models.push(EDITMAMEI_AI);
   const apps = (i.status?.clients ?? []).filter((c) => c.detected && isCurrentClient(c, i.launcher)).map((c) => c.id);
   return {
     engine: i.engine,

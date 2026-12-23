@@ -106,14 +106,26 @@ describe('askAccount', () => {
     }
   });
 
-  it('says the sign-in ended, whether the service or the app found out', async () => {
-    for (const a of [refused(401, 'signed_out'), refused(401, 'invalid_key'), { code: 'signed_out', message: 'x' }]) {
-      const s = service(a);
-      const e = await ask(s).catch((x: unknown) => x);
-      expect(e).toBeInstanceOf(TurnHalt);
-      expect((e as Error).message).toBe(SIGNED_OUT_TEXT);
-      expect(s.on.signedOut).toHaveBeenCalledOnce();
-    }
+  it('says the sign-in ended when the app found out that it did', async () => {
+    const s = service({ code: 'signed_out', message: 'x' });
+    const e = await ask(s).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(TurnHalt);
+    expect((e as Error).message).toBe(SIGNED_OUT_TEXT);
+    expect(s.on.signedOut).toHaveBeenCalledOnce();
+  });
+
+  it('does not tell a signed-in person to sign in again when the service refuses a sign-in that was just renewed', async () => {
+    const s = service(refused(401, 'invalid_key'));
+    await expect(ask(s)).rejects.toThrow(DOWN_TEXT);
+    expect(s.on.signedOut).not.toHaveBeenCalled();
+    expect(s.asked).toHaveLength(1);
+  });
+
+  it('counts the tries of each kind of refusal on its own', async () => {
+    const rate = refused(429, 'rate_limited');
+    const s = service(rate, rate, refused(503, 'upstream_unavailable'), ok());
+    expect(await ask(s)).toEqual({ fine: true });
+    expect(s.waits).toEqual([5_000, 10_000, 3_000]);
   });
 
   it('keeps the status and the reason of a refused request, which the core reads', async () => {
@@ -155,6 +167,45 @@ describe('the two models', () => {
     expect(r.text).toBe('Done.');
     expect(s.asked[0].model).toBe('inkling');
     expect(s.asked[0].body).toMatchObject({ model: 'editmamei-ai' });
+  });
+
+  const jpeg = (n: number) => ({ data: `AAA${n}`, mimeType: 'image/jpeg' });
+  const pdf = { name: 'brief.pdf', mimeType: 'application/pdf', data: 'JVBERi0x', text: 'Warm tones' };
+
+  it.each(['inkling', 'haiku'] as const)('gives %s the text of a PDF and never the file, which the service refuses', async (model) => {
+    const reply =
+      model === 'haiku'
+        ? { content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn' }
+        : { choices: [{ message: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }] };
+    const s = service(ok(reply));
+    const withPdf = [{ role: 'user' as const, text: 'Follow this.\n\nbrief.pdf:\nWarm tones', documents: [pdf] }];
+    await accountProvider(model, s.io, s.on).complete({ system: 'S', messages: withPdf as never, tools: [], signal: signal(), onText: () => {} });
+    const sent = JSON.stringify(s.asked[0].body);
+    expect(sent).toContain('Warm tones');
+    expect(sent).not.toContain('JVBERi0x');
+    expect(sent).not.toMatch(/"type":"(document|file)"/);
+    // The chat keeps it, for another provider.
+    expect(withPdf[0].documents).toEqual([pdf]);
+  });
+
+  it('shows Inkling the first four photos of a message and tells it about the others, so the chat goes on', async () => {
+    const s = service(ok({ choices: [{ message: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }] }));
+    const ask = async (count: number) => {
+      const photos = [{ role: 'user' as const, text: 'Match these', images: Array.from({ length: count }, (_, i) => jpeg(i)) }];
+      await accountProvider('inkling', s.io, s.on).complete({ system: 'S', messages: photos, tools: [], signal: signal(), onText: () => {} });
+      const sent = JSON.stringify(s.asked.at(-1)!.body);
+      return { photos: sent.match(/data:image\/jpeg/g)?.length, told: /You see the first 4 of these \d images/.exec(sent)?.[0] };
+    };
+    expect(await ask(4)).toEqual({ photos: 4, told: undefined });
+    expect(await ask(5)).toEqual({ photos: 4, told: 'You see the first 4 of these 5 images' });
+    expect(await ask(8)).toEqual({ photos: 4, told: 'You see the first 4 of these 8 images' });
+  });
+
+  it('names Editmamei AI, not the company behind the model, when a request is refused', async () => {
+    const s = service(refused(400, 'invalid_request'));
+    await expect(
+      accountProvider('haiku', s.io, s.on).complete({ system: 'S', messages, tools: [], signal: signal(), onText: () => {} })
+    ).rejects.toThrow(/^Editmamei AI answered with status 400\. about invalid_request/);
   });
 
   it('asks Claude Haiku to think hard', async () => {
