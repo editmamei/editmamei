@@ -72,6 +72,7 @@
       {/if}
     </p>
     {#if s.message}<p class="mt-2 text-sm text-terracotta-ink" data-testid="remote-message">{s.message}</p>{/if}
+    {#if s.kept}<p class="mt-2 text-sm" data-testid="remote-kept">{s.kept}</p>{/if}
     {#if remote.error}<p class="mt-2 text-sm text-terracotta-ink" role="alert" data-testid="remote-error">{remote.error}</p>{/if}
     {#if s.current}
       <div class="mt-4 flex items-center justify-between gap-4 rounded-lg border border-ochre bg-cream p-3 text-sm" data-testid="remote-current">

@@ -26,6 +26,8 @@ export interface RemoteStatus {
   available: boolean;
   phase: RemotePhase;
   message: string | null;
+  /** What became of the photos that were open when it was last turned off. */
+  kept: string | null;
   computer: string;
   linked: boolean;
   folders: string[];

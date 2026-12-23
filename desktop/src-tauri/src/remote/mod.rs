@@ -165,6 +165,8 @@ struct Current {
 struct Now {
     phase: Phase,
     message: Option<String>,
+    /// What became of the photos that were open when it was last turned off.
+    kept: Option<String>,
     current: Option<Current>,
     activity: Activity,
     /// Turns it off.
@@ -236,6 +238,7 @@ pub struct Status {
     available: bool,
     phase: Phase,
     message: Option<String>,
+    kept: Option<String>,
     computer: String,
     /// This computer has been added to an account.
     linked: bool,
@@ -265,6 +268,7 @@ fn status(app: &AppHandle) -> Status {
         available: state.connect.is_some(),
         phase: now.phase,
         message: now.message.clone(),
+        kept: now.kept.clone(),
         computer: computer_name(),
         linked,
         folders: choices.folders,
@@ -763,10 +767,10 @@ fn kept_text(kept: &[String], lost: usize, may_save: bool) -> Option<String> {
     match kept {
         [] => {}
         [one] => say.push(format!(
-            "The photo that was open is kept with its layers, with your finished photos: \"{one}\"."
+            "The photo that was open is kept with its layers, in your folder for finished photos: \"{one}\"."
         )),
         many => say.push(format!(
-            "The {} photos that were open are kept with their layers, with your finished photos. Their names end in \"(unfinished)\".",
+            "The {} photos that were open are kept with their layers, in your folder for finished photos. Their names end in \"(unfinished)\".",
             many.len()
         )),
     }
@@ -1064,6 +1068,7 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
     update(&app, |n| {
         n.phase = Phase::Starting;
         n.message = None;
+        n.kept = None;
         n.quit = Some(quit_tx);
     });
     let prepare = async {
@@ -1128,11 +1133,6 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
             Some(e) => session.keep_open_photos(&e).await,
             None => None,
         };
-        let message = [message.map(str::to_string), kept]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" ");
         update(&a, |n| {
             if let Some(e) = n.engine.take() {
                 e.stop();
@@ -1141,7 +1141,8 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
             ended(&a, n, Outcome::Stopped, None);
             n.quit = None;
             n.phase = Phase::Off;
-            n.message = (!message.is_empty()).then_some(message);
+            n.message = message.map(str::to_string);
+            n.kept = kept;
         });
     });
     remote_status(app.clone()).await
