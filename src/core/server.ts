@@ -19,7 +19,7 @@ import { CAMERA_RAW_TOOL, RAW_DEVELOP_TOOL, VERB_SCRIPT_TOOL } from './tool-acti
 import { hasImageContent, withholdImages } from './preview-privacy.js';
 import { remoteGuardFromEnv, remoteRefusal } from './remote-guard.js';
 import { photoshopId, remoteDocuments } from './remote-documents.js';
-import { steadily } from './steady-document.js';
+import { apart, steadily } from './steady-document.js';
 import { EDITION } from '../edition.js';
 import { VERSION } from '../version.js';
 import { Session } from './session.js';
@@ -747,11 +747,14 @@ export class EditmameiServer {
     if (ours) {
       ours.photoshop = async () => {
         const connection = this.session.getConnection();
-        if (!(await connection.ensureDetected().catch(() => null))) return 'absent';
-        // A busy computer can be too slow to say, which reads as "no". Taken for closed, every open photo would be
-        // forgotten, so it is asked again first.
-        for (let n = 0; n < 3; n++) if (await connection.isCurrentlyRunning()) return 'running';
-        return 'closed';
+        if (!(await connection.ensureDetected().catch(() => null))) return { state: 'absent' };
+        // A busy computer can be too slow to say. That is not "closed", which would forget every open photo.
+        for (let n = 0; n < 3; n++) {
+          const ids = await connection.processIds();
+          if (ids)
+            return ids.length ? { state: 'running', ids: ids.map(String) } : { state: 'closed' };
+        }
+        throw new Error('This computer did not say whether Photoshop runs. Try again in a moment.');
       };
     }
 
@@ -1380,12 +1383,16 @@ export class EditmameiServer {
     try {
       const run = () => this.kernel.callTool(name, args);
       const ours = remoteDocuments();
-      const result = await (ours ? steadily(run) : run());
+      let result = await (ours ? steadily(run) : run());
       if (ours && !result.isError && (name === 'open_photo' || name === 'new_canvas')) {
         const made = result.structuredContent as Record<string, unknown> | undefined;
         const id = photoshopId(made?.document);
-        if (id !== undefined && made?.already_open !== true) ours.add(id);
+        if (id !== undefined && made?.already_open !== true) {
+          await ours.add(id);
+          result = { ...result, structuredContent: { ...made, run: ours.run } };
+        }
       }
+      if (ours) result = this.remoteGuard!.withoutPaths(result);
       // Update session activity
       this.session.updateActivity();
       this.trackRawDevelopState(name, result);
@@ -1393,7 +1400,8 @@ export class EditmameiServer {
       return result;
     } catch (error) {
       this.logger.error(`Tool execution failed: ${name}`, error);
-      return toolErrorResult('Error', error);
+      const failed = toolErrorResult('Error', error);
+      return remoteDocuments() && this.remoteGuard ? this.remoteGuard.withoutPaths(failed) : failed;
     }
   }
 
@@ -1545,7 +1553,7 @@ export class EditmameiServer {
    */
   private resolveLiveVersionInBackground(): void {
     if (this.liveVersionResolutionAttempted || this.psVersion !== null) return;
-    void (async () => {
+    void apart(async () => {
       try {
         const connection = this.session.getConnection();
         const snippet = await this.snippetClient.build('pingState');
@@ -1573,7 +1581,7 @@ export class EditmameiServer {
           `background ps_version resolution failed: ${err instanceof Error ? err.message : String(err)}`
         );
       }
-    })();
+    });
   }
 
   /**

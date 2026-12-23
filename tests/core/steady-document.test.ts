@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PhotoshopAPIFactory } from '@editmamei/api/photoshop-api.ts';
 import { decodeScriptResult } from '@editmamei/platform/script-result.ts';
-import { DOCUMENT_GONE, steadily } from '@editmamei/core/steady-document.ts';
+import { apart, DOCUMENT_GONE, steadily } from '@editmamei/core/steady-document.ts';
 import { makeConnection } from '../fixtures/fake-connection.ts';
 
 /** Just enough of Photoshop to run the wrapped scripts: documents, and which one is active. */
@@ -75,6 +75,34 @@ describe('a call that is several scripts', () => {
     expect(app.documents[0].edits).toBe(0);
   });
 
+  it('leaves the other documents alone after that, whatever it still tries', async () => {
+    const { app, run } = photoshop([1, 2]);
+    const ps = await api(run);
+    await steadily(async () => {
+      await ps.executeScript('return 1;');
+      app.documents.shift();
+      app.active = app.documents[0];
+      for (let n = 0; n < 3; n++)
+        await expect(ps.executeScript(EDIT)).rejects.toThrow(DOCUMENT_GONE);
+      // Nor when nothing is open for a while.
+      app.documents.length = 0;
+      app.active = undefined;
+      await expect(ps.executeScript('return 1;')).rejects.toThrow(DOCUMENT_GONE);
+    });
+    await steadily(() => ps.executeScript('return 1;'));
+  });
+
+  it('holds nothing that is started beside it', async () => {
+    const { app, run } = photoshop([1, 2]);
+    const ps = await api(run);
+    await steadily(async () => {
+      await ps.executeScript('return 1;');
+      app.active = app.documents[1];
+      expect(await apart(() => ps.executeScript('return app.activeDocument.id;'))).toBe(2);
+      expect(await ps.executeScript(EDIT)).toBe(1);
+    });
+  });
+
   it('starts afresh with each call, and with no document open', async () => {
     const { app, run } = photoshop([1, 2]);
     const ps = await api(run);
@@ -99,11 +127,13 @@ describe('a call that is several scripts', () => {
 });
 
 describe('a Photoshop that turns a script away', () => {
-  it('is said to be busy, and that the step did not run', async () => {
+  it('is said to be busy, and that part of an edit may be done', async () => {
     const conn = makeConnection({
       throwOnExecute: new Error('did not answer: the application is busy (0x8001010A)'),
     });
     const ps = await new PhotoshopAPIFactory(conn.asConnection()).createAPI();
-    await expect(ps.executeScript('return 1;')).rejects.toThrow(/busy: a dialog.*did not run/);
+    await expect(ps.executeScript('return 1;')).rejects.toThrow(
+      /busy: a dialog.*may be done in part/
+    );
   });
 });

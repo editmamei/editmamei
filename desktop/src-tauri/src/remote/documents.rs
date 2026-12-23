@@ -1,8 +1,8 @@
 //! What AI apps call the open photos: "pc:" and a number of the app's own, never used again, whichever editor is at work.
 //! Every id is changed on its way in and out. PhotoCraft names a photo by its place in the list ("pc:0"), and the places
 //! move when a photo closes: with two apps at work, the next edit of one would land on the photo of the other. Photoshop
-//! has an id for each ("ps:12") that stays, but uses them again after a restart, so there a photo is known by its id and
-//! its name together.
+//! has an id for each ("ps:12") that stays, but uses them again after a restart, so nothing that is known of a photo there
+//! outlives the Photoshop it was open in.
 
 use serde_json::{Map, Value};
 use std::collections::VecDeque;
@@ -42,14 +42,37 @@ fn number(document: &str) -> Option<u32> {
     document.strip_prefix(PREFIX)?.parse().ok()
 }
 
+/// A photo that an editor has open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    /// The editor's name for it.
+    pub document: String,
+    pub name: String,
+    /// Photoshop: it has changes that are in no file of its own, whoever made them.
+    pub unsaved: bool,
+}
+
+/// What an editor has open.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listed {
+    /// Which running Photoshop it is. Empty for PhotoCraft, and when Photoshop is closed.
+    pub run: String,
+    pub photos: Vec<Found>,
+}
+
+/// What Photoshop calls the photos that were opened there through remote control, and which running Photoshop it is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ours {
+    pub run: String,
+    pub documents: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Photo {
     /// The number AI apps know it by.
     pub id: u32,
     /// The engine's name for it.
     pub document: String,
-    /// Empty until the engine has listed it.
-    name: String,
     /// It was opened, or made, through remote control. In Photoshop the others are the person's own.
     pub ours: bool,
     /// A checkpoint was set in it before the first edit.
@@ -60,8 +83,8 @@ pub struct Photo {
 #[derive(Default)]
 pub struct Open {
     photos: Vec<Photo>,
-    /// What Photoshop calls photos that took over the id of one of ours, where only ours may be reached.
-    aside: Vec<String>,
+    /// The running Photoshop they are open in.
+    run: String,
 }
 
 /// Goes up for as long as the app runs, from somewhere new each time: an id an AI app still has from an earlier day
@@ -77,11 +100,10 @@ fn next() -> u32 {
     NEXT.fetch_add(1, Ordering::SeqCst)
 }
 
-fn photo(document: String, name: &str, ours: bool) -> Photo {
+fn photo(document: String, ours: bool) -> Photo {
     Photo {
         id: next(),
         document,
-        name: name.into(),
         ours,
         marked: false,
     }
@@ -94,7 +116,7 @@ impl Open {
     }
 
     /// Puts the engine's name for the photo in a call's `document`, and says which place it is. With none given, the
-    /// one that is open is meant; with several open, the app has to say.
+    /// one that is open is meant; with several open, or one that the person opened, the app has to say.
     pub fn aim(&self, args: &mut Map<String, Value>) -> Result<Option<usize>, String> {
         let place = match args.get("document").and_then(Value::as_str) {
             Some(d) => {
@@ -109,6 +131,11 @@ impl Open {
                 );
             }
             None if self.photos.is_empty() => return Ok(None),
+            None if !self.photos[0].ours => {
+                return Err(
+                    "The photo that is open there was opened by the person. Say with document that you mean it; status lists it. open_photo opens another.".into(),
+                );
+            }
             None => 0,
         };
         args.insert(
@@ -133,44 +160,39 @@ impl Open {
         }
         // New ones go at the end of the engine's list.
         while self.photos.len() < count {
-            self.photos.push(photo(String::new(), "", true));
+            self.photos.push(photo(String::new(), true));
         }
         for (place, p) in self.photos.iter_mut().enumerate() {
             p.document = format!("{PREFIX}{place}");
         }
     }
 
-    /// Photoshop: `open` is what it has open, each with its id and name. `all`: photos that the person opened are in it.
-    /// The numbers that name nothing now, and whether that photo is closed: another name with the same id may be the
-    /// same photo saved under it, or another one after Photoshop started again. It gets a new number either way.
-    pub fn is_now(&mut self, open: &[(String, String)], all: bool) -> Vec<(u32, bool)> {
+    /// Photoshop: what it has open. `all`: photos that the person opened are in it. The numbers of those that are closed.
+    pub fn is_now(&mut self, open: &Listed, all: bool) -> Vec<u32> {
         let before = std::mem::take(&mut self.photos);
-        self.aside.retain(|d| open.iter().any(|o| o.0 == *d));
-        for (document, name) in open {
-            match before.iter().find(|p| p.document == *document) {
-                Some(p) if p.name == *name || p.name.is_empty() => self.photos.push(Photo {
-                    name: name.clone(),
-                    ..p.clone()
-                }),
-                Some(_) if !all => self.aside.push(document.clone()),
-                _ if self.aside.contains(document) => {}
-                _ => self.photos.push(photo(document.clone(), name, !all)),
-            }
+        let same = self.run == open.run;
+        self.run.clone_from(&open.run);
+        for f in &open.photos {
+            let known = before.iter().find(|p| same && p.document == f.document);
+            let new = || photo(f.document.clone(), !all);
+            self.photos.push(known.cloned().unwrap_or_else(new));
         }
-        let gone = |p: &Photo| {
-            let here = self.photos.iter().any(|n| n.id == p.id);
-            (!here).then(|| (p.id, !open.iter().any(|o| o.0 == p.document)))
-        };
-        before.iter().filter_map(gone).collect()
+        let here = self.ids();
+        let gone = before.iter().map(|p| p.id);
+        gone.filter(|id| !here.contains(id)).collect()
     }
 
-    /// Photoshop: a call opened or made this photo, or, with `ours` false, found it open. Its number.
-    pub fn opened(&mut self, document: &str, ours: bool) -> u32 {
-        if let Some(p) = self.photos.iter_mut().find(|p| p.document == document) {
-            p.ours |= ours;
+    /// Photoshop: a call opened or made this photo, or, with `ours` false, found it open. `run`: which Photoshop, when the
+    /// answer says it. Its number. One that was there before the call stays whose it was.
+    pub fn opened(&mut self, document: &str, ours: bool, run: Option<&str>) -> u32 {
+        if let Some(run) = run.filter(|r| *r != self.run) {
+            self.photos.clear();
+            self.run = run.into();
+        }
+        if let Some(p) = self.photos.iter().find(|p| p.document == document) {
             return p.id;
         }
-        self.photos.push(photo(document.into(), "", ours));
+        self.photos.push(photo(document.into(), ours));
         self.photos[self.photos.len() - 1].id
     }
 
@@ -189,10 +211,18 @@ impl Open {
         self.photos.retain(|p| p.ours);
     }
 
+    /// A checkpoint counts for one stretch of remote control: the person may have worked on the photo since.
+    pub fn no_marks(&mut self) {
+        self.photos.iter_mut().for_each(|p| p.marked = false);
+    }
+
     /// The engine's names for the photos that were opened through remote control.
-    pub fn ours(&self) -> Vec<String> {
+    pub fn ours(&self) -> Ours {
         let ours = self.photos.iter().filter(|p| p.ours);
-        ours.map(|p| p.document.clone()).collect()
+        Ours {
+            run: self.run.clone(),
+            documents: ours.map(|p| p.document.clone()).collect(),
+        }
     }
 
     /// The numbers as they are now.
@@ -326,55 +356,77 @@ mod tests {
         );
     }
 
-    fn list(open: &[(u32, &str)]) -> Vec<(String, String)> {
-        let one = |(id, name): &(u32, &str)| (format!("ps:{id}"), name.to_string());
-        open.iter().map(one).collect()
+    fn list(run: &str, open: &[u32]) -> Listed {
+        let one = |id: &u32| Found {
+            document: format!("ps:{id}"),
+            name: "a.jpg".into(),
+            unsaved: false,
+        };
+        Listed {
+            run: run.into(),
+            photos: open.iter().map(one).collect(),
+        }
     }
 
     #[test]
     fn a_photo_in_photoshop_keeps_its_number_wherever_it_stands() {
         let mut o = Open::default();
-        let a = o.opened("ps:12", true);
-        assert_eq!(o.opened("ps:12", false), a);
-        assert!(
-            o.is_now(&list(&[(12, "a.jpg"), (15, "b.jpg")]), true)
-                .is_empty()
-        );
+        let a = o.opened("ps:12", true, Some("400"));
+        assert_eq!(o.opened("ps:12", false, None), a);
+        assert!(o.is_now(&list("400", &[12, 15]), true).is_empty());
         let b = o.ids()[1];
-        assert!(
-            o.is_now(&list(&[(15, "b.jpg"), (12, "a.jpg")]), true)
-                .is_empty()
-        );
+        assert!(o.is_now(&list("400", &[15, 12]), true).is_empty());
         assert_eq!(o.ids(), [b, a]);
         assert_eq!(
             aimed(&o, json!({ "document": format!("pc:{a}") })).unwrap(),
             "ps:12"
         );
-        // The one the person opened is not ours, and never becomes it by being listed.
-        assert_eq!(o.ours(), ["ps:12"]);
-        assert_eq!(o.is_now(&list(&[(15, "b.jpg")]), true), [(a, true)]);
+        // The one the person opened is not ours. Neither being listed nor being opened once more makes it so.
+        assert_eq!(o.opened("ps:15", true, Some("400")), b);
+        assert_eq!(
+            (o.ours().run, o.ours().documents),
+            ("400".into(), vec!["ps:12".into()])
+        );
+        assert_eq!(o.is_now(&list("400", &[15]), true), [a]);
     }
 
     #[test]
-    fn an_id_that_photoshop_uses_again_is_another_photo() {
-        let mut o = Open::default();
-        let a = o.opened("ps:12", true);
-        o.is_now(&list(&[(12, "a.jpg")]), true);
-        assert_eq!(o.is_now(&list(&[(12, "tax.psd")]), true), [(a, false)]);
-        assert_ne!(o.ids(), [a]);
-        assert!(o.ours().is_empty());
-        // Where only ours may be reached, it is not reached, however often it is listed.
-        let mut o = Open::default();
-        o.opened("ps:12", true);
-        o.is_now(&list(&[(12, "a.jpg")]), false);
-        for _ in 0..3 {
-            o.is_now(&list(&[(12, "tax.psd")]), false);
-            assert!(o.ids().is_empty() && o.ours().is_empty());
+    fn nothing_known_of_a_photo_outlives_its_photoshop() {
+        for (all, ours) in [(true, vec![]), (false, vec!["ps:12".to_string()])] {
+            let mut o = Open::default();
+            let a = o.opened("ps:12", true, Some("400"));
+            o.is_now(&list("400", &[12]), all);
+            o.mark(a);
+            // Started again: the same id, and another photo.
+            assert_eq!(o.is_now(&list("401", &[12]), all), [a]);
+            assert_ne!(o.ids(), [a]);
+            assert!(!o.get(0).unwrap().marked);
+            // Where only ours are listed, the engine has said that it is.
+            assert_eq!(o.ours().documents, ours);
         }
-        // Closed, the id is free for one of ours.
-        o.is_now(&[], false);
-        o.is_now(&list(&[(12, "c.jpg")]), false);
-        assert_eq!(o.ours(), ["ps:12"]);
+        // A call that starts a closed Photoshop.
+        let mut o = Open::default();
+        let a = o.opened("ps:12", true, Some("400"));
+        assert_eq!(o.is_now(&list("", &[]), true), [a]);
+        let b = o.opened("ps:12", true, Some("401"));
+        assert!(b != a && o.is_now(&list("401", &[12]), true).is_empty());
+        assert_eq!(o.ours().documents, ["ps:12"]);
+    }
+
+    #[test]
+    fn a_photo_of_the_persons_is_never_meant_by_leaving_it_out() {
+        let mut o = Open::default();
+        o.is_now(&list("400", &[15]), true);
+        assert!(
+            aimed(&o, json!({}))
+                .unwrap_err()
+                .contains("opened by the person")
+        );
+        let id = o.ids()[0];
+        assert!(aimed(&o, json!({ "document": format!("pc:{id}") })).is_ok());
+        o.is_now(&list("400", &[]), true);
+        o.opened("ps:16", true, Some("400"));
+        assert_eq!(aimed(&o, json!({})).unwrap(), "ps:16");
     }
 
     #[test]

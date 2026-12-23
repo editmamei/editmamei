@@ -285,7 +285,10 @@ can always be turned off. The code is in `src-tauri/src/remote/`.
 - **In the person's Photoshop** (the engine's `src/core/remote-documents.ts`, `steady-document.ts`): every call names its document, and
   each step goes to that one, or to none, when another becomes the active one meanwhile. Photos that were open before can be seen
   and edited unless the person switches that off. They are never closed or saved over, and a checkpoint is set before the first
-  edit of each. When Photoshop does not answer, a dialog for example, nothing is edited. A raw camera file goes through Camera Raw
+  edit of each. What is known of an open photo ends with the Photoshop process it is open in, because Photoshop uses its ids again.
+  That is told on Windows only, so Photoshop is offered there only. A photo with unsaved changes, by hand or not, is kept as a
+  layered copy before an AI app closes it, or it stays open. Answers carry no path outside the shared folders. When Photoshop does
+  not answer, a dialog for example, nothing is edited. A raw camera file goes through Camera Raw
   as a copy, so no settings file appears beside the original. Photoshop reads the photo files itself, without the sandbox that
   raw files have with PhotoCraft.
 - **Open photos** (`documents.rs`, `session.rs`): each photo has an id that is never used again, so one app closing a photo does not

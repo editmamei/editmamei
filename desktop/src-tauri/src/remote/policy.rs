@@ -112,7 +112,8 @@ fn policy() -> &'static Policy {
 const OPEN_EXTS: &[&str] = &[
     "jpg", "jpeg", "png", "webp", "tif", "tiff", "psd", "heic", "heif", "hif",
 ];
-/// Raw camera files, which a verb with `raw` in its rule opens too. The engine develops them in its sandboxed decoder.
+/// Raw camera files, which a verb with `raw` in its rule opens too. PhotoCraft develops them in the engine's sandboxed
+/// decoder, and in Photoshop its own Camera Raw does.
 const RAW_EXTS: &[&str] = &[
     "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef",
     "srw", "erf", "kdc", "dcr", "mos", "mrw", "3fr", "iiq", "rwl",

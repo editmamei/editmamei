@@ -14,7 +14,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::activity::Outcome;
-use super::documents::{self, Names, Open, Photo};
+use super::documents::{self, Found, Listed, Names, Open, Ours, Photo};
 use super::engine::{CallEnd, LAST_CHANCE};
 use super::jws::Grant;
 use super::link;
@@ -24,6 +24,8 @@ use super::policy::{self, Decision, EditorApp, Shared};
 const ASK: Duration = Duration::from_secs(10);
 /// How long a checkpoint may take.
 const MARK: Duration = Duration::from_secs(30);
+/// Photoshop: a call that has fewer milliseconds left than this, after the look at what is open, is not made.
+const ENOUGH: u64 = 5_000;
 /// How long a running step has to end once remote control is off, so that work on the open photos can be kept.
 const OFF_WITH_WORK: Duration = Duration::from_secs(15);
 /// The same when there is nothing to keep.
@@ -49,11 +51,8 @@ pub trait Editor: Send + Sync + 'static {
         stop: impl Future<Output = ()> + Send,
         quit: impl Future<Output = ()> + Send,
     ) -> impl Future<Output = CallEnd> + Send;
-    /// What is open: what the editor calls each photo, and its name.
-    fn documents(
-        &self,
-        within: Duration,
-    ) -> impl Future<Output = Option<Vec<(String, String)>>> + Send;
+    /// What is open.
+    fn documents(&self, within: Duration) -> impl Future<Output = Option<Listed>> + Send;
     /// Sets a checkpoint in an open photo, to go back to.
     fn mark(&self, document: &str, within: Duration) -> impl Future<Output = bool> + Send;
     /// Saves an open photo with its layers as a new file.
@@ -73,7 +72,7 @@ pub trait Host: Send + Sync + 'static {
     /// `ours`: what Photoshop calls the photos that were opened there through remote control.
     fn start_editor(
         &self,
-        ours: &[String],
+        ours: &Ours,
     ) -> impl Future<Output = Result<Arc<Self::Editor>, String>> + Send;
     /// A new editor is in use.
     fn holds(&self, editor: &Arc<Self::Editor>);
@@ -133,6 +132,7 @@ impl Photos {
         if !shared.open_too {
             self.open.only_ours();
         }
+        self.open.no_marks();
         let ids = self.open.ids();
         self.unsaved.retain(|id| ids.contains(id));
         self.unexported.retain(|id| ids.contains(id));
@@ -141,7 +141,7 @@ impl Photos {
     }
 
     /// What Photoshop calls the photos that were opened there through remote control.
-    pub fn ours(&self) -> Vec<String> {
+    pub fn ours(&self) -> Ours {
         self.open.ours()
     }
 
@@ -280,13 +280,13 @@ impl<H: Host> Session<H> {
     }
 
     /// What Photoshop has open now.
-    fn now_open(&self, open: &[(String, String)]) {
+    fn now_open(&self, open: &Listed) {
         let closed = {
             let mut photos = self.photos.lock().unwrap();
             let gone = photos.open.is_now(open, self.shared.open_too);
             let mut closed = 0;
-            for (id, over) in gone {
-                closed += usize::from(over && photos.unexported.contains(&id));
+            for id in gone {
+                closed += usize::from(photos.unexported.contains(&id));
                 photos.forget(id);
             }
             closed
@@ -376,7 +376,8 @@ impl<H: Host> Session<H> {
     }
 
     /// An AI app is closing a photo. Work on it that was never saved is kept as a new file first: words in a photo may
-    /// have talked the app into it. What stands in the way of closing it, if anything.
+    /// have talked the app into it. In Photoshop the person may have gone on with it by hand, so there Photoshop says
+    /// whether anything in it is not saved. What stands in the way of closing it, if anything.
     async fn keep_before_closing(
         &self,
         editor: &H::Editor,
@@ -389,13 +390,13 @@ impl<H: Host> Session<H> {
             let place = photos.open.aim(&mut args.clone()).ok().flatten();
             place
                 .and_then(|p| photos.open.get(p))
-                .filter(|p| photos.unexported.contains(&p.id))
+                .filter(|p| self.lasting() || photos.unexported.contains(&p.id))
                 .map(|p| (p.document.clone(), p.id))
         };
         let Some((document, id)) = work else {
             return Ok(());
         };
-        if !self.shared.allow.save {
+        if !self.shared.allow.save && !self.lasting() {
             self.host.lost(1);
             self.host.tell(
                 "An AI app closed a photo with edits that were not saved, because Save is switched off."
@@ -403,13 +404,24 @@ impl<H: Host> Session<H> {
             );
             return Ok(());
         }
-        const NO: &str = "This photo has edits that are not saved, and they could not be kept. It is still open: export it, then close it.";
+        let no = if self.lasting() {
+            "This photo has changes that are not saved, and they could not be kept, so it stays open in Photoshop. The person can close it there."
+        } else {
+            "This photo has edits that are not saved, and they could not be kept. It is still open: export it, then close it."
+        };
         let began = Instant::now();
-        let open = editor.documents(ASK).await.ok_or(NO)?;
-        let (_, name) = open.iter().find(|o| o.0 == document).ok_or(NO)?;
-        let file = policy::unfinished_file(name, &self.shared.output).ok_or(NO)?;
+        let open = editor.documents(ASK).await.ok_or(no)?;
+        let found: Option<&Found> = open.photos.iter().find(|f| f.document == document);
+        let found = found.ok_or(no)?;
+        if self.lasting() && !found.unsaved {
+            return Ok(());
+        }
+        if !self.shared.allow.save {
+            return Err("This photo has changes that are not saved, and Save is switched off, so it stays open in Photoshop. The person can close it there.".into());
+        }
+        let file = policy::unfinished_file(&found.name, &self.shared.output).ok_or(no)?;
         if !editor.keep(&document, &file, within).await {
-            return Err(NO.into());
+            return Err(no.into());
         }
         documents::kept(id, &file);
         self.belongs(id, &file);
@@ -455,9 +467,11 @@ impl<H: Host> Session<H> {
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("psd"))
         {
-            return not(
-                "A file with layers is not sent to their account: export a .jpg, .png, .webp or .tif for that.",
-            );
+            return not(if self.lasting() {
+                "A file with layers is not sent to their account: export a .jpg or .png for that."
+            } else {
+                "A file with layers is not sent to their account: export a .jpg, .png, .webp or .tif for that."
+            });
         }
         match self.host.send(file, from.as_deref()) {
             Ok(id) => Some((
@@ -558,9 +572,13 @@ impl<H: Host> Session<H> {
                     return (result(&refusal(&why)), Outcome::Failed);
                 },
             }
-            ms = ms
-                .saturating_sub(began.elapsed().as_millis() as u64)
-                .max(1_000);
+            let left = ms.saturating_sub(began.elapsed().as_millis() as u64);
+            // Cut off a moment later, Photoshop would still do it.
+            if left < ENOUGH.min(ms) {
+                let why = "Photoshop on that computer is slow to answer now, so nothing was done. Try again in a moment.";
+                return (result(&refusal(why)), Outcome::Failed);
+            }
+            ms = left;
         }
         if verb == "close_photo" {
             let (began, within) = (Instant::now(), Duration::from_millis(ms / 2));
@@ -671,6 +689,15 @@ impl<H: Host> Session<H> {
                 (error_text(&call.id, "failed", &why), Outcome::Failed)
             }
             CallEnd::Done(mut r) => {
+                if self.lasting() {
+                    if !self.shared.open_too && strangers(&r, &names) {
+                        let why = "What is open in Photoshop changed just now. Ask again.";
+                        return (result(&refusal(why)), Outcome::Failed);
+                    }
+                    if let Some(o) = r["structuredContent"].as_object_mut() {
+                        o.remove("run");
+                    }
+                }
                 documents::rename(&mut r, &names, self.shared.editor);
                 if let Some((text, id)) = sent {
                     say_sent(&mut r, &text, &id);
@@ -691,7 +718,9 @@ impl<H: Host> Session<H> {
                 (text, outcome)
             }
             CallEnd::Failed(_) | CallEnd::Gone | CallEnd::TooLong => {
-                let why = ended_text(&end, self.shared.editor);
+                let mut why = Value::from(ended_text(&end, self.shared.editor));
+                documents::rename(&mut why, &names, self.shared.editor);
+                let why = why.as_str().unwrap_or("");
                 let closed = if gone {
                     " The photos that were open are closed."
                 } else {
@@ -726,7 +755,7 @@ impl<H: Host> Session<H> {
         let new = match (verb, made["document"].as_str()) {
             ("open_photo" | "new_canvas", Some(document)) => {
                 let ours = made["already_open"] != true || !self.shared.open_too;
-                Some(photos.open.opened(document, ours))
+                Some(photos.open.opened(document, ours, made["run"].as_str()))
             }
             _ => None,
         };
@@ -750,9 +779,10 @@ impl<H: Host> Session<H> {
             editor.stop();
             return before;
         };
-        let closed = place.filter(|_| verb == "close_photo" && open.len() < before.len());
+        let count = open.photos.len();
+        let closed = place.filter(|_| verb == "close_photo" && count < before.len());
         let mut photos = self.photos.lock().unwrap();
-        photos.open.settle(open.len(), closed);
+        photos.open.settle(count, closed);
         let now = photos.open.ids();
         if let Some((_, id)) = closed.and_then(|p| before.get(p)) {
             photos.unsaved.remove(id);
@@ -847,7 +877,7 @@ impl<H: Host> Session<H> {
         if self.photos.lock().unwrap().unsaved.is_empty() {
             return None;
         }
-        let open = editor.documents(ASK).await.unwrap_or_default();
+        let open = editor.documents(ASK).await.unwrap_or_default().photos;
         let (ids, known) = {
             let mut p = self.photos.lock().unwrap();
             let ids = p.open.ids();
@@ -861,7 +891,7 @@ impl<H: Host> Session<H> {
             }
         };
         let mut kept = Vec::new();
-        for ((document, name), id) in open.iter().zip(ids) {
+        for (Found { document, name, .. }, id) in open.iter().zip(ids) {
             if !self.photos.lock().unwrap().unsaved.contains(&id) {
                 continue;
             }
@@ -887,6 +917,13 @@ impl<H: Host> Session<H> {
         }
         self.over(&kept, self.shared.allow.save)
     }
+}
+
+/// Whether an answer lists a photo that has no number: where only ours may be reached, it is not named.
+fn strangers(answer: &Value, names: &Names) -> bool {
+    let known = |d: &Value| names.iter().any(|n| d["document"] == n.0.as_str());
+    let listed = answer["structuredContent"]["documents"].as_array();
+    listed.is_some_and(|l| !l.iter().all(known))
 }
 
 /// What an AI app hears of a call that gave no result.

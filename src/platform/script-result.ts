@@ -9,7 +9,7 @@
  *   - a bare scalar rendered with `String()`, for numbers and booleans;
  *   - a failure line, marked by a leading `ERROR:`.
  */
-import { leftActive } from '../core/steady-document.js';
+import { DOCUMENT_GONE, documentGone, leftActive } from '../core/steady-document.js';
 
 /**
  * Leading token marking a failure that happened *outside* Photoshop's script
@@ -97,11 +97,12 @@ export function decodeScriptResult(raw: string): unknown {
   }
 
   if (!isEnvelope(parsed)) return parsed;
-  leftActive(parsed.active);
+  const detail = parsed.error ?? {};
+  if (!parsed.ok && detail.message === DOCUMENT_GONE) documentGone();
+  else leftActive(parsed.active);
 
   if (parsed.ok) return parsed.value;
 
-  const detail = parsed.error ?? {};
   throw new PhotoshopScriptError(
     typeof detail.message === 'string' ? detail.message : '',
     asNumberOrNull(detail.number),

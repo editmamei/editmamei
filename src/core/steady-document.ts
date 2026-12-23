@@ -12,21 +12,36 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 interface Steady {
   /** The document the last script left active. Undefined until one has said. */
   active?: number;
+  /** That document was closed by someone else: nothing more of the call runs. */
+  gone?: true;
 }
 
-const calls = new AsyncLocalStorage<Steady>();
+/** One for the process: a module that is bundled apart from the host brings its own copy of this file. */
+const KEY = Symbol.for('editmamei.steady-document');
+const shared = globalThis as { [KEY]?: AsyncLocalStorage<Steady> };
+const calls = (shared[KEY] ??= new AsyncLocalStorage<Steady>());
 
 export function steadily<T>(run: () => Promise<T>): Promise<T> {
   return calls.run({}, run);
+}
+
+/** Runs something that is no part of the call it is started in, and so is held to no document. */
+export function apart<T>(run: () => T): T {
+  return calls.exit(run);
 }
 
 /** Said when the document is gone. The script that found out has done nothing. */
 export const DOCUMENT_GONE =
   'The photo this step was working on was closed in Photoshop. What was left of the step was not done.';
 
-/** What the next script of this call runs first, or nothing outside `steadily`. */
+/**
+ * What the next script of this call runs first, or nothing outside `steadily`. Throws once the document is gone: what
+ * is left of the call, its clean-up too, would reach another one.
+ */
 export function holdDocument(): string {
-  const id = calls.getStore()?.active;
+  const call = calls.getStore();
+  if (call?.gone) throw new Error(DOCUMENT_GONE);
+  const id = call?.active;
   if (id === undefined) return '';
   return `(function(){
       var at = null;
@@ -37,6 +52,12 @@ export function holdDocument(): string {
       }
       throw new Error(${JSON.stringify(DOCUMENT_GONE)});
     })();`;
+}
+
+/** A script of this call found its document gone, and did nothing. */
+export function documentGone(): void {
+  const call = calls.getStore();
+  if (call) call.gone = true;
 }
 
 /** A script of this call has ended with this document active. Null or nothing: none is open. */

@@ -36,6 +36,7 @@ afterEach(() => {
 });
 
 const env = (documents?: string, opened?: string) => ({
+  EDITMAMEI_REMOTE_RUN: '400',
   EDITMAMEI_REMOTE_CONTROL: 'preview,edit,save',
   EDITMAMEI_REMOTE_DOCUMENTS: documents,
   EDITMAMEI_REMOTE_OPENED: opened,
@@ -48,20 +49,73 @@ describe('documents in the person’s own Photoshop', () => {
     expect(remoteDocumentsFromEnv(env('all'))!.all).toBe(true);
     for (const other of ['own', '', 'ALL', 'yes'])
       expect(remoteDocumentsFromEnv(env(other))!.all, other).toBe(false);
-    const known = remoteDocumentsFromEnv(env('own', 'ps:12, ps:15,gimp:3,ps:x,7'))!;
+    const told = env('own', 'ps:12, ps:15,gimp:3,ps:x,7');
+    const known = remoteDocumentsFromEnv(told)!;
     expect([12, 15, 3, 7].filter((id) => known.isOurs(id))).toEqual([12, 15]);
+    // An id says nothing without the Photoshop it is from.
+    expect(remoteDocumentsFromEnv({ ...told, EDITMAMEI_REMOTE_RUN: undefined })!.isOurs(12)).toBe(
+      false
+    );
   });
 
-  it('are named only when the person allows it', () => {
-    const open = [{ id: '1' }, { id: '2' }];
-    expect(new RemoteDocuments(false, [2]).seen(open)).toEqual([{ id: '2' }]);
-    expect(new RemoteDocuments(true, [2]).seen(open)).toEqual(open);
+  it('are left alone by an engine that was not told whose they are', () => {
+    const docs = remoteDocumentsFromEnv({ ...env(), EDITMAMEI_EDITOR: 'photoshop' })!;
+    expect(docs.all).toBe(false);
+    const guard = remoteGuardFromEnv({ ...env(), EDITMAMEI_EDITOR: 'photoshop' })!;
+    expect(guard.problem('preview', { document: 'ps:1' })).toMatch(/not open for Remote control/);
   });
 
-  it('that are closed are forgotten, because Photoshop uses their ids again', () => {
+  it('are named only when the person allows it', async () => {
+    const open = async () => [{ id: '1' }, { id: '2' }];
+    expect(await new RemoteDocuments(false, [2]).listed(open)).toEqual([{ id: '2' }]);
+    expect(await new RemoteDocuments(true, [2]).listed(open)).toEqual(await open());
+  });
+
+  it('that are closed are forgotten', async () => {
     const docs = new RemoteDocuments(false, [1, 2]);
-    docs.seen([{ id: 2 }]);
-    expect(docs.seen([{ id: 1 }, { id: 2 }])).toEqual([{ id: 2 }]);
+    await docs.listed(async () => [{ id: 2 }]);
+    expect(await docs.listed(async () => [{ id: 1 }, { id: 2 }])).toEqual([{ id: 2 }]);
+  });
+
+  it('are nobody’s any more once Photoshop was started again, with the same ids', async () => {
+    const docs = new RemoteDocuments(false, [12], '400');
+    let ids: string[] | undefined = ['400'];
+    docs.photoshop = async () => (ids ? { state: 'running', ids } : { state: 'closed' });
+    const open = async () => [{ id: 12, name: 'tax.psd' }];
+    expect(await docs.listed(open)).toHaveLength(1);
+    // Opening a file from its folder starts a second one for a moment.
+    ids = ['7', '400'];
+    expect(await docs.listed(open)).toHaveLength(1);
+    ids = ['401'];
+    expect(await docs.listed(open)).toEqual([]);
+    expect([docs.isOurs(12), docs.run]).toEqual([false, '401']);
+    // Closed in between, and even with the number of the process used again.
+    await docs.add(12);
+    ids = undefined;
+    expect(await docs.listed(open)).toEqual([]);
+    ids = ['401'];
+    expect(await docs.listed(open)).toEqual([]);
+  });
+
+  it('are listed from one Photoshop only, and not at all when that cannot be told', async () => {
+    const docs = new RemoteDocuments(false, [12], '400');
+    let asked = 0;
+    // Started again while it is being asked, once and then over and over.
+    docs.photoshop = async () => ({ state: 'running', ids: [asked++ < 1 ? '400' : '401'] });
+    const open = async () => [{ id: 12 }];
+    expect(await docs.listed(open)).toEqual([]);
+    docs.photoshop = async () => ({ state: 'running', ids: [String(asked++)] });
+    await expect(docs.listed(open)).rejects.toThrow(/started again/);
+  });
+
+  it('opened by a call that starts Photoshop are ours in that one', async () => {
+    const docs = new RemoteDocuments(false);
+    docs.photoshop = async () => ({ state: 'closed' });
+    expect(await docs.listed(async () => [])).toEqual([]);
+    docs.photoshop = async () => ({ state: 'running', ids: ['55'] });
+    await docs.add(3);
+    expect(await docs.listed(async () => [{ id: 3 }])).toHaveLength(1);
+    expect(docs.run).toBe('55');
   });
 
   it('are read from an exact id', () => {
@@ -102,6 +156,18 @@ describe('the guard in the person’s own Photoshop', () => {
     expect(guard('all').problem('history', { op: 'delete', ...ours })).toBeUndefined();
   });
 
+  it('only looks at what was open before, without changing its selection on the way', () => {
+    const calls = [
+      ['get_histogram', { selected_only: true }],
+      ['selection_preview', { name: 'sky' }],
+    ] as const;
+    for (const [verb, args] of calls) {
+      expect(guard('all').problem(verb, { ...args, ...theirs }), verb).toBeDefined();
+      expect(guard('all').problem(verb, { ...args, ...ours }), verb).toBeUndefined();
+      expect(guard('all').problem(verb, theirs), verb).toBeUndefined();
+    }
+  });
+
   it('leaves an editor of its own as it was', () => {
     const own = remoteGuardFromEnv(env())!;
     expect(own.problem('layer', {})).toBeUndefined();
@@ -110,14 +176,15 @@ describe('the guard in the person’s own Photoshop', () => {
 });
 
 /** Photoshop as the bindings see it, with these documents open. */
-function context(docs: { id: number; name: string; path?: string }[]) {
+function context(docs: { id: number; name: string; path?: string; active?: boolean }[]) {
   const sent: { tool: string; args: Record<string, unknown> }[] = [];
   const during: { files: string[]; sidecar?: string }[] = [];
   const ctx: BindContext = {
     has: () => true,
     invoke: async (tool, args) => {
       sent.push({ tool, args });
-      if (tool === 'ps_document') return { content: [], structuredContent: { documents: docs } };
+      if (tool === 'ps_document')
+        return { content: [], structuredContent: { documents: [...docs] } };
       if (tool === 'ps_develop_raw') {
         const at = dirname(String(args.file_path));
         const xmp = join(at, 'boat.xmp');
@@ -128,6 +195,16 @@ function context(docs: { id: number; name: string; path?: string }[]) {
         if (args.mode === 'read' && !existsSync(xmp))
           return { content: [], structuredContent: { warning: 'no sidecar beside the file' } };
         if (args.mode === 'adjust') writeFileSync(xmp, 'made here');
+      }
+      // Opened after a time-out, it does not say whether the file was open before.
+      if (tool === 'ps_open_document') {
+        const file = String(args.file_path);
+        if (!docs.some((d) => d.path === file)) docs.push({ id: 31, name: 'new', path: file });
+        return { content: [], structuredContent: { success: true, reprobed: true } };
+      }
+      if (tool === 'ps_close_document') {
+        const context = { hasDocument: true, name: 'tax.psd' };
+        return { content: [], structuredContent: { closed: true, context } };
       }
       return { content: [], structuredContent: {} };
     },
@@ -183,6 +260,31 @@ describe('opening a photo in the person’s own Photoshop', () => {
   });
 });
 
+describe('a file that is open already', () => {
+  it('is said to be, however it was opened', async () => {
+    const file = join(dir, 'a.jpg');
+    setRemoteDocuments(new RemoteDocuments(true));
+    const theirs = await open(file, context([{ id: 9, name: 'a.jpg', path: file }]).ctx);
+    expect(theirs.structuredContent).toMatchObject({ document: 'ps:9', already_open: true });
+    const ours = await open(file, context([{ id: 9, name: 'b.jpg' }]).ctx);
+    expect(ours.structuredContent).toMatchObject({ document: 'ps:31' });
+    expect(ours.structuredContent).not.toHaveProperty('already_open');
+  });
+});
+
+describe('closing a photo', () => {
+  it('says nothing of the one that is active then', async () => {
+    const close = async () => {
+      const { ctx } = context([]);
+      const r = await photoshopAdapter.bindings.close_photo!.default!.run({}, ctx);
+      return r.structuredContent;
+    };
+    expect(await close()).toHaveProperty('context.name', 'tax.psd');
+    setRemoteDocuments(new RemoteDocuments(false));
+    expect(await close()).toEqual({ closed: true });
+  });
+});
+
 describe('asking what is open', () => {
   it('does not start Photoshop, and leaves out what is not for Remote control', async () => {
     const docs = new RemoteDocuments(false, [2]);
@@ -193,7 +295,7 @@ describe('asking what is open', () => {
     ]);
     const list = () => photoshopAdapter.listDocuments(c.ctx);
     expect((await list()).map((d) => d.name)).toEqual(['ours']);
-    docs.photoshop = async () => 'closed';
+    docs.photoshop = async () => ({ state: 'closed' });
     c.sent.length = 0;
     expect(await list()).toEqual([]);
     expect(c.sent).toEqual([]);
@@ -227,13 +329,17 @@ describe('status', () => {
     setRemoteDocuments(docs);
     const said = { closed: 'Photoshop closed', absent: 'Photoshop not found' };
     for (const state of ['closed', 'absent'] as const) {
-      docs.photoshop = async () => state;
+      docs.photoshop = async () => ({ state });
       const { asked, editor, text } = await status();
       expect(asked).toEqual([]);
       expect(editor).toMatchObject({ editor: 'photoshop', loaded: true, not_running: state });
       expect(text).toContain(said[state]);
     }
-    docs.photoshop = async () => 'running';
+    docs.photoshop = async () => {
+      throw new Error('no answer');
+    };
+    expect((await status()).asked).toEqual([]);
+    docs.photoshop = async () => ({ state: 'running', ids: ['1'] });
     const { asked, editor } = await status();
     expect(asked).toContain('ps_ping');
     expect(editor.not_running).toBeUndefined();

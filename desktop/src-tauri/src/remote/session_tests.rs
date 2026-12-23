@@ -40,6 +40,12 @@ struct Shop {
     /// Id and file of each.
     open: Mutex<Vec<(u32, String)>>,
     last: AtomicU32,
+    /// Goes up when it is started again.
+    run: AtomicU32,
+    /// Those with nothing in them that is not saved.
+    clean: Mutex<Vec<String>>,
+    /// How long it takes to say what is open.
+    slow: Mutex<Duration>,
     /// A dialog is open: it answers nothing.
     busy: AtomicBool,
     /// Checkpoints it was asked for.
@@ -55,6 +61,15 @@ impl Shop {
     fn close(&self, document: &str) {
         let is = |o: &(u32, String)| format!("ps:{}", o.0) == document;
         self.open.lock().unwrap().retain(|o| !is(o));
+    }
+    /// Closed, and started again with this open.
+    fn again(&self, open: &[(u32, &str)]) {
+        self.run.fetch_add(1, Ordering::SeqCst);
+        let one = |o: &(u32, &str)| (o.0, o.1.to_string());
+        *self.open.lock().unwrap() = open.iter().map(one).collect();
+    }
+    fn run(&self) -> String {
+        (400 + self.run.load(Ordering::SeqCst)).to_string()
     }
     fn busy(&self, busy: bool) {
         self.busy.store(busy, Ordering::SeqCst);
@@ -150,7 +165,15 @@ impl Editor for Desk {
                     shop.close(&document);
                 }
             }
-            let r = json!({ "isError": matches!(step, Step::Refused), "structuredContent": { "document": document } });
+            let mut r = json!({ "isError": matches!(step, Step::Refused), "structuredContent": { "document": document } });
+            if let Some(shop) = &self.shop {
+                r["structuredContent"]["run"] = shop.run().into();
+                if verb == "status" {
+                    let open = shop.open.lock().unwrap().clone();
+                    let one = |o: &(u32, String)| json!({ "document": format!("ps:{}", o.0), "name": o.1 });
+                    r["structuredContent"]["documents"] = open.iter().map(one).collect();
+                }
+            }
             let _ = tx.send(json!({ "result": r }));
             std::future::pending::<()>().await
         };
@@ -168,7 +191,7 @@ impl Editor for Desk {
         }
         end
     }
-    async fn documents(&self, within: Duration) -> Option<Vec<(String, String)>> {
+    async fn documents(&self, within: Duration) -> Option<Listed> {
         let open = self.open.lock().unwrap().clone();
         let Some(open) = open else {
             tokio::time::sleep(within).await;
@@ -182,16 +205,32 @@ impl Editor for Desk {
                 .into_owned()
         };
         if let Some(shop) = &self.shop {
+            let slow = *shop.slow.lock().unwrap();
+            tokio::time::sleep(slow).await;
             let open = shop.open.lock().unwrap();
-            let list = open.iter().map(|(id, f)| (format!("ps:{id}"), name(f)));
-            return (!shop.busy.load(Ordering::SeqCst)).then(|| list.collect());
+            let clean = shop.clean.lock().unwrap();
+            let photos = open.iter().map(|(id, f)| {
+                let document = format!("ps:{id}");
+                Found {
+                    unsaved: !clean.contains(&document),
+                    name: name(f),
+                    document,
+                }
+            });
+            return (!shop.busy.load(Ordering::SeqCst)).then(|| Listed {
+                run: shop.run(),
+                photos: photos.collect(),
+            });
         }
-        Some(
-            open.iter()
-                .enumerate()
-                .map(|(i, f)| (format!("pc:{i}"), name(f)))
-                .collect(),
-        )
+        let one = |(i, f)| Found {
+            document: format!("pc:{i}"),
+            name: name(f),
+            unsaved: false,
+        };
+        Some(Listed {
+            run: String::new(),
+            photos: open.iter().enumerate().map(one).collect(),
+        })
     }
     async fn mark(&self, document: &str, _: Duration) -> bool {
         let shop = self.shop.as_ref().unwrap();
@@ -218,7 +257,7 @@ impl Editor for Desk {
 struct Stage {
     shop: Option<Arc<Shop>>,
     /// The photos each editor was told are ours.
-    ours: Mutex<Vec<Vec<String>>>,
+    ours: Mutex<Vec<Ours>>,
     desks: Mutex<Vec<Arc<Desk>>>,
     start_takes: Mutex<Duration>,
     told: Mutex<Vec<String>>,
@@ -245,8 +284,8 @@ impl Host for Arc<Stage> {
             ms: 180_000,
         })
     }
-    async fn start_editor(&self, ours: &[String]) -> Result<Arc<Desk>, String> {
-        self.ours.lock().unwrap().push(ours.into());
+    async fn start_editor(&self, ours: &Ours) -> Result<Arc<Desk>, String> {
+        self.ours.lock().unwrap().push(ours.clone());
         let takes = *self.start_takes.lock().unwrap();
         tokio::time::sleep(takes).await;
         let desk = Desk::on(self.shop.clone());
@@ -1234,8 +1273,8 @@ async fn in_photoshop_an_edit_lands_on_its_photo_whatever_the_person_does() {
     shop.close(&theirs);
     r.edit(&a).await;
     assert_eq!(r.last().1, "ps:12");
-    // Photoshop was started again, and uses that id for another photo.
-    *shop.open.lock().unwrap() = vec![(12, "C:/x/other.jpg".into())];
+    // Photoshop was started again, and uses that id for the person's photo, which even has the same name.
+    shop.again(&[(12, "a.jpg")]);
     let n = r.desk.verbs().len();
     let answer = r.edit(&a).await;
     assert_eq!(answer["result"]["isError"], true, "{answer}");
@@ -1317,7 +1356,11 @@ async fn the_photos_in_photoshop_outlive_the_engine() {
     assert!(!r.desk.alive());
     // The next one is told which photos are ours, and goes on with the same number.
     r.edit(&a).await;
-    assert_eq!(*r.stage.ours.lock().unwrap(), [["ps:12"]]);
+    let ours = Ours {
+        run: "400".into(),
+        documents: vec!["ps:12".into()],
+    };
+    assert_eq!(*r.stage.ours.lock().unwrap(), [ours]);
     let desk = r.stage.desks.lock().unwrap()[0].clone();
     assert_eq!(desk.verbs(), ["add_adjustment"]);
     assert!(r.told().is_empty() && r.lost().is_empty());
@@ -1350,7 +1393,7 @@ async fn turning_it_off_leaves_photoshop_as_it_is() {
     };
     shop.close(&theirs);
     on_again(&mut r, own);
-    assert_eq!(r.session.photos.lock().unwrap().ours(), ["ps:12"]);
+    assert_eq!(r.session.photos.lock().unwrap().ours().documents, ["ps:12"]);
     assert_eq!(r.edit(&other).await["result"]["isError"], true);
     r.finish(true).await;
     // With the other editor, none of it holds.
@@ -1358,7 +1401,7 @@ async fn turning_it_off_leaves_photoshop_as_it_is() {
         editor: EditorApp::Photocraft,
         ..shared
     };
-    assert!(r.session.leaves().go_on(&craft).ours().is_empty());
+    assert_eq!(r.session.leaves().go_on(&craft).ours(), Ours::default());
 }
 
 #[tokio::test(start_paused = true)]
@@ -1379,10 +1422,146 @@ async fn a_photo_that_the_person_closes_in_photoshop_is_told_only_when_it_was_no
 
 #[tokio::test(start_paused = true)]
 async fn a_photo_that_was_open_already_stays_the_persons() {
-    let (r, _) = in_photoshop("ps-already", true);
-    let said = |already: bool| json!({ "structuredContent": { "document": "ps:40", "already_open": already } });
-    r.session.settle_by_answer("open_photo", &said(true), None);
-    assert!(r.session.photos.lock().unwrap().ours().is_empty());
-    r.session.settle_by_answer("open_photo", &said(false), None);
-    assert_eq!(r.session.photos.lock().unwrap().ours(), ["ps:40"]);
+    let (mut r, shop) = in_photoshop("ps-already", true);
+    let theirs = shop.open("C:/x/tax.psd");
+    r.number(&theirs).await.unwrap();
+    let said = |document: &str, more: Value| json!({ "structuredContent": { "document": document, "already_open": more, "run": "400" } });
+    let ours = |r: &Rig| r.session.photos.lock().unwrap().ours().documents;
+    // Said to be, or not said: it was there before the call.
+    for more in [json!(true), json!(false), Value::Null] {
+        let (_, id) = r
+            .session
+            .settle_by_answer("open_photo", &said(&theirs, more), None);
+        assert!(id.is_some() && ours(&r).is_empty());
+    }
+    r.session
+        .settle_by_answer("open_photo", &said("ps:40", json!(true)), None);
+    assert!(ours(&r).is_empty());
+    r.session
+        .settle_by_answer("open_photo", &said("ps:41", Value::Null), None);
+    assert_eq!(ours(&r), ["ps:41"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_checkpoint_does_not_outlive_photoshop_nor_a_stretch_of_remote_control() {
+    let (mut r, shop) = in_photoshop("ps-marks", true);
+    let theirs = shop.open("C:/x/tax.psd");
+    let id = r.number(&theirs).await.unwrap();
+    r.edit(&id).await;
+    shop.again(&[(11, "C:/x/tax.psd")]);
+    let again = r.number(&theirs).await.unwrap();
+    assert_ne!(again, id);
+    r.edit(&again).await;
+    r.edit(&again).await;
+    assert_eq!(shop.marks.lock().unwrap().len(), 2);
+    // The same photo, the next day.
+    r.finish(true).await;
+    let shared = r.session.shared.clone();
+    on_again(&mut r, shared);
+    r.edit(&again).await;
+    assert_eq!(shop.marks.lock().unwrap().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_person_did_by_hand_is_kept_when_an_app_closes_the_photo() {
+    let (mut r, shop) = in_photoshop("ps-hand", true);
+    // Never edited from here, and edited and exported: Photoshop says there is more in both.
+    let a = r.open("a.jpg").await;
+    let b = r.open("b.jpg").await;
+    r.edit(&b).await;
+    r.export("done.jpg", json!({ "document": b })).await;
+    for photo in [&a, &b] {
+        let answer = r.ask("close_photo", json!({ "document": photo })).await;
+        assert_ne!(answer["result"]["isError"], true, "{answer}");
+    }
+    assert_eq!(r.desk.kept(), ["ps:11", "ps:12"]);
+    assert!(shop.open.lock().unwrap().is_empty());
+    // With everything saved there is nothing to keep.
+    let c = r.open("a.jpg").await;
+    shop.clean.lock().unwrap().push("ps:13".into());
+    r.ask("close_photo", json!({ "document": c })).await;
+    assert!(r.desk.kept().len() == 2 && shop.open.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_photo_in_photoshop_that_cannot_be_kept_stays_open() {
+    let shop = Arc::new(Shop::default());
+    let no_save = Allow {
+        save: false,
+        ..BOTH_WAYS
+    };
+    let mut r = rig_on("ps-nosave", no_save, Some(shop.clone()), true);
+    let a = r.open("a.jpg").await;
+    let answer = r.ask("close_photo", json!({ "document": a })).await;
+    assert!(
+        answer.to_string().contains("Save is switched off"),
+        "{answer}"
+    );
+    assert!(!r.desk.verbs().contains(&"close_photo".to_string()));
+    shop.clean.lock().unwrap().push("ps:11".into());
+    let answer = r.ask("close_photo", json!({ "document": a })).await;
+    assert_ne!(answer["result"]["isError"], true, "{answer}");
+
+    let (mut r, shop) = in_photoshop("ps-nokeep", true);
+    let a = r.open("a.jpg").await;
+    r.desk.unkeepable.lock().unwrap().push("ps:11".into());
+    let answer = r.ask("close_photo", json!({ "document": a })).await;
+    assert!(answer.to_string().contains("stays open"), "{answer}");
+    assert_eq!(shop.open.lock().unwrap().len(), 1);
+    assert!(r.lost().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_edit_that_names_no_photo_never_reaches_the_persons() {
+    let (mut r, shop) = in_photoshop("ps-unnamed", true);
+    shop.open("C:/x/tax.psd");
+    let a = r.open("a.jpg").await;
+    r.ask("close_photo", json!({ "document": a })).await;
+    let n = r.desk.verbs().len();
+    let answer = r.ask("add_adjustment", json!({ "type": "invert" })).await;
+    assert!(
+        answer.to_string().contains("opened by the person"),
+        "{answer}"
+    );
+    assert_eq!(r.desk.verbs().len(), n);
+    assert!(shop.marks.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_photo_that_is_left_out_is_not_named_and_no_answer_says_which_photoshop_it_is() {
+    let (mut r, shop) = in_photoshop("ps-names", false);
+    let a = r.open("a.jpg").await;
+    let answer = r.ask("status", json!({})).await;
+    let said = &answer["result"]["structuredContent"];
+    assert_eq!(said["documents"][0]["document"], a);
+    assert!(said.get("run").is_none(), "{answer}");
+    // It turns up between the look at what is open and the answer.
+    r.desk.next(Step::After(Duration::from_secs(1)));
+    r.send("status", json!({}));
+    r.a_moment().await;
+    shop.open("C:/x/tax.psd");
+    let answer = r.answer().await;
+    assert_eq!(answer["result"]["isError"], true);
+    assert!(!answer.to_string().contains("tax"), "{answer}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_photoshop_too_slow_for_the_call_is_not_asked_for_it() {
+    let (mut r, shop) = in_photoshop("ps-slow", true);
+    let a = r.open("a.jpg").await;
+    let n = r.desk.verbs().len();
+    // A grant here lasts three minutes.
+    for (slow, made) in [(175_001, false), (175_000, true)] {
+        *shop.slow.lock().unwrap() = Duration::from_millis(slow);
+        let answer = r.edit(&a).await;
+        assert_eq!(!answer.to_string().contains("nothing was done"), made);
+        assert_eq!(r.desk.verbs().len() > n, made, "{answer}");
+    }
+}
+
+#[test]
+fn an_engine_that_stops_in_photoshop_leaves_the_photos_open() {
+    let text = ended_text(&CallEnd::Gone, EditorApp::Photoshop);
+    assert!(text.contains("may have been done") && text.contains("still open"));
+    assert!(!ended_text(&CallEnd::Gone, EditorApp::Photocraft).contains("still open"));
 }

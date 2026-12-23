@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
+use super::documents::{Found, Listed, Ours};
 use super::policy::{EditorApp, Shared};
 use super::session::Editor;
 use crate::engine::{kill_tree, read_line_lossy};
@@ -66,7 +67,7 @@ const GUARD: &str = "EDITMAMEI_REMOTE_CONTROL";
 
 /// The engine's environment: one editor only, and where it may read and write. `ours`: what Photoshop calls the photos that
 /// were opened there through remote control by an engine before this one.
-pub fn env(shared: &Shared, ours: &[String]) -> Vec<(&'static str, OsString)> {
+pub fn env(shared: &Shared, ours: &Ours) -> Vec<(&'static str, OsString)> {
     let mut roots = OsString::new();
     for f in shared.folders.iter().chain([&shared.output]) {
         if !roots.is_empty() {
@@ -81,7 +82,8 @@ pub fn env(shared: &Shared, ours: &[String]) -> Vec<(&'static str, OsString)> {
         EditorApp::Photoshop => vec![
             ("EDITMAMEI_PHOTOCRAFT", "off".into()),
             ("EDITMAMEI_REMOTE_DOCUMENTS", documents.into()),
-            ("EDITMAMEI_REMOTE_OPENED", ours.join(",").into()),
+            ("EDITMAMEI_REMOTE_OPENED", ours.documents.join(",").into()),
+            ("EDITMAMEI_REMOTE_RUN", ours.run.clone().into()),
         ],
     };
     vars.extend([
@@ -120,7 +122,7 @@ impl Engine {
         launcher: &Path,
         base: Vec<(&'static str, OsString)>,
         shared: &Shared,
-        ours: &[String],
+        ours: &Ours,
     ) -> Result<Arc<Self>, String> {
         const NO: &str = "The editing engine could not start. Restart the app.";
         let mut cmd = Command::new(launcher);
@@ -302,7 +304,7 @@ impl Editor for Engine {
         self.own("history", args, within).await.is_some()
     }
 
-    async fn documents(&self, within: Duration) -> Option<Vec<(String, String)>> {
+    async fn documents(&self, within: Duration) -> Option<Listed> {
         let (verb, args) = match self.editor {
             EditorApp::Photocraft => ("status", json!({})),
             EditorApp::Photoshop => ("inspect", json!({ "what": "documents" })),
@@ -363,7 +365,7 @@ fn the_editor(status: &Value, editor: EditorApp) -> Result<bool, String> {
 }
 
 /// The open photos in an answer. None when Photoshop did not say, which is not the same as nothing open.
-fn listed(answer: &Value, editor: EditorApp) -> Option<Vec<(String, String)>> {
+fn listed(answer: &Value, editor: EditorApp) -> Option<Listed> {
     let found = &answer["structuredContent"];
     let silent = found["unreachable"]
         .as_array()
@@ -372,8 +374,15 @@ fn listed(answer: &Value, editor: EditorApp) -> Option<Vec<(String, String)>> {
         return None;
     }
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-    let one = |d: &Value| (text(&d["document"]), text(&d["name"]));
-    Some(found["documents"].as_array()?.iter().map(one).collect())
+    let one = |d: &Value| Found {
+        document: text(&d["document"]),
+        name: text(&d["name"]),
+        unsaved: d["unsaved"] != false,
+    };
+    Some(Listed {
+        run: text(&found["run"]),
+        photos: found["documents"].as_array()?.iter().map(one).collect(),
+    })
 }
 
 /// How a call ended, and whether the engine is done with it.
@@ -514,7 +523,10 @@ mod tests {
                 open_too,
                 ..Shared::default()
             };
-            let ours = ["ps:12".to_string(), "ps:15".to_string()];
+            let ours = Ours {
+                run: "400".into(),
+                documents: vec!["ps:12".into(), "ps:15".into()],
+            };
             env(&shared, &ours).into_iter().collect()
         };
         let craft = vars(EditorApp::Photocraft, true);
@@ -526,6 +538,7 @@ mod tests {
         assert_eq!(shop["EDITMAMEI_PHOTOCRAFT"], "off");
         assert_eq!(shop["EDITMAMEI_REMOTE_DOCUMENTS"], "own");
         assert_eq!(shop["EDITMAMEI_REMOTE_OPENED"], "ps:12,ps:15");
+        assert_eq!(shop["EDITMAMEI_REMOTE_RUN"], "400");
         assert!(shop.contains_key(GUARD));
         let all = vars(EditorApp::Photoshop, true);
         assert_eq!(all["EDITMAMEI_REMOTE_DOCUMENTS"], "all");
@@ -552,11 +565,23 @@ mod tests {
     #[test]
     fn a_photoshop_that_does_not_answer_is_not_one_with_nothing_open() {
         let said = |unreachable: Value| {
-            let one = json!([{ "document": "ps:12", "name": "a.jpg" }]);
-            json!({ "structuredContent": { "documents": one, "unreachable": unreachable } })
+            // One that does not say whether it is saved counts as one that is not.
+            let two = json!([
+                { "document": "ps:12", "name": "a.jpg", "unsaved": false },
+                { "document": "ps:15", "name": "b.jpg" }
+            ]);
+            json!({ "structuredContent": { "documents": two, "unreachable": unreachable, "run": "400" } })
         };
-        let one = Some(vec![("ps:12".to_string(), "a.jpg".to_string())]);
-        assert_eq!(listed(&said(json!([])), EditorApp::Photoshop), one);
+        let one = |document: &str, name: &str, unsaved| Found {
+            document: document.into(),
+            name: name.into(),
+            unsaved,
+        };
+        let two = Listed {
+            run: "400".into(),
+            photos: vec![one("ps:12", "a.jpg", false), one("ps:15", "b.jpg", true)],
+        };
+        assert_eq!(listed(&said(json!([])), EditorApp::Photoshop), Some(two));
         for silent in [json!(["Photoshop: busy"]), Value::Null] {
             assert_eq!(listed(&said(silent), EditorApp::Photoshop), None);
         }

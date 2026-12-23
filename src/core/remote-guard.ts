@@ -87,6 +87,10 @@ const NO_DOCUMENT = new Set(['status', 'tool_guide', 'list_folder', 'open_photo'
 const SAVED = new Set(['.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.psd']);
 const OPENED = new Set([...SAVED, '.heic', '.heif', '.hif']);
 
+/** The folders of a full path, up to the file's own name. In a text that holds JSON, each backslash is there twice. */
+const FOLDERS =
+  /(?:\b[A-Za-z]:[\\/]|\\{2,4}(?=\w)|(?<![\w.:/])\/(?:Users|Volumes|home|private|var|tmp)\/)[^"'<>|:*?\r\n]*[\\/]/g;
+
 const SWITCHED_OFF: Record<Exclude<RemoteNeed, 'look'>, string> = {
   preview: 'Previews are switched off for Remote control on this computer.',
   edit: 'Edits are switched off for Remote control on this computer.',
@@ -164,7 +168,39 @@ export class RemoteGuard {
       return 'That photo was open in Photoshop before. Only the person at the computer closes it.';
     if (verb === 'history' && args.op === 'delete')
       return 'The checkpoints of a photo that was open before stay.';
+    // These two only look, but on the way they change the selection, or go a step back in the history.
+    if (
+      (verb === 'get_histogram' && args.selected_only !== undefined) ||
+      (verb === 'selection_preview' && args.name !== undefined)
+    )
+      return `${verb} takes no ${verb === 'get_histogram' ? 'selected_only' : 'name'} on a photo that was open before.`;
     return undefined;
+  }
+
+  /**
+   * An answer without where the person keeps their files: a path outside the shared folders is cut down to the file's
+   * name, in the fields and in the text.
+   */
+  withoutPaths(result: ToolResult): ToolResult {
+    const plain = (p: string) => p.replace(/[\\/]+/g, '/').toLowerCase();
+    const roots = [...this.readRoots, ...(this.writeRoot ? [this.writeRoot] : [])]
+      .flatMap((r) => [r, real(r) ?? r])
+      .map((r) => `${plain(r).replace(/\/$/, '')}/`);
+    const cut = (text: string) =>
+      text.replace(FOLDERS, (at) => (roots.some((r) => plain(at).startsWith(r)) ? at : ''));
+    const each = (v: unknown): unknown => {
+      if (typeof v === 'string') return cut(v);
+      if (Array.isArray(v)) return v.map(each);
+      if (v === null || typeof v !== 'object') return v;
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, each(x)]));
+    };
+    return {
+      ...result,
+      content: result.content.map((c) => (c.type === 'text' ? { ...c, text: cut(c.text) } : c)),
+      ...(result.structuredContent
+        ? { structuredContent: each(result.structuredContent) as Record<string, unknown> }
+        : {}),
+    };
   }
 
   private pathProblem(rule: RemoteRule, args: Record<string, unknown>): string | undefined {

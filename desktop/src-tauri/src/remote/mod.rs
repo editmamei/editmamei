@@ -37,6 +37,7 @@ use crate::error::AppError;
 use crate::files::{check_folder_at, local_path, windows_system_roots};
 use crate::util::now_secs;
 use activity::{Activity, Entry, Outcome};
+use documents::Ours;
 use engine::{Engine, ROOTS_SEPARATOR};
 use jws::{DeviceKey, Grant, Jwk, Used};
 use link::{End, Event};
@@ -60,7 +61,8 @@ const STATUS_EVENT: &str = "remote://status";
 /// Calls that may wait while one runs.
 const MAX_WAITING: usize = 5;
 const MAX_FOLDERS: usize = 20;
-const HAS_PHOTOSHOP: bool = cfg!(any(windows, target_os = "macos"));
+/// On a Mac there is no telling yet whether Photoshop was started again, and with that whose the open photos are.
+const HAS_PHOTOSHOP: bool = cfg!(windows);
 /// How long the app may take to close while photos are being kept.
 const EXIT: Duration = Duration::from_secs(20);
 /// How often it tries to turn itself on after Windows started the app, and how long it waits in between: a folder on
@@ -614,7 +616,7 @@ impl Host for App {
         )
     }
 
-    async fn start_editor(&self, ours: &[String]) -> Result<Arc<Engine>, String> {
+    async fn start_editor(&self, ours: &Ours) -> Result<Arc<Engine>, String> {
         start_engine(&self.app, &self.shared, ours).await
     }
 
@@ -789,7 +791,7 @@ fn lost_text(photos: usize) -> String {
 async fn start_engine(
     app: &AppHandle,
     shared: &Shared,
-    ours: &[String],
+    ours: &Ours,
 ) -> Result<Arc<Engine>, String> {
     let launcher = crate::engine::find_launcher(app)?;
     Engine::start(&launcher, crate::engine::engine_env_for(app), shared, ours).await

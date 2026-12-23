@@ -275,8 +275,10 @@ export interface EditorAdapter {
    */
   derive?: { from: BuiltinEditorId; replace?: AdapterBindings; omit?: readonly string[] };
   bindings: AdapterBindings;
-  /** List the editor's open documents (id, name, active). */
-  listDocuments(ctx: BindContext): Promise<{ id: string; name: string; active: boolean }[]>;
+  /** List the editor's open documents (id, name, active). `unsaved`: told only to another device. */
+  listDocuments(
+    ctx: BindContext
+  ): Promise<{ id: string; name: string; active: boolean; unsaved?: boolean }[]>;
   /** Make `doc` the one the editor's own tools act on, when they act on the active document. */
   focus?(doc: DocRef, ctx: BindContext): Promise<void>;
   /**

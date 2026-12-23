@@ -642,7 +642,13 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   }
 
   async function documentsEverywhere(): Promise<ToolResult> {
-    const out: { document: string; editor: EditorId; name: string; active: boolean }[] = [];
+    const out: {
+      document: string;
+      editor: EditorId;
+      name: string;
+      active: boolean;
+      unsaved?: boolean;
+    }[] = [];
     const notes: string[] = [];
     // Every editor at once, each time-boxed: one that is still starting (GIMP's first launch)
     // must not hold up the others' answer.
@@ -669,9 +675,11 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           editor,
           name: d.name,
           active: d.active,
+          ...(d.unsaved === undefined ? {} : { unsaved: d.unsaved }),
         });
       }
     });
+    const run = remoteDocuments()?.run;
     const lines = out.map((d) => `${d.document}  ${d.name}${d.active ? ' (active)' : ''}`);
     return {
       content: [
@@ -682,7 +690,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
             (notes.length ? `\nNot reachable: ${notes.join('; ')}` : ''),
         },
       ],
-      structuredContent: { documents: out, unreachable: notes },
+      structuredContent: { documents: out, unreachable: notes, ...(run ? { run } : {}) },
     };
   }
 
@@ -699,14 +707,26 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     await Promise.all(
       loaded.map(async (editor) => {
         const adapter = engine!.router.adapter(editor)!;
-        const there = editor === 'photoshop' ? await remoteDocuments()?.photoshop() : undefined;
-        if (there === 'absent' || there === 'closed') {
-          const why =
-            there === 'closed'
-              ? 'It is closed, and starts when a photo is opened.'
-              : 'It was not found on this computer.';
-          out[editor] = { ...editorDetail(editor, undefined), not_running: there, notes: [why] };
-          return;
+        const remote = editor === 'photoshop' ? remoteDocuments() : undefined;
+        if (remote) {
+          const there = await remote.photoshop().then(
+            (now) => now.state,
+            () => undefined
+          );
+          if (there !== 'running') {
+            const why =
+              there === 'closed'
+                ? 'It is closed, and starts when a photo is opened.'
+                : there === 'absent'
+                  ? 'It was not found on this computer.'
+                  : 'This computer did not say whether it runs.';
+            out[editor] = {
+              ...editorDetail(editor, undefined),
+              ...(there ? { not_running: there } : {}),
+              notes: [why],
+            };
+            return;
+          }
         }
         const ping = adapter.ping
           ? await withTimeout(adapter.ping(), LIST_TIMEOUT_MS, 'did not answer in time').catch(

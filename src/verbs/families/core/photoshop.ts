@@ -70,6 +70,7 @@ import { SIDECAR_DEVELOPABLE_EXTENSIONS } from '../../../utils/xmp-crs.js';
 import { requireLocalPath } from '../../../utils/local-path.js';
 import { readRawIso } from '../../../utils/exif-reader.js';
 import { TempDir } from '../../../utils/temp.js';
+import { isScriptTimeoutMessage } from '../../../utils/operation-timeouts.js';
 import { isRemote } from '../../../core/remote-guard.js';
 import { remoteDocuments } from '../../../core/remote-documents.js';
 import { resolveSidecarPath } from '../../../raw/sidecar-path.js';
@@ -1279,6 +1280,8 @@ const exportPhoto = bind(
       return ctx.invoke('ps_save_psd', {
         output_path: path,
         ...pick(a, 'overwrite', 'maximize_compatibility', 'keep_scene_channels'),
+        // The open photo may be the person's own, and a copy of it is no reason to change it.
+        ...(remoteDocuments() ? { keep_scene_channels: true } : {}),
       });
     }
     const format = ext === 'jpg' || ext === 'jpeg' ? 'jpeg' : ext;
@@ -1533,6 +1536,7 @@ export async function openRaw(
   // Nothing is written beside a photo from another device: the settings go beside a copy. The smart object holds the raw
   // itself, so the copy is not needed once it is open.
   const dir = await TempDir.create('editmamei-raw-');
+  let reading = false;
   try {
     const copy = dir.path(basename(path));
     await copyFile(path, copy);
@@ -1541,8 +1545,12 @@ export async function openRaw(
       if ((e as { code?: string }).code !== 'ENOENT') throw e;
     });
     return await developRaw(a, ctx, path, rawFilePath(copy), settings);
+  } catch (e) {
+    // Photoshop goes on opening it after the time for the call is up.
+    reading = e instanceof Error && isScriptTimeoutMessage(e.message);
+    throw e;
   } finally {
-    await dir.cleanup();
+    if (!reading) await dir.cleanup();
   }
 }
 
@@ -1640,12 +1648,11 @@ export const photoshopCore: AdapterBindings = {
         ) {
           return withCameraRawReport(await openRaw(a, ctx));
         }
-        const remote = remoteDocuments();
-        if (remote && !remote.all) {
-          const open = sc(await must(ctx, 'ps_document', { op: 'list' })).documents as ListedDoc[];
-          const same = open?.find((d) => d.path && samePath(d.path, String(a.file_path)));
-          if (same) refuseLeftOut(same.id);
-        }
+        const before = remoteDocuments()
+          ? ((sc(await must(ctx, 'ps_document', { op: 'list' })).documents as ListedDoc[]) ?? [])
+          : undefined;
+        const same = before?.find((d) => d.path && samePath(d.path, String(a.file_path)));
+        if (same) refuseLeftOut(same.id);
         const r = await ctx.invoke(
           'ps_open_document',
           pick(a, 'file_path', 'bit_depth', 'suppress_dialogs')
@@ -1655,27 +1662,38 @@ export const photoshopCore: AdapterBindings = {
         const list = sc(await must(ctx, 'ps_document', { op: 'list' }));
         const docs =
           (list.documents as { id: number; name: string; path?: string; active: boolean }[]) ?? [];
+        const added = before ? docs.filter((d) => !before.some((b) => b.id === d.id)) : [];
         const opened =
           docs.find((d) => d.path && samePath(d.path, String(a.file_path))) ??
-          docs.find((d) => d.active && d.name === sc(r).document_name);
+          docs.find((d) => d.active && d.name === sc(r).document_name) ??
+          (added.length === 1 ? added[0] : undefined);
         if (!opened) {
           return withFields(r, {
             document_note:
               'Opened, but its document id is unclear. inspect what=documents lists them.',
           });
         }
-        return withFields(r, { document: `ps:${opened.id}` });
+        // Not every way of opening says that the file was open already.
+        const known = before?.some((b) => b.id === opened.id);
+        return withFields(r, {
+          document: `ps:${opened.id}`,
+          ...(known ? { already_open: true } : {}),
+        });
       },
       { needs: ['ps_document'] }
     ),
   },
   close_photo: {
-    default: bind('ps_close_document', (a, ctx) =>
-      ctx.invoke('ps_close_document', {
+    default: bind('ps_close_document', async (a, ctx) => {
+      const r = await ctx.invoke('ps_close_document', {
         ...(ctx.doc ? { id: Number(ctx.doc.id) } : {}),
         ...pick(a, 'save', 'overwrite'),
-      })
-    ),
+      });
+      if (!remoteDocuments() || !r.structuredContent) return r;
+      // Read after the close, so it is about whichever document is active now.
+      const { context: _, ...rest } = r.structuredContent as Record<string, unknown>;
+      return { ...r, structuredContent: rest };
+    }),
   },
   inspect: {
     document: bind('ps_inspect', (_a, ctx) =>

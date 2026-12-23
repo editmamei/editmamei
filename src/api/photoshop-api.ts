@@ -83,11 +83,13 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
       // which per-tool guards never did. Deliberately generic: this layer does
       // not know which tool called it.
       const msg = err instanceof Error ? err.message : String(err);
-      // RPC_E_SERVERCALL_RETRYLATER: Photoshop turned the call away before it ran.
+      // RPC_E_SERVERCALL_RETRYLATER: Photoshop turned this script away before it ran. The ones before it may have run:
+      // an edit is often several.
       if (/0x8001010A/i.test(msg)) {
         throw new Error(
           'Photoshop is busy: a dialog is open in it and waits for an answer, or it is still working on something. ' +
-            'This step did not run. Try again in a moment. If it stays busy, someone has to answer the dialog on the computer.',
+            'It took nothing more, and an edit that was under way may be done in part: look at the photo before you do it again. ' +
+            'If it stays busy, someone has to answer the dialog on the computer.',
           { cause: err }
         );
       }
