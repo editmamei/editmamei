@@ -55,6 +55,36 @@ pub fn open_ai_privacy_page() -> Result<(), String> {
     })
 }
 
+/// The person's Editmamei account on the web, one page for each thing the app leads to there.
+const ACCOUNT_URL: &str = "https://connect.editmamei.com/account";
+
+/// The account pages the app links to. The window names one of these; the address itself stays here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AccountPage {
+    /// Where credits are bought.
+    Credits,
+    /// The sign-in, purchases, a copy of the data, deleting the account.
+    Settings,
+}
+
+/// The full address of one account page.
+pub fn account_url(page: AccountPage) -> String {
+    let path = match page {
+        AccountPage::Credits => "credits",
+        AccountPage::Settings => "settings",
+    };
+    format!("{ACCOUNT_URL}/{path}")
+}
+
+/// Opens one page of the person's Editmamei account in the default browser.
+#[tauri::command]
+pub fn open_account_page(page: AccountPage) -> Result<(), String> {
+    tauri_plugin_opener::open_url(account_url(page), None::<&str>).map_err(|_| {
+        "The browser could not be opened. Go to connect.editmamei.com/account yourself.".to_string()
+    })
+}
+
 /// The website, linked from Settings, Updates and about.
 pub const WEBSITE_URL: &str = "https://editmamei.com";
 
@@ -148,6 +178,25 @@ mod tests {
     fn the_editmamei_ai_privacy_link_is_its_own_policy_over_https() {
         assert_eq!(AI_PRIVACY_URL, "https://ai.editmamei.com/privacy");
         let _: fn() -> Result<(), String> = open_ai_privacy_page;
+    }
+
+    #[test]
+    fn the_account_links_are_pages_of_the_account_and_the_window_names_only_those() {
+        assert_eq!(
+            account_url(AccountPage::Credits),
+            "https://connect.editmamei.com/account/credits"
+        );
+        assert_eq!(
+            account_url(AccountPage::Settings),
+            "https://connect.editmamei.com/account/settings"
+        );
+        let parse = |s: &str| serde_json::from_value::<AccountPage>(serde_json::json!(s));
+        assert_eq!(parse("credits").unwrap(), AccountPage::Credits);
+        assert_eq!(parse("settings").unwrap(), AccountPage::Settings);
+        for bad in ["https://evil.example", "Credits", "credits/../x", ""] {
+            assert!(parse(bad).is_err(), "{bad} was accepted");
+        }
+        let _: fn(AccountPage) -> Result<(), String> = open_account_page;
     }
 
     #[test]

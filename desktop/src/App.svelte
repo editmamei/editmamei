@@ -6,6 +6,7 @@
   import Mindsets from './screens/Mindsets.svelte';
   import Chat from './screens/Chat.svelte';
   import FromConnect from './screens/FromConnect.svelte';
+  import Account from './screens/Account.svelte';
   import { listenHere } from './lib/window-events';
   import { nav, openSettings, wantsSetup } from './lib/nav.svelte';
   import { edition } from './lib/edition.svelte';
@@ -123,6 +124,8 @@
           <Mindsets />
         {:else if nav.current === 'connect'}
           <FromConnect />
+        {:else if nav.current === 'account'}
+          <Account />
         {/if}
       </div>
     {/if}

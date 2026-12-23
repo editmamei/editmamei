@@ -1,12 +1,13 @@
-//! The account link to Editmamei Connect, and everything the window may do with it. All of it runs here;
-//! the webview never sees a token, a client id or an authorization code.
+//! The person's Editmamei account: the sign-in, and everything the window may do with the photos it reaches. All of it
+//! runs here; the webview never sees a token or an authorization code.
 //!
-//! - Sign-in is the native-app OAuth 2.1 flow Claude Code uses: discovery, dynamic client registration
-//!   (public client, `token_endpoint_auth_method: none`), authorization code + PKCE S256 + `state`, with a
-//!   loopback redirect on 127.0.0.1. The listener exists only during a sign-in: it takes one valid
-//!   callback and closes after success, an error answer or five minutes.
+//! - Sign-in is the native-app OAuth 2.1 flow: discovery, authorization code + PKCE S256 + `state`, with a
+//!   loopback redirect on 127.0.0.1. The app is known by one fixed client id (`CLIENT_ID`, a client metadata
+//!   document), and that is what lets its sign-in also pay for Editmamei AI (account_ai.rs). The listener exists
+//!   only during a sign-in: it takes one valid callback and closes after success, an error answer or five minutes.
 //! - The client id, access token, refresh token and expiry are one JSON value in the OS keychain
-//!   (Windows Credential Manager). A refresh that the server refuses clears the tokens: signed out, and
+//!   (Windows Credential Manager). A sign-in made under another client id cannot pay for Editmamei AI, so it counts
+//!   as signed out and says why. A refresh that the server refuses deletes the entry: signed out, and
 //!   the next use says so (fail closed).
 //! - `connect_http` carries the MCP client's requests to exactly one URL, adds the bearer token, and
 //!   refuses any `tools/call` that is not on a short list of free, read-only tools.
@@ -36,7 +37,8 @@ use tokio::net::{TcpListener, TcpStream};
 
 pub const KEY_ACCOUNT: &str = "editmamei-connect";
 const LIVE_BASE: &str = "https://connect.editmamei.com";
-const CLIENT_NAME: &str = "Editmamei Desktop";
+/// Who this app is at sign-in: the address of its client metadata document. Not a secret.
+pub const CLIENT_ID: &str = "https://ai.editmamei.com/desktop/client.json";
 
 /// The only tools the window may call on Connect: free and read-only (`my_photos` never wakes the
 /// editor; `export_photo` and every editing tool are billable and are refused here).
@@ -63,10 +65,10 @@ const EXPIRY_SLACK: u64 = 60;
 /// File extensions Connect exports (`export_photo` formats); anything else is refused.
 const DOWNLOAD_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff", "psd"];
 
-const SIGNED_OUT: &str =
-    "Your Editmamei Connect sign-in has ended. Link your account again on the Account screen.";
-const NOT_LINKED: &str =
-    "Editmamei Connect is not linked. Link your account on the Account screen.";
+const SIGNED_OUT: &str = "Your sign-in has ended. Sign in again.";
+const NOT_SIGNED_IN: &str = "You are not signed in. Sign in to your Editmamei account first.";
+const SIGN_IN_ONCE_MORE: &str =
+    "One sign-in now covers your cloud photos and Editmamei AI. Sign in once more to use both.";
 
 // ---------------------------------------------------------------------------------------------
 // Where the server is
@@ -110,11 +112,11 @@ impl Endpoints {
         Ok(Self { base: url })
     }
 
-    fn is_live(&self) -> bool {
+    pub(crate) fn is_live(&self) -> bool {
         self.base.as_str().trim_end_matches('/') == LIVE_BASE
     }
 
-    fn at(&self, path: &str) -> Url {
+    pub(crate) fn at(&self, path: &str) -> Url {
         let mut u = self.base.clone();
         u.set_path(path);
         u
@@ -152,6 +154,11 @@ pub struct Stored {
 impl Stored {
     fn has_tokens(&self) -> bool {
         self.access_token.is_some() || self.refresh_token.is_some()
+    }
+
+    /// Whether the sign-in was made under this app's own client id.
+    fn is_ours(&self) -> bool {
+        self.client_id.as_deref() == Some(CLIENT_ID)
     }
 }
 
@@ -427,7 +434,7 @@ async fn wait_for_callback(
                     why
                 };
                 return Err(CallbackFailure::Other(format!(
-                    "Editmamei Connect ended the sign-in ({why})."
+                    "Editmamei ended the sign-in ({why})."
                 )));
             }
             CallbackVerdict::Code(code) => {
@@ -653,7 +660,6 @@ pub struct HttpOut {
 struct Discovery {
     authorization_endpoint: Url,
     token_endpoint: Url,
-    registration_endpoint: Url,
     revocation_endpoint: Option<Url>,
 }
 
@@ -664,8 +670,8 @@ struct TokenReply {
 }
 
 enum RefreshFailure {
-    /// The server refused it: the sign-in is over. `invalid_client`: it no longer knows this app's client id.
-    Refused { invalid_client: bool },
+    /// The server refused it: the sign-in is over.
+    Refused,
     /// The network or the server failed: nothing is changed.
     Unreachable,
 }
@@ -699,9 +705,13 @@ impl Default for ConnectState {
 
 fn status_of(store: &dyn Store, notice: Option<String>) -> Status {
     match store.load() {
-        Ok(Some(s)) if s.has_tokens() => Status {
+        Ok(Some(s)) if s.has_tokens() && s.is_ours() => Status {
             linked: true,
             message: None,
+        },
+        Ok(Some(s)) if s.has_tokens() => Status {
+            linked: false,
+            message: Some(SIGN_IN_ONCE_MORE.to_string()),
         },
         Ok(_) => Status {
             linked: false,
@@ -748,24 +758,6 @@ impl ConnectState {
         }
     }
 
-    /// Forgets the stored client id (the server no longer knows it); the tokens stay as they are.
-    async fn drop_client_id(&self) {
-        let _turn = self.refresh_lock.lock().await;
-        if let Ok(Some(mut s)) = self.store.load() {
-            s.client_id = None;
-            let _ = self.store.save(&s);
-        }
-    }
-
-    /// Keeps a newly registered client id as soon as the server has accepted it, so a sign-in that is cancelled or
-    /// abandoned still reuses it next time instead of registering yet another client. Existing tokens are untouched.
-    async fn keep_client_id(&self, client_id: &str) {
-        let _turn = self.refresh_lock.lock().await;
-        let mut s = self.store.load().ok().flatten().unwrap_or_default();
-        s.client_id = Some(client_id.to_string());
-        let _ = self.store.save(&s);
-    }
-
     /// Whether the server takes the authorization request (a client it does not know is answered 400).
     async fn authorize_accepted(&self, url: &Url) -> Result<bool, String> {
         let res = self
@@ -774,7 +766,7 @@ impl ConnectState {
             .timeout(Duration::from_secs(15))
             .send()
             .await
-            .map_err(|_| "Editmamei Connect could not be reached.".to_string())?;
+            .map_err(|_| "Editmamei could not be reached.".to_string())?;
         Ok(res.status().as_u16() != 400)
     }
 
@@ -786,7 +778,7 @@ impl ConnectState {
             .timeout(Duration::from_secs(15))
             .send()
             .await
-            .map_err(|_| "Editmamei Connect could not be reached.".to_string())?;
+            .map_err(|_| "Editmamei could not be reached.".to_string())?;
         if res.status().as_u16() != 200 {
             return Err(bad());
         }
@@ -854,36 +846,10 @@ impl ConnectState {
         let d = Discovery {
             authorization_endpoint: endpoint("authorization_endpoint").ok_or_else(bad)?,
             token_endpoint: endpoint("token_endpoint").ok_or_else(bad)?,
-            registration_endpoint: endpoint("registration_endpoint").ok_or_else(bad)?,
             revocation_endpoint: endpoint("revocation_endpoint"),
         };
         *self.discovery.lock().unwrap() = Some(d.clone());
         Ok(d)
-    }
-
-    async fn register(&self, d: &Discovery, redirect: &str) -> Result<String, String> {
-        let body = serde_json::json!({
-            "client_name": CLIENT_NAME,
-            "redirect_uris": [redirect],
-            "grant_types": ["authorization_code", "refresh_token"],
-            "response_types": ["code"],
-            "token_endpoint_auth_method": "none",
-        });
-        let res = self
-            .http
-            .post(d.registration_endpoint.clone())
-            .timeout(Duration::from_secs(15))
-            .json(&body)
-            .send()
-            .await
-            .map_err(|_| "Editmamei Connect could not be reached.".to_string())?;
-        let ok = matches!(res.status().as_u16(), 200 | 201);
-        let bytes = read_capped(res, MAX_JSON).await?;
-        let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        match v.get("client_id").and_then(Value::as_str) {
-            Some(id) if ok && !id.is_empty() && id.len() <= 200 => Ok(id.to_string()),
-            _ => Err("Editmamei Connect did not accept this app's registration.".into()),
-        }
     }
 
     /// One token request. A refusal (4xx) and a failure to get an answer are different outcomes.
@@ -904,18 +870,7 @@ impl ConnectState {
             .map_err(|_| RefreshFailure::Unreachable)?;
         let status = res.status().as_u16();
         if (400..500).contains(&status) && status != 429 {
-            let invalid_client = match read_capped(res, MAX_JSON).await {
-                Ok(b) => serde_json::from_slice::<Value>(&b)
-                    .ok()
-                    .and_then(|v| {
-                        v.get("error")
-                            .and_then(Value::as_str)
-                            .map(|e| e == "invalid_client")
-                    })
-                    .unwrap_or(false),
-                Err(_) => false,
-            };
-            return Err(RefreshFailure::Refused { invalid_client });
+            return Err(RefreshFailure::Refused);
         }
         if status != 200 {
             return Err(RefreshFailure::Unreachable);
@@ -979,41 +934,18 @@ impl ConnectState {
             .port();
         let redirect = format!("http://127.0.0.1:{port}/callback");
 
-        let reused = self.store.load().ok().flatten().and_then(|s| s.client_id);
-        let mut client_id = match &reused {
-            Some(id) => id.clone(),
-            None => self.register(&d, &redirect).await?,
-        };
         let verifier = random_b64(32)?;
         let state = random_b64(32)?;
-        let build = |cid: &str| {
-            authorize_url(
-                &d.authorization_endpoint,
-                cid,
-                &redirect,
-                &pkce_challenge(&verifier),
-                &state,
-                &self.endpoints.mcp(),
-            )
-        };
-        let refused =
-            || "Editmamei Connect did not accept the sign-in request. Try Link again.".to_string();
-        let mut url = build(&client_id);
+        let url = authorize_url(
+            &d.authorization_endpoint,
+            CLIENT_ID,
+            &redirect,
+            &pkce_challenge(&verifier),
+            &state,
+            &self.endpoints.mcp(),
+        );
         if !self.authorize_accepted(&url).await? {
-            // The stored client is one the server has forgotten (the app was disconnected on its Account
-            // page): register a new one instead of waiting for a page that never calls back.
-            if reused.is_none() {
-                return Err(refused());
-            }
-            self.drop_client_id().await;
-            client_id = self.register(&d, &redirect).await?;
-            url = build(&client_id);
-            if !self.authorize_accepted(&url).await? {
-                return Err(refused());
-            }
-            self.keep_client_id(&client_id).await;
-        } else if reused.is_none() {
-            self.keep_client_id(&client_id).await;
+            return Err("Editmamei did not accept the sign-in request. Try again.".into());
         }
 
         let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel();
@@ -1027,11 +959,8 @@ impl ConnectState {
         self.cancel.lock().unwrap().take();
         let code = match waited {
             Ok(c) => c,
-            // The client id is kept: the probe above already catches one the server has forgotten.
             Err(CallbackFailure::Timeout) => {
-                return Err(
-                    "The sign-in was not finished within 5 minutes. Try Link again.".into(),
-                );
+                return Err("The sign-in was not finished within 5 minutes. Try again.".into());
             }
             Err(CallbackFailure::Cancelled) => return Err("The sign-in was canceled.".into()),
             Err(CallbackFailure::Other(m)) => return Err(m),
@@ -1044,50 +973,49 @@ impl ConnectState {
                     ("grant_type", "authorization_code"),
                     ("code", &code),
                     ("redirect_uri", &redirect),
-                    ("client_id", &client_id),
+                    ("client_id", CLIENT_ID),
                     ("code_verifier", &verifier),
                     ("resource", self.endpoints.mcp().as_str()),
                 ],
             )
             .await
             .map_err(|f| match f {
-                RefreshFailure::Refused { .. } => {
-                    "Editmamei Connect did not accept the sign-in. Try Link again.".to_string()
+                RefreshFailure::Refused => {
+                    "Editmamei did not accept the sign-in. Try again.".to_string()
                 }
                 RefreshFailure::Unreachable => {
-                    "Editmamei Connect could not be reached to finish the sign-in.".to_string()
+                    "Editmamei could not be reached to finish the sign-in.".to_string()
                 }
             })?;
-        {
+        let replaced = {
             // Not while a refresh or an unlink is in flight: neither may write over a fresh sign-in, or the reverse.
             let _turn = self.refresh_lock.lock().await;
+            let before = self.store.load().ok().flatten();
             self.store.save(&Stored {
-                client_id: Some(client_id),
+                client_id: Some(CLIENT_ID.to_string()),
                 access_token: Some(reply.access_token),
                 refresh_token: reply.refresh_token,
                 expires_at: Some(now_secs() + reply.expires_in),
             })?;
+            before
+        };
+        // A sign-in under another client id is not used again: the server need not keep it.
+        if let Some(old) = replaced.filter(|s| s.has_tokens() && !s.is_ours()) {
+            let _ = tokio::time::timeout(Duration::from_secs(5), self.revoke(&old)).await;
         }
         self.set_notice(None);
         Ok(self.status())
     }
 
-    /// Revokes what the server holds (best effort, short timeouts) and deletes the tokens from the keychain,
-    /// even when the server cannot be reached. The client id stays, so linking again reuses the same
-    /// registration. Waits for a refresh in flight, so it cannot write tokens back afterwards.
+    /// Revokes what the server holds (best effort, short timeouts) and deletes the keychain entry, even when the
+    /// server cannot be reached. Waits for a refresh in flight, so it cannot write tokens back afterwards.
     pub async fn unlink(&self) -> Result<Status, String> {
         let _turn = self.refresh_lock.lock().await;
         let stored = self.store.load().ok().flatten();
         if let Some(s) = &stored {
             let _ = tokio::time::timeout(Duration::from_secs(12), self.revoke(s)).await;
         }
-        match stored.and_then(|s| s.client_id) {
-            Some(cid) => self.store.save(&Stored {
-                client_id: Some(cid),
-                ..Stored::default()
-            })?,
-            None => self.store.delete()?,
-        }
+        self.store.delete()?;
         self.set_notice(None);
         Ok(self.status())
     }
@@ -1122,18 +1050,19 @@ impl ConnectState {
 
     fn stored(&self) -> Result<Stored, String> {
         match self.store.load()? {
-            Some(s) if s.has_tokens() => Ok(s),
+            Some(s) if s.has_tokens() && s.is_ours() => Ok(s),
+            Some(s) if s.has_tokens() => Err(SIGN_IN_ONCE_MORE.to_string()),
             _ => Err(self
                 .notice
                 .lock()
                 .unwrap()
                 .clone()
-                .unwrap_or_else(|| NOT_LINKED.to_string())),
+                .unwrap_or_else(|| NOT_SIGNED_IN.to_string())),
         }
     }
 
     /// The access token to use now; refreshes first when it is about to end.
-    async fn access_token(&self) -> Result<String, String> {
+    pub(crate) async fn access_token(&self) -> Result<String, String> {
         let s = self.stored()?;
         if let (Some(at), Some(exp)) = (&s.access_token, s.expires_at)
             && exp > now_secs() + EXPIRY_SLACK
@@ -1145,7 +1074,7 @@ impl ConnectState {
 
     /// Gets a new access token. One refresh at a time: a caller that waited finds the new token and uses it.
     /// `stale` is the token a 401 just refused.
-    async fn refresh(&self, stale: Option<&str>) -> Result<String, String> {
+    pub(crate) async fn refresh(&self, stale: Option<&str>) -> Result<String, String> {
         let _turn = self.refresh_lock.lock().await;
         let s = self.stored()?;
         if let Some(cur) = &s.access_token {
@@ -1156,11 +1085,11 @@ impl ConnectState {
                 _ => {}
             }
         }
-        let (Some(rt), Some(cid)) = (s.refresh_token.clone(), s.client_id.clone()) else {
-            return Err(self.sign_out(&s, false));
+        let Some(rt) = s.refresh_token.clone() else {
+            return Err(self.sign_out());
         };
         let d = self.discover().await.map_err(|_| {
-            "Editmamei Connect could not be reached to renew the sign-in. Try again.".to_string()
+            "Editmamei could not be reached to renew the sign-in. Try again.".to_string()
         })?;
         match self
             .token_request(
@@ -1168,7 +1097,7 @@ impl ConnectState {
                 &[
                     ("grant_type", "refresh_token"),
                     ("refresh_token", &rt),
-                    ("client_id", &cid),
+                    ("client_id", CLIENT_ID),
                     ("resource", self.endpoints.mcp().as_str()),
                 ],
             )
@@ -1176,36 +1105,30 @@ impl ConnectState {
         {
             Ok(reply) => {
                 self.store.save(&Stored {
-                    client_id: Some(cid),
+                    client_id: Some(CLIENT_ID.to_string()),
                     access_token: Some(reply.access_token.clone()),
                     refresh_token: reply.refresh_token.or(Some(rt)),
                     expires_at: Some(now_secs() + reply.expires_in),
                 })?;
                 Ok(reply.access_token)
             }
-            Err(RefreshFailure::Refused { invalid_client }) => {
-                Err(self.sign_out(&s, invalid_client))
+            Err(RefreshFailure::Refused) => Err(self.sign_out()),
+            Err(RefreshFailure::Unreachable) => {
+                Err("Editmamei could not be reached to renew the sign-in. Try again.".into())
             }
-            Err(RefreshFailure::Unreachable) => Err(
-                "Editmamei Connect could not be reached to renew the sign-in. Try again.".into(),
-            ),
         }
     }
 
-    /// The server refused the refresh token: drop the tokens and say so. The client id is kept unless the
-    /// server answered `invalid_client` (it has deleted that registration).
-    fn sign_out(&self, s: &Stored, drop_client: bool) -> String {
-        let client_id = if drop_client {
-            None
-        } else {
-            s.client_id.clone()
-        };
-        let _ = self.store.save(&Stored {
-            client_id,
-            ..Stored::default()
-        });
+    /// The server refused the refresh token: delete the entry and say so.
+    fn sign_out(&self) -> String {
+        let _ = self.store.delete();
         self.set_notice(Some(SIGNED_OUT));
         SIGNED_OUT.to_string()
+    }
+
+    /// Whether the sign-in is with the live server (a debug build may point elsewhere).
+    pub(crate) fn is_live(&self) -> bool {
+        self.endpoints.is_live()
     }
 
     /// One request to the MCP endpoint, checked first, with the bearer token added and one refresh on a 401.
@@ -1248,7 +1171,7 @@ impl ConnectState {
             let res = req
                 .send()
                 .await
-                .map_err(|_| "Editmamei Connect could not be reached.".to_string())?;
+                .map_err(|_| "Editmamei could not be reached.".to_string())?;
             if res.status().as_u16() == 401 && !retried {
                 retried = true;
                 token = self.refresh(Some(&token)).await?;
@@ -1283,14 +1206,11 @@ impl ConnectState {
             .timeout(Duration::from_secs(900))
             .send()
             .await
-            .map_err(|_| "Editmamei Connect could not be reached.".to_string())?;
+            .map_err(|_| "Editmamei could not be reached.".to_string())?;
         match res.status().as_u16() {
             200 => {}
             404 | 410 => {
-                return Err(
-                    "That download has expired. Export the photo again on Editmamei Connect."
-                        .into(),
-                );
+                return Err("That download has expired. Export the photo again.".into());
             }
             _ => return Err("Editmamei Connect did not send the photo.".into()),
         }
@@ -1410,4 +1330,4 @@ pub async fn connect_download(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

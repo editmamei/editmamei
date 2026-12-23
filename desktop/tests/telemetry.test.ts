@@ -74,6 +74,8 @@ describe('chat target', () => {
       model: 'acme-1'
     });
     expect(chatTarget({ provider: 'openai-compatible', ...s })).toBeNull();
+    // An account and a key count the same, so nothing here says who is signed in.
+    expect(chatTarget({ provider: 'editmamei', ...s })).toEqual({ kind: 'other', model: 'editmamei-ai' });
   });
 
   it('never carries the provider address', () => {

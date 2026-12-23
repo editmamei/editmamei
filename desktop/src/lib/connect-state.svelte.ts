@@ -3,14 +3,18 @@ import { connectLink, connectLinkCancel, connectStatus, connectUnlink, type Conn
 
 const sentence = errorText;
 
-/** The Editmamei Connect link, shared by the Account and "From Editmamei Connect" screens. Holds no secret. */
+/** The sign-in to the Editmamei account, for every screen that shows or needs it. Holds no secret. */
 class ConnectLink {
   status = $state<ConnectStatus | null>(null);
   /** A sign-in is open in the browser. */
   linking = $state(false);
   error = $state('');
-  /** An unlink is in progress. */
+  /** Signing out is in progress. */
   unlinking = $state(false);
+
+  get linked(): boolean {
+    return this.status?.linked === true;
+  }
 
   async refresh(): Promise<void> {
     try {
@@ -21,13 +25,16 @@ class ConnectLink {
     }
   }
 
-  async link(): Promise<void> {
+  /** Signs in through the browser; true once it is done. */
+  async link(): Promise<boolean> {
     this.error = '';
     this.linking = true;
     try {
       this.status = await connectLink();
+      return this.linked;
     } catch (e) {
       this.error = sentence(e);
+      return false;
     } finally {
       this.linking = false;
     }
@@ -50,7 +57,7 @@ class ConnectLink {
     }
   }
 
-  /** A call came back with an error: re-read the link, which shows the prompt again if the sign-in ended. */
+  /** A call came back with an error: re-read the sign-in, which shows the prompt again if it ended. */
   async noteFailure(): Promise<void> {
     await this.refresh();
   }

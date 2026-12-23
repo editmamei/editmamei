@@ -1,0 +1,402 @@
+//! Editmamei AI on the person's own account: once they are signed in (connect.rs) the chat has two models with no key to
+//! paste, and their Editmamei credits pay for them.
+//!
+//! - The sign-in goes to one fixed address, `ai.editmamei.com`, and to three of its routes. The window names a model and
+//!   gives a body; the address, the headers and the token are set here, and the token never reaches the window.
+//! - The window gets each answer with its status: it decides what to say, and when to ask again after a "busy".
+//! - Stop ends the wait, not a request already sent: the service finishes it and charges what it used, and a request that
+//!   was not sent yet never is.
+//!
+//! Only a debug build reads `EDITMAMEI_AI_URL` (a staging service or a local fake); a release build ignores it.
+
+use futures_util::future::Abortable;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use tauri::{AppHandle, Manager, State, Url};
+
+use crate::ai::{AiState, anthropic_body, client};
+use crate::connect::ConnectState;
+use crate::error::AppError;
+use crate::providers::{chat_body, collect_capped};
+
+const LIVE_BASE: &str = "https://ai.editmamei.com";
+const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024;
+const CHAT_TIMEOUT: Duration = Duration::from_secs(300);
+const CREDITS_TIMEOUT: Duration = Duration::from_secs(15);
+/// What the person has left after an answer.
+const CREDITS_LEFT: &str = "x-editmamei-credits-left";
+/// The longest version tag the service reads.
+const MAX_APP_TAG: usize = 16;
+
+/// The models a signed-in person has, by the names the window uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AccountModel {
+    Inkling,
+    Haiku,
+}
+
+/// One answer of the service, whatever its status.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Answer {
+    pub status: u16,
+    pub body: Value,
+    pub credits_left: Option<f64>,
+}
+
+struct Ask {
+    path: &'static str,
+    /// The JSON body and the beta features it asks for; none for a GET.
+    body: Option<(Vec<u8>, Option<String>)>,
+    timeout: Duration,
+}
+
+/// The request for a model's body from the window: known fields only, as for the person's own providers.
+fn chat_ask(model: AccountModel, body: &Value) -> Result<Ask, String> {
+    let (path, fields, betas) = match model {
+        AccountModel::Inkling => ("/v1/chat/completions", chat_body(body)?, None),
+        AccountModel::Haiku => {
+            let (fields, betas) = anthropic_body(body)?;
+            ("/v1/messages", fields, betas)
+        }
+    };
+    let bytes = serde_json::to_vec(&Value::Object(fields))
+        .map_err(|_| "The request could not be encoded.".to_string())?;
+    Ok(Ask {
+        path,
+        body: Some((bytes, betas)),
+        timeout: CHAT_TIMEOUT,
+    })
+}
+
+/// Which release of the app asks. It says nothing about the person or the computer.
+fn app_tag() -> String {
+    let mut tag = format!("desktop-{}", env!("CARGO_PKG_VERSION"));
+    tag.truncate(MAX_APP_TAG);
+    tag
+}
+
+pub struct AccountAi {
+    base: Url,
+}
+
+impl Default for AccountAi {
+    fn default() -> Self {
+        #[cfg(debug_assertions)]
+        if let Ok(v) = std::env::var("EDITMAMEI_AI_URL")
+            && let Ok(e) = crate::connect::Endpoints::new(&v)
+        {
+            return Self { base: e.at("/") };
+        }
+        Self::new(LIVE_BASE.parse().expect("the live address is valid"))
+    }
+}
+
+impl AccountAi {
+    fn new(base: Url) -> Self {
+        Self { base }
+    }
+
+    fn at(&self, path: &str) -> Url {
+        let mut u = self.base.clone();
+        u.set_path(path);
+        u
+    }
+
+    /// One request as the signed-in person. A sign-in the service refuses is renewed once. `stopped` is asked right
+    /// before each send.
+    async fn ask(
+        &self,
+        connect: &ConnectState,
+        ask: &Ask,
+        stopped: &AtomicBool,
+    ) -> Result<Answer, String> {
+        // A sign-in made with a test server is never shown to the live service.
+        if !connect.is_live() && self.base.as_str().trim_end_matches('/') == LIVE_BASE {
+            return Err("This sign-in is for a test server.".into());
+        }
+        let http = client(10, None)?;
+        let mut token = connect.access_token().await?;
+        let mut renewed = false;
+        loop {
+            if stopped.load(Ordering::SeqCst) {
+                return Err("Stopped.".into());
+            }
+            let mut req = match &ask.body {
+                Some((bytes, betas)) => {
+                    let r = http
+                        .post(self.at(ask.path))
+                        .header("content-type", "application/json")
+                        .body(bytes.clone());
+                    match betas {
+                        Some(b) => r.header("anthropic-beta", b.as_str()),
+                        None => r,
+                    }
+                }
+                None => http.get(self.at(ask.path)),
+            };
+            req = req
+                .timeout(ask.timeout)
+                .bearer_auth(&token)
+                .header("x-editmamei-app", app_tag());
+            let res = req.send().await.map_err(|e| {
+                if e.is_timeout() {
+                    "Editmamei AI did not answer in time.".to_string()
+                } else {
+                    "Editmamei AI: The request could not be sent.".to_string()
+                }
+            })?;
+            let status = res.status().as_u16();
+            if status == 401 && !renewed {
+                renewed = true;
+                token = connect.refresh(Some(&token)).await?;
+                continue;
+            }
+            let credits_left = res
+                .headers()
+                .get(CREDITS_LEFT)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|n| n.is_finite());
+            let bytes = collect_capped(res.bytes_stream(), MAX_ANSWER_BYTES)
+                .await
+                .map_err(|e| format!("Editmamei AI: {e}"))?;
+            let body: Option<Value> = serde_json::from_slice(&bytes).ok();
+            if status == 200 && body.is_none() {
+                return Err("Editmamei AI sent an unreadable answer.".into());
+            }
+            return Ok(Answer {
+                status,
+                body: body.unwrap_or(Value::Null),
+                credits_left,
+            });
+        }
+    }
+}
+
+/// A failure with the code `signed_out` when there is no sign-in (any more), so the window can offer one.
+fn failure(connect: &ConnectState, message: String) -> AppError {
+    if connect.status().linked {
+        AppError::from(message)
+    } else {
+        AppError::new("signed_out", message)
+    }
+}
+
+/// Sends `ask` in a task of its own, so that whoever waits for it can stop waiting.
+async fn sent(app: &AppHandle, ask: Ask, stopped: Arc<AtomicBool>) -> Result<Answer, AppError> {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let connect = app.state::<ConnectState>();
+        app.state::<AccountAi>()
+            .ask(&connect, &ask, &stopped)
+            .await
+            .map_err(|e| failure(&connect, e))
+    })
+    .await
+    .map_err(|_| AppError::from("Editmamei AI: The request could not be sent."))?
+}
+
+/// What the person has left, and what the account page shows beside it.
+#[tauri::command]
+pub async fn account_credits(app: AppHandle) -> Result<Answer, AppError> {
+    let ask = Ask {
+        path: "/v1/credits",
+        body: None,
+        timeout: CREDITS_TIMEOUT,
+    };
+    sent(&app, ask, Arc::default()).await
+}
+
+/// One model request, paid for with the person's credits. `ai_cancel` with the same id stops waiting for it.
+#[tauri::command]
+pub async fn account_chat(
+    app: AppHandle,
+    state: State<'_, AiState>,
+    id: String,
+    model: AccountModel,
+    body: Value,
+) -> Result<Answer, AppError> {
+    let ask = chat_ask(model, &body)?;
+    let reg = state.register(&id)?;
+    let stopped = Arc::new(AtomicBool::new(false));
+    let out = Abortable::new(sent(&app, ask, stopped.clone()), reg).await;
+    state.unregister(&id);
+    match out {
+        Ok(r) => r,
+        Err(_) => {
+            stopped.store(true, Ordering::SeqCst);
+            Err(AppError::cancelled())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connect::tests::{fake, linked, unlinked};
+    use serde_json::json;
+
+    fn go() -> AtomicBool {
+        AtomicBool::new(false)
+    }
+
+    fn credits() -> Ask {
+        Ask {
+            path: "/v1/credits",
+            body: None,
+            timeout: CREDITS_TIMEOUT,
+        }
+    }
+
+    fn hello() -> Value {
+        json!({"model": "any", "messages": [{"role": "user", "content": "hi"}], "secret_field": 1})
+    }
+
+    #[test]
+    fn a_release_talks_to_the_live_service_and_names_its_version() {
+        let ai = AccountAi::new(LIVE_BASE.parse().unwrap());
+        assert_eq!(
+            ai.at("/v1/credits").as_str(),
+            "https://ai.editmamei.com/v1/credits"
+        );
+        let tag = app_tag();
+        assert!(tag.starts_with("desktop-") && tag.len() <= MAX_APP_TAG);
+        assert!(
+            tag.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        );
+    }
+
+    #[test]
+    fn the_window_names_a_model_and_never_an_address() {
+        let m = |s: &str| serde_json::from_value::<AccountModel>(json!(s)).ok();
+        assert_eq!(m("inkling"), Some(AccountModel::Inkling));
+        assert_eq!(m("haiku"), Some(AccountModel::Haiku));
+        assert_eq!(m("https://evil.example"), None);
+        assert_eq!(
+            chat_ask(AccountModel::Inkling, &hello()).unwrap().path,
+            "/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_ask(AccountModel::Haiku, &hello()).unwrap().path,
+            "/v1/messages"
+        );
+        assert!(chat_ask(AccountModel::Haiku, &json!({"model": "x"})).is_err());
+    }
+
+    #[test]
+    fn only_known_fields_and_known_betas_are_sent() {
+        let mut body = hello();
+        body["betas"] = json!(["thinking-display-updates-2026-08-18", "made-up-2026-01-01"]);
+        let (bytes, betas) = chat_ask(AccountModel::Haiku, &body).unwrap().body.unwrap();
+        let sent: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(sent.get("secret_field").is_none() && sent.get("betas").is_none());
+        assert_eq!(sent["stream"], false);
+        assert_eq!(
+            betas.as_deref(),
+            Some("thinking-display-updates-2026-08-18")
+        );
+        let (bytes, betas) = chat_ask(AccountModel::Inkling, &body)
+            .unwrap()
+            .body
+            .unwrap();
+        let sent: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(sent.get("secret_field").is_none() && betas.is_none());
+    }
+
+    #[tokio::test]
+    async fn an_answer_comes_with_the_credits_left_and_never_the_token() {
+        let f = fake().await;
+        let (connect, _) = linked(&f).await;
+        let ai = AccountAi::new(f.base.parse().unwrap());
+        let ask = chat_ask(AccountModel::Inkling, &hello()).unwrap();
+        let out = ai.ask(&connect, &ask, &go()).await.unwrap();
+        assert_eq!((out.status, out.credits_left), (200, Some(41.5)));
+        assert!(!serde_json::to_string(&out).unwrap().contains("at1"));
+        let s = f.state.lock().unwrap();
+        assert_eq!(s.ai_auth, vec!["Bearer at1"]);
+        assert_eq!(s.ai_app, vec![app_tag()]);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_is_an_answer_with_its_status_and_reason() {
+        let f = fake().await;
+        let (connect, _) = linked(&f).await;
+        f.state.lock().unwrap().ai_refusal = Some((
+            429,
+            json!({"error": {"code": "model_busy", "wait_ms": 4000, "people": 3}}),
+        ));
+        let ai = AccountAi::new(f.base.parse().unwrap());
+        let ask = chat_ask(AccountModel::Haiku, &hello()).unwrap();
+        let out = ai.ask(&connect, &ask, &go()).await.unwrap();
+        assert_eq!(out.status, 429);
+        assert_eq!(out.body["error"]["wait_ms"], 4000);
+        assert_eq!(out.credits_left, None);
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_the_service_refuses_is_renewed_once() {
+        let f = fake().await;
+        let (connect, _) = linked(&f).await;
+        f.state.lock().unwrap().access = "elsewhere".into();
+        let ai = AccountAi::new(f.base.parse().unwrap());
+        let out = ai.ask(&connect, &credits(), &go()).await.unwrap();
+        assert_eq!(out.status, 200);
+        assert_eq!(
+            f.state.lock().unwrap().ai_auth,
+            vec!["Bearer at1", "Bearer at2"]
+        );
+        // refused again after the renewal: an answer like any other, not a loop, and the sign-in is kept
+        f.state.lock().unwrap().ai_refusal =
+            Some((401, json!({"error": {"code": "invalid_api_key"}})));
+        let out = ai.ask(&connect, &credits(), &go()).await.unwrap();
+        assert_eq!(out.status, 401);
+        assert_eq!(f.state.lock().unwrap().ai_auth.len(), 4);
+        assert!(connect.status().linked);
+    }
+
+    #[tokio::test]
+    async fn without_a_sign_in_nothing_is_sent_and_the_failure_says_so() {
+        let f = fake().await;
+        let (connect, _) = unlinked(&f);
+        let ai = AccountAi::new(f.base.parse().unwrap());
+        let e = ai.ask(&connect, &credits(), &go()).await.unwrap_err();
+        assert_eq!(failure(&connect, e).code, "signed_out");
+        assert!(f.state.lock().unwrap().ai_auth.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_request_stopped_before_it_was_sent_never_is() {
+        let f = fake().await;
+        let (connect, _) = linked(&f).await;
+        let ai = AccountAi::new(f.base.parse().unwrap());
+        assert!(
+            ai.ask(&connect, &credits(), &AtomicBool::new(true))
+                .await
+                .is_err()
+        );
+        assert!(f.state.lock().unwrap().ai_auth.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_test_sign_in_never_goes_to_the_live_service() {
+        let f = fake().await;
+        let (connect, _) = linked(&f).await;
+        let ai = AccountAi::new(LIVE_BASE.parse().unwrap());
+        let e = ai.ask(&connect, &credits(), &go()).await.unwrap_err();
+        assert!(e.contains("test server"));
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_service_does_not_sign_the_person_out() {
+        let f = fake().await;
+        let (connect, _) = linked(&f).await;
+        let ai = AccountAi::new("http://127.0.0.1:9/".parse().unwrap());
+        let e = ai.ask(&connect, &credits(), &go()).await.unwrap_err();
+        assert_eq!(failure(&connect, e).code, "error");
+    }
+}

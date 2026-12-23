@@ -19,6 +19,9 @@
   import { modelLabel, type ModelEntry } from './models';
   import { canListModels, destinationNote, saveBlocker } from './providerForm';
   import { kindState, kindsInOrder, type KindId } from './kinds';
+  import { nav } from '../nav.svelte';
+  import { connectLinkState as link } from '../connect-state.svelte';
+  import { signIn } from '../sign-in';
   import { invoke } from '@tauri-apps/api/core';
 
   /** On Linux, the file keys were saved to because the system keychain refused them; null when none are there. */
@@ -49,7 +52,7 @@
     void tick().then(() => addButton?.focus());
   }
 
-  const kindContext = $derived({ ollamaAdded: aiSettings.ollamaAdded, anthropicKey: chat.keySet, providers: chat.providers });
+  const kindContext = $derived({ signedIn: link.linked, ollamaAdded: aiSettings.ollamaAdded, anthropicKey: chat.keySet });
   const kinds = $derived(kindsInOrder(kindContext));
 
   // Anthropic form
@@ -195,9 +198,13 @@
   }
 
   function pickKind(id: KindId) {
-    // Only a provider that can be added opens a form: never one already saved, or one not offered yet.
+    // Only a provider that can be added opens a form: never one that is there already.
     if (kindState(id, kindContext) !== 'open') return;
-    if (id === 'ollama') openOllama();
+    if (id === 'editmamei-ai') {
+      // No form: signing in is all it takes. The Account page shows how that goes.
+      nav.current = 'account';
+      void signIn();
+    } else if (id === 'ollama') openOllama();
     else if (id === 'anthropic') openAnthropic();
     else if (id === 'other') openEditor({ name: '', base_url: '', models: [] });
     else {
@@ -379,8 +386,9 @@
 
 <h2 class="text-xl font-bold tracking-tight">AI providers</h2>
 <p class="mt-1 text-sm text-brand-light">
-  The Chat screen works with a model you choose. Add a provider once, with its key, and tick the models you want in the
-  chat's model menu. Your conversation goes only to the model you choose.
+  The Chat screen works with a model you choose. Sign in to your Editmamei account and Editmamei AI is there, or add a
+  provider with your own key and tick the models you want in the chat's model menu. Your conversation goes only to the
+  model you choose.
 </p>
 <button
   type="button"
@@ -425,7 +433,7 @@
               {#if e.id && chat.balances[e.id] !== undefined}
                 <div class="mt-0.5 text-xs text-brand-light" data-testid="ai-model-balance">{balanceLabel(chat.balances[e.id])}</div>
               {/if}
-              {#if e.id && chat.providers.some((p) => p.id === e.id && isEditmameiAiBase(p.base_url))}
+              {#if e.kind === 'editmamei' || (e.id && chat.providers.some((p) => p.id === e.id && isEditmameiAiBase(p.base_url)))}
                 <button
                   type="button"
                   onclick={() => void openAiPrivacyPage().catch(() => {})}
@@ -433,7 +441,9 @@
                   class="mt-0.5 text-xs font-semibold text-brand underline">Editmamei AI privacy policy</button>
               {/if}
             </div>
-            {#if confirmRemove === e.value}
+            {#if e.kind === 'editmamei'}
+              <button type="button" onclick={() => (nav.current = 'account')} data-testid="ai-model-account" class={smallButton}>Your account</button>
+            {:else if confirmRemove === e.value}
               <div class="flex w-full flex-wrap items-center gap-2 rounded-lg border border-ochre bg-cream px-3 py-2 text-xs" role="group" aria-label="Remove {e.name}" data-testid="ai-model-remove-confirm">
                 <span class="min-w-0 flex-1">{removeQuestion(e)}</span>
                 <button type="button" onclick={() => void removeModel(e)} disabled={busy} data-testid="ai-model-remove-yes" class="rounded-lg bg-terracotta-ink px-3 py-1 text-xs font-semibold text-white disabled:opacity-50">Remove</button>
@@ -491,15 +501,10 @@
                 onclick={() => pickKind(k.id)}
                 data-testid="ai-add-model-{k.id}"
                 data-state={k.state}
-                class="rounded-lg border px-4 py-2.5 text-left {k.state === 'soon'
-                  ? 'cursor-default border-dashed border-prompt-border bg-transparent'
-                  : 'border-prompt-border bg-cream hover:bg-sage disabled:cursor-default disabled:opacity-50 disabled:hover:bg-cream'}"
+                class="rounded-lg border border-prompt-border bg-cream px-4 py-2.5 text-left hover:bg-sage disabled:cursor-default disabled:opacity-50 disabled:hover:bg-cream"
               >
-                <span class="flex items-center gap-2 text-sm font-semibold {k.state === 'soon' ? 'text-brand/60' : ''}">
-                  {k.label}
-                  {#if k.state === 'soon'}<span class="rounded-full bg-sage px-2 py-0.5 text-[10px] font-semibold tracking-wide text-brand/70 uppercase">Coming soon</span>{/if}
-                </span>
-                {#if k.state !== 'soon'}<span class="block text-xs text-brand-light">{k.hint}</span>{/if}
+                <span class="block text-sm font-semibold">{k.label}</span>
+                <span class="block text-xs text-brand-light">{k.hint}</span>
               </button>
             {/each}
           </div>

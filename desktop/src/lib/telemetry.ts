@@ -6,6 +6,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { isCurrentClient, type StatusReport } from './cli';
 import type { ModelEntry } from './chat/models';
 import { PROVIDER_PRESETS, type SavedProvider } from './chat/openai';
+import type { ProviderKind } from './chat/settings.svelte';
 import type { ChatMsg } from './chat/types';
 import type { TurnEnd } from './chat/loop';
 
@@ -49,11 +50,15 @@ export function providerErrorClass(message: string): ErrorClass {
   return 'other';
 }
 
+/** Editmamei AI counts the same whether an account or a key pays for it, and whichever of its models answers. */
+const EDITMAMEI_AI: ModelRef = { kind: 'other', model: 'editmamei-ai' };
+
 /** The provider and model a chat run uses, from the chat settings and the saved provider it points at. */
 export function chatTarget(
-  s: { provider: 'ollama' | 'anthropic' | 'openai-compatible'; anthropicModel: string; ollamaModel: string },
+  s: { provider: ProviderKind; anthropicModel: string; ollamaModel: string },
   saved?: Pick<SavedProvider, 'base_url' | 'model'>
 ): ModelRef | null {
+  if (s.provider === 'editmamei') return EDITMAMEI_AI;
   if (s.provider === 'anthropic') return { kind: 'anthropic', model: s.anthropicModel };
   if (s.provider === 'ollama') return { kind: 'ollama', model: s.ollamaModel };
   return saved ? { kind: providerKindOfBase(saved.base_url), model: saved.model } : null;
@@ -174,6 +179,7 @@ export function launchInfo(i: LaunchInput): LaunchInfo {
   const perKind = new Map<string, number>();
   const models: ModelRef[] = i.entries
     .flatMap((e) => {
+      if (e.kind === 'editmamei') return [EDITMAMEI_AI];
       const p = e.kind === 'saved' ? i.providers.find((x) => x.id === e.id) : undefined;
       const kind: ModelRef['kind'] = e.kind === 'saved' ? (p ? providerKindOfBase(p.base_url) : 'other') : e.kind;
       return e.models.map((model) => ({ kind, model }));

@@ -2,7 +2,10 @@
   import { onMount } from 'svelte';
   import { getVersion } from '@tauri-apps/api/app';
   import { screens, type ScreenId } from './nav';
+  import { account } from './account.svelte';
   import { chat } from './chat/chat.svelte';
+  import { shownCredits } from './chat/credits';
+  import { connectLinkState as link } from './connect-state.svelte';
   import { edition } from './edition.svelte';
   import { planBadge } from './gating';
   import { openSettings } from './nav.svelte';
@@ -53,6 +56,20 @@
     {/each}
   </ul>
   <div class="mt-auto">
+    <button
+      type="button"
+      data-testid="nav-account"
+      onclick={() => onselect('account')}
+      aria-current={current === 'account' ? 'page' : undefined}
+      class="mb-1 {item(current === 'account')}"
+    >
+      <span>Account</span>
+      {#if link.linked && account.left !== null}
+        <span class="text-xs font-normal text-paper/70" data-testid="nav-credits">{shownCredits(account.left)} credits</span>
+      {:else if link.status && !link.linked}
+        <span class="text-xs font-normal text-paper/70">Sign in</span>
+      {/if}
+    </button>
     <button
       type="button"
       data-testid="nav-settings"

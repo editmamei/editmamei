@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account_ai;
 mod ai;
 mod chats;
 mod cli;
@@ -78,6 +79,7 @@ fn main() {
         .manage(engine::EngineState::default())
         .manage(ai::AiState::default())
         .manage(connect::ConnectState::default())
+        .manage(account_ai::AccountAi::default())
         .manage(telemetry::Telemetry::default())
         .setup(|app| {
             // First: it tells a new install from an earlier one by files the rest of the app writes.
@@ -151,6 +153,8 @@ fn main() {
             connect::connect_unlink,
             connect::connect_http,
             connect::connect_download,
+            account_ai::account_credits,
+            account_ai::account_chat,
             mindsets::mindsets_open_folder,
             mindsets::mindset_teasers,
             mindsets::mindset_teaser_image,
@@ -158,6 +162,7 @@ fn main() {
             upgrade::open_privacy_page,
             upgrade::open_ai_privacy_page,
             upgrade::open_website,
+            upgrade::open_account_page,
             upgrade::open_gimp_download,
             files::open_chat_path,
             files::real_path,

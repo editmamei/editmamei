@@ -2,6 +2,9 @@
 import { errorText } from '../errors';
 import { engine } from '../engine.svelte';
 import { updates } from '../updates.svelte';
+import { account, tauriAccountIO } from '../account.svelte';
+import { connectLinkState as link } from '../connect-state.svelte';
+import { accountProvider } from './account-ai';
 import { sanitizeBlocks } from '../panel-host';
 import { anthropicProvider } from './anthropic';
 import { anthropicKeyIsSet, tauriAnthropicIO } from './anthropic-tauri';
@@ -34,7 +37,7 @@ import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type Tu
 import { HIDDEN_FOR_APP_PLANNING, LastPlan, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS, PLAN_VERB, planWithMindset, plannerOf } from './preplan';
 import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
 import { composeMessage, type Attachment } from './attachments';
-import { cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
+import { ANTHROPIC_CONTEXT, cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
 import { ollamaList, ollamaProvider, ollamaShow, setAllowRemote, tauriOllamaIO, type OllamaModelInfo } from './ollama';
 import { noteModeChange, systemPrompt } from './prompt';
 import { outcomeFromResult } from './results';
@@ -114,6 +117,8 @@ class ChatStore {
   private contextFrom = $state('');
   /** The last request's prompt and the part of it the provider read from its cache, for the meter's tooltip. */
   private lastCache = $state<Pick<Usage, 'input' | 'cached'> | null>(null);
+  /** Editmamei AI is busy and the turn waits its turn: how many people share the model (0: not known); null when it does not wait. */
+  sharing = $state<number | null>(null);
   /** Saves the conversation on this computer after each finished turn. */
   private history = new HistoryKeeper({
     save: chatSave,
@@ -174,7 +179,10 @@ class ChatStore {
   /** The context meter's line and fill (0 to 1, or null when the model's size is not known); null before any count. */
   get contextMeter(): { text: string; detail: string; share: number | null } | null {
     if (this.contextTokens === null || this.contextFrom !== this.modelKey) return null;
-    const window = contextWindow(aiSettings.provider, aiSettings.numCtx, this.savedInfo.context_window);
+    const known = this.usingAccount
+      ? aiSettings.editmameiModel === 'haiku' ? ANTHROPIC_CONTEXT : undefined
+      : this.savedInfo.context_window;
+    const window = contextWindow(aiSettings.provider, aiSettings.numCtx, known);
     return {
       text: meterText(this.contextTokens, window),
       detail: meterDetail(this.contextTokens, window) + (this.lastCache ? cacheNote(this.lastCache) : ''),
@@ -189,7 +197,7 @@ class ChatStore {
 
   /** Whether the chosen model can be shown photos the user attaches. */
   get canSeeImages(): boolean {
-    if (aiSettings.provider === 'anthropic') return true;
+    if (aiSettings.provider === 'anthropic' || this.usingAccount) return true;
     if (aiSettings.provider === 'openai-compatible') return this.savedInfo.images !== false;
     return this.vision;
   }
@@ -232,14 +240,35 @@ class ChatStore {
     return p ? { base_url: p.base_url, model: this.savedModel?.id ?? '' } : undefined;
   }
 
-  /** Whether the chat is set to Editmamei AI. */
-  get usingEditmameiAi(): boolean {
+  /** Whether the chat is set to Editmamei AI on the person's own account (their credits pay). */
+  get usingAccount(): boolean {
+    return aiSettings.provider === 'editmamei';
+  }
+
+  /** Whether the chat is set to Editmamei AI through a saved key. */
+  get usingEditmameiKey(): boolean {
     return aiSettings.provider === 'openai-compatible' && !!this.saved && isEditmameiAiBase(this.saved.base_url);
+  }
+
+  /** Whether an open model of Editmamei AI answers: it gets the short tool list, small tools and the app's planning. Claude does not. */
+  private get usingOpenModel(): boolean {
+    return this.usingEditmameiKey || (this.usingAccount && aiSettings.editmameiModel === 'inkling');
+  }
+
+  /** What the chat waits to hear before it can say whether it is ready. */
+  get checking(): boolean {
+    if (this.usingAccount) return link.status === null && !link.error;
+    return aiSettings.provider === 'ollama' && !this.ollamaLoaded;
+  }
+
+  /** Signing in is what the chat needs: it is set to the person's account, or has no model at all. */
+  get needsSignIn(): boolean {
+    return !link.linked && !this.checking && (this.usingAccount || !this.entries.length);
   }
 
   /** The balance line for the chat footer, or '' when it is not known or the chat uses another provider. */
   get balanceText(): string {
-    const b = this.usingEditmameiAi && this.saved ? this.balances[this.saved.id] : undefined;
+    const b = this.usingEditmameiKey && this.saved ? this.balances[this.saved.id] : undefined;
     return b === undefined ? '' : balanceLabel(b);
   }
 
@@ -266,20 +295,21 @@ class ChatStore {
     await this.choose(`saved:${id}`);
   }
 
-  /** The value the model picker holds for the current choice: `ollama:<model>`, `anthropic:<model>` or `saved:<id>:<model>`. */
+  /** The value the model picker holds for the current choice: `editmamei:<model>`, `ollama:<model>`, `anthropic:<model>` or `saved:<id>:<model>`. */
   get choice(): string {
-    const model =
-      aiSettings.provider === 'anthropic'
-        ? aiSettings.anthropicModel
-        : aiSettings.provider === 'ollama'
-          ? aiSettings.ollamaModel
-          : (this.savedModel?.id ?? aiSettings.providerModel);
+    const model = {
+      editmamei: aiSettings.editmameiModel,
+      anthropic: aiSettings.anthropicModel,
+      ollama: aiSettings.ollamaModel,
+      'openai-compatible': this.savedModel?.id ?? aiSettings.providerModel
+    }[aiSettings.provider];
     return choiceValue(aiSettings.provider, aiSettings.providerId, model);
   }
 
   /** The models that are set up, in the order the cards and pickers list them. */
   get entries(): ModelEntry[] {
     return configuredModels({
+      signedIn: link.linked,
       ollamaAdded: aiSettings.ollamaAdded,
       ollamaChosen: aiSettings.ollamaChosen,
       ollamaLoaded: this.ollamaLoaded,
@@ -315,7 +345,10 @@ class ChatStore {
   async choose(value: string): Promise<void> {
     const c = parseChoice(value);
     if (!c) return;
-    if (c.kind === 'saved') {
+    if (c.kind === 'editmamei') {
+      aiSettings.provider = 'editmamei';
+      aiSettings.editmameiModel = c.model;
+    } else if (c.kind === 'saved') {
       const models = this.providers.find((p) => p.id === c.id)?.models?.map((m) => m.id) ?? [];
       aiSettings.provider = 'openai-compatible';
       aiSettings.providerId = c.id!;
@@ -335,10 +368,15 @@ class ChatStore {
   get blocker(): string {
     // The restart at the end of the install would cut a reply off.
     if (updates.installing) return 'An app update is installing. The app restarts when it is done.';
+    if (this.usingAccount && !link.linked) {
+      if (this.checking) return 'Checking your sign-in...';
+      return 'Sign in to your Editmamei account to use Editmamei AI.';
+    }
     if (!this.choiceValid) {
-      if (!this.entries.length) return 'Add an AI provider in Settings → AI providers.';
+      if (!this.entries.length) return 'Sign in to use Editmamei AI, or add an AI provider in Settings → AI providers.';
       return this.choices.length ? 'Choose a model.' : 'Switch on a model in Settings → AI providers.';
     }
+    if (this.usingAccount) return '';
     if (aiSettings.provider === 'anthropic') return this.keySet ? '' : 'Add your Anthropic API key in Settings.';
     if (aiSettings.provider === 'openai-compatible') {
       const p = this.saved;
@@ -367,6 +405,7 @@ class ChatStore {
   async refresh(): Promise<void> {
     const seq = ++this.refreshSeq;
     void userHome().then((h) => (this.home = h));
+    await link.refresh();
     let keySet = false;
     try {
       keySet = await anthropicKeyIsSet();
@@ -420,6 +459,7 @@ class ChatStore {
     this.ollamaLoaded = true;
     await this.refreshCapabilities();
     void this.refreshBalances();
+    if (this.usingAccount) void account.refresh();
   }
 
   async refreshCapabilities(): Promise<void> {
@@ -438,6 +478,13 @@ class ChatStore {
   }
 
   private provider(): Provider {
+    if (this.usingAccount) {
+      return accountProvider(aiSettings.editmameiModel, tauriAccountIO(), {
+        left: (n) => (account.left = n),
+        waiting: (people) => (this.sharing = people),
+        signedOut: () => void link.refresh()
+      });
+    }
     if (aiSettings.provider === 'openai-compatible') {
       const p = this.saved;
       const m = this.savedModel;
@@ -476,9 +523,9 @@ class ChatStore {
     return this.policy.check(call);
   }
 
-  /** The engine's planning tool when the app plans for the model (Editmamei AI with mindsets), else null. */
+  /** The engine's planning tool when the app plans for the model (an open model of Editmamei AI, with mindsets), else null. */
   private appPlanner(): string | null {
-    return this.usingEditmameiAi ? plannerOf((n) => engine.hasTool(n)) : null;
+    return this.usingOpenModel ? plannerOf((n) => engine.hasTool(n)) : null;
   }
 
   approve(call: ToolCall, signal: AbortSignal): Promise<boolean> {
@@ -600,7 +647,7 @@ class ChatStore {
       // A model without tool support would answer 400 to a request that lists tools: send none.
       if (!this.warning) {
         const saved = provider.id === 'openai-compatible';
-        const view = toolView(saved ? 'saved' : hosted ? 'hosted' : 'local', this.usingEditmameiAi, aiSettings.editmameiAiLightTools);
+        const view = toolView(saved ? 'saved' : hosted ? 'hosted' : 'local', this.usingOpenModel, aiSettings.editmameiAiLightTools);
         let specs = toolSpecsForView(offered, view);
         // Editmamei AI with mindsets: the app plans (one plain tool, always loaded) in place of the op-based planning tools.
         appPlans = !!this.appPlanner() && specs.some((t) => HIDDEN_FOR_APP_PLANNING.has(t.name));
@@ -608,9 +655,9 @@ class ChatStore {
           ...specs.filter((t) => !HIDDEN_FOR_APP_PLANNING.has(t.name)),
           this.appPlanner() === PLAN_VERB ? MINDSET_TOOL_SPEC_VERBS : MINDSET_TOOL_SPEC
         ];
-        // Editmamei AI's models fill in only the settings a tool requires: they get small tools, each one action with
+        // Editmamei AI's open models fill in only the settings a tool requires: they get small tools, each one action with
         // every setting required, in place of the verbs those replace (small-tools.ts).
-        const withSmall = smallToolsFor(specs, { editmameiAi: this.usingEditmameiAi, verbSurface: !!engine.verbSurface });
+        const withSmall = smallToolsFor(specs, { editmameiAi: this.usingOpenModel, verbSurface: !!engine.verbSurface });
         specs = withSmall.specs;
         small = withSmall.small;
         catalog = buildCatalog(specs, {
@@ -650,7 +697,7 @@ ${workFolderLine(aiSettings.workFolder)}` + (saveDir ? `
 ${exportDirLine(saveDir)}` : ''),
           thinkingModel: !hosted && this.thinking,
           // Editmamei AI: a tighter step cap, and a pause on a tool that keeps failing.
-          ...(this.usingEditmameiAi ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),
+          ...(this.usingEditmameiKey || this.usingAccount ? { maxSteps: METERED_MAX_STEPS, maxFailures: METERED_MAX_FAILURES } : {}),
           ...(small ? { smallTools: true } : {}),
           runTool: (c, s) => this.runTool(c, s, mode),
           // A call Plan mode refuses is never asked about: runTool turns it down straight away.
@@ -670,6 +717,7 @@ ${exportDirLine(saveDir)}` : ''),
     } finally {
       this.abort = null;
       this.busy = false;
+      this.sharing = null;
       const { steps, toolCalls } = countRun(this.messages, from);
       reportRun({
         mode,
@@ -685,7 +733,8 @@ ${exportDirLine(saveDir)}` : ''),
       if (mode === 'plan' && end === 'done' && last?.role === 'assistant' && isPlanReply(last.text)) last.planned = true;
       for (const m of this.queued.splice(0)) this.messages.push(m);
       this.history.turnEnded();
-      if (this.usingEditmameiAi) void this.refreshBalances();
+      if (this.usingEditmameiKey) void this.refreshBalances();
+      if (this.usingAccount) void account.refresh();
       const next = nextQueued(this.pending, end, this.steerTo);
       this.steerTo = null;
       if (next !== null) void this.sendQueued(next);

@@ -5,8 +5,8 @@
   import { hasMindsets } from '../lib/tool-names';
   import { chat } from '../lib/chat/chat.svelte';
   import { aiSettings } from '../lib/chat/settings.svelte';
-  import { isEditmameiAiBase } from '../lib/chat/openai';
-  import { openSettings } from '../lib/nav.svelte';
+  import { nav, openSettings } from '../lib/nav.svelte';
+  import { signIn } from '../lib/sign-in';
   import { edition } from '../lib/edition.svelte';
   import { openReport } from '../lib/report/report-ui.svelte';
   import AppLocationNote from '../lib/AppLocationNote.svelte';
@@ -86,9 +86,10 @@
       clientIsCurrent: (c) => isCurrentClient(c, launcher),
       chat: {
         provider: aiSettings.provider,
-        loaded: aiSettings.provider !== 'ollama' || chat.ollamaLoaded,
+        loaded: !chat.checking,
         blocker: chat.blocker,
-        editmameiAi: isEditmameiAiBase(chat.saved?.base_url ?? '')
+        editmameiAi: chat.usingEditmameiKey,
+        signIn: chat.needsSignIn
       }
     })
   );
@@ -106,6 +107,11 @@
       openGimpDownload().catch((e) => (gimpError = errorText(e)));
     }
     else if (id === 'setup') openSettings('apps');
+    else if (id === 'signin') {
+      // The Account page shows how the sign-in goes, and has its Cancel.
+      nav.current = 'account';
+      void signIn();
+    }
     else openSettings('models');
   }
 
@@ -188,7 +194,9 @@
           type="button"
           data-testid="step-{s.id}-secondary"
           onclick={() => act(extra.id)}
-          class="shrink-0 rounded-lg border border-brand bg-brand px-4 py-2 text-sm font-semibold text-accent transition-colors hover:bg-brand-light"
+          class="ml-auto shrink-0 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors {extra.id === 'models'
+            ? 'border-prompt-border bg-cream hover:bg-sage'
+            : 'border-brand bg-brand text-accent hover:bg-brand-light'}"
         >
           {extra.label}
         </button>

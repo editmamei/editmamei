@@ -1,0 +1,172 @@
+// Editmamei AI on the person's account: what each answer of the service does to the turn.
+import { describe, expect, it, vi } from 'vitest';
+import {
+  accountProvider,
+  askAccount,
+  DAY_CAP_TEXT,
+  DOWN_TEXT,
+  MODEL_BUSY_TEXT,
+  queuedText,
+  RATE_TEXT,
+  SIGNED_OUT_TEXT,
+  TOO_LONG_TEXT,
+  type AccountAnswer,
+  type AccountModelId
+} from '../src/lib/chat/account-ai';
+import { PAY_TEXT } from '../src/lib/chat/credits';
+import { TurnHalt } from '../src/lib/chat/loop';
+import { CancelledError } from '../src/lib/chat/types';
+
+const ok = (body: unknown = { fine: true }): AccountAnswer => ({ status: 200, body, credits_left: 41.5 });
+const refused = (status: number, code: string, more: object = {}): AccountAnswer => ({
+  status,
+  body: { error: { code, message: `about ${code}`, ...more } },
+  credits_left: null
+});
+
+/** A service that gives these answers in turn, the last one again and again; an Error is thrown. */
+function service(...answers: (AccountAnswer | unknown)[]) {
+  const asked: { id: string; model: AccountModelId; body: unknown }[] = [];
+  const waits: number[] = [];
+  const cancelled: string[] = [];
+  const on = { left: vi.fn(), waiting: vi.fn(), signedOut: vi.fn() };
+  const io = {
+    chat: async (id: string, model: AccountModelId, body: unknown) => {
+      asked.push({ id, model, body });
+      const a = answers.length > 1 ? answers.shift() : answers[0];
+      if (typeof a === 'object' && a && 'status' in a) return a as AccountAnswer;
+      throw a;
+    },
+    cancel: (id: string) => void cancelled.push(id),
+    wait: async (ms: number, signal: AbortSignal) => {
+      waits.push(ms);
+      if (signal.aborted) throw new Error('stopped');
+    }
+  };
+  return { io, on, asked, waits, cancelled };
+}
+const ask = (s: ReturnType<typeof service>, signal = new AbortController().signal, model: AccountModelId = 'inkling') =>
+  askAccount(model, { q: 1 }, signal, s.io, s.on);
+
+describe('askAccount', () => {
+  it('gives back the answer and tells how many credits are left', async () => {
+    const s = service(ok());
+    expect(await ask(s)).toEqual({ fine: true });
+    expect(s.on.left).toHaveBeenCalledWith(41.5);
+    expect(s.on.waiting).not.toHaveBeenCalled();
+    expect(s.asked[0]).toMatchObject({ model: 'inkling', body: { q: 1 } });
+  });
+
+  it.each([
+    [402, 'no_credits', PAY_TEXT.no_credits],
+    [402, 'free_paused', PAY_TEXT.free_paused],
+    [429, 'credits_busy', PAY_TEXT.credits_busy],
+    [403, 'not_allowed', PAY_TEXT.not_allowed],
+    [503, 'day_cap', DAY_CAP_TEXT],
+    [413, 'too_long', TOO_LONG_TEXT]
+  ])('ends the turn at once on %i %s', async (status, code, text) => {
+    const s = service(refused(status, code));
+    const e = await ask(s).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(TurnHalt);
+    expect((e as Error).message).toBe(text);
+    expect(s.asked).toHaveLength(1);
+    expect(s.waits).toEqual([]);
+  });
+
+  it('waits its turn when the model is busy, for as long as the service says, and then goes on', async () => {
+    const s = service(refused(429, 'model_busy', { wait_ms: 7_000, people: 12 }), refused(429, 'model_busy', { wait_ms: 5 }), ok());
+    expect(await ask(s)).toEqual({ fine: true });
+    expect(s.waits).toEqual([7_000, 1_000]);
+    expect(s.on.waiting.mock.calls).toEqual([[12], [0], [null]]);
+    // Each try is a call of its own, so Stop reaches the one that is running.
+    expect(new Set(s.asked.map((a) => a.id)).size).toBe(3);
+  });
+
+  it('stops waiting for a busy model after a few minutes', async () => {
+    const s = service(refused(429, 'model_busy', { wait_ms: 999_999 }));
+    await expect(ask(s)).rejects.toThrow(MODEL_BUSY_TEXT);
+    expect(s.waits).toEqual([60_000, 60_000, 60_000, 60_000]);
+    expect(s.on.waiting).toHaveBeenLastCalledWith(null);
+  });
+
+  it('tries again a few times when there are too many requests or the model does not answer', async () => {
+    const rate = service(refused(429, 'rate_limited'));
+    await expect(ask(rate)).rejects.toThrow(RATE_TEXT);
+    expect(rate.waits).toEqual([5_000, 10_000, 20_000, 30_000]);
+    const down = service(refused(503, 'upstream_unavailable'));
+    await expect(ask(down)).rejects.toThrow(DOWN_TEXT);
+    expect(down.waits).toEqual([3_000, 10_000]);
+  });
+
+  it('does not ask again when the service is off or answers with something unknown', async () => {
+    for (const a of [refused(503, 'service_disabled'), { status: 502, body: '<html>', credits_left: null }]) {
+      const s = service(a);
+      await expect(ask(s)).rejects.toThrow(DOWN_TEXT);
+      expect(s.asked).toHaveLength(1);
+    }
+  });
+
+  it('says the sign-in ended, whether the service or the app found out', async () => {
+    for (const a of [refused(401, 'signed_out'), refused(401, 'invalid_key'), { code: 'signed_out', message: 'x' }]) {
+      const s = service(a);
+      const e = await ask(s).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(TurnHalt);
+      expect((e as Error).message).toBe(SIGNED_OUT_TEXT);
+      expect(s.on.signedOut).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('keeps the status and the reason of a refused request, which the core reads', async () => {
+    const s = service(refused(400, 'invalid_request'));
+    await expect(ask(s)).rejects.toThrow('Editmamei AI answered with status 400. about invalid_request');
+    await expect(ask(s, undefined, 'haiku')).rejects.toThrow('Anthropic answered with status 400. about invalid_request');
+  });
+
+  it('stops: a running call is cancelled, a waiting one does not ask again', async () => {
+    const running = new AbortController();
+    const s = service(ok());
+    s.io.chat = async (id) => {
+      s.asked.push({ id, model: 'inkling', body: null });
+      running.abort();
+      throw { code: 'cancelled', message: 'Stopped.' };
+    };
+    await expect(ask(s, running.signal)).rejects.toBeInstanceOf(CancelledError);
+    expect(s.cancelled).toEqual([s.asked[0].id]);
+
+    const waiting = new AbortController();
+    const w = service(refused(429, 'model_busy', { people: 3 }));
+    w.io.wait = async () => {
+      waiting.abort();
+      throw new Error('stopped');
+    };
+    await expect(ask(w, waiting.signal)).rejects.toBeInstanceOf(CancelledError);
+    expect(w.asked).toHaveLength(1);
+    expect(w.on.waiting).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe('the two models', () => {
+  const messages = [{ role: 'user' as const, text: 'Warm this up' }];
+  const signal = () => new AbortController().signal;
+
+  it('asks Inkling in the shape the service reads', async () => {
+    const s = service(ok({ choices: [{ message: { role: 'assistant', content: 'Done.' }, finish_reason: 'stop' }] }));
+    const r = await accountProvider('inkling', s.io, s.on).complete({ system: 'S', messages, tools: [], signal: signal(), onText: () => {} });
+    expect(r.text).toBe('Done.');
+    expect(s.asked[0].model).toBe('inkling');
+    expect(s.asked[0].body).toMatchObject({ model: 'editmamei-ai' });
+  });
+
+  it('asks Claude Haiku to think hard', async () => {
+    const s = service(ok({ content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn' }));
+    const r = await accountProvider('haiku', s.io, s.on).complete({ system: 'S', messages, tools: [], signal: signal(), onText: () => {} });
+    expect(r.text).toBe('Done.');
+    expect(s.asked[0].model).toBe('haiku');
+    expect(s.asked[0].body).toMatchObject({ output_config: { effort: 'high' } });
+  });
+});
+
+it('says how many people share a busy model, when that is known', () => {
+  expect(queuedText(12)).toContain('12 people');
+  for (const n of [0, 1]) expect(queuedText(n)).not.toMatch(/\d/);
+});
