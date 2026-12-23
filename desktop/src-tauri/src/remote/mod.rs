@@ -388,7 +388,10 @@ async fn add_computer(connect: &ConnectState) -> Result<Identity, String> {
     let (status, answer) = connect.post_json(DEVICES_PATH, Some(&token), &body).await?;
     match status {
         200 => {}
-        403 => return Err("Remote control is not open to this account yet.".into()),
+        403 => return Err(
+            "Your Editmamei plan does not include remote control. Your account shows your plan."
+                .into(),
+        ),
         _ if answer["error"] == "bad_proof" => {
             return Err("Connect did not accept this computer. Check that its clock is right, then try again.".into());
         }
@@ -708,6 +711,11 @@ async fn hold(
             End::TooOld => {
                 return Some(
                     "Remote control needs a newer Editmamei Desktop. Update the app, then turn it on again.",
+                );
+            }
+            End::NoPlan => {
+                return Some(
+                    "Your Editmamei plan does not include remote control now. Your account shows your plan. Once it includes it, turn this on again.",
                 );
             }
             End::Blocked => {

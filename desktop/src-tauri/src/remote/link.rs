@@ -59,6 +59,8 @@ pub enum End {
     TooOld,
     /// Kept out for a while, for breaking the protocol.
     Blocked,
+    /// The person's plan does not include it now.
+    NoPlan,
     /// The person turned it off.
     Asked,
 }
@@ -115,6 +117,7 @@ async fn open(url: &Url, proof: &str) -> Result<WebSocketStream<Tls>, End> {
         }
         Err(WsError::Http(res)) => Err(match res.status().as_u16() {
             401 => End::Unknown,
+            402 => End::NoPlan,
             403 => End::Blocked,
             503 => End::Off,
             _ => End::Lost,
@@ -219,6 +222,7 @@ pub async fn run(
                         "off" => End::Off,
                         "update" => End::TooOld,
                         "protocol" => End::Blocked,
+                        "plan" => End::NoPlan,
                         _ => End::Lost,
                     },
                     // Not something this version knows: not guessed at.
