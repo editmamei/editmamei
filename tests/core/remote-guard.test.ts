@@ -14,7 +14,7 @@ import {
   REMOTE_NEVER_FIELDS,
   REMOTE_VERBS,
   remoteGuardFromEnv,
-  type RemoteGuard,
+  RemoteGuard,
 } from '@editmamei/core/remote-guard.ts';
 import { RemoteDocuments, setRemoteDocuments } from '@editmamei/core/remote-documents.ts';
 import { holdDocument, leftActive } from '@editmamei/core/steady-document.ts';
@@ -331,16 +331,12 @@ describe('the server under the guard', () => {
     });
 
     it('tells the shared folders from the others, whatever they are called', () => {
-      const guard = remoteGuardFromEnv({
-        EDITMAMEI_REMOTE_CONTROL: '',
-        EDITMAMEI_PHOTOCRAFT_READ_ROOTS: [
-          "C:\\Users\\me\\Mom's photos",
-          'D:\\A (1)+b',
-          '\\\\nas\\Share',
-          'E:\\',
-        ].join(delimiter),
-        EDITMAMEI_PHOTOCRAFT_WRITE_ROOT: "C:\\Users\\me\\Mom's out",
-      })!;
+      // Straight to the guard: the list in the environment is parted by a colon on a Mac.
+      const guard = new RemoteGuard(
+        '',
+        ["C:\\Users\\me\\Mom's photos", 'D:\\A (1)+b', '\\\\nas\\Share', 'E:\\'],
+        "C:\\Users\\me\\Mom's out"
+      );
       const whole = [
         "C:\\Users\\me\\Mom's photos",
         "C:\\Users\\me\\Mom's photos\\Bob's day\\a b.jpg",
