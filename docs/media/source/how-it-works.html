@@ -8,15 +8,20 @@
 <head>
 <meta charset="utf-8">
 <title>How Editmamei works</title>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,200..800&display=block" rel="stylesheet">
 <style>
+  /* Our own typeface, from the Desktop app. */
+  @font-face { font-family: 'Editmamei Wink'; font-weight: 700 799; src: url('../../../desktop/src/assets/fonts/editmamei-wink-bold.woff2'); }
+  @font-face { font-family: 'Editmamei Wink Text'; font-weight: 400 499; src: url('../../../desktop/src/assets/fonts/editmamei-wink-text-regular.woff2'); }
+  @font-face { font-family: 'Editmamei Wink Text'; font-weight: 500 599; src: url('../../../desktop/src/assets/fonts/editmamei-wink-text-medium.woff2'); }
+  @font-face { font-family: 'Editmamei Wink Text'; font-weight: 600 699; src: url('../../../desktop/src/assets/fonts/editmamei-wink-text-semibold.woff2'); }
+  @font-face { font-family: 'Editmamei Wink Text'; font-weight: 700; src: url('../../../desktop/src/assets/fonts/editmamei-wink-text-bold.woff2'); }
   :root {
     --deep: #08130f; --brand-deep: #0f2922; --brand: #143731; --brand-light: #1f4d44;
     --lime: #ceff8c; --paper: #f7f4ec; --muted: #b9c9c2; --clay: #ffb08f;
   }
   * { box-sizing: border-box; margin: 0; }
   html, body { background: transparent; }
-  body { width: 1200px; font-family: 'Bricolage Grotesque', system-ui, sans-serif; color: var(--paper); }
+  body { width: 1200px; font-family: 'Editmamei Wink Text', system-ui, sans-serif; color: var(--paper); }
   #diagram {
     position: relative; width: 1200px; height: 744px; border-radius: 30px; overflow: hidden;
     background:
@@ -37,7 +42,7 @@
 
   /* Nodes */
   .node { border-radius: 20px; background: rgba(20,55,49,.62); border: 1px solid rgba(255,255,255,.14); padding: 20px 22px; }
-  .title { font-size: 26px; font-weight: 720; letter-spacing: -.015em; line-height: 1.1; }
+  .title { font-family: 'Editmamei Wink', sans-serif; font-size: 26px; font-weight: 720; line-height: 1.1; }
   .sub { margin-top: 7px; font-size: 18px; line-height: 1.32; color: var(--muted); }
   .icon { flex: none; width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; }
   .bubble { margin-top: 18px; padding: 12px 15px; border-radius: 15px 15px 4px 15px; background: #faf9f5; color: var(--brand);
