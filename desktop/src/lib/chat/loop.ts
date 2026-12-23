@@ -204,7 +204,7 @@ const isAbort = (e: unknown, signal: AbortSignal) =>
  */
 export async function runTurn(history: ChatMsg[], deps: TurnDeps, signal: AbortSignal): Promise<TurnEnd> {
   const end = await run(history, deps, signal);
-  // Neither happens without a server's deps or a TurnHalt, which the app does not use.
+  // The app has no server's deps, so no pause; a TurnHalt has shown its notice and counts as an error.
   return end === 'pause' || end === 'halted' ? 'error' : end;
 }
 

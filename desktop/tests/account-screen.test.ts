@@ -1,0 +1,267 @@
+// The Account page, the sidebar button and the sign-in card, rendered in each state.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render } from 'svelte/server';
+
+const invoke = vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => null);
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (cmd: string, args?: unknown) => invoke(cmd, args),
+}));
+
+import Account from '../src/screens/Account.svelte';
+import Sidebar from '../src/lib/Sidebar.svelte';
+import SignIn from '../src/lib/SignIn.svelte';
+import { account } from '../src/lib/account.svelte';
+import { connectLinkState as link } from '../src/lib/connect-state.svelte';
+import { chat } from '../src/lib/chat/chat.svelte';
+import { aiSettings } from '../src/lib/chat/settings.svelte';
+import { engine } from '../src/lib/engine.svelte';
+import { signIn, signOut } from '../src/lib/sign-in';
+
+const status = (linked: boolean, message: string | null = null) => ({ linked, message }) as never;
+/** The page's HTML without the comments Svelte leaves between its parts. */
+const bare = (html: string): string =>
+  html
+    .split('<!--')
+    .map((part, i) => (i === 0 ? part : part.slice(part.indexOf('-->') + 3)))
+    .join('')
+    .replace(/\s+/g, ' ');
+const page = (c: typeof Account | typeof SignIn) => bare(render(c as typeof Account).body);
+const sidebar = () =>
+  bare(render(Sidebar, { props: { current: 'health', onselect: () => {} } as never }).body);
+const credits = {
+  of: 250,
+  topUp: { to: 100, at: Date.UTC(2030, 1, 5) },
+  used: { since: Date.UTC(2030, 0, 5), edits: 12.2, ai: 30.3 },
+};
+
+beforeEach(() => {
+  invoke.mockReset().mockResolvedValue(null);
+  link.status = null;
+  link.error = '';
+  link.linking = false;
+  account.clear();
+  aiSettings.provider = 'ollama';
+});
+
+describe('the Account page', () => {
+  it('asks to sign in, and says what works without an account', () => {
+    link.status = status(false);
+    const html = page(Account);
+    expect(html).toContain('data-testid="account-link"');
+    expect(html).toContain("You don't need an account to edit on this computer");
+    expect(html).not.toContain('data-testid="account-credits"');
+  });
+
+  it('shows the credits left, and use that adds up', () => {
+    link.status = status(true);
+    account.left = 199.9;
+    account.credits = credits;
+    const html = page(Account);
+    expect(html).toContain('>199</span> credits left');
+    expect(html).toContain('Used since January 5');
+    expect(html).toMatch(/Used since January 5<\/dt> <dd[^>]*>44</);
+    expect(html).toMatch(/Editing in the cloud<\/dt> <dd[^>]*>13</);
+    expect(html).toMatch(/AI<\/dt> <dd[^>]*>31</);
+    expect(html).toContain('Next on February 5');
+    expect(html).toContain('Editing on this computer is free.');
+    expect(html).toContain('Buy credits');
+    expect(html).toContain('Save my chats');
+    expect(html).toContain('Sign out');
+  });
+
+  it('says so when the credits cannot be read, and never shows zero for unknown', () => {
+    link.status = status(true);
+    account.error = 'Your credits could not be read just now.';
+    const html = page(Account);
+    expect(html).toContain('Your credits could not be read just now.');
+    expect(html).toContain('data-testid="credits-retry"');
+    expect(html).not.toContain('credits left');
+  });
+});
+
+describe('the sidebar', () => {
+  it('has Cloud photos, and Account right above Settings', () => {
+    const html = sidebar();
+    expect(html).toContain('Cloud photos');
+    expect(html).not.toContain('Editmamei Connect');
+    const at = (s: string) => html.indexOf(`data-testid="${s}"`);
+    expect(at('nav-account')).toBeGreaterThan(-1);
+    expect(at('nav-account')).toBeLessThan(at('nav-settings'));
+  });
+
+  it('shows the credits left, or that there is a sign-in to do', () => {
+    link.status = status(false);
+    expect(sidebar()).toContain('Sign in');
+    link.status = status(true);
+    expect(sidebar()).not.toContain('Sign in');
+    account.left = 12;
+    expect(sidebar()).toContain('12 credits');
+  });
+});
+
+describe('the sign-in card', () => {
+  it('can be cancelled while the browser is open, and tells why an earlier sign-in is over', () => {
+    link.status = status(false, 'Sign in once more.');
+    expect(page(SignIn)).toContain('Sign in once more.');
+    link.linking = true;
+    expect(page(SignIn)).toContain('data-testid="account-cancel"');
+  });
+});
+
+describe('signing in', () => {
+  const answers = (more: Record<string, unknown> = {}) =>
+    invoke.mockImplementation(async (cmd: string) => {
+      const all: Record<string, unknown> = {
+        connect_link: status(true),
+        connect_status: status(true),
+        connect_unlink: status(false),
+        account_credits: { status: 200, body: { credits_left: 250, credits }, credits_left: null },
+        providers_list: [],
+        ollama_list: [],
+        anthropic_key_is_set: false,
+        ...more,
+      };
+      if (all[cmd] instanceof Error) throw { code: 'failed', message: (all[cmd] as Error).message };
+      return all[cmd] ?? null;
+    });
+
+  it('sets the chat up with Inkling when it has no model, and reads the credits', async () => {
+    answers();
+    await signIn();
+    expect(chat.choice).toBe('editmamei:inkling');
+    expect(chat.blocker).toBe('');
+    await vi.waitFor(() => expect(account.left).toBe(250));
+    expect(account.credits?.of).toBe(250);
+  });
+
+  it('keeps a model the person already chose', async () => {
+    answers({ anthropic_key_is_set: true });
+    aiSettings.provider = 'anthropic';
+    const before = chat.choice;
+    expect(before).toMatch(/^anthropic:./);
+    await signIn();
+    expect(chat.choice).toBe(before);
+    expect(chat.choices.map((c) => c.value)).toContain('editmamei:inkling');
+  });
+
+  it('changes nothing when the sign-in did not finish', async () => {
+    answers({
+      connect_link: new Error('The sign-in was not finished.'),
+      connect_status: status(false),
+    });
+    await signIn();
+    expect(aiSettings.provider).toBe('ollama');
+    expect(link.error).toBe('The sign-in was not finished.');
+  });
+
+  it('forgets the credits on signing out, and the chat then asks for the sign-in', async () => {
+    answers();
+    await signIn();
+    await vi.waitFor(() => expect(account.left).toBe(250));
+    answers({ connect_status: status(false) });
+    await signOut();
+    expect(account.left).toBeNull();
+    expect(account.credits).toBeNull();
+    expect(chat.needsSignIn).toBe(true);
+    expect(chat.blocker).toContain('Sign in');
+  });
+
+  it('does not open a second sign-in while one is waiting, and keeps the first one going', async () => {
+    let finish: (v: unknown) => void = () => {};
+    answers({ connect_link: new Promise((r) => (finish = r)) });
+    const first = signIn();
+    await signIn();
+    expect(link.linking).toBe(true);
+    expect(link.error).toBe('');
+    expect(invoke.mock.calls.filter((c) => c[0] === 'connect_link')).toHaveLength(1);
+    finish(status(true));
+    await first;
+    expect(link.linked).toBe(true);
+  });
+
+  it('takes the credits left from an answer only while the same person is signed in', async () => {
+    answers();
+    link.status = status(true);
+    const heard = account.listen();
+    heard(30);
+    expect(account.left).toBe(30);
+    await signOut();
+    heard(29);
+    expect(account.left).toBeNull();
+    account.listen()(5);
+    expect(account.left).toBe(5);
+  });
+
+  it('keeps the newest of two reads, whichever ends last', async () => {
+    answers();
+    link.status = status(true);
+    const late: ((v: unknown) => void)[] = [];
+    invoke.mockImplementation(() => new Promise((r) => late.push(r)));
+    const both = [account.refresh(), account.refresh()];
+    const says = (n: number) => ({
+      status: 200,
+      body: { credits_left: n, credits },
+      credits_left: null,
+    });
+    late[1](says(20));
+    late[0](says(50));
+    await Promise.all(both);
+    expect(account.left).toBe(20);
+    expect(account.loading).toBe(false);
+  });
+
+  it('ends a turn the account pays for when its person signs out, and sends nothing for the next one', async () => {
+    let answer: (v: unknown) => void = () => {};
+    const asked: string[] = [];
+    answers();
+    const usual = invoke.getMockImplementation()!;
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === 'account_chat') {
+        asked.push((args as { id: string }).id);
+        return new Promise((r) => (answer = r));
+      }
+      return usual(cmd, args);
+    });
+    vi.spyOn(engine, 'ready').mockResolvedValue(undefined as never);
+    vi.spyOn(engine, 'checkEditors').mockResolvedValue(undefined as never);
+    await signIn();
+    const turn = chat.send('Warm this up');
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    // The picker may say something else by now: the turn is still the account's.
+    aiSettings.provider = 'ollama';
+    await signOut();
+    expect(invoke.mock.calls).toContainEqual(['ai_cancel', { id: asked[0] }]);
+    // Someone else signs in before the old answer comes, a busy one that would be asked again.
+    await signIn();
+    answer({ status: 429, body: { error: { code: 'model_busy', wait_ms: 1 } }, credits_left: 3 });
+    await turn;
+    expect(asked).toHaveLength(1);
+    expect(chat.busy).toBe(false);
+    expect(account.left).not.toBe(3);
+    vi.restoreAllMocks();
+  });
+
+  it('gives Inkling the small tools and Claude Haiku the full ones, both with the tighter limits', () => {
+    link.status = status(true);
+    aiSettings.provider = 'editmamei';
+    aiSettings.editmameiModel = 'inkling';
+    expect([chat.usingOpenModel, chat.metered]).toEqual([true, true]);
+    aiSettings.editmameiModel = 'haiku';
+    expect([chat.usingOpenModel, chat.metered]).toEqual([false, true]);
+    aiSettings.editmameiModel = 'inkling';
+    aiSettings.provider = 'ollama';
+    expect([chat.usingOpenModel, chat.metered]).toEqual([false, false]);
+  });
+
+  it('drops credits that arrive after a sign-out', async () => {
+    let arrive: (v: unknown) => void = () => {};
+    answers();
+    link.status = status(true);
+    invoke.mockImplementationOnce(() => new Promise((r) => (arrive = r)));
+    const reading = account.refresh();
+    await signOut();
+    arrive({ status: 200, body: { credits_left: 9, credits }, credits_left: null });
+    await reading;
+    expect(account.left).toBeNull();
+  });
+});

@@ -16,7 +16,9 @@ desktop/
     screens/Setup.svelte   Per-AI-app state and "Use Editmamei Desktop", Claude Desktop extension toggle
     screens/License.svelte Status, activate, deactivate (behind a confirm)
     screens/Settings.svelte Setting toggles, editor select, AI models, About and updates
-    screens/Chat.svelte    The chat: bring-your-own model (Ollama or Anthropic), engine tools, inline panels
+    screens/Chat.svelte    The chat: Editmamei AI on the account or the user's own model, engine tools, inline panels
+    screens/Account.svelte The Editmamei account: credits, saved chats, sign out
+    screens/FromConnect.svelte Cloud photos: the photos edited in the cloud, ready to open here
     lib/chat/              Chat loop, providers, tool selection, safe markdown, settings (unit tested)
   src-tauri/
     src/main.rs            App entry, plugins (updater, single-instance), timing log
@@ -25,6 +27,8 @@ desktop/
                            deactivate, repair, use_desktop, config_list, config_set), launcher_path,
                            startup_args, claude_desktop_running, set_extension_enabled
   src-tauri/build.rs       Lists the app's commands (app manifest); capabilities/ grant them per window
+    src/connect.rs         Sign-in to the Editmamei account (OAuth, tokens in the OS keychain) and the cloud photos
+    src/account_ai.rs      account_credits / account_chat: Editmamei AI on the signed-in account
     src/ai.rs              Model providers: Ollama (loopback by default) and Anthropic (key in the OS keychain)
     src/updater.rs         update_check / update_check_at_launch / update_install over tauri-plugin-updater
     src/update_prefs.rs    Whether the app checks for updates at launch, and the question to earlier installs
@@ -186,9 +190,13 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
 
 ## Chat and model providers (D3)
 
-The Chat screen talks to a model the user brings; the app includes none. All provider HTTP happens in Rust
+The Chat screen talks to Editmamei AI once the user is signed in, or to a model the user brings. All provider HTTP happens in Rust
 (`src-tauri/src/ai.rs`); the webview never sees an API key and never fetches a provider, so `connect-src` stays `ipc:` only.
 
+- **Editmamei AI on the account** (`src-tauri/src/account_ai.rs`, `lib/chat/account-ai.ts`): signing in brings two models, Inkling
+  and Claude Haiku, with no key. `account_chat` posts to one of two fixed addresses with the account's sign-in, which the window
+  never sees; `account_credits` reads the credits. The window decides what an answer means: wait and ask again, or end the turn
+  with a sentence. Signing in picks Inkling only when the chat has no model that works; a saved Editmamei AI key keeps working.
 - **Ollama**: base URL setting, loopback only (`127.0.0.1`, `localhost`, `::1`) unless "Allow another host" is on. Commands:
   `ollama_list` (`/api/tags`), `ollama_show` (`/api/show` capabilities: `vision`, `tools`, `thinking`), `ollama_chat` (streams
   `/api/chat`, each NDJSON line is emitted as an `ai://chunk` event), `ai_cancel`. The request body is rebuilt from known fields

@@ -6,6 +6,7 @@ import {
   infoChips,
   isConfigured,
   modelChoices,
+  modelLabel,
   newProviderModel,
   parseChoice,
   pickModel,
@@ -17,6 +18,7 @@ import { parseSettings } from '../src/lib/chat/settings.svelte';
 import type { SavedProvider } from '../src/lib/chat/openai';
 
 const base: ModelsInput = {
+  signedIn: false,
   ollamaAdded: false,
   ollamaChosen: [],
   ollamaLoaded: true,
@@ -198,8 +200,32 @@ describe('which model the chat uses', () => {
     for (const c of choices) {
       const parsed = parseChoice(c.value)!;
       const kind = parsed.kind === 'saved' ? 'openai-compatible' : parsed.kind;
-      expect(choiceValue(kind, parsed.id ?? '', parsed.model!)).toBe(c.value);
+      expect(choiceValue(kind, 'id' in parsed ? (parsed.id ?? '') : '', parsed.model!)).toBe(c.value);
     }
+  });
+});
+
+describe('Editmamei AI on the account', () => {
+  it('is there once signed in, first, with both models', () => {
+    expect(configuredModels(base)).toEqual([]);
+    const choices = modelChoices(configuredModels({ ...base, signedIn: true, keySet: true }));
+    expect(choices.slice(0, 2).map((c) => [c.value, c.group, modelLabel(c.model)])).toEqual([
+      ['editmamei:inkling', 'Editmamei AI', 'Inkling'],
+      ['editmamei:haiku', 'Editmamei AI', 'Claude Haiku'],
+    ]);
+    expect(choices).toHaveLength(3);
+  });
+
+  it('reads its picker values back, and only for models it has', () => {
+    expect(parseChoice('editmamei:haiku')).toEqual({ kind: 'editmamei', model: 'haiku' });
+    expect(parseChoice('editmamei:opus')).toBeNull();
+    expect(parseChoice('editmamei')).toBeNull();
+  });
+
+  it('is kept in the settings, with a model it has', () => {
+    const kept = parseSettings(JSON.stringify({ provider: 'editmamei', editmameiModel: 'haiku' }));
+    expect(kept).toMatchObject({ provider: 'editmamei', editmameiModel: 'haiku' });
+    expect(parseSettings(JSON.stringify({ provider: 'editmamei', editmameiModel: 'opus' })).editmameiModel).toBe('inkling');
   });
 });
 

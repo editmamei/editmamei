@@ -141,7 +141,7 @@
       <li><span class="font-semibold">{f.title}.</span> <span class="text-brand-light">{f.text}</span></li>
     {/each}
   </ul>
-  <p class="mt-3 text-xs text-brand-light">Linking Editmamei Connect, opening its photos and the chat stay free.</p>
+  <p class="mt-3 text-xs text-brand-light">Signing in, opening your cloud photos and the chat don't need Pro.</p>
   {#if !edition.isPro}
     <div class="mt-4 flex flex-wrap items-center gap-3">
       <button

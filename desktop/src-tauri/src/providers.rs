@@ -507,7 +507,7 @@ trait Http {
 }
 
 /// Reads a body in pieces and fails once it passes `max` bytes, so a hostile or broken host cannot fill memory.
-async fn collect_capped<S, B, E>(mut stream: S, max: usize) -> Result<Vec<u8>, String>
+pub(crate) async fn collect_capped<S, B, E>(mut stream: S, max: usize) -> Result<Vec<u8>, String>
 where
     S: Stream<Item = Result<B, E>> + Unpin,
     B: AsRef<[u8]>,
@@ -597,9 +597,8 @@ fn keep_cache_key(out: &mut serde_json::Map<String, Value>) {
     }
 }
 
-/// The Chat Completions body from the window's: known fields only, no streaming. The address and key come from
-/// the stored provider, not from the body.
-pub fn build_chat_request(p: &Provider, key: Option<&str>, body: &Value) -> Result<Req, String> {
+/// The Chat Completions body from the window's: known fields only, no streaming.
+pub(crate) fn chat_body(body: &Value) -> Result<serde_json::Map<String, Value>, String> {
     let mut out = pick(
         body,
         &[
@@ -634,7 +633,12 @@ pub fn build_chat_request(p: &Provider, key: Option<&str>, body: &Value) -> Resu
         out.remove("reasoning_effort");
     }
     out.insert("stream".into(), Value::Bool(false));
-    post_json(p, key, "chat/completions", out)
+    Ok(out)
+}
+
+/// A Chat Completions request. The address and key come from the stored provider, not from the body.
+pub fn build_chat_request(p: &Provider, key: Option<&str>, body: &Value) -> Result<Req, String> {
+    post_json(p, key, "chat/completions", chat_body(body)?)
 }
 
 /// The Responses body from the window's: known fields only, no streaming, and nothing kept on the provider's side

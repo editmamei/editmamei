@@ -1,12 +1,16 @@
 // AI model settings. Nothing secret lives here (keys are in the OS keychain, behind Rust; the saved provider list is a file Rust owns);
 // these are preferences kept in the webview's local storage.
 import { DEFAULT_ANTHROPIC_MODEL } from './anthropic';
+import { isAccountModel, type AccountModelId } from './account-ai';
 import type { ApprovalMode } from './approvals';
 
-export type ProviderKind = 'ollama' | 'anthropic' | 'openai-compatible';
+/** 'editmamei': Editmamei AI on the person's own account, once they are signed in. */
+export type ProviderKind = 'editmamei' | 'ollama' | 'anthropic' | 'openai-compatible';
 
 export interface AiSettings {
   provider: ProviderKind;
+  /** The model of Editmamei AI the chat uses when `provider` is 'editmamei'. */
+  editmameiModel: AccountModelId;
   /** The saved OpenAI-compatible provider the chat uses when `provider` is 'openai-compatible'. */
   providerId: string;
   /** The model of that provider the chat uses; '' or one no longer switched on means its first. */
@@ -38,6 +42,7 @@ export interface AiSettings {
 
 export const DEFAULT_SETTINGS: Readonly<AiSettings> = {
   provider: 'ollama',
+  editmameiModel: 'inkling',
   providerId: '',
   providerModel: '',
   ollamaUrl: 'http://127.0.0.1:11434',
@@ -99,7 +104,8 @@ export function parseSettings(raw: string | null): AiSettings {
   if (!raw) return out;
   try {
     const v = JSON.parse(raw) as Record<string, unknown>;
-    if (v.provider === 'ollama' || v.provider === 'anthropic' || v.provider === 'openai-compatible') out.provider = v.provider;
+    if (isAccountModel(v.editmameiModel)) out.editmameiModel = v.editmameiModel;
+    if (v.provider === 'editmamei' || v.provider === 'ollama' || v.provider === 'anthropic' || v.provider === 'openai-compatible') out.provider = v.provider;
     if (typeof v.providerId === 'string' && /^[0-9a-fA-F]{16}$/.test(v.providerId)) out.providerId = v.providerId;
     if (typeof v.ollamaUrl === 'string' && v.ollamaUrl.length < 300) out.ollamaUrl = v.ollamaUrl;
     if (typeof v.ollamaModel === 'string' && v.ollamaModel.length < 200) out.ollamaModel = v.ollamaModel;

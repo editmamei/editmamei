@@ -129,6 +129,11 @@ describe('gettingStarted', () => {
     expect(gettingStarted(base({ chat: { provider: 'anthropic', loaded: false, blocker: '' } }))[3].state).toBe('done');
   });
   it('names Editmamei AI rather than calling it your own provider', () => {
+    const account = gettingStarted(base({ chat: { provider: 'editmamei', loaded: true, blocker: '' } }))[3];
+    expect(account).toMatchObject({ state: 'done', detail: 'Chat is ready, using Editmamei AI with your credits.' });
+    const out = gettingStarted(base({ chat: { provider: 'editmamei', loaded: true, blocker: 'Sign in.', signIn: true } }))[3];
+    expect(out).toMatchObject({ state: 'todo', action: { id: 'signin' }, secondary: { id: 'models' } });
+    expect(gettingStarted(base({ chat: { provider: 'editmamei', loaded: false, blocker: 'x' } }))[3].detail).toBe('Checking your sign-in...');
     const ai = gettingStarted(base({ chat: { provider: 'openai-compatible', loaded: true, blocker: '', editmameiAi: true } }))[3];
     expect(ai.detail).toBe('Chat is ready, using Editmamei AI.');
     const own = gettingStarted(base({ chat: { provider: 'openai-compatible', loaded: true, blocker: '' } }))[3];

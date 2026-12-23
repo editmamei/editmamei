@@ -16,6 +16,14 @@ earlier versions are preserved in the archived wiki repository's
   selection: white is selected, black is not, and gray is partly selected.
   - `saved_selection` takes `op=import` with `file_path` and `name`, and `layer` to fit the mask to one layer instead
     of the whole photo. The PNG has 8 or 16 bits per channel, and is in a folder PhotoCraft may read.
+- **Editmamei AI in the Desktop chat, with your Editmamei account.** Sign in and the chat is ready: Inkling and Claude
+  Haiku, with no key to paste. Your own API key and Ollama work as before, and a model you already chose stays chosen.
+  - A new Account page shows the credits left, what used them, and your next free ones.
+  - If you had already signed in to Editmamei Connect in the app, sign in once more.
+
+### Changed
+
+- **Cloud photos in Editmamei Desktop.** The Editmamei Connect screen has a new name, and works as before.
 
 ### Fixed
 

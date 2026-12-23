@@ -1,5 +1,6 @@
 // Plain-words guidance for the first-run screens: pure, so it is unit tested.
 import type { ClientReport } from './cli';
+import type { ProviderKind } from './chat/settings.svelte';
 import { RECOMMENDED_MODEL, lengthStopSentence } from './chat/local-model';
 import { panelSummary } from './chat/markdown';
 
@@ -18,7 +19,7 @@ export function engineErrorSentence(raw: string): string {
 }
 
 export type StepState = 'done' | 'todo' | 'checking' | 'problem';
-export type StepActionId = 'restart' | 'recheck' | 'setup' | 'models' | 'gimp';
+export type StepActionId = 'restart' | 'recheck' | 'setup' | 'models' | 'gimp' | 'signin';
 
 export interface Step {
   id: 'engine' | 'editor' | 'apps' | 'chat';
@@ -44,7 +45,8 @@ export interface StartInput {
   noEditorFound?: boolean | null;
   /** True when a client entry points at this app's launcher. */
   clientIsCurrent: (c: ClientReport) => boolean;
-  chat: { provider: 'ollama' | 'anthropic' | 'openai-compatible'; loaded: boolean; blocker: string; editmameiAi?: boolean };
+  /** `signIn`: signing in to the Editmamei account is what the chat needs. */
+  chat: { provider: ProviderKind; loaded: boolean; blocker: string; editmameiAi?: boolean; signIn?: boolean };
 }
 
 /**
@@ -124,9 +126,9 @@ export function gettingStarted(i: StartInput): Step[] {
   }
 
   const chat: Step = { id: 'chat', title: 'Chat model ready', state: 'todo', detail: '', action: { id: 'models', label: 'Go to AI providers' } };
-  if (i.chat.provider === 'ollama' && !i.chat.loaded) {
+  if (!i.chat.loaded && (i.chat.provider === 'ollama' || i.chat.provider === 'editmamei')) {
     chat.state = 'checking';
-    chat.detail = 'Looking for Ollama...';
+    chat.detail = i.chat.provider === 'ollama' ? 'Looking for Ollama...' : 'Checking your sign-in...';
   } else if (!i.chat.blocker) {
     chat.state = 'done';
     chat.detail = i.chat.provider === 'anthropic'
@@ -135,9 +137,15 @@ export function gettingStarted(i: StartInput): Step[] {
           ? i.chat.editmameiAi
             ? 'Chat is ready, using Editmamei AI.'
             : 'Chat is set to use your own provider.'
-          : 'Chat is ready, using Ollama on this computer.';
+          : i.chat.provider === 'editmamei'
+            ? 'Chat is ready, using Editmamei AI with your credits.'
+            : 'Chat is ready, using Ollama on this computer.';
   } else {
     chat.detail = i.chat.blocker;
+    if (i.chat.signIn) {
+      chat.action = { id: 'signin', label: 'Sign in' };
+      chat.secondary = { id: 'models', label: 'Use your own AI' };
+    }
   }
 
   return [engine, editor, apps, chat];

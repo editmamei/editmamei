@@ -8,6 +8,7 @@
   import FromConnect from './screens/FromConnect.svelte';
   import Remote from './screens/Remote.svelte';
   import { remote } from './lib/remote-state.svelte';
+  import Account from './screens/Account.svelte';
   import { listenHere } from './lib/window-events';
   import { nav, openSettings, wantsSetup } from './lib/nav.svelte';
   import { edition } from './lib/edition.svelte';
@@ -129,6 +130,8 @@
           <FromConnect />
         {:else if nav.current === 'remote'}
           <Remote />
+        {:else if nav.current === 'account'}
+          <Account />
         {/if}
       </div>
     {/if}

@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use futures_util::future::{AbortHandle, Abortable};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -37,11 +37,16 @@ const ANTHROPIC_BETAS: &[&str] = &[
     "server-side-fallback-2026-07-01",
 ];
 
+/// How many stops without a request are remembered.
+const MAX_EARLY_STOPS: usize = 32;
+
 /// In-flight requests by id (so `ai_cancel` can stop one) and the "allow another host" choice.
 /// The choice lives here, set by its own command from Settings; a chat call cannot carry its own.
 #[derive(Default)]
 pub struct AiState {
     inflight: Mutex<HashMap<String, AbortHandle>>,
+    /// Stops that came before their request was registered (a large body takes a moment to read), newest last.
+    early: Mutex<VecDeque<String>>,
     allow_remote: AtomicBool,
 }
 
@@ -50,17 +55,39 @@ impl AiState {
         self.allow_remote.load(Ordering::SeqCst)
     }
 
-    /// Registers a cancellable request under `id`; `ai_cancel` aborts it.
+    /// Registers a cancellable request under `id`; `ai_cancel` aborts it, also one that came just before this.
     pub(crate) fn register(
         &self,
         id: &str,
     ) -> Result<futures_util::future::AbortRegistration, String> {
+        let busy = "The chat is busy. Try again in a moment.";
         let (handle, reg) = AbortHandle::new_pair();
-        self.inflight
-            .lock()
-            .map_err(|_| "The chat is busy. Try again in a moment.".to_string())?
-            .insert(id.to_string(), handle);
+        // Held together with `early`, so a stop finds the request in one of the two.
+        let mut inflight = self.inflight.lock().map_err(|_| busy.to_string())?;
+        let mut early = self.early.lock().map_err(|_| busy.to_string())?;
+        if let Some(i) = early.iter().position(|e| e == id) {
+            early.remove(i);
+            handle.abort();
+        } else {
+            inflight.insert(id.to_string(), handle);
+        }
         Ok(reg)
+    }
+
+    /// Stops the request with this id, or remembers to when it is not registered yet.
+    pub(crate) fn cancel(&self, id: &str) {
+        let Ok(mut inflight) = self.inflight.lock() else {
+            return;
+        };
+        if let Some(h) = inflight.remove(id) {
+            h.abort();
+        } else if let Ok(mut early) = self.early.lock() {
+            // A stop for a request that is already done stays here unused: only the newest few are kept.
+            if early.len() >= MAX_EARLY_STOPS {
+                early.pop_front();
+            }
+            early.push_back(truncate(id, 64));
+        }
     }
 
     pub(crate) fn unregister(&self, id: &str) {
@@ -341,11 +368,7 @@ pub async fn ollama_chat(
 
 #[tauri::command]
 pub fn ai_cancel(state: State<'_, AiState>, id: String) {
-    if let Ok(mut m) = state.inflight.lock()
-        && let Some(h) = m.remove(&id)
-    {
-        h.abort();
-    }
+    state.cancel(&id);
 }
 
 pub(crate) fn truncate(s: &str, max: usize) -> String {
@@ -446,8 +469,8 @@ impl Transport for ReqwestTransport {
     }
 }
 
-/// The Messages API request for a body from the window: known fields only, no streaming.
-pub fn build_anthropic_request(key: &str, body: &Value) -> Result<HttpRequest, String> {
+/// The Messages API body from the window's (known fields only, no streaming), and the `anthropic-beta` header it asks for.
+pub(crate) fn anthropic_body(body: &Value) -> Result<(Map<String, Value>, Option<String>), String> {
     let mut out = pick(
         body,
         &[
@@ -474,11 +497,6 @@ pub fn build_anthropic_request(key: &str, body: &Value) -> Result<HttpRequest, S
         .clamp(1, MAX_MAX_TOKENS);
     out.insert("max_tokens".into(), json!(max));
     out.insert("stream".into(), Value::Bool(false));
-    let mut headers = vec![
-        ("x-api-key".into(), key.to_string()),
-        ("anthropic-version".into(), ANTHROPIC_VERSION.into()),
-        ("content-type".into(), "application/json".into()),
-    ];
     // Only names from the fixed list reach the header, each once, in the list's order.
     let asked: Vec<&str> = body
         .get("betas")
@@ -490,8 +508,19 @@ pub fn build_anthropic_request(key: &str, body: &Value) -> Result<HttpRequest, S
         .copied()
         .filter(|b| asked.contains(b))
         .collect();
-    if !betas.is_empty() {
-        headers.push(("anthropic-beta".into(), betas.join(",")));
+    Ok((out, (!betas.is_empty()).then(|| betas.join(","))))
+}
+
+/// The Messages API request for a body from the window, with the person's own Anthropic key.
+pub fn build_anthropic_request(key: &str, body: &Value) -> Result<HttpRequest, String> {
+    let (out, betas) = anthropic_body(body)?;
+    let mut headers = vec![
+        ("x-api-key".into(), key.to_string()),
+        ("anthropic-version".into(), ANTHROPIC_VERSION.into()),
+        ("content-type".into(), "application/json".into()),
+    ];
+    if let Some(betas) = betas {
+        headers.push(("anthropic-beta".into(), betas));
     }
     Ok(HttpRequest {
         url: ANTHROPIC_URL.to_string(),

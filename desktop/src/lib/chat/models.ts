@@ -1,13 +1,15 @@
 // The AI providers a person has set up (the cards in Settings > AI providers) and the models switched on for each
 // (the choices in the chat's model picker).
+import { ACCOUNT_MODELS, isAccountModel, type AccountModelId } from './account-ai';
 import { formatTokens } from './context';
+import type { ProviderKind } from './settings.svelte';
 import { isLocalBase, type ModelInfo, type ProviderModel, type SavedProvider } from './openai';
 
-export type ProviderCardKind = 'ollama' | 'anthropic' | 'saved';
+export type ProviderCardKind = 'editmamei' | 'ollama' | 'anthropic' | 'saved';
 
 /** One provider card in Settings. */
 export interface ModelEntry {
-  /** The provider: `ollama`, `anthropic` or `saved:<id>`. */
+  /** The provider: `editmamei`, `ollama`, `anthropic` or `saved:<id>`. */
   value: string;
   kind: ProviderCardKind;
   /** The saved provider's id, for `saved` entries. */
@@ -23,9 +25,9 @@ export interface ModelEntry {
 
 /** One model the chat can use. */
 export interface ModelChoice {
-  /** What the chat's picker holds: `ollama:<model>`, `anthropic:<model>` or `saved:<id>:<model>`. */
+  /** What the chat's picker holds: `editmamei:<model>`, `ollama:<model>`, `anthropic:<model>` or `saved:<id>:<model>`. */
   value: string;
-  /** The provider card it belongs to (`ollama`, `anthropic`, `saved:<id>`). */
+  /** The provider card it belongs to (`editmamei`, `ollama`, `anthropic`, `saved:<id>`). */
   provider: string;
   /** The provider's name, the picker's group heading. */
   group: string;
@@ -35,6 +37,8 @@ export interface ModelChoice {
 }
 
 export interface ModelsInput {
+  /** The person is signed in to their Editmamei account. */
+  signedIn: boolean;
   ollamaAdded: boolean;
   ollamaChosen: string[];
   ollamaLoaded: boolean;
@@ -46,9 +50,19 @@ export interface ModelsInput {
   providerKeys: Record<string, boolean>;
 }
 
-/** The provider cards: Ollama once added, Anthropic once its key is saved, and every saved provider. */
+/** The provider cards: Editmamei AI once signed in, Ollama once added, Anthropic once its key is saved, and every saved provider. */
 export function configuredModels(i: ModelsInput): ModelEntry[] {
   const out: ModelEntry[] = [];
+  if (i.signedIn) {
+    out.push({
+      value: 'editmamei',
+      kind: 'editmamei',
+      name: 'Editmamei AI',
+      models: ACCOUNT_MODELS.map((m) => m.id),
+      status: 'Uses your Editmamei credits',
+      ok: true,
+    });
+  }
   if (i.ollamaAdded) {
     let status = 'Ollama is running';
     if (!i.ollamaLoaded) status = 'Checking Ollama...';
@@ -104,7 +118,7 @@ export function modelChoices(entries: ModelEntry[]): ModelChoice[] {
 
 /** The picker value for the chat's current setting. */
 export function choiceValue(
-  provider: 'ollama' | 'anthropic' | 'openai-compatible',
+  provider: ProviderKind,
   providerId: string,
   model: string
 ): string {
@@ -112,13 +126,18 @@ export function choiceValue(
 }
 
 /**
- * What a picker value names. A provider without a model (`ollama`, `saved:<id>`) is accepted too: the chat then
+ * What a picker value names. Editmamei AI always comes with one of its models. A provider without a model (`ollama`, `saved:<id>`) is accepted too: the chat then
  * takes that provider's first switched-on model. Saved ids are 16 hex characters, so the model is everything after
  * the second colon, colons and all.
  */
 export function parseChoice(
   value: string
-): { kind: ProviderCardKind; id?: string; model?: string } | null {
+):
+  | { kind: 'editmamei'; model: AccountModelId }
+  | { kind: Exclude<ProviderCardKind, 'editmamei'>; id?: string; model?: string }
+  | null {
+  const own = /^editmamei:(.+)$/.exec(value)?.[1];
+  if (isAccountModel(own)) return { kind: 'editmamei', model: own };
   const saved = /^saved:([0-9a-fA-F]{16})(?::([\s\S]+))?$/.exec(value);
   if (saved) return { kind: 'saved', id: saved[1], ...(saved[2] ? { model: saved[2] } : {}) };
   const m = /^(ollama|anthropic)(?::([\s\S]+))?$/.exec(value);
@@ -176,7 +195,10 @@ export function infoChips(info: ModelInfo): string[] {
 }
 
 /** Names a model id can't spell out on its own. */
-const KNOWN_LABELS: Record<string, string> = { 'editmamei-ai': 'Editmamei AI' };
+const KNOWN_LABELS: Record<string, string> = {
+  'editmamei-ai': 'Editmamei AI',
+  ...Object.fromEntries(ACCOUNT_MODELS.map((m) => [m.id, m.label])),
+};
 /** Words written in capitals in a model's name. */
 const CAPITALS = new Set(['ai', 'gpt', 'vl', 'oss', 'llm', 'moe', 'hd', 'xl']);
 
