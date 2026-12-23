@@ -45,11 +45,12 @@ earlier versions are preserved in the archived wiki repository's
   Persian words lost the character that joins their parts.
 - **Accented names are found however they were typed.** An accent can be stored as part of the letter or as a separate
   mark. The two look the same, but a name stored one way could not be found by the other.
-  - Applies to layers, groups, saved selections and paths, in Photoshop, GIMP and PhotoCraft.
+  - Applies to layers, groups and saved selections in Photoshop, GIMP and PhotoCraft, and to paths in Photoshop and
+    PhotoCraft.
 - **Bold, light and italic text in variable fonts in PhotoCraft.** PhotoCraft lists a variable font as one style for
   each slant, so a name like "Montserrat Bold" was refused.
-  - `text` takes every named weight such a font reaches, Thin to Black, and `inspect what=fonts` lists them. Where
-    fixed fonts of the same family and slant are installed too, only the styles PhotoCraft lists are taken.
+  - `text` takes every named weight such a font reaches, Thin to Black, and `inspect what=fonts` with a `filter` lists
+    them. Where fixed fonts of the same family and slant are installed too, only the styles PhotoCraft lists are taken.
 - **Cut-outs and logos with a clear margin placed at the wrong size in PhotoCraft.** The size went to the part of the
   picture that shows, so the picture came out too large and off its place.
   - `place_image` with `width_px`, `height_px` or `scale_percent` now sizes the whole picture, see-through edges
