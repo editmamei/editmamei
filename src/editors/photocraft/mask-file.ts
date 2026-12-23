@@ -14,7 +14,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import type { DecodedImage } from '../../detection/runtime.js';
 import { decodePng, encodeGrayPng } from './image.js';
@@ -54,14 +54,18 @@ export function maskPngSize(buf: Buffer): { width: number; height: number } {
   ) {
     throw new PhotoCraftError('The mask file is not a PNG. Nothing was changed.', 'bad_input');
   }
+  if ((buf[24] !== 8 && buf[24] !== 16) || !(buf[25] in PNG_CHANNELS) || buf[28] !== 0) {
+    throw new PhotoCraftError(
+      'The mask PNG is of a kind that is not read here (fewer than 8 bits, a color palette, or interlaced). Save it as an 8-bit grayscale PNG, not interlaced. Nothing was changed.',
+      'bad_input'
+    );
+  }
   const width = buf.readUInt32BE(16);
   const height = buf.readUInt32BE(20);
   if (!width || !height) {
     throw new PhotoCraftError('The mask PNG has no pixels. Nothing was changed.', 'bad_input');
   }
-  const depth = buf[24];
-  const channels = PNG_CHANNELS[buf[25]] ?? 4;
-  const rawBytes = height * (width * channels * Math.max(1, depth / 8) + 1);
+  const rawBytes = height * (width * PNG_CHANNELS[buf[25]] * (buf[24] / 8) + 1);
   if (
     width > MAX_MASK_SIDE_PX ||
     height > MAX_MASK_SIDE_PX ||
@@ -203,7 +207,8 @@ export interface Imported {
 /**
  * Import the mask at `path` as the saved selection `name` (replacing one of that name), scaled to
  * the document or to `layer`'s box. The current selection is left as it was, and both are read
- * back afterwards.
+ * back afterwards. The file must be in a folder PhotoCraft may read: the engine reads it itself, so
+ * it holds that line itself, and says the same whether or not there is such a file.
  */
 export async function importSelection(
   pc: PhotoCraftBackend,
@@ -212,8 +217,17 @@ export async function importSelection(
   name: string,
   layer?: string
 ): Promise<Imported> {
-  // The file first: a bad one is refused before PhotoCraft is touched at all.
-  const mask = readMaskFile(path);
+  await pc.connect();
+  // One spelling for the check and the read: the system follows a link before a `..` after it.
+  const full = resolve(path);
+  if (!pc.insideReadRoots(full)) {
+    throw new PhotoCraftError(
+      `file_path is outside the folders PhotoCraft may read (${pc.readRoots.join(', ') || 'none'}). Nothing was changed.`,
+      'bad_input'
+    );
+  }
+  // The file before any edit: a bad one is refused with the document untouched.
+  const mask = readMaskFile(full);
   const doc = await pc.editing(index);
   const d = await readActive(pc);
   const docWidth = Number(d.width ?? doc.width);
@@ -256,6 +270,7 @@ export async function importSelection(
       kept = true;
     }
     await loadMask(pc, index, file, undefined);
+    await pc.activate(index);
     await pc.run('Import selection', [
       select.save(name, replaced),
       ...(kept ? [channels.loadSelection(keep), channels.remove(keep)] : [select.deselect()]),

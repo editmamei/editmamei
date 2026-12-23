@@ -103,6 +103,21 @@ describe('PhotoCraft in a shipped edition', () => {
       .enum;
     for (const op of ['heal', 'clone', 'spot_heal']) expect(ops).toContain(op);
   });
+
+  it('offers saved_selection import, which only PhotoCraft runs', async () => {
+    const shipped = await moduleIn('community');
+    const opsOf = (h: ReturnType<typeof fakeHost>): string[] =>
+      (h.registered.get('saved_selection')!.tool.inputSchema.properties!.op as { enum: string[] })
+        .enum;
+    const a = fakeHost();
+    shipped.createVerbsModule({ spec: anySpec }).register(a.h);
+    expect(opsOf(a)).toContain('import');
+
+    const without = await moduleIn('community');
+    const b = fakeHost();
+    without.createVerbsModule({ spec: anySpec, adapters: await withoutPhotoCraft() }).register(b.h);
+    expect(opsOf(b)).not.toContain('import');
+  });
 });
 
 describe('available', () => {
@@ -116,6 +131,9 @@ describe('available', () => {
     expect(mod.available('gimp', 'retouch', 'generative_remove')).toBe(false);
     expect(mod.available('photocraft', 'retouch', 'generative_remove')).toBe(false);
     expect(mod.available('photocraft', 'retouch', 'spot_heal')).toBe(true);
+    expect(mod.available('photocraft', 'saved_selection', 'import')).toBe(true);
+    expect(mod.available('photoshop', 'saved_selection', 'import')).toBe(false);
+    expect(mod.available('gimp', 'saved_selection', 'import')).toBe(false);
     // gimp_retouch is held at dev, so its ops are not offered here.
     expect(mod.available('gimp', 'retouch', 'spot_heal')).toBe(false);
     // No op named: any of the verb's ops.

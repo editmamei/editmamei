@@ -275,7 +275,7 @@ export const savedSelection = defineVerb({
         type: 'string',
         minLength: 1,
         description:
-          'import: an absolute path to a PNG mask on this computer, white selected and black not.',
+          'import: an absolute path to a PNG mask on this computer, 8 or 16 bits per channel, white selected and black not.',
       },
       layer: {
         ...LAYER,

@@ -199,8 +199,7 @@ export const OP_TIERS: Readonly<Record<string, Tier>> = {
   saved_selection_duplicate_photocraft: 'community',
   saved_selection_delete_photocraft: 'community',
   saved_selection_list_photocraft: 'community',
-  // New: dev until it is live-checked and promoted.
-  saved_selection_import_photocraft: 'dev',
+  saved_selection_import_photocraft: 'community',
   // new_canvas
   new_canvas_photocraft: 'community',
   // crop
