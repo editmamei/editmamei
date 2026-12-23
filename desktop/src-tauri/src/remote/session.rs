@@ -278,6 +278,7 @@ impl<H: Host> Session<H> {
         if !editor.keep(document, &file, within).await {
             return Err(NO.into());
         }
+        documents::kept(id, &file);
         {
             let mut photos = self.photos.lock().unwrap();
             photos.unsaved.remove(&id);
@@ -290,6 +291,17 @@ impl<H: Host> Session<H> {
             .into_owned();
         self.host.saved(&name, began.elapsed().as_millis() as u64);
         Ok(())
+    }
+
+    /// A call names a photo that is closed, and its edits were kept: where to go on. Nothing when the file is gone or is
+    /// not where an AI app may read.
+    fn kept_copy(&self, args: &Map<String, Value>) -> Option<String> {
+        let file = documents::kept_in(args)?;
+        let file = self.shared.real_within(&file.to_string_lossy()).ok()?;
+        Some(format!(
+            "That photo is closed, but its edits were kept, with their layers, in \"{}\". Open that file with open_photo and go on from there. Do not do the edits again.",
+            file.to_string_lossy()
+        ))
     }
 
     /// Runs one call: what to answer, and how it went.
@@ -348,7 +360,11 @@ impl<H: Host> Session<H> {
             if policy::names_a_photo(&verb) {
                 match photos.open.aim(&mut args) {
                     Ok(p) => place = p,
-                    Err(why) => return (result(&refusal(&why)), Outcome::Failed),
+                    Err(why) => {
+                        drop(photos);
+                        let why = self.kept_copy(&args).unwrap_or(why);
+                        return (result(&refusal(&why)), Outcome::Failed);
+                    }
                 }
                 photo = place.and_then(|p| photos.open.names().get(p).copied());
             }
@@ -540,16 +556,16 @@ impl<H: Host> Session<H> {
             return None;
         }
         let open = editor.documents(ASK).await.unwrap_or_default();
-        let ids = {
+        let (ids, known) = {
             let mut p = self.photos.lock().unwrap();
             let ids = p.open.names();
             if open.len() == ids.len() {
-                ids
+                (ids, true)
             } else {
                 // They do not match, so each may be the one with work on it: from here they go by their place.
                 let all = p.unsaved.len().max(open.len()) as u32;
                 p.unsaved = (0..all).collect();
-                (0..all).collect()
+                ((0..all).collect(), false)
             }
         };
         let mut kept = Vec::new();
@@ -564,6 +580,9 @@ impl<H: Host> Session<H> {
             let left = until.saturating_duration_since(began);
             if editor.keep(document, &file, left).await {
                 self.photos.lock().unwrap().unsaved.remove(&id);
+                if known {
+                    documents::kept(id, &file);
+                }
                 let name = file
                     .file_name()
                     .unwrap_or_default()

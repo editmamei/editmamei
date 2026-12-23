@@ -3,11 +3,40 @@
 //! number of its own here, never used again, and every id is changed on its way in and out.
 
 use serde_json::{Map, Value};
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 const PREFIX: &str = "pc:";
 /// The first numbers are left out: they are places, and an id from before cannot be taken for one.
 const FIRST: u32 = 1000;
+/// How many kept photos are remembered.
+const MAX_KEPT: usize = 50;
+
+/// Where the edits of photos that are closed were kept. Like the numbers, for as long as the app runs: an AI app goes on
+/// after remote control was turned off and on.
+static KEPT: Mutex<VecDeque<(u32, PathBuf)>> = Mutex::new(VecDeque::new());
+
+/// The edits of this photo are in this file.
+pub fn kept(id: u32, file: &Path) {
+    let mut all = KEPT.lock().unwrap();
+    all.push_back((id, file.into()));
+    if all.len() > MAX_KEPT {
+        all.pop_front();
+    }
+}
+
+/// The file that the edits of the photo a call names were kept in.
+pub fn kept_in(args: &Map<String, Value>) -> Option<PathBuf> {
+    let id = number(args.get("document")?.as_str()?)?;
+    let all = KEPT.lock().unwrap();
+    all.iter().rev().find(|k| k.0 == id).map(|k| k.1.clone())
+}
+
+fn number(document: &str) -> Option<u32> {
+    document.strip_prefix(PREFIX)?.parse().ok()
+}
 
 /// The numbers of the open photos, in the engine's order.
 #[derive(Default)]
@@ -39,7 +68,7 @@ impl Open {
     pub fn aim(&self, args: &mut Map<String, Value>) -> Result<Option<usize>, String> {
         let place = match args.get("document").and_then(Value::as_str) {
             Some(d) => {
-                let n = d.strip_prefix(PREFIX).and_then(|n| n.parse::<u32>().ok());
+                let n = number(d);
                 self.ids.iter().position(|id| Some(*id) == n).ok_or(
                     "That photo is not open here any more. status lists what is; open_photo opens it again.",
                 )?

@@ -138,7 +138,7 @@ impl Shared {
             .collect()
     }
 
-    fn real_within(&self, raw: &str) -> Result<PathBuf, String> {
+    pub fn real_within(&self, raw: &str) -> Result<PathBuf, String> {
         // One answer for "not there" and "not shared": what is outside the shared folders is not theirs to learn.
         let no = || {
             "That is not in a folder this computer shares. list_folder with no path says which are."

@@ -151,6 +151,7 @@ impl Editor for Desk {
         if cannot || takes > within || !self.alive() {
             return false;
         }
+        std::fs::write(file, "x").unwrap();
         self.kept
             .lock()
             .unwrap()
@@ -351,6 +352,83 @@ async fn turning_off_keeps_the_photo_with_work_on_it_and_no_other() {
     assert_eq!(r.desk.kept(), ["pc:1"]);
     assert_eq!(*r.stage.saved.lock().unwrap(), ["b (unfinished).psd"]);
     assert!(!r.desk.alive());
+}
+
+/// What an app hears that goes on with a photo after remote control was turned off and on.
+async fn goes_on_with(r: &mut Rig, document: &str, shared: Shared) -> String {
+    let (out, answers) = mpsc::channel(32);
+    let (queue, waiting) = mpsc::channel(5);
+    let (quit, asked) = watch::channel(false);
+    r.desk = Desk::new();
+    r.session = Arc::new(Session::new(
+        r.stage.clone(),
+        shared,
+        r.desk.clone(),
+        out,
+        asked,
+    ));
+    r.session.up(1);
+    r.worker = Some(tokio::spawn(r.session.clone().work(waiting)));
+    (r.queue, r.answers, r.quit) = (queue, answers, quit);
+    let a = r
+        .ask(
+            "export_photo",
+            json!({ "file_path": "done.jpg", "document": document }),
+        )
+        .await;
+    assert_eq!(a["result"]["isError"], true, "{a}");
+    assert!(r.desk.verbs().is_empty());
+    a["result"]["content"][0]["text"].as_str().unwrap().into()
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_off_and_on_an_app_hears_where_its_photo_was_kept() {
+    let mut r = rig("goeson", Allow::default());
+    let shared = r.session.shared.clone();
+    let a = r.open("a.jpg").await;
+    let b = r.open("b.jpg").await;
+    r.edit(&b).await;
+    r.finish(true).await.unwrap();
+    let file = shared.output.join("b (unfinished).psd");
+    let said = goes_on_with(&mut r, &b, shared.clone()).await;
+    assert!(said.contains(&*file.to_string_lossy()), "{said}");
+    // It can be opened as it was told.
+    let opened = r.ask("open_photo", json!({ "file_path": file })).await;
+    assert_ne!(opened["result"]["isError"], true, "{opened}");
+    // One that had no edits was not kept.
+    let said = goes_on_with(&mut r, &a, shared.clone()).await;
+    assert!(said.contains("not open here any more"), "{said}");
+    // The person chose another folder since: the old one is not named.
+    let elsewhere = Shared {
+        output: shared.folders[0].clone(),
+        ..shared.clone()
+    };
+    let said = goes_on_with(&mut r, &b, elsewhere).await;
+    assert!(said.contains("not open here any more"), "{said}");
+    // The person deleted it.
+    std::fs::remove_file(&file).unwrap();
+    let said = goes_on_with(&mut r, &b, shared).await;
+    assert!(said.contains("not open here any more"), "{said}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn when_the_photos_do_not_match_no_app_is_sent_to_a_file() {
+    let mut r = rig("nomatch", Allow::default());
+    let shared = r.session.shared.clone();
+    let a = r.open("a.jpg").await;
+    r.edit(&a).await;
+    r.desk
+        .open
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .push("c.jpg".into());
+    assert!(r.finish(true).await.unwrap().contains("(unfinished)"));
+    for d in [a.as_str(), "pc:0", "pc:1"] {
+        let said = goes_on_with(&mut r, d, shared.clone()).await;
+        assert!(said.contains("not open here any more"), "{said}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -608,6 +686,8 @@ async fn closing_a_photo_by_a_call_never_throws_away_its_edits() {
     assert_ne!(answer["result"]["isError"], true, "{answer}");
     assert_eq!(r.desk.kept(), ["pc:1"]);
     assert_eq!(*r.stage.saved.lock().unwrap(), ["b (unfinished).psd"]);
+    let after = r.edit(&b).await.to_string();
+    assert!(after.contains("b (unfinished).psd"), "{after}");
     // Nothing to keep: never edited, or saved since, flat or not.
     let b = r.open("b.jpg").await;
     r.ask("close_photo", close(&b)).await;
