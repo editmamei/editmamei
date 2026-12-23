@@ -1,0 +1,217 @@
+/**
+ * What an edit changes in PhotoCraft, checked by the pixels: an adjustment for one layer changes
+ * that layer alone, the selection is there afterwards, every setting the verb takes does
+ * something, and a mask edit covers the whole mask whatever is selected.
+ *
+ * The canvas is a brown Background with a green layer, Top, on its right half.
+ */
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { encodePng } from '@editmamei/verbs/reference/image.ts';
+import {
+  apart,
+  CALL_TIMEOUT_MS,
+  flat,
+  LiveDoc,
+  liveSettings,
+  openInPhotoCraft,
+  requireMode,
+  startEngine,
+  START_TIMEOUT_MS,
+  type Answer,
+  type LiveEngine,
+} from './support.ts';
+
+const W = 200;
+const H = 100;
+const BROWN = [128, 96, 64];
+const GREEN = [64, 128, 96];
+const LEFT: [number, number] = [50, 50];
+const RIGHT: [number, number] = [150, 50];
+
+let engine: LiveEngine;
+let photo: string;
+let half: string;
+
+beforeAll(async () => {
+  engine = await startEngine('layers', liveSettings());
+  await requireMode(engine);
+  photo = join(engine.home, 'brown.png');
+  half = join(engine.home, 'green.png');
+  writeFileSync(photo, encodePng(flat(W, H, BROWN), { alpha: false }));
+  writeFileSync(half, encodePng(flat(W / 2, H, GREEN), { alpha: false }));
+  // The first open starts PhotoCraft: give it the long wait once, here.
+  const warm = await openInPhotoCraft(engine, photo);
+  await engine.ok('close_photo', { document: warm });
+}, START_TIMEOUT_MS);
+
+afterAll(async () => {
+  await engine?.close();
+});
+
+type Out = Answer;
+
+const live = (name: string, run: (d: LiveDoc) => Promise<void>, two = true) =>
+  it(
+    name,
+    async () => {
+      const d = new LiveDoc(engine, await openInPhotoCraft(engine, photo));
+      try {
+        if (two) await d.ok('place_image', { file_path: half, name: 'Top', at: [W / 2, 0] });
+        await run(d);
+      } finally {
+        await engine.call('close_photo', { document: d.id });
+      }
+    },
+    CALL_TIMEOUT_MS
+  );
+
+const near = (got: number[], want: number[]) => expect(apart(got, want)).toBeLessThanOrEqual(2);
+const moved = (got: number[], from: number[]) => expect(apart(got, from)).toBeGreaterThan(4);
+
+const DARKER = { type: 'exposure', exposure: -1 };
+
+describe('an adjustment for one layer', () => {
+  live('changes that layer and nothing below it', async (d) => {
+    const r = await d.ok('add_adjustment', { ...DARKER, layer: 'Top' });
+    expect(r).toMatchObject({ adjusts_only: 'Top', masked: false });
+    const [left, right] = await d.at(LEFT, RIGHT);
+    near(left!, BROWN);
+    moved(right!, GREEN);
+  });
+
+  live('changes the bottom layer and nothing above it', async (d) => {
+    await d.ok('add_adjustment', { ...DARKER, layer: 'Background' });
+    const [left, right] = await d.at(LEFT, RIGHT);
+    moved(left!, BROWN);
+    near(right!, GREEN);
+  });
+
+  live('goes above the edits the layer has, in the order they were made', async (d) => {
+    await d.ok('add_adjustment', { ...DARKER, layer: 'Top', name: 'one' });
+    await d.ok('add_adjustment', { type: 'invert', layer: 'Top', name: 'two' });
+    expect(await d.names()).toEqual(['two', 'one', 'Top', 'Background']);
+  });
+
+  live('changes a whole group and nothing below it', async (d) => {
+    await d.ok('layer', { op: 'group', layers: ['Top'], name: 'G' });
+    await d.ok('add_adjustment', { ...DARKER, layer: 'G' });
+    const [left, right] = await d.at(LEFT, RIGHT);
+    near(left!, BROWN);
+    moved(right!, GREEN);
+  });
+
+  live('with none named changes everything below', async (d) => {
+    await d.ok('add_adjustment', DARKER);
+    const [left, right] = await d.at(LEFT, RIGHT);
+    moved(left!, BROWN);
+    moved(right!, GREEN);
+  });
+});
+
+describe('the selection', () => {
+  const kept = (name: string, verb: string, args: Out, inside = true) =>
+    live(`is still there after ${name}, which covers it alone`, async (d) => {
+      await d.select(20, 20, 60, 60);
+      const was = await d.selection();
+      await d.ok(verb, args);
+      expect(await d.selection()).toEqual(was);
+      const [there, beside] = await d.at(LEFT, [5, 5]);
+      if (inside) moved(there!, BROWN);
+      else near(there!, BROWN);
+      if (inside) near(beside!, BROWN);
+      else moved(beside!, BROWN);
+    });
+  kept('an adjustment', 'add_adjustment', DARKER);
+  kept('an adjustment of all but it', 'add_adjustment', { ...DARKER, invert_mask: true }, false);
+  kept('a color layer', 'fill', { op: 'color_layer', color: '#ff0000' });
+  kept('a gradient layer', 'fill', {
+    op: 'gradient_layer',
+    stops: [
+      { color: '#ff0000', at: 0 },
+      { color: '#0000ff', at: 100 },
+    ],
+  });
+
+  live('is still there after a mask is made of it', async (d) => {
+    await d.select(120, 20, 60, 60);
+    const was = await d.selection();
+    await d.ok('layer_mask', { op: 'create', layer: 'Top' });
+    expect(await d.selection()).toEqual(was);
+    const [inside, outside] = await d.at(RIGHT, [105, 5]);
+    near(inside!, GREEN);
+    near(outside!, BROWN);
+  });
+
+  live('is not used by an adjustment told to leave it', async (d) => {
+    await d.select(20, 20, 60, 60);
+    await d.ok('add_adjustment', { ...DARKER, mask_from_selection: false });
+    moved((await d.at([5, 5]))[0]!, BROWN);
+    await d.selection();
+  });
+});
+
+describe('a layer mask', () => {
+  live('replaces the one the layer had', async (d) => {
+    await d.ok('layer_mask', { op: 'create', layer: 'Top', source: 'hide_all' });
+    near((await d.at(RIGHT))[0]!, BROWN);
+    await d.ok('layer_mask', { op: 'create', layer: 'Top', source: 'reveal_all' });
+    near((await d.at(RIGHT))[0]!, GREEN);
+  });
+
+  live('is inverted as a whole whatever is selected', async (d) => {
+    await d.select(100, 0, 50, 100);
+    await d.ok('layer_mask', { op: 'create', layer: 'Top' });
+    await d.select(100, 0, 20, 100);
+    await d.ok('layer_mask', { op: 'invert', layer: 'Top' });
+    const [selected, was, now] = await d.at([110, 50], [140, 50], [180, 50]);
+    near(selected!, BROWN);
+    near(was!, BROWN);
+    near(now!, GREEN);
+  });
+
+  live('goes on an adjustment that covers the whole photo', async (d) => {
+    await d.ok('add_adjustment', { ...DARKER, name: 'dark' });
+    await d.ok('layer_mask', { op: 'invert', layer: 'dark' });
+    near((await d.at(LEFT))[0]!, BROWN);
+    await d.ok('layer_mask', { op: 'delete', layer: 'dark' });
+    moved((await d.at(LEFT))[0]!, BROWN);
+  });
+});
+
+describe('every setting of an adjustment does something and reads back', () => {
+  const setting = (name: string, args: Out, settings: Out) =>
+    live(
+      name,
+      async (d) => {
+        await d.ok('add_adjustment', { ...args, name: 'edit' });
+        moved((await d.at(LEFT))[0]!, BROWN);
+        const layer = await d.ok('inspect', { what: 'layer', layer: 'edit' });
+        expect(layer.adjustment).toMatchObject({ type: args.type, settings });
+      },
+      false
+    );
+  setting(
+    'levels on one color',
+    { type: 'levels', channel: 'red', gamma: 2 },
+    { channels: { red: { gamma: 2 } } }
+  );
+  setting('exposure offset', { type: 'exposure', exposure: 0, offset: 0.1 }, { offset: 0.1 });
+  setting('exposure gamma', { type: 'exposure', exposure: 0, gamma: 2 }, { gamma: 2 });
+  setting(
+    'vibrance saturation',
+    { type: 'vibrance', vibrance: 0, saturation: 60 },
+    { saturation: 60 }
+  );
+  setting(
+    'black and white weights and tint',
+    { type: 'black_and_white', weights: { reds: 90, yellows: 90 }, tint: '#c08040' },
+    { weights: { reds: 90, yellows: 90 }, tint: '#c08040' }
+  );
+  setting(
+    'color balance without the light kept',
+    { type: 'color_balance', cyan_red: 60, preserve_luminosity: false },
+    { preserve_luminosity: false }
+  );
+});

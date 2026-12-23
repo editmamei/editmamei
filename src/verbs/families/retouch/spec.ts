@@ -60,7 +60,7 @@ export const retouch = defineVerb({
     notes: [
       'fill, patch and move work on region, or on the selection when region is left out; given both, only where they overlap. heal, clone and spot_heal paint where you say; Photoshop and PhotoCraft confine them to the selection, and GIMP refuses them while something is selected.',
       'To remove a thing by name, give object instead of a region: fill finds it and replaces it, and the selection is put back afterwards. around=box replaces its whole box, which also takes its shadow, reflection and blur; around=outline replaces only the thing, for when its box covers something to keep (a person beside another, a spoon across a cup). auto (the default) picks box unless another found object overlaps it; pass around=outline for a sharp object on busy ground, where a box fill would invent texture.',
-      'Each op paints a copy of the layer unless in_place is true, so layer op=set can fade the repair with opacity. Check it with preview and a region at full size: a repair that looks clean small can be wrong up close.',
+      'Each op paints a copy of the layer unless in_place is true, and in PhotoCraft further repairs of that layer go on the same copy, so layer op=set can fade the repair with opacity. Check it with preview and a region at full size: a repair that looks clean small can be wrong up close.',
     ],
     ops: {
       generative_remove: {
@@ -106,7 +106,7 @@ export const retouch = defineVerb({
       name: 'patch',
       consistency: 'intent',
       summary:
-        'Replace the area with the clean pixels offset_px away, blended into its edges (a content-aware patch). structure and color_amount set how closely it keeps their shape and color; smoothing, sample_all_layers, respect_transparency and use_source tune it.',
+        'Replace the area with the clean pixels offset_px away, blended into its edges (a content-aware patch). structure and color_amount set how closely it keeps their shape and color.',
       fields: [...AREA, 'offset_px', ...SLIDERS, ...TUNING, 'use_source'],
       requires: ['offset_px'],
       example: {
@@ -119,7 +119,7 @@ export const retouch = defineVerb({
       name: 'move',
       consistency: 'intent',
       summary:
-        'Move what is in the area by offset_px and fill the hole it leaves (content-aware move). structure and color_amount, smoothing, sample_all_layers and respect_transparency as for patch; reshuffle false keeps the moved content whole.',
+        'Move what is in the area by offset_px and fill the hole it leaves (content-aware move). structure and color_amount as for patch.',
       fields: [...AREA, 'offset_px', ...SLIDERS, ...TUNING, 'reshuffle'],
       requires: ['offset_px'],
       example: {
@@ -290,7 +290,7 @@ export const retouch = defineVerb({
       reshuffle: {
         type: 'boolean',
         description:
-          'move: let Photoshop recompose the moved content from non-contiguous pixels. Default true.',
+          'move: let Photoshop recompose the moved content from non-contiguous pixels; false keeps it whole. Default true.',
       },
       offset_px: {
         type: 'array',

@@ -18,6 +18,7 @@ import type { Anchor, ColorMode, Resample } from '../../../editors/photocraft/st
 import { direct, docIndex, E, refuseUnsupported, result } from '../../adapters/photocraft-lib.js';
 import { refuseFields } from '../../adapters/util.js';
 import { VerbError, type AdapterBindings } from '../../types.js';
+import { platformOf, platformReport, platformScale, scaleAfterCrop } from './platforms.js';
 import {
   aspectFrame,
   checkConvert,
@@ -78,16 +79,25 @@ const newCanvas = direct(async (a) => {
 });
 
 const crop = direct(async (a, ctx) => {
-  refuseFields(E, 'crop', a, ['region', 'aspect', 'keep']);
+  refuseFields(E, 'crop', a, ['region', 'aspect', 'platform', 'keep']);
   checkCropForm(a);
+  const platform = a.platform !== undefined ? platformOf(a.platform) : undefined;
   const index = docIndex(ctx);
   let r = a.region as Box;
-  if (a.aspect !== undefined) {
-    const ratio = parseAspect(a.aspect);
+  if (platform || a.aspect !== undefined) {
+    const ratio = platform ? platform.aspect : parseAspect(a.aspect);
     r = aspectFrame(await documentSize(photoCraft(), index), ratio, a.keep as Box[]);
   }
   checkCropRegion(r);
   const c = await pcCrop(photoCraft(), index, r);
+  if (platform) {
+    const to = platformScale(c, platform);
+    const final = to
+      ? await scaleAfterCrop(c, to, () => pcResize(photoCraft(), index, to))
+      : { width: c.width, height: c.height };
+    const report = platformReport(platform, final);
+    return result(report.text, { ...report.fields, region: c.region });
+  }
   return result(`Cropped the document to ${c.width} x ${c.height}.`, {
     width: c.width,
     height: c.height,
@@ -142,8 +152,10 @@ const canvasSize = direct(async (a, ctx) => {
 });
 
 const rotate = direct(async (a, ctx) => {
-  refuseUnsupported(a, ['expand'], 'always grows the canvas to hold a turned image');
-  refuseFields(E, 'transform_image', a, ['op', 'angle_degrees']);
+  if (a.expand !== true) {
+    refuseUnsupported(a, ['expand'], 'always grows the canvas to hold a turned image');
+  }
+  refuseFields(E, 'transform_image', a, ['op', 'angle_degrees', 'expand']);
   const r = await pcRotate(photoCraft(), docIndex(ctx), Number(a.angle_degrees));
   return result(
     r.turned

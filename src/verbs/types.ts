@@ -104,8 +104,10 @@ export interface Binding {
   needs?: string[];
   /** Other tools it may run with the caller's editor_options (Photoshop export: ps_save_psd). */
   alsoTools?: string[];
-  /** Fields of the verb's schema this editor ignores or can't honour, named in the catalog. */
+  /** Fields of the op this editor has no control for: left out where no editor has one (limits.ts). */
   unsupportedFields?: string[];
+  /** The same for single values of a field that has a list of them. */
+  unsupportedValues?: Record<string, readonly unknown[]>;
   /**
    * How long the op may take, when that is longer than its tools' own budgets (a raw develop runs
    * a program before the editor opens the result). The verb's budget is the longest of its ops.

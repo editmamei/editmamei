@@ -8,7 +8,7 @@ import {
   PhotoCraftUnansweredError,
   type PhotoCraftBackend,
 } from '../../backends/photocraft/backend.js';
-import { findLayer, layerState, pick } from './layers.js';
+import { dropWhiteMask, findLayer, layerState, pick, restoringSelection } from './layers.js';
 import {
   BLEND_NAMES,
   channels,
@@ -59,14 +59,15 @@ export async function addFillLayer(
     throw new PhotoCraftError(`${group.name} is not a group. Nothing was changed.`, 'bad_input');
   }
   const masked = req.mask === 'selection' && before.hasSelection;
-  const steps: Step[] = [
+  // The selection becomes the layer's mask, and PhotoCraft uses it up: put back after.
+  const steps: Step[] = restoringSelection(before.hasSelection, [
     ...(req.mask === 'none' && before.hasSelection ? [select.deselect()] : []),
     ...(above ? [layers.target(above.id)] : []),
     req.make,
     ...(req.invertMask
       ? [channels.targetLayerMask(), masks.invertTarget(), channels.targetComposite()]
       : []),
-  ];
+  ]);
   const id = await pc.verbCall(async () => {
     const results = await pc.run('Add fill layer', steps);
     const made = (results[steps.indexOf(req.make)] as { layer?: number } | null)?.layer;
@@ -82,6 +83,7 @@ export async function addFillLayer(
       ...(group ? [layers.moveTo(made, group.id, 'into')] : []),
     ];
     if (after.length) await pc.run('Set fill layer', after);
+    if (!masked) await dropWhiteMask(pc, made);
     return made;
   });
   const added = (await layerState(pc)).all.find((l) => l.id === id);

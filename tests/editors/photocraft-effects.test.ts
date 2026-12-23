@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
-import { readFilter } from '@editmamei/verbs/families/adjust/photocraft-effects.ts';
+import { readFilter, UNNAMED } from '@editmamei/verbs/families/adjust/photocraft-effects.ts';
 import { VerbError } from '@editmamei/verbs/types.ts';
 import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 
@@ -77,7 +77,12 @@ describe('PhotoCraft add_effect', () => {
     await verb('add_effect', 'stylize', { style: 'wind', wind_direction: 'left' });
     await verb('add_effect', 'offset', { shift_px: [20, -5] });
     expect(sent('filter.blur.motionBlur')[0]).toEqual({ distance: 30, angle: 15 });
-    expect(sent('filter.cameraRaw')[0]).toEqual({ vignetteAmount: -40, vignetteFeather: 60 });
+    // Through the shared vignette table: Camera Raw's slider for the same corners.
+    expect(sent('filter.cameraRaw')[0]).toEqual({
+      vignetteAmount: -37.283,
+      vignetteMidpoint: 1,
+      vignetteFeather: 88,
+    });
     expect(sent('filter.stylize.wind')[0]).toEqual({ direction: 'fromRight' });
     expect(sent('filter.other.offset')[0]).toEqual({ horizontal: 20, vertical: -5 });
   });
@@ -116,13 +121,26 @@ describe('PhotoCraft add_effect', () => {
     expect(await refusal(verb('add_effect', 'distort', { style: 'twirl', amount: 20 }))).toMatch(
       /distort twirl has no control for amount/
     );
-    expect(
-      await refusal(verb('add_effect', 'gaussian_blur', { radius_px: 2, name: 'Soft' }))
-    ).toMatch(/leave out name/);
     expect(await refusal(verb('add_effect', 'color_lookup', { lut: 'Moonlight.3DL' }))).toMatch(
       /its own looks/
     );
     expect(fake.sent).toEqual([]);
+  });
+
+  it('takes a name it can’t keep, and says so instead of failing', async () => {
+    const { verb } = setup();
+    const r = await verb('add_effect', 'gaussian_blur', { radius_px: 2, name: 'Soft' });
+    expect(r.structuredContent).toMatchObject({ layer: 'Logo', note: UNNAMED });
+  });
+
+  it('fades a baked effect to its opacity, and leaves a full one alone', async () => {
+    const { verb, sent } = setup();
+    await verb('add_effect', 'median', { radius_px: 2, smart: false, opacity: 40 });
+    expect(sent('edit.fade')).toEqual([{ opacity: 40 }]);
+    await verb('add_effect', 'equalize', { opacity: 25 });
+    expect(sent('edit.fade')).toEqual([{ opacity: 40 }, { opacity: 25 }]);
+    await verb('add_effect', 'median', { radius_px: 2, smart: false });
+    expect(sent('edit.fade')).toHaveLength(2);
   });
 
   it('re-tunes a Smart Filter of its own type, merging the fields given', async () => {
@@ -165,7 +183,7 @@ describe('PhotoCraft manage_filters', () => {
         {
           filter_id: 2,
           type: 'vignette',
-          settings: { amount: 30 },
+          settings: { amount: 30, midpoint: 50, feather: 50 },
           visible: true,
           opacity: 50,
           blend_mode: 'soft_light',
@@ -201,14 +219,23 @@ describe('PhotoCraft manage_filters', () => {
 });
 
 describe('PhotoCraft bake', () => {
-  it('in_place rasterizes a smart object; refuses a pixel layer', async () => {
+  it('in_place rasterizes a smart object, or all of them; refuses a pixel layer', async () => {
     const { verb, sent, logo } = setup();
     expect(await refusal(verb('bake', 'in_place', {}))).toMatch(/not a smart object/);
     await verb('add_effect', 'median', { radius_px: 2 });
     await verb('bake', 'in_place', { layer: 'Logo' });
     expect(sent('layer.rasterize.smartObject')).toHaveLength(1);
     expect(logo().kind).toBe('Pixel');
-    expect(await refusal(verb('bake', 'in_place', { all: true }))).toMatch(/leave out all/);
+    // all: every layer with live effects; a plain smart object stays one.
+    const two = setup({ layers: [{ name: 'A' }, { name: 'B' }, { name: 'Placed', smart: true }] });
+    await two.verb('add_effect', 'median', { radius_px: 2, layer: 'A' });
+    await two.verb('add_effect', 'median', { radius_px: 2, layer: 'B' });
+    await two.verb('bake', 'in_place', { all: true });
+    expect(two.fake.state.layers.map((l) => l.kind).slice(0, 3)).toEqual([
+      'Pixel',
+      'Pixel',
+      'Smart Object',
+    ]);
   });
 
   it('new_layer stamps the layer alone and puts the others back', async () => {

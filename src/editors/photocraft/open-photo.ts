@@ -1,5 +1,7 @@
 /** open_photo in PhotoCraft. */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
+import { readActive } from './inspect.js';
+import { image } from './steps.js';
 
 export interface Opened {
   index: number;
@@ -9,8 +11,12 @@ export interface Opened {
   warnings: string[];
 }
 
-/** Open a file and return the document it became (the active one). */
-export async function openPhoto(pc: PhotoCraftBackend, path: string): Promise<Opened> {
+/** Open a file, at `depth` bits per channel, and return the document it became (the active one). */
+export async function openPhoto(
+  pc: PhotoCraftBackend,
+  path: string,
+  depth?: 8 | 16 | 32
+): Promise<Opened> {
   await pc.ensureNoDialog();
   const r = await pc.call<{ warnings?: string[] }>('doc_open', { path });
   const s = await pc.session();
@@ -20,6 +26,12 @@ export async function openPhoto(pc: PhotoCraftBackend, path: string): Promise<Op
       `PhotoCraft opened ${path} but lists no active document.`,
       'command_failed'
     );
+  }
+  if (depth !== undefined) {
+    await pc.editing(doc.index);
+    if (Number((await readActive(pc)).depth) !== depth) {
+      await pc.run('Bits per channel', [image.depth(depth)]);
+    }
   }
   return {
     index: doc.index,

@@ -190,3 +190,81 @@ export async function openInPhotoCraft(engine: LiveEngine, file: string): Promis
 export function readImage(path: string): RgbaImage {
   return decodeImage(readFileSync(path));
 }
+
+/** An image of one color. */
+export const flat = (width: number, height: number, rgb: number[]): RgbaImage =>
+  painted(width, height, () => rgb);
+
+/** An image with `color`'s [r, g, b] at each point. */
+export function painted(
+  width: number,
+  height: number,
+  color: (x: number, y: number) => number[]
+): RgbaImage {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) data.set([...color(x, y), 255], (y * width + x) * 4);
+  }
+  return { width, height, data };
+}
+
+export type Answer = Record<string, any>;
+
+/** One open document, named on every call. */
+export class LiveDoc {
+  constructor(
+    readonly engine: LiveEngine,
+    readonly id: string
+  ) {}
+
+  /** A call that must work: what it answered in fields. */
+  async ok(verb: string, args: Record<string, unknown> = {}): Promise<Answer> {
+    const r = await this.engine.ok(verb, { document: this.id, ...args });
+    return (r.structuredContent ?? {}) as Answer;
+  }
+
+  /** A call that must be refused: the text of it. */
+  async refused(verb: string, args: Record<string, unknown>): Promise<string> {
+    const r = await this.engine.call(verb, { document: this.id, ...args });
+    if (!r.isError) throw new Error(`${verb} was not refused: ${textOf(r)}`);
+    return textOf(r);
+  }
+
+  /** The picture as an export of it shows it. */
+  async picture(): Promise<RgbaImage> {
+    const out = join(this.engine.writeRoot, 'look.png');
+    await this.ok('export_photo', { file_path: out, overwrite: true });
+    return readImage(out);
+  }
+
+  /** The picture's color at each point. */
+  async at(...points: Array<[number, number]>): Promise<number[][]> {
+    const img = await this.picture();
+    return points.map(([x, y]) => colorAt(img, x, y));
+  }
+
+  select(x: number, y: number, width: number, height: number): Promise<Answer> {
+    return this.ok('select', { mode: 'rectangle', region: { x, y, width, height } });
+  }
+
+  /** What is selected; fails when nothing is. */
+  async selection(): Promise<unknown> {
+    const s = await this.ok('inspect', { what: 'selection' });
+    const bounds = s.selection_bounds ?? s.selectionBounds;
+    if (!bounds) throw new Error('nothing is selected');
+    return bounds;
+  }
+
+  /** The layers' names, top first. */
+  async names(): Promise<string[]> {
+    return ((await this.ok('inspect', { what: 'layers' })).layers as Answer[]).map((l) => l.name);
+  }
+}
+
+export const colorAt = (img: RgbaImage, x: number, y: number): number[] => [
+  ...img.data.slice((y * img.width + x) * 4, (y * img.width + x) * 4 + 3),
+];
+
+/** The largest difference between two colors in one channel. */
+export const apart = (a: number[], b: number[]): number =>
+  Math.max(...a.map((v, i) => Math.abs(v - b[i]!)));

@@ -51,6 +51,10 @@ afterAll(() => {
 const NOT_SENT: [RegExp, string][] = [
   [/^add_effect \w+ edit$/, "edit is a Smart Filter's number there"],
   [/^add_effect \w+ name$/, 'PhotoCraft names its Smart Filters itself'],
+  [
+    /^add_adjustment clarity name$/,
+    'clarity is a Smart Filter there: the result says it has no name',
+  ],
   [/^history (restore|delete) checkpoint_id$/, 'checkpoint ids are made by the engine'],
   [/^saved_selection import /, "no mask file at the example's path"],
   [/^develop open_raw file_path$/, 'no raw developer on the stand-in machine'],
@@ -60,7 +64,6 @@ const NOT_SENT: [RegExp, string][] = [
 const INSTEAD: Record<string, Record<string, unknown>> = {
   'add_adjustment color_lookup': { lut: 'C:/Looks/Warm.cube' },
   'add_effect color_lookup': { lut: 'C:/Looks/Warm.cube' },
-  'export_photo default': { color_profile: undefined },
   'layer_mask set': { kind: 'pixel' },
 };
 

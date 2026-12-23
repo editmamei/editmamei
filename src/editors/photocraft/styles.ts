@@ -5,7 +5,7 @@
  * settings the verb wrote are kept in the layer's own XMP, and a change merges into them.
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
-import { findLayer, type FoundLayer } from './layers.js';
+import { findWorkLayer, type FoundLayer } from './layers.js';
 import { layers, step, type Step } from './steps.js';
 
 export type Style =
@@ -140,7 +140,7 @@ const styleOfKind = (kind: string) =>
   (Object.keys(STYLE_KIND) as Style[]).find((s) => STYLE_KIND[s] === kind);
 
 async function styled(pc: PhotoCraftBackend, index: number, layerName: string | undefined) {
-  const l = await findLayer(pc, index, layerName);
+  const l = await findWorkLayer(pc, index, layerName);
   return { l, packet: await packetOf(pc, l) };
 }
 
@@ -279,7 +279,7 @@ export async function convertToSmartObject(
   layerName: string | undefined
 ): Promise<{ layer: string; layerId: number }> {
   return pc.verbCall(async () => {
-    const l = await findLayer(pc, index, layerName);
+    const l = await findWorkLayer(pc, index, layerName);
     if (l.kind === 'Smart Object') {
       throw new PhotoCraftError(`"${l.name}" is a smart object already.`, 'bad_input');
     }
@@ -301,7 +301,7 @@ export async function copySmartObject(
   layerName: string | undefined
 ): Promise<{ layer: string; layerId: number }> {
   return pc.verbCall(async () => {
-    const l = await findLayer(pc, index, layerName);
+    const l = await findWorkLayer(pc, index, layerName);
     if (l.kind !== 'Smart Object') {
       throw new PhotoCraftError(
         `"${l.name}" is not a smart object: smart_object convert makes it one.`,

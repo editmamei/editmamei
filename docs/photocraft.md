@@ -95,7 +95,11 @@ Most tools and ops run the same as in Photoshop. The [tools list](tools.md) mark
 - No `retouch op=generative_remove` and no `replace_sky`: both are Photoshop features.
 - `open_photo` takes a raw file too, and develops it first with the raw developer that is installed. `develop` works on a layer (`adjust_layer`, `read_layer`) and opens raw files (`open_raw`), but doesn't read or write a raw file's own settings or presets.
 - `text` places text by position, not `on_object`. `fit` shrinks text to its box, but not text that was scaled or rotated as a layer.
-- Clarity is a Camera Raw Smart Filter, because PhotoCraft has no Clarity adjustment layer.
+- An adjustment that names a `layer` changes that layer alone: it is clipped to it. Without `layer`, it changes everything below it.
+- Clarity is a Camera Raw Smart Filter, because PhotoCraft has no Clarity adjustment layer. It keeps to the selection, but only as the layer's first live effect: PhotoCraft gives all of a layer's live effects one mask.
+- `retouch` puts its repairs on one copy of the layer, "Name (retouch)", so the next repair adds to the last. Hide the copy to see the original.
+- `modify_selection op=refine_edge` with `decontaminate` leaves a masked copy of the layer with clean edge colors, and hides the original.
+- Settings PhotoCraft has no control for are left out of the tool list when it is the only editor on the computer.
 - `relight` adds one light, kept as an editable filter.
 - `actions` lists and plays the Actions in the PhotoCraft window; a headless session has none.
 - `paint` and `retouch` `heal`, `clone` and `spot_heal` run only in PhotoCraft today.
@@ -103,7 +107,7 @@ Most tools and ops run the same as in Photoshop. The [tools list](tools.md) mark
 ### Tips
 
 - `select mode=sky` can stop just short of a ridgeline. Before darkening a sky, grow the selection into the edge (`modify_selection op=expand px=20`, then a small feather), or a light band shows along the horizon.
-- An effect needs a layer with pixels. When the top layer is an adjustment, name the photo layer in `layer`.
+- An effect or a repair needs a layer with pixels. With an adjustment layer selected and no `layer` named, it goes on the nearest layer below that has some; the result names it.
 
 ---
 

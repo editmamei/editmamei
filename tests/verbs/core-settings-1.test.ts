@@ -256,10 +256,12 @@ describe('export_photo tiff_compression', () => {
     ).toBe('unsupported_field');
   });
 
-  it('Photoshop and PhotoCraft refuse it', async () => {
+  it('Photoshop refuses it, and PhotoCraft for another format or a scheme it lacks', async () => {
     const args = { file_path: 'C:/out/a.jpg', tiff_compression: 'lzw' };
     expect(await refused(run(photoshopAdapter, ps, args).p)).toBe('unsupported_field');
-    expect(await refused(run(photocraftAdapter, pc, args).p)).toBe('unsupported_field');
+    expect(await refused(run(photocraftAdapter, pc, args).p)).toBe('bad_input');
+    const jpeg = { file_path: 'C:/out/a.tif', tiff_compression: 'jpeg' };
+    expect(await refused(run(photocraftAdapter, pc, jpeg).p)).toBe('unsupported_field');
     expect(() =>
       checkVerbArgs(exportPhoto, 'default', { file_path: 'C:/a.tif', tiff_compression: 'zip' })
     ).toThrow(VerbError);
@@ -304,17 +306,20 @@ describe('preview quality and annotations', () => {
     ]);
   });
 
-  it('GIMP and PhotoCraft refuse both', async () => {
+  it('GIMP refuses both, PhotoCraft the annotations', async () => {
     for (const a of [{ quality: 50 }, { annotations: [{ type: 'selection' }] }]) {
       const r = recorder();
       expect(await refused(() => bind(gimpAdapter, 'preview', 'default').run(a, r.ctx(gimp)))).toBe(
         'unsupported_field'
       );
-      expect(
-        await refused(() => bind(photocraftAdapter, 'preview', 'default').run(a, r.ctx(pc)))
-      ).toBe('unsupported_field');
       expect(r.calls).toEqual([]);
     }
+    const marks = { annotations: [{ type: 'selection' }] };
+    expect(
+      await refused(() =>
+        bind(photocraftAdapter, 'preview', 'default').run(marks, recorder().ctx(pc))
+      )
+    ).toBe('unsupported_field');
   });
 
   it('checks the range and the annotation type', () => {

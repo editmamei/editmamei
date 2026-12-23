@@ -16,6 +16,7 @@ import {
 } from '../../../editors/photocraft/match.js';
 import {
   applyEffect,
+  bakeAll,
   bakeInPlace,
   bakeToNewLayer,
   blendEffect,
@@ -26,7 +27,7 @@ import {
   showEffect,
   verbBlend,
 } from '../../../editors/photocraft/effects.js';
-import { codecFor, CODECS, paramsOf, readFilter } from './photocraft-effects.js';
+import { codecFor, CODECS, paramsOf, readFilter, UNNAMED } from './photocraft-effects.js';
 import {
   addFillLayer,
   fillWithColor,
@@ -34,9 +35,9 @@ import {
 } from '../../../editors/photocraft/fill.js';
 import { layer, type GradientStyle, type Step } from '../../../editors/photocraft/steps.js';
 import {
+  blendName,
   direct,
   docIndex,
-  refuseUnsupported,
   result,
   str,
   type Args,
@@ -59,7 +60,7 @@ function placement(a: Args, make: Step): FillLayerRequest {
     ...(str(a.group) !== undefined ? { group: str(a.group) } : {}),
     ...(str(a.name) !== undefined ? { name: str(a.name) } : {}),
     ...(a.opacity !== undefined ? { opacity: Number(a.opacity) / 100 } : {}),
-    ...(str(a.blend_mode) !== undefined ? { blend: str(a.blend_mode) } : {}),
+    ...(a.blend_mode !== undefined ? { blend: blendName(a.blend_mode, 'layer') } : {}),
   };
 }
 
@@ -178,7 +179,6 @@ function filterId(v: unknown, field: string): number {
 
 const effect = (type: string): Binding =>
   direct(async (a, ctx) => {
-    refuseUnsupported(a, ['name'], 'names its Smart Filters itself');
     if (a.center !== undefined && a.center_percent !== undefined) {
       throw new VerbError('Give center or center_percent, not both.', 'bad_input', {
         fields: ['center', 'center_percent'],
@@ -223,7 +223,7 @@ const effect = (type: string): Binding =>
               { fields: ['edit', 'type'] }
             );
           }
-          return paramsOf(codecFor(type, was.style ?? a.style), a, size);
+          return paramsOf(codecFor(type, was.style ?? a.style), a, size, f.params);
         },
         opacity
       );
@@ -246,7 +246,12 @@ const effect = (type: string): Binding =>
       r.smart
         ? `Added ${type} to "${r.layer}" as Smart Filter ${r.filterId} (its filter_id; re-tune with edit).`
         : `Applied ${type} to "${r.layer}", baked into its pixels.`,
-      { layer: r.layer, smart: r.smart, ...(r.filterId ? { filter_id: r.filterId } : {}) }
+      {
+        layer: r.layer,
+        smart: r.smart,
+        ...(r.filterId ? { filter_id: r.filterId } : {}),
+        ...(a.name !== undefined ? { note: UNNAMED } : {}),
+      }
     );
   });
 
@@ -318,7 +323,7 @@ const manageFilters: Record<string, Binding> = {
       docIndex(ctx),
       str(a.layer),
       id,
-      str(a.blend_mode),
+      blendName(a.blend_mode, 'layer'),
       a.opacity !== undefined ? Number(a.opacity) / 100 : undefined
     );
     return result(`Set filter ${id} on "${layer}".`, { layer, filter_id: id });
@@ -411,7 +416,20 @@ export const photocraftAdjust: AdapterBindings = {
   manage_filters: manageFilters,
   bake: {
     in_place: direct(async (a, ctx) => {
-      refuseUnsupported(a, ['all'], 'bakes one layer at a time');
+      if (a.all === true) {
+        if (a.layer !== undefined) {
+          throw new VerbError('Give layer or all, not both.', 'bad_input', {
+            fields: ['layer', 'all'],
+          });
+        }
+        const layers = await bakeAll(photoCraft(), docIndex(ctx));
+        return result(
+          layers.length
+            ? `Baked the Smart Filters of ${layers.length} layer${layers.length === 1 ? '' : 's'} into their pixels: ${layers.join(', ')}.`
+            : 'No layer has a Smart Filter to bake. Nothing was changed.',
+          { layers }
+        );
+      }
       const layer = await bakeInPlace(photoCraft(), docIndex(ctx), str(a.layer));
       return result(`Baked "${layer}": its Smart Filters are now its pixels.`, { layer });
     }),

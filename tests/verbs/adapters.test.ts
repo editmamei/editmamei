@@ -658,15 +658,23 @@ describe('GIMP adapter: brightness_contrast and color_balance as curves', () => 
 describe('PhotoCraft adapter', () => {
   const doc = { editor: 'photocraft' as const, id: '0' };
 
-  it('refuses black-and-white weights and tint it has no control for', async () => {
+  it('sets black-and-white weights and tint on the layer', async () => {
     const r = recorder();
-    const run = bind(photocraftAdapter, 'add_adjustment', 'black_and_white').run;
-    expect(
-      await refused(() => run({ type: 'black_and_white', weights: { reds: 60 } }, r.ctx(doc)))
-    ).toBe('unsupported_field');
-    expect(await refused(() => run({ type: 'black_and_white', tint: '#704214' }, r.ctx(doc)))).toBe(
-      'unsupported_field'
-    );
+    const fake = fakePhotoCraft();
+    setPhotoCraft(fake.backend);
+    try {
+      await bind(photocraftAdapter, 'add_adjustment', 'black_and_white').run(
+        { type: 'black_and_white', weights: { reds: 60 }, tint: '#704214' },
+        r.ctx(doc)
+      );
+    } finally {
+      setPhotoCraft(undefined);
+    }
+    expect(fake.state.layers[0].adjustment?.params).toMatchObject({
+      reds: 60,
+      tint: true,
+      tintColor: '#704214',
+    });
   });
 
   it('maps adjustments onto PhotoCraft kinds, masked once this session selected', async () => {
@@ -688,12 +696,14 @@ describe('PhotoCraft adapter', () => {
     }
     // No tool runs: the commands go to PhotoCraft directly.
     expect(r.calls).toEqual([]);
-    expect(fake.commands()).toEqual([
+    const made = /^layer\.newAdjustmentLayer\.|^select\.subject$/;
+    expect(fake.commands().filter((id) => made.test(id))).toEqual([
       'layer.newAdjustmentLayer.levels',
       'select.subject',
-      // The selection stays: it becomes the new layer's mask.
       'layer.newAdjustmentLayer.colorBalance',
     ]);
+    // The selection becomes the second layer's mask, and stays selected; the first has no mask.
+    expect(fake.state.hasSelection).toBe(true);
     const adj = fake.sent.filter((s) => s.id.startsWith('layer.newAdjustmentLayer.'));
     expect(adj[0].params).toEqual({
       inBlack: 0,
@@ -704,6 +714,7 @@ describe('PhotoCraft adapter', () => {
     });
     expect(adj[1].params).toEqual({ highlights: [0, 0, -8] });
     expect(fake.state.layers[0]).toMatchObject({ hasMask: true });
+    expect(fake.state.layers[1]).toMatchObject({ hasMask: false });
   });
 });
 
@@ -879,18 +890,23 @@ describe('add_adjustment restored settings', () => {
     );
   });
 
-  it('PhotoCraft refuses what it has no control for instead of dropping it', async () => {
+  it('PhotoCraft takes the exposure offset and gamma, and the vibrance saturation', async () => {
     const r = recorder();
-    for (const a of [
-      { type: 'exposure', exposure: 1, offset: 0.1 },
-      { type: 'vibrance', vibrance: 10, saturation: 5 },
-    ]) {
-      expect(
-        await refused(() => bind(photocraftAdapter, 'add_adjustment', a.type).run(a, r.ctx(pc))),
-        a.type
-      ).toBe('unsupported_field');
+    const fake = fakePhotoCraft();
+    setPhotoCraft(fake.backend);
+    try {
+      for (const a of [
+        { type: 'exposure', exposure: 1, offset: 0.1, gamma: 1.2 },
+        { type: 'vibrance', vibrance: 10, saturation: 5 },
+      ]) {
+        await bind(photocraftAdapter, 'add_adjustment', a.type).run(a, r.ctx(pc));
+      }
+    } finally {
+      setPhotoCraft(undefined);
     }
-    expect(r.calls.filter((c) => c.tool === 'pc_add_adjustment_layer')).toEqual([]);
+    const [vibrance, exposure] = fake.state.layers.map((l) => l.adjustment?.params);
+    expect(exposure).toMatchObject({ exposure: 1, offset: 0.1 });
+    expect(vibrance).toMatchObject({ vibrance: 10, saturation: 5 });
   });
 
   it('old calls with these settings convert exactly', () => {

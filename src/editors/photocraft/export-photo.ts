@@ -14,6 +14,9 @@ import { image, layers as layerSteps } from './steps.js';
 export interface Exported {
   name: string;
   path: string;
+  /** The picture's size in the file. */
+  width: number;
+  height: number;
   warnings: string[];
   /** What the written file says of itself, where its format tells. */
   facts: FileFacts;
@@ -27,6 +30,14 @@ export interface ExportOptions {
   bitDepth?: 8 | 16;
   /** .webp without loss. */
   lossless?: boolean;
+  /** Scale the file's picture down so its long side is at most this. */
+  longEdge?: number;
+  /** Print resolution: pixels per inch. */
+  ppi?: number;
+  /** Convert the colors to sRGB. */
+  srgb?: boolean;
+  /** .tif: how it is packed. Nothing is lost. */
+  tiffCompression?: 'none' | 'lzw' | 'zip';
 }
 
 function requireInside(pc: PhotoCraftBackend, path: string): void {
@@ -94,7 +105,8 @@ function opaque(top: Awaited<ReturnType<typeof layerState>>['top']): boolean {
 /**
  * Save a document. The extension picks the format: .psd/.psb/.pcraft keep layers (and the open
  * document becomes that file); any other format is a flattened copy. What the file needs and the
- * document isn't (white behind it, another bit depth) is done on a duplicate, closed afterwards,
+ * document isn't (white behind it, another size, profile or bit depth) is done on a duplicate,
+ * closed afterwards,
  * so the open document is as it was. The path must be inside the engine's PhotoCraft write root; a
  * relative path is taken inside it.
  */
@@ -122,15 +134,32 @@ export async function exportPhoto(
   const lossy = /\.(jpe?g|webp)$/i.test(full) && !lossless;
   // PhotoCraft puts a JPEG onto white itself; these formats would keep clear areas.
   const onWhite = /\.(png|webp|tiff?)$/i.test(full) && opts.transparent !== true;
-  const here = (await readActive(pc)) as { depth?: unknown; mode?: unknown };
+  const here = (await readActive(pc)) as {
+    depth?: unknown;
+    mode?: unknown;
+    resolution?: unknown;
+    width?: unknown;
+    height?: unknown;
+  };
+  let size = { width: Number(here.width), height: Number(here.height) };
+  const smaller =
+    opts.longEdge !== undefined && opts.longEdge < Math.max(size.width, size.height)
+      ? opts.longEdge
+      : undefined;
+  const ppi = opts.ppi !== undefined && opts.ppi !== Number(here.resolution) ? opts.ppi : undefined;
   const depth =
     opts.bitDepth !== undefined && opts.bitDepth !== Number(here.depth) ? opts.bitDepth : undefined;
   const warnings: string[] = [];
 
+  const other =
+    depth !== undefined || smaller !== undefined || ppi !== undefined || opts.srgb === true;
   const save = (tool: 'doc_save' | 'doc_export', to: string) =>
     pc.exportCall<{ path?: string; warnings?: string[] }>(
       tool,
-      { path: to },
+      {
+        path: to,
+        ...(opts.tiffCompression ? { tiffCompression: opts.tiffCompression } : {}),
+      },
       lossy ? (quality ?? 92) : undefined
     );
   /** Write a duplicate, made what the file needs. */
@@ -140,6 +169,9 @@ export async function exportPhoto(
       ...(/^indexed/i.test(String(here.mode)) ? [image.mode('rgb')] : []),
       ...(depth !== undefined ? [image.depth(depth)] : []),
       ...(flat ? [layerSteps.flatten()] : []),
+      ...(opts.srgb ? [image.toSrgb()] : []),
+      ...(smaller !== undefined ? [image.fit(smaller, smaller)] : []),
+      ...(ppi !== undefined ? [image.ppi(ppi)] : []),
     ];
     pc.requireCommands(['image.duplicate', ...steps.map((s) => s.id)]);
     return inThrowaway(
@@ -150,8 +182,10 @@ export async function exportPhoto(
         const before = layered ? await layerCount(pc) : 0;
         for (const s of steps) await pc.command(s.id, s.params);
         if (layered && (await layerCount(pc)) < before) {
-          warnings.push(`PhotoCraft merged layers to write ${opts.bitDepth} bits per channel.`);
+          warnings.push('PhotoCraft merged layers to write the file as asked.');
         }
+        const made = await readActive(pc);
+        size = { width: Number(made.width), height: Number(made.height) };
         return save('doc_export', to);
       }
     );
@@ -159,7 +193,7 @@ export async function exportPhoto(
 
   let facts: FileFacts;
   let written: Awaited<ReturnType<typeof save>>;
-  if (layered && depth === undefined) {
+  if (layered && !other) {
     // The open document becomes this file, so it is saved under its own name.
     written = await save('doc_save', full);
     facts = fileFacts(full);
@@ -171,8 +205,7 @@ export async function exportPhoto(
     mkdirSync(dirname(part), { recursive: true });
     try {
       const flat = onWhite && !opaque((await layerState(pc)).top);
-      written =
-        flat || depth !== undefined ? await saveCopy(part, flat) : await save('doc_export', part);
+      written = flat || other ? await saveCopy(part, flat) : await save('doc_export', part);
       facts = fileFacts(part);
       // A layer called Background can still have clear areas: the file is what counts.
       if (onWhite && !flat && facts.alpha) {
@@ -227,5 +260,5 @@ export async function exportPhoto(
       `PhotoCraft exported with its own quality setting, not ${quality}: the PhotoCraft window uses its export settings.`
     );
   }
-  return { name: doc.name, path: full, warnings, facts };
+  return { name: doc.name, path: full, ...size, warnings, facts };
 }

@@ -165,7 +165,8 @@ export const modifySelection = defineVerb({
       },
       decontaminate: {
         type: 'boolean',
-        description: 'Replace the background color fringe along the edge. Default false.',
+        description:
+          'Replace the background color fringe along the edge. In PhotoCraft that needs new pixels, so the layer comes back as a cleaned copy with the selection as its mask, the original hidden under it. Default false.',
       },
       width_percent: {
         type: 'number',

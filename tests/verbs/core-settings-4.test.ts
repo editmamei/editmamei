@@ -57,7 +57,7 @@ const run = (
 ) => ({ r, go: () => bind(a, verb, op).run(args as Record<string, unknown>, r.ctx(doc)) });
 
 describe('select subject and sky sample_all_layers', () => {
-  it('Photoshop passes it on; PhotoCraft refuses it', async () => {
+  it('Photoshop passes it on; PhotoCraft, which always reads them all, refuses only false', async () => {
     for (const [mode, tool] of [
       ['subject', 'ps_select_subject'],
       ['sky', 'ps_select_sky'],
@@ -65,7 +65,7 @@ describe('select subject and sky sample_all_layers', () => {
       const x = run(photoshopAdapter, 'select', mode, ps, { mode, sample_all_layers: false });
       await x.go();
       expect(sent(x.r, tool)).toEqual([{ sample_all_layers: false }]);
-      const y = run(photocraftAdapter, 'select', mode, pc, { mode, sample_all_layers: true });
+      const y = run(photocraftAdapter, 'select', mode, pc, { mode, sample_all_layers: false });
       expect(await refused(y.go)).toBe('unsupported_field');
     }
   });

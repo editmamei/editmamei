@@ -444,7 +444,10 @@ export const addEffect = defineVerb({
         enum: ['uniform', 'gaussian'],
         description: 'How noise values spread. Default uniform.',
       },
-      monochrome: { type: 'boolean', description: 'Gray noise only. Default false.' },
+      monochrome: {
+        type: 'boolean',
+        description: 'Gray noise only. Default true for add_noise in PhotoCraft, else false.',
+      },
       shift_px: {
         ...POINT,
         description: 'How far to shift, [x, y] in pixels: positive moves right and down.',

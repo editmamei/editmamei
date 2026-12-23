@@ -94,6 +94,8 @@ export const select = {
     shiftEdge?: number;
     decontaminate?: boolean;
   }) => step('select.refineEdge', o),
+  /** Load a layer's mask as the selection. */
+  layerMask: (layer: number) => step('select.loadSelection', { layer, channel: 'mask' }),
   /** Transform the selection outline (not the pixels), about its center. */
   transform: (o: { scaleX?: number; scaleY?: number; rotate?: number; dx?: number; dy?: number }) =>
     step('select.transformSelection', o),
@@ -146,7 +148,7 @@ export interface AdjustmentLayerOptions {
 }
 
 export const layer = {
-  /** A new adjustment layer; the current selection becomes its mask (none: no mask). */
+  /** A new adjustment layer; the current selection becomes its mask (nothing selected: a mask that hides nothing). */
   newAdjustment: (
     kind: AdjustmentKind,
     settings: Record<string, unknown>,
@@ -386,6 +388,9 @@ export const image = {
   /** Fit Image: the largest size inside width by height, keeping the aspect ratio. */
   fit: (width: number, height: number, resample?: Resample) =>
     step('file.automate.fitImage', { width, height, resample }),
+  /** Print resolution; the pixels stay as they are. */
+  ppi: (resolution: number) => step('image.imageSize', { resolution, resample: 'none' }),
+  toSrgb: () => step('edit.convertToProfile', { profile: 'srgb' }),
   /** Canvas Size; the added space takes `extensionColor` on a Background layer only. */
   canvasSize: (width: number, height: number, anchor: Anchor, extensionColor?: string) =>
     step('image.canvasSize', { width, height, anchor, extensionColor }),
@@ -408,7 +413,7 @@ export const image = {
   /** One-bit halftone; the document must be grayscale first. Flattens. */
   bitmap: (o: { frequency?: number; angle?: number; shape?: string }) =>
     step('image.mode.bitmap', { method: 'halftone', ...o }),
-  depth: (bits: 8 | 16) => step(bits === 8 ? 'image.mode.bits8' : 'image.mode.bits16'),
+  depth: (bits: 8 | 16 | 32) => step(`image.mode.bits${bits}`),
 };
 
 /** The Background layer made a normal layer, when there is one; the active layer stays active. */

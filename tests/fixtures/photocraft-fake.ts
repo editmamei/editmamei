@@ -488,6 +488,18 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         insertAbove(l);
         return { layer: l.id };
       }
+      case 'select.refineEdge': {
+        const src = layerOf(state.activeLayer);
+        if (params.decontaminate !== true || !src) return null;
+        // The clean colors come as a masked copy; the original is hidden, the selection gone.
+        const l: FakeLayer = { ...structuredClone(src), id: nextId++, hasMask: true };
+        l.name = `${src.name} copy`;
+        insertAbove(l, src.id);
+        src.visible = false;
+        state.activeLayer = l.id;
+        state.hasSelection = false;
+        return { layer: l.id, output: 'newLayerWithMask' };
+      }
       case 'filter.convertForSmartFilters': {
         const l = layerOf(targetOf(params));
         if (l && l.kind !== 'Smart Object') {
@@ -878,7 +890,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
       case 'layer.newFillLayer.solidColor':
       case 'layer.newFillLayer.gradient':
       case 'gradient.fill.create': {
-        // A fill layer keeps the selection (unlike an adjustment layer): it only masks to it.
+        // Masked to the selection, which it uses up; with none it gets a mask that hides nothing.
         const l: FakeLayer = {
           id: nextId++,
           name: id.endsWith('solidColor') ? 'Color Fill 1' : 'Gradient Fill 1',
@@ -886,9 +898,10 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
           visible: true,
           opacity: 1,
           blend: 'Normal',
-          hasMask: state.hasSelection,
+          hasMask: true,
         };
         insertAbove(l);
+        state.hasSelection = false;
         return { layer: l.id };
       }
       case 'layer.fill.solidColor.set': {
@@ -930,11 +943,11 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         visible: true,
         opacity: 1,
         blend: 'Normal',
-        hasMask: state.hasSelection,
+        hasMask: true,
         adjustment: { kind, params },
       };
       insertAbove(l);
-      // PhotoCraft uses the selection up for the new layer's mask, as Photoshop does.
+      // Masked to the selection, which it uses up; with none it gets a mask that hides nothing.
       state.hasSelection = false;
       return { layer: l.id };
     }

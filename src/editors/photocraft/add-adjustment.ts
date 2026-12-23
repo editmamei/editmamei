@@ -1,6 +1,14 @@
 /** add_adjustment in PhotoCraft: a live adjustment layer. */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
-import { findLayer, layerState, pick } from './layers.js';
+import {
+  dropWhiteMask,
+  findLayer,
+  layerState,
+  pick,
+  restoringSelection,
+  type FoundLayer,
+} from './layers.js';
+import { adjustedBy, editsOn, isBottom, shownBy } from './stack.js';
 import {
   channels,
   layer,
@@ -20,8 +28,11 @@ export interface AdjustmentRequest extends AdjustmentLayerOptions {
   mask: 'selection' | 'none';
   /** With mask 'selection': mask everything but the selection. */
   invertMask?: boolean;
-  /** Add it above this layer (by name) instead of the selected one. */
-  above?: string;
+  /**
+   * The layer it is for, by name. It changes that layer alone, unless `clipToPrevious` or `group`
+   * is given: then it goes above the layer, and `clipToPrevious` or the group says what it changes.
+   */
+  layer?: string;
   /** Put it inside this group (by name), at its top. */
   group?: string;
 }
@@ -30,8 +41,32 @@ export interface AdjustmentAdded {
   layerId: number | null;
   name: string | null;
   masked: boolean;
+  /** The one layer it changes, when it was made for one. */
+  only?: string;
   /** The settings PhotoCraft applied, as it reports them. */
   applied: unknown;
+}
+
+/**
+ * Where a new adjustment goes and whether it is clipped there. One for a named layer goes above the
+ * edits that layer has and is clipped to it, unless nothing lies below. One that names none goes
+ * above the active layer and the edits it has, and changes everything below.
+ */
+function placeOf(
+  s: Awaited<ReturnType<typeof layerState>>,
+  req: AdjustmentRequest
+): { above?: FoundLayer; clip?: boolean; only?: FoundLayer } {
+  const own = req.group !== undefined || req.clipToPrevious !== undefined;
+  if (req.layer !== undefined) {
+    const named = pick(s.all, s.active, req.layer);
+    if (own || named.adjustment !== undefined) return { above: named, clip: req.clipToPrevious };
+    const only = shownBy(s.all, named);
+    return { above: editsOn(s.all, only), clip: !isBottom(s.all, only), only };
+  }
+  const active = s.all.find((l) => l.id === s.active);
+  const on = active?.adjustment === undefined ? active : adjustedBy(s.all, active);
+  if (!on || on.group || req.group !== undefined) return { clip: req.clipToPrevious };
+  return { above: editsOn(s.all, shownBy(s.all, on)), clip: req.clipToPrevious };
 }
 
 export async function addAdjustment(
@@ -53,41 +88,52 @@ export async function addAdjustment(
       'bad_input'
     );
   }
-  const above = req.above !== undefined ? pick(before.all, before.active, req.above) : undefined;
+  const place = placeOf(before, req);
   const group = req.group !== undefined ? pick(before.all, before.active, req.group) : undefined;
   if (group && !group.group) {
     throw new PhotoCraftError(`${group.name} is not a group. Nothing was changed.`, 'bad_input');
   }
-  // PhotoCraft masks a new adjustment layer to the current selection: clear it for a full layer.
-  const steps: Step[] = [
+  // PhotoCraft puts a layer made with a group selected inside the group: moved above it after.
+  const overGroup = place.above?.group === true && !group ? place.above : undefined;
+  // PhotoCraft masks a new adjustment layer to the current selection, and uses it up: cleared for a
+  // full layer, and put back either way.
+  const steps: Step[] = restoringSelection(before.hasSelection, [
     ...(req.mask === 'none' && before.hasSelection ? [select.deselect()] : []),
-    ...(above ? [layerOps.target(above.id)] : []),
+    ...(place.above ? [layerOps.target(place.above.id)] : []),
     layer.newAdjustment(req.kind, req.settings, {
       name: req.name,
       opacity: req.opacity,
       mode: req.mode,
-      clipToPrevious: req.clipToPrevious,
+      ...(overGroup ? {} : { clipToPrevious: place.clip }),
     }),
     // The new layer is the active one: its mask is the edit target for the invert.
     ...(req.invertMask
       ? [channels.targetLayerMask(), masks.invertTarget(), channels.targetComposite()]
       : []),
-  ];
+  ]);
   const made = await pc.verbCall(async () => {
     const results = await pc.run(`Add ${req.kind}`, steps);
     const created = results[
       steps.findIndex((x) => x.id.startsWith('layer.newAdjustmentLayer.'))
     ] as { layer?: number } | undefined;
-    if (group && created?.layer !== undefined) {
-      await pc.run('Move into group', [layerOps.moveTo(created.layer, group.id, 'into')]);
+    const id = created?.layer;
+    if (id === undefined) return undefined;
+    if (group) await pc.run('Move into group', [layerOps.moveTo(id, group.id, 'into')]);
+    if (overGroup) {
+      await pc.run('Move above group', [
+        layerOps.moveTo(id, overGroup.id, 'above'),
+        ...(place.clip ? [layerOps.set(id, { clipped: true })] : []),
+      ]);
     }
-    return created?.layer;
+    if (req.mask === 'none') await dropWhiteMask(pc, id);
+    return id;
   });
   const added = (await layerState(pc)).all.find((l) => l.id === made);
   return {
     layerId: made ?? null,
     name: added?.name ?? null,
     masked: Boolean(added?.hasMask && req.mask === 'selection'),
+    ...(place.only ? { only: place.only.name } : {}),
     applied: added?.settings ?? null,
   };
 }

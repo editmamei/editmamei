@@ -92,8 +92,8 @@ describe('addAdjustment', () => {
     expect(commands()).toEqual([]);
   });
 
-  it('clears a live selection first when the layer is to cover the image, as one unit', async () => {
-    const { backend, commands } = fakePhotoCraft({ hasSelection: true });
+  it('covers the image despite a live selection, which stays, as one unit', async () => {
+    const { backend, commands, state } = fakePhotoCraft({ hasSelection: true });
     const r = await addAdjustment(backend, 0, {
       kind: 'vibrance',
       settings: { vibrance: 20 },
@@ -101,23 +101,29 @@ describe('addAdjustment', () => {
       mask: 'none',
     });
     expect(r).toMatchObject({ layerId: 2, masked: false });
-    expect(commands()).toEqual([
-      'history.newSnapshot',
-      'select.deselect',
-      'layer.newAdjustmentLayer.vibrance',
-      'history.deleteSnapshot',
-    ]);
+    const ids = commands();
+    expect(ids[0]).toBe('history.newSnapshot');
+    expect(ids).toContain('history.deleteSnapshot');
+    const at = (id: string) => ids.indexOf(id);
+    expect(at('select.deselect')).toBeGreaterThan(at('channel.new'));
+    expect(at('layer.newAdjustmentLayer.vibrance')).toBeGreaterThan(at('select.deselect'));
+    expect(at('select.loadSelection')).toBeGreaterThan(at('layer.newAdjustmentLayer.vibrance'));
+    // The channel that held the selection is gone, and so is the mask that hides nothing.
+    expect(state).toMatchObject({ hasSelection: true, alpha: [] });
+    expect(state.layers.find((l) => l.kind === 'Adjustment')).toMatchObject({ hasMask: false });
   });
 
-  it('masks to a live selection with one command', async () => {
-    const { backend, commands } = fakePhotoCraft({ hasSelection: true });
+  it('masks to a live selection, which stays', async () => {
+    const { backend, commands, state } = fakePhotoCraft({ hasSelection: true });
     const r = await addAdjustment(backend, 0, {
       kind: 'exposure',
       settings: { exposure: 0.3 },
       mask: 'selection',
     });
     expect(r.masked).toBe(true);
-    expect(commands()).toEqual(['layer.newAdjustmentLayer.exposure']);
+    expect(commands()).not.toContain('select.deselect');
+    expect(state).toMatchObject({ hasSelection: true, alpha: [] });
+    expect(state.layers.find((l) => l.kind === 'Adjustment')).toMatchObject({ hasMask: true });
   });
 
   it("refuses to act while a dialog is open in the person's window", async () => {

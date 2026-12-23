@@ -259,7 +259,7 @@ export const transformLayer = defineVerb({
       name: 'distort',
       consistency: 'exact',
       summary:
-        'Pull the four corners of layer to corners, in document pixels: top-left, top-right, bottom-right, bottom-left. Pins a picture onto a sign or a wall; check a preview and nudge the corners. from_selection true takes the corners from the selection instead: select the sign or screen (select mode=object), then distort the layer onto it (Photoshop).',
+        'Pull the four corners of layer to corners, in document pixels: top-left, top-right, bottom-right, bottom-left. Pins a picture onto a sign or a wall; check a preview and nudge the corners.',
       fields: ['corners', 'from_selection', 'interpolation'],
       example: {
         op: 'distort',
@@ -348,7 +348,7 @@ export const transformLayer = defineVerb({
       from_selection: {
         type: 'boolean',
         description:
-          'distort, Photoshop: take the four corners from the selection’s outline, in place of corners. The selection stays. Default false.',
+          'distort, Photoshop: take the four corners from the selection’s outline, in place of corners: select the sign or screen (select mode=object), then distort the layer onto it. The selection stays. Default false.',
       },
       interpolation: {
         type: 'string',

@@ -161,7 +161,9 @@ describe('add_adjustment placement and mask flags', () => {
       expect(fake.sent.find((c) => c.id === 'layer.moveTo')?.params).toMatchObject({
         position: 'into',
       });
-      // invert_mask needs a selection to invert; a group must be a group.
+      // The selection stays. invert_mask needs one to invert; a group must be a group.
+      expect(fake.state.hasSelection).toBe(true);
+      fake.state.hasSelection = false;
       expect(
         await refused(
           run(photocraftAdapter, 'add_adjustment', 'vibrance', pc, {
@@ -186,7 +188,7 @@ describe('add_adjustment placement and mask flags', () => {
     }
   });
 
-  it('PhotoCraft drops a live selection when mask_from_selection is false', async () => {
+  it('PhotoCraft leaves a live selection out of it when mask_from_selection is false', async () => {
     // A live selection, and mask_from_selection false: the layer covers the image.
     const fake = fakePhotoCraft({ hasSelection: true });
     setPhotoCraft(fake.backend);
@@ -198,12 +200,14 @@ describe('add_adjustment placement and mask flags', () => {
       });
       await p.go();
       expect(fake.commands()).toContain('select.deselect');
+      expect(fake.state).toMatchObject({ hasSelection: true, alpha: [] });
+      expect(fake.state.layers[0]).toMatchObject({ kind: 'Adjustment', hasMask: false });
     } finally {
       setPhotoCraft(undefined);
     }
   });
 
-  it('PhotoCraft masks to the live selection, which the first layer uses up', async () => {
+  it('PhotoCraft masks each new layer to the live selection, which stays', async () => {
     const fake = fakePhotoCraft({ hasSelection: true });
     setPhotoCraft(fake.backend);
     try {
@@ -213,8 +217,8 @@ describe('add_adjustment placement and mask flags', () => {
           vibrance: 20,
         }).go();
       expect(await add()).toMatchObject({ structuredContent: { masked: true } });
-      // The selection went into the first mask: the second layer covers the image.
-      expect(await add()).toMatchObject({ structuredContent: { masked: false } });
+      expect(await add()).toMatchObject({ structuredContent: { masked: true } });
+      expect(fake.state).toMatchObject({ hasSelection: true, alpha: [] });
     } finally {
       setPhotoCraft(undefined);
     }

@@ -16,12 +16,14 @@ import {
   type Painted,
   type Pt,
 } from '../../../editors/photocraft/paint.js';
+import { knownObject, unknownObject } from '../../../detection/object-labels.js';
 import { pickObject, selectObject } from '../../../editors/photocraft/select.js';
-import { BLEND_NAMES, select } from '../../../editors/photocraft/steps.js';
+import { select } from '../../../editors/photocraft/steps.js';
 import {
   direct,
   docIndex,
   E,
+  blendName,
   refuseUnsupported,
   result,
   str,
@@ -89,7 +91,15 @@ async function objectTarget(a: Args, index: number): Promise<Target> {
       { editor: E, fields: ['object.max_px'] }
     );
   }
-  const label = o.label.trim().toLowerCase();
+  const words = o.label.trim();
+  const label = knownObject(words);
+  if (!label) {
+    throw new VerbError(
+      `${unknownObject(words)} Or look at a preview and give a region around it instead.`,
+      'bad_input',
+      { fields: ['object.label'] }
+    );
+  }
   const { objects } = await findObjectsIn(photoCraft(), index, o.min_confidence ?? 0.4);
   const found = objects.filter((x) => x.label === label);
   if (!found.length) {
@@ -144,8 +154,7 @@ const fill = direct(async (a, ctx) => {
       'sets opacity and blend on the fill’s own layer: leave out in_place'
     );
   }
-  const blend =
-    a.blend_mode !== undefined ? (BLEND_NAMES[String(a.blend_mode)] ?? undefined) : undefined;
+  const blend = blendName(a.blend_mode, 'layer');
   const t = a.object !== undefined ? await objectTarget(a, index) : undefined;
   const boxes = t?.around === 'box' ? t.picked.map((p) => boxOf(p.bbox)) : undefined;
   const pc = photoCraft();

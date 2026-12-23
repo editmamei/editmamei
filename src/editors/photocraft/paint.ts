@@ -1,12 +1,15 @@
 /**
  * paint and retouch in PhotoCraft. PhotoCraft's brush commands take the stroke as a list of
  * points, so curves (handles) are sampled into points here and jitter is applied first, with the
- * same math as Photoshop's brush stroke so one call draws the same line in both. Each call paints
- * a copy of the layer unless in place; fill, patch and move work on the area (a region cut to the
- * selection, or the selection), and the selection there was is put back afterwards.
+ * same math as Photoshop's brush stroke so one call draws the same line in both. Unless in place,
+ * paint makes a copy of the layer, and a retouch goes on the layer's retouch copy. Fill, patch and
+ * move work on the area (a region cut to the selection, or the selection), and the selection there
+ * was is put back afterwards.
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
-import { findLayer, layerState, type FoundLayer } from './layers.js';
+import { SMART, sf } from './effects.js';
+import { findLayer, layerState, pick, type FoundLayer } from './layers.js';
+import { isRetouchCopy, RETOUCH_COPY, retouchCopyName, shownBy, workLayer } from './stack.js';
 import { channels, layers, select, step, type Step } from './steps.js';
 
 export type Pt = [number, number];
@@ -95,7 +98,7 @@ async function copyOf(pc: PhotoCraftBackend, l: FoundLayer, name: string): Promi
 export interface Painted {
   /** The layer that took the paint. */
   layer: string;
-  /** It is a new copy above the layer named. */
+  /** It is a new layer above the one the call was for. */
   copy: boolean;
 }
 
@@ -120,6 +123,48 @@ export async function onLayerOrCopy(
     const name = inPlace ? l.name : copyName(l);
     return { layer: name, copy: !inPlace };
   });
+}
+
+/**
+ * The pixels a retouch works on. In place, the layer itself. Else its retouch copy, a whole copy
+ * right above it: the visible one it has, so that every repair adds to the last, or a new one. A
+ * smart object's copy is made of pixels, as it shows; the smart object stays editable underneath.
+ */
+async function retouchLayer(
+  pc: PhotoCraftBackend,
+  index: number,
+  layerName: string | undefined,
+  inPlace: boolean,
+  what: string
+): Promise<{ layer: FoundLayer; ready: () => Promise<{ id: number } & Painted> }> {
+  await pc.editing(index);
+  const s = await layerState(pc);
+  const l =
+    (layerName === undefined ? workLayer(s.all, s.active, true) : undefined) ??
+    pick(s.all, s.active, layerName);
+  if (inPlace && l.kind === SMART) {
+    throw new PhotoCraftError(
+      `${l.name} is a smart object, whose pixels can't be painted on in place: leave out in_place to work on a copy of it, or bake it first (bake op=in_place). Nothing was changed.`,
+      'bad_input'
+    );
+  }
+  if (l.kind !== SMART) paintable(l, what);
+  const on = inPlace ? l : shownBy(s.all, l);
+  if (inPlace || (isRetouchCopy(on) && on.kind === 'Pixel')) {
+    return { layer: on, ready: async () => ({ id: on.id, layer: on.name, copy: false }) };
+  }
+  return {
+    layer: on,
+    ready: async () => {
+      const name = retouchCopyName(s.all, on);
+      const made = await copyOf(pc, on, name);
+      if (on.kind !== SMART) return { id: made, layer: name, copy: true };
+      await pc.run('Make pixels', [sf.rasterize(made)]);
+      const copy = (await layerState(pc)).all.find((x) => x.name === name);
+      if (!copy) throw new PhotoCraftError('PhotoCraft made no copy.', 'command_failed');
+      return { id: copy.id, layer: name, copy: true };
+    },
+  };
 }
 
 // ── paint ──
@@ -207,7 +252,22 @@ export interface BrushRetouch {
   inPlace: boolean;
 }
 
-const retouchName = (l: FoundLayer) => `Retouch (${l.name})`;
+/** Run `make(layerId)` on the layer a retouch works on. */
+async function brushRetouch(
+  pc: PhotoCraftBackend,
+  index: number,
+  layerName: string | undefined,
+  inPlace: boolean,
+  what: string,
+  make: (layer: number) => Step[]
+): Promise<Painted> {
+  const { ready } = await retouchLayer(pc, index, layerName, inPlace, what);
+  return pc.verbCall(async () => {
+    const { id, layer, copy } = await ready();
+    await pc.run(what, [layers.target(id), ...make(id)]);
+    return { layer, copy };
+  });
+}
 
 export async function healOrClone(
   pc: PhotoCraftBackend,
@@ -241,7 +301,7 @@ export async function healOrClone(
     // One offset all along the stroke, as Photoshop's aligned sampling.
     aligned: true,
   };
-  return onLayerOrCopy(pc, index, layerName, r.inPlace, retouchName, kind, (id) => [
+  return brushRetouch(pc, index, layerName, r.inPlace, kind, (id) => [
     kind === 'heal'
       ? step('paint.healingBrush', { ...brush, layer: id })
       : step('paint.cloneStamp', {
@@ -259,7 +319,7 @@ export async function spotHeal(
   spots: Array<{ x: number; y: number; radius: number }>,
   inPlace: boolean
 ): Promise<Painted> {
-  return onLayerOrCopy(pc, index, layerName, inPlace, retouchName, 'spot heal', (id) =>
+  return brushRetouch(pc, index, layerName, inPlace, 'spot heal', (id) =>
     spots.map((s) =>
       step('paint.spotHealing', {
         points: [[s.x, s.y]],
@@ -387,8 +447,9 @@ export interface FillRequest {
 }
 
 /**
- * Content-Aware Fill. Not in place, the fill goes to a new layer of its own above the layer
- * (PhotoCraft's "New Layer" output), which takes opacity and blend; in place it fills the layer.
+ * Content-Aware Fill. In place it fills the layer, and otherwise the layer's retouch copy when it
+ * has one or is a smart object. A plain layer without one gets the fill on a new layer of its own
+ * above it (PhotoCraft's "New Layer" output), and so does any fill given an opacity or a blend.
  */
 export async function contentAwareFill(
   pc: PhotoCraftBackend,
@@ -396,26 +457,29 @@ export async function contentAwareFill(
   layerName: string | undefined,
   r: FillRequest
 ): Promise<Painted> {
-  const l = await findLayer(pc, index, layerName);
-  paintable(l, 'fill');
+  const { layer: l, ready } = await retouchLayer(pc, index, layerName, r.inPlace, 'fill');
   const at = await area(pc, r.region, r.boxes, r.select);
+  const own = r.opacity !== undefined || r.blend !== undefined;
+  const alone = !r.inPlace && l.kind !== SMART && !isRetouchCopy(l);
   return pc.verbCall(async () => {
+    const on = alone ? { id: l.id, layer: l.name, copy: false } : await ready();
     const before = (await layerState(pc)).all.map((x) => x.id);
+    const fresh = alone || own;
     await onArea(pc, 'Content-Aware Fill', at, [
-      layers.target(l.id),
+      layers.target(on.id),
       step('edit.contentAwareFill', {
-        layer: l.id,
+        layer: on.id,
         colorAdaptation: r.colorAdaptation ? 'default' : 'none',
         rotationAdaptation: r.rotate ? 'medium' : 'none',
         scale: r.scale,
         mirror: r.mirror,
-        output: r.inPlace ? 'current' : 'new',
+        output: fresh ? 'new' : 'current',
       }),
     ]);
-    if (r.inPlace) return { layer: l.name, copy: false };
+    if (!fresh) return { layer: on.layer, copy: on.copy };
     const made = (await layerState(pc)).all.find((x) => !before.includes(x.id));
     if (!made) throw new PhotoCraftError('PhotoCraft made no fill layer.', 'command_failed');
-    const name = retouchName(l);
+    const name = `Retouch (${l.name.replace(RETOUCH_COPY, '')})`;
     await pc.run('Fill layer', [
       step('layer.setProps', { layer: made.id, name, opacity: r.opacity, blend: r.blend }),
     ]);
@@ -441,7 +505,7 @@ export async function patch(
   layerName: string | undefined,
   r: PatchRequest
 ): Promise<Painted> {
-  return areaOnLayerOrCopy(pc, index, layerName, r.inPlace, r.region, 'Patch', (id) =>
+  return areaRetouch(pc, index, layerName, r.inPlace, r.region, 'Patch', (id) =>
     step('paint.patch', {
       offset: r.offset,
       mode: r.useSource ? 'source' : 'destination',
@@ -470,7 +534,7 @@ export async function contentAwareMove(
   layerName: string | undefined,
   r: MoveRequest
 ): Promise<Painted> {
-  return areaOnLayerOrCopy(pc, index, layerName, r.inPlace, r.region, 'Content-Aware Move', (id) =>
+  return areaRetouch(pc, index, layerName, r.inPlace, r.region, 'Content-Aware Move', (id) =>
     step('paint.contentAwareMove', {
       offset: r.offset,
       mode: 'move',
@@ -482,7 +546,7 @@ export async function contentAwareMove(
   );
 }
 
-async function areaOnLayerOrCopy(
+async function areaRetouch(
   pc: PhotoCraftBackend,
   index: number,
   layerName: string | undefined,
@@ -491,12 +555,11 @@ async function areaOnLayerOrCopy(
   label: string,
   make: (layer: number) => Step
 ): Promise<Painted> {
-  const l = await findLayer(pc, index, layerName);
-  paintable(l, 'retouch');
+  const { ready } = await retouchLayer(pc, index, layerName, inPlace, 'retouch');
   const at = await area(pc, region);
   return pc.verbCall(async () => {
-    const id = inPlace ? l.id : await copyOf(pc, l, retouchName(l));
+    const { id, layer, copy } = await ready();
     await onArea(pc, label, at, [layers.target(id), make(id)]);
-    return { layer: inPlace ? l.name : retouchName(l), copy: !inPlace };
+    return { layer, copy };
   });
 }

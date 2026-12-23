@@ -6,6 +6,7 @@
  * Community: everything it uses is (the object finder, Photoshop's Object Selection, feather).
  */
 import type { ToolResult } from '../../../core/tool-registry.js';
+import { knownObject, labelKey, unknownObject } from '../../../detection/object-labels.js';
 import { script } from '../../adapters/photoshop-lib.js';
 import { must, ok, sc } from '../../adapters/util.js';
 import { VerbError, type BindContext } from '../../types.js';
@@ -71,13 +72,6 @@ export function paddedRegion(b: Box, image?: { width?: number; height?: number }
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-/** A label as the finder's labels are compared: "dining table", "dining_table" and "diningtable" agree. */
-export function labelKey(label: unknown): string {
-  return String(label)
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
-}
-
 /** The object a call names, as the finder saw it, and the padded box Object Selection gets. */
 export interface NamedObject {
   label: string;
@@ -114,8 +108,14 @@ export async function findNamedObject(
   elsewise = 'look at a preview and give a region around it instead',
   allowAll = false
 ): Promise<NamedObject> {
-  const label = typeof a.label === 'string' ? a.label.trim().toLowerCase() : '';
-  if (!label) throw new VerbError(`${field} names the object, like "dog".`, 'bad_input');
+  const words = typeof a.label === 'string' ? a.label.trim() : '';
+  if (!words) throw new VerbError(`${field} names the object, like "dog".`, 'bad_input');
+  const label = knownObject(words);
+  if (!label) {
+    throw new VerbError(`${unknownObject(words)} Or ${elsewise}.`, 'bad_input', {
+      fields: [field],
+    });
+  }
   const which = a.which === undefined ? 'best' : String(a.which);
   const all_ = allowAll && which === 'all';
   if (!all_ && !(NAMED_OBJECT_PICKS as readonly string[]).includes(which) && !/^\d+$/.test(which)) {

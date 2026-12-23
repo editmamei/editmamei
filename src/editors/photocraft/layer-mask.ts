@@ -1,8 +1,8 @@
 /** layer_mask in PhotoCraft: pixel masks only (PhotoCraft's vector masks come from paths). */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { readActive } from './inspect.js';
-import { layerState, pick, type Changed, type FoundLayer } from './layers.js';
-import { channels, layers, masks, type Step } from './steps.js';
+import { layerState, pick, restoringSelection, type Changed, type FoundLayer } from './layers.js';
+import { channels, layers, masks, select, type Step } from './steps.js';
 
 async function target(
   pc: PhotoCraftBackend,
@@ -14,8 +14,15 @@ async function target(
   return { l: pick(s.all, s.active, layer), hasSelection: s.hasSelection };
 }
 
+/** An adjustment or fill layer, which has no mask while it covers the whole canvas. */
+const coversAll = (l: FoundLayer) => l.adjustment !== undefined || l.kind === 'Fill';
+
+/** The step that gives such a layer the mask it has in effect: all white. */
+const wholeMask = (l: FoundLayer): Step[] =>
+  !l.hasMask && coversAll(l) ? [masks.create(l.id, 'revealAll')] : [];
+
 function needsMask(l: FoundLayer): void {
-  if (!l.hasMask) {
+  if (!l.hasMask && !coversAll(l)) {
     throw new PhotoCraftError(
       `${l.name} has no layer mask. Make one with layer_mask create. Nothing was changed.`,
       'bad_input'
@@ -23,9 +30,16 @@ function needsMask(l: FoundLayer): void {
   }
 }
 
+/** Steps on a mask, done with nothing selected: a selection would confine them to a part of it. */
+const onWholeMask = (hasSelection: boolean, steps: Step[]): Step[] =>
+  restoringSelection(hasSelection, [...(hasSelection ? [select.deselect()] : []), ...steps]);
+
 export type MaskSource = 'selection' | 'reveal_all' | 'hide_all';
 
-/** A new layer mask: from the selection (the default when there is one), or all shown or hidden. */
+/**
+ * A new layer mask, in place of any it had: from the selection (the default when there is one), or
+ * all shown or hidden.
+ */
 export async function createMask(
   pc: PhotoCraftBackend,
   index: number,
@@ -33,12 +47,6 @@ export async function createMask(
   source: MaskSource | undefined
 ): Promise<Changed & { source: MaskSource }> {
   const { l, hasSelection } = await target(pc, index, layer);
-  if (l.hasMask) {
-    throw new PhotoCraftError(
-      `${l.name} already has a layer mask. Delete it first, or edit this one. Nothing was changed.`,
-      'bad_input'
-    );
-  }
   const from = source ?? (hasSelection ? 'selection' : 'reveal_all');
   if (from === 'selection' && !hasSelection) {
     throw new PhotoCraftError(
@@ -51,7 +59,14 @@ export async function createMask(
     reveal_all: 'revealAll',
     hide_all: 'hideAll',
   } as const;
-  await pc.run('Add layer mask', [masks.create(l.id, kind[from])]);
+  // Making the mask uses the selection up.
+  await pc.run(
+    'Add layer mask',
+    restoringSelection(hasSelection, [
+      ...(l.hasMask ? [masks.remove(l.id)] : []),
+      masks.create(l.id, kind[from]),
+    ])
+  );
   return { id: l.id, name: l.name, source: from };
 }
 
@@ -60,13 +75,16 @@ export async function invertMask(
   index: number,
   layer?: string
 ): Promise<Changed> {
-  const { l } = await target(pc, index, layer);
+  const { l, hasSelection } = await target(pc, index, layer);
   needsMask(l);
   await pc.run('Invert layer mask', [
-    layers.target(l.id),
-    channels.targetLayerMask(),
-    masks.invertTarget(),
-    channels.targetComposite(),
+    ...wholeMask(l),
+    ...onWholeMask(hasSelection, [
+      layers.target(l.id),
+      channels.targetLayerMask(),
+      masks.invertTarget(),
+      channels.targetComposite(),
+    ]),
   ]);
   return { id: l.id, name: l.name };
 }
@@ -78,7 +96,7 @@ export async function deleteMask(
 ): Promise<Changed> {
   const { l } = await target(pc, index, layer);
   needsMask(l);
-  await pc.run('Delete layer mask', [masks.remove(l.id)]);
+  if (l.hasMask) await pc.run('Delete layer mask', [masks.remove(l.id)]);
   return { id: l.id, name: l.name };
 }
 
@@ -90,6 +108,12 @@ export async function applyMask(
 ): Promise<Changed> {
   const { l } = await target(pc, index, layer);
   needsMask(l);
+  if (coversAll(l)) {
+    throw new PhotoCraftError(
+      `${l.name} has no pixels for its mask to go into: a mask is applied to a pixel layer. Nothing was changed.`,
+      'bad_input'
+    );
+  }
   await pc.run('Apply layer mask', [masks.apply(l.id)]);
   return { id: l.id, name: l.name };
 }
@@ -105,10 +129,10 @@ export async function gradientMask(
   from: number[],
   to: number[]
 ): Promise<Changed> {
-  const { l } = await target(pc, index, layer);
+  const { l, hasSelection } = await target(pc, index, layer);
   const steps: Step[] = [
     ...(l.hasMask ? [] : [masks.create(l.id, 'revealAll')]),
-    masks.gradient(l.id, from, to),
+    ...onWholeMask(hasSelection, [masks.gradient(l.id, from, to)]),
   ];
   await pc.run('Mask gradient', steps);
   return { id: l.id, name: l.name };
@@ -130,12 +154,12 @@ export async function radialMask(
   const d = await readActive(pc);
   const w = Number(d.width ?? doc.width);
   const h = Number(d.height ?? doc.height);
-  const { l } = await target(pc, index, layer);
+  const { l, hasSelection } = await target(pc, index, layer);
   const c = center ?? [w / 2, h / 2];
   const r = radius ?? Math.min(w, h) / 2;
   const steps: Step[] = [
     ...(l.hasMask ? [] : [masks.create(l.id, 'revealAll')]),
-    masks.gradient(l.id, c, [c[0] + r, c[1]], 'radial'),
+    ...onWholeMask(hasSelection, [masks.gradient(l.id, c, [c[0] + r, c[1]], 'radial')]),
   ];
   await pc.run('Mask gradient', steps);
   return { id: l.id, name: l.name, center: c, radius: r };
@@ -150,6 +174,7 @@ export async function setMask(
   const { l } = await target(pc, index, layer);
   needsMask(l);
   const steps: Step[] = [
+    ...(o.enabled !== undefined || o.linked !== undefined ? wholeMask(l) : []),
     ...(o.enabled !== undefined ? [masks.enabled(l.id, o.enabled)] : []),
     ...(o.linked !== undefined ? [masks.linked(l.id, o.linked)] : []),
   ];

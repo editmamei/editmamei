@@ -218,11 +218,17 @@ describe('PhotoCraft add_adjustment saturation, color_temperature, clarity', () 
     });
   });
 
-  it('clarity refuses to mask to a live selection', async () => {
-    const { run } = setup({ hasSelection: true });
-    expect(
-      await refusal(run('add_adjustment', 'clarity', { type: 'clarity', clarity: 20 }))
-    ).toMatch(/can’t mask it to the selection/);
+  it('clarity keeps to a live selection, unless the layer already has live effects', async () => {
+    const { run, sent } = setup({ hasSelection: true });
+    const clarity = (more: object = {}) =>
+      run('add_adjustment', 'clarity', { type: 'clarity', layer: 'Photo', clarity: 20, ...more });
+    expect((await clarity()).structuredContent).toMatchObject({ layer: 'Photo', masked: true });
+    // All of a layer's live effects share one mask, which the first made.
+    expect(await refusal(clarity())).toMatch(/one mask/);
+    expect(sent('filter.cameraRaw')).toHaveLength(1);
+    expect((await clarity({ mask_from_selection: false })).structuredContent).toMatchObject({
+      masked: false,
+    });
   });
 });
 
