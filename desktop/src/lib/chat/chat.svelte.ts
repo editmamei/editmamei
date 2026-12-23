@@ -267,7 +267,9 @@ class ChatStore {
   /** What the chat waits to hear before it can say whether it is ready. */
   get checking(): boolean {
     if (this.usingAccount) return this.signInUnknown;
-    return aiSettings.provider === 'ollama' ? !this.ollamaLoaded : !this.keysRead;
+    if (!this.keysRead || (aiSettings.provider === 'ollama' && !this.ollamaLoaded)) return true;
+    // Without a model: until everything that could bring one has answered, so nobody's own setup looks lost.
+    return !this.entries.length && (!this.ollamaLoaded || this.signInUnknown);
   }
 
   /** The sign-in has not been read yet: on a Mac the keychain may be asking the person first. */
@@ -278,8 +280,7 @@ class ChatStore {
   /** Signing in is what the chat needs: it is set to the person's account, or has no model at all. */
   get needsSignIn(): boolean {
     if (link.linked || this.checking) return false;
-    // Without a model: only once everything that could bring one has answered, so nobody's own setup looks lost.
-    return this.usingAccount || (!this.entries.length && this.ollamaLoaded && !this.signInUnknown);
+    return this.usingAccount || !this.entries.length;
   }
 
   /** The balance line for the chat footer, or '' when it is not known or the chat uses another provider. */
@@ -389,6 +390,7 @@ class ChatStore {
       return 'Sign in to your Editmamei account to use Editmamei AI.';
     }
     if (!this.choiceValid) {
+      if (this.checking) return 'Looking for your AI...';
       if (!this.entries.length) return 'Sign in to use Editmamei AI, or add an AI provider in Settings → AI providers.';
       return this.choices.length ? 'Choose a model.' : 'Switch on a model in Settings → AI providers.';
     }
@@ -421,8 +423,6 @@ class ChatStore {
   async refresh(): Promise<void> {
     const seq = ++this.refreshSeq;
     void userHome().then((h) => (this.home = h));
-    // Not waited for: on a Mac the keychain may ask the person first, and their own keys and Ollama don't depend on it.
-    const signIn = link.refresh();
     let keySet = false;
     try {
       keySet = await anthropicKeyIsSet();
@@ -443,6 +443,9 @@ class ChatStore {
     } catch {
       providers = [];
     }
+    // After the keys and not waited for: on a Mac the keychain may ask the person first, and while it does, no other
+    // key can be read. Their own keys and Ollama don't depend on the answer.
+    const signIn = link.refresh();
     if (seq !== this.refreshSeq) return;
     this.keySet = keySet;
     this.providers = providers;

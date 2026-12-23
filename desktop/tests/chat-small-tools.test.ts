@@ -117,6 +117,12 @@ describe('small tools', () => {
     }
   });
 
+  it('turn a photo the way they say', () => {
+    const angle = (turn: string) => toVerbCall({ id: 'c', name: 'turn_photo', args: { turn } }).args;
+    expect(angle('right')).toEqual({ op: 'rotate', angle_degrees: 90 });
+    expect(angle('upside_down')).toEqual({ op: 'rotate', angle_degrees: 180 });
+  });
+
   it('refuse a call missing a setting, naming every one it needs, and change nothing', () => {
     const out = toVerbCall({ id: 'c', name: 'blank_canvas', args: { background: 'white', height: null } });
     expect(out).toMatchObject({ id: 'c', name: 'blank_canvas', args: { background: 'white', height: null } });

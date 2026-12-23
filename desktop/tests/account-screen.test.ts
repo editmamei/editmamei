@@ -138,20 +138,44 @@ describe('opening the app', () => {
     expect(chat.needsSignIn).toBe(false);
   });
 
-  it('asks a person without any model to sign in only once the sign-in has been read', async () => {
+  it.each(['anthropic', 'ollama'] as const)('says nothing about signing in until the sign-in has been read (%s)', async (provider) => {
     let answer: (v: unknown) => void = () => {};
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'connect_status') return new Promise((r) => (answer = r));
       if (cmd === 'providers_list' || cmd === 'ollama_list') return [];
       return cmd === 'anthropic_key_is_set' ? false : null;
     });
-    aiSettings.provider = 'anthropic';
+    chat.keySet = true;
+    chat.ollamaLoaded = false;
+    aiSettings.provider = provider;
     const opening = chat.refresh();
-    await vi.waitFor(() => expect(chat.keySet).toBe(false));
+    await vi.waitFor(() => expect(chat.ollamaLoaded).toBe(true));
+    expect(chat.keySet).toBe(false);
+    expect(chat.checking).toBe(true);
+    expect(chat.blocker).not.toContain('Sign in');
     expect(chat.needsSignIn).toBe(false);
     answer(status(false));
     await opening;
+    expect(chat.checking).toBe(false);
+    expect(chat.blocker).toContain('Sign in');
     expect(chat.needsSignIn).toBe(true);
+  });
+
+  it('reads the saved keys before the sign-in, whose keychain question holds up every other key', async () => {
+    invoke.mockClear();
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'connect_status') return status(false);
+      if (cmd === 'providers_list') return [{ id: 'p1', name: 'P', kind: 'custom', base_url: 'https://ai.example', models: [] }];
+      return cmd === 'ollama_list' ? [] : false;
+    });
+    await chat.refresh();
+    const calls = invoke.mock.calls.map((c) => c[0]);
+    const signIn = calls.indexOf('connect_status');
+    expect(calls).toContain('provider_key_is_set');
+    expect(signIn).toBeGreaterThan(calls.indexOf('anthropic_key_is_set'));
+    expect(signIn).toBeGreaterThan(calls.lastIndexOf('provider_key_is_set'));
+    chat.providers = [];
+    chat.providerKeys = {};
   });
 });
 
