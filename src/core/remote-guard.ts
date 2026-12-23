@@ -87,9 +87,42 @@ const NO_DOCUMENT = new Set(['status', 'tool_guide', 'list_folder', 'open_photo'
 const SAVED = new Set(['.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.psd']);
 const OPENED = new Set([...SAVED, '.heic', '.heif', '.hif']);
 
-/** The folders of a full path, up to the file's own name. In a text that holds JSON, each backslash is there twice. */
-const FOLDERS =
-  /(?:\b[A-Za-z]:[\\/]|\\{2,4}(?=\w)|(?<![\w.:/])\/(?:Users|Volumes|home|private|var|tmp)\/)[^"'<>|:*?\r\n]*[\\/]/g;
+/**
+ * Where a full path begins: a drive, a network place, or a folder of a Mac. In a text that holds JSON, each backslash is
+ * there twice, and a new line is a letter. An apostrophe after a letter is part of a name.
+ */
+const PATH_START =
+  /(?:\b|(?<=\\[nrt]))[A-Za-z]:[\\/]|(?<=^|[\s"(=,]|(?<!\w)')(?:\\{2,8}(?=\w)|~\/|(?:\/[A-Za-z])?\/(?:Users|Volumes|home|private|var|tmp)\/)/g;
+
+/** Finds a folder at the start of a text, however its slashes are written, and not one that only begins like it. */
+const atStart = (folder: string): RegExp => {
+  const names = folder.replace(/[\\/]+$/, '').split(/[\\/]+/);
+  const name = (n: string) => n.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+  return new RegExp(
+    `^${names.map(name).join('[\\\\/]+')}(?=[\\\\/]|$|[^\\p{L}\\p{N}_][^\\\\/]*$)`,
+    'iu'
+  );
+};
+
+/**
+ * `text` with each full path cut down to its last name, but for those in the folders that `shared` finds. A name may hold
+ * most of what a sentence does, so of several paths on a line only the last name may be left.
+ */
+function withoutFolders(text: string, shared: readonly RegExp[]): string {
+  let out = '';
+  let at = 0;
+  for (const start of text.matchAll(PATH_START)) {
+    if (start.index < at) continue;
+    const from = start.index + start[0].length;
+    const path = start[0] + /^[^"<>|:*?\r\n]*/.exec(text.slice(from))![0];
+    const root = shared.map((r) => r.exec(path)?.[0]).find((r) => r !== undefined);
+    // The last slash may be the one that escapes a quote.
+    const name = path.replace(/[\\/]+$/, '').search(/[^\\/]*$/);
+    out += text.slice(at, start.index) + (root ?? '');
+    at = start.index + (root?.length ?? name);
+  }
+  return out + text.slice(at);
+}
 
 const SWITCHED_OFF: Record<Exclude<RemoteNeed, 'look'>, string> = {
   preview: 'Previews are switched off for Remote control on this computer.',
@@ -170,7 +203,7 @@ export class RemoteGuard {
       return 'The checkpoints of a photo that was open before stay.';
     // These two only look, but on the way they change the selection, or go a step back in the history.
     if (
-      (verb === 'get_histogram' && args.selected_only !== undefined) ||
+      (verb === 'get_histogram' && (args.selected_only ?? false) !== false) ||
       (verb === 'selection_preview' && args.name !== undefined)
     )
       return `${verb} takes no ${verb === 'get_histogram' ? 'selected_only' : 'name'} on a photo that was open before.`;
@@ -182,12 +215,9 @@ export class RemoteGuard {
    * name, in the fields and in the text.
    */
   withoutPaths(result: ToolResult): ToolResult {
-    const plain = (p: string) => p.replace(/[\\/]+/g, '/').toLowerCase();
-    const roots = [...this.readRoots, ...(this.writeRoot ? [this.writeRoot] : [])]
-      .flatMap((r) => [r, real(r) ?? r])
-      .map((r) => `${plain(r).replace(/\/$/, '')}/`);
-    const cut = (text: string) =>
-      text.replace(FOLDERS, (at) => (roots.some((r) => plain(at).startsWith(r)) ? at : ''));
+    const roots = [...this.readRoots, ...(this.writeRoot ? [this.writeRoot] : [])];
+    const shared = roots.flatMap((r) => [r, real(r) ?? r]).map(atStart);
+    const cut = (text: string) => withoutFolders(text, shared);
     const each = (v: unknown): unknown => {
       if (typeof v === 'string') return cut(v);
       if (Array.isArray(v)) return v.map(each);

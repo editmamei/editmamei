@@ -1674,7 +1674,9 @@ export const photoshopCore: AdapterBindings = {
           });
         }
         // Not every way of opening says that the file was open already.
-        const known = before?.some((b) => b.id === opened.id);
+        const known =
+          before && (sc(r).already_open === true || before.some((b) => b.id === opened.id));
+        if (known) refuseLeftOut(opened.id);
         return withFields(r, {
           document: `ps:${opened.id}`,
           ...(known ? { already_open: true } : {}),

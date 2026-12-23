@@ -330,6 +330,78 @@ describe('the server under the guard', () => {
       );
     });
 
+    it('tells the shared folders from the others, whatever they are called', () => {
+      const guard = remoteGuardFromEnv({
+        EDITMAMEI_REMOTE_CONTROL: '',
+        EDITMAMEI_PHOTOCRAFT_READ_ROOTS: [
+          "C:\\Users\\me\\Mom's photos",
+          'D:\\A (1)+b',
+          '\\\\nas\\Share',
+          'E:\\',
+        ].join(delimiter),
+        EDITMAMEI_PHOTOCRAFT_WRITE_ROOT: "C:\\Users\\me\\Mom's out",
+      })!;
+      const whole = [
+        "C:\\Users\\me\\Mom's photos",
+        "C:\\Users\\me\\Mom's photos\\Bob's day\\a b.jpg",
+        "c:/users/me/mom's photos/a.jpg",
+        "C:\\Users\\me\\Mom's out\\done.jpg",
+        'D:\\A (1)+b\\home\\x.jpg',
+        "D:\\A (1)+b\\James'\\a\\x.jpg",
+        '\\\\nas\\Share\\x.jpg',
+        'E:\\x\\y.jpg',
+      ];
+      const cut = {
+        "D:\\Bob's divorce\\papers.psd": 'papers.psd',
+        "D:\\Users'\\a\\papers.psd": 'papers.psd',
+        "C:\\Users\\me\\Mom's photos 2\\x.jpg": 'x.jpg',
+        "C:\\Users\\me\\Mom's photosé\\x.jpg": 'x.jpg',
+        "C:\\Users\\me\\Mom's": "Mom's",
+        '\\\\nas\\Shared\\x.jpg': 'x.jpg',
+        '\\\\other\\Share\\x.jpg': 'x.jpg',
+        '/Users/me/Desktop/x.jpg': 'x.jpg',
+        '~/Desktop/x.jpg': 'x.jpg',
+        '/c/Users/me/x.jpg': 'x.jpg',
+        'C:\\x.jpg': 'x.jpg',
+      };
+      const said = (v: unknown) => {
+        const text = (t: string) => [{ type: 'text' as const, text: t }];
+        const r = guard.withoutPaths({
+          content: [...text(JSON.stringify(v)), ...text(JSON.stringify(JSON.stringify(v)))],
+          structuredContent: { v },
+        });
+        const [once, twice] = r.content.map((c) => (c as { text: string }).text);
+        return { field: r.structuredContent!.v, once, twice };
+      };
+      for (const p of whole) {
+        const { field, once } = said(p);
+        expect([field, JSON.parse(once)], p).toEqual([p, p]);
+      }
+      for (const [p, name] of Object.entries(cut)) {
+        const { field, once, twice } = said(p);
+        expect([field, JSON.parse(once)], p).toEqual([name, name]);
+        expect(twice, p).not.toMatch(/Users|divorce|Desktop|nas|other/);
+      }
+      // In a sentence, several on a line.
+      const line = (t: string) => said(t).field;
+      expect(line("Read D:\\A (1)+b\\x.jpg and 'D:\\Tax\\y.psd' or (\\\\pc\\z\\w.psd)")).toBe(
+        "Read D:\\A (1)+b\\x.jpg and 'w.psd)"
+      );
+      expect(line('D:\\A (1)+b has 2 photos')).toBe('D:\\A (1)+b has 2 photos');
+      expect(line('See https://a.b/home/x and 1/2, f/2.8, 16:9')).toBe(
+        'See https://a.b/home/x and 1/2, f/2.8, 16:9'
+      );
+    });
+
+    it('leaves a list of a shared folder whole', async () => {
+      const s = inPhotoshop(new RemoteDocuments(true));
+      const r = await s.handleToolCall('list_folder', { path: photos });
+      const text = (r.content[0] as { text: string }).text;
+      expect(r.isError ?? false, text).toBe(false);
+      expect(text).toContain(photos);
+      expect(JSON.stringify(r.structuredContent)).toContain(JSON.stringify(photos).slice(1, -1));
+    });
+
     it('does not take a computer that says nothing for a closed Photoshop', async () => {
       const docs = new RemoteDocuments(true);
       setRemoteDocuments(docs);

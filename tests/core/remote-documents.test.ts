@@ -89,6 +89,14 @@ describe('documents in the person’s own Photoshop', () => {
     ids = ['401'];
     expect(await docs.listed(open)).toEqual([]);
     expect([docs.isOurs(12), docs.run]).toEqual([false, '401']);
+    // With two at the start, either one may be the one that scripts reach.
+    ids = ['401', '9'];
+    const two = new RemoteDocuments(false);
+    two.photoshop = docs.photoshop;
+    await two.add(12);
+    expect(await two.listed(open)).toHaveLength(1);
+    ids = ['401'];
+    expect(await two.listed(open)).toEqual([]);
     // Closed in between, and even with the number of the process used again.
     await docs.add(12);
     ids = undefined;
@@ -106,6 +114,10 @@ describe('documents in the person’s own Photoshop', () => {
     expect(await docs.listed(open)).toEqual([]);
     docs.photoshop = async () => ({ state: 'running', ids: [String(asked++)] });
     await expect(docs.listed(open)).rejects.toThrow(/started again/);
+    const lost = new RemoteDocuments(false, [12], '400');
+    lost.photoshop = async () => ({ state: 'absent' });
+    await expect(lost.listed(open)).rejects.toThrow(/not found/);
+    expect(lost.isOurs(12)).toBe(true);
   });
 
   it('opened by a call that starts Photoshop are ours in that one', async () => {
@@ -166,6 +178,8 @@ describe('the guard in the person’s own Photoshop', () => {
       expect(guard('all').problem(verb, { ...args, ...ours }), verb).toBeUndefined();
       expect(guard('all').problem(verb, theirs), verb).toBeUndefined();
     }
+    const plain = { selected_only: false, ...theirs };
+    expect(guard('all').problem('get_histogram', plain)).toBeUndefined();
   });
 
   it('leaves an editor of its own as it was', () => {
@@ -236,6 +250,24 @@ describe('opening a photo in the person’s own Photoshop', () => {
     expect(JSON.stringify(r)).not.toContain('saved in a new sidecar');
   });
 
+  it('leaves the copy there while Photoshop may still be opening it', async () => {
+    vi.stubEnv('EDITMAMEI_REMOTE_CONTROL', 'edit');
+    setRemoteDocuments(new RemoteDocuments(true));
+    for (const [why, stays] of [
+      ['Script execution timeout (5000ms)', true],
+      ['Could not open it', false],
+    ] as const) {
+      const c = context([]);
+      c.ctx.executeScript = async () => {
+        throw new Error(why);
+      };
+      await expect(open(raw(), c.ctx)).rejects.toThrow(why);
+      const used = String(c.sent.find((s) => s.tool === 'ps_develop_raw')!.args.file_path);
+      expect(existsSync(used), why).toBe(stays);
+      rmSync(dirname(used), { recursive: true, force: true });
+    }
+  });
+
   it('keeps the settings the person gave a raw, and their file as it is', async () => {
     vi.stubEnv('EDITMAMEI_REMOTE_CONTROL', 'edit');
     setRemoteDocuments(new RemoteDocuments(true));
@@ -269,6 +301,32 @@ describe('a file that is open already', () => {
     const ours = await open(file, context([{ id: 9, name: 'b.jpg' }]).ctx);
     expect(ours.structuredContent).toMatchObject({ document: 'ps:31' });
     expect(ours.structuredContent).not.toHaveProperty('already_open');
+  });
+
+  it('is refused when the person opened it meanwhile and theirs are left out', async () => {
+    const c = context([]);
+    const { invoke } = c.ctx;
+    c.ctx.invoke = async (tool, args) => {
+      const r = await invoke(tool, args);
+      const said = { ...(r.structuredContent as object), already_open: true };
+      return tool === 'ps_open_document' ? { ...r, structuredContent: said } : r;
+    };
+    setRemoteDocuments(new RemoteDocuments(false));
+    await expect(open(join(dir, 'a.jpg'), c.ctx)).rejects.toThrow(/already open in Photoshop/);
+  });
+});
+
+describe('a copy with layers', () => {
+  it('leaves the channels of the open photo as they are', async () => {
+    const kept = async () => {
+      const c = context([]);
+      const args = { file_path: join(dir, 'copy.psd') };
+      await photoshopAdapter.bindings.export_photo!.default!.run(args, c.ctx);
+      return c.sent.find((s) => s.tool === 'ps_save_psd')!.args.keep_scene_channels;
+    };
+    expect(await kept()).toBeUndefined();
+    setRemoteDocuments(new RemoteDocuments(true));
+    expect(await kept()).toBe(true);
   });
 });
 

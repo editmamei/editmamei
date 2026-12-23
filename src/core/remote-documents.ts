@@ -4,7 +4,7 @@
  *
  * `EDITMAMEI_REMOTE_DOCUMENTS` switches it on: `all` when the person lets AI apps work on what they have open, `own` when
  * only photos opened through Remote control may be reached. `EDITMAMEI_REMOTE_OPENED` names those opened by an engine
- * before this one, in the Photoshop process `EDITMAMEI_REMOTE_RUN`. They are read once, at start.
+ * before this one, in the Photoshop that `EDITMAMEI_REMOTE_RUN` tells. They are read once, at start.
  */
 export class RemoteDocuments {
   private readonly opened: Set<number>;
@@ -15,25 +15,26 @@ export class RemoteDocuments {
     /** Whether documents that were not opened through Remote control may be reached. */
     readonly all: boolean,
     opened: Iterable<number> = [],
-    /** The Photoshop process they are open in. */
-    private process?: string
+    /** The Photoshop they are open in, as `run` gave it. */
+    public run = ''
   ) {
     this.opened = new Set(opened);
   }
 
-  /** The Photoshop process that the ids belong to. */
-  get run(): string {
-    return this.process ?? '';
+  /** Whether the Photoshop that the ids belong to still runs. */
+  private same(now: PhotoshopNow): boolean {
+    return this.run !== '' && this.run.split('+').every((id) => now.ids?.includes(id));
   }
 
   /**
-   * Photoshop uses ids again after a restart, so nothing that was opened before one is known by its id any more. A
-   * second process beside the known one is nothing new: opening a file from its folder starts one for a moment.
+   * Photoshop uses ids again after a restart, so nothing that was opened before one is known by its id any more. With
+   * several processes at the start there is no telling which one it is, so each of them has to go on. One that comes
+   * later is nothing new: opening a file from its folder starts one for a moment.
    */
   private belongsTo(now: PhotoshopNow): void {
-    if (this.process !== undefined && now.ids?.includes(this.process)) return;
-    if (this.process !== undefined || !now.ids?.length) this.opened.clear();
-    this.process = now.ids?.[0];
+    if (this.same(now)) return;
+    if (this.run || !now.ids?.length) this.opened.clear();
+    this.run = now.ids?.join('+') ?? '';
   }
 
   isOurs(id: number): boolean {
@@ -51,10 +52,12 @@ export class RemoteDocuments {
   async listed<T extends { id: string | number }>(list: () => Promise<readonly T[]>): Promise<T[]> {
     for (let n = 0; n < 2; n++) {
       const now = await this.photoshop();
+      // It was found before: this says nothing about what is open.
+      if (now.state === 'absent') throw new Error('Photoshop was not found on this computer.');
       this.belongsTo(now);
       if (now.state !== 'running') return [];
       const open = await list();
-      if ((await this.photoshop()).ids?.includes(this.run)) return this.seen(open);
+      if (this.same(await this.photoshop())) return this.seen(open);
     }
     throw new Error('Photoshop was started again just now. Try again in a moment.');
   }
@@ -85,7 +88,7 @@ export function remoteDocumentsFromEnv(
   // One that is held to Photoshop and not told what it may reach there reaches only what it opens itself.
   if (env.EDITMAMEI_REMOTE_DOCUMENTS === undefined && env.EDITMAMEI_EDITOR !== 'photoshop')
     return undefined;
-  const run = env.EDITMAMEI_REMOTE_RUN || undefined;
+  const run = env.EDITMAMEI_REMOTE_RUN ?? '';
   const opened = (env.EDITMAMEI_REMOTE_OPENED ?? '').split(',').flatMap((d) => {
     const id = photoshopId(d.trim());
     return id === undefined ? [] : [id];

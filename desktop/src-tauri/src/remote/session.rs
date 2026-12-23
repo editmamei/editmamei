@@ -596,7 +596,13 @@ impl<H: Host> Session<H> {
         let (mut place, mut photo, mut work) = (None, None, false);
         {
             let mut photos = self.photos.lock().unwrap();
-            if policy::names_a_photo(&verb) {
+            // In Photoshop these two are about no photo.
+            let lists = ["documents", "fonts"]
+                .iter()
+                .any(|w| args.get("what") == Some(&json!(w)));
+            let about_none =
+                self.lasting() && verb == "inspect" && lists && !args.contains_key("document");
+            if policy::names_a_photo(&verb) && !about_none {
                 match photos.open.aim(&mut args) {
                     Ok(p) => place = p,
                     Err(why) => {
@@ -694,7 +700,8 @@ impl<H: Host> Session<H> {
                         let why = "What is open in Photoshop changed just now. Ask again.";
                         return (result(&refusal(why)), Outcome::Failed);
                     }
-                    if let Some(o) = r["structuredContent"].as_object_mut() {
+                    let fields = r.get_mut("structuredContent");
+                    if let Some(o) = fields.and_then(Value::as_object_mut) {
                         o.remove("run");
                     }
                 }

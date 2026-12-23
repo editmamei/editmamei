@@ -1524,6 +1524,11 @@ async fn an_edit_that_names_no_photo_never_reaches_the_persons() {
         "{answer}"
     );
     assert_eq!(r.desk.verbs().len(), n);
+    // Asking what is open is about none.
+    for (what, asked) in [("documents", true), ("layers", false)] {
+        let answer = r.ask("inspect", json!({ "what": what })).await;
+        assert_eq!(answer["result"]["isError"] != true, asked, "{answer}");
+    }
     assert!(shop.marks.lock().unwrap().is_empty());
 }
 
