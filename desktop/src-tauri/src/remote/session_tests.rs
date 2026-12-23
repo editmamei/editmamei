@@ -220,7 +220,7 @@ impl Host for Arc<Stage> {
     }
     fn send(&self, file: &Path) -> Result<String, String> {
         self.sent.lock().unwrap().push(file.into());
-        Ok("f".repeat(32))
+        Ok("f".repeat(16))
     }
     fn lost(&self, photos: usize) {
         self.lost.lock().unwrap().push(photos);
@@ -909,7 +909,7 @@ fn the_person_hears_what_became_of_their_open_photos() {
     assert_eq!(none, why);
 }
 
-const PHONE: &str = "00112233445566778899aabbccddeeff";
+const PHONE: &str = "0011223344aabbcc";
 
 /// Someone who lets photo files in and out.
 const BOTH_WAYS: Allow = Allow {
@@ -1073,7 +1073,7 @@ async fn a_finished_photo_goes_back_where_it_came_from_and_no_other_does() {
         .await;
     assert_eq!(
         a["result"]["structuredContent"]["sent_to_account"],
-        format!("upload:{}", "f".repeat(32))
+        format!("upload:{}", "f".repeat(16))
     );
     assert_eq!(r.sent(), ["asked.jpg", "beach-edited.jpg"]);
     // Layers stay here.

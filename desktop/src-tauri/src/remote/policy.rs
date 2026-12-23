@@ -250,10 +250,9 @@ pub fn opens(ext: &str) -> bool {
 
 /// The id in "upload:<id>", which names a photo of the person's account.
 fn account_photo(raw: &str) -> Option<&str> {
-    raw.trim().strip_prefix("upload:").filter(|id| {
-        (id.len() == 16 || id.len() == 32)
-            && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    })
+    raw.trim()
+        .strip_prefix("upload:")
+        .filter(|id| id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
 /// Where to keep the layers of a photo that is open when remote control ends: beside the finished ones, never over
@@ -653,7 +652,7 @@ mod tests {
     #[test]
     fn a_photo_of_the_account_is_named_by_its_id_and_nothing_else() {
         let mut p = place("account");
-        let id = "00112233445566778899aabbccddeeff";
+        let id = "0011223344aabbcc";
         let ask = |p: &Place, v: &str, f: &str| run(p, v, json!({ "file_path": f }));
         // Off until the person switches it on.
         assert!(!p.shared.allow.receive);

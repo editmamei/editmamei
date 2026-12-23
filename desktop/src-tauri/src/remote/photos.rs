@@ -276,9 +276,9 @@ impl Drop for New {
     }
 }
 
-/// An id for a photo that this computer sends: 32 hex digits, drawn here.
+/// An id for a photo that this computer sends: 16 hex digits, as every upload has, drawn here.
 pub fn new_id() -> Result<String, String> {
-    let mut b = [0u8; 16];
+    let mut b = [0u8; 8];
     getrandom::fill(&mut b).map_err(|_| "The system could not make a random value.".to_string())?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }

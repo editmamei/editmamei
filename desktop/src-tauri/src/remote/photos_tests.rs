@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-const ID: &str = "00112233445566778899aabbccddeeff";
+const ID: &str = "0011223344aabbcc";
 const JPEG: &[u8] = b"\xff\xd8\xff\xe0 the bytes of a photo";
 
 /// One request as it arrived.
@@ -374,7 +374,7 @@ fn it_knows_after_a_restart_which_files_came_from_the_account() {
 fn ids_are_the_accounts_kind_and_never_the_same() {
     let (a, b) = (new_id().unwrap(), new_id().unwrap());
     assert!(
-        a.len() == 32
+        a.len() == 16
             && a.bytes()
                 .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
     );
