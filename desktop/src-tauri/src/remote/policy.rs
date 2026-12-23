@@ -47,6 +47,12 @@ pub struct Allow {
     pub preview: bool,
     pub edit: bool,
     pub save: bool,
+    /// Copy photos that the person added to their account to this computer.
+    #[serde(default)]
+    pub receive: bool,
+    /// Send finished photos to their account.
+    #[serde(default)]
+    pub send: bool,
 }
 
 impl Default for Allow {
@@ -55,6 +61,9 @@ impl Default for Allow {
             preview: true,
             edit: true,
             save: true,
+            // Photo files come in or leave only once the person has said so.
+            receive: false,
+            send: false,
         }
     }
 }
@@ -100,6 +109,8 @@ fn policy() -> &'static Policy {
 const OPEN_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff", "psd"];
 const SAVE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff", "psd"];
 const MAX_ARGS: usize = 200 * 1024;
+/// The field that asks for a finished photo to go to the person's account too. The app's own: the engine never sees it.
+pub const SEND: &str = "send_to_account";
 
 /// Where an AI app may read and write. All of them real paths (`files::local_path`).
 #[derive(Clone, Default, Debug)]
@@ -118,6 +129,8 @@ pub enum Decision {
         /// For the person's own list of what was done.
         about: String,
     },
+    /// `field` names a photo of the person's account: it has to be copied here first, and the call decided again.
+    Fetch { field: String, id: String },
     /// Answered here, without the engine.
     Answer(Value),
 }
@@ -199,12 +212,9 @@ fn new_file(raw: &str, output: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Where to keep the layers of a photo that is open when remote control ends: beside the finished ones, never over
-/// anything.
-pub fn unfinished_file(name: &str, output: &Path) -> Option<PathBuf> {
+/// A photo's name without its extension, with nothing in it that a new file's name may not have.
+fn plain_stem(name: &str) -> String {
     let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
-    // One that was kept before is not named twice over.
-    let stem = stem.split(" (unfinished").next().unwrap_or("");
     let plain = |c: char| {
         if c.is_alphanumeric() || " ._-()+,&'".contains(c) {
             c
@@ -213,10 +223,48 @@ pub fn unfinished_file(name: &str, output: &Path) -> Option<PathBuf> {
         }
     };
     let stem: String = stem.chars().map(plain).take(80).collect();
-    let stem = match stem.trim_matches([' ', '.']) {
-        "" => "photo",
-        s => s,
-    };
+    match stem.trim_matches([' ', '.']) {
+        "" => "photo".into(),
+        s => s.into(),
+    }
+}
+
+/// A name in `dir` that is not taken, as close to `name` as can be.
+pub fn free_file(name: &str, ext: &str, dir: &Path) -> Option<PathBuf> {
+    let stem = plain_stem(name);
+    // A name that Windows keeps for a device gets a number too, which makes it an ordinary one.
+    (1..=999).find_map(|n| {
+        let n = if n == 1 {
+            String::new()
+        } else {
+            format!(" ({n})")
+        };
+        new_file(&format!("{stem}{n}.{ext}"), dir).ok()
+    })
+}
+
+/// Whether a photo with this extension can be opened here.
+pub fn opens(ext: &str) -> bool {
+    OPEN_EXTS.contains(&ext)
+}
+
+/// The id in "upload:<id>", which names a photo of the person's account.
+fn account_photo(raw: &str) -> Option<&str> {
+    raw.trim().strip_prefix("upload:").filter(|id| {
+        (id.len() == 16 || id.len() == 32)
+            && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// Where to keep the layers of a photo that is open when remote control ends: beside the finished ones, never over
+/// anything.
+pub fn unfinished_file(name: &str, output: &Path) -> Option<PathBuf> {
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    // One that was kept before is not named twice over.
+    let stem = plain_stem(&format!(
+        "{}.",
+        stem.split(" (unfinished").next().unwrap_or("")
+    ));
     (1..=99).find_map(|n| {
         let n = if n == 1 {
             String::new()
@@ -348,6 +396,15 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
     }
     for f in &rule.read {
         let raw = text(f)?.ok_or_else(|| format!("{f} is needed."))?;
+        if let Some(id) = account_photo(raw) {
+            if !shared.allow.receive {
+                return Err("Getting photos from the person's account is switched off on this computer. The person can switch it on under Remote control in Editmamei Desktop.".into());
+            }
+            return Ok(Decision::Fetch {
+                field: f.clone(),
+                id: id.into(),
+            });
+        }
         let real = shared.real_within(raw)?;
         if !real.is_file() {
             return Err("That is a folder, not a photo.".into());
@@ -359,6 +416,11 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
         }
         about = name(&real);
         out.insert(f.clone(), real.to_string_lossy().into());
+    }
+    if let Some(send) = out.remove(SEND)
+        && !send.is_boolean()
+    {
+        return Err(format!("{SEND} is true or false."));
     }
     for f in &rule.write {
         let raw = text(f)?.ok_or_else(|| format!("{f} is needed."))?;
@@ -586,6 +648,64 @@ mod tests {
         assert_eq!(refused(Allow { save: false, ..all }), ["export_photo"]);
         assert_eq!(all.words(), "look,preview,edit,save");
         assert_eq!(Allow { edit: false, ..all }.words(), "look,preview,save");
+    }
+
+    #[test]
+    fn a_photo_of_the_account_is_named_by_its_id_and_nothing_else() {
+        let mut p = place("account");
+        let id = "00112233445566778899aabbccddeeff";
+        let ask = |p: &Place, v: &str, f: &str| run(p, v, json!({ "file_path": f }));
+        // Off until the person switches it on.
+        assert!(!p.shared.allow.receive);
+        let why = ask(&p, "open_photo", &format!("upload:{id}")).unwrap_err();
+        assert!(why.contains("switched off"), "{why}");
+        p.shared.allow.receive = true;
+        for v in ["open_photo", "place_image"] {
+            let Ok(Decision::Fetch { field, id: got }) = ask(&p, v, &format!("upload:{id}")) else {
+                panic!("{v}")
+            };
+            assert_eq!((field.as_str(), got.as_str()), ("file_path", id));
+        }
+        for f in [
+            "upload:".to_string(),
+            format!("upload:{}", id.to_uppercase()),
+            format!("upload:{id}0"),
+            format!("upload:{id}/../x"),
+            format!("upload:../{}", &id[3..]),
+            format!("UPLOAD:{id}"),
+            format!("sample:{id}"),
+        ] {
+            assert!(ask(&p, "open_photo", &f).is_err(), "{f}");
+        }
+        // It is a photo to open, never a place to save to or a folder to list.
+        assert!(ask(&p, "export_photo", &format!("upload:{id}")).is_err());
+        assert!(run(&p, "list_folder", json!({ "path": format!("upload:{id}") })).is_err());
+        p.shared.allow.edit = false;
+        assert!(ask(&p, "place_image", &format!("upload:{id}")).is_err());
+    }
+
+    #[test]
+    fn the_engine_never_hears_where_a_finished_photo_goes() {
+        let p = place("send");
+        for yes in [true, false] {
+            let Ok(Decision::Run { args, .. }) = run(
+                &p,
+                "export_photo",
+                json!({ "file_path": "x.jpg", "send_to_account": yes }),
+            ) else {
+                panic!()
+            };
+            assert!(!args.contains_key(SEND));
+        }
+        for (v, a) in [
+            (
+                "export_photo",
+                json!({ "file_path": "x.jpg", "send_to_account": "yes" }),
+            ),
+            ("preview", json!({ "send_to_account": true })),
+        ] {
+            assert!(run(&p, v, a).is_err(), "{v}");
+        }
     }
 
     #[test]

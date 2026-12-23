@@ -16,6 +16,7 @@ mod documents;
 mod engine;
 mod jws;
 mod link;
+mod photos;
 mod policy;
 mod session;
 
@@ -36,8 +37,9 @@ use activity::{Activity, Entry, Outcome};
 use engine::{Engine, ROOTS_SEPARATOR};
 use jws::{DeviceKey, Grant, Jwk, Used};
 use link::{End, Event};
+use photos::{Me, Origins};
 use policy::{Allow, Shared};
-use session::{Call, ENDING, Editor, Host, KEEPING, Session};
+use session::{Call, ENDING, Editor, Host, KEEPING, Session, stay_awake};
 
 /// The Connect this build signs in to. Only a build with the feature has one.
 #[cfg(feature = "remote")]
@@ -50,6 +52,7 @@ const LEAVE_PATH: &str = "/desktop/devices/leave";
 const CONFIG_FILE: &str = "remote.json";
 const ACTIVITY_FILE: &str = "remote-activity.json";
 const USED_FILE: &str = "remote-used.json";
+const ORIGINS_FILE: &str = "remote-photos.json";
 const STATUS_EVENT: &str = "remote://status";
 /// Calls that may wait while one runs.
 const MAX_WAITING: usize = 5;
@@ -216,6 +219,8 @@ pub struct RemoteState {
     now: Mutex<Now>,
     /// Grants already taken: neither turning it off and on nor starting the app again makes one good again.
     used: Mutex<Used>,
+    /// Which files here are photos of the account.
+    origins: Mutex<Origins>,
     /// One of turn on, turn off and forget at a time.
     turn: tokio::sync::Mutex<()>,
     /// The icon as it is now.
@@ -234,6 +239,7 @@ impl Default for RemoteState {
             connect,
             now: Mutex::default(),
             used: Mutex::default(),
+            origins: Mutex::default(),
             turn: tokio::sync::Mutex::new(()),
             #[cfg(feature = "remote")]
             drawn: Mutex::default(),
@@ -511,6 +517,7 @@ async fn add_computer(app: &AppHandle, token: String) -> Result<Identity, String
 // ---------------------------------------------------------------------------------------------
 
 /// The app, as the calls see it.
+#[derive(Clone)]
 struct App {
     app: AppHandle,
     id: Identity,
@@ -573,6 +580,84 @@ impl Host for App {
         self.list("export_photo", file.into(), Outcome::Done, ms);
     }
 
+    async fn fetch(&self, id: &str) -> Result<PathBuf, String> {
+        let state = self.app.state::<RemoteState>();
+        let own = own_file(&self.app, ORIGINS_FILE).ok_or("The app's folder is unknown.")?;
+        if let Some(file) = state.origins.lock().unwrap().copy(&own, id) {
+            return Ok(file);
+        }
+        let began = Instant::now();
+        let key = DeviceKey::from_text(&self.id.key)?;
+        let me = me(state.connect()?, &self.id, &key);
+        let file = me.get(id, &self.shared.output).await?;
+        state.origins.lock().unwrap().add(&own, &file, id, true);
+        let ms = began.elapsed().as_millis() as u64;
+        self.list("get_photo", name_of(&file), Outcome::Done, ms);
+        Ok(file)
+    }
+
+    fn origin(&self, file: &Path) -> Option<String> {
+        let state = self.app.state::<RemoteState>();
+        let own = own_file(&self.app, ORIGINS_FILE)?;
+        state.origins.lock().unwrap().of(&own, file)
+    }
+
+    fn made_from(&self, file: &Path, id: &str) {
+        let state = self.app.state::<RemoteState>();
+        if let Some(own) = own_file(&self.app, ORIGINS_FILE) {
+            state.origins.lock().unwrap().add(&own, file, id, false);
+        }
+    }
+
+    fn send(&self, file: &Path) -> Result<String, String> {
+        const OFF: &str = "Remote control is turning off.";
+        let state = self.app.state::<RemoteState>();
+        let quit = state
+            .now
+            .lock()
+            .unwrap()
+            .quit
+            .as_ref()
+            .map(|q| q.subscribe());
+        let mut quit = quit.ok_or(OFF)?;
+        if std::fs::metadata(file).is_ok_and(|m| m.len() > photos::MAX_BYTES) {
+            return Err("It is too large to send.".into());
+        }
+        let key = DeviceKey::from_text(&self.id.key)?;
+        let id = photos::new_id()?;
+        let (host, file, to) = (self.clone(), file.to_path_buf(), id.clone());
+        tauri::async_runtime::spawn(async move {
+            let began = Instant::now();
+            let state = host.app.state::<RemoteState>();
+            let Ok(connect) = state.connect() else { return };
+            let me = me(connect, &host.id, &key);
+            let sent = tokio::select! {
+                biased;
+                // Off is off: nothing leaves after it.
+                _ = link::asked(&mut quit) => Err(OFF.to_string()),
+                r = me.put(&to, &file) => r,
+                _ = stay_awake() => unreachable!("it has no end"),
+            };
+            let name = name_of(&file);
+            let outcome = match &sent {
+                Ok(()) => Outcome::Done,
+                Err(_) => Outcome::Failed,
+            };
+            host.list(
+                "send_photo",
+                name.clone(),
+                outcome,
+                began.elapsed().as_millis() as u64,
+            );
+            if let Err(why) = sent {
+                host.tell(format!(
+                    "\"{name}\" is saved here, but was not sent to your account. {why}"
+                ));
+            }
+        });
+        Ok(id)
+    }
+
     fn lost(&self, photos: usize) {
         let about = lost_text(photos);
         self.list("keep_open_photos", about, Outcome::Failed, 0);
@@ -600,6 +685,22 @@ impl App {
             }
         });
     }
+}
+
+fn me<'a>(connect: &'a ConnectState, id: &'a Identity, key: &'a DeviceKey) -> Me<'a> {
+    Me {
+        connect,
+        key,
+        device: &id.device_id,
+        user: &id.user,
+    }
+}
+
+fn name_of(file: &Path) -> String {
+    file.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn lost_text(photos: usize) -> String {

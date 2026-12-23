@@ -16,6 +16,8 @@ use std::path::PathBuf;
 pub const ENROLL: &str = "emc-enroll+jwt";
 pub const CONNECT: &str = "emc-connect+jwt";
 pub const LEAVE: &str = "emc-leave+jwt";
+/// One request for a photo of the account (`photos`).
+pub const PHOTO: &str = "emc-photo+jwt";
 pub const GRANT: &str = "emc-grant+jwt";
 
 /// How far this computer's clock may be from Connect's.

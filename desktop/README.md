@@ -264,6 +264,12 @@ to: the status says `available: false`, the page is not shown and it cannot be t
 - **What may be asked** (`policy.rs`, `policy.json`): a fixed list of verbs and fields, checked here whatever the service allowed.
   Photos open only from the folders the person shared; finished photos are new files in one chosen folder. The person's switches
   (previews, edits, saving) are checked in the same place.
+- **Photo files** (`photos.rs`): two more switches, both off until the person sets them. With the first, a photo that the person added
+  in their account is copied to `From my account` in the chosen folder when an app opens it as `upload:<id>`, and is then held to the same
+  rules as any other file. With the second, a finished photo that came from the account goes back there after it is saved, and
+  any other only when the app was asked to send it. Files with layers stay here. The files go over HTTPS to and from the Connect service, never over
+  the line, and each request is signed with this computer's key. A name from outside is only ever a file name, its first bytes say what kind it
+  is, and nothing is written over.
 - **Which folders can be chosen** (`sharable` in `mod.rs`): no drive, no system folder, no network folder, and not the person's
   Startup folder, whose files Windows opens at every sign-in. Their whole home folder can be, and the page then says what that shows.
 - **What does the work** (`engine.rs`): an engine of its own, held to PhotoCraft without a window, separate from the chat's engine

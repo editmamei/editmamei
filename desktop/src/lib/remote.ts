@@ -19,6 +19,10 @@ export interface RemoteAllow {
   preview: boolean;
   edit: boolean;
   save: boolean;
+  /** Photos added in the person's account are copied here. */
+  receive: boolean;
+  /** Finished photos are copied to the person's account. */
+  send: boolean;
 }
 
 export interface RemoteStatus {
@@ -61,7 +65,9 @@ export const remoteSetAtLogin = (on: boolean) => invoke<RemoteStatus>('remote_se
 export const SWITCHES: { key: keyof RemoteAllow; label: string; hint: string }[] = [
   { key: 'preview', label: 'See previews', hint: 'Small copies of the photos it opens are sent to the AI app. Off: it works from text and numbers alone.' },
   { key: 'edit', label: 'Edit', hint: 'Change photos that are open for it. Off: it can only look.' },
-  { key: 'save', label: 'Save', hint: 'Make new files in the folder you choose below.' }
+  { key: 'save', label: 'Save', hint: 'Make new files in the folder you choose below.' },
+  { key: 'receive', label: 'Get photos you add', hint: 'A photo you add in the AI app, from your phone for example, is copied to the folder below so it can be edited here.' },
+  { key: 'send', label: 'Send finished photos', hint: 'A photo that you added in the AI app goes back to your Editmamei account when it is saved. Others go only when you ask.' }
 ];
 
 /** When something was done: the time alone today, with the day before that. */

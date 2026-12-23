@@ -24,7 +24,7 @@
 <p class="mt-2 max-w-2xl text-sm text-brand-light">
   Edit the photos on this computer from Editmamei Chat, or another AI app on any device. PhotoCraft does the work here. The AI
   app sees the names of the files in the folders you share, and previews of the photos it opens unless you switch that off. The
-  photo files stay on this computer.
+  photo files stay on this computer unless you switch on sending them.
 </p>
 
 {#if s}

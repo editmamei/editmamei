@@ -217,7 +217,8 @@
     "lossless",
     "bit_depth",
     "tiff_compression",
-    "document"
+    "document",
+    "send_to_account"
    ],
    "write": [
     "file_path"

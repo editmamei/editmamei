@@ -4,7 +4,7 @@
 
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -73,6 +73,14 @@ pub trait Host: Send + Sync + 'static {
     fn ended(&self, outcome: Outcome, ms: u64);
     /// An open photo was kept in this file.
     fn saved(&self, file: &str, ms: u64);
+    /// Copies photo `id` of the person's account here, unless it is here already. Its file.
+    fn fetch(&self, id: &str) -> impl Future<Output = Result<PathBuf, String>> + Send;
+    /// The photo of the account that this file is, or was made from.
+    fn origin(&self, file: &Path) -> Option<String>;
+    /// `file` was made from photo `id` of the account.
+    fn made_from(&self, file: &Path, id: &str);
+    /// Sends a finished photo to the account while the calls go on. Its id there.
+    fn send(&self, file: &Path) -> Result<String, String>;
     /// So many open photos closed with work on them that was not kept. It has to last: nobody may be looking now.
     fn lost(&self, photos: usize);
     /// Something about the open photos that the person has to know.
@@ -94,6 +102,8 @@ struct Photos {
     unsaved: HashSet<u32>,
     /// Those with work that is in no file at all, not even a flat one.
     unexported: HashSet<u32>,
+    /// The photo of the person's account that an open one was made from.
+    origins: HashMap<u32, String>,
 }
 
 impl Photos {
@@ -101,6 +111,7 @@ impl Photos {
     fn lose(&mut self) -> usize {
         self.open.clear();
         self.unexported.clear();
+        self.origins.clear();
         std::mem::take(&mut self.unsaved).len()
     }
 }
@@ -126,6 +137,22 @@ fn error_text(id: &str, code: &str, message: &str) -> String {
 
 fn refusal(text: &str) -> Value {
     json!({ "isError": true, "content": [{ "type": "text", "text": text }] })
+}
+
+/// Adds to an answer what became of the copy for the person's account. `id`: empty when none was sent.
+fn say_sent(r: &mut Value, text: &str, id: &str) {
+    if !r["content"].is_array() {
+        r["content"] = json!([]);
+    }
+    if let Some(c) = r["content"].as_array_mut() {
+        c.push(json!({ "type": "text", "text": text }));
+    }
+    if !id.is_empty() {
+        if !r["structuredContent"].is_object() {
+            r["structuredContent"] = json!({});
+        }
+        r["structuredContent"]["sent_to_account"] = format!("upload:{id}").into();
+    }
 }
 
 fn failed(r: &Value) -> bool {
@@ -279,6 +306,7 @@ impl<H: Host> Session<H> {
             return Err(NO.into());
         }
         documents::kept(id, &file);
+        self.belongs(id, &file);
         {
             let mut photos = self.photos.lock().unwrap();
             photos.unsaved.remove(&id);
@@ -291,6 +319,48 @@ impl<H: Host> Session<H> {
             .into_owned();
         self.host.saved(&name, began.elapsed().as_millis() as u64);
         Ok(())
+    }
+
+    /// Work on open photo `id` is in this file now: if the photo came from the account, so did the file.
+    fn belongs(&self, id: u32, file: &Path) {
+        let from = self.photos.lock().unwrap().origins.get(&id).cloned();
+        if let Some(from) = from {
+            self.host.made_from(file, &from);
+        }
+    }
+
+    /// A finished photo goes to the person's account when it came from there, or when the app asked for it. What to add
+    /// to the answer, and its id there.
+    fn send_on(&self, file: &Path, photo: Option<u32>, asked: bool) -> Option<(String, String)> {
+        let from_there =
+            photo.is_some_and(|id| self.photos.lock().unwrap().origins.contains_key(&id));
+        if !asked && !from_there {
+            return None;
+        }
+        let not = |why: &str| {
+            let text = format!("The file is saved on this computer only. {why}");
+            Some((text, String::new()))
+        };
+        if !self.shared.allow.send {
+            return not(
+                "Sending finished photos to the person's account is switched off there. The person can switch it on under Remote control in Editmamei Desktop.",
+            );
+        }
+        if file
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("psd"))
+        {
+            return not(
+                "A file with layers is not sent to their account: export a .jpg, .png, .webp or .tif for that.",
+            );
+        }
+        match self.host.send(file) {
+            Ok(id) => Some((
+                "It is also on its way to the person's account, where they can download it.".into(),
+                id,
+            )),
+            Err(why) => not(&why),
+        }
     }
 
     /// A call names a photo that is closed, and its edits were kept: where to go on. Nothing when the file is gone or is
@@ -322,14 +392,48 @@ impl<H: Host> Session<H> {
             }
         };
         let (verb, args) = (call.grant.verb.clone(), call.grant.args.clone());
-        let shared = self.shared.clone();
-        let decided = tokio::task::spawn_blocking(move || policy::decide(&verb, &args, &shared))
-            .await
-            .unwrap_or_else(|_| Err("That could not be checked.".into()));
+        let asks_to_send = args.get(policy::SEND) == Some(&Value::Bool(true));
+        let mut ms = call.grant.ms;
+        let decide = |verb: String, args: Map<String, Value>| {
+            let shared = self.shared.clone();
+            async {
+                tokio::task::spawn_blocking(move || policy::decide(&verb, &args, &shared))
+                    .await
+                    .unwrap_or_else(|_| Err("That could not be checked.".into()))
+            }
+        };
+        let mut decided = decide(verb.clone(), args.clone()).await;
+        if let Ok(Decision::Fetch { field, id }) = decided {
+            self.host.about("a photo from your account".into());
+            let (began, within) = (Instant::now(), Duration::from_millis(ms / 3 * 2));
+            let file = tokio::select! {
+                biased;
+                _ = ended() => return early(),
+                f = tokio::time::timeout(within, self.host.fetch(&id)) => f.unwrap_or_else(|_| {
+                    Err("Copying the photo to this computer took too long. Its connection may be slow: try again.".into())
+                }),
+            };
+            decided = match file {
+                Err(why) => return (result(&refusal(&why)), Outcome::Failed),
+                // Held to the same rules as any other file from here on.
+                Ok(f) => {
+                    let mut args = args;
+                    args.insert(field, f.to_string_lossy().into());
+                    decide(verb, args).await
+                }
+            };
+            ms = ms
+                .saturating_sub(began.elapsed().as_millis() as u64)
+                .max(1_000);
+        }
         let (verb, mut args, about) = match decided {
             Err(why) => return (result(&refusal(&why)), Outcome::Refused),
             Ok(Decision::Answer(v)) => return (result(&v), Outcome::Done),
             Ok(Decision::Run { verb, args, about }) => (verb, args, about),
+            Ok(Decision::Fetch { .. }) => {
+                let why = "That photo could not be copied to this computer.";
+                return (result(&refusal(why)), Outcome::Failed);
+            }
         };
         self.host.about(about);
         let editor = tokio::select! {
@@ -340,7 +444,6 @@ impl<H: Host> Session<H> {
                 Err(why) => return (error_text(&call.id, "engine", &why), Outcome::Failed),
             },
         };
-        let mut ms = call.grant.ms;
         if verb == "close_photo" {
             let (began, within) = (Instant::now(), Duration::from_millis(ms / 2));
             tokio::select! {
@@ -380,6 +483,10 @@ impl<H: Host> Session<H> {
             }
             work |= !photos.unsaved.is_empty();
         }
+        let file = args
+            .get("file_path")
+            .and_then(Value::as_str)
+            .map(PathBuf::from);
         let saved = verb == "export_photo";
         let layered = saved
             && args["file_path"]
@@ -406,7 +513,24 @@ impl<H: Host> Session<H> {
                 photos.unsaved.remove(&id);
             }
         }
+        let had = self.photos.lock().unwrap().open.names();
         let names = self.settle(&editor, &verb, place).await;
+        let went_well = matches!(&end, CallEnd::Done(r) if !failed(r));
+        // A photo that opens goes at the end.
+        if let (true, "open_photo", Some(file), Some(id)) =
+            (went_well, verb.as_str(), &file, names.last())
+            && !had.contains(id)
+            && let Some(from) = self.host.origin(file)
+        {
+            self.photos.lock().unwrap().origins.insert(*id, from);
+        }
+        let mut sent = None;
+        if let (true, true, Some(file)) = (went_well, saved, &file) {
+            if let Some(id) = photo {
+                self.belongs(id, file);
+            }
+            sent = self.send_on(file, photo, asks_to_send);
+        }
         // When it was turned off, what became of the photos is said once, at the end.
         let gone = !editor.alive() && !self.off();
         let lost = gone && self.lost();
@@ -424,6 +548,9 @@ impl<H: Host> Session<H> {
             }
             CallEnd::Done(mut r) => {
                 documents::rename(&mut r, &names);
+                if let Some((text, id)) = sent {
+                    say_sent(&mut r, &text, &id);
+                }
                 if !self.shared.allow.preview {
                     policy::words_only(&mut r);
                 }
@@ -582,6 +709,7 @@ impl<H: Host> Session<H> {
                 self.photos.lock().unwrap().unsaved.remove(&id);
                 if known {
                     documents::kept(id, &file);
+                    self.belongs(id, &file);
                 }
                 let name = file
                     .file_name()
@@ -628,7 +756,7 @@ fn kept_text(kept: &[String], lost: usize, may_save: bool) -> Option<String> {
 
 /// For as long as an edit runs, Windows does not go to sleep by itself: the person at work is somewhere else, and the
 /// computer would look idle. The screen may still turn off. On macOS and Linux this does nothing.
-async fn stay_awake() {
+pub async fn stay_awake() {
     loop {
         #[cfg(windows)]
         {

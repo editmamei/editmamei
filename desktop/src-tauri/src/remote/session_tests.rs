@@ -168,6 +168,12 @@ struct Stage {
     saved: Mutex<Vec<String>>,
     lost: Mutex<Vec<usize>>,
     outcomes: Mutex<Vec<Outcome>>,
+    /// The photos of the account, by id: where each is once it is copied here.
+    account: Mutex<HashMap<String, PathBuf>>,
+    fetch_takes: Mutex<Duration>,
+    fetched: Mutex<Vec<String>>,
+    origins: Mutex<HashMap<PathBuf, String>>,
+    sent: Mutex<Vec<PathBuf>>,
 }
 
 impl Host for Arc<Stage> {
@@ -196,6 +202,25 @@ impl Host for Arc<Stage> {
     }
     fn saved(&self, file: &str, _: u64) {
         self.saved.lock().unwrap().push(file.into());
+    }
+    async fn fetch(&self, id: &str) -> Result<PathBuf, String> {
+        let takes = *self.fetch_takes.lock().unwrap();
+        tokio::time::sleep(takes).await;
+        let file = self.account.lock().unwrap().get(id).cloned();
+        let file = file.ok_or("That photo is not in the account any more.")?;
+        self.fetched.lock().unwrap().push(id.into());
+        self.made_from(&file, id);
+        Ok(file)
+    }
+    fn origin(&self, file: &Path) -> Option<String> {
+        self.origins.lock().unwrap().get(file).cloned()
+    }
+    fn made_from(&self, file: &Path, id: &str) {
+        self.origins.lock().unwrap().insert(file.into(), id.into());
+    }
+    fn send(&self, file: &Path) -> Result<String, String> {
+        self.sent.lock().unwrap().push(file.into());
+        Ok("f".repeat(32))
     }
     fn lost(&self, photos: usize) {
         self.lost.lock().unwrap().push(photos);
@@ -247,6 +272,11 @@ fn rig(tag: &str, allow: Allow) -> Rig {
         saved: Mutex::default(),
         lost: Mutex::default(),
         outcomes: Mutex::default(),
+        account: Mutex::default(),
+        fetch_takes: Mutex::default(),
+        fetched: Mutex::default(),
+        origins: Mutex::default(),
+        sent: Mutex::default(),
     });
     let desk = Desk::new();
     let (out, answers) = mpsc::channel(32);
@@ -877,4 +907,203 @@ fn the_person_hears_what_became_of_their_open_photos() {
     let none = kept_text(&[], 2, false).unwrap();
     let why = "2 open photos were closed without being kept, because Save is switched off.";
     assert_eq!(none, why);
+}
+
+const PHONE: &str = "00112233445566778899aabbccddeeff";
+
+/// Someone who lets photo files in and out.
+const BOTH_WAYS: Allow = Allow {
+    preview: true,
+    edit: true,
+    save: true,
+    receive: true,
+    send: true,
+};
+
+impl Rig {
+    /// Puts a photo in the account, and says where it goes on this computer.
+    fn on_the_phone(&self) -> PathBuf {
+        let dir = self.session.shared.output.join("From my account");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = local_path(&dir.to_string_lossy())
+            .unwrap()
+            .join("beach.jpg");
+        std::fs::write(&file, "x").unwrap();
+        self.stage
+            .account
+            .lock()
+            .unwrap()
+            .insert(PHONE.into(), file.clone());
+        file
+    }
+    async fn open_from_phone(&mut self) -> Value {
+        self.ask(
+            "open_photo",
+            json!({ "file_path": format!("upload:{PHONE}") }),
+        )
+        .await
+    }
+    async fn export(&mut self, name: &str, more: Value) -> Value {
+        let mut args = json!({ "file_path": name });
+        args.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        self.ask("export_photo", args).await
+    }
+    fn sent(&self) -> Vec<String> {
+        self.stage
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|f| f.file_name().unwrap().to_string_lossy().into_owned())
+            .collect()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_photo_from_the_phone_is_copied_here_then_opened_by_its_path() {
+    let mut r = rig("phone-open", BOTH_WAYS);
+    let file = r.on_the_phone();
+    let a = r.open_from_phone().await;
+    assert_eq!(a["t"], "result", "{a}");
+    assert_ne!(a["result"]["isError"], true);
+    let seen = r.desk.seen.lock().unwrap()[0].clone();
+    assert_eq!(seen.0, "open_photo");
+    assert_eq!(seen.1["file_path"], json!(file));
+    assert_eq!(*r.stage.fetched.lock().unwrap(), [PHONE]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn photo_files_come_and_go_only_when_the_person_has_said_so() {
+    assert!(!Allow::default().receive && !Allow::default().send);
+    // What was chosen before there were these two switches says nothing about them.
+    let old: Allow =
+        serde_json::from_value(json!({ "preview": true, "edit": true, "save": true })).unwrap();
+    assert_eq!(old, Allow::default());
+
+    let mut r = rig("phone-off", Allow::default());
+    r.on_the_phone();
+    let a = r.open_from_phone().await;
+    assert_eq!(a["result"]["isError"], true);
+    assert!(a.to_string().contains("switched off"));
+    assert!(r.stage.fetched.lock().unwrap().is_empty());
+    assert!(r.desk.seen.lock().unwrap().is_empty());
+
+    r.open("a.jpg").await;
+    let a = r.export("x.jpg", json!({ "send_to_account": true })).await;
+    assert_ne!(
+        a["result"]["isError"], true,
+        "it is saved here all the same"
+    );
+    assert!(a.to_string().contains("on this computer only"));
+    assert!(a["result"]["structuredContent"]["sent_to_account"].is_null());
+    assert!(r.sent().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_photo_that_cannot_be_copied_opens_nothing_and_says_why() {
+    let mut r = rig("phone-gone", BOTH_WAYS);
+    let a = r.open_from_phone().await;
+    assert!(a.to_string().contains("not in the account any more"));
+    r.on_the_phone();
+    *r.stage.fetch_takes.lock().unwrap() = 10 * MINUTE;
+    let a = r.open_from_phone().await;
+    assert!(a.to_string().contains("took too long"));
+    assert!(r.desk.seen.lock().unwrap().is_empty());
+    assert_eq!(
+        *r.stage.outcomes.lock().unwrap(),
+        [Outcome::Failed, Outcome::Failed]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copied_photo_is_held_to_the_shared_folders_like_any_other() {
+    let mut r = rig("phone-rules", BOTH_WAYS);
+    let outside = local_path(&r.root.to_string_lossy()).unwrap().join("d.jpg");
+    std::fs::write(&outside, "x").unwrap();
+    r.stage
+        .account
+        .lock()
+        .unwrap()
+        .insert(PHONE.into(), outside);
+    let a = r.open_from_phone().await;
+    assert_eq!(a["result"]["isError"], true);
+    assert!(r.desk.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn turning_it_off_ends_the_copying() {
+    let mut r = rig("phone-quit", BOTH_WAYS);
+    r.on_the_phone();
+    *r.stage.fetch_takes.lock().unwrap() = MINUTE;
+    r.send(
+        "open_photo",
+        json!({ "file_path": format!("upload:{PHONE}") }),
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    r.quit.send_replace(true);
+    let a = r.answer().await;
+    assert_eq!(
+        (a["t"].as_str(), a["code"].as_str()),
+        (Some("error"), Some("canceled"))
+    );
+    assert!(r.stage.fetched.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_finished_photo_goes_back_where_it_came_from_and_no_other_does() {
+    let mut r = rig("phone-back", BOTH_WAYS);
+    r.on_the_phone();
+    r.open("a.jpg").await;
+    let a = r.export("mine.jpg", json!({})).await;
+    assert!(a["result"]["structuredContent"]["sent_to_account"].is_null());
+    assert!(r.sent().is_empty());
+    // Asked for, it goes, and the engine hears nothing of that.
+    r.export("asked.jpg", json!({ "send_to_account": true }))
+        .await;
+    assert_eq!(r.sent(), ["asked.jpg"]);
+    let seen = r.desk.seen.lock().unwrap().last().unwrap().clone();
+    assert!(seen.1.get("send_to_account").is_none());
+
+    r.open_from_phone().await;
+    let phone = format!("pc:{}", r.session.photos.lock().unwrap().open.names()[1]);
+    let a = r
+        .export("beach-edited.jpg", json!({ "document": phone }))
+        .await;
+    assert_eq!(
+        a["result"]["structuredContent"]["sent_to_account"],
+        format!("upload:{}", "f".repeat(32))
+    );
+    assert_eq!(r.sent(), ["asked.jpg", "beach-edited.jpg"]);
+    // Layers stay here.
+    let a = r.export("beach.psd", json!({ "document": phone })).await;
+    assert!(a.to_string().contains("on this computer only"));
+    assert_eq!(r.sent().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_goes_to_the_account_when_the_save_failed() {
+    let mut r = rig("phone-fail", BOTH_WAYS);
+    r.on_the_phone();
+    r.open_from_phone().await;
+    r.desk.next(Step::Refused);
+    let a = r.export("x.jpg", json!({ "send_to_account": true })).await;
+    assert_eq!(a["result"]["isError"], true);
+    assert!(r.sent().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn kept_work_on_a_photo_from_the_phone_still_knows_where_it_came_from() {
+    let mut r = rig("phone-kept", BOTH_WAYS);
+    r.on_the_phone();
+    r.open_from_phone().await;
+    let id = format!("pc:{}", r.session.photos.lock().unwrap().open.names()[0]);
+    r.edit(&id).await;
+    r.ask("close_photo", json!({ "document": id })).await;
+    let kept = r.session.shared.output.join("beach (unfinished).psd");
+    assert_eq!(r.stage.origin(&kept).as_deref(), Some(PHONE));
+    r.ask("open_photo", json!({ "file_path": kept })).await;
+    r.export("again.jpg", json!({})).await;
+    assert_eq!(r.sent(), ["again.jpg"]);
 }

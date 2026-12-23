@@ -953,6 +953,11 @@ impl ConnectState {
         self.endpoints.base.origin().ascii_serialization()
     }
 
+    /// A request to one of the server's own paths, by an app part that adds its own proof. It follows no redirect.
+    pub(crate) fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        self.http.request(method, self.endpoints.at(path))
+    }
+
     /// Posts JSON to one of the server's own paths. The status and what it answered (null when that was not JSON).
     pub async fn post_json(
         &self,

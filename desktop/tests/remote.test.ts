@@ -21,7 +21,7 @@ describe('the Remote control page', () => {
   });
 
   it('has a switch for each thing an AI app may do', () => {
-    expect(SWITCHES.map((s) => s.key)).toEqual(['preview', 'edit', 'save']);
+    expect(SWITCHES.map((s) => s.key)).toEqual(['preview', 'edit', 'save', 'receive', 'send']);
   });
 
   it('says the day of anything before today', () => {
@@ -68,7 +68,7 @@ describe('the Remote control page', () => {
         folders: ['C:\\Users\\sample'],
         output: null,
         whole_home,
-        allow: { preview: true, edit: true, save: true },
+        allow: { preview: true, edit: true, save: true, receive: false, send: false },
         at_login: null,
         current: null,
         activity: []
