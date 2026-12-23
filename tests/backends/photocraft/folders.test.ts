@@ -116,6 +116,64 @@ describe('the write folder PhotoCraft grants', () => {
   });
 });
 
+describe('the folders PhotoCraft may read', () => {
+  const PHOTOS = resolve('/art/photos');
+  const mine = { ...config, readRoots: [resolve('/home/you')], writeRoot: resolve('/out') };
+  const reads = (report: unknown, mode: PhotoCraftConfig['mode'] = 'auto') => {
+    const link: PhotoCraftLink = {
+      async callTool(name) {
+        return { data: name === 'agent_folders' ? report : [], images: [] };
+      },
+      async close() {},
+      serverVersion: () => 'photocraft 0.24.6',
+    };
+    return new PhotoCraftBackend({ ...mine, mode }, { openLink: async () => link });
+  };
+
+  it('are the ones it reported, in place of the configured ones', async () => {
+    const backend = reads({ read_folders: [PHOTOS], write_folder: ART });
+    await backend.connect();
+    expect(backend.readRoots).toEqual([PHOTOS, ART]);
+    expect(backend.insideReadRoots(join(PHOTOS, 'a.png'))).toBe(true);
+    expect(backend.insideReadRoots(join(ART, 'a.png'))).toBe(true);
+    expect(backend.insideReadRoots(resolve('/home/you/a.png'))).toBe(false);
+    // A folder whose name only starts the same, and a way back out.
+    expect(backend.insideReadRoots(resolve('/art/photos-private/a.png'))).toBe(false);
+    expect(backend.insideReadRoots(join(PHOTOS, '..', 'a.png'))).toBe(false);
+  });
+
+  it('name the write folder once when PhotoCraft lists it among them', async () => {
+    const backend = reads({ read_folders: [PHOTOS, ART], write_folder: ART });
+    await backend.connect();
+    expect(backend.readRoots).toEqual([PHOTOS, ART]);
+  });
+
+  it('are only the write folder when it reports none, or none that is a local folder', async () => {
+    for (const read_folders of [[], ['photos', '\\\\server\\share', 7]]) {
+      const backend = reads({ read_folders, write_folder: ART });
+      await backend.connect();
+      expect(backend.readRoots).toEqual([ART]);
+    }
+    const none = reads({ read_folders: [], write_folder: null });
+    await none.connect();
+    expect(none.readRoots).toEqual([]);
+    expect(none.insideReadRoots(join(PHOTOS, 'a.png'))).toBe(false);
+  });
+
+  it('are the configured ones when it does not report any, headless and in bridge mode', async () => {
+    const configured = [resolve('/home/you'), resolve('/out')];
+    for (const [report, mode] of [
+      ['plain text', 'auto'],
+      [{ read_folders: [PHOTOS], write_folder: ART }, 'headless'],
+      [{ read_folders: [PHOTOS], write_folder: ART }, 'bridge'],
+    ] as const) {
+      const backend = reads(report, mode);
+      await backend.connect();
+      expect(backend.readRoots, mode).toEqual(configured);
+    }
+  });
+});
+
 describe('a dialog in the PhotoCraft window', () => {
   const dialogUp = (name: string, args: Record<string, unknown>) =>
     name === 'control_call' && args.method === 'ui.inspect'

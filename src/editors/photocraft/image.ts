@@ -77,6 +77,9 @@ export function encodeGrayPng(gray: Uint8Array, width: number, height: number): 
   ]);
 }
 
+/** The most pieces of pixel data a PNG may come in: each takes memory, however small it is. */
+const MAX_IDAT_CHUNKS = 500_000;
+
 /**
  * Decode a PNG to RGBA: 8- or 16-bit (16 keeps the high byte), gray, gray-alpha, RGB or RGBA,
  * not interlaced. What PhotoCraft writes for a composite or a channel.
@@ -101,8 +104,11 @@ export function decodePng(buf: Buffer): DecodedImage {
       depth = d[8];
       type = d[9];
       interlace = d[12];
-    } else if (kind === 'IDAT') idat.push(d);
-    else if (kind === 'IEND') break;
+    } else if (kind === 'IDAT') {
+      if (len > 0) idat.push(d);
+      if (idat.length > MAX_IDAT_CHUNKS) throw new Error('Damaged PNG (in too many pieces).');
+    }
+    if (kind === 'IEND') break;
     p += 12 + len;
   }
   const channels = ({ 0: 1, 2: 3, 4: 2, 6: 4 } as Record<number, number>)[type];

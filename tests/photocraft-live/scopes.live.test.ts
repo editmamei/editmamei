@@ -161,4 +161,24 @@ describe('two conversations, one process', () => {
     },
     CALL_TIMEOUT_MS
   );
+
+  it(
+    "refuses a mask image in another conversation's folder, and takes one in its own",
+    async () => {
+      await call(b, 'open_photo', 'default', { file_path: files.light });
+      try {
+        const theirs = { op: 'import', file_path: files.mark, name: 'Theirs' };
+        await expect(call(b, 'saved_selection', 'import', theirs, 'pc:0')).rejects.toThrow(
+          /outside the folders PhotoCraft may read/
+        );
+        const own = { op: 'import', file_path: files.light, name: 'Own' };
+        await call(b, 'saved_selection', 'import', own, 'pc:0');
+        const list = await call(b, 'saved_selection', 'list', {}, 'pc:0');
+        expect(list.structuredContent?.saved_selections).toEqual([{ name: 'Own' }]);
+      } finally {
+        await call(b, 'close_photo', 'default', {}, 'pc:0');
+      }
+    },
+    CALL_TIMEOUT_MS
+  );
 });

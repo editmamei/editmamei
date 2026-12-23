@@ -10,6 +10,13 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Added
+
+- **A mask image as a selection in PhotoCraft.** A grayscale PNG, such as one made in another program, becomes a saved
+  selection: white is selected, black is not, and gray is partly selected.
+  - `saved_selection` takes `op=import` with `file_path` and `name`, and `layer` to fit the mask to one layer instead
+    of the whole photo. The PNG has 8 or 16 bits per channel, and is in a folder PhotoCraft may read.
+
 ### Fixed
 
 - **Bold, light and italic text in variable fonts in PhotoCraft.** PhotoCraft lists a variable font as one style for

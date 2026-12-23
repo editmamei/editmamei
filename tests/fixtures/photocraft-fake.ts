@@ -107,6 +107,8 @@ export interface FakeOptions {
   reopenShowsOpen?: boolean;
   /** What PhotoCraft's own subject/sky selection reports. */
   classical?: { selected: boolean; coverage: number };
+  /** The folders the engine is told PhotoCraft may read. Default: the temp folder. */
+  readRoots?: string[];
   mode?: 'bridge' | 'headless';
   /** Layers above the Background, top first. */
   layers?: FakeLayerSeed[];
@@ -1058,7 +1060,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     mode: opts.mode ?? 'bridge',
     port: 1,
     writeRoot: mkdtempSync(join(OUTPUT, 'out-')),
-    readRoots: [],
+    readRoots: opts.readRoots ?? [tmpdir()],
   };
   const backend = new PhotoCraftBackend(config, { openLink: async () => link });
   /** The engine commands sent, in order (command_run and batch steps alike). */

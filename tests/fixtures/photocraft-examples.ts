@@ -38,6 +38,8 @@ export const SETUP: Record<string, FakeOptions> = {
     ].map((op) => [`modify_selection ${op}`, { hasSelection: true }])
   ),
   'saved_selection save': { hasSelection: true },
+  // PhotoCraft may read the folders its paths name here, so the mask file itself decides.
+  'saved_selection import': { readRoots: ['C:/Masks', 'C:/Photos'] },
   'path from_selection': { hasSelection: true },
   ...Object.fromEntries(
     ['to_selection', 'stroke', 'fill', 'clip', 'delete'].map((op) => [

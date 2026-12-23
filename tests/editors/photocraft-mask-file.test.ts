@@ -3,7 +3,7 @@
  * a grayscale mask file into a saved selection. The scaling and placing are pure and checked here
  * pixel by pixel; the PhotoCraft calls are checked against a fake PhotoCraft.
  */
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -114,6 +114,20 @@ describe('mask files: reading, gray and placing', () => {
     expect(() => maskPngSize(many)).toThrow(/64 megapixels/);
   });
 
+  it('refuses the kinds of PNG it does not read, saying how to save one it does', () => {
+    // Bit depth, color type and interlacing sit at bytes 24, 25 and 28 of the file.
+    for (const [at, value] of [
+      [24, 1],
+      [24, 4],
+      [25, 3],
+      [28, 1],
+    ]) {
+      const png = encodeGrayPng(new Uint8Array(1), 1, 1);
+      png[at] = value;
+      expect(() => maskPngSize(png), `byte ${at} = ${value}`).toThrow(/8-bit grayscale PNG/);
+    }
+  });
+
   it('refuses a crafted PNG before it can take memory: a second header, a bomb, cut-short data', () => {
     const chunk = (type: string, data: Buffer): Buffer => {
       const len = Buffer.alloc(4);
@@ -143,6 +157,9 @@ describe('mask files: reading, gray and placing', () => {
     expect(() => readMaskFile(png(ihdr(1000, 1000), chunk('IDAT', bomb)))).toThrow(/size/);
     // Data for fewer rows than the header says.
     expect(() => readMaskFile(png(ihdr(100, 100), chunk('IDAT', one)))).toThrow(/cut short/);
+    // Pixel data in a great many one-byte pieces, each of which takes memory of its own.
+    const pieces = Buffer.alloc(13 * 500_001, chunk('IDAT', Buffer.from([0])));
+    expect(() => readMaskFile(png(ihdr(1000, 1000), pieces))).toThrow(/too many pieces/);
     // 16-bit RGBA within the pixel cap is still too much pixel data.
     const deep = Buffer.alloc(13);
     deep.writeUInt32BE(7000, 0);
@@ -275,6 +292,67 @@ describe('PhotoCraft saved_selection import', () => {
     );
     expect(fake.commands()).toEqual([]);
     expect(fake.state.alpha).toEqual([]);
+  });
+
+  describe('the folders PhotoCraft may read', () => {
+    const mine = join(dir, 'mine');
+    const theirs = join(dir, 'theirs');
+    mkdirSync(mine);
+    mkdirSync(theirs);
+    const white = encodeGrayPng(Uint8Array.from([255]), 1, 1);
+    writeFileSync(join(mine, 'mask.png'), white);
+    writeFileSync(join(theirs, 'mask.png'), white);
+    // A folder link (a junction on Windows, which needs no rights) inside mine that leads out.
+    symlinkSync(theirs, join(mine, 'link'), 'junction');
+    const run = (path: string) => {
+      const s = setup({ readRoots: [mine] });
+      return {
+        ...s,
+        done: s.verb('saved_selection', 'import', { file_path: path, name: 'Subject' }),
+      };
+    };
+
+    it('takes a mask from a read folder and from the write folder', async () => {
+      await expect(run(join(mine, 'mask.png')).done).resolves.toBeDefined();
+      const { fake, verb } = setup({ readRoots: [mine] });
+      const own = fake.backend.writePath('mask.png');
+      writeFileSync(own, white);
+      await expect(
+        verb('saved_selection', 'import', { file_path: own, name: 'Subject' })
+      ).resolves.toBeDefined();
+    });
+
+    it('refuses one outside them, by name or through a link, with the document untouched', async () => {
+      for (const path of [
+        join(theirs, 'mask.png'),
+        `${mine}/../theirs/mask.png`,
+        join(mine, 'link', 'mask.png'),
+      ]) {
+        const { fake, done } = run(path);
+        expect(await refusal(done), path).toMatch(/outside the folders PhotoCraft may read/);
+        expect(fake.commands()).toEqual([]);
+        expect(fake.state.alpha).toEqual([]);
+      }
+    });
+
+    it('opens the file it checked when a link comes before a ".."', async () => {
+      // By its text this is mine/beside.png, which isn't there. Through the link it is dir/beside.png.
+      writeFileSync(join(dir, 'beside.png'), white);
+      expect(await refusal(run(`${mine}/link/../beside.png`).done)).toMatch(/No mask file/);
+    });
+
+    it('says the same whether or not there is a file there', async () => {
+      writeFileSync(join(theirs, 'text.png'), 'not a png');
+      const said = new Set<string>();
+      for (const name of ['mask.png', 'text.png', 'missing.png', '']) {
+        const text = await refusal(run(join(theirs, name)).done);
+        // The write folder it names is new for each fake PhotoCraft.
+        said.add(text.replace(/\(.*\)/, '()'));
+      }
+      expect([...said]).toEqual([
+        'file_path is outside the folders PhotoCraft may read (). Nothing was changed.',
+      ]);
+    });
   });
 
   it('is PhotoCraft’s only: GIMP and Photoshop have no binding for it', () => {
