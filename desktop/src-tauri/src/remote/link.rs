@@ -219,9 +219,14 @@ pub async fn run(
                 }
             }
         };
-        match tokio::time::timeout(Duration::from_secs(60), tx.send(out)).await {
-            Ok(Ok(())) => {}
-            _ => return End::Lost,
+        // A large answer on a slow line can take a while: off means off at once.
+        tokio::select! {
+            r = tokio::time::timeout(Duration::from_secs(60), tx.send(out)) => {
+                if !matches!(r, Ok(Ok(()))) {
+                    return End::Lost;
+                }
+            }
+            _ = asked(quit) => return End::Asked,
         }
     }
 }

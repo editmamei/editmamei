@@ -36,13 +36,15 @@ pub enum CallEnd {
     Stopped,
 }
 
+/// What stands between two folders in the engine's list of them.
+pub const ROOTS_SEPARATOR: &str = if cfg!(windows) { ";" } else { ":" };
+
 /// The engine's environment: PhotoCraft only, and where it may read and write.
 pub fn env(shared: &Shared, in_window: bool) -> Vec<(&'static str, OsString)> {
-    let sep = if cfg!(windows) { ";" } else { ":" };
     let mut roots = OsString::new();
     for f in shared.folders.iter().chain([&shared.output]) {
         if !roots.is_empty() {
-            roots.push(sep);
+            roots.push(ROOTS_SEPARATOR);
         }
         roots.push(f);
     }

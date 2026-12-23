@@ -134,7 +134,7 @@
           </li>
         {/each}
       </ul>
-      <p class="mt-3 text-xs text-brand-light">Kept only until this app closes.</p>
+      <p class="mt-3 text-xs text-brand-light">This list is kept only until the app closes. The editing engine keeps its usual log on this computer.</p>
     {:else}
       <p class="mt-2 text-sm text-brand-light">Nothing yet.</p>
     {/if}

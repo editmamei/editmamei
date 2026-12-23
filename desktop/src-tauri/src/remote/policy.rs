@@ -182,8 +182,12 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
         return Err(format!("{verb} has no field \"{k}\" here."));
     }
     let op = args.get("op");
+    // Help names an op of another verb, and only reads.
+    let help = |o: &str| verb == "tool_guide" && o.len() <= 60 && !o.contains(char::is_control);
     if let Some(op) = op
-        && !op.as_str().is_some_and(|o| rule.ops.iter().any(|r| r == o))
+        && !op
+            .as_str()
+            .is_some_and(|o| help(o) || rule.ops.iter().any(|r| r == o))
     {
         return Err(format!("{verb} has no such op here."));
     }
@@ -352,6 +356,8 @@ mod tests {
         ] {
             assert!(run(&p, v, a.clone()).is_err(), "{v} {a}");
         }
+        // Help is asked about any verb's op, which it only reads about.
+        assert!(run(&p, "tool_guide", json!({"tool": "layer", "op": "create"})).is_ok());
         for v in policy().verbs.values() {
             for f in ["editor", "editor_options", "overwrite", "save", "lut"] {
                 assert!(!v.fields.iter().any(|x| x == f), "{f}");

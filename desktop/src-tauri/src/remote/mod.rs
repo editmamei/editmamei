@@ -27,7 +27,7 @@ use crate::connect::{ConnectState, Endpoints, KeyringStore, open_sign_in};
 use crate::error::AppError;
 use crate::files::{check_folder_at, local_path, windows_system_roots};
 use crate::util::now_secs;
-use engine::{CallEnd, Engine};
+use engine::{CallEnd, Engine, ROOTS_SEPARATOR};
 use jws::{DeviceKey, Grant, Jwk, Used};
 use link::{End, Event};
 use policy::{Decision, Shared};
@@ -174,6 +174,8 @@ pub struct RemoteState {
     /// None in a build without the feature: then nothing here does anything.
     connect: Option<ConnectState>,
     now: Mutex<Now>,
+    /// Grants already taken, for as long as the app runs: turning it off and on does not make one good again.
+    used: Mutex<Used>,
     /// One of turn on, turn off and forget at a time.
     turn: tokio::sync::Mutex<()>,
 }
@@ -188,6 +190,7 @@ impl Default for RemoteState {
         Self {
             connect,
             now: Mutex::default(),
+            used: Mutex::default(),
             turn: tokio::sync::Mutex::new(()),
         }
     }
@@ -307,6 +310,12 @@ fn write_choices(app: &AppHandle, c: &Choices) -> Result<(), String> {
 /// A folder the person may share: a real one, not a whole drive and not the system's, as its own real path.
 fn sharable(raw: &Path) -> Result<PathBuf, String> {
     let raw = raw.to_string_lossy();
+    // The engine takes its folders as one list.
+    if raw.contains(ROOTS_SEPARATOR) {
+        return Err(format!(
+            "A folder with \"{ROOTS_SEPARATOR}\" in its path cannot be shared."
+        ));
+    }
     check_folder_at(&raw, &windows_system_roots())?;
     local_path(&raw)
 }
@@ -388,7 +397,8 @@ struct Session {
     open: AtomicU64,
     out: mpsc::Sender<String>,
     calls: Mutex<HashMap<String, Arc<watch::Sender<bool>>>>,
-    used: Mutex<Used>,
+    /// Turned off. The calls watch it themselves, so that none runs on while the line is still closing.
+    quit: watch::Receiver<bool>,
 }
 
 fn error_text(id: &str, code: &str, message: &str) -> String {
@@ -410,7 +420,7 @@ impl Session {
             &self.id.issuer,
             &self.id.device_id,
             &id,
-            &mut self.used.lock().unwrap(),
+            &mut self.app.state::<RemoteState>().used.lock().unwrap(),
             now_secs(),
         );
         let Some(grant) = checked else {
@@ -469,12 +479,20 @@ impl Session {
     }
 
     async fn engine(&self) -> Result<Arc<Engine>, String> {
+        const OFF: &str = "Remote control was turned off.";
+        if *self.quit.borrow() {
+            return Err(OFF.into());
+        }
         let state = self.app.state::<RemoteState>();
         let have = state.now.lock().unwrap().engine.clone();
         if let Some(e) = have.filter(|e| e.alive()) {
             return Ok(e);
         }
         let e = start_engine(&self.app, &self.shared, self.in_window).await?;
+        if *self.quit.borrow() {
+            e.stop();
+            return Err(OFF.into());
+        }
         state.now.lock().unwrap().engine = Some(e.clone());
         Ok(e)
     }
@@ -501,10 +519,13 @@ impl Session {
             Ok(e) => e,
             Err(why) => return (error_text(&call.id, "engine", &why), "failed"),
         };
-        let mut stop = call.stop.subscribe();
+        let (mut stop, mut quit) = (call.stop.subscribe(), self.quit.clone());
         let stopped = async move {
-            // Held by the call itself, so it cannot end without being told.
-            let _ = stop.wait_for(|s| *s).await;
+            tokio::select! {
+                // Held by the call itself, so it cannot end without being told.
+                _ = stop.wait_for(|s| *s) => {}
+                _ = link::asked(&mut quit) => {}
+            }
         };
         match engine.call(&verb, args, call.grant.ms, stopped).await {
             CallEnd::Done(r) => {
@@ -531,7 +552,7 @@ impl Session {
     /// The calls, one at a time and in order.
     async fn work(self: Arc<Self>, mut queue: mpsc::Receiver<Call>) {
         while let Some(call) = queue.recv().await {
-            if !*call.stop.borrow() {
+            if !*call.stop.borrow() && !*self.quit.borrow() {
                 let (since, began) = (now_secs(), Instant::now());
                 update(&self.app, |n| {
                     n.current = Some(Current {
@@ -858,7 +879,7 @@ pub async fn remote_turn_on(app: AppHandle) -> Result<Status, AppError> {
         open: AtomicU64::new(0),
         out: out_tx,
         calls: Mutex::default(),
-        used: Mutex::default(),
+        quit: quit.clone(),
     });
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -927,6 +948,9 @@ pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
     let state = app.state::<RemoteState>();
     let connect = state.connect()?;
     let _turn = state.turn.lock().await;
+    if !state.is_off() {
+        return Err("Remote control is still stopping. Try again in a moment.".into());
+    }
     let mut told = true;
     if let Some(id) = state.identity()? {
         told = false;
@@ -950,7 +974,15 @@ pub async fn remote_forget(app: AppHandle) -> Result<Status, AppError> {
 
 /// The app is closing: nothing may be left editing.
 pub fn on_exit(app: &AppHandle) {
-    let engine = app.state::<RemoteState>().now.lock().unwrap().engine.take();
+    let engine = {
+        let state = app.state::<RemoteState>();
+        let mut now = state.now.lock().unwrap();
+        // First, so that a waiting call does not start another engine.
+        if let Some(q) = &now.quit {
+            q.send_replace(true);
+        }
+        now.engine.take()
+    };
     if let Some(e) = engine {
         e.stop_now();
     }
@@ -1015,6 +1047,12 @@ mod tests {
         assert!(shared_now(&c).is_err());
         c.output = Some(real("Out"));
         assert_eq!(shared_now(&c).unwrap().folders.len(), 1);
+        let two = format!("A{ROOTS_SEPARATOR}B");
+        assert!(
+            sharable(&root.join(two))
+                .unwrap_err()
+                .contains("cannot be shared")
+        );
         c.folders.push(root.join("Gone"));
         assert!(shared_now(&c).unwrap_err().contains("Gone"));
         let _ = std::fs::remove_dir_all(&root);
