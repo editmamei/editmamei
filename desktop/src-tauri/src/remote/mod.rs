@@ -707,6 +707,15 @@ async fn hold(
                     "Your account does not know this computer. Check that its clock is right. If it is, forget this computer below, then turn it on again.",
                 );
             }
+            End::TooOld => {
+                return Some(
+                    "Remote control needs a newer Editmamei Desktop. Update the app, then turn it on again.",
+                );
+            }
+            End::Blocked => {
+                tries = tries.max(6);
+                "The relay is not letting this computer in for a while. It connects by itself later. If this goes on, update Editmamei Desktop."
+            }
             End::Off => {
                 tries = tries.max(6);
                 "Remote control is switched off for everyone at the moment. It connects by itself when it is back."

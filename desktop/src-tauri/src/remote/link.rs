@@ -55,6 +55,10 @@ pub enum End {
     Replaced,
     /// The relay is switched off.
     Off,
+    /// This version is older than the relay lets in.
+    TooOld,
+    /// Kept out for a while, for breaking the protocol.
+    Blocked,
     /// The person turned it off.
     Asked,
 }
@@ -110,7 +114,8 @@ async fn open(url: &Url, proof: &str) -> Result<WebSocketStream<Tls>, End> {
             if agreed { Ok(ws) } else { Err(End::Lost) }
         }
         Err(WsError::Http(res)) => Err(match res.status().as_u16() {
-            401 | 403 => End::Unknown,
+            401 => End::Unknown,
+            403 => End::Blocked,
             503 => End::Off,
             _ => End::Lost,
         }),
@@ -212,6 +217,8 @@ pub async fn run(
                         "removed" => End::Removed,
                         "replaced" => End::Replaced,
                         "off" => End::Off,
+                        "update" => End::TooOld,
+                        "protocol" => End::Blocked,
                         _ => End::Lost,
                     },
                     // Not something this version knows: not guessed at.
