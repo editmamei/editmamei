@@ -140,12 +140,29 @@ struct Rig {
     _left: Left,
 }
 
+/// One at a time, as the app does it. On a computer that never had a cloud folder, Windows refuses all but one of those
+/// that are registered at the same moment ("Element not found").
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn register(root: &Path, who: &str) -> Result<(), String> {
+    let _one = alone();
+    Shell::register(root, who)
+}
+
+fn unregister(who: &str) -> Result<(), String> {
+    let _one = alone();
+    Shell::unregister(who)
+}
+
 /// Takes back what a test registered and made, whatever became of the test.
 struct Left(PathBuf, String);
 
 impl Drop for Left {
     fn drop(&mut self) {
-        let gone = Shell::unregister(&self.1);
+        let gone = unregister(&self.1);
         let _ = std::fs::remove_dir_all(&self.0);
         if !std::thread::panicking() {
             gone.unwrap();
@@ -161,7 +178,7 @@ impl Rig {
         let root = crate::files::local_path(&root.to_string_lossy()).unwrap();
         assert!(!Shell::is_ours(&root, &who));
         let _left = Left(root.clone(), who.clone());
-        Shell::register(&root, &who).unwrap();
+        register(&root, &who).unwrap();
         assert!(Shell::is_ours(&root, &who));
         let net = Net(Arc::default(), root.clone());
         let shell = Self::connected(&root, &net);
@@ -552,7 +569,7 @@ fn it_goes_on_after_a_restart_and_leaves_what_is_here_when_it_is_switched_off() 
     r.shell.connection = None;
     r.sync = Sync::default();
     // An update of the app registers it again: the files stay what they are.
-    Shell::register(&r.root, &r.who).unwrap();
+    register(&r.root, &r.who).unwrap();
     r.shell = Rig::connected(&r.root, &r.net);
     r.settle();
     assert_eq!(
@@ -568,7 +585,7 @@ fn it_goes_on_after_a_restart_and_leaves_what_is_here_when_it_is_switched_off() 
     let base: Base = r.sync.base.clone();
     // Off.
     r.shell.connection = None;
-    Shell::unregister(&r.who).unwrap();
+    unregister(&r.who).unwrap();
     let left: Vec<_> = std::fs::read_dir(&r.root)
         .unwrap()
         .map(|e| e.unwrap().file_name())
@@ -576,7 +593,7 @@ fn it_goes_on_after_a_restart_and_leaves_what_is_here_when_it_is_switched_off() 
     assert_eq!(left, ["a.jpg"]);
     assert!(!Shell::is_ours(&r.root, &r.who));
     // On again: the one that stayed is the photo it was.
-    Shell::register(&r.root, &r.who).unwrap();
+    register(&r.root, &r.who).unwrap();
     r.shell = Rig::connected(&r.root, &r.net);
     let disk = r.shell.look().unwrap();
     r.sync = Sync::new(crate::remote::folder::still_there(base, &disk));
