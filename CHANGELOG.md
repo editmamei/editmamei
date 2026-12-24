@@ -40,8 +40,8 @@ earlier versions are preserved in the archived wiki repository's
   - Clarity keeps to the selection, or refuses when the layer already has live effects.
   - `add_effect type=vignette` reads `midpoint` the way the other editors do, and `type=add_noise` is gray unless
     `monochrome` is false.
-- **Settings no editor on this computer has are left out of the tool list.** With PhotoCraft alone, for example, an app
-  is no longer offered Photoshop's `png_compression`.
+- **Settings that none of the editors in use can do are left out of the tool list.** With Editmamei pinned to GIMP, for
+  example, an app is no longer offered `convert_mode bit_depth`.
 - **Cloud photos in Editmamei Desktop.** The Editmamei Connect screen has a new name, and works as before.
 
 ### Fixed
@@ -633,8 +633,7 @@ earlier versions are preserved in the archived wiki repository's
     client, and stays off until it says yes.
   - `editmamei config set telemetry.features false`, or **Share feature names** in Claude Desktop.
     Turning off usage stats stops it too. See [privacy](docs/privacy.md).
-- **Delete several GIMP filters in one call.** `gimp_filter` op=delete takes `filter_ids`, up to
-  100. If any id is unknown, nothing is deleted.
+- **Delete several GIMP filters in one call.** `gimp_filter` op=delete takes `filter_ids`, up to 100. If any id is unknown, nothing is deleted.
 
 ### Fixed
 

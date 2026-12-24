@@ -102,6 +102,33 @@ describe('an adjustment for one layer', () => {
     moved(right!, GREEN);
   });
 
+  live('on a clipped layer names the layer under it, which changes too', async (d) => {
+    // Top on the right half, and Small clipped to it, covering its left part.
+    await d.ok('place_image', { file_path: half, name: 'Small', at: [W / 2 - 50, 0] });
+    await d.ok('layer', { op: 'set', layer: 'Small', clipped: true });
+    await d.ok('layer', { op: 'create', name: 'Over' });
+    await d.ok('layer', { op: 'set', layer: 'Over', clipped: true });
+    const r = await d.ok('add_adjustment', { ...DARKER, layer: 'Small', name: 'dark' });
+    expect(r).toMatchObject({ adjusts: ['Small', 'Top'] });
+    expect(await d.names()).toEqual(['Over', 'dark', 'Small', 'Top', 'Background']);
+    const [left, small, top] = await d.at(LEFT, [120, 50], [180, 50]);
+    near(left!, BROWN);
+    moved(small!, GREEN);
+    moved(top!, GREEN);
+  });
+
+  live('for all below goes over the clipped edits and is not clipped', async (d) => {
+    await d.ok('add_adjustment', { ...DARKER, layer: 'Top', name: 'one' });
+    await d.ok('add_adjustment', {
+      type: 'invert',
+      layer: 'Top',
+      name: 'all',
+      clip_to_below: false,
+    });
+    expect(await d.names()).toEqual(['all', 'one', 'Top', 'Background']);
+    moved((await d.at(LEFT))[0]!, BROWN);
+  });
+
   live('with none named changes everything below', async (d) => {
     await d.ok('add_adjustment', DARKER);
     const [left, right] = await d.at(LEFT, RIGHT);
@@ -132,6 +159,26 @@ describe('the selection', () => {
       { color: '#ff0000', at: 0 },
       { color: '#0000ff', at: 100 },
     ],
+  });
+
+  live('has the same shape after an adjustment', async (d) => {
+    const shape = async (adjust: boolean) => {
+      await d.ok('select', {
+        mode: 'ellipse',
+        region: { x: 20, y: 10, width: 90, height: 70 },
+        feather_px: 6,
+      });
+      if (adjust) {
+        await d.ok('add_adjustment', { ...DARKER, name: 'dark' });
+        await d.ok('layer', { op: 'set', layer: 'dark', visible: false });
+      }
+      await d.ok('fill', { op: 'color_layer', color: '#ff0000', name: 'red' });
+      const img = await d.picture();
+      await d.ok('layer', { op: 'delete', layer: 'red' });
+      return img.data;
+    };
+    const [before, after] = [await shape(false), await shape(true)];
+    expect(Math.max(...after.map((v, i) => Math.abs(v - before[i]!)))).toBeLessThanOrEqual(2);
   });
 
   live('is still there after a mask is made of it', async (d) => {

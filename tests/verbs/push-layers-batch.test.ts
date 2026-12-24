@@ -116,7 +116,7 @@ describe('transform_layer interpolation', () => {
       });
       expect(h.calls).toEqual([]);
       expect(h.scripts).toEqual([]);
-      expect(p[op].unsupportedFields).toEqual(['interpolation']);
+      expect(p[op].unsupportedValues).toEqual({ interpolation: ['nohalo', 'lohalo'] });
     }
     const h = harness('photoshop', '1', { script: () => ({ kept: false }) });
     await p.scale.run({ op: 'scale', percent: 50, interpolation: 'cubic' }, h.ctx);

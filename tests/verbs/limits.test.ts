@@ -20,6 +20,21 @@ const here = (verb: VerbSpec, ...editors: EditorAdapter[]) =>
 const prop = (v: VerbSpec, field: string) =>
   (v.input.properties as Record<string, { enum?: unknown[]; description?: string }>)[field];
 
+interface Schema {
+  type?: string | string[];
+  enum?: unknown[];
+  minimum?: number;
+}
+/** Values to try for a field; for a switch, both sides. */
+function samples(s: Schema): unknown[] {
+  if (s.enum) return [s.enum[0]];
+  const type = Array.isArray(s.type) ? s.type[0] : s.type;
+  if (type === 'boolean') return [true, false];
+  if (type === 'number' || type === 'integer') return [Math.max(1, s.minimum ?? 1)];
+  if (type === 'object') return [{}];
+  return [type === 'array' ? [] : 'x'];
+}
+
 describe('withoutUnsupported', () => {
   it('leaves out a field only PhotoCraft’s absence of it decides', () => {
     expect(prop(here(exportPhoto, photocraftAdapter), 'png_compression')).toBeUndefined();
@@ -77,6 +92,50 @@ describe('withoutUnsupported', () => {
         ).not.toThrow();
       }
     }
+  });
+});
+
+describe('what an editor is said to lack', () => {
+  const declared = [photoshopAdapter, gimpAdapter].flatMap((editor) =>
+    Object.entries(editor.bindings).flatMap(([verb, ops]) =>
+      Object.entries(ops ?? {}).flatMap(([op, b]) => [
+        ...(b?.unsupportedFields ?? []).map((f) => [editor, verb, op, f, undefined] as const),
+        ...Object.entries(b?.unsupportedValues ?? {}).flatMap(([f, vs]) =>
+          vs.map((v) => [editor, verb, op, f, v] as const)
+        ),
+      ])
+    )
+  );
+  /** What a field goes with. */
+  const WITH: Record<string, Record<string, unknown>> = {
+    screen_lpi: { color_mode: 'bitmap', method: 'halftone_screen' },
+    screen_angle_degrees: { color_mode: 'bitmap', method: 'halftone_screen' },
+    dot_shape: { color_mode: 'bitmap', method: 'halftone_screen' },
+  };
+  const cases = declared.map(
+    ([editor, verb, op, field, value]) =>
+      [`${editor.editor} ${verb} ${op} ${field}`, editor, verb, op, field, value] as const
+  );
+  it.each(cases)('%s is refused by it', async (_name, editor, verb, op, field, value) => {
+    const spec = CORE_VERBS.find((v) => v.name === verb)!;
+    const schema = (spec.input.properties as Record<string, Schema>)[field]!;
+    const example = spec.ops.find((o) => o.name === op)!.example ?? {};
+    const codes: unknown[] = [];
+    for (const v of value === undefined ? samples(schema) : [value]) {
+      try {
+        await editor.bindings[verb]![op]!.run({ ...example, ...WITH[field], [field]: v }, {
+          doc: { editor: editor.editor, id: '1' },
+          invoke: async (tool: string) => {
+            throw new Error(`reached ${tool}`);
+          },
+          has: () => true,
+        } as never);
+      } catch (e) {
+        codes.push((e as { code?: string }).code);
+      }
+    }
+    // A switch one side of which is refused has no use left.
+    expect(codes).toContain('unsupported_field');
   });
 });
 

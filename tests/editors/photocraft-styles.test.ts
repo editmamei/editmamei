@@ -226,9 +226,20 @@ describe('PhotoCraft add_adjustment saturation, color_temperature, clarity', () 
     // All of a layer's live effects share one mask, which the first made.
     expect(await refusal(clarity())).toMatch(/one mask/);
     expect(sent('filter.cameraRaw')).toHaveLength(1);
-    expect((await clarity({ mask_from_selection: false })).structuredContent).toMatchObject({
-      masked: false,
-    });
+  });
+
+  it('clarity for the whole layer joins the live effects it has', async () => {
+    const { run, sent } = setup({ hasSelection: true });
+    const whole = (clarity: number) =>
+      run('add_adjustment', 'clarity', {
+        type: 'clarity',
+        layer: 'Photo',
+        clarity,
+        mask_from_selection: false,
+      });
+    await whole(20);
+    expect((await whole(10)).structuredContent).toMatchObject({ masked: false, filter_id: 2 });
+    expect(sent('filter.cameraRaw')).toHaveLength(2);
   });
 });
 

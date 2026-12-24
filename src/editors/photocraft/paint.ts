@@ -8,7 +8,7 @@
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { SMART, sf } from './effects.js';
-import { findLayer, layerState, pick, type FoundLayer } from './layers.js';
+import { layerState, pick, type FoundLayer } from './layers.js';
 import { isRetouchCopy, RETOUCH_COPY, retouchCopyName, shownBy, workLayer } from './stack.js';
 import { channels, layers, select, step, type Step } from './steps.js';
 
@@ -104,7 +104,8 @@ export interface Painted {
 
 /**
  * Run `make(layerId)` on the layer or a copy of it named `copyName`. The copy sits above the
- * layer, so the original stays as it was.
+ * layer, so the original stays as it was. It is a copy of the layer's retouch copy when that
+ * covers it.
  */
 export async function onLayerOrCopy(
   pc: PhotoCraftBackend,
@@ -115,7 +116,10 @@ export async function onLayerOrCopy(
   what: string,
   make: (layer: number) => Step[]
 ): Promise<Painted> {
-  const l = await findLayer(pc, index, layerName);
+  await pc.editing(index);
+  const s = await layerState(pc);
+  const found = pick(s.all, s.active, layerName);
+  const l = inPlace ? found : shownBy(s.all, found);
   paintable(l, what);
   return pc.verbCall(async () => {
     const id = inPlace ? l.id : await copyOf(pc, l, copyName(l));
@@ -447,9 +451,10 @@ export interface FillRequest {
 }
 
 /**
- * Content-Aware Fill. In place it fills the layer, and otherwise the layer's retouch copy when it
- * has one or is a smart object. A plain layer without one gets the fill on a new layer of its own
- * above it (PhotoCraft's "New Layer" output), and so does any fill given an opacity or a blend.
+ * Content-Aware Fill, in place or on the layer's retouch copy. One given an opacity or a blend goes
+ * on a new layer of its own above that (PhotoCraft's "New Layer" output), or above the layer itself
+ * when it is plain pixels and has no copy; the layer it was made from stays the active one, so the
+ * next repair is of the photo and not of the patch.
  */
 export async function contentAwareFill(
   pc: PhotoCraftBackend,
@@ -459,12 +464,10 @@ export async function contentAwareFill(
 ): Promise<Painted> {
   const { layer: l, ready } = await retouchLayer(pc, index, layerName, r.inPlace, 'fill');
   const at = await area(pc, r.region, r.boxes, r.select);
-  const own = r.opacity !== undefined || r.blend !== undefined;
-  const alone = !r.inPlace && l.kind !== SMART && !isRetouchCopy(l);
+  const fresh = r.opacity !== undefined || r.blend !== undefined;
   return pc.verbCall(async () => {
-    const on = alone ? { id: l.id, layer: l.name, copy: false } : await ready();
+    const on = fresh && l.kind !== SMART ? { id: l.id, layer: l.name, copy: false } : await ready();
     const before = (await layerState(pc)).all.map((x) => x.id);
-    const fresh = alone || own;
     await onArea(pc, 'Content-Aware Fill', at, [
       layers.target(on.id),
       step('edit.contentAwareFill', {
@@ -482,6 +485,7 @@ export async function contentAwareFill(
     const name = `Retouch (${l.name.replace(RETOUCH_COPY, '')})`;
     await pc.run('Fill layer', [
       step('layer.setProps', { layer: made.id, name, opacity: r.opacity, blend: r.blend }),
+      layers.target(on.id),
     ]);
     return { layer: name, copy: true };
   });

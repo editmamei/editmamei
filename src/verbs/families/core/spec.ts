@@ -1010,7 +1010,7 @@ export const addAdjustment = defineVerb({
       clip_to_below: {
         type: 'boolean',
         description:
-          'Clip the new adjustment to the layer directly below it, so it affects only that layer (Photoshop, PhotoCraft). Default false.',
+          'Clip the new adjustment to the layer directly below it, so it affects only that layer (Photoshop, PhotoCraft). Default false; in PhotoCraft true when layer is given, and false then makes it change everything below.',
       },
       group: {
         type: 'string',

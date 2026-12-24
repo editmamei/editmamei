@@ -430,7 +430,7 @@ export function paramsOf(k: Codec, a: Args, size: Size, now?: Params): Params {
     );
   }
   if (k.type === 'vignette') return vignetteParams(a, now);
-  // The other editors' noise is gray unless told otherwise.
+  // Gray unless told otherwise, as GIMP's.
   if (k.type === 'add_noise' && !now) a = { ...a, monochrome: a.monochrome ?? true };
   let out: Params = {};
   for (const f of k.fields)

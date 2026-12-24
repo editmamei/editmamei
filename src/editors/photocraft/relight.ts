@@ -8,7 +8,7 @@ import type { DecodedImage } from '../../detection/runtime.js';
 import { applyEffect, filtersOf, retuneEffect, sf } from './effects.js';
 import { downscale, exactComposite } from './image.js';
 import { readActive } from './inspect.js';
-import { findEditLayer, flatten, layerState, type RawLayer } from './layers.js';
+import { findEditLayer, flatten, layerState, type FoundLayer, type RawLayer } from './layers.js';
 import { inThrowaway } from './look.js';
 import { layers } from './steps.js';
 
@@ -22,12 +22,11 @@ async function relightFilter(
   pc: PhotoCraftBackend,
   index: number,
   layerName: string | undefined
-): Promise<{ layer: string; filterId?: number }> {
+): Promise<{ on: FoundLayer; filterId?: number }> {
   const on = await findEditLayer(pc, index, layerName);
-  const layer = on.name;
   const filters = await filtersOf(pc, on.id);
   const at = filters.map((f) => f.command).lastIndexOf(RELIGHT);
-  return at < 0 ? { layer } : { layer, filterId: at + 1 };
+  return at < 0 ? { on } : { on, filterId: at + 1 };
 }
 
 async function refuseSelection(pc: PhotoCraftBackend): Promise<void> {
@@ -53,10 +52,10 @@ export async function relightLayer(
   const found = await relightFilter(pc, index, layerName);
   await refuseSelection(pc);
   if (found.filterId !== undefined && !newFilter) {
-    const r = await retuneEffect(pc, index, found.layer, found.filterId, () => params);
+    const r = await retuneEffect(pc, index, found.on, found.filterId, () => params);
     return { layer: r.layer, filterId: found.filterId, added: false };
   }
-  const r = await applyEffect(pc, index, found.layer, { command: RELIGHT, params, smart: true });
+  const r = await applyEffect(pc, index, found.on, { command: RELIGHT, params, smart: true });
   return { layer: r.layer, filterId: r.filterId ?? 1, added: true };
 }
 
@@ -69,11 +68,11 @@ export async function relightPreview(
   maxSide: number,
   newFilter = false
 ): Promise<DecodedImage> {
-  const target = await findEditLayer(pc, index, layerName);
+  const found = await relightFilter(pc, index, layerName);
+  const target = found.on;
   if (target.group) {
     throw new PhotoCraftError(`${target.name} is a group: relight a layer.`, 'bad_input');
   }
-  const found = await relightFilter(pc, index, target.name);
   await refuseSelection(pc);
   const at = (await layerState(pc)).all.findIndex((l) => l.id === target.id);
   return inThrowaway(

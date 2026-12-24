@@ -115,47 +115,59 @@ const SAME: Record<string, (typeof COCO_LABELS)[number]> = {
 };
 
 /** Words for a kind of one of them, or a part of the scene it stands in: offered, never assumed. */
-const NEAR: Record<string, (typeof COCO_LABELS)[number]> = {
-  man: 'person',
-  woman: 'person',
-  boy: 'person',
-  girl: 'person',
-  child: 'person',
-  kid: 'person',
-  baby: 'person',
-  people: 'person',
-  puppy: 'dog',
-  kitten: 'cat',
-  plant: 'pottedplant',
-  table: 'diningtable',
-  desk: 'diningtable',
-  glass: 'wine glass',
-  mug: 'cup',
-  bag: 'handbag',
-  ball: 'sports ball',
-  van: 'car',
-};
+const NEAR = new Map<string, (typeof COCO_LABELS)[number]>(
+  Object.entries({
+    man: 'person',
+    woman: 'person',
+    boy: 'person',
+    girl: 'person',
+    child: 'person',
+    kid: 'person',
+    baby: 'person',
+    people: 'person',
+    puppy: 'dog',
+    kitten: 'cat',
+    plant: 'pottedplant',
+    table: 'diningtable',
+    desk: 'diningtable',
+    glass: 'wine glass',
+    mug: 'cup',
+    bag: 'handbag',
+    ball: 'sports ball',
+    van: 'car',
+  } as const)
+);
 
 const BY_KEY = new Map([
   ...COCO_LABELS.map((l) => [labelKey(l), l] as const),
   ...Object.entries(SAME),
 ]);
 
+/** What `find` has for a word, or for the one it is the plural of. */
+function forms(word: string, find: (word: string) => string | undefined): string | undefined {
+  return (
+    find(word) ??
+    (word.endsWith('s') ? find(word.slice(0, -1)) : undefined) ??
+    (word.endsWith('es') ? find(word.slice(0, -2)) : undefined)
+  );
+}
+
 /** The finder's own name for `words`, a plural included; undefined when it knows no such thing. */
 export function knownObject(words: string): string | undefined {
   const key = labelKey(words);
-  return BY_KEY.get(key) ?? (key.endsWith('s') ? BY_KEY.get(key.slice(0, -1)) : undefined);
+  return forms(key, (k) => BY_KEY.get(k));
 }
 
 /** Why `words` finds nothing: the finder has no such name. Suggests the nearest it has. */
 export function unknownObject(words: string): string {
   const parts = words.toLowerCase().match(/[a-z]+/g) ?? [];
   const last = parts.at(-1) ?? '';
-  const near = knownObject(last) ?? NEAR[last] ?? NEAR[last.replace(/s$/, '')];
+  if (/^faces?$/.test(last)) {
+    return `The object finder has no "${words}". find_objects kind=faces finds faces.`;
+  }
+  const near = knownObject(last) ?? forms(last, (w) => NEAR.get(w));
   return (
     `The object finder knows 80 everyday things, each by one name, and "${words}" is not one of them.` +
-    (near
-      ? ` Try "${near}", with which to pick among several.`
-      : ` It knows: ${COCO_LABELS.join(', ')}.`)
+    (near ? ` Try "${near}".` : ` It knows: ${COCO_LABELS.join(', ')}.`)
   );
 }

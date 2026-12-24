@@ -99,6 +99,12 @@ export async function refineClean(
   if (!d.hasSelection) {
     throw new PhotoCraftError('Nothing is selected to change. Nothing was changed.', 'bad_input');
   }
+  if (from.group) {
+    throw new PhotoCraftError(
+      `${from.name} is a group, with no pixels of its own to clean: select a layer inside it. Nothing was changed.`,
+      'bad_input'
+    );
+  }
   const replace = (d.channels?.alpha ?? []).some((c) => c.name === saveAs);
   const keep = `editmamei-keep-${process.pid}-${++kept}`;
   return pc.verbCall(async () => {
@@ -120,8 +126,12 @@ export async function refineClean(
       layers.target(from.id),
     ]);
     const clean = (await layerState(pc)).all.find((l) => l.id === made.layer)?.name ?? '';
+    const after = await selectedNow(pc);
+    if (!after.hasSelection) {
+      throw new PhotoCraftError('Refine edge left nothing selected.', 'command_failed');
+    }
     return {
-      ...(await selectedNow(pc)),
+      ...after,
       ...(saveAs !== undefined ? { savedAs: saveAs } : {}),
       from: from.name,
       clean,

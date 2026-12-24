@@ -16,7 +16,8 @@ export function isBottom(all: readonly FoundLayer[], l: FoundLayer): boolean {
 /**
  * The layer a new edit of `target` goes above: the topmost of the edits it already has, so edits
  * apply in the order they were made. Those are the layers clipped to it or, for the bottom layer,
- * the adjustments right above it.
+ * the adjustments right above it. A layer that is clipped itself has only the adjustments right
+ * above it: another picture there is clipped to the same base, not to it.
  */
 export function editsOn(all: readonly FoundLayer[], target: FoundLayer): FoundLayer {
   const siblings = siblingsOf(all, target);
@@ -24,10 +25,36 @@ export function editsOn(all: readonly FoundLayer[], target: FoundLayer): FoundLa
   let top = target;
   for (let i = siblings.findIndex((l) => l.id === target.id) - 1; i >= 0; i--) {
     const l = siblings[i]!;
-    if (!l.clipped && !(bottom && l.adjustment !== undefined)) break;
+    const own = target.clipped
+      ? l.clipped && l.adjustment !== undefined
+      : l.clipped || (bottom && l.adjustment !== undefined);
+    if (!own) break;
     top = l;
   }
   return top;
+}
+
+/** What an adjustment clipped right above `l`, itself a clipped layer, changes beside it. */
+export function clippedWith(all: readonly FoundLayer[], l: FoundLayer): FoundLayer[] {
+  if (!l.clipped) return [];
+  const siblings = siblingsOf(all, l);
+  const under = siblings.slice(siblings.findIndex((x) => x.id === l.id) + 1);
+  const base = under.findIndex((x) => !x.clipped);
+  return under
+    .slice(0, base < 0 ? under.length : base + 1)
+    .filter((x) => x.adjustment === undefined);
+}
+
+/**
+ * The layer a new one that is not clipped goes above to sit over `l`: `l` with the layers clipped
+ * to it. Right above `l`, PhotoCraft would clip the new layer too.
+ */
+export function overClipped(all: readonly FoundLayer[], l: FoundLayer): FoundLayer {
+  if (l.clipped) return l;
+  const siblings = siblingsOf(all, l);
+  let at = siblings.findIndex((x) => x.id === l.id);
+  while (at > 0 && siblings[at - 1]!.clipped) at--;
+  return siblings[at]!;
 }
 
 /** The layer an adjustment is clipped to, or the only layer under it; undefined when it has several. */
@@ -75,16 +102,20 @@ function copyAbove(all: readonly FoundLayer[], l: FoundLayer): FoundLayer | unde
     .find((x) => isRetouchCopy(x) && x.name.replace(RETOUCH_COPY, '') === base);
 }
 
+/** A layer and its retouch copies, each of the one before it, hidden ones too. */
+export function withCopies(all: readonly FoundLayer[], l: FoundLayer): FoundLayer[] {
+  const out = [l];
+  for (let next = copyAbove(all, l); next; next = copyAbove(all, next)) out.push(next);
+  return out;
+}
+
 /**
  * The layer an edit of `l` shows on: its newest visible retouch copy, which covers whatever is done
  * to the layer underneath, or the layer itself.
  */
 export function shownBy(all: readonly FoundLayer[], l: FoundLayer): FoundLayer {
-  let shown = l;
-  for (let next = copyAbove(all, l); next; next = copyAbove(all, next)) {
-    if (next.visible) shown = next;
-  }
-  return shown;
+  const [own, ...copies] = withCopies(all, l);
+  return copies.reverse().find((x) => x.visible) ?? own!;
 }
 
 // ── the default layer ──

@@ -7,7 +7,7 @@ import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { applyEffect, filtersOf, retuneEffect, type SmartFilter } from './effects.js';
-import { findEditLayer, layerState } from './layers.js';
+import { findEditLayer, layerState, type FoundLayer } from './layers.js';
 import { openPhoto, type Opened } from './open-photo.js';
 
 export const CAMERA_RAW = 'filter.cameraRaw';
@@ -17,13 +17,13 @@ export async function developFilter(
   pc: PhotoCraftBackend,
   index: number,
   layerName: string | undefined
-): Promise<{ layer: string; filterId?: number; filter?: SmartFilter }> {
+): Promise<{ layer: string; on: FoundLayer; filterId?: number; filter?: SmartFilter }> {
   // Where a new one would go: a layer covered by its retouch copy is developed on the copy.
   const on = await findEditLayer(pc, index, layerName);
   const layer = on.name;
   const filters = await filtersOf(pc, on.id);
   const at = filters.findIndex((f) => f.command === CAMERA_RAW);
-  return at < 0 ? { layer } : { layer, filterId: at + 1, filter: filters[at] };
+  return at < 0 ? { layer, on } : { layer, on, filterId: at + 1, filter: filters[at] };
 }
 
 /** Set `params` on the layer's Camera Raw filter, adding one when it has none. */
@@ -41,14 +41,14 @@ export async function developLayer(
     );
   }
   if (found.filterId === undefined) {
-    const r = await applyEffect(pc, index, found.layer, {
+    const r = await applyEffect(pc, index, found.on, {
       command: CAMERA_RAW,
       params: params({}),
       smart: true,
     });
     return { layer: r.layer, filterId: r.filterId ?? 1, added: true };
   }
-  const r = await retuneEffect(pc, index, found.layer, found.filterId, (f) => params(f.params));
+  const r = await retuneEffect(pc, index, found.on, found.filterId, (f) => params(f.params));
   return { layer: r.layer, filterId: found.filterId, added: false };
 }
 

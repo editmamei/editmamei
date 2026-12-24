@@ -5,7 +5,7 @@
  *
  * The photo is a gray checkerboard with a red spot, 400 x 300.
  */
-import { statSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { encodePng } from '@editmamei/verbs/reference/image.ts';
@@ -35,6 +35,15 @@ const inSpot = (x: number, y: number) => SPOTS.some(([a, b]) => Math.hypot(x - a
 const chart = painted(W, H, (x, y) =>
   inSpot(x, y) ? [220, 20, 20] : ((x >> 3) + (y >> 3)) % 2 ? [150, 150, 150] : [110, 110, 110]
 );
+/** A PNG chunk's contents. */
+function chunk(png: Buffer, type: string): Buffer | undefined {
+  for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at)) {
+    if (png.toString('latin1', at + 4, at + 8) === type) {
+      return png.subarray(at + 8, at + 8 + png.readUInt32BE(at));
+    }
+  }
+  return undefined;
+}
 const red = (c: number[]) => c[0]! - c[1]! > 60;
 
 let engine: LiveEngine;
@@ -133,6 +142,39 @@ describe('retouching', () => {
   });
 });
 
+describe('repairs of one kind after another', () => {
+  live('a heal after a fill works on the photo, on the same copy', async (d) => {
+    await d.ok('retouch', { op: 'fill', region: { x: 85, y: 85, width: 30, height: 30 } });
+    await d.ok('retouch', heal(SPOTS[1]!));
+    expect(await d.names()).toEqual(['Background (retouch)', 'Background']);
+    expect((await d.at(...SPOTS)).map(red)).toEqual([false, false]);
+  });
+
+  live('a heal after a fill on its own layer works on the photo', async (d) => {
+    const region = { x: 85, y: 85, width: 30, height: 30 };
+    const r = await d.ok('retouch', { op: 'fill', region, opacity: 100 });
+    expect(r.layer).toBe('Retouch (Background)');
+    await d.ok('retouch', heal(SPOTS[1]!));
+    expect(await d.names()).toContain('Background (retouch)');
+    expect((await d.at(SPOTS[1]!)).map(red)).toEqual([false]);
+  });
+});
+
+describe('two layers with one name', () => {
+  live('develop with none named changes the active one alone', async (d) => {
+    // The second copy goes between the first and the photo, and is the active layer.
+    await d.ok('layer', { op: 'duplicate', layer: 'Background', name: 'Photo' });
+    await d.ok('layer', { op: 'duplicate', layer: 'Background', name: 'Photo' });
+    await d.ok('develop', { op: 'adjust_layer', exposure: 1 });
+    const { layers } = await d.ok('inspect', { what: 'layers' });
+    expect((layers as Answer[]).map((l) => [l.name, l.kind])).toEqual([
+      ['Photo', 'Pixel'],
+      ['Photo', 'Smart Object'],
+      ['Background', expect.any(String)],
+    ]);
+  });
+});
+
 describe('clarity', () => {
   const box: [number, number, number, number] = [40, 40, 200, 200];
   const select = (d: LiveDoc) => d.select(40, 40, 160, 160);
@@ -147,6 +189,18 @@ describe('clarity', () => {
     expect(c.inside).toBeGreaterThan(1);
     expect(c.outside).toBeLessThan(0.1);
     expect(await d.selection()).toEqual(was);
+  });
+
+  live('is refused where the live effects are kept to an earlier part', async (d) => {
+    await select(d);
+    await d.ok('add_adjustment', { type: 'clarity', clarity: 80 });
+    const was = await d.picture();
+    const whole = { type: 'clarity', clarity: 40, mask_from_selection: false };
+    expect(await d.refused('add_adjustment', whole)).toMatch(/Bake them first/);
+    expect((await d.picture()).data).toEqual(was.data);
+    await d.ok('bake', { op: 'in_place' });
+    await d.ok('add_adjustment', whole);
+    expect((await change(d, box)).outside).toBeGreaterThan(0.5);
   });
 
   live('covers all but the selection', async (d) => {
@@ -310,6 +364,8 @@ describe('the document', () => {
     const small = await save('small.png', { long_edge_px: 200, color_profile: 'srgb', ppi: 300 });
     expect(small).toMatchObject({ width: 200, height: 150 });
     const got = readImage(file('small.png'));
+    const dots = chunk(readFileSync(file('small.png')), 'pHYs')!;
+    expect(dots.readUInt32BE(0) * 0.0254).toBeCloseTo(300, 0);
     expect([got.width, got.height]).toEqual([200, 150]);
     expect(await save('same.jpg', { long_edge_px: 5000 })).toMatchObject({ width: W, height: H });
     for (const tiff_compression of ['none', 'lzw', 'adobe_deflate']) {

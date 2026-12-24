@@ -132,6 +132,34 @@ describe('a host editor list', () => {
   });
 });
 
+describe('a setting an editor lacks', () => {
+  const editor = (name: string, here: boolean, unsupportedFields?: string[]): EditorAdapter => ({
+    editor: name,
+    presenceTool: `${name}_ping`,
+    present: () => here,
+    description: { label: name, prefix: name, place: 'desktop' },
+    bindings: {
+      crop: {
+        default: {
+          tool: `${name}_crop`,
+          provided: true,
+          run: async () => ({ content: [] }),
+          ...(unsupportedFields ? { unsupportedFields } : {}),
+        },
+      },
+    },
+    listDocuments: async () => [],
+  });
+  const offers = (...adapters: EditorAdapter[]) =>
+    'aspect' in props(host(adapters).registered.get('crop'));
+
+  it('is offered while an editor that is here has it, and not for one that is not', () => {
+    expect(offers(editor('one', true, ['aspect']))).toBe(false);
+    expect(offers(editor('one', true, ['aspect']), editor('two', true))).toBe(true);
+    expect(offers(editor('one', true, ['aspect']), editor('two', false))).toBe(false);
+  });
+});
+
 describe('where a call would go', () => {
   it('finds the editor and document the engine would use, running nothing', async () => {
     const { m, calls } = host([CLOUD]);

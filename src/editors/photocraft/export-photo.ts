@@ -106,9 +106,8 @@ function opaque(top: Awaited<ReturnType<typeof layerState>>['top']): boolean {
  * Save a document. The extension picks the format: .psd/.psb/.pcraft keep layers (and the open
  * document becomes that file); any other format is a flattened copy. What the file needs and the
  * document isn't (white behind it, another size, profile or bit depth) is done on a duplicate,
- * closed afterwards,
- * so the open document is as it was. The path must be inside the engine's PhotoCraft write root; a
- * relative path is taken inside it.
+ * closed afterwards, so the open document is as it was. The path must be inside the engine's
+ * PhotoCraft write root; a relative path is taken inside it.
  */
 export async function exportPhoto(
   pc: PhotoCraftBackend,

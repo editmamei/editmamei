@@ -12,6 +12,7 @@ import { encode as encodeJpeg } from 'jpeg-js';
 import { afterAll } from 'vitest';
 import {
   PhotoCraftBackend,
+  PhotoCraftError,
   type PhotoCraftConfig,
   type PhotoCraftLink,
 } from '@editmamei/backends/photocraft/backend.ts';
@@ -84,6 +85,8 @@ export interface FakeLayerSeed {
   name: string;
   hasMask?: boolean;
   visible?: boolean;
+  /** Clipped to the layer below. */
+  clipped?: boolean;
   /** An adjustment layer of this PhotoCraft kind (e.g. curves). */
   adjustment?: string;
   /** A smart object (with no Smart Filters yet). */
@@ -158,6 +161,8 @@ export interface FakeLayer {
     opacity: number;
     blend: string;
   }>;
+  /** Its Smart Filters are held to a selection: one mask for all, which doc_inspect leaves out. */
+  filterMask?: boolean;
   /** Its layer styles, in PhotoCraft's effects order. */
   effects?: { enabled: boolean; items: Array<{ enabled: boolean; kind: string }> };
   hasXmp?: boolean;
@@ -212,6 +217,13 @@ const STYLE_KINDS: Record<string, string> = {
   colorOverlay: 'Color Overlay',
 };
 
+/** The layer list as doc_inspect gives it. */
+const withoutFilterMasks = (list: FakeLayer[]): FakeLayer[] =>
+  list.map(({ filterMask: _, ...l }) => ({
+    ...structuredClone(l),
+    ...(l.children ? { children: withoutFilterMasks(l.children) } : {}),
+  }));
+
 /** Commands that read, or change no History row. */
 const NO_HISTORY =
   /^(history\.(newSnapshot|deleteSnapshot|selectState)|channel\.target|type\.(info|fonts))/;
@@ -237,6 +249,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     opacity: 1,
     blend: s.children ? 'Pass Through' : 'Normal',
     hasMask: s.hasMask ?? false,
+    ...(s.clipped ? { clipped: true } : {}),
     ...(s.adjustment ? { adjustment: { kind: s.adjustment, params: {} } } : {}),
     ...(s.children ? { children: s.children.map(make) } : { bounds: s.bounds ?? [0, 0, 100, 80] }),
   });
@@ -354,6 +367,8 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     typeof p.layer === 'number' ? p.layer : state.activeLayer;
   function insertAbove(layer: FakeLayer, anchor = state.activeLayer): void {
     const w = where(anchor);
+    // Between a layer and one clipped to it, PhotoCraft clips the new layer too.
+    if (w && w.list[w.at - 1]?.clipped) layer.clipped = true;
     if (w) w.list.splice(w.at, 0, layer);
     else state.layers.unshift(layer);
     state.activeLayer = layer.id;
@@ -513,6 +528,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         if (l?.kind !== 'Smart Object') throw new Error('not a smart object');
         l.kind = 'Pixel';
         delete l.smartFilters;
+        delete l.filterMask;
         return null;
       }
       case 'layer.smartFilter.setParams':
@@ -529,9 +545,20 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
           if (typeof params.blend === 'string') f.blend = params.blend;
           if (typeof params.opacity === 'number') f.opacity = params.opacity;
         }
-        if (id.endsWith('delete')) list.splice(i, 1);
+        if (id.endsWith('delete')) {
+          list.splice(i, 1);
+          if (!list.length) delete layerOf(targetOf(params))!.filterMask;
+        }
         return null;
       }
+      case 'layer.smartFilter.disableFilterMask':
+        if (!layerOf(targetOf(params))?.filterMask) {
+          throw new PhotoCraftError(
+            'PhotoCraft refused command_run: the smart object has no filter mask',
+            'command_failed'
+          );
+        }
+        return null;
       case 'layer.releaseClippingMask': {
         const l = layerOf(targetOf(params));
         if (l) l.clipped = false;
@@ -915,7 +942,12 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         const l = layerOf(targetOf(params));
         if (l?.adjustment) {
           const { layer: _layer, ...rest } = params;
-          l.adjustment.params = { ...l.adjustment.params, ...rest };
+          const now = l.adjustment.params;
+          // A setting that is an object, such as one color's levels, is merged too.
+          for (const [k, v] of Object.entries(rest)) {
+            const nested = v !== null && typeof v === 'object' && !Array.isArray(v);
+            now[k] = nested ? { ...(now[k] as object | undefined), ...v } : v;
+          }
         }
         return null;
       }
@@ -925,7 +957,9 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
       /^filter\.|^image\.adjustments\.(shadowsHighlights|colorLookup)$/.test(id) &&
       layerOf(state.activeLayer)?.kind === 'Smart Object'
     ) {
-      layerOf(state.activeLayer)!.smartFilters!.push({
+      const l = layerOf(state.activeLayer)!;
+      if (!l.smartFilters!.length && state.hasSelection) l.filterMask = true;
+      l.smartFilters!.push({
         command: id,
         params,
         visible: true,
@@ -945,6 +979,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
         blend: 'Normal',
         hasMask: true,
         adjustment: { kind, params },
+        ...(params.clipToPrevious === true ? { clipped: true } : {}),
       };
       insertAbove(l);
       // Masked to the selection, which it uses up; with none it gets a mask that hides nothing.
@@ -1009,7 +1044,7 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
               selectionBounds: state.hasSelection ? [0, 0, 10, 10] : null,
               history: state.history.slice(0, state.current + 1),
               revision: state.revision,
-              layers: structuredClone(state.layers),
+              layers: withoutFilterMasks(state.layers),
               activeLayer: state.activeLayer,
               selectedLayers: state.selectedLayers,
               channels: { alpha: state.alpha.map((name, i) => ({ name, index: 3 + i })) },

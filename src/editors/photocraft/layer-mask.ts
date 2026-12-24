@@ -77,15 +77,16 @@ export async function invertMask(
 ): Promise<Changed> {
   const { l, hasSelection } = await target(pc, index, layer);
   needsMask(l);
-  await pc.run('Invert layer mask', [
-    ...wholeMask(l),
-    ...onWholeMask(hasSelection, [
+  await pc.run(
+    'Invert layer mask',
+    onWholeMask(hasSelection, [
+      ...wholeMask(l),
       layers.target(l.id),
       channels.targetLayerMask(),
       masks.invertTarget(),
       channels.targetComposite(),
-    ]),
-  ]);
+    ])
+  );
   return { id: l.id, name: l.name };
 }
 
@@ -93,11 +94,11 @@ export async function deleteMask(
   pc: PhotoCraftBackend,
   index: number,
   layer?: string
-): Promise<Changed> {
+): Promise<Changed & { had: boolean }> {
   const { l } = await target(pc, index, layer);
   needsMask(l);
   if (l.hasMask) await pc.run('Delete layer mask', [masks.remove(l.id)]);
-  return { id: l.id, name: l.name };
+  return { id: l.id, name: l.name, had: l.hasMask };
 }
 
 /** Bake the mask into the layer's pixels. */
@@ -130,10 +131,10 @@ export async function gradientMask(
   to: number[]
 ): Promise<Changed> {
   const { l, hasSelection } = await target(pc, index, layer);
-  const steps: Step[] = [
+  const steps = onWholeMask(hasSelection, [
     ...(l.hasMask ? [] : [masks.create(l.id, 'revealAll')]),
-    ...onWholeMask(hasSelection, [masks.gradient(l.id, from, to)]),
-  ];
+    masks.gradient(l.id, from, to),
+  ]);
   await pc.run('Mask gradient', steps);
   return { id: l.id, name: l.name };
 }
@@ -157,10 +158,10 @@ export async function radialMask(
   const { l, hasSelection } = await target(pc, index, layer);
   const c = center ?? [w / 2, h / 2];
   const r = radius ?? Math.min(w, h) / 2;
-  const steps: Step[] = [
+  const steps = onWholeMask(hasSelection, [
     ...(l.hasMask ? [] : [masks.create(l.id, 'revealAll')]),
-    ...onWholeMask(hasSelection, [masks.gradient(l.id, c, [c[0] + r, c[1]], 'radial')]),
-  ];
+    masks.gradient(l.id, c, [c[0] + r, c[1]], 'radial'),
+  ]);
   await pc.run('Mask gradient', steps);
   return { id: l.id, name: l.name, center: c, radius: r };
 }
@@ -171,10 +172,12 @@ export async function setMask(
   layer: string | undefined,
   o: { enabled?: boolean; linked?: boolean }
 ): Promise<Changed> {
-  const { l } = await target(pc, index, layer);
+  const { l, hasSelection } = await target(pc, index, layer);
   needsMask(l);
   const steps: Step[] = [
-    ...(o.enabled !== undefined || o.linked !== undefined ? wholeMask(l) : []),
+    ...(o.enabled !== undefined || o.linked !== undefined
+      ? restoringSelection(hasSelection && !l.hasMask, wholeMask(l))
+      : []),
     ...(o.enabled !== undefined ? [masks.enabled(l.id, o.enabled)] : []),
     ...(o.linked !== undefined ? [masks.linked(l.id, o.linked)] : []),
   ];

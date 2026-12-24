@@ -8,7 +8,7 @@ import {
   restoringSelection,
   type FoundLayer,
 } from './layers.js';
-import { adjustedBy, editsOn, isBottom, shownBy } from './stack.js';
+import { adjustedBy, clippedWith, editsOn, isBottom, overClipped, shownBy } from './stack.js';
 import {
   channels,
   layer,
@@ -29,8 +29,8 @@ export interface AdjustmentRequest extends AdjustmentLayerOptions {
   /** With mask 'selection': mask everything but the selection. */
   invertMask?: boolean;
   /**
-   * The layer it is for, by name. It changes that layer alone, unless `clipToPrevious` or `group`
-   * is given: then it goes above the layer, and `clipToPrevious` or the group says what it changes.
+   * The layer it is for, by name. It changes that layer alone, unless `group` is given or
+   * `clipToPrevious` is false: then it changes what is below it.
    */
   layer?: string;
   /** Put it inside this group (by name), at its top. */
@@ -38,11 +38,13 @@ export interface AdjustmentRequest extends AdjustmentLayerOptions {
 }
 
 export interface AdjustmentAdded {
-  layerId: number | null;
+  layerId: number;
   name: string | null;
   masked: boolean;
-  /** The one layer it changes, when it was made for one. */
-  only?: string;
+  /** The layer it was made for. */
+  on?: string;
+  /** The others it changes with that one, where they show: a layer that is clipped shares its base. */
+  also?: string[];
   /** The settings PhotoCraft applied, as it reports them. */
   applied: unknown;
 }
@@ -50,18 +52,20 @@ export interface AdjustmentAdded {
 /**
  * Where a new adjustment goes and whether it is clipped there. One for a named layer goes above the
  * edits that layer has and is clipped to it, unless nothing lies below. One that names none goes
- * above the active layer and the edits it has, and changes everything below.
+ * above the active layer and the edits it has, and changes everything below. Either goes on the
+ * retouch copy that covers its layer.
  */
 function placeOf(
   s: Awaited<ReturnType<typeof layerState>>,
   req: AdjustmentRequest
-): { above?: FoundLayer; clip?: boolean; only?: FoundLayer } {
-  const own = req.group !== undefined || req.clipToPrevious !== undefined;
+): { above?: FoundLayer; clip?: boolean; on?: FoundLayer } {
   if (req.layer !== undefined) {
     const named = pick(s.all, s.active, req.layer);
-    if (own || named.adjustment !== undefined) return { above: named, clip: req.clipToPrevious };
-    const only = shownBy(s.all, named);
-    return { above: editsOn(s.all, only), clip: !isBottom(s.all, only), only };
+    if (named.adjustment !== undefined) return { above: named, clip: req.clipToPrevious };
+    const on = shownBy(s.all, named);
+    if (req.group !== undefined) return { above: on, clip: req.clipToPrevious };
+    if (req.clipToPrevious === false) return { above: overClipped(s.all, on), clip: false };
+    return { above: editsOn(s.all, on), clip: req.clipToPrevious ?? !isBottom(s.all, on), on };
   }
   const active = s.all.find((l) => l.id === s.active);
   const on = active?.adjustment === undefined ? active : adjustedBy(s.all, active);
@@ -117,7 +121,9 @@ export async function addAdjustment(
       steps.findIndex((x) => x.id.startsWith('layer.newAdjustmentLayer.'))
     ] as { layer?: number } | undefined;
     const id = created?.layer;
-    if (id === undefined) return undefined;
+    if (id === undefined) {
+      throw new PhotoCraftError('PhotoCraft made no adjustment layer.', 'command_failed');
+    }
     if (group) await pc.run('Move into group', [layerOps.moveTo(id, group.id, 'into')]);
     if (overGroup) {
       await pc.run('Move above group', [
@@ -129,11 +135,13 @@ export async function addAdjustment(
     return id;
   });
   const added = (await layerState(pc)).all.find((l) => l.id === made);
+  const also = place.on ? clippedWith(before.all, place.on).map((l) => l.name) : [];
   return {
-    layerId: made ?? null,
+    layerId: made,
     name: added?.name ?? null,
     masked: Boolean(added?.hasMask && req.mask === 'selection'),
-    ...(place.only ? { only: place.only.name } : {}),
+    ...(place.on ? { on: place.on.name } : {}),
+    ...(also.length ? { also } : {}),
     applied: added?.settings ?? null,
   };
 }

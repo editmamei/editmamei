@@ -80,6 +80,7 @@ import {
 } from '../../adapters/photoshop-lib.js';
 import {
   applyEffect,
+  filtersMasked,
   listEffects,
   retuneEffect,
   verbBlend,
@@ -671,15 +672,24 @@ const addClarity = direct(async (a, ctx) => {
   }
   const on = await findEditLayer(pc, index, str(a.layer));
   // A layer's Smart Filters share one mask, which the first of them makes.
-  if (masked && Array.isArray(on.raw.smartFilters) && on.raw.smartFilters.length) {
-    throw new VerbError(
-      `"${on.name}" has live effects, and PhotoCraft gives all of a layer's live effects one mask, so clarity can't be kept to the selection there. Bake them first (bake op=in_place), or pass mask_from_selection false to put clarity on the whole layer. Nothing was changed.`,
-      'unsupported_field',
-      { editor: E, fields: ['mask_from_selection'] }
-    );
+  if (Array.isArray(on.raw.smartFilters) && on.raw.smartFilters.length) {
+    const shared = `and PhotoCraft gives all of a layer's live effects one mask, so clarity`;
+    if (await filtersMasked(pc, on.id)) {
+      throw new VerbError(
+        `"${on.name}" has live effects kept to an earlier selection, ${shared} would be kept to that one too. Bake them first (bake op=in_place). Nothing was changed.`,
+        'bad_input'
+      );
+    }
+    if (masked) {
+      throw new VerbError(
+        `"${on.name}" has live effects, ${shared} can't be kept to the selection there. Bake them first (bake op=in_place), or pass mask_from_selection false to put clarity on the whole layer. Nothing was changed.`,
+        'unsupported_field',
+        { editor: E, fields: ['mask_from_selection'] }
+      );
+    }
   }
   if (!Object.keys(params).length) params.clarity = 0;
-  const r = await applyEffect(pc, index, str(a.layer), {
+  const r = await applyEffect(pc, index, on, {
     command: 'filter.cameraRaw',
     params,
     smart: true,
@@ -745,13 +755,20 @@ const addAdjustmentLayer = direct(async (a, ctx) => {
     mask === 'selection'
       ? `, masked to ${a.invert_mask === true ? 'all but ' : ''}the selection`
       : '';
-  const only = r.only !== undefined ? `, on "${r.only}" alone` : '';
-  return result(`Added ${r.name ?? kind} (layer ${r.layerId})${only}${masked}.`, {
+  const names = (list: string[]) => list.map((n) => `"${n}"`).join(', ');
+  const on =
+    r.on === undefined
+      ? ''
+      : r.also
+        ? `, on "${r.on}"; it is clipped, so where it doesn't cover ${names(r.also)}, that changes too`
+        : `, on "${r.on}" alone`;
+  return result(`Added ${r.name ?? kind} (layer ${r.layerId})${on}${masked}.`, {
     layer_id: r.layerId,
     name: r.name,
     kind,
     masked: r.masked,
-    ...(r.only !== undefined ? { adjusts_only: r.only } : {}),
+    ...(r.on !== undefined && !r.also ? { adjusts_only: r.on } : {}),
+    ...(r.also ? { adjusts: [r.on, ...r.also] } : {}),
     applied_settings: r.applied,
   });
 });
@@ -1224,7 +1241,12 @@ const maskBindings: Record<string, Binding> = {
   }),
   delete: maskOp(async (a, index) => {
     const c = await deleteMask(photoCraft(), index, str(a.layer));
-    return changed(`Deleted the mask of ${c.name}.`, c);
+    return changed(
+      c.had
+        ? `Deleted the mask of ${c.name}.`
+        : `${c.name} has no mask: it covers the whole canvas. Nothing was changed.`,
+      c
+    );
   }),
   apply: maskOp(async (a, index) => {
     const c = await applyMask(photoCraft(), index, str(a.layer));
