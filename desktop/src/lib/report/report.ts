@@ -55,7 +55,6 @@ export interface ChatFacts {
   ready: boolean | null;
   provider: string | null;
   model: string | null;
-  mode: 'plan' | 'edit';
 }
 
 /** `publicName` is the rule for a model's name (`publicModelName`); null from it leaves the name out. */
@@ -63,17 +62,16 @@ export async function chatFacts(
   s: Pick<AiSettings, 'provider' | 'editmameiModel' | 'anthropicModel' | 'ollamaModel'>,
   saved: { base_url: string; model: string } | undefined,
   ready: ChatFacts['ready'],
-  mode: ChatFacts['mode'],
   publicName: (kind: KindToken, model: string) => Promise<string | null>
 ): Promise<ChatFacts> {
-  if (s.provider === 'editmamei') return { ready, provider: 'editmamei-ai', model: s.editmameiModel, mode };
+  if (s.provider === 'editmamei') return { ready, provider: 'editmamei-ai', model: s.editmameiModel };
   const target = chatTarget(s, saved);
-  if (!target?.model) return { ready, provider: target?.kind ?? null, model: null, mode };
+  if (!target?.model) return { ready, provider: target?.kind ?? null, model: null };
   if (s.provider === 'openai-compatible' && saved && isEditmameiAiBase(saved.base_url)) {
     const ours = saved.model === EDITMAMEI_AI_MODEL || isAccountModel(saved.model);
-    return { ready, provider: 'editmamei-ai-key', model: ours ? saved.model : 'custom', mode };
+    return { ready, provider: 'editmamei-ai-key', model: ours ? saved.model : 'custom' };
   }
-  return { ready, provider: target.kind, model: await publicName(target.kind, target.model), mode };
+  return { ready, provider: target.kind, model: await publicName(target.kind, target.model) };
 }
 
 /**

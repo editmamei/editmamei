@@ -11,7 +11,7 @@ import { nav } from '../nav.svelte';
 import { recentErrors } from './app-errors';
 import { buildDiagnostics, chatFacts, engineBundle, publicModelName } from './report';
 
-/** The diagnostics, or null when they could not be put together (an engine that answers in a shape this app doesn't know). */
+/** The diagnostics, or null when they could not be put together at all (an engine that answers in a shape this app doesn't know). */
 export async function gatherDiagnostics(): Promise<Record<string, unknown> | null> {
   try {
     return await collect();
@@ -25,8 +25,8 @@ async function collect(): Promise<Record<string, unknown>> {
     engineBundle(),
     getStatus().catch(() => null),
     getSettings().catch(() => null),
-    settingsUnreadable().catch(() => false),
-    chatFacts(aiSettings, chat.savedTarget, chat.checking ? null : chat.choiceValid, chat.workMode, publicModelName)
+    settingsUnreadable().catch(() => null),
+    chatFacts(aiSettings, chat.savedTarget, chat.checking ? null : chat.choiceValid, publicModelName)
   ]);
   return buildDiagnostics(
     {
@@ -45,7 +45,8 @@ async function collect(): Promise<Record<string, unknown>> {
         shown: edition.checking ? 'unknown' : edition.value,
         pro_tools_listed: engine.status === 'ready' ? proToolsPresent(engine.toolNames) : null
       },
-      settings: unreadable ? 'unreadable' : settings,
+      // Not known to be readable: the engine's answer may be its stand-ins, so none is given.
+      settings: unreadable ? 'unreadable' : unreadable === false ? settings : null,
       chat: chatNow,
       status,
       log: [...engine.logs],

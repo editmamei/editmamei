@@ -123,7 +123,7 @@ const facts = (over: Partial<AppFacts> = {}): AppFacts => ({
   },
   plan: { shown: 'free', pro_tools_listed: false },
   settings: null,
-  chat: { ready: true, provider: 'editmamei-ai', model: 'inkling', mode: 'edit' },
+  chat: { ready: true, provider: 'editmamei-ai', model: 'inkling' },
   status: null,
   log: ['engine started', `using key ${SECRETS.anthropic}`, 'opened C:\\Users\\ana\\Pictures\\a.jpg'],
   errors: [{ at: '2026-12-05T10:00:00.000Z', message: `TypeError: ${SECRETS.openai}` }],
@@ -220,8 +220,8 @@ describe('diagnostics', () => {
   });
 
   it('say so when the plan, the license or the settings are not known', () => {
-    const app = buildDiagnostics(facts({ plan: { shown: 'unknown', pro_tools_listed: false } }), null).app as Record<string, unknown>;
-    expect(app.plan).toEqual({ shown: 'unknown', pro_tools_listed: false, pro_module: null, license: null });
+    const app = buildDiagnostics(facts({ plan: { shown: 'unknown', pro_tools_listed: null } }), null).app as Record<string, unknown>;
+    expect(app.plan).toEqual({ shown: 'unknown', pro_tools_listed: null, pro_module: null, license: null });
     expect(app.settings).toBeNull();
   });
 
@@ -253,28 +253,28 @@ describe('the chat in a report', () => {
   const rule = vi.fn(async (kind: string, model: string): Promise<string | null> => `${kind}|${model}`);
 
   it('names the provider and model of each kind, the model by the Rust rule', async () => {
-    expect(await chatFacts(s, undefined, true, 'plan', rule)).toEqual({ ready: true, provider: 'editmamei-ai', model: 'inkling', mode: 'plan' });
-    expect(await chatFacts({ ...s, provider: 'anthropic' }, undefined, true, 'edit', rule)).toMatchObject({ provider: 'anthropic', model: 'anthropic|claude-x' });
-    expect(await chatFacts({ ...s, provider: 'ollama', ollamaModel: 'mine' }, undefined, true, 'edit', rule)).toMatchObject({ provider: 'ollama', model: 'ollama|mine' });
-    expect(await chatFacts(byAddress, { base_url: 'https://openrouter.ai/api/v1', model: 'a/b' }, true, 'edit', rule)).toMatchObject({ provider: 'openrouter', model: 'openrouter|a/b' });
+    expect(await chatFacts(s, undefined, true, rule)).toEqual({ ready: true, provider: 'editmamei-ai', model: 'inkling' });
+    expect(await chatFacts({ ...s, provider: 'anthropic' }, undefined, true, rule)).toMatchObject({ provider: 'anthropic', model: 'anthropic|claude-x' });
+    expect(await chatFacts({ ...s, provider: 'ollama', ollamaModel: 'mine' }, undefined, true, rule)).toMatchObject({ provider: 'ollama', model: 'ollama|mine' });
+    expect(await chatFacts(byAddress, { base_url: 'https://openrouter.ai/api/v1', model: 'a/b' }, true, rule)).toMatchObject({ provider: 'openrouter', model: 'openrouter|a/b' });
   });
 
   it('keeps only our own model names for an Editmamei AI key', async () => {
     for (const [model, sent] of [['editmamei-ai', 'editmamei-ai'], ['haiku', 'haiku'], ['house-model', 'custom']]) {
-      expect(await chatFacts(byAddress, { base_url: EM_KEY, model }, true, 'edit', rule)).toMatchObject({ provider: 'editmamei-ai-key', model: sent });
+      expect(await chatFacts(byAddress, { base_url: EM_KEY, model }, true, rule)).toMatchObject({ provider: 'editmamei-ai-key', model: sent });
     }
   });
 
   it('never holds the address of a provider someone added, nor the name they gave a model', async () => {
-    const c = await chatFacts(byAddress, PRIVATE, true, 'edit', async () => 'custom');
-    expect(c).toEqual({ ready: true, provider: 'other', model: 'custom', mode: 'edit' });
+    const c = await chatFacts(byAddress, PRIVATE, true, async () => 'custom');
+    expect(c).toEqual({ ready: true, provider: 'other', model: 'custom' });
     // With no answer from the rule the name is left out, never passed on.
-    expect(await chatFacts(byAddress, PRIVATE, true, 'edit', async () => null)).toMatchObject({ provider: 'other', model: null });
+    expect(await chatFacts(byAddress, PRIVATE, true, async () => null)).toMatchObject({ provider: 'other', model: null });
   });
 
   it('tells a chat with no model set up, and one still looking', async () => {
-    expect(await chatFacts({ ...s, provider: 'ollama' }, undefined, false, 'edit', rule)).toEqual({ ready: false, provider: 'ollama', model: null, mode: 'edit' });
-    expect(await chatFacts(byAddress, undefined, null, 'edit', rule)).toEqual({ ready: null, provider: null, model: null, mode: 'edit' });
+    expect(await chatFacts({ ...s, provider: 'ollama' }, undefined, false, rule)).toEqual({ ready: false, provider: 'ollama', model: null });
+    expect(await chatFacts(byAddress, undefined, null, rule)).toEqual({ ready: null, provider: null, model: null });
   });
 });
 

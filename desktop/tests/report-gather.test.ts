@@ -31,7 +31,7 @@ beforeEach(() => {
   edition.license = null;
   aiSettings.provider = 'editmamei';
   aiSettings.editmameiModel = 'inkling';
-  chat.workMode = 'plan';
+  aiSettings.providerId = '';
   chat.providers = [];
   link.status = null;
   link.error = '';
@@ -47,7 +47,7 @@ describe('a report from the running app', () => {
       license: { key_present: true, status: 'granted', entitled: true, reason: 'granted', last_checked: '2027-01-02' }
     });
     expect(a.settings).toEqual({ offline: false, editor: 'auto', default_editor: 'photocraft' });
-    expect(a.chat).toMatchObject({ provider: 'editmamei-ai', model: 'inkling', mode: 'plan' });
+    expect(a.chat).toEqual({ ready: null, provider: 'editmamei-ai', model: 'inkling' });
     expect(JSON.stringify(a)).not.toContain('A1B2C3');
   });
 
@@ -82,6 +82,15 @@ describe('a report from the running app', () => {
     expect(a.chat).toMatchObject({ provider: 'other', model: 'custom' });
     expect(invoke).toHaveBeenCalledWith('report_model', { kind: 'other', model: 'house-model' });
     expect(JSON.stringify(a)).not.toMatch(/acme|house-model/i);
+
+    // With no answer from Rust the name is left out, never passed on.
+    invoke.mockImplementation(async (cmd) => {
+      if (cmd === 'report_model') throw new Error('no answer');
+      return ANSWERS[cmd];
+    });
+    const unanswered = await app();
+    expect(unanswered.chat).toMatchObject({ provider: 'other', model: null });
+    expect(JSON.stringify(unanswered)).not.toMatch(/acme|house-model/i);
   });
 
   it('says whether the chat is ready once the sign-in is known', async () => {
