@@ -3,8 +3,17 @@ import {
   PHOTOSHOP_SETTLE_TIMEOUT_MS,
   isScriptTimeoutMessage,
 } from '../utils/operation-timeouts.js';
+import { classifyError } from '../utils/session-log.js';
 import { resolveHostPlatform, type HostPlatform } from './host-platform.js';
 import type { PhotoshopInfo } from './ports.js';
+import {
+  FULL,
+  FULL_NOTE,
+  NOT_ABOUT_ROOM,
+  STARTED_AGAIN,
+  nearlyFullNote,
+  reminder,
+} from './restart-notice.js';
 
 // Re-exported so the many modules that already reach for the install record
 // through this one keep working; the type itself is declared alongside the
@@ -41,6 +50,9 @@ const MAY_STILL_BE_WORKING =
  * relaunches as normal.
  */
 export const RUNNING_LATCH_TTL_MS = 30_000;
+
+/** How old an answer to "how full is Photoshop" may be while scripts run. Asking starts a process. */
+export const HOW_FULL_TTL_MS = 20_000;
 
 export interface PhotoshopConnectionOptions {
   /** Injected clock (tests). Defaults to Date.now. */
@@ -96,6 +108,15 @@ export class PhotoshopConnection {
    * exist once per bundle, and a timeout in one wouldn't be seen by the other.
    */
   private awaitingAnswerAfterTimeout = false;
+
+  /** How full Photoshop was when last asked, and when that was. See `restart-notice.ts`. */
+  private full: number | undefined;
+  private fullAskedAt = -Infinity;
+
+  /** The last reminder given, so each is given once. */
+  private reminded = 0;
+
+  private ran = 0;
 
   constructor(opts: PhotoshopConnectionOptions = {}) {
     this.logger = new Logger('PhotoshopConnection');
@@ -193,15 +214,20 @@ export class PhotoshopConnection {
       // Distinct from `photoshopInfo`, which is pure disk/registry detection and
       // says nothing about whether Photoshop ever answered — see `hasReachedPhotoshop`.
       this.everReachedPhotoshop = true;
+      this.ran++;
+      if (this.now() - this.fullAskedAt >= HOW_FULL_TTL_MS) void this.askHowFull();
       return result;
     } catch (error) {
       // Clear the latch so the next call probes — and can relaunch — rather
       // than trusting a Photoshop that just failed to run something.
       this.runningLatchUntil = 0;
+      const timedOut = error instanceof Error && isScriptTimeoutMessage(error.message);
+      if (timedOut) this.awaitingAnswerAfterTimeout = true;
+      // Only now: this waits, and a call that comes meanwhile has to find both of the above.
+      const full = await this.blameFull(error);
       this.logFailure(script, error);
-      if (error instanceof Error && isScriptTimeoutMessage(error.message)) {
-        this.awaitingAnswerAfterTimeout = true;
-        if (!/may have kept executing/.test(error.message)) {
+      if (timedOut) {
+        if (!full && !/may have kept executing/.test(error.message)) {
           throw new Error(error.message.replace(/\.?\s*$/, '.') + MAY_STILL_BE_WORKING, {
             cause: error,
           });
@@ -317,6 +343,51 @@ export class PhotoshopConnection {
     } catch {
       return false;
     }
+  }
+
+  /** How many scripts have run to their end: whether a call reached Photoshop shows in it. */
+  scriptsRun(): number {
+    return this.ran;
+  }
+
+  /** Asks how full Photoshop is. Never throws, and starts no Photoshop. */
+  async askHowFull(): Promise<number | undefined> {
+    this.fullAskedAt = this.now();
+    try {
+      this.full = await this.host.adapter.howFull?.();
+    } catch {
+      this.full = undefined;
+    }
+    return this.full;
+  }
+
+  /**
+   * A failure in a Photoshop that is full gets the reason, and what to do, after what Photoshop said. Returns whether it
+   * did.
+   */
+  private async blameFull(error: unknown): Promise<boolean> {
+    if (!(error instanceof Error) || !this.host.adapter.howFull) return false;
+    if (error.message.includes(FULL_NOTE)) return true;
+    if (NOT_ABOUT_ROOM.has(classifyError(error.message) ?? '')) return false;
+    if (((await this.askHowFull()) ?? 0) < FULL) return false;
+    error.message = [error.message.trim().replace(/([^.!?])$/, '$1.'), FULL_NOTE]
+      .filter(Boolean)
+      .join(' ');
+    return true;
+  }
+
+  /**
+   * What to tell the person when Photoshop is nearly full, or nothing. Said once for each reminder, unless `always`: an
+   * answer about how Photoshop is doing says it every time.
+   */
+  restartNotice(always = false): string | undefined {
+    const { full } = this;
+    if (full === undefined) return undefined;
+    const now = reminder(full);
+    const due = now > this.reminded;
+    if (due || full < STARTED_AGAIN) this.reminded = now;
+    if (now === 0 || !(due || always)) return undefined;
+    return full >= FULL ? FULL_NOTE : nearlyFullNote(full);
   }
 
   /** The ids of every Photoshop process, or undefined when that could not be found out. It starts nothing. */

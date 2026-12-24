@@ -49,6 +49,11 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **Photoshop on Windows no longer fills up while a text layer is selected.** Every step left a few hidden controls behind,
+  and after some hundreds of steps every preview and export failed until Photoshop was started again. Now they leave none.
+  With rulers set to something other than pixels, steps on a text layer that has a mask still leave a few.
+  - If Photoshop does run low, for any reason, the next result says so while everything still works, and an error in a
+    full Photoshop says to start it again.
 - **Editmamei Desktop shows the plan you are on.** On the free plan the sidebar could say Pro, and Mindsets opened a
   form that could not be saved. The sidebar now says Free and opens Plan and license, and Mindsets shows a preview. The
   chat no longer tries Pro tools the free plan does not have.

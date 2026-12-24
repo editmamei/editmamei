@@ -7,6 +7,49 @@ import (
 	"unsafe"
 )
 
+var procGetGuiResources = user32.NewProc("GetGuiResources")
+
+const (
+	gdiObjects  = 0
+	userObjects = 1
+	// What Windows allows a process of each kind unless its registry says otherwise.
+	defaultObjectLimit = 10000
+	windowsKey         = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows`
+)
+
+// objectLimit reads one of the two limits. Anything it cannot read, or that Windows would not take, is the default.
+func objectLimit(value string) uint32 {
+	var key syscall.Handle
+	if syscall.RegOpenKeyEx(syscall.HKEY_LOCAL_MACHINE, syscall.StringToUTF16Ptr(windowsKey), 0, syscall.KEY_READ, &key) != nil {
+		return defaultObjectLimit
+	}
+	defer syscall.RegCloseKey(key)
+	var kind, limit uint32
+	size := uint32(unsafe.Sizeof(limit))
+	err := syscall.RegQueryValueEx(key, syscall.StringToUTF16Ptr(value), nil, &kind, (*byte)(unsafe.Pointer(&limit)), &size)
+	if err != nil || kind != syscall.REG_DWORD || limit < 200 || limit > 65536 {
+		return defaultObjectLimit
+	}
+	return limit
+}
+
+// windowObjects counts the window objects of a process, or nothing when Windows does not let this one look.
+func windowObjects(id uint32) []objectUse {
+	h, err := syscall.OpenProcess(syscall.PROCESS_QUERY_INFORMATION, false, id)
+	if err != nil {
+		return nil
+	}
+	defer syscall.CloseHandle(h)
+	held := func(kind uintptr) uint32 {
+		n, _, _ := procGetGuiResources.Call(uintptr(h), kind)
+		return uint32(n)
+	}
+	return []objectUse{
+		{held(userObjects), objectLimit("USERProcessHandleQuota")},
+		{held(gdiObjects), objectLimit("GDIProcessHandleQuota")},
+	}
+}
+
 func processTable() ([]process, error) {
 	snapshot, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
 	if err != nil {

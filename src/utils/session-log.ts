@@ -286,6 +286,9 @@ export const ERROR_CLASS_TABLE: Array<{ errorClass: string; pattern: RegExp }> =
   { errorClass: 'gimp_unsupported_file', pattern: /\bgimp_unsupported_file\b/ },
   { errorClass: 'gimp_op_failed', pattern: /\bgimp_op_failed\b/ },
   { errorClass: 'file_not_found', pattern: /\bfile_not_found\b/ },
+  // ── Photoshop used up its window objects (platform/restart-notice.ts). First: the fixed text
+  //    follows whatever Photoshop said, which names a wrong cause. ──────────────
+  { errorClass: 'ps_full', pattern: /Photoshop has no room left for its own controls/ },
   // ── Empty-envelope synthetics (must precede every cause-word class) ──────
   { errorClass: 'ps_empty_error', pattern: /returned an empty error|failed with no message/i },
   // ── Windows refused to start the core binary (snippet-client.ts coreBlockedReason).

@@ -62,6 +62,7 @@
     "ps_busy_after_timeout",
     "ps_command_unavailable",
     "ps_empty_error",
+    "ps_full",
     "ps_general_error",
     "ps_modal_blocking",
     "ps_no_such_element",

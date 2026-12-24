@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as connectionModule from '@editmamei/platform/connection.ts';
-import { PhotoshopConnection, RUNNING_LATCH_TTL_MS } from '@editmamei/platform/connection.ts';
+import {
+  HOW_FULL_TTL_MS,
+  PhotoshopConnection,
+  RUNNING_LATCH_TTL_MS,
+} from '@editmamei/platform/connection.ts';
+import { FULL_NOTE } from '@editmamei/platform/restart-notice.ts';
 import { PHOTOSHOP_SETTLE_TIMEOUT_MS } from '@editmamei/utils/operation-timeouts.ts';
 import { classifyError } from '@editmamei/utils/session-log.ts';
 import type { HostPlatform } from '@editmamei/platform/host-platform.ts';
@@ -504,5 +509,169 @@ describe('PhotoshopConnection - after a script times out', () => {
     const stillBusy = (await conn.executeScript('second').catch((e: Error) => e)) as Error;
     expect(stillBusy.message).toMatch(/This call did not run/);
     expect(classifyError(stillBusy.message)).toBe('ps_busy_after_timeout');
+  });
+});
+
+describe('a Photoshop that is running out of window objects', () => {
+  let clock = 0;
+  const asked = { full: undefined as number | undefined | Error, times: 0 };
+  class Filling extends MockAdapter {
+    async howFull(): Promise<number | undefined> {
+      asked.times++;
+      if (asked.full instanceof Error) throw asked.full;
+      return asked.full;
+    }
+  }
+  const at = (full: number | undefined | Error, runs?: Array<() => unknown>) => {
+    clock = 0;
+    Object.assign(asked, { full, times: 0 });
+    return makeConnection(new Filling([true], runs), () => clock);
+  };
+  const fails = (message: string) => () => {
+    throw new Error(message);
+  };
+  /** A script, and the answer to the question it started. */
+  const step = async (conn: PhotoshopConnection, full?: number) => {
+    if (full !== undefined) asked.full = full;
+    clock += HOW_FULL_TTL_MS;
+    await conn.executeScript('1');
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+
+  it('is asked about once in a while, not for every script', async () => {
+    const conn = at(0.3);
+    await conn.executeScript('1');
+    clock = HOW_FULL_TTL_MS - 1;
+    await conn.executeScript('1');
+    expect(asked.times).toBe(1);
+    clock = HOW_FULL_TTL_MS;
+    await conn.executeScript('1');
+    expect(asked.times).toBe(2);
+    expect(conn.scriptsRun()).toBe(3);
+  });
+
+  it('says so once for each reminder, and again after it was started again', async () => {
+    const conn = at(0.849);
+    await step(conn);
+    expect(conn.restartNotice()).toBeUndefined();
+    await step(conn, 0.85);
+    expect(conn.restartNotice()).toContain('85% used');
+    expect(conn.restartNotice()).toBeUndefined();
+    await step(conn, 0.899);
+    expect(conn.restartNotice()).toBeUndefined();
+    await step(conn, 0.9);
+    expect(conn.restartNotice()).toContain('90% used');
+    await step(conn, 0.95);
+    expect(conn.restartNotice()).toContain('95% used');
+    await step(conn, 0.969);
+    expect(conn.restartNotice()).toBeUndefined();
+    await step(conn, 0.97);
+    expect(conn.restartNotice()).toBe(FULL_NOTE);
+    await step(conn, 1);
+    expect(conn.restartNotice()).toBeUndefined();
+    await step(conn, 0.26);
+    expect(conn.restartNotice()).toBeUndefined();
+    await step(conn, 0.86);
+    expect(conn.restartNotice()).toContain('86% used');
+  });
+
+  it('does not say it again when the share only wavers, or once was not known', async () => {
+    const conn = at(0.86);
+    await step(conn);
+    expect(conn.restartNotice()).toContain('86% used');
+    for (const full of [0.84, 0.86, new Error('no core'), 0.86, 0.8, 0.86]) {
+      asked.full = full;
+      await step(conn);
+      expect(conn.restartNotice()).toBeUndefined();
+    }
+    await step(conn, 0.799);
+    expect(conn.restartNotice()).toBeUndefined();
+    await step(conn, 0.86);
+    expect(conn.restartNotice()).toContain('86% used');
+  });
+
+  it('says so every time to someone who asks how it is', async () => {
+    const conn = at(0.88);
+    await conn.askHowFull();
+    expect(conn.restartNotice(true)).toContain('88% used');
+    expect(conn.restartNotice(true)).toContain('88% used');
+    asked.full = 0.4;
+    await conn.askHowFull();
+    expect(conn.restartNotice(true)).toBeUndefined();
+  });
+
+  it.each([
+    ['Could not complete the Duplicate command', 'Could not complete the Duplicate command. '],
+    ['There is not enough memory (RAM).', 'There is not enough memory (RAM). '],
+    ['', ''],
+  ])('explains a failure once it is full: "%s"', async (message, start) => {
+    const conn = at(0.97, [fails(message)]);
+    const error = (await conn.executeScript('1').catch((e: Error) => e)) as Error;
+    expect(error.message).toBe(start + FULL_NOTE);
+    expect(classifyError(`Error rendering preview: ${error.message}`)).toBe('ps_full');
+  });
+
+  it.each([
+    ['is not full yet', 0.969],
+    ['does not say how full it is', undefined],
+    ['cannot be asked', new Error('no core')],
+  ])('leaves a failure as it is when Photoshop %s', async (_name, full) => {
+    const conn = at(full, [fails('boom')]);
+    await expect(conn.executeScript('1')).rejects.toThrow(/^boom$/);
+  });
+
+  it('leaves a failure that names what was wrong with the request as it is', async () => {
+    const conn = at(1, [fails('Layer not found: Sky')]);
+    await expect(conn.executeScript('1')).rejects.toThrow(/^Layer not found: Sky$/);
+  });
+
+  it('explains one failure that two calls share once', async () => {
+    const shared = new Error('boom.');
+    const conn = at(1, [
+      () => {
+        throw shared;
+      },
+    ]);
+    for (let i = 0; i < 2; i++)
+      await expect(conn.executeScript('1')).rejects.toHaveProperty('message', `boom. ${FULL_NOTE}`);
+  });
+
+  it('makes a call that comes while it is asked wait for Photoshop, as after any timeout', async () => {
+    let answer: (full: number) => void = () => {};
+    const ran: string[] = [];
+    class Slow extends MockAdapter {
+      howFull(): Promise<number | undefined> {
+        return new Promise((resolve) => (answer = resolve));
+      }
+      override async run(script?: string): Promise<unknown> {
+        ran.push(String(script));
+        if (script === 'first') throw new Error('Script execution timeout after 30000ms (x).');
+        return 'ok';
+      }
+    }
+    const conn = makeConnection(new Slow(), () => 0);
+    const first = conn.executeScript('first').catch((e: Error) => e.message);
+    await vi.waitFor(() => expect(ran).toEqual(['first']));
+    await Promise.resolve();
+    await conn.executeScript('second');
+    expect(ran).toEqual(['first', "'ready';", 'second']);
+    answer(0.2);
+    expect(await first).toContain('may still be working');
+  });
+
+  it('still counts a timeout as one, so the next script waits for an answer', async () => {
+    const late = 'Script execution timeout after 30000ms (editmamei-core com).';
+    const conn = at(1, [fails(late), fails(late)]);
+    const first = (await conn.executeScript('1').catch((e: Error) => e)) as Error;
+    expect(first.message).toBe(`${late} ${FULL_NOTE}`);
+    await expect(conn.executeScript('2')).rejects.toThrow('This call did not run');
+  });
+
+  it('says nothing where the system has no such limit', async () => {
+    const conn = makeConnection(new MockAdapter([true], [fails('No open document')]), () => 0);
+    await expect(conn.executeScript('1')).rejects.toThrow(/^No open document$/);
+    expect(await conn.askHowFull()).toBeUndefined();
+    expect(conn.restartNotice(true)).toBeUndefined();
   });
 });

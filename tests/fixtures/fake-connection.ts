@@ -1,4 +1,5 @@
 import type { PhotoshopConnection, PhotoshopInfo } from '@editmamei/platform/connection.ts';
+import { FULL, FULL_NOTE, nearlyFullNote, reminder } from '@editmamei/platform/restart-notice.ts';
 
 export interface RecordedScript {
   script: string;
@@ -12,6 +13,8 @@ export interface FakeConnectionOptions {
   throwOnExecute?: Error | null;
   /** Seeds isCurrentlyRunning(). Defaults to `info !== null`; flip later with setCurrentlyRunning(). */
   currentlyRunning?: boolean;
+  /** How full Photoshop is, from 0 to 1. Change it later with `full`. */
+  full?: number;
   /** What ping() answers. Defaults to `info !== null`; false models a detected install that won't answer. */
   pingReaches?: boolean;
 }
@@ -37,6 +40,9 @@ export class FakePhotoshopConnection {
   public ensureRunningCalls = 0;
   public pingCalls = 0;
   public versionCalls = 0;
+  public full: number | undefined;
+  private reminded = 0;
+  private completed = 0;
 
   private info: PhotoshopInfo | null;
   private result: unknown;
@@ -53,6 +59,7 @@ export class FakePhotoshopConnection {
 
   constructor(options: FakeConnectionOptions = {}) {
     this.info = options.info === undefined ? DEFAULT_INFO : options.info;
+    this.full = options.full;
     this.result = options.result ?? '{ status: "ok" }';
     this.resultFor = options.resultFor;
     this.throwOnExecute = options.throwOnExecute ?? null;
@@ -70,6 +77,24 @@ export class FakePhotoshopConnection {
     return reached;
   }
 
+  scriptsRun(): number {
+    return this.completed;
+  }
+
+  async askHowFull(): Promise<number | undefined> {
+    return this.full;
+  }
+
+  restartNotice(always = false): string | undefined {
+    const { full } = this;
+    if (full === undefined) return undefined;
+    const now = reminder(full);
+    const due = now > this.reminded;
+    this.reminded = Math.max(now, this.reminded);
+    if (now === 0 || !(due || always)) return undefined;
+    return full >= FULL ? FULL_NOTE : nearlyFullNote(full);
+  }
+
   async getVersion(): Promise<string> {
     this.versionCalls++;
     return this.info?.version ?? 'Unknown';
@@ -83,6 +108,7 @@ export class FakePhotoshopConnection {
     // Mirrors PhotoshopConnection.executeScript (2026-08-11) — only a script that
     // actually completed counts as having reached Photoshop.
     this.everReachedPhotoshop = true;
+    this.completed++;
     if (this.resultFor) {
       return this.resultFor(script);
     }

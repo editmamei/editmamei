@@ -61,6 +61,16 @@ export function processIdsFromCore(json: string): number[] | undefined {
   }
 }
 
+/** How full Photoshop is as `editmamei-core processes` printed it, or undefined when it says nothing usable. */
+export function howFullFromCore(json: string): number | undefined {
+  try {
+    const { full } = JSON.parse(json) as { full?: unknown };
+    return typeof full === 'number' && full >= 0 && full <= 1 ? full : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Why the core binary could not be started, as an error worth reading: Windows
  * refusing it (an application-control or antivirus block), or the file missing
@@ -190,11 +200,7 @@ export class WindowsScriptRunner implements PlatformAdapter {
   /** The core binary answers in a tenth of the time tasklist takes, and this is asked around every remote step. */
   async processIds(): Promise<number[] | undefined> {
     try {
-      const { stdout } = await execFileAsync(this.coreBinaryPath(), ['processes'], {
-        timeout: IS_RUNNING_EXEC_TIMEOUT_MS,
-        windowsHide: true,
-      });
-      const ids = processIdsFromCore(stdout);
+      const ids = processIdsFromCore(await this.askCoreForProcesses());
       if (ids) return ids;
     } catch {
       // tasklist is asked instead.
@@ -209,6 +215,22 @@ export class WindowsScriptRunner implements PlatformAdapter {
     } catch {
       return undefined;
     }
+  }
+
+  async howFull(): Promise<number | undefined> {
+    try {
+      return howFullFromCore(await this.askCoreForProcesses());
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async askCoreForProcesses(): Promise<string> {
+    const { stdout } = await execFileAsync(this.coreBinaryPath(), ['processes'], {
+      timeout: IS_RUNNING_EXEC_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    return stdout;
   }
 
   async launch(executablePath: string): Promise<void> {

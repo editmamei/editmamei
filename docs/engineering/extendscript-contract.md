@@ -40,6 +40,16 @@ the script, and the user's original preferences are restored in a `finally` bloc
 assuming plain-number pixels and points — you don't need to construct a `UnitValue` for coordinates,
 sizes, or text metrics.
 
+Type units are set only for a script whose text names `textItem` or `typeUnits`, or that runs other code
+(`eval`, `$.evalFile`, an include). Nothing else in Photoshop reads them.
+
+**Never write `app.preferences.rulerUnits` or `typeUnits` in a snippet.** While a type layer is selected, a script
+that writes either one more than once, even to the value it already has, leaves about 11 window objects behind
+(measured in Photoshop 28.1 on Windows). Windows gives a process 10,000, and only starting Photoshop again frees them.
+The wrapper writes a unit only when it has to change, and restores it with the type layer deselected for that moment.
+One case still costs those 11: a unit has to change while a selected layer has a mask, or a single channel is being
+edited. Selecting such a layer again could target its mask, so it stays selected.
+
 ## Dialog suppression
 
 `app.displayDialogs` is forced to `DialogModes.NO` for the duration and restored in `finally`. This

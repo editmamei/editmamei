@@ -1,6 +1,7 @@
 import { Logger } from '../utils/logger.js';
 import { holdDocument } from '../core/steady-document.js';
 import { PhotoshopConnection } from '../platform/connection.js';
+import { FULL_NOTE } from '../platform/restart-notice.js';
 
 export interface PhotoshopAPI {
   /**
@@ -59,6 +60,12 @@ export class PhotoshopAPIFactory {
 }
 
 /**
+ * A script whose numbers may be type sizes: it names a text item or the type units, or runs code that is not in it.
+ * No `g` flag, so `.test()` keeps no state.
+ */
+const NEEDS_TYPE_UNITS = /textItem|typeUnits|\beval|#\s*include|@include/i;
+
+/**
  * The one `PhotoshopAPI` implementation: wraps a caller's snippet in the
  * standard preamble and postamble and hands it to the connection.
  */
@@ -89,7 +96,8 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
         throw new Error(
           'Photoshop is busy: a dialog is open in it and waits for an answer, or it is still working on something. ' +
             'It took nothing more, and an edit that was under way may be done in part: look at the photo before you do it again. ' +
-            'If it stays busy, someone has to answer the dialog on the computer.',
+            'If it stays busy, someone has to answer the dialog on the computer.' +
+            (msg.includes(FULL_NOTE) ? ` ${FULL_NOTE}` : ''),
           { cause: err }
         );
       }
@@ -129,6 +137,15 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
     // regardless of the user's Photoshop preferences. The user's original
     // preferences are restored in the finally block.
     //
+    // They are written only when they have to change. While a type layer is
+    // selected, a script that writes either preference more than once, even to
+    // the value it has, makes Photoshop build its type controls again and leave
+    // about 11 USER objects of the old ones behind. Windows gives a process
+    // 10,000; near that, previews, copies and exports fail until Photoshop is
+    // restarted. Type units matter only to text items, so a script that names
+    // none leaves them alone, and __unitsBack restores with no type layer
+    // selected.
+    //
     // displayDialogs is forced to DialogModes.NO for the duration (Layer A of
     // the transport-resilience design). It suppresses the script-command
     // dialogs PS would otherwise raise — chiefly missing-font and ICC
@@ -148,6 +165,66 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
   try { __originalDisplayDialogs = app.displayDialogs; } catch (e) {}
 
   try { $.__mcp__ = undefined; } catch (e) {}
+
+  // Deselects the layers when one of them is a type layer, and returns their ids
+  // to select again, or null when it left the selection alone. The history, a
+  // selected path and the layers' visibility stay as they are. A layer with a
+  // mask, or a single channel being edited, is left alone: selecting the layer
+  // again can target its mask instead of its content.
+  function __stepOffType() {
+    var s = stringIDToTypeID;
+    var ref = new ActionReference();
+    ref.putProperty(s('property'), s('targetLayersIDs'));
+    ref.putEnumerated(s('document'), s('ordinal'), s('targetEnum'));
+    var desc = executeActionGet(ref);
+    if (!desc.hasKey(s('targetLayersIDs'))) return null;
+    var list = desc.getList(s('targetLayersIDs'));
+    var ids = [];
+    var type = false;
+    for (var i = 0; i < list.count; i++) {
+      var id = list.getReference(i).getIdentifier();
+      var one = new ActionReference();
+      one.putIdentifier(s('layer'), id);
+      var layer = executeActionGet(one);
+      if (layer.hasKey(s('hasUserMask')) && layer.getBoolean(s('hasUserMask'))) return null;
+      if (layer.hasKey(s('hasVectorMask')) && layer.getBoolean(s('hasVectorMask'))) return null;
+      if (layer.hasKey(s('textKey'))) type = true;
+      ids.push(id);
+    }
+    if (!type) return null;
+    var ch = new ActionReference();
+    ch.putEnumerated(s('channel'), s('ordinal'), s('targetEnum'));
+    if (executeActionGet(ch).getInteger(s('itemIndex')) !== -1) return null;
+    var target = new ActionReference();
+    target.putEnumerated(s('layer'), s('ordinal'), s('targetEnum'));
+    var off = new ActionDescriptor();
+    off.putReference(s('null'), target);
+    executeAction(s('selectNoLayers'), off, DialogModes.NO);
+    return ids;
+  }
+
+  function __stepBack(ids) {
+    var s = stringIDToTypeID;
+    var ref = new ActionReference();
+    for (var i = 0; i < ids.length; i++) ref.putIdentifier(s('layer'), ids[i]);
+    var desc = new ActionDescriptor();
+    desc.putReference(s('null'), ref);
+    desc.putBoolean(s('makeVisible'), false);
+    executeAction(s('select'), desc, DialogModes.NO);
+  }
+
+  function __unitsBack() {
+    var ruler = false;
+    var type = false;
+    try { ruler = __originalRulerUnits !== null && app.preferences.rulerUnits !== __originalRulerUnits; } catch (e) {}
+    try { type = __originalTypeUnits !== null && app.preferences.typeUnits !== __originalTypeUnits; } catch (e) {}
+    if (!ruler && !type) return;
+    var ids = null;
+    try { ids = app.documents.length ? __stepOffType() : null; } catch (e) {}
+    try { if (ruler) app.preferences.rulerUnits = __originalRulerUnits; } catch (e) {}
+    try { if (type) app.preferences.typeUnits = __originalTypeUnits; } catch (e) {}
+    try { if (ids) __stepBack(ids); } catch (e) {}
+  }
 
   // A layer's kind, for every snippet. Reading layer.kind throws "Internal
   // error" on adjustment layers the scripting DOM has no LayerKind for:
@@ -244,8 +321,8 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
   }
 
   try {
-    try { app.preferences.rulerUnits = Units.PIXELS; } catch (e) {}
-    try { app.preferences.typeUnits = TypeUnits.POINTS; } catch (e) {}
+    try { if (__originalRulerUnits !== Units.PIXELS) app.preferences.rulerUnits = Units.PIXELS; } catch (e) {}
+    ${NEEDS_TYPE_UNITS.test(script) ? 'try { if (__originalTypeUnits !== TypeUnits.POINTS) app.preferences.typeUnits = TypeUnits.POINTS; } catch (e) {}' : ''}
     try { app.displayDialogs = DialogModes.NO; } catch (e) {}
 
     ${holdDocument()}
@@ -284,8 +361,7 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
       active: __activeId()
     });
   } finally {
-    try { if (__originalRulerUnits !== null) app.preferences.rulerUnits = __originalRulerUnits; } catch (e) {}
-    try { if (__originalTypeUnits !== null) app.preferences.typeUnits = __originalTypeUnits; } catch (e) {}
+    __unitsBack();
     try { if (__originalDisplayDialogs !== null) app.displayDialogs = __originalDisplayDialogs; } catch (e) {}
   }
 })();

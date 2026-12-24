@@ -19,6 +19,7 @@ import { CAMERA_RAW_TOOL, RAW_DEVELOP_TOOL, VERB_SCRIPT_TOOL } from './tool-acti
 import { hasImageContent, withholdImages } from './preview-privacy.js';
 import { LAYOUT_TOOL, NO_LAYOUTS, remoteGuardFromEnv, remoteRefusal } from './remote-guard.js';
 import { photoshopId, remoteDocuments } from './remote-documents.js';
+import { FULL_NOTE } from '../platform/restart-notice.js';
 import { apart, steadily } from './steady-document.js';
 import { EDITION } from '../edition.js';
 import { VERSION } from '../version.js';
@@ -189,11 +190,26 @@ const PING_ROUND_TRIP_CLASSES: ReadonlySet<string> = new Set([
   'timeout',
   'ps_busy',
   'ps_busy_after_timeout',
+  'ps_full',
   'ps_modal_blocking',
   'ps_not_running',
   'ps_general_error',
   'file_io',
 ]);
+
+/** These say how Photoshop is doing, so they say every time that it has to be started again soon. */
+const ASKS_HOW_IT_IS: ReadonlySet<string> = new Set(['status', 'ps_ping']);
+
+/** In the text and in the data: some apps show a model only one of them. */
+function withRestartNotice(result: ToolResult, notice: string): ToolResult {
+  return {
+    ...result,
+    content: [...result.content, { type: 'text' as const, text: notice }],
+    ...(result.structuredContent
+      ? { structuredContent: { ...result.structuredContent, restart_photoshop: notice } }
+      : {}),
+  };
+}
 
 /** Where ps_ping's not-found answer points: how to set PHOTOSHOP_PATH. On `main`, so it tracks released docs. */
 const PHOTOSHOP_PATH_DOCS_URL =
@@ -1394,6 +1410,8 @@ export class EditmameiServer {
       }
     }
     try {
+      const connection = this.session.getConnection();
+      const scriptsBefore = connection.scriptsRun();
       const call = () => this.kernel.callTool(name, args);
       // Desktop ends the engine of a call that runs over its time, and a layout cut off there stays half built.
       const run = layout
@@ -1413,6 +1431,12 @@ export class EditmameiServer {
       // Update session activity
       this.session.updateActivity();
       this.trackRawDevelopState(name, result);
+      if (!result.isError && connection.scriptsRun() > scriptsBefore) {
+        const asked = ASKS_HOW_IT_IS.has(name);
+        if (asked) await connection.askHowFull();
+        const notice = connection.restartNotice(asked);
+        if (notice) result = withRestartNotice(result, notice);
+      }
       if (hasImageContent(result) && !this.previewsAllowed()) return withholdImages(result);
       return result;
     } catch (error) {
@@ -1907,7 +1931,11 @@ export class EditmameiServer {
           content: [
             {
               type: 'text' as const,
-              text: withAdvisory('Photoshop did not respond' + update.note),
+              text: withAdvisory(
+                'Photoshop did not respond' +
+                  (errorClass === 'ps_full' ? `. ${FULL_NOTE}` : '') +
+                  update.note
+              ),
             },
           ],
           structuredContent: {

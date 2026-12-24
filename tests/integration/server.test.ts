@@ -14,6 +14,7 @@ import { getPendingRawDevelop, __clearRawDevelopState } from '@editmamei/core/ra
 import { NO_ERROR_TEXT_CLASS, classifyError } from '@editmamei/utils/session-log.ts';
 import { resolveEditorRegistration } from '@editmamei/backends/detect-editors.ts';
 import type { GimpInstall } from '@editmamei/backends/gimp/detect.ts';
+import { FULL_NOTE } from '@editmamei/platform/restart-notice.ts';
 import { makeConnection } from '../fixtures/fake-connection.ts';
 import { makeSnippetClient } from '../fixtures/fake-snippet-client.ts';
 import { coreBlockedReason } from '@editmamei/api/snippet-client.ts';
@@ -1579,6 +1580,19 @@ describe('telemetry: ps_ping success reflects whether Photoshop was actually rea
     expect(telemetry.recordCall.mock.calls[0][0]).toMatchObject({
       error_class: 'ps_busy_after_timeout',
     });
+  });
+
+  it('says in the answer that a full Photoshop has to be started again', async () => {
+    const server = new EditmameiServer() as unknown as PingTelemetryServer;
+    server.session.connection = makeConnection({ throwOnExecute: new Error(`boom. ${FULL_NOTE}`) });
+    server.snippetClient = makeSnippetClient();
+    const telemetry = spyTelemetry();
+    server.telemetry = telemetry;
+
+    const result = await server.handleToolCall('ps_ping', {});
+
+    expect(JSON.stringify(result)).toContain(FULL_NOTE);
+    expect(telemetry.recordCall.mock.calls[0][0]).toMatchObject({ error_class: 'ps_full' });
   });
 
   // The failure reason is per-ping state: a second unreachable ping reports its
