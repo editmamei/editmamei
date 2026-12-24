@@ -55,6 +55,9 @@ earlier versions are preserved in the archived wiki repository's
 - **Saved diagnostics, if you turned them on, are sent when usage statistics are off.** The two settings are independent,
   but the next start deleted saved diagnostics whenever usage was off. With diagnostics off, they are deleted unsent, as
   before.
+- **Errors from Photoshop say more.** When a preview fails with Photoshop's generic error, the message names the step
+  that failed, and the document's color mode and bit depth. In the usage statistics and the session log, Photoshop that
+  can't be reached or is busy, and a document that isn't open, are no longer counted as "other".
 
 ## [2.1.3] — 2026-12-23
 

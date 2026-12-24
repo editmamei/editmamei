@@ -187,6 +187,7 @@ export const BACKGROUND_VERSION_PROBE_TIMEOUT_MS = 3_000;
 /** Error classes a failed pingState round trip may report as-is; see its catch in pingPhotoshop. */
 const PING_ROUND_TRIP_CLASSES: ReadonlySet<string> = new Set([
   'timeout',
+  'ps_busy',
   'ps_busy_after_timeout',
   'ps_modal_blocking',
   'ps_not_running',
@@ -1892,8 +1893,8 @@ export class EditmameiServer {
         this.logger.warn(`pingState snippet failed: ${message}`);
         // The round trip did not complete. The message carries the real reason (a COM
         // attach failure, a timeout). Only classes that describe a failed round trip are
-        // kept: classifyError is first-match over every tool's errors, so a COM
-        // description saying "invalid" would otherwise read as bad input to a tool that
+        // kept: classifyError is first-match over every tool's errors, so a
+        // message saying "invalid" would otherwise read as bad input to a tool that
         // takes none. Everything else stays ps_not_running.
         const errorClass = classifyError(message);
         this.markPingUnreachable(

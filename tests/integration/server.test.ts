@@ -1601,13 +1601,30 @@ describe('telemetry: ps_ping success reflects whether Photoshop was actually rea
     expect(telemetry.recordDiagnostic.mock.calls[1][0].error_message).toBe('boom');
   });
 
-  // classifyError is first-match over every tool's errors. A COM description
+  // Windows' own refusal, from the runner to the class: Photoshop is running, only busy.
+  it('reports ps_busy for a ping Photoshop turned away', async () => {
+    const server = new EditmameiServer() as unknown as PingTelemetryServer;
+    server.session.connection = makeConnection({
+      throwOnExecute: new Error(
+        'The message filter indicated that the application is busy. (0x8001010A)'
+      ),
+    });
+    server.snippetClient = makeSnippetClient();
+    const telemetry = spyTelemetry();
+    server.telemetry = telemetry;
+
+    await server.handleToolCall('ps_ping', {});
+
+    expect(telemetry.recordCall.mock.calls[0][0]).toMatchObject({ error_class: 'ps_busy' });
+  });
+
+  // classifyError is first-match over every tool's errors. A message
   // that happens to say "invalid" must not turn an unreachable Photoshop into
   // bad input to a tool that takes none.
   it('keeps ps_not_running for a round-trip error whose class does not describe a round trip', async () => {
     const server = new EditmameiServer() as unknown as PingTelemetryServer;
     server.session.connection = makeConnection({
-      throwOnExecute: new Error('could not attach to Photoshop over COM - Invalid class string'),
+      throwOnExecute: new Error('Invalid callee. (0x80020010)'),
     });
     server.snippetClient = makeSnippetClient();
     const telemetry = spyTelemetry();

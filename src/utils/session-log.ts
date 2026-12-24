@@ -302,6 +302,13 @@ export const ERROR_CLASS_TABLE: Array<{ errorClass: string; pattern: RegExp }> =
     errorClass: 'ps_busy_after_timeout',
     pattern: /an earlier script timed out and may still be working/i,
   },
+  // ── Photoshop turned the script away because it is busy (photoshop-api.ts,
+  //    RPC_E_SERVERCALL_RETRYLATER). Fixed text. ─────────────────────────────
+  { errorClass: 'ps_busy', pattern: /Photoshop is busy: a dialog is open in it/ },
+  // ── Windows could not reach Photoshop (go-core com.go). Hoisted: the rest is
+  //    Windows' own text, such as "Invalid class string" or "Server execution
+  //    failed (0x80080005)", which the input and generic rows would take. ─────
+  { errorClass: 'ps_not_running', pattern: /could not attach to Photoshop over COM/ },
   // ── Named-target-is-the-wrong-kind (hoisted for the same reason as the
   //    not-found tier below: the message embeds a user-chosen GROUP name, so
   //    at its natural wrong_layer_kind position a group called "Validation" or
@@ -329,6 +336,8 @@ export const ERROR_CLASS_TABLE: Array<{ errorClass: string; pattern: RegExp }> =
   },
   { errorClass: 'no_selection', pattern: /Nothing is selected(?::| to make a mask from)/ },
   // ── Target not found (first — these messages end in user-chosen names) ───
+  // Quotes the document asked for, then lists the open ones.
+  { errorClass: 'no_document', pattern: /No open document matches (?:name "|id )/ },
   {
     errorClass: 'layer_not_found',
     // The quoted alternative is the pre-Go-migration shape. Bounded to the
@@ -418,7 +427,7 @@ export const ERROR_CLASS_TABLE: Array<{ errorClass: string; pattern: RegExp }> =
     errorClass: 'ps_not_running',
     pattern: /CreateObject|photoshop.*not.*running|cannot connect.*photoshop|connection.*failed/i,
   },
-  { errorClass: 'no_document', pattern: /no active document|no document is open/i },
+  { errorClass: 'no_document', pattern: /no active document|no documents? (?:is|are) open/i },
   { errorClass: 'no_active_layer', pattern: /no active layer|document has no layers/i },
   {
     errorClass: 'no_selection',
@@ -447,7 +456,12 @@ export const ERROR_CLASS_TABLE: Array<{ errorClass: string; pattern: RegExp }> =
     pattern: /modal.*dialog|dialog.*blocking|blocked.*modal|photoshop.*modal/i,
   },
   { errorClass: 'ai_selection_no_result', pattern: /returned no result/i },
-  { errorClass: 'ps_general_error', pattern: /general photoshop error/i },
+  // The preview script names the step that hit Photoshop's generic error
+  // (preview-tools.ts). Steps without a row here stay `ps_general_error`.
+  { errorClass: 'preview_copy_failed', pattern: /\(preview step: copy;/ },
+  { errorClass: 'preview_resize_failed', pattern: /\(preview step: resize;/ },
+  { errorClass: 'preview_save_failed', pattern: /\(preview step: save;/ },
+  { errorClass: 'ps_general_error', pattern: /general photoshop error|\(preview step: /i },
   { errorClass: 'ps_no_such_element', pattern: /no such element/i },
   // ExtendScript's own ReferenceError shape for an undefined global (`JSON`
   // inside a user script that assumes browser/Node JS, or a PS constant that
