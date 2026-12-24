@@ -42,8 +42,8 @@ earlier versions are preserved in the archived wiki repository's
     `monochrome` is false.
 - **Settings that none of the editors in use can do are left out of the tool list.** With Editmamei pinned to GIMP, for
   example, an app is no longer offered `convert_mode bit_depth`.
-- **The Desktop chat starts a mindset edit right away in Edit mode.** The plan ended by asking for a go-ahead, also after you had
-  asked for the edit. In Plan mode it still checks with you first.
+- **The Desktop chat starts a mindset edit right away in Edit mode.** The plan ended by asking for a go-ahead, also
+  after you had asked for the edit. In Plan mode it still checks with you first.
   - `plan_edit` takes `go_ahead`, for when you tell your AI app not to ask first. Without it, nothing changes.
 - **Cloud photos in Editmamei Desktop.** The Editmamei Connect screen has a new name, and works as before.
 - **A problem report from Editmamei Desktop says more about your setup.** With diagnostics on, it also has your plan,

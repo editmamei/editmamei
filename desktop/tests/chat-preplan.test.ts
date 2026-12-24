@@ -78,6 +78,7 @@ describe('app-side mindset planning', () => {
     expect(out.isError).toBe(false);
     expect(out.text).toContain('PLAN');
     expect(calls).toHaveLength(3);
+    expect(calls[2]).toEqual({ op: 'plan', mindset: 'landscape_purist', style: 'quiet', job: 'travel' });
 
     const closed = engine({ find: FOUND, plan: { content: text('no document is open'), isError: true } });
     expect((await planWithMindset({ request: 'x' }, 'plan_edit', closed.call, new LastPlan(), true)).isError).toBe(true);

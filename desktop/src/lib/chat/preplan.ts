@@ -117,13 +117,13 @@ interface Pick {
 
 /** The conversation's last plan, so that marking a subject keeps its mindset and doesn't repeat the whole plan. */
 export class LastPlan {
-  private last: { request: string; document?: string; image?: number; pick: Pick; photo: unknown } | undefined;
+  private last: { request: string; document?: string; image?: number; pick: Pick; photo: unknown; goAhead?: boolean } | undefined;
 
   clear(): void {
     this.last = undefined;
   }
 
-  set(plan: { request: string; document?: string; image?: number; pick: Pick; photo: unknown }): void {
+  set(plan: { request: string; document?: string; image?: number; pick: Pick; photo: unknown; goAhead?: boolean }): void {
     this.last = plan;
   }
 
@@ -156,6 +156,24 @@ export function firstSuggestion(structured: unknown): Pick | undefined {
   const mindset = str(first?.mindset);
   if (!first || !mindset) return undefined;
   return { mindset, name: str(first.name) ?? mindset, style: str(first.style), job: str(first.job) ?? str(s.job) };
+}
+
+/** Asks for a plan with `go_ahead`. A planner that does not know the field refuses it: its plan, check-in and all, is better than none. */
+async function planGoingAhead(planner: string, args: Record<string, unknown>, call: Call): Promise<Raw> {
+  const raw = await call(planner, { ...args, go_ahead: true });
+  const plan = outcomeFromResult(raw);
+  return plan.isError && plan.text.includes('go_ahead') ? call(planner, args) : raw;
+}
+
+/**
+ * Sends a planner call the model made itself. While the person lets the chat edit, a plan with a mindset carries on without a
+ * check-in, unless the model said otherwise; while they don't, it always checks in.
+ */
+export function callPlanner(planner: string, given: Record<string, unknown>, call: Call, editing: boolean): Promise<Raw> {
+  const { go_ahead: said, ...args } = given;
+  if (!editing) return call(planner, args);
+  const plans = (args.op ?? 'plan') === 'plan' && !(isEmpty(args.mindset) && isEmpty(args.my_mindset));
+  return plans && said === undefined ? planGoingAhead(planner, args, call) : call(planner, given);
 }
 
 /**
@@ -231,17 +249,13 @@ export async function planWithMindset(
   const planArgs: Record<string, unknown> = { op: 'plan', mindset: pick.mindset, ...photoArgs, ...marks };
   if (pick.style) planArgs.style = pick.style;
   if (pick.job) planArgs.job = pick.job;
-  let raw = await call(planner, goAhead ? { ...planArgs, go_ahead: true } : planArgs);
-  let plan = outcomeFromResult(raw);
-  if (goAhead && plan.isError && plan.text.includes('go_ahead')) {
-    // A planner from before go_ahead refuses the field: its plan, check-in and all, is better than none.
-    raw = await call(planner, planArgs);
-    plan = outcomeFromResult(raw);
-  }
+  const raw = await (goAhead ? planGoingAhead(planner, planArgs, call) : call(planner, planArgs));
+  const plan = outcomeFromResult(raw);
   if (plan.isError) return plan;
   const photo = photoOf(raw.structuredContent);
-  lastPlan.set({ request, document, image, pick, photo });
-  if (before && photo !== undefined && photo === before.photo) {
+  lastPlan.set({ request, document, image, pick, photo, goAhead });
+  // A plan that still waits for a yes does not hold once the person lets the chat edit.
+  if (before && !!before.goAhead === goAhead && photo !== undefined && photo === before.photo) {
     const what = [marks.subject !== undefined ? 'subject' : '', marks.story !== undefined ? 'story elements' : ''].filter(Boolean).join(' and ');
     return {
       ...plan,
