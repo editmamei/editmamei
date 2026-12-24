@@ -3,9 +3,17 @@ import {
   PHOTOSHOP_SETTLE_TIMEOUT_MS,
   isScriptTimeoutMessage,
 } from '../utils/operation-timeouts.js';
+import { classifyError } from '../utils/session-log.js';
 import { resolveHostPlatform, type HostPlatform } from './host-platform.js';
 import type { PhotoshopInfo } from './ports.js';
-import { FULL, FULL_NOTE, nearlyFullNote, reminder } from './restart-notice.js';
+import {
+  FULL,
+  FULL_NOTE,
+  NOT_ABOUT_ROOM,
+  STARTED_AGAIN,
+  nearlyFullNote,
+  reminder,
+} from './restart-notice.js';
 
 // Re-exported so the many modules that already reach for the install record
 // through this one keep working; the type itself is declared alongside the
@@ -210,14 +218,16 @@ export class PhotoshopConnection {
       if (this.now() - this.fullAskedAt >= HOW_FULL_TTL_MS) void this.askHowFull();
       return result;
     } catch (error) {
-      await this.blameFull(error);
       // Clear the latch so the next call probes — and can relaunch — rather
       // than trusting a Photoshop that just failed to run something.
       this.runningLatchUntil = 0;
+      const timedOut = error instanceof Error && isScriptTimeoutMessage(error.message);
+      if (timedOut) this.awaitingAnswerAfterTimeout = true;
+      // Only now: this waits, and a call that comes meanwhile has to find both of the above.
+      const full = await this.blameFull(error);
       this.logFailure(script, error);
-      if (error instanceof Error && isScriptTimeoutMessage(error.message)) {
-        this.awaitingAnswerAfterTimeout = true;
-        if (!/may have kept executing/.test(error.message)) {
+      if (timedOut) {
+        if (!full && !/may have kept executing/.test(error.message)) {
           throw new Error(error.message.replace(/\.?\s*$/, '.') + MAY_STILL_BE_WORKING, {
             cause: error,
           });
@@ -351,13 +361,19 @@ export class PhotoshopConnection {
     return this.full;
   }
 
-  /** A failure in a Photoshop that is full gets the reason, and what to do, after what Photoshop said. */
-  private async blameFull(error: unknown): Promise<void> {
-    if (!(error instanceof Error) || !this.host.adapter.howFull) return;
-    if (((await this.askHowFull()) ?? 0) < FULL) return;
+  /**
+   * A failure in a Photoshop that is full gets the reason, and what to do, after what Photoshop said. Returns whether it
+   * did.
+   */
+  private async blameFull(error: unknown): Promise<boolean> {
+    if (!(error instanceof Error) || !this.host.adapter.howFull) return false;
+    if (error.message.includes(FULL_NOTE)) return true;
+    if (NOT_ABOUT_ROOM.has(classifyError(error.message) ?? '')) return false;
+    if (((await this.askHowFull()) ?? 0) < FULL) return false;
     error.message = [error.message.trim().replace(/([^.!?])$/, '$1.'), FULL_NOTE]
       .filter(Boolean)
       .join(' ');
+    return true;
   }
 
   /**
@@ -365,11 +381,13 @@ export class PhotoshopConnection {
    * answer about how Photoshop is doing says it every time.
    */
   restartNotice(always = false): string | undefined {
-    const now = reminder(this.full);
+    const { full } = this;
+    if (full === undefined) return undefined;
+    const now = reminder(full);
     const due = now > this.reminded;
-    this.reminded = now;
-    if (this.full === undefined || now === 0 || !(due || always)) return undefined;
-    return this.full >= FULL ? FULL_NOTE : nearlyFullNote(this.full);
+    if (due || full < STARTED_AGAIN) this.reminded = now;
+    if (now === 0 || !(due || always)) return undefined;
+    return full >= FULL ? FULL_NOTE : nearlyFullNote(full);
   }
 
   /** The ids of every Photoshop process, or undefined when that could not be found out. It starts nothing. */

@@ -1,6 +1,7 @@
 import { Logger } from '../utils/logger.js';
 import { holdDocument } from '../core/steady-document.js';
 import { PhotoshopConnection } from '../platform/connection.js';
+import { FULL_NOTE } from '../platform/restart-notice.js';
 
 export interface PhotoshopAPI {
   /**
@@ -95,7 +96,8 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
         throw new Error(
           'Photoshop is busy: a dialog is open in it and waits for an answer, or it is still working on something. ' +
             'It took nothing more, and an edit that was under way may be done in part: look at the photo before you do it again. ' +
-            'If it stays busy, someone has to answer the dialog on the computer.',
+            'If it stays busy, someone has to answer the dialog on the computer.' +
+            (msg.includes(FULL_NOTE) ? ` ${FULL_NOTE}` : ''),
           { cause: err }
         );
       }
@@ -185,6 +187,7 @@ class ExtendScriptPhotoshopAPI implements PhotoshopAPI {
       one.putIdentifier(s('layer'), id);
       var layer = executeActionGet(one);
       if (layer.hasKey(s('hasUserMask')) && layer.getBoolean(s('hasUserMask'))) return null;
+      if (layer.hasKey(s('hasVectorMask')) && layer.getBoolean(s('hasVectorMask'))) return null;
       if (layer.hasKey(s('textKey'))) type = true;
       ids.push(id);
     }

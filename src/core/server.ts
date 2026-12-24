@@ -19,6 +19,7 @@ import { CAMERA_RAW_TOOL, RAW_DEVELOP_TOOL, VERB_SCRIPT_TOOL } from './tool-acti
 import { hasImageContent, withholdImages } from './preview-privacy.js';
 import { LAYOUT_TOOL, NO_LAYOUTS, remoteGuardFromEnv, remoteRefusal } from './remote-guard.js';
 import { photoshopId, remoteDocuments } from './remote-documents.js';
+import { FULL_NOTE } from '../platform/restart-notice.js';
 import { apart, steadily } from './steady-document.js';
 import { EDITION } from '../edition.js';
 import { VERSION } from '../version.js';
@@ -1408,9 +1409,9 @@ export class EditmameiServer {
         return refused;
       }
     }
-    const connection = this.session.getConnection();
-    const scriptsBefore = connection.scriptsRun();
     try {
+      const connection = this.session.getConnection();
+      const scriptsBefore = connection.scriptsRun();
       const call = () => this.kernel.callTool(name, args);
       // Desktop ends the engine of a call that runs over its time, and a layout cut off there stays half built.
       const run = layout
@@ -1930,7 +1931,11 @@ export class EditmameiServer {
           content: [
             {
               type: 'text' as const,
-              text: withAdvisory('Photoshop did not respond' + update.note),
+              text: withAdvisory(
+                'Photoshop did not respond' +
+                  (errorClass === 'ps_full' ? `. ${FULL_NOTE}` : '') +
+                  update.note
+              ),
             },
           ],
           structuredContent: {

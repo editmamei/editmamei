@@ -1,5 +1,5 @@
 import type { PhotoshopConnection, PhotoshopInfo } from '@editmamei/platform/connection.ts';
-import { nearlyFullNote, reminder } from '@editmamei/platform/restart-notice.ts';
+import { FULL, FULL_NOTE, nearlyFullNote, reminder } from '@editmamei/platform/restart-notice.ts';
 
 export interface RecordedScript {
   script: string;
@@ -42,6 +42,7 @@ export class FakePhotoshopConnection {
   public versionCalls = 0;
   public full: number | undefined;
   private reminded = 0;
+  private completed = 0;
 
   private info: PhotoshopInfo | null;
   private result: unknown;
@@ -77,7 +78,7 @@ export class FakePhotoshopConnection {
   }
 
   scriptsRun(): number {
-    return this.executions.length;
+    return this.completed;
   }
 
   async askHowFull(): Promise<number | undefined> {
@@ -85,12 +86,13 @@ export class FakePhotoshopConnection {
   }
 
   restartNotice(always = false): string | undefined {
-    const now = reminder(this.full);
+    const { full } = this;
+    if (full === undefined) return undefined;
+    const now = reminder(full);
     const due = now > this.reminded;
-    this.reminded = now;
-    return this.full !== undefined && now > 0 && (due || always)
-      ? nearlyFullNote(this.full)
-      : undefined;
+    this.reminded = Math.max(now, this.reminded);
+    if (now === 0 || !(due || always)) return undefined;
+    return full >= FULL ? FULL_NOTE : nearlyFullNote(full);
   }
 
   async getVersion(): Promise<string> {
@@ -106,6 +108,7 @@ export class FakePhotoshopConnection {
     // Mirrors PhotoshopConnection.executeScript (2026-08-11) — only a script that
     // actually completed counts as having reached Photoshop.
     this.everReachedPhotoshop = true;
+    this.completed++;
     if (this.resultFor) {
       return this.resultFor(script);
     }

@@ -25,8 +25,32 @@ export const nearlyFullNote = (full: number): string =>
   'will fail. Tell the person: at a good moment, save the open photos, close Photoshop and open it again. Until then ' +
   'everything still works.';
 
-/** Which reminder this much use is at. 0: none. */
-export const reminder = (full: number | undefined): number =>
-  full === undefined || full < NEARLY_FULL
-    ? 0
-    : 1 + Math.floor((full - NEARLY_FULL) / REMIND_EVERY + 1e-9);
+/** Which reminder this much use is at. 0: none. Full has one of its own, the last. */
+export const reminder = (full: number): number => {
+  if (full < NEARLY_FULL) return 0;
+  if (full >= FULL) return Number.MAX_SAFE_INTEGER;
+  return 1 + Math.floor((full - NEARLY_FULL) / REMIND_EVERY + 1e-9);
+};
+
+/** Below this, a Photoshop that was nearly full has been started again, and the reminders begin anew. */
+export const STARTED_AGAIN = NEARLY_FULL - REMIND_EVERY;
+
+/** Failures that name what was wrong with the request: true in a full Photoshop too, and no reason to start it again. */
+export const NOT_ABOUT_ROOM: ReadonlySet<string> = new Set([
+  'bad_input',
+  'background_layer',
+  'channel_not_found',
+  'channel_not_visible',
+  'file_not_found',
+  'font_not_found',
+  'group_not_found',
+  'invalid_argument',
+  'layer_locked',
+  'layer_not_found',
+  'no_active_layer',
+  'no_document',
+  'no_selection',
+  'path_not_found',
+  'schema_validation',
+  'wrong_layer_kind',
+]);

@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { PhotoshopAPIFactory } from '@editmamei/api/photoshop-api.ts';
 import { decodeScriptResult } from '@editmamei/platform/script-result.ts';
@@ -12,6 +15,7 @@ interface Layer {
   id: number;
   type?: boolean;
   mask?: boolean;
+  vectorMask?: boolean;
 }
 interface Given {
   ruler?: string;
@@ -21,8 +25,8 @@ interface Given {
   /** The channel being edited: -1 is the picture itself. */
   channel?: number;
   noDocument?: boolean;
-  /** Photoshop refuses to deselect. */
-  stuck?: boolean;
+  /** Photoshop refuses to deselect, or to select again. */
+  stuck?: 'selectNoLayers' | 'select';
 }
 
 const TEXT: Layer[] = [{ id: 7, type: true }, { id: 1 }];
@@ -36,6 +40,7 @@ function photoshop(given: Given = {}) {
   const state = {
     selected: given.selected ?? [7],
     leaked: 0,
+    shown: undefined as unknown,
     writes: [] as string[],
     events: [] as string[],
   };
@@ -87,19 +92,23 @@ function photoshop(given: Given = {}) {
   const executeActionGet = (ref: Reference) => {
     if (ref.id !== undefined) {
       const layer = layers.find((l) => l.id === ref.id)!;
-      return answer({ hasUserMask: layer.mask === true, ...(layer.type ? { textKey: {} } : {}) });
+      return answer({
+        hasUserMask: layer.mask === true,
+        hasVectorMask: layer.vectorMask === true,
+        ...(layer.type ? { textKey: {} } : {}),
+      });
     }
     if (ref.of === 'channel') return answer({ itemIndex: given.channel ?? -1 });
     return answer(state.selected.length ? { targetLayersIDs: state.selected } : {});
   };
   const executeAction = (event: string, desc: Descriptor) => {
     state.events.push(event);
+    if (event === given.stuck) throw new Error('The command is not available.');
     if (event === 'selectNoLayers') {
-      if (given.stuck) throw new Error('The command is not available.');
       state.selected = [];
       writesWithType = 0;
     } else if (event === 'select') {
-      expect(desc.values.makeVisible).toBe(false);
+      state.shown = desc.values.makeVisible;
       state.selected = (desc.values.null as Reference).ids;
     }
   };
@@ -129,7 +138,7 @@ function photoshop(given: Given = {}) {
     if (writesWithType > 1) state.leaked += 11;
     return decodeScriptResult(out);
   };
-  return { state, units, run };
+  return { state, units, app, run };
 }
 
 async function call(given: Given, script: string) {
@@ -164,6 +173,7 @@ describe('the units a script runs in', () => {
     ['a text item', `app.x = function (l) { l.textItem.size = 12; }; ${READ_UNITS}`],
     ['the type units', `var u = app.preferences.typeUnits; ${READ_UNITS}`],
     ['eval', `eval('1'); ${READ_UNITS}`],
+    ['an include', `/*\n#include "x.jsx"\n*/ ${READ_UNITS}`],
     ['another file', `if (false) $.evalFile('x'); ${READ_UNITS}`],
   ])('are points for a script that names %s', async (_name, script) => {
     const { units, result } = await call({ type: 'px' }, script);
@@ -176,12 +186,14 @@ describe('the units a script runs in', () => {
     ['type in pixels', { type: 'px' }, READ_UNITS_FOR_TEXT],
     ['both', { ruler: 'in', type: 'px' }, READ_UNITS_FOR_TEXT],
   ])('go back with no type layer selected: %s', async (_name, given, script) => {
-    const { state, units, result } = await call({ ...given, selected: [7, 1] }, script);
+    const { state, units, app, result } = await call({ ...given, selected: [7, 1] }, script);
     expect(result).toEqual(['px', 'pt']);
     expect(units).toEqual({ rulerUnits: 'px', typeUnits: 'pt', ...toUnits(given) });
     expect(state.events).toEqual(['selectNoLayers', 'select']);
     expect(state.selected).toEqual([7, 1]);
     expect(state.leaked).toBe(0);
+    expect(state.shown).toBe(false);
+    expect(app.displayDialogs).toBe('all');
   });
 
   it('go back after a script that failed, and what it said comes through', async () => {
@@ -199,26 +211,57 @@ describe('the units a script runs in', () => {
     expect(units.rulerUnits).toBe('px');
   });
 
-  it.each([
-    ['no type layer is selected', { selected: [1] }],
-    ['nothing is selected', { selected: [] }],
-    ['the type layer has a mask', { layers: [{ id: 7, type: true, mask: true }] }],
+  // Nothing is lost while no type layer is selected. With one that has to stay selected, the 11 are the price.
+  it.each<[string, Given, number]>([
+    ['no type layer is selected', { selected: [1] }, 0],
+    ['nothing is selected', { selected: [] }, 0],
+    ['the type layer has a mask', { layers: [{ id: 7, type: true, mask: true }] }, 11],
+    ['it has a vector mask', { layers: [{ id: 7, type: true, vectorMask: true }] }, 11],
     [
       'another selected layer has a mask',
       { layers: [...TEXT, { id: 9, mask: true }], selected: [7, 9] },
+      11,
     ],
-    ['one channel is being edited', { channel: 1 }],
-    ['no document is open', { noDocument: true }],
-  ])('leave the selection alone when %s', async (_name, given: Given) => {
+    ['one channel is being edited', { channel: 1 }, 11],
+    ['no document is open', { noDocument: true, selected: [] }, 0],
+  ])('leave the selection alone when %s', async (_name, given, leaked) => {
     const { state, units } = await call({ ruler: 'in', ...given }, 'return 1;');
     expect(state.events).toEqual([]);
     expect(units.rulerUnits).toBe('in');
+    expect(state.leaked).toBe(leaked);
   });
 
-  it('still go back when the layers cannot be deselected', async () => {
-    const { state, units } = await call({ ruler: 'in', stuck: true }, 'return 1;');
-    expect(units.rulerUnits).toBe('in');
-    expect(state.selected).toEqual([7]);
+  it.each(['selectNoLayers', 'select'] as const)(
+    'still go back, with the result, when Photoshop refuses "%s"',
+    async (stuck) => {
+      const { units, result } = await call({ ruler: 'in', stuck }, 'return 1;');
+      expect(result).toBe(1);
+      expect(units.rulerUnits).toBe('in');
+    }
+  );
+});
+
+/** A unit written inside a snippet is one write more than the wrapper knows of. */
+describe('no snippet writes a unit preference itself', () => {
+  const WRITES = /\b(?:rulerUnits|typeUnits)\s*=(?!=)/;
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const files = (dir: string, end: string): string[] =>
+    readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith(end))
+      .map((f) => `${dir}/${f.replaceAll('\\', '/')}`);
+
+  it('knows a write from a read', () => {
+    expect(WRITES.test('app.preferences.rulerUnits = Units.PIXELS;')).toBe(true);
+    expect(WRITES.test('app.preferences.typeUnits=__t;')).toBe(true);
+    expect(WRITES.test('var u=app.preferences.rulerUnits;')).toBe(false);
+    expect(WRITES.test('if (app.preferences.rulerUnits === u) x();')).toBe(false);
+  });
+
+  it('in src or in the Go templates', () => {
+    const all = [...files('src', '.ts'), ...files('go-core/cmd/buildtemplates', '.go')];
+    expect(all.length).toBeGreaterThan(100);
+    const found = all.filter((f) => WRITES.test(readFileSync(join(root, f), 'utf8')));
+    expect(found).toEqual(['src/api/photoshop-api.ts']);
   });
 });
 

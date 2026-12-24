@@ -562,9 +562,30 @@ describe('a Photoshop that is running out of window objects', () => {
     expect(conn.restartNotice()).toBeUndefined();
     await step(conn, 0.9);
     expect(conn.restartNotice()).toContain('90% used');
+    await step(conn, 0.95);
+    expect(conn.restartNotice()).toContain('95% used');
+    await step(conn, 0.969);
+    expect(conn.restartNotice()).toBeUndefined();
     await step(conn, 0.97);
     expect(conn.restartNotice()).toBe(FULL_NOTE);
+    await step(conn, 1);
+    expect(conn.restartNotice()).toBeUndefined();
     await step(conn, 0.26);
+    expect(conn.restartNotice()).toBeUndefined();
+    await step(conn, 0.86);
+    expect(conn.restartNotice()).toContain('86% used');
+  });
+
+  it('does not say it again when the share only wavers, or once was not known', async () => {
+    const conn = at(0.86);
+    await step(conn);
+    expect(conn.restartNotice()).toContain('86% used');
+    for (const full of [0.84, 0.86, new Error('no core'), 0.86, 0.8, 0.86]) {
+      asked.full = full;
+      await step(conn);
+      expect(conn.restartNotice()).toBeUndefined();
+    }
+    await step(conn, 0.799);
     expect(conn.restartNotice()).toBeUndefined();
     await step(conn, 0.86);
     expect(conn.restartNotice()).toContain('86% used');
@@ -596,14 +617,54 @@ describe('a Photoshop that is running out of window objects', () => {
     ['does not say how full it is', undefined],
     ['cannot be asked', new Error('no core')],
   ])('leaves a failure as it is when Photoshop %s', async (_name, full) => {
-    const conn = at(full, [fails('No open document')]);
-    await expect(conn.executeScript('1')).rejects.toThrow(/^No open document$/);
+    const conn = at(full, [fails('boom')]);
+    await expect(conn.executeScript('1')).rejects.toThrow(/^boom$/);
+  });
+
+  it('leaves a failure that names what was wrong with the request as it is', async () => {
+    const conn = at(1, [fails('Layer not found: Sky')]);
+    await expect(conn.executeScript('1')).rejects.toThrow(/^Layer not found: Sky$/);
+  });
+
+  it('explains one failure that two calls share once', async () => {
+    const shared = new Error('boom.');
+    const conn = at(1, [
+      () => {
+        throw shared;
+      },
+    ]);
+    for (let i = 0; i < 2; i++)
+      await expect(conn.executeScript('1')).rejects.toHaveProperty('message', `boom. ${FULL_NOTE}`);
+  });
+
+  it('makes a call that comes while it is asked wait for Photoshop, as after any timeout', async () => {
+    let answer: (full: number) => void = () => {};
+    const ran: string[] = [];
+    class Slow extends MockAdapter {
+      howFull(): Promise<number | undefined> {
+        return new Promise((resolve) => (answer = resolve));
+      }
+      override async run(script?: string): Promise<unknown> {
+        ran.push(String(script));
+        if (script === 'first') throw new Error('Script execution timeout after 30000ms (x).');
+        return 'ok';
+      }
+    }
+    const conn = makeConnection(new Slow(), () => 0);
+    const first = conn.executeScript('first').catch((e: Error) => e.message);
+    await vi.waitFor(() => expect(ran).toEqual(['first']));
+    await Promise.resolve();
+    await conn.executeScript('second');
+    expect(ran).toEqual(['first', "'ready';", 'second']);
+    answer(0.2);
+    expect(await first).toContain('may still be working');
   });
 
   it('still counts a timeout as one, so the next script waits for an answer', async () => {
     const late = 'Script execution timeout after 30000ms (editmamei-core com).';
     const conn = at(1, [fails(late), fails(late)]);
-    await expect(conn.executeScript('1')).rejects.toThrow(FULL_NOTE);
+    const first = (await conn.executeScript('1').catch((e: Error) => e)) as Error;
+    expect(first.message).toBe(`${late} ${FULL_NOTE}`);
     await expect(conn.executeScript('2')).rejects.toThrow('This call did not run');
   });
 
