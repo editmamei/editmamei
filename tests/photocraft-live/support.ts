@@ -232,7 +232,8 @@ export class LiveDoc {
 
   /** The picture as an export of it shows it. */
   async picture(): Promise<RgbaImage> {
-    const out = join(this.engine.writeRoot, 'look.png');
+    // Engines share a home on CI, and test files run side by side: a name of this process's own.
+    const out = join(this.engine.writeRoot, `look-${process.pid}.png`);
     await this.ok('export_photo', { file_path: out, overwrite: true });
     return readImage(out);
   }

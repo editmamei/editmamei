@@ -35,7 +35,7 @@ let cutOut: string;
 beforeAll(async () => {
   engine = await startEngine('place', liveSettings());
   await requireMode(engine);
-  black = join(engine.home, 'black.png');
+  black = join(engine.home, 'place-black.png');
   cutOut = join(engine.home, 'cut-out.png');
   writeFileSync(black, encodePng(picture(200, 160, 0, [0, 0, 200, 160]), { alpha: false }));
   // 80 x 40, with a white part from (20, 10) to (40, 30).
