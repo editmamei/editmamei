@@ -940,6 +940,29 @@ function parseRegion(raw: unknown): PreviewRegion | undefined {
   return { left, top, right, bottom };
 }
 
+/**
+ * Photoshop's generic error (number 8800) says nothing about which call failed.
+ * This adds the preview step it happened in, and the document's mode and bit
+ * depth. The number is checked as well because the text follows Photoshop's
+ * language. Any other error is passed on as it came. `session-log.ts` reads the
+ * step, so keep the wording in step with its rows.
+ */
+const namePreviewStepJsx = `
+        var __mcpStep = 'copy';
+        var __mcpKind = '';
+        try {
+          __mcpKind = 'mode ' + String(orig.mode).replace('DocumentMode.', '') +
+            ', depth ' + String(orig.bitsPerChannel).replace('BitsPerChannelType.', '');
+        } catch (eKind) {}
+        function __mcpNameStep(err) {
+          var text = '';
+          try { text = String(err.message); } catch (eText) {}
+          if (err.number !== 8800 && !/general photoshop error/i.test(text)) return err;
+          var named = new Error(text + ' (preview step: ' + __mcpStep + '; ' + __mcpKind + ')');
+          try { named.number = err.number; named.line = err.line; } catch (eNum) {}
+          return named;
+        }`;
+
 async function getPreview(
   connection: PhotoshopConnection,
   rawArgs: Record<string, unknown>
@@ -1016,8 +1039,15 @@ async function getPreview(
         // a file on disk is never one of ours and is left alone.
         ${closeLeftoverWorkingCopiesJsx('__mcp_preview__')}
         var orig = app.activeDocument;
-        var dup = orig.duplicate(orig.name + ' __mcp_preview__');
+        ${namePreviewStepJsx}
+        var dup;
         try {
+          dup = orig.duplicate(orig.name + ' __mcp_preview__');
+        } catch (eCopy) {
+          throw __mcpNameStep(eCopy);
+        }
+        try {
+          __mcpStep = 'draw';
           ${annotationsScript}
 
           // Flatten at full size before cropping or resizing, as the export does.
@@ -1027,8 +1057,10 @@ async function getPreview(
           var docW = dup.width.as('px');
           var docH = dup.height.as('px');
           var shown = null;
+          __mcpStep = 'crop';
           ${regionScript}
 
+          __mcpStep = 'resize';
           var w = dup.width.as('px');
           var h = dup.height.as('px');
           var longEdge = (w > h) ? w : h;
@@ -1041,6 +1073,7 @@ async function getPreview(
               ResampleMethod.BICUBIC
             );
           }
+          __mcpStep = 'save';
           var outFile = new File(${jsLit(tempPath)});
           ${saveBlock}
           // Defensive existence check: macOS Photoshop's saveAs to certain
@@ -1060,6 +1093,7 @@ async function getPreview(
               'root resolution is broken.'
             );
           }
+          __mcpStep = 'close';
           var finalW = dup.width.as('px');
           var finalH = dup.height.as('px');
           dup.close(SaveOptions.DONOTSAVECHANGES);
@@ -1076,7 +1110,7 @@ async function getPreview(
         } catch (e) {
           try { dup.close(SaveOptions.DONOTSAVECHANGES); } catch (e2) {}
           try { app.activeDocument = orig; } catch (e3) {}
-          throw e;
+          throw __mcpNameStep(e);
         }
       `;
 

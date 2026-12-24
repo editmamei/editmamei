@@ -129,6 +129,46 @@ describe('classifyError', () => {
     expect(classifyError('connection failed to establish')).toBe('ps_not_running');
   });
 
+  // The end of the message is Windows' own text, whose words other rows match.
+  it.each([
+    'Class not registered (0x80040154)',
+    'Invalid class string (0x800401F3)',
+    'Server execution failed (0x80080005)',
+  ])('classifies a failed attach on Windows as ps_not_running: %s', (reason) => {
+    expect(
+      classifyError(`Error activating document: could not attach to Photoshop over COM - ${reason}`)
+    ).toBe('ps_not_running');
+  });
+
+  it('classifies a call Photoshop turned away as ps_busy', () => {
+    expect(
+      classifyError(
+        'Photoshop is busy: a dialog is open in it and waits for an answer, or it is still working on something.'
+      )
+    ).toBe('ps_busy');
+  });
+
+  it('classifies a missing document as no_document, whatever the documents are called', () => {
+    for (const message of [
+      'No document is open in Photoshop',
+      'No documents are open in Photoshop',
+      'No open document matches id 5. Open documents: ',
+      'No open document matches name "invalid.jpg". Open documents: timed out.psd, must be type.psd',
+    ]) {
+      expect(classifyError(`Error activating document: ${message}`)).toBe('no_document');
+    }
+  });
+
+  it('classifies a generic Photoshop error by the preview step it names', () => {
+    const general = 'Error generating preview: General Photoshop error occurred.';
+    const at = (step: string) =>
+      classifyError(`${general} (preview step: ${step}; mode RGB, depth SIXTEEN)`);
+    expect(at('copy')).toBe('preview_copy_failed');
+    expect(at('resize')).toBe('preview_resize_failed');
+    expect(at('save')).toBe('preview_save_failed');
+    expect(at('crop')).toBe('ps_general_error');
+  });
+
   it('classifies timeout errors', () => {
     expect(classifyError('timed out')).toBe('timeout');
     expect(classifyError('Script execution timeout exceeded')).toBe('timeout');
