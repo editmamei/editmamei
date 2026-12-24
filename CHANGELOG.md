@@ -46,6 +46,9 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **Editmamei Desktop shows the plan you are on.** On the free plan the sidebar could say Pro, and Mindsets opened a
+  form that could not be saved. The sidebar now says Free and opens Plan and license, and Mindsets shows a preview. The
+  chat no longer tries Pro tools the free plan does not have.
 - **Saved diagnostics, if you turned them on, are sent when usage statistics are off.** The two settings are independent,
   but the next start deleted saved diagnostics whenever usage was off. With diagnostics off, they are deleted unsent, as
   before.

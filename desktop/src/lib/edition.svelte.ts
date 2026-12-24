@@ -23,12 +23,15 @@ class EditionStore {
     return !this.checking && this.value === 'free';
   }
 
-  /** Reads the license status again (after the engine starts, and after a key is activated or removed). */
+  /**
+   * Reads the license status again (after the engine starts, and after a key is activated or removed). A read that fails
+   * keeps the last answer: with none, the tools of a license that has run out would read as Pro.
+   */
   async refresh(): Promise<void> {
     try {
       this.license = await getLicense();
     } catch {
-      this.license = null;
+      // The last answer stands.
     }
   }
 }

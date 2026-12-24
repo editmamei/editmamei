@@ -1,11 +1,24 @@
 // What is Pro on Desktop, and how the app shows it. Pure, so it is unit tested.
 import type { Edition } from './edition';
+import { HIDDEN_FOR_APP_PLANNING } from './chat/preplan';
+import { PRO_MARKERS } from './tool-names';
 
 /** The Pro features, as the Plan and license page lists them. Signing in, the cloud photos and the chat are Free. */
 export const PRO_ADDS: { id: string; title: string; text: string }[] = [
   { id: 'mindsets', title: 'Mindsets', text: 'Plan an edit with a mindset, edit a whole set of photos, and build your own.' },
   { id: 'layouts', title: 'Layouts', text: 'Compose a page or a post from your photos.' }
 ];
+
+/**
+ * The tools whose every use needs Pro: the verbs the engine lists on either plan, and the Pro module's own, which it also
+ * lists for a license that has run out. Each refuses the call on Free.
+ */
+const PRO_TOOLS: ReadonlySet<string> = new Set([...HIDDEN_FOR_APP_PLANNING, 'edit_set', 'warp_layer', ...PRO_MARKERS]);
+
+/** The tools the chat offers a model on this plan. A model that sees a tool it can't use spends a turn finding out. */
+export function toolsOnPlan<T extends { name: string }>(tools: T[], edition: Edition): T[] {
+  return edition === 'pro' ? tools : tools.filter((t) => !PRO_TOOLS.has(t.name));
+}
 
 export interface Suggestion {
   text: string;

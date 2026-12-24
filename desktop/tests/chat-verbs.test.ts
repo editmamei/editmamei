@@ -518,10 +518,12 @@ describe("the screens' tool names", () => {
     expect(openTool(has('open_photo'), 'GIMP')).toBe('open_photo');
     expect(openTool(has('ps_open_document'), 'Photoshop')).toBe('ps_open_document');
     expect(openTool(has('gimp_open_document'), 'GIMP')).toBe('gimp_open_document');
-    expect(mindsetTool(has('my_mindset', 'ps_my_mindset'))).toBe('my_mindset');
+    expect(mindsetTool(has('my_mindset', 'make_sound'))).toBe('my_mindset');
+    expect(mindsetTool(has('my_mindset', 'plan_edit'))).toBeNull();
     expect(mindsetTool(has('gimp_my_mindset'))).toBe('gimp_my_mindset');
     expect(mindsetTool(has())).toBeNull();
-    expect(hasMindsets(has('my_mindset'))).toBe(true);
+    expect(hasMindsets(has('my_mindset', 'make_sound'))).toBe(true);
+    expect(hasMindsets(has('my_mindset'))).toBe(false);
     expect(pingTool(has('status'), 'GIMP')).toBe('status');
     expect(pingTool(has('ps_ping'), 'Photoshop')).toBe('ps_ping');
     expect(pingTool(has('gimp_ping'), 'GIMP')).toBe('gimp_ping');
