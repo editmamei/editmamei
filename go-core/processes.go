@@ -23,6 +23,10 @@ func runProcesses(out, errOut io.Writer, list func() ([]process, error)) int {
 		fmt.Fprintln(errOut, "editmamei-core: processes:", err)
 		return 1
 	}
+	if len(all) == 0 {
+		fmt.Fprintln(errOut, "editmamei-core: processes: the process table is empty")
+		return 1
+	}
 	ids := []uint32{}
 	for _, p := range all {
 		if strings.EqualFold(p.name, photoshopExe) {

@@ -153,6 +153,7 @@ impl Open {
         for (place, d) in photos.iter_mut() {
             let n = d.as_str().and_then(number);
             let found = self.photos.iter().find(|p| Some(p.id) == n).ok_or_else(|| {
+                let place: String = place.chars().take(40).collect();
                 format!("The photo for \"{place}\" is not open here any more. status lists what is; open_photo opens it again.")
             })?;
             *d = found.document.clone().into();

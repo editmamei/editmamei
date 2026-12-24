@@ -360,6 +360,19 @@ pub fn photo_fields(verb: &str) -> &'static [String] {
     policy().verbs.get(verb).map_or(&[], |r| &r.photos)
 }
 
+/// Whether a call shows open photos in such a field.
+pub fn shows_photos(verb: &str, args: &Map<String, Value>) -> bool {
+    let given = |f: &String| args.get(f).and_then(Value::as_object);
+    photo_fields(verb)
+        .iter()
+        .any(|f| given(f).is_some_and(|m| !m.is_empty()))
+}
+
+/// Whether a call makes a new document from a layout, step by step.
+pub fn builds(verb: &str, args: &Map<String, Value>) -> bool {
+    verb == "make_graphic" && args.get("op") == Some(&Value::from("build"))
+}
+
 /// An id as `documents` gives it to AI apps.
 fn is_photo_id(v: &Value) -> bool {
     v.as_str()
@@ -706,6 +719,9 @@ mod tests {
         assert!(make(json!({ "slots": { "p1": file } })).is_err());
         assert!(make(json!({ "op": "export" })).is_err());
         assert_eq!(photo_fields("make_graphic"), ["photos"]);
+        let shows = |a: Value| shows_photos("make_graphic", a.as_object().unwrap());
+        assert!(shows(json!({ "photos": { "p1": "pc:7" } })));
+        assert!(!shows(json!({ "photos": {} })) && !shows(json!({ "op": "build" })));
         assert!(photo_fields("layer").is_empty() && photo_fields("gone").is_empty());
         let mut off = p.shared.clone();
         off.allow.edit = false;

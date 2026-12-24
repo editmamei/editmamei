@@ -354,7 +354,7 @@ describe('the server under the guard', () => {
       expect(r.structuredContent).toEqual({ document: 'ps:9', run: '77' });
       expect(docs.isOurs(9)).toBe(true);
       expect(left).toBeGreaterThan(100_000);
-      expect(left).toBeLessThanOrEqual(130_000);
+      expect(left).toBeLessThanOrEqual(105_000);
       expect((await make({})).isError ?? false).toBe(false);
       // With what the person has open allowed too, a layout may show it.
       expect(

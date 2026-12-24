@@ -308,10 +308,11 @@ impl<H: Host> Session<H> {
         args: &Map<String, Value>,
     ) -> Result<(), String> {
         let names = policy::names_a_photo(verb);
+        let about = names && (verb != "inspect" || args.contains_key("document"));
         match editor.documents(ASK).await {
             Some(open) => self.now_open(&open),
             // What it is about may be another photo by now. A call that only asks what is open says why it cannot.
-            None if names && (verb != "inspect" || args.contains_key("document")) => {
+            None if about || policy::shows_photos(verb, args) => {
                 return Err("Photoshop on that computer does not answer now, so nothing was done. It is busy, or has a dialog open. Try again in a moment. If it goes on, someone has to look at Photoshop there.".into());
             }
             None => {}
@@ -628,12 +629,14 @@ impl<H: Host> Session<H> {
                 photos.unsaved.insert(id);
                 photos.unexported.insert(id);
             }
-            work |= !photos.unsaved.is_empty();
+            // Cut off, a design is left half built in Photoshop.
+            work |= !photos.unsaved.is_empty() || (self.lasting() && policy::builds(&verb, &args));
         }
         let file = args
             .get("file_path")
             .and_then(Value::as_str)
             .map(PathBuf::from);
+        let building = self.lasting() && policy::builds(&verb, &args);
         let saved = verb == "export_photo";
         let layered = saved
             && args["file_path"]
@@ -661,6 +664,10 @@ impl<H: Host> Session<H> {
             }
         }
         let went_well = matches!(&end, CallEnd::Done(r) if !failed(r));
+        let half_built = building && !matches!(end, CallEnd::Done(_));
+        if half_built {
+            self.host.tell("A design that an AI app was making in Photoshop was cut short. It may be open there, half finished.".into());
+        }
         let (names, new) = match &end {
             _ if !self.lasting() => {
                 let had = self.photos.lock().unwrap().open.ids();
@@ -736,7 +743,11 @@ impl<H: Host> Session<H> {
                 (text, outcome)
             }
             CallEnd::Failed(_) | CallEnd::Gone | CallEnd::TooLong => {
-                let mut why = Value::from(ended_text(&end, self.shared.editor));
+                let mut why = if half_built {
+                    Value::from(HALF_BUILT)
+                } else {
+                    Value::from(ended_text(&end, self.shared.editor))
+                };
                 documents::rename(&mut why, &names, self.shared.editor);
                 let why = why.as_str().unwrap_or("");
                 let closed = if gone {
@@ -748,7 +759,9 @@ impl<H: Host> Session<H> {
                 (error_text(&call.id, "failed", &why), Outcome::Failed)
             }
             CallEnd::Stopped { kept } => {
-                let why = if kept && editor.alive() {
+                let why = if half_built {
+                    HALF_BUILT.into()
+                } else if kept && editor.alive() {
                     "The step that was running may have been done; the photo is still open.".into()
                 } else if self.lasting() {
                     "Photoshop may still finish the step that was running. The photos are still open there.".into()
@@ -943,6 +956,9 @@ fn strangers(answer: &Value, names: &Names) -> bool {
     let listed = answer["structuredContent"]["documents"].as_array();
     listed.is_some_and(|l| !l.iter().all(known))
 }
+
+/// Of a design that was cut off. Its document has no id here, so an AI app cannot look at it.
+const HALF_BUILT: &str = "The design was cut short. It may be open in Photoshop on that computer, half finished, and cannot be reached from here: tell the person. Do not build it again unless they ask, and then with fewer layers.";
 
 /// What an AI app hears of a call that gave no result.
 fn ended_text(end: &CallEnd, editor: EditorApp) -> String {

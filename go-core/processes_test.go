@@ -23,6 +23,7 @@ func TestRunProcesses(t *testing.T) {
 		{"finds each Photoshop, however it is written", []process{{4, "System"}, {31, "Photoshop.exe"}, {8, "PHOTOSHOP.EXE"}, {9, "Photoshop.exe.bak"}, {10, "NotPhotoshop.exe"}}, nil, `{"ids":[31,8]}`, 0},
 		{"says that none runs", []process{{4, "System"}}, nil, `{"ids":[]}`, 0},
 		{"does not say none when it could not look", nil, errors.New("denied"), "", 1},
+		{"does not say none of an empty table", nil, nil, "", 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var out, errOut bytes.Buffer
@@ -30,7 +31,7 @@ func TestRunProcesses(t *testing.T) {
 			if code != c.code || strings.TrimSpace(out.String()) != c.out {
 				t.Fatalf("got %d %q, want %d %q", code, out.String(), c.code, c.out)
 			}
-			if (errOut.Len() > 0) != (c.err != nil) {
+			if (errOut.Len() > 0) != (c.code != 0) {
 				t.Fatalf("stderr: %q", errOut.String())
 			}
 		})

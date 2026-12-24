@@ -98,8 +98,11 @@ import type { EditmameiModule } from '../kernel/host-api.js';
 /** Verbs that answer with a document of their own making, which a remote call may go on with. */
 const MAKES_A_DOCUMENT = new Set(['open_photo', 'new_canvas', LAYOUT_TOOL]);
 
-/** How long a layout from another device may take: less than the 150 s the call itself has there. */
-const REMOTE_LAYOUT_MS = 130_000;
+/**
+ * How long a layout from another device may take. The call itself has 150 s there, less what the look at Photoshop before it takes, and
+ * the script that is running when the time is up still gets up to 30 s.
+ */
+const REMOTE_LAYOUT_MS = 105_000;
 
 /** What ps_list_capabilities says while tools that spend Adobe generative credits are off. */
 export const ADOBE_CREDIT_TOOLS_OFF_NOTE =
