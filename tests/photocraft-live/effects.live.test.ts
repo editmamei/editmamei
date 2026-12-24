@@ -198,6 +198,11 @@ describe('clarity', () => {
     const whole = { type: 'clarity', clarity: 40, mask_from_selection: false };
     expect(await d.refused('add_adjustment', whole)).toMatch(/Bake them first/);
     expect((await d.picture()).data).toEqual(was.data);
+    // The refusal is no step of its own: undo takes back the clarity before it, and redo returns it.
+    await d.ok('history', { op: 'undo' });
+    expect((await change(d, box)).inside).toBeLessThan(0.1);
+    await d.ok('history', { op: 'redo' });
+    expect((await d.picture()).data).toEqual(was.data);
     await d.ok('bake', { op: 'in_place' });
     await d.ok('add_adjustment', whole);
     expect((await change(d, box)).outside).toBeGreaterThan(0.5);

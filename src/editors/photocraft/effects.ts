@@ -88,7 +88,10 @@ export type LayerRef = string | FoundLayer | undefined;
  */
 export async function filtersMasked(pc: PhotoCraftBackend, layer: number): Promise<boolean> {
   try {
-    await pc.command('layer.smartFilter.disableFilterMask', { layer, enabled: true });
+    // By run, so a call that is refused after this is stepped back with it.
+    await pc.run('Look for a filter mask', [
+      step('layer.smartFilter.disableFilterMask', { layer, enabled: true }),
+    ]);
     return true;
   } catch (e) {
     if (e instanceof PhotoCraftError && /no filter mask/.test(e.message)) return false;

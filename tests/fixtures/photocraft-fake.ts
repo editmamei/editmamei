@@ -367,6 +367,14 @@ export function fakePhotoCraft(opts: FakeOptions = {}) {
     typeof p.layer === 'number' ? p.layer : state.activeLayer;
   function insertAbove(layer: FakeLayer, anchor = state.activeLayer): void {
     const w = where(anchor);
+    // With a group selected, the new layer goes inside it, at the top.
+    const group = w?.list[w.at];
+    if (group?.children) {
+      group.children.unshift(layer);
+      state.activeLayer = layer.id;
+      state.selectedLayers = [layer.id];
+      return;
+    }
     // Between a layer and one clipped to it, PhotoCraft clips the new layer too.
     if (w && w.list[w.at - 1]?.clipped) layer.clipped = true;
     if (w) w.list.splice(w.at, 0, layer);

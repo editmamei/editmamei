@@ -117,6 +117,30 @@ describe('an adjustment for one layer', () => {
     moved(top!, GREEN);
   });
 
+  live('leaves a picture clipped to the layer as it is', async (d) => {
+    await d.ok('layer', { op: 'set', layer: 'Top', clipped: true });
+    const r = await d.ok('add_adjustment', { ...DARKER, layer: 'Background', name: 'dark' });
+    expect(r).toMatchObject({ adjusts_only: 'Background' });
+    expect(await d.names()).toEqual(['Top', 'dark', 'Background']);
+    const [left, right] = await d.at(LEFT, RIGHT);
+    moved(left!, BROWN);
+    near(right!, GREEN);
+  });
+
+  live('to be clipped to the bottom layer covers all of it', async (d) => {
+    await d.select(0, 0, 20, 20);
+    await d.ok('add_adjustment', { ...DARKER, layer: 'Background', name: 'corner' });
+    await d.ok('add_adjustment', {
+      ...DARKER,
+      layer: 'Background',
+      clip_to_below: true,
+      mask_from_selection: false,
+    });
+    const [left, right] = await d.at(LEFT, RIGHT);
+    moved(left!, BROWN);
+    near(right!, GREEN);
+  });
+
   live('for all below goes over the clipped edits and is not clipped', async (d) => {
     await d.ok('add_adjustment', { ...DARKER, layer: 'Top', name: 'one' });
     await d.ok('add_adjustment', {
@@ -134,6 +158,15 @@ describe('an adjustment for one layer', () => {
     const [left, right] = await d.at(LEFT, RIGHT);
     moved(left!, BROWN);
     moved(right!, GREEN);
+  });
+});
+
+describe('a color layer over a group', () => {
+  live('covers the group and goes above it', async (d) => {
+    await d.ok('layer', { op: 'group', layers: ['Top'], name: 'G' });
+    await d.ok('fill', { op: 'color_layer', color: '#ff0000', layer: 'G', name: 'Red' });
+    expect(await d.names()).toEqual(['Red', 'G', 'Top', 'Background']);
+    for (const c of await d.at(LEFT, RIGHT)) near(c, [255, 0, 0]);
   });
 });
 

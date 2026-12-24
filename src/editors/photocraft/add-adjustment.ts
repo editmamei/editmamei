@@ -8,7 +8,15 @@ import {
   restoringSelection,
   type FoundLayer,
 } from './layers.js';
-import { adjustedBy, clippedWith, editsOn, isBottom, overClipped, shownBy } from './stack.js';
+import {
+  adjustedBy,
+  adjustmentsOn,
+  clippedWith,
+  editsOn,
+  isBottom,
+  overClipped,
+  shownBy,
+} from './stack.js';
 import {
   channels,
   layer,
@@ -51,7 +59,7 @@ export interface AdjustmentAdded {
 
 /**
  * Where a new adjustment goes and whether it is clipped there. One for a named layer goes above the
- * edits that layer has and is clipped to it, unless nothing lies below. One that names none goes
+ * adjustments that layer has and is clipped to it, unless nothing lies below. One that names none goes
  * above the active layer and the edits it has, and changes everything below. Either goes on the
  * retouch copy that covers its layer.
  */
@@ -64,8 +72,11 @@ function placeOf(
     if (named.adjustment !== undefined) return { above: named, clip: req.clipToPrevious };
     const on = shownBy(s.all, named);
     if (req.group !== undefined) return { above: on, clip: req.clipToPrevious };
-    if (req.clipToPrevious === false) return { above: overClipped(s.all, on), clip: false };
-    return { above: editsOn(s.all, on), clip: req.clipToPrevious ?? !isBottom(s.all, on), on };
+    if (req.clipToPrevious === false) {
+      return { above: overClipped(s.all, editsOn(s.all, on)), clip: false };
+    }
+    const clip = req.clipToPrevious ?? !isBottom(s.all, on);
+    return { above: adjustmentsOn(s.all, on, clip), clip, on };
   }
   const active = s.all.find((l) => l.id === s.active);
   const on = active?.adjustment === undefined ? active : adjustedBy(s.all, active);

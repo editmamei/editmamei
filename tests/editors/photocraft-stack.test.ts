@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { FoundLayer } from '@editmamei/editors/photocraft/layers.ts';
 import {
   adjustedBy,
+  adjustmentsOn,
   clippedWith,
   editsOn,
   isBottom,
@@ -66,6 +67,19 @@ describe('the edits a layer has', () => {
   });
 });
 
+describe('where an adjustment for one layer goes', () => {
+  it.each([
+    ['over its adjustments', ['Sky', '^~two', '^~one', 'Photo', 'Back'], 4, true, 2],
+    ['under a picture clipped to it', ['^~a', '^Logo', '^~one', 'Photo', 'Back'], 4, true, 3],
+    ['under one clipped to the bottom layer', ['~all', '^Logo', 'Photo'], 3, false, 3],
+    ['over the bottom layer’s free adjustments', ['Logo', '~two', '~one', 'Photo'], 4, false, 2],
+    ['under those, when it is to be clipped', ['~two', '^~one', 'Photo'], 3, true, 2],
+  ])('%s', (_what, lines, of, clip, above) => {
+    const all = tree(...(lines as string[]));
+    expect(adjustmentsOn(all, at(all, of as number), clip as boolean).id).toBe(above);
+  });
+});
+
 describe('what an adjustment on a clipped layer changes beside it', () => {
   it('is the pictures below it down to the base, and nothing for a layer that is not clipped', () => {
     const all = tree('^Second', '^~a', '^First', 'Base', 'Sky');
@@ -82,8 +96,7 @@ describe('the layer a new one goes over', () => {
     const all = tree('Logo', '^~a', '^First', 'Base', 'Sky');
     expect(overClipped(all, at(all, 4)).id).toBe(2);
     expect(overClipped(all, at(all, 5)).id).toBe(5);
-    // Over a clipped layer it stays in the clipping group.
-    expect(overClipped(all, at(all, 3)).id).toBe(3);
+    expect(overClipped(all, at(all, 3)).id).toBe(2);
   });
 });
 

@@ -1245,7 +1245,8 @@ const maskBindings: Record<string, Binding> = {
       c.had
         ? `Deleted the mask of ${c.name}.`
         : `${c.name} has no mask: it covers the whole canvas. Nothing was changed.`,
-      c
+      c,
+      { deleted: c.had }
     );
   }),
   apply: maskOp(async (a, index) => {

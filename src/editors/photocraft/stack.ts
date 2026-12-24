@@ -34,6 +34,28 @@ export function editsOn(all: readonly FoundLayer[], target: FoundLayer): FoundLa
   return top;
 }
 
+/**
+ * The layer an adjustment that is to change `target` alone goes above: the topmost of the
+ * adjustments it has already. A picture clipped to `target` stays above it, or the adjustment
+ * would change that one too. One that is itself to be clipped passes no adjustment that isn't,
+ * which it would be clipped to instead.
+ */
+export function adjustmentsOn(
+  all: readonly FoundLayer[],
+  target: FoundLayer,
+  clip: boolean
+): FoundLayer {
+  const siblings = siblingsOf(all, target);
+  const free = !clip && isBottom(all, target);
+  let top = target;
+  for (let i = siblings.findIndex((l) => l.id === target.id) - 1; i >= 0; i--) {
+    const l = siblings[i]!;
+    if (l.adjustment === undefined || !(l.clipped || free)) break;
+    top = l;
+  }
+  return top;
+}
+
 /** What an adjustment clipped right above `l`, itself a clipped layer, changes beside it. */
 export function clippedWith(all: readonly FoundLayer[], l: FoundLayer): FoundLayer[] {
   if (!l.clipped) return [];
@@ -46,11 +68,10 @@ export function clippedWith(all: readonly FoundLayer[], l: FoundLayer): FoundLay
 }
 
 /**
- * The layer a new one that is not clipped goes above to sit over `l`: `l` with the layers clipped
- * to it. Right above `l`, PhotoCraft would clip the new layer too.
+ * The layer a new one that is not clipped goes above to sit over `l`: the top of the clipping
+ * group `l` is in. Any lower, PhotoCraft would clip the new layer too.
  */
 export function overClipped(all: readonly FoundLayer[], l: FoundLayer): FoundLayer {
-  if (l.clipped) return l;
   const siblings = siblingsOf(all, l);
   let at = siblings.findIndex((x) => x.id === l.id);
   while (at > 0 && siblings[at - 1]!.clipped) at--;
