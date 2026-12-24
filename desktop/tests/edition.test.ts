@@ -38,14 +38,16 @@ describe('edition', () => {
 
   it('knows each marker tool, for both editors', () => {
     for (const t of PRO_MARKERS) expect(proToolsPresent([t])).toBe(true);
-    expect(PRO_MARKERS).toEqual(expect.arrayContaining(['ps_my_mindset', 'gimp_my_mindset', 'ps_plan_edit', 'gimp_plan_edit']));
+    expect([...PRO_MARKERS].sort()).toEqual(
+      ['make_graphic', 'make_video', 'make_sound', 'mark_up', 'ps_my_mindset', 'gimp_my_mindset', 'ps_plan_edit', 'gimp_plan_edit'].sort()
+    );
     expect(proToolsPresent(['ps_mark_up'])).toBe(false);
   });
 });
 
 describe('gating helpers', () => {
   it('offers the chat the Pro verbs on Pro only', () => {
-    const tools = ['open_photo', 'plan_edit', 'my_mindset', 'edit_set', 'warp_layer', 'layer'].map((name) => ({ name }));
+    const tools = ['open_photo', 'plan_edit', 'my_mindset', 'edit_set', 'warp_layer', 'make_graphic', 'layer'].map((name) => ({ name }));
     expect(toolsOnPlan(tools, 'free').map((t) => t.name)).toEqual(['open_photo', 'layer']);
     expect(toolsOnPlan(tools, 'pro')).toEqual(tools);
   });

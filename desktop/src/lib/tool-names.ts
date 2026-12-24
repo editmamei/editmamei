@@ -26,7 +26,7 @@ export const PRO_MARKERS = [
  */
 export const proToolsListed = (has: Has): boolean => PRO_MARKERS.some((t) => has(t));
 
-/** The tool that reads and saves the person's mindsets, or null when the engine has none (no Pro module). */
+/** The tool that reads and saves the person's mindsets, or null when the engine lists no Pro tools. */
 export function mindsetTool(has: Has): string | null {
   if (!proToolsListed(has)) return null;
   if (has('my_mindset')) return 'my_mindset';
@@ -34,7 +34,7 @@ export function mindsetTool(has: Has): string | null {
   return has('gimp_my_mindset') ? 'gimp_my_mindset' : null;
 }
 
-/** Whether the mindset tool of the Pro module is there, under any of its names. */
+/** Whether `mindsetTool` finds one. It may still be locked: see `proToolsListed`. */
 export const hasMindsets = (has: Has): boolean => mindsetTool(has) !== null;
 
 /** The tool that reports whether an editor answers: the `status` verb, else the editor's own ping. */

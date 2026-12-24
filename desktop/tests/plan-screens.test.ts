@@ -10,6 +10,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import Sidebar from '../src/lib/Sidebar.svelte';
 import Chat from '../src/screens/Chat.svelte';
+import Health from '../src/screens/Health.svelte';
 import License from '../src/screens/License.svelte';
 import Mindsets from '../src/screens/Mindsets.svelte';
 import { account } from '../src/lib/account.svelte';
@@ -72,6 +73,7 @@ describe('the screens', () => {
     expect(html(License)).toContain('You are on the Free plan.');
     expect(html(License)).toContain('data-testid="upgrade-button"');
     expect(html(Chat)).toContain('data-pro="true"');
+    expect(html(Health)).toContain('Locked (Free plan)');
   });
 
   it('say Pro on Pro', () => {
@@ -79,8 +81,17 @@ describe('the screens', () => {
     expect(sidebar()).toContain('data-plan="pro"');
     expect(html(Mindsets)).toContain('data-testid="start-scratch"');
     expect(html(License)).toContain('You are on Editmamei Pro.');
+    expect(html(Chat)).toContain('data-pro="false"');
     expect(html(Chat)).not.toContain('data-pro="true"');
+    expect(html(Health)).toContain('Unlocked');
   });
+});
+
+it('keeps the last license answer when a read fails', async () => {
+  be('lapsed');
+  invoke.mockRejectedValue(new Error('no answer'));
+  await edition.refresh();
+  expect(edition.value).toBe('free');
 });
 
 describe('the tools a chat turn sends', () => {
@@ -101,8 +112,8 @@ describe('the tools a chat turn sends', () => {
     expect(request).toContain('open_photo');
     return request;
   }
-  /** The mindset verbs as the tool list or the catalog in the prompt would name them. */
-  const LOCKED = /plan_with_mindset|my_mindset|edit_set|warp_layer/;
+  /** The locked tools, as the tool list or the catalog in the prompt would name them. */
+  const LOCKED = /plan_with_mindset|plan_edit|my_mindset|edit_set|warp_layer|make_graphic/;
 
   it.each([
     ['none', 'inkling'],
