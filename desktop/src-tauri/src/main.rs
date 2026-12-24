@@ -158,6 +158,7 @@ fn main() {
             cli::set_extension_enabled,
             cli::report_json,
             report::report_meta,
+            report::report_model,
             report::report_send,
             report::report_save,
             ai::ollama_list,

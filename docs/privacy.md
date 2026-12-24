@@ -902,7 +902,9 @@ A report carries:
   it, can't be matched to usage data. The engine's own copy of the install ID is taken out of the
   diagnostics either way.
 - **Diagnostics**, on by default and yours to turn off: the app's state as its Home and Settings
-  screens show it, its recent log and errors, whether Photoshop and GIMP were found, which AI apps
+  screens show it, including your Photoshop version, your plan and whether a license key is active
+  (never the key itself), your main settings, and which AI provider and model the chat uses. They
+  also have the app's recent log and errors, whether Photoshop and GIMP were found, which AI apps
   were found and set up, and the engine's own diagnostic bundle described under
   [Diagnostic reports](#diagnostic-reports-you-generate-you-share). **See exactly what's sent**
   shows the full text before you send it.

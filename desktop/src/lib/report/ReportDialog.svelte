@@ -3,21 +3,15 @@
   // of this window (off until turned on), and an optional email. Rust sends it, or saves it to a file in offline
   // mode. Report text is shown as plain text only.
   import { tick } from 'svelte';
-  import { version } from '../../../package.json';
-  import { engine } from '../engine.svelte';
-  import { nav } from '../nav.svelte';
-  import { getStatus } from '../cli';
   import { errorText } from '../errors';
   import CopyLine from '../chat/CopyLine.svelte';
   import { reportUi } from './report-ui.svelte';
   import { openPrivacyPage } from '../telemetry';
-  import { recentErrors } from './app-errors';
+  import { gatherDiagnostics } from './gather';
   import {
     KINDS,
     MAX_DESCRIPTION,
-    buildDiagnostics,
     buildDraft,
-    engineBundle,
     formProblem,
     previewBody,
     reportMeta,
@@ -66,31 +60,14 @@
 
   async function gather() {
     gathering = true;
+    // Sending needs only what Rust adds; a report without diagnostics is still one.
+    const details = gatherDiagnostics();
     try {
-      const [m, bundle, status] = await Promise.all([reportMeta(), engineBundle(), getStatus().catch(() => null)]);
-      meta = m;
-      diagnostics = buildDiagnostics(
-        {
-          version,
-          screen: nav.current,
-          engine: {
-            status: engine.status,
-            error: engine.error,
-            server_version: engine.serverVersion,
-            tool_count: engine.toolCount,
-            editor: engine.editor,
-            photoshop_found: engine.photoshopFound,
-            panels: engine.panelsAvailable
-          },
-          status,
-          log: [...engine.logs],
-          errors: recentErrors()
-        },
-        bundle
-      );
+      meta = await reportMeta();
     } catch (e) {
       error = errorText(e);
     }
+    diagnostics = await details;
     gathering = false;
   }
 
@@ -231,7 +208,8 @@
             <span>
               <span class="font-semibold">Include diagnostics</span>
               <span class="block text-brand-light">
-                Technical details that help us find the cause: the app and editor versions, recent log lines and errors.
+                Technical details that help us find the cause: the app and editor versions, your plan and whether a license
+                key is active, your main settings, the chat's AI provider and model, recent log lines and errors.
                 Keys and passwords we recognize are removed, and file paths are cut down to file names.
               </span>
             </span>

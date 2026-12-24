@@ -14,7 +14,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 use crate::error::AppError;
-use crate::telemetry::{arch, day_bucket, home_from_env, is_install_id, platform};
+use crate::telemetry::{arch, day_bucket, home_from_env, is_install_id, model_key, platform};
 use crate::util::{is_loopback_host, now_secs};
 
 pub const DEFAULT_ENDPOINT: &str = "https://reports.editmamei.com/v1/report";
@@ -316,6 +316,13 @@ pub fn report_id_ok(id: &str) -> bool {
 #[tauri::command]
 pub fn report_meta() -> Meta {
     meta_from(&current_settings())
+}
+
+/// The name a report uses for the chat's model, under the rule usage statistics follow: a public model name, or `custom`
+/// for one the person named themselves.
+#[tauri::command]
+pub fn report_model(kind: String, model: String) -> String {
+    model_key(&kind, &model)
 }
 
 /// Offline mode refuses sending before anything else is looked at; the window then offers only saving.
