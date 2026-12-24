@@ -4,7 +4,8 @@
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { readActive } from './inspect.js';
-import { channels, fill, layers, select, type LayerProps, type Step } from './steps.js';
+import { shownBy, workLayer } from './stack.js';
+import { channels, fill, layers, masks, select, type LayerProps, type Step } from './steps.js';
 
 /** One layer as doc_inspect lists it; a group holds its layers in `children`. */
 export interface RawLayer {
@@ -112,6 +113,32 @@ export async function findLayer(
   return pick(s.all, s.active, name);
 }
 
+/**
+ * Find the layer for a call that works on pixels: the one it names, or the active layer, or when
+ * that is an adjustment (as after add_adjustment), the nearest one below that is not.
+ */
+export async function findWorkLayer(
+  pc: PhotoCraftBackend,
+  index: number,
+  name?: string
+): Promise<FoundLayer> {
+  await pc.editing(index);
+  const s = await layerState(pc);
+  return (
+    (name === undefined ? workLayer(s.all, s.active) : undefined) ?? pick(s.all, s.active, name)
+  );
+}
+
+/** The same for a new edit, which goes on the retouch copy that covers the layer, if one does. */
+export async function findEditLayer(
+  pc: PhotoCraftBackend,
+  index: number,
+  name?: string
+): Promise<FoundLayer> {
+  const l = await findWorkLayer(pc, index, name);
+  return shownBy((await layerState(pc)).all, l);
+}
+
 export interface Changed {
   id: number;
   name: string;
@@ -126,18 +153,30 @@ const newLayerOf = (r: unknown) => (r as { layer?: number } | null)?.layer;
 
 let kept = 0;
 
-/** Steps that do `inner` on the whole layer and leave the selection as it was. */
-export function keepingSelection(hasSelection: boolean, inner: Step[]): Step[] {
+/** Steps that do `inner`, which may use the selection up or change it, and put it back after. */
+export function restoringSelection(hasSelection: boolean, inner: Step[]): Step[] {
   if (!hasSelection) return inner;
   const name = `editmamei-keep-${process.pid}-${++kept}`;
   return [
     channels.storeSelection(name),
     channels.targetComposite(),
-    select.all(),
     ...inner,
     channels.loadSelection(name),
     channels.remove(name),
   ];
+}
+
+/** Steps that do `inner` on the whole layer and leave the selection as it was. */
+export const keepingSelection = (hasSelection: boolean, inner: Step[]): Step[] =>
+  hasSelection ? restoringSelection(true, [select.all(), ...inner]) : inner;
+
+/**
+ * PhotoCraft gives a new adjustment or fill layer a mask that is all white when nothing is
+ * selected. Taken off, so that a mask means the layer is confined, and layer_mask can add one.
+ */
+export async function dropWhiteMask(pc: PhotoCraftBackend, id: number): Promise<void> {
+  const made = (await layerState(pc)).all.find((l) => l.id === id);
+  if (made?.hasMask) await pc.run('Cover the whole layer', [masks.remove(id)]);
 }
 
 export interface NewLayer {

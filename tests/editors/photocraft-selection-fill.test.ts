@@ -125,7 +125,7 @@ describe('PhotoCraft fill', () => {
     );
   });
 
-  it('masks a color layer to the selection, or deselects first for mask_from_selection false', async () => {
+  it('masks a color layer to the selection, or covers the image for mask_from_selection false, and keeps the selection', async () => {
     let { fake, verb, sent } = setup({ hasSelection: true });
     let r = await verb('fill', 'color_layer', {
       color: '#1d2a44',
@@ -136,10 +136,16 @@ describe('PhotoCraft fill', () => {
     expect(r.structuredContent).toEqual({ layer: 'Tint', masked: true });
     expect(sent('layer.setProps')[0]).toMatchObject({ name: 'Tint', opacity: 0.4 });
     expect(fake.commands()).not.toContain('select.deselect');
+    expect(fake.state).toMatchObject({ hasSelection: true, alpha: [] });
     ({ fake, verb, sent } = setup({ hasSelection: true }));
     r = await verb('fill', 'color_layer', { color: '#1d2a44', mask_from_selection: false });
-    expect(fake.commands().filter((c) => !c.startsWith('history.'))[0]).toBe('select.deselect');
+    const ids = fake.commands();
+    expect(ids.indexOf('select.deselect')).toBeLessThan(
+      ids.indexOf('layer.newFillLayer.solidColor')
+    );
+    expect(ids).toContain('select.deselect');
     expect(r.structuredContent).toMatchObject({ masked: false });
+    expect(fake.state).toMatchObject({ hasSelection: true, alpha: [] });
   });
 
   it('invert_mask needs a selection and inverts the new mask', async () => {

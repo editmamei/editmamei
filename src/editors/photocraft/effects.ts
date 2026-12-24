@@ -6,8 +6,14 @@
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { readActive } from './inspect.js';
-import { findLayer, layerState, type FoundLayer } from './layers.js';
-import { BLEND_NAMES, layers, step, type Step } from './steps.js';
+import {
+  findEditLayer,
+  findWorkLayer,
+  layerState,
+  restoringSelection,
+  type FoundLayer,
+} from './layers.js';
+import { BLEND_NAMES, layers, select, step, type Step } from './steps.js';
 
 /** One Smart Filter as PhotoCraft's doc_inspect lists it. */
 export interface SmartFilter {
@@ -26,13 +32,18 @@ export interface EffectRequest {
   smart: boolean;
   /** Apply it, baked, to a copy of the layer; the original stays as it is. */
   onCopy?: boolean;
-  /** 0..1, a Smart Filter's opacity. */
+  /** 0..1: a Smart Filter's opacity, or how much of a baked effect is kept. */
   opacity?: number;
   /** Commands that only bake (they change pixels and have no Smart Filter form). */
   bakeOnly?: boolean;
+  /**
+   * What it covers while something is selected: the selection (the default), all but it, or the
+   * whole layer. The selection is as it was afterwards.
+   */
+  area?: 'selection' | 'rest' | 'whole';
 }
 
-const SMART = 'Smart Object';
+export const SMART = 'Smart Object';
 
 export const sf = {
   convert: (layer: number) => step('filter.convertForSmartFilters', { layer }),
@@ -47,7 +58,7 @@ export const sf = {
 };
 
 /** The Smart Filters on layer `id` of the active document, bottom first. */
-async function filtersOf(pc: PhotoCraftBackend, id: number): Promise<SmartFilter[]> {
+export async function filtersOf(pc: PhotoCraftBackend, id: number): Promise<SmartFilter[]> {
   const d = (await readActive(pc)) as { layers?: unknown[] };
   const find = (list: unknown[] = []): { smartFilters?: SmartFilter[] } | undefined => {
     for (const l of list as Array<{ id: number; children?: unknown[] }>) {
@@ -67,13 +78,34 @@ export interface Applied {
   smart: boolean;
 }
 
+/** A layer by its name, or one the caller has found: another may have the same name. */
+export type LayerRef = string | FoundLayer | undefined;
+
+/**
+ * Whether the layer's Smart Filters are held to a part of it. They share one mask, made by the
+ * first when something is selected, and PhotoCraft doesn't list it: only a step that needs one
+ * tells. That step turns on a mask someone turned off, so a caller that finds one must refuse.
+ */
+export async function filtersMasked(pc: PhotoCraftBackend, layer: number): Promise<boolean> {
+  try {
+    // By run, so a call that is refused after this is stepped back with it.
+    await pc.run('Look for a filter mask', [
+      step('layer.smartFilter.disableFilterMask', { layer, enabled: true }),
+    ]);
+    return true;
+  } catch (e) {
+    if (e instanceof PhotoCraftError && /no filter mask/.test(e.message)) return false;
+    throw e;
+  }
+}
+
 export async function applyEffect(
   pc: PhotoCraftBackend,
   index: number,
-  layerName: string | undefined,
+  layer: LayerRef,
   req: EffectRequest
 ): Promise<Applied> {
-  const l = await findLayer(pc, index, layerName);
+  const l = typeof layer === 'object' ? layer : await findEditLayer(pc, index, layer);
   if (l.group) {
     throw new PhotoCraftError(
       `${l.name} is a group: effects go on a layer. Nothing was changed.`,
@@ -94,17 +126,17 @@ export async function applyEffect(
       'bad_input'
     );
   }
-  if (!smart && req.opacity !== undefined) {
-    throw new PhotoCraftError(
-      'opacity sets an editable effect’s strength: leave it out with smart false.',
-      'bad_input'
-    );
-  }
-  const steps: Step[] = [
+  const area = req.area ?? 'selection';
+  const selected = area !== 'selection' && (await layerState(pc)).hasSelection;
+  const steps: Step[] = restoringSelection(selected, [
+    ...(selected ? [area === 'rest' ? select.inverse() : select.deselect()] : []),
     layers.target(l.id),
     ...(smart && l.kind !== SMART ? [sf.convert(l.id)] : []),
     step(req.command, req.params),
-  ];
+    ...(!smart && req.opacity !== undefined
+      ? [step('edit.fade', { opacity: Math.round(req.opacity * 100) })]
+      : []),
+  ]);
   return pc.verbCall(async () => {
     await pc.run('Add effect', steps);
     if (!smart) return { layer: l.name, smart: false };
@@ -136,10 +168,10 @@ async function onCopy(pc: PhotoCraftBackend, l: FoundLayer, req: EffectRequest):
 async function filterAt(
   pc: PhotoCraftBackend,
   index: number,
-  layerName: string | undefined,
+  ref: LayerRef,
   filterId: number
 ): Promise<{ layer: FoundLayer; filters: SmartFilter[]; filter: SmartFilter }> {
-  const layer = await findLayer(pc, index, layerName);
+  const layer = typeof ref === 'object' ? ref : await findWorkLayer(pc, index, ref);
   const filters = await filtersOf(pc, layer.id);
   const filter = filters[filterId - 1];
   if (!filter) {
@@ -160,12 +192,12 @@ async function filterAt(
 export async function retuneEffect(
   pc: PhotoCraftBackend,
   index: number,
-  layerName: string | undefined,
+  ref: LayerRef,
   filterId: number,
   check: (f: SmartFilter) => Record<string, unknown>,
   opacity?: number
 ): Promise<Applied> {
-  const { layer, filter } = await filterAt(pc, index, layerName, filterId);
+  const { layer, filter } = await filterAt(pc, index, ref, filterId);
   const params = check(filter);
   const steps: Step[] = [
     ...(Object.keys(params).length ? [sf.setParams(layer.id, filterId - 1, params)] : []),
@@ -183,7 +215,7 @@ export async function listEffects(
   index: number,
   layerName: string | undefined
 ): Promise<{ layer: string; filters: SmartFilter[] }> {
-  const layer = await findLayer(pc, index, layerName);
+  const layer = await findWorkLayer(pc, index, layerName);
   return { layer: layer.name, filters: await filtersOf(pc, layer.id) };
 }
 
@@ -210,7 +242,7 @@ export async function removeEffects(
   const ids = [...new Set(filterIds)].sort((a, b) => b - a);
   let name = '';
   for (const id of ids) name = (await filterAt(pc, index, layerName, id)).layer.name;
-  const layer = await findLayer(pc, index, layerName);
+  const layer = await findWorkLayer(pc, index, layerName);
   // Highest first: removing one shifts the ids above it.
   await pc.run(
     'Delete Smart Filter',
@@ -239,7 +271,7 @@ export async function bakeInPlace(
   index: number,
   layerName: string | undefined
 ): Promise<string> {
-  const l = await findLayer(pc, index, layerName);
+  const l = await findWorkLayer(pc, index, layerName);
   if (l.kind !== SMART) {
     throw new PhotoCraftError(
       `${l.name} is a ${l.group ? 'group' : l.kind.toLowerCase()} layer, not a smart object: it has no live effects to bake.`,
@@ -248,6 +280,30 @@ export async function bakeInPlace(
   }
   await pc.run('Rasterize Smart Object', [sf.rasterize(l.id)]);
   return l.name;
+}
+
+/** bake in_place all: every layer with Smart Filters, as bakeInPlace. Returns their names. */
+export async function bakeAll(pc: PhotoCraftBackend, index: number): Promise<string[]> {
+  await pc.editing(index);
+  const live = (await layerState(pc)).all.filter(
+    (l) => Array.isArray(l.raw.smartFilters) && l.raw.smartFilters.length > 0
+  );
+  if (live.length) {
+    await pc.run(
+      'Rasterize Smart Objects',
+      live.map((l) => sf.rasterize(l.id))
+    );
+    const left = (await layerState(pc)).all.filter(
+      (l) => Array.isArray(l.raw.smartFilters) && l.raw.smartFilters.length > 0
+    );
+    if (left.length) {
+      throw new PhotoCraftError(
+        `PhotoCraft left the live effects of ${left.map((l) => l.name).join(', ')}.`,
+        'command_failed'
+      );
+    }
+  }
+  return live.map((l) => l.name);
 }
 
 /**
@@ -260,7 +316,7 @@ export async function bakeToNewLayer(
   index: number,
   layerName: string | undefined
 ): Promise<string> {
-  const l = await findLayer(pc, index, layerName);
+  const l = await findWorkLayer(pc, index, layerName);
   const s = await layerState(pc);
   const keep = lookOf(l, s.all);
   const hide = s.all.filter((x) => x.visible && !keep.has(x.id) && !inside(x, l, keep, s.all));

@@ -121,7 +121,7 @@ export const openPhoto = defineVerb({
       name: 'default',
       consistency: 'n/a',
       summary:
-        'file_path is required. In Photoshop a camera raw file opens as a 16-bit raw smart object, developed from its .xmp sidecar, or with a starting pass saved in a new sidecar when it has none (Camera Raw Auto, the lens profile, capture sharpening, noise reduction for the ISO) (raw_setup false, or suppress_dialogs false for Camera Raw’s dialog, opts out). bit_depth sets bits per channel (GIMP converts on open); suppress_dialogs keeps Photoshop\u2019s dialogs from stopping the open.',
+        'file_path is required. In Photoshop a camera raw file opens as a 16-bit raw smart object, developed from its .xmp sidecar, or with a starting pass saved in a new sidecar when it has none (Camera Raw Auto, the lens profile, capture sharpening, noise reduction for the ISO). bit_depth sets bits per channel (GIMP and PhotoCraft convert on open).',
       fields: ['file_path', 'bit_depth', 'suppress_dialogs', 'raw_setup'],
       requires: ['file_path'],
       example: { file_path: '⟦desktop|C:/Photos/harbor.jpg⟧⟦hosted|harbor.jpg⟧' },
@@ -139,7 +139,7 @@ export const openPhoto = defineVerb({
         type: 'integer',
         enum: [8, 16, 32],
         description:
-          'Bits per channel to open at. Default: the file\u2019s own, and 16 for a raw file in Photoshop. 32 is GIMP only; Photoshop opens raw files at 8 or 16.',
+          'Bits per channel to open at. Default: the file\u2019s own, and 16 for a raw file in Photoshop. 32 is GIMP and PhotoCraft only; Photoshop opens raw files at 8 or 16.',
       },
       raw_setup: {
         type: 'boolean',
@@ -149,7 +149,7 @@ export const openPhoto = defineVerb({
       suppress_dialogs: {
         type: 'boolean',
         description:
-          'Photoshop only: suppress its dialogs while opening (raw and HEIC files use the last Camera Raw settings). Default true.',
+          'Photoshop only: suppress its dialogs while opening (raw and HEIC files use the last Camera Raw settings). false shows Camera Raw\u2019s dialog for a raw file. Default true.',
       },
     },
   },
@@ -168,8 +168,7 @@ export const closePhoto = defineVerb({
     {
       name: 'default',
       consistency: 'n/a',
-      summary:
-        'save (Photoshop only) saves over the file the document came from first; it is refused when this session did not write that file, so an original is never replaced by accident.',
+      summary: 'Close it as it is, without saving.',
       fields: ['save', 'overwrite'],
       example: { save: false },
     },
@@ -179,7 +178,8 @@ export const closePhoto = defineVerb({
     properties: {
       save: {
         type: 'boolean',
-        description: 'Save over its own file before closing. Default false.',
+        description:
+          'Photoshop only: save over the file the document came from before closing. Refused when this session did not write that file, so an original is never replaced by accident. Default false.',
       },
       overwrite: {
         type: 'boolean',
@@ -253,7 +253,7 @@ export const inspect = defineVerb({
       name: 'metadata',
       consistency: 'n/a',
       summary:
-        'What the file carries: camera and lens (EXIF), IPTC, GPS and Camera Raw settings (Photoshop; PhotoCraft reads camera and IPTC); sections picks which parts.',
+        'What the file carries: camera and lens (EXIF), IPTC, GPS and Camera Raw settings (Photoshop; PhotoCraft reads camera and IPTC).',
       fields: ['sections'],
       example: { what: 'metadata' },
     },
@@ -377,7 +377,7 @@ export const preview = defineVerb({
       name: 'default',
       consistency: 'n/a',
       summary:
-        'max_px caps the long edge (default 1024); region renders one part, for a close look; quality sets the JPEG quality; annotations draw guides over it (Photoshop).',
+        'max_px caps the long edge (default 1024); region renders one part, for a close look.',
       fields: ['max_px', 'region', 'quality', 'annotations'],
       example: { max_px: 1024, region: { x: 800, y: 400, width: 600, height: 600 } },
     },
@@ -397,7 +397,7 @@ export const preview = defineVerb({
         minimum: 1,
         maximum: 100,
         description:
-          'JPEG quality, 1-100. Default 50: clean enough to check an edit. Raise it only when the preview is the deliverable. Photoshop only.',
+          'JPEG quality, 1-100. The default is clean enough to check an edit; raise it only when the preview is the deliverable. Photoshop and PhotoCraft.',
       },
       annotations: {
         type: 'array',
@@ -815,8 +815,8 @@ export const addAdjustment = defineVerb({
   guide: {},
   family: 'editing',
   title: 'Add an adjustment',
-  what: 'Add one editable tonal or color adjustment, confined to the selection if there is one, or re-tune one added earlier (edit). Photoshop: an adjustment layer above layer; GIMP: a live filter on layer; both stay editable in their own files.',
-  when: 'One type per call. Use select first to confine a new one. White balance, haze or a color cast over the whole photo: develop op=adjust_layer sets Camera Raw’s sliders in one editable call (Photoshop), instead of a stack of these.',
+  what: 'Add one editable tonal or color adjustment, confined to the selection if there is one, or re-tune one added earlier (edit). Photoshop and PhotoCraft: an adjustment layer; GIMP: a live filter on layer; both stay editable in their own files.',
+  when: 'One type per call. Use select first to confine a new one. White balance, haze or a color cast over the whole photo: develop op=adjust_layer sets Camera Raw’s sliders in one editable call (Photoshop, PhotoCraft), instead of a stack of these.',
   opField: 'type',
   common: ['layer', 'name', 'edit', 'mask_from_selection', 'invert_mask', 'clip_to_below', 'group'],
   editField: 'edit',
@@ -848,7 +848,8 @@ export const addAdjustment = defineVerb({
     {
       name: 'exposure',
       consistency: 'calibrated',
-      summary: 'exposure in stops; offset moves the shadows; gamma bends the midtones (Photoshop).',
+      summary:
+        'exposure in stops; offset moves the shadows; gamma bends the midtones (Photoshop, PhotoCraft).',
       fields: ['exposure', 'offset', 'gamma'],
       example: { type: 'exposure', exposure: 0.5 },
     },
@@ -989,37 +990,38 @@ export const addAdjustment = defineVerb({
       layer: {
         ...LAYER,
         description:
-          'The layer it applies to (GIMP) or goes above (Photoshop), by name. Default: the selected layer.',
+          'The layer to adjust, by name: only that layer changes (GIMP, PhotoCraft), or the adjustment goes above it and changes everything below too (Photoshop). Left out, it goes to the selected layer in GIMP, and above it in Photoshop and PhotoCraft.',
       },
       name: {
         type: 'string',
-        description: 'A name for the new adjustment; with edit, renames it (Photoshop).',
+        description:
+          'A name for the new adjustment; with edit, renames it (Photoshop, PhotoCraft).',
       },
       mask_from_selection: {
         type: 'boolean',
         description:
-          'Confine a new adjustment to the selection (default true). false drops the selection first and adjusts the whole layer.',
+          'Confine a new adjustment to the selection (default true). false leaves the selection out of it and adjusts the whole layer.',
       },
       invert_mask: {
         type: 'boolean',
         description:
-          'Invert the selection mask, so a selected sky leaves the sky alone and adjusts the rest. Needs a selection. Photoshop only. Default false.',
+          'Invert the selection mask, so a selected sky leaves the sky alone and adjusts the rest. Needs a selection. Photoshop and PhotoCraft. Default false.',
       },
       clip_to_below: {
         type: 'boolean',
         description:
-          'Clip the new adjustment to the layer directly below it, so it affects only that layer (Photoshop). Default false.',
+          'Clip the new adjustment to the layer directly below it, so it affects only that layer (Photoshop, PhotoCraft). Default false; in PhotoCraft true when layer is given, and false then makes it change everything below.',
       },
       group: {
         type: 'string',
         description:
-          'Put the new layer inside this group, by name, at its top (Photoshop). Default: where the selected layer is.',
+          'Put the new layer inside this group, by name, at its top (Photoshop, PhotoCraft). Default: where the selected layer is.',
       },
       edit: {
         type: 'string',
         minLength: 1,
         description:
-          'Re-tune an adjustment added earlier instead of adding one: in Photoshop its layer name, in GIMP its filter_id from manage_filters list. type must be its own type. Fields left out keep their values; range (color_balance) and channel (curves, levels) pick the part that changes. A GIMP curves or levels filter holds one channel. Leave out layer; its mask stays as it is.',
+          'Re-tune an adjustment added earlier instead of adding one: in Photoshop and PhotoCraft its layer name, in GIMP its filter_id from manage_filters list. type must be its own type. Fields left out keep their values; range (color_balance) and channel (curves, levels) pick the part that changes. A GIMP curves or levels filter holds one channel. Leave out layer; its mask stays as it is.',
       },
       channel: {
         type: 'string',
@@ -1066,7 +1068,7 @@ export const addAdjustment = defineVerb({
         minimum: 0.1,
         maximum: 9.99,
         description:
-          'Midtone gamma, 0.1-9.99. levels: above 1 brightens. exposure (Photoshop): above 1 darkens the midtones, its gamma correction.',
+          'Midtone gamma, 0.1-9.99. levels: above 1 brightens. exposure (Photoshop, PhotoCraft): above 1 darkens the midtones, its gamma correction.',
       },
       out_low: { type: 'number', minimum: 0, maximum: 255, description: 'Output black, 0-255.' },
       out_high: { type: 'number', minimum: 0, maximum: 255, description: 'Output white, 0-255.' },
@@ -1266,7 +1268,7 @@ export const layer = defineVerb({
       name: 'set',
       consistency: 'exact',
       summary:
-        'Change layer: name renames it; opacity, blend_mode, visible, locked; clipped clips it to the layer below; fill_opacity fades its pixels but not its styles (Photoshop); blend_space picks the color space it blends in (GIMP).',
+        'Change layer: name renames it; opacity, blend_mode, visible, locked; clipped clips it to the layer below; fill_opacity fades its pixels but not its styles (Photoshop, PhotoCraft).',
       fields: [
         'layer',
         'name',
@@ -1376,7 +1378,7 @@ export const layer = defineVerb({
       fill_opacity: {
         ...OPACITY,
         description:
-          'Fill opacity in percent, 0-100: fades the layer’s pixels but not its layer styles, unlike opacity. Photoshop only.',
+          'Fill opacity in percent, 0-100: fades the layer’s pixels but not its layer styles, unlike opacity. Photoshop and PhotoCraft.',
       },
       blend_mode: BLEND_MODE,
       blend_space: {
@@ -1473,7 +1475,7 @@ export const layerMask = defineVerb({
       name: 'create',
       consistency: 'exact',
       summary:
-        'A new mask on layer, replacing any it had: source selection shows only the selection; reveal_all shows everything; hide_all hides everything. Default: selection if there is one, else reveal_all. kind vector (Photoshop) makes a vector mask instead, from the current path with source path.',
+        'A new mask on layer, replacing any it had: source selection shows only the selection; reveal_all shows everything; hide_all hides everything. Default: selection if there is one, else reveal_all.',
       fields: ['layer', 'source', 'kind'],
       example: { op: 'create', layer: 'Curves 1', source: 'selection' },
     },
@@ -1487,8 +1489,7 @@ export const layerMask = defineVerb({
     {
       name: 'delete',
       consistency: 'exact',
-      summary:
-        'Remove the mask of layer (its vector mask with kind vector); the whole layer shows again.',
+      summary: 'Remove the mask of layer; the whole layer shows again.',
       fields: ['layer', 'kind'],
       example: { op: 'delete', layer: 'Curves 1' },
     },
@@ -1503,7 +1504,7 @@ export const layerMask = defineVerb({
       name: 'gradient',
       consistency: 'exact',
       summary:
-        'A new mask on layer fading from fully shown at from to fully hidden at to. Photoshop takes from and to on one row or one column. Or, in Photoshop, fade_to names the side that ends hidden, between fade_start and fade_end as fractions of fade_extent (the layer’s own pixels, or the canvas); with none of these it fades the layer downward. Or, in GIMP and PhotoCraft, center and radius_px make a round fade, fully shown at center and hidden at the radius.',
+        'A new mask on layer fading from fully shown at from to fully hidden at to. Photoshop takes from and to on one row or one column, or fade_to instead of them; with none of these it fades the layer downward. Or, in GIMP and PhotoCraft, center and radius_px make a round fade, fully shown at center and hidden at the radius.',
       fields: [
         'layer',
         'from',
@@ -1521,7 +1522,7 @@ export const layerMask = defineVerb({
       name: 'set',
       consistency: 'exact',
       summary:
-        'Photoshop, vector masks for now (kind vector): enabled false turns the mask off without removing it, true back on; linked false lets the layer move without its mask, true links them again.',
+        'Of the mask kind names (vector in Photoshop, pixel in PhotoCraft): enabled false turns the mask off without removing it, true back on; linked false lets the layer move without its mask, true links them again.',
       fields: ['layer', 'kind', 'enabled', 'linked'],
       requires: ['kind'],
       example: { op: 'set', layer: 'Badge', kind: 'vector', enabled: false },
@@ -1541,7 +1542,7 @@ export const layerMask = defineVerb({
         type: 'string',
         enum: ['pixel', 'vector'],
         description:
-          'pixel (default): a painted mask. vector (Photoshop only): a mask drawn by a path, sharp at any size.',
+          'pixel (default): a painted mask. vector (Photoshop only): a mask drawn by the current path (create it with source path), sharp at any size.',
       },
       enabled: { type: 'boolean', description: 'false turns the mask off; true turns it on.' },
       linked: {
@@ -1605,7 +1606,7 @@ export const exportPhoto = defineVerb({
       name: 'default',
       consistency: 'n/a',
       summary:
-        'file_path is required; quality for .jpg, .webp and .pdf; long_edge_px downsizes the copy; color_profile srgb converts for the web; transparent keeps transparency in .png and .webp; ppi sets the print size; png_compression and tiff_compression pick the file size against speed (PNG, TIFF); maximize_compatibility and keep_scene_channels shape a .psd (Photoshop); overwrite replaces a file this session did not write.',
+        'file_path is required; quality for .jpg, .webp and .pdf; long_edge_px downsizes the copy; color_profile srgb converts for the web; transparent keeps transparency in .png and .webp; ppi sets the print size; overwrite replaces a file this session did not write.',
       fields: [
         'file_path',
         'quality',
@@ -1654,7 +1655,7 @@ export const exportPhoto = defineVerb({
         type: 'string',
         enum: ['keep', 'srgb'],
         description:
-          'keep the document\u2019s own color space, or convert to sRGB (safest for the web). Default: srgb in Photoshop, keep in GIMP.',
+          'keep the document\u2019s own color space, or convert to sRGB (safest for the web). Default: srgb in Photoshop, keep in GIMP and PhotoCraft.',
       },
       transparent: {
         type: 'boolean',
@@ -1698,7 +1699,7 @@ export const exportPhoto = defineVerb({
         type: 'string',
         enum: ['none', 'lzw', 'packbits', 'jpeg', 'adobe_deflate'],
         description:
-          'GIMP, .tif only: the compression scheme. lzw and adobe_deflate lose nothing; jpeg is lossy. Default none.',
+          '.tif only (GIMP, PhotoCraft): the compression scheme. none, lzw and adobe_deflate lose nothing; packbits (lossless) and jpeg (lossy) are GIMP\u2019s. Default none.',
       },
       overwrite: {
         type: 'boolean',

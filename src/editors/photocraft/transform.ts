@@ -5,7 +5,7 @@
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { readActive } from './inspect.js';
-import { findLayer, layerState, pick, type FoundLayer } from './layers.js';
+import { findWorkLayer, layerState, pick, type FoundLayer } from './layers.js';
 import { openNew } from './open-photo.js';
 import {
   channels,
@@ -93,7 +93,7 @@ export async function transformLayer(
   plan: (box: Box, canvas: { width: number; height: number }) => Plan,
   interpolation?: Interpolation
 ): Promise<{ name: string; bounds: number[] | null }> {
-  const l = await findLayer(pc, index, name);
+  const l = await findWorkLayer(pc, index, name);
   const box = boxOf(l);
   const d = await readActive(pc);
   const p = plan(box, { width: Number(d.width), height: Number(d.height) });

@@ -23,8 +23,25 @@ earlier versions are preserved in the archived wiki repository's
   - After updating from an earlier version, the app asks first. On a new install it is on. The switch is in Settings,
     under General.
 
+- **More settings work in PhotoCraft.** Levels for one color, the offset and gamma of exposure, saturation beside
+  vibrance, the color weights and tint of black and white, `preserve_luminosity` for color balance, `crop` for a
+  platform, `export_photo` with `long_edge_px`, `color_profile`, `ppi` and `tiff_compression`, the `quality` of a
+  preview, opening at a `bit_depth`, `opacity` on a baked effect, `bake` for every layer, and
+  `modify_selection op=refine_edge` with `decontaminate`.
+- **Everyday words for finding things.** "couch", "airplane" or "tv" now find what the object finder calls something
+  else. A word it doesn't know, such as "red car", gets an answer that says what to try.
+
 ### Changed
 
+- **PhotoCraft edits stay where you put them.** These calls give a different picture than before:
+  - An adjustment, a fill layer or a mask made from the selection leaves it selected, so the next edit keeps to it too.
+  - `add_adjustment` with a `layer` changes that layer alone. Leave `layer` out to change everything below.
+  - `retouch` puts every repair of a layer on one copy of it, so the second repair no longer hides the first.
+  - Clarity keeps to the selection, or refuses when the layer already has live effects.
+  - `add_effect type=vignette` reads `midpoint` the way the other editors do, and `type=add_noise` is gray unless
+    `monochrome` is false.
+- **Settings that none of the editors in use can do are left out of the tool list.** With Editmamei pinned to GIMP, for
+  example, an app is no longer offered `convert_mode bit_depth`.
 - **Cloud photos in Editmamei Desktop.** The Editmamei Connect screen has a new name, and works as before.
 
 ### Fixed

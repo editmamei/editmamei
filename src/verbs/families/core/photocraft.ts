@@ -32,6 +32,7 @@ import {
   createLayer,
   deleteLayer,
   duplicateLayer,
+  findEditLayer,
   flattenImage,
   groupLayers,
   layerState,
@@ -64,7 +65,6 @@ import {
   undo,
 } from '../../../editors/photocraft/history.js';
 import {
-  BLEND_NAMES,
   select as selectSteps,
   type AdjustmentKind,
   type Combine,
@@ -80,18 +80,21 @@ import {
 } from '../../adapters/photoshop-lib.js';
 import {
   applyEffect,
+  filtersMasked,
   listEffects,
   retuneEffect,
   verbBlend,
 } from '../../../editors/photocraft/effects.js';
 import { listFonts, readLayer, readMetadata } from '../../../editors/photocraft/read.js';
 import { listStyles } from '../../../editors/photocraft/styles.js';
-import { readFilter } from '../adjust/photocraft-effects.js';
+import { readFilter, UNNAMED } from '../adjust/photocraft-effects.js';
+import { BW_DEFAULTS } from '../fields.js';
 
 import {
   E,
   direct,
   docIndex,
+  blendName,
   refuseUnsupported,
   result,
   str,
@@ -167,9 +170,9 @@ function tonal(a: Args): number | [number, number] | undefined {
 
 const selectOp = (mode: SelectMode): Binding =>
   direct(async (a, ctx) => {
-    if (a.sample_all_layers !== undefined && mode !== 'magic_wand') {
+    if (a.sample_all_layers === false && mode !== 'magic_wand') {
       throw new VerbError(
-        `PhotoCraft's ${mode} reads the whole image: leave out sample_all_layers.`,
+        `PhotoCraft's ${mode} always reads the whole image, every visible layer: leave out sample_all_layers.`,
         'unsupported_field',
         { editor: E, fields: ['sample_all_layers'] }
       );
@@ -364,24 +367,12 @@ async function hasSelection(index: number): Promise<boolean> {
 
 // ── add_adjustment ──
 
-/** Shared fields PhotoCraft has no control for, by type: refused rather than dropped. */
-const NO_PC_FIELD: Record<string, string[]> = {
-  exposure: ['offset', 'gamma'],
-  vibrance: ['saturation'],
-  black_and_white: ['weights', 'tint'],
+/** The verb's TIFF compressions onto PhotoCraft's. */
+const TIFF_COMPRESSION: Record<string, 'none' | 'lzw' | 'zip'> = {
+  none: 'none',
+  lzw: 'lzw',
+  adobe_deflate: 'zip',
 };
-
-/** The add_adjustment fields every type takes. */
-const SHARED_ADJUSTMENT_FIELDS = [
-  'type',
-  'name',
-  'edit',
-  'layer',
-  'group',
-  'clip_to_below',
-  'invert_mask',
-  'mask_from_selection',
-];
 
 /** PhotoCraft's built-in color lookups. */
 const PC_LUTS = [
@@ -405,14 +396,6 @@ function mix(v: unknown): number[] {
  * only the fields given are set: PhotoCraft keeps the rest.
  */
 function adjustment(a: Args, current?: Args): { kind: AdjustmentKind; settings: Args } {
-  const no = (NO_PC_FIELD[String(a.type)] ?? []).filter((k) => a[k] !== undefined);
-  if (no.length) {
-    throw new VerbError(
-      `PhotoCraft can't honour ${no.join(', ')} on add_adjustment ${String(a.type)}. Leave ${no.length === 1 ? 'it' : 'them'} out, or use another editor.`,
-      'unsupported_field',
-      { editor: E, fields: no }
-    );
-  }
   const retune = current !== undefined;
   const n = (v: unknown, d: number) => (v === undefined ? (retune ? undefined : d) : Number(v));
   switch (a.type) {
@@ -422,27 +405,32 @@ function adjustment(a: Args, current?: Args): { kind: AdjustmentKind; settings: 
       const ch = String(a.channel ?? 'value');
       return { kind: 'curves', settings: ch === 'value' ? { points: pts } : { [ch]: pts } };
     }
-    case 'levels':
-      refuseFields(E, 'add_adjustment levels', a, [
-        ...SHARED_ADJUSTMENT_FIELDS,
-        'in_low',
-        'in_high',
-        'gamma',
-        'out_low',
-        'out_high',
-      ]);
+    case 'levels': {
+      const [low, high] = retune ? [a.in_low, a.in_high] : [a.in_low ?? 0, a.in_high ?? 255];
+      if (low !== undefined && high !== undefined && Number(low) >= Number(high)) {
+        throw new VerbError('in_low must stay below in_high.', 'bad_input', {
+          fields: ['in_low', 'in_high'],
+        });
+      }
+      const levels = {
+        inBlack: n(a.in_low, 0),
+        inWhite: n(a.in_high, 255),
+        gamma: n(a.gamma, 1),
+        outBlack: n(a.out_low, 0),
+        outWhite: n(a.out_high, 255),
+      };
+      const ch = String(a.channel ?? 'value');
+      return { kind: 'levels', settings: ch === 'value' ? levels : { [ch]: levels } };
+    }
+    case 'exposure':
       return {
-        kind: 'levels',
+        kind: 'exposure',
         settings: {
-          inBlack: n(a.in_low, 0),
-          inWhite: n(a.in_high, 255),
+          exposure: n(a.exposure, 0),
+          offset: n(a.offset, 0),
           gamma: n(a.gamma, 1),
-          outBlack: n(a.out_low, 0),
-          outWhite: n(a.out_high, 255),
         },
       };
-    case 'exposure':
-      return { kind: 'exposure', settings: { exposure: n(a.exposure, 0) } };
     case 'brightness_contrast':
       return {
         kind: 'brightnessContrast',
@@ -458,13 +446,6 @@ function adjustment(a: Args, current?: Args): { kind: AdjustmentKind; settings: 
         },
       };
     case 'color_balance': {
-      refuseFields(E, 'add_adjustment color_balance', a, [
-        ...SHARED_ADJUSTMENT_FIELDS,
-        'range',
-        'cyan_red',
-        'magenta_green',
-        'yellow_blue',
-      ]);
       const range = String(a.range ?? 'midtones');
       // A range is one [cyan-red, magenta-green, yellow-blue] triple: a re-tune keeps the parts left out.
       const was = (Array.isArray(current?.[range]) ? current[range] : [0, 0, 0]) as number[];
@@ -473,13 +454,30 @@ function adjustment(a: Args, current?: Args): { kind: AdjustmentKind; settings: 
         kind: 'colorBalance',
         settings: {
           [range]: [part(a.cyan_red, 0), part(a.magenta_green, 1), part(a.yellow_blue, 2)],
+          preserveLuminosity: a.preserve_luminosity as boolean | undefined,
         },
       };
     }
     case 'vibrance':
-      return { kind: 'vibrance', settings: { vibrance: n(a.vibrance, 0) } };
-    case 'black_and_white':
-      return { kind: 'blackWhite', settings: {} };
+      return {
+        kind: 'vibrance',
+        settings: { vibrance: n(a.vibrance, 0), saturation: n(a.saturation, 0) },
+      };
+    case 'black_and_white': {
+      // PhotoCraft's families, ranges and defaults are Photoshop's, under the verb's own names.
+      const tint = str(a.tint);
+      return {
+        kind: 'blackWhite',
+        settings: {
+          ...((a.weights ?? {}) as Args),
+          ...(tint === undefined
+            ? {}
+            : tint === 'none'
+              ? { tint: false }
+              : { tint: true, tintColor: tint }),
+        },
+      };
+    }
     case 'photo_filter': {
       const color = a.color === undefined && retune ? undefined : String(a.color ?? '#ec8a00');
       if (color !== undefined) hexToRgb(color);
@@ -666,28 +664,48 @@ const addClarity = direct(async (a, ctx) => {
       applied_settings: { ...last.f.params, ...params },
     });
   }
-  refuseUnsupported(
-    a,
-    ['group', 'clip_to_below', 'invert_mask', 'name'],
-    'puts clarity on the layer itself, as a Camera Raw Smart Filter'
-  );
-  if (a.mask_from_selection !== false && (await hasSelection(index))) {
-    throw new VerbError(
-      'PhotoCraft puts clarity on the layer itself, as a Camera Raw Smart Filter, and can’t mask it to the selection. Deselect first, or pass mask_from_selection false to apply it to the whole layer.',
-      'unsupported_field',
-      { editor: E, fields: ['mask_from_selection'] }
-    );
+  refuseUnsupported(a, ['group'], 'puts clarity on the layer itself, as a Camera Raw Smart Filter');
+  const selected = await hasSelection(index);
+  const masked = a.mask_from_selection !== false && selected;
+  if (a.invert_mask === true && !masked) {
+    throw new VerbError('invert_mask needs a selection to mask from.', 'bad_input');
+  }
+  const on = await findEditLayer(pc, index, str(a.layer));
+  // A layer's Smart Filters share one mask, which the first of them makes.
+  if (Array.isArray(on.raw.smartFilters) && on.raw.smartFilters.length) {
+    const shared = `and PhotoCraft gives all of a layer's live effects one mask, so clarity`;
+    if (await filtersMasked(pc, on.id)) {
+      throw new VerbError(
+        `"${on.name}" has live effects kept to an earlier selection, ${shared} would be kept to that one too. Bake them first (bake op=in_place). Nothing was changed.`,
+        'bad_input'
+      );
+    }
+    if (masked) {
+      throw new VerbError(
+        `"${on.name}" has live effects, ${shared} can't be kept to the selection there. Bake them first (bake op=in_place), or pass mask_from_selection false to put clarity on the whole layer. Nothing was changed.`,
+        'unsupported_field',
+        { editor: E, fields: ['mask_from_selection'] }
+      );
+    }
   }
   if (!Object.keys(params).length) params.clarity = 0;
-  if (await hasSelection(index)) await pc.run('Deselect', [selectSteps.deselect()]);
-  const r = await applyEffect(pc, index, str(a.layer), {
+  const r = await applyEffect(pc, index, on, {
     command: 'filter.cameraRaw',
     params,
     smart: true,
+    area: !masked ? 'whole' : a.invert_mask === true ? 'rest' : 'selection',
   });
+  const where = masked ? `, on ${a.invert_mask === true ? 'all but ' : ''}the selection` : '';
   return result(
-    `Added clarity to "${r.layer}" as a Camera Raw Smart Filter (filter_id ${r.filterId}); PhotoCraft has no Clarity adjustment layer. Re-tune it with edit "${r.layer}".`,
-    { layer: r.layer, filter_id: r.filterId, kind: 'clarity', applied_settings: params }
+    `Added clarity to "${r.layer}" as a Camera Raw Smart Filter (filter_id ${r.filterId})${where}; PhotoCraft has no Clarity adjustment layer. Re-tune it with edit "${r.layer}".`,
+    {
+      layer: r.layer,
+      filter_id: r.filterId,
+      kind: 'clarity',
+      masked,
+      applied_settings: params,
+      ...(a.name !== undefined ? { note: UNNAMED } : {}),
+    }
   );
 });
 
@@ -716,7 +734,7 @@ const addAdjustmentLayer = direct(async (a, ctx) => {
     });
   }
   const { kind, settings } = adjustment(a);
-  // The live selection, wherever it was made; adding the layer uses it up, as in Photoshop.
+  // The live selection, wherever it was made. It stays selected afterwards.
   const mask =
     a.mask_from_selection !== false && (await hasSelection(index)) ? 'selection' : 'none';
   if (a.invert_mask === true && mask !== 'selection') {
@@ -728,20 +746,29 @@ const addAdjustmentLayer = direct(async (a, ctx) => {
     settings,
     mask,
     ...(name !== undefined ? { name } : {}),
-    ...(a.clip_to_below === true ? { clipToPrevious: true } : {}),
+    ...(a.clip_to_below !== undefined ? { clipToPrevious: a.clip_to_below === true } : {}),
     ...(a.invert_mask === true ? { invertMask: true } : {}),
-    ...(str(a.layer) ? { above: str(a.layer) } : {}),
+    ...(str(a.layer) !== undefined ? { layer: str(a.layer) } : {}),
     ...(str(a.group) ? { group: str(a.group) } : {}),
   });
   const masked =
     mask === 'selection'
       ? `, masked to ${a.invert_mask === true ? 'all but ' : ''}the selection`
       : '';
-  return result(`Added ${r.name ?? kind} (layer ${r.layerId})${masked}.`, {
+  const names = (list: string[]) => list.map((n) => `"${n}"`).join(', ');
+  const on =
+    r.on === undefined
+      ? ''
+      : r.also
+        ? `, on "${r.on}"; it is clipped, so where it doesn't cover ${names(r.also)}, that changes too`
+        : `, on "${r.on}" alone`;
+  return result(`Added ${r.name ?? kind} (layer ${r.layerId})${on}${masked}.`, {
     layer_id: r.layerId,
     name: r.name,
     kind,
     masked: r.masked,
+    ...(r.on !== undefined && !r.also ? { adjusts_only: r.on } : {}),
+    ...(r.also ? { adjusts: [r.on, ...r.also] } : {}),
     applied_settings: r.applied,
   });
 });
@@ -782,6 +809,28 @@ const unmix = (v: unknown) => {
   return { red: m[0] ?? 0, green: m[1] ?? 0, blue: m[2] ?? 0, constant: m[3] ?? 0 };
 };
 
+/** PhotoCraft keeps settings as 32-bit floats: without the digits those add. */
+const fine = (v: unknown) => (typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v);
+
+const NEUTRAL_LEVELS: Args = { in_low: 0, in_high: 255, gamma: 1, out_low: 0, out_high: 255 };
+
+const levelsRead = (p: Args): Args =>
+  Object.fromEntries(
+    Object.entries({
+      in_low: p.inBlack,
+      in_high: p.inWhite,
+      gamma: fine(p.gamma),
+      out_low: p.outBlack,
+      out_high: p.outWhite,
+    }).filter(([, v]) => v !== undefined)
+  );
+
+/** Whether a curve is the straight line from black to white, which changes nothing. */
+const straight = (points: unknown): boolean => {
+  const p = points as number[][];
+  return p[0]?.[0] === 0 && p.at(-1)?.[0] === 255 && p.every(([from, to]) => from === to);
+};
+
 /** A PhotoCraft adjustment layer's settings in add_adjustment's own type and fields. */
 export function readAdjustment(
   kind: string,
@@ -791,27 +840,35 @@ export function readAdjustment(
   switch (kind) {
     case 'curves': {
       // One curve per call in add_adjustment: points for the composite, channel + points for one.
+      // PhotoCraft keeps a curve for every color, straight until it is set.
       const settings: Args = {};
       if (p.points !== undefined) settings.points = p.points;
       const channels = Object.fromEntries(
-        ['red', 'green', 'blue'].filter((ch) => p[ch] !== undefined).map((ch) => [ch, p[ch]])
+        ['red', 'green', 'blue'].flatMap((ch) =>
+          p[ch] !== undefined && !straight(p[ch]) ? [[ch, p[ch]]] : []
+        )
       );
       if (Object.keys(channels).length) settings.channels = channels;
       return { type: 'curves', settings };
     }
-    case 'levels':
+    case 'levels': {
+      // As curves: the composite's levels, and each color's own when it has any.
+      const channels = Object.fromEntries(
+        ['red', 'green', 'blue'].flatMap((ch) => {
+          const own = levelsRead((p[ch] ?? {}) as Args);
+          return Object.entries(own).some(([k, v]) => v !== NEUTRAL_LEVELS[k]) ? [[ch, own]] : [];
+        })
+      );
       return {
         type: 'levels',
-        settings: has({
-          in_low: p.inBlack,
-          in_high: p.inWhite,
-          gamma: typeof p.gamma === 'number' ? Math.round(p.gamma * 1e4) / 1e4 : p.gamma,
-          out_low: p.outBlack,
-          out_high: p.outWhite,
-        }),
+        settings: { ...levelsRead(p), ...(Object.keys(channels).length ? { channels } : {}) },
       };
+    }
     case 'exposure':
-      return { type: 'exposure', settings: has({ exposure: p.exposure }) };
+      return {
+        type: 'exposure',
+        settings: has({ exposure: fine(p.exposure), offset: fine(p.offset), gamma: fine(p.gamma) }),
+      };
     case 'brightnessContrast':
       return {
         type: 'brightness_contrast',
@@ -829,12 +886,26 @@ export function readAdjustment(
         if (t)
           ranges[r] = { cyan_red: t[0] ?? 0, magenta_green: t[1] ?? 0, yellow_blue: t[2] ?? 0 };
       }
-      return { type: 'color_balance', settings: { ranges } };
+      return {
+        type: 'color_balance',
+        settings: { ranges, ...has({ preserve_luminosity: p.preserveLuminosity }) },
+      };
     }
     case 'vibrance':
-      return { type: 'vibrance', settings: has({ vibrance: p.vibrance }) };
-    case 'blackWhite':
-      return { type: 'black_and_white', settings: {} };
+      return {
+        type: 'vibrance',
+        settings: has({ vibrance: p.vibrance, saturation: p.saturation }),
+      };
+    case 'blackWhite': {
+      const weights = has(Object.fromEntries(Object.keys(BW_DEFAULTS).map((f) => [f, p[f]])));
+      return {
+        type: 'black_and_white',
+        settings: {
+          ...(Object.keys(weights).length ? { weights } : {}),
+          ...(p.tint === undefined ? {} : { tint: p.tint === true ? p.tintColor : 'none' }),
+        },
+      };
+    }
     case 'photoFilter': {
       const settings = has({
         color: p.color,
@@ -1031,16 +1102,6 @@ const inspectFonts = direct(async (a) => {
 
 // ── layer ──
 
-function blendName(v: unknown, what: 'layer' | 'group'): string | undefined {
-  if (v === undefined) return undefined;
-  const name = BLEND_NAMES[String(v)];
-  if (!name) throw new VerbError(`PhotoCraft has no ${String(v)} blend mode.`, 'bad_input');
-  if (v === 'pass_through' && what === 'layer') {
-    throw new VerbError('pass_through is for groups; a layer can’t take it.', 'bad_input');
-  }
-  return name;
-}
-
 const pct = (v: unknown) => (v === undefined ? undefined : Number(v) / 100);
 
 function changed(text: string, c: Changed, more: Record<string, unknown> = {}): ToolResult {
@@ -1189,7 +1250,13 @@ const maskBindings: Record<string, Binding> = {
   }),
   delete: maskOp(async (a, index) => {
     const c = await deleteMask(photoCraft(), index, str(a.layer));
-    return changed(`Deleted the mask of ${c.name}.`, c);
+    return changed(
+      c.had
+        ? `Deleted the mask of ${c.name}.`
+        : `${c.name} has no mask: it covers the whole canvas. Nothing was changed.`,
+      c,
+      { deleted: c.had }
+    );
   }),
   apply: maskOp(async (a, index) => {
     const c = await applyMask(photoCraft(), index, str(a.layer));
@@ -1326,8 +1393,12 @@ export const photocraftCore: AdapterBindings = {
     default: direct(async (a, _ctx) => {
       if (typeof a.file_path === 'string' && rawExtension(a.file_path) !== undefined)
         return openRaw(a);
-      refuseFields(E, 'open_photo', a, ['file_path']);
-      const d = await openPhoto(photoCraft(), requireLocalPath('file_path', a.file_path));
+      refuseFields(E, 'open_photo', a, ['file_path', 'bit_depth']);
+      const d = await openPhoto(
+        photoCraft(),
+        requireLocalPath('file_path', a.file_path),
+        a.bit_depth === undefined ? undefined : (Number(a.bit_depth) as 8 | 16 | 32)
+      );
       return result(
         `Opened ${d.name} (${d.width}x${d.height}).` +
           (d.warnings.length ? ` Warnings: ${d.warnings.join('; ')}` : ''),
@@ -1343,7 +1414,11 @@ export const photocraftCore: AdapterBindings = {
   },
   close_photo: {
     default: direct(async (a, ctx) => {
-      refuseFields(E, 'close_photo', a, []);
+      refuseUnsupported(
+        a.save === true || a.overwrite === true ? a : {},
+        ['save', 'overwrite'],
+        'closes without saving: use export_photo first'
+      );
       const index = docIndex(ctx);
       const { name } = await closePhoto(photoCraft(), index);
       return result(`Closed ${name}.`, { closed: index });
@@ -1361,12 +1436,18 @@ export const photocraftCore: AdapterBindings = {
   },
   preview: {
     default: direct(async (a, ctx) => {
-      refuseFields(E, 'preview', a, ['max_px', 'region']);
+      refuseFields(E, 'preview', a, ['max_px', 'region', 'quality']);
       const maxSide =
         a.max_px !== undefined ? Math.min(2048, Math.max(256, Number(a.max_px))) : undefined;
       const region = a.region as
         { x: number; y: number; width: number; height: number } | undefined;
-      const p = await previewImage(photoCraft(), docIndex(ctx), maxSide, region);
+      const p = await previewImage(
+        photoCraft(),
+        docIndex(ctx),
+        maxSide,
+        region,
+        a.quality === undefined ? undefined : Number(a.quality)
+      );
       const { x, y, width, height } = p.area;
       const scale = previewScale({
         document: p.document,
@@ -1393,7 +1474,11 @@ export const photocraftCore: AdapterBindings = {
       refuseFields(E, 'export_photo', a, [
         'file_path',
         'quality',
+        'long_edge_px',
+        'color_profile',
         'transparent',
+        'ppi',
+        'tiff_compression',
         'bit_depth',
         'lossless',
         'overwrite',
@@ -1414,17 +1499,32 @@ export const photocraftCore: AdapterBindings = {
       only('transparent', a.transparent === true, /\.(png|webp)$/i, '.png and .webp');
       only('lossless', a.lossless !== undefined, /\.webp$/i, '.webp');
       only('bit_depth', a.bit_depth !== undefined, /\.(png|tiff?|psd)$/i, '.png, .tif and .psd');
+      only('tiff_compression', a.tiff_compression !== undefined, /\.tiff?$/i, '.tif');
+      const tiff = a.tiff_compression;
+      if (tiff !== undefined && TIFF_COMPRESSION[String(tiff)] === undefined) {
+        throw new VerbError(
+          `PhotoCraft writes a .tif with tiff_compression ${Object.keys(TIFF_COMPRESSION).join(', ')}, not ${String(tiff)}.`,
+          'unsupported_field',
+          { editor: E, fields: ['tiff_compression'] }
+        );
+      }
       const quality = typeof a.quality === 'number' ? a.quality : undefined;
       const r = await exportPhoto(photoCraft(), docIndex(ctx), path, quality, {
         overwrite: a.overwrite === true,
         transparent: a.transparent === true,
         lossless: a.lossless === true,
         ...(a.bit_depth !== undefined ? { bitDepth: Number(a.bit_depth) as 8 | 16 } : {}),
+        ...(a.long_edge_px !== undefined ? { longEdge: Number(a.long_edge_px) } : {}),
+        ...(a.ppi !== undefined ? { ppi: Number(a.ppi) } : {}),
+        ...(a.color_profile === 'srgb' ? { srgb: true } : {}),
+        ...(tiff !== undefined ? { tiffCompression: TIFF_COMPRESSION[String(tiff)] } : {}),
       });
       return result(
         `Saved ${r.name} to ${r.path}.` + (r.warnings.length ? ` (${r.warnings.join('; ')})` : ''),
         {
           path: r.path,
+          width: r.width,
+          height: r.height,
           warnings: r.warnings,
           ...(r.facts.alpha !== undefined ? { transparent: r.facts.alpha } : {}),
           ...(r.facts.depth !== undefined ? { bit_depth: r.facts.depth } : {}),

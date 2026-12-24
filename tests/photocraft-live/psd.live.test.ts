@@ -85,7 +85,8 @@ describe('PhotoCraft export and the PSD round trip', () => {
         const saved = await layers(document);
         expect(saved.map((l) => [l.kind, l.adjustment, l.mask])).toEqual([
           ['Adjustment', 'exposure', true],
-          ['Adjustment', 'invert', true],
+          // Made with nothing selected, so it has no mask to hide anything with.
+          ['Adjustment', 'invert', false],
           ['Pixel', undefined, false],
         ]);
         await engine.ok('export_photo', { document, file_path: before, overwrite: true });

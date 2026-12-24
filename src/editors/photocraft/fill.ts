@@ -8,7 +8,8 @@ import {
   PhotoCraftUnansweredError,
   type PhotoCraftBackend,
 } from '../../backends/photocraft/backend.js';
-import { findLayer, layerState, pick } from './layers.js';
+import { dropWhiteMask, findLayer, layerState, pick, restoringSelection } from './layers.js';
+import { overClipped, shownBy } from './stack.js';
 import {
   BLEND_NAMES,
   channels,
@@ -33,7 +34,7 @@ export interface FillLayerRequest {
   name?: string;
   /** 0..1 */
   opacity?: number;
-  /** The verbs' blend mode name. */
+  /** PhotoCraft's blend mode name. */
   blend?: string;
 }
 
@@ -53,20 +54,23 @@ export async function addFillLayer(
   if (req.mask === 'selection' && !before.hasSelection && req.invertMask) {
     throw new PhotoCraftError('invert_mask needs a selection. Nothing was changed.', 'bad_input');
   }
-  const above = req.above !== undefined ? pick(before.all, before.active, req.above) : undefined;
+  const named = req.above !== undefined ? pick(before.all, before.active, req.above) : undefined;
+  // Over the retouch copy that covers the layer, and over what is clipped to it.
+  const above = named && overClipped(before.all, shownBy(before.all, named));
   const group = req.group !== undefined ? pick(before.all, before.active, req.group) : undefined;
   if (group && !group.group) {
     throw new PhotoCraftError(`${group.name} is not a group. Nothing was changed.`, 'bad_input');
   }
   const masked = req.mask === 'selection' && before.hasSelection;
-  const steps: Step[] = [
+  // The selection becomes the layer's mask, and PhotoCraft uses it up: put back after.
+  const steps: Step[] = restoringSelection(before.hasSelection, [
     ...(req.mask === 'none' && before.hasSelection ? [select.deselect()] : []),
     ...(above ? [layers.target(above.id)] : []),
     req.make,
     ...(req.invertMask
       ? [channels.targetLayerMask(), masks.invertTarget(), channels.targetComposite()]
       : []),
-  ];
+  ]);
   const id = await pc.verbCall(async () => {
     const results = await pc.run('Add fill layer', steps);
     const made = (results[steps.indexOf(req.make)] as { layer?: number } | null)?.layer;
@@ -80,8 +84,11 @@ export async function addFillLayer(
     const after: Step[] = [
       ...(Object.keys(props).length ? [layers.set(made, props)] : []),
       ...(group ? [layers.moveTo(made, group.id, 'into')] : []),
+      // PhotoCraft puts a layer made with a group selected inside the group.
+      ...(above?.group && !group ? [layers.moveTo(made, above.id, 'above')] : []),
     ];
     if (after.length) await pc.run('Set fill layer', after);
+    if (!masked) await dropWhiteMask(pc, made);
     return made;
   });
   const added = (await layerState(pc)).all.find((l) => l.id === id);

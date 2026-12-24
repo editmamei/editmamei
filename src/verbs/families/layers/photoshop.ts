@@ -484,7 +484,7 @@ const resampling = (run: Binding['run']): Binding =>
       resampleId(a);
       return run(a, ctx);
     },
-    { unsupportedFields: ['interpolation'] }
+    { unsupportedValues: { interpolation: ['nohalo', 'lohalo'] } }
   );
 
 const transformOps: Record<string, Binding> = {

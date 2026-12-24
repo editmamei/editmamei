@@ -964,6 +964,12 @@ export const ADJUST_CONVERSIONS: Record<string, Conversion> = {
         offset: Math.round(-Number(black_level) * 2 ** Number(a.exposure ?? 0) * 10000) / 10000,
       });
     }
+    // GIMP's vibrance saturation is a multiplier (1 leaves it); the verb's is a -100 to 100 slider.
+    if (a.type === 'vibrance' && a.saturation !== undefined) {
+      const percent = Math.round((Number(a.saturation) - 1) * 10000) / 100;
+      if (!(percent >= -100 && percent <= 100)) return undefined;
+      Object.assign(rest, { saturation: percent });
+    }
     if (a.type === 'hue_saturation') {
       if (a.range !== undefined && a.range !== 'all') return undefined;
       const { range: _range, ...hue } = rest;

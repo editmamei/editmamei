@@ -9,10 +9,10 @@ import { VerbError, type AdapterBindings, type BindContext, type Binding } from 
 import { AM, script, targetLayer } from '../../adapters/photoshop-lib.js';
 import { sc, withFields } from '../../adapters/util.js';
 import type { ToolResult } from '../../../core/tool-registry.js';
+import { knownObject, labelKey, unknownObject } from '../../../detection/object-labels.js';
 import { ltrb, objectSelectionScript } from '../core/photoshop.js';
 import {
   findNamedObject,
-  labelKey,
   type Found as NamedFound,
   type NamedObject,
 } from '../core/named-object.js';
@@ -411,7 +411,7 @@ export function tally(objects: { label: string }[]): string {
 export function foundObjects(r: ToolResult, a: Args): ToolResult {
   const s = sc(r);
   const kind = String(a.kind ?? 'both');
-  const want = typeof a.label === 'string' ? labelKey(a.label) : undefined;
+  const want = typeof a.label === 'string' ? labelKey(knownObject(a.label)) : undefined;
   const faces = ((s.faces as Found[] | undefined) ?? []).map((f) => ({
     box: boxOf(f.bbox),
     confidence: round2(f.confidence),
@@ -442,6 +442,13 @@ export function findArgs(a: Args): { kind: string; face?: unknown; object?: unkn
   const kind = String(a.kind ?? 'both');
   if (a.label !== undefined && kind === 'faces') {
     throw new VerbError('label narrows objects; leave it out with kind faces.', 'bad_input');
+  }
+  if (typeof a.label === 'string' && !knownObject(a.label)) {
+    throw new VerbError(
+      `${unknownObject(a.label)} Leave label out to see everything found.`,
+      'bad_input',
+      { fields: ['label'] }
+    );
   }
   const conf = a.min_confidence;
   if (

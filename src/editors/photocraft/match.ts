@@ -8,7 +8,7 @@ import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocra
 import type { DecodedImage } from '../../detection/runtime.js';
 import { exactComposite } from './image.js';
 import { readActive } from './inspect.js';
-import { findLayer, flatten, layerState, type FoundLayer, type RawLayer } from './layers.js';
+import { findWorkLayer, flatten, layerState, type FoundLayer, type RawLayer } from './layers.js';
 import { inThrowaway } from './look.js';
 import { layer as adjustment, layers, masks, select, step, type Step } from './steps.js';
 
@@ -237,7 +237,7 @@ export async function matchLayer(
   index: number,
   r: MatchRequest
 ): Promise<Matched> {
-  const target = await findLayer(pc, index, r.layer);
+  const target = await findWorkLayer(pc, index, r.layer);
   if (target.group) {
     throw new PhotoCraftError(
       `${target.name} is a group: it has no pixels of its own; match a layer inside it.`,

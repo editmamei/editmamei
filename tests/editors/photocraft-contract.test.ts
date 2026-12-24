@@ -37,8 +37,7 @@ afterAll(() => setPathPlatformForTests(undefined));
 const EXPECTED_THROWS = new Set([
   // The example's region lies outside the stand-in's 100 x 80 document.
   'preview default',
-  // The examples set options PhotoCraft refuses rather than drops (save, color_profile).
-  'close_photo default',
+  // The example's path is outside the stand-in's output folder.
   'export_photo default',
   // The local AI reads a composite the fake doesn't write (and needs its models).
   'select object',

@@ -5,6 +5,7 @@
  * are; a field a PhotoCraft filter has no control for is refused by name.
  */
 import { developRead } from './photocraft-develop.js';
+import { VIGNETTE_DEFAULTS, vignetteFor, vignetteFrom } from './photocraft-vignette.js';
 import { VerbError } from '../../types.js';
 import { requireLocalPath } from '../../../utils/local-path.js';
 
@@ -340,14 +341,8 @@ export const CODECS: Codec[] = [
     num('shine', 'shine'),
     same('lighting', 'lighting')
   ),
-  c(
-    'vignette',
-    'filter.cameraRaw',
-    // Camera Raw darkens with a negative amount.
-    num('amount', 'vignetteAmount', -1),
-    num('feather', 'vignetteFeather'),
-    num('midpoint', 'vignetteMidpoint')
-  ),
+  // Its three settings only convert together: paramsOf and readFilter do (photocraft-vignette.ts).
+  c('vignette', 'filter.cameraRaw', num('amount', ''), num('feather', ''), num('midpoint', '')),
   c(
     'shadows_highlights',
     'image.adjustments.shadowsHighlights',
@@ -371,6 +366,10 @@ export const CODECS: Codec[] = [
   { ...c('equalize', 'image.adjustments.equalize'), bakeOnly: true },
 ];
 
+/** Said when a call names an effect: PhotoCraft gives its Smart Filters their names. */
+export const UNNAMED =
+  'PhotoCraft names its Smart Filters itself, so the name was not kept: use filter_id.';
+
 /** The fields every add_effect call may give, whatever its type. */
 const COMMON = new Set(['type', 'layer', 'smart', 'opacity', 'edit', 'on_copy', 'name', 'style']);
 
@@ -393,8 +392,33 @@ export function codecFor(type: string, style?: unknown): Codec {
   return k;
 }
 
-/** The parameters for the fields a call gives; a field the filter has no control for is refused. */
-export function paramsOf(k: Codec, a: Args, size: Size): Params {
+/** Camera Raw's vignette, in the verb's terms and back. Camera Raw darkens with a negative amount. */
+const vignetteRead = (p: Params) =>
+  vignetteFrom({
+    ...(p.vignetteAmount !== undefined ? { amount: Math.abs(Number(p.vignetteAmount)) } : {}),
+    ...(p.vignetteMidpoint !== undefined ? { midpoint: Number(p.vignetteMidpoint) } : {}),
+    ...(p.vignetteFeather !== undefined ? { feather: Number(p.vignetteFeather) } : {}),
+  });
+
+function vignetteParams(a: Args, now?: Params): Params {
+  const given = (['amount', 'midpoint', 'feather'] as const).filter((f) => a[f] !== undefined);
+  if (now && !given.length) return {};
+  const v = vignetteFor({
+    ...(now ? vignetteRead(now) : VIGNETTE_DEFAULTS),
+    ...Object.fromEntries(given.map((f) => [f, Number(a[f])])),
+  });
+  return {
+    vignetteAmount: -v.amount,
+    vignetteMidpoint: v.midpoint,
+    vignetteFeather: v.feather,
+  };
+}
+
+/**
+ * The parameters for the fields a call gives; a field the filter has no control for is refused.
+ * `now` is what the filter has, for a re-tune.
+ */
+export function paramsOf(k: Codec, a: Args, size: Size, now?: Params): Params {
   const known = new Set(k.fields.map((f) => f.field));
   const extra = Object.keys(a).filter((f) => a[f] !== undefined && !COMMON.has(f) && !known.has(f));
   if (extra.length) {
@@ -405,6 +429,9 @@ export function paramsOf(k: Codec, a: Args, size: Size): Params {
       { editor: 'photocraft', fields: extra }
     );
   }
+  if (k.type === 'vignette') return vignetteParams(a, now);
+  // Gray unless told otherwise, as GIMP's.
+  if (k.type === 'add_noise' && !now) a = { ...a, monochrome: a.monochrome ?? true };
   let out: Params = {};
   for (const f of k.fields)
     if (a[f.field] !== undefined) out = { ...out, ...f.to(a[f.field], size) };
@@ -450,6 +477,7 @@ export function readFilter(
     k = all.find((x) => x.type === one);
   }
   if (!k) return undefined;
+  if (k.type === 'vignette') return { type: k.type, settings: vignetteRead(params) };
   const settings: Args = {};
   for (const f of k.fields) {
     const v = f.from(params, size);

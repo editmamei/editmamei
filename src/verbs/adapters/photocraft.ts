@@ -15,7 +15,9 @@ import {
 import { listPaths } from '../../editors/photocraft/drawing.js';
 import { readActive } from '../../editors/photocraft/inspect.js';
 import { flatten, type RawLayer } from '../../editors/photocraft/layers.js';
+import { withLimits } from '../limits.js';
 import type { EditorAdapter } from '../types.js';
+import { PHOTOCRAFT_LIMITS } from './photocraft-limits.js';
 import { ok } from './util.js';
 
 const E = 'photocraft' as const;
@@ -40,7 +42,7 @@ export const photocraftAdapter: EditorAdapter = {
       throw asVerbError(e);
     }
   },
-  bindings: { ...familyBindings(E) },
+  bindings: withLimits(familyBindings(E), PHOTOCRAFT_LIMITS),
   documentNames(doc) {
     // One call, so another call can't make its own document active between the reads.
     return asOneCall(async () => {

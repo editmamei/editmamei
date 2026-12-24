@@ -16,12 +16,13 @@ export interface Preview {
   jpeg: string;
 }
 
-/** The flattened image, or a region of it, long side at most `maxSide`. */
+/** The flattened image, or a region of it, long side at most `maxSide`; `quality` is the JPEG's. */
 export async function previewImage(
   pc: PhotoCraftBackend,
   index: number,
   maxSide = 1024,
-  region?: Rect
+  region?: Rect,
+  quality?: number
 ): Promise<Preview> {
   const doc = await pc.target(index);
   const p = await renderPicture(pc, index, { maxSide, ...(region ? { region } : {}) });
@@ -31,6 +32,6 @@ export async function previewImage(
     height: p.image.height,
     document: p.document,
     area: p.area,
-    jpeg: jpegBase64(p.image),
+    jpeg: jpegBase64(p.image, quality),
   };
 }

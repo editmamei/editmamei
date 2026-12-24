@@ -4,7 +4,8 @@
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { readActive } from './inspect.js';
-import { channels, select, type Combine, type Step } from './steps.js';
+import { findWorkLayer, layerState } from './layers.js';
+import { channels, layers, select, type Combine, type Step } from './steps.js';
 
 export interface Selected {
   hasSelection: boolean;
@@ -79,6 +80,63 @@ export async function modifySelection(
     channels.remove(keep),
   ]);
   return { ...(await selectedNow(pc)), savedAs: saveAs };
+}
+
+/**
+ * Refine the selection's edge and clean the background's color out of it. PhotoCraft puts the clean
+ * colors on a new masked layer above the layer they come from, hides that layer and uses the
+ * selection up: the layer is shown again, and the new one's mask is the refined selection. With
+ * `saveAs` that is saved, and the live selection is as it was.
+ */
+export async function refineClean(
+  pc: PhotoCraftBackend,
+  index: number,
+  refine: Step,
+  saveAs?: string
+): Promise<Selected & { savedAs?: string; from: string; clean: string }> {
+  const from = await findWorkLayer(pc, index);
+  const d = await readActive(pc);
+  if (!d.hasSelection) {
+    throw new PhotoCraftError('Nothing is selected to change. Nothing was changed.', 'bad_input');
+  }
+  if (from.group) {
+    throw new PhotoCraftError(
+      `${from.name} is a group, with no pixels of its own to clean: select a layer inside it. Nothing was changed.`,
+      'bad_input'
+    );
+  }
+  const replace = (d.channels?.alpha ?? []).some((c) => c.name === saveAs);
+  const keep = `editmamei-keep-${process.pid}-${++kept}`;
+  return pc.verbCall(async () => {
+    const results = await pc.run('Refine edge', [
+      ...(saveAs !== undefined ? [channels.storeSelection(keep), channels.targetComposite()] : []),
+      layers.target(from.id),
+      refine,
+    ]);
+    const made = results[results.length - 1] as { layer?: number } | null | undefined;
+    if (made?.layer === undefined) {
+      throw new PhotoCraftError('PhotoCraft made no layer of the clean colors.', 'command_failed');
+    }
+    await pc.run('Refine edge', [
+      select.layerMask(made.layer),
+      ...(saveAs !== undefined
+        ? [select.save(saveAs, replace), channels.loadSelection(keep), channels.remove(keep)]
+        : []),
+      layers.set(from.id, { visible: from.visible }),
+      layers.target(from.id),
+    ]);
+    const clean = (await layerState(pc)).all.find((l) => l.id === made.layer)?.name ?? '';
+    const after = await selectedNow(pc);
+    if (!after.hasSelection) {
+      throw new PhotoCraftError('Refine edge left nothing selected.', 'command_failed');
+    }
+    return {
+      ...after,
+      ...(saveAs !== undefined ? { savedAs: saveAs } : {}),
+      from: from.name,
+      clean,
+    };
+  });
 }
 
 function refuseUnknown(names: string[], name: string): void {

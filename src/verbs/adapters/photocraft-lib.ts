@@ -4,6 +4,7 @@
  */
 import type { ToolResult } from '../../core/tool-registry.js';
 import { asOneCall, asVerbError } from '../../editors/photocraft/connection.js';
+import { BLEND_NAMES } from '../../editors/photocraft/steps.js';
 import { VerbError, type BindContext, type Binding } from '../types.js';
 
 export const E = 'photocraft' as const;
@@ -51,6 +52,22 @@ export function refuseUnsupported(a: Args, fields: string[], why: string): void 
       fields: given,
     });
   }
+}
+
+/** PhotoCraft's name for a blend mode, for a layer or for a group. */
+export function blendName(v: unknown, what: 'layer' | 'group'): string | undefined {
+  if (v === undefined) return undefined;
+  const name = BLEND_NAMES[String(v)];
+  if (!name) {
+    throw new VerbError(`PhotoCraft has no ${String(v)} blend mode.`, 'unsupported_field', {
+      editor: E,
+      fields: ['blend_mode'],
+    });
+  }
+  if (v === 'pass_through' && what === 'layer') {
+    throw new VerbError('pass_through is for groups; a layer can’t take it.', 'bad_input');
+  }
+  return name;
 }
 
 export const str = (v: unknown) => (typeof v === 'string' ? v : undefined);

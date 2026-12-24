@@ -12,6 +12,7 @@ import {
   listSelections,
   loadSelection,
   modifySelection,
+  refineClean,
   saveSelection,
 } from '../../../editors/photocraft/selection.js';
 import { select, type Combine, type Step } from '../../../editors/photocraft/steps.js';
@@ -114,6 +115,24 @@ const LABEL: Record<Op, string> = {
 const modify = (op: Op): Binding =>
   direct(async (a, ctx) => {
     const steps = change(op, a);
+    if (op === 'refine_edge' && a.decontaminate === true) {
+      const r = await refineClean(
+        photoCraft(),
+        docIndex(ctx),
+        (steps as Step[])[0]!,
+        str(a.save_as)
+      );
+      return result(
+        `${r.savedAs !== undefined ? `Saved the refined edge as "${r.savedAs}".` : 'Refined the edge of the selection.'} The cut-out without the background's color along its edge is on a new masked layer, "${r.clean}": hide "${r.from}" to see it alone, or delete it if only the selection was wanted.`,
+        {
+          has_selection: r.hasSelection,
+          selection_bounds: r.bounds,
+          clean_layer: r.clean,
+          from_layer: r.from,
+          ...(r.savedAs !== undefined ? { saved_selection: r.savedAs } : {}),
+        }
+      );
+    }
     const s = await modifySelection(photoCraft(), docIndex(ctx), LABEL[op], steps, str(a.save_as));
     return result(
       s.savedAs !== undefined

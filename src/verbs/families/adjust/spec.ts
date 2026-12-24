@@ -444,7 +444,10 @@ export const addEffect = defineVerb({
         enum: ['uniform', 'gaussian'],
         description: 'How noise values spread. Default uniform.',
       },
-      monochrome: { type: 'boolean', description: 'Gray noise only. Default false.' },
+      monochrome: {
+        type: 'boolean',
+        description: 'Gray noise only. Default true for add_noise in PhotoCraft, else false.',
+      },
       shift_px: {
         ...POINT,
         description: 'How far to shift, [x, y] in pixels: positive moves right and down.',
@@ -887,7 +890,7 @@ export const bake = defineVerb({
       name: 'in_place',
       consistency: 'n/a',
       summary:
-        'Into the layer itself: its live filters (GIMP; a text layer stays text), or its Smart Filters and Smart Object (Photoshop and PhotoCraft, which rasterize it). all bakes every layer that has filters (GIMP).',
+        'Into the layer itself: its live filters (GIMP; a text layer stays text), or its Smart Filters and Smart Object (Photoshop and PhotoCraft, which rasterize it). all bakes every layer that has filters (GIMP, PhotoCraft).',
       fields: ['all'],
       example: { op: 'in_place', layer: 'Background' },
     },

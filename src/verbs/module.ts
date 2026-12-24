@@ -38,6 +38,7 @@ import {
   type PlainTool,
 } from './guide.js';
 import { listsOpFields, opsTaking } from './define.js';
+import { withoutUnsupported } from './limits.js';
 import { withNativeOps } from './native.js';
 import { normalizeCall } from './check-args.js';
 import { runSteps } from './steps.js';
@@ -406,12 +407,20 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   /**
    * The verb as this edition serves it. An op no editor here may run, and that is not tiered
    * pro, is left out: its description line, its guide section and the fields only it takes.
-   * Text marked for a place none of this host's editors run in is left out too.
+   * Text marked for a place none of this host's editors run in is left out too, and so is a field
+   * or value that none of the editors that are here can do (limits.ts).
    */
   function served(verb: VerbSpec): VerbSpec {
     let marks = marked.get(verb);
     if (marks === undefined) marked.set(verb, (marks = hasPlaceMarks(verb)));
-    const trimmed = withoutUnoffered(verb);
+    const trimmed = withoutUnsupported(withoutUnoffered(verb), (op) =>
+      adapters
+        .filter((a) => (a.present ? a.present() : has(a.presenceTool)))
+        .flatMap((a) => {
+          const b = a.bindings[verb.name]?.[op];
+          return b && (allowed(a.editor, verb.name, op, b) || has(b.tool ?? '')) ? [b] : [];
+        })
+    );
     return marks || surface.renames!.length
       ? withoutEmptied(resolvePlaces(trimmed, surface))
       : trimmed;

@@ -59,14 +59,14 @@ export const text = defineVerb({
   family: 'design',
   title: 'Text',
   what: 'Add a live text layer, or change one: its words, font, size, color and alignment in one call. The text stays editable in the editor.',
-  when: 'size_px is the type size in document pixels, the same in every editor. at is where the top-left corner of the text layer goes; set keeps that corner where it is. on_object puts the text over a thing by name instead, sized to its width. inspect what=fonts lists the installed fonts.',
+  when: 'size_px is the type size in document pixels, the same in every editor. at is where the top-left corner of the text layer goes; set keeps that corner where it is. inspect what=fonts lists the installed fonts.',
   opField: 'op',
   ops: [
     {
       name: 'create',
       consistency: 'intent',
       summary:
-        'A new text layer: text at at, with font, size_px, color and align. Defaults: the editor’s own font, 48 px, black, left. box wraps it in a fixed box; fit shrinks it to fill the box (GIMP, PhotoCraft). on_object, in place of at, centers it on a thing by name and sizes it to its width (Photoshop); warp bends it (Photoshop, PhotoCraft).',
+        'A new text layer: text at at, with font, size_px, color and align. Defaults: the editor’s own font, 48 px, black, left. box wraps it in a fixed box; fit shrinks it to fill the box (GIMP, PhotoCraft). warp bends it (Photoshop, PhotoCraft).',
       fields: [
         'text',
         'at',
@@ -122,7 +122,7 @@ export const text = defineVerb({
       at: {
         ...POINT,
         description:
-          'Where the top-left corner of the text layer goes: [x, y] in document pixels. create needs at or on_object.',
+          'Where the top-left corner of the text layer goes: [x, y] in document pixels. create needs it, unless on_object places the text (Photoshop).',
       },
       on_object: {
         type: 'object',

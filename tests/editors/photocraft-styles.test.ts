@@ -218,11 +218,28 @@ describe('PhotoCraft add_adjustment saturation, color_temperature, clarity', () 
     });
   });
 
-  it('clarity refuses to mask to a live selection', async () => {
-    const { run } = setup({ hasSelection: true });
-    expect(
-      await refusal(run('add_adjustment', 'clarity', { type: 'clarity', clarity: 20 }))
-    ).toMatch(/can’t mask it to the selection/);
+  it('clarity keeps to a live selection, unless the layer already has live effects', async () => {
+    const { run, sent } = setup({ hasSelection: true });
+    const clarity = (more: object = {}) =>
+      run('add_adjustment', 'clarity', { type: 'clarity', layer: 'Photo', clarity: 20, ...more });
+    expect((await clarity()).structuredContent).toMatchObject({ layer: 'Photo', masked: true });
+    // All of a layer's live effects share one mask, which the first made.
+    expect(await refusal(clarity())).toMatch(/one mask/);
+    expect(sent('filter.cameraRaw')).toHaveLength(1);
+  });
+
+  it('clarity for the whole layer joins the live effects it has', async () => {
+    const { run, sent } = setup({ hasSelection: true });
+    const whole = (clarity: number) =>
+      run('add_adjustment', 'clarity', {
+        type: 'clarity',
+        layer: 'Photo',
+        clarity,
+        mask_from_selection: false,
+      });
+    await whole(20);
+    expect((await whole(10)).structuredContent).toMatchObject({ masked: false, filter_id: 2 });
+    expect(sent('filter.cameraRaw')).toHaveLength(2);
   });
 });
 
@@ -239,6 +256,29 @@ describe('PhotoCraft inspect', () => {
     ).toEqual({
       type: 'levels',
       settings: { in_low: 10, in_high: 240, gamma: 1.2, out_low: 0, out_high: 255 },
+    });
+    const line = [
+      [0, 0],
+      [255, 255],
+    ];
+    const lifted = [
+      [0, 0],
+      [128, 150],
+      [255, 255],
+    ];
+    // Lifted blacks move the ends alone.
+    const ends = [
+      [20, 20],
+      [255, 255],
+    ];
+    expect(
+      readAdjustment('curves', { points: lifted, red: line, green: line, blue: line })
+    ).toEqual({ type: 'curves', settings: { points: lifted } });
+    expect(
+      readAdjustment('curves', { points: line, red: lifted, green: ends, blue: line })
+    ).toEqual({
+      type: 'curves',
+      settings: { points: line, channels: { red: lifted, green: ends } },
     });
     expect(readAdjustment('colorBalance', { midtones: [5, 0, -10] })).toEqual({
       type: 'color_balance',

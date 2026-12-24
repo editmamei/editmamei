@@ -9,6 +9,7 @@ import { dirname } from 'node:path';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import { OnnxSamSegmenter } from '../../detection/sam-segmenter.js';
 import { detectObjects } from '../../detection/object-detector.js';
+import { knownObject, unknownObject } from '../../detection/object-labels.js';
 import { encodeGrayPng, maskOverlay } from './image.js';
 import { resizeMask } from './look.js';
 import { renderPicture } from './render.js';
@@ -169,7 +170,14 @@ export async function selectObject(
     mask = await sam.segmentPointsAt(await sam.encodeImage(img), [{ x, y }], bg, w, h);
     found = { prompt: 'point', point: [x, y] };
   } else {
-    const want = prompt.label.trim().toLowerCase();
+    const words = prompt.label.trim();
+    const want = knownObject(words);
+    if (!want) {
+      throw new PhotoCraftError(
+        `${unknownObject(words)} Or give a point or region on it instead.`,
+        'bad_input'
+      );
+    }
     const det = await detectObjects('', { threshold: 0.3 }, img);
     const matches = det.objects
       .filter((o) => o.label === want)

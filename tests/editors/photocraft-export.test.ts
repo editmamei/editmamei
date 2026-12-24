@@ -338,7 +338,7 @@ describe('export_photo bit_depth and lossless on PhotoCraft', () => {
       if (args.id === 'image.mode.bits16' && answered) fake.state.layers.shift();
     });
     const r = await save('a.psd', { bit_depth: 16 });
-    expect(r.structuredContent.warnings.join()).toMatch(/merged layers to write 16 bits/);
+    expect(r.structuredContent.warnings.join()).toMatch(/merged layers to write the file/);
   });
 
   it('needs no duplicate when the document has that depth already', async () => {

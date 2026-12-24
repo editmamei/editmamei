@@ -334,6 +334,12 @@ export interface PhotoCraftBackendDeps {
   limits?: Partial<CallLimits>;
 }
 
+/**
+ * The backend whose verb call the running code belongs to. One storage for all backends: Node 22
+ * pays for every live storage on every promise.
+ */
+const openCall = new AsyncLocalStorage<PhotoCraftBackend>();
+
 export class PhotoCraftBackend {
   readonly config: PhotoCraftConfig;
   private readonly openLink: (config: PhotoCraftConfig) => Promise<PhotoCraftLink>;
@@ -362,8 +368,6 @@ export class PhotoCraftBackend {
    * document", so two calls interleaved would land in each other's documents (and undo units).
    */
   private calling: Promise<unknown> = Promise.resolve();
-  /** Set inside a verb call, so a call nested in it runs as part of it instead of waiting. */
-  private readonly inCall = new AsyncLocalStorage<true>();
   private readonly limits: CallLimits;
   /** A call in the open verb call went unanswered: PhotoCraft may still finish it. */
   private unanswered = false;
@@ -414,6 +418,11 @@ export class PhotoCraftBackend {
       });
     }
     return this.connecting;
+  }
+
+  /** Whether this runs inside a verb call: a call nested in one is part of it instead of waiting. */
+  private inCall(): boolean {
+    return openCall.getStore() === this;
   }
 
   /**
@@ -521,7 +530,7 @@ export class PhotoCraftBackend {
   private callLimit(link: PhotoCraftLink): number {
     if (this.sessionKind(link) !== 'headless') return this.limits.windowMs;
     // The rest of a verb call that already went unanswered (its clean-up) doesn't wait that long again.
-    if (this.unanswered && this.inCall.getStore()) return this.limits.windowMs;
+    if (this.unanswered && this.inCall()) return this.limits.windowMs;
     const until = currentToolBudget()?.waitDeadline;
     if (until === undefined || !Number.isFinite(until)) return this.limits.headlessMs;
     return Math.min(Math.max(until - Date.now(), this.limits.windowMs), MAX_TIMER_MS);
@@ -542,7 +551,7 @@ export class PhotoCraftBackend {
         // The wait is over, not the call: PhotoCraft goes on with it. Headless that is a long
         // job; in the window it is most likely a dialog waiting for the person.
         if (isTimeout(e)) {
-          if (this.inCall.getStore()) this.unanswered = true;
+          if (this.inCall()) this.unanswered = true;
           const kind = this.sessionKind(link);
           throw new PhotoCraftUnansweredError(
             `PhotoCraft did not answer ${tool} within ${waited(limit)}. ` +
@@ -574,7 +583,7 @@ export class PhotoCraftBackend {
   async run(label: string, steps: readonly Step[]): Promise<unknown[]> {
     if (!steps.length) return [];
     // A run outside any verb call (the raw escape hatch) is a call of its own.
-    if (!this.inCall.getStore()) return this.verbCall(() => this.run(label, steps));
+    if (!this.inCall()) return this.verbCall(() => this.run(label, steps));
     await this.connect();
     this.requireCommands(steps.map((s) => s.id));
     await this.markHistory();
@@ -588,9 +597,9 @@ export class PhotoCraftBackend {
    * made inside one is part of it.
    */
   verbCall<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.inCall.getStore()) return fn();
+    if (this.inCall()) return fn();
     const whole = () =>
-      this.inCall.run(true, async () => {
+      openCall.run(this, async () => {
         this.callMarked = false;
         this.unanswered = false;
         let failed = false;
