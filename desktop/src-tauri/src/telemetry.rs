@@ -5,7 +5,7 @@
 //! events are listed in docs/privacy.md before they are sent, and they follow the same Usage statistics setting as
 //! the engine: every record and every send reads `~/.editmamei/settings.json` first.
 //!
-//! Nothing is sent from debug builds or tests. The install id belongs to the engine; the app never mints one.
+//! Nothing is sent from debug builds, tests or trial builds. The install id belongs to the engine; the app never mints one.
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -22,6 +22,8 @@ pub const DEFAULT_ENDPOINT: &str =
     "https://editmamei-telemetry-server.editmamei.workers.dev/v1/telemetry";
 pub(crate) const STATE_FILE: &str = "desktop-telemetry.json";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The released app, as in tauri.conf.json. A trial build has an identifier of its own, so that it can sit beside it.
+const RELEASED_APP: &str = "com.editmamei.desktop";
 
 /// Matches the server's batch ceiling.
 const MAX_BATCH: usize = 100;
@@ -892,11 +894,9 @@ pub struct Telemetry {
     sending: AtomicBool,
 }
 
-impl Default for Telemetry {
-    fn default() -> Self {
-        // A trial build with remote control is not a release either.
-        Self::with_enabled(!cfg!(debug_assertions) && !cfg!(test) && !cfg!(feature = "remote"))
-    }
+/// Whether a build has usage events at all, before the person's own setting.
+fn sends_usage(release_build: bool, identifier: &str) -> bool {
+    release_build && identifier == RELEASED_APP
 }
 
 /// A saved model as the window reports it: its provider kind and the name as typed or picked.
@@ -922,6 +922,13 @@ pub struct LaunchInfo {
 }
 
 impl Telemetry {
+    pub fn of_app(identifier: &str) -> Self {
+        Self::with_enabled(sends_usage(
+            !cfg!(debug_assertions) && !cfg!(test),
+            identifier,
+        ))
+    }
+
     pub fn with_enabled(enabled: bool) -> Self {
         Self {
             enabled,

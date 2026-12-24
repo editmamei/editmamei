@@ -91,6 +91,7 @@ fn main() {
         eprintln!("Editmamei Desktop needs a desktop session (no display found).");
         std::process::exit(1);
     }
+    let context = tauri::generate_context!();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if remote::started_again(app, &argv) {
@@ -108,7 +109,7 @@ fn main() {
         .manage(ai::AiState::default())
         .manage(connect::ConnectState::default())
         .manage(account_ai::AccountAi::default())
-        .manage(telemetry::Telemetry::default())
+        .manage(telemetry::Telemetry::of_app(&context.config().identifier))
         .manage(remote::RemoteState::default())
         .setup(|app| {
             // First: it tells a new install from an earlier one by files the rest of the app writes.
@@ -243,7 +244,7 @@ fn main() {
             remote::remote_stored_small,
             remote::remote_stored_file
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Editmamei Desktop");
 
     app.run(|handle, event| match event {
