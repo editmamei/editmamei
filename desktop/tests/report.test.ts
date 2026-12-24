@@ -7,6 +7,7 @@ import {
   MAX_DIAGNOSTICS_BYTES,
   buildDiagnostics,
   buildDraft,
+  chatFacts,
   formProblem,
   previewBody,
   type AppFacts,
@@ -120,6 +121,9 @@ const facts = (over: Partial<AppFacts> = {}): AppFacts => ({
     photoshop_found: true,
     panels: true
   },
+  plan: { shown: 'free', pro_tools_listed: false },
+  settings: null,
+  chat: { ready: true, provider: 'editmamei-ai', model: 'inkling', mode: 'edit' },
   status: null,
   log: ['engine started', `using key ${SECRETS.anthropic}`, 'opened C:\\Users\\ana\\Pictures\\a.jpg'],
   errors: [{ at: '2026-12-05T10:00:00.000Z', message: `TypeError: ${SECRETS.openai}` }],
@@ -149,13 +153,78 @@ describe('diagnostics', () => {
     const status = {
       editors: { photoshop: { found: true, version: '27.1', path: 'C:\\PS\\Photoshop.exe' }, gimp: { found: false, path: '/usr/bin/gimp' } },
       clients: [{ id: 'claude_desktop', name: 'Claude', detected: true, registered: true, entry: 'desktop-launcher', command: 'C:\\x\\launcher.exe' }],
-      license: { display_key: 'EDIT-XXXX' }
+      license: { activated: true, display_key: 'EDIT-XXXX', entitled: true, reason: 'granted' },
+      modules: []
     } as unknown as AppFacts['status'];
     const d = buildDiagnostics(facts({ status }), null);
     const app = d.app as Record<string, unknown>;
     expect(app.editors).toEqual({ photoshop: { found: true, version: '27.1' }, gimp: { found: false } });
     expect(app.ai_apps).toEqual([{ id: 'claude_desktop', detected: true, registered: true, entry: 'desktop-launcher' }]);
     expect(JSON.stringify(d)).not.toMatch(/Photoshop\.exe|launcher\.exe|display_key/);
+  });
+
+  /** What a report says about the plan, for a license as the engine's status gives it. */
+  const planOf = (license: object, modules: object[], plan: AppFacts['plan']) => {
+    const status = { editors: { photoshop: { found: false }, gimp: { found: true } }, clients: [], license, modules } as unknown as AppFacts['status'];
+    return (buildDiagnostics(facts({ status, plan }), null).app as Record<string, unknown>).plan;
+  };
+  const KEYED = { activated: true, display_key: '****-A1B2C3', status: 'granted', expires_at: '2027-05-06T07:08:09.000Z', last_validated_at: '2027-01-02T03:04:05.000Z' };
+  const PRO = [{ sku: 'pro', version: '2.0.0', installed_at: '2027-01-01T00:00:00.000Z' }];
+
+  it('tell no key, a working key, a lapsed key and a key whose Pro tools did not load apart', () => {
+    expect(planOf({ activated: false, entitled: false, reason: 'no-license' }, [], { shown: 'free', pro_tools_listed: false })).toEqual({
+      shown: 'free',
+      pro_tools_listed: false,
+      pro_module: null,
+      license: { key_present: false, status: null, entitled: false, reason: 'no-license', last_checked: null }
+    });
+    const active = { key_present: true, status: 'granted', entitled: true, reason: 'granted', last_checked: '2027-01-02' };
+    expect(planOf({ ...KEYED, entitled: true, reason: 'granted' }, PRO, { shown: 'pro', pro_tools_listed: true })).toEqual({
+      shown: 'pro',
+      pro_tools_listed: true,
+      pro_module: '2.0.0',
+      license: active
+    });
+    expect(planOf({ ...KEYED, entitled: false, reason: 'expired' }, PRO, { shown: 'free', pro_tools_listed: true })).toEqual({
+      shown: 'free',
+      pro_tools_listed: true,
+      pro_module: '2.0.0',
+      license: { ...active, entitled: false, reason: 'expired' }
+    });
+    expect(planOf({ ...KEYED, entitled: true, reason: 'granted' }, [], { shown: 'free', pro_tools_listed: false })).toEqual({
+      shown: 'free',
+      pro_tools_listed: false,
+      pro_module: null,
+      license: active
+    });
+  });
+
+  it('never carry the key, its masked form, or a field nobody chose to send', () => {
+    const odd = { ...KEYED, entitled: true, reason: 'granted', key: SECRETS.license, customer_email: 'ana@example.com' };
+    const settings = {
+      telemetry: { usage: true, diagnostics: false, install_id: 'id-from-settings' },
+      privacy: { send_previews_to_llm: true },
+      update_check: true,
+      offline: true,
+      editor: 'auto',
+      default_editor: 'gimp',
+      some_folder: 'C:\\Users\\ana\\Work'
+    } as unknown as AppFacts['settings'];
+    const plan = planOf(odd, PRO, { shown: 'pro', pro_tools_listed: true });
+    const app = buildDiagnostics(facts({ settings }), null).app as Record<string, unknown>;
+    expect(app.settings).toEqual({ offline: true, editor: 'auto', default_editor: 'gimp' });
+    expect(JSON.stringify([plan, app])).not.toMatch(/A1B2C3|EDIT-|ana@|id-from-settings|03:04|2027-05/);
+  });
+
+  it('say so when the plan, the license or the settings are not known', () => {
+    const app = buildDiagnostics(facts({ plan: { shown: 'unknown', pro_tools_listed: false } }), null).app as Record<string, unknown>;
+    expect(app.plan).toEqual({ shown: 'unknown', pro_tools_listed: false, pro_module: null, license: null });
+    expect(app.settings).toBeNull();
+  });
+
+  it('read an editor that was never chosen as auto', () => {
+    const settings = { editor: 'auto' } as unknown as AppFacts['settings'];
+    expect((buildDiagnostics(facts({ settings }), null).app as Record<string, unknown>).settings).toEqual({ offline: false, editor: 'auto', default_editor: 'auto' });
   });
 
   it('are trimmed, oldest lines first, to fit the size cap', () => {
@@ -165,6 +234,29 @@ describe('diagnostics', () => {
     expect(new TextEncoder().encode(JSON.stringify(d)).length).toBeLessThanOrEqual(MAX_DIAGNOSTICS_BYTES);
     const kept = (d.engine as { desktop_log: string[] }).desktop_log;
     expect(kept.at(-1)?.startsWith('399 ')).toBe(true);
+  });
+});
+
+describe('the chat in a report', () => {
+  const s = { provider: 'editmamei', editmameiModel: 'inkling', anthropicModel: 'claude-x', ollamaModel: '' } as const;
+  const PRIVATE = { base_url: 'https://ai.acme-studio.example/v1', model: 'house-model' };
+
+  it('names the provider and model of each kind', () => {
+    expect(chatFacts(s, undefined, true, 'plan')).toEqual({ ready: true, provider: 'editmamei-ai', model: 'inkling', mode: 'plan' });
+    expect(chatFacts({ ...s, provider: 'anthropic' }, undefined, true, 'edit')).toMatchObject({ provider: 'anthropic', model: 'claude-x' });
+    expect(chatFacts({ ...s, provider: 'openai-compatible' }, { base_url: 'https://openrouter.ai/api/v1', model: 'a/b' }, true, 'edit')).toMatchObject({ provider: 'openrouter', model: 'a/b' });
+    expect(chatFacts({ ...s, provider: 'openai-compatible' }, { base_url: 'https://ai.editmamei.com/v1', model: 'inkling' }, true, 'edit')).toMatchObject({ provider: 'editmamei-ai-key' });
+  });
+
+  it('never holds the address of a provider someone added', () => {
+    const c = chatFacts({ ...s, provider: 'openai-compatible' }, PRIVATE, true, 'edit');
+    expect(c).toEqual({ ready: true, provider: 'other', model: 'house-model', mode: 'edit' });
+    expect(JSON.stringify(c)).not.toContain('acme');
+  });
+
+  it('tells a chat with no model set up', () => {
+    expect(chatFacts({ ...s, provider: 'ollama' }, undefined, false, 'edit')).toEqual({ ready: false, provider: 'ollama', model: null, mode: 'edit' });
+    expect(chatFacts({ ...s, provider: 'openai-compatible' }, undefined, false, 'edit')).toEqual({ ready: false, provider: null, model: null, mode: 'edit' });
   });
 });
 

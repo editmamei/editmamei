@@ -2,7 +2,10 @@
 // diagnostics and the optional picture; Rust adds the install id, version and platform, checks the limits, and is
 // the only code that sends (to an address it holds) or writes the file.
 import { invoke } from '@tauri-apps/api/core';
-import { parseJsonOutput, type CliOutput, type StatusReport } from '../cli';
+import { isEditmameiAiBase } from '../chat/openai';
+import type { AiSettings } from '../chat/settings.svelte';
+import { parseJsonOutput, type CliOutput, type SettingsFile, type StatusReport } from '../cli';
+import { chatTarget } from '../telemetry';
 import { scrubDeep, scrubText } from './scrub';
 import type { AppError } from './app-errors';
 
@@ -42,6 +45,27 @@ export interface Draft {
   screenshot?: Screenshot;
 }
 
+/** Which AI the chat is set to. A provider the person added by address reads 'other': the address is theirs and stays here. */
+export interface ChatFacts {
+  /** The choice is a model that is switched on; false also when no model was ever added. */
+  ready: boolean;
+  provider: string | null;
+  model: string | null;
+  mode: 'plan' | 'edit';
+}
+
+export function chatFacts(
+  s: Pick<AiSettings, 'provider' | 'editmameiModel' | 'anthropicModel' | 'ollamaModel'>,
+  saved: { base_url: string; model: string } | undefined,
+  ready: boolean,
+  mode: ChatFacts['mode']
+): ChatFacts {
+  if (s.provider === 'editmamei') return { ready, provider: 'editmamei-ai', model: s.editmameiModel, mode };
+  const target = chatTarget(s, saved);
+  const byKey = s.provider === 'openai-compatible' && saved !== undefined && isEditmameiAiBase(saved.base_url);
+  return { ready, provider: byKey ? 'editmamei-ai-key' : (target?.kind ?? null), model: target?.model || null, mode };
+}
+
 /** The app's state as the diagnostics carry it. Every value is something Home and Settings already show. */
 export interface AppFacts {
   version: string;
@@ -55,12 +79,27 @@ export interface AppFacts {
     photoshop_found: boolean | null;
     panels: boolean | null;
   };
+  /** The plan the screens show ('unknown' while the engine starts), and whether the engine lists Pro's tools. */
+  plan: { shown: 'free' | 'pro' | 'unknown'; pro_tools_listed: boolean };
+  settings: SettingsFile | null;
+  chat: ChatFacts;
   status: StatusReport | null;
   log: string[];
   errors: AppError[];
 }
 
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
+
+/** The license as states only: never the key, not even its masked form, and the day of the last check rather than the time. */
+function licenseFacts(l: StatusReport['license']): Record<string, unknown> {
+  return {
+    key_present: l.activated,
+    status: l.status ?? null,
+    entitled: l.entitled,
+    reason: l.reason,
+    last_checked: l.last_validated_at?.slice(0, 10) ?? null
+  };
+}
 
 /**
  * The diagnostics object: the app's facts and the engine's own cleaned-up bundle, scrubbed, and trimmed (oldest log
@@ -79,6 +118,16 @@ export function buildDiagnostics(app: AppFacts, engineBundle: unknown): Record<s
             gimp: { found: status.editors.gimp.found }
           }
         : null,
+      plan: {
+        shown: app.plan.shown,
+        pro_tools_listed: app.plan.pro_tools_listed,
+        pro_module: status?.modules.find((m) => m.sku === 'pro')?.version ?? null,
+        license: status ? licenseFacts(status.license) : null
+      },
+      settings: app.settings
+        ? { offline: app.settings.offline === true, editor: app.settings.editor, default_editor: app.settings.default_editor ?? 'auto' }
+        : null,
+      chat: app.chat,
       ai_apps: status ? status.clients.map((c) => ({ id: c.id, detected: c.detected, registered: c.registered, entry: c.entry })) : null,
       log: app.log.slice(-LOG_LINES),
       errors: app.errors

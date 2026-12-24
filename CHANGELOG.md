@@ -43,6 +43,9 @@ earlier versions are preserved in the archived wiki repository's
 - **Settings that none of the editors in use can do are left out of the tool list.** With Editmamei pinned to GIMP, for
   example, an app is no longer offered `convert_mode bit_depth`.
 - **Cloud photos in Editmamei Desktop.** The Editmamei Connect screen has a new name, and works as before.
+- **A problem report from Editmamei Desktop says more about your setup.** With diagnostics on, it also has your plan,
+  whether a license key is active (never the key), offline mode, your default editor, and which AI provider and model
+  the chat uses. "See exactly what's sent" shows all of it before you send.
 
 ### Fixed
 
