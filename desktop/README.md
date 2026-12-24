@@ -253,6 +253,9 @@ to: the status says `available: false`, nothing of it is shown and it cannot be 
 includes it (`GET /desktop/included`, asked with the app's own sign-in), and to a computer that is in an account already, so that it
 can always be turned off. The code is in `src-tauri/src/remote/`.
 
+Usage events do not depend on the feature. The app sends them, under the person's own setting, when it is a release build with the
+identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as in `tauri.remote.conf.json`) and sends none.
+
 - **The line** (`link.rs`): one outgoing WebSocket over TLS 1.3. Nothing listens on a port. It is off until
   the person turns it on.
 - **With the window closed** (`background.rs`, `at_login.rs`): while it is on, closing the window hides it and the app goes on, with an

@@ -390,11 +390,22 @@ fn a_utf8_bom_is_stripped() {
 }
 
 #[test]
+fn only_a_release_build_of_the_released_app_has_usage_events() {
+    let config: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+    assert!(sends_usage(true, config["identifier"].as_str().unwrap()));
+    assert!(!sends_usage(false, RELEASED_APP));
+    let trial: Value = serde_json::from_str(include_str!("../../tauri.remote.conf.json")).unwrap();
+    assert!(!sends_usage(true, trial["identifier"].as_str().unwrap()));
+    assert!(!sends_usage(true, "com.editmamei.desktop.live"));
+    assert!(!sends_usage(true, ""));
+}
+
+#[test]
 fn debug_builds_and_tests_are_inert_by_default() {
-    assert!(!Telemetry::default().enabled);
+    assert!(!Telemetry::of_app(RELEASED_APP).enabled);
     let h = home("inert");
     settings_on(&h);
-    let t = Telemetry::default();
+    let t = Telemetry::of_app(RELEASED_APP);
     t.init(h.clone(), T0);
     t.bump(T0, "chat_runs", None, None, 1);
     t.close(T0 + 5);

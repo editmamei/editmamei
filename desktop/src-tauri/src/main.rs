@@ -69,9 +69,10 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(documents::CHILD_FLAG) {
         std::process::exit(documents::child_main(&args[2..]));
     }
+    let context = tauri::generate_context!();
     // The Windows uninstaller runs this binary with the flag: one event, no window, never a failure.
     if std::env::args().any(|a| a == "--report-uninstall") {
-        telemetry::report_uninstall();
+        telemetry::report_uninstall(&context.config().identifier);
         remote::on_uninstall();
         std::process::exit(0);
     }
@@ -108,7 +109,7 @@ fn main() {
         .manage(ai::AiState::default())
         .manage(connect::ConnectState::default())
         .manage(account_ai::AccountAi::default())
-        .manage(telemetry::Telemetry::default())
+        .manage(telemetry::Telemetry::of_app(&context.config().identifier))
         .manage(remote::RemoteState::default())
         .setup(|app| {
             // First: it tells a new install from an earlier one by files the rest of the app writes.
@@ -243,7 +244,7 @@ fn main() {
             remote::remote_stored_small,
             remote::remote_stored_file
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Editmamei Desktop");
 
     app.run(|handle, event| match event {
