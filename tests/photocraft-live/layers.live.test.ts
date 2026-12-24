@@ -272,6 +272,21 @@ describe('every setting of an adjustment does something and reads back', () => {
       },
       false
     );
+  live(
+    'a curve for all colors, without the straight ones of each color',
+    async (d) => {
+      const points = [
+        [0, 0],
+        [128, 170],
+        [255, 255],
+      ];
+      await d.ok('add_adjustment', { type: 'curves', points, name: 'edit' });
+      moved((await d.at(LEFT))[0]!, BROWN);
+      const layer = await d.ok('inspect', { what: 'layer', layer: 'edit' });
+      expect(layer.adjustment).toEqual({ type: 'curves', settings: { points } });
+    },
+    false
+  );
   setting(
     'levels on one color',
     { type: 'levels', channel: 'red', gamma: 2 },

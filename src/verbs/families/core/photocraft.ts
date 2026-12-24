@@ -825,6 +825,12 @@ const levelsRead = (p: Args): Args =>
     }).filter(([, v]) => v !== undefined)
   );
 
+/** Whether a curve is the straight line from black to white, which changes nothing. */
+const straight = (points: unknown): boolean => {
+  const p = points as number[][];
+  return p[0]?.[0] === 0 && p.at(-1)?.[0] === 255 && p.every(([from, to]) => from === to);
+};
+
 /** A PhotoCraft adjustment layer's settings in add_adjustment's own type and fields. */
 export function readAdjustment(
   kind: string,
@@ -834,10 +840,13 @@ export function readAdjustment(
   switch (kind) {
     case 'curves': {
       // One curve per call in add_adjustment: points for the composite, channel + points for one.
+      // PhotoCraft keeps a curve for every color, straight until it is set.
       const settings: Args = {};
       if (p.points !== undefined) settings.points = p.points;
       const channels = Object.fromEntries(
-        ['red', 'green', 'blue'].filter((ch) => p[ch] !== undefined).map((ch) => [ch, p[ch]])
+        ['red', 'green', 'blue'].flatMap((ch) =>
+          p[ch] !== undefined && !straight(p[ch]) ? [[ch, p[ch]]] : []
+        )
       );
       if (Object.keys(channels).length) settings.channels = channels;
       return { type: 'curves', settings };

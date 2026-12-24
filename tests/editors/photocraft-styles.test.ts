@@ -257,6 +257,29 @@ describe('PhotoCraft inspect', () => {
       type: 'levels',
       settings: { in_low: 10, in_high: 240, gamma: 1.2, out_low: 0, out_high: 255 },
     });
+    const line = [
+      [0, 0],
+      [255, 255],
+    ];
+    const lifted = [
+      [0, 0],
+      [128, 150],
+      [255, 255],
+    ];
+    // Lifted blacks move the ends alone.
+    const ends = [
+      [20, 20],
+      [255, 255],
+    ];
+    expect(
+      readAdjustment('curves', { points: lifted, red: line, green: line, blue: line })
+    ).toEqual({ type: 'curves', settings: { points: lifted } });
+    expect(
+      readAdjustment('curves', { points: line, red: lifted, green: ends, blue: line })
+    ).toEqual({
+      type: 'curves',
+      settings: { points: line, channels: { red: lifted, green: ends } },
+    });
     expect(readAdjustment('colorBalance', { midtones: [5, 0, -10] })).toEqual({
       type: 'color_balance',
       settings: { ranges: { midtones: { cyan_red: 5, magenta_green: 0, yellow_blue: -10 } } },
