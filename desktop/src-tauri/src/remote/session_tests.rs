@@ -1631,7 +1631,7 @@ async fn a_layout_never_shows_a_photo_that_may_be_another_by_now() {
         assert_eq!(r.desk.verbs().len(), n + 1);
         shop.busy(false);
         // Started again, it uses the same id for another photo.
-        shop.again(&[(12, "C:/x/tax.psd")]);
+        shop.again(&[(11, "C:/x/tax.psd")]);
         let answer = r.ask("make_graphic", page(json!({ "p1": a }))).await;
         assert!(answer.to_string().contains("not open here"), "{answer}");
         assert_eq!(r.desk.verbs().len(), n + 1);
