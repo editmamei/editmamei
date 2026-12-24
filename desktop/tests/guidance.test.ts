@@ -160,6 +160,8 @@ describe('license wording', () => {
     expect(proUnlocked((t) => t === 'ps_my_mindset' || t === 'mark_up')).toContain('mindsets');
     expect(proUnlocked((t) => t === 'ps_my_mindset' || t === 'mark_up')).toContain('mark-up');
     expect(proUnlocked((t) => t === 'gimp_my_mindset')).not.toContain('mark-up');
+    expect(proUnlocked((t) => t === 'my_mindset' || t === 'make_sound')).toContain('mindsets');
+    expect(proUnlocked((t) => t === 'my_mindset' || t === 'plan_edit')).toContain('No Pro tools');
     expect(proUnlocked(() => false)).toContain('No Pro tools');
   });
   it('names layouts and video under their editor-neutral names', () => {

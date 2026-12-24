@@ -101,6 +101,8 @@
       message = out.code === 0
         ? { at: 'deactivate', ok: true, text: 'This computer is deactivated. You can activate it again, or use your key on another computer.' }
         : { at: 'deactivate', ok: false, text: 'This computer could not be deactivated. Try again in a moment.', detail: (out.stdout + out.stderr).trim() };
+      // The engine keeps the tools it started with, so start it again: the plan is read from them.
+      if (out.code === 0) await engine.restart().catch(() => {});
     } catch (e) {
       message = { at: 'deactivate', ok: false, text: 'This computer could not be deactivated. Try again in a moment.', detail: errorText(e) };
     }

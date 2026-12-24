@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { deriveEdition, proToolsPresent } from '../src/lib/edition';
-import { chatSuggestions, planBadge, suggestionAction } from '../src/lib/gating';
+import { chatSuggestions, planBadge, suggestionAction, toolsOnPlan } from '../src/lib/gating';
+import { PRO_MARKERS } from '../src/lib/tool-names';
 
 const FREE_TOOLS = ['ps_ping', 'ps_open_document', 'ps_export'];
 const PRO_TOOLS = [...FREE_TOOLS, 'ps_my_mindset', 'ps_plan_edit', 'ps_mark_up'];
@@ -25,13 +26,32 @@ describe('edition', () => {
     expect(deriveEdition(PRO_TOOLS, null)).toBe('pro');
   });
 
+  it('is Free on the verb surface when only the verbs are listed, or the license has run out', () => {
+    const verbs = ['status', 'open_photo', 'my_mindset', 'plan_edit', 'edit_set', 'batch', 'warp_layer'];
+    for (const license of [null, { activated: false, entitled: false }, { activated: true, entitled: true }]) {
+      expect(deriveEdition(verbs, license)).toBe('free');
+      expect(deriveEdition([...verbs, 'make_sound'], license)).toBe('pro');
+    }
+    // The engine still lists the Pro tools then, to say why they are locked.
+    expect(deriveEdition([...verbs, 'make_graphic', 'make_video', 'make_sound'], { activated: true, entitled: false })).toBe('free');
+  });
+
   it('knows each marker tool, for both editors', () => {
-    for (const t of ['ps_my_mindset', 'gimp_my_mindset', 'ps_plan_edit', 'gimp_plan_edit']) expect(proToolsPresent([t])).toBe(true);
+    for (const t of PRO_MARKERS) expect(proToolsPresent([t])).toBe(true);
+    expect([...PRO_MARKERS].sort()).toEqual(
+      ['make_graphic', 'make_video', 'make_sound', 'mark_up', 'ps_my_mindset', 'gimp_my_mindset', 'ps_plan_edit', 'gimp_plan_edit'].sort()
+    );
     expect(proToolsPresent(['ps_mark_up'])).toBe(false);
   });
 });
 
 describe('gating helpers', () => {
+  it('offers the chat the Pro verbs on Pro only', () => {
+    const tools = ['open_photo', 'plan_edit', 'my_mindset', 'edit_set', 'warp_layer', 'make_graphic', 'layer'].map((name) => ({ name }));
+    expect(toolsOnPlan(tools, 'free').map((t) => t.name)).toEqual(['open_photo', 'layer']);
+    expect(toolsOnPlan(tools, 'pro')).toEqual(tools);
+  });
+
   it('marks the mindset and layout suggestions Pro and the others free', () => {
     const s = chatSuggestions('Photoshop');
     expect(s.filter((x) => x.pro).map((x) => x.text)).toEqual(['Plan an edit with a mindset', 'Make a poster with a quote']);
