@@ -227,6 +227,18 @@ describe('old calls', () => {
     );
   });
 
+  it("gimp_add_adjustment vibrance: GIMP's saturation multiplier becomes the verb's percent", () => {
+    const vibrance = (saturation: number) =>
+      conv('gimp_add_adjustment', { image: 1, type: 'vibrance', vibrance: 20, saturation });
+    expect(vibrance(1)).toMatchObject({ args: { type: 'vibrance', vibrance: 20, saturation: 0 } });
+    expect(vibrance(1.3)).toMatchObject({ args: { saturation: 30 } });
+    expect(vibrance(0)).toMatchObject({ args: { saturation: -100 } });
+    // Past what the slider holds.
+    expect(vibrance(2)).toMatchObject({ args: { saturation: 100 } });
+    expect(vibrance(2.1)).toBeUndefined();
+    expect(vibrance(-0.1)).toBeUndefined();
+  });
+
   it('ps_apply_adjustment shadows_highlights carries every setting', () => {
     expect(
       conv('ps_apply_adjustment', {
