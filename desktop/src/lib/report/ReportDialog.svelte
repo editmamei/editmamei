@@ -60,13 +60,14 @@
 
   async function gather() {
     gathering = true;
+    // Sending needs only what Rust adds; a report without diagnostics is still one.
+    const details = gatherDiagnostics();
     try {
-      const [m, details] = await Promise.all([reportMeta(), gatherDiagnostics()]);
-      meta = m;
-      diagnostics = details;
+      meta = await reportMeta();
     } catch (e) {
       error = errorText(e);
     }
+    diagnostics = await details;
     gathering = false;
   }
 

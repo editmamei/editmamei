@@ -88,12 +88,14 @@ export interface ProviderPreset {
 
 /** The hosted Editmamei AI address. Its key is kept by Rust in a file, and it gets the shorter tool list. */
 export const EDITMAMEI_AI_BASE = 'https://ai.editmamei.com/v1';
+/** The model a key for Editmamei AI starts with. */
+export const EDITMAMEI_AI_MODEL = 'editmamei-ai';
 
 /** Whether a saved provider's address is Editmamei AI (Rust applies the same exact rule to the key). */
 export const isEditmameiAiBase = (baseUrl: string): boolean => baseUrl.trim().replace(/\/+$/, '') === EDITMAMEI_AI_BASE;
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
-  { id: 'editmamei-ai', name: 'Editmamei AI', baseUrl: EDITMAMEI_AI_BASE, model: 'editmamei-ai', sendsImages: true },
+  { id: 'editmamei-ai', name: 'Editmamei AI', baseUrl: EDITMAMEI_AI_BASE, model: EDITMAMEI_AI_MODEL, sendsImages: true },
   { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1' },
   { id: 'gemini', name: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' },
   { id: 'openrouter', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1' }

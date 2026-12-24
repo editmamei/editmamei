@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import { chat } from '../src/lib/chat/chat.svelte';
 import { aiSettings } from '../src/lib/chat/settings.svelte';
+import { connectLinkState as link } from '../src/lib/connect-state.svelte';
 import { edition } from '../src/lib/edition.svelte';
 import { engine } from '../src/lib/engine.svelte';
 import { gatherDiagnostics } from '../src/lib/report/gather';
@@ -17,18 +18,23 @@ const json = (v: unknown) => ({ code: 0, stdout: JSON.stringify(v), stderr: '' }
 const LICENSE = { activated: true, display_key: '****-A1B2C3', status: 'granted', entitled: true, reason: 'granted', last_validated_at: '2027-01-02T03:04:05.000Z' };
 const ANSWERS: Record<string, unknown> = {
   status_json: json({ editors: { photoshop: { found: false }, gimp: { found: true } }, clients: [], modules: [], license: LICENSE }),
-  config_list: json({ editor: 'auto', default_editor: 'photocraft', offline: false })
+  config_list: json({ editor: 'auto', default_editor: 'photocraft', offline: false }),
+  settings_unreadable: false,
+  report_model: 'custom'
 };
-const app = async () => (await gatherDiagnostics()).app as Record<string, unknown>;
+const app = async () => (await gatherDiagnostics())?.app as Record<string, unknown>;
 
 beforeEach(() => {
-  invoke.mockReset().mockImplementation(async (cmd) => ANSWERS[cmd] ?? json({}));
+  invoke.mockReset().mockImplementation(async (cmd) => (cmd in ANSWERS ? ANSWERS[cmd] : json({})));
   engine.status = 'ready';
   engine.toolNames = ['status', 'my_mindset', 'plan_edit'];
   edition.license = null;
   aiSettings.provider = 'editmamei';
   aiSettings.editmameiModel = 'inkling';
   chat.workMode = 'plan';
+  chat.providers = [];
+  link.status = null;
+  link.error = '';
 });
 
 describe('a report from the running app', () => {
@@ -52,7 +58,43 @@ describe('a report from the running app', () => {
 
   it('says the plan is unknown while the engine starts', async () => {
     engine.status = 'starting';
-    expect((await app()).plan).toMatchObject({ shown: 'unknown' });
+    expect((await app()).plan).toMatchObject({ shown: 'unknown', pro_tools_listed: null });
+  });
+
+  it('does not say the Pro tools are missing when the engine failed to start', async () => {
+    engine.status = 'error';
+    engine.toolNames = [];
+    expect((await app()).plan).toMatchObject({ pro_tools_listed: null });
+  });
+
+  it('says the settings file is damaged, not the values the engine stands in for it', async () => {
+    invoke.mockImplementation(async (cmd) => (cmd === 'settings_unreadable' ? true : ANSWERS[cmd]));
+    expect((await app()).settings).toBe('unreadable');
+  });
+
+  it('has neither the address nor the model name of a provider the person added', async () => {
+    aiSettings.provider = 'openai-compatible';
+    aiSettings.providerId = '0123456789abcdef';
+    chat.providers = [
+      { id: '0123456789abcdef', name: 'Acme', base_url: 'https://ai.acme-studio.example/v1', model: 'house-model', models: [{ id: 'house-model' }] }
+    ] as unknown as typeof chat.providers;
+    const a = await app();
+    expect(a.chat).toMatchObject({ provider: 'other', model: 'custom' });
+    expect(invoke).toHaveBeenCalledWith('report_model', { kind: 'other', model: 'house-model' });
+    expect(JSON.stringify(a)).not.toMatch(/acme|house-model/i);
+  });
+
+  it('says whether the chat is ready once the sign-in is known', async () => {
+    expect((await app()).chat).toMatchObject({ ready: null });
+    link.status = { linked: false, message: null } as never;
+    expect((await app()).chat).toMatchObject({ ready: false });
+    link.status = { linked: true, message: null } as never;
+    expect((await app()).chat).toMatchObject({ ready: true });
+  });
+
+  it('is left out, not an error, when the engine answers in a shape the app does not know', async () => {
+    invoke.mockImplementation(async (cmd) => (cmd === 'status_json' ? json({ license: LICENSE }) : ANSWERS[cmd]));
+    expect(await gatherDiagnostics()).toBeNull();
   });
 
   it('is still made when the engine answers nothing', async () => {

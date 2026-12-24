@@ -44,8 +44,8 @@ earlier versions are preserved in the archived wiki repository's
   example, an app is no longer offered `convert_mode bit_depth`.
 - **Cloud photos in Editmamei Desktop.** The Editmamei Connect screen has a new name, and works as before.
 - **A problem report from Editmamei Desktop says more about your setup.** With diagnostics on, it also has your plan,
-  whether a license key is active (never the key), offline mode, your default editor, and which AI provider and model
-  the chat uses. "See exactly what's sent" shows all of it before you send.
+  whether a license key is active (never the key), your main settings, and which AI provider and model the chat uses. A
+  model you named yourself is sent as `custom`. "See exactly what's sent" shows all of it before you send.
 
 ### Fixed
 

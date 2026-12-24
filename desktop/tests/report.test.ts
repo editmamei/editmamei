@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { REDACTED, SECRET_PATTERNS, foldPaths, scrubDeep, scrubText } from '../src/lib/report/scrub';
 import { noteError, recentErrors, watchErrors } from '../src/lib/report/app-errors';
 import {
@@ -160,12 +160,14 @@ describe('diagnostics', () => {
     const app = d.app as Record<string, unknown>;
     expect(app.editors).toEqual({ photoshop: { found: true, version: '27.1' }, gimp: { found: false } });
     expect(app.ai_apps).toEqual([{ id: 'claude_desktop', detected: true, registered: true, entry: 'desktop-launcher' }]);
-    expect(JSON.stringify(d)).not.toMatch(/Photoshop\.exe|launcher\.exe|display_key/);
+    expect(JSON.stringify(d)).not.toMatch(/Photoshop\.exe|launcher\.exe|display_key|EDIT-XXXX/);
   });
 
   /** What a report says about the plan, for a license as the engine's status gives it. */
+  const statusWith = (license: object, modules: object[]) =>
+    ({ editors: { photoshop: { found: false }, gimp: { found: true } }, clients: [], license, modules }) as unknown as AppFacts['status'];
   const planOf = (license: object, modules: object[], plan: AppFacts['plan']) => {
-    const status = { editors: { photoshop: { found: false }, gimp: { found: true } }, clients: [], license, modules } as unknown as AppFacts['status'];
+    const status = statusWith(license, modules);
     return (buildDiagnostics(facts({ status, plan }), null).app as Record<string, unknown>).plan;
   };
   const KEYED = { activated: true, display_key: '****-A1B2C3', status: 'granted', expires_at: '2027-05-06T07:08:09.000Z', last_validated_at: '2027-01-02T03:04:05.000Z' };
@@ -210,16 +212,21 @@ describe('diagnostics', () => {
       default_editor: 'gimp',
       some_folder: 'C:\\Users\\ana\\Work'
     } as unknown as AppFacts['settings'];
-    const plan = planOf(odd, PRO, { shown: 'pro', pro_tools_listed: true });
-    const app = buildDiagnostics(facts({ settings }), null).app as Record<string, unknown>;
+    const report = buildDiagnostics(facts({ settings, status: statusWith(odd, PRO), plan: { shown: 'pro', pro_tools_listed: true } }), null);
+    const app = report.app as Record<string, unknown>;
     expect(app.settings).toEqual({ offline: true, editor: 'auto', default_editor: 'gimp' });
-    expect(JSON.stringify([plan, app])).not.toMatch(/A1B2C3|EDIT-|ana@|id-from-settings|03:04|2027-05/);
+    expect(app.plan).toMatchObject({ license: { key_present: true, last_checked: '2027-01-02' } });
+    expect(JSON.stringify(report)).not.toMatch(/A1B2C3|EDIT-|ana@|id-from-settings|03:04|2027-05/);
   });
 
   it('say so when the plan, the license or the settings are not known', () => {
     const app = buildDiagnostics(facts({ plan: { shown: 'unknown', pro_tools_listed: false } }), null).app as Record<string, unknown>;
     expect(app.plan).toEqual({ shown: 'unknown', pro_tools_listed: false, pro_module: null, license: null });
     expect(app.settings).toBeNull();
+  });
+
+  it('say the settings file is damaged instead of the values the engine stands in', () => {
+    expect((buildDiagnostics(facts({ settings: 'unreadable' }), null).app as Record<string, unknown>).settings).toBe('unreadable');
   });
 
   it('read an editor that was never chosen as auto', () => {
@@ -239,24 +246,35 @@ describe('diagnostics', () => {
 
 describe('the chat in a report', () => {
   const s = { provider: 'editmamei', editmameiModel: 'inkling', anthropicModel: 'claude-x', ollamaModel: '' } as const;
+  const byAddress = { ...s, provider: 'openai-compatible' } as const;
   const PRIVATE = { base_url: 'https://ai.acme-studio.example/v1', model: 'house-model' };
+  const EM_KEY = 'https://ai.editmamei.com/v1';
+  /** Stands in for the Rust rule and shows what it was asked. */
+  const rule = vi.fn(async (kind: string, model: string): Promise<string | null> => `${kind}|${model}`);
 
-  it('names the provider and model of each kind', () => {
-    expect(chatFacts(s, undefined, true, 'plan')).toEqual({ ready: true, provider: 'editmamei-ai', model: 'inkling', mode: 'plan' });
-    expect(chatFacts({ ...s, provider: 'anthropic' }, undefined, true, 'edit')).toMatchObject({ provider: 'anthropic', model: 'claude-x' });
-    expect(chatFacts({ ...s, provider: 'openai-compatible' }, { base_url: 'https://openrouter.ai/api/v1', model: 'a/b' }, true, 'edit')).toMatchObject({ provider: 'openrouter', model: 'a/b' });
-    expect(chatFacts({ ...s, provider: 'openai-compatible' }, { base_url: 'https://ai.editmamei.com/v1', model: 'inkling' }, true, 'edit')).toMatchObject({ provider: 'editmamei-ai-key' });
+  it('names the provider and model of each kind, the model by the Rust rule', async () => {
+    expect(await chatFacts(s, undefined, true, 'plan', rule)).toEqual({ ready: true, provider: 'editmamei-ai', model: 'inkling', mode: 'plan' });
+    expect(await chatFacts({ ...s, provider: 'anthropic' }, undefined, true, 'edit', rule)).toMatchObject({ provider: 'anthropic', model: 'anthropic|claude-x' });
+    expect(await chatFacts({ ...s, provider: 'ollama', ollamaModel: 'mine' }, undefined, true, 'edit', rule)).toMatchObject({ provider: 'ollama', model: 'ollama|mine' });
+    expect(await chatFacts(byAddress, { base_url: 'https://openrouter.ai/api/v1', model: 'a/b' }, true, 'edit', rule)).toMatchObject({ provider: 'openrouter', model: 'openrouter|a/b' });
   });
 
-  it('never holds the address of a provider someone added', () => {
-    const c = chatFacts({ ...s, provider: 'openai-compatible' }, PRIVATE, true, 'edit');
-    expect(c).toEqual({ ready: true, provider: 'other', model: 'house-model', mode: 'edit' });
-    expect(JSON.stringify(c)).not.toContain('acme');
+  it('keeps only our own model names for an Editmamei AI key', async () => {
+    for (const [model, sent] of [['editmamei-ai', 'editmamei-ai'], ['haiku', 'haiku'], ['house-model', 'custom']]) {
+      expect(await chatFacts(byAddress, { base_url: EM_KEY, model }, true, 'edit', rule)).toMatchObject({ provider: 'editmamei-ai-key', model: sent });
+    }
   });
 
-  it('tells a chat with no model set up', () => {
-    expect(chatFacts({ ...s, provider: 'ollama' }, undefined, false, 'edit')).toEqual({ ready: false, provider: 'ollama', model: null, mode: 'edit' });
-    expect(chatFacts({ ...s, provider: 'openai-compatible' }, undefined, false, 'edit')).toEqual({ ready: false, provider: null, model: null, mode: 'edit' });
+  it('never holds the address of a provider someone added, nor the name they gave a model', async () => {
+    const c = await chatFacts(byAddress, PRIVATE, true, 'edit', async () => 'custom');
+    expect(c).toEqual({ ready: true, provider: 'other', model: 'custom', mode: 'edit' });
+    // With no answer from the rule the name is left out, never passed on.
+    expect(await chatFacts(byAddress, PRIVATE, true, 'edit', async () => null)).toMatchObject({ provider: 'other', model: null });
+  });
+
+  it('tells a chat with no model set up, and one still looking', async () => {
+    expect(await chatFacts({ ...s, provider: 'ollama' }, undefined, false, 'edit', rule)).toEqual({ ready: false, provider: 'ollama', model: null, mode: 'edit' });
+    expect(await chatFacts(byAddress, undefined, null, 'edit', rule)).toEqual({ ready: null, provider: null, model: null, mode: 'edit' });
   });
 });
 
@@ -365,6 +383,12 @@ describe('the report dialog', () => {
   it('has the picture off by default, with the warning', () => {
     expect(src).toMatch(/includeScreenshot: false/);
     expect(src).toContain('It may show your photo or your chat.');
+  });
+
+  it('can be sent when the diagnostics fail: the details Rust adds are read on their own', () => {
+    expect(src).toContain('meta = await reportMeta();');
+    expect(src).toContain('diagnostics = await details;');
+    expect(src).toContain('disabled={busy || gathering || !meta}');
   });
 
   it('offers only saving to a file in offline mode', () => {

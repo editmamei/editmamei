@@ -22,6 +22,7 @@ const APP_COMMANDS: &[&str] = &[
     "set_extension_enabled",
     "report_json",
     "report_meta",
+    "report_model",
     "report_send",
     "report_save",
     "ollama_list",

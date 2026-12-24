@@ -12,6 +12,21 @@ fn draft() -> Draft {
     }
 }
 
+#[test]
+fn a_model_the_person_named_is_reported_as_custom() {
+    let name = |kind: &str, model: &str| report_model(kind.into(), model.into());
+    assert_eq!(name("anthropic", "claude-sonnet-5-5"), "claude-sonnet-5-5");
+    assert_eq!(name("ollama", "llama3.1:8b"), "llama3.1:8b");
+    for (kind, model) in [
+        ("other", "house-model"),
+        ("ollama", "jane-retouch"),
+        ("openai", "ft:gpt-5:acme::x1"),
+        ("not-a-kind", "acme-corp-internal"),
+    ] {
+        assert_eq!(name(kind, model), "custom", "{model}");
+    }
+}
+
 fn png(len: usize) -> String {
     let mut b = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     b.resize(len, 7);

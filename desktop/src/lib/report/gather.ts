@@ -3,16 +3,31 @@
 import { version } from '../../../package.json';
 import { chat } from '../chat/chat.svelte';
 import { aiSettings } from '../chat/settings.svelte';
-import { getSettings, getStatus } from '../cli';
+import { getSettings, getStatus, settingsUnreadable } from '../cli';
 import { proToolsPresent } from '../edition';
 import { edition } from '../edition.svelte';
 import { engine } from '../engine.svelte';
 import { nav } from '../nav.svelte';
 import { recentErrors } from './app-errors';
-import { buildDiagnostics, chatFacts, engineBundle } from './report';
+import { buildDiagnostics, chatFacts, engineBundle, publicModelName } from './report';
 
-export async function gatherDiagnostics(): Promise<Record<string, unknown>> {
-  const [bundle, status, settings] = await Promise.all([engineBundle(), getStatus().catch(() => null), getSettings().catch(() => null)]);
+/** The diagnostics, or null when they could not be put together (an engine that answers in a shape this app doesn't know). */
+export async function gatherDiagnostics(): Promise<Record<string, unknown> | null> {
+  try {
+    return await collect();
+  } catch {
+    return null;
+  }
+}
+
+async function collect(): Promise<Record<string, unknown>> {
+  const [bundle, status, settings, unreadable, chatNow] = await Promise.all([
+    engineBundle(),
+    getStatus().catch(() => null),
+    getSettings().catch(() => null),
+    settingsUnreadable().catch(() => false),
+    chatFacts(aiSettings, chat.savedTarget, chat.checking ? null : chat.choiceValid, chat.workMode, publicModelName)
+  ]);
   return buildDiagnostics(
     {
       version,
@@ -26,9 +41,12 @@ export async function gatherDiagnostics(): Promise<Record<string, unknown>> {
         photoshop_found: engine.photoshopFound,
         panels: engine.panelsAvailable
       },
-      plan: { shown: edition.checking ? 'unknown' : edition.value, pro_tools_listed: proToolsPresent(engine.toolNames) },
-      settings,
-      chat: chatFacts(aiSettings, chat.savedTarget, chat.choiceValid, chat.workMode),
+      plan: {
+        shown: edition.checking ? 'unknown' : edition.value,
+        pro_tools_listed: engine.status === 'ready' ? proToolsPresent(engine.toolNames) : null
+      },
+      settings: unreadable ? 'unreadable' : settings,
+      chat: chatNow,
       status,
       log: [...engine.logs],
       errors: recentErrors()

@@ -26,6 +26,7 @@
     "allow-set-extension-enabled",
     "allow-report-json",
     "allow-report-meta",
+    "allow-report-model",
     "allow-report-send",
     "allow-report-save",
     "allow-ollama-list",

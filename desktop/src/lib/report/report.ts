@@ -2,10 +2,11 @@
 // diagnostics and the optional picture; Rust adds the install id, version and platform, checks the limits, and is
 // the only code that sends (to an address it holds) or writes the file.
 import { invoke } from '@tauri-apps/api/core';
-import { isEditmameiAiBase } from '../chat/openai';
+import { isAccountModel } from '../chat/account-ai';
+import { EDITMAMEI_AI_MODEL, isEditmameiAiBase } from '../chat/openai';
 import type { AiSettings } from '../chat/settings.svelte';
 import { parseJsonOutput, type CliOutput, type SettingsFile, type StatusReport } from '../cli';
-import { chatTarget } from '../telemetry';
+import { chatTarget, type KindToken } from '../telemetry';
 import { scrubDeep, scrubText } from './scrub';
 import type { AppError } from './app-errors';
 
@@ -45,28 +46,40 @@ export interface Draft {
   screenshot?: Screenshot;
 }
 
-/** Which AI the chat is set to. A provider the person added by address reads 'other': the address is theirs and stays here. */
+/**
+ * Which AI the chat is set to. A provider the person added by address reads 'other' and a model they named themselves
+ * reads 'custom': the address and the name are theirs and stay here.
+ */
 export interface ChatFacts {
-  /** The choice is a model that is switched on; false also when no model was ever added. */
-  ready: boolean;
+  /** The choice is a model that is switched on; false also when no model was ever added, null while the app still looks. */
+  ready: boolean | null;
   provider: string | null;
   model: string | null;
   mode: 'plan' | 'edit';
 }
 
-export function chatFacts(
+/** `publicName` is the rule for a model's name (`publicModelName`); null from it leaves the name out. */
+export async function chatFacts(
   s: Pick<AiSettings, 'provider' | 'editmameiModel' | 'anthropicModel' | 'ollamaModel'>,
   saved: { base_url: string; model: string } | undefined,
-  ready: boolean,
-  mode: ChatFacts['mode']
-): ChatFacts {
+  ready: ChatFacts['ready'],
+  mode: ChatFacts['mode'],
+  publicName: (kind: KindToken, model: string) => Promise<string | null>
+): Promise<ChatFacts> {
   if (s.provider === 'editmamei') return { ready, provider: 'editmamei-ai', model: s.editmameiModel, mode };
   const target = chatTarget(s, saved);
-  const byKey = s.provider === 'openai-compatible' && saved !== undefined && isEditmameiAiBase(saved.base_url);
-  return { ready, provider: byKey ? 'editmamei-ai-key' : (target?.kind ?? null), model: target?.model || null, mode };
+  if (!target?.model) return { ready, provider: target?.kind ?? null, model: null, mode };
+  if (s.provider === 'openai-compatible' && saved && isEditmameiAiBase(saved.base_url)) {
+    const ours = saved.model === EDITMAMEI_AI_MODEL || isAccountModel(saved.model);
+    return { ready, provider: 'editmamei-ai-key', model: ours ? saved.model : 'custom', mode };
+  }
+  return { ready, provider: target.kind, model: await publicName(target.kind, target.model), mode };
 }
 
-/** The app's state as the diagnostics carry it. Every value is something Home and Settings already show. */
+/**
+ * The app's state as the diagnostics carry it. `buildDiagnostics` picks what is sent, and the privacy policy names it
+ * (docs/privacy.md, "Problem reports"): a new value here needs its place there first.
+ */
 export interface AppFacts {
   version: string;
   screen: string;
@@ -79,9 +92,10 @@ export interface AppFacts {
     photoshop_found: boolean | null;
     panels: boolean | null;
   };
-  /** The plan the screens show ('unknown' while the engine starts), and whether the engine lists Pro's tools. */
-  plan: { shown: 'free' | 'pro' | 'unknown'; pro_tools_listed: boolean };
-  settings: SettingsFile | null;
+  /** The plan the screens show ('unknown' while the engine starts), and whether the engine lists Pro's tools (null unless it runs). */
+  plan: { shown: 'free' | 'pro' | 'unknown'; pro_tools_listed: boolean | null };
+  /** 'unreadable' when the settings file is damaged: the engine then answers with stand-ins nobody chose. */
+  settings: SettingsFile | 'unreadable' | null;
   chat: ChatFacts;
   status: StatusReport | null;
   log: string[];
@@ -124,9 +138,9 @@ export function buildDiagnostics(app: AppFacts, engineBundle: unknown): Record<s
         pro_module: status?.modules.find((m) => m.sku === 'pro')?.version ?? null,
         license: status ? licenseFacts(status.license) : null
       },
-      settings: app.settings
-        ? { offline: app.settings.offline === true, editor: app.settings.editor, default_editor: app.settings.default_editor ?? 'auto' }
-        : null,
+      settings: app.settings === 'unreadable' || !app.settings
+        ? app.settings
+        : { offline: app.settings.offline === true, editor: app.settings.editor, default_editor: app.settings.default_editor ?? 'auto' },
       chat: app.chat,
       ai_apps: status ? status.clients.map((c) => ({ id: c.id, detected: c.detected, registered: c.registered, entry: c.entry })) : null,
       log: app.log.slice(-LOG_LINES),
@@ -219,6 +233,9 @@ export function formProblem(form: Form): string | null {
 }
 
 export const reportMeta = () => invoke<ReportMeta>('report_meta');
+/** A model's name as a report may carry it: a public name, or 'custom' for the person's own. Null when Rust can't be asked. */
+export const publicModelName = (kind: KindToken, model: string): Promise<string | null> =>
+  invoke<string>('report_model', { kind, model }).catch(() => null);
 /** The engine's cleaned-up diagnostic bundle, or null when the engine could not be run. */
 export async function engineBundle(): Promise<unknown> {
   try {
