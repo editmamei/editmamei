@@ -155,6 +155,7 @@ impl Editor for Desk {
                 document = match verb {
                     "open_photo" => shop.open(args["file_path"].as_str().unwrap()),
                     "new_canvas" => shop.open("Untitled-1"),
+                    "make_graphic" if args["op"] == "build" => shop.open("Untitled-2"),
                     _ => args
                         .get("document")
                         .and_then(Value::as_str)
@@ -166,6 +167,9 @@ impl Editor for Desk {
                 }
             }
             let mut r = json!({ "isError": matches!(step, Step::Refused), "structuredContent": { "document": document } });
+            if verb == "make_graphic" && args["op"] != "build" {
+                r["structuredContent"] = json!({ "op": "preview" });
+            }
             if let Some(shop) = &self.shop {
                 r["structuredContent"]["run"] = shop.run().into();
                 if verb == "status" {
@@ -1569,4 +1573,43 @@ fn an_engine_that_stops_in_photoshop_leaves_the_photos_open() {
     let text = ended_text(&CallEnd::Gone, EditorApp::Photoshop);
     assert!(text.contains("may have been done") && text.contains("still open"));
     assert!(!ended_text(&CallEnd::Gone, EditorApp::Photocraft).contains("still open"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_layout_shows_only_photos_that_are_open_here_and_is_ours_to_go_on_with() {
+    let (mut r, shop) = in_photoshop("ps-layout", false);
+    shop.open("C:/x/tax.psd");
+    let a = r.open("a.jpg").await;
+    let page = |op: &str, photos: Value| json!({ "op": op, "html": "<p>Hi</p>", "width": 100, "height": 100, "photos": photos });
+    r.ask("make_graphic", page("preview", json!({ "p1": a })))
+        .await;
+    assert_eq!(
+        r.desk.seen.lock().unwrap().last().unwrap().1["photos"],
+        json!({ "p1": "ps:12" })
+    );
+    assert_eq!(r.unsaved(), 0, "a picture of a layout is no work");
+    // One that is closed, or never was: nothing is made.
+    let n = r.desk.verbs().len();
+    let answer = r
+        .ask(
+            "make_graphic",
+            page("build", json!({ "p1": a, "p2": "pc:1" })),
+        )
+        .await;
+    assert!(answer.to_string().contains("not open here"), "{answer}");
+    assert_eq!(r.desk.verbs().len(), n);
+
+    let answer = r
+        .ask("make_graphic", page("build", json!({ "p1": a })))
+        .await;
+    let made = answer["result"]["structuredContent"]["document"].clone();
+    let made = made.as_str().unwrap().to_string();
+    assert!(made.starts_with("pc:") && made != a, "{answer}");
+    assert_eq!(r.unsaved(), 1);
+    assert!(shop.marks.lock().unwrap().is_empty());
+    r.edit(&made).await;
+    assert_eq!(r.last().1, "ps:13");
+    // Closed before it was saved, it is kept with its layers.
+    r.ask("close_photo", json!({ "document": made })).await;
+    assert_eq!(r.desk.kept(), ["ps:13"]);
 }

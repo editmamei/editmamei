@@ -613,6 +613,11 @@ impl<H: Host> Session<H> {
                 }
                 photo = place.and_then(|p| photos.open.get(p)).map(|p| p.id);
             }
+            for f in policy::photo_fields(&verb) {
+                if let Err(why) = photos.open.aim_each(&mut args, f) {
+                    return (result(&refusal(&why)), Outcome::Failed);
+                }
+            }
             // Nothing stands between this and the call. Whoever asked may have gone while the editor started.
             let gone = self.open.load(Ordering::SeqCst) != call.on;
             if gone || *call.stop.borrow() || self.off() {
@@ -671,6 +676,12 @@ impl<H: Host> Session<H> {
             && let Some(from) = self.host.origin(file)
         {
             self.photos.lock().unwrap().origins.insert(id, from);
+        }
+        // A finished layout is work from the start, and is in no file yet.
+        if let (true, "make_graphic", Some(id)) = (went_well, verb.as_str(), new) {
+            let mut photos = self.photos.lock().unwrap();
+            photos.unsaved.insert(id);
+            photos.unexported.insert(id);
         }
         let mut sent = None;
         if let (true, true, Some(file)) = (went_well, saved, &file) {
@@ -760,7 +771,7 @@ impl<H: Host> Session<H> {
         let mut photos = self.photos.lock().unwrap();
         let made = &answer["structuredContent"];
         let new = match (verb, made["document"].as_str()) {
-            ("open_photo" | "new_canvas", Some(document)) => {
+            ("open_photo" | "new_canvas" | "make_graphic", Some(document)) => {
                 let ours = made["already_open"] != true || !self.shared.open_too;
                 Some(photos.open.opened(document, ours, made["run"].as_str()))
             }

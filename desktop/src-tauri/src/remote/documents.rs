@@ -145,6 +145,21 @@ impl Open {
         Ok(Some(place))
     }
 
+    /// Puts the engine's names in a field that gives each place in a layout one of the open photos.
+    pub fn aim_each(&self, args: &mut Map<String, Value>, field: &str) -> Result<(), String> {
+        let Some(photos) = args.get_mut(field).and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        for (place, d) in photos.iter_mut() {
+            let n = d.as_str().and_then(number);
+            let found = self.photos.iter().find(|p| Some(p.id) == n).ok_or_else(|| {
+                format!("The photo for \"{place}\" is not open here any more. status lists what is; open_photo opens it again.")
+            })?;
+            *d = found.document.clone().into();
+        }
+        Ok(())
+    }
+
     pub fn get(&self, place: usize) -> Option<&Photo> {
         self.photos.get(place)
     }

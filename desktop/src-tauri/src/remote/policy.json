@@ -772,6 +772,27 @@
     "brush",
     "document"
    ]
+  },
+  "make_graphic": {
+   "needs": "edit",
+   "fields": [
+    "op",
+    "html",
+    "width",
+    "height",
+    "scale",
+    "ppi",
+    "photos",
+    "live",
+    "fonts"
+   ],
+   "ops": [
+    "preview",
+    "build"
+   ],
+   "photos": [
+    "photos"
+   ]
   }
  }
 }

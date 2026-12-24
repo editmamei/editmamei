@@ -18,7 +18,8 @@ import {
 } from '@editmamei/core/remote-guard.ts';
 import { RemoteDocuments, setRemoteDocuments } from '@editmamei/core/remote-documents.ts';
 import { holdDocument, leftActive } from '@editmamei/core/steady-document.ts';
-import { processIdsIn } from '@editmamei/platform/windows-runner.ts';
+import { processIdsFromCore, processIdsIn } from '@editmamei/platform/windows-runner.ts';
+import { currentToolBudget } from '@editmamei/utils/tool-budget-context.ts';
 import { EditmameiServer } from '@editmamei/core/server.ts';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
 
@@ -171,6 +172,7 @@ describe('the engine that serves another device', () => {
           raw?: boolean;
           folder?: string[];
           write?: string[];
+          photos?: string[];
         }
       >;
     };
@@ -190,6 +192,7 @@ describe('the engine that serves another device', () => {
       const path = v.read ? 'read' : v.folder ? 'folder' : v.write ? 'write' : undefined;
       expect(mine.path, name).toBe(path);
       expect(mine.raw, name).toBe(v.raw);
+      expect(v.photos, name).toEqual(mine.photos ? ['photos'] : undefined);
     }
   });
 });
@@ -197,7 +200,10 @@ describe('the engine that serves another device', () => {
 describe('the server under the guard', () => {
   type Inside = {
     toolRegistry: {
-      register(name: string, def: { tool: object; handler: () => Promise<ToolResult> }): void;
+      register(
+        name: string,
+        def: { tool: object; handler: () => Promise<ToolResult>; budgetMs?: number }
+      ): void;
     };
     advertisedTools(): { name: string }[];
     handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult>;
@@ -261,8 +267,12 @@ describe('the server under the guard', () => {
         vi.unstubAllEnvs();
       }
     };
-    const answers = (s: Inside, name: string, handler: () => Promise<ToolResult>) =>
-      s.toolRegistry.register(name, { ...tool(name, []), handler });
+    const answers = (
+      s: Inside,
+      name: string,
+      handler: () => Promise<ToolResult>,
+      budgetMs?: number
+    ) => s.toolRegistry.register(name, { ...tool(name, []), handler, budgetMs });
     const told = (document: string, more = {}) => ({
       content: [],
       structuredContent: { document, ...more },
@@ -305,6 +315,58 @@ describe('the server under the guard', () => {
       answers(s, 'new_canvas', async () => told('ps:4'));
       await s.handleToolCall('new_canvas', {});
       expect(docs.isOurs(4)).toBe(true);
+    });
+
+    it('lays out a design with photos it may reach, and goes on with what it made', async () => {
+      const docs = new RemoteDocuments(false, [3], '77');
+      const s = inPhotoshop(docs);
+      const page = { op: 'build', html: '<p>Hi</p>', width: 100, height: 100 };
+      const make = (more: object) => s.handleToolCall('make_graphic', { ...page, ...more });
+      const said = (r: ToolResult) => (r.content[0] as { text: string }).text;
+      // An engine without it says what to do instead.
+      expect(said(await make({}))).toContain('new_canvas');
+      let ran = 0;
+      let left = 0;
+      answers(
+        s,
+        'make_graphic',
+        async () => {
+          ran++;
+          left = (currentToolBudget()?.deadline ?? Infinity) - Date.now();
+          return told(`ps:${8 + ran}`);
+        },
+        600_000
+      );
+      for (const photos of [
+        { p1: 'ps:4' },
+        { p1: 'ps:3', p2: 'ps:4' },
+        { p1: 3 },
+        { p1: ' ps:3' },
+        { p1: 'gimp:3' },
+        ['ps:3'],
+        'ps:3',
+        null,
+      ])
+        expect((await make({ photos })).isError, JSON.stringify(photos)).toBe(true);
+      expect((await make({ slots: { p1: join(photos, 'a.jpg') } })).isError).toBe(true);
+      expect(ran).toBe(0);
+      const r = await make({ photos: { p1: 'ps:3' } });
+      expect(r.structuredContent).toEqual({ document: 'ps:9', run: '77' });
+      expect(docs.isOurs(9)).toBe(true);
+      expect(left).toBeGreaterThan(100_000);
+      expect(left).toBeLessThanOrEqual(130_000);
+      expect((await make({})).isError ?? false).toBe(false);
+      // With what the person has open allowed too, a layout may show it.
+      expect(
+        new RemoteGuard('edit', [], undefined, new RemoteDocuments(true)).problem('make_graphic', {
+          ...page,
+          photos: { p1: 'ps:4' },
+        })
+      ).toBeUndefined();
+      expect(
+        new RemoteGuard('look,preview', [], undefined, docs).problem('make_graphic', page)
+      ).toBeDefined();
+      expect(guard().problem('layer', { op: 'set', photos: {} })).toBeDefined();
     });
 
     it('says no path outside the shared folders, in a failure either', async () => {
@@ -424,4 +486,21 @@ it('reads the processes of Photoshop from tasklist', () => {
   expect(processIdsIn('INFO: No tasks are running which match the specified criteria.')).toEqual(
     []
   );
+});
+
+it('takes only a list of processes from the core for one', () => {
+  expect(processIdsFromCore('{"ids":[3868,41]}\n')).toEqual([3868, 41]);
+  expect(processIdsFromCore('{"ids":[]}')).toEqual([]);
+  // Taken for "none", any of these would forget every open photo.
+  for (const no of [
+    '',
+    'usage',
+    'null',
+    '[]',
+    '{}',
+    '{"ids":null}',
+    '{"ids":["41"]}',
+    '{"ids":[0]}',
+  ])
+    expect(processIdsFromCore(no), no).toBeUndefined();
 });

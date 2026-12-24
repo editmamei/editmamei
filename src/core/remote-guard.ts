@@ -8,6 +8,7 @@
  */
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { basename, delimiter, dirname, extname, isAbsolute, relative, sep } from 'node:path';
+import { LAYOUT_TOOL } from './tool-tiers.js';
 import type { ToolResult } from './tool-registry.js';
 import { localPathProblem } from '../utils/local-path.js';
 import { rawExtension } from '../raw/libraw.js';
@@ -25,6 +26,8 @@ interface RemoteRule {
   path?: 'read' | 'folder' | 'write';
   /** It takes a raw camera file too. */
   raw?: true;
+  /** Its `photos` names open documents, one for each place in a layout. A verb without this takes no such field. */
+  photos?: true;
 }
 
 /** Every verb a remote call may use. One that is not here is refused, a new one too until someone adds it. */
@@ -66,6 +69,7 @@ export const REMOTE_VERBS: Readonly<Record<string, RemoteRule>> = {
   fill: { need: 'edit' },
   match_layer: { need: 'edit' },
   paint: { need: 'edit' },
+  [LAYOUT_TOOL]: { need: 'edit', photos: true },
   export_photo: { need: 'save', path: 'write' },
 };
 
@@ -79,10 +83,23 @@ export const REMOTE_NEVER_FIELDS: readonly string[] = [
   'lut',
   'raw_setup',
   'suppress_dialogs',
+  // Image files by their paths, for a layout.
+  'slots',
 ];
 
 /** Verbs that work on no open document. */
-const NO_DOCUMENT = new Set(['status', 'tool_guide', 'list_folder', 'open_photo', 'new_canvas']);
+const NO_DOCUMENT = new Set([
+  'status',
+  'tool_guide',
+  'list_folder',
+  'open_photo',
+  'new_canvas',
+  LAYOUT_TOOL,
+]);
+
+/** Said when the engine has no layout tool: a design can still be made step by step. */
+export const NO_LAYOUTS =
+  'This computer cannot lay out a whole design at once. Make it in steps: new_canvas, then text, shape and fill.';
 
 const SAVED = new Set(['.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.psd']);
 const OPENED = new Set([...SAVED, '.heic', '.heif', '.hif']);
@@ -180,7 +197,11 @@ export class RemoteGuard {
     if (rule.need !== 'look' && !(op !== undefined && rule.look?.includes(op))) {
       if (!this.allowed.has(rule.need)) return SWITCHED_OFF[rule.need];
     }
-    return this.documentProblem(verb, args) ?? this.pathProblem(rule, args);
+    return (
+      this.documentProblem(verb, args) ??
+      this.photosProblem(rule, args) ??
+      this.pathProblem(rule, args)
+    );
   }
 
   /**
@@ -194,9 +215,9 @@ export class RemoteGuard {
     }
     if (args.document === undefined) return 'Open a photo first, or say which one with document.';
     const id = photoshopId(args.document);
-    if (id === undefined) return 'That is not a photo open in Photoshop.';
+    const unreachable = this.unreachable(args.document);
+    if (id === undefined || unreachable) return unreachable;
     if (this.documents.isOurs(id)) return undefined;
-    if (!this.documents.all) return 'That photo is not open for Remote control.';
     if (verb === 'close_photo')
       return 'That photo was open in Photoshop before. Only the person at the computer closes it.';
     if (verb === 'history' && args.op === 'delete')
@@ -207,6 +228,30 @@ export class RemoteGuard {
       (verb === 'selection_preview' && args.name !== undefined)
     )
       return `${verb} takes no ${verb === 'get_histogram' ? 'selected_only' : 'name'} on a photo that was open before.`;
+    return undefined;
+  }
+
+  /** Why a call may not reach this document in the person's own Photoshop, not even to look at it. */
+  private unreachable(document: unknown): string | undefined {
+    if (!this.documents) return undefined;
+    const id = photoshopId(document);
+    if (id === undefined) return 'That is not a photo open in Photoshop.';
+    return this.documents.isOurs(id) || this.documents.all
+      ? undefined
+      : 'That photo is not open for Remote control.';
+  }
+
+  /** Each open document that a layout shows is held to what a `document` is. */
+  private photosProblem(rule: RemoteRule, args: Record<string, unknown>): string | undefined {
+    const { photos } = args;
+    if (photos === undefined) return undefined;
+    if (!rule.photos) return 'This takes no photos through Remote control.';
+    if (typeof photos !== 'object' || photos === null || Array.isArray(photos))
+      return 'photos takes a name and an open photo for each place in the layout.';
+    for (const document of Object.values(photos)) {
+      const why = this.unreachable(document);
+      if (why) return why;
+    }
     return undefined;
   }
 
