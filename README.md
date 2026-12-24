@@ -25,6 +25,8 @@
   <a href="https://mcptoplist.com/server/io.github.editmamei%2Feditmamei-photoshop-mcp"><img src="https://mcptoplist.com/badge/io.github.editmamei%2Feditmamei-photoshop-mcp.svg" alt="MCP Toplist rank"></a>
 </p>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-editmamei-editmamei-359c7f62/badge.svg)](https://www.tensorblock.co/mcp/servers/github-editmamei-editmamei-359c7f62)
+
 <p align="center">
   <a href="#install"><strong>Install</strong></a> ·
   <a href="https://editmamei.com">Website</a> ·
