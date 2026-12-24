@@ -45,6 +45,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 async function plan(model: 'inkling' | 'haiku', runMode: WorkMode, now: WorkMode, args: Args = {}): Promise<Args> {
+  sent = [];
   aiSettings.editmameiModel = model as never;
   chat.workMode = now;
   const call =
@@ -65,6 +66,7 @@ describe('a mindset plan in the chat', () => {
 
   it('leaves what the model said in Edit, and takes its go-ahead back in Plan', async () => {
     expect(await plan('haiku', 'edit', 'edit', { go_ahead: false })).toMatchObject({ go_ahead: false });
+    expect(await plan('haiku', 'edit', 'edit', { go_ahead: null })).toMatchObject({ go_ahead: true });
     expect(await plan('haiku', 'plan', 'plan', { go_ahead: true })).not.toHaveProperty('go_ahead');
   });
 });

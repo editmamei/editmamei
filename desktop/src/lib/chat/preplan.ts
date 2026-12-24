@@ -173,7 +173,7 @@ export function callPlanner(planner: string, given: Record<string, unknown>, cal
   const { go_ahead: said, ...args } = given;
   if (!editing) return call(planner, args);
   const plans = (args.op ?? 'plan') === 'plan' && !(isEmpty(args.mindset) && isEmpty(args.my_mindset));
-  return plans && said === undefined ? planGoingAhead(planner, args, call) : call(planner, given);
+  return plans && isEmpty(said) ? planGoingAhead(planner, args, call) : call(planner, given);
 }
 
 /**
