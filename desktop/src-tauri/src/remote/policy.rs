@@ -34,6 +34,9 @@ struct Rule {
     /// Fields that name a new file.
     #[serde(default)]
     write: Vec<String>,
+    /// Fields that give each place in a layout one of the open photos.
+    #[serde(default)]
+    photos: Vec<String>,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -120,6 +123,8 @@ const RAW_EXTS: &[&str] = &[
 ];
 const SAVE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff", "psd"];
 const MAX_ARGS: usize = 200 * 1024;
+/// The photos one layout may show.
+const MAX_PLACES: usize = 12;
 /// The field that asks for a finished photo to go to the person's account too. The app's own: the engine never sees it.
 pub const SEND: &str = "send_to_account";
 
@@ -350,6 +355,31 @@ pub fn changes(verb: &str, args: &Map<String, Value>) -> bool {
     edits(verb) && !policy().verbs.get(verb).is_some_and(looks)
 }
 
+/// The fields of this verb that give each place in a layout one of the open photos.
+pub fn photo_fields(verb: &str) -> &'static [String] {
+    policy().verbs.get(verb).map_or(&[], |r| &r.photos)
+}
+
+/// Whether a call shows open photos in such a field.
+pub fn shows_photos(verb: &str, args: &Map<String, Value>) -> bool {
+    let given = |f: &String| args.get(f).and_then(Value::as_object);
+    photo_fields(verb)
+        .iter()
+        .any(|f| given(f).is_some_and(|m| !m.is_empty()))
+}
+
+/// Whether a call makes a new document from a layout, step by step.
+pub fn builds(verb: &str, args: &Map<String, Value>) -> bool {
+    verb == "make_graphic" && args.get("op") == Some(&Value::from("build"))
+}
+
+/// An id as `documents` gives it to AI apps.
+fn is_photo_id(v: &Value) -> bool {
+    v.as_str()
+        .and_then(|d| d.strip_prefix("pc:"))
+        .is_some_and(|n| (1..=6).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Whether a call of this verb is about one open photo.
 pub fn names_a_photo(verb: &str) -> bool {
     policy()
@@ -428,13 +458,20 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
         ));
     }
     if let Some(d) = args.get("document")
-        && !d.as_str().is_some_and(|d| {
-            d.strip_prefix("pc:").is_some_and(|n| {
-                (1..=6).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
-            })
-        })
+        && !is_photo_id(d)
     {
         return Err("document takes an id like \"pc:0\", as open_photo gave it.".into());
+    }
+    for f in &rule.photos {
+        let good = |v: &Value| {
+            v.as_object()
+                .is_some_and(|o| o.len() <= MAX_PLACES && o.values().all(is_photo_id))
+        };
+        if args.get(f).is_some_and(|v| !good(v)) {
+            return Err(format!(
+                "{f} takes up to {MAX_PLACES} open photos by name, like {{\"p1\": \"pc:0\"}}, as open_photo gave them."
+            ));
+        }
     }
 
     let mut out = args.clone();
@@ -647,6 +684,49 @@ mod tests {
             assert!(!policy().verbs.contains_key(v), "{v}");
         }
         assert!(run(&p, "preview", json!({"max_px": 800})).is_ok());
+    }
+
+    #[test]
+    fn a_layout_takes_open_photos_by_their_ids_and_no_files() {
+        let p = place("layout");
+        let make = |more: Value| {
+            let mut a = json!({ "op": "build", "html": "<p>Hi</p>", "width": 10, "height": 10 });
+            for (k, v) in more.as_object().unwrap() {
+                a[k] = v.clone();
+            }
+            run(&p, "make_graphic", a)
+        };
+        let places = |n: usize| -> Value {
+            let one = |i| (format!("p{i}"), json!("pc:7"));
+            Value::Object((0..n).map(one).collect())
+        };
+        assert!(make(json!({})).is_ok() && make(json!({ "photos": {} })).is_ok());
+        assert!(make(json!({ "photos": places(12) })).is_ok());
+        for bad in [
+            places(13),
+            json!({ "p1": "ps:7" }),
+            json!({ "p1": 7 }),
+            json!({ "p1": "pc:7 " }),
+            json!({ "p1": "C:/x.jpg" }),
+            json!({ "p1": "pc:7", "p2": null }),
+            json!(["pc:7"]),
+            json!("pc:7"),
+            Value::Null,
+        ] {
+            assert!(make(json!({ "photos": bad })).is_err(), "{bad}");
+        }
+        let file = at(&p, "Photos/a.jpg");
+        assert!(make(json!({ "slots": { "p1": file } })).is_err());
+        assert!(make(json!({ "op": "export" })).is_err());
+        assert_eq!(photo_fields("make_graphic"), ["photos"]);
+        let shows = |a: Value| shows_photos("make_graphic", a.as_object().unwrap());
+        assert!(shows(json!({ "photos": { "p1": "pc:7" } })));
+        assert!(!shows(json!({ "photos": {} })) && !shows(json!({ "op": "build" })));
+        assert!(photo_fields("layer").is_empty() && photo_fields("gone").is_empty());
+        let mut off = p.shared.clone();
+        off.allow.edit = false;
+        let a = json!({ "op": "preview", "html": "x", "width": 10, "height": 10 });
+        assert!(decide("make_graphic", a.as_object().unwrap(), &off).is_err());
     }
 
     #[test]

@@ -27,6 +27,8 @@
  *    their consumers. Specs are static data shipped to both editions (they're audit /
  *    documentation infrastructure), and dropping them from CE would weaken the runtime spec
  *    lookup. The reference is harmless — it doesn't register a tool or carry an implementation.
+ *  - `core/remote-guard.js` — the verbs another device may ask for name `make_graphic`, which may be
+ *    registered by the module: a rule about a call, not an implementation.
  *  - `tools/scene-tools.js` — the CE Scene tools (ps_read_scene / select_by_reference)
  *    reference the Pro tool names `ps_select_subject_instance` and `ps_select_face_feature` as
  *    host.invokeTool DELEGATION targets: the CE Scene flow routes through those tools when they
@@ -65,6 +67,9 @@ const FAMILIES_DIR = 'verbs/families/';
 
 /** Per-name: file → the exact Pro names it may reference, and no others. */
 const ALLOWED_PRO_NAMES: Record<string, string[]> = {
+  // Remote control's list of what another device may ask for: names and rules, no implementation. It is
+  // written out here because it is checked against Desktop's own list, and must not depend on load order.
+  'core/remote-guard.js': ['make_graphic'],
   'tools/scene-tools.js': ['ps_select_subject_instance', 'ps_select_face_feature'],
   // Engine 2: migration rewrites an old call to the verb that replaced it, the Pro selection tools
   // included (select mode=named_object); a name-to-verb mapping, no implementation.

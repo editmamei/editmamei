@@ -17,7 +17,7 @@ import { TOOL_TIERS, tierOf } from './tool-tiers.js';
 import { groupOf, GROUPS, type ToolGroup } from './tool-groups.js';
 import { CAMERA_RAW_TOOL, RAW_DEVELOP_TOOL, VERB_SCRIPT_TOOL } from './tool-activity.js';
 import { hasImageContent, withholdImages } from './preview-privacy.js';
-import { remoteGuardFromEnv, remoteRefusal } from './remote-guard.js';
+import { LAYOUT_TOOL, NO_LAYOUTS, remoteGuardFromEnv, remoteRefusal } from './remote-guard.js';
 import { photoshopId, remoteDocuments } from './remote-documents.js';
 import { apart, steadily } from './steady-document.js';
 import { EDITION } from '../edition.js';
@@ -41,6 +41,7 @@ import {
 import { noteRunExit } from '../telemetry/run-record.js';
 import { clientSupportsForm, runConsentPrompt } from './consent.js';
 import { approvalChannelFor, runWithCallApproval } from './call-approval.js';
+import { budgetContextFor, runWithToolBudget } from '../utils/tool-budget-context.js';
 import { runWithClientCapabilities } from './client-capabilities.js';
 import { TelemetryClient } from '../telemetry/client.js';
 import type { ModuleStatusInfo } from '../telemetry/events.js';
@@ -93,6 +94,15 @@ import { createDiagnosticsTools } from '../tools/diagnostics-tools.js';
 import { createFolderTools } from '../tools/folder-tools.js';
 import { RELIGHT_TOOL_NAME } from '../tools/relight-tools.js';
 import type { EditmameiModule } from '../kernel/host-api.js';
+
+/** Verbs that answer with a document of their own making, which a remote call may go on with. */
+const MAKES_A_DOCUMENT = new Set(['open_photo', 'new_canvas', LAYOUT_TOOL]);
+
+/**
+ * How long a layout from another device may take. The call itself has 150 s there, less what the look at Photoshop before it takes, and
+ * the script that is running when the time is up still gets up to 30 s.
+ */
+const REMOTE_LAYOUT_MS = 105_000;
 
 /** What ps_list_capabilities says while tools that spend Adobe generative credits are off. */
 export const ADOBE_CREDIT_TOOLS_OFF_NOTE =
@@ -1349,6 +1359,8 @@ export class EditmameiServer {
     // First, so nothing below runs for a call that may never come from another device.
     const barred = this.remoteGuard?.problem(name, args);
     if (barred !== undefined) return remoteRefusal(barred);
+    const layout = this.remoteGuard !== undefined && name === LAYOUT_TOOL;
+    if (layout && !this.toolRegistry.get(name)) return remoteRefusal(NO_LAYOUTS);
     // On the verbs surface a client's own call to an old per-editor name is refused with the verb
     // to call. Steps inside run_steps, and the verbs' own calls, never come through here. Only
     // when that verb is registered in this session: otherwise the old name still runs, so no
@@ -1381,10 +1393,14 @@ export class EditmameiServer {
       }
     }
     try {
-      const run = () => this.kernel.callTool(name, args);
+      const call = () => this.kernel.callTool(name, args);
+      // Desktop ends the engine of a call that runs over its time, and a layout cut off there stays half built.
+      const run = layout
+        ? () => runWithToolBudget(budgetContextFor(name, REMOTE_LAYOUT_MS), call)
+        : call;
       const ours = remoteDocuments();
       let result = await (ours ? steadily(run) : run());
-      if (ours && !result.isError && (name === 'open_photo' || name === 'new_canvas')) {
+      if (ours && !result.isError && MAKES_A_DOCUMENT.has(name)) {
         const made = result.structuredContent as Record<string, unknown> | undefined;
         const id = photoshopId(made?.document);
         if (id !== undefined && made?.already_open !== true) {

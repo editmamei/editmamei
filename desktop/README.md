@@ -266,6 +266,11 @@ can always be turned off. The code is in `src-tauri/src/remote/`.
 - **What may be asked** (`policy.rs`, `policy.json`): a fixed list of verbs and fields, checked here whatever the service allowed.
   Photos open only from the folders the person shared; finished photos are new files in one chosen folder. The person's switches
   (previews, edits, saving) are checked in the same place.
+- **A layout** (`make_graphic`, where the engine has it): a page laid out as layers in a new document. It may show photos that are open here,
+  by their ids, and each is checked like the document of any other call. It takes no files, and the engine draws the page without network or
+  scripts. It has 105 seconds, less than the call itself, so that the engine is not ended in the middle of a build; one
+  that is cut short all the same may be left open there, and the page says so. A build may install the
+  fonts that the page uses, for this Windows user.
 - **Photo files** (`photos.rs`): two more switches, both off until the person sets them. With the first, a photo that the person added
   in their account is copied to `From my account` in the chosen folder when an app opens it as `upload:<id>` (kept for a day) or
   `storage:<id>` (kept for as long as they like), and is then held to the same rules as any other file. With the second, a finished

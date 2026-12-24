@@ -49,6 +49,18 @@ export function encodeScriptFile(script: string): Buffer {
 export const processIdsIn = (csv: string): number[] =>
   [...csv.matchAll(/^"photoshop\.exe","(\d+)"/gim)].map((m) => Number(m[1]));
 
+/** The ids `editmamei-core processes` printed, or undefined for anything that is not such a list. */
+export function processIdsFromCore(json: string): number[] | undefined {
+  try {
+    const { ids } = JSON.parse(json) as { ids?: unknown };
+    return Array.isArray(ids) && ids.every((id) => Number.isInteger(id) && id > 0)
+      ? (ids as number[])
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Why the core binary could not be started, as an error worth reading: Windows
  * refusing it (an application-control or antivirus block), or the file missing
@@ -175,7 +187,18 @@ export class WindowsScriptRunner implements PlatformAdapter {
     }
   }
 
+  /** The core binary answers in a tenth of the time tasklist takes, and this is asked around every remote step. */
   async processIds(): Promise<number[] | undefined> {
+    try {
+      const { stdout } = await execFileAsync(this.coreBinaryPath(), ['processes'], {
+        timeout: IS_RUNNING_EXEC_TIMEOUT_MS,
+        windowsHide: true,
+      });
+      const ids = processIdsFromCore(stdout);
+      if (ids) return ids;
+    } catch {
+      // tasklist is asked instead.
+    }
     try {
       const { stdout } = await execFileAsync(
         windowsSystemTool('tasklist.exe'),

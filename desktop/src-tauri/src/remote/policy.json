@@ -267,7 +267,6 @@
     "points",
     "size_px",
     "flow",
-    "brush",
     "source_layer",
     "hardness_pct",
     "spots",
@@ -536,7 +535,6 @@
     "op",
     "angle_degrees",
     "direction",
-    "expand",
     "document"
    ],
    "ops": [
@@ -771,6 +769,27 @@
     "in_place",
     "brush",
     "document"
+   ]
+  },
+  "make_graphic": {
+   "needs": "edit",
+   "fields": [
+    "op",
+    "html",
+    "width",
+    "height",
+    "scale",
+    "ppi",
+    "photos",
+    "live",
+    "fonts"
+   ],
+   "ops": [
+    "preview",
+    "build"
+   ],
+   "photos": [
+    "photos"
    ]
   }
  }
