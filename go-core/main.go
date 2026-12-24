@@ -38,7 +38,7 @@ func main() {
 		os.Exit(runCom(os.Args[2:], os.Stdout, os.Stderr, invokeCOM))
 	}
 	if len(os.Args) >= 2 && os.Args[1] == "processes" {
-		os.Exit(runProcesses(os.Stdout, os.Stderr, processTable))
+		os.Exit(runProcesses(os.Stdout, os.Stderr, processTable, windowObjects))
 	}
 	if len(os.Args) < 3 || os.Args[1] != "build" {
 		fmt.Fprintln(os.Stderr, "usage: editmamei-core build <snippet-name>  (params JSON on stdin)")

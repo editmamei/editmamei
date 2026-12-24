@@ -200,9 +200,10 @@ describe('ExtendScriptPhotoshopAPI.executeScript wrapping', () => {
     await api.executeScript('return 1;');
     const wrapped = conn.lastScript();
     expect(wrapped).toContain('app.preferences.rulerUnits = Units.PIXELS');
-    expect(wrapped).toContain('app.preferences.typeUnits = TypeUnits.POINTS');
     expect(wrapped).toContain('__originalRulerUnits');
     expect(wrapped).toContain('__originalTypeUnits');
+    await api.executeScript('return app.activeDocument.activeLayer.textItem.size;');
+    expect(conn.lastScript()).toContain('app.preferences.typeUnits = TypeUnits.POINTS');
   });
 
   it('suppresses script-command dialogs (displayDialogs = NO) and restores the original (Layer A)', async () => {

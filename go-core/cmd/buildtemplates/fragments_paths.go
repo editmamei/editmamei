@@ -379,8 +379,6 @@ func init() {
     var __before = doc.activeHistoryState;
     var __made = false;
     var __done = false;
-    var __units = app.preferences.rulerUnits;
-    app.preferences.rulerUnits = Units.PIXELS;
     var __out;
     try {
       var __sb = doc.selection.bounds;
@@ -413,7 +411,6 @@ func init() {
       };
       __done = true;
     } finally {
-      app.preferences.rulerUnits = __units;
       if (__made) {
         try {
           doc.activeHistoryState = __before;

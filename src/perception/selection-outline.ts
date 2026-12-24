@@ -41,7 +41,7 @@ export const READ_SELECTION_OUTLINE = `if(app.documents.length===0)throw new Err
 var doc=app.activeDocument;
 var __r=new ActionReference();__r.putProperty(charIDToTypeID('Prpr'),charIDToTypeID('fsel'));__r.putEnumerated(charIDToTypeID('Dcmn'),charIDToTypeID('Ordn'),charIDToTypeID('Trgt'));
 if(!executeActionGet(__r).hasKey(charIDToTypeID('fsel')))throw new Error('Nothing is selected: select the shape the corners come from first (a marquee, a lasso, or select mode=object).');
-var __before=doc.activeHistoryState;var __units=app.preferences.rulerUnits;app.preferences.rulerUnits=Units.PIXELS;var __out;
+var __before=doc.activeHistoryState;var __out;
 try{
 var __sb=doc.selection.bounds;var __lb=doc.activeLayer.bounds;
 doc.selection.makeWorkPath(1);
@@ -52,7 +52,7 @@ for(var __si=0;__si<__wp.subPathItems.length;__si++){var __sp=__wp.subPathItems[
 for(var __pi=0;__pi<__sp.pathPoints.length;__pi++){var __pp=__sp.pathPoints[__pi];__pts.push([__pp.anchor[0],__pp.anchor[1],__pp.leftDirection[0],__pp.leftDirection[1],__pp.rightDirection[0],__pp.rightDirection[1]]);}
 __subs.push({closed:__sp.closed,points:__pts});}
 __out={subpaths:__subs,selection_bounds:{left:__sb[0].as('px'),top:__sb[1].as('px'),right:__sb[2].as('px'),bottom:__sb[3].as('px')},layer_bounds:{left:__lb[0].as('px'),top:__lb[1].as('px'),right:__lb[2].as('px'),bottom:__lb[3].as('px')},resolution:doc.resolution};
-}finally{app.preferences.rulerUnits=__units;doc.activeHistoryState=__before;}
+}finally{doc.activeHistoryState=__before;}
 return __out;`;
 
 const SAMPLES_PER_SEGMENT = 16;

@@ -75,6 +75,12 @@ export interface AppLifecycle {
   processIds?(): Promise<number[] | undefined>;
 
   /**
+   * How much of the window objects the system lets one process have Photoshop has used, from 0 to 1. At 1 it can make no
+   * more, and stays so until it is started again. Undefined where there is no such limit, or it could not be read.
+   */
+  howFull?(): Promise<number | undefined>;
+
+  /**
    * Start Photoshop and resolve once it has been given time to come up.
    *
    * This resolves on a timer, not on readiness — there is no cheap signal for

@@ -1,4 +1,5 @@
 import type { PhotoshopConnection, PhotoshopInfo } from '@editmamei/platform/connection.ts';
+import { nearlyFullNote, reminder } from '@editmamei/platform/restart-notice.ts';
 
 export interface RecordedScript {
   script: string;
@@ -12,6 +13,8 @@ export interface FakeConnectionOptions {
   throwOnExecute?: Error | null;
   /** Seeds isCurrentlyRunning(). Defaults to `info !== null`; flip later with setCurrentlyRunning(). */
   currentlyRunning?: boolean;
+  /** How full Photoshop is, from 0 to 1. Change it later with `full`. */
+  full?: number;
   /** What ping() answers. Defaults to `info !== null`; false models a detected install that won't answer. */
   pingReaches?: boolean;
 }
@@ -37,6 +40,8 @@ export class FakePhotoshopConnection {
   public ensureRunningCalls = 0;
   public pingCalls = 0;
   public versionCalls = 0;
+  public full: number | undefined;
+  private reminded = 0;
 
   private info: PhotoshopInfo | null;
   private result: unknown;
@@ -53,6 +58,7 @@ export class FakePhotoshopConnection {
 
   constructor(options: FakeConnectionOptions = {}) {
     this.info = options.info === undefined ? DEFAULT_INFO : options.info;
+    this.full = options.full;
     this.result = options.result ?? '{ status: "ok" }';
     this.resultFor = options.resultFor;
     this.throwOnExecute = options.throwOnExecute ?? null;
@@ -68,6 +74,23 @@ export class FakePhotoshopConnection {
     const reached = this.pingReaches;
     if (reached) this.everReachedPhotoshop = true;
     return reached;
+  }
+
+  scriptsRun(): number {
+    return this.executions.length;
+  }
+
+  async askHowFull(): Promise<number | undefined> {
+    return this.full;
+  }
+
+  restartNotice(always = false): string | undefined {
+    const now = reminder(this.full);
+    const due = now > this.reminded;
+    this.reminded = now;
+    return this.full !== undefined && now > 0 && (due || always)
+      ? nearlyFullNote(this.full)
+      : undefined;
   }
 
   async getVersion(): Promise<string> {

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"math"
 	"strings"
 )
 
@@ -15,9 +16,25 @@ type process struct {
 	name string
 }
 
-// runProcesses prints the ids of the running Photoshop processes as {"ids":[...]}. It starts nothing. A process table that
-// could not be read is a failure, never an empty list: the caller takes "none" for "Photoshop is closed".
-func runProcesses(out, errOut io.Writer, list func() ([]process, error)) int {
+// objectUse is how many of one kind of window object a process holds, and how many Windows lets it have.
+type objectUse struct{ held, limit uint32 }
+
+// fullest is the larger share, from 0 to 1, of the two kinds Windows counts for each process. At 1 the process can make
+// no more controls. ok is false when neither could be read.
+func fullest(uses []objectUse) (share float64, ok bool) {
+	for _, u := range uses {
+		if u.held == 0 || u.limit == 0 {
+			continue
+		}
+		share, ok = max(share, min(1, float64(u.held)/float64(u.limit))), true
+	}
+	return share, ok
+}
+
+// runProcesses prints the ids of the running Photoshop processes as {"ids":[...]}, with "full" when it could be read: the
+// share of its window objects the fullest of them has used. It starts nothing. A process table that could not be read is a
+// failure, never an empty list: the caller takes "none" for "Photoshop is closed".
+func runProcesses(out, errOut io.Writer, list func() ([]process, error), objects func(id uint32) []objectUse) int {
 	all, err := list()
 	if err != nil {
 		fmt.Fprintln(errOut, "editmamei-core: processes:", err)
@@ -28,11 +45,17 @@ func runProcesses(out, errOut io.Writer, list func() ([]process, error)) int {
 		return 1
 	}
 	ids := []uint32{}
+	uses := []objectUse{}
 	for _, p := range all {
 		if strings.EqualFold(p.name, photoshopExe) {
 			ids = append(ids, p.id)
+			uses = append(uses, objects(p.id)...)
 		}
 	}
-	writeJSON(out, map[string]any{"ids": ids})
+	answer := map[string]any{"ids": ids}
+	if share, ok := fullest(uses); ok {
+		answer["full"] = math.Round(share*1000) / 1000
+	}
+	writeJSON(out, answer)
 	return 0
 }

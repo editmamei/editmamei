@@ -27,7 +27,7 @@ func TestRunProcesses(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var out, errOut bytes.Buffer
-			code := runProcesses(&out, &errOut, list(c.all, c.err))
+			code := runProcesses(&out, &errOut, list(c.all, c.err), func(uint32) []objectUse { return nil })
 			if code != c.code || strings.TrimSpace(out.String()) != c.out {
 				t.Fatalf("got %d %q, want %d %q", code, out.String(), c.code, c.out)
 			}
@@ -35,6 +35,49 @@ func TestRunProcesses(t *testing.T) {
 				t.Fatalf("stderr: %q", errOut.String())
 			}
 		})
+	}
+}
+
+func TestRunProcessesSaysHowFull(t *testing.T) {
+	two := func() ([]process, error) {
+		return []process{{4, "System"}, {31, "Photoshop.exe"}, {8, "Photoshop.exe"}}, nil
+	}
+	for _, c := range []struct {
+		name string
+		uses map[uint32][]objectUse
+		out  string
+	}{
+		{"the fullest kind", map[uint32][]objectUse{31: {{2600, 10000}, {1600, 10000}}}, `{"full":0.26,"ids":[31,8]}`},
+		{"the other kind", map[uint32][]objectUse{31: {{2600, 10000}, {9000, 10000}}}, `{"full":0.9,"ids":[31,8]}`},
+		{"the fullest Photoshop", map[uint32][]objectUse{31: {{2600, 10000}}, 8: {{9984, 10000}}}, `{"full":0.998,"ids":[31,8]}`},
+		{"a raised limit", map[uint32][]objectUse{31: {{9000, 18000}}}, `{"full":0.5,"ids":[31,8]}`},
+		{"never more than all", map[uint32][]objectUse{31: {{10010, 10000}}}, `{"full":1,"ids":[31,8]}`},
+		{"nothing it could not read", map[uint32][]objectUse{31: {{0, 10000}, {0, 10000}}}, `{"ids":[31,8]}`},
+		{"nothing of another program", map[uint32][]objectUse{4: {{9000, 10000}}}, `{"ids":[31,8]}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			code := runProcesses(&out, &errOut, two, func(id uint32) []objectUse { return c.uses[id] })
+			if code != 0 || strings.TrimSpace(out.String()) != c.out {
+				t.Fatalf("got %d %q, want %q", code, out.String(), c.out)
+			}
+		})
+	}
+}
+
+func TestWindowObjectsReadsAProcess(t *testing.T) {
+	uses := windowObjects(uint32(os.Getpid()))
+	if runtime.GOOS != "windows" {
+		if uses != nil {
+			t.Fatal("expected nothing off Windows")
+		}
+		return
+	}
+	if len(uses) != 2 || uses[0].limit < 200 || uses[1].limit < 200 {
+		t.Fatalf("got %v", uses)
+	}
+	if windowObjects(0) != nil {
+		t.Fatal("the idle process cannot be opened")
 	}
 }
 

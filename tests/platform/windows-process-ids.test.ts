@@ -24,6 +24,7 @@ vi.mock('node:child_process', async (original) => {
 
 const { WindowsScriptRunner } = await import('@editmamei/platform/windows-runner.ts');
 const ids = () => new WindowsScriptRunner(() => 'C:\\core.exe').processIds();
+const full = () => new WindowsScriptRunner(() => 'C:\\core.exe').howFull();
 const TASKLIST = '"Photoshop.exe","77","Console","1","9 K"\r\n';
 
 beforeEach(() => {
@@ -53,5 +54,25 @@ describe('the process ids of Photoshop', () => {
   it('are not known when neither answers, which is not the same as none', async () => {
     Object.assign(asked, { core: new Error('no'), tasklist: new Error('no') });
     expect(await ids()).toBeUndefined();
+  });
+});
+
+describe('how full Photoshop is', () => {
+  it.each([
+    ['a share', '{"full":0.998,"ids":[31]}', 0.998],
+    ['none of it', '{"full":0,"ids":[31]}', 0],
+    ['nothing about it', '{"ids":[31]}', undefined],
+    ['a share that is none', '{"full":"0.9","ids":[31]}', undefined],
+    ['more than all', '{"full":9984,"ids":[31]}', undefined],
+    ['no JSON', 'usage: editmamei-core', undefined],
+  ])('is what the core binary says: %s', async (_name, core, expected) => {
+    Object.assign(asked, { core, tasklist: TASKLIST });
+    expect(await full()).toBe(expected);
+    expect(asked.programs).toEqual(['core']);
+  });
+
+  it('is not known when the core binary fails', async () => {
+    asked.core = new Error('exit 1');
+    expect(await full()).toBeUndefined();
   });
 });
