@@ -267,7 +267,6 @@
     "points",
     "size_px",
     "flow",
-    "brush",
     "source_layer",
     "hardness_pct",
     "spots",
@@ -536,7 +535,6 @@
     "op",
     "angle_degrees",
     "direction",
-    "expand",
     "document"
    ],
    "ops": [

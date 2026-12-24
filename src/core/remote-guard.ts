@@ -8,7 +8,6 @@
  */
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { basename, delimiter, dirname, extname, isAbsolute, relative, sep } from 'node:path';
-import { LAYOUT_TOOL } from './tool-tiers.js';
 import type { ToolResult } from './tool-registry.js';
 import { localPathProblem } from '../utils/local-path.js';
 import { rawExtension } from '../raw/libraw.js';
@@ -69,7 +68,7 @@ export const REMOTE_VERBS: Readonly<Record<string, RemoteRule>> = {
   fill: { need: 'edit' },
   match_layer: { need: 'edit' },
   paint: { need: 'edit' },
-  [LAYOUT_TOOL]: { need: 'edit', photos: true },
+  make_graphic: { need: 'edit', photos: true },
   export_photo: { need: 'save', path: 'write' },
 };
 
@@ -94,8 +93,11 @@ const NO_DOCUMENT = new Set([
   'list_folder',
   'open_photo',
   'new_canvas',
-  LAYOUT_TOOL,
+  'make_graphic',
 ]);
+
+/** The tool that lays a page out as layers, in a document of its own. */
+export const LAYOUT_TOOL = 'make_graphic';
 
 /** Said when the engine has no layout tool: a design can still be made step by step. */
 export const NO_LAYOUTS =

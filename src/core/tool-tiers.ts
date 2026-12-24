@@ -402,9 +402,6 @@ export const TOOL_TIERS: Record<string, Tier> = {
   ...Object.fromEntries(VERB_FAMILIES.map(([name]) => [name, 'community' as Tier])),
 };
 
-/** The layout tool (a page laid out as layers, in a document of its own), for the files that treat it apart. */
-export const LAYOUT_TOOL = 'make_graphic';
-
 /**
  * Throws if the name is not classified. Used at server boot to refuse
  * to start with an unclassified tool registered.
