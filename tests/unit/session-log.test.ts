@@ -160,13 +160,16 @@ describe('classifyError', () => {
   });
 
   it('classifies a generic Photoshop error by the preview step it names', () => {
-    const general = 'Error generating preview: General Photoshop error occurred.';
+    const general = 'Error rendering preview: General Photoshop error occurred.';
     const at = (step: string) =>
       classifyError(`${general} (preview step: ${step}; mode RGB, depth SIXTEEN)`);
     expect(at('copy')).toBe('preview_copy_failed');
     expect(at('resize')).toBe('preview_resize_failed');
     expect(at('save')).toBe('preview_save_failed');
     expect(at('crop')).toBe('ps_general_error');
+    expect(
+      classifyError('Allgemeiner Photoshop-Fehler. (preview step: crop; mode RGB, depth EIGHT)')
+    ).toBe('ps_general_error');
   });
 
   it('classifies timeout errors', () => {

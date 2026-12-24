@@ -461,7 +461,7 @@ export const ERROR_CLASS_TABLE: Array<{ errorClass: string; pattern: RegExp }> =
   { errorClass: 'preview_copy_failed', pattern: /\(preview step: copy;/ },
   { errorClass: 'preview_resize_failed', pattern: /\(preview step: resize;/ },
   { errorClass: 'preview_save_failed', pattern: /\(preview step: save;/ },
-  { errorClass: 'ps_general_error', pattern: /general photoshop error/i },
+  { errorClass: 'ps_general_error', pattern: /general photoshop error|\(preview step: /i },
   { errorClass: 'ps_no_such_element', pattern: /no such element/i },
   // ExtendScript's own ReferenceError shape for an undefined global (`JSON`
   // inside a user script that assumes browser/Node JS, or a PS constant that

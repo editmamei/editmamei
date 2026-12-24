@@ -642,7 +642,8 @@ earlier versions are preserved in the archived wiki repository's
     client, and stays off until it says yes.
   - `editmamei config set telemetry.features false`, or **Share feature names** in Claude Desktop.
     Turning off usage stats stops it too. See [privacy](docs/privacy.md).
-- **Delete several GIMP filters in one call.** `gimp_filter` op=delete takes `filter_ids`, up to 100. If any id is unknown, nothing is deleted.
+- **Delete several GIMP filters in one call.** `gimp_filter` op=delete takes `filter_ids`, up to
+  100. If any id is unknown, nothing is deleted.
 
 ### Fixed
 

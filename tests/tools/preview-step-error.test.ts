@@ -11,7 +11,10 @@ import {
 type Step = 'copy' | 'crop' | 'resize' | 'save';
 
 /** Run the real preview script against a stand-in Photoshop whose `step` throws `error`. */
-async function failAt(step: Step, error: unknown): Promise<PhotoshopScriptError> {
+async function failAt(
+  step: Step,
+  error: unknown
+): Promise<PhotoshopScriptError & { closed: boolean; active: unknown }> {
   const conn = makeConnection({ result: { ok: true, width_px: 10, height_px: 10 } });
   const tools = createPreviewTools(conn.asConnection(), makeSnippetClient());
   await callTool(tools, 'ps_get_preview', {
@@ -22,6 +25,7 @@ async function failAt(step: Step, error: unknown): Promise<PhotoshopScriptError>
   const at = (name: Step) => () => {
     if (name === step) throw error;
   };
+  let closed = false;
   const px = { as: () => 4000 };
   const copy = {
     width: px,
@@ -30,7 +34,9 @@ async function failAt(step: Step, error: unknown): Promise<PhotoshopScriptError>
     crop: at('crop'),
     resizeImage: at('resize'),
     saveAs: at('save'),
-    close() {},
+    close() {
+      closed = true;
+    },
   };
   const doc = {
     name: 'photo.psd',
@@ -38,10 +44,14 @@ async function failAt(step: Step, error: unknown): Promise<PhotoshopScriptError>
     bitsPerChannel: 'BitsPerChannelType.SIXTEEN',
     duplicate() {
       at('copy')();
+      app.activeDocument = copy;
       return copy;
     },
   };
-  const app = { documents: Object.assign([doc], {}), activeDocument: doc };
+  const app: { documents: unknown[]; activeDocument: unknown } = {
+    documents: [doc],
+    activeDocument: doc,
+  };
   const names = {
     app,
     UnitValue: () => px,
@@ -59,7 +69,10 @@ async function failAt(step: Step, error: unknown): Promise<PhotoshopScriptError>
   try {
     decodeScriptResult(raw);
   } catch (err) {
-    return err as PhotoshopScriptError;
+    return Object.assign(err as PhotoshopScriptError, {
+      closed,
+      active: (app.activeDocument as { name?: string }).name,
+    });
   }
   throw new Error('the script did not fail');
 }
@@ -74,6 +87,9 @@ describe('ps_get_preview names the step that hit a generic Photoshop error', () 
       `General Photoshop error occurred. (preview step: ${step}; mode RGB, depth SIXTEEN)`
     );
     expect(err.psErrorNumber).toBe(8800);
+    // The copy is gone and the photo is the active document again.
+    expect(err.closed).toBe(step !== 'copy');
+    expect(err.active).toBe('photo.psd');
   });
 
   it('goes by the number when Photoshop speaks another language', async () => {
