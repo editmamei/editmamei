@@ -34,6 +34,7 @@ describe('the release build', () => {
   it('has them whatever features it is built with, and asks by identifier at the start and the uninstall', () => {
     expect(rust).not.toMatch(/feature\s*=/);
     expect(main).toMatch(/\n {8}\.manage\(telemetry::Telemetry::of_app\(&context\.config\(\)\.identifier\)\)/);
-    expect(main).toContain('telemetry::report_uninstall(&context.config().identifier);');
+    expect(main).toMatch(/\?;\n {4}telemetry::start\(app\);\n/);
+    expect(main).toMatch(/\{\n {8}telemetry::report_uninstall\(&context\.config\(\)\.identifier\);\n/);
   });
 });
