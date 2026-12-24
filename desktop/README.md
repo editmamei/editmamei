@@ -183,9 +183,9 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
   tight CSP (`lib/panel-host.ts`: no network, frames or forms). It speaks the host side of the protocol with `@modelcontextprotocol/ext-apps` (`AppBridge`,
   pinned to 2.1.0), delivers the tool input and result, proxies the panel's `tools/call` to a callback, and reports `updateModelContext` / `ui/message`
   through callbacks. The chat uses it to show a tool's panel inline.
-- Mindsets screen: the built-in list and the user's own mindsets through `ps_my_mindset` (or `gimp_my_mindset`); a builder (from scratch, or tuning a
+- Mindsets screen: the built-in list and the user's own mindsets through `my_mindset` (`ps_my_mindset` or `gimp_my_mindset` on an engine without verbs); a builder (from scratch, or tuning a
   built-in) rendered from the engine's `questions` payload. Mindsets are `.mindset` files in `~/.editmamei/mindsets`; "Open folder" shows that folder
-  (importing or sharing is copying a file in or out). An engine without those tools shows that mindsets need the Pro build. Home shows whether panels
+  (importing or sharing is copying a file in or out). The engine lists `my_mindset` and `plan_edit` on either plan, so the app reads the plan from the Pro module's own tools and the license (`lib/edition.ts`), never from those two. Home shows whether panels
   are available (`resources/list` names the markup panel).
 
 ## Chat and model providers (D3)

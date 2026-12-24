@@ -3,6 +3,7 @@ import type { ClientReport } from './cli';
 import type { ProviderKind } from './chat/settings.svelte';
 import { RECOMMENDED_MODEL, lengthStopSentence } from './chat/local-model';
 import { panelSummary } from './chat/markdown';
+import { hasMindsets } from './tool-names';
 
 /** The engine's own error text as a sentence with a next step. */
 export function engineErrorSentence(raw: string): string {
@@ -159,7 +160,7 @@ function list(names: string[]): string {
 /** What Pro tools the engine has after a restart, as one sentence. */
 export function proUnlocked(has: (tool: string) => boolean): string {
   const unlocked: string[] = [];
-  if (has('my_mindset') || has('ps_my_mindset') || has('gimp_my_mindset')) unlocked.push('mindsets (your own editing styles)');
+  if (hasMindsets(has)) unlocked.push('mindsets (your own editing styles)');
   if (has('mark_up')) unlocked.push('mark-up (draw on a photo to point at a change)');
   if (has('make_graphic')) unlocked.push('layouts (compose a page or a post)');
   if (has('make_video')) unlocked.push('video (make a short video or a GIF)');

@@ -1,0 +1,120 @@
+// The plan as each screen shows it, and the tools the chat sends a model, for a person with no license, one whose license
+// has run out, and one on Pro. The engine lists the mindset verbs in all three.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render } from 'svelte/server';
+
+const invoke = vi.fn(async (_cmd: string, _args?: unknown): Promise<unknown> => null);
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (cmd: string, args?: unknown) => invoke(cmd, args)
+}));
+
+import Sidebar from '../src/lib/Sidebar.svelte';
+import Chat from '../src/screens/Chat.svelte';
+import License from '../src/screens/License.svelte';
+import Mindsets from '../src/screens/Mindsets.svelte';
+import { account } from '../src/lib/account.svelte';
+import { chat } from '../src/lib/chat/chat.svelte';
+import { aiSettings } from '../src/lib/chat/settings.svelte';
+import { connectLinkState as link } from '../src/lib/connect-state.svelte';
+import { edition } from '../src/lib/edition.svelte';
+import { engine } from '../src/lib/engine.svelte';
+
+const VERBS: [name: string, family: string][] = [
+  ['status', 'help'],
+  ['inspect', 'photos'],
+  ['open_photo', 'photos'],
+  ['preview', 'photos'],
+  ['layer', 'editing'],
+  ['warp_layer', 'editing'],
+  ['plan_edit', 'mindsets'],
+  ['my_mindset', 'mindsets'],
+  ['edit_set', 'mindsets']
+];
+const MODULE: [string, string][] = [
+  ['make_graphic', 'design'],
+  ['make_video', 'design'],
+  ['make_sound', 'design']
+];
+const PLANS = {
+  none: { tools: VERBS, license: { activated: false, entitled: false, reason: 'no-license' } },
+  // A license that has run out: the engine lists the module's tools to say why they are locked.
+  lapsed: { tools: [...VERBS, ...MODULE], license: { activated: true, entitled: false, reason: 'expired' } },
+  pro: { tools: [...VERBS, ...MODULE], license: { activated: true, entitled: true, reason: 'ok' } }
+} as const;
+
+function be(plan: keyof typeof PLANS): void {
+  const { tools, license } = PLANS[plan];
+  engine.status = 'ready';
+  engine.tools = tools.map(([name, family]) => ({ name, family, description: name, inputSchema: { type: 'object', properties: {} } }));
+  engine.toolNames = tools.map(([name]) => name);
+  edition.license = license;
+}
+const html = (c: unknown, props = {}) => render(c as typeof License, { props: props as never }).body;
+const sidebar = () => html(Sidebar, { current: 'chat', onselect: () => {} });
+
+beforeEach(() => {
+  invoke.mockReset().mockResolvedValue(null);
+  account.clear();
+  chat.clear();
+  link.status = { linked: true, message: null } as never;
+  aiSettings.provider = 'editmamei';
+  aiSettings.editmameiModel = 'inkling';
+});
+
+describe('the screens', () => {
+  it.each(['none', 'lapsed'] as const)('say Free, and lead to an upgrade (%s)', (plan) => {
+    be(plan);
+    expect(sidebar()).toContain('data-plan="free"');
+    expect(sidebar()).toContain('Upgrade');
+    const mindsets = html(Mindsets);
+    expect(mindsets).not.toContain('data-testid="start-scratch"');
+    expect(mindsets).toContain('part of Editmamei Pro');
+    expect(html(License)).toContain('You are on the Free plan.');
+    expect(html(License)).toContain('data-testid="upgrade-button"');
+    expect(html(Chat)).toContain('data-pro="true"');
+  });
+
+  it('say Pro on Pro', () => {
+    be('pro');
+    expect(sidebar()).toContain('data-plan="pro"');
+    expect(html(Mindsets)).toContain('data-testid="start-scratch"');
+    expect(html(License)).toContain('You are on Editmamei Pro.');
+    expect(html(Chat)).not.toContain('data-pro="true"');
+  });
+});
+
+describe('the tools a chat turn sends', () => {
+  /** Everything one turn sends the model: its tools by name, and the whole request as text. */
+  async function sent(plan: keyof typeof PLANS, model: 'inkling' | 'haiku'): Promise<string> {
+    be(plan);
+    aiSettings.editmameiModel = model;
+    vi.spyOn(engine, 'ready').mockResolvedValue(undefined as never);
+    vi.spyOn(engine, 'checkEditors').mockResolvedValue(undefined as never);
+    let request = '';
+    invoke.mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd !== 'account_chat') return null;
+      request = JSON.stringify(args);
+      return { status: 400, body: { error: { code: 'stop', message: 'stop' } }, credits_left: 3 };
+    });
+    await chat.send('Make it better');
+    vi.restoreAllMocks();
+    expect(request).toContain('open_photo');
+    return request;
+  }
+  /** The mindset verbs as the tool list or the catalog in the prompt would name them. */
+  const LOCKED = /plan_with_mindset|my_mindset|edit_set|warp_layer/;
+
+  it.each([
+    ['none', 'inkling'],
+    ['none', 'haiku'],
+    ['lapsed', 'inkling'],
+    ['lapsed', 'haiku']
+  ] as const)('hold no Pro planning on Free (%s, %s)', async (plan, model) => {
+    expect(await sent(plan, model)).not.toMatch(LOCKED);
+  });
+
+  it('hold them on Pro', async () => {
+    expect(await sent('pro', 'inkling')).toContain('plan_with_mindset');
+    expect(await sent('pro', 'haiku')).toContain('my_mindset');
+  });
+});

@@ -7,10 +7,13 @@ import { chatTools, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS,
 import { buildCatalog, CORE_VERBS, EDITING_PARTS, VERB_FAMILY_INFO, verbFamilies } from '../src/lib/chat/families';
 import { VERB_FAMILIES as VERB_FAMILY_LIST } from '../../src/verbs/verb-names';
 import { HIDDEN_FOR_APP_PLANNING } from '../src/lib/chat/preplan';
+import { deriveEdition } from '../src/lib/edition';
+import { toolsOnPlan } from '../src/lib/gating';
+import { mindsetTool, PRO_MARKERS } from '../src/lib/tool-names';
 import { FACET_TITLES, SAVE_KEYS, WORD_TITLES } from '../src/lib/mindsets';
 import { TOOL_GROUPS } from '../../src/core/tool-groups';
 import { TOOL_TIERS } from '../../src/core/tool-tiers';
-import { ALL_VERB_NAMES, FAMILIES } from '../../src/verbs/catalog';
+import { ALL_VERB_NAMES, CORE_VERBS as HAND_WRITTEN, FAMILIES } from '../../src/verbs/catalog';
 import { createVerbsModule } from '../../src/verbs/module';
 import { SMALL_TOOLS, toVerbCall } from '../src/lib/chat/small-tools';
 
@@ -109,6 +112,27 @@ describe('tool families', () => {
   it.skipIf(!hasPro)('the Pro-only names the app relies on are in the Pro tier table', () => {
     const src = readFileSync(resolve(proRoot, 'src/core/tool-tiers.ts'), 'utf8');
     for (const n of [...HIDDEN_FOR_APP_PLANNING].filter((x) => x.startsWith('ps_'))) expect(src).toContain(`${n}:`);
+  });
+});
+
+// The verbs module lists the mindset verbs with nothing behind them, so the app must not take a listed verb for a working one.
+describe('the verbs without the Pro module', () => {
+  it('read as Free, with no mindset tool, though the mindset verbs are listed', async () => {
+    const names = [...(await verbSchemas()).keys()];
+    expect(names).toEqual(expect.arrayContaining(['my_mindset', 'plan_edit']));
+    for (const t of PRO_MARKERS) expect(names).not.toContain(t);
+    expect(deriveEdition(names, { activated: false, entitled: false })).toBe('free');
+    expect(mindsetTool((n) => names.includes(n))).toBeNull();
+  });
+
+  it('leave the chat no verb whose every use needs Pro', async () => {
+    const names = [...(await verbSchemas()).keys()];
+    const allPro = HAND_WRITTEN.filter((v) => v.ops.length > 0 && v.ops.every((o) => o.tier === 'pro')).map((v) => v.name);
+    expect(allPro).toEqual(expect.arrayContaining(['plan_edit', 'my_mindset', 'edit_set', 'warp_layer']));
+    const listed = chatTools(names.map((name) => ({ name, description: '', inputSchema: {}, family: 'help' })));
+    const offered = toolsOnPlan(listed, 'free').map((t) => t.name);
+    expect(offered.filter((n) => allPro.includes(n))).toEqual([]);
+    expect(offered).toContain('open_photo');
   });
 });
 

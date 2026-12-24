@@ -4,6 +4,8 @@ import { engine } from '../engine.svelte';
 import { updates } from '../updates.svelte';
 import { account, tauriAccountIO } from '../account.svelte';
 import { connectLinkState as link } from '../connect-state.svelte';
+import { edition } from '../edition.svelte';
+import { toolsOnPlan } from '../gating';
 import { accountProvider } from './account-ai';
 import { sanitizeBlocks } from '../panel-host';
 import { anthropicProvider } from './anthropic';
@@ -547,9 +549,9 @@ class ChatStore {
     return this.policy.check(call);
   }
 
-  /** The engine's planning tool when the app plans for the model (an open model of Editmamei AI, with mindsets), else null. */
+  /** The engine's planning tool when the app plans for the model (an open model of Editmamei AI, on Pro), else null. */
   private appPlanner(): string | null {
-    return this.usingOpenModel ? plannerOf((n) => engine.hasTool(n)) : null;
+    return this.usingOpenModel && edition.isPro ? plannerOf((n) => engine.hasTool(n)) : null;
   }
 
   approve(call: ToolCall, signal: AbortSignal): Promise<boolean> {
@@ -664,7 +666,7 @@ class ChatStore {
       const hosted = provider.id !== 'ollama';
       // The same tools in Plan and Edit mode; runTool refuses a call that could change the photo in Plan mode. They load
       // by family: the model starts with the core and loads the rest as a request needs them (families.ts).
-      const offered = chatTools(engine.tools, { photoshopFound: engine.photoshopFound });
+      const offered = toolsOnPlan(chatTools(engine.tools, { photoshopFound: engine.photoshopFound }), edition.value);
       noteModeChange(this.messages, mode);
       let catalog: ToolCatalog | undefined;
       let appPlans = false;
