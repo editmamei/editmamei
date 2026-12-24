@@ -886,7 +886,7 @@ struct Inner {
     first_run: bool,
 }
 
-/// Tauri-managed. Inert unless built enabled (release builds only).
+/// Tauri-managed. Inert unless enabled (`sends_usage`).
 pub struct Telemetry {
     enabled: bool,
     inner: Mutex<Inner>,
@@ -894,7 +894,10 @@ pub struct Telemetry {
     sending: AtomicBool,
 }
 
-/// Whether a build has usage events at all, before the person's own setting.
+const RELEASE_BUILD: bool = !cfg!(debug_assertions) && !cfg!(test);
+
+/// Whether a build has usage events at all, before the person's own setting. A trial shares the settings file, and with it the
+/// install id, with the released app beside it.
 fn sends_usage(release_build: bool, identifier: &str) -> bool {
     release_build && identifier == RELEASED_APP
 }
@@ -923,10 +926,7 @@ pub struct LaunchInfo {
 
 impl Telemetry {
     pub fn of_app(identifier: &str) -> Self {
-        Self::with_enabled(sends_usage(
-            !cfg!(debug_assertions) && !cfg!(test),
-            identifier,
-        ))
+        Self::with_enabled(sends_usage(RELEASE_BUILD, identifier))
     }
 
     pub fn with_enabled(enabled: bool) -> Self {
@@ -1358,8 +1358,8 @@ impl Post for ReqwestPost {
 
 /// The uninstaller's one event. Sends synchronously with a short timeout and never fails the caller: any problem
 /// (setting off, no id, no network, a refused address) just means nothing is sent.
-pub fn report_uninstall() {
-    if cfg!(debug_assertions) || !cfg!(windows) {
+pub fn report_uninstall(identifier: &str) {
+    if !cfg!(windows) || !sends_usage(RELEASE_BUILD, identifier) {
         return;
     }
     let Some(home) = home_from_env() else {

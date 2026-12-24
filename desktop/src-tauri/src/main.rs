@@ -69,9 +69,10 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(documents::CHILD_FLAG) {
         std::process::exit(documents::child_main(&args[2..]));
     }
+    let context = tauri::generate_context!();
     // The Windows uninstaller runs this binary with the flag: one event, no window, never a failure.
     if std::env::args().any(|a| a == "--report-uninstall") {
-        telemetry::report_uninstall();
+        telemetry::report_uninstall(&context.config().identifier);
         remote::on_uninstall();
         std::process::exit(0);
     }
@@ -91,7 +92,6 @@ fn main() {
         eprintln!("Editmamei Desktop needs a desktop session (no display found).");
         std::process::exit(1);
     }
-    let context = tauri::generate_context!();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if remote::started_again(app, &argv) {
