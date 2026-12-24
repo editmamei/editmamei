@@ -182,6 +182,12 @@ license file beside the font files.
   Start 2P, Righteous, Rubik, Shadows Into Light, Space Grotesk.
 - Apache License 2.0: Luckiest Guy, Permanent Marker, Roboto Slab.
 
+The app's own interface is set in Editmamei Wink, with Bricolage Grotesque for
+letters it lacks. Both are under the SIL Open Font License 1.1, and
+`desktop/src/assets/fonts/OFL.txt` carries their copyright notices and the
+license. The installed app carries it too, as
+`licenses/interface-fonts-OFL.txt`.
+
 The app's render helper draws pages with the operating system's own webview, so
 no browser is bundled.
 

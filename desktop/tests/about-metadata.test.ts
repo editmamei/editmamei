@@ -23,6 +23,14 @@ describe('publisher details', () => {
     expect(bundle.icon).toContain('icons/icon.ico');
   });
 
+  it('ship the license of the fonts the interface is set in, which the web build leaves out', () => {
+    const [source] = Object.entries(bundle.resources).find(([, to]) => to === 'licenses/interface-fonts-OFL.txt') ?? [];
+    const license = read(`../src-tauri/${source}`);
+    expect(license).toContain('Reserved Font Name "Editmamei Wink"');
+    expect(license).toContain('The Bricolage Grotesque Project Authors');
+    expect(license).toContain('SIL OPEN FONT LICENSE Version 1.1');
+  });
+
   it('match what Settings, Updates and about shows', () => {
     expect(about).toContain(`data-testid="app-publisher">${bundle.publisher}<`);
     expect(about).toContain(`data-testid="app-copyright">${bundle.copyright}<`);

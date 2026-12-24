@@ -26,7 +26,7 @@
 
 <nav class="flex w-56 shrink-0 flex-col bg-brand px-3 py-5 text-paper">
   <div class="mb-6 px-3">
-    <div class="text-lg font-bold tracking-tight text-accent">Editmamei</div>
+    <div class="font-headline text-lg font-bold tracking-tight text-accent">Editmamei</div>
     <div class="text-xs text-paper/60">Desktop</div>
   </div>
   <ul class="flex flex-col gap-1">
