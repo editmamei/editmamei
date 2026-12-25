@@ -461,6 +461,7 @@ const layerOf = (r: { structuredContent?: unknown }): string | undefined => {
   for (const k of [
     'target_layer_name',
     'baked_layer_name',
+    'result_layer_name',
     'layer_name',
     'layerName',
     'layer',

@@ -290,8 +290,8 @@ export function effectTargetScript(named: boolean): string {
 var d=app.activeDocument,a=d.activeLayer;
 function desc(l){var r=new ActionReference();r.putIdentifier(c('Lyr '),l.id);return executeActionGet(r);}
 function adj(l){if(l.typename!=='ArtLayer')return false;try{return desc(l).getInteger(t('layerKind'))===2;}catch(e){return false;}}
-function solid(l){return l.opacity>99&&(l.blendMode===BlendMode.NORMAL||l.blendMode===BlendMode.PASSTHROUGH);}
-function masked(l){try{return desc(l).getBoolean(t('hasUserMask'))||desc(l).getBoolean(t('hasVectorMask'));}catch(e){return false;}}
+function solid(l){return l.opacity>99&&(l.typename==='LayerSet'||l.fillOpacity>99)&&(l.blendMode===BlendMode.NORMAL||l.blendMode===BlendMode.PASSTHROUGH);}
+function masked(l){var q=desc(l),ks=['hasUserMask','hasVectorMask'];for(var i=0;i<ks.length;i++)if(q.hasKey(t(ks[i]))&&q.getBoolean(t(ks[i])))return true;return false;}
 function box(l){var b=l.bounds;return {w:b[2].as('px')-b[0].as('px'),h:b[3].as('px')-b[1].as('px')};}
 function px(l){if(l.typename!=='ArtLayer')return false;var k=__kindOf(l);if(k!==LayerKind.NORMAL&&k!==LayerKind.SMARTOBJECT)return false;var b=box(l);return b.w>0&&b.h>0;}
 var from=null;

@@ -24,7 +24,8 @@ interface Layer {
   grouped: boolean;
   blendMode: string;
   opacity: number;
-  mask: boolean;
+  fillOpacity: number;
+  mask?: 'hasUserMask' | 'hasVectorMask';
   bounds: { as: () => number }[];
   layers: Layer[];
   parent?: { layers: Layer[]; typename?: string };
@@ -46,7 +47,7 @@ function make(name: string, kind: string, layerKind: number, o: Partial<Layer> =
     grouped: false,
     blendMode: 'NORMAL',
     opacity: 100,
-    mask: false,
+    fillOpacity: 100,
     bounds: [px(0), px(0), px(W), px(H)],
     layers: [],
     ...o,
@@ -133,7 +134,8 @@ function pick(layers: Layer[], active: Layer, named = false) {
     (s: string) => s,
     (r: Ref) => ({
       getInteger: () => all.get(r.id)!.layerKind,
-      getBoolean: (key: string) => key === 'hasUserMask' && all.get(r.id)!.mask,
+      hasKey: (key: string) => all.get(r.id)!.mask === key,
+      getBoolean: () => true,
     }),
     (event: string) => events.push(event),
     { NO: 'NO' }
@@ -212,7 +214,9 @@ describe('the layer an effect goes to in Photoshop', () => {
       photo('Nearly', under98),
       photo('Glow', { blendMode: 'SCREEN' }),
       photo('Faint', { opacity: 40 }),
-      photo('Blurred background', { mask: true }),
+      photo('Thin', { fillOpacity: 10 }),
+      photo('Blurred background', { mask: 'hasUserMask' }),
+      photo('Shaped', { mask: 'hasVectorMask' }),
       photo('Clipped', { grouped: true }),
     ]) {
       const a = adjustment('Curves');
@@ -224,7 +228,7 @@ describe('the layer an effect goes to in Photoshop', () => {
   });
 
   it('asks which layer when the picture is in a blended or masked group', () => {
-    for (const o of [{ blendMode: 'SCREEN' }, { opacity: 50 }, { mask: true }]) {
+    for (const o of [{ blendMode: 'SCREEN' }, { opacity: 50 }, { mask: 'hasUserMask' as const }]) {
       const a = adjustment('Curves');
       const r = pick([a, group('Glow', [photo('Copy')], o), photo('Photo')], a);
       expect(r.result).toEqual({ adjustment: 'Curves', candidates: ['Copy', 'Photo'] });
@@ -269,7 +273,9 @@ function harness(answer: Args, layer = 'Photo') {
     has: () => true,
     invoke: async (tool): Promise<ToolResult> => {
       calls.push(tool);
-      return { content: [], structuredContent: { target_layer_name: layer } };
+      // ps_merge names its layer in a key of its own.
+      const key = tool === 'ps_merge' ? 'result_layer_name' : 'target_layer_name';
+      return { content: [], structuredContent: { [key]: layer } };
     },
     executeScript: async () => {
       calls.push('script');
