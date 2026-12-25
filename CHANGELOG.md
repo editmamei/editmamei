@@ -32,6 +32,12 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **A Photoshop effect after an adjustment goes to the photo.** With an adjustment layer selected, a vignette reported
+  success but changed nothing and turned the adjustment into an empty layer. Sharpening and other effects failed or did
+  the same, and `develop op=adjust_layer` did too. They now go to the photo layer below, and the result says so. If more
+  than one layer could be meant, or you name an adjustment layer, nothing is edited and the answer says what to name.
+- **A selected Clarity layer no longer stops other Photoshop steps.** Selecting an object, sharpening and some layer
+  checks failed with "Internal error".
 - **Editmamei Desktop shows the plan you are on.** On the free plan the sidebar could say Pro, and Mindsets opened a
   form that could not be saved. The sidebar now says Free and opens Plan and license, and Mindsets shows a preview. The
   chat no longer tries Pro tools the free plan does not have.

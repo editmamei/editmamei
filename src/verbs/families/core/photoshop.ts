@@ -276,7 +276,7 @@ var __doc=app.activeDocument;var __al=__doc.activeLayer;var __to=null,__alVis=__
 ${HISTOGRAM_COUNT}
 var __n0=${combine === 'add' ? `(${HAS_SELECTION})?__count():0` : '0'};
 try{
-function __px(l){return l.typename=='ArtLayer'&&(l.kind==LayerKind.NORMAL||l.kind==LayerKind.SMARTOBJECT);}
+function __px(l){if(l.typename!='ArtLayer')return false;var k=__kindOf(l);return k===LayerKind.NORMAL||k===LayerKind.SMARTOBJECT;}
 function __whole(l){var b=l.bounds;return (b[2].as('px')-b[0].as('px'))*(b[3].as('px')-b[1].as('px'))>=0.98*__doc.width.as('px')*__doc.height.as('px');}
 if(!(__px(__al)&&__whole(__al))){var __ls=__doc.layers;for(var __i=__ls.length-1;__i>=0;__i--){if(__px(__ls[__i])&&__ls[__i].visible){__to=__ls[__i];__toVis=__to.visible;__doc.activeLayer=__to;break;}}}
 executeAction(c('${COMBINE_EVENT[combine] ?? 'setd'}'),d,DialogModes.NO);}
@@ -1456,7 +1456,7 @@ export function openRawScript(path: string, bits: 8 | 16): string {
   return `var o=new CameraRAWOpenOptions();o.bitsPerChannel=BitsPerChannelType.${bits === 16 ? 'SIXTEEN' : 'EIGHT'};
 var was=app.displayDialogs;app.displayDialogs=DialogModes.NO;var d;
 try{d=app.open(new File(${js(path)}),o,true);}finally{app.displayDialogs=was;}
-return {id:d.id,name:d.name,layer:d.activeLayer.name,smart:String(d.activeLayer.kind)==='LayerKind.SMARTOBJECT'};`;
+return {id:d.id,name:d.name,layer:d.activeLayer.name,smart:__kindOf(d.activeLayer)===LayerKind.SMARTOBJECT};`;
 }
 
 /**

@@ -132,7 +132,7 @@ ${
   create
     ? `var L=doc.artLayers.add();L.kind=LayerKind.TEXT;var T=L.textItem;var x=${x},y=${y};`
     : `var L=doc.activeLayer;
-if(L.typename!=='ArtLayer'||L.kind!=LayerKind.TEXT)throw new Error('Layer "'+L.name+'" is not a text layer; text set changes text layers only.');
+if(L.typename!=='ArtLayer'||__kindOf(L)!==LayerKind.TEXT)throw new Error('Layer "'+L.name+'" is not a text layer; text set changes text layers only.');
 var T=L.textItem;var b0=L.bounds;var x=b0[0].as('px'),y=b0[1].as('px');`
 }
 ${lines.join('\n')}

@@ -14,7 +14,7 @@ import {
 import { vignetteAmount } from '@editmamei/verbs/families/adjust/conversions.ts';
 import { resetGimpSelections, setGimpSelection } from '@editmamei/verbs/adapters/gimp-state.ts';
 import { convertCall } from '@editmamei/verbs/convert.ts';
-import { TARGET_PIXELS } from '@editmamei/verbs/adapters/photoshop-lib.ts';
+import { TARGET_PIXELS_BODY, effectTargetScript } from '@editmamei/verbs/adapters/photoshop-lib.ts';
 import type { BindContext, Binding, EditorId } from '@editmamei/verbs/types.ts';
 
 type Args = Record<string, unknown>;
@@ -49,8 +49,9 @@ describe('add_effect in Photoshop', () => {
     const { calls, ctx } = harness('photoshop', {}, [{}, { smart: true }]);
     await run(fx.gaussian_blur, { type: 'gaussian_blur', radius_px: 4, layer: 'Blur' }, ctx);
     expect(tools(calls)).toEqual(['ps_select_layer', 'script', 'script', 'ps_filter']);
-    expect(calls[1].args).toEqual({ body: TARGET_PIXELS });
-    expect(TARGET_PIXELS).toContain("'DocumentMode.RGB':'RGB '");
+    expect(calls[1].args).toEqual({ body: effectTargetScript(true) });
+    expect(effectTargetScript(true)).toContain(TARGET_PIXELS_BODY);
+    expect(TARGET_PIXELS_BODY).toContain("'DocumentMode.RGB':'RGB '");
   });
 
   it('applies a Smart Filter by default, making the layer a Smart Object first', async () => {
@@ -72,7 +73,7 @@ describe('add_effect in Photoshop', () => {
     await run(fx.median, { type: 'median', radius_px: 2, smart: false, layer: 'Photo' }, ctx);
     expect(calls).toEqual([
       { tool: 'ps_select_layer', args: { name: 'Photo' } },
-      { tool: 'script', args: { body: TARGET_PIXELS } },
+      { tool: 'script', args: { body: effectTargetScript(true) } },
       {
         tool: 'ps_filter',
         args: {
@@ -141,6 +142,7 @@ describe('add_effect in Photoshop', () => {
         tool: 'ps_add_adjustment_layer',
         args: { type: 'grain', grain_amount: 20, grain_size: 30 },
       },
+      { tool: 'script', args: { body: effectTargetScript(false) } },
       {
         tool: 'ps_apply_camera_raw',
         args: { mode: 'apply', post_crop_vignette: { amount: -30 } },
@@ -161,7 +163,7 @@ describe('add_effect in Photoshop', () => {
     const { calls, ctx } = harness('photoshop');
     const r = await run(fx.lens_blur, { type: 'lens_blur', radius_px: 12 }, ctx);
     expect(calls).toEqual([
-      { tool: 'script', args: { body: TARGET_PIXELS } },
+      { tool: 'script', args: { body: effectTargetScript(false) } },
       {
         tool: 'ps_filter',
         args: {
@@ -192,7 +194,8 @@ describe('add_effect in Photoshop', () => {
       { type: 'shadows_highlights', shadows: 35, radius_px: 30 },
       ctx
     );
-    expect(calls[0]).toEqual({
+    expect(tools(calls)).toEqual(['script', 'ps_apply_adjustment']);
+    expect(calls[1]).toEqual({
       tool: 'ps_apply_adjustment',
       args: {
         type: 'shadows_highlights',

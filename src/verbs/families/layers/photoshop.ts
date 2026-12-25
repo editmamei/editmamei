@@ -408,7 +408,7 @@ export function quadWarpScript(corners: number[][], interpolation = 'Bcbc'): str
   const grid = JSON.stringify(mesh.map((p) => [r2(p.x), r2(p.y)]));
   return `${AM}
 ${PROMOTE}
-if(L.kind==LayerKind.TEXT)throw new Error("Photoshop can't distort live text. Convert the layer with smart_object op=convert (the text stays editable inside), then distort it.");
+if(__kindOf(L)===LayerKind.TEXT)throw new Error("Photoshop can't distort live text. Convert the layer with smart_object op=convert (the text stays editable inside), then distort it.");
 var mb=L.boundsNoEffects!==undefined?L.boundsNoEffects:L.bounds;var X0=mb[0].as('px'),Y0=mb[1].as('px'),X1=mb[2].as('px'),Y1=mb[3].as('px');
 if(X1<=X0||Y1<=Y0)throw new Error('The layer is empty: nothing to distort.');
 var G=${grid};var N=${QUAD_CELLS};

@@ -358,7 +358,8 @@ export const addEffect = defineVerb({
       type: { type: 'string', description: 'The effect. One per call.' },
       layer: {
         ...LAYER,
-        description: 'The layer it applies to, by name. Default: the selected layer.',
+        description:
+          'The layer it applies to, by name. Default: the selected layer; when that is an adjustment layer, Photoshop uses the photo layer below it.',
       },
       edit: {
         type: 'string',

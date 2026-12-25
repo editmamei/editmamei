@@ -11,8 +11,8 @@ import {
   AM,
   BLEND,
   INVERT_MASK,
-  TARGET_PIXELS,
   script,
+  targetEffectLayer,
   targetLayer,
   SELECTION_NOW,
 } from '../../adapters/photoshop-lib.js';
@@ -396,7 +396,7 @@ export const PS_FILTER_EFFECTS = [
   'oil_paint',
 ] as const;
 
-const IS_SMART_OBJECT = `return {smart:app.activeDocument.activeLayer.kind==LayerKind.SMARTOBJECT};`;
+const IS_SMART_OBJECT = `return {smart:__kindOf(app.activeDocument.activeLayer)===LayerKind.SMARTOBJECT};`;
 
 const DOC_SIZE = `return {width:app.activeDocument.width.as('px'),height:app.activeDocument.height.as('px')};`;
 
@@ -671,9 +671,8 @@ const filterEffect = bind(
         ['opacity']
       );
     }
-    await targetLayer(ctx, a);
     // A targeted layer mask would take the filter instead of the pixels, and report success.
-    await script(ctx, TARGET_PIXELS);
+    const moved = await targetEffectLayer(ctx, a);
     if (a.type === 'radial_blur' && a.center !== undefined) {
       const size = (await script(ctx, DOC_SIZE)) as { width?: number; height?: number };
       if (!size?.width || !size.height) {
@@ -695,6 +694,7 @@ const filterEffect = bind(
     return withFields(r, {
       layer: layerOf(r),
       smart,
+      ...moved,
       ...(converted ? { converted_to_smart_object: true } : {}),
     });
   },
@@ -750,7 +750,7 @@ const vignette = bind(
       );
     }
     inRange(a, 'amount', 0, 100, 'vignette');
-    await targetLayer(ctx, a);
+    const moved = await targetEffectLayer(ctx, a);
     const r = await ctx.invoke('ps_apply_camera_raw', {
       mode: 'apply',
       post_crop_vignette: { amount: -num(a.amount ?? 25), ...pick(a, 'feather', 'midpoint') },
@@ -760,6 +760,7 @@ const vignette = bind(
     return withFields(r, {
       layer: layerOf(r),
       smart: true,
+      ...moved,
       ...(sc(r).target_was_converted_to_smart_object === true
         ? { converted_to_smart_object: true }
         : {}),
@@ -791,7 +792,7 @@ const baked = bind('ps_apply_adjustment', async (a, ctx) => {
   if (a.opacity !== undefined) {
     throw unsupported(`A baked ${String(a.type)} has no opacity of its own.`, ['opacity']);
   }
-  await targetLayer(ctx, a);
+  const moved = await targetEffectLayer(ctx, a);
   const r = await ctx.invoke('ps_apply_adjustment', {
     type: a.type,
     apply_to_active_layer: a.on_copy !== true,
@@ -806,7 +807,7 @@ const baked = bind('ps_apply_adjustment', async (a, ctx) => {
     ...opt(a, 'white_clip_percent', 'white_clip'),
   });
   if (r.isError) return r;
-  return withFields(r, { layer: layerOf(r), smart: false });
+  return withFields(r, { layer: layerOf(r), smart: false, ...moved });
 });
 
 /** color_lookup: the LUT loaded as an adjustment layer by its name or path, then merged down. */
@@ -824,7 +825,7 @@ const bakedLut = bind(
     if (a.opacity !== undefined) {
       throw unsupported('A baked color_lookup has no opacity of its own.', ['opacity']);
     }
-    await targetLayer(ctx, a);
+    const moved = await targetEffectLayer(ctx, a);
     // Photoshop cannot merge an adjustment layer into a Smart Object: refuse before adding one
     // that would be left on top.
     const target = (await script(ctx, IS_SMART_OBJECT)) as { smart?: boolean } | undefined;
@@ -838,7 +839,7 @@ const bakedLut = bind(
     await must(ctx, 'ps_add_adjustment_layer', { type: 'color_lookup', cl_lut_name: a.lut });
     const r = await ctx.invoke('ps_merge', { mode: 'down' });
     if (r.isError) return r;
-    return withFields(r, { layer: layerOf(r), smart: false });
+    return withFields(r, { layer: layerOf(r), smart: false, ...moved });
   },
   { needs: ['ps_merge'], alsoTools: ['ps_duplicate_layer'] }
 );
@@ -1342,7 +1343,7 @@ if(!doc)return {found:false,reason:'closed'};
 app.activeDocument=doc;var want=${js(rawName(rawPath))};var hit=null,filters=false,count=0;
 function scan(set){for(var j=0;j<set.layers.length;j++){var L=set.layers[j];
 if(L.typename==='LayerSet'){scan(L);continue;}
-if(String(L.kind)!=='LayerKind.SMARTOBJECT')continue;
+if(__kindOf(L)!==LayerKind.SMARTOBJECT)continue;
 var r=new ActionReference();r.putIdentifier(c('Lyr '),L.id);var d=executeActionGet(r);
 if(!d.hasKey(t('smartObject')))continue;var so=d.getObjectValue(t('smartObject'));
 if(!so.hasKey(t('fileReference'))||String(so.getString(t('fileReference'))).toLowerCase()!==want)continue;
@@ -1567,11 +1568,11 @@ const developOps: Record<string, Binding> = {
     'ps_apply_camera_raw',
     async (a, ctx) => {
       const args = developLayerArgs(a);
-      await targetLayer(ctx, a);
+      const moved = await targetEffectLayer(ctx, a);
       const mode = await cameraRawMode(ctx);
       const r = await ctx.invoke('ps_apply_camera_raw', { mode, ...args });
       if (r.isError) return r;
-      return withFields(r, { layer: layerOf(r) });
+      return withFields(r, { layer: layerOf(r), ...moved });
     },
     { needs: ['ps_filter'] }
   ),
