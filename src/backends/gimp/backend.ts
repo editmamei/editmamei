@@ -74,6 +74,8 @@ export class GimpBackend {
    * report `gimp_not_installed` from then on without retrying every call.
    */
   private redetectPending: boolean;
+  /** The one retry while it runs, so a second caller waits for it too. */
+  private redetecting: Promise<void> | undefined;
   private session: GimpSession | undefined;
   /**
    * Set once `shutdown()` has been called, even if no session was ever
@@ -100,6 +102,11 @@ export class GimpBackend {
   /** Whether a GIMP install was actually resolved (vs. registered anyway — a 'gimp' pin with none found, even after the post-timeout redetect). */
   get installed(): boolean {
     return this.installInfo !== null;
+  }
+
+  /** Whether GIMP was looked for without a time box running out, and not found. */
+  get knownMissing(): boolean {
+    return this.installInfo === null && !this.redetectPending && !this.redetecting;
   }
 
   /** The resolved install (path + launch spec), or `null` when this backend was registered with none. */
@@ -182,11 +189,18 @@ export class GimpBackend {
    * immediately without touching the filesystem again.
    */
   private async maybeRedetect(): Promise<void> {
+    if (this.redetecting) return this.redetecting;
     if (!this.redetectPending) return;
     this.redetectPending = false;
     if (this.installInfo !== null) return;
-    const found = await this.detectGimpFn();
-    if (found) this.installInfo = found;
+    this.redetecting = this.detectGimpFn()
+      .then((found) => {
+        if (found) this.installInfo = found;
+      })
+      .finally(() => {
+        this.redetecting = undefined;
+      });
+    return this.redetecting;
   }
 
   /**

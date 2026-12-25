@@ -1,6 +1,7 @@
 // One plain-words line for a tool call, for approval cards and the tool cards in the chat. Unknown tools get none
 // here; their cards fall back to the tool's readable name (toolTitle).
 import { familyLabel } from './families';
+import type { EditorName } from './types';
 
 const ADJUSTMENTS: Record<string, string> = {
   brightness_contrast: 'Brightness/Contrast',
@@ -64,7 +65,7 @@ export function toolTitle(name: string): string {
 }
 
 /** The label a tool card shows: the call in plain words, or the tool's readable name. */
-export function cardLabel(name: string, args: Record<string, unknown>, ctx: { doc?: string; editor?: 'Photoshop' | 'GIMP' } = {}): string {
+export function cardLabel(name: string, args: Record<string, unknown>, ctx: { doc?: string; editor?: EditorName } = {}): string {
   return describeCall(name, args, ctx) ?? toolTitle(name);
 }
 
@@ -82,7 +83,7 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim
 export function describeCall(
   name: string,
   args: Record<string, unknown>,
-  ctx: { doc?: string; editor?: 'Photoshop' | 'GIMP' } = {}
+  ctx: { doc?: string; editor?: EditorName } = {}
 ): string | null {
   const base = name.replace(/^(ps|gimp)_/, '');
   const editor = ctx.editor ?? 'Photoshop';

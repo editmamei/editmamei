@@ -20,6 +20,7 @@ const LABEL: Record<DefaultEditorSetting, string> = {
 export function defaultEditorOptions(i: {
   photoshopFound: boolean | null;
   gimpFound: boolean | null;
+  photocraftFound: boolean | null;
   /** Editors the engine has loaded (the status verb's list), and whether the per-editor PhotoCraft tool is there. */
   loadedEditors: readonly string[];
   hasPhotocraftTool: boolean;
@@ -28,7 +29,7 @@ export function defaultEditorOptions(i: {
   const present: Record<Exclude<DefaultEditorSetting, 'auto'>, boolean> = {
     photoshop: i.photoshopFound === true,
     gimp: i.gimpFound === true,
-    photocraft: i.hasPhotocraftTool || i.loadedEditors.includes('photocraft')
+    photocraft: i.photocraftFound === true || i.hasPhotocraftTool || i.loadedEditors.includes('photocraft')
   };
   const out: EditorOption[] = [{ value: 'auto', label: LABEL.auto }];
   for (const e of ['photoshop', 'gimp', 'photocraft'] as const) {

@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import * as connectionModule from '@editmamei/platform/connection.ts';
 import {
   HOW_FULL_TTL_MS,
+  NOT_FOUND_TTL_MS,
   PhotoshopConnection,
   RUNNING_LATCH_TTL_MS,
 } from '@editmamei/platform/connection.ts';
@@ -361,6 +362,90 @@ describe('PhotoshopConnection — single-flight detection', () => {
     await conn.executeScript("'pong';");
 
     expect(detector.calls).toBe(2);
+  });
+});
+
+describe('PhotoshopConnection: whether Photoshop is on this computer', () => {
+  let now = 0;
+  beforeEach(() => {
+    now = 1_000_000;
+  });
+  const connect = (detector: MockDetector, adapter = new MockAdapter()) =>
+    makeConnection(adapter, () => now, detector);
+  const notFound = () => Promise.reject(new Error('No Photoshop install could be found'));
+
+  it('is not known to be missing before a search has ended', async () => {
+    let end: (v: PhotoshopInfo | null) => void = () => {};
+    const conn = connect(new MockDetector(() => new Promise((res) => (end = res))));
+    expect(conn.isKnownMissing()).toBe(false);
+    const searched = conn.searched();
+    expect(conn.isKnownMissing()).toBe(false);
+    end(null);
+    await searched;
+    expect(conn.isKnownMissing()).toBe(true);
+  });
+
+  it('is missing after a search that found none, whether it says so or fails', async () => {
+    for (const impl of [async () => null, notFound]) {
+      const detector = new MockDetector(impl);
+      const conn = connect(detector);
+      await conn.searched();
+      expect(conn.isKnownMissing()).toBe(true);
+    }
+  });
+
+  it('is looked for again once the last search is old, and not before', async () => {
+    const detector = new MockDetector(notFound);
+    const conn = connect(detector);
+    await conn.searched();
+    detector.use(async () => INFO);
+    now += NOT_FOUND_TTL_MS - 1;
+    await conn.searched();
+    expect(detector.calls).toBe(1);
+    expect(conn.isKnownMissing()).toBe(true);
+    now += 1;
+    await conn.searched();
+    expect(detector.calls).toBe(2);
+    expect(conn.isKnownMissing()).toBe(false);
+    // Found: no search after that, however old.
+    now += 10 * NOT_FOUND_TTL_MS;
+    await conn.searched();
+    expect(detector.calls).toBe(2);
+  });
+
+  it('keeps the last answer while it is looked for again, and shares that search', async () => {
+    const detector = new MockDetector(notFound);
+    const conn = connect(detector);
+    await conn.searched();
+    now += NOT_FOUND_TTL_MS + 1;
+    let end: (v: PhotoshopInfo) => void = () => {};
+    detector.use(() => new Promise((res) => (end = res)));
+    const both = Promise.all([conn.searched(), conn.searched()]);
+    expect(conn.isKnownMissing()).toBe(true);
+    end(INFO);
+    await both;
+    expect(detector.calls).toBe(2);
+    expect(conn.isKnownMissing()).toBe(false);
+  });
+
+  it('is here again as soon as a script finds it', async () => {
+    const detector = new MockDetector(notFound);
+    const conn = connect(detector);
+    await conn.searched();
+    detector.use(async () => INFO);
+    await conn.executeScript('a');
+    expect(conn.isKnownMissing()).toBe(false);
+  });
+
+  it('is not missing when it was found but the adapter refuses it', async () => {
+    class RefusingAdapter extends MockAdapter {
+      override useInstall(): void {
+        throw new Error('refused');
+      }
+    }
+    const conn = connect(new MockDetector(), new RefusingAdapter());
+    await conn.searched();
+    expect(conn.isKnownMissing()).toBe(false);
   });
 });
 

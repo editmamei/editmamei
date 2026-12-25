@@ -3,7 +3,7 @@ import type { ClientReport } from './cli';
 import type { ProviderKind } from './chat/settings.svelte';
 import { RECOMMENDED_MODEL, lengthStopSentence } from './chat/local-model';
 import { panelSummary } from './chat/markdown';
-import { hasMindsets } from './tool-names';
+import { hasMindsets, type EditorName } from './tool-names';
 
 /** The engine's own error text as a sentence with a next step. */
 export function engineErrorSentence(raw: string): string {
@@ -35,15 +35,17 @@ export interface Step {
 export interface StartInput {
   /** `restarting`: the user asked for a restart that has not finished, whatever the status still says. */
   engine: { status: 'idle' | 'starting' | 'ready' | 'error'; error: string; restarting?: boolean };
-  editor: 'Photoshop' | 'GIMP';
+  editor: EditorName;
   /** null: not checked yet. `data` is the ping tool's structured result; its `connected` says whether the editor answered. */
   ping: { isError: boolean; data?: unknown } | null;
   /** null: the status has not loaded. */
   clients: ClientReport[] | null;
-  /** Linux only: false when no GIMP was found, true or null otherwise. Linux has no Photoshop, so GIMP is the editor. */
-  linuxGimpFound?: boolean | null;
-  /** Windows and macOS: true when neither Photoshop nor GIMP 3 was found; false or null otherwise. */
+  /** True when no editor was found (`noEditorIn`); false or null otherwise. */
   noEditorFound?: boolean | null;
+  /** An installed editor that the engine has only after a restart. */
+  awaitingRestart?: EditorName | null;
+  /** Linux has no Photoshop, and gets GIMP with a command. */
+  linux?: boolean;
   /** True when a client entry points at this app's launcher. */
   clientIsCurrent: (c: ClientReport) => boolean;
   /** `signIn`: signing in to the Editmamei account is what the chat needs. */
@@ -78,7 +80,9 @@ export function gettingStarted(i: StartInput): Step[] {
           ? { id: 'engine', title: 'Editing engine', state: 'problem', detail: engineErrorSentence(i.engine.error), action: { id: 'restart', label: 'Restart engine' } }
           : { id: 'engine', title: 'Editing engine', state: 'todo', detail: 'The editing engine is not running. Click Restart engine to start it.', action: { id: 'restart', label: 'Restart engine' } };
 
-  const editorTitle = `${i.editor} open`;
+  // PhotoCraft works with its window closed too, so it need not be open.
+  const craft = i.editor === 'PhotoCraft';
+  const editorTitle = craft ? 'PhotoCraft ready' : `${i.editor} open`;
   const editor: Step = {
     id: 'editor',
     title: editorTitle,
@@ -89,25 +93,32 @@ export function gettingStarted(i: StartInput): Step[] {
   if (!ready) {
     editor.state = i.engine.status === 'starting' || restarting ? 'checking' : 'todo';
     editor.detail = 'Waiting for the editing engine.';
-  } else if (i.linuxGimpFound === false) {
-    editor.state = 'problem';
-    editor.detail = GIMP_MISSING_LINE;
-    editor.secondary = GET_GIMP;
   } else if (i.noEditorFound === true && !(i.ping && editorConnected(i.ping))) {
     // An editor that answers wins over a status report that missed it.
     editor.state = 'problem';
     editor.title = 'Photo editor';
-    editor.detail = NO_EDITOR_LINE;
+    editor.detail = i.linux ? NO_EDITOR_LINE_LINUX : NO_EDITOR_LINE;
     editor.secondary = GET_GIMP;
   } else if (!i.ping) {
     editor.state = 'checking';
-    editor.detail = `Checking whether ${i.editor} is open...`;
+    editor.detail = craft ? 'Checking PhotoCraft...' : `Checking whether ${i.editor} is open...`;
   } else if (!editorConnected(i.ping)) {
     editor.state = 'problem';
-    editor.detail = `${i.editor} is not open or is not answering. Open ${i.editor}, then click Check again.`;
+    editor.detail = craft
+      ? 'PhotoCraft is not answering. If a dialog is open in it, close it, then click Check again.'
+      : `${i.editor} is not open or is not answering. Open ${i.editor}, then click Check again.`;
   } else {
     editor.state = 'done';
-    editor.detail = `${i.editor} is open and connected.`;
+    editor.detail = craft ? 'PhotoCraft is connected.' : `${i.editor} is open and connected.`;
+  }
+  if (ready && i.awaitingRestart) {
+    const added = `${i.awaitingRestart} is installed, but the editing engine does not have it yet. To use it, save your open photos, then restart the engine.`;
+    if (editor.state === 'done') editor.detail = `${editor.detail} ${added}`;
+    else {
+      editor.title = 'Photo editor';
+      editor.detail = added;
+    }
+    editor.secondary = { id: 'restart', label: 'Restart engine' };
   }
 
   const apps: Step = { id: 'apps', title: 'AI apps set up', state: 'todo', detail: '', action: { id: 'setup', label: 'Go to AI apps' } };
@@ -230,12 +241,22 @@ export function isLinux(userAgent: string = typeof navigator === 'undefined' ? '
   return /linux/i.test(userAgent) && !/android/i.test(userAgent);
 }
 
-/** Shown on Linux where GIMP is not found: GIMP 3 is needed, and the distro packages are still GIMP 2.10. */
-export const GIMP_MISSING_LINE = 'GIMP 3 was not found. Install it with: flatpak install flathub org.gimp.GIMP';
+/** Whether the status report found no editor at all. An older engine's report does not mention PhotoCraft. */
+export function noEditorIn(editors: {
+  photoshop: { found: boolean };
+  gimp: { found: boolean };
+  photocraft?: { found: boolean };
+}): boolean {
+  return !editors.photoshop.found && !editors.gimp.found && editors.photocraft?.found !== true;
+}
 
-/** Windows and macOS, when neither editor is installed. */
+/** Linux, when no editor is installed: GIMP 3 is needed, and the distro packages are still GIMP 2.10. */
+export const NO_EDITOR_LINE_LINUX =
+  'No photo editor found. Editmamei works with PhotoCraft or GIMP 3, which are both free. To get GIMP 3: flatpak install flathub org.gimp.GIMP';
+
+/** Windows and macOS, when no editor is installed. */
 export const NO_EDITOR_LINE =
-  'No photo editor found. Editmamei works with Photoshop or GIMP 3 (free). If you use Photoshop, open it, then click Check again.';
+  'No photo editor found. Editmamei works with Photoshop, or with GIMP 3 or PhotoCraft, which are both free. If you use Photoshop, open it, then click Check again.';
 
 /** Opens GIMP's download page (Flathub on Linux). */
 export const GET_GIMP = { id: 'gimp', label: 'Get GIMP' } as const;

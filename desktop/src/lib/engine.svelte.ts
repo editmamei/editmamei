@@ -5,11 +5,11 @@ import { onEngineLog, tauriIO } from './tauri-io';
 import { MCP_APPS_EXTENSION, hasPanel, panelHtml } from './panel-host';
 import { version } from '../../package.json';
 import { bump } from './telemetry';
-import { getSettings, getStatus, setConfig, type DefaultEditorSetting } from './cli';
+import { getSettings, getStatus, setConfig, type DefaultEditorSetting, type SettingsFile } from './cli';
 import { prefersGimp } from './chat/tools';
 import { isVerbSurface } from './chat/verbs';
 import type { ToolInfo } from './chat/types';
-import { pingFromStatus, pingTool } from './tool-names';
+import { drivenEditor, editorAwaitingRestart, pingFromStatus, pingTool, type EditorName } from './tool-names';
 import { moduleUpdateIn } from './module-update';
 
 /** What the chat needs to know about one engine tool; defined with the chat's shared core, which runs outside the app too. */
@@ -53,10 +53,16 @@ class EngineSession {
   photoshopFound = $state<boolean | null>(null);
   /** null until the status report has answered; then whether GIMP is installed. */
   gimpFound = $state<boolean | null>(null);
+  /** null until the status report has answered (or from an older engine); then whether PhotoCraft is installed. */
+  photocraftFound = $state<boolean | null>(null);
   /** The engine build's edition from the status report ('dev' shows tools still being built); null when unknown or an older engine. */
   engineEdition = $state<string | null>(null);
   /** The editors whose tools the engine has loaded, as the last `status` verb call reported them (verb surface only). */
   loadedEditors = $state<string[]>([]);
+  /** The loaded ones that the engine did not find on this computer, from the same answer. */
+  absentEditors = $state<string[]>([]);
+  /** The saved `editor` setting: which editors the engine loads. */
+  private pinnedEditor = $state<SettingsFile['editor']>('auto');
   /** The saved `default_editor` setting: which loaded editor a verb call goes to when nothing else decides it. */
   defaultEditor = $state<DefaultEditorSetting>('auto');
   /** The Pro module version this engine downloaded for its next start, or null. A new start loads it and clears this. */
@@ -74,6 +80,8 @@ class EngineSession {
     this.status = 'starting';
     this.error = '';
     this.moduleReady = null;
+    this.loadedEditors = [];
+    this.absentEditors = [];
     try {
       this.logUnsub ??= await onEngineLog((l) => {
         this.logs = [...this.logs.slice(-499), l];
@@ -144,14 +152,18 @@ class EngineSession {
 
   /**
    * The editor the engine drives. Per-editor tools: GIMP when it has GIMP tools and either no Photoshop ones or no
-   * Photoshop installed. Verb surface: the saved default editor when it is one of these two, else Photoshop unless it
-   * is known to be missing and GIMP is there.
+   * Photoshop installed. Verb surface: see `drivenEditor`.
    */
-  get editor(): 'Photoshop' | 'GIMP' {
+  get editor(): EditorName {
     if (this.verbSurface) {
-      if (this.defaultEditor === 'gimp') return 'GIMP';
-      if (this.defaultEditor === 'photoshop') return 'Photoshop';
-      return this.photoshopFound === false && this.gimpFound === true ? 'GIMP' : 'Photoshop';
+      return drivenEditor({
+        saved: this.defaultEditor,
+        loaded: this.loadedEditors,
+        absent: this.absentEditors,
+        photoshopFound: this.photoshopFound,
+        gimpFound: this.gimpFound,
+        photocraftFound: this.photocraftFound
+      });
     }
     return prefersGimp(this.toolNames, this.photoshopFound) ? 'GIMP' : 'Photoshop';
   }
@@ -173,14 +185,44 @@ class EngineSession {
       async (s) => {
         this.photoshopFound = s.editors.photoshop.found;
         this.gimpFound = s.editors.gimp.found;
+        this.photocraftFound = s.editors.photocraft?.found ?? null;
         this.engineEdition = s.edition ?? null;
-        this.defaultEditor = (await getSettings().catch(() => null))?.default_editor ?? 'auto';
+        const settings = await getSettings().catch(() => null);
+        this.defaultEditor = settings?.default_editor ?? 'auto';
+        this.pinnedEditor = settings?.editor ?? 'auto';
       },
       () => {
         this.photoshopFound = null;
       }
     );
     return this.editorsCheck;
+  }
+
+  /**
+   * An installed editor that the engine has only after a restart. The person restarts it:
+   * that closes the photos that are open in GIMP, or in a PhotoCraft without a window. Photoshop needs no restart, the
+   * engine looks for it again by itself.
+   */
+  get awaitingRestart(): EditorName | null {
+    if (this.status !== 'ready') return null;
+    return editorAwaitingRestart({
+      loaded: this.loadedEditors,
+      absent: this.absentEditors,
+      gimpFound: this.gimpFound,
+      photocraftFound: this.photocraftFound,
+      pinned: this.pinnedEditor
+    });
+  }
+
+  /** Looks for the editors again ("Check again"), and asks the engine about the one it drives. */
+  async lookAgain(): Promise<void> {
+    if (!this.started()) await this.connect();
+    else {
+      // A report that is still being made may be from before the install: a fresh one follows it.
+      await this.checkEditors();
+      this.editorsCheck = null;
+    }
+    await this.runPing();
   }
 
   /** Asks the engine which panels it serves (resources/list); a build without panels has none. */
@@ -252,9 +294,13 @@ class EngineSession {
       }
       if (tool === 'status') {
         // The verb surface has no per-editor ping: the status verb says which editors are loaded and answering.
+        const editors = (res.structuredContent as { editors?: { editor: string; loaded: boolean; not_running?: string }[] } | undefined)?.editors;
+        // First: which editor the ping is about depends on what is loaded.
+        if (editors) {
+          this.loadedEditors = editors.filter((e) => e.loaded).map((e) => e.editor);
+          this.absentEditors = editors.filter((e) => e.not_running === 'absent').map((e) => e.editor);
+        }
         this.ping = pingFromStatus({ isError: !!res.isError, text, data: (res.structuredContent ?? null) as Record<string, unknown> | null }, this.editor);
-        const editors = (res.structuredContent as { editors?: { editor: string; loaded: boolean }[] } | undefined)?.editors;
-        if (editors) this.loadedEditors = editors.filter((e) => e.loaded).map((e) => e.editor);
       } else {
         this.ping = { isError: !!res.isError, text, data };
       }

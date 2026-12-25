@@ -10,7 +10,7 @@
   import { cardLabel } from './describe';
   import { panelSummary } from './markdown';
   import { conversationItems, stepsCountText, stepsOpen, stepsSummary } from './steps';
-  import type { ChatMsg } from './types';
+  import type { ChatMsg, EditorName } from './types';
 
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
   type Notice = Extract<ChatMsg, { role: 'notice' }>;
@@ -26,7 +26,7 @@
     messages: ChatMsg[];
     /** The document opened last, which the tool cards can name. */
     doc?: string;
-    editor?: 'Photoshop' | 'GIMP';
+    editor?: EditorName;
     answers?: CardAnswers;
     /** Opens a file path in a reply; left out, paths are plain text. */
     openPath?: (path: string) => Promise<void>;

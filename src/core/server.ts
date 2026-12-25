@@ -105,6 +105,9 @@ const MAKES_A_DOCUMENT = new Set(['open_photo', 'new_canvas', LAYOUT_TOOL]);
  */
 const REMOTE_LAYOUT_MS = 105_000;
 
+/** How long a call that may go to several editors waits to learn which of them are installed. */
+export const EDITOR_SEARCH_WAIT_MS = 5000;
+
 /** What ps_list_capabilities says while tools that spend Adobe generative credits are off. */
 export const ADOBE_CREDIT_TOOLS_OFF_NOTE =
   "Turned off by the person: tools that run Photoshop features costing Adobe generative AI credits (such as Relight). If they ask for one, say it's off and how to turn it on: in Claude Desktop, turn on 'Allow Adobe generative AI tools' in Editmamei's extension settings (if it's already on, switch it off and back on); anywhere else, run `editmamei config set automation.allow_adobe_generative_credits true`. Then restart the AI app.";
@@ -788,6 +791,39 @@ export class EditmameiServer {
     this.registerTools();
   }
 
+  /** A search for the editors outlasted a call's wait and still runs: later calls don't wait for it. */
+  private editorSearchSlow = false;
+
+  /**
+   * Whether an editor whose tools are registered is known not to be on this computer. Photoshop's
+   * register without a check, and GIMP's do on Linux or when pinned (`resolveEditorRegistration`).
+   */
+  private isEditorMissing(editor: string): boolean {
+    if (editor === 'photoshop') return this.session.getConnection().isKnownMissing();
+    if (editor === 'gimp') return this.gimpBackend?.knownMissing ?? false;
+    return false;
+  }
+
+  /** The search for the editors has ended, or has taken so long that a call should not wait for it. */
+  private async lookedForEditors(): Promise<void> {
+    if (this.editorSearchSlow) return;
+    const search = Promise.allSettled([
+      this.editorOpts.registerPhotoshop ? this.session.getConnection().searched() : undefined,
+      this.gimpBackend?.prepare(),
+    ]).then(() => {
+      this.editorSearchSlow = false;
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const enough = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        this.editorSearchSlow = true;
+        resolve();
+      }, EDITOR_SEARCH_WAIT_MS);
+    });
+    await Promise.race([search, enough]);
+    clearTimeout(timer);
+  }
+
   /**
    * The license advisory suffix for a `ps_ping` response — a leading space plus the
    * advisory, or an empty string when there is nothing to say or it has already
@@ -1024,6 +1060,8 @@ export class EditmameiServer {
         spec: (name) => this.toolRegistry.get(name)?.tool,
         ops: this.kernel.ops,
         onScriptWork: (editor) => this.recordVerbScriptWork(editor),
+        missing: (editor) => this.isEditorMissing(editor),
+        lookedForEditors: () => this.lookedForEditors(),
         // Only what tools/list shows, so the guide never describes a tool the surface hides.
         served: (name) => this.advertisedTools().find((t) => t.name === name),
       });

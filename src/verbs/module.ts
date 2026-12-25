@@ -154,6 +154,10 @@ export interface VerbsModuleOptions {
   ops?: OpRegistry;
   /** See VerbEngineDeps.onScriptWork. */
   onScriptWork?(editor: EditorId): void;
+  /** See VerbEngineDeps.missing. */
+  missing?(editor: EditorId): boolean;
+  /** See VerbEngineDeps.lookedForEditors. */
+  lookedForEditors?(): Promise<void>;
   /** A tool tools/list shows that isn't a verb, so tool_guide can answer for it. */
   served?(name: string): PlainTool | undefined;
   /**
@@ -661,7 +665,8 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     const notes: string[] = [];
     // Every editor at once, each time-boxed: one that is still starting (GIMP's first launch)
     // must not hold up the others' answer.
-    const editors = engine!.router.loaded();
+    await engine!.looked();
+    const editors = engine!.router.here();
     const lists = await Promise.allSettled(
       editors.map((editor) =>
         withTimeout(
@@ -747,6 +752,11 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           ping && !ping.isError ? ping : undefined,
           adapter.derive?.from
         );
+        // Asked after its ping, which looks for the editor again: it may have been installed since.
+        if (engine!.router.missing(editor)) {
+          detail.not_running = 'absent';
+          detail.notes = ['It was not found on this computer.'];
+        }
         if (editor === 'photoshop' && ctx.has('ps_list_capabilities')) {
           const caps = await ask('ps_list_capabilities');
           const off = (caps?.structuredContent as { adobe_credit_tools_off?: unknown } | undefined)
@@ -762,7 +772,12 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   async function status(): Promise<ToolResult> {
     const r = engine!.router;
     const loaded = r.loaded();
-    const [docs, details] = await Promise.all([documentsEverywhere(), editorDetails(loaded)]);
+    await engine!.looked();
+    const asked = r.here();
+    const [listed, details] = await Promise.all([documentsEverywhere(), editorDetails(loaded)]);
+    const here = r.here();
+    // The pings look for the editors again: one found only now has documents to list too.
+    const docs = here.some((e) => !asked.includes(e)) ? await documentsEverywhere() : listed;
     const families = Object.values(FAMILIES).map((f) => ({
       family: f.id,
       title: f.title,
@@ -774,7 +789,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           ops: v.ops.map((o) => ({
             op: o.name,
             consistency: o.consistency,
-            editors: loaded.filter((e) => r.available(e, v.name, o.name) !== undefined),
+            editors: here.filter((e) => r.available(e, v.name, o.name) !== undefined),
           })),
         })),
       host_only: HOST_ONLY.filter((h) => h.family === f.id).map((h) => h.name),
@@ -815,7 +830,9 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     const notice = editors.find((e) => e.update_notice)?.update_notice;
     // The machine's raw developers are a built-in editor's: a host's own editor develops its own way.
     const raw = loaded.some(isBuiltinEditor)
-      ? rawDevelopersListed(loaded.includes('photoshop') && has('ps_develop_raw'))
+      ? rawDevelopersListed(
+          loaded.includes('photoshop') && !r.missing('photoshop') && has('ps_develop_raw')
+        )
       : [];
     return {
       content: [
@@ -1004,6 +1021,8 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         executeScript: (body, timeoutMs) => h.executeScript(body, timeoutMs),
         defaultEditor: () => defaultEditorSetting(),
         onScriptWork: opts.onScriptWork,
+        ...(opts.missing ? { missing: opts.missing } : {}),
+        ...(opts.lookedForEditors ? { lookedForEditors: opts.lookedForEditors } : {}),
         ...(opts.sessionKey ? { sessionKey: opts.sessionKey } : {}),
       });
       for (const base of CORE_VERBS) {

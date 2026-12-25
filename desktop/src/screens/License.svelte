@@ -234,7 +234,7 @@
     </button>
   {:else}
     <p class="mt-3 text-sm">
-      This frees this computer's seat. Editmamei locks here until you activate again. Continue?
+      This frees this computer's seat. Pro turns off here until you activate again. Continue?
     </p>
     <div class="mt-3 flex gap-2">
       <button

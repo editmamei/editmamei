@@ -7,11 +7,12 @@ import {
   engineErrorSentence,
   formatDate,
   gettingStarted,
-  GIMP_MISSING_LINE,
   isLinux,
   keychainName,
   licenseReasonSentence,
   NO_EDITOR_LINE,
+  NO_EDITOR_LINE_LINUX,
+  noEditorIn,
   proUnlocked,
   thinkingText,
   visibleClients,
@@ -207,12 +208,14 @@ describe('Linux', () => {
     expect(visibleClients(all, true).map((c) => c.id)).toEqual(['cursor']);
     expect(visibleClients(all, false)).toHaveLength(2);
   });
-  it('tells a Linux user without GIMP how to get GIMP 3', () => {
-    const steps = gettingStarted({ ...base(), linuxGimpFound: false, engine: { status: 'ready', error: '' }, editor: 'GIMP' });
+  it('tells a Linux user without an editor how to get GIMP 3', () => {
+    const ping = { isError: false, data: { connected: false } };
+    const steps = gettingStarted({ ...base(), noEditorFound: true, linux: true, ping });
     const editor = steps.find((s) => s.id === 'editor')!;
     expect(editor.state).toBe('problem');
-    expect(editor.detail).toBe(GIMP_MISSING_LINE);
-    expect(GIMP_MISSING_LINE).toContain('flatpak install flathub org.gimp.GIMP');
+    expect(editor.detail).toBe(NO_EDITOR_LINE_LINUX);
+    expect(NO_EDITOR_LINE_LINUX).not.toContain('Photoshop');
+    expect(NO_EDITOR_LINE_LINUX).toContain('flatpak install flathub org.gimp.GIMP');
     expect(editor.secondary).toEqual({ id: 'gimp', label: 'Get GIMP' });
     expect(editor.action.id).toBe('recheck');
   });
@@ -229,7 +232,7 @@ describe('no photo editor (Windows and macOS)', () => {
     const editor = steps.find((s) => s.id === 'editor')!;
     expect(editor.state).toBe('problem');
     expect(editor.detail).toBe(NO_EDITOR_LINE);
-    expect(NO_EDITOR_LINE).toMatch(/Photoshop or GIMP 3 \(free\)/);
+    expect(NO_EDITOR_LINE).toMatch(/Photoshop, or with GIMP 3 or PhotoCraft/);
     expect(editor.secondary).toEqual({ id: 'gimp', label: 'Get GIMP' });
     expect(editor.action).toEqual({ id: 'recheck', label: 'Check again' });
   });
@@ -251,6 +254,45 @@ describe('no photo editor (Windows and macOS)', () => {
     const editor = steps.find((s) => s.id === 'editor')!;
     expect(editor.state).toBe('done');
     expect(editor.secondary).toBeUndefined();
+  });
+});
+
+describe('an editor the engine has only after a restart', () => {
+  const row = (over: Partial<StartInput>) => gettingStarted(base({ awaitingRestart: 'GIMP', ...over })).find((s) => s.id === 'editor')!;
+  it('offers the restart and says to save first, beside an editor that works', () => {
+    const r = row({ editor: 'PhotoCraft' });
+    expect(r.state).toBe('done');
+    expect(r.detail).toMatch(/^PhotoCraft is connected\. GIMP is installed, .* save your open photos, then restart/);
+    expect(r.secondary).toEqual({ id: 'restart', label: 'Restart engine' });
+    expect(r.action.id).toBe('recheck');
+  });
+  it('takes the place of a complaint about the editor that is not there', () => {
+    const r = row({ ping: { isError: false, data: { connected: false } } });
+    expect(r.state).toBe('problem');
+    expect(r.title).toBe('Photo editor');
+    expect(r.detail).toMatch(/^GIMP is installed/);
+  });
+  it('is not mentioned while the engine restarts', () => {
+    const r = row({ engine: { status: 'ready', error: '', restarting: true } });
+    expect(r.detail).toBe('Waiting for the editing engine.');
+    expect(r.secondary).toBeUndefined();
+  });
+});
+
+describe('PhotoCraft as the editor', () => {
+  const none = { photoshop: { found: false }, gimp: { found: false } };
+  it('counts as a photo editor, and an older report that leaves it out counts it as not found', () => {
+    expect(noEditorIn({ ...none, photocraft: { found: true } })).toBe(false);
+    expect(noEditorIn({ ...none, photocraft: { found: false } })).toBe(true);
+    expect(noEditorIn(none)).toBe(true);
+    expect(noEditorIn({ ...none, gimp: { found: true } })).toBe(false);
+  });
+  it('is not asked to be open: it works with its window closed', () => {
+    const row = (connected: boolean) =>
+      gettingStarted(base({ editor: 'PhotoCraft', ping: { isError: false, data: { connected } } })).find((s) => s.id === 'editor')!;
+    expect(row(true)).toMatchObject({ state: 'done', title: 'PhotoCraft ready', detail: 'PhotoCraft is connected.' });
+    expect(row(false).state).toBe('problem');
+    expect(row(false).detail).not.toMatch(/Open PhotoCraft/);
   });
 });
 

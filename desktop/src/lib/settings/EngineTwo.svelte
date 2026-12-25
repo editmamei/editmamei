@@ -12,6 +12,7 @@
     defaultEditorOptions({
       photoshopFound: engine.photoshopFound,
       gimpFound: engine.gimpFound,
+      photocraftFound: engine.photocraftFound,
       loadedEditors: engine.loadedEditors,
       hasPhotocraftTool: engine.hasTool('pc_ping'),
       saved: engine.defaultEditor
