@@ -8,15 +8,20 @@
 <head>
 <meta charset="utf-8">
 <title>How Editmamei works</title>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,200..800&display=block" rel="stylesheet">
 <style>
+  /* Our own typeface, from the Desktop app. */
+  @font-face { font-family: 'Editmamei Wink'; font-weight: 700 799; src: url('../../../desktop/src/assets/fonts/editmamei-wink-bold.woff2'); }
+  @font-face { font-family: 'Editmamei Wink Text'; font-weight: 400 499; src: url('../../../desktop/src/assets/fonts/editmamei-wink-text-regular.woff2'); }
+  @font-face { font-family: 'Editmamei Wink Text'; font-weight: 500 599; src: url('../../../desktop/src/assets/fonts/editmamei-wink-text-medium.woff2'); }
+  @font-face { font-family: 'Editmamei Wink Text'; font-weight: 600 699; src: url('../../../desktop/src/assets/fonts/editmamei-wink-text-semibold.woff2'); }
+  @font-face { font-family: 'Editmamei Wink Text'; font-weight: 700; src: url('../../../desktop/src/assets/fonts/editmamei-wink-text-bold.woff2'); }
   :root {
     --deep: #08130f; --brand-deep: #0f2922; --brand: #143731; --brand-light: #1f4d44;
     --lime: #ceff8c; --paper: #f7f4ec; --muted: #b9c9c2; --clay: #ffb08f;
   }
   * { box-sizing: border-box; margin: 0; }
   html, body { background: transparent; }
-  body { width: 1200px; font-family: 'Bricolage Grotesque', system-ui, sans-serif; color: var(--paper); }
+  body { width: 1200px; font-family: 'Editmamei Wink Text', system-ui, sans-serif; color: var(--paper); }
   #diagram {
     position: relative; width: 1200px; height: 744px; border-radius: 30px; overflow: hidden;
     background:
@@ -37,7 +42,7 @@
 
   /* Nodes */
   .node { border-radius: 20px; background: rgba(20,55,49,.62); border: 1px solid rgba(255,255,255,.14); padding: 20px 22px; }
-  .title { font-size: 26px; font-weight: 720; letter-spacing: -.015em; line-height: 1.1; }
+  .title { font-family: 'Editmamei Wink', sans-serif; font-size: 26px; font-weight: 720; line-height: 1.1; }
   .sub { margin-top: 7px; font-size: 18px; line-height: 1.32; color: var(--muted); }
   .icon { flex: none; width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; }
   .bubble { margin-top: 18px; padding: 12px 15px; border-radius: 15px 15px 4px 15px; background: #faf9f5; color: var(--brand);
@@ -54,8 +59,9 @@
 
   .group { border-radius: 20px; border: 1px solid rgba(206,255,140,.26); background: rgba(206,255,140,.035); }
   .group-tag { font-size: 16px; font-weight: 650; color: #d3dfd9; }
-  .ed { position: absolute; left: 16px; width: 236px; height: 118px; padding: 0 18px; display: flex; flex-direction: column; justify-content: center; }
-  .ed .title { font-size: 25px; white-space: nowrap; }
+  .ed { position: absolute; left: 16px; width: 236px; height: 80px; padding: 0 18px; display: flex; flex-direction: column; justify-content: center; }
+  .ed .title { font-size: 23px; white-space: nowrap; }
+  .ed .sub { margin-top: 4px; font-size: 16.5px; }
   /* Wire labels */
   .wl { position: absolute; font-size: 17px; line-height: 1.22; font-weight: 560; color: var(--lime); text-align: center; }
   .wl small { display: block; font-size: 15.5px; font-weight: 450; color: var(--muted); }
@@ -99,8 +105,9 @@
     </g>
     <!-- Editmamei and the editors -->
     <g stroke="#ceff8c" stroke-width="3">
-      <path d="M720 363C790 363 810 334 900 334" marker-end="url(#al)" marker-start="url(#al)"/>
-      <path d="M720 423C790 423 810 468 900 468" marker-end="url(#al)" marker-start="url(#al)"/>
+      <path d="M720 343C790 343 810 316 900 316" marker-end="url(#al)" marker-start="url(#al)"/>
+      <path d="M720 404H900" marker-end="url(#al)" marker-start="url(#al)"/>
+      <path d="M720 465C790 465 810 492 900 492" marker-end="url(#al)" marker-start="url(#al)"/>
     </g>
     <!-- Editors to the layered file -->
     <path d="M1022 548V586" stroke="#ceff8c" stroke-width="3" marker-end="url(#al)"/>
@@ -146,23 +153,29 @@
   <div class="abs node hero" style="left:460px;top:240px;width:260px;height:306px;padding:18px 20px">
     <div class="head"><img src="logo-on-dark.png" alt=""><div class="title">Editmamei</div></div>
     <div class="sub" style="color:#dbe6e0;margin-top:6px">Runs each step with the editor's own tools</div>
-    <div class="cap"><b>On-device vision</b><span>Faces, objects and scenes</span></div>
+    <div class="cap"><b>On-device vision</b><span>Faces, objects and scenes in Photoshop and PhotoCraft</span></div>
     <div class="cap"><b>Measurements</b><span>Histograms, comparisons</span></div>
   </div>
 
   <!-- Editmamei and editor labels -->
-  <div class="wl" style="left:734px;top:272px;width:150px;text-align:left">ExtendScript<small>COM or AppleScript</small></div>
-  <div class="wl" style="left:734px;top:482px;width:150px;text-align:left">Python-Fu<small>Headless process</small></div>
+  <div class="wl" style="left:734px;top:266px;width:150px;text-align:left">ExtendScript<small>COM or AppleScript</small></div>
+  <div class="wl" style="left:734px;top:375px;width:150px;text-align:left">Python-Fu</div>
+  <div class="wl" style="left:734px;top:412px;width:150px;text-align:left"><small>Headless process</small></div>
+  <div class="wl" style="left:734px;top:500px;width:150px;text-align:left">photocraft-cli<small>Window or headless</small></div>
 
   <!-- Editors -->
   <div class="abs group-tag" style="left:904px;top:252px">Your editor</div>
   <div class="abs" style="left:888px;top:240px;width:268px;height:306px">
-    <div class="node ed" style="top:38px">
+    <div class="node ed" style="top:36px">
       <div class="title">Photoshop 2026</div>
       <div class="sub">Windows, macOS</div>
     </div>
-    <div class="node ed" style="top:172px">
+    <div class="node ed" style="top:124px">
       <div class="title">GIMP 3.2</div>
+      <div class="sub">Windows, macOS, Linux</div>
+    </div>
+    <div class="node ed" style="top:212px">
+      <div class="title">PhotoCraft</div>
       <div class="sub">Windows, macOS, Linux</div>
     </div>
   </div>
