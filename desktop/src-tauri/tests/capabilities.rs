@@ -53,6 +53,8 @@ fn the_main_window_has_the_connect_and_mindsets_folder_commands_and_nothing_gene
         "allow-connect-unlink",
         "allow-connect-http",
         "allow-connect-download",
+        "allow-pro-turn-on",
+        "allow-pro-from-account",
         "allow-account-credits",
         "allow-account-chat",
         "allow-mindsets-open-folder",

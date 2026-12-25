@@ -1,6 +1,7 @@
 import { engine } from './engine.svelte';
 import { getLicense, type LicenseReport } from './cli';
-import { deriveEdition, type Edition } from './edition';
+import { deriveEdition, proToolsPresent, type Edition } from './edition';
+import { proToolsLocked } from './tool-names';
 
 /** The plan, used by every screen: one store. Free until the engine says otherwise; unknown while it starts. */
 class EditionStore {
@@ -11,7 +12,13 @@ class EditionStore {
     return engine.status === 'idle' || engine.status === 'starting';
   }
 
+  /** The running engine has Pro tools that do their work. */
+  get toolsLoaded(): boolean {
+    return proToolsPresent(engine.toolNames) && !proToolsLocked(engine.tools);
+  }
+
   get value(): Edition {
+    if (!this.toolsLoaded) return 'free';
     return deriveEdition(engine.toolNames, this.license);
   }
 

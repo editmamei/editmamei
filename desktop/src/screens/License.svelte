@@ -2,7 +2,11 @@
   import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
   import { activateLicense, deactivateLicense, getLicense, isLicenseKeyShape, LICENSE_KEY_MAX, openUpgradePage, type LicenseReport } from '../lib/cli';
+  import { connectLinkState as link } from '../lib/connect-state.svelte';
   import { edition } from '../lib/edition.svelte';
+  import { nav } from '../lib/nav.svelte';
+  import { pro } from '../lib/pro.svelte';
+  import ProAccount from '../lib/ProAccount.svelte';
   import { PRO_ADDS } from '../lib/gating';
   import { chat } from '../lib/chat/chat.svelte';
   import { engine } from '../lib/engine.svelte';
@@ -27,17 +31,23 @@
       loadError = errorText(e);
     }
     await edition.refresh();
+    await pro.refresh();
   }
 
   async function upgrade() {
     upgradeError = '';
     try {
       await openUpgradePage();
+      pro.buying();
     } catch (e) {
       upgradeError = errorText(e);
     }
   }
   onMount(() => void refresh());
+  // The account may turn Pro on while this page is open.
+  $effect(() => {
+    if (edition.license) lic = edition.license;
+  });
 
   async function activate(e?: SubmitEvent) {
     e?.preventDefault();
@@ -54,6 +64,7 @@
       const out = await activateLicense(k);
       if (out.code === 0) {
         key = '';
+        pro.forget();
         message = {
           at: 'activate',
           ok: true,
@@ -97,12 +108,22 @@
     busy = true;
     message = null;
     try {
+      const byAccount = pro.fromAccount && link.linked;
       const out = await deactivateLicense();
       message = out.code === 0
-        ? { at: 'deactivate', ok: true, text: 'This computer is deactivated. You can activate it again, or use your key on another computer.' }
+        ? {
+            at: 'deactivate',
+            ok: true,
+            text: byAccount
+              ? 'This computer is deactivated. To use Pro here again, choose "Turn on the Pro I have" above.'
+              : 'This computer is deactivated. You can activate it again, or use your key on another computer.'
+          }
         : { at: 'deactivate', ok: false, text: 'This computer could not be deactivated. Try again in a moment.', detail: (out.stdout + out.stderr).trim() };
       // The engine keeps the tools it started with, so start it again: the plan is read from them.
-      if (out.code === 0) await engine.restart().catch(() => {});
+      if (out.code === 0) {
+        pro.forget();
+        await engine.restart().catch(() => {});
+      }
     } catch (e) {
       message = { at: 'deactivate', ok: false, text: 'This computer could not be deactivated. Try again in a moment.', detail: errorText(e) };
     }
@@ -133,7 +154,13 @@
 
 <h2 class="text-xl font-bold tracking-tight">Plan and license</h2>
 <p class="mt-2 text-sm font-medium" data-testid="plan-line">
-  {edition.checking ? 'Checking your plan...' : edition.isPro ? 'You are on Editmamei Pro.' : 'You are on the Free plan.'}
+  {edition.checking
+    ? 'Checking your plan...'
+    : edition.isPro
+      ? 'You are on Editmamei Pro.'
+      : pro.waiting
+        ? 'Editmamei Pro is on. The engine loads its tools when it restarts.'
+        : 'You are on the Free plan.'}
 </p>
 
 <section class="mt-4 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="pro-adds">
@@ -144,7 +171,7 @@
     {/each}
   </ul>
   <p class="mt-3 text-xs text-brand-light">Signing in, opening your cloud photos and the chat don't need Pro.</p>
-  {#if !edition.isPro}
+  {#if !edition.isPro && !pro.waiting}
     <div class="mt-4 flex flex-wrap items-center gap-3">
       <button
         type="button"
@@ -152,11 +179,34 @@
         onclick={upgrade}
         class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light">Upgrade to Pro</button
       >
-      <span class="text-xs text-brand-light">Opens editmamei.com in your browser. Paste your license key below when you have it.</span>
+      <span class="text-xs text-brand-light" data-testid="upgrade-next">
+        {link.linked
+          ? 'Opens editmamei.com in your browser. Buy with the email of your Editmamei account, and Pro turns on when you come back here.'
+          : 'Opens editmamei.com in your browser. Then sign in here with the same email and Pro turns on, or paste your license key below.'}
+      </span>
     </div>
     {#if upgradeError}<p class="mt-2 text-sm text-terracotta-ink" data-testid="upgrade-error">{upgradeError}</p>{/if}
   {/if}
 </section>
+
+{#if !edition.isPro}
+  <section class="mt-4 rounded-xl border border-prompt-border bg-prompt p-5" data-testid="license-account">
+    <div class="text-xs font-semibold tracking-wide text-brand/70 uppercase">{pro.waiting ? 'One more step' : 'Already have Pro?'}</div>
+    <div class="mt-3">
+      {#if link.linked || pro.waiting}
+        <ProAccount />
+      {:else}
+        <p class="text-sm">Sign in with the email you bought it with, and Pro turns on by itself. Or paste your license key below.</p>
+        <button
+          type="button"
+          data-testid="license-sign-in"
+          onclick={() => (nav.current = 'account')}
+          class="mt-3 rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage">Go to Account</button
+        >
+      {/if}
+    </div>
+  </section>
+{/if}
 
 {#if loadError}
   <p class="mt-4 text-sm text-terracotta-ink">

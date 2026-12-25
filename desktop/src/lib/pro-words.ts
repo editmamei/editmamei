@@ -1,0 +1,31 @@
+// What the app says about Pro that comes with the sign-in. Pure, so it is unit tested; the store is pro.svelte.ts.
+
+/** How asking the account for Pro ended, as Rust says it (`Found` in pro.rs). */
+export type ProFound = 'on' | 'already' | 'none' | 'full' | 'failed' | 'unchecked' | 'signed_out' | 'stopped';
+/** What signing out did to Pro that came from the account (`Left` in pro.rs). */
+export type ProLeft = 'off' | 'off_here_only' | 'still_on';
+
+const FOUND: Record<ProFound, string> = {
+  on: '',
+  already: '',
+  none: 'No Pro plan was found under the email of your Editmamei account. If you bought it with another email, paste your license key under Settings, Plan and license.',
+  full: 'You have Pro, but it is already in use on two computers. On one of them, open Settings, Plan and license and choose Deactivate this computer, or remove one in your account portal (the Manage link in your purchase email). Then turn it on here.',
+  failed: 'You have Pro, but it could not be turned on just now. Check your internet connection, then try again.',
+  unchecked: 'Your account could not be checked for Pro just now. Try again in a minute.',
+  signed_out: '',
+  stopped: ''
+};
+
+/** An answer this version does not know was no check. */
+export const heardFound = (v: unknown): ProFound => (typeof v === 'string' && Object.hasOwn(FOUND, v) ? (v as ProFound) : 'unchecked');
+
+/** What to tell the person, or '' when there is nothing to add. */
+export const foundSentence = (found: ProFound | null): string => (found ? FOUND[found] : '');
+
+const LEFT: Record<ProLeft, string> = {
+  off: 'You are signed out. Pro is off on this computer, and another computer can use its place.',
+  off_here_only:
+    'You are signed out and Pro is off here, but the license service could not be reached, so this computer may still count as one of your two.',
+  still_on: 'You are signed out, but Pro could not be turned off. Open Settings, Plan and license and choose Deactivate this computer.'
+};
+export const leftSentence = (left: ProLeft): string => LEFT[left] ?? '';

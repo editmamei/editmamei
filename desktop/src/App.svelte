@@ -20,6 +20,8 @@
   import { chat } from './lib/chat/chat.svelte';
   import ReportDialog from './lib/report/ReportDialog.svelte';
   import UpdateBanner from './lib/UpdateBanner.svelte';
+  import ProNotice from './lib/ProNotice.svelte';
+  import { pro } from './lib/pro.svelte';
   import { updates } from './lib/updates.svelte';
 
   onMount(() => {
@@ -42,6 +44,13 @@
   $effect(() => {
     void link.linked;
     void remote.ask();
+  });
+
+  onMount(() => {
+    void pro.refresh();
+    const back = () => pro.back();
+    window.addEventListener('focus', back);
+    return () => window.removeEventListener('focus', back);
   });
 
   // A new tab or Settings section starts at the top.
@@ -95,6 +104,7 @@
   <Sidebar current={nav.current} onselect={(id) => (nav.current = id)} />
   <main bind:this={main} class="flex-1 overflow-y-auto bg-paper p-8">
     <UpdateBanner showUpdate={!(nav.current === 'settings' && nav.section === 'about')} />
+    <ProNotice />
     {#if engine.moduleReady && moduleLater !== engine.moduleReady}
       <div
         class="mx-auto mb-6 flex max-w-5xl items-center justify-between gap-4 rounded-xl border border-ochre bg-cream p-3 text-sm"

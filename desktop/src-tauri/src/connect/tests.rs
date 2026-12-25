@@ -369,6 +369,13 @@ pub(crate) struct FakeState {
     pub(crate) ai_refusal: Option<(u16, serde_json::Value)>,
     /// What it says that the plan has. None: it has no such address.
     pub(crate) included: Option<(u16, serde_json::Value)>,
+    /// What it answers about the Pro license. None: it has no such address.
+    pub(crate) pro: Option<(u16, serde_json::Value)>,
+    /// The sign-in each question about it came with.
+    pub(crate) pro_asked: Vec<String>,
+    pub(crate) pro_delay_ms: u64,
+    /// Signalled when such a question arrives.
+    pub(crate) pro_started: Arc<tokio::sync::Notify>,
 }
 
 pub(crate) struct Fake {
@@ -386,6 +393,11 @@ impl Fake {
         // The sign-in also asked for a token; start from a fresh signal.
         s.token_started = Arc::default();
         s.token_started.clone()
+    }
+
+    /// The server takes no renewal of the sign-in any more.
+    pub(crate) fn end_sign_in(&self) {
+        self.state.lock().unwrap().reject_refresh = true;
     }
 
     /// Editmamei AI takes `ms` to answer. The signal fires when a request arrives.
@@ -566,6 +578,15 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
                 _ => json_resp(401, serde_json::json!({"error": "invalid_token"})),
             }
         }
+        ("POST", "/desktop/pro") if s.pro.is_some() => {
+            let (status, body) = s.pro.clone().unwrap();
+            let auth = r.headers.get("authorization").cloned().unwrap_or_default();
+            s.pro_asked.push(auth.clone());
+            if auth != format!("Bearer {}", s.access) {
+                return json_resp(401, serde_json::json!({"error": "invalid_token"}));
+            }
+            json_resp(status, body)
+        }
         ("GET", p) if p == format!("/files/{TOKEN}/edited.jpg") => {
             s.file_auth.push(r.headers.contains_key("authorization"));
             if let Some(to) = &s.redirect_to {
@@ -638,6 +659,10 @@ async fn serve(mut sock: TcpStream, base: String, st: Arc<Mutex<FakeState>>) {
         let s = st.lock().unwrap();
         s.ai_started.notify_one();
         s.ai_delay_ms
+    } else if target == "/desktop/pro" {
+        let s = st.lock().unwrap();
+        s.pro_started.notify_one();
+        s.pro_delay_ms
     } else {
         0
     };
@@ -701,6 +726,27 @@ impl Store for MemStore {
         *self.0.lock().unwrap() = None;
         Ok(())
     }
+}
+
+/// The same sign-in in a keychain that refuses to delete it.
+pub(crate) fn undeletable(fake: &Fake, signed_in: &MemStore) -> ConnectState {
+    struct Undeletable(MemStore);
+    impl Store for Undeletable {
+        fn load(&self) -> Result<Option<Stored>, String> {
+            self.0.load()
+        }
+        fn save(&self, v: &Stored) -> Result<(), String> {
+            self.0.save(v)
+        }
+        fn delete(&self) -> Result<(), String> {
+            Err("The keychain is locked.".into())
+        }
+    }
+    let same = MemStore(Mutex::new(signed_in.load().unwrap()));
+    ConnectState::new(
+        Endpoints::new(&fake.base).unwrap(),
+        Arc::new(Undeletable(same)),
+    )
 }
 
 pub(crate) fn unlinked(fake: &Fake) -> (ConnectState, Arc<MemStore>) {

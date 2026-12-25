@@ -10,6 +10,12 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+### Added
+
+- **Signing in to Editmamei Desktop turns Pro on.** If you bought Pro with the email of your Editmamei account, you no longer
+  need to paste the license key. Signing out turns it off on that computer and frees its place. Pasting a key still works,
+  with or without an account, and Pro you turned on that way stays on when you sign out.
+
 ## [Editmamei Desktop 0.12.1] — 2026-12-25
 
 ### Changed

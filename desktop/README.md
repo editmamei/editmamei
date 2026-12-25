@@ -17,17 +17,19 @@ desktop/
     screens/License.svelte Status, activate, deactivate (behind a confirm)
     screens/Settings.svelte Setting toggles, editor select, AI models, About and updates
     screens/Chat.svelte    The chat: Editmamei AI on the account or the user's own model, engine tools, inline panels
-    screens/Account.svelte The Editmamei account: credits, saved chats, sign out
+    screens/Account.svelte The Editmamei account: plan, credits, saved chats, sign out
+    lib/pro.svelte.ts      Pro from the account: when it is asked, when the engine restarts, what is said (words in pro-words.ts)
     screens/FromConnect.svelte Cloud photos: the photos edited in the cloud, ready to open here
     lib/chat/              Chat loop, providers, tool selection, safe markdown, settings (unit tested)
   src-tauri/
     src/main.rs            App entry, plugins (updater, single-instance), timing log
     src/engine.rs          engine_start / engine_send / engine_stop, kill on exit
-    src/cli.rs             typed commands that run the launcher once (status_json, license_json, activate,
-                           deactivate, repair, use_desktop, config_list, config_set), launcher_path,
+    src/cli.rs             typed commands that run the launcher once (status_json, license_json, repair,
+                           use_desktop, config_list, config_set), launcher_path,
                            startup_args, claude_desktop_running, set_extension_enabled
   src-tauri/build.rs       Lists the app's commands (app manifest); capabilities/ grant them per window
     src/connect.rs         Sign-in to the Editmamei account (OAuth, tokens in the OS keychain) and the cloud photos
+    src/pro.rs             pro_turn_on, pro_from_account, activate, deactivate, connect_unlink: everything that changes the license
     src/account_ai.rs      account_credits / account_chat: Editmamei AI on the signed-in account
     src/ai.rs              Model providers: Ollama (loopback by default) and Anthropic (key in the OS keychain)
     src/updater.rs         update_check / update_check_at_launch / update_install over tauri-plugin-updater
@@ -100,7 +102,8 @@ and `sandbox="allow-scripts"` (opaque origin, no network) are what contain it.
 | Setup | `install --entry-command <launcher> --clients <ids> --skip-skill` (macOS and Linux: `--entry-command <shim> --entry-client-arg`, see below) |
 | Settings | `restore --entry-command <shim> --entry-command <launcher>` ("stop using Editmamei Desktop") |
 | (start, macOS and Linux) | `repoint --from <launcher> --to <shim>` |
-| License | `license --json`, `activate <key>`, `deactivate` |
+| License | `license --json`, `activate` (the key goes in `EDITMAMEI_LICENSE_KEY`), `deactivate` |
+| Account, License | `pro_turn_on`: `license --json`, then `activate` with the key from the account; signing out: `deactivate` |
 | Health | `repair` |
 | Settings | `config list`, `config set <key> <value>` |
 
@@ -187,6 +190,22 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
   built-in) rendered from the engine's `questions` payload. Mindsets are `.mindset` files in `~/.editmamei/mindsets`; "Open folder" shows that folder
   (importing or sharing is copying a file in or out). The engine lists `my_mindset` and `plan_edit` on either plan, so the app reads the plan from the Pro module's own tools and the license (`lib/edition.ts`), never from those two. Home shows whether panels
   are available (`resources/list` names the markup panel).
+
+## Pro from the account
+
+Someone who is signed in does not have to paste their license key (`src-tauri/src/pro.rs`, `lib/pro.svelte.ts`).
+
+- **When it asks:** after a sign-in, when the person presses the button, and when the window comes back after they opened the
+  pricing page. It never asks by itself at start. A license that works is left alone, and the account is not asked at all.
+- **The key stays in Rust.** `POST /desktop/pro` answers it to the app, which hands it to the engine's environment. The window gets
+  one word (`on`, `none`, `full`, `unchecked` and so on). Only a clear "no" counts as no; anything else is "could not check".
+- **Signing out** turns off Pro that came with the sign-in and frees this computer's place. The app keeps the id of that activation in
+  `pro-from-account.json` in its own config folder and compares it with the engine's, so Pro from a pasted key stays on.
+- **A sign-in that runs out, or an account that cannot be reached, changes nothing** about the license.
+- **One step at a time.** Asking, pasting, deactivating and signing out take turns, and the person's own step ends an open question.
+- The engine lists the Pro tools at its start, so it restarts once Pro is on: by itself when it has done nothing yet, otherwise when
+  the person says so. Signing out restarts it only when it has the Pro tools, and never without asking when a photo may be open.
+- **A failed activation is not tried again by itself:** each one can take one of the license's places.
 
 ## Chat and model providers (D3)
 
