@@ -194,6 +194,14 @@ describe('plan mode', () => {
     expect(planRefuses(undefined, 'plan', 'plan')).toBe(true);
   });
 
+  it('lets the chat edit, and so plans without a check-in, only when the turn and the person are both in Edit', async () => {
+    const { isEditing } = await import('../src/lib/chat/tools');
+    expect(isEditing('edit', 'edit')).toBe(true);
+    expect(isEditing('edit', 'plan')).toBe(false);
+    expect(isEditing('plan', 'edit')).toBe(false);
+    expect(isEditing('plan', 'plan')).toBe(false);
+  });
+
   it('tells the assistant to look and propose in plan mode, which a note on the user message switches on', async () => {
     const { systemPrompt, modeNote } = await import('../src/lib/chat/prompt');
     const p = systemPrompt({ canSeeImages: true, editor: 'Photoshop' });

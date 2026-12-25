@@ -83,7 +83,15 @@ export function planRefuses(
   runMode: WorkMode,
   currentMode: WorkMode
 ): boolean {
-  return (runMode === 'plan' || currentMode === 'plan') && !isLookOnly(tool);
+  return !isEditing(runMode, currentMode) && !isLookOnly(tool);
+}
+
+/**
+ * Whether the person lets the chat edit: the turn started in Edit mode and they have not switched to Plan since. Choosing
+ * Edit is the go-ahead, so a mindset's plan is asked for without its check-in.
+ */
+export function isEditing(runMode: WorkMode, currentMode: WorkMode): boolean {
+  return runMode === 'edit' && currentMode === 'edit';
 }
 
 /**

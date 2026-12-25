@@ -164,6 +164,11 @@ export const PLAN_EDIT_INPUT: ObjectSchema = {
       type: 'boolean',
       description: 'op=plan: measure the start again from the photo as it is now.',
     },
+    go_ahead: {
+      type: 'boolean',
+      description:
+        'op=plan: true only when the user said to go ahead without asking them first, so the plan has no check-in. A request for an edit alone is not that: leave it out.',
+    },
     documents: {
       type: 'array',
       items: {

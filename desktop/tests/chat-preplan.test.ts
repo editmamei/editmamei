@@ -55,6 +55,36 @@ describe('app-side mindset planning', () => {
     expect(out.text).toContain('PLAN: lift the shadows');
   });
 
+  it('says the edit is already asked for only when told so', async () => {
+    const asked = engine({ find: FOUND, plan: { content: text('P') } });
+    await planWithMindset({ request: 'make it better' }, 'plan_edit', asked.call, new LastPlan(), true);
+    expect(asked.calls[0]!.args).not.toHaveProperty('go_ahead');
+    expect(asked.calls[1]!.args).toMatchObject({ op: 'plan', go_ahead: true });
+    const planning = engine({ find: FOUND, plan: { content: text('P') } });
+    await planWithMindset({ request: 'make it better' }, 'plan_edit', planning.call, new LastPlan());
+    expect(planning.calls[1]!.args).not.toHaveProperty('go_ahead');
+  });
+
+  it('plans without go_ahead when the planner does not know it, and only then', async () => {
+    const calls: Record<string, unknown>[] = [];
+    const older = async (_name: string, args: Record<string, unknown>): Promise<Raw> => {
+      calls.push(args);
+      if (args.op === 'find') return FOUND;
+      return 'go_ahead' in args
+        ? { content: text('`go_ahead` is not a parameter of this tool, not op=plan.'), isError: true }
+        : { content: text('PLAN') };
+    };
+    const out = await planWithMindset({ request: 'make it better' }, 'plan_edit', older, new LastPlan(), true);
+    expect(out.isError).toBe(false);
+    expect(out.text).toContain('PLAN');
+    expect(calls).toHaveLength(3);
+    expect(calls[2]).toEqual({ op: 'plan', mindset: 'landscape_purist', style: 'quiet', job: 'travel' });
+
+    const closed = engine({ find: FOUND, plan: { content: text('no document is open'), isError: true } });
+    expect((await planWithMindset({ request: 'x' }, 'plan_edit', closed.call, new LastPlan(), true)).isError).toBe(true);
+    expect(closed.calls).toHaveLength(2);
+  });
+
   it('passes the whole plan on, past the usual 8000-character cut', async () => {
     const long = 'step '.repeat(3000); // 15000 characters
     const e = engine({ find: FOUND, plan: { content: text(long) } });

@@ -36,7 +36,7 @@ import {
 } from './models';
 import { COMPACT_NOTICE, ContextBudget } from './compact';
 import { METERED_MAX_FAILURES, METERED_MAX_STEPS, runTurn, type ToolRun, type TurnEnd } from './loop';
-import { HIDDEN_FOR_APP_PLANNING, LastPlan, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS, PLAN_VERB, planWithMindset, plannerOf } from './preplan';
+import { HIDDEN_FOR_APP_PLANNING, LastPlan, MINDSET_PROMPT, MINDSET_TOOL, MINDSET_TOOL_SPEC, MINDSET_TOOL_SPEC_VERBS, PLAN_VERB, callPlanner, planWithMindset, plannerOf } from './preplan';
 import { chatExportDir, chatWorkDir, exportDirLine, userHome, workDirLine, workFolderLine } from './workdir';
 import { composeMessage, type Attachment } from './attachments';
 import { ANTHROPIC_CONTEXT, cacheNote, contextUsed, contextWindow, meterDetail, meterShare, meterText } from './context';
@@ -54,6 +54,7 @@ import {
   folderToGrant,
   homeAliases,
   isChatDenied,
+  isEditing,
   planRefuses,
   isPlanReply,
   prefersGimp,
@@ -575,7 +576,13 @@ class ChatStore {
     if (call.name === MINDSET_TOOL) {
       const planner = this.appPlanner();
       if (!planner) throw new Error(`"${call.name}" is not available in the chat.`);
-      return planWithMindset(call.args, planner, (name, args) => engine.proxyCall({ name, arguments: args }, signal), this.lastPlan);
+      return planWithMindset(
+        call.args,
+        planner,
+        (name, args) => engine.proxyCall({ name, arguments: args }, signal),
+        this.lastPlan,
+        isEditing(runMode, this.workMode)
+      );
     }
     // The turn's own mode, or Plan if the person switched to it mid-turn: every tool is offered in both modes, so this
     // is what keeps Plan mode look-only.
@@ -584,7 +591,10 @@ class ChatStore {
         `Plan mode is on, so "${call.name}" was not run: it can change the photo. Describe this step in the plan instead; the user switches to Edit to carry it out.`
       );
     }
-    const raw = await engine.proxyCall({ name: call.name, arguments: call.args }, signal);
+    const send = (name: string, args: Record<string, unknown>) => engine.proxyCall({ name, arguments: args }, signal);
+    const raw = await (call.name === PLAN_VERB
+      ? callPlanner(call.name, call.args, send, isEditing(runMode, this.workMode))
+      : send(call.name, call.args));
     const outcome = outcomeFromResult(raw);
     const panelUri = engine.tools.find((t) => t.name === call.name)?.panelUri;
     if (!panelUri || outcome.isError) return outcome;
