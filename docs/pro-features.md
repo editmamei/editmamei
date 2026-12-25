@@ -107,8 +107,8 @@ Mindsets work in Photoshop, GIMP and PhotoCraft.
 
 Your AI writes each piece as a page and Editmamei renders it on your computer.
 
-- `make_graphic`: posters, social posts, title cards and thumbnails. `op=preview` shows the layout; `op=build` makes it a new layered document in Photoshop or GIMP, with photos from your open documents and, in Photoshop, live text where it can.
-- `make_video`: short videos and GIFs, such as an ad, a launch reel or a photo story, rendered frame by frame to MP4 or GIF, with sound tracks mixed in. Its photos can come from Photoshop or GIMP, and it also works with no editor at all.
+- `make_graphic`: posters, social posts, title cards and thumbnails. `op=preview` shows the layout; `op=build` makes it a new layered document in Photoshop, GIMP or PhotoCraft, with photos from your open documents and, in Photoshop and PhotoCraft, live text where it can.
+- `make_video`: short videos and GIFs, such as an ad, a launch reel or a photo story, rendered frame by frame to MP4 or GIF, with sound tracks mixed in. Its photos can come from Photoshop, GIMP or PhotoCraft, and it also works with no editor at all.
 - `make_sound`: music beds, jingles and sound effects, played on recorded instruments or synthesizers, evened out for loudness and written as a WAV file. It needs no editor.
 
 Fonts and recorded instruments are downloaded the first time they are needed, and not in offline mode; see [privacy.md](privacy.md#pro). They are drawn by a render helper that needs a few system parts, which `npx editmamei status` checks; see [troubleshooting](troubleshooting.md#graphics-video-or-sound-dont-render).

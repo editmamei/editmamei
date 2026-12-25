@@ -690,7 +690,7 @@ export const LOCAL_LIGHT_VIEWS: Record<string, LightView> = {
   },
   // Without marks the whole page can arrive as one flat layer, and the cut description loses the sentence that says so.
   make_graphic: {
-    note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer; a photo goes in through photos (an open document id) or, in Photoshop, slots (a file path), as src="photo:<slot>". Say "editor" when both apps are open.',
+    note: 'Mark each text block, box and photo with data-layer="Name" so each becomes its own layer; a photo goes in through photos (an open document id) or, in Photoshop and PhotoCraft, slots (a file path), as src="photo:<slot>". Say "editor" when more than one app is open.',
   },
   // The cut description loses the step that makes a scene work at all.
   make_video: {

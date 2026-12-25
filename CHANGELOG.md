@@ -32,20 +32,34 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **Editmamei Desktop knows PhotoCraft.** Home said that no photo editor was found when PhotoCraft was the only one.
+  Home, the chat and Cloud photos now name it. "Check again" also finds an editor you installed while the app was open,
+  and says when the engine needs a restart to use it.
+- **Editmamei Desktop shows the plan you are on.** On the free plan the sidebar could say Pro, and Mindsets opened a
+  form that could not be saved. The sidebar now says Free and opens Plan and license, and Mindsets shows a preview. The
+  chat no longer tries Pro tools the free plan does not have.
+
+## [2.1.5] — 2026-12-25
+
+### Added
+
+- **Posters and videos work in PhotoCraft (Pro).** A design becomes a new layered PhotoCraft document, and a photo open in
+  PhotoCraft can go into a design or a video.
+  - `make_graphic` keeps text and flat boxes editable when PhotoCraft draws them as the design does. The rest becomes
+    pixels, and the result says which.
+  - With more than one editor in use, `editor` says where to build.
+
+### Fixed
+
+- **Text in a centered button sits where the design puts it (Pro).** `make_graphic` could build it too high in Photoshop.
 - **A Photoshop effect after an adjustment goes to the photo.** With an adjustment layer selected, a vignette reported
   success but changed nothing and turned the adjustment into an empty layer. Sharpening and other effects failed or did
   the same, and `develop op=adjust_layer` did too. They now go to the photo layer below, and the result says so. If more
   than one layer could be meant, or you name an adjustment layer, nothing is edited and the answer says what to name.
 - **PhotoCraft or GIMP works as your only editor, with nothing to set.** Without Photoshop, a photo was still sent to
   Photoshop unless you chose another default editor. On Linux, PhotoCraft alone had the same trouble with GIMP.
-- **Editmamei Desktop knows PhotoCraft.** Home said that no photo editor was found when PhotoCraft was the only one.
-  Home, the chat and Cloud photos now name it. "Check again" also finds an editor you installed while the app was open,
-  and says when the engine needs a restart to use it.
 - **A selected Clarity layer no longer stops other Photoshop steps.** Selecting an object, sharpening and some layer
   checks failed with "Internal error".
-- **Editmamei Desktop shows the plan you are on.** On the free plan the sidebar could say Pro, and Mindsets opened a
-  form that could not be saved. The sidebar now says Free and opens Plan and license, and Mindsets shows a preview. The
-  chat no longer tries Pro tools the free plan does not have.
 
 ## [2.1.4] — 2026-12-25
 
