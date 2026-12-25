@@ -12,8 +12,6 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Added
 
-- **Raw files open in PhotoCraft with `open_photo`.** They are developed at 16 bits first by the raw developer that is
-  installed, as in GIMP. `bit_depth` 8 opens a smaller one. The file is in a folder PhotoCraft may read.
 - **Editmamei AI in the Desktop chat, with your Editmamei account.** Sign in and the chat is ready: Inkling and Claude
   Haiku, with no key to paste. Your own API key and Ollama work as before, and a model you already chose stays chosen.
   - A new Account page shows the credits left, what used them, and your next free ones.
@@ -23,6 +21,27 @@ earlier versions are preserved in the archived wiki repository's
   - After updating from an earlier version, the app asks first. On a new install it is on. The switch is in Settings,
     under General.
 
+### Changed
+
+- **The Desktop chat starts a mindset edit right away in Edit mode.** The plan ended by asking for a go-ahead, also
+  after you had asked for the edit. In Plan mode it still checks with you first.
+- **Cloud photos in Editmamei Desktop.** The Editmamei Connect screen has a new name, and works as before.
+- **A problem report from Editmamei Desktop says more about your setup.** With diagnostics on, it also has your plan,
+  whether a license key is active (never the key), your main settings, and which AI provider and model the chat uses. A
+  model you named yourself is sent as `custom`. "See exactly what's sent" shows all of it before you send.
+
+### Fixed
+
+- **Editmamei Desktop shows the plan you are on.** On the free plan the sidebar could say Pro, and Mindsets opened a
+  form that could not be saved. The sidebar now says Free and opens Plan and license, and Mindsets shows a preview. The
+  chat no longer tries Pro tools the free plan does not have.
+
+## [2.1.4] — 2026-12-25
+
+### Added
+
+- **Raw files open in PhotoCraft with `open_photo`.** They are developed at 16 bits first by the raw developer that is
+  installed, as in GIMP. `bit_depth` 8 opens a smaller one. The file is in a folder PhotoCraft may read.
 - **More settings work in PhotoCraft.** Levels for one color, the offset and gamma of exposure, saturation beside
   vibrance, the color weights and tint of black and white, `preserve_luminosity` for color balance, `crop` for a
   platform, `export_photo` with `long_edge_px`, `color_profile`, `ppi` and `tiff_compression`, the `quality` of a
@@ -42,13 +61,9 @@ earlier versions are preserved in the archived wiki repository's
     `monochrome` is false.
 - **Settings that none of the editors in use can do are left out of the tool list.** With Editmamei pinned to GIMP, for
   example, an app is no longer offered `convert_mode bit_depth`.
-- **The Desktop chat starts a mindset edit right away in Edit mode.** The plan ended by asking for a go-ahead, also
-  after you had asked for the edit. In Plan mode it still checks with you first.
-  - `plan_edit` takes `go_ahead`, for when you tell your AI app not to ask first. Without it, nothing changes.
-- **Cloud photos in Editmamei Desktop.** The Editmamei Connect screen has a new name, and works as before.
-- **A problem report from Editmamei Desktop says more about your setup.** With diagnostics on, it also has your plan,
-  whether a license key is active (never the key), your main settings, and which AI provider and model the chat uses. A
-  model you named yourself is sent as `custom`. "See exactly what's sent" shows all of it before you send.
+- **A mindset's plan can skip the check-in (Pro).** When you have already asked for the edit, or say not to be asked
+  first, your AI app can start right away.
+  - `plan_edit` takes `go_ahead`. Without it, the plan checks in with you first, as before.
 
 ### Fixed
 
@@ -57,9 +72,6 @@ earlier versions are preserved in the archived wiki repository's
   With rulers set to something other than pixels, steps on a text layer that has a mask still leave a few.
   - If Photoshop does run low, for any reason, the next result says so while everything still works, and an error in a
     full Photoshop says to start it again.
-- **Editmamei Desktop shows the plan you are on.** On the free plan the sidebar could say Pro, and Mindsets opened a
-  form that could not be saved. The sidebar now says Free and opens Plan and license, and Mindsets shows a preview. The
-  chat no longer tries Pro tools the free plan does not have.
 - **Saved diagnostics, if you turned them on, are sent when usage statistics are off.** The two settings are independent,
   but the next start deleted saved diagnostics whenever usage was off. With diagnostics off, they are deleted unsent, as
   before.
