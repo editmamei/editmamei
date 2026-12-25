@@ -55,21 +55,23 @@ earlier versions are preserved in the archived wiki repository's
 - **PhotoCraft edits stay where you put them.** These calls give a different picture than before:
   - An adjustment, a fill layer or a mask made from the selection leaves it selected, so the next edit keeps to it too.
   - `add_adjustment` with a `layer` changes that layer alone. Leave `layer` out to change everything below.
+    On a clipped layer, the result names the other layers that change with it.
   - `retouch` puts every repair of a layer on one copy of it, so the second repair no longer hides the first.
-  - Clarity keeps to the selection, or refuses when the layer already has live effects.
+  - Clarity keeps to the selection, or refuses when live effects the layer already has stand in the way.
+  - `layer_mask op=create` replaces the mask a layer has, where it refused before.
   - `add_effect type=vignette` reads `midpoint` the way the other editors do, and `type=add_noise` is gray unless
     `monochrome` is false.
 - **Settings that none of the editors in use can do are left out of the tool list.** With Editmamei pinned to GIMP, for
   example, an app is no longer offered `convert_mode bit_depth`.
-- **A mindset's plan can skip the check-in (Pro).** When you have already asked for the edit, or say not to be asked
-  first, your AI app can start right away.
+- **A mindset's plan can skip the check-in (Pro).** Tell your AI app not to ask first, and it can start right away.
   - `plan_edit` takes `go_ahead`. Without it, the plan checks in with you first, as before.
 
 ### Fixed
 
 - **Photoshop on Windows no longer fills up while a text layer is selected.** Every step left a few hidden controls behind,
-  and after some hundreds of steps every preview and export failed until Photoshop was started again. Now they leave none.
-  With rulers set to something other than pixels, steps on a text layer that has a mask still leave a few.
+  and after some hundreds of steps every preview and export failed until Photoshop was started again. Now ordinary edits,
+  previews and exports leave none. A few still remain after designs and videos (Pro), and after steps on a text layer
+  with a mask when Photoshop's rulers are not set to pixels.
   - If Photoshop does run low, for any reason, the next result says so while everything still works, and an error in a
     full Photoshop says to start it again.
 - **Saved diagnostics, if you turned them on, are sent when usage statistics are off.** The two settings are independent,
