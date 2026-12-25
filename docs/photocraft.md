@@ -103,6 +103,8 @@ Most tools and ops run the same as in Photoshop. The [tools list](tools.md) mark
 - `modify_selection op=refine_edge` with `decontaminate` adds a masked copy of the layer with clean edge colors. The original stays visible: hide it to see the cut-out.
 - Settings PhotoCraft has no control for are left out of the tool list when it is the only editor Editmamei runs. Where Editmamei also offers Photoshop or GIMP, the list keeps them, and PhotoCraft refuses them by name.
 - `relight` adds one light, kept as an editable filter.
+- `make_graphic` (Pro) builds text and flat boxes as live layers when PhotoCraft draws them as the design does, and as pixels otherwise. The result says which. When it installs a font for a design, PhotoCraft needs a restart before text in that font can be live.
+- `make_video op=assets` (Pro) doesn't read PhotoCraft documents. Give the document in `photos` instead.
 - `actions` lists and plays the Actions in the PhotoCraft window; a headless session has none.
 - `paint` and `retouch` `heal`, `clone` and `spot_heal` run only in PhotoCraft today.
 

@@ -30,7 +30,7 @@ previews in the conversation instead of watching a window change. See
   version outside the 3.x line. A newer 3.x (3.3 and up) is allowed and runs, but logs a warning
   that it's newer than the tested 3.2.x line: Editmamei hasn't been verified against it yet.
 - **Windows, macOS, or Linux.** GIMP itself runs on all three; Editmamei's Photoshop side only
-  supports Windows and macOS, so GIMP is currently the only editor Editmamei supports on Linux.
+  supports Windows and macOS, so on Linux Editmamei edits in GIMP or [PhotoCraft](photocraft.md).
 - GIMP must be built with Python support (`python-fu-eval`). Every official GIMP 3.2 build ships
   this; it's only missing on a hand-built install with Python explicitly disabled.
 
@@ -157,7 +157,7 @@ metadata (including any GPS location); exporting to another format removes it.
 - **Geometry:** crop, resize, rotate (arbitrary angle, for straightening), flip (`crop`, `resize`, `transform_image`).
 - **Verification:** preview render, per-channel histogram (mean, median, percentiles, full 256-bin
   histogram), before/after and region comparison.
-- **Fills and matching:** solid and gradient fills (`fill`), and `match_layer`, which pulls a pasted layer's color and tone toward its surroundings (GIMP only).
+- **Fills and matching:** solid and gradient fills (`fill`), and `match_layer`, which pulls a pasted layer's color and tone toward its surroundings (GIMP and PhotoCraft).
 - **Filter-stack management** (`manage_filters`): list, show, hide, remove.
 - **Checkpoints** (`history`): save the image's current state and restore it later.
 
@@ -168,7 +168,7 @@ metadata (including any GPS location); exporting to another format removes it.
 - No heal, clone, or content-aware retouch.
 - No AI-backed selection (subject, sky, object): GIMP has no Sensei-equivalent built in, so selections are geometric, color-based or gradient.
 - No step-by-step undo: use checkpoints instead (see below).
-- Raw camera files (DNG, CR2, CR3, NEF, ARW, and the like) open through `develop` with `op=open_raw`, which uses the best raw developer found on the computer (darktable, RawTherapee or the built-in one). Camera Raw's own develop options are Photoshop-only.
+- Raw camera files (DNG, CR2, CR3, NEF, ARW, and the like) open through `develop` with `op=open_raw`, which uses the best raw developer found on the computer (darktable or RawTherapee). Camera Raw's own develop options are Photoshop-only.
 
 ---
 
@@ -231,4 +231,4 @@ Reinstall GIMP with Python support enabled (`python-fu-eval` must be available).
 ### What Pro adds here
 
 In GIMP, Pro adds mindsets (`plan_edit`, `my_mindset`), photo sets (`edit_set` with `editor=gimp`) and
-folder batch (`batch`). Pro's warp and scripting are Photoshop-only. See [pro-features.md](pro-features.md).
+folder batch (`batch`). Pro's warp and scripting work in Photoshop and PhotoCraft. See [pro-features.md](pro-features.md).
