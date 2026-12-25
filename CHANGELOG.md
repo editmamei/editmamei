@@ -47,11 +47,13 @@ earlier versions are preserved in the archived wiki repository's
   PhotoCraft can go into a design or a video.
   - `make_graphic` keeps text and flat boxes editable when PhotoCraft draws them as the design does. The rest becomes
     pixels, and the result says which.
-  - With more than one editor in use, `editor` says where to build.
+  - With more than one editor installed, `editor` says where to build.
 
 ### Fixed
 
 - **Text in a centered button sits where the design puts it (Pro).** `make_graphic` could build it too high in Photoshop.
+- **Designs and videos leave nothing behind in Photoshop (Pro).** In 2.1.4 they could still add a few hidden controls each
+  time, which slowed a very long session.
 - **A Photoshop effect after an adjustment goes to the photo.** With an adjustment layer selected, a vignette reported
   success but changed nothing and turned the adjustment into an empty layer. Sharpening and other effects failed or did
   the same, and `develop op=adjust_layer` did too. They now go to the photo layer below, and the result says so. If more

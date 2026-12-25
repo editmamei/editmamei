@@ -60,7 +60,7 @@ Not with Photoshop. Editmamei drives Photoshop through Windows COM automation or
 
 ### Does Editmamei work with GIMP?
 
-Yes. Editmamei can drive GIMP headless as a second editor, on Windows, macOS, or Linux, with GIMP 3.2. Use it when you ask for GIMP, or when Photoshop isn't available. It covers a smaller slice of editing than the Photoshop side today: documents, layers and composites, non-destructive adjustments and effects, geometric masks, crop/resize/rotate/flip, checkpoints, and the same kind of preview/histogram verification. The tools have the same names in both editors; a few options only exist in one (the [tools list](tools.md) says which). See [docs/gimp.md](gimp.md) for requirements, detection, and what it can't do yet. In GIMP, Pro adds mindsets, photo sets and folder batch; the rest of Pro is Photoshop-only or works without an editor.
+Yes. Editmamei can drive GIMP headless as a second editor, on Windows, macOS, or Linux, with GIMP 3.2. Use it when you ask for GIMP, or when Photoshop isn't available. It covers a smaller slice of editing than the Photoshop side today: documents, layers and composites, non-destructive adjustments and effects, geometric masks, crop/resize/rotate/flip, checkpoints, and the same kind of preview/histogram verification. The tools have the same names in both editors; a few options only exist in one (the [tools list](tools.md) says which). See [docs/gimp.md](gimp.md) for requirements, detection, and what it can't do yet. In GIMP, Pro adds mindsets, photo sets, folder batch and graphics. Videos and sound need no editor, and [pro-features.md](pro-features.md) says where the rest works.
 
 ### Does it need an internet connection?
 
