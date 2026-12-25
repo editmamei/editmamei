@@ -1,5 +1,8 @@
 // Shared shapes for the chat: the conversation, tools and the provider seam.
 
+/** The editors a chat can name on its cards. */
+export type EditorName = 'Photoshop' | 'GIMP' | 'PhotoCraft';
+
 export interface ImagePart {
   /** base64, no data: prefix */
   data: string;

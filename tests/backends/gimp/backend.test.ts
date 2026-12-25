@@ -352,3 +352,39 @@ describe('GimpBackend', () => {
     });
   });
 });
+
+describe('GimpBackend: the search owed after a boot that ran out of time', () => {
+  const owed = (detectGimpFn: () => Promise<GimpInstall | null>) =>
+    new GimpBackend(null, { gimpDetectionTimedOut: true, detectGimpFn });
+
+  it('runs once for callers that come together, and says nothing about GIMP before it ends', async () => {
+    let end: (found: GimpInstall | null) => void = () => {};
+    const detect = vi.fn(() => new Promise<GimpInstall | null>((res) => (end = res)));
+    const backend = owed(detect);
+    expect(backend.knownMissing).toBe(false);
+    let done = 0;
+    const both = [backend.prepare(), backend.prepare()].map((p) => p.then(() => done++));
+    await Promise.resolve();
+    expect(done).toBe(0);
+    expect(backend.knownMissing).toBe(false);
+    end(SAMPLE_INSTALL);
+    await Promise.all(both);
+    expect(detect).toHaveBeenCalledTimes(1);
+    expect(backend.installed).toBe(true);
+    expect(backend.knownMissing).toBe(false);
+  });
+
+  it('counts GIMP as missing after a search that found none or failed, and does not repeat it', async () => {
+    const none = vi.fn(async () => null);
+    const quiet = owed(none);
+    await quiet.prepare();
+    await quiet.prepare();
+    expect(none).toHaveBeenCalledTimes(1);
+    expect(quiet.knownMissing).toBe(true);
+    const failing = owed(async () => {
+      throw new Error('unreadable');
+    });
+    await expect(failing.prepare()).rejects.toThrow('unreadable');
+    expect(failing.knownMissing).toBe(true);
+  });
+});

@@ -36,6 +36,11 @@ earlier versions are preserved in the archived wiki repository's
   success but changed nothing and turned the adjustment into an empty layer. Sharpening and other effects failed or did
   the same, and `develop op=adjust_layer` did too. They now go to the photo layer below, and the result says so. If more
   than one layer could be meant, or you name an adjustment layer, nothing is edited and the answer says what to name.
+- **PhotoCraft or GIMP works as your only editor, with nothing to set.** Without Photoshop, a photo was still sent to
+  Photoshop unless you chose another default editor. On Linux, PhotoCraft alone had the same trouble with GIMP.
+- **Editmamei Desktop knows PhotoCraft.** Home said that no photo editor was found when PhotoCraft was the only one.
+  Home, the chat and Cloud photos now name it. "Check again" also finds an editor you installed while the app was open,
+  and says when the engine needs a restart to use it.
 - **A selected Clarity layer no longer stops other Photoshop steps.** Selecting an object, sharpening and some layer
   checks failed with "Internal error".
 - **Editmamei Desktop shows the plan you are on.** On the free plan the sidebar could say Pro, and Mindsets opened a

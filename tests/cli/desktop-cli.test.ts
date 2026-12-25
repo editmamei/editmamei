@@ -422,6 +422,30 @@ describe('status --json', () => {
     expect(text).not.toContain('secret');
   });
 
+  it('reports PhotoCraft with the other editors', async () => {
+    const cli = join(dir, process.platform === 'win32' ? 'photocraft-cli.exe' : 'photocraft-cli');
+    writeFileSync(cli, '');
+    vi.stubEnv('EDITMAMEI_PHOTOCRAFT_CLI', cli);
+    const report = () =>
+      buildStatusReport({
+        claudeDesktopConfigPath: cfg,
+        claudeDataDir: join(home, 'no-claude'),
+        dir: home,
+        skipCursor: true,
+        skipClaudeCode: true,
+        skipCodex: true,
+      });
+    try {
+      vi.stubEnv('EDITMAMEI_PHOTOCRAFT', '');
+      expect((await report()).editors.photocraft).toEqual({ found: true, path: cli });
+      // Switched off, the engine does not load it.
+      vi.stubEnv('EDITMAMEI_PHOTOCRAFT', 'off');
+      expect((await report()).editors.photocraft).toEqual({ found: false });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("lists an earlier host's module only when it is of this host's ABI", async () => {
     const legacy = join(home, 'modules', 'pro');
     mkdirSync(legacy, { recursive: true });

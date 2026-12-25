@@ -40,6 +40,12 @@ const MAY_STILL_BE_WORKING =
   ' Photoshop may still be working on that script, so check its state before retrying.';
 
 /**
+ * How long a search that found no Photoshop is trusted before the next one. A search can miss an
+ * install, and Photoshop can be installed while the server runs, so the answer never stands for good.
+ */
+export const NOT_FOUND_TTL_MS = 60_000;
+
+/**
  * How long a confirmed-running Photoshop is trusted before we probe again.
  *
  * The probe spawns a process every time it runs — pure fixed overhead, paid on
@@ -93,6 +99,12 @@ export class PhotoshopConnection {
    * makes the second caller await the first result instead of racing it.
    */
   private detectInFlight: Promise<PhotoshopInfo | null> | null = null;
+
+  /** Whether the last search for an install ended without one. Undefined until one has ended. */
+  private lastSearchFoundNone: boolean | undefined;
+
+  /** When that search ended, on `now()`. */
+  private lastSearchAt = 0;
 
   /** Epoch ms until which a running Photoshop is trusted without probing; 0 = stale. */
   private runningLatchUntil = 0;
@@ -153,7 +165,13 @@ export class PhotoshopConnection {
     if (!this.detectInFlight) {
       this.detectInFlight = this.host.detector
         .detect()
+        .catch((error: unknown) => {
+          this.noteSearch(false);
+          throw error;
+        })
         .then((info) => {
+          // Before the hook below: an install the adapter refuses is still on this computer.
+          this.noteSearch(!!info);
           if (info) {
             // Hand the install to the adapter BEFORE caching it. The hook
             // validates what it is given and can reject — caching first would
@@ -172,6 +190,30 @@ export class PhotoshopConnection {
     }
 
     return this.detectInFlight;
+  }
+
+  /**
+   * Whether Photoshop is known not to be on this computer: the last search ended and found none.
+   * It keeps that answer until a later search finds an install; `searched()` runs the next one.
+   */
+  isKnownMissing(): boolean {
+    return this.photoshopInfo === null && this.lastSearchFoundNone === true;
+  }
+
+  /**
+   * Resolves once a recent search for the install has ended, whatever it found: it searches when none
+   * has ended yet, and again when one that found nothing is `NOT_FOUND_TTL_MS` old. Never rejects.
+   */
+  async searched(): Promise<void> {
+    if (this.photoshopInfo || this.lastSearchFoundNone === false) return;
+    const recent = this.now() - this.lastSearchAt < NOT_FOUND_TTL_MS;
+    if (this.lastSearchFoundNone && recent) return;
+    await this.ensureDetected().catch(() => null);
+  }
+
+  private noteSearch(found: boolean): void {
+    this.lastSearchFoundNone = !found;
+    this.lastSearchAt = this.now();
   }
 
   async getVersion(): Promise<string> {

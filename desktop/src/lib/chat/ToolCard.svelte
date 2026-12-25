@@ -5,7 +5,7 @@
   import { cardLabel, describeCall, isLookup } from './describe';
   import { summarize } from './results';
   import { alwaysAsks, pathArgLines } from './tools';
-  import type { ChatMsg } from './types';
+  import type { ChatMsg, EditorName } from './types';
 
   type Tool = Extract<ChatMsg, { role: 'tool' }>;
   let {
@@ -17,7 +17,7 @@
     call: Tool;
     /** The document opened last, which the labels can name. */
     doc?: string;
-    editor?: 'Photoshop' | 'GIMP';
+    editor?: EditorName;
     /** Left out, the card offers no answers (where nothing asks first). */
     answers?: CardAnswers;
   } = $props();

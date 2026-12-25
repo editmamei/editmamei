@@ -13,10 +13,12 @@ None. When PhotoCraft is installed, Editmamei finds `photocraft-cli` when it sta
 Editmamei looks in PhotoCraft's usual install places:
 
 - **Windows:** `ArtCraft\PhotoCraft` under your user programs folder or Program Files.
-- **macOS:** `PhotoCraft.app` in `/Applications` or `~/Applications`.
+- **macOS:** `PhotoCraft.app` in `/Applications` or `~/Applications`. PhotoCraft Nightly for macOS comes without `photocraft-cli`, so Editmamei needs the regular PhotoCraft.
 - **Linux:** `photocraft-cli` on your PATH (the `.deb` and `.rpm` packages put it there), or a PhotoCraft AppImage in `~/Applications`, `~/AppImages` or `~/.local/bin`. When a folder holds several AppImages, Editmamei runs the highest version built for your processor, from the first of those folders that has one.
 
 Installed somewhere else? Set `EDITMAMEI_PHOTOCRAFT_CLI` to the full path of `photocraft-cli` or of the AppImage (see [the settings](#all-the-settings)).
+
+With several editors installed, a photo opens in the editor you were just working in, else in the first one of Photoshop, GIMP and PhotoCraft. To choose, name an editor in your request, or save one with `editmamei config set default_editor photocraft`.
 
 ### In the window or headless
 

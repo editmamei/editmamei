@@ -96,7 +96,7 @@ and `sandbox="allow-scripts"` (opaque origin, no network) are what contain it.
 
 | Screen | Command |
 | --- | --- |
-| Setup, Health | `status --json` (per-client entry state `none / npx / node-path / desktop-launcher / other`, Claude Desktop extension present/enabled, license summary, module metadata without the content key, Photoshop and GIMP detection) |
+| Setup, Health | `status --json` (per-client entry state `none / npx / node-path / desktop-launcher / other`, Claude Desktop extension present/enabled, license summary, module metadata without the content key, Photoshop, GIMP and PhotoCraft detection) |
 | Setup | `install --entry-command <launcher> --clients <ids> --skip-skill` (macOS and Linux: `--entry-command <shim> --entry-client-arg`, see below) |
 | Settings | `restore --entry-command <shim> --entry-command <launcher>` ("stop using Editmamei Desktop") |
 | (start, macOS and Linux) | `repoint --from <launcher> --to <shim>` |

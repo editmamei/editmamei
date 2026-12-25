@@ -22,6 +22,8 @@ import { isVerbSurface, verbTools } from '../src/lib/chat/verbs';
 import { CORE_VERBS, buildCatalog, catalogText, verbFamilies } from '../src/lib/chat/families';
 import { defaultEditorOptions } from '../src/lib/default-editor';
 import {
+  drivenEditor,
+  editorAwaitingRestart,
   hasMindsets,
   mindsetTool,
   openTool,
@@ -561,10 +563,88 @@ describe("the screens' tool names", () => {
   });
 });
 
+describe('the editor a call goes to', () => {
+  const none = {
+    saved: 'auto' as const,
+    loaded: [] as string[],
+    absent: [] as string[],
+    photoshopFound: false,
+    gimpFound: false,
+    photocraftFound: false,
+  };
+  it('is the first one installed, in the order the engine uses', () => {
+    expect(drivenEditor({ ...none, photoshopFound: true, gimpFound: true })).toBe('Photoshop');
+    expect(drivenEditor({ ...none, gimpFound: true, photocraftFound: true })).toBe('GIMP');
+    expect(drivenEditor({ ...none, photocraftFound: true })).toBe('PhotoCraft');
+  });
+  it('is Photoshop while nothing is known, and when there is none', () => {
+    expect(drivenEditor({ ...none, photoshopFound: null, photocraftFound: true })).toBe('Photoshop');
+    expect(drivenEditor(none)).toBe('Photoshop');
+  });
+  it('is the saved one when the engine has it, and else the one the engine takes instead', () => {
+    const craft = { ...none, saved: 'photocraft' as const, photoshopFound: true };
+    expect(drivenEditor({ ...craft, photocraftFound: null })).toBe('PhotoCraft');
+    expect(drivenEditor({ ...craft, photocraftFound: true, loaded: ['photoshop', 'photocraft'] })).toBe('PhotoCraft');
+    expect(drivenEditor(craft)).toBe('Photoshop');
+    expect(drivenEditor({ ...craft, loaded: ['photoshop'] })).toBe('Photoshop');
+    expect(drivenEditor({ ...none, saved: 'gimp', photocraftFound: true, loaded: ['photoshop', 'photocraft'], absent: ['photoshop'] })).toBe('PhotoCraft');
+    // Photoshop is loaded without a check, so a saved Photoshop is where the engine goes.
+    expect(drivenEditor({ ...none, saved: 'photoshop', photocraftFound: true, loaded: ['photoshop', 'photocraft'], absent: ['photoshop'] })).toBe('Photoshop');
+  });
+  it('follows the engine about what is there: not one it has only after a restart', () => {
+    const later = { ...none, gimpFound: true, photocraftFound: true };
+    // Windows and macOS, then Linux, where GIMP is loaded without being there.
+    expect(drivenEditor({ ...later, loaded: ['photoshop', 'photocraft'], absent: ['photoshop'] })).toBe('PhotoCraft');
+    expect(drivenEditor({ ...later, loaded: ['gimp', 'photocraft'], absent: ['gimp'] })).toBe('PhotoCraft');
+    expect(drivenEditor({ ...later, loaded: ['gimp', 'photocraft'] })).toBe('GIMP');
+  });
+  it('is the first loaded one when none is there, as in the engine', () => {
+    expect(drivenEditor({ ...none, loaded: ['gimp'], absent: ['gimp'] })).toBe('GIMP');
+    expect(drivenEditor({ ...none, loaded: ['photoshop'], absent: ['photoshop'] })).toBe('Photoshop');
+  });
+
+  it('is not connected when the engine loaded it but says it is not on this computer', () => {
+    const data = {
+      editors: [
+        { editor: 'photoshop', loaded: true, not_running: 'absent' },
+        { editor: 'photocraft', loaded: true },
+      ],
+      documents: [],
+      unreachable: [],
+    };
+    const status = { isError: false, text: 't', data: data as Record<string, unknown> };
+    expect(pingFromStatus(status, 'Photoshop').data).toMatchObject({ connected: false });
+    expect(pingFromStatus(status, 'PhotoCraft').data).toMatchObject({ connected: true });
+  });
+
+  it('names an installed editor that the engine does not have', () => {
+    const i = {
+      loaded: ['photoshop', 'photocraft'],
+      absent: ['photoshop'],
+      gimpFound: false as boolean | null,
+      photocraftFound: true as boolean | null,
+      pinned: 'auto' as const,
+    };
+    expect(editorAwaitingRestart(i)).toBeNull();
+    expect(editorAwaitingRestart({ ...i, gimpFound: true })).toBe('GIMP');
+    expect(editorAwaitingRestart({ ...i, loaded: ['photoshop'] })).toBe('PhotoCraft');
+    // Linux: GIMP is loaded either way, and the engine says when it is not there.
+    const linux = { ...i, loaded: ['gimp', 'photocraft'], absent: ['gimp'] };
+    expect(editorAwaitingRestart(linux)).toBeNull();
+    expect(editorAwaitingRestart({ ...linux, gimpFound: true })).toBe('GIMP');
+    expect(editorAwaitingRestart({ ...linux, gimpFound: true, absent: [] })).toBeNull();
+    // Left out on purpose, not known yet, or from an older engine that does not report PhotoCraft.
+    expect(editorAwaitingRestart({ ...i, gimpFound: true, pinned: 'photoshop' })).toBeNull();
+    expect(editorAwaitingRestart({ ...i, gimpFound: true, loaded: [] })).toBeNull();
+    expect(editorAwaitingRestart({ ...i, loaded: ['photoshop'], photocraftFound: null })).toBeNull();
+  });
+});
+
 describe('Settings: the default editor', () => {
   const base = {
     photoshopFound: true,
     gimpFound: false,
+    photocraftFound: false,
     loadedEditors: [] as string[],
     hasPhotocraftTool: false,
     saved: 'auto' as const,
@@ -578,6 +658,14 @@ describe('Settings: the default editor', () => {
     ).toEqual(['auto', 'photoshop', 'gimp', 'photocraft']);
     expect(defaultEditorOptions({ ...base, photoshopFound: null }).map((o) => o.value)).toEqual([
       'auto',
+    ]);
+  });
+
+  it('lists PhotoCraft when it is installed', () => {
+    expect(defaultEditorOptions({ ...base, photocraftFound: true }).map((o) => o.value)).toEqual([
+      'auto',
+      'photoshop',
+      'photocraft',
     ]);
   });
 

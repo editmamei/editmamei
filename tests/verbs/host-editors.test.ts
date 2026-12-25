@@ -31,6 +31,7 @@ function host(
     stepsServedOnly?: boolean;
     stepsRefused?: string[];
     sessionKey?: () => string | undefined;
+    missing?: (editor: string) => boolean;
     /** Runs as each tool underneath is called, before it answers. */
     onInvoke?: (name: string) => void;
   } = {}
@@ -119,6 +120,53 @@ describe('a host editor list', () => {
       .handler({ document: 'gimp:7', type: 'invert' });
     expect(byId.isError).toBe(true);
     expect(text(byId)).toContain('Use cloud:');
+  });
+
+  it('says in status that a loaded editor is not on this computer', async () => {
+    const { registered } = host(undefined, undefined, { missing: (e) => e === 'gimp' });
+    const r = await registered.get('status')!.handler({});
+    const { editors } = r.structuredContent as { editors: Record<string, unknown>[] };
+    expect(editors.find((e) => e.editor === 'gimp')).toMatchObject({
+      loaded: true,
+      not_running: 'absent',
+    });
+    expect(text(r)).toContain('GIMP not found');
+  });
+
+  it('leaves a missing editor out of the lists, until status itself finds it', async () => {
+    let missing = true;
+    let installed = false;
+    const adapter = (editor: string, prefix: string): EditorAdapter => ({
+      ...CLOUD,
+      editor,
+      presenceTool: `${editor}_ping`,
+      description: { label: editor, prefix, place: 'hosted' },
+      listDocuments: async () => [{ id: '1', name: `${prefix}.jpg`, active: true }],
+    });
+    const { registered } = host([adapter('cloud', 'cloud'), adapter('gimp_x', 'late')], undefined, {
+      missing: (e) => e === 'gimp_x' && missing,
+      onInvoke: (name) => {
+        if (name === 'gimp_x_ping' && installed) missing = false;
+      },
+    });
+    const listed = async () => {
+      const r = await registered.get('status')!.handler({});
+      const { documents, families } = r.structuredContent as {
+        documents: { document: string }[];
+        families: { verbs: { ops: { editors: string[] }[] }[] }[];
+      };
+      const ops = families.flatMap((f) => f.verbs.flatMap((v) => v.ops));
+      return {
+        documents: documents.map((d) => d.document),
+        editors: [...new Set(ops.flatMap((o) => o.editors))],
+      };
+    };
+    expect(await listed()).toEqual({ documents: ['cloud:1'], editors: ['cloud'] });
+    installed = true;
+    expect(await listed()).toEqual({
+      documents: ['cloud:1', 'late:1'],
+      editors: ['cloud', 'gimp_x'],
+    });
   });
 
   it('lists only its own editor in status', async () => {

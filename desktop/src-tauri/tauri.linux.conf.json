@@ -5,8 +5,8 @@
       "deb",
       "rpm"
     ],
-    "shortDescription": "Edit photos in GIMP with AI",
-    "longDescription": "Editmamei Desktop connects GIMP to AI chat and AI apps, so you can edit your photos by describing what you want.",
+    "shortDescription": "Edit photos in GIMP and PhotoCraft with AI",
+    "longDescription": "Editmamei Desktop connects GIMP and PhotoCraft to AI chat and AI apps, so you can edit your photos by describing what you want.",
     "resources": {
       "resources/editmamei-engine": "editmamei-engine",
       "resources/editmamei-render": "editmamei-render"

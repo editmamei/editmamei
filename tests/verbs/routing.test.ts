@@ -174,6 +174,90 @@ describe('router', () => {
   });
 });
 
+describe('an editor that is loaded but not on this computer', () => {
+  const ops = { paint_it: ['red', 'list'], make_it: ['default'] };
+  const adapters = (['photoshop', 'gimp', 'photocraft'] as const).map((e) => fakeAdapter(e, ops));
+  const router = (
+    installed: string[],
+    loaded = ['photoshop', 'gimp', 'photocraft'],
+    saved?: 'photoshop' | 'photocraft'
+  ) =>
+    new Router(
+      adapters,
+      (tool) => loaded.some((e) => tool.startsWith(`${e}_`)),
+      () => saved,
+      (e) => !installed.includes(e)
+    );
+
+  it('opens a photo in the only editor there is, whichever it is', () => {
+    for (const only of ['photoshop', 'gimp', 'photocraft']) {
+      const r = router([only]);
+      expect(r.here()).toEqual([only]);
+      expect(r.route(freeVerb, 'default', {}).editor).toBe(only);
+      const doc = r.route(docVerb, 'red', {});
+      expect(doc.editor).toBe(only);
+      expect(doc.why).toBe('the only editor on this computer');
+    }
+  });
+
+  it('chooses among the ones that are here, in the usual order', () => {
+    expect(router(['gimp', 'photocraft']).route(freeVerb, 'default', {}).editor).toBe('gimp');
+    const all = router(['photoshop', 'gimp', 'photocraft']);
+    expect(all.route(freeVerb, 'default', {}).editor).toBe('photoshop');
+    try {
+      router(['gimp', 'photocraft']).route(docVerb, 'red', {});
+      expect.unreachable();
+    } catch (e) {
+      expect((e as VerbError).code).toBe('ambiguous_document');
+      expect((e as VerbError).message).toContain('(GIMP, PhotoCraft)');
+    }
+  });
+
+  it('is still reached by name, by its document, and as the saved default', () => {
+    const r = router(['photocraft']);
+    expect(r.route(freeVerb, 'default', { editor: 'photoshop' }).editor).toBe('photoshop');
+    expect(r.route(docVerb, 'red', { doc: { editor: 'gimp', id: '1' } }).editor).toBe('gimp');
+    const saved = router(['photocraft'], undefined, 'photoshop');
+    expect(saved.route(freeVerb, 'default', {}).editor).toBe('photoshop');
+  });
+
+  it('counts every loaded editor when none was found, so the call still names a reason', () => {
+    const r = router([], ['photoshop']);
+    expect(r.here()).toEqual(['photoshop']);
+    expect(r.route(docVerb, 'red', {}).why).toBe('the only editor loaded');
+  });
+
+  it('waits for the search only when there are several editors to choose from', async () => {
+    let missing = false;
+    let looked = 0;
+    const engineWith = (editors: string[]) =>
+      new VerbEngine({
+        adapters,
+        invoke: async () => ({ content: [] }),
+        has: (tool) => editors.some((e) => tool.startsWith(`${e}_`)),
+        missing: (e) => e === 'photoshop' && missing,
+        lookedForEditors: async () => {
+          looked++;
+          missing = true;
+        },
+      });
+    const both = await engineWith(['photoshop', 'photocraft']).call(freeVerb, {});
+    expect((both.structuredContent as { editor: string }).editor).toBe('photocraft');
+    expect(looked).toBe(1);
+    missing = false;
+    const one = await engineWith(['photoshop']).call(freeVerb, {});
+    expect((one.structuredContent as { editor: string }).editor).toBe('photoshop');
+    expect(looked).toBe(1);
+    // Nothing to choose: the call says where it goes.
+    const e = engineWith(['photoshop', 'photocraft']);
+    await e.call(freeVerb, { editor: 'photocraft' });
+    await e.call(docVerb, { op: 'red', document: 'pc:3' });
+    expect(looked).toBe(1);
+    await e.call(docVerb, { op: 'red', document: '3' });
+    expect(looked).toBe(2);
+  });
+});
+
 describe('engine', () => {
   function engine(docs = [{ id: '5', name: 'a.psd', active: true }]) {
     const ps = fakeAdapter(

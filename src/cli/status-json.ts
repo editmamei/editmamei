@@ -17,6 +17,8 @@ import { installedPath, legacyModuleDir } from '../delivery/store.js';
 import { KERNEL_ABI } from '../kernel/host-api.js';
 import { evaluateEntitlement } from '../license/entitlement.js';
 import { detectGimp } from '../backends/gimp/detect.js';
+import { photoCraftConfigFromEnv } from '../backends/photocraft/backend.js';
+import { findPhotoCraftCli } from '../backends/photocraft/detect.js';
 import { WindowsDetector } from '../platform/windows-detector.js';
 import { MacOSDetector } from '../platform/macos-detector.js';
 import { desktopLauncherPath, isDesktopInstalled } from '../desktop/state.js';
@@ -94,6 +96,7 @@ export interface StatusReport {
   editors: {
     photoshop: { found: boolean; version?: string; path?: string };
     gimp: { found: boolean; path?: string };
+    photocraft: { found: boolean; path?: string };
   };
 }
 
@@ -209,7 +212,18 @@ async function detectEditorsReport(): Promise<StatusReport['editors']> {
   } catch {
     /* not found */
   }
-  return { photoshop, gimp };
+  const photocraft: StatusReport['editors']['photocraft'] = { found: false };
+  try {
+    // Switched off, the engine leaves it out, so it counts as not there.
+    const cli = photoCraftConfigFromEnv() && findPhotoCraftCli();
+    if (cli) {
+      photocraft.found = true;
+      photocraft.path = cli.command;
+    }
+  } catch {
+    /* not found */
+  }
+  return { photoshop, gimp, photocraft };
 }
 
 export async function buildStatusReport(opts: StatusReportOptions = {}): Promise<StatusReport> {
@@ -262,7 +276,7 @@ export async function buildStatusReport(opts: StatusReportOptions = {}): Promise
       : { activated: false, entitled: false, reason: ent.reason },
     modules: readModules(settingsDir({ dir: opts.dir })),
     editors: opts.skipEditors
-      ? { photoshop: { found: false }, gimp: { found: false } }
+      ? { photoshop: { found: false }, gimp: { found: false }, photocraft: { found: false } }
       : await detectEditorsReport(),
   };
 }

@@ -11,7 +11,7 @@
   import { openReport } from '../lib/report/report-ui.svelte';
   import AppLocationNote from '../lib/AppLocationNote.svelte';
   import { getStatus, isCurrentClient, launcherPath, openGimpDownload, repair as runRepairCli, type StatusReport } from '../lib/cli';
-  import { editorConnected, engineErrorSentence, gettingStarted, isLinux, visibleClients, type StepActionId } from '../lib/guidance';
+  import { editorConnected, engineErrorSentence, gettingStarted, isLinux, noEditorIn, visibleClients, type StepActionId } from '../lib/guidance';
 
   const linux = isLinux();
 
@@ -66,9 +66,16 @@
     }
   }
 
+  let rechecking = $state(false);
+
   async function recheck() {
-    if (engine.status !== 'ready') await engine.connect();
-    await engine.runPing();
+    if (rechecking) return;
+    rechecking = true;
+    try {
+      await engine.lookAgain();
+    } finally {
+      rechecking = false;
+    }
   }
 
   onMount(() => {
@@ -81,8 +88,9 @@
       editor: engine.editor,
       ping: engine.ping,
       clients: status ? visibleClients(status.clients, linux) : null,
-      linuxGimpFound: linux && status ? status.editors.gimp.found : null,
-      noEditorFound: !linux && status ? !status.editors.photoshop.found && !status.editors.gimp.found : null,
+      noEditorFound: status ? noEditorIn(status.editors) : null,
+      awaitingRestart: engine.awaitingRestart,
+      linux,
       clientIsCurrent: (c) => isCurrentClient(c, launcher),
       chat: {
         provider: aiSettings.provider,
@@ -205,7 +213,7 @@
         type="button"
         data-testid="step-{s.id}-action"
         disabled={(s.id === 'engine' && (restarting || engine.status === 'starting')) ||
-          (s.id === 'editor' && (restarting || engine.status === 'starting'))}
+          (s.id === 'editor' && (restarting || rechecking || engine.status === 'starting'))}
         onclick={() => act(s.action.id)}
         class="shrink-0 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-default disabled:border-prompt-border disabled:bg-cream disabled:text-brand/45 {s.state === 'todo' ||
         s.state === 'problem'
@@ -330,6 +338,10 @@
           <dt class="text-brand-light">GIMP</dt>
           <dd class="font-medium" data-testid="gimp-state">
             {status.editors.gimp.found ? 'Installed' : 'Not found'}
+          </dd>
+          <dt class="text-brand-light">PhotoCraft</dt>
+          <dd class="font-medium" data-testid="photocraft-state">
+            {status.editors.photocraft?.found ? 'Installed' : 'Not found'}
           </dd>
           <dt class="text-brand-light">Add-ons</dt>
           <dd class="font-medium" data-testid="module-state">

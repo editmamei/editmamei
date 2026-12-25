@@ -36,6 +36,10 @@ export interface VerbEngineDeps {
   has(name: string): boolean;
   executeScript?(body: string, timeoutMs?: number): Promise<unknown>;
   defaultEditor?: () => EditorId | undefined;
+  /** Whether an editor is known not to be on this computer (router.ts). Absent: every loaded one is here. */
+  missing?(editor: EditorId): boolean;
+  /** Resolves once `missing` can answer. Awaited only when there are several editors to choose from. */
+  lookedForEditors?(): Promise<void>;
   /** A registered tool's spec, for checking editor_options against the tool they reach. */
   spec?(name: string): ToolSpec | undefined;
   /**
@@ -70,7 +74,22 @@ export class VerbEngine {
   private readonly sessions = new Map<string, Recent>();
 
   constructor(private readonly deps: VerbEngineDeps) {
-    this.router = new Router(deps.adapters, deps.has, deps.defaultEditor);
+    this.router = new Router(
+      deps.adapters,
+      deps.has,
+      deps.defaultEditor,
+      (editor) => deps.missing?.(editor) ?? false
+    );
+  }
+
+  /**
+   * Wait until it is known which of several editors are on this computer. A call that names its
+   * editor, or its document with the editor's prefix, leaves nothing to choose and does not wait.
+   */
+  async looked(call: { editor?: unknown; document?: unknown } = {}): Promise<void> {
+    if (!this.deps.lookedForEditors || this.router.loaded().length < 2) return;
+    if (call.editor || /^\s*[a-z]+:/.test(String(call.document ?? ''))) return;
+    await this.deps.lookedForEditors();
   }
 
   /**
@@ -162,7 +181,8 @@ export class VerbEngine {
       const checked = checkVerbArgs(verb, op, raw);
       const args = verb.prepare ? verb.prepare(op, checked) : checked;
       const editor = parseEditor(args.editor, this.router.editors);
-      let doc = parseDoc(args.document, this.router.loaded(), this.router.editors);
+      await this.looked(args);
+      let doc = parseDoc(args.document, this.router.here(), this.router.editors);
       const recent = this.recentOf(this.keyNow());
       const route = this.router.route(verb, op, {
         doc,
@@ -195,7 +215,8 @@ export class VerbEngine {
    */
   async openSpan(document: string): Promise<(() => Promise<void>) | undefined> {
     try {
-      const doc = parseDoc(document, this.router.loaded(), this.router.editors);
+      await this.looked({ document });
+      const doc = parseDoc(document, this.router.here(), this.router.editors);
       const adapter = doc && this.deps.adapters.find((a) => a.editor === doc.editor);
       const tracker = adapter?.history;
       if (!doc || !adapter || !tracker) return undefined;
@@ -254,9 +275,10 @@ export class VerbEngine {
     const checked = checkVerbArgs(verb, op, raw);
     const args = verb.prepare ? verb.prepare(op, checked) : checked;
     const editor = parseEditor(args.editor, this.router.editors);
-    let doc = parseDoc(args.document, this.router.loaded(), this.router.editors);
     // Read once: the host's current conversation may change while this call awaits its editor.
     const key = this.keyNow();
+    await this.looked(args);
+    let doc = parseDoc(args.document, this.router.here(), this.router.editors);
     const recent = this.recentOf(key);
     const route = this.router.route(verb, op, {
       doc,
