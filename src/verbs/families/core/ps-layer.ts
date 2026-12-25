@@ -53,7 +53,7 @@ width:app.activeDocument.width.as('px'),height:app.activeDocument.height.as('px'
 function __find(l){for(var i=0;i<l.length;i++){var L=l[i];if(L.id===__id)return L;if(L.typename==='LayerSet'){var r=__find(L.layers);if(r)return r;}}return null;}
 try{var __L=__find(app.activeDocument.layers);if(__L){var __b=__L.boundsNoEffects!==undefined?__L.boundsNoEffects:__L.bounds;
 var __x=__b[0].as('px'),__y=__b[1].as('px');__o.bounds={left:__x,top:__y,width:__b[2].as('px')-__x,height:__b[3].as('px')-__y};}}catch(__be){}
-try{if(__L&&__L.kind==LayerKind.TEXT){var __ti=__L.textItem,__ppi=app.activeDocument.resolution/72,__t={};
+try{if(__L&&__kindOf(__L)===LayerKind.TEXT){var __ti=__L.textItem,__ppi=app.activeDocument.resolution/72,__t={};
 try{__t.text=__ti.contents;}catch(__e1){}try{__t.font=__ti.font;}catch(__e2){}
 try{__t.size_px=__ti.size.as('pt')*__ppi;}catch(__e3){}try{__t.color='#'+__ti.color.rgb.hexValue;}catch(__e4){}
 try{__t.align=String(__ti.justification);}catch(__e5){}

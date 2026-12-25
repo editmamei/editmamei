@@ -80,3 +80,14 @@ func TestCameraRawReadMode(t *testing.T) {
 		}
 	}
 }
+
+// An adjustment layer made a Smart Object is an empty one, so the refusal comes before the
+// conversion.
+func TestCameraRawRefusesAnAdjustmentLayerBeforeConverting(t *testing.T) {
+	jsx := applyCameraRaw("apply", map[string]any{"Ex12": 0.5})
+	refuse := strings.Index(jsx, "is an adjustment layer")
+	convert := strings.Index(jsx, "executeAction(stringIDToTypeID('newPlacedLayer')")
+	if refuse < 0 || convert < 0 || refuse > convert {
+		t.Errorf("the adjustment layer refusal (%d) must come before the conversion (%d)", refuse, convert)
+	}
+}

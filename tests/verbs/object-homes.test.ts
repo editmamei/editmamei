@@ -451,6 +451,10 @@ describe('Object Selection on the layer that shows the object', () => {
     expect(s).toContain('if(!(__px(__al)&&__whole(__al)))');
     expect(s).toContain('__px(__ls[__i])&&__ls[__i].visible');
   });
+  it('reads the kind of the active layer without throwing on a Clarity layer', () => {
+    expect(s).toContain('__kindOf(l)');
+    expect(s).not.toContain('l.kind');
+  });
   it('restores the active layer and both layers’ visibility, only after a swap', () => {
     expect(s).toContain(
       'finally{if(__to){__doc.activeLayer=__al;__al.visible=__alVis;__to.visible=__toVis;}}'

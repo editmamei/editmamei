@@ -88,6 +88,17 @@ func init() {
       if (mode === 'adjust_existing') {
         throw new Error('adjust_existing requires an existing Camera Raw Smart Filter, but the active layer is not a Smart Object.');
       }
+      // An adjustment layer (layerKind 2) has no pixels: converting it leaves an empty Smart
+      // Object, loses the adjustment, and the filter then changes nothing.
+      var isAdjustment = false;
+      try {
+        var kref = new ActionReference();
+        kref.putEnumerated(charIDToTypeID('Lyr '), charIDToTypeID('Ordn'), charIDToTypeID('Trgt'));
+        isAdjustment = executeActionGet(kref).getInteger(stringIDToTypeID('layerKind')) === 2;
+      } catch (eKind) {}
+      if (isAdjustment) {
+        throw new Error('Camera Raw needs a layer with pixels, and "' + layer.name + '" is an adjustment layer. Name the photo layer in layer.');
+      }
       if (layer.isBackgroundLayer) {
         try { layer.isBackgroundLayer = false; } catch (eBg) { throw new Error('Could not promote background layer: ' + (eBg.message || String(eBg))); }
       }

@@ -101,7 +101,7 @@ describe('baked color_lookup', () => {
   });
 
   it('refuses a Smart Object before adding an adjustment layer it could not merge into', async () => {
-    const { calls, ctx } = harness('photoshop', [{ smart: true }]);
+    const { calls, ctx } = harness('photoshop', [{}, { smart: true }]);
     await expect(run(fx, a, ctx)).rejects.toMatchObject({
       message: expect.stringContaining('rasterize the layer first'),
       extra: { fields: ['layer'] },
