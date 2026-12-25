@@ -279,42 +279,52 @@ return {pixels: true};`;
  * Leave a layer with pixels selected for an effect, with its pixels targeted. An adjustment layer
  * has none: made a Smart Object for a filter it becomes an empty one, and its own adjustment is
  * lost with it. With `named`, an adjustment layer is only reported: {adjustment}. Without, the
- * picture it adjusts is selected instead: the layer it is clipped to, else the nearest visible
- * pixel layer below that covers the canvas, else the only visible pixel layer below. When several
- * could be meant, {adjustment, candidates} and the selection stays. The kind is read as layerKind:
- * the DOM's `kind` throws on a Clarity and Dehaze layer.
+ * picture it adjusts is selected instead: the layer it is clipped to, else the only visible pixel
+ * layer below, else the nearest one when it is plainly the picture (it covers the canvas, unmasked
+ * and unclipped, in normal blend at full opacity, and so are its groups). When several could be
+ * meant, {adjustment, candidates} and the selection stays. The kind is read as layerKind: the
+ * DOM's `kind` throws on a Clarity and Dehaze layer.
  */
 export function effectTargetScript(named: boolean): string {
   return `${AM}
 var d=app.activeDocument,a=d.activeLayer;
-function adj(l){if(l.typename!=='ArtLayer')return false;try{var r=new ActionReference();r.putIdentifier(c('Lyr '),l.id);return executeActionGet(r).getInteger(t('layerKind'))===2;}catch(e){return false;}}
+function desc(l){var r=new ActionReference();r.putIdentifier(c('Lyr '),l.id);return executeActionGet(r);}
+function adj(l){if(l.typename!=='ArtLayer')return false;try{return desc(l).getInteger(t('layerKind'))===2;}catch(e){return false;}}
+function solid(l){return l.opacity>99&&(l.blendMode===BlendMode.NORMAL||l.blendMode===BlendMode.PASSTHROUGH);}
+function masked(l){try{return desc(l).getBoolean(t('hasUserMask'))||desc(l).getBoolean(t('hasVectorMask'));}catch(e){return false;}}
 function box(l){var b=l.bounds;return {w:b[2].as('px')-b[0].as('px'),h:b[3].as('px')-b[1].as('px')};}
 function px(l){if(l.typename!=='ArtLayer')return false;var k=__kindOf(l);if(k!==LayerKind.NORMAL&&k!==LayerKind.SMARTOBJECT)return false;var b=box(l);return b.w>0&&b.h>0;}
 var from=null;
 if(adj(a)){from=a.name;
 if(${named})return {adjustment:from};
 var pick=null,found=[];
-if(a.grouped){var sib=a.parent.layers,at=-1;for(var i=0;i<sib.length;i++){if(sib[i].id===a.id)at=i;else if(at>=0&&!(sib[i].typename==='ArtLayer'&&sib[i].grouped)){if(px(sib[i])&&sib[i].visible)pick=sib[i];break;}}}
+if(a.grouped){var sib=a.parent.layers,at=-1;for(var i=0;i<sib.length;i++){if(sib[i].id===a.id)at=i;else if(at>=0&&!(sib[i].typename==='ArtLayer'&&sib[i].grouped)){var shows=px(sib[i])&&sib[i].visible;for(var g=a.parent;g&&g.typename==='LayerSet';g=g.parent)shows=shows&&g.visible;if(shows)pick=sib[i];break;}}}
 else{var past=false;
-(function walk(ls,shown){for(var j=0;j<ls.length;j++){var l=ls[j];if(l.id===a.id){past=true;continue;}
-if(l.typename==='LayerSet'){walk(l.layers,shown&&l.visible);continue;}
-if(past&&shown&&l.visible&&px(l))found.push(l);}})(d.layers,true);
-if(found.length){var b0=box(found[0]);
-if(found.length===1||(b0.w*b0.h>=0.98*d.width.as('px')*d.height.as('px')&&found[0].blendMode===BlendMode.NORMAL))pick=found[0];}}
-if(!pick){var names=[];for(var n=0;n<found.length&&n<6;n++)names.push(found[n].name);return {adjustment:from,candidates:names};}
+(function walk(ls,shown,plain){for(var j=0;j<ls.length;j++){var l=ls[j];if(l.id===a.id){past=true;continue;}
+if(l.typename==='LayerSet'){walk(l.layers,shown&&l.visible,plain&&solid(l)&&!masked(l));continue;}
+if(past&&shown&&l.visible&&px(l))found.push({l:l,plain:plain});}})(d.layers,true,true);
+if(found.length){var f=found[0],b0=box(f.l);
+if(found.length===1||(f.plain&&b0.w*b0.h>=0.98*d.width.as('px')*d.height.as('px')&&!f.l.grouped&&solid(f.l)&&!masked(f.l)))pick=f.l;}}
+if(!pick){var names=[];for(var n=0;n<found.length&&n<6;n++)names.push(found[n].l.name);return {adjustment:from,candidates:names};}
 d.activeLayer=pick;}
 ${TARGET_PIXELS_BODY}
 return from===null?{pixels:true}:{from:from,layer:d.activeLayer.name};`;
 }
 
+/** Where an effect went when the selected layer was an adjustment layer; empty otherwise. */
+export interface MovedEffect {
+  from?: string;
+  layer?: string;
+}
+
 /**
- * targetLayer for an effect: the layer it leaves selected has pixels of its own. Returns the
- * fields that say so when the effect goes to another layer than the selected one.
+ * targetLayer for an effect: the layer it leaves selected has pixels of its own. Returns both
+ * layers when that is another one than was selected, for movedNote.
  */
 export async function targetEffectLayer(
   ctx: BindContext,
   args: Record<string, unknown>
-): Promise<{ note?: string }> {
+): Promise<MovedEffect> {
   await targetLayer(ctx, args);
   const named = typeof args.layer === 'string' && args.layer !== '';
   const r = (await script(ctx, effectTargetScript(named))) as
@@ -330,9 +340,26 @@ export async function targetEffectLayer(
       { fields: ['layer'] }
     );
   }
-  if (typeof r?.from !== 'string') return {};
+  return typeof r?.from === 'string' ? { from: r.from, layer: String(r.layer) } : {};
+}
+
+/**
+ * The result field that says the effect went to another layer than the selected one. `result` is
+ * the layer's name after the edit: Photoshop renames a Background it converts, and an effect on a
+ * copy leaves the copy selected.
+ */
+export function movedNote(
+  moved: MovedEffect,
+  result: string | undefined,
+  onCopy = false
+): { note?: string } {
+  if (moved.from === undefined) return {};
+  const now = result ?? moved.layer;
+  const where = onCopy ? `a copy of "${moved.layer}" below it` : `"${now}" below it`;
   return {
-    note: `The selected layer, "${r.from}", is an adjustment layer, so this went on "${String(r.layer)}" below it, which is now the selected layer.`,
+    note:
+      `The selected layer, "${moved.from}", is an adjustment layer, so this went on ${where}. ` +
+      `"${now}" is now the selected layer: a new layer goes right above it, unless you name another in layer.`,
   };
 }
 

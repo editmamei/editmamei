@@ -11,6 +11,7 @@ import {
   AM,
   BLEND,
   INVERT_MASK,
+  movedNote,
   script,
   targetEffectLayer,
   targetLayer,
@@ -694,7 +695,7 @@ const filterEffect = bind(
     return withFields(r, {
       layer: layerOf(r),
       smart,
-      ...moved,
+      ...movedNote(moved, layerOf(r), copy),
       ...(converted ? { converted_to_smart_object: true } : {}),
     });
   },
@@ -760,7 +761,7 @@ const vignette = bind(
     return withFields(r, {
       layer: layerOf(r),
       smart: true,
-      ...moved,
+      ...movedNote(moved, layerOf(r)),
       ...(sc(r).target_was_converted_to_smart_object === true
         ? { converted_to_smart_object: true }
         : {}),
@@ -807,7 +808,11 @@ const baked = bind('ps_apply_adjustment', async (a, ctx) => {
     ...opt(a, 'white_clip_percent', 'white_clip'),
   });
   if (r.isError) return r;
-  return withFields(r, { layer: layerOf(r), smart: false, ...moved });
+  return withFields(r, {
+    layer: layerOf(r),
+    smart: false,
+    ...movedNote(moved, layerOf(r), a.on_copy === true),
+  });
 });
 
 /** color_lookup: the LUT loaded as an adjustment layer by its name or path, then merged down. */
@@ -839,7 +844,11 @@ const bakedLut = bind(
     await must(ctx, 'ps_add_adjustment_layer', { type: 'color_lookup', cl_lut_name: a.lut });
     const r = await ctx.invoke('ps_merge', { mode: 'down' });
     if (r.isError) return r;
-    return withFields(r, { layer: layerOf(r), smart: false, ...moved });
+    return withFields(r, {
+      layer: layerOf(r),
+      smart: false,
+      ...movedNote(moved, layerOf(r), a.on_copy === true),
+    });
   },
   { needs: ['ps_merge'], alsoTools: ['ps_duplicate_layer'] }
 );
@@ -1572,7 +1581,7 @@ const developOps: Record<string, Binding> = {
       const mode = await cameraRawMode(ctx);
       const r = await ctx.invoke('ps_apply_camera_raw', { mode, ...args });
       if (r.isError) return r;
-      return withFields(r, { layer: layerOf(r), ...moved });
+      return withFields(r, { layer: layerOf(r), ...movedNote(moved, layerOf(r)) });
     },
     { needs: ['ps_filter'] }
   ),

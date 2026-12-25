@@ -3,9 +3,12 @@
  * makes it a Smart Object leaves an empty one and loses the adjustment. The script runs here
  * against a small stand-in for Photoshop's layer stack.
  */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
-import { effectTargetScript } from '@editmamei/verbs/adapters/photoshop-lib.ts';
+import { effectTargetScript, movedNote } from '@editmamei/verbs/adapters/photoshop-lib.ts';
 import { photoshopAdjust } from '@editmamei/verbs/families/adjust/photoshop.ts';
 import type { BindContext, Binding } from '@editmamei/verbs/types.ts';
 
@@ -20,9 +23,11 @@ interface Layer {
   visible: boolean;
   grouped: boolean;
   blendMode: string;
+  opacity: number;
+  mask: boolean;
   bounds: { as: () => number }[];
   layers: Layer[];
-  parent?: { layers: Layer[] };
+  parent?: { layers: Layer[]; typename?: string };
 }
 
 const W = 1000;
@@ -40,6 +45,8 @@ function make(name: string, kind: string, layerKind: number, o: Partial<Layer> =
     visible: true,
     grouped: false,
     blendMode: 'NORMAL',
+    opacity: 100,
+    mask: false,
     bounds: [px(0), px(0), px(W), px(H)],
     layers: [],
     ...o,
@@ -50,7 +57,7 @@ const adjustment = (name: string, o: Partial<Layer> = {}) => make(name, 'CURVES'
 const small = { bounds: [px(10), px(10), px(60), px(60)] };
 const empty = { bounds: [px(0), px(0), px(0), px(0)] };
 const group = (name: string, layers: Layer[], o: Partial<Layer> = {}) =>
-  make(name, 'GROUP', 7, { typename: 'LayerSet', layers, ...o });
+  make(name, 'GROUP', 7, { typename: 'LayerSet', blendMode: 'PASSTHROUGH', layers, ...o });
 
 /** Reading `kind` throws, as Photoshop does for a Clarity and Dehaze layer. */
 function clarity(name: string): Layer {
@@ -119,12 +126,15 @@ function pick(layers: Layer[], active: Layer, named = false) {
     { activeDocument: doc },
     kindOf,
     { NORMAL: 'NORMAL', SMARTOBJECT: 'SMARTOBJECT' },
-    { NORMAL: 'NORMAL' },
+    { NORMAL: 'NORMAL', PASSTHROUGH: 'PASSTHROUGH' },
     Ref,
     Desc,
     (s: string) => s,
     (s: string) => s,
-    (r: Ref) => ({ getInteger: () => all.get(r.id)!.layerKind }),
+    (r: Ref) => ({
+      getInteger: () => all.get(r.id)!.layerKind,
+      getBoolean: (key: string) => key === 'hasUserMask' && all.get(r.id)!.mask,
+    }),
     (event: string) => events.push(event),
     { NO: 'NO' }
   ) as Args;
@@ -196,13 +206,53 @@ describe('the layer an effect goes to in Photoshop', () => {
   });
 
   it('asks which layer when a part or a blended layer lies over the photo', () => {
-    for (const over of [photo('Heal', small), photo('Glow', { blendMode: 'SCREEN' })]) {
+    const under98 = { bounds: [px(0), px(0), px(979), px(H)] };
+    for (const over of [
+      photo('Heal', small),
+      photo('Nearly', under98),
+      photo('Glow', { blendMode: 'SCREEN' }),
+      photo('Faint', { opacity: 40 }),
+      photo('Blurred background', { mask: true }),
+      photo('Clipped', { grouped: true }),
+    ]) {
       const a = adjustment('Curves');
       const r = pick([a, over, photo('Photo')], a);
       expect(r.result).toEqual({ adjustment: 'Curves', candidates: [over.name, 'Photo'] });
       expect(r.active).toBe('Curves');
       expect(r.events).toEqual([]);
     }
+  });
+
+  it('asks which layer when the picture is in a blended or masked group', () => {
+    for (const o of [{ blendMode: 'SCREEN' }, { opacity: 50 }, { mask: true }]) {
+      const a = adjustment('Curves');
+      const r = pick([a, group('Glow', [photo('Copy')], o), photo('Photo')], a);
+      expect(r.result).toEqual({ adjustment: 'Curves', candidates: ['Copy', 'Photo'] });
+    }
+  });
+
+  it('uses the nearest full picture, a converted one or one in a plain group too', () => {
+    const smart = make('Retouched', 'SMARTOBJECT', 5, {
+      bounds: [px(0), px(0), px(980), px(H)],
+    });
+    for (const top of [smart, group('Retouch', [smart])]) {
+      const a = adjustment('Curves');
+      expect(pick([a, top, photo('Photo')], a).active).toBe('Retouched');
+    }
+  });
+
+  it('does not use a clip base inside a hidden group', () => {
+    const a = adjustment('Curves', { grouped: true });
+    const off = group('Off', [a, photo('Cut-out')], { visible: false });
+    expect(pick([off, photo('Photo')], a).result).toEqual({
+      adjustment: 'Curves',
+      candidates: [],
+    });
+  });
+
+  it('works from an adjustment layer that is itself hidden', () => {
+    const a = adjustment('Curves', { visible: false });
+    expect(pick([a, photo('Photo')], a).active).toBe('Photo');
   });
 
   it('uses the only picture below, even one that does not fill the canvas', () => {
@@ -212,14 +262,14 @@ describe('the layer an effect goes to in Photoshop', () => {
 });
 
 /** Bindings with every script answered by `answer`; the calls they make are recorded. */
-function harness(answer: Args) {
+function harness(answer: Args, layer = 'Photo') {
   const calls: string[] = [];
   const ctx: BindContext = {
     doc: { editor: 'photoshop', id: '1' },
     has: () => true,
     invoke: async (tool): Promise<ToolResult> => {
       calls.push(tool);
-      return { content: [], structuredContent: { target_layer_name: 'Photo' } };
+      return { content: [], structuredContent: { target_layer_name: layer } };
     },
     executeScript: async () => {
       calls.push('script');
@@ -268,6 +318,35 @@ describe.each(EFFECTS)('%s and an adjustment layer', (_name, binding, args) => {
     const r = await binding.run(args, ctx);
     expect(r.structuredContent).not.toHaveProperty('note');
   });
+});
+
+describe('the note about where an effect went', () => {
+  it('uses the name the layer has after the edit', () => {
+    const { note } = movedNote({ from: 'Curves', layer: 'Background' }, 'Layer 0');
+    expect(note).toContain('went on "Layer 0" below it');
+    expect(note).toContain('"Layer 0" is now the selected layer');
+    expect(note).not.toContain('Background');
+  });
+
+  it.each([
+    ['gaussian_blur', { type: 'gaussian_blur', radius_px: 3 }],
+    ['equalize', { type: 'equalize' }],
+    ['color_lookup', { type: 'color_lookup', lut: 'Example.cube' }],
+  ])('%s on a copy says the copy is selected, not the photo', async (type, args) => {
+    const { ctx } = harness({ from: 'Curves', layer: 'Photo' }, 'Photo copy');
+    const r = await photoshopAdjust.add_effect![type]!.run({ ...args, on_copy: true }, ctx);
+    const note = (r.structuredContent as Args).note;
+    expect(note).toContain('went on a copy of "Photo"');
+    expect(note).toContain('"Photo copy" is now the selected layer');
+  });
+});
+
+it('no verb script reads a layer kind the way that throws on a Clarity layer', () => {
+  const root = fileURLToPath(new URL('../../src/verbs', import.meta.url));
+  const bad = readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter((f) => f.endsWith('.ts'))
+    .filter((f) => /\.kind\)?\s*[!=]==?\s*'?LayerKind/.test(readFileSync(join(root, f), 'utf8')));
+  expect(bad).toEqual([]);
 });
 
 it('names the photo layer as the way out when an adjustment layer was named', async () => {

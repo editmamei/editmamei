@@ -1339,7 +1339,11 @@ export const develop = defineVerb({
         ...FILE_PATH,
         description: 'The raw file (CR2, NEF, ARW, DNG and the like; not HEIC).',
       },
-      layer: { ...LAYER, description: 'The layer, by name. Default: the selected layer.' },
+      layer: {
+        ...LAYER,
+        description:
+          'The layer, by name. Default: the selected layer; when that is an adjustment layer, adjust_layer in Photoshop uses the photo layer below it.',
+      },
       open_after: { type: 'boolean', description: 'Open the file afterwards. Default true.' },
       developer: {
         type: 'string',
