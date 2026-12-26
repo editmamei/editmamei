@@ -81,7 +81,9 @@ pub type Fetch =
 pub type Nudge = Box<dyn Fn() + Send + std::marker::Sync>;
 
 /// Photos that the account has.
-type Stored = Arc<Mutex<HashSet<Id>>>;
+type Stored = Arc<Mutex<Option<HashSet<Id>>>>;
+
+type Recycle = Box<dyn Fn(&Path) -> Result<Went, String>>;
 
 struct Filter {
     fetch: Fetch,
@@ -151,7 +153,8 @@ impl SyncFilter for Filter {
     // Windows does this by itself too, when a disk gets full.
     fn dehydrate(&self, r: Request, ticket: ticket::Dehydrate, _: info::Dehydrate) -> CResult<()> {
         // What the account does not have is only here.
-        if !photo_of(r.file_blob()).is_some_and(|id| self.stored.lock().unwrap().contains(id)) {
+        let has = |id| (self.stored.lock().unwrap().as_ref()).is_some_and(|s| s.contains(id));
+        if !photo_of(r.file_blob()).is_some_and(has) {
             return Err(CloudErrorKind::AccessDenied);
         }
         ticket.pass().map_err(|_| CloudErrorKind::Unsuccessful)
@@ -168,6 +171,15 @@ struct Seen {
     clean: bool,
 }
 
+enum Wish {
+    /// The person wants it kept here.
+    Bring,
+    /// The person wants it only in the account.
+    Free,
+    /// The account does not have it.
+    Hold,
+}
+
 pub struct Shell {
     root: PathBuf,
     /// The folder itself, not another one that has its name now.
@@ -177,11 +189,12 @@ pub struct Shell {
     good_for: Duration,
     /// Files that are being brought here because the person wants them kept.
     coming: Arc<Mutex<HashSet<PathBuf>>>,
-    /// Files that the person wants kept here (`true`), or only in the account.
-    wished: Vec<(PathBuf, bool)>,
-    /// Only of these may the bytes leave this computer.
+    wished: Vec<(PathBuf, Wish)>,
+    /// Only of these may the bytes leave this computer. None: the account was not asked yet.
     stored: Stored,
     connection: Option<Connection<Filter>>,
+    /// The Recycle Bin.
+    recycle: Recycle,
 }
 
 fn blob(kind: &str, id: &str) -> Vec<u8> {
@@ -426,6 +439,7 @@ impl Shell {
             wished: Vec::new(),
             stored: Arc::default(),
             connection: None,
+            recycle: Box::new(recycle),
         })
     }
 
@@ -542,56 +556,77 @@ impl Shell {
         which(&self.root) != Some(self.is)
     }
 
-    fn wishes_in(&self, disk: &Disk) -> Vec<(PathBuf, bool)> {
+    fn wishes_in(&self, disk: &Disk) -> Vec<(PathBuf, Wish)> {
         let stored = self.stored.lock().unwrap();
+        let Some(stored) = &*stored else {
+            return Vec::new();
+        };
         let wish = |f: &File| {
             let path = self.path(&f.at);
             let attrs = self.seen.get(&path)?.as_it_was.2;
-            if attrs & fs::FILE_ATTRIBUTE_PINNED != 0 {
-                (!f.here).then_some((path, true))
+            let pinned = attrs & fs::FILE_ATTRIBUTE_PINNED != 0;
+            let wish = if !stored.contains(f.id.as_ref()?) {
+                (f.here && !pinned).then_some(Wish::Hold)
+            } else if pinned {
+                (!f.here).then_some(Wish::Bring)
             } else {
-                (attrs & fs::FILE_ATTRIBUTE_UNPINNED != 0 && f.here).then_some((path, false))
-            }
+                (attrs & fs::FILE_ATTRIBUTE_UNPINNED != 0 && f.here).then_some(Wish::Free)
+            };
+            wish.map(|w| (path, w))
         };
         disk.files
             .iter()
-            .filter(|f| f.id.as_ref().is_some_and(|id| stored.contains(id)) && f.clean)
+            .filter(|f| f.clean)
             .filter_map(wish)
             .collect()
     }
 
-    /// Does what the person wished for files in their menu when last looked: keeps them here, or frees their space.
-    /// Whether something is still to do.
+    /// Does what the person wished for files in their menu when last looked: keeps them here, or frees their space. And
+    /// holds what is only here. Whether something is still to do.
     pub fn wishes(&mut self) -> bool {
         let mut more = false;
-        for (path, keep) in std::mem::take(&mut self.wished) {
-            if keep {
-                more = true;
-                let mut coming = self.coming.lock().unwrap();
-                // A few at a time.
-                if coming.len() < 3 && coming.insert(path.clone()) {
-                    let all = self.coming.clone();
-                    std::thread::spawn(move || {
-                        let _ = Placeholder::open(&path).and_then(|mut p| p.hydrate(..));
-                        all.lock().unwrap().remove(&path);
-                    });
+        for (path, wish) in std::mem::take(&mut self.wished) {
+            match wish {
+                Wish::Bring => {
+                    more = true;
+                    let mut coming = self.coming.lock().unwrap();
+                    // A few at a time.
+                    if coming.len() < 3 && coming.insert(path.clone()) {
+                        let all = self.coming.clone();
+                        std::thread::spawn(move || {
+                            let _ = Placeholder::open(&path).and_then(|mut p| p.hydrate(..));
+                            all.lock().unwrap().remove(&path);
+                        });
+                    }
                 }
-            } else {
-                // Windows refuses it for a file that was written to, and for one that is open.
-                let done = Placeholder::options()
-                    .write_access()
-                    .exclusive()
-                    .open(&path)
-                    .and_then(|mut p| {
-                        p.update(
-                            UpdateOptions::default().update_if_in_sync().dehydrate(),
-                            None,
-                        )?;
-                        // Else it would go again each time it is opened.
-                        p.mark_pin(PinState::Unspecified, PinOptions::default())
-                            .map(|_| ())
-                    });
-                more |= done.is_err();
+                Wish::Free => {
+                    // Windows refuses it for a file that was written to, and for one that is open.
+                    let done = Placeholder::options()
+                        .write_access()
+                        .exclusive()
+                        .open(&path)
+                        .and_then(|mut p| {
+                            p.update(
+                                UpdateOptions::default().update_if_in_sync().dehydrate(),
+                                None,
+                            )?;
+                            // Else it would go again each time it is opened.
+                            p.mark_pin(PinState::Unspecified, PinOptions::default())
+                                .map(|_| ())
+                        });
+                    more |= done.is_err();
+                }
+                // Windows frees no file that has this mark, also while the app does not run and cannot be asked. One that
+                // is in use gets it at a later look.
+                Wish::Hold => {
+                    let _ = Placeholder::options()
+                        .write_access()
+                        .open(&path)
+                        .and_then(|mut p| {
+                            p.mark_pin(PinState::Pinned, PinOptions::default())
+                                .map(|_| ())
+                        });
+                }
             }
         }
         more
@@ -614,7 +649,7 @@ impl Shell {
 
 impl Here for Shell {
     fn stored(&mut self, cloud: &Cloud) {
-        *self.stored.lock().unwrap() = cloud.photos.keys().cloned().collect();
+        *self.stored.lock().unwrap() = Some(cloud.photos.keys().cloned().collect());
     }
 
     fn look(&mut self) -> Result<Disk, String> {
@@ -706,7 +741,7 @@ impl Here for Shell {
             return Err("The file has changed.".into());
         }
         // It can be the only one there is: the account may have lost it, and it may have been the person's own file.
-        Ok(recycle(&path)? != Went::NoBin)
+        Ok((self.recycle)(&path)? != Went::NoBin)
     }
 
     fn bind(

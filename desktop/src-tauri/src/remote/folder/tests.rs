@@ -901,6 +901,37 @@ fn what_stays_without_a_bin_never_goes_back_to_the_account() {
 }
 
 #[test]
+fn a_photo_that_stayed_is_new_when_the_account_has_it_again_and_its_file_is_deleted() {
+    let mut r = Rig::new();
+    r.w().no_bin = true;
+    let id = r.w().add("one.jpg", "one", &[]);
+    r.settle();
+    r.w().files.values_mut().for_each(|f| f.here = true);
+    let photo = r.w().photos.remove(&id).unwrap();
+    assert_eq!(r.settle().left.len(), 1);
+    // Both before the folder is looked at again: the file that is deleted was not the account's photo.
+    r.w().files.clear();
+    r.w().photos.insert(id, photo);
+    r.settle();
+    r.agrees();
+    assert_eq!((r.show().len(), r.calls()), (1, vec![]));
+}
+
+#[test]
+fn a_photo_that_stays_is_known_by_its_bytes_when_the_account_never_said_what_they_are() {
+    let mut r = Rig::new();
+    (r.w().no_bin, r.w().bare) = (true, true);
+    let id = r.w().add("one.jpg", "one", &[]);
+    r.settle();
+    r.w().files.values_mut().for_each(|f| f.here = true);
+    r.w().photos.remove(&id);
+    assert_eq!(r.settle().left.len(), 1);
+    off_and_on(&mut r);
+    assert_eq!(r.settle().left.len(), 1);
+    assert_eq!((r.show().len(), r.calls()), (1, vec![]));
+}
+
+#[test]
 fn a_yes_to_many_holds_for_those_that_stay_without_a_bin() {
     let mut r = Rig::new();
     many(&mut r, 20);

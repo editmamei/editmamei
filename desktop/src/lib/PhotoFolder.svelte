@@ -54,8 +54,8 @@
       <p class="mt-2 text-sm text-brand-light">
         It keeps itself up to date, also with this window closed. Photos you put in this folder are kept in your account. Saving over
         a photo keeps the original beside it. Deleting one here moves it to the trash of your account. When one is deleted in your
-        account, a downloaded copy goes to the Recycle Bin, or stays if there is none. When you turn this off, photos that are only in
-        your account leave the folder, and downloaded ones stay.
+        account, a downloaded copy goes to the Recycle Bin, or stays if Windows cannot put it there. When you turn this
+        off, photos that are only in your account leave the folder, and downloaded ones stay.
       </p>
       <button type="button" data-testid="photo-folder-open" onclick={() => void remote.call('remote_folder_open')} class="{quiet} mt-3">Open the folder</button>
     {/if}

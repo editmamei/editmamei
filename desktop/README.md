@@ -327,8 +327,10 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     this folder made. A photo that is deleted goes to the trash of the account. More than 10 going at once is a question
     first, on either side.
   - A photo that is gone in the account goes here too: a downloaded one to the Recycle Bin (`bin.rs`), never for good. Where Windows
-    has no bin for it, or a smaller one than the file, the file stays, does not go back to the account, and the page says why. The
-    bytes of a photo that the account does not have never leave this computer: not for "Free up space", nor when Windows wants room.
+    has no bin for it, or not enough room left in it, the file stays, does not go back to the account, and the page says why: Windows
+    would delete older things in the bin to make room. The bytes of a photo that the account does not have are never freed: not for
+    "Free up space", nor when Windows wants room. Such a file gets the mark of "Always keep on this device", which Windows also heeds
+    while the app does not run.
   - Some programs write to a file and put its date back. So a file that Windows does not say is unchanged is read, and only one with the
     same bytes as its photo counts as that photo.
   - A file that cannot be kept (another kind, over 100 MB, in a folder inside a folder, no room) stays where it is, and the page says why.
@@ -336,8 +338,10 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     minutes or photos are coming, and every minute otherwise. A folder that was deleted, moved or replaced
     never counts as deleted photos.
   - Turned off, and when the app is uninstalled: photos that are only in the account leave the folder, downloaded ones stay as ordinary files.
-  - The tests of `shell.rs` make a cloud folder of their own in the temporary folder, so they run only when asked for:
-    `cargo test --features remote -- --ignored shell`. `FOLDER_SEEDS=1-100000` runs more of the random histories in `tests.rs`.
+  - The tests of `shell.rs` make a cloud folder of their own in the temporary folder, with a stand-in for the Recycle Bin, so they run
+    only when asked for: `cargo test --features remote -- --ignored folder::shell`. Those of `bin.rs` use the Recycle Bin itself and
+    can empty it, so they run only on a computer that is thrown away afterwards, as in `desktop.yml`.
+    `FOLDER_SEEDS=1-100000` runs more of the random histories in `tests.rs`.
 - **The photos of the account in the window** (`stored.rs`, `src/lib/StoredPhotos.svelte`): the list and the small pictures, asked for by
   this computer with its key. The window names a photo by its id and gets text and pictures, never an address or a token. "Open in"
   opens the file in the photo folder, so what is saved over it goes to the account.

@@ -282,6 +282,8 @@ impl Sync {
                 } else {
                     if let Some(k) = self.base.photos.get_mut(&id) {
                         k.stays = Some(at.clone());
+                        // It tells the photo once the file lost its mark.
+                        k.hash = k.hash.take().or_else(|| here.hash_if_clean(&at, was));
                     }
                     self.notes.refused.insert(at, (was.0, was.1, Why::NoBin));
                 }

@@ -556,7 +556,8 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
     for (id, known) in &base.photos {
         let there = cloud.photos.get(id);
         let Some(&f) = files.get(id.as_str()) else {
-            if there.is_none() {
+            // One that only stayed was gone in the account: if it is there again, it is new.
+            if there.is_none() || known.stays.is_some() {
                 out.acts.push(Act::Forget { id: id.clone() });
                 continue;
             }

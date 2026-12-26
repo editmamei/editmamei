@@ -12,7 +12,8 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Shell::{
     FOF_NO_CONNECTED_ELEMENTS, FOF_NO_UI, FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FileOperation,
     IFileOperation, IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
-    SHCreateItemFromParsingName, SIGDN_FILESYSPATH, TSF_DELETE_RECYCLE_IF_POSSIBLE,
+    SHCreateItemFromParsingName, SHQUERYRBINFO, SHQueryRecycleBinW, SIGDN_FILESYSPATH,
+    TSF_DELETE_RECYCLE_IF_POSSIBLE,
 };
 use windows::core::{HRESULT, PCWSTR, Ref, Result as Win, implement};
 use windows_sys::Win32::Storage::FileSystem as fs;
@@ -24,7 +25,7 @@ const BINS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucke
 pub enum Went {
     /// Where it is now.
     In(PathBuf),
-    /// Windows would delete it for good: it is where it was.
+    /// Windows would delete it for good, or another file for it: it is where it was.
     NoBin,
 }
 
@@ -38,13 +39,23 @@ fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
-/// Whether the bin of its disk is larger than the file. Windows deletes a file that is not smaller for good, and says so
-/// only afterwards.
-fn has_room(path: &Path) -> Result<bool, String> {
-    const MB: u64 = 1024 * 1024;
-    let size = std::fs::symlink_metadata(path)
-        .map_err(|e| e.to_string())?
-        .file_size();
+/// The bin of one disk, in bytes.
+#[derive(Clone, Copy, Debug)]
+struct Room {
+    most: u64,
+    used: u64,
+}
+
+impl Room {
+    /// Windows deletes a file for good that is not smaller than the bin, and says so only afterwards. When the bin is full
+    /// it deletes what is in it the longest. Neither is to happen for a photo that the person did not delete here.
+    fn has(self, size: u64) -> bool {
+        self.used.saturating_add(size) < self.most
+    }
+}
+
+/// None: there is no bin for this file, as on a disk of another computer.
+fn room(path: &Path) -> Option<Room> {
     let (mut disk, mut volume) = (vec![0u16; 1024], [0u16; 64]);
     // SAFETY: the paths end in a zero, and each buffer has the length that is given with it.
     let known = unsafe {
@@ -56,32 +67,36 @@ fn has_room(path: &Path) -> Result<bool, String> {
             ) != 0
     };
     let volume = String::from_utf16_lossy(&volume);
-    // One of another computer.
-    let (true, Some(a), Some(b)) = (known, volume.find('{'), volume.find('}')) else {
-        return Ok(false);
+    let id = known.then(|| volume.get(volume.find('{')?..=volume.find('}')?))??;
+    let set = windows_registry::CURRENT_USER.open(format!(r"{BINS}\{id}"));
+    let most = match set.and_then(|k| k.get_u32("MaxCapacity")) {
+        Ok(mb) => u64::from(mb) * 1024 * 1024,
+        // Nothing was put in it yet: Windows then gives it at least a twentieth of the disk.
+        Err(_) => {
+            let (mut all, none) = (0, std::ptr::null_mut());
+            // SAFETY: as above, and it writes to `all` only.
+            let ok = unsafe { fs::GetDiskFreeSpaceExW(disk.as_ptr(), none, &mut all, none) };
+            (ok != 0).then_some(all / 20)?
+        }
     };
-    let bin = windows_registry::CURRENT_USER.open(format!(r"{BINS}\{}", &volume[a..=b]));
-    if let Ok(most) = bin.and_then(|k| k.get_u32("MaxCapacity")) {
-        return Ok(size < u64::from(most) * MB);
-    }
-    // Nothing was put in it yet: Windows then gives it at least a twentieth of the disk.
-    let mut all = 0;
-    // SAFETY: as above, and it writes to `all` only.
-    let ok = unsafe {
-        fs::GetDiskFreeSpaceExW(
-            disk.as_ptr(),
-            std::ptr::null_mut(),
-            &mut all,
-            std::ptr::null_mut(),
-        )
+    let mut info = SHQUERYRBINFO {
+        cbSize: size_of::<SHQUERYRBINFO>() as u32,
+        ..Default::default()
     };
-    Ok(ok != 0 && size < all / 20)
+    // SAFETY: the path ends in a zero, and it is given a struct of the size it says.
+    unsafe { SHQueryRecycleBinW(PCWSTR(disk.as_ptr()), &mut info) }.ok()?;
+    let used = info.i64Size.try_into().ok()?;
+    Some(Room { most, used })
 }
 
-/// Moves one file to the Recycle Bin, without a window. Never deletes it: with no bin for it, it stays.
+/// Moves one file to the Recycle Bin, without a window. Never deletes it, or anything else to make room: with no bin for it,
+/// or no room there, it stays.
 pub fn recycle(path: &Path) -> Result<Went, String> {
     const NO: &str = "The file could not be moved to the Recycle Bin.";
-    if !has_room(path).map_err(|e| format!("{NO} ({e})"))? {
+    let size = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("{NO} ({e})"))?
+        .file_size();
+    if !room(path).is_some_and(|r| r.has(size)) {
         return Ok(Went::NoBin);
     }
     let path = path.to_path_buf();
@@ -247,3 +262,7 @@ impl IFileOperationProgressSink_Impl for Watch_Impl {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "bin_tests.rs"]
+mod tests;
