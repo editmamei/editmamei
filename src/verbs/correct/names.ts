@@ -61,6 +61,22 @@ export const FIELD_NAMES: Readonly<Record<string, readonly string[]>> = {
   xy: ['at', 'to', 'point'],
 };
 
+const RADIUS = { amount: 'radius_px', intensity: 'radius_px', strength: 'radius_px' };
+
+/** Names that mean a field in one op only, by "verb op". */
+export const OWN_NAMES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'add_effect box_blur': RADIUS,
+  'add_effect gaussian_blur': RADIUS,
+  'add_effect high_pass': RADIUS,
+  'add_effect maximum': RADIUS,
+  'add_effect median': RADIUS,
+  'add_effect minimum': RADIUS,
+  'add_effect surface_blur': RADIUS,
+  'new_canvas default': { background: 'fill', color: 'fill' },
+  'shape ellipse': { color: 'fill' },
+  'shape rectangle': { color: 'fill' },
+};
+
 /** Fields that hold a call's own settings one level too deep. */
 export const WRAPPERS: readonly string[] = [
   'params',

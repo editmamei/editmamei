@@ -171,6 +171,13 @@ export class DocReader {
   }
 }
 
+/** The picture an adjustment changes: the nearest layer under it with pixels of its own. */
+export function pictureUnder(name: unknown, layers: readonly LayerRead[]): string | undefined {
+  const at = layers.findIndex((l) => l.name === name);
+  if (layers[at]?.kind !== 'adjustment') return undefined;
+  return layers.slice(at + 1).find((l) => l.kind === 'pixel' && l.visible)?.name;
+}
+
 /** `name`, or the first of "name 2", "name 3" that nothing in `taken` has. */
 export function freeName(name: string, taken: readonly string[]): string {
   if (!taken.includes(name)) return name;

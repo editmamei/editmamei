@@ -66,16 +66,17 @@ const ANSWERABLE = new Set(['bad_input', 'unsupported_field']);
 export function withReadyCall(
   verb: VerbSpec,
   op: string,
-  args: Args,
+  w: Work,
   editor: EditorId | undefined,
   e: VerbError,
   surface: SurfaceText
 ): VerbError {
   if (!ANSWERABLE.has(e.code) || e.extra.suggested_call) return e;
   const needs = needsOf(verb);
+  const args = w.asked ?? w.args;
   // A call that broke no rule was refused for something else: another like it would be too.
-  if (passes(verb, op, args) && !openRules(verb, op, args, needs, editor).length) return e;
-  const ready = readyCall(verb, op, args, needs, editor);
+  if (passes(verb, op, w.args) && !openRules(verb, op, w.args, needs, editor).length) return e;
+  const ready = readyCall(verb, op, args, needs, editor, w.asked !== undefined);
   if (!ready || !passes(verb, op, ready.args)) return e;
   // Another's checkpoint or layer name is not one to copy into a delete, nor is a look one
   // editor has to be another's.

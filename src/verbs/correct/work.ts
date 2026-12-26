@@ -13,6 +13,8 @@ export interface SideCall {
   undo?: SideCall;
   /** Of an undo: only when the call failed. */
   onlyIfFailed?: boolean;
+  /** Of a call after: what the answer says when it worked, and when it didn't. */
+  told?: { done: string; lost: string };
 }
 
 export class Work {
@@ -24,6 +26,8 @@ export class Work {
   readonly before: SideCall[] = [];
   /** Calls to run once the call worked. */
   readonly after: SideCall[] = [];
+  /** The arguments before a call to run first changed them: they name nothing that call makes. */
+  asked?: Args;
 
   constructor(public args: Args) {}
 
@@ -78,6 +82,7 @@ export class Work {
   /** Take every change back: the call is then refused for what it asked. */
   reset(args: Args): void {
     this.args = args;
+    this.asked = undefined;
     for (const list of [this.adjusted, this.notDone, this.before, this.after]) list.length = 0;
   }
 

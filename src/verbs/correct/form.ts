@@ -7,7 +7,7 @@ import { listsOpFields } from '../define.js';
 import { schemaProblems, type Schema } from '../schema-check.js';
 import type { VerbSpec } from '../types.js';
 import { opIsGuarded } from './guard.js';
-import { COLORS, FIELD_NAMES, OP_NAMES, WRAPPERS } from './names.js';
+import { COLORS, FIELD_NAMES, OP_NAMES, OWN_NAMES, WRAPPERS } from './names.js';
 import { show, without, type Args, type Work } from './work.js';
 
 const isObject = (v: unknown): v is Args =>
@@ -69,7 +69,10 @@ function nameFields(verb: VerbSpec, op: string, w: Work): void {
   const taken = new Set([...fieldsOfOp(verb, op), ...LAYER_FIELDS]);
   for (const k of Object.keys(w.args)) {
     if (taken.has(k) || w.args[k] === undefined) continue;
-    const to = FIELD_NAMES[k]?.find((f) => taken.has(f) && w.args[f] === undefined);
+    const own = OWN_NAMES[`${verb.name} ${op}`]?.[k];
+    const to = [...(own ? [own] : []), ...(FIELD_NAMES[k] ?? [])].find(
+      (f) => taken.has(f) && w.args[f] === undefined
+    );
     if (to) w.rename(k, to);
   }
 }
@@ -202,15 +205,49 @@ const PLACES = new Set([
   'dry_run',
 ]);
 
+/** Ops that make a layer and take no name for it. */
+const MAKES_A_LAYER = new Set([
+  'layer copy_selection',
+  'shape ellipse',
+  'shape line',
+  'shape rectangle',
+  'text create',
+]);
+
+/** Where the editors' answers name the layer a call made. */
+const MADE = ['layer_name', 'layerName', 'target_layer_name', 'layer'];
+
+/** A name given to such an op goes on the new layer afterwards, when it can be told from the rest. */
+function nameTheNew(name: string, w: Work): void {
+  w.args = without(w.args, ['name']);
+  w.after.push({
+    verb: 'layer',
+    op: 'set',
+    args: async (made, read) => {
+      const layer = MADE.map((k) => made[k]).find((v) => typeof v === 'string');
+      const same = (await read.layers())?.filter((l) => l.name === layer);
+      return same?.length === 1 ? { layer, name } : undefined;
+    },
+    told: {
+      done: `the new layer named ${show(name)} after it was made`,
+      lost: `name ${show(name)} (the new layer kept its own)`,
+    },
+  });
+}
+
 /** Leave out what the op doesn't take, and say so; what decides where the edit goes stays refused. */
 function strayFields(verb: VerbSpec, op: string, w: Work): void {
   const taken = new Set([...fieldsOfOp(verb, op), ...LAYER_FIELDS]);
   const stray = Object.keys(w.args).filter((k) => !taken.has(k) && w.args[k] !== undefined);
   const empty = stray.filter((k) => w.args[k] === null || w.args[k] === '' || w.args[k] === false);
   w.args = without(w.args, empty);
-  const real = stray.filter((k) => !empty.includes(k));
-  if (!real.length || real.some((k) => PLACES.has(k) || FIELD_NAMES[k])) return;
-  w.leaveOut(real, verb.opField ? `${op} has no such setting` : `${verb.name} has none`);
+  const { name } = w.args;
+  const named = typeof name === 'string' && MAKES_A_LAYER.has(`${verb.name} ${op}`);
+  const real = stray.filter((k) => !empty.includes(k) && !(named && k === 'name'));
+  if (real.some((k) => PLACES.has(k) || FIELD_NAMES[k])) return;
+  if (named && stray.includes('name')) nameTheNew(name, w);
+  if (real.length)
+    w.leaveOut(real, verb.opField ? `${op} has no such setting` : `${verb.name} has none`);
 }
 
 /** The first half of a correction: everything that doesn't depend on the editor. */

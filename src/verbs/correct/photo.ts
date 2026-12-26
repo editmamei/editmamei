@@ -6,7 +6,7 @@
 import { applies, type PhotoState, type VerbNeeds } from '../needs.js';
 import type { EditorId, VerbSpec } from '../types.js';
 import { opIsGuarded } from './guard.js';
-import { freeName, type Box, type DocReader, type LayerRead } from './read.js';
+import { freeName, pictureUnder, type Box, type DocReader, type LayerRead } from './read.js';
 import { without, type Work } from './work.js';
 
 /** The selection's name while it is set aside. */
@@ -154,13 +154,13 @@ const LOOKS: Partial<Record<PhotoState, Look>> = {
     return true;
   },
   async pixel_layer(w, read) {
+    // The layer is a copy made for this call: another one is not what was asked for.
+    if (w.asked) return false;
     const layers = await read.layers();
     const name = w.args.layer ?? (await read.active());
-    const at = layers?.findIndex((l) => l.name === name) ?? -1;
-    if (!layers || layers[at]?.kind !== 'adjustment') return false;
-    const under = layers.slice(at + 1).find((l) => l.kind === 'pixel' && l.visible);
-    if (!under) return false;
-    w.set('layer', under.name, `the picture under ${String(name)}, which has no pixels`);
+    const under = layers && pictureUnder(name, layers);
+    if (under === undefined) return false;
+    w.set('layer', under, `the picture under ${String(name)}, which has no pixels`);
     return true;
   },
 };

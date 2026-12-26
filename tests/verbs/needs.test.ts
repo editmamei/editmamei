@@ -76,6 +76,9 @@ const PAST_THE_STAND_IN: Record<string, string> = {
   'add_adjustment gimp rises in_low': 'the GIMP bridge checks the order',
   'add_adjustment gimp not_with name': 'a channel_mixer re-tune ignores the name',
   'text gimp only_with min_size_px': 'the GIMP bridge checks it',
+  'layer photoshop form layers': 'the script checks it',
+  'layer photoshop needs name': 'the group tool checks it',
+  'layer_mask photoshop rises fade_start': 'the script builder checks it',
 };
 
 const keyOf = (verb: string, editor: EditorId, u: Unmet): string =>

@@ -333,4 +333,16 @@ export const SEEN: readonly SeenCall[] = [
     args: { type: 'brightness_contrast', brightness: 10, vibrance: 20 },
     means: { call: { type: 'brightness_contrast', brightness: 10 }, notDone: ['vibrance'] },
   },
+  {
+    why: 'strength for the radius of a blur',
+    verb: 'add_effect',
+    args: { type: 'gaussian_blur', strength: 6 },
+    means: { call: { type: 'gaussian_blur', radius_px: 6 } },
+  },
+  {
+    why: 'a mask fade the wrong way round',
+    verb: 'layer_mask',
+    args: { op: 'gradient', layer: 'Photo', fade_start: 0.8, fade_end: 0.2 },
+    means: { call: { op: 'gradient', layer: 'Photo', fade_start: 0.2, fade_end: 0.8 } },
+  },
 ];

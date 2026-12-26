@@ -161,6 +161,42 @@ describe('calls the engine adds', () => {
     expect(r.ran[2]!.args.opacity).toBe(40);
   });
 
+  const adjusting = { ...PHOTO['inspect layers'], activeLayer: 'Curves 1' };
+
+  it('copies the picture under an adjustment, which has no pixels of its own', async () => {
+    for (const layer of [undefined, 'Curves 1']) {
+      const args = { type: 'gaussian_blur', radius_px: 4, on_copy: true, opacity: 40 };
+      const r = await engineCall(photoshop, 'add_effect', layer ? { ...args, layer } : args, {
+        main: () => ok(),
+        photo: { 'inspect layers': adjusting },
+      });
+      expect(r.ran[0]).toMatchObject({ op: 'duplicate', args: { layer: 'Logo' } });
+      expect(r.main).toMatchObject({ layer: 'Logo copy' });
+    }
+  });
+
+  it('never puts the effect on the original instead of the copy', async () => {
+    const r = await engineCall(
+      photoshop,
+      'add_effect',
+      { ...copied, layer: 'Logo' },
+      {
+        main: refuse('that layer has no pixels'),
+        photo: {
+          'inspect layers': {
+            tree: [
+              { name: 'Logo copy', kind: 'LayerKind.CURVES' },
+              ...(PHOTO['inspect layers']!.tree as Args[]),
+            ],
+          },
+        },
+      }
+    );
+    expect(r.refused).toBe(true);
+    expect(r.ran.filter((x) => x.verb === 'add_effect')).toHaveLength(1);
+    expect(r.ran.at(-1)).toMatchObject({ verb: 'layer', op: 'delete' });
+  });
+
   it('deletes the copy, and only the copy, when the effect fails', async () => {
     const r = await engineCall(gimp, 'add_effect', copied, { main: refuse('no', 'edit_failed') });
     expect(r.refused).toBe(true);
@@ -175,6 +211,53 @@ describe('calls the engine adds', () => {
     });
     expect(r.refused).toBe(false);
     expect(r.notDone.join()).toContain('layer set');
+  });
+
+  const card = { op: 'rectangle', region: { x: 0, y: 0, width: 90, height: 60 }, name: 'Card' };
+  const oneMore = { tree: [{ name: 'Rectangle 1', kind: 'LayerKind.SOLIDFILL', visible: true }] };
+
+  it('names a new layer where the op takes no name', async () => {
+    const r = await engineCall(photoshop, 'shape', card, {
+      main: () => ok({ layer_name: 'Rectangle 1' }),
+      photo: { 'inspect layers': oneMore },
+    });
+    expect(r.ran.at(-1)).toMatchObject({
+      verb: 'layer',
+      op: 'set',
+      args: { layer: 'Rectangle 1', name: 'Card' },
+    });
+    expect(r.main).not.toHaveProperty('name');
+    expect(r.adjusted).toEqual(['the new layer named Card after it was made']);
+    expect(r.notDone).toEqual([]);
+  });
+
+  it('names nothing when the new layer can’t be told from another', async () => {
+    const two = { tree: [...oneMore.tree, ...oneMore.tree] };
+    const r = await engineCall(photoshop, 'shape', card, {
+      main: () => ok({ layer_name: 'Rectangle 1' }),
+      photo: { 'inspect layers': two },
+    });
+    expect(r.ran).toHaveLength(1);
+    expect(r.adjusted).toEqual([]);
+    expect(r.notDone).toEqual(['name Card (the new layer kept its own)']);
+  });
+
+  it('offers a call that names nothing only the first of them would have made', async () => {
+    const r = await engineCall(photoshop, 'add_effect', {
+      type: 'gaussian_blur',
+      radius_px: 4,
+      on_copy: true,
+      opacity: 40,
+      region: { x: 0, y: 0, width: 9, height: 9 },
+    });
+    expect(r.refused).toBe(true);
+    expect(r.ran).toEqual([]);
+    expect(r.suggested?.args).toEqual({
+      type: 'gaussian_blur',
+      radius_px: 4,
+      on_copy: true,
+      opacity: 40,
+    });
   });
 
   it('adds none that the editor can’t run', async () => {
@@ -321,6 +404,38 @@ describe('the parts', () => {
     const size = { width: 1200, height: 800 };
     const keep = { x: 0, y: 0, width: 200, height: 800 };
     expect(frameAround(keep, 1, size)).toEqual({ x: 0, y: 0, width: 800, height: 800 });
+  });
+
+  it('leaves two equal ends as they are, and says it once', async () => {
+    const same = { type: 'levels', in_low: 90, in_high: 90 };
+    const r = await engineCall(photoshop, 'add_adjustment', same);
+    expect(r.refused).toBe(true);
+    expect(r.text).not.toContain('swapped');
+  });
+
+  it('offers an export in one answer, with the name and the type both right', async () => {
+    const r = await engineCall(photoshop, 'export_photo', { path: 'C:/Photos/harbor.tif' });
+    expect(r.suggested?.args).toEqual({ file_path: 'C:/Photos/harbor.png' });
+  });
+
+  it('fades a mask the way fade_to says in every editor, whichever share comes first', async () => {
+    const fade = { op: 'gradient', layer: 'Photo', fade_to: 'right' };
+    for (const shares of [
+      { fade_start: 0.1, fade_end: 0.9 },
+      { fade_start: 0.9, fade_end: 0.1 },
+    ]) {
+      const r = await engineCall(gimp, 'layer_mask', { ...fade, ...shares });
+      expect(r.main).toMatchObject({ from: [120, 0], to: [1080, 0] });
+      const p = await engineCall(photoshop, 'layer_mask', { ...fade, ...shares });
+      expect(p.main).toMatchObject({ fade_to: 'right', fade_start: 0.1, fade_end: 0.9 });
+    }
+  });
+
+  it('gives a Photoshop group a name, as its tool needs one', async () => {
+    const r = await engineCall(photoshop, 'layer', { op: 'group', layers: ['Logo', 'Photo'] });
+    expect(r.main).toMatchObject({ layers: ['Logo', 'Photo'], name: 'Group' });
+    const g = await engineCall(gimp, 'layer', { op: 'group', layers: ['Logo', 'Photo'] });
+    expect(g.main).not.toHaveProperty('name');
   });
 
   it('finds a name nothing has', () => {

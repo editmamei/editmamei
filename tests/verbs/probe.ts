@@ -9,7 +9,8 @@ import { checkVerbArgs, normalizeCall } from '@editmamei/verbs/check-args.ts';
 import { gimpAdapter, resetGimpSelections } from '@editmamei/verbs/adapters/gimp.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import { photoshopAdapter } from '@editmamei/verbs/adapters/photoshop.ts';
-import type { Schema } from '@editmamei/verbs/schema-check.ts';
+import { schemaProblems, type Schema } from '@editmamei/verbs/schema-check.ts';
+import { EditmameiServer } from '@editmamei/core/server.ts';
 import {
   VerbError,
   type BindContext,
@@ -61,7 +62,8 @@ function fromSchema(s: Schema, field: string): unknown {
   if (type === 'boolean') return true;
   if (type === 'number' || type === 'integer') {
     const lo = s.minimum ?? 1;
-    const hi = s.maximum ?? Math.max(lo + 10, 10);
+    // An id's limit is only the largest number there is: a small one is the usual.
+    const hi = (s.maximum ?? Infinity) > 1e6 ? Math.max(lo + 10, 10) : s.maximum!;
     const mid = lo + (hi - lo) / 3;
     return type === 'integer' ? Math.round(mid) : Math.round(mid * 100) / 100;
   }
@@ -87,6 +89,19 @@ function fromSchema(s: Schema, field: string): unknown {
 /** Whether `editor` has a binding for the op. */
 export function runsIn(editor: EditorAdapter, verb: string, op: string): boolean {
   return editor.bindings[verb]?.[op] !== undefined;
+}
+
+let schemas: Map<string, Schema> | undefined;
+
+/** Why an editor's own tool would refuse its arguments, as the server checks them before it runs. */
+function refusedByTool(tool: string, args: Args): string | undefined {
+  if (!schemas) {
+    const server = new EditmameiServer() as unknown as {
+      toolRegistry: { list(): { name: string; inputSchema: Schema }[] };
+    };
+    schemas = new Map(server.toolRegistry.list().map((x) => [x.name, x.inputSchema]));
+  }
+  return schemaProblems(args, schemas.get(tool))[0];
 }
 
 /** Puts what the call works on in PhotoCraft's stand-in; the caller takes it away again. */
@@ -121,7 +136,11 @@ export async function probe(
   const ctx: BindContext = {
     doc: { editor: editor.editor, id: editor.editor === 'photocraft' ? '0' : '1' },
     has: () => editor.editor !== 'photocraft',
-    invoke: async () => answer(),
+    invoke: async (tool, args) => {
+      const wrong = refusedByTool(tool, args);
+      if (wrong) throw new VerbError(`${tool}: ${wrong}`, 'bad_input');
+      return answer();
+    },
     executeScript: async () => ({}),
   };
   await setStage(editor, verb.name, op, ctx);

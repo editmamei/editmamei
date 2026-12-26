@@ -5,7 +5,7 @@
  */
 import type { Unmet } from '../needs.js';
 import type { VerbSpec } from '../types.js';
-import { freeName, type DocReader } from './read.js';
+import { freeName, pictureUnder, type DocReader } from './read.js';
 import { without, type Args, type SideCall, type Work } from './work.js';
 
 type Point = readonly [number, number];
@@ -35,8 +35,11 @@ async function fadeAsPoints(w: Work, read: DocReader): Promise<boolean> {
     const v = Math.round((back ? 1 - share : share) * span);
     return across ? [v, 0] : [0, v];
   };
-  const from = at(Number(w.args.fade_start ?? 0));
-  const to = at(Number(w.args.fade_end ?? 1));
+  // Which way it fades is fade_to's to say, so the smaller share is always the start.
+  const [start, end] = [Number(w.args.fade_start ?? 0), Number(w.args.fade_end ?? 1)];
+  if (start === end) return false;
+  const from = at(Math.min(start, end));
+  const to = at(Math.max(start, end));
   w.replace(
     { ...without(w.args, ['fade_to', 'fade_start', 'fade_end', 'fade_extent']), from, to },
     `from ${JSON.stringify(from)} to ${JSON.stringify(to)} (the fade to the ${side} of the photo)`
@@ -117,14 +120,21 @@ export function mergedStops(
 /**
  * An effect on a copy of its layer, at an opacity: what an effect that can't fade does instead.
  * The copy gets a name nothing else has, so what is deleted if the effect fails is the copy.
+ * An adjustment has no pixels to copy: the picture under it is the layer meant.
  */
 async function onCopy(w: Work, read: DocReader): Promise<boolean> {
   if (w.args.edit !== undefined) return false;
-  const names = (await read.layers())?.map((l) => l.name);
-  const of = w.args.layer ?? (await read.active());
-  if (!names) return false;
-  const copy = freeName(typeof of === 'string' ? `${of} copy` : 'Effect copy', names);
-  const { opacity, layer } = w.args;
+  const layers = await read.layers();
+  if (!layers) return false;
+  const named = w.args.layer ?? (await read.active());
+  const under = pictureUnder(named, layers);
+  const layer = under ?? w.args.layer;
+  const of = under ?? named;
+  const copy = freeName(
+    typeof of === 'string' ? `${of} copy` : 'Effect copy',
+    layers.map((l) => l.name)
+  );
+  const { opacity } = w.args;
   w.before.push({
     verb: 'layer',
     op: 'duplicate',
@@ -135,7 +145,7 @@ async function onCopy(w: Work, read: DocReader): Promise<boolean> {
   if (faded) w.after.push({ verb: 'layer', op: 'set', args: { layer: copy, opacity } });
   w.replace(
     { ...without(w.args, ['on_copy', 'opacity']), layer: copy },
-    `the effect went on a copy of the layer, "${copy}"${faded ? `, at opacity ${String(opacity)}` : ''}`
+    `the effect went on a copy of ${under === undefined ? 'the layer' : under}, "${copy}"${faded ? `, at opacity ${String(opacity)}` : ''}`
   );
   return true;
 }
@@ -279,26 +289,44 @@ const STEPS: Readonly<Record<string, Step>> = {
   },
 };
 
-/** Does what a step says, if the editor can run everything it comes down to. */
+/** Steps that only rewrite the call's own fields, so they need no document. */
+const READS_NOTHING = new Set([
+  'export_photo default .ext',
+  'fill gradient_layer opacity_stops',
+  'layer group layers',
+]);
+
+export const readsNothing = (verb: VerbSpec, op: string, broken: Unmet): boolean =>
+  broken.fields.some((f) => READS_NOTHING.has(`${verb.name} ${op} ${f}`));
+
+/**
+ * Does what a step says, if the editor can run everything it comes down to. `read` may be absent
+ * for a step that reads nothing.
+ */
 export async function step(
   verb: VerbSpec,
   op: string,
   broken: Unmet,
   w: Work,
-  read: DocReader
+  read: DocReader | undefined
 ): Promise<boolean> {
   for (const f of broken.fields) {
     const own = STEPS[`${verb.name} ${op} ${f}`] ?? STEPS[`${verb.name} * ${f}`];
     if (!own) continue;
     const back = w.mark();
-    if (!(await own(w, read, broken))) return false;
+    const { args } = w;
+    const first = w.before.length;
+    if (!(await own(w, read!, broken))) return false;
     const now = verb.opField ? String(w.args[verb.opField]) : 'default';
     const runs = [
       { verb: verb.name, op: now },
       ...w.before.flatMap((s) => [s, ...(s.undo ? [s.undo] : [])]),
       ...w.after,
     ];
-    if (runs.every((s) => read.can(s.verb, s.op))) return true;
+    if (!read || runs.every((s) => read.can(s.verb, s.op))) {
+      if (w.before.length > first) w.asked ??= args;
+      return true;
+    }
     back();
     return false;
   }

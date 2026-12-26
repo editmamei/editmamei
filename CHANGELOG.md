@@ -12,6 +12,11 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Changed
 
+- **A call that is slightly wrong now runs instead of failing.** Editmamei reads a field given under another name,
+  fills in what the photo itself can tell (a size, a free name, the newest checkpoint), and takes another route where an
+  editor lacks a setting. The answer lists each change in `adjusted`, and anything you didn't get in `not_done`.
+- **A call that can't run says what to send.** Where the engine can work it out, the refusal ends with a whole call that
+  works. File names, deletes and other steps that need your say are never decided for you.
 - **The Desktop chat asks before it spends Adobe credits or changes the settings file a raw photo already has.** Both
   now ask in every approval mode. For a settings file, that is once per photo and chat.
 - **Desktop updates are tied to their version.** The app installs an update only when its signature names the version it

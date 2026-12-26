@@ -8,7 +8,7 @@ import type { EditorId, VerbSpec } from '../types.js';
 import { find } from './fills.js';
 import { opIsGuarded } from './guard.js';
 import type { DocReader } from './read.js';
-import { step } from './steps.js';
+import { readsNothing, step } from './steps.js';
 import type { Args, Work } from './work.js';
 
 /** Enough passes for a fix that brings another rule in; more means two rules undo each other. */
@@ -47,7 +47,7 @@ function sorted(need: Need & { kind: 'rises' }, w: Work): boolean {
     const [a, b] = need.fields;
     const values = [w.args[a], w.args[b]];
     // One alone is wrong only beside the other's default, so there is nothing to swap.
-    if (values.includes(undefined)) return false;
+    if (values.includes(undefined) || values[0] === values[1]) return false;
     w.replace({ ...w.args, [a]: values[1], [b]: values[0] }, `${a} and ${b} swapped`);
     return true;
   }
@@ -124,7 +124,8 @@ async function put(
       return false;
     }
     case 'step':
-      return !guarded && read !== undefined && step(verb, op, u, w, read);
+      if (guarded || !(read || readsNothing(verb, op, u))) return false;
+      return step(verb, op, u, w, read);
   }
 }
 
@@ -215,13 +216,17 @@ export function waitsForDocument(
   return broken.length > 0 && broken.every((u) => ['fill', 'step'].includes(u.need.fix.do));
 }
 
-/** The fields of an example call that make a refused call whole: a call to copy and change. */
+/**
+ * The fields of an example call that make a refused call whole: a call to copy and change.
+ * `stepped`: the arguments are from before a step, which will be taken again.
+ */
 export function readyCall(
   verb: VerbSpec,
   op: string,
   args: Args,
   needs: VerbNeeds | undefined,
-  editor: EditorId | undefined
+  editor: EditorId | undefined,
+  stepped = false
 ): { args: Args; from: string[]; gone: string[] } | undefined {
   const example = verb.ops.find((o) => o.name === op)?.example as Args | undefined;
   const taken = new Set(fieldsOfOp(verb, op));
@@ -229,7 +234,8 @@ export function readyCall(
   /** What would settle a rule by adding to the call. */
   const wants = ({ need, fields }: Unmet): readonly string[] =>
     need.kind === 'not_with' && need.beside.is?.includes(undefined) ? [need.beside.field] : fields;
-  const open = (a: Args) => openRules(verb, op, a, needs, editor);
+  const open = (a: Args) =>
+    openRules(verb, op, a, needs, editor).filter((u) => !stepped || u.need.fix.do !== 'step');
   const from: string[] = [];
   const left: string[] = [];
   let call = own;

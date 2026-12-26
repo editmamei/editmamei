@@ -1,6 +1,6 @@
 /** What the layer verbs need: layers, masks, styles, transforms, placed images. */
 import type { VerbNeeds } from '../needs.js';
-import { ask, DROP, fill, LEAVE_OUT, set, step, use } from './fixes.js';
+import { ask, DROP, fill, LEAVE_OUT, set, SORT, step, use } from './fixes.js';
 
 /** Blend modes only GIMP has, and the ones GIMP lacks. */
 const GIMP_ONLY = ['grain_extract', 'grain_merge'];
@@ -42,6 +42,13 @@ export const LAYERS: Record<string, VerbNeeds> = {
         fix: DROP,
       },
       { kind: 'needs', ops: ['ungroup'], field: 'layer', fix: fill('only_one', 'which group') },
+      {
+        kind: 'needs',
+        editors: ['photoshop'],
+        ops: ['group'],
+        field: 'name',
+        fix: fill('free_name', 'a name for the group'),
+      },
       {
         kind: 'some_of',
         ops: ['set'],
@@ -86,7 +93,7 @@ export const LAYERS: Record<string, VerbNeeds> = {
       { kind: 'photo', state: 'layer_exists', field: 'layers', fix: ask('which layers') },
       {
         kind: 'form',
-        editors: ['gimp'],
+        editors: ['photoshop', 'gimp'],
         ops: ['group'],
         field: 'layers',
         form: 'each_once',
@@ -209,6 +216,15 @@ export const LAYERS: Record<string, VerbNeeds> = {
         fix: DROP,
       },
       { kind: 'together', ops: ['gradient'], fields: ['from', 'to'], fix: fill('completes') },
+      {
+        kind: 'rises',
+        editors: ['photoshop'],
+        ops: ['gradient'],
+        fields: ['fade_start', 'fade_end'],
+        defaults: [0, 1],
+        strict: true,
+        fix: SORT,
+      },
 
       {
         kind: 'not_with',

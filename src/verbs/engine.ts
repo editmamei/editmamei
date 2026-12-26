@@ -299,7 +299,7 @@ export class VerbEngine {
     } catch (e) {
       if (!(e instanceof VerbError)) throw e;
       const ready =
-        at.op === undefined ? e : withReadyCall(verb, at.op, w.args, at.editor, e, this.places);
+        at.op === undefined ? e : withReadyCall(verb, at.op, w, at.editor, e, this.places);
       const told = ready === e ? teach(verb, w.args, e) : ready;
       return withCorrections(errorResult(told), w, true);
     }
@@ -377,7 +377,8 @@ export class VerbEngine {
     ctx: BindContext,
     verb: string,
     op: string,
-    args: Args
+    args: Args,
+    why?: (message: string) => void
   ): Promise<Args | undefined> {
     const spec = CORE_VERBS.find((v) => v.name === verb);
     const binding = this.router.available(editor, verb, op);
@@ -389,8 +390,11 @@ export class VerbEngine {
       });
       const r = await binding.run(checked, ctx);
       if (!r.isError) return (r.structuredContent ?? {}) as Args;
+      const said = r.content?.find((c) => c.type === 'text');
+      if (said?.type === 'text') why?.(said.text);
     } catch (e) {
       if (e instanceof VerbError && e.message.includes(RESTARTED)) throw e;
+      if (e instanceof Error) why?.(e.message);
     }
     return undefined;
   }
@@ -407,11 +411,12 @@ export class VerbEngine {
     s: SideCall,
     editor: EditorId,
     ctx: BindContext,
-    result: Args
+    result: Args,
+    why?: (message: string) => void
   ): Promise<Args | undefined> {
     const args =
       typeof s.args === 'function' ? await s.args(result, this.reader(editor, ctx)) : s.args;
-    return args && this.side(editor, ctx, s.verb, s.op, args);
+    return args && this.side(editor, ctx, s.verb, s.op, args, why);
   }
 
   /** Runs a call, and once more when its refusal turns out to be something `mend` can put right. */
@@ -566,9 +571,13 @@ export class VerbEngine {
       try {
         for (; ran < w.before.length; ran++) {
           const s = w.before[ran]!;
-          if (!(await this.beside(s, route.editor, ctx, {}))) {
+          let reason = '';
+          const why = (m: string) => {
+            reason = ` ${m}`;
+          };
+          if (!(await this.beside(s, route.editor, ctx, {}, why))) {
             throw new VerbError(
-              `Nothing was changed: this needs ${s.verb} ${s.op} first, and that failed.`,
+              `Nothing was changed: this needs ${s.verb} ${s.op} first, and that failed.${reason}`,
               'edit_failed'
             );
           }
@@ -606,8 +615,8 @@ export class VerbEngine {
             : doc;
         for (const s of w.after) {
           if (!(await this.beside(s, route.editor, this.context(on, route.editor), made))) {
-            w.notDone.push(`${s.verb} ${s.op} after it (it failed)`);
-          }
+            w.notDone.push(s.told?.lost ?? `${s.verb} ${s.op} after it (it failed)`);
+          } else if (s.told) w.adjusted.push(s.told.done);
         }
       }
     } finally {
@@ -729,7 +738,10 @@ export class VerbEngine {
     if (!verb.opField) return 'default';
     const v = args[verb.opField];
     if (v === undefined) {
-      throw new VerbError(`Missing required argument: ${verb.opField}`, 'bad_input');
+      throw new VerbError(
+        `Missing required argument: ${verb.opField}, one of: ${verb.ops.map((o) => o.name).join(', ')}.`,
+        'bad_input'
+      );
     }
     if (typeof v !== 'string' || !verb.ops.some((o) => o.name === v)) {
       throw new VerbError(
