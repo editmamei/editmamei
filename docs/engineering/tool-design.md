@@ -101,6 +101,27 @@ the document state before this call could be surprised about *what exists* or *w
 after it. If yes, return full context. If the answer is only "some property of the same thing I
 was already looking at changed," the minimal payload is enough.
 
+## Correcting a call
+
+A call that breaks a rule is put right where what it means is clear, and refused only where it isn't.
+What each op needs is data, in `src/verbs/needs/`, one file per family: the fields it can't run
+without, the ones that exclude or complete each other, what must be true of the photo, and what an
+editor has no control for. Each rule carries its `fix`. The engine applies them in
+`src/verbs/correct/` before a binding runs.
+
+- **Every change is told.** `adjusted` names what was changed, `not_done` what the person did not
+  get. Both are in `structuredContent` and in the text.
+- **A refusal ends with a call that works** where one can be made (`suggested_call`).
+- **Some fields are never decided by the engine:** files, overwriting, and everything that deletes,
+  merges or runs something (`src/verbs/correct/guard.ts`). An app may ask the person about those,
+  and it judges the call as it was sent. The answer is then the corrected call, to send again.
+- **A field that says where the edit goes is never dropped.** Without it the edit would land
+  somewhere else.
+- **A call the editors run today stays the same.** Such a rule is marked `accepted`.
+
+A new op or field needs its rules in the same change: `tests/verbs/needs.test.ts` fails when an editor
+refuses a call that no rule explains, and when a field has no rule and isn't listed as `alone`.
+
 ## MCP tool-surface contract
 
 Every registered tool needs, at minimum:

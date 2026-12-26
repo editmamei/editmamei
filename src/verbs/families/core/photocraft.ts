@@ -793,6 +793,7 @@ const inspectDoc = direct(async (_a, ctx) => {
       mode: d.mode,
       depth: d.depth,
       layers: d.layers,
+      ...(d.activeLayer !== undefined ? { activeLayer: d.activeLayer } : {}),
       has_selection: d.hasSelection,
       selection_bounds: d.selectionBounds,
       history: d.history,

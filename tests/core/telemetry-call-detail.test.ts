@@ -92,13 +92,15 @@ describe('usage events: via and refused fields', () => {
       });
       const r = await s.handleToolCall('layer', {
         op: 'create',
+        // A field that says where an edit goes keeps the others from being left out.
+        region: { x: 0, y: 0, width: 9, height: 9 },
         zz_declared: 1,
         my_secret_field_name: 2,
       });
       expect(r.isError).toBe(true);
       const call = calls.find((c) => c.tool === 'layer');
       expect(call?.error_class).toBe('unsupported_field');
-      expect(call?.fields).toBe('zz_declared,other');
+      expect(call?.fields).toBe('region,zz_declared,other');
     } finally {
       vi.unstubAllEnvs();
     }
@@ -108,7 +110,11 @@ describe('usage events: via and refused fields', () => {
     vi.stubEnv('EDITMAMEI_SURFACE', 'verbs');
     try {
       const { s, calls, logged } = harness();
-      await s.handleToolCall('layer', { op: 'create', my_secret_field_name: 2 });
+      await s.handleToolCall('layer', {
+        op: 'create',
+        region: { x: 0, y: 0, width: 9, height: 9 },
+        my_secret_field_name: 2,
+      });
       const sent = calls.find((c) => c.tool === 'layer')?.error_class;
       const local = logged.find((a) => (a[0] as { tool: string }).tool === 'layer');
       expect(sent).toBe('unsupported_field');
