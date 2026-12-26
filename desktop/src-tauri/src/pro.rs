@@ -25,6 +25,8 @@ use crate::error::AppError;
 use crate::providers::collect_capped;
 
 const PATH: &str = "/desktop/pro";
+/// The app asks because it started. The account then asks the payment service only about people it has as customers.
+const PATH_AT_START: &str = "/desktop/pro?at=start";
 /// Longer than the account waits for the payment service.
 const ASK: Duration = Duration::from_secs(60);
 const MAX_ANSWER: usize = 64 * 1024;
@@ -250,7 +252,7 @@ fn read_answer(status: u16, body: &[u8]) -> Answer {
 }
 
 /// Asks the account. `stop` changes when the person does something else about their license.
-async fn ask(connect: &ConnectState, stop: &mut watch::Receiver<u64>) -> Answer {
+async fn ask(connect: &ConnectState, stop: &mut watch::Receiver<u64>, path: &str) -> Answer {
     let ended = || {
         Answer::Ended(if connect.status().linked {
             Found::Unchecked
@@ -264,7 +266,7 @@ async fn ask(connect: &ConnectState, stop: &mut watch::Receiver<u64>) -> Answer 
     };
     for again in [false, true] {
         let request = connect
-            .request(reqwest::Method::POST, PATH)
+            .request(reqwest::Method::POST, path)
             .bearer_auth(&token)
             .timeout(ASK)
             .body("");
@@ -355,7 +357,8 @@ impl ProState {
         if stopped(&stop) || (at_start && held(license)) {
             return Found::Stopped;
         }
-        let key = match ask(connect, &mut stop).await {
+        let path = if at_start { PATH_AT_START } else { PATH };
+        let key = match ask(connect, &mut stop, path).await {
             Answer::Pro(key) => key,
             Answer::None => return Found::None,
             Answer::Ended(why) => return why,

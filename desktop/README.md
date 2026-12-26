@@ -198,7 +198,8 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
 Someone who is signed in does not have to paste their license key (`src-tauri/src/pro.rs`, `lib/pro.svelte.ts`).
 
 - **When it asks:** at each start, after a sign-in, when the person presses the button, and when the window comes back after they
-  opened the pricing page. A license that works is left alone, and the account is not asked at all.
+  opened the pricing page. A license that works is left alone, and the account is not asked at all. At a start the question says
+  so (`?at=start`), and the account passes the person's email to the payment service only when that has them as a customer.
 - **A start never takes back a place the person gave up:** after a deactivation (in the app, in a terminal or in the account portal)
   Pro waits for the button or a new sign-in. The file `pro-waits-for-the-person` beside the note below keeps that.
 - **The key stays in Rust.** `POST /desktop/pro` answers it to the app, which hands it to the engine's environment. The window gets

@@ -46,8 +46,7 @@
       {pro.asking ? 'Looking for your Pro plan...' : said ? 'Check again' : 'Turn on the Pro I have'}
     </button>
     <p class="mt-2 text-xs text-brand-light">
-      This asks Polar, which handles our payments, about the email of your account. The app also does this when it starts. No
-      license key to paste.
+      This asks Polar, which handles our payments, about the email of your account. No license key to paste.
     </p>
   {/if}
 </div>

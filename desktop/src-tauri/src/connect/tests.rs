@@ -373,6 +373,8 @@ pub(crate) struct FakeState {
     pub(crate) pro: Option<(u16, serde_json::Value)>,
     /// The sign-in each question about it came with.
     pub(crate) pro_asked: Vec<String>,
+    /// What each said after the `?`.
+    pub(crate) pro_queries: Vec<String>,
     pub(crate) pro_delay_ms: u64,
     /// Signalled when such a question arrives.
     pub(crate) pro_started: Arc<tokio::sync::Notify>,
@@ -582,6 +584,7 @@ fn handle(base: &str, st: &Mutex<FakeState>, r: Req) -> Resp {
             let (status, body) = s.pro.clone().unwrap();
             let auth = r.headers.get("authorization").cloned().unwrap_or_default();
             s.pro_asked.push(auth.clone());
+            s.pro_queries.push(query.to_string());
             if auth != format!("Bearer {}", s.access) {
                 return json_resp(401, serde_json::json!({"error": "invalid_token"}));
             }
@@ -659,7 +662,7 @@ async fn serve(mut sock: TcpStream, base: String, st: Arc<Mutex<FakeState>>) {
         let s = st.lock().unwrap();
         s.ai_started.notify_one();
         s.ai_delay_ms
-    } else if target == "/desktop/pro" {
+    } else if target.starts_with("/desktop/pro") {
         let s = st.lock().unwrap();
         s.pro_started.notify_one();
         s.pro_delay_ms

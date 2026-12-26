@@ -596,6 +596,21 @@ async fn a_start_turns_pro_on_for_someone_signed_in_and_asks_again_at_the_next()
 }
 
 #[tokio::test]
+async fn the_account_hears_which_questions_are_the_apps_own() {
+    let f = fake().await;
+    answers(&f, 200, json!({ "pro": false }));
+    let (connect, _) = linked(&f).await;
+    let (pro, here) = (ProState::default(), Fixture::new());
+    pro.turn_on_at_start(&connect, &here).await;
+    pro.turn_on(&connect, &here).await;
+    // The mark is still there when the sign-in had to be renewed first.
+    f.state.lock().unwrap().access = "another".into();
+    pro.turn_on_at_start(&connect, &here).await;
+    let queries = f.state.lock().unwrap().pro_queries.clone();
+    assert_eq!(queries, ["at=start", "", "at=start", "at=start"]);
+}
+
+#[tokio::test]
 async fn a_start_takes_back_no_place_the_person_gave_up() {
     let f = fake().await;
     has_pro(&f);

@@ -61,7 +61,10 @@ class AccountPro {
     await this.ask(true);
   }
 
-  /** Turns Pro on when the account has it. The account asks the payment service about the person's email. */
+  /**
+   * Turns Pro on when the account has it. The account asks the payment service about the person's email; at a start only when
+   * that service has them as a customer already.
+   */
   async ask(atStart = false): Promise<void> {
     if (!link.linked) return;
     if (this.asking) {
