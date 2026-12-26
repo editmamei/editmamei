@@ -5,7 +5,9 @@
 use cloud_filter::error::{CResult, CloudErrorKind};
 use cloud_filter::filter::{Request, SyncFilter, info, ticket};
 use cloud_filter::metadata::Metadata;
-use cloud_filter::placeholder::{ConvertOptions, PinOptions, PinState, Placeholder, UpdateOptions};
+use cloud_filter::placeholder::{
+    ConvertOptions, PinOptions, PinState, Placeholder, PlaceholderInfo, UpdateOptions,
+};
 use cloud_filter::placeholder_create_info::PlaceholderCreateInfo;
 use cloud_filter::root::{
     Connection, HydrationPolicy, HydrationType, PopulationType, SecurityId, Session, SyncRootId,
@@ -25,7 +27,7 @@ use windows_sys::Win32::Storage::FileSystem as fs;
 use super::bin::{Went, recycle};
 use super::hash::Parts;
 use super::line::{READ, path_in};
-use super::plan::{Dir, Disk, File, Place, Why};
+use super::plan::{Cloud, Dir, Disk, File, Id, Place, Why};
 use super::sync::Here;
 use crate::remote::{is_in, photos::MAX_BYTES, policy};
 
@@ -34,10 +36,8 @@ const NAME: &str = "Editmamei Photos";
 const PROVIDER: &str = "EditmameiPhotos";
 /// File Explorer's own list of cloud folders.
 const ROOTS: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager";
-/// Marks that Windows puts on files, beside the usual ones.
-const RECALL: u32 = fs::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
-    | fs::FILE_ATTRIBUTE_RECALL_ON_OPEN
-    | fs::FILE_ATTRIBUTE_OFFLINE;
+/// Marks that Windows puts on files whose bytes are not all here. "Offline" is none of them: any program can set that one.
+const RECALL: u32 = fs::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | fs::FILE_ATTRIBUTE_RECALL_ON_OPEN;
 const HIDDEN: u32 = fs::FILE_ATTRIBUTE_HIDDEN | fs::FILE_ATTRIBUTE_SYSTEM;
 /// How a file or a folder says which photo or album it is.
 const PHOTO: &str = "p:";
@@ -80,9 +80,13 @@ pub type Fetch =
 /// Called when someone did something in the folder.
 pub type Nudge = Box<dyn Fn() + Send + std::marker::Sync>;
 
+/// Photos that the account has.
+type Stored = Arc<Mutex<HashSet<Id>>>;
+
 struct Filter {
     fetch: Fetch,
     nudge: Nudge,
+    stored: Stored,
 }
 
 fn photo_of(blob: &[u8]) -> Option<&str> {
@@ -144,7 +148,12 @@ impl SyncFilter for Filter {
         ticket.pass().map_err(|_| CloudErrorKind::Unsuccessful)
     }
 
-    fn dehydrate(&self, _: Request, ticket: ticket::Dehydrate, _: info::Dehydrate) -> CResult<()> {
+    // Windows does this by itself too, when a disk gets full.
+    fn dehydrate(&self, r: Request, ticket: ticket::Dehydrate, _: info::Dehydrate) -> CResult<()> {
+        // What the account does not have is only here.
+        if !photo_of(r.file_blob()).is_some_and(|id| self.stored.lock().unwrap().contains(id)) {
+            return Err(CloudErrorKind::AccessDenied);
+        }
         ticket.pass().map_err(|_| CloudErrorKind::Unsuccessful)
     }
 }
@@ -170,6 +179,8 @@ pub struct Shell {
     coming: Arc<Mutex<HashSet<PathBuf>>>,
     /// Files that the person wants kept here (`true`), or only in the account.
     wished: Vec<(PathBuf, bool)>,
+    /// Only of these may the bytes leave this computer.
+    stored: Stored,
     connection: Option<Connection<Filter>>,
 }
 
@@ -413,13 +424,19 @@ impl Shell {
             good_for: SAID,
             coming: Arc::default(),
             wished: Vec::new(),
+            stored: Arc::default(),
             connection: None,
         })
     }
 
     /// From here on Windows asks `fetch` for the bytes of a photo that a program opens.
     pub fn connect(&mut self, fetch: Fetch, nudge: Nudge) -> Result<(), String> {
-        let filter = Filter { fetch, nudge };
+        let stored = self.stored.clone();
+        let filter = Filter {
+            fetch,
+            nudge,
+            stored,
+        };
         // Windows would bring a whole photo each time this app opens a file only to look at its marks. Where the app
         // itself wants the bytes it asks for them first (`bring`).
         let c = Session::new()
@@ -526,6 +543,7 @@ impl Shell {
     }
 
     fn wishes_in(&self, disk: &Disk) -> Vec<(PathBuf, bool)> {
+        let stored = self.stored.lock().unwrap();
         let wish = |f: &File| {
             let path = self.path(&f.at);
             let attrs = self.seen.get(&path)?.as_it_was.2;
@@ -537,7 +555,7 @@ impl Shell {
         };
         disk.files
             .iter()
-            .filter(|f| f.id.is_some() && f.clean)
+            .filter(|f| f.id.as_ref().is_some_and(|id| stored.contains(id)) && f.clean)
             .filter_map(wish)
             .collect()
     }
@@ -595,6 +613,10 @@ impl Shell {
 }
 
 impl Here for Shell {
+    fn stored(&mut self, cloud: &Cloud) {
+        *self.stored.lock().unwrap() = cloud.photos.keys().cloned().collect();
+    }
+
     fn look(&mut self) -> Result<Disk, String> {
         // A folder that was deleted, moved or made anew holds no wish to delete every photo in it.
         if self.is_gone() {
@@ -660,20 +682,31 @@ impl Here for Shell {
         if (m.file_size(), m.last_write_time()) != was {
             return Err("The file has changed.".into());
         }
-        if m.file_attributes() & RECALL == 0 {
-            // Its bytes are here: only while they are still the photo's.
-            self.seen.remove(&path);
-            if !self.says(&path, &m, PHOTO).1 {
-                return Err("The file has changed.".into());
+        if m.file_attributes() & RECALL != 0 {
+            let p = said(
+                Placeholder::open(&path).and_then(|p| p.info()),
+                "The file is in use.",
+            )?;
+            // Nothing was written to it, and what is here of it is a part of what the account had.
+            let empty = |i: &PlaceholderInfo| {
+                i.modified_data_size() == 0 && (i.on_disk_data_size() as u64) < m.file_size()
+            };
+            if !p.as_ref().is_some_and(empty) {
+                return Ok(false);
             }
-            // It can be the only one there is: the account may have lost it, and it may have been the person's own file.
-            return Ok(recycle(&path)? != Went::NoBin);
+            return said(
+                std::fs::remove_file(&path),
+                "The file could not be removed.",
+            )
+            .map(|()| true);
         }
-        said(
-            std::fs::remove_file(&path),
-            "The file could not be removed.",
-        )
-        .map(|()| true)
+        // Its bytes are here: only while they are still the photo's.
+        self.seen.remove(&path);
+        if !self.says(&path, &m, PHOTO).1 {
+            return Err("The file has changed.".into());
+        }
+        // It can be the only one there is: the account may have lost it, and it may have been the person's own file.
+        Ok(recycle(&path)? != Went::NoBin)
     }
 
     fn bind(

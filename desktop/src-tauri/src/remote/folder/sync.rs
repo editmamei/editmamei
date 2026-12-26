@@ -10,6 +10,8 @@ use super::plan::{
 
 /// The folder on this computer.
 pub trait Here {
+    /// What the account has now. The bytes of any other photo are only here, and stay.
+    fn stored(&mut self, cloud: &Cloud);
     fn look(&mut self) -> Result<Disk, String>;
     /// Makes the folder of an album, or marks the ordinary one that has this name.
     fn make_dir(&mut self, album: &str, file: &str) -> Result<(), String>;
@@ -156,6 +158,7 @@ impl Sync {
         if (poll || self.cloud.is_none())
             && let Some(c) = there.look(self.cloud.is_none())?
         {
+            here.stored(&c);
             self.cloud = Some(c);
         }
         for (id, p) in self.cloud.iter().flat_map(|c| &c.photos) {
@@ -258,6 +261,7 @@ impl Sync {
                     written,
                     mine: false,
                     hash: p.hash.clone(),
+                    stays: None,
                 };
                 self.base.photos.insert(id, known);
             }
@@ -276,6 +280,9 @@ impl Sync {
                 if disk(here.remove(&at, was))? {
                     self.base.photos.remove(&id);
                 } else {
+                    if let Some(k) = self.base.photos.get_mut(&id) {
+                        k.stays = Some(at.clone());
+                    }
                     self.notes.refused.insert(at, (was.0, was.1, Why::NoBin));
                 }
             }
@@ -490,6 +497,7 @@ impl Sync {
             written: was.1,
             mine,
             hash: Some(hash.clone()),
+            stays: None,
         };
         let was_sent =
             |id: &Id| self.base.photos.get(id).and_then(|k| k.hash.as_ref()) == Some(&hash);

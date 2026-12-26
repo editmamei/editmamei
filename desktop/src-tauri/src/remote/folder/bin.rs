@@ -1,6 +1,7 @@
 //! The Recycle Bin of Windows.
 
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::E_ABORT;
@@ -14,11 +15,15 @@ use windows::Win32::UI::Shell::{
     SHCreateItemFromParsingName, SIGDN_FILESYSPATH, TSF_DELETE_RECYCLE_IF_POSSIBLE,
 };
 use windows::core::{HRESULT, PCWSTR, Ref, Result as Win, implement};
+use windows_sys::Win32::Storage::FileSystem as fs;
+
+/// What the person set for the bin of each disk, or Windows by itself.
+const BINS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Went {
-    /// Where it is now, when Windows says so.
-    In(Option<PathBuf>),
+    /// Where it is now.
+    In(PathBuf),
     /// Windows would delete it for good: it is where it was.
     NoBin,
 }
@@ -29,11 +34,59 @@ struct Seen {
     now: Option<PathBuf>,
 }
 
+fn wide(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain([0]).collect()
+}
+
+/// Whether the bin of its disk is larger than the file. Windows deletes a file that is not smaller for good, and says so
+/// only afterwards.
+fn has_room(path: &Path) -> Result<bool, String> {
+    const MB: u64 = 1024 * 1024;
+    let size = std::fs::symlink_metadata(path)
+        .map_err(|e| e.to_string())?
+        .file_size();
+    let (mut disk, mut volume) = (vec![0u16; 1024], [0u16; 64]);
+    // SAFETY: the paths end in a zero, and each buffer has the length that is given with it.
+    let known = unsafe {
+        fs::GetVolumePathNameW(wide(path).as_ptr(), disk.as_mut_ptr(), disk.len() as u32) != 0
+            && fs::GetVolumeNameForVolumeMountPointW(
+                disk.as_ptr(),
+                volume.as_mut_ptr(),
+                volume.len() as u32,
+            ) != 0
+    };
+    let volume = String::from_utf16_lossy(&volume);
+    // One of another computer.
+    let (true, Some(a), Some(b)) = (known, volume.find('{'), volume.find('}')) else {
+        return Ok(false);
+    };
+    let bin = windows_registry::CURRENT_USER.open(format!(r"{BINS}\{}", &volume[a..=b]));
+    if let Ok(most) = bin.and_then(|k| k.get_u32("MaxCapacity")) {
+        return Ok(size < u64::from(most) * MB);
+    }
+    // Nothing was put in it yet: Windows then gives it at least a twentieth of the disk.
+    let mut all = 0;
+    // SAFETY: as above, and it writes to `all` only.
+    let ok = unsafe {
+        fs::GetDiskFreeSpaceExW(
+            disk.as_ptr(),
+            std::ptr::null_mut(),
+            &mut all,
+            std::ptr::null_mut(),
+        )
+    };
+    Ok(ok != 0 && size < all / 20)
+}
+
 /// Moves one file to the Recycle Bin, without a window. Never deletes it: with no bin for it, it stays.
 pub fn recycle(path: &Path) -> Result<Went, String> {
+    const NO: &str = "The file could not be moved to the Recycle Bin.";
+    if !has_room(path).map_err(|e| format!("{NO} ({e})"))? {
+        return Ok(Went::NoBin);
+    }
     let path = path.to_path_buf();
     // The shell wants a thread of its own kind, and the caller's may be of the other.
-    let done = std::thread::spawn(move || {
+    let done = std::thread::Builder::new().spawn(move || {
         // SAFETY: the thread is new, and everything that was made on it is gone before the end of it.
         unsafe {
             let ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -45,18 +98,18 @@ pub fn recycle(path: &Path) -> Result<Went, String> {
             r
         }
     });
-    done.join()
-        .unwrap_or_else(|_| Err("it stopped".into()))
-        .map_err(|e| format!("The file could not be moved to the Recycle Bin. ({e})"))
+    done.map_err(|e| e.to_string())
+        .and_then(|t| t.join().unwrap_or_else(|_| Err("it stopped".into())))
+        .map_err(|e| format!("{NO} ({e})"))
 }
 
 /// SAFETY: only on a thread that COM was started on for one apartment.
 unsafe fn moved(path: &Path) -> Result<Went, String> {
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let name = wide(path);
     let text = |e: windows::core::Error| e.message();
     unsafe {
         // A path that the shell cannot have, as a very long one, has no bin either.
-        let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(wide.as_ptr()), None)
+        let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(name.as_ptr()), None)
         else {
             return if path.exists() {
                 Ok(Went::NoBin)
@@ -81,9 +134,11 @@ unsafe fn moved(path: &Path) -> Result<Went, String> {
         }
         done.map_err(text)?;
         if stopped || path.exists() {
-            return Err("it is in use".into());
+            return Err("Windows left it where it is".into());
         }
-        Ok(Went::In(seen.now))
+        seen.now
+            .map(Went::In)
+            .ok_or_else(|| "Windows does not say where it is".into())
     }
 }
 

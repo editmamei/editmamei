@@ -449,9 +449,37 @@ fn from_bin(at: &Path) -> Vec<u8> {
     b
 }
 
+/// The files in the bin that were in this folder, as the notes of Windows say.
+fn from_the_bin_of(root: &Path) -> Vec<PathBuf> {
+    let probe = root.join("where.txt");
+    std::fs::write(&probe, "where").unwrap();
+    let at = place(recycle(&probe).unwrap());
+    let bin = at.parent().unwrap().to_path_buf();
+    from_bin(&at);
+    let text: Vec<u8> = root
+        .to_str()
+        .unwrap()
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let all = std::fs::read_dir(bin).unwrap().flatten();
+    all.filter_map(|e| {
+        let name = e.file_name().into_string().ok()?;
+        let note = std::fs::read(
+            e.path()
+                .with_file_name(name.strip_prefix("$R").map(|n| format!("$I{n}"))?),
+        );
+        note.ok()?
+            .windows(text.len())
+            .any(|w| w == text)
+            .then(|| e.path())
+    })
+    .collect()
+}
+
 fn place(went: Went) -> PathBuf {
     match went {
-        Went::In(Some(at)) => at,
+        Went::In(at) => at,
         _ => panic!("{went:?}"),
     }
 }
@@ -469,11 +497,14 @@ fn a_downloaded_photo_is_whole_in_the_recycle_bin_and_new_when_it_comes_back() {
     };
     let (a, c) = (own(300_000), own(100_000));
     r.net.add(A, "a.jpg", a.clone(), &[]);
-    r.net.add(B, "b.jpg", bytes(2, 200_000), &[]);
+    let b = own(200_000);
+    r.net.add(B, "b.jpg", b.clone(), &[]);
     r.net.add(C, "c.jpg", c.clone(), &[]);
     r.settle();
-    r.other("Get-FileHash a.jpg, c.jpg | Out-Null");
+    // Whole, though a program says of it that it is not at hand.
+    r.other("Get-FileHash a.jpg, c.jpg | Out-Null; attrib +o c.jpg");
     r.settle();
+    assert!(!r.file(None, "b.jpg").here);
     let at = place(recycle(&r.root.join("a.jpg")).unwrap());
     let bin = at.parent().unwrap().to_path_buf();
     assert!(!r.root.join("a.jpg").exists());
@@ -484,14 +515,11 @@ fn a_downloaded_photo_is_whole_in_the_recycle_bin_and_new_when_it_comes_back() {
     r.settle();
     assert!(r.shell.look().unwrap().files.is_empty());
     let in_bin = |b: &[u8]| {
-        std::fs::read_dir(&bin)
-            .unwrap()
-            .flatten()
-            .filter(|e| e.metadata().is_ok_and(|m| m.len() == b.len() as u64))
-            .map(|e| e.path())
-            .find(|p| std::fs::read(p).is_ok_and(|x| x == b))
+        let mut all = from_the_bin_of(&r.root).into_iter();
+        all.find(|p| std::fs::read(p).is_ok_and(|x| x == b))
     };
     let other = in_bin(&c).expect("the folder's own removal went to the bin");
+    assert_eq!(in_bin(&b), None);
     // Brought back as Windows does it, it is a photo of its own.
     std::fs::rename(&other, r.root.join("c.jpg")).unwrap();
     let note = other.file_name().unwrap().to_str().unwrap();
@@ -501,6 +529,161 @@ fn a_downloaded_photo_is_whole_in_the_recycle_bin_and_new_when_it_comes_back() {
     // It opens with no cloud folder there too.
     drop(r);
     assert!(from_bin(&at) == a);
+}
+
+/// Windows' settings of the Recycle Bin as this process sees them, and no other does. Made before anything of Windows' own
+/// shell is used in it, which keeps the key that it finds first.
+struct Bin {
+    own: windows_registry::Key,
+    _user: windows_registry::Key,
+    name: String,
+}
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn RegOverridePredefKey(key: *mut std::ffi::c_void, new: *mut std::ffi::c_void) -> u32;
+}
+const USER: *mut std::ffi::c_void = 0x8000_0001_u32 as i32 as isize as _;
+
+impl Bin {
+    fn new() -> Self {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_registry::CURRENT_USER;
+        let temp = std::env::temp_dir();
+        let disk: Vec<u16> = temp.as_os_str().encode_wide().take(3).chain([0]).collect();
+        let mut volume = [0u16; 64];
+        // SAFETY: a drive that ends in a zero, and room of the size it is told.
+        let ok = unsafe {
+            fs::GetVolumeNameForVolumeMountPointW(disk.as_ptr(), volume.as_mut_ptr(), 64)
+        };
+        assert_ne!(ok, 0);
+        let volume = String::from_utf16_lossy(&volume);
+        let id = &volume[volume.find('{').unwrap()..=volume.find('}').unwrap()];
+        let name = format!(r"Software\Editmamei test {}", std::process::id());
+        let user = CURRENT_USER.create(&name).unwrap();
+        let own = user
+            .create(format!(
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{id}"
+            ))
+            .unwrap();
+        // SAFETY: the key is open for as long as it stands for the other.
+        assert_eq!(unsafe { RegOverridePredefKey(USER, user.as_raw() as _) }, 0);
+        let bin = Self {
+            own,
+            _user: user,
+            name,
+        };
+        bin.set(false, 1000);
+        bin
+    }
+    /// `size`: in MB.
+    fn set(&self, off: bool, size: u32) {
+        self.own.set_u32("NukeOnDelete", off.into()).unwrap();
+        self.own.set_u32("MaxCapacity", size).unwrap();
+    }
+}
+
+impl Drop for Bin {
+    fn drop(&mut self) {
+        // SAFETY: with no key it is the person's own again.
+        unsafe { RegOverridePredefKey(USER, std::ptr::null_mut()) };
+        windows_registry::CURRENT_USER
+            .remove_tree(&self.name)
+            .unwrap();
+    }
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn a_bin_that_is_off_or_too_small_keeps_the_file() {
+    const ME: &str = "remote::folder::shell::tests::a_bin_that_is_off_or_too_small_keeps_the_file";
+    const CASE: &str = "EDITMAMEI_TEST_BIN";
+    const MB: usize = 1024 * 1024;
+    // The settings are seen by a whole process, so each case has one of its own.
+    let Ok(case) = std::env::var(CASE) else {
+        for case in ["1 100", "0 0", "0 2", "0 3", "0 4"] {
+            let out = Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", ME, "--nocapture"])
+                .env(CASE, case)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() && text.contains("1 passed"),
+                "{case}: {text}"
+            );
+        }
+        return;
+    };
+    let (off, size) = case.split_once(' ').unwrap();
+    let (off, size): (u32, u32) = (off.parse().unwrap(), size.parse().unwrap());
+    let bin = Bin::new();
+    let mut r = Rig::new("small");
+    let b = bytes(1, 3 * MB);
+    r.net.add(A, "a.jpg", b.clone(), &[]);
+    r.settle();
+    r.other("Get-FileHash a.jpg | Out-Null");
+    r.settle();
+    // One goes with the bin as it was: the person changes it while the app runs.
+    let before = r.root.join("before.jpg");
+    std::fs::write(&before, "before").unwrap();
+    assert!(from_bin(&place(recycle(&before).unwrap())) == b"before");
+    bin.set(off == 1, size);
+    let file = r.root.join("a.jpg");
+    if off == 0 && size as usize * MB > b.len() {
+        assert!(from_bin(&place(recycle(&file).unwrap())) == b);
+        return;
+    }
+    r.net.0.lock().unwrap().0.photos.remove(A);
+    let d = r.settle();
+    assert_eq!(d.left, [(Place::new(None, "a.jpg"), Why::NoBin)]);
+    assert!(std::fs::read(&file).unwrap() == b);
+    assert!(r.file(None, "a.jpg").clean && r.net.names().is_empty());
+    // As it was again, and the person asks for it.
+    bin.set(false, 1000);
+    r.sync.again();
+    r.settle();
+    assert!(!file.exists());
+    let all = from_the_bin_of(&r.root);
+    let mine = all.iter().find(|p| std::fs::read(p).is_ok_and(|x| x == b));
+    from_bin(mine.expect("it is in the bin"));
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn the_bytes_of_a_photo_that_is_gone_in_the_account_stay_here() {
+    let mut r = Rig::new("only");
+    let (a, b) = (bytes(1, 3_000_000), bytes(2, 3_000_000));
+    r.net.add(A, "a.jpg", a.clone(), &[]);
+    r.net.add(B, "b.jpg", b.clone(), &[]);
+    r.settle();
+    let get = "Get-FileHash a.jpg, b.jpg | Out-Null";
+    r.other(get);
+    // As Windows does it by itself, or another program: it asks first.
+    let free = |r: &Rig, name: &str| {
+        r.other(&format!(
+            "Add-Type -Namespace N -Name C -MemberDefinition '
+            [DllImport(\"cldapi.dll\")] public static extern int CfDehydratePlaceholder(IntPtr h, long at, long n, uint f, IntPtr o);
+            [DllImport(\"kernel32.dll\", CharSet=CharSet.Unicode)] public static extern IntPtr CreateFileW(string p, uint a, uint s, IntPtr x, uint c, uint f, IntPtr t);
+            [DllImport(\"kernel32.dll\")] public static extern bool CloseHandle(IntPtr h);'
+            $h = [N.C]::CreateFileW(\"$PWD\\{name}\", 0x40000000, 7, 0, 3, 0, 0)
+            [N.C]::CfDehydratePlaceholder($h, 0, -1, 0, 0) -eq 0
+            [void][N.C]::CloseHandle($h)"
+        ))
+    };
+    assert_eq!(free(&r, "a.jpg"), "True");
+    assert!(!r.file(None, "a.jpg").here);
+    r.other(get);
+    let mut cloud = r.net.0.lock().unwrap().0.clone();
+    cloud.photos.remove(A);
+    r.shell.stored(&cloud);
+    assert_eq!(free(&r, "a.jpg"), "False");
+    // And as the person asks for it in the menu.
+    r.other("attrib +u a.jpg; attrib +u b.jpg");
+    r.shell.look().unwrap();
+    assert!(!r.shell.wishes());
+    assert!(r.file(None, "a.jpg").here && !r.file(None, "b.jpg").here);
+    assert!(std::fs::read(r.root.join("a.jpg")).unwrap() == a);
 }
 
 #[test]

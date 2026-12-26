@@ -226,6 +226,7 @@ describe('the Remote control page', () => {
     const remove = folderCard({ question: { kind: 'remove', count: 24, of: 7 } });
     expect(remove).toContain('24 photos are gone from your account');
     expect(remove).toContain('Keep what is here');
+    expect(remove).toContain('Downloaded ones go to the Recycle Bin, or stay if there is none');
   });
 
   it('answers the question that was on the page', async () => {
@@ -239,7 +240,7 @@ describe('the Remote control page', () => {
     const card = folderCard({ stage: 'off', found });
     expect(card).toContain('This folder has 240 photos (3.1 GB)');
     expect(card).toContain('a photo you delete in one is deleted in the other');
-    expect(card).toContain('Here it goes to the Recycle Bin, and in your account to the trash');
+    expect(card).toContain('Here it goes to the Recycle Bin, or stays if there is none. In your account it goes to the trash');
     expect(button(card, 'photo-folder-on')).toContain('disabled=""');
     for (const what of ['add', 'inside', 'no'] as const) {
       expect(button(card, `photo-folder-found-${what}`)).not.toBe('');
@@ -256,6 +257,7 @@ describe('the Remote control page', () => {
     expect(body).toContain('notes.txt');
     expect(body).toContain(LEFT.kind);
     expect(body).toContain('And 2 more');
+    expect(folderCard({ left: [{ file: 'a.jpg', why: 'no_bin' }], left_count: 1 })).toContain('cannot move it to the Recycle Bin');
   });
 
   it('never calls a folder that waits on', () => {

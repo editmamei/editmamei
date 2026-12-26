@@ -143,6 +143,7 @@ impl World {
 }
 
 impl Here for Pc {
+    fn stored(&mut self, _: &Cloud) {}
     fn look(&mut self) -> Result<Disk, String> {
         let w = self.0.borrow();
         let deep = |d: &str| d.contains('\\');
@@ -568,8 +569,10 @@ impl Rig {
                 let id =
                     f.id.as_ref()
                         .unwrap_or_else(|| panic!("{} is no photo", at.text()));
+                let known = self.s.base.photos.get(id);
+                let stays = w.no_bin && known.is_some_and(|k| k.stays.as_ref() == Some(at));
                 assert!(
-                    w.photos.contains_key(id),
+                    w.photos.contains_key(id) || stays,
                     "{} is a photo that is gone",
                     at.text()
                 );
@@ -848,6 +851,81 @@ fn a_downloaded_photo_that_is_gone_in_the_account_goes_to_the_bin_or_stays() {
     r.s.again();
     r.settle();
     assert_eq!((r.show().len(), r.w().bin.len()), (0, 1));
+}
+
+/// The folder is switched off and on again: the files are ordinary ones, and only what was kept tells of them.
+fn off_and_on(r: &mut Rig) {
+    {
+        let mut w = r.w();
+        w.files.retain(|_, f| f.here);
+        let all = w.files.values_mut();
+        all.for_each(|f| (f.id, f.clean) = (None, false));
+        w.dirs.values_mut().for_each(|d| *d = None);
+    }
+    let base = super::still_there(r.kept.clone(), &Pc(r.w.clone()).look().unwrap());
+    r.s = Sync::new(base);
+}
+
+#[test]
+fn what_stays_without_a_bin_never_goes_back_to_the_account() {
+    let mut r = Rig::new();
+    r.w().no_bin = true;
+    r.w().albums.insert("a1".into(), "Coast".into());
+    let id = r.w().add("one.jpg", "one", &[&"a1".into()]);
+    r.settle();
+    r.w().files.values_mut().for_each(|f| f.here = true);
+    r.settle();
+    r.calls();
+    // Its album goes with it.
+    let photo = r.w().photos.remove(&id).unwrap();
+    r.w().albums.clear();
+    let stays = |r: &mut Rig, at: &str| {
+        let d = r.settle();
+        let left: Vec<_> = d.left.iter().map(|(p, w)| (p.text(), *w)).collect();
+        assert_eq!(left, [(at.to_string(), Why::NoBin)]);
+        assert_eq!((r.calls(), r.count()), (vec![], (0, 0, 0)));
+    };
+    stays(&mut r, "Coast\\one.jpg");
+    off_and_on(&mut r);
+    stays(&mut r, "Coast\\one.jpg");
+    r.w().move_dir("Coast", "Old");
+    stays(&mut r, "Old\\one.jpg");
+    off_and_on(&mut r);
+    stays(&mut r, "Old\\one.jpg");
+    // Taken out of the trash in the account, it is an ordinary photo again.
+    r.w().photos.insert(id.clone(), photo);
+    r.w().photos.get_mut(&id).unwrap().0.albums.clear();
+    r.settle();
+    r.agrees();
+    assert_eq!((r.s.base.photos[&id].stays.clone(), r.count().0), (None, 1));
+}
+
+#[test]
+fn a_yes_to_many_holds_for_those_that_stay_without_a_bin() {
+    let mut r = Rig::new();
+    many(&mut r, 20);
+    r.w().files.values_mut().for_each(|f| f.here = true);
+    r.settle();
+    r.calls();
+    r.w().no_bin = true;
+    let gone: Vec<Id> = r.w().photos.keys().take(MANY + 1).cloned().collect();
+    r.w().photos.retain(|id, _| !gone.contains(id));
+    assert!(matches!(r.settle().ask, Some(Ask::Remove(ids)) if ids.len() == MANY + 1));
+    r.answer(true);
+    assert_eq!(r.settle().left.len(), MANY + 1);
+    r.restart();
+    let d = r.settle();
+    assert_eq!((d.ask, d.left.len(), r.calls()), (None, MANY + 1, vec![]));
+    // They are none of those that go next.
+    let next = r.w().photos.keys().next().unwrap().clone();
+    r.w().photos.remove(&next);
+    let d = r.settle();
+    assert_eq!((d.ask, d.left.len()), (None, MANY + 2));
+    r.w().no_bin = false;
+    r.restart();
+    let d = r.settle();
+    assert_eq!((d.left.len(), r.show().len()), (0, 20 - MANY - 2));
+    r.agrees();
 }
 
 #[test]
@@ -1391,6 +1469,7 @@ fn whatever_happens_both_sides_agree_in_the_end_and_nothing_is_lost() {
         let mut r = Rig::new();
         for _ in 0..3 {
             r.late = d.to(2) == 0;
+            r.w().no_bin = d.to(3) == 0;
             for _ in 0..d.to(12) + 1 {
                 something(&mut r.w(), &mut d);
                 if d.to(3) == 0 {

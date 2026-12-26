@@ -156,7 +156,7 @@ const size = (bytes: number) =>
 
 export function foundText(f: FoundPhotos): string {
   const them = f.photos === 1 ? 'it' : 'them';
-  return `This folder has ${photos(f.photos)} (${size(f.bytes)}). Add ${them} to your Editmamei account? From then on the folder and your account are the same: a photo you delete in one is deleted in the other. Here it goes to the Recycle Bin, and in your account to the trash for 30 days. A folder in it becomes an album, and other files stay only on this computer.`;
+  return `This folder has ${photos(f.photos)} (${size(f.bytes)}). Add ${them} to your Editmamei account? From then on the folder and your account are the same: a photo you delete in one is deleted in the other. Here it goes to the Recycle Bin, or stays if there is none. In your account it goes to the trash for 30 days. A folder in it becomes an album, and other files stay only on this computer.`;
 }
 
 export function folderQuestion(q: FolderQuestion): { ask: string; yes: string; no: string } {
@@ -167,7 +167,7 @@ export function folderQuestion(q: FolderQuestion): { ask: string; yes: string; n
         no: 'Bring them back'
       }
     : {
-        ask: `${photos(q.count)} are gone from your account. Remove them from this computer too? Downloaded ones go to the Recycle Bin.`,
+        ask: `${photos(q.count)} are gone from your account. Remove them from this computer too? Downloaded ones go to the Recycle Bin, or stay if there is none.`,
         yes: 'Remove them here',
         no: 'Keep what is here'
       };

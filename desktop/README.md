@@ -327,7 +327,8 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     this folder made. A photo that is deleted goes to the trash of the account. More than 10 going at once is a question
     first, on either side.
   - A photo that is gone in the account goes here too: a downloaded one to the Recycle Bin (`bin.rs`), never for good. Where Windows
-    has no bin for it, the file stays, does not go back to the account, and the page says why.
+    has no bin for it, or a smaller one than the file, the file stays, does not go back to the account, and the page says why. The
+    bytes of a photo that the account does not have never leave this computer: not for "Free up space", nor when Windows wants room.
   - Some programs write to a file and put its date back. So a file that Windows does not say is unchanged is read, and only one with the
     same bytes as its photo counts as that photo.
   - A file that cannot be kept (another kind, over 100 MB, in a folder inside a folder, no room) stays where it is, and the page says why.
