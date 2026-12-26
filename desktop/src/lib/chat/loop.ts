@@ -39,6 +39,8 @@ export const MOVE_ON_LIMIT = 4;
 
 export interface ToolRun extends Outcome {
   panel?: PanelRef;
+  /** The host left the call out (one that it waits for failed): its error says nothing about the tool, so it is not counted. */
+  notRun?: boolean;
 }
 
 export interface TurnDeps {
@@ -52,6 +54,11 @@ export interface TurnDeps {
    */
   catalog?: ToolCatalog;
   runTool: (call: ToolCall, signal: AbortSignal) => Promise<ToolRun>;
+  /**
+   * Tools the chat denies (tools.ts, CHAT_DENIED) that this host runs all the same, because what stands behind it holds
+   * each call to rules of its own. Never one that runs code. Left out: none.
+   */
+  allowed?: ReadonlySet<string>;
   /** Whether a call needs the user's yes first (not read-only, not already allowed for this chat). Left out: none do. */
   needsApproval?: (call: ToolCall) => ApprovalNeed | null | Promise<ApprovalNeed | null>;
   /** Asks the user; resolves true to run the call. Must resolve false when the signal aborts. */
@@ -223,6 +230,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
   const toolSet = catalog ? { all: catalog.specs, deferred: new Set(catalog.specs.map((s) => s.name).filter((n) => !catalog.core.has(n))) } : undefined;
   const state = deps.state ?? newTurnState();
   const failures = state.failures;
+  const denied = (name: string) => isChatDenied(name) && !deps.allowed?.has(name);
   // Own keys only: a tool may be named like an Object member ("constructor"), and the record may come back from JSON.
   const tally = (name: string, failed: boolean) => {
     if (failed) {
@@ -352,7 +360,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         finish(card, { text: OFF_TEXT(call.name), images: [], isError: true });
         continue;
       }
-      if (isChatDenied(call.name)) {
+      if (denied(call.name)) {
         finish(card, { text: `"${call.name}" is not available in the chat.`, images: [], isError: true });
         tally(call.name, true);
         continue;
@@ -395,7 +403,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
         tally(call.name, true);
         continue;
       }
-      if (isChatDenied(verbCall.name)) {
+      if (denied(verbCall.name)) {
         finish(card, { text: `"${verbCall.name}" is not available in the chat.`, images: [], isError: true });
         tally(call.name, true);
         continue;
@@ -436,7 +444,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
       try {
         const run = await deps.runTool(verbCall, signal);
         finish(card, run);
-        tally(call.name, run.isError);
+        if (!run.notRun) tally(call.name, run.isError);
       } catch (e) {
         const stop = asHalt(e);
         if (stop) {
