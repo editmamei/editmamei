@@ -591,7 +591,9 @@ impl<H: Host> Session<H> {
                 Answer::Error {
                     code: "failed",
                     why,
-                } => (format!("Part of it may have been done. {why}"), true),
+                } if !why.contains(" done") && why != TOO_LARGE => {
+                    (format!("Part of it may have been done. {why}"), true)
+                }
                 Answer::Error { why, .. } => (why.clone(), true),
             };
             unsure |= over;
@@ -633,15 +635,15 @@ impl<H: Host> Session<H> {
             head = format!("{head} {why}");
         }
         if stopped {
-            // Only the first part of a message like this is passed on, so what each step said is left out, but for the last.
+            // Only the first part of a message like this is passed on. The last step comes first, because what became of it is
+            // not sure; of the others only how they went is told.
             let last = lines.pop().unwrap_or_default();
             let short = told[..ran - 1].iter().map(|s| {
                 let how = if s["ok"] == true { "ok" } else { "FAILED" };
                 format!("{how} {}. {}", s["step"], s["tool"].as_str().unwrap_or(""))
             });
-            let mut short: Vec<String> = short.collect();
-            short.push(last);
-            let text = format!("{head}\n{}", short.join(", "));
+            let short: Vec<String> = short.collect();
+            let text = format!("{head}\n{last}\n{}", short.join(", "));
             return (Answer::error("canceled", &text), Outcome::Stopped);
         }
         let text = format!("{head}\n{}", lines.join("\n"));
@@ -826,6 +828,13 @@ impl<H: Host> Session<H> {
             .and_then(Value::as_str)
             .map(PathBuf::from);
         let building = self.lasting() && policy::builds(&verb, &args);
+        // PhotoCraft closes with its engine, and the photos of such a call with it.
+        let leaves = match (verb.as_str(), args.get("op").and_then(Value::as_str)) {
+            _ if !self.lasting() => "",
+            ("batch", Some("run")) => LEFT_OPEN,
+            ("edit_set", Some("refit")) => SET_LEFT_OPEN,
+            _ => "",
+        };
         let saved = verb == "export_photo";
         // The engine makes no folder for these. If this fails, its answer says that there is none.
         if let Some(Value::String(folder)) = args.get("output_folder") {
@@ -861,13 +870,11 @@ impl<H: Host> Session<H> {
         if half_built {
             self.host.tell("A design that an AI app was making in Photoshop was cut short. It may be open there, half finished.".into());
         }
-        // PhotoCraft closes with its engine, and these photos with it.
-        let left_open = self.lasting()
-            && matches!(verb.as_str(), "batch" | "edit_set")
-            && !matches!(end, CallEnd::Done(_) | CallEnd::Stopped { kept: true });
-        if left_open {
+        let cut_off = !matches!(end, CallEnd::Done(_) | CallEnd::Stopped { kept: true });
+        let left_open = if cut_off { leaves } else { "" };
+        if !left_open.is_empty() {
             self.host.tell(format!(
-                "An AI app was working through several photos and was cut short. {LEFT_OPEN}"
+                "An AI app was working through several photos and was cut short. {left_open}"
             ));
         }
         let (names, new) = match &end {
@@ -933,8 +940,7 @@ impl<H: Host> Session<H> {
                     policy::words_only(&mut r);
                 }
                 if r.to_string().len() + ROOM > link::MAX_OUT {
-                    let why = "The answer is too large to send. Ask for a smaller preview.";
-                    return (Answer::error("failed", why), Outcome::Failed);
+                    return (Answer::error("failed", TOO_LARGE), Outcome::Failed);
                 }
                 let outcome = if failed(&r) {
                     Outcome::Failed
@@ -956,8 +962,9 @@ impl<H: Host> Session<H> {
                 } else {
                     ""
                 };
-                let open = if left_open { LEFT_OPEN } else { "" };
-                let why = format!("{why}{closed}{more} {open}").trim_end().to_string();
+                let why = format!("{why}{closed}{more} {left_open}")
+                    .trim_end()
+                    .to_string();
                 (Answer::error("failed", &why), Outcome::Failed)
             }
             CallEnd::Stopped { kept } => {
@@ -966,7 +973,7 @@ impl<H: Host> Session<H> {
                 } else if kept && editor.alive() {
                     "The step that was running may have been done; the photo is still open.".into()
                 } else if self.lasting() {
-                    format!("Photoshop may still finish the step that was running. The photos are still open there. {}", if left_open { LEFT_OPEN } else { "" })
+                    format!("Photoshop may still finish the step that was running. The photos are still open there. {}", left_open)
                         .trim_end()
                         .into()
                 } else {
@@ -1166,6 +1173,10 @@ const HALF_BUILT: &str = "The design was cut short. It may be open in Photoshop 
 
 /// Of a call that opens and closes photos of its own.
 const LEFT_OPEN: &str = "A photo it was working on may still be open in Photoshop: it can be closed there without saving.";
+
+/// The same of a set, whose first photo is open with the edits in it.
+const SET_LEFT_OPEN: &str = "One of the set's other photos may still be open in Photoshop: that one can be closed there without saving. The set's first photo has the edits in it, so keep it open or save it.";
+const TOO_LARGE: &str = "The answer is too large to send. Ask for a smaller preview.";
 
 /// What an AI app hears of a call that gave no result.
 fn ended_text(end: &CallEnd, editor: EditorApp) -> String {

@@ -1317,8 +1317,6 @@ export class EditmameiServer {
     }
 
     server.setRequestHandler('tools/call', async (request, ctx) => {
-      const state = { stopped: false };
-      running.set(ctx.mcpReq.id, state);
       if (era === 'modern') this.noteModernClient(ctx.mcpReq.envelope);
       this.logger.debug(`Received a call for ${request.params.name}`);
       const args = (request.params.arguments as Record<string, unknown>) || {};
@@ -1338,6 +1336,8 @@ export class EditmameiServer {
           : ((ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.[
               CLIENT_CAPABILITIES_META_KEY
             ] as ClientCapabilities | undefined);
+      const state = { stopped: false };
+      running.set(ctx.mcpReq.id, state);
       const { result, inputRequired } = await runWithCallApproval(
         channel,
         request.params.name,

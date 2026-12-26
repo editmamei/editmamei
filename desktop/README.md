@@ -343,7 +343,8 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   are on it too, so that it is still said after the app was closed.
 
 A step that is stopped has 20 seconds to end before the engine is stopped with it. The engine is told at once
-(`notifications/editmamei/stop`), so a batch or a set ends before its next photo and the photos stay open. Turning off allows 15 seconds when there is
+(`notifications/editmamei/stop`), so a set, and a batch that goes photo by photo, ends before its next photo and the photos stay open.
+Photoshop's own batch loop does not end early. Turning off allows 15 seconds when there is
 unsaved work and 5 when there is none.
 
 ## Notes

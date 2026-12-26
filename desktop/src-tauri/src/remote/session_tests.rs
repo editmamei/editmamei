@@ -1803,9 +1803,13 @@ async fn what_was_done_is_told_whole_when_a_long_list_is_stopped() {
     // Connect passes on the first 600 characters.
     let first: String = why.chars().take(600).collect();
     assert!(
-        first.contains("23 of 25") && first.contains("23. get"),
+        first.contains("23 of 25") && first.contains("ok 1. get"),
         "{why}"
     );
+    // The step that was running is told of before the rest.
+    let last = first.lines().nth(1).unwrap();
+    assert!(last.starts_with("FAILED 24. get"), "{why}");
+    assert!(last.contains("may have been done"), "{why}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -1827,18 +1831,62 @@ async fn a_step_whose_answer_never_came_ends_the_list_and_is_no_success() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn photos_a_batch_left_open_in_photoshop_are_told_of() {
-    let (mut r, _) = in_photoshop("batchcut", false);
-    r.desk.next(Step::Never);
-    let file = r.session.shared.folders[0].join("a.jpg");
-    let run = json!({ "op": "run", "input_files": [file], "output_folder": "small" });
-    let said = r.ask("batch", run).await;
-    assert_eq!(said["t"], "error", "{said}");
-    assert!(
-        said["message"].as_str().unwrap().contains("still be open"),
-        "{said}"
-    );
-    assert!(r.told().contains("still be open"), "{}", r.told());
+async fn photos_a_batch_or_a_set_left_open_in_photoshop_are_told_of() {
+    let batch = |op: &str| json!({ "op": op, "output_folder": "small" });
+    for (verb, args, text) in [
+        (
+            "batch",
+            batch("run"),
+            "A photo it was working on may still be open",
+        ),
+        ("batch", batch("preview"), ""),
+        (
+            "edit_set",
+            json!({ "op": "refit", "set": "ab12" }),
+            "first photo has the edits",
+        ),
+        ("edit_set", json!({ "op": "status", "set": "ab12" }), ""),
+    ] {
+        for stops in [true, false] {
+            let (mut r, _) = in_photoshop(
+                &format!("cut{verb}{}{stops}", args["op"].as_str().unwrap()),
+                false,
+            );
+            let mut args = args.clone();
+            if verb == "batch" {
+                let file = r.session.shared.folders[0].join("a.jpg");
+                args["input_files"] = json!([file]);
+            }
+            r.desk.next(Step::Never);
+            let id = r.send(verb, args.clone());
+            r.a_moment().await;
+            if stops {
+                r.session.cancel(&id);
+            }
+            let said = r.answer().await;
+            assert_eq!(said["t"], "error", "{said}");
+            for told in [said["message"].as_str().unwrap(), &r.told()] {
+                assert_eq!(
+                    told.contains("may still be open"),
+                    !text.is_empty(),
+                    "{verb} {told}"
+                );
+                assert!(told.contains(text), "{verb} {told}");
+            }
+            // One that ends as it should says nothing of it.
+            let (mut r, _) = in_photoshop(
+                &format!("whole{verb}{}{stops}", args["op"].as_str().unwrap()),
+                false,
+            );
+            if verb == "batch" {
+                let file = r.session.shared.folders[0].join("a.jpg");
+                args["input_files"] = json!([file]);
+            }
+            let said = r.ask(verb, args).await;
+            assert_eq!(said["t"], "result", "{said}");
+            assert!(!r.told().contains("may still be open"));
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]

@@ -536,6 +536,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_call_that_is_stopped_is_named_to_the_engine() {
+        let (to, lines) = sync_channel::<String>(MAX_UNREAD);
+        let waiting: Waiting = Arc::default();
+        let engine = Engine {
+            child: Mutex::new(None),
+            to,
+            waiting: waiting.clone(),
+            alive: Arc::new(AtomicBool::new(true)),
+            next: AtomicU64::new(41),
+            version: OnceLock::new(),
+            editor: EditorApp::Photocraft,
+        };
+        // Answers the call only once it is told to stop that very one.
+        let other_side = std::thread::spawn(move || {
+            let read = || serde_json::from_str::<Value>(&lines.recv().unwrap()).unwrap();
+            let (call, stop) = (read(), read());
+            assert_eq!(call["method"], "tools/call");
+            assert_eq!(stop["method"], "notifications/editmamei/stop");
+            assert_eq!(stop["params"]["requestId"], call["id"]);
+            let id = call["id"].as_u64().unwrap();
+            let tx = waiting.lock().unwrap().remove(&id).unwrap();
+            let _ = tx.send(json!({"result": {}}));
+        });
+        let stop = tokio::time::sleep(SOON);
+        let end = engine
+            .call("batch", Map::new(), 20_000, LONG, stop, pending())
+            .await;
+        assert!(matches!(end, CallEnd::Stopped { kept: true }));
+        assert!(engine.alive());
+        other_side.join().unwrap();
+    }
+
+    #[tokio::test]
     async fn a_stopped_step_that_does_not_end_has_its_engine_closed() {
         let (_tx, mut rx) = oneshot::channel();
         let (end, over) = ended(

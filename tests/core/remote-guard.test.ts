@@ -489,7 +489,11 @@ describe('the server under the guard', () => {
           output_folder: join(out, 'small'),
           input_files: [join(photos, 'a.jpg')],
         };
-        const answer = ask(7, 'tools/call', { name, arguments: name === 'batch' ? args : {} });
+        const answer = ask(7, 'tools/call', {
+          name,
+          arguments:
+            name === 'batch' ? args : { op: name === 'edit_set' ? 'refit' : 'list', set: 'ab12' },
+        });
         await Promise.race([running, answer]);
         const method = 'notifications/editmamei/stop';
         await desktop.send({ jsonrpc: '2.0', method, params: { requestId } });
@@ -500,6 +504,12 @@ describe('the server under the guard', () => {
       };
       expect(await stops('preview,edit,save', 'batch', 7)).toEqual({ before: false, after: true });
       expect(await stops('preview,edit,save', 'batch', 6)).toEqual({ before: false, after: false });
+      expect(await stops('preview,edit,save', 'edit_set', 7)).toEqual({
+        before: false,
+        after: true,
+      });
+      // One that ends by itself soon enough has nothing to ask.
+      expect(await stops('preview,edit,save', 'my_mindset', 7)).toEqual({});
       expect(await stops(undefined, 'batch', 7)).toEqual({});
     });
 
