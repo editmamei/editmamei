@@ -19,6 +19,7 @@ import {
 } from '@editmamei/verbs/types.ts';
 import { resolvePlaces } from '@editmamei/verbs/places.ts';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
+import { looksLikePath } from '@editmamei/utils/local-path.ts';
 import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 import { BEFORE, LAYERS, SETUP } from '../fixtures/photocraft-examples.ts';
 
@@ -113,7 +114,10 @@ export async function setStage(
 ): Promise<void> {
   if (editor.editor !== 'photocraft') return;
   const key = `${verb} ${op}`;
-  setPhotoCraft(fakePhotoCraft({ mode: 'headless', layers: LAYERS, ...SETUP[key] }).backend);
+  const { backend } = fakePhotoCraft({ mode: 'headless', layers: LAYERS, ...SETUP[key] });
+  // The calls carry Windows paths, which a Mac would read as names inside the output folder.
+  backend.insideWriteRoot = (p) => !looksLikePath(p);
+  setPhotoCraft(backend);
   for (const [v, o, a] of BEFORE[key] ?? []) {
     await photocraftAdapter.bindings[v]![o]!.run(checkVerbArgs(verbNamed(v), o, a), ctx);
   }

@@ -379,9 +379,10 @@ describe('the document', () => {
     const bytes = (name: string) => statSync(file(`${name}.tif`)).size;
     expect(bytes('lzw')).toBeLessThan(bytes('none'));
     expect(bytes('adobe_deflate')).toBeLessThan(bytes('none'));
-    expect(
-      await d.refused('export_photo', { file_path: file('x.tif'), tiff_compression: 'jpeg' })
-    ).toMatch(/lzw/);
+    // PhotoCraft writes no JPEG inside a .tif: it gets lzw, which loses nothing, and says so.
+    const other = await save('x.tif', { tiff_compression: 'jpeg', long_edge_px: 100 });
+    expect(String(other.adjusted)).toMatch(/tiff_compression lzw/);
+    expect(bytes('x')).toBe(bytes('lzw'));
     const now = await d.picture();
     expect([now.width, now.height]).toEqual([W, H]);
     expect(await d.names()).toEqual(['Background']);
