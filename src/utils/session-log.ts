@@ -1195,7 +1195,7 @@ function computeHomedirPrefixes(): string[] {
  * a word-boundary guard so a prefix `C:\Users\amber` does NOT corrupt a
  * sibling path like `C:\Users\amberbob\Documents` into `~bob\Documents`.
  * The char immediately after the matched prefix must be a path separator
- * (`/`, `\`) or end-of-string.
+ * (`/`, `\`), a closing quote, punctuation that ends the phrase, or end-of-string.
  *
  * Scans the whole string, not just the start — error messages and embedded
  * snippet bodies frequently mention the homedir mid-sentence. The previous
@@ -1220,10 +1220,10 @@ export function redactHomedirIn(s: string, homedirPrefix: string): string {
       out += s.slice(cursor);
       break;
     }
-    // Word-boundary: char after prefix must be a path separator or EOS.
+    // Word-boundary: after the prefix comes a path separator, a closing quote, punctuation that ends
+    // the phrase (not the dot of a longer name such as `amber.old`), or EOS.
     const after = idx + needle.length;
-    const nextChar = after < s.length ? s[after] : '';
-    const atBoundary = nextChar === '' || nextChar === '/' || nextChar === '\\';
+    const atBoundary = /^(?:$|[\\/"\r\n\t]|['.,:;)\]}>!?`](?!\w))/.test(s.slice(after, after + 2));
     if (!atBoundary) {
       // Not a real homedir hit (e.g. `amber` matched inside `amberbob`).
       // Skip past this position and keep scanning.

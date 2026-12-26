@@ -14,6 +14,9 @@ import {
   parentFolder,
   readPaths,
   samePath,
+  saysYes,
+  sidecarPaths,
+  sidecarUse,
   writePaths,
   type ApprovalNeed
 } from './tools';
@@ -34,7 +37,8 @@ export type RealPath = (path: string) => Promise<string | null>;
 export type EntryAt = (path: string) => Promise<boolean>;
 type ToolLike = Partial<Pick<ToolInfo, 'name' | 'annotations' | 'inputSchema'>>;
 /**
- * 'all': nothing asks but a read or a save outside the allowed places, or replacing a file. 'risky': calls that can
+ * 'all': nothing asks but a read or a save outside the allowed places, replacing or changing a file that is there, or
+ * spending credits. 'risky': calls that can
  * discard work, reach the web or name a file ask too.
  */
 export type ApprovalMode = 'all' | 'risky';
@@ -67,8 +71,12 @@ export class ApprovalPolicy {
   private epoch = 0;
   /** Open questions whose path part a folder grant answered: "allow for this chat" may then cover the tool. */
   private narrowed = new Set<string>();
-  /** Calls asked about because they read or save outside the allowed places, or replace a file: "allow all" never answers these. */
+  /** Calls asked about for a reason that "allow all" never answers (alwaysAsks). */
   private outside = new Set<string>();
+  /** Settings files beside raw photos that this chat made, or that the person let it change. */
+  private sidecars: string[] = [];
+  /** By call, the names of a settings file that was not there when the call was checked (`ran` looks again). */
+  private missing = new Map<string, string[]>();
 
   constructor(
     private lookup: (name: string) => ToolLike | undefined,
@@ -97,9 +105,11 @@ export class ApprovalPolicy {
    * ask as before.
    */
   async check(call: ToolCall): Promise<ApprovalNeed | null> {
+    // Some providers number the calls of every reply from the start, so an id can come back.
+    this.missing.delete(call.id);
     if (isChatDenied(call.name)) return this.needs(call);
-    // Paths come first, in every mode: a file read or saved outside the allowed places, or a file replaced, is asked
-    // about, once per call.
+    // These come first, in every mode, once per call: a file read or saved outside the allowed places, a file replaced
+    // or changed, and credits spent.
     const reads = readPaths(call.name, call.args);
     const writes = writePaths(call.name, call.args);
     const always: ApprovalNeed = {
@@ -107,7 +117,9 @@ export class ApprovalPolicy {
       everyTime: true,
       ...(reads === null || (reads.length && !(await this.allInside(reads))) ? { outside: true } : {}),
       ...(writes === null || (writes.length && !(await this.allSavedInside(writes))) ? { writeOutside: true } : {}),
-      ...(call.args.overwrite === true ? { overwrite: true } : {})
+      ...(saysYes(call.args, 'overwrite') ? { overwrite: true } : {}),
+      ...((await this.changesSidecar(call)) ? { sidecar: true } : {}),
+      ...(saysYes(call.args, 'confirm_adobe_credits') ? { credits: true } : {})
     };
     if (alwaysAsks(always)) {
       this.outside.add(call.id);
@@ -119,6 +131,32 @@ export class ApprovalPolicy {
     if (narrowed === undefined) return need;
     if (narrowed) this.narrowed.add(call.id);
     return narrowed;
+  }
+
+  /**
+   * Whether a call changes a settings file that is beside its raw photo and is not the chat's own. A file counts as the
+   * chat's own only once a call that found none has made it (`ran`).
+   */
+  private async changesSidecar(call: ToolCall): Promise<boolean> {
+    const at = sidecarUse(call.name, call.args);
+    if (!at) return false;
+    const files = sidecarPaths(at.photo);
+    if (this.sidecars.some((s) => samePath(s, files[0]))) return false;
+    const epoch = this.epoch;
+    const there = await Promise.all(files.map((f) => this.entryAt(f).catch(() => true)));
+    if (there.includes(true)) return at.use === 'changes';
+    if (epoch === this.epoch) this.missing.set(call.id, files);
+    return false;
+  }
+
+  /** Told of a call that ran without an error: a settings file it made is the chat's own from then on. */
+  async ran(call: ToolCall): Promise<void> {
+    const files = this.missing.get(call.id);
+    if (!files) return;
+    this.missing.delete(call.id);
+    const epoch = this.epoch;
+    const there = await Promise.all(files.map((f) => this.entryAt(f).catch(() => false)));
+    if (there.includes(true) && epoch === this.epoch) this.sidecars.push(files[0]);
   }
 
   /** The folders a read needs no question for, resolved: the working folder, the temporary folder and those allowed. */
@@ -253,12 +291,15 @@ export class ApprovalPolicy {
       if ((need && !need.everyTime) || narrowed) this.allowed.add(name);
     }
     if (answer === 'allow-folder' && args) this.grantFolder(name, args);
+    // A yes covers the settings file only when there was one to ask about.
+    const at = answer !== 'deny' && args && !this.missing.has(callId) ? sidecarUse(name, args) : null;
+    if (at?.use === 'changes') this.sidecars.push(sidecarPaths(at.photo)[0]);
     resolve(answer !== 'deny');
   }
 
   /**
-   * Answers every open question yes (after the person chose to allow all tools), except a read outside the allowed
-   * places: that one stays open, asked about on its own.
+   * Answers every open question yes (after the person chose to allow all tools), except one that "allow all" never
+   * answers (alwaysAsks): that one stays open, asked about on its own.
    */
   allowAllPending(): void {
     for (const [id, resolve] of [...this.pending]) {
@@ -275,6 +316,8 @@ export class ApprovalPolicy {
     this.allowed.clear();
     this.folders = [];
     this.files = [];
+    this.sidecars = [];
+    this.missing.clear();
     this.epoch++;
     this.granting = Promise.resolve();
     this.narrowed.clear();

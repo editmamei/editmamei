@@ -523,26 +523,11 @@ where
     Ok(out)
 }
 
-/// The client for one request. A provider on this computer bypasses any system or environment proxy, so a key
-/// sent over plain http never leaves the machine.
-fn http_client(url: &str) -> Result<reqwest::Client, String> {
-    if !is_loopback_host(Url::parse(url).ok().as_ref().and_then(Url::host_str)) {
-        return client(10, Some(300));
-    }
-    reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(300))
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .build()
-        .map_err(|e| format!("Could not set up the network client ({e})."))
-}
-
 struct ReqwestHttp;
 
 impl Http for ReqwestHttp {
     async fn send(&self, req: Req) -> Result<Res, String> {
-        let c = http_client(&req.url)?;
+        let c = client(&req.url, 10, Some(300))?;
         let mut r = if req.post {
             c.post(&req.url).body(req.body)
         } else {

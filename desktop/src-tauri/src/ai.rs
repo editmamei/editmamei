@@ -138,13 +138,19 @@ fn ollama_endpoint(base: &Url, path: &str) -> Result<Url, String> {
     Ok(b)
 }
 
+/// The client for one request to `url`. An address on this computer bypasses any system or environment proxy, so what is
+/// sent to it (a conversation, a key over plain http) never leaves the machine.
 pub(crate) fn client(
+    url: &str,
     connect_secs: u64,
     total_secs: Option<u64>,
 ) -> Result<reqwest::Client, String> {
     let mut b = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(connect_secs))
         .redirect(reqwest::redirect::Policy::none());
+    if is_loopback_host(Url::parse(url).ok().as_ref().and_then(Url::host_str)) {
+        b = b.no_proxy();
+    }
     if let Some(t) = total_secs {
         b = b.timeout(Duration::from_secs(t));
     }
@@ -197,7 +203,7 @@ pub async fn ollama_list(
     base_url: String,
 ) -> Result<Vec<OllamaModel>, AppError> {
     let url = ollama_endpoint(&check_ollama_base(&base_url, state.remote())?, "api/tags")?;
-    let res = client(4, Some(15))?
+    let res = client(url.as_str(), 4, Some(15))?
         .get(url)
         .send()
         .await
@@ -242,7 +248,7 @@ pub async fn ollama_show(
     model: String,
 ) -> Result<OllamaModelDetails, AppError> {
     let url = ollama_endpoint(&check_ollama_base(&base_url, state.remote())?, "api/show")?;
-    let res = client(4, Some(20))?
+    let res = client(url.as_str(), 4, Some(20))?
         .post(url)
         .json(&json!({ "model": model }))
         .send()
@@ -312,7 +318,7 @@ pub async fn ollama_chat(
         .map_err(|_| "The chat is busy. Try again in a moment.".to_string())?
         .insert(id.clone(), handle);
     let run = async {
-        let res = client(4, None)?
+        let res = client(url.as_str(), 4, None)?
             .post(url)
             .json(&payload)
             .send()
@@ -451,7 +457,7 @@ struct ReqwestTransport;
 
 impl Transport for ReqwestTransport {
     async fn send(&self, req: HttpRequest) -> Result<HttpResponse, String> {
-        let mut r = client(10, Some(300))?.post(&req.url);
+        let mut r = client(&req.url, 10, Some(300))?.post(&req.url);
         for (k, v) in &req.headers {
             r = r.header(k, v);
         }
@@ -564,7 +570,7 @@ pub async fn anthropic_models() -> Result<Vec<ModelListing>, AppError> {
             .ok_or_else(|| "No Anthropic API key is saved. Add one in Settings.".to_string())
     })
     .await?;
-    let res = client(10, Some(30))?
+    let res = client(ANTHROPIC_MODELS_URL, 10, Some(30))?
         .get(ANTHROPIC_MODELS_URL)
         .header("x-api-key", &key)
         .header("anthropic-version", ANTHROPIC_VERSION)
@@ -688,6 +694,69 @@ mod tests {
     }
     use super::*;
     use std::sync::Mutex;
+
+    /// Answers every request on a free port of this computer with `word`.
+    fn answers(word: &'static str) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                let n = word.len();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-length: {n}\r\nconnection: close\r\n\r\n{word}"
+                );
+            }
+        });
+        port
+    }
+
+    /// Run by the test below in a process of its own: the proxy is set in the environment, which all tests share.
+    #[test]
+    #[ignore = "a part of nothing_for_this_computer_goes_to_a_proxy"]
+    fn asks_with_a_proxy_set() {
+        let asked = std::env::var("TEST_ASK_URL").unwrap();
+        let word = tauri::async_runtime::block_on(async {
+            let c = client(&asked, 4, Some(10)).unwrap();
+            c.get(&asked).send().await.unwrap().text().await.unwrap()
+        });
+        println!("answered by: {word}.");
+    }
+
+    #[test]
+    fn nothing_for_this_computer_goes_to_a_proxy() {
+        let (proxy, ollama) = (answers("proxy"), answers("ollama"));
+        let ask = |url: String| {
+            let mut c = std::process::Command::new(std::env::current_exe().unwrap());
+            for name in [
+                "NO_PROXY",
+                "no_proxy",
+                "HTTP_PROXY",
+                "ALL_PROXY",
+                "all_proxy",
+            ] {
+                c.env_remove(name);
+            }
+            let out = c
+                .args(["--exact", "ai::tests::asks_with_a_proxy_set"])
+                .args(["--ignored", "--nocapture"])
+                .env("http_proxy", format!("http://127.0.0.1:{proxy}"))
+                .env("TEST_ASK_URL", url)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        for host in ["127.0.0.1", "localhost"] {
+            let said = ask(format!("http://{host}:{ollama}/api/tags"));
+            assert!(said.contains("answered by: ollama."), "{host}: {said}");
+        }
+        // The proxy is really in use: an address on another computer goes through it.
+        let said = ask("http://ollama.invalid:11434/api/tags".into());
+        assert!(said.contains("answered by: proxy."), "{said}");
+    }
 
     #[test]
     fn ollama_base_is_loopback_unless_allowed() {

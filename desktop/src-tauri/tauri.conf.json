@@ -68,6 +68,7 @@
   },
   "plugins": {
     "updater": {
+      "requireSignedVersion": true,
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEzNzg5NTQ1OTRBNDZFQzkKUldUSmJxU1VSWlY0RXpjdXJaZEZwODNBUjZJeExJK25GMytVZURVcFk2dTJYRnBLZUxqYlNGakEK",
       "endpoints": ["https://downloads.editmamei.com/desktop/latest.json"]
     }

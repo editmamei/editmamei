@@ -119,7 +119,7 @@ impl AccountAi {
         if !connect.is_live() && self.base.as_str().trim_end_matches('/') == LIVE_BASE {
             return Err("This sign-in is for a test server.".into());
         }
-        let http = client(10, None)?;
+        let http = client(self.base.as_str(), 10, None)?;
         let mut token = connect.access_token().await?;
         let mut renewed = false;
         loop {

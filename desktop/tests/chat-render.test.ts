@@ -55,6 +55,30 @@ describe('model text renders inert', () => {
     expect(body).toContain('&lt;img');
   });
 
+  it('says that a call changes a settings file or spends credits, and then offers no "allow all"', () => {
+    const card = (approval: object) =>
+      render(ToolCard, {
+        props: {
+          call: {
+            role: 'tool',
+            callId: '1',
+            name: 'develop',
+            args: {},
+            text: '',
+            images: [],
+            isError: false,
+            approval: { state: 'asking', destructive: false, ...approval }
+          },
+          answers: { decide: () => {}, allowAll: () => {}, folderToGrant: () => null }
+        }
+      }).body;
+    expect(card({ sidecar: true })).toContain('approval-sidecar');
+    expect(card({ credits: true })).toContain('approval-credits');
+    for (const need of [{ sidecar: true }, { credits: true }]) expect(card(need)).not.toContain('approval-allow-all');
+    expect(card({})).toContain('approval-allow-all');
+    expect(card({})).not.toMatch(/approval-(sidecar|credits)/);
+  });
+
   it('asks about a call only where something can answer', () => {
     const call = {
       role: 'tool' as const,

@@ -34,6 +34,17 @@ export const REQUIRED_PLATFORMS = [
   'linux-aarch64-rpm'
 ];
 
+/**
+ * The version a signature (the text of a .sig file) was made for, or null when it names none. The app refuses an update
+ * whose signature names no version, or another one than the feed.
+ */
+export function signedVersion(signature) {
+  const text = Buffer.from(signature.trim(), 'base64').toString('utf8');
+  const comment = text.split(/\r?\n/).find((l) => l.startsWith('trusted comment: ')) ?? '';
+  const field = comment.slice('trusted comment: '.length).split('\t').find((f) => f.startsWith('version:'));
+  return field?.slice('version:'.length) || null;
+}
+
 /** The characters an update file's name may hold (CI names them `Editmamei Desktop_<v>_...`). */
 const SAFE_NAME = /^[A-Za-z0-9 ._-]+$/;
 
