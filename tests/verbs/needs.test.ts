@@ -185,28 +185,28 @@ describe('what an editor lacks', () => {
 });
 
 describe('the rules match the editors', () => {
+  // One test per op: a verb's whole table takes a slow machine longer than a test may run.
   const cases = CORE_VERBS.filter(listsOpFields).flatMap((v) =>
-    PROBED.filter((e) => v.ops.some((o) => runsIn(e, v.name, o.name))).map(
-      (e) => [v.name, e.editor, v, e] as const
+    PROBED.flatMap((e) =>
+      v.ops
+        .filter((o) => runsIn(e, v.name, o.name))
+        .map((o) => [v.name, o.name, e.editor, v, e] as const)
     )
   );
 
-  it.each(cases)('%s on %s', async (name, editor, verb, adapter) => {
+  it.each(cases)('%s %s on %s', async (name, op, editor, verb, adapter) => {
     const noRule = new Set<string>();
     const wouldChange = new Set<string>();
-    for (const { name: op } of verb.ops) {
-      if (!runsIn(adapter, name, op)) continue;
-      for (const { how, args } of callsOf(verb, op)) {
-        const broken = brokenBy(verb, op, editor, args);
-        const refused = await probe(adapter, verb, op, args);
-        if (!refused) {
-          for (const u of broken) {
-            if (u.need.accepted || keyOf(name, editor, u) in PAST_THE_STAND_IN) continue;
-            wouldChange.add(`${op} ${how}: ${u.need.kind} ${u.fields.join(', ')}`);
-          }
-        } else if (forItsForm(refused) && !broken.length && !photoRule(name, op, editor, refused)) {
-          noRule.add(`${op} ${how}: ${refused.message}`);
+    for (const { how, args } of callsOf(verb, op)) {
+      const broken = brokenBy(verb, op, editor, args);
+      const refused = await probe(adapter, verb, op, args);
+      if (!refused) {
+        for (const u of broken) {
+          if (u.need.accepted || keyOf(name, editor, u) in PAST_THE_STAND_IN) continue;
+          wouldChange.add(`${how}: ${u.need.kind} ${u.fields.join(', ')}`);
         }
+      } else if (forItsForm(refused) && !broken.length && !photoRule(name, op, editor, refused)) {
+        noRule.add(`${how}: ${refused.message}`);
       }
     }
     expect([...noRule], 'refused with no rule behind it: add one to src/verbs/needs').toEqual([]);

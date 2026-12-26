@@ -93,6 +93,8 @@ async function through(c: WrongCall, main?: typeof ran) {
 
 describe('wrong calls, by rule', () => {
   const verbs = [...new Set(wrongCalls().map((c) => c.verb))];
+  /** By verb: put right, answered with a call to send, refused. */
+  const counts = new Map<string, number[]>();
 
   it.each(verbs)('%s: one that runs breaks no rule any more', async (name) => {
     const left = new Set<string>();
@@ -113,14 +115,15 @@ describe('wrong calls, by rule', () => {
     expect([...left]).toEqual([]);
   });
 
-  it('a call offered instead passes the rules, and the editor when it is sent', async () => {
-    let offered = 0;
+  it.each(verbs)('%s: a call offered instead passes the rules, and the editor', async (name) => {
+    const n = [0, 0, 0];
     const bad = new Set<string>();
     for (const c of wrongCalls()) {
-      if (c.need.accepted) continue;
+      // One the editors run today is not a failure to count.
+      if (c.verb !== name || c.need.accepted) continue;
       const { args: sent, r } = await through(c);
+      n[r.refused ? (r.suggested ? 1 : 2) : 0]! += 1;
       if (!r.suggested) continue;
-      offered += 1;
       const { verb, args } = r.suggested;
       // Every part of the call that isn't in the one offered is named in the answer.
       for (const k of Object.keys(sent)) {
@@ -140,27 +143,16 @@ describe('wrong calls, by rule', () => {
         bad.add(`${c.editor} ${verb} ${JSON.stringify(args)}: ${again.message}`);
       }
     }
-    expect(offered).toBeGreaterThan(250);
+    if (n.some(Boolean)) counts.set(name, n);
     expect([...bad]).toEqual([]);
   });
-});
 
-describe('the count', () => {
-  it('by verb, over every editor', async () => {
-    const counts = new Map<string, number[]>();
-    for (const c of wrongCalls()) {
-      // One the editors run today is not a failure to count.
-      if (c.need.accepted) continue;
-      const { r } = await through(c);
-      const n = counts.get(c.verb) ?? [0, 0, 0];
-      n[r.refused ? (r.suggested ? 1 : 2) : 0]! += 1;
-      counts.set(c.verb, n);
-    }
+  it('are counted by verb, over every editor', () => {
+    const all = [...counts.values()].reduce((a, n) => a.map((x, i) => x + n[i]!), [0, 0, 0]);
     const file = process.env.WRONG_CALLS_REPORT;
     if (file) {
       const row = (v: string, n: number[]) =>
         `| ${v} | ${n.reduce((a, b) => a + b, 0)} | ${n.join(' | ')} |`;
-      const all = [...counts.values()].reduce((a, n) => a.map((x, i) => x + n[i]!), [0, 0, 0]);
       writeFileSync(
         file,
         [
@@ -172,6 +164,7 @@ describe('the count', () => {
       );
     }
     expect(counts.size).toBeGreaterThan(30);
+    expect(all[1]).toBeGreaterThan(250);
     expect(SEEN.length).toBeGreaterThanOrEqual(40);
   });
 });
