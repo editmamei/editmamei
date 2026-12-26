@@ -1,7 +1,7 @@
 // What the app says about Pro that comes with the sign-in. Pure, so it is unit tested; the store is pro.svelte.ts.
 
 /** How asking the account for Pro ended, as Rust says it (`Found` in pro.rs). */
-export type ProFound = 'on' | 'already' | 'none' | 'full' | 'failed' | 'unchecked' | 'signed_out' | 'stopped';
+export type ProFound = 'on' | 'already' | 'none' | 'full' | 'failed' | 'unchecked' | 'signed_out' | 'stopped' | 'waits';
 /** What signing out did to Pro that came from the account (`Left` in pro.rs). */
 export type ProLeft = 'off' | 'off_here_only' | 'still_on';
 
@@ -13,7 +13,9 @@ const FOUND: Record<ProFound, string> = {
   failed: 'You have Pro, but it could not be turned on just now. Check your internet connection, then try again.',
   unchecked: 'Your account could not be checked for Pro just now. Try again in a minute.',
   signed_out: '',
-  stopped: ''
+  stopped: '',
+  waits:
+    'Editmamei does not turn Pro on by itself here, because this computer was deactivated or turning Pro on did not work last time. If you have Pro, turn it on below.'
 };
 
 /** An answer this version does not know was no check. */

@@ -201,7 +201,8 @@ Someone who is signed in does not have to paste their license key (`src-tauri/sr
   opened the pricing page. A license that works is left alone, and the account is not asked at all. At a start the question says
   so (`?at=start`), and the account passes the person's email to the payment service only when that has them as a customer.
 - **A start never takes back a place the person gave up:** after a deactivation (in the app, in a terminal or in the account portal)
-  Pro waits for the button or a new sign-in. The file `pro-waits-for-the-person` beside the note below keeps that.
+  Pro waits for the button, a new sign-in or a pasted key. Two files beside the note below keep that: `pro-waits-for-the-person`, and
+  `pro-activation-seen.json` with the id of the last activation seen here, so that one that goes without the app is missed.
 - **The key stays in Rust.** `POST /desktop/pro` answers it to the app, which hands it to the engine's environment. The window gets
   one word (`on`, `none`, `full`, `unchecked` and so on). Only a clear "no" counts as no; anything else is "could not check".
 - **Signing out** turns off Pro that came with the sign-in and frees this computer's place. The app keeps the id of that activation in

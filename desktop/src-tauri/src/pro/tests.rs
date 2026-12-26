@@ -615,19 +615,42 @@ async fn a_start_takes_back_no_place_the_person_gave_up() {
     let f = fake().await;
     has_pro(&f);
     let (connect, _) = linked(&f).await;
-    for how in ["here", "a pasted key, here", "terminal", "portal"] {
-        let (pro, here) = (ProState::default(), Fixture::new());
-        if how == "a pasted key, here" {
+    for how in [
+        "here",
+        "a pasted key, here",
+        "a pasted key, the engine broke off",
+        "terminal",
+        "a pasted key, terminal",
+        "a pasted key, terminal, and another one refused",
+        "portal",
+        "a pasted key, portal",
+    ] {
+        let (pro, mut here) = (ProState::default(), Fixture::new());
+        if how.starts_with("a pasted key") {
             here.has("pasted", true);
+            // As the window has it looked at each start.
+            see(&here);
         } else {
             assert_eq!(pro.turn_on(&connect, &here).await, Found::On, "{how}");
         }
         match how {
-            "terminal" => {
+            "terminal" | "a pasted key, terminal" => {
                 here.deactivate().await.unwrap();
             }
-            "portal" => {
-                let rec = json!({ "activation_id": "act-1", "activation_removed": true });
+            "a pasted key, terminal, and another one refused" => {
+                here.deactivate().await.unwrap();
+                pro.paste(&here, async { Ok(said(1, "no")) }).await.unwrap();
+            }
+            "a pasted key, the engine broke off" => {
+                here.stuck = true;
+                assert!(pro.deactivate(&here).await.is_err());
+                here.stuck = false;
+                // It had taken the license away by then.
+                here.deactivate().await.unwrap();
+            }
+            "portal" | "a pasted key, portal" => {
+                let id = here.activation().unwrap();
+                let rec = json!({ "activation_id": id, "activation_removed": true });
                 std::fs::write(here.dir.join("license.json"), rec.to_string()).unwrap();
                 *here.works.lock().unwrap() = Some(false);
             }
@@ -638,7 +661,7 @@ async fn a_start_takes_back_no_place_the_person_gave_up() {
         let before = (asked(&f), here.keys().len());
         for _ in 0..2 {
             let found = pro.turn_on_at_start(&connect, &here).await;
-            assert_eq!(found, Found::Stopped, "{how}");
+            assert_eq!(found, Found::Waits, "{how}");
         }
         assert_eq!((asked(&f), here.keys().len()), before, "{how}");
         // The person's own yes turns it on, and starts count again.
@@ -672,12 +695,35 @@ async fn asking_by_hand_lets_starts_ask_again_also_when_there_is_no_pro_yet() {
     let f = fake().await;
     let (connect, _) = linked(&f).await;
     let (pro, here) = (ProState::default(), Fixture::new());
-    // Deactivated in a terminal: only the note is left.
-    note(&here, "gone");
+    // Deactivated in a terminal.
+    here.has("gone", true);
+    see(&here);
+    here.deactivate().await.unwrap();
     answers(&f, 200, json!({ "pro": false }));
-    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Stopped);
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Waits);
     assert_eq!(pro.turn_on(&connect, &here).await, Found::None);
     assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::None);
+}
+
+#[tokio::test]
+async fn asking_by_hand_overrules_a_removal_in_the_portal_until_the_next_one() {
+    let f = fake().await;
+    has_pro(&f);
+    let (connect, _) = linked(&f).await;
+    let (pro, here) = (ProState::default(), Fixture::new());
+    let removed = |id: &str| {
+        let rec = json!({ "activation_id": id, "activation_removed": true });
+        std::fs::write(here.dir.join("license.json"), rec.to_string()).unwrap();
+        *here.works.lock().unwrap() = Some(false);
+    };
+    removed("act-old");
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Waits);
+    // Both places are taken when the person asks. They free one, and the next start finds it.
+    *here.refuses.lock().unwrap() = Some(said(1, "activate failed: seat_limit_reached"));
+    assert_eq!(pro.turn_on(&connect, &here).await, Found::Full);
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::On);
+    removed(&here.activation().unwrap());
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Waits);
 }
 
 #[tokio::test]
@@ -692,7 +738,7 @@ async fn a_start_does_not_repeat_an_activation_that_failed_and_does_repeat_a_ref
     assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Full);
     refuse("Activation failed: Could not store it");
     assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Failed);
-    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Stopped);
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Waits);
     assert_eq!(here.keys().len(), 2);
     assert_eq!(pro.turn_on(&connect, &here).await, Found::On);
 }
@@ -710,7 +756,7 @@ async fn a_start_does_not_repeat_an_activation_the_app_was_closed_in() {
         () = here.activating.notified() => {}
     }
     let pro = ProState::default();
-    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Stopped);
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Waits);
     // The engine stored it after all. It works, so nothing waits for the person any more.
     here.has("act-late", true);
     assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Already);

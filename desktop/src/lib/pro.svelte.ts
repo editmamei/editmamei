@@ -7,6 +7,7 @@ import { edition } from './edition.svelte';
 import { engine } from './engine.svelte';
 import { proUnlocked } from './guidance';
 import { heardFound, leftSentence, type ProFound, type ProLeft } from './pro-words';
+import { proToolsLocked } from './tool-names';
 
 /** How long after "Upgrade to Pro" a return to the window counts as coming back from buying it. */
 const BUYING_MS = 60 * 60_000;
@@ -54,6 +55,7 @@ class AccountPro {
    * Rust leaves Pro off where the person turned it off.
    */
   async start(): Promise<void> {
+    if (!link.linked) return;
     const era = this.era;
     await engine.ready().catch(() => {});
     // The person was faster, or there is nothing to turn on.
@@ -87,8 +89,9 @@ class AccountPro {
 
   private async arrived(found: ProFound): Promise<void> {
     const era = this.era;
+    const atStart = this.quiet;
     // Nobody asked, so "no Pro" and "could not check" are not news.
-    this.found = this.quiet && (found === 'none' || found === 'unchecked') ? null : found;
+    this.found = atStart && (found === 'none' || found === 'unchecked') ? null : found;
     if (found === 'signed_out') {
       await link.refresh();
       // The question was the ended sign-in's; the person has signed in again since.
@@ -104,6 +107,9 @@ class AccountPro {
     if (era !== this.era) return;
     // Turned on by another app since the engine started, or not at all new.
     if (found === 'already' && edition.toolsLoaded) return;
+    // Nobody asked, and only locked tools are sure to need a restart. An engine without any may be downloading them, which a
+    // restart would break off.
+    if (found === 'already' && atStart && !proToolsLocked(engine.tools)) return;
     // A restart ends the chat's turn and closes photos that are open in an editor without a window.
     if (chat.busy || engine.used) this.due = { start: engine.starts, pro: 'on' };
     else await this.restart();

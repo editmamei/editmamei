@@ -307,6 +307,49 @@ describe('at the start of the app', () => {
     expect(asked()).toBe(0);
   });
 
+  it('leaves an engine alone that has no Pro tools though the license works: it may be downloading them', async () => {
+    here = { ...here, found: 'already', license: PRO_LICENSE };
+    for (const status of ['ready', 'error'] as const) {
+      opened();
+      engine.status = status;
+      await pro.start();
+      expect(asked()).toBe(status === 'ready' ? 1 : 2);
+      expect(restart).not.toHaveBeenCalled();
+      expect(pro.restartDue).toBeNull();
+      expect(html(ProNotice)).not.toContain('data-testid');
+    }
+    // The person who presses the button gets the restart.
+    engine.status = 'ready';
+    await pro.ask();
+    expect(restart).toHaveBeenCalledTimes(1);
+  });
+
+  it('restarts an engine whose Pro tools are locked though the license works', async () => {
+    here = { ...here, found: 'already', license: PRO_LICENSE };
+    engine.toolNames = ['status', 'make_graphic'];
+    engine.tools = [{ name: 'make_graphic', description: PRO_STUB_DESCRIPTION, inputSchema: {}, annotations: {} }] as never;
+    await pro.start();
+    expect(restart).toHaveBeenCalledTimes(1);
+    expect(edition.isPro).toBe(true);
+  });
+
+  it('does not start the engine again for someone who is not signed in', async () => {
+    link.status = { linked: false, message: null };
+    vi.mocked(engine.ready).mockClear();
+    await pro.start();
+    expect(engine.ready).not.toHaveBeenCalled();
+  });
+
+  it('says on the pages of the plan why Pro waits for the person', async () => {
+    here.found = 'waits';
+    await pro.start();
+    expect(html(ProNotice)).not.toContain('data-testid');
+    for (const page of [Account, License]) {
+      expect(html(page)).toContain(foundSentence('waits'));
+      expect(html(page)).toContain('Turn on the Pro I have');
+    }
+  });
+
   it('waits for the engine, and still asks when it does not start', async () => {
     let up: (v?: unknown) => void = () => {};
     vi.mocked(engine.ready).mockReturnValueOnce(new Promise<void>((r) => (up = r as () => void)));

@@ -43,7 +43,7 @@
       onclick={() => void pro.ask()}
       class="mt-3 rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-50"
     >
-      {pro.asking ? 'Looking for your Pro plan...' : said ? 'Check again' : 'Turn on the Pro I have'}
+      {pro.asking ? 'Looking for your Pro plan...' : said && pro.found !== 'waits' ? 'Check again' : 'Turn on the Pro I have'}
     </button>
     <p class="mt-2 text-xs text-brand-light">
       This asks Polar, which handles our payments, about the email of your account. No license key to paste.

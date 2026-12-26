@@ -35,6 +35,8 @@ const FULL_CODE: &str = "seat_limit_reached";
 const MARK_FILE: &str = "pro-from-account.json";
 /// Beside it while Pro waits for the person to turn it on (`held`).
 const HOLD_FILE: &str = "pro-waits-for-the-person";
+/// The last activation the app saw on this computer, whoever made it.
+const SEEN_FILE: &str = "pro-activation-seen.json";
 
 /// A license key on its way from the account to the engine. Never printed: no `Debug`.
 pub struct Key(String);
@@ -57,8 +59,10 @@ pub enum Found {
     Unchecked,
     /// Nobody is signed in (any more).
     SignedOut,
-    /// The person signed out, pasted a key or deactivated in the meantime, or Pro waits for them to turn it on.
+    /// The person signed out, pasted a key or deactivated in the meantime.
     Stopped,
+    /// Pro waits for the person to turn it on (`held`), so a start of the app asked nobody.
+    Waits,
 }
 
 /// What signing out did to Pro that came from the account.
@@ -220,14 +224,65 @@ fn release(license: &impl License) {
     }
 }
 
+fn seen_file(license: &impl License) -> Option<PathBuf> {
+    Some(license.mark_file()?.with_file_name(SEEN_FILE))
+}
+
+fn seen(license: &impl License) -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(seen_file(license)?).ok()?).ok()
+}
+
+fn write_seen(license: &impl License, activation: &str, overruled: bool) {
+    let Some(path) = seen_file(license) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let what = json!({ "activation_id": activation, "overruled": overruled });
+    if let Err(e) = write_atomic(&path, what.to_string().as_bytes()) {
+        eprintln!("could not note the activation on this computer: {e}");
+    }
+}
+
+/// Remembers the activation that is here, so that one that goes without the app (in a terminal) is missed.
+fn see(license: &impl License) {
+    if let Some(now) = license.activation()
+        && seen(license).is_none_or(|s| s["activation_id"] != now.as_str())
+    {
+        write_seen(license, &now, false);
+    }
+}
+
 /// Whether Pro waits for the person: they gave up this computer's place (here, in a terminal or in the account portal), or
 /// the last activation did not work, and each one can take a place.
 fn held(license: &impl License) -> bool {
+    let seen = seen(license);
     hold_file(license).is_some_and(|p| p.exists())
-        || license.removed()
-        // The account's activation went without the app: deactivated in a terminal.
-        || (license.activation().is_none()
-            && noted(license).is_some_and(|n| n["activation_id"].is_string()))
+        || match license.activation() {
+            None => seen.is_some(),
+            Some(now) => {
+                license.removed()
+                    && !seen.is_some_and(|s| {
+                        s["activation_id"] == now.as_str() && s["overruled"] == true
+                    })
+            }
+        }
+}
+
+/// The person asks for Pro here, which overrules what they or a failure did before.
+fn overrule(license: &impl License) {
+    release(license);
+    match license.activation() {
+        Some(now) if license.removed() => write_seen(license, &now, true),
+        Some(_) => {}
+        None => {
+            forget(license);
+            if let Some(path) = seen_file(license) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
 }
 
 enum Answer {
@@ -340,11 +395,9 @@ impl ProState {
         if let Some(now) = license.activation().filter(|_| from_account(license)) {
             note(license, &now);
         }
+        see(license);
         if !at_start {
-            release(license);
-            if license.activation().is_none() {
-                forget(license);
-            }
+            overrule(license);
         }
         match license.works().await {
             Some(true) => {
@@ -354,8 +407,11 @@ impl ProState {
             Some(false) => {}
             None => return Found::Unchecked,
         }
-        if stopped(&stop) || (at_start && held(license)) {
+        if stopped(&stop) {
             return Found::Stopped;
+        }
+        if at_start && held(license) {
+            return Found::Waits;
         }
         let path = if at_start { PATH_AT_START } else { PATH };
         let key = match ask(connect, &mut stop, path).await {
@@ -393,6 +449,7 @@ impl ProState {
             Some(now) if was_accounts => note(license, &now),
             _ => forget(license),
         }
+        see(license);
         // A refusal took no place, and one may be free at the next start.
         if matches!(&out, Ok(o) if o.code != 0 && o.stderr.contains(FULL_CODE)) {
             release(license);
@@ -441,12 +498,15 @@ impl ProState {
         F: Future<Output = Result<CliOutput, String>>,
     {
         let _turn = self.own_step().await;
+        see(license);
         // Settles a note that was left open, so that it does not claim what is pasted now.
         match license.activation() {
             Some(now) if from_account(license) => note(license, &now),
             _ => forget(license),
         }
-        let out = activate.await?;
+        let out = activate.await;
+        see(license);
+        let out = out?;
         if out.code == 0 {
             forget(license);
             release(license);
@@ -456,6 +516,8 @@ impl ProState {
 
     async fn deactivate(&self, license: &impl License) -> Result<CliOutput, String> {
         let _turn = self.own_step().await;
+        // Before it goes, so that it is missed also when the app does not hear how this ended.
+        see(license);
         let out = license.deactivate().await?;
         if license.activation().is_none() {
             forget(license);
@@ -488,7 +550,10 @@ pub async fn pro_turn_on(
 /// Whether Pro on this computer came with the sign-in, so that signing out turns it off.
 #[tauri::command]
 pub fn pro_from_account(app: AppHandle) -> bool {
-    from_account(&Engine(&app))
+    let license = Engine(&app);
+    // The window asks this at each start, also when Pro is on and nothing else looks.
+    see(&license);
+    from_account(&license)
 }
 
 #[tauri::command]
