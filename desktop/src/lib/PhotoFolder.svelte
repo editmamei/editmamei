@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { folderQuestion, folderText, LEFT } from './remote';
+  import { folderQuestion, folderText, foundText, LEFT } from './remote';
   import { remote } from './remote-state.svelte';
 
   const f = $derived(remote.status?.photo_folder ?? null);
@@ -20,7 +20,7 @@
         <button
           type="button"
           data-testid="photo-folder-on"
-          disabled={!remote.hasStorage || !!remote.busy}
+          disabled={!remote.hasStorage || !!remote.busy || !!f.found}
           onclick={() => void remote.call('remote_folder_on')}
           class="shrink-0 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
         >
@@ -42,7 +42,7 @@
         {#if remote.hasStorage}
           The photos in your Editmamei account show up as files in this folder, with a folder for each album. A photo is downloaded
           when you open it, and a photo you save here goes to your account by itself.
-          {remote.status?.linked ? '' : 'Your browser opens once, so you can add this computer to your account.'}
+          {remote.status?.linked ? '' : 'Your browser may open, so you can add this computer to your account.'}
         {:else}
           Your plan does not include photo storage, so there is nothing to show here.
         {/if}
@@ -65,6 +65,21 @@
       {/if}
     {/if}
     {#if remote.folderError}<p class="mt-3 text-sm text-terracotta-ink" role="alert" data-testid="photo-folder-error">{remote.folderError}</p>{/if}
+    {#if f.found && off}
+      {@const found = f.found}
+      <div class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm" role="alert" data-testid="photo-folder-found">
+        <p>{foundText(found)}</p>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <button type="button" data-testid="photo-folder-found-add" disabled={!!remote.busy} onclick={() => void remote.mergeFolder('add', found)} class={quiet}>
+            {found.photos === 1 ? 'Add it' : 'Add them'}
+          </button>
+          <button type="button" data-testid="photo-folder-found-inside" disabled={!!remote.busy} onclick={() => void remote.mergeFolder('inside', found)} class={quiet}>
+            Use a new folder inside it
+          </button>
+          <button type="button" data-testid="photo-folder-found-no" disabled={!!remote.busy} onclick={() => void remote.mergeFolder('no', found)} class={quiet}>Cancel</button>
+        </div>
+      </div>
+    {/if}
     {#if f.question && asks}
       {@const q = f.question}
       <div class="mt-4 rounded-lg border border-ochre bg-cream p-3 text-sm" role="alert" data-testid="photo-folder-question">

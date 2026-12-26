@@ -3,13 +3,16 @@ import { listenHere } from './window-events';
 import {
   folderAnswer,
   folderAtLogin,
+  folderMerge,
   remoteCall,
   remoteIncluded,
   remoteRemoveFolder,
   remoteSetAllow,
   remoteSetAtLogin,
   remoteSetEditor,
+  type FolderMerge,
   type FolderQuestion,
+  type FoundPhotos,
   type Included,
   type RemoteAllow,
   type RemoteCommand,
@@ -78,6 +81,7 @@ class Remote {
   setEditor = (editor: RemoteEditor, openToo: boolean) => this.run('remote_set_editor', () => remoteSetEditor(editor, openToo));
   setAtLogin = (on: boolean) => this.run('remote_set_at_login', () => remoteSetAtLogin(on));
   answerFolder = (yes: boolean, q: FolderQuestion) => this.run('remote_folder_answer', () => folderAnswer(yes, q));
+  mergeFolder = (what: FolderMerge, found: FoundPhotos) => this.run('remote_folder_merge', () => folderMerge(what, found));
   setFolderAtLogin = (on: boolean) => this.run('remote_folder_at_login', () => folderAtLogin(on));
 }
 

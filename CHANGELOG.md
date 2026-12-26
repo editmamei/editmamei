@@ -19,6 +19,8 @@ earlier versions are preserved in the archived wiki repository's
   works. File names, deletes and other steps that need your say are never decided for you.
 - **The Desktop chat asks before it spends Adobe credits or changes the settings file a raw photo already has.** Both
   now ask in every approval mode. For a settings file, that is once per photo and chat.
+- **Signing in to Editmamei Desktop ends on a proper page.** The browser tab says whether the sign-in worked once Desktop
+  has it, and Desktop comes back to the front.
 - **Desktop updates are tied to their version.** The app installs an update only when its signature names the version it
   was offered.
 
