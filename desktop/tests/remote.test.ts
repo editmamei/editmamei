@@ -227,6 +227,13 @@ describe('the Remote control page', () => {
     expect(remove).toContain('24 photos are gone from your account');
     expect(remove).toContain('Keep what is here');
     expect(remove).toContain('Downloaded ones go to the Recycle Bin, or stay if Windows cannot put them there');
+    // Fewer can be left of a question that has no answer yet.
+    const one = folderCard({ question: { kind: 'remove', count: 1, of: 7 } });
+    expect(one).toContain('1 photo is gone from your account. Remove it from this computer too?');
+    expect(one).toContain('Remove it here');
+    const back = folderCard({ question: { kind: 'trash', count: 1, of: 7 } });
+    expect(back).toContain('1 photo is gone from the folder. Move it to the trash of your account too?');
+    expect(back).toContain('Bring it back');
   });
 
   it('answers the question that was on the page', async () => {

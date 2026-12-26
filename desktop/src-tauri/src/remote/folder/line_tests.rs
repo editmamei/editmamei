@@ -5,6 +5,8 @@ use crate::remote::photos::tests::{Account, account, answer};
 
 const A: &str = "0000000000000000000000000000000a";
 const B: &str = "0000000000000000000000000000000b";
+const L1: &str = "000000000000000000000000000000c1";
+const L2: &str = "000000000000000000000000000000c2";
 const ALBUM: &str = "000000000000000000000000000000a1";
 
 /// The answers, each with its status.
@@ -33,6 +35,7 @@ async fn ask<T: Send + 'static>(a: &Account, f: impl FnOnce(&mut Line) -> T + Se
         root: a.out.clone(),
         quit,
         known: None,
+        library: None,
     };
     let done = std::thread::spawn(move || f(&mut line));
     while !done.is_finished() {
@@ -40,6 +43,12 @@ async fn ask<T: Send + 'static>(a: &Account, f: impl FnOnce(&mut Line) -> T + Se
     }
     drop(keep);
     done.join().unwrap()
+}
+
+/// What was asked for, each as its first line.
+fn asked(a: &Account) -> Vec<String> {
+    let seen = a.seen.lock().unwrap();
+    seen.iter().map(|s| s.first.clone()).collect()
 }
 
 fn page(rev: u64, ids: &[&str], albums: &[&str], next: Option<&str>) -> (u16, Value) {
@@ -69,21 +78,131 @@ async fn a_list_is_of_one_moment_or_read_again() {
         ],
     )
     .await;
-    let (first, second) = ask(&a, |l| (l.look(true).unwrap().unwrap(), l.look(false))).await;
+    let (first, second) = ask(&a, |l| {
+        let who = Reader::Silent;
+        (l.look(true, &who).unwrap().unwrap(), l.look(false, &who))
+    })
+    .await;
     assert_eq!(first.photos.keys().collect::<Vec<_>>(), [A, B]);
     assert_eq!((first.photos[A].at, first.room), (5, 9));
     assert_eq!(second, Ok(None));
-    let asked: Vec<String> = a
-        .seen
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|s| s.first.clone())
-        .collect();
     let get = |query: &str| format!("GET {PATH}{query} HTTP/1.1");
     let after = format!("?after={A}");
     let all = ["", &after, "", &after, "?known=2"];
-    assert_eq!(asked, all.map(get));
+    assert_eq!(asked(&a), all.map(get));
+}
+
+#[tokio::test]
+async fn every_request_says_which_storage_it_is_about() {
+    let of = |rev, ids: &[&str], next, library: &str| {
+        let (status, mut v) = page(rev, ids, &[], next);
+        v["library"] = json!(library);
+        (status, v)
+    };
+    let a = told(
+        "library",
+        &[
+            of(7, &[A], Some(A), L1),
+            // Another storage took its place between the two pages.
+            of(7, &[], None, L2),
+            of(7, &[A], Some(A), L2),
+            of(7, &[B], None, L2),
+            of(7, &[], None, L2),
+            of(7, &[A], None, L2),
+            (200, json!({ "ok": true })),
+        ],
+    )
+    .await;
+    let (first, second, third) = ask(&a, |l| {
+        let known = Reader::Of(L2.into());
+        let first = l.look(true, &Reader::New).unwrap().unwrap();
+        let second = l.look(false, &known);
+        let third = l.look(false, &Reader::New).unwrap().unwrap();
+        l.trash(&[A.to_string()]).unwrap();
+        (first, second, third)
+    })
+    .await;
+    assert_eq!(first.library.as_deref(), Some(L2));
+    assert_eq!((first.photos.len(), third.photos.len()), (2, 1));
+    assert_eq!(second, Ok(None));
+    let after = format!("?after={A}&library=new");
+    let known = format!("?known=7&library={L2}");
+    // One that knows of none never says that it has a list.
+    let gets = [
+        "?library=new",
+        &after,
+        "?library=new",
+        &after,
+        &known,
+        "?library=new",
+    ];
+    let mut all = gets.map(|q| format!("GET {PATH}{q} HTTP/1.1")).to_vec();
+    all.push(format!("POST {PATH}?library={L2} HTTP/1.1"));
+    assert_eq!(asked(&a), all);
+}
+
+#[tokio::test]
+async fn another_storage_with_the_same_count_is_not_the_one_that_is_known() {
+    let of = |library: Option<&str>| {
+        let (status, mut v) = page(7, &[], &[], None);
+        v["library"] = json!(library);
+        (status, v)
+    };
+    let known = || Reader::Of(L1.into());
+    let a = told(
+        "count",
+        &[
+            of(Some(L1)),
+            of(Some(L2)),
+            of(None),
+            (200, json!({ "ok": true })),
+        ],
+    )
+    .await;
+    let r = ask(&a, move |l| {
+        l.look(true, &known()).unwrap().unwrap();
+        let other = l.look(false, &known()).unwrap_err();
+        // One that does not say which it is takes nothing back.
+        let none = l.look(true, &known()).unwrap().unwrap();
+        l.trash(&[A.to_string()]).unwrap();
+        (other, none.library)
+    })
+    .await;
+    assert_eq!(r, (Fail::Other, None));
+    let last = asked(&a).pop().unwrap();
+    assert_eq!(last, format!("POST {PATH}?library={L1} HTTP/1.1"));
+}
+
+#[tokio::test]
+async fn another_storage_is_told_apart_from_a_plan_without_one() {
+    let none = || Fail::Later(photos::NO_STORAGE.into());
+    for (tag, status, said, is) in [
+        (
+            "other",
+            403,
+            json!({ "error": "other_library" }),
+            Fail::Other,
+        ),
+        ("plan", 403, json!({ "error": "no_plan" }), none()),
+        ("bare", 403, json!([]), none()),
+        // Only a refusal says so.
+        (
+            "down",
+            503,
+            json!({ "error": "other_library" }),
+            refused(503),
+        ),
+    ] {
+        let a = told(tag, &[(status, said.clone()), (status, said)]).await;
+        let r = ask(&a, |l| {
+            (
+                l.look(true, &Reader::Of(L1.into())).unwrap_err(),
+                l.trash(&[A.to_string()]).unwrap_err(),
+            )
+        })
+        .await;
+        assert_eq!(r, (is.clone(), is), "{tag}");
+    }
 }
 
 #[tokio::test]
@@ -99,15 +218,23 @@ async fn an_answer_that_is_no_list_is_never_an_empty_folder() {
             "photos",
             (200, json!({ "rev": 1, "albums": [], "next": null })),
         ),
+        (
+            "id",
+            (
+                200,
+                json!({ "rev": 1, "room": 9, "photos": [], "albums": [], "next": null, "library": "a&b" }),
+            ),
+        ),
         ("torn", torn),
     ] {
         let a = told(tag, &[answer]).await;
-        let r = ask(&a, |l| l.look(true)).await;
+        let r = ask(&a, |l| l.look(true, &Reader::New)).await;
         assert!(matches!(r, Err(Fail::Later(_))), "{tag}: {r:?}");
     }
     // One that says so is.
     let a = told("none", &[page(1, &[], &[], None)]).await;
-    let none = ask(&a, |l| l.look(true)).await.unwrap().unwrap();
+    let none = ask(&a, |l| l.look(true, &Reader::New)).await;
+    let none = none.unwrap().unwrap();
     assert!(none.photos.is_empty() && none.albums.is_empty());
 }
 

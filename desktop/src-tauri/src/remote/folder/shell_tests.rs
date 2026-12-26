@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::remote::folder::plan::{Base, Cloud, Id, Photo};
-use crate::remote::folder::sync::{Done, Fail, Sending, Sync, There};
+use crate::remote::folder::sync::{Done, Fail, Reader, Sending, Sync, There};
 use sha2::{Digest, Sha256};
 use std::process::Command;
 
@@ -55,7 +55,7 @@ impl Net {
 }
 
 impl There for Net {
-    fn look(&mut self, _: bool) -> Result<Option<Cloud>, Fail> {
+    fn look(&mut self, _: bool, _: &Reader) -> Result<Option<Cloud>, Fail> {
         Ok(Some(Cloud {
             room: 1 << 30,
             ..self.0.lock().unwrap().0.clone()
@@ -237,7 +237,7 @@ impl Rig {
     fn round(&mut self) -> (Done, bool) {
         let d = self
             .sync
-            .round(&mut self.shell, &mut self.net, true, &mut |_, _| {})
+            .round(&mut self.shell, &mut self.net, true, 0, &mut |_, _| {})
             .unwrap();
         (d, self.shell.wishes())
     }
