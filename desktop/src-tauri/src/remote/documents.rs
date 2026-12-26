@@ -145,12 +145,17 @@ impl Open {
         Ok(Some(place))
     }
 
-    /// Puts the engine's names in a field that gives each place in a layout one of the open photos.
+    /// Puts the engine's names in a field that gives each place in a layout one of the open photos, or lists several.
     pub fn aim_each(&self, args: &mut Map<String, Value>, field: &str) -> Result<(), String> {
-        let Some(photos) = args.get_mut(field).and_then(Value::as_object_mut) else {
-            return Ok(());
+        let photos: Vec<(String, &mut Value)> = match args.get_mut(field) {
+            Some(Value::Object(o)) => o.iter_mut().map(|(k, d)| (k.clone(), d)).collect(),
+            Some(Value::Array(a)) => {
+                let name = |(i, d)| (format!("{field} {}", i + 1), d);
+                a.iter_mut().enumerate().map(name).collect()
+            }
+            _ => return Ok(()),
         };
-        for (place, d) in photos.iter_mut() {
+        for (place, d) in photos {
             let n = d.as_str().and_then(number);
             let found = self.photos.iter().find(|p| Some(p.id) == n).ok_or_else(|| {
                 let place: String = place.chars().take(40).collect();

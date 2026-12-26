@@ -16,6 +16,9 @@ struct Rule {
     /// The person's switch it is under. None: it only looks.
     #[serde(default)]
     needs: Option<Need>,
+    /// A second switch it is under.
+    #[serde(default)]
+    also: Option<Need>,
     /// Ops of it that only look, whatever the switch says.
     #[serde(default)]
     look_ops: Vec<String>,
@@ -37,6 +40,24 @@ struct Rule {
     /// Fields that give each place in a layout one of the open photos.
     #[serde(default)]
     photos: Vec<String>,
+    /// Fields that list open photos.
+    #[serde(default)]
+    documents: Vec<String>,
+    /// The field that lists files to read.
+    #[serde(default)]
+    read_each: Option<String>,
+    /// The field that names a folder in place of that list: the photos straight in it.
+    #[serde(default)]
+    read_folder: Option<String>,
+    /// The field that names a folder inside the output folder, for what it makes. Left out: the output folder itself.
+    #[serde(default)]
+    write_folder: Option<String>,
+    /// The same, but the folder is always a new one, with a name of its own when none is given.
+    #[serde(default)]
+    new_folder: Option<String>,
+    /// Numbers that go no higher than this, also when they are left out.
+    #[serde(default)]
+    most: HashMap<String, u64>,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -125,6 +146,14 @@ const SAVE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff", "psd"]
 const MAX_ARGS: usize = 200 * 1024;
 /// The photos one layout may show.
 const MAX_PLACES: usize = 12;
+/// The photos one call may work through.
+const MAX_FILES: usize = 200;
+/// Several calls in one. The app runs each as a call of its own, held to all that is here, and the engine never sees it:
+/// what an engine runs as a step inside another call is not checked there.
+pub const STEPS: &str = "run_steps";
+const MAX_STEPS: usize = 25;
+/// Not run as a step: each may take as long as a call has.
+const NO_STEPS: &[&str] = &[STEPS, "batch", "edit_set"];
 /// The field that asks for a finished photo to go to the person's account too. The app's own: the engine never sees it.
 pub const SEND: &str = "send_to_account";
 
@@ -184,6 +213,17 @@ pub enum Decision {
     Fetch { field: String, id: String },
     /// Answered here, without the engine.
     Answer(Value),
+    /// Calls to run one after another, each decided by itself.
+    Steps(Steps),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Steps {
+    pub calls: Vec<(String, Map<String, Value>)>,
+    /// Go on after a step that failed.
+    pub go_on: bool,
+    /// Answer with all that each step said.
+    pub full: bool,
 }
 
 /// Whether `path` is `folder` or in it. Both must be real paths; compared part by part, so `Photos2` is not in `Photos`.
@@ -240,10 +280,10 @@ fn name_in_output<'a>(raw: &'a str, output: &Path) -> &'a str {
     }
 }
 
-fn new_file_of(ok: fn(&str) -> bool, raw: &str, output: &Path) -> Result<PathBuf, String> {
-    let stem = raw.rsplit_once('.').map_or("", |(s, _)| s);
-    let device = stem.split('.').next().unwrap_or("").trim_end();
-    let reserved = ["con", "prn", "aux", "nul", "conin$", "conout$"]
+/// Whether a name is one of those that Windows keeps for its devices.
+fn is_device(name: &str) -> bool {
+    let device = name.split('.').next().unwrap_or("").trim_end();
+    ["con", "prn", "aux", "nul", "conin$", "conout$"]
         .iter()
         .any(|r| device.eq_ignore_ascii_case(r))
         || ["com", "lpt"].iter().any(|p| {
@@ -253,13 +293,47 @@ fn new_file_of(ok: fn(&str) -> bool, raw: &str, output: &Path) -> Result<PathBuf
                 .is_some_and(|n| {
                     n.chars().count() == 1 && n.contains(|c| "0123456789¹²³".contains(c))
                 })
-        });
-    let plain = |c: char| c.is_alphanumeric() || " ._-()+,&'".contains(c);
+        })
+}
+
+/// Whether every letter of a name is one that a new file or folder may have.
+fn is_plain(name: &str) -> bool {
+    name.chars()
+        .all(|c| c.is_alphanumeric() || " ._-()+,&'".contains(c))
+}
+
+/// A folder straight inside the output folder, by its name. `new`: nothing of that name may be there.
+fn output_subfolder(raw: &str, output: &Path, new: bool) -> Result<PathBuf, String> {
+    let name = name_in_output(raw, output);
+    if name.trim().is_empty()
+        || name.chars().count() > 80
+        || name.starts_with([' ', '.'])
+        || name.ends_with([' ', '.'])
+        || !is_plain(name)
+        || is_device(name)
+    {
+        return Err("The folder takes a name only, such as \"spring set\". It is made inside the output folder on this computer.".into());
+    }
+    let at = output.join(name);
+    match std::fs::symlink_metadata(&at) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(at),
+        // The folder itself, and not a link to one somewhere else.
+        Ok(m) if !new && m.is_dir() && local_path(&at.to_string_lossy()).is_ok_and(|r| r == at) => {
+            Ok(at)
+        }
+        _ => Err(
+            "There is already something with that name in the output folder. Pick another.".into(),
+        ),
+    }
+}
+
+fn new_file_of(ok: fn(&str) -> bool, raw: &str, output: &Path) -> Result<PathBuf, String> {
+    let stem = raw.rsplit_once('.').map_or("", |(s, _)| s);
     if stem.trim().is_empty()
         || raw.chars().count() > 120
         || raw.starts_with([' ', '.'])
-        || !raw.chars().all(plain)
-        || reserved
+        || !is_plain(raw)
+        || is_device(stem)
         || !ok(&ext_of(Path::new(raw)))
     {
         return Err("file_path takes the new file's name only, such as \"harbor-edited.jpg\", ending in .jpg, .png, .webp, .tif or .psd.".into());
@@ -372,12 +446,35 @@ pub fn photo_fields(verb: &str) -> &'static [String] {
     policy().verbs.get(verb).map_or(&[], |r| &r.photos)
 }
 
-/// Whether a call shows open photos in such a field.
+/// The fields of this verb that list open photos.
+pub fn document_lists(verb: &str) -> &'static [String] {
+    policy().verbs.get(verb).map_or(&[], |r| &r.documents)
+}
+
+/// Whether a call names open photos in a field of either kind.
 pub fn shows_photos(verb: &str, args: &Map<String, Value>) -> bool {
-    let given = |f: &String| args.get(f).and_then(Value::as_object);
+    let given = |f: &String| match args.get(f) {
+        Some(Value::Object(o)) => !o.is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        _ => false,
+    };
     photo_fields(verb)
         .iter()
-        .any(|f| given(f).is_some_and(|m| !m.is_empty()))
+        .chain(document_lists(verb))
+        .any(given)
+}
+
+/// Whether a call of a verb that takes a `document` is about none: it looks a way of editing up by its words, or names
+/// several photos in a list.
+pub fn about_no_photo(verb: &str, args: &Map<String, Value>) -> bool {
+    verb == "plan_edit"
+        && !args.contains_key("document")
+        && (args.get("op") == Some(&Value::from("find")) || shows_photos(verb, args))
+}
+
+/// Whether an answer of this verb names a photo that it opened or made.
+pub fn makes_a_photo(verb: &str) -> bool {
+    ["open_photo", "new_canvas", "make_graphic", "edit_set"].contains(&verb)
 }
 
 /// Whether a call makes a new document from a layout, step by step.
@@ -427,15 +524,12 @@ fn shared_list(shared: &Shared) -> Value {
     json!({ "content": [{ "type": "text", "text": text }], "structuredContent": { "folders": folders, "output_folder": output } })
 }
 
-/// Decides one call. `Err` is a sentence for the AI app.
-pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<Decision, String> {
+/// The rule for a call, when there is such a verb and it has all the fields and the op that the call names.
+fn rule_for(verb: &str, args: &Map<String, Value>) -> Result<&'static Rule, String> {
     let rule = policy()
         .verbs
         .get(verb)
         .ok_or("That is not something an AI app may do on this computer.")?;
-    if serde_json::to_string(args).map_or(true, |s| s.len() > MAX_ARGS) {
-        return Err("Those settings are too long.".into());
-    }
     if let Some(k) = args.keys().find(|k| !rule.fields.contains(k)) {
         let k: String = k
             .chars()
@@ -454,11 +548,94 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
     {
         return Err(format!("{verb} has no such op here."));
     }
-    if let Some(need) = rule.needs
-        && !shared.allow.has(need)
-        && !op
-            .and_then(Value::as_str)
-            .is_some_and(|o| rule.look_ops.iter().any(|l| l == o))
+    Ok(rule)
+}
+
+/// The steps of a list, each with a verb, an op and fields there are, so that a slip in the last one is heard of before
+/// the first is done.
+fn steps(args: &Map<String, Value>) -> Result<Steps, String> {
+    let word = |f: &str, other: &str, usual: &str| match args.get(f) {
+        None => Ok(false),
+        Some(v) if v == usual => Ok(false),
+        Some(v) if v == other => Ok(true),
+        Some(_) => Err(format!("{f} is {usual} or {other} here.")),
+    };
+    let list = args.get("steps").and_then(Value::as_array);
+    let list = list
+        .filter(|l| (1..=MAX_STEPS).contains(&l.len()))
+        .ok_or_else(|| format!("steps takes a list of 1 to {MAX_STEPS} calls, like [{{\"tool\": \"crop\", \"args\": {{\"aspect\": \"4:5\"}}}}]."))?;
+    let one = |(i, s): (usize, &Value)| {
+        let at = |why: String| format!("Step {}: {why} Nothing was done.", i + 1);
+        let shape = || at("a step is {\"tool\": a verb, \"args\": its fields}.".into());
+        let s = s.as_object().ok_or_else(shape)?;
+        let verb = s.get("tool").and_then(Value::as_str).ok_or_else(shape)?;
+        if s.keys().any(|k| k != "tool" && k != "args") {
+            return Err(shape());
+        }
+        let args = match s.get("args") {
+            None => Map::new(),
+            Some(Value::Object(o)) => o.clone(),
+            Some(_) => return Err(shape()),
+        };
+        if NO_STEPS.contains(&verb) {
+            return Err(at(format!("{verb} is a call of its own, not a step.")));
+        }
+        rule_for(verb, &args).map_err(at)?;
+        Ok((verb.to_string(), args))
+    };
+    Ok(Steps {
+        calls: list.iter().enumerate().map(one).collect::<Result<_, _>>()?,
+        go_on: word("on_error", "continue", "stop")?,
+        full: word("return", "full", "summary")?,
+    })
+}
+
+/// A photo that a list names, by its real place.
+fn listed_photo(raw: &str, rule: &Rule, shared: &Shared) -> Result<PathBuf, String> {
+    if account_photo(raw).is_some() {
+        return Err("Photos of the person's account are opened one at a time with open_photo. This takes photos from the shared folders.".into());
+    }
+    let real = shared.real_within(raw)?;
+    let ext = ext_of(&real);
+    if !real.is_file() || !opens(&ext) || (is_raw(&ext) && !rule.raw) {
+        return Err("Only photos can be opened from here: .jpg, .png, .webp, .tif, .heic, .psd and raw camera files.".into());
+    }
+    Ok(real)
+}
+
+/// The photos straight in a shared folder, by name.
+fn photos_in(raw: &str, rule: &Rule, shared: &Shared) -> Result<Vec<PathBuf>, String> {
+    let folder = shared.real_within(raw)?;
+    let entries = std::fs::read_dir(&folder).map_err(|_| "That is a file, not a folder.")?;
+    // One that leads out of the shared folders is passed over, like a file that is no photo.
+    let mut photos: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .filter_map(|e| listed_photo(&e.path().to_string_lossy(), rule, shared).ok())
+        .collect();
+    photos.sort_by_key(|p| p.to_string_lossy().to_lowercase());
+    photos.dedup();
+    Ok(photos)
+}
+
+/// Decides one call. `Err` is a sentence for the AI app.
+pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<Decision, String> {
+    if serde_json::to_string(args).map_or(true, |s| s.len() > MAX_ARGS) {
+        return Err("Those settings are too long.".into());
+    }
+    let rule = rule_for(verb, args)?;
+    if verb == STEPS {
+        return steps(args).map(Decision::Steps);
+    }
+    let op = args.get("op");
+    let looks = op
+        .and_then(Value::as_str)
+        .is_some_and(|o| rule.look_ops.iter().any(|l| l == o));
+    if let Some(need) = [rule.needs, rule.also]
+        .into_iter()
+        .flatten()
+        .find(|n| !shared.allow.has(*n))
+        && !looks
     {
         let what = match need {
             Need::Preview => "Seeing previews",
@@ -482,6 +659,17 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
         if args.get(f).is_some_and(|v| !good(v)) {
             return Err(format!(
                 "{f} takes up to {MAX_PLACES} open photos by name, like {{\"p1\": \"pc:0\"}}, as open_photo gave them."
+            ));
+        }
+    }
+    for f in &rule.documents {
+        let good = |v: &Value| {
+            v.as_array()
+                .is_some_and(|a| a.len() <= MAX_PLACES && a.iter().all(is_photo_id))
+        };
+        if args.get(f).is_some_and(|v| !good(v)) {
+            return Err(format!(
+                "{f} takes a list of open photos, like [\"pc:0\", \"pc:1\"], as open_photo gave them."
             ));
         }
     }
@@ -548,6 +736,71 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
         let at = new_file(name_in_output(raw, &shared.output), &shared.output)?;
         about = name(&at);
         out.insert(f.clone(), at.to_string_lossy().into());
+    }
+    let mut files = None;
+    if let Some(f) = &rule.read_each {
+        let folder = match &rule.read_folder {
+            Some(folder) => text(folder)?.map(|raw| (folder, raw)),
+            None => None,
+        };
+        files = match (args.get(f), folder) {
+            (Some(_), Some((folder, _))) => {
+                return Err(format!("Give {f} or {folder}, not both."));
+            }
+            (None, None) => None,
+            (None, Some((folder, raw))) => {
+                out.remove(folder);
+                Some(photos_in(raw, rule, shared)?)
+            }
+            (Some(v), None) => {
+                let list = v.as_array().ok_or_else(|| {
+                    format!("{f} takes a list of photos, by the full paths list_folder gave.")
+                })?;
+                let one = |p: &Value| listed_photo(p.as_str().unwrap_or(""), rule, shared);
+                let named = list.iter().take(MAX_FILES + 1).map(one);
+                Some(named.collect::<Result<Vec<_>, _>>()?)
+            }
+        };
+        if let Some(files) = &files {
+            if files.is_empty() {
+                return Err("There are no photos in it.".into());
+            }
+            if files.len() > MAX_FILES {
+                return Err(format!(
+                    "That is more than {MAX_FILES} photos. Take a part of them at a time, by name in {f}."
+                ));
+            }
+            about = match files.len() {
+                1 => "1 photo".into(),
+                n => format!("{n} photos"),
+            };
+            let paths = files.iter().map(|p| p.to_string_lossy().into());
+            out.insert(f.clone(), Value::Array(paths.collect()));
+        }
+    }
+    if let Some((f, new)) = [(&rule.write_folder, false), (&rule.new_folder, true)]
+        .into_iter()
+        .find_map(|(f, new)| f.as_ref().map(|f| (f, new)))
+    {
+        if local_path(&shared.output.to_string_lossy()).is_ok_and(|now| now != shared.output) {
+            return Err("The output folder on this computer has moved.".into());
+        }
+        let at = match text(f)?.filter(|s| !s.trim().is_empty()) {
+            Some(raw) => Some(output_subfolder(raw, &shared.output, new)?),
+            // A call that reads no photos goes on with what an earlier one began.
+            None if files.is_none() => None,
+            None if new => (1..=999).find_map(|n| {
+                output_subfolder(&format!("Photo set {n}"), &shared.output, true).ok()
+            }),
+            None => Some(shared.output.clone()),
+        };
+        if let Some(at) = at {
+            out.insert(f.clone(), at.to_string_lossy().into());
+        }
+    }
+    for (f, most) in &rule.most {
+        let given = args.get(f).map(|v| v.as_u64().unwrap_or(*most));
+        out.insert(f.clone(), given.unwrap_or(*most).min(*most).into());
     }
     Ok(Decision::Run {
         verb: verb.to_string(),
@@ -677,15 +930,11 @@ mod tests {
     fn nothing_that_runs_code_or_other_tools_is_allowed() {
         let p = place("verbs");
         for v in [
-            "run_steps",
             "actions",
-            "batch",
             "relight",
             "make_video",
             "make_sound",
             "report_problem",
-            "edit_set",
-            "my_mindset",
             "execute_script",
             "pc_run_steps",
             "Preview",
@@ -1130,5 +1379,231 @@ mod tests {
             );
         }
         assert!(run(&p, "export_photo", json!({})).is_err());
+    }
+
+    /// The arguments the engine would get.
+    fn given(p: &Place, verb: &str, args: Value) -> Map<String, Value> {
+        match run(p, verb, args) {
+            Ok(Decision::Run { args, .. }) => args,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_batch_reads_only_shared_photos_and_writes_only_to_the_output_folder() {
+        let p = place("batch");
+        let folder = at(&p, "Photos");
+        let of = |more: Value| {
+            let mut a = json!({ "op": "run", "source_folder": folder });
+            for (k, v) in more.as_object().unwrap() {
+                a[k] = v.clone();
+            }
+            a
+        };
+        let a = given(&p, "batch", of(json!({})));
+        // The photos straight in it, by name; the engine is told no folder to look in.
+        assert_eq!(
+            a["input_files"],
+            json!([
+                at(&p, "Photos/a.jpg"),
+                at(&p, "Photos/phone.HEIC"),
+                at(&p, "Photos/raw.CR2")
+            ])
+        );
+        assert!(!a.contains_key("source_folder"));
+        assert_eq!(a["output_folder"], json!(at(&p, "Out")));
+        assert_eq!(a["chunk_size"], 10);
+        for (size, is) in [(3, 3), (10, 10), (11, 10)] {
+            let a = given(&p, "batch", of(json!({ "chunk_size": size })));
+            assert_eq!(a["chunk_size"], is);
+        }
+        // A folder by name, inside the output folder: a new one, or one that is there for the calls after the first.
+        let named = of(json!({ "output_folder": "spring 4x5" }));
+        for _ in 0..2 {
+            let a = given(&p, "batch", named.clone());
+            assert_eq!(a["output_folder"], json!(at(&p, "Out/spring 4x5")));
+            std::fs::create_dir_all(p.root.join("Out/spring 4x5")).unwrap();
+        }
+        for bad in [
+            "../Private",
+            "a/b",
+            "..",
+            ".hidden",
+            "con",
+            "spring.",
+            "done.jpg",
+            "x:y",
+        ] {
+            assert!(
+                run(&p, "batch", of(json!({ "output_folder": bad }))).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(
+            run(
+                &p,
+                "batch",
+                of(json!({ "output_folder": at(&p, "Private") }))
+            )
+            .is_err()
+        );
+        for (field, value) in [
+            ("input_files", json!([at(&p, "Photos/a.jpg")])),
+            ("source_folder", json!(at(&p, "Private"))),
+            ("source_folder", json!(at(&p, "Photos2"))),
+            ("source_folder", json!(at(&p, "Photos/a.jpg"))),
+            ("overwrite", json!(true)),
+            ("raw", json!({})),
+        ] {
+            assert!(
+                run(&p, "batch", of(json!({ field: value }))).is_err(),
+                "{field}"
+            );
+        }
+        for files in [
+            json!([]),
+            json!("a.jpg"),
+            json!([7]),
+            json!([at(&p, "Photos/a.jpg"), at(&p, "Private/d.jpg")]),
+            json!([at(&p, "Photos/notes.txt")]),
+            json!([at(&p, "Photos/Trip")]),
+            json!(["storage:0123456789abcdef0123456789abcdef"]),
+        ] {
+            let a = json!({ "op": "run", "input_files": files });
+            assert!(run(&p, "batch", a).is_err(), "{files}");
+        }
+        assert!(run(&p, "batch", json!({ "op": "export_action" })).is_err());
+    }
+
+    #[test]
+    fn a_call_takes_so_many_photos_and_no_more() {
+        let p = place("many");
+        let trip = p.root.join("Photos/Trip");
+        for n in 0..MAX_FILES {
+            std::fs::write(trip.join(format!("{n}.jpg")), "x").unwrap();
+        }
+        let a = json!({ "op": "run", "source_folder": at(&p, "Photos/Trip") });
+        assert!(run(&p, "batch", a.clone()).unwrap_err().contains("200"));
+        std::fs::remove_file(trip.join("0.jpg")).unwrap();
+        let files = given(&p, "batch", a)["input_files"].clone();
+        assert_eq!(files.as_array().unwrap().len(), MAX_FILES);
+    }
+
+    #[test]
+    fn work_on_many_photos_needs_both_edits_and_saving() {
+        let mut p = place("both");
+        let calls = [
+            (
+                "batch",
+                json!({ "op": "run", "source_folder": at(&p, "Photos") }),
+            ),
+            ("edit_set", json!({ "op": "refit", "set": "ab12" })),
+        ];
+        for (edit, save) in [(true, false), (false, true), (false, false)] {
+            (p.shared.allow.edit, p.shared.allow.save) = (edit, save);
+            for (verb, args) in &calls {
+                let why = run(&p, verb, args.clone()).unwrap_err();
+                assert!(why.contains("switched off"), "{why}");
+            }
+            assert!(run(&p, "edit_set", json!({ "op": "status", "set": "ab12" })).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_set_gets_a_folder_that_was_not_there() {
+        let p = place("set");
+        let start = |out: Option<&str>| {
+            let mut a = json!({ "op": "start", "mindset": "romantic", "sources": [at(&p, "Photos/a.jpg"), at(&p, "Photos/raw.CR2")] });
+            if let Some(out) = out {
+                a["out"] = out.into();
+            }
+            a
+        };
+        assert_eq!(
+            given(&p, "edit_set", start(Some("Vienna")))["out"],
+            json!(at(&p, "Out/Vienna"))
+        );
+        assert_eq!(
+            given(&p, "edit_set", start(None))["out"],
+            json!(at(&p, "Out/Photo set 1"))
+        );
+        for d in ["Vienna", "Photo set 1"] {
+            std::fs::create_dir(p.root.join("Out").join(d)).unwrap();
+        }
+        assert!(run(&p, "edit_set", start(Some("Vienna"))).is_err());
+        assert_eq!(
+            given(&p, "edit_set", start(None))["out"],
+            json!(at(&p, "Out/Photo set 2"))
+        );
+        // What goes on with a set names no folder and gets none.
+        let refit = json!({ "op": "refit", "set": "ab12" });
+        assert_eq!(Value::Object(given(&p, "edit_set", refit.clone())), refit);
+    }
+
+    #[test]
+    fn a_plan_is_of_one_photo_of_several_or_of_none() {
+        let p = place("plan");
+        let none = |a: Value| about_no_photo("plan_edit", a.as_object().unwrap());
+        assert!(none(json!({ "op": "find", "request": "warm" })));
+        assert!(none(
+            json!({ "op": "review", "documents": ["pc:1", "pc:2"] })
+        ));
+        assert!(!none(json!({ "op": "review", "documents": [] })));
+        assert!(!none(json!({ "op": "plan" })));
+        assert!(!none(json!({ "op": "find", "document": "pc:1" })));
+        for (documents, good) in [
+            (json!(["pc:1", "pc:2"]), true),
+            (json!(["ps:1", "pc:2"]), false),
+            (json!({ "a": "pc:1" }), false),
+            (json!("pc:1"), false),
+        ] {
+            let r = run(
+                &p,
+                "plan_edit",
+                json!({ "op": "review", "documents": documents }),
+            );
+            assert_eq!(r.is_ok(), good, "{documents}");
+        }
+        for op in ["save", "build", "delete", "questions"] {
+            assert!(run(&p, "my_mindset", json!({ "op": op, "name": "mine" })).is_err());
+        }
+        assert!(run(&p, "my_mindset", json!({ "op": "show", "name": "mine" })).is_ok());
+    }
+
+    #[test]
+    fn a_slip_in_any_step_is_heard_of_before_the_first_is_done() {
+        let p = place("steps");
+        let good = json!({ "tool": "crop", "args": { "aspect": "4:5" } });
+        let steps = |s: Value| run(&p, STEPS, json!({ "steps": [good, s] }));
+        let Ok(Decision::Steps(s)) = steps(json!({ "tool": "status" })) else {
+            panic!("not steps");
+        };
+        assert_eq!((s.calls.len(), s.go_on, s.full), (2, false, false));
+        for bad in [
+            json!({ "tool": "execute_script", "args": { "script": "1" } }),
+            json!({ "tool": "run_steps", "args": { "steps": [good] } }),
+            json!({ "tool": "batch", "args": { "op": "run" } }),
+            json!({ "tool": "edit_set", "args": { "op": "status" } }),
+            json!({ "tool": "open_photo", "args": { "raw_setup": {} } }),
+            json!({ "tool": "develop", "args": { "op": "open_raw" } }),
+            json!({ "tool": "crop", "args": [] }),
+            json!({ "tool": "crop", "args": {}, "editor": "gimp" }),
+            json!({ "args": {} }),
+            json!("crop"),
+        ] {
+            let why = steps(bad.clone()).unwrap_err();
+            assert!(why.starts_with("Step 2: "), "{bad}: {why}");
+        }
+        for a in [
+            json!({}),
+            json!({ "steps": [] }),
+            json!({ "steps": vec![good.clone(); MAX_STEPS + 1] }),
+            json!({ "steps": [good], "on_error": "rollback" }),
+            json!({ "steps": [good], "return": "all" }),
+            json!({ "steps": [good], "vars": {} }),
+        ] {
+            assert!(run(&p, STEPS, a.clone()).is_err(), "{a}");
+        }
+        assert!(run(&p, STEPS, json!({ "steps": vec![good.clone(); MAX_STEPS] })).is_ok());
     }
 }

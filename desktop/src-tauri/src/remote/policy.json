@@ -933,6 +933,109 @@
    "photos": [
     "photos"
    ]
+  },
+  "plan_edit": {
+   "needs": "edit",
+   "look_ops": [
+    "find"
+   ],
+   "fields": [
+    "op",
+    "request",
+    "sees",
+    "count",
+    "mindset",
+    "my_mindset",
+    "style",
+    "job",
+    "deliverable",
+    "subject",
+    "story",
+    "restart",
+    "go_ahead",
+    "documents",
+    "document"
+   ],
+   "ops": [
+    "find",
+    "plan",
+    "review"
+   ],
+   "documents": [
+    "documents"
+   ]
+  },
+  "my_mindset": {
+   "fields": [
+    "op",
+    "name"
+   ],
+   "ops": [
+    "list",
+    "show"
+   ]
+  },
+  "batch": {
+   "needs": "edit",
+   "also": "save",
+   "fields": [
+    "op",
+    "input_files",
+    "source_folder",
+    "output_folder",
+    "recipe",
+    "format",
+    "quality",
+    "chunk_size",
+    "offset"
+   ],
+   "ops": [
+    "preview",
+    "run"
+   ],
+   "raw": true,
+   "read_each": "input_files",
+   "read_folder": "source_folder",
+   "write_folder": "output_folder",
+   "most": {
+    "chunk_size": 10
+   }
+  },
+  "edit_set": {
+   "needs": "edit",
+   "also": "save",
+   "look_ops": [
+    "review",
+    "status"
+   ],
+   "fields": [
+    "op",
+    "sources",
+    "out",
+    "mindset",
+    "my_mindset",
+    "style",
+    "job",
+    "deliverable",
+    "hero",
+    "set"
+   ],
+   "ops": [
+    "start",
+    "refit",
+    "review",
+    "status"
+   ],
+   "raw": true,
+   "read_each": "sources",
+   "new_folder": "out"
+  },
+  "run_steps": {
+   "fields": [
+    "steps",
+    "on_error",
+    "return"
+   ]
   }
  }
 }

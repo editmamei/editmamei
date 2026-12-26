@@ -30,6 +30,8 @@ const ENOUGH: u64 = 5_000;
 const OFF_WITH_WORK: Duration = Duration::from_secs(15);
 /// The same when there is nothing to keep.
 const OFF: Duration = Duration::from_secs(5);
+/// What the line puts around a result, in bytes, and more.
+const ROOM: usize = 512;
 /// How long the calls have to end once remote control does: a stopped step, then turned off, then a look at what is open.
 pub const ENDING: Duration =
     Duration::from_secs(LAST_CHANCE.as_secs() + OFF_WITH_WORK.as_secs() + ASK.as_secs() + 3);
@@ -166,6 +168,28 @@ pub struct Session<H: Host> {
     quit: watch::Receiver<bool>,
 }
 
+/// What to answer a call with.
+enum Answer {
+    Result(Value),
+    Error { code: &'static str, why: String },
+}
+
+impl Answer {
+    fn error(code: &'static str, why: &str) -> Self {
+        Self::Error {
+            code,
+            why: why.into(),
+        }
+    }
+
+    fn text(&self, id: &str) -> String {
+        match self {
+            Self::Result(r) => json!({ "t": "result", "id": id, "result": r }).to_string(),
+            Self::Error { code, why } => error_text(id, code, why),
+        }
+    }
+}
+
 fn error_text(id: &str, code: &str, message: &str) -> String {
     json!({ "t": "error", "id": id, "code": code, "message": message.chars().take(900).collect::<String>() })
         .to_string()
@@ -189,6 +213,16 @@ fn say_sent(r: &mut Value, text: &str, id: &str) {
         }
         r["structuredContent"]["sent_to_account"] = format!("storage:{id}").into();
     }
+}
+
+/// The first line of each text in an answer, for a list of what the steps did.
+fn first_lines(r: &Value) -> String {
+    let texts = r["content"].as_array().into_iter().flatten();
+    let lines = texts
+        .filter_map(|c| c["text"].as_str())
+        .filter_map(|t| t.lines().find(|l| !l.trim().is_empty()));
+    let all: Vec<String> = lines.map(|l| l.chars().take(300).collect()).collect();
+    all.join(" ")
 }
 
 fn failed(r: &Value) -> bool {
@@ -494,12 +528,141 @@ impl<H: Host> Session<H> {
         ))
     }
 
-    /// Runs one call: what to answer, and how it went.
+    /// Runs what was asked: what to answer, and how it went.
     async fn run(&self, call: &Call) -> (String, Outcome) {
-        let result = |r: &Value| json!({ "t": "result", "id": call.id, "result": r }).to_string();
+        let Grant { verb, args, ms, .. } = &call.grant;
+        let (answer, outcome) = if verb == policy::STEPS {
+            self.steps(call, args, *ms).await
+        } else {
+            self.one(call, verb.clone(), args.clone(), *ms).await
+        };
+        (answer.text(&call.id), outcome)
+    }
+
+    /// Several calls in one, each run as a call of its own. What each did is always told: it is done, whatever became of
+    /// the rest.
+    async fn steps(&self, call: &Call, args: &Map<String, Value>, ms: u64) -> (Answer, Outcome) {
+        let steps = match policy::decide(policy::STEPS, args, &self.shared) {
+            Ok(Decision::Steps(steps)) => steps,
+            Ok(_) => return (Answer::error("failed", ""), Outcome::Failed),
+            Err(why) => return (Answer::Result(refusal(&why)), Outcome::Refused),
+        };
+        let began = Instant::now();
+        let count = steps.calls.len();
+        let mut told: Vec<Value> = Vec::new();
+        let mut lines: Vec<String> = Vec::new();
+        let mut all: Vec<Value> = Vec::new();
+        let mut abouts: Vec<String> = Vec::new();
+        // The photo that a step opened or made: those after it that name none mean this one.
+        let mut made: Option<Value> = None;
+        let mut bad = 0;
+        let mut cut = None;
+        let mut stopped = false;
+        for (i, (verb, mut args)) in steps.calls.into_iter().enumerate() {
+            let left = ms.saturating_sub(began.elapsed().as_millis() as u64);
+            // One that runs over its time costs the open photos in PhotoCraft, so each begins with a good part of it left.
+            if i > 0 && left < ms / 5 * 2 {
+                cut = Some("The time for one call was used up. Do the rest in another call.");
+                break;
+            }
+            let asks_what = verb == "inspect"
+                && ["documents", "fonts"]
+                    .iter()
+                    .any(|w| args.get("what") == Some(&json!(w)));
+            if let Some(d) = made.as_ref().filter(|_| {
+                policy::names_a_photo(&verb)
+                    && !args.contains_key("document")
+                    && !asks_what
+                    && !policy::about_no_photo(&verb, &args)
+            }) {
+                args.insert("document".into(), d.clone());
+            }
+            let file = args.get("file_path").and_then(Value::as_str).unwrap_or("");
+            let file = file.rsplit(['/', '\\']).next().unwrap_or("");
+            abouts.push(format!("{verb} {file}").trim_end().to_string());
+            let on = args.get("document").cloned();
+            let (answer, outcome) = self.one(call, verb.clone(), args, left).await;
+            let ok = outcome == Outcome::Done;
+            bad += usize::from(!ok);
+            let (said, over) = match &answer {
+                Answer::Result(r) => (first_lines(r), false),
+                Answer::Error { why, .. } => (why.clone(), true),
+            };
+            let mut step = json!({ "step": i + 1, "tool": verb, "ok": ok, "message": said });
+            if let Answer::Result(mut r) = answer {
+                let document = r.pointer("/structuredContent/document").cloned();
+                if let Some(d) = document.filter(|d| ok && d.is_string()) {
+                    step["document"] = d.clone();
+                    if policy::makes_a_photo(&verb) {
+                        made = Some(d);
+                    }
+                }
+                let content = r.get_mut("content").and_then(Value::as_array_mut);
+                if let Some(c) = content.filter(|_| steps.full) {
+                    all.append(c);
+                }
+            }
+            if ok && verb == "close_photo" && on == made {
+                made = None;
+            }
+            let how = if ok { "ok" } else { "FAILED" };
+            lines.push(format!("{how} {}. {verb}: {said}", i + 1));
+            told.push(step);
+            if outcome == Outcome::Stopped {
+                stopped = true;
+                break;
+            }
+            // After an open that failed, the next step would land on another photo. After an answer that never came, nobody
+            // knows what is open.
+            if !ok && (over || !steps.go_on || policy::makes_a_photo(&verb)) {
+                cut = (i + 1 < count).then_some("The steps after it were not done.");
+                break;
+            }
+        }
+        self.host.about(abouts.join(", "));
+        let ran = told.len();
+        let mut head = format!("{} of {count} steps were done.", ran - bad);
+        if let Some(why) = cut {
+            head = format!("{head} {why}");
+        }
+        let text = format!("{head}\n{}", lines.join("\n"));
+        if stopped {
+            return (Answer::error("canceled", &text), Outcome::Stopped);
+        }
+        let error = bad > 0 && (!steps.go_on || ran < count);
+        let mut r = json!({
+            "isError": error,
+            "content": [{ "type": "text", "text": text }],
+            "structuredContent": { "steps": told, "completed": ran - bad, "failed": bad, "stopped": ran < count },
+        });
+        let size = |v: &[Value]| v.iter().map(|c| c.to_string().len()).sum::<usize>();
+        if size(&all) > link::MAX_OUT / 10 * 9 {
+            let why = "What each step answered in full is too large to send. Look with preview.";
+            all = vec![json!({ "type": "text", "text": why })];
+        }
+        if let Some(c) = r["content"].as_array_mut() {
+            c.append(&mut all);
+        }
+        let outcome = if error {
+            Outcome::Failed
+        } else {
+            Outcome::Done
+        };
+        (Answer::Result(r), outcome)
+    }
+
+    /// Runs one call of one verb: what to answer, and how it went.
+    async fn one(
+        &self,
+        call: &Call,
+        verb: String,
+        args: Map<String, Value>,
+        mut ms: u64,
+    ) -> (Answer, Outcome) {
+        let result = |r: Value| Answer::Result(r);
         let early = || {
             let why = "Canceled before it started.";
-            (error_text(&call.id, "canceled", why), Outcome::Stopped)
+            (Answer::error("canceled", why), Outcome::Stopped)
         };
         // Resolves when this call is stopped, or remote control turned off.
         let ended = || {
@@ -511,9 +674,7 @@ impl<H: Host> Session<H> {
                 }
             }
         };
-        let (verb, args) = (call.grant.verb.clone(), call.grant.args.clone());
         let asks_to_send = args.get(policy::SEND) == Some(&Value::Bool(true));
-        let mut ms = call.grant.ms;
         let decide = |verb: String, args: Map<String, Value>| {
             let shared = self.shared.clone();
             async {
@@ -534,7 +695,7 @@ impl<H: Host> Session<H> {
                 }),
             };
             decided = match file {
-                Err(why) => return (result(&refusal(&why)), Outcome::Failed),
+                Err(why) => return (result(refusal(&why)), Outcome::Failed),
                 // Held to the same rules as any other file from here on.
                 Ok(f) => {
                     let mut args = args;
@@ -547,12 +708,19 @@ impl<H: Host> Session<H> {
                 .max(1_000);
         }
         let (verb, mut args, about) = match decided {
-            Err(why) => return (result(&refusal(&why)), Outcome::Refused),
-            Ok(Decision::Answer(v)) => return (result(&v), Outcome::Done),
+            Err(why) => return (result(refusal(&why)), Outcome::Refused),
+            Ok(Decision::Answer(v)) => return (result(v), Outcome::Done),
             Ok(Decision::Run { verb, args, about }) => (verb, args, about),
+            // They are taken apart before a call comes here.
+            Ok(Decision::Steps(_)) => {
+                return (
+                    result(refusal("Steps do not go inside a step.")),
+                    Outcome::Refused,
+                );
+            }
             Ok(Decision::Fetch { .. }) => {
                 let why = "That photo could not be copied to this computer.";
-                return (result(&refusal(why)), Outcome::Failed);
+                return (result(refusal(why)), Outcome::Failed);
             }
         };
         self.host.about(about);
@@ -561,7 +729,7 @@ impl<H: Host> Session<H> {
             _ = ended() => return early(),
             e = self.editor() => match e {
                 Ok(e) => e,
-                Err(why) => return (error_text(&call.id, "engine", &why), Outcome::Failed),
+                Err(why) => return (Answer::error("engine", &why), Outcome::Failed),
             },
         };
         if self.lasting() {
@@ -570,14 +738,14 @@ impl<H: Host> Session<H> {
                 biased;
                 _ = ended() => return early(),
                 r = self.look(&editor, &verb, &args) => if let Err(why) = r {
-                    return (result(&refusal(&why)), Outcome::Failed);
+                    return (result(refusal(&why)), Outcome::Failed);
                 },
             }
             let left = ms.saturating_sub(began.elapsed().as_millis() as u64);
             // Cut off a moment later, Photoshop would still do it.
             if left < ENOUGH.min(ms) {
                 let why = "Photoshop on that computer is slow to answer now, so nothing was done. Try again in a moment.";
-                return (result(&refusal(why)), Outcome::Failed);
+                return (result(refusal(why)), Outcome::Failed);
             }
             ms = left;
         }
@@ -587,7 +755,7 @@ impl<H: Host> Session<H> {
                 biased;
                 _ = ended() => return early(),
                 r = self.keep_before_closing(&editor, &args, within) => if let Err(why) = r {
-                    return (result(&refusal(&why)), Outcome::Failed);
+                    return (result(refusal(&why)), Outcome::Failed);
                 },
             }
             ms = ms
@@ -603,20 +771,24 @@ impl<H: Host> Session<H> {
                 .any(|w| args.get("what") == Some(&json!(w)));
             let about_none =
                 self.lasting() && verb == "inspect" && lists && !args.contains_key("document");
-            if policy::names_a_photo(&verb) && !about_none {
+            if policy::names_a_photo(&verb) && !about_none && !policy::about_no_photo(&verb, &args)
+            {
                 match photos.open.aim(&mut args) {
                     Ok(p) => place = p,
                     Err(why) => {
                         drop(photos);
                         let why = self.kept_copy(&args).unwrap_or(why);
-                        return (result(&refusal(&why)), Outcome::Failed);
+                        return (result(refusal(&why)), Outcome::Failed);
                     }
                 }
                 photo = place.and_then(|p| photos.open.get(p)).map(|p| p.id);
             }
-            for f in policy::photo_fields(&verb) {
+            for f in policy::photo_fields(&verb)
+                .iter()
+                .chain(policy::document_lists(&verb))
+            {
                 if let Err(why) = photos.open.aim_each(&mut args, f) {
-                    return (result(&refusal(&why)), Outcome::Failed);
+                    return (result(refusal(&why)), Outcome::Failed);
                 }
             }
             // Nothing stands between this and the call. Whoever asked may have gone while the editor started.
@@ -625,7 +797,8 @@ impl<H: Host> Session<H> {
                 return early();
             }
             // Before it runs: one that is cut off, or fails, may have been done in part.
-            if let Some(id) = photo.filter(|_| policy::edits(&verb)) {
+            // A plan changes nothing that would have to be kept.
+            if let Some(id) = photo.filter(|_| policy::edits(&verb) && verb != "plan_edit") {
                 photos.unsaved.insert(id);
                 photos.unexported.insert(id);
             }
@@ -638,6 +811,10 @@ impl<H: Host> Session<H> {
             .map(PathBuf::from);
         let building = self.lasting() && policy::builds(&verb, &args);
         let saved = verb == "export_photo";
+        // The engine makes no folder for these. If this fails, its answer says that there is none.
+        if let Some(Value::String(folder)) = args.get("output_folder") {
+            let _ = std::fs::create_dir(folder);
+        }
         let layered = saved
             && args["file_path"]
                 .as_str()
@@ -710,13 +887,13 @@ impl<H: Host> Session<H> {
                 let why = format!(
                     "The step was done, but the editing engine stopped after it. The photos that were open are closed.{more}"
                 );
-                (error_text(&call.id, "failed", &why), Outcome::Failed)
+                (Answer::error("failed", &why), Outcome::Failed)
             }
             CallEnd::Done(mut r) => {
                 if self.lasting() {
                     if !self.shared.open_too && strangers(&r, &names) {
                         let why = "What is open in Photoshop changed just now. Ask again.";
-                        return (result(&refusal(why)), Outcome::Failed);
+                        return (result(refusal(why)), Outcome::Failed);
                     }
                     let fields = r.get_mut("structuredContent");
                     if let Some(o) = fields.and_then(Value::as_object_mut) {
@@ -730,17 +907,16 @@ impl<H: Host> Session<H> {
                 if !self.shared.allow.preview {
                     policy::words_only(&mut r);
                 }
-                let text = result(&r);
-                if text.len() > link::MAX_OUT {
+                if r.to_string().len() + ROOM > link::MAX_OUT {
                     let why = "The answer is too large to send. Ask for a smaller preview.";
-                    return (error_text(&call.id, "failed", why), Outcome::Failed);
+                    return (Answer::error("failed", why), Outcome::Failed);
                 }
                 let outcome = if failed(&r) {
                     Outcome::Failed
                 } else {
                     Outcome::Done
                 };
-                (text, outcome)
+                (result(r), outcome)
             }
             CallEnd::Failed(_) | CallEnd::Gone | CallEnd::TooLong => {
                 let mut why = if half_built {
@@ -756,7 +932,7 @@ impl<H: Host> Session<H> {
                     ""
                 };
                 let why = format!("{why}{closed}{more}");
-                (error_text(&call.id, "failed", &why), Outcome::Failed)
+                (Answer::error("failed", &why), Outcome::Failed)
             }
             CallEnd::Stopped { kept } => {
                 let why = if half_built {
@@ -768,7 +944,7 @@ impl<H: Host> Session<H> {
                 } else {
                     format!("The photos that were open are closed.{more}")
                 };
-                (error_text(&call.id, "canceled", &why), Outcome::Stopped)
+                (Answer::error("canceled", &why), Outcome::Stopped)
             }
         }
     }
@@ -784,7 +960,7 @@ impl<H: Host> Session<H> {
         let mut photos = self.photos.lock().unwrap();
         let made = &answer["structuredContent"];
         let new = match (verb, made["document"].as_str()) {
-            ("open_photo" | "new_canvas" | "make_graphic", Some(document)) => {
+            (v, Some(document)) if policy::makes_a_photo(v) => {
                 let ours = made["already_open"] != true || !self.shared.open_too;
                 Some(photos.open.opened(document, ours, made["run"].as_str()))
             }

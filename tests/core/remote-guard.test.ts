@@ -65,7 +65,6 @@ describe('the engine that serves another device', () => {
     for (const v of [
       'run_steps',
       'actions',
-      'batch',
       'relight',
       'execute_script',
       'report_problem',
@@ -105,6 +104,87 @@ describe('the engine that serves another device', () => {
       expect(guard().problem(v, {}), v).toBeUndefined();
       expect(guard().problem(v, { path }), v).toBeDefined();
     }
+  });
+
+  it('reads each photo of a list from the shared folders, and writes in the output folder or one straight in it', () => {
+    mkdirSync(join(out, 'spring'), { recursive: true });
+    mkdirSync(join(photos, 'Trip'), { recursive: true });
+    const a = join(photos, 'a.jpg');
+    const raw = join(photos, 'raw.NEF');
+    const verbs = [
+      ['batch', 'run', 'input_files', 'output_folder'],
+      ['edit_set', 'start', 'sources', 'out'],
+    ] as const;
+    for (const [verb, op, from, to] of verbs) {
+      const call = (files: unknown, folder: unknown, more = {}) =>
+        guard().problem(verb, { op, [from]: files, [to]: folder, ...more });
+      for (const folder of [out, join(out, 'spring'), join(out, 'new one')])
+        expect(call([a, raw], folder), folder).toBeUndefined();
+      for (const folder of [
+        undefined,
+        '',
+        root,
+        photos,
+        join(root, 'Private'),
+        join(out, 'done.jpg', 'x'),
+        join(out, 'spring', 'deeper'),
+        join(photos, 'way-out'),
+        `${out}/../Private`,
+        `${out}/../new`,
+        join(out, 'a:b'),
+        'spring',
+      ])
+        expect(call([a], folder), String(folder)).toBeDefined();
+      for (const files of [
+        undefined,
+        [],
+        a,
+        [a, join(root, 'Private', 'd.jpg')],
+        [join(photos, 'way-out', 'd.jpg')],
+        [join(photos, 'notes.txt')],
+        [join(photos, 'Trip')],
+        [a, 7],
+      ])
+        expect(call(files, out), JSON.stringify(files)).toBeDefined();
+      for (const f of ['overwrite', 'source_folder', 'destination_folder', 'raw', 'atn_path'])
+        expect(call([a], out, { [f]: true }), f).toBeDefined();
+      for (const allowed of ['edit', 'save', 'look,preview'])
+        expect(guard(allowed).problem(verb, { op, [from]: [a], [to]: out }), allowed).toBeDefined();
+    }
+    expect(guard().problem('batch', { op: 'export_action' })).toBeDefined();
+    expect(guard().problem('batch', { op: 'other', input_files: [a] })).toBeDefined();
+    expect(guard().problem('edit_set', { op: 'refit', set: 'ab12' })).toBeUndefined();
+    expect(guard().problem('edit_set', { op: 'refit', set: 'ab12', out })).toBeDefined();
+    expect(guard('look').problem('edit_set', { op: 'status', set: 'ab12' })).toBeUndefined();
+  });
+
+  it('does not take a link in the output folder for a folder in it', () => {
+    const link = join(out, 'elsewhere');
+    symlinkSync(join(root, 'Private'), link, 'junction');
+    try {
+      const call = { op: 'run', input_files: [join(photos, 'a.jpg')], output_folder: link };
+      expect(guard().problem('batch', call)).toBeDefined();
+    } finally {
+      rmSync(link, { force: true, recursive: false });
+    }
+  });
+
+  it('shows the person’s own mindsets, and makes or deletes none', () => {
+    for (const op of ['list', 'show'])
+      expect(guard('look').problem('my_mindset', { op }), op).toBeUndefined();
+    for (const op of ['questions', 'build', 'save', 'delete'])
+      expect(guard().problem('my_mindset', { op }), op).toBeDefined();
+  });
+
+  it('says which steps a plan may name', () => {
+    expect(guard().runs('retouch', 'heal')).toBe(true);
+    expect(guard().runs('crop')).toBe(true);
+    expect(guard().runs('retouch', 'generative_remove')).toBe(false);
+    expect(guard().runs('replace_sky')).toBe(false);
+    expect(guard().runs('relight', 'apply')).toBe(false);
+    expect(guard('look').runs('crop')).toBe(false);
+    expect(guard('look').runs('layer_style', 'list')).toBe(true);
+    expect(guard('edit').runs('batch', 'run')).toBe(false);
   });
 
   it('holds previews, edits and saving to what the person allows', () => {
@@ -195,11 +275,20 @@ describe('the engine that serves another device', () => {
           folder?: string[];
           write?: string[];
           photos?: string[];
+          documents?: string[];
+          also?: string;
+          read_each?: string;
+          read_folder?: string;
+          write_folder?: string;
+          new_folder?: string;
         }
       >;
     };
-    expect(Object.keys(policy.verbs).sort()).toEqual(Object.keys(REMOTE_VERBS).sort());
-    for (const [name, v] of Object.entries(policy.verbs)) {
+    // Desktop takes run_steps apart, and never sends it.
+    const { run_steps, ...verbs } = policy.verbs;
+    expect(run_steps.fields).toEqual(['steps', 'on_error', 'return']);
+    expect(Object.keys(verbs).sort()).toEqual(Object.keys(REMOTE_VERBS).sort());
+    for (const [name, v] of Object.entries(verbs)) {
       const mine = REMOTE_VERBS[name];
       expect(v.needs ?? 'look', name).toBe(mine.need);
       expect(v.look_ops ?? [], name).toEqual(mine.look ?? []);
@@ -207,10 +296,15 @@ describe('the engine that serves another device', () => {
         (v.ops ?? []).filter((o) => mine.never?.includes(o)),
         name
       ).toEqual([]);
+      // Desktop puts the photos of a folder in the list, and never sends the folder.
       expect(
-        v.fields.filter((f) => REMOTE_NEVER_FIELDS.includes(f)),
+        v.fields.filter((f) => REMOTE_NEVER_FIELDS.includes(f) && f !== v.read_folder),
         name
       ).toEqual([]);
+      expect(v.also, name).toBe(mine.also);
+      expect(v.read_each, name).toBe(mine.files?.from);
+      expect(v.write_folder ?? v.new_folder, name).toBe(mine.files?.to);
+      expect(v.documents, name).toEqual(mine.documents ? ['documents'] : undefined);
       const path = v.read ? 'read' : v.folder ? 'folder' : v.write ? 'write' : undefined;
       expect(mine.path, name).toBe(path);
       expect(mine.raw, name).toBe(v.raw);
@@ -267,6 +361,21 @@ describe('the server under the guard', () => {
     const r = await s.handleToolCall('inspect', {});
     expect(ran).toEqual(['inspect']);
     expect(r.content.some((c) => c.type === 'image')).toBe(false);
+  });
+
+  it('does not say where the app keeps the person’s own mindsets, in PhotoCraft either', async () => {
+    const { s } = started('look');
+    const folder = 'C:\\Users\\me\\.editmamei\\mindsets';
+    s.toolRegistry.register('my_mindset', {
+      ...tool('my_mindset', []),
+      handler: async () => ({
+        content: [{ type: 'text' as const, text: `They are in ${folder}` }],
+        structuredContent: { folder },
+      }),
+    });
+    const r = await s.handleToolCall('my_mindset', { op: 'list' });
+    expect(JSON.stringify(r)).not.toContain('Users');
+    expect(r.structuredContent).toEqual({ folder: 'mindsets' });
   });
 
   it('changes nothing in an ordinary engine', async () => {
@@ -389,6 +498,44 @@ describe('the server under the guard', () => {
         new RemoteGuard('look,preview', [], undefined, docs).problem('make_graphic', page)
       ).toBeDefined();
       expect(guard().problem('layer', { op: 'set', photos: {} })).toBeDefined();
+    });
+
+    it('plans only for photos it may reach, and goes on with the hero a set opened', async () => {
+      const docs = new RemoteDocuments(false, [3, 5], '77');
+      const g = new RemoteGuard('edit,save', [photos], out, docs);
+      const plan = (a: object) => g.problem('plan_edit', { op: 'review', ...a });
+      expect(plan({ document: 'ps:3' })).toBeUndefined();
+      expect(plan({ documents: ['ps:3', 'ps:5'] })).toBeUndefined();
+      expect(plan({ op: 'find', request: 'warm' })).toBeUndefined();
+      for (const a of [
+        {},
+        { op: 'plan' },
+        { document: 'ps:4' },
+        { documents: ['ps:3', 'ps:4'] },
+        { documents: 'ps:3' },
+        { documents: [3] },
+        { document: 'ps:4', documents: ['ps:3', 'ps:5'] },
+      ])
+        expect(plan(a), JSON.stringify(a)).toBeDefined();
+      expect(
+        g.problem('layer', { op: 'set', document: 'ps:3', documents: ['ps:3'] })
+      ).toBeDefined();
+
+      const s = inPhotoshop(docs);
+      let left = 0;
+      answers(
+        s,
+        'edit_set',
+        async () => {
+          left = (currentToolBudget()?.deadline ?? Infinity) - Date.now();
+          return told('ps:9', { set: 'ab12' });
+        },
+        300_000
+      );
+      const sources = [join(photos, 'a.jpg'), join(photos, 'phone.HEIC')];
+      await s.handleToolCall('edit_set', { op: 'start', sources, out: join(out, 'set') });
+      expect(docs.isOurs(9)).toBe(true);
+      expect(left).toBeLessThanOrEqual(105_000);
     });
 
     it('says no path outside the shared folders, in a failure either', async () => {

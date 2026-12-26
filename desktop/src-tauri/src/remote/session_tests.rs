@@ -127,7 +127,7 @@ impl Editor for Desk {
         quit: impl Future<Output = ()> + Send,
     ) -> CallEnd {
         let at = |d: &Value| d.as_str().and_then(|d| d[3..].parse::<usize>().ok());
-        let place = args.get("document").and_then(at);
+        let mut place = args.get("document").and_then(at);
         let step = *self.step.lock().unwrap();
         self.seen
             .lock()
@@ -145,7 +145,14 @@ impl Editor for Desk {
             }
             if let (None, Some(open)) = (&self.shop, self.open.lock().unwrap().as_mut()) {
                 match verb {
-                    "open_photo" => open.push(args["file_path"].as_str().unwrap().into()),
+                    "open_photo" => {
+                        open.push(args["file_path"].as_str().unwrap().into());
+                        place = Some(open.len() - 1);
+                    }
+                    "edit_set" if args["op"] == "start" => {
+                        open.push(args["sources"][0].as_str().unwrap().into());
+                        place = Some(open.len() - 1);
+                    }
                     "close_photo" => drop(open.remove(place.unwrap())),
                     _ => {}
                 }
@@ -156,6 +163,9 @@ impl Editor for Desk {
                     "open_photo" => shop.open(args["file_path"].as_str().unwrap()),
                     "new_canvas" => shop.open("Untitled-1"),
                     "make_graphic" if args["op"] == "build" => shop.open("Untitled-2"),
+                    "edit_set" if args["op"] == "start" => {
+                        shop.open(args["sources"][0].as_str().unwrap())
+                    }
                     _ => args
                         .get("document")
                         .and_then(Value::as_str)
@@ -1669,4 +1679,182 @@ async fn a_design_that_is_not_finished_is_never_ours_and_is_said() {
     r.finish(true).await;
     assert_eq!(shop.open.lock().unwrap().len(), 1);
     assert!(r.told().contains("cut short"), "{}", r.told());
+}
+
+fn step(tool: &str, args: Value) -> Value {
+    json!({ "tool": tool, "args": args })
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_step_is_a_call_of_its_own_held_to_all_that_a_call_is_held_to() {
+    let mut r = rig("steps", Allow::default());
+    let file = r.session.shared.folders[0].join("a.jpg");
+    let outside = r.root.join("Private.jpg");
+    std::fs::write(&outside, "x").unwrap();
+    let a = r
+        .ask(
+            "run_steps",
+            json!({ "steps": [
+                step("open_photo", json!({ "file_path": file })),
+                step("crop", json!({ "aspect": "4:5" })),
+                step("export_photo", json!({ "file_path": "a-done.jpg" })),
+                step("place_image", json!({ "file_path": outside })),
+                step("crop", json!({ "aspect": "1:1" })),
+            ] }),
+        )
+        .await;
+    // The engine is never handed the list, only the steps, and none after the one that was refused.
+    assert_eq!(r.desk.verbs(), ["open_photo", "crop", "export_photo"]);
+    let said = a["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(said.starts_with("3 of 5 steps were done."), "{said}");
+    assert!(said.contains("FAILED 4. place_image"), "{said}");
+    assert_eq!(a["result"]["isError"], true);
+    let told = &a["result"]["structuredContent"];
+    assert_eq!(
+        (&told["completed"], &told["failed"]),
+        (&json!(3), &json!(1))
+    );
+    let id = r.session.photos.lock().unwrap().open.ids()[0];
+    assert_eq!(told["steps"][0]["document"], format!("pc:{id}"));
+    // The new file's name was made a path in the output folder, as for a call by itself.
+    let seen = r.desk.seen.lock().unwrap();
+    let to = r.session.shared.output.join("a-done.jpg");
+    assert_eq!(seen[2].1["file_path"], json!(to));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_that_names_no_photo_works_on_the_one_a_step_before_it_opened() {
+    let mut r = rig("stepsdoc", Allow::default());
+    r.open("b.jpg").await;
+    let file = r.session.shared.folders[0].join("a.jpg");
+    let list = json!({ "steps": [
+        step("open_photo", json!({ "file_path": file })),
+        step("crop", json!({ "aspect": "4:5" })),
+        step("close_photo", json!({})),
+        step("crop", json!({ "aspect": "1:1" })),
+    ] });
+    let a = r.ask("run_steps", list).await;
+    assert_ne!(a["result"]["isError"], true, "{a}");
+    let seen = r.desk.seen.lock().unwrap().clone();
+    let on: Vec<_> = seen.iter().map(|s| s.1["document"].clone()).collect();
+    // Once that one is closed, the only photo there is meant, as ever.
+    assert_eq!(
+        on[2..],
+        [json!("pc:1"), json!("pc:1"), json!("pc:0")],
+        "{seen:?}"
+    );
+    // With two open and none of them from this list, the app has to say.
+    r.open("a.jpg").await;
+    let list = json!({ "steps": [step("crop", json!({ "aspect": "1:1" }))] });
+    let a = r.ask("run_steps", list).await;
+    assert!(a.to_string().contains("More than one photo"), "{a}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn steps_go_on_after_a_failed_one_only_when_asked_and_never_past_a_failed_open() {
+    let mut r = rig("stepson", Allow::default());
+    let a = r.open("a.jpg").await;
+    let bad = step(
+        "export_photo",
+        json!({ "file_path": "no/such.jpg", "document": a }),
+    );
+    let crop = step("crop", json!({ "aspect": "4:5", "document": a }));
+    let list = |s: Value| json!({ "steps": s, "on_error": "continue" });
+    let said = r.ask("run_steps", list(json!([bad, crop]))).await;
+    assert_ne!(said["result"]["isError"], true, "{said}");
+    assert_eq!(r.desk.verbs(), ["open_photo", "crop"]);
+    let gone = step("open_photo", json!({ "file_path": "C:/nowhere.jpg" }));
+    let said = r.ask("run_steps", list(json!([gone, crop]))).await;
+    assert_eq!(said["result"]["isError"], true, "{said}");
+    assert_eq!(r.desk.verbs(), ["open_photo", "crop"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn steps_stop_when_the_person_stops_them_and_what_was_done_is_told() {
+    let mut r = rig("stepsstop", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.desk.next(Step::After(Duration::from_secs(1)));
+    let crop = step("crop", json!({ "aspect": "4:5", "document": a }));
+    let id = r.send("run_steps", json!({ "steps": [crop, crop, crop] }));
+    r.a_moment().await;
+    r.a_moment().await;
+    r.session.cancel(&id);
+    let said = r.answer().await;
+    assert_eq!(
+        (&said["t"], &said["code"]),
+        (&json!("error"), &json!("canceled"))
+    );
+    let why = said["message"].as_str().unwrap();
+    assert!(why.contains("ok 1. crop"), "{why}");
+    assert_eq!(r.desk.verbs().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_does_not_begin_with_too_little_time_left_to_end() {
+    let mut r = rig("stepstime", Allow::default());
+    let a = r.open("a.jpg").await;
+    // Of the 180 s of a call.
+    r.desk.next(Step::After(Duration::from_secs(55)));
+    let crop = step("crop", json!({ "aspect": "4:5", "document": a }));
+    let said = r
+        .ask("run_steps", json!({ "steps": [crop, crop, crop, crop] }))
+        .await;
+    assert_eq!(r.desk.verbs().len(), 3);
+    assert!(r.desk.alive());
+    assert_eq!(said["result"]["structuredContent"]["completed"], 2);
+    assert_eq!(said["result"]["structuredContent"]["stopped"], true);
+    assert!(said.to_string().contains("another call"), "{said}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_hero_of_a_set_is_ours_to_go_on_with_and_a_plan_is_no_work_to_keep() {
+    let (mut shop, _) = in_photoshop("setshop", false);
+    for r in [&mut rig("setpc", Allow::default()), &mut shop] {
+        let folder = &r.session.shared.folders[0];
+        let sources = [folder.join("a.jpg"), folder.join("b.jpg")];
+        let start = json!({ "op": "start", "mindset": "romantic", "sources": sources });
+        let a = r.ask("edit_set", start).await;
+        let hero = a["result"]["structuredContent"]["document"].clone();
+        assert!(hero.as_str().is_some_and(|d| d.starts_with("pc:")), "{a}");
+        let plan = json!({ "op": "review", "document": hero });
+        let a = r.ask("plan_edit", plan).await;
+        assert_ne!(a["result"]["isError"], true, "{a}");
+        assert_eq!(r.unsaved(), 0);
+        r.edit(hero.as_str().unwrap()).await;
+        assert_eq!(r.unsaved(), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn photos_compared_in_a_plan_are_ones_that_are_open_here() {
+    let mut r = rig("compare", Allow::default());
+    let a = r.open("a.jpg").await;
+    let b = r.open("b.jpg").await;
+    let review = |d: [&str; 2]| json!({ "op": "review", "documents": d });
+    r.ask("plan_edit", review([&b, &a])).await;
+    let args = r.desk.seen.lock().unwrap().last().unwrap().1.clone();
+    assert_eq!(args["documents"], json!(["pc:1", "pc:0"]));
+    assert!(args.get("document").is_none());
+    let n = r.desk.verbs().len();
+    let said = r.ask("plan_edit", review([&a, "pc:0"])).await;
+    assert_eq!(said["result"]["isError"], true, "{said}");
+    assert_eq!(r.desk.verbs().len(), n);
+    let find = json!({ "op": "find", "request": "warm and soft" });
+    let said = r.ask("plan_edit", find).await;
+    assert_ne!(said["result"]["isError"], true, "{said}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_folder_for_a_batch_is_made_in_the_output_folder() {
+    let mut r = rig("batchdir", Allow::default());
+    let shared = r.session.shared.clone();
+    let args = json!({ "op": "run", "source_folder": shared.folders[0], "output_folder": "small" });
+    r.ask("batch", args).await;
+    assert!(shared.output.join("small").is_dir());
+    let seen = r.desk.seen.lock().unwrap();
+    assert_eq!(
+        seen[0].1["output_folder"],
+        json!(shared.output.join("small"))
+    );
+    assert_eq!(seen[0].1["input_files"].as_array().unwrap().len(), 2);
 }

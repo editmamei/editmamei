@@ -470,7 +470,6 @@ describe('a call it can’t be sure of', () => {
       'blend_mode blend_space clipped fill fill_opacity height_px locked opacity visible width_px',
     layer_mask: 'enabled fade_end fade_extent fade_start kind linked radius_px',
     history: 'checkpoint_id steps',
-    batch: 'chunk_size format max_long_edge offset quality raw',
     retouch:
       'brush color_adaptation color_amount flow hardness_pct mirror offset_px reshuffle rotate sample_all_layers size_px smoothing structure use_source',
     relight: 'new_layer',
