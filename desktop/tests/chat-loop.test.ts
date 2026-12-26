@@ -447,6 +447,36 @@ describe('runTurn', () => {
     expect(history[2]).toMatchObject({ role: 'tool', isError: true, text: '"execute_script" is not available in the chat.' });
   });
 
+  it('runs a denied tool only for a host that allows it by name, and never one that runs code', async () => {
+    const asked = ['batch', 'run_steps', 'execute_script', 'actions'];
+    const offered = asked.map((name) => ({ name, description: '', inputSchema: { type: 'object' } }));
+    const ran = async (extra: Partial<TurnDeps>) => {
+      const names: string[] = [];
+      const calls = asked.map((name, i) => call(name, `c${i}`));
+      const runTool = async (c: ToolCall) => (names.push(c.name), { text: 'done', images: [], isError: false });
+      const replies = [{ text: '', toolCalls: calls }, { text: 'ok', toolCalls: [] }];
+      await runTurn([{ role: 'user', text: 'x' }], deps(scripted(replies), { tools: offered, runTool, ...extra }), new AbortController().signal);
+      return names;
+    };
+    expect(await ran({})).toEqual([]);
+    expect(await ran({ allowed: new Set(['batch']) })).toEqual(['batch']);
+    expect(await ran({ allowed: new Set(asked) })).toEqual(['batch', 'run_steps']);
+  });
+
+  it('does not count a call the host left out as a failure of its tool', async () => {
+    const end = (notRun: boolean) =>
+      runTurn(
+        [{ role: 'user', text: 'x' }],
+        deps(scripted([{ text: '', toolCalls: [call('ps_ping', 'a'), call('ps_ping', 'b')] }, { text: 'ok', toolCalls: [] }]), {
+          maxFailures: 2,
+          runTool: async () => ({ text: 'no', images: [], isError: true, ...(notRun ? { notRun } : {}) })
+        }),
+        new AbortController().signal
+      );
+    expect(await end(true)).toBe('done');
+    expect(await end(false)).toBe('stuck');
+  });
+
   it('stop leaves every tool call answered', async () => {
     const ctl = new AbortController();
     const history: ChatMsg[] = [{ role: 'user', text: 'x' }];

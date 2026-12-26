@@ -236,7 +236,8 @@ is kept on its tool message, so a reopened chat has the same tools). On Anthropi
 every tool is declared up front and the unloaded ones are deferred, so the cached start of the request never changes. `ollama.ts`
 and `anthropic.ts` convert the conversation for each API. A tool the chat does not have is refused without reaching the engine.
 Tools that run code or other tools (`ps_execute_script`, `ps_play_action`, `ps_batch`, `ps_sequence`, `gimp_batch`) are never offered in any
-mode and are refused if the model asks for them (`CHAT_DENIED` in `tools.ts`). Two verbs of the same group, `apply_look` and `product_shot`,
+mode and are refused if the model asks for them (`CHAT_DENIED` in `tools.ts`). A server that runs the shared loop may allow two of them,
+`batch` and `run_steps`, when each photo or step in them is held to rules of its own (`HOST_MAY_ALLOW`); the app allows neither. Two verbs of the same group, `apply_look` and `product_shot`,
 only run a built-in recipe and may be offered where a server lists them; the app's own gate (`gate.rs`) still refuses them.
 A tool whose MCP annotations do not say `readOnlyHint: true`
 shows an Allow / Deny card in the conversation before it runs; Deny gives the model "The user declined this action."; "Allow for this chat"
@@ -348,7 +349,9 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
 - **What was done** (`activity.rs`): a list on this computer only, which the person can clear. Open photos that could not be kept
   are on it too, so that it is still said after the app was closed.
 
-A step that is stopped has 20 seconds to end before the engine is stopped with it. Turning off allows 15 seconds when there is
+A step that is stopped has 20 seconds to end before the engine is stopped with it. The engine is told at once
+(`notifications/editmamei/stop`), so a set, and a batch that goes photo by photo, ends before its next photo and the photos stay open.
+Photoshop's own batch loop does not end early. Turning off allows 15 seconds when there is
 unsaved work and 5 when there is none.
 
 ## Notes

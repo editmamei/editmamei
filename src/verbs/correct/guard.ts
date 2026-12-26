@@ -33,6 +33,7 @@ export const GUARDED_FIELDS: ReadonlySet<string> = new Set([
   'output_path',
   'overwrite',
   'preset',
+  'raw',
   'raw_setup',
   'recipe',
   'reopen',
@@ -51,11 +52,26 @@ export const GUARDED_FIELDS: ReadonlySet<string> = new Set([
 export const GUARDED_IN: Readonly<Record<string, readonly string[]>> = {
   // Looking at a saved selection loads it, which Remote control allows only on its own photos.
   selection_preview: ['name'],
+  plan_edit: ['documents'],
 };
+
+/** Ops on a file on the disk rather than on the open photo. */
+const FILE_OPS: ReadonlySet<string> = new Set([
+  'read_file',
+  'adjust_file',
+  'open_raw',
+  'list_presets',
+]);
 
 /** Ops that delete, replace or merge work, or spend something. */
 const GUARDED_OP =
   /^(remove|delete|clear|flatten|merge|apply|rasterize|bake|discard|replace|reset|restore|import|play|run|generative|render|in_place|to_selection|ungroup|undo|redo)(_|$)/;
+
+/** Ops an app holds to a rule of its own in one verb only: Remote control reads the person's mindsets and makes none. */
+const GUARDED_OPS_IN: Readonly<Record<string, readonly string[]>> = {
+  my_mindset: ['questions', 'build', 'save', 'delete'],
+  batch: ['export_action'],
+};
 
 /** Verbs whose op of such a name only adds: "render" is an effect, "apply" a blend. */
 const ADDS: ReadonlySet<string> = new Set(['add_effect', 'apply_image']);
@@ -63,9 +79,14 @@ const ADDS: ReadonlySet<string> = new Set(['add_effect', 'apply_image']);
 /** Verbs that throw work away unless a field says otherwise. */
 const GUARDED_VERBS: ReadonlySet<string> = new Set(['close_photo']);
 
-/** An op that deletes, replaces or spends: the engine leaves nothing out of a call to one. */
+/** An op that deletes, replaces, spends or reaches a file: the engine leaves nothing out of a call to one. */
 export function opIsGuarded(verb: VerbSpec, op: string): boolean {
-  return GUARDED_VERBS.has(verb.name) || (GUARDED_OP.test(op) && !ADDS.has(verb.name));
+  return (
+    GUARDED_VERBS.has(verb.name) ||
+    FILE_OPS.has(op) ||
+    GUARDED_OPS_IN[verb.name]?.includes(op) === true ||
+    (GUARDED_OP.test(op) && !ADDS.has(verb.name))
+  );
 }
 
 /**

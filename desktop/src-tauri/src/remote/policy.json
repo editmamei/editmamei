@@ -771,6 +771,171 @@
     "document"
    ]
   },
+  "path": {
+   "needs": "edit",
+   "look_ops": [
+    "list"
+   ],
+   "fields": [
+    "op",
+    "path",
+    "name",
+    "points",
+    "handles",
+    "current_brush",
+    "closed",
+    "tolerance_px",
+    "combine",
+    "feather_px",
+    "size_px",
+    "color",
+    "opacity",
+    "blend_mode",
+    "anti_alias",
+    "tool",
+    "in_place",
+    "flatness",
+    "layer",
+    "document"
+   ],
+   "ops": [
+    "create",
+    "from_selection",
+    "to_selection",
+    "stroke",
+    "fill",
+    "clip",
+    "list",
+    "delete"
+   ]
+  },
+  "guides": {
+   "needs": "edit",
+   "fields": [
+    "op",
+    "orientation",
+    "position_px",
+    "columns",
+    "rows",
+    "document"
+   ],
+   "ops": [
+    "add",
+    "layout",
+    "clear"
+   ]
+  },
+  "apply_image": {
+   "needs": "edit",
+   "fields": [
+    "op",
+    "layer",
+    "source",
+    "channel",
+    "selection_name",
+    "source2",
+    "channel2",
+    "selection_name2",
+    "blend_mode",
+    "opacity",
+    "in_place",
+    "name",
+    "document"
+   ],
+   "ops": [
+    "apply",
+    "calculations"
+   ]
+  },
+  "warp_layer": {
+   "needs": "edit",
+   "fields": [
+    "mode",
+    "warp_style",
+    "bend",
+    "h_distort",
+    "v_distort",
+    "orientation",
+    "pin_edge",
+    "lift",
+    "bend_at",
+    "bend_sharpness",
+    "taper",
+    "cross_cells",
+    "cols_cells",
+    "rows_cells",
+    "mesh_points",
+    "cells",
+    "document"
+   ]
+  },
+  "replace_sky": {
+   "needs": "edit",
+   "look_ops": [
+    "list_skies"
+   ],
+   "fields": [
+    "op",
+    "sky",
+    "sky_name",
+    "shift_edge",
+    "fade_edge",
+    "sky_brightness",
+    "sky_warmth",
+    "harmonize_pct",
+    "foreground_light_pct",
+    "edge_light_pct",
+    "document"
+   ],
+   "ops": [
+    "replace",
+    "list_skies"
+   ]
+  },
+  "read_scene": {
+   "needs": "preview",
+   "fields": [
+    "show_boxes",
+    "max_px",
+    "refresh",
+    "document"
+   ]
+  },
+  "develop": {
+   "needs": "edit",
+   "look_ops": [
+    "read_layer"
+   ],
+   "fields": [
+    "op",
+    "layer",
+    "temperature_shift",
+    "tint",
+    "exposure",
+    "contrast",
+    "highlights",
+    "shadows",
+    "whites",
+    "blacks",
+    "texture",
+    "clarity",
+    "dehaze",
+    "vibrance",
+    "lens",
+    "parametric_curve",
+    "sharpening",
+    "noise_reduction",
+    "color_grade",
+    "hsl",
+    "grain",
+    "vignette",
+    "document"
+   ],
+   "ops": [
+    "adjust_layer",
+    "read_layer"
+   ]
+  },
   "make_graphic": {
    "needs": "edit",
    "fields": [
@@ -790,6 +955,109 @@
    ],
    "photos": [
     "photos"
+   ]
+  },
+  "plan_edit": {
+   "needs": "edit",
+   "look_ops": [
+    "find"
+   ],
+   "fields": [
+    "op",
+    "request",
+    "sees",
+    "count",
+    "mindset",
+    "my_mindset",
+    "style",
+    "job",
+    "deliverable",
+    "subject",
+    "story",
+    "restart",
+    "go_ahead",
+    "documents",
+    "document"
+   ],
+   "ops": [
+    "find",
+    "plan",
+    "review"
+   ],
+   "documents": [
+    "documents"
+   ]
+  },
+  "my_mindset": {
+   "fields": [
+    "op",
+    "name"
+   ],
+   "ops": [
+    "list",
+    "show"
+   ]
+  },
+  "batch": {
+   "needs": "edit",
+   "also": "save",
+   "fields": [
+    "op",
+    "input_files",
+    "source_folder",
+    "output_folder",
+    "recipe",
+    "format",
+    "quality",
+    "chunk_size",
+    "offset"
+   ],
+   "ops": [
+    "preview",
+    "run"
+   ],
+   "raw": true,
+   "read_each": "input_files",
+   "read_folder": "source_folder",
+   "write_folder": "output_folder",
+   "most": {
+    "chunk_size": 10
+   }
+  },
+  "edit_set": {
+   "needs": "edit",
+   "also": "save",
+   "look_ops": [
+    "review",
+    "status"
+   ],
+   "fields": [
+    "op",
+    "sources",
+    "out",
+    "mindset",
+    "my_mindset",
+    "style",
+    "job",
+    "deliverable",
+    "hero",
+    "set"
+   ],
+   "ops": [
+    "start",
+    "refit",
+    "review",
+    "status"
+   ],
+   "raw": true,
+   "read_each": "sources",
+   "new_folder": "out"
+  },
+  "run_steps": {
+   "fields": [
+    "steps",
+    "on_error",
+    "return"
    ]
   }
  }
