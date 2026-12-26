@@ -197,7 +197,7 @@ impl Editor for Desk {
             off,
         };
         let (end, over) = tokio::select! {
-            x = ended(&mut rx, stop, quit, limits) => x,
+            x = ended(&mut rx, stop, quit, || (), limits) => x,
             _ = answer => unreachable!(),
         };
         if !over {
@@ -1787,6 +1787,58 @@ async fn steps_stop_when_the_person_stops_them_and_what_was_done_is_told() {
     let why = said["message"].as_str().unwrap();
     assert!(why.contains("ok 1. crop"), "{why}");
     assert_eq!(r.desk.verbs().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_done_is_told_whole_when_a_long_list_is_stopped() {
+    let mut r = rig("stepslong", Allow::default());
+    let a = r.open("a.jpg").await;
+    r.desk.next(Step::After(Duration::from_secs(1)));
+    let look = step("get_histogram", json!({ "document": a }));
+    let id = r.send("run_steps", json!({ "steps": vec![look; 25] }));
+    tokio::time::sleep(Duration::from_millis(23_500)).await;
+    r.session.cancel(&id);
+    let said = r.answer().await;
+    let why = said["message"].as_str().unwrap();
+    // Connect passes on the first 600 characters.
+    let first: String = why.chars().take(600).collect();
+    assert!(
+        first.contains("23 of 25") && first.contains("23. get"),
+        "{why}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_whose_answer_never_came_ends_the_list_and_is_no_success() {
+    for at_the_end in [true, false] {
+        let mut r = rig(&format!("stepsgone{at_the_end}"), Allow::default());
+        let a = r.open("a.jpg").await;
+        r.desk.next(Step::Never);
+        let crop = step("crop", json!({ "aspect": "4:5", "document": a }));
+        let n = if at_the_end { 1 } else { 2 };
+        let list = json!({ "steps": vec![crop; n], "on_error": "continue" });
+        let said = r.ask("run_steps", list).await;
+        assert_eq!(said["result"]["isError"], true, "{said}");
+        let text = said["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("FAILED 1. crop"), "{text}");
+        assert!(text.contains("may have been done"), "{text}");
+        assert_eq!(r.desk.verbs(), ["open_photo", "crop"]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn photos_a_batch_left_open_in_photoshop_are_told_of() {
+    let (mut r, _) = in_photoshop("batchcut", false);
+    r.desk.next(Step::Never);
+    let file = r.session.shared.folders[0].join("a.jpg");
+    let run = json!({ "op": "run", "input_files": [file], "output_folder": "small" });
+    let said = r.ask("batch", run).await;
+    assert_eq!(said["t"], "error", "{said}");
+    assert!(
+        said["message"].as_str().unwrap().contains("still be open"),
+        "{said}"
+    );
+    assert!(r.told().contains("still be open"), "{}", r.told());
 }
 
 #[tokio::test(start_paused = true)]

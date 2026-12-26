@@ -203,6 +203,15 @@ impl Engine {
     }
 
     fn ask(&self, method: &str, params: Value) -> Result<oneshot::Receiver<Value>, String> {
+        self.ask_as(method, params).map(|(_, rx)| rx)
+    }
+
+    /// As `ask`, with the number the question went out under.
+    fn ask_as(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<(u64, oneshot::Receiver<Value>), String> {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.waiting.lock().unwrap().insert(id, tx);
@@ -211,7 +220,7 @@ impl Engine {
         if !self.alive() {
             self.waiting.lock().unwrap().remove(&id);
         }
-        Ok(rx)
+        Ok((id, rx))
     }
 
     async fn answer(&self, method: &str, params: Value) -> Result<Value, String> {
@@ -322,8 +331,8 @@ impl Editor for Engine {
         stop: impl Future<Output = ()> + Send,
         quit: impl Future<Output = ()> + Send,
     ) -> CallEnd {
-        let mut rx = match self.ask("tools/call", json!({"name":verb,"arguments":args})) {
-            Ok(rx) => rx,
+        let (id, mut rx) = match self.ask_as("tools/call", json!({"name":verb,"arguments":args})) {
+            Ok(asked) => asked,
             Err(_) => {
                 self.stop();
                 return CallEnd::Gone;
@@ -334,7 +343,11 @@ impl Editor for Engine {
             stop: LAST_CHANCE,
             off,
         };
-        let (end, over) = ended(&mut rx, stop, quit, limits).await;
+        // One that goes through several photos ends before the next one, and closes the one it has open.
+        let say_stop = || {
+            let _ = self.write(&stop_message(id));
+        };
+        let (end, over) = ended(&mut rx, stop, quit, say_stop, limits).await;
         // A canceled MCP request gets no answer, so there is no telling when it ended. Its engine goes instead, and nothing
         // is left editing behind the person's back.
         if !over {
@@ -385,11 +398,17 @@ fn listed(answer: &Value, editor: EditorApp) -> Option<Listed> {
     })
 }
 
-/// How a call ended, and whether the engine is done with it.
+/// Tells the engine that this call is to end. An engine that does not know the message leaves it alone.
+fn stop_message(id: u64) -> Value {
+    json!({"jsonrpc":"2.0","method":"notifications/editmamei/stop","params":{"requestId":id}})
+}
+
+/// How a call ended, and whether the engine is done with it. `say_stop` runs once, as soon as it is stopped or turned off.
 pub async fn ended(
     rx: &mut oneshot::Receiver<Value>,
     stop: impl Future<Output = ()>,
     quit: impl Future<Output = ()>,
+    say_stop: impl FnOnce(),
     limits: Limits,
 ) -> (CallEnd, bool) {
     let done = |r: Result<Value, oneshot::error::RecvError>| match r {
@@ -416,12 +435,18 @@ pub async fn ended(
     tokio::pin!(quit);
     tokio::select! {
         r = &mut *rx => (done(r), true),
-        _ = &mut quit => last(rx, limits.off).await,
-        _ = stop => tokio::select! {
-            r = &mut *rx => (CallEnd::Stopped { kept: r.is_ok() }, true),
-            _ = &mut quit => last(rx, limits.off).await,
-            _ = tokio::time::sleep(limits.stop) => (CallEnd::Stopped { kept: false }, false),
-        },
+        _ = &mut quit => {
+            say_stop();
+            last(rx, limits.off).await
+        }
+        _ = stop => {
+            say_stop();
+            tokio::select! {
+                r = &mut *rx => (CallEnd::Stopped { kept: r.is_ok() }, true),
+                _ = &mut quit => last(rx, limits.off).await,
+                _ = tokio::time::sleep(limits.stop) => (CallEnd::Stopped { kept: false }, false),
+            }
+        }
         _ = tokio::time::sleep(limits.run) => (CallEnd::TooLong, false),
     }
 }
@@ -474,14 +499,53 @@ mod tests {
             tokio::time::sleep(SOON).await;
             let _ = tx.send(json!({"result": {}}));
         });
-        let (end, over) = ended(&mut rx, ready(()), pending(), limits(LONG, LONG, LONG)).await;
+        let (end, over) = ended(
+            &mut rx,
+            ready(()),
+            pending(),
+            || (),
+            limits(LONG, LONG, LONG),
+        )
+        .await;
         assert!(over && matches!(end, CallEnd::Stopped { kept: true }));
+    }
+
+    #[tokio::test]
+    async fn the_engine_is_told_at_once_that_a_step_is_to_end() {
+        for quits in [false, true] {
+            let (tx, mut rx) = oneshot::channel();
+            // It ends only because it was told.
+            let told = move || {
+                let _ = tx.send(json!({"result": {}}));
+            };
+            let stop = tokio::time::sleep(if quits { LONG } else { SOON });
+            let quit = tokio::time::sleep(if quits { SOON } else { LONG });
+            let (end, over) = ended(&mut rx, stop, quit, told, limits(LONG, LONG, LONG)).await;
+            assert!(over && matches!(end, CallEnd::Stopped { kept: true }));
+        }
+        let mut told = false;
+        let (tx, mut rx) = oneshot::channel();
+        let _ = tx.send(json!({"result": {}}));
+        let say = || told = true;
+        let (end, _) = ended(&mut rx, pending(), pending(), say, limits(LONG, LONG, LONG)).await;
+        assert!(matches!(end, CallEnd::Done(_)) && !told);
+        let m = stop_message(7);
+        assert_eq!(m["method"], "notifications/editmamei/stop");
+        assert_eq!(m["params"]["requestId"], 7);
+        assert!(m.get("id").is_none());
     }
 
     #[tokio::test]
     async fn a_stopped_step_that_does_not_end_has_its_engine_closed() {
         let (_tx, mut rx) = oneshot::channel();
-        let (end, over) = ended(&mut rx, ready(()), pending(), limits(LONG, SOON, LONG)).await;
+        let (end, over) = ended(
+            &mut rx,
+            ready(()),
+            pending(),
+            || (),
+            limits(LONG, SOON, LONG),
+        )
+        .await;
         assert!(!over && matches!(end, CallEnd::Stopped { kept: false }));
     }
 
@@ -489,10 +553,17 @@ mod tests {
     async fn turning_it_off_waits_only_a_moment_even_after_a_stop() {
         let began = std::time::Instant::now();
         let (_tx, mut rx) = oneshot::channel();
-        let (end, over) = ended(&mut rx, pending(), ready(()), limits(LONG, LONG, SOON)).await;
+        let (end, over) = ended(
+            &mut rx,
+            pending(),
+            ready(()),
+            || (),
+            limits(LONG, LONG, SOON),
+        )
+        .await;
         assert!(!over && matches!(end, CallEnd::Stopped { kept: false }));
         let quit = tokio::time::sleep(SOON);
-        let (end, over) = ended(&mut rx, ready(()), quit, limits(LONG, LONG, SOON)).await;
+        let (end, over) = ended(&mut rx, ready(()), quit, || (), limits(LONG, LONG, SOON)).await;
         assert!(!over && matches!(end, CallEnd::Stopped { kept: false }));
         assert!(began.elapsed() < Duration::from_secs(5));
     }
@@ -504,14 +575,28 @@ mod tests {
             tokio::time::sleep(SOON).await;
             let _ = tx.send(json!({"result": {}}));
         });
-        let (end, over) = ended(&mut rx, pending(), ready(()), limits(LONG, LONG, LONG)).await;
+        let (end, over) = ended(
+            &mut rx,
+            pending(),
+            ready(()),
+            || (),
+            limits(LONG, LONG, LONG),
+        )
+        .await;
         assert!(over && matches!(end, CallEnd::Stopped { kept: true }));
     }
 
     #[tokio::test]
     async fn a_step_past_its_time_has_its_engine_closed() {
         let (_tx, mut rx) = oneshot::channel();
-        let (end, over) = ended(&mut rx, pending(), pending(), limits(SOON, LONG, LONG)).await;
+        let (end, over) = ended(
+            &mut rx,
+            pending(),
+            pending(),
+            || (),
+            limits(SOON, LONG, LONG),
+        )
+        .await;
         assert!(!over && matches!(end, CallEnd::TooLong));
     }
 

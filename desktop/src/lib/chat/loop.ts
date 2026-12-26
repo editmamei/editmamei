@@ -2,7 +2,7 @@
 import { errorText } from '../errors';
 import { CancelledError, type ChatMsg, type PanelRef, type Provider, type ToolCall, type ToolSpec, type Usage } from './types';
 import type { Outcome } from './results';
-import { isChatDenied, type ApprovalNeed } from './tools';
+import { HOST_MAY_ALLOW, isChatDenied, type ApprovalNeed } from './tools';
 import { autoLoad, LOAD_TOOLS, loadedTools, runLoadTools, toolsNow, unknownToolText, type ToolCatalog } from './families';
 import { lengthStopSentence } from './local-model';
 import { toVerbCall } from './small-tools';
@@ -56,7 +56,7 @@ export interface TurnDeps {
   runTool: (call: ToolCall, signal: AbortSignal) => Promise<ToolRun>;
   /**
    * Tools the chat denies (tools.ts, CHAT_DENIED) that this host runs all the same, because what stands behind it holds
-   * each call to rules of its own. Never one that runs code. Left out: none.
+   * each call to rules of its own. Only those of HOST_MAY_ALLOW count, so never one that runs code. Left out: none.
    */
   allowed?: ReadonlySet<string>;
   /** Whether a call needs the user's yes first (not read-only, not already allowed for this chat). Left out: none do. */
@@ -230,7 +230,7 @@ async function run(history: ChatMsg[], deps: ServerTurnDeps, signal: AbortSignal
   const toolSet = catalog ? { all: catalog.specs, deferred: new Set(catalog.specs.map((s) => s.name).filter((n) => !catalog.core.has(n))) } : undefined;
   const state = deps.state ?? newTurnState();
   const failures = state.failures;
-  const denied = (name: string) => isChatDenied(name) && !deps.allowed?.has(name);
+  const denied = (name: string) => isChatDenied(name) && !(HOST_MAY_ALLOW.has(name) && deps.allowed?.has(name));
   // Own keys only: a tool may be named like an Object member ("constructor"), and the record may come back from JSON.
   const tally = (name: string, failed: boolean) => {
     if (failed) {

@@ -447,8 +447,8 @@ describe('runTurn', () => {
     expect(history[2]).toMatchObject({ role: 'tool', isError: true, text: '"execute_script" is not available in the chat.' });
   });
 
-  it('runs a denied tool only for a host that allows it by name', async () => {
-    const asked = ['batch', 'run_steps'];
+  it('runs a denied tool only for a host that allows it by name, and never one that runs code', async () => {
+    const asked = ['batch', 'run_steps', 'execute_script', 'actions'];
     const offered = asked.map((name) => ({ name, description: '', inputSchema: { type: 'object' } }));
     const ran = async (extra: Partial<TurnDeps>) => {
       const names: string[] = [];
@@ -460,6 +460,7 @@ describe('runTurn', () => {
     };
     expect(await ran({})).toEqual([]);
     expect(await ran({ allowed: new Set(['batch']) })).toEqual(['batch']);
+    expect(await ran({ allowed: new Set(asked) })).toEqual(['batch', 'run_steps']);
   });
 
   it('does not count a call the host left out as a failure of its tool', async () => {

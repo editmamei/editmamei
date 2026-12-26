@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { InMemoryTransport } from '@modelcontextprotocol/client';
 import {
   REMOTE_NEVER_FIELDS,
   REMOTE_VERBS,
@@ -453,6 +454,53 @@ describe('the server under the guard', () => {
       answers(s, 'new_canvas', async () => told('ps:4'));
       await s.handleToolCall('new_canvas', {});
       expect(docs.isOurs(4)).toBe(true);
+    });
+
+    it('tells a call that goes through several photos that the person stopped it, and no other call', async () => {
+      const stops = async (allowed: string | undefined, name: string, requestId: number) => {
+        for (const [k, v] of Object.entries(env(''))) vi.stubEnv(k, v);
+        vi.stubEnv('EDITMAMEI_REMOTE_CONTROL', allowed);
+        const s = new EditmameiServer() as unknown as Inside & { serve(wire: unknown): void };
+        vi.unstubAllEnvs();
+        let began = () => {};
+        const running = new Promise<void>((r) => (began = r));
+        answers(s, name, async () => {
+          const stopped = currentToolBudget()?.stopped;
+          const before = stopped?.();
+          began();
+          for (let i = 0; i < 20 && !stopped?.(); i++) await new Promise((r) => setTimeout(r, 5));
+          return { content: [], structuredContent: { before, after: stopped?.() } };
+        });
+        const [desktop, wire] = InMemoryTransport.createLinkedPair();
+        const said = new Map<unknown, (m: { result?: ToolResult }) => void>();
+        desktop.onmessage = (m) => said.get((m as { id?: unknown }).id)?.(m as object);
+        const ask = (id: number, method: string, params: Record<string, unknown>) =>
+          new Promise<{ result?: ToolResult }>((r) => {
+            said.set(id, r);
+            void desktop.send({ jsonrpc: '2.0', id, method, params });
+          });
+        s.serve(wire);
+        await desktop.start();
+        const clientInfo = { name: 'x', version: '1' };
+        await ask(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo });
+        await desktop.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+        const args = {
+          op: 'run',
+          output_folder: join(out, 'small'),
+          input_files: [join(photos, 'a.jpg')],
+        };
+        const answer = ask(7, 'tools/call', { name, arguments: name === 'batch' ? args : {} });
+        await Promise.race([running, answer]);
+        const method = 'notifications/editmamei/stop';
+        await desktop.send({ jsonrpc: '2.0', method, params: { requestId } });
+        // It gets its answer: Desktop goes by that to know when the call is over.
+        const r = await answer;
+        await desktop.close();
+        return r.result?.structuredContent;
+      };
+      expect(await stops('preview,edit,save', 'batch', 7)).toEqual({ before: false, after: true });
+      expect(await stops('preview,edit,save', 'batch', 6)).toEqual({ before: false, after: false });
+      expect(await stops(undefined, 'batch', 7)).toEqual({});
     });
 
     it('lays out a design with photos it may reach, and goes on with what it made', async () => {

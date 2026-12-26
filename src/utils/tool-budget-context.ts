@@ -40,6 +40,12 @@ export interface ToolBudgetContext {
    * still read each other.
    */
   waitDeadline?: number;
+  /**
+   * Optional: whether the caller has asked for this call to end. A call that works through several
+   * photos reads it before each next one, and answers with what it has done. Absent on hosts that
+   * pass no such wish on; optional for the same reason as `waitDeadline`.
+   */
+  stopped?: () => boolean;
 }
 
 /**
@@ -75,12 +81,13 @@ export function budgetContextFor(
   const ownDeadline = now + budgetMs;
   const outer = storage.getStore();
   const deadline = outer ? Math.min(ownDeadline, outer.deadline) : ownDeadline;
-  // An inner call inherits the outer call's longer wait: the job it runs inside may outlast both deadlines.
+  // An inner call inherits the outer call's longer wait (the job it runs inside may outlast both deadlines) and its stop.
   return {
     toolName,
     budgetMs,
     deadline,
     ...(outer?.waitDeadline !== undefined ? { waitDeadline: outer.waitDeadline } : {}),
+    ...(outer?.stopped !== undefined ? { stopped: outer.stopped } : {}),
   };
 }
 

@@ -36,6 +36,9 @@ export const CHAT_DENIED = new Set([
 const DENIED_SHAPE =
   /^(ps|gimp|pc)_.*(execute_script|run_script|play_action|batch|sequence|run_steps)/;
 
+/** The only ones of them that a host may run all the same: each photo or step in them is held to its own rules. None runs code. */
+export const HOST_MAY_ALLOW: ReadonlySet<string> = new Set(['batch', 'run_steps']);
+
 export function isChatDenied(name: string): boolean {
   return CHAT_DENIED.has(name) || DENIED_SHAPE.test(name);
 }

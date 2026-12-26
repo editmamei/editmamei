@@ -558,6 +558,8 @@ impl<H: Host> Session<H> {
         let mut bad = 0;
         let mut cut = None;
         let mut stopped = false;
+        // A step whose answer never came: nobody knows what became of it.
+        let mut unsure = false;
         for (i, (verb, mut args)) in steps.calls.into_iter().enumerate() {
             let left = ms.saturating_sub(began.elapsed().as_millis() as u64);
             // One that runs over its time costs the open photos in PhotoCraft, so each begins with a good part of it left.
@@ -586,8 +588,13 @@ impl<H: Host> Session<H> {
             bad += usize::from(!ok);
             let (said, over) = match &answer {
                 Answer::Result(r) => (first_lines(r), false),
+                Answer::Error {
+                    code: "failed",
+                    why,
+                } => (format!("Part of it may have been done. {why}"), true),
                 Answer::Error { why, .. } => (why.clone(), true),
             };
+            unsure |= over;
             let mut step = json!({ "step": i + 1, "tool": verb, "ok": ok, "message": said });
             if let Answer::Result(mut r) = answer {
                 let document = r.pointer("/structuredContent/document").cloned();
@@ -625,11 +632,20 @@ impl<H: Host> Session<H> {
         if let Some(why) = cut {
             head = format!("{head} {why}");
         }
-        let text = format!("{head}\n{}", lines.join("\n"));
         if stopped {
+            // Only the first part of a message like this is passed on, so what each step said is left out, but for the last.
+            let last = lines.pop().unwrap_or_default();
+            let short = told[..ran - 1].iter().map(|s| {
+                let how = if s["ok"] == true { "ok" } else { "FAILED" };
+                format!("{how} {}. {}", s["step"], s["tool"].as_str().unwrap_or(""))
+            });
+            let mut short: Vec<String> = short.collect();
+            short.push(last);
+            let text = format!("{head}\n{}", short.join(", "));
             return (Answer::error("canceled", &text), Outcome::Stopped);
         }
-        let error = bad > 0 && (!steps.go_on || ran < count);
+        let text = format!("{head}\n{}", lines.join("\n"));
+        let error = unsure || (bad > 0 && (!steps.go_on || ran < count));
         let mut r = json!({
             "isError": error,
             "content": [{ "type": "text", "text": text }],
@@ -845,6 +861,15 @@ impl<H: Host> Session<H> {
         if half_built {
             self.host.tell("A design that an AI app was making in Photoshop was cut short. It may be open there, half finished.".into());
         }
+        // PhotoCraft closes with its engine, and these photos with it.
+        let left_open = self.lasting()
+            && matches!(verb.as_str(), "batch" | "edit_set")
+            && !matches!(end, CallEnd::Done(_) | CallEnd::Stopped { kept: true });
+        if left_open {
+            self.host.tell(format!(
+                "An AI app was working through several photos and was cut short. {LEFT_OPEN}"
+            ));
+        }
         let (names, new) = match &end {
             _ if !self.lasting() => {
                 let had = self.photos.lock().unwrap().open.ids();
@@ -931,7 +956,8 @@ impl<H: Host> Session<H> {
                 } else {
                     ""
                 };
-                let why = format!("{why}{closed}{more}");
+                let open = if left_open { LEFT_OPEN } else { "" };
+                let why = format!("{why}{closed}{more} {open}").trim_end().to_string();
                 (Answer::error("failed", &why), Outcome::Failed)
             }
             CallEnd::Stopped { kept } => {
@@ -940,7 +966,9 @@ impl<H: Host> Session<H> {
                 } else if kept && editor.alive() {
                     "The step that was running may have been done; the photo is still open.".into()
                 } else if self.lasting() {
-                    "Photoshop may still finish the step that was running. The photos are still open there.".into()
+                    format!("Photoshop may still finish the step that was running. The photos are still open there. {}", if left_open { LEFT_OPEN } else { "" })
+                        .trim_end()
+                        .into()
                 } else {
                     format!("The photos that were open are closed.{more}")
                 };
@@ -1135,6 +1163,9 @@ fn strangers(answer: &Value, names: &Names) -> bool {
 
 /// Of a design that was cut off. Its document has no id here, so an AI app cannot look at it.
 const HALF_BUILT: &str = "The design was cut short. It may be open in Photoshop on that computer, half finished, and cannot be reached from here: tell the person. Do not build it again unless they ask, and then with fewer layers.";
+
+/// Of a call that opens and closes photos of its own.
+const LEFT_OPEN: &str = "A photo it was working on may still be open in Photoshop: it can be closed there without saving.";
 
 /// What an AI app hears of a call that gave no result.
 fn ended_text(end: &CallEnd, editor: EditorApp) -> String {
