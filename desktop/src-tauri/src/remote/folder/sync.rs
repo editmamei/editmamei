@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::plan::{
     Act, Ask, Base, Cloud, Disk, How, Id, Known, KnownDir, Notes, Place, Plan, Why, plan,
 };
+use super::{Question, question};
 
 /// The folder on this computer.
 pub trait Here {
@@ -64,7 +65,7 @@ pub enum Fail {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reader {
     Of(Id),
-    /// Not known, and neither is any photo: whichever it is, nothing can be gone from it.
+    /// Neither it nor any photo is known: whichever it is, nothing can be gone from it.
     New,
     /// Not known, but photos are. The account then gives no list of a storage that took the place of another.
     Silent,
@@ -73,8 +74,8 @@ pub enum Reader {
 impl Reader {
     fn of(base: &Base) -> Self {
         match &base.library {
-            _ if base.photos.is_empty() => Self::New,
             Some(id) => Self::Of(id.clone()),
+            None if base.photos.is_empty() => Self::New,
             None => Self::Silent,
         }
     }
@@ -150,8 +151,16 @@ impl Sync {
         }
     }
 
-    /// The person's answer to what was asked last. Yes: they go. No: they come back here, or stay here.
-    pub fn answer(&mut self, yes: bool, keep: &mut impl FnMut(&Base, bool)) {
+    /// What waits for an answer. Not always what the last look that went well said: one that failed can have come to another.
+    pub fn question(&self) -> Option<Question> {
+        question(&self.asked)
+    }
+
+    /// The person's answer to `to`, and to nothing else. Yes: they go. No: they come back here, or stay here.
+    pub fn answer(&mut self, yes: bool, to: Question, keep: &mut impl FnMut(&Base, bool)) {
+        if self.question() != Some(to) {
+            return;
+        }
         let (ids, here) = match self.asked.take() {
             Some(Ask::Trash(ids)) => (ids, true),
             Some(Ask::Remove(ids)) => (ids, false),
@@ -331,7 +340,9 @@ impl Sync {
                 let went = disk(here.remove(&at, was))?;
                 // One that stayed was counted then, and one with a yes does not count.
                 let known = self.base.photos.get(&id);
-                if known.is_some_and(|k| k.stays.is_none()) && !self.notes.agreed.contains(&id) {
+                // The yes was to this once: the account can have it again, and lose it again.
+                let agreed = self.notes.agreed.remove(&id);
+                if known.is_some_and(|k| k.stays.is_none()) && !agreed {
                     self.base.gone.insert(id.clone(), self.now);
                 }
                 if went {

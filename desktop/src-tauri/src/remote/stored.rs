@@ -195,6 +195,7 @@ mod tests {
             answer(200, "", 5, b"<svg>"),
             answer(200, "", huge.len(), &huge),
             answer(404, "", 0, b""),
+            answer(403, "", 0, b""),
         ];
         let a = account("stored-small", answers).await;
         let url = small(&a.me(), ID).await.unwrap();
@@ -202,6 +203,7 @@ mod tests {
         for _ in 0..3 {
             assert!(small(&a.me(), ID).await.is_err());
         }
+        assert_eq!(small(&a.me(), ID).await, Err(NO_STORAGE.into()));
         let first = &a.seen.lock().unwrap()[0].first;
         assert_eq!(*first, format!("GET /desktop/photos/{ID}/small HTTP/1.1"));
     }

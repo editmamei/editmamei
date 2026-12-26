@@ -175,6 +175,12 @@ impl Line {
                 ("library", of),
             ]);
             let mut page = self.page(&asked).await?;
+            // Before its count, which can be the same in both.
+            if let (Reader::Of(id), Some(is)) = (who, &page.library)
+                && id != is
+            {
+                return Err(Fail::Other);
+            }
             if Some(page.rev) == known {
                 return Ok(None);
             }
@@ -336,7 +342,10 @@ impl There for Line {
             return Ok(None);
         };
         self.known = Some(rev);
-        self.library = cloud.library.clone();
+        self.library = match who {
+            Reader::Of(id) => Some(id.clone()),
+            _ => cloud.library.clone(),
+        };
         Ok(Some(cloud))
     }
 

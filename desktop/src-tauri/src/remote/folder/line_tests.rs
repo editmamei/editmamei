@@ -142,6 +142,38 @@ async fn every_request_says_which_storage_it_is_about() {
 }
 
 #[tokio::test]
+async fn another_storage_with_the_same_count_is_not_the_one_that_is_known() {
+    let of = |library: Option<&str>| {
+        let (status, mut v) = page(7, &[], &[], None);
+        v["library"] = json!(library);
+        (status, v)
+    };
+    let known = || Reader::Of(L1.into());
+    let a = told(
+        "count",
+        &[
+            of(Some(L1)),
+            of(Some(L2)),
+            of(None),
+            (200, json!({ "ok": true })),
+        ],
+    )
+    .await;
+    let r = ask(&a, move |l| {
+        l.look(true, &known()).unwrap().unwrap();
+        let other = l.look(false, &known()).unwrap_err();
+        // One that does not say which it is takes nothing back.
+        let none = l.look(true, &known()).unwrap().unwrap();
+        l.trash(&[A.to_string()]).unwrap();
+        (other, none.library)
+    })
+    .await;
+    assert_eq!(r, (Fail::Other, None));
+    let last = asked(&a).pop().unwrap();
+    assert_eq!(last, format!("POST {PATH}?library={L1} HTTP/1.1"));
+}
+
+#[tokio::test]
 async fn another_storage_is_told_apart_from_a_plan_without_one() {
     let none = || Fail::Later(photos::NO_STORAGE.into());
     for (tag, status, said, is) in [
