@@ -5,6 +5,7 @@
 import { deflateSync } from 'node:zlib';
 import { decode } from 'jpeg-js';
 import { afterEach, describe, expect, it } from 'vitest';
+import { PhotoCraftError } from '@editmamei/backends/photocraft/backend.ts';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { decodePng, encodeGrayPng } from '@editmamei/editors/photocraft/image.ts';
 import { resizeMask } from '@editmamei/editors/photocraft/look.ts';
@@ -95,6 +96,23 @@ describe('renderPicture', () => {
     await renderPicture(pc, 0);
     await renderPicture(pc, 0, { maxSide: 9000 });
     expect(calls('render_preview').map((c) => c.args.max_side)).toEqual([2048, 2048]);
+  });
+
+  it('takes the pixels when a picture with much detail passes the limit of the preview', async () => {
+    const { pc, calls } = setup();
+    const small = await renderPicture(pc, 0, { maxSide: 50 });
+    const link = await pc.connect();
+    const answer = link.callTool.bind(link);
+    let why = 'automation PNG exceeds 5242880 bytes';
+    link.callTool = async (name, args, ms) => {
+      if (name === 'render_preview')
+        throw new PhotoCraftError(`PhotoCraft refused render_preview: ${why}`, 'command_failed');
+      return answer(name, args, ms);
+    };
+    expect(await renderPicture(pc, 0, { maxSide: 50 })).toEqual(small);
+    expect(calls('doc_export')).toHaveLength(1);
+    why = 'no document';
+    await expect(renderPicture(pc, 0, { maxSide: 50 })).rejects.toThrow(/no document/);
   });
 
   it('exports in the window, where the preview is a screenshot', async () => {
