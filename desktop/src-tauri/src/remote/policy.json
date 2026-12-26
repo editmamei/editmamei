@@ -869,6 +869,29 @@
     "document"
    ]
   },
+  "replace_sky": {
+   "needs": "edit",
+   "look_ops": [
+    "list_skies"
+   ],
+   "fields": [
+    "op",
+    "sky",
+    "sky_name",
+    "shift_edge",
+    "fade_edge",
+    "sky_brightness",
+    "sky_warmth",
+    "harmonize_pct",
+    "foreground_light_pct",
+    "edge_light_pct",
+    "document"
+   ],
+   "ops": [
+    "replace",
+    "list_skies"
+   ]
+  },
   "read_scene": {
    "needs": "preview",
    "fields": [

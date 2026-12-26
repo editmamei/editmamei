@@ -85,6 +85,7 @@ export const REMOTE_VERBS: Readonly<Record<string, RemoteRule>> = {
   guides: { need: 'edit' },
   apply_image: { need: 'edit' },
   warp_layer: { need: 'edit' },
+  replace_sky: { need: 'edit', look: ['list_skies'] },
   read_scene: { need: 'preview' },
   // The look of an open photo. The ops on a raw file write beside the original, or list what else is on the computer.
   develop: {
@@ -125,6 +126,7 @@ export const REMOTE_NEVER_FIELDS: readonly string[] = [
   'suppress_dialogs',
   // Image files by their paths, for a layout.
   'slots',
+  'sky_file',
   // A folder in place of a list of files, how raw files are developed, and an action file.
   'source_folder',
   'destination_folder',
@@ -289,6 +291,8 @@ export class RemoteGuard {
     if (verb === 'plan_edit' && args.document === undefined) {
       if (args.op === 'find' || args.documents !== undefined) return undefined;
     }
+    if (verb === 'replace_sky' && args.op === 'list_skies' && args.document === undefined)
+      return undefined;
     if (args.document === undefined) return 'Open a photo first, or say which one with document.';
     const id = photoshopId(args.document);
     const unreachable = this.unreachable(args.document);

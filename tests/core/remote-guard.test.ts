@@ -106,6 +106,14 @@ describe('the engine that serves another device', () => {
     }
   });
 
+  it('puts in a sky by its name only, and lists the names without a photo', () => {
+    const file = join(photos, 'a.jpg');
+    expect(guard().problem('replace_sky', { op: 'replace', sky: 'Blue Sky 002' })).toBeUndefined();
+    expect(guard().problem('replace_sky', { op: 'replace', sky_file: file })).toBeDefined();
+    expect(guard('look').problem('replace_sky', { op: 'list_skies' })).toBeUndefined();
+    expect(guard('look').problem('replace_sky', { op: 'replace' })).toBeDefined();
+  });
+
   it('reads each photo of a list from the shared folders, and writes in the output folder or one straight in it', () => {
     mkdirSync(join(out, 'spring'), { recursive: true });
     mkdirSync(join(photos, 'Trip'), { recursive: true });
@@ -180,7 +188,6 @@ describe('the engine that serves another device', () => {
     expect(guard().runs('retouch', 'heal')).toBe(true);
     expect(guard().runs('crop')).toBe(true);
     expect(guard().runs('retouch', 'generative_remove')).toBe(false);
-    expect(guard().runs('replace_sky')).toBe(false);
     expect(guard().runs('relight', 'apply')).toBe(false);
     expect(guard('look').runs('crop')).toBe(false);
     expect(guard('look').runs('layer_style', 'list')).toBe(true);

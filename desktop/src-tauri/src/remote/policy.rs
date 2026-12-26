@@ -464,12 +464,16 @@ pub fn shows_photos(verb: &str, args: &Map<String, Value>) -> bool {
         .any(given)
 }
 
-/// Whether a call of a verb that takes a `document` is about none: it looks a way of editing up by its words, or names
-/// several photos in a list.
+/// Whether a call of a verb that takes a `document` is about none: it looks a way of editing up by its words, lists the
+/// skies there are, or names several photos in a list.
 pub fn about_no_photo(verb: &str, args: &Map<String, Value>) -> bool {
-    verb == "plan_edit"
-        && !args.contains_key("document")
-        && (args.get("op") == Some(&Value::from("find")) || shows_photos(verb, args))
+    let op = args.get("op").and_then(Value::as_str);
+    !args.contains_key("document")
+        && match verb {
+            "plan_edit" => op == Some("find") || shows_photos(verb, args),
+            "replace_sky" => op == Some("list_skies"),
+            _ => false,
+        }
 }
 
 /// Whether an answer of this verb names a photo that it opened or made.
@@ -1551,6 +1555,9 @@ mod tests {
         assert!(!none(json!({ "op": "review", "documents": [] })));
         assert!(!none(json!({ "op": "plan" })));
         assert!(!none(json!({ "op": "find", "document": "pc:1" })));
+        let skies = |a: Value| about_no_photo("replace_sky", a.as_object().unwrap());
+        assert!(skies(json!({ "op": "list_skies" })));
+        assert!(!skies(json!({ "op": "replace", "sky": "Blue Sky 002" })));
         for (documents, good) in [
             (json!(["pc:1", "pc:2"]), true),
             (json!(["ps:1", "pc:2"]), false),
