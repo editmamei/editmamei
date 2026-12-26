@@ -35,7 +35,11 @@ describe('sanitizeMessage', () => {
     vi.stubEnv('USERPROFILE', 'C:\\Users\\Jane Doe');
     try {
       for (const home of ['C:\\Users\\Jane Doe', 'C:\\\\Users\\\\Jane Doe', 'C:/Users/Jane Doe'])
-        for (const text of [`cannot open ${home}`, `cannot open "${home}"`, `cannot open '${home}'.`])
+        for (const text of [
+          `cannot open ${home}`,
+          `cannot open "${home}"`,
+          `cannot open '${home}'.`,
+        ])
           expect(sanitizeMessage(text), text).not.toMatch(/Jane|Doe/);
     } finally {
       vi.unstubAllEnvs();
@@ -43,7 +47,18 @@ describe('sanitizeMessage', () => {
   });
 
   it('stays quick on long text that is almost a path', () => {
-    for (const piece of ['\\', '\\\\a', "a' ", 'a ', "'", '/a', '~\\', 'C:\\a ', 'Users\\', '\\?']) {
+    for (const piece of [
+      '\\',
+      '\\\\a',
+      "a' ",
+      'a ',
+      "'",
+      '/a',
+      '~\\',
+      'C:\\a ',
+      'Users\\',
+      '\\?',
+    ]) {
       const start = performance.now();
       sanitizeMessage('C:\\' + piece.repeat(4000));
       sanitizeMessage(piece.repeat(4000));
