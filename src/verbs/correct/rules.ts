@@ -6,6 +6,7 @@ import { fieldsOfOp, LAYER_FIELDS } from '../check-args.js';
 import { unmet, type FieldIs, type Need, type Unmet, type VerbNeeds } from '../needs.js';
 import type { EditorId, VerbSpec } from '../types.js';
 import { find } from './fills.js';
+import { turned } from './form.js';
 import { opIsGuarded } from './guard.js';
 import type { DocReader } from './read.js';
 import { readsNothing, step } from './steps.js';
@@ -107,7 +108,8 @@ async function put(
       if (guarded || need.kind !== 'takes' || !need.range) return false;
       const v = Number(w.args[need.field]);
       const [lo, hi] = need.range;
-      w.set(need.field, Math.min(hi, Math.max(lo, v)), `from ${v}, past the limit`);
+      const same = turned(need.field, v, { minimum: lo, maximum: hi });
+      w.set(need.field, Math.min(hi, Math.max(lo, same)), `from ${v}, past the limit`);
       return true;
     }
     case 'sort':

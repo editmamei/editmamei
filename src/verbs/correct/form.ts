@@ -6,7 +6,7 @@ import { fieldsOfOp, LAYER_FIELDS } from '../check-args.js';
 import { listsOpFields } from '../define.js';
 import { schemaProblems, type Schema } from '../schema-check.js';
 import type { VerbSpec } from '../types.js';
-import { opIsGuarded } from './guard.js';
+import { GUARDED_FIELDS, opIsGuarded } from './guard.js';
 import { COLORS, FIELD_NAMES, OP_NAMES, OWN_NAMES, WRAPPERS } from './names.js';
 import { show, without, type Args, type Work } from './work.js';
 
@@ -91,10 +91,12 @@ const COLOR = /#\[0-9a-fA-F\]\{6\}/;
 function asColor(v: string): string | undefined {
   const s = v.trim().toLowerCase();
   if (Object.hasOwn(COLORS, s)) return COLORS[s];
+  const hex = /^#?([0-9a-f]+)$/.exec(s)?.[1] ?? '';
+  if (hex.length === 3) return `#${[...hex].map((c) => c + c).join('')}`;
   // An alpha of ff is no alpha; any other would be lost here.
-  const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6}(?=(?:ff)?$))(?:ff)?$/.exec(s)?.[1];
-  if (!hex) return undefined;
-  return `#${hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex}`;
+  return hex.length === 6 || (hex.length === 8 && hex.endsWith('ff'))
+    ? `#${hex.slice(0, 6)}`
+    : undefined;
 }
 
 /** Sizes the person chose: past the limit, another size is not what they asked for. */
@@ -121,7 +123,8 @@ function counted(field: string, v: string, s: Schema): number | undefined {
   const px = /_px$|^(px|width|height)$/.test(field);
   if (unit.startsWith('px') || unit.startsWith('pixel')) return px ? n : undefined;
   if (unit === '%' || unit === 'percent') {
-    const says = s.maximum === 100 || /percent|pct|opacity/.test(`${field} ${s.description ?? ''}`);
+    const says =
+      s.maximum === 100 || /percent|pct|opacity/i.test(`${field} ${s.description ?? ''}`);
     return says && !px ? n : undefined;
   }
   // 5.5k is 5500 kelvin, and so is 5500k.
@@ -130,11 +133,11 @@ function counted(field: string, v: string, s: Schema): number | undefined {
 }
 
 /** An angle past its range as the same angle inside it, where the range is a whole turn. */
-function turned(field: string, v: number, s: Schema): number {
-  const { minimum: lo, maximum: hi } = s;
-  if (lo === undefined || hi === undefined || hi - lo < 360 || !/degrees|angle/.test(field)) {
-    return v;
-  }
+export function turned(field: string, v: number, s: Schema): number {
+  const { minimum: lo = -Infinity, maximum: hi = Infinity } = s;
+  // More than a turn each way counts turns, as a twirl does.
+  const whole = lo >= -360 && hi <= 360 && hi - lo >= 360;
+  if (!whole || !/degrees|angle|hue/.test(field)) return v;
   if (v >= lo && v <= hi) return v;
   const left = v % 360;
   return left < lo ? left + 360 : left > hi ? left - 360 : left;
@@ -220,6 +223,9 @@ export function inForm(field: string, v: unknown, s: Schema): unknown {
   return v;
 }
 
+/** Verbs that show at once where a box went, and change no pixels of the photo. */
+const DRAWS = new Set(['select', 'shape', 'text']);
+
 /** Four numbers that can be left, top, right, bottom as well as x, y, width, height. */
 const maybeCorners = (v: unknown): boolean =>
   Array.isArray(v) && v.length === 4 && Number(v[2]) > Number(v[0]) && Number(v[3]) > Number(v[1]);
@@ -231,7 +237,7 @@ function formValues(verb: VerbSpec, op: string, w: Work): void {
     const v = w.args[k];
     if (!s || v === undefined || v === null || k === verb.opField) continue;
     if (!schemaProblems(v, s, k).length) continue;
-    if (verb.name === 'crop' && maybeCorners(v)) continue;
+    if (verb.activity === 'mutate' && !DRAWS.has(verb.name) && maybeCorners(v)) continue;
     const to = inForm(k, v, s);
     if (JSON.stringify(to) === JSON.stringify(v) || schemaProblems(to, s, k).length) continue;
     // A number sent as text has always been read as its number: nothing to tell.
@@ -246,13 +252,21 @@ const PLACES = new Set([
   'area',
   'around',
   'at',
+  'by',
+  'center',
   'channel',
+  'channel2',
+  'corners',
   'edit',
+  'end',
   'filter_id',
   'filter_ids',
+  'from',
   'from_selection',
   'group',
   'image',
+  'in_place',
+  'invert_mask',
   'layer',
   'layers',
   'mask',
@@ -268,17 +282,50 @@ const PLACES = new Set([
   'selected_only',
   'selection',
   'selection_name',
+  'selection_name2',
+  'source2',
   'source_layer',
   'spots',
+  'start',
+  'to',
 ]);
+
+/** The same in one verb: what a selection is of, and what holds an edit back to a part of it. */
+const PLACES_IN: Readonly<Record<string, readonly string[]>> = {
+  add_adjustment: ['range'],
+  apply_image: ['name'],
+  compare: ['a', 'b'],
+  fill: ['blend_mode', 'name', 'opacity'],
+  layer: ['name'],
+  layer_mask: ['fade_to', 'source'],
+  path: ['blend_mode', 'combine', 'name', 'opacity'],
+  retouch: ['blend_mode', 'opacity', 'respect_transparency'],
+  saved_selection: ['combine'],
+  select: [
+    'color',
+    'combine',
+    'faces',
+    'in_focus_px',
+    'invert',
+    'label',
+    'lower_limit',
+    'range',
+    'upper_limit',
+    'which',
+  ],
+};
+
+/** Whether a field of the verb decides where its edit goes, or how much it changes there. */
+export const isPlace = (verb: VerbSpec, k: string): boolean =>
+  PLACES.has(k) || GUARDED_FIELDS.has(k) || (PLACES_IN[verb.name]?.includes(k) ?? false);
 
 /** Words in a name no verb has that may say where the edit goes, or what must not happen. */
 const MAY_SAY_WHERE =
-  /layer|doc|image|photo|picture|file|mask|select|region|area|box|rect|bound|coord|point|target|where|only|channel|group|index|id$|^(x|y|left|top|right|bottom|at|to|from|on|in|apply_to)$|preview|dry|copy|keep|delete|discard|save/i;
+  /layer|doc|image|photo|picture|file|mask|select|region|area|box|rect|bound|coord|point|target|where|only|channel|group|index|id$|^(x|y|left|top|right|bottom|at|to|from|on|in|apply_to)$|preview|dry|copy|keep|delete|discard|save|merge|flatten|replace|destruct|original|backup/i;
 
 /** Whether an edit without this field could land somewhere else, or do more than was asked. */
 export const namesAPlace = (verb: VerbSpec, k: string): boolean =>
-  PLACES.has(k) || (!Object.hasOwn(verb.input.properties ?? {}, k) && MAY_SAY_WHERE.test(k));
+  isPlace(verb, k) || (!Object.hasOwn(verb.input.properties ?? {}, k) && MAY_SAY_WHERE.test(k));
 
 /** What an AI writes beside a call for a reader: it asks for nothing. */
 const REMARKS = new Set(['comment', 'description', 'explanation', 'note', 'notes', 'reason']);
@@ -327,12 +374,12 @@ function strayFields(verb: VerbSpec, op: string, w: Work): void {
   const label = `${verb.name} ${op}` === 'history checkpoint' ? ['name', 'label'] : [];
   const real = stray.filter((k) => !(named && k === 'name'));
   const harmless = (k: string): boolean =>
-    REMARKS.has(k) || label.includes(k) || (Object.hasOwn(props, k) && !PLACES.has(k));
+    REMARKS.has(k) || label.includes(k) || (Object.hasOwn(props, k) && !isPlace(verb, k));
   if (!real.every(harmless) || real.some((k) => Object.hasOwn(FIELD_NAMES, k))) return;
   if (named && stray.includes('name')) nameTheNew(name, w);
   const why = verb.opField ? `${op} has no such setting` : `${verb.name} has none`;
-  // Asking for nothing, or for something not to happen, leaves nothing undone.
-  const empty = real.filter((k) => w.args[k] === '' || w.args[k] === false);
+  // Asking for nothing leaves nothing undone.
+  const empty = real.filter((k) => w.args[k] === '');
   w.drop(empty, why);
   w.leaveOut(
     real.filter((k) => !empty.includes(k)),

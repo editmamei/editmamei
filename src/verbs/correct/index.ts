@@ -43,17 +43,20 @@ export function rulesEditor(
 
 const written = (verb: string, args: Args): string => `${verb} ${JSON.stringify(args)}`;
 
-/** Refuses a correction that would decide what only the person's own call may (guard.ts). */
+/**
+ * Refuses a correction that would decide what only the person's own call may (guard.ts). True when
+ * it would, and the call isn't whole either: that is no call to send, and must not run.
+ */
 export function assertUnguarded(
   verb: VerbSpec,
   given: { op: unknown; args: Args },
   op: string,
   w: Work
-): void {
-  if (!w.changed) return;
+): boolean {
+  if (!w.changed) return false;
   const fields = guardedChanges(verb, given, { op, args: w.args });
-  // One that would still be refused is not a call to send: its own refusal comes next.
-  if (!fields.length || !passes(verb, op, w.args)) return;
+  if (!fields.length) return false;
+  if (!passes(verb, op, w.args)) return true;
   throw new VerbError(
     `Nothing was run: the engine doesn't decide ${fields.join(' or ')} itself. If this is what you mean, send it: ${written(verb.name, w.args)}`,
     'bad_input',

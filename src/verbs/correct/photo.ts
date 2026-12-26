@@ -52,6 +52,13 @@ function around(boxes: readonly Box[]): Box {
   return { x, y, width: right - x, height: bottom - y };
 }
 
+/** How much of `a` lies in `b`, in square pixels. */
+function shared(a: Box, b: Box): number {
+  const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return Math.max(0, width) * Math.max(0, height);
+}
+
 /** The largest frame of a shape inside the photo, as near the middle of `keep` as it goes. */
 export function frameAround(
   keep: Box,
@@ -108,6 +115,8 @@ const LOOKS: Partial<Record<PhotoState, Look>> = {
     const all = around(keep);
     const region = frameAround(all, ratio, size);
     if (all.width <= region.width && all.height <= region.height) return false;
+    // Two things at two ends: a frame between them would show neither.
+    if (!keep.every((b) => 2 * shared(b, region) >= b.width * b.height)) return false;
     w.replace(
       { ...without(w.args, ['keep', 'aspect']), region },
       `region ${JSON.stringify(region)} (the largest ${String(aspect)} frame, which can't hold all of keep)`

@@ -11,7 +11,9 @@ import {
   guardedChanges,
   opIsGuarded,
 } from '@editmamei/verbs/correct/guard.ts';
-import { inForm } from '@editmamei/verbs/correct/form.ts';
+import { inForm, isPlace } from '@editmamei/verbs/correct/form.ts';
+import { FIELD_NAMES } from '@editmamei/verbs/correct/names.ts';
+import { fieldsOfOp, LAYER_FIELDS } from '@editmamei/verbs/check-args.ts';
 import { frameAround } from '@editmamei/verbs/correct/photo.ts';
 import { freeName } from '@editmamei/verbs/correct/read.ts';
 import { mergedStops } from '@editmamei/verbs/correct/steps.ts';
@@ -412,6 +414,12 @@ describe('a call it can’t be sure of', () => {
     ['crop', { region: { x: 0, y: 0, width: 9, height: 9 }, preview: true }],
     ['crop', { region: { x: 0, y: 0, width: 9, height: 9 }, delete_cropped: false }],
     ['crop', { region: [100, 100, 900, 700] }],
+    ['retouch', { op: 'fill', region: [700, 380, 900, 520] }],
+    ['fill', { op: 'color', color: '#ff0000', invert_mask: true }],
+    ['fill', { op: 'color', color: '#ff0000', opacity: 40 }],
+    ['add_effect', { type: 'gaussian_blur', radius_px: 8, file_path: 'C:/Photos/a.jpg' }],
+    ['select', { mode: 'subject', label: 'dog' }],
+    ['layer', { op: 'reorder', layer: 'Logo', name: 'Sky', position: 'top' }],
   ])('%s %j is refused, and no call without that part is offered', async (verb, args) => {
     for (const e of PROBED) {
       const r = await engineCall(e, verb, args, { main: () => ok() });
@@ -447,6 +455,61 @@ describe('a call it can’t be sure of', () => {
     const r = await engineCall(photoshop, 'text', args);
     expect(r.refused).toBe(true);
     expect(r.suggested?.args).toMatchObject({ at: [60, 80], document: 'ps:1' });
+    const { document: _, ...rest } = args;
+    const e = await engineCall(photoshop, 'text', { ...rest, editor: 'photoshop' });
+    expect(e.suggested?.args).toMatchObject({ editor: 'photoshop' });
+  });
+
+  /** Read one by one: without it the edit is the one asked for, less this setting. */
+  const LEFT_OUT: Record<string, string> = {
+    inspect: 'filter sections',
+    select: 'anti_alias contiguous feather_px fuzziness sample_all_layers soft_edge tolerance',
+    add_adjustment:
+      'blue brightness clarity color colors contrast cyan_red dehaze density dither exposure from_kelvin gamma gray green hue in_high in_low level levels_count lightness magenta_green method monochrome offset out_high out_low preserve_luminosity red reverse saturation stops tint to_kelvin vibrance weights yellow_blue',
+    layer:
+      'blend_mode blend_space clipped fill fill_opacity height_px locked opacity visible width_px',
+    layer_mask: 'enabled fade_end fade_extent fade_start kind linked radius_px',
+    history: 'checkpoint_id steps',
+    batch: 'chunk_size format max_long_edge offset quality raw',
+    retouch:
+      'brush color_adaptation color_amount flow hardness_pct mirror offset_px reshuffle rotate sample_all_layers size_px smoothing structure use_source',
+    relight: 'new_layer',
+    replace_sky:
+      'edge_light_pct fade_edge foreground_light_pct harmonize_pct shift_edge sky sky_brightness sky_name sky_warmth',
+    shape: 'corner_radius_px fill',
+    path: 'anti_alias closed color current_brush feather_px flatness handles size_px tolerance_px tool',
+    guides: 'columns orientation position_px rows',
+    paint: 'color',
+    layer_style: 'angle_degrees color distance_px opacity size_px spread_percent style',
+    transform_layer:
+      'anchor angle_degrees cover direction height_percent horizontal_degrees interpolation vertical_degrees width_percent',
+    modify_selection:
+      'angle_degrees anti_alias at_canvas_bounds contrast decontaminate edge_radius_px feather_px height_percent px shift_edge smoothness tolerance width_percent',
+    saved_selection: 'name',
+    transform_image: 'angle_degrees direction expand',
+    compare: 'channels include_previews max_px tolerance_px',
+    add_effect:
+      'alpha_noise amount amplitude_max amplitude_min angle_degrees black_clip_percent bristle_detail brush_scale cell_size_px center_percent cleanliness color_correction color_noise contour_edge contour_level depth_source distribution fiber_strength focal_distance grain_size highlight_color_correction highlight_fade highlight_radius_px highlight_width highlights horizontal_scale invert_depth iris_curvature iris_rotation_degrees iris_shape length_px light_direction_degrees lighting map_fit midpoint midtone_contrast monochrome per_channel polar_conversion preserve_details preserve_shape radius_px relief_height_px remove_blur remove_jpeg_artifact render_quality ridges ripple_size roughness screen_angles_degrees seed shadow_fade shadow_radius_px shadow_width shadows sharpen_details shift_px shine specular_brightness specular_threshold style stylization threshold tile_count tile_offset_percent undefined_areas variance vertical_scale wave_generators wavelength_max wavelength_min white_clip_percent white_point_shift wind_direction wind_method',
+    manage_filters: 'blend_mode opacity',
+    fill: 'angle_degrees color dither offset_percent opacity_stops radius_px reverse scale_percent stops style',
+    develop:
+      'auto_tone bit_depth black_and_white blacks camera_profile clarity color_grade contrast crop dehaze developer exposure grain highlight_recovery highlights hsl lens lens_profile noise_reduction parametric_curve perspective saturation shadow_tint shadows sharpening temperature_kelvin temperature_shift texture tint tone_curve upright vibrance vignette white_balance whites',
+  };
+
+  it('leaves out only settings that were read and found harmless', () => {
+    const now = CORE_VERBS.flatMap((v) => {
+      if (!v.opField) return [];
+      const lost = new Set<string>();
+      for (const o of v.ops) {
+        if (opIsGuarded(v, o.name)) continue;
+        const own = new Set([...fieldsOfOp(v, o.name), ...LAYER_FIELDS, v.opField]);
+        for (const f of Object.keys(v.input.properties ?? {})) {
+          if (!own.has(f) && !isPlace(v, f) && !Object.hasOwn(FIELD_NAMES, f)) lost.add(f);
+        }
+      }
+      return lost.size ? [[v.name, [...lost].sort().join(' ')]] : [];
+    });
+    expect(Object.fromEntries(now) as unknown).toEqual(LEFT_OUT);
   });
 
   it('leaves out a remark, and a setting of another op', async () => {
@@ -493,6 +556,57 @@ describe('a call it can’t be sure of', () => {
   });
 });
 
+describe('editor_options', () => {
+  it('reach the call they came with, and none that runs beside it', async () => {
+    const sent: [string, Args][] = [];
+    const inputSchema = { type: 'object', properties: { extra: { type: 'number' } } };
+    const engine = new VerbEngine({
+      adapters: [gimp],
+      invoke: async (tool, a) => {
+        sent.push([tool, a]);
+        const tree = [{ name: 'Logo', layer_id: 1 }];
+        return ok({ layers: tree, layer_id: 1, layer_name: 'Logo', filter_id: 1 });
+      },
+      has: () => true,
+      spec: () => ({ inputSchema }) as never,
+    });
+    engine.remember({ editor: 'gimp', id: '1' });
+    const both = { type: 'exposure', exposure: 0.5, gamma: 1.25, editor_options: { extra: 7 } };
+    const r = await engine.call(verbNamed('add_adjustment'), both);
+    expect(r.isError, JSON.stringify(r.content)).toBeFalsy();
+    expect(sent.map(([, a]) => [a.type, a.extra])).toEqual([
+      ['exposure', 7],
+      ['levels', undefined],
+    ]);
+  });
+});
+
+describe('another way to the same', () => {
+  it('does a gamma alone with levels, and beside an exposure with levels after it', async () => {
+    const alone = { type: 'exposure', gamma: 1.25 };
+    const a = await engineCall(gimp, 'add_adjustment', alone, { main: () => ok() });
+    expect(a.ran).toHaveLength(1);
+    expect(a.ran[0]).toMatchObject({ op: 'levels', args: { gamma: 0.8 } });
+    const both = { ...alone, exposure: 0.5 };
+    const b = await engineCall(gimp, 'add_adjustment', both, { main: () => ok() });
+    expect(b.ran.map((x) => x.op)).toEqual(['exposure', 'levels']);
+    expect(b.adjusted.join()).toContain('gamma done');
+    const c = await engineCall(gimp, 'add_adjustment', both, {
+      main: () => ok(),
+      fails: ['add_adjustment levels'],
+    });
+    expect(c.adjusted).toEqual([]);
+    expect(c.notDone).toEqual(['gamma 1.25']);
+  });
+
+  it('says what a heal loses when it is done as spot_heal', async () => {
+    const args = { op: 'heal', points: [[90, 90]], size_px: 20, hardness_pct: 40 };
+    const r = await engineCall(gimp, 'retouch', args, { main: () => ok() });
+    expect(r.main).toMatchObject({ spots: [{ x: 90, y: 90, radius_px: 10 }] });
+    expect(r.notDone.join()).toContain('hardness_pct 40');
+  });
+});
+
 describe('a selection set aside', () => {
   const match = { layer: 'Logo' };
   const once = (_a: Args, times: number) =>
@@ -520,6 +634,19 @@ describe('a selection set aside', () => {
     });
     expect(r.ran.at(-1)).toMatchObject({ verb: 'saved_selection', op: 'load' });
     expect(r.notDone.join()).toContain('saved_selection load {"name":"Selection set aside"}');
+  });
+
+  it('is never deleted when the step that clears it may have landed', async () => {
+    const r = await engineCall(photocraft, 'match_layer', match, {
+      main: once,
+      silent: ['select none'],
+    });
+    expect(r.refused).toBe(true);
+    expect(r.text).not.toContain('Nothing was changed');
+    expect(r.ran.at(-1)).toMatchObject({ verb: 'select', op: 'none' });
+    const told = r.notDone.join();
+    expect(told.indexOf('saved_selection load')).toBeGreaterThan(-1);
+    expect(told.indexOf('saved_selection delete')).toBeGreaterThan(told.indexOf('load'));
   });
 
   it('comes back after a mask made from the path, also when nothing was selected', async () => {
@@ -556,10 +683,17 @@ describe('the parts', () => {
     const color = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' } as const;
     expect(inForm('color', 'white', color)).toBe('#ffffff');
     expect(inForm('color', '#abcde', color)).toBe('#abcde');
+    expect(inForm('color', '#abcff', color)).toBe('#abcff');
     expect(inForm('color', '#11223344', color)).toBe('#11223344');
+    expect(inForm('color', '#abc', color)).toBe('#aabbcc');
     expect(inForm('color', '112233ff', color)).toBe('#112233');
     const angle = { type: 'number', minimum: -360, maximum: 360 } as const;
     expect(inForm('angle_degrees', 450, angle)).toBe(90);
+    expect(inForm('hue', 200, { type: 'number', minimum: -180, maximum: 180 })).toBe(-160);
+    const twirl = { type: 'number', minimum: -999, maximum: 999 } as const;
+    expect(inForm('angle_degrees', 1200, twirl)).toBe(999);
+    const amount = { type: 'number', maximum: 999, description: 'Percent for sharpen.' } as const;
+    expect(inForm('amount', '60%', amount)).toBe(60);
     expect(inForm('to_kelvin', '5.5k', { type: 'number' })).toBe(5500);
     expect(inForm('color', 'whiteish', color)).toBe('whiteish');
   });
@@ -591,14 +725,16 @@ describe('the parts', () => {
 
   it('crops to that frame when a shape can’t hold all that is to be kept', async () => {
     const at = (x: number) => ({ x, y: 100, width: 100, height: 100 });
-    const args = { aspect: '1:1', keep: [at(100), at(1000)] };
+    const args = { aspect: '1:1', keep: [{ x: 150, y: 100, width: 900, height: 100 }] };
     const main = (_a: Args, times: number) => (times === 1 ? refuse('keep does not fit')() : ok());
     const r = await engineCall(photoshop, 'crop', args, { main });
     expect(r.main).toMatchObject({ region: { x: 200, y: 0, width: 800, height: 800 } });
-    // One it does hold was refused for something else.
-    const fits = await engineCall(photoshop, 'crop', { ...args, keep: [at(100)] }, { main });
-    expect(fits.refused).toBe(true);
-    expect(fits.ran).toHaveLength(1);
+    // One it does hold was refused for something else, and two far apart would both be cut away.
+    for (const keep of [[at(100)], [at(100), at(1000)]]) {
+      const as = await engineCall(photoshop, 'crop', { ...args, keep }, { main });
+      expect(as.refused).toBe(true);
+      expect(as.ran).toHaveLength(1);
+    }
   });
 
   it('leaves two equal ends as they are, and says it once', async () => {

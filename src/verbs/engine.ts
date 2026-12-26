@@ -76,7 +76,8 @@ export interface VerbEngineDeps {
 }
 
 /** An editor that stopped answering may have done the work all the same: never run it again. */
-const UNANSWERED = /(did not|didn.t) answer|timed?[ -]?out|-1712/i;
+const UNANSWERED =
+  /(did not|didn.t) answer|no answer|timed?[ -]?out|still[ _](running|working)|-1712/i;
 
 /** GIMP says this only once, when a restart lost the open images, so it is always passed on. */
 const RESTARTED = 'gimp_session_restarted';
@@ -357,8 +358,9 @@ export class VerbEngine {
       at.op = op;
       await choose();
     }
-    assertUnguarded(verb, given, op, w);
-    const waits = problem === undefined && waitsForDocument(verb, op, needs, at.editor, w.args);
+    const decides = assertUnguarded(verb, given, op, w);
+    const waits =
+      !decides && problem === undefined && waitsForDocument(verb, op, needs, at.editor, w.args);
     const args = waits ? w.args : this.checked(verb, op, w.args);
     if (problem !== undefined) throw problem;
     return { given, op, args, editor, waits };
@@ -431,7 +433,7 @@ export class VerbEngine {
       const result = await attempt();
       if (!result.isError) return result;
       const { code } = (result.structuredContent ?? {}) as { code?: unknown };
-      const text = result.content.map((c) => (c.type === 'text' ? c.text : '')).join(' ');
+      const text = (result.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join(' ');
       if (UNANSWERED.test(text)) return result;
       if (!(await mend(typeof code === 'string' ? code : undefined))) return result;
     } catch (e) {
@@ -575,6 +577,8 @@ export class VerbEngine {
     const plain = this.context(doc, route.editor);
     const undo: SideCall[] = [];
     let ran = 0;
+    // A step that stopped answering may still land, so nothing can be put back for sure.
+    let unsure = false;
     const attempt = async (): Promise<ToolResult> => {
       try {
         for (; ran < w.before.length; ran++) {
@@ -584,8 +588,10 @@ export class VerbEngine {
             reason = ` ${m}`;
           };
           if (!(await this.beside(s, route.editor, plain, {}, why))) {
+            unsure = UNANSWERED.test(reason);
+            if (unsure && s.undo) undo.push(s.undo);
             throw new VerbError(
-              `Nothing was changed: this needs ${s.verb} ${s.op} first, and that failed.${reason}`,
+              `${unsure ? `Check the photo: ${verb.name} did not run, but the step before it may have` : 'Nothing was changed'}: this needs ${s.verb} ${s.op} first, and that failed.${reason}`,
               'edit_failed'
             );
           }
@@ -629,11 +635,14 @@ export class VerbEngine {
       }
     } finally {
       const back = undo.reverse().filter((s) => !(s.onlyIfFailed && worked));
-      while (back.length && (await this.beside(back[0]!, route.editor, plain, {}))) back.shift();
+      while (!unsure && back.length && (await this.beside(back[0]!, route.editor, plain, {})))
+        back.shift();
       // What comes after a step that failed may throw away what that step still needs.
       if (back.length) {
         const calls = back.map((s) => `${s.verb} ${s.op} ${JSON.stringify(s.args)}`);
-        w.left.push(`putting things back failed; still to do: ${calls.join(', then ')}`);
+        w.left.push(
+          `${unsure ? 'to put things back, if that step landed' : 'putting things back failed; still to do'}: ${calls.join(', then ')}`
+        );
       }
       if (tracker) await tracker.after(doc!, ctx, mark);
     }

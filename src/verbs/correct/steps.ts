@@ -241,7 +241,8 @@ const STEPS: Readonly<Record<string, Step>> = {
   'add_adjustment exposure gamma': (w) => {
     const gamma = Number(w.args.gamma);
     if (w.args.edit !== undefined || !(gamma > 0)) return false;
-    const same = round(1 / gamma, 100);
+    // As far as a levels gamma goes.
+    const same = Math.min(9.99, Math.max(0.1, round(1 / gamma, 100)));
     if (w.args.exposure === undefined && w.args.offset === undefined) {
       const args = { ...without(w.args, ['type']), type: 'levels', gamma: same };
       w.replace(args, `gamma done by a levels adjustment, where the same is gamma ${same}`);

@@ -76,6 +76,8 @@ export async function engineCall(
     main?: (args: Args, times: number) => ToolResult | Promise<ToolResult>;
     /** Of the added calls, the ones that fail. */
     fails?: readonly string[];
+    /** Of the added calls, the ones the editor stops answering. */
+    silent?: readonly string[];
   } = {}
 ): Promise<Outcome> {
   const verb = verbNamed(verbName);
@@ -95,6 +97,10 @@ export async function engineCall(
       if (!ctx.defer) {
         if (/^(inspect|get_histogram)|list$/.test(key)) read.push(key);
         else ran.push({ verb: v, op, args: a });
+        if (opts.silent?.includes(key)) {
+          const text = `The editor did not answer ${key} within 60 s.`;
+          return { content: [{ type: 'text', text }], isError: true };
+        }
         if (opts.fails?.includes(key) || (key in photo && !photo[key])) {
           return { ...ok(), isError: true };
         }
