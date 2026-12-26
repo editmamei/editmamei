@@ -1534,25 +1534,24 @@ fn no_photo_goes_to_an_account_without_a_yes_to_it() {
     assert!(to_ask(&root, false, false, None).is_err());
 }
 
-/// Windows says no to listing the folder in it.
+/// Another program has the folder in it for itself, so nobody can list it, an administrator neither.
 #[test]
 #[cfg(windows)]
 fn a_folder_that_cannot_be_read_whole_is_not_taken_for_one_without_photos() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     let root = std::env::temp_dir().join(format!("editmamei-shut-{}", std::process::id()));
     let shut = root.join("Trip");
     std::fs::create_dir_all(&shut).unwrap();
     std::fs::write(shut.join("a.jpg"), "one").unwrap();
-    let icacls = |args: [&str; 2]| {
-        let done = std::process::Command::new("icacls")
-            .arg(&shut)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(done.status.success());
-    };
-    icacls(["/deny", "*S-1-1-0:(RD)"]);
+    let alone = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(&shut)
+        .unwrap();
     let asked = super::to_ask(&root, false, false, None);
-    icacls(["/remove:d", "*S-1-1-0"]);
+    drop(alone);
     assert!(asked.unwrap_err().contains("could not be read"));
     assert_eq!(super::found(&root).unwrap().unwrap().photos, 1);
     std::fs::remove_dir_all(&root).unwrap();
