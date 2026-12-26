@@ -245,26 +245,30 @@ fn not_kept(path: &Path, m: &Meta) -> Option<Why> {
 }
 
 /// The files of an ordinary folder, and of the folders in it, that would go to the account if it became the photo folder.
-pub fn photos_in(root: &Path) -> Vec<(PathBuf, u64)> {
-    fn read(dir: &Path, deep: bool, out: &mut Vec<(PathBuf, u64)>) {
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let (path, Ok(name), Ok(m)) = (e.path(), e.file_name().into_string(), e.metadata())
-            else {
+/// All of them or an error: nothing goes there that the person was not asked about.
+pub fn photos_in(root: &Path) -> std::io::Result<Vec<(PathBuf, u64)>> {
+    fn read(dir: &Path, deep: bool, out: &mut Vec<(PathBuf, u64)>) -> std::io::Result<()> {
+        for e in std::fs::read_dir(dir)? {
+            let e = e?;
+            let (path, m) = (e.path(), e.metadata()?);
+            // A name that is not text cannot go to the account.
+            let Ok(name) = e.file_name().into_string() else {
                 continue;
             };
             if m.is_dir() && !m.file_type().is_symlink() {
                 if !deep {
-                    read(&path, true, out);
+                    read(&path, true, out)?;
                 }
             } else if !is_hidden(&name, &m) && not_kept(&path, &m).is_none() && m.file_size() > 0 {
                 out.push((path, m.file_size()));
             }
         }
+        Ok(())
     }
     let mut out = Vec::new();
-    read(root, false, &mut out);
+    read(root, false, &mut out)?;
     out.sort();
-    out
+    Ok(out)
 }
 
 /// Another cloud program whose folder this is, or is in, or has in it: Windows gives a folder to one alone. Its name as File

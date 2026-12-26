@@ -1474,16 +1474,76 @@ fn the_photos_in_a_folder_are_counted_and_a_yes_is_to_those_alone() {
     put("empty.jpg", 0);
     put(".hidden.jpg", 5);
     put("Trip/Deep/c.jpg", 5);
-    assert_eq!(super::found(&root), None);
+    assert_eq!(super::found(&root), Ok(None));
     put("a.jpg", 100);
     put("Trip/b.png", 20);
-    let two = super::found(&root).unwrap();
+    let two = super::found(&root).unwrap().unwrap();
     assert_eq!((two.photos, two.bytes), (2, 120));
-    assert_eq!(super::found(&root), Some(two));
+    assert_eq!(super::found(&root), Ok(Some(two)));
     put("d.jpg", 1);
-    let three = super::found(&root).unwrap();
+    let three = super::found(&root).unwrap().unwrap();
     assert_eq!(three.photos, 3);
     assert_ne!(three.of, two.of);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn no_photo_goes_to_an_account_without_a_yes_to_it() {
+    use super::{is_itself, to_ask};
+    let root = std::env::temp_dir().join(format!("editmamei-asks-{}", std::process::id()));
+    let inner = root.join("Editmamei Photos");
+    std::fs::create_dir_all(&inner).unwrap();
+    let ask = |dir: &std::path::Path, agreed| to_ask(dir, false, false, agreed).unwrap();
+    // Nothing in it, or nothing that would go.
+    assert_eq!(ask(&inner, None), None);
+    std::fs::write(root.join("notes.txt"), "mine").unwrap();
+    assert_eq!(ask(&root, None), None);
+    assert!(!is_itself(&root, false, None));
+    std::fs::write(root.join("a.jpg"), "one").unwrap();
+    let one = ask(&root, None).unwrap();
+    assert_eq!(ask(&root, Some(one.of)), None);
+    assert_eq!(ask(&root, Some(one.of ^ 1)), Some(one));
+    // One more, one that changed, one less, and the same in another folder: the yes was not to these.
+    std::fs::write(root.join("b.jpg"), "two").unwrap();
+    assert_eq!(ask(&root, Some(one.of)).unwrap().photos, 2);
+    std::fs::remove_file(root.join("b.jpg")).unwrap();
+    std::fs::write(root.join("a.jpg"), "longer").unwrap();
+    assert!(ask(&root, Some(one.of)).is_some());
+    std::fs::write(inner.join("a.jpg"), "one").unwrap();
+    assert!(ask(&inner, Some(one.of)).is_some());
+    // From another account: not even with a yes. Their own from before: nothing to ask.
+    let now = ask(&root, None).unwrap();
+    assert!(to_ask(&root, false, true, Some(now.of)).is_err());
+    assert_eq!(to_ask(&root, true, false, None), Ok(None));
+    // It is the photo folder itself with photos in it, unless it holds the whole home folder.
+    assert!(is_itself(&root, false, Some(&root.with_extension("home"))));
+    assert!(!is_itself(&root, false, Some(&inner)) && !is_itself(&root, true, Some(&root)));
+    std::fs::remove_dir_all(&root).unwrap();
+    // What cannot be read is no empty folder.
+    assert!(to_ask(&root, false, false, None).is_err());
+}
+
+/// Windows says no to listing the folder in it.
+#[test]
+#[cfg(windows)]
+fn a_folder_that_cannot_be_read_whole_is_not_taken_for_one_without_photos() {
+    let root = std::env::temp_dir().join(format!("editmamei-shut-{}", std::process::id()));
+    let shut = root.join("Trip");
+    std::fs::create_dir_all(&shut).unwrap();
+    std::fs::write(shut.join("a.jpg"), "one").unwrap();
+    let icacls = |args: [&str; 2]| {
+        let done = std::process::Command::new("icacls")
+            .arg(&shut)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(done.status.success());
+    };
+    icacls(["/deny", "*S-1-1-0:(RD)"]);
+    let asked = super::to_ask(&root, false, false, None);
+    icacls(["/remove:d", "*S-1-1-0"]);
+    assert!(asked.unwrap_err().contains("could not be read"));
+    assert_eq!(super::found(&root).unwrap().unwrap().photos, 1);
     std::fs::remove_dir_all(&root).unwrap();
 }
 

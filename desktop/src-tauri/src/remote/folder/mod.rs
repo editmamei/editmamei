@@ -736,10 +736,12 @@ fn was_others(kept: &Kept, s: &Settings, root: &Path, user: &str) -> bool {
 }
 
 /// The photos that would go to the account. None: there are none.
-fn found(root: &Path) -> Option<Found> {
-    let here = shell::photos_in(root);
+fn found(root: &Path) -> Result<Option<Found>, String> {
+    let here = shell::photos_in(root).map_err(
+        |_| "Some of what is in that folder could not be read. Try again, or choose another place.",
+    )?;
     if here.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut all = Sha256::new();
     all.update(root.to_string_lossy().as_bytes());
@@ -750,15 +752,45 @@ fn found(root: &Path) -> Option<Found> {
         bytes += size;
     }
     let of = all.finalize();
-    Some(Found {
+    Ok(Some(Found {
         photos: here.len(),
         bytes,
         of: u32::from_le_bytes([of[0], of[1], of[2], of[3]]),
-    })
+    }))
+}
+
+/// What the person has to be asked before this folder is on. None: nothing. `ours`, `others`: it was the photo folder of this
+/// person, or of another. `agreed`: the photos they said yes to.
+fn to_ask(
+    root: &Path,
+    ours: bool,
+    others: bool,
+    agreed: Option<u32>,
+) -> Result<Option<Found>, String> {
+    if ours || is_empty(root) {
+        return Ok(None);
+    }
+    if others {
+        return Err(
+            "The files in that folder are from another account. Choose another place.".into(),
+        );
+    }
+    Ok(found(root)?.filter(|f| agreed != Some(f.of)))
+}
+
+/// Whether a folder that the person chose is the photo folder itself, and not one in it. Never one that holds all they have.
+fn is_itself(root: &Path, ours: bool, home: Option<&Path>) -> bool {
+    !home.is_some_and(|h| is_in(h, root))
+        && (ours || is_empty(root) || found(root).is_ok_and(|f| f.is_some()))
 }
 
 /// `agreed`: the photos in the folder that the person said may go to the account. With others in it, it stays off and the page asks.
 pub fn turn_on(app: &AppHandle, agreed: Option<u32>) -> Result<(), String> {
+    turn_on_at(app, agreed, false)
+}
+
+/// `inside`: a new folder in the chosen one is the photo folder.
+fn turn_on_at(app: &AppHandle, agreed: Option<u32>, inside: bool) -> Result<(), String> {
     let state = state(app);
     state.connect()?;
     let _turn = state.folder.turn.lock().unwrap();
@@ -770,7 +802,10 @@ pub fn turn_on(app: &AppHandle, agreed: Option<u32>) -> Result<(), String> {
         .identity()?
         .ok_or("Sign in first, so this computer is in your account.")?;
     let was = settings(app);
-    let folder = was.folder.clone().unwrap_or_else(|| default_folder(app));
+    let mut folder = was.folder.clone().unwrap_or_else(|| default_folder(app));
+    if inside {
+        folder.push(FOLDER);
+    }
     let made = match std::fs::create_dir(&folder) {
         Ok(()) => true,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
@@ -787,21 +822,14 @@ pub fn turn_on(app: &AppHandle, agreed: Option<u32>) -> Result<(), String> {
         }
         if let Some(app) = shell::holder(&root, &who())? {
             return Err(format!(
-                "{app} already keeps that folder in a cloud of its own. Turn that off there first, or choose another place."
+                "{app} already keeps that folder, or one in it, in a cloud of its own. Turn that off there first, or choose another place."
             ));
         }
         let ours = was_ours(app, &root, &id.user);
-        if !ours && !is_empty(&root) {
-            if was_others(&read(own_file(app, KNOWN_FILE)), &was, &root, &id.user) {
-                return Err(
-                    "The files in that folder are from another account. Choose another place."
-                        .into(),
-                );
-            }
-            let asks = found(&root).filter(|f| agreed != Some(f.of));
-            if asks.is_some() {
-                return Ok((root, ours, asks));
-            }
+        let others = was_others(&read(own_file(app, KNOWN_FILE)), &was, &root, &id.user);
+        let asks = to_ask(&root, ours, others, agreed)?;
+        if asks.is_some() {
+            return Ok((root, ours, asks));
         }
         Shell::register(&root, &who())?;
         Ok((root, ours, None))
@@ -812,6 +840,11 @@ pub fn turn_on(app: &AppHandle, agreed: Option<u32>) -> Result<(), String> {
         }
     })?;
     if asks.is_some() {
+        if inside {
+            // The answer is about this one.
+            let folder = Some(root);
+            save(app, &Settings { folder, ..was })?;
+        }
         set(app, |l| l.found = asks);
         return Ok(());
     }
@@ -848,24 +881,13 @@ pub fn turn_on(app: &AppHandle, agreed: Option<u32>) -> Result<(), String> {
 /// The person's answer about the photos that were in the folder already.
 pub fn merge(app: &AppHandle, what: Merge, of: u32) -> Result<(), String> {
     match what {
-        Merge::No => set(app, |l| l.found = None),
-        Merge::Add => return turn_on(app, Some(of)),
-        Merge::Inside => {
-            {
-                let state = state(app);
-                let _turn = state.folder.turn.lock().unwrap();
-                let mut s = settings(app);
-                if s.on {
-                    return Ok(());
-                }
-                let folder = s.folder.unwrap_or_else(|| default_folder(app));
-                s.folder = Some(folder.join(FOLDER));
-                save(app, &s)?;
-            }
-            return turn_on(app, None);
+        Merge::Add => turn_on(app, Some(of)),
+        Merge::Inside => turn_on_at(app, None, true),
+        Merge::No => {
+            set(app, |l| l.found = None);
+            Ok(())
         }
     }
-    Ok(())
 }
 
 /// Photos that are only in the account leave the folder. What is on this computer stays, as ordinary files.
@@ -905,7 +927,9 @@ pub fn choose(app: &AppHandle, picked: &Path) -> Result<(), String> {
     }
     let real = sharable(picked)?;
     let user = state.identity()?.map(|i| i.user).unwrap_or_default();
-    let itself = is_empty(&real) || was_ours(app, &real, &user) || found(&real).is_some();
+    let home = app.path().home_dir().ok();
+    let home = home.and_then(|h| crate::files::local_path(&h.to_string_lossy()).ok());
+    let itself = is_itself(&real, was_ours(app, &real, &user), home.as_deref());
     s.folder = Some(if itself { real } else { real.join(FOLDER) });
     save(app, &s)?;
     set(app, |l| l.found = None);

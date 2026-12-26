@@ -193,7 +193,7 @@ describe('the Remote control page', () => {
     await plan({ computer: true, storage: true });
     const card = folderCard({ stage: 'off' }, false);
     expect(button(card, 'photo-folder-on')).not.toContain('disabled=""');
-    expect(card).toContain('more than 15 minutes ago, your browser opens');
+    expect(card).toContain('Your browser may open');
     const waiting = folderCard({ stage: 'sign_in' }, false);
     expect(waiting).toContain('photo-folder-cancel');
     expect(waiting).toContain('Finish signing in in your browser');
@@ -238,6 +238,7 @@ describe('the Remote control page', () => {
     const found = { photos: 240, bytes: 3_100_000_000, of: 7 };
     const card = folderCard({ stage: 'off', found });
     expect(card).toContain('This folder has 240 photos (3.1 GB)');
+    expect(card).toContain('a photo you delete in one is deleted in the other');
     expect(button(card, 'photo-folder-on')).toContain('disabled=""');
     for (const what of ['add', 'inside', 'no'] as const) {
       expect(button(card, `photo-folder-found-${what}`)).not.toBe('');
@@ -246,6 +247,7 @@ describe('the Remote control page', () => {
     }
     expect(folderCard({ stage: 'off' })).not.toContain('photo-folder-found');
     expect(foundText({ photos: 1, bytes: 20, of: 1 })).toContain('1 photo (1 MB). Add it');
+    expect(foundText({ photos: 2, bytes: 999_900_000, of: 1 })).toContain('(1 GB)');
   });
 
   it('names the files that are only here, with the reason, and counts the others', () => {

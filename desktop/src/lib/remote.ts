@@ -151,11 +151,11 @@ export function folderText(f: Pick<PhotoFolder, 'stage' | 'photos'>): string {
 }
 
 const size = (bytes: number) =>
-  bytes < 1e9 ? `${Math.max(1, Math.round(bytes / 1e6))} MB` : `${(bytes / 1e9).toLocaleString([], { maximumFractionDigits: 1 })} GB`;
+  bytes < 999.5e6 ? `${Math.max(1, Math.round(bytes / 1e6))} MB` : `${(bytes / 1e9).toLocaleString([], { maximumFractionDigits: 1 })} GB`;
 
 export function foundText(f: FoundPhotos): string {
   const them = f.photos === 1 ? 'it' : 'them';
-  return `This folder has ${photos(f.photos)} (${size(f.bytes)}). Add ${them} to your Editmamei account? A folder in it becomes an album, and other files stay only on this computer.`;
+  return `This folder has ${photos(f.photos)} (${size(f.bytes)}). Add ${them} to your Editmamei account? From then on the folder and your account are the same: a photo you delete in one is deleted in the other. A folder in it becomes an album, and other files stay only on this computer.`;
 }
 
 export function folderQuestion(q: FolderQuestion): { ask: string; yes: string; no: string } {

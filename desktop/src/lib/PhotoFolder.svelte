@@ -42,7 +42,7 @@
         {#if remote.hasStorage}
           The photos in your Editmamei account show up as files in this folder, with a folder for each album. A photo is downloaded
           when you open it, and a photo you save here goes to your account by itself.
-          {remote.status?.linked ? '' : 'If you signed in more than 15 minutes ago, your browser opens so you can add this computer to your account.'}
+          {remote.status?.linked ? '' : 'Your browser may open, so you can add this computer to your account.'}
         {:else}
           Your plan does not include photo storage, so there is nothing to show here.
         {/if}

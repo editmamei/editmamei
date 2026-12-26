@@ -529,10 +529,11 @@ async fn enroll(connect: &ConnectState, token: &str) -> Result<Option<Identity>,
     match status {
         200 => {}
         401 => return Ok(None),
-        403 => return Err(
-            "Your Editmamei plan does not include remote control. Your account shows your plan."
-                .into(),
-        ),
+        403 => {
+            return Err(
+                "Your Editmamei plan does not include this. Your account shows your plan.".into(),
+            );
+        }
         _ if answer["error"] == "bad_proof" => {
             return Err("Connect did not accept this computer. Check that its clock is right, then try again.".into());
         }
@@ -1706,7 +1707,8 @@ mod tests {
         assert!(goes_on(Phase::Off, true) && goes_on(Phase::Stopping, true));
     }
 
-    /// Connect decides whether the sign-in of the app is recent enough; anything but a yes leads to the browser.
+    /// Connect decides whether the sign-in of the app is recent enough. Where it is not, there is no computer and no error, and
+    /// the person signs in for it.
     #[tokio::test]
     async fn a_fresh_sign_in_adds_the_computer_and_an_older_one_does_not() {
         use crate::connect::tests::{fake, linked, unlinked};

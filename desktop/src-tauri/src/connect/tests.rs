@@ -876,6 +876,27 @@ async fn the_browser_says_it_worked_only_once_the_app_has_the_sign_in() {
     assert!(told.await.unwrap() == Page::Failed.html());
 }
 
+#[tokio::test]
+async fn a_sign_in_for_one_address_ends_on_a_page_too() {
+    let f = fake().await;
+    let (app, _) = unlinked(&f);
+    let (open, told) = telling();
+    app.one_time_token("/desktop/devices", open).await.unwrap();
+    assert!(told.await.unwrap() == Page::Done.html());
+    f.state.lock().unwrap().refuse_code = true;
+    let (open, told) = telling();
+    assert!(app.one_time_token("/desktop/devices", open).await.is_err());
+    assert!(told.await.unwrap() == Page::Failed.html());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_browser_that_does_not_read_its_page_holds_nothing_up() {
+    let (mut ours, _never_read) = tokio::io::duplex(64);
+    let began = tokio::time::Instant::now();
+    respond(&mut ours, 200, Page::Done).await;
+    assert_eq!(began.elapsed().as_secs(), 3);
+}
+
 #[test]
 fn the_pages_load_nothing_and_run_nothing() {
     for page in [Page::Done, Page::Denied, Page::Failed, Page::Bad] {

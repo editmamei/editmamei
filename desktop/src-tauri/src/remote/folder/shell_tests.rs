@@ -650,7 +650,9 @@ fn a_folder_that_another_program_keeps_in_a_cloud_is_told_apart() {
     std::fs::create_dir(&inside).unwrap();
     let other = format!("test-other-{}", std::process::id());
     assert_eq!(holder(&r.root, &r.who).unwrap(), None);
-    // To another copy of the app it is taken, and so are the folders in it.
+    // To another copy of the app it is taken, and so are the folders in it and around it.
+    let around = r.root.parent().unwrap().to_path_buf();
+    assert!(holder(&around, &other).unwrap().is_some());
     for root in [&r.root, &inside] {
         let by = holder(root, &other).unwrap();
         assert_eq!(by.as_deref(), Some("Another copy of Editmamei Desktop"));

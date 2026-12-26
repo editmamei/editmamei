@@ -33,7 +33,7 @@ use tauri::{AppHandle, Manager, State, Url};
 use crate::error::AppError;
 use crate::util::{is_loopback_host, now_secs};
 use page::Page;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 mod page;
@@ -343,7 +343,8 @@ pub fn judge_callback(req: &CallbackRequest, port: u16, state: &str) -> Callback
     }
 }
 
-async fn respond(stream: &mut TcpStream, status: u16, page: Page) {
+/// Gives up on a reader that takes nothing: a sign-in never waits for one.
+async fn respond(stream: &mut (impl AsyncWrite + Unpin), status: u16, page: Page) {
     let body = page.html();
     let reason = match status {
         200 => "OK",
@@ -356,8 +357,11 @@ async fn respond(stream: &mut TcpStream, status: u16, page: Page) {
         "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'none'\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
-    let _ = stream.write_all(msg.as_bytes()).await;
-    let _ = stream.shutdown().await;
+    let write = async {
+        stream.write_all(msg.as_bytes()).await?;
+        stream.shutdown().await
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(3), write).await;
 }
 
 async fn read_head(stream: &mut TcpStream) -> Option<String> {

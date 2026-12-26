@@ -318,8 +318,9 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   folders. Its bytes come when a program opens it, and "Always keep on this device" and "Free up space" work as in other cloud
   folders. While it is on, the app goes on with its window closed, as it does for remote control.
   - A folder with photos in it can be the photo folder: the page says how many there are, and they go to the account only with a yes to
-    those photos. The person can also have a new folder inside it. A folder that another program keeps in a cloud, or whose files came
-    from the account of someone else, is refused with the reason.
+    those photos. The person can also have a new folder inside it. It asks nothing about a folder that was this person's photo folder
+    last. Refused with the reason: one that another program keeps in a cloud, one that was last the photo folder of another account,
+    and one that cannot be read whole.
   - `plan.rs` compares the folder, the account and what was last the same in both, and does nothing itself; `sync.rs` carries it out
     one step at a time; `shell.rs` is Windows; `line.rs` is the account, each request signed with this computer's key.
   - A photo that is saved again is stored as a new version and the original stays beside it. A later save replaces only the version that

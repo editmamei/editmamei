@@ -24,7 +24,7 @@ impl Page {
             ),
             Page::Denied => (
                 "You’re not signed in",
-                "The sign-in was canceled. You can close this tab, and start again in Editmamei Desktop whenever you like.",
+                "The sign-in was not finished. You can close this tab, and start again in Editmamei Desktop whenever you like.",
             ),
             Page::Failed => (
                 "That didn’t work",
