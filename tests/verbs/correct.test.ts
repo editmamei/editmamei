@@ -518,6 +518,98 @@ describe('a call it can’t be sure of', () => {
     expect(r.notDone).toHaveLength(2);
   });
 
+  it('reads one layer in a list as the layer, and one alone as the list', async () => {
+    const set = { op: 'set', layers: ['Logo'], group: '', blend_mode: 'screen' };
+    const r = await engineCall(photoshop, 'layer', set, { main: () => ok() });
+    expect(r.main).toMatchObject({ layer: 'Logo', blend_mode: 'screen' });
+    expect(r.notDone).toEqual([]);
+    const two = await engineCall(photoshop, 'layer', { ...set, layers: ['Logo', 'Photo'] });
+    expect(two.code).toBe('unsupported_field');
+    const group = { op: 'group', layer: 'Logo', name: 'Marks' };
+    const g = await engineCall(photoshop, 'layer', group, { main: () => ok() });
+    expect(g.main).toMatchObject({ layers: ['Logo'] });
+  });
+
+  it('never turns the list of a delete into the layer to delete', async () => {
+    const r = await engineCall(photoshop, 'layer', { op: 'delete', layers: ['Logo'] });
+    expect([r.refused, r.ran]).toEqual([true, []]);
+    expect(r.code).toBe('unsupported_field');
+  });
+
+  it('drops a place that names none, and keeps one that does', async () => {
+    const mask = { op: 'create', source: 'selection', layer: 'Logo' };
+    for (const nothing of [
+      { from: [0, 0], to: [0, 0] },
+      { to: [0, 0] },
+      { from: [5, 9], to: [5, 9] },
+    ]) {
+      const r = await engineCall(
+        photocraft,
+        'layer_mask',
+        { ...mask, ...nothing },
+        { main: () => ok() }
+      );
+      expect(r.refused, r.text).toBe(false);
+      expect(r.notDone).toEqual([]);
+    }
+    for (const fade of [{ from: [0, 0], to: [0, 500] }, { to: [300, 0] }]) {
+      const r = await engineCall(photocraft, 'layer_mask', { ...mask, ...fade });
+      expect(r.code).toBe('unsupported_field');
+    }
+    const move = { op: 'move', layer: 'Logo', by: [0, 150] };
+    const square = [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ];
+    const m = await engineCall(
+      photocraft,
+      'transform_layer',
+      { ...move, corners: square },
+      { main: () => ok() }
+    );
+    expect(m.refused, m.text).toBe(false);
+    const other = [
+      [0, 0],
+      [90, 0],
+      [80, 70],
+      [0, 60],
+    ];
+    const d = await engineCall(photocraft, 'transform_layer', { ...move, corners: other });
+    expect(d.code).toBe('unsupported_field');
+  });
+
+  it('places a new picture outside every group when the group is said to be none', async () => {
+    const place = { file_path: 'C:/a/logo.png', group: 'none' };
+    const r = await engineCall(photocraft, 'place_image', place, { main: () => ok() });
+    expect(r.refused, r.text).toBe(false);
+    expect(r.main).not.toHaveProperty('group');
+    const named = await engineCall(
+      photocraft,
+      'place_image',
+      { ...place, group: 'Marks' },
+      { main: () => ok() }
+    );
+    expect(named.main).toHaveProperty('group', 'Marks');
+  });
+
+  it('says that a path needs points, whatever else came with it', async () => {
+    const path = { op: 'create', name: 'Edge', color: '#000000', layer: 'Logo' };
+    const r = await engineCall(photocraft, 'path', path);
+    expect(r.text).toContain('needs points');
+    const drawn = {
+      ...path,
+      points: [
+        [0, 0],
+        [9, 9],
+      ],
+    };
+    const p = await engineCall(photocraft, 'path', drawn, { main: () => ok() });
+    expect(p.refused, p.text).toBe(false);
+    expect(p.notDone).toHaveLength(2);
+  });
+
   it('answers a field named like a part of every object', async () => {
     const args = JSON.parse('{"op":"set","layer":"Logo","opacity":5,"constructor":1}') as Args;
     const r = await engineCall(photoshop, 'layer', args);

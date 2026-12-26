@@ -72,9 +72,22 @@ const own_ = <T>(of: Readonly<Record<string, T>> | undefined, k: string): T | un
 const isPercent = (v: unknown): boolean =>
   typeof v === 'string' ? /^\s*\d+(\.\d+)?\s*%$/.test(v) : typeof v === 'number' && v > 10;
 
+/** One layer named in the list of an op that takes one, or alone where the op takes a list. */
+function oneOrMany(taken: ReadonlySet<string>, w: Work): void {
+  const { layer, layers } = w.args;
+  if (taken.has('layer') && !taken.has('layers') && layer === undefined) {
+    if (!Array.isArray(layers) || layers.length !== 1 || typeof layers[0] !== 'string') return;
+    w.replace({ ...without(w.args, ['layers']), layer: layers[0] }, 'layers read as layer');
+  } else if (taken.has('layers') && !taken.has('layer') && layers === undefined) {
+    if (typeof layer !== 'string' || !layer) return;
+    w.replace({ ...without(w.args, ['layer']), layers: [layer] }, 'layer read as layers');
+  }
+}
+
 /** Give each field the op doesn't take the name of the one it means. */
 function nameFields(verb: VerbSpec, op: string, w: Work): void {
   const taken = new Set([...fieldsOfOp(verb, op), ...LAYER_FIELDS]);
+  if (!opIsGuarded(verb, op)) oneOrMany(taken, w);
   for (const k of Object.keys(w.args)) {
     if (taken.has(k) || w.args[k] === undefined) continue;
     if (k === 'scale' && !isPercent(w.args[k])) continue;
@@ -230,8 +243,14 @@ const DRAWS = new Set(['select', 'shape', 'text']);
 const maybeCorners = (v: unknown): boolean =>
   Array.isArray(v) && v.length === 4 && Number(v[2]) > Number(v[0]) && Number(v[3]) > Number(v[1]);
 
+/** A group said to be none, for a new layer: where it goes without one. */
+const NO_GROUP = /^\s*(none|null|no group)?\s*$/i;
+
 function formValues(verb: VerbSpec, op: string, w: Work): void {
   const props = (verb.input.properties ?? {}) as Record<string, Schema>;
+  const { group } = w.args;
+  if (verb.name !== 'layer' && typeof group === 'string' && NO_GROUP.test(group))
+    w.drop(['group'], 'it names no group');
   for (const k of fieldsOfOp(verb, op)) {
     const s = props[k];
     const v = w.args[k];
@@ -360,6 +379,29 @@ function nameTheNew(name: string, w: Work): void {
   });
 }
 
+/** Fields that place a thing on a layer, in ops whose result is on none. */
+const ON_NO_LAYER: Readonly<Record<string, readonly string[]>> = { 'path create': ['layer'] };
+
+/** Whether a stray field holds a value that names no place: the form filled in with nothing. */
+function saysNothing(verb: VerbSpec, op: string, k: string, args: Args): boolean {
+  const v = args[k];
+  if (v === '' || (Array.isArray(v) && v.length === 0)) return true;
+  const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+  // A fade needs two ends that differ.
+  if (`${verb.name} ${op}` === 'layer_mask create' && (k === 'from' || k === 'to')) {
+    const other = args[k === 'from' ? 'to' : 'from'];
+    return other === undefined ? same(v, [0, 0]) : same(v, other);
+  }
+  // The corners of a layer that stays as it is, as shares of its size.
+  const square = [
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [0, 1],
+  ];
+  return verb.name === 'transform_layer' && k === 'corners' && same(v, square);
+}
+
 /**
  * Leave out settings of the verb's other ops, and say so. What decides where the edit goes, and a
  * name no op has, stays refused: nobody can tell what is lost with it.
@@ -373,13 +415,19 @@ function strayFields(verb: VerbSpec, op: string, w: Work): void {
   // A checkpoint is known by its id, so a name for one changes nothing.
   const label = `${verb.name} ${op}` === 'history checkpoint' ? ['name', 'label'] : [];
   const real = stray.filter((k) => !(named && k === 'name'));
+  const nothing = real.filter((k) => Object.hasOwn(props, k) && saysNothing(verb, op, k, w.args));
+  const nowhere = ON_NO_LAYER[`${verb.name} ${op}`] ?? [];
   const harmless = (k: string): boolean =>
-    REMARKS.has(k) || label.includes(k) || (Object.hasOwn(props, k) && !isPlace(verb, k));
+    REMARKS.has(k) ||
+    label.includes(k) ||
+    nothing.includes(k) ||
+    nowhere.includes(k) ||
+    (Object.hasOwn(props, k) && !isPlace(verb, k));
   if (!real.every(harmless) || real.some((k) => Object.hasOwn(FIELD_NAMES, k))) return;
   if (named && stray.includes('name')) nameTheNew(name, w);
   const why = verb.opField ? `${op} has no such setting` : `${verb.name} has none`;
   // Asking for nothing leaves nothing undone.
-  const empty = real.filter((k) => w.args[k] === '');
+  const empty = real.filter((k) => w.args[k] === '' || nothing.includes(k));
   w.drop(empty, why);
   w.leaveOut(
     real.filter((k) => !empty.includes(k)),
