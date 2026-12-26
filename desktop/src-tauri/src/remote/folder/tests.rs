@@ -1455,6 +1455,17 @@ fn what_is_in_a_folder_from_the_account_of_someone_else_is_not_added() {
     assert!(super::was_others(&kept("one"), &no_set, root, "two"));
     assert!(super::was_others(&no_kept, &set("one"), root, "two"));
     assert!(!super::was_others(&kept("two"), &set("two"), root, "two"));
+    // One who comes after chooses a folder of their own, and then the first one's again.
+    let mut s = set("one");
+    s.choose("C:/Pictures".into());
+    assert!(!super::was_others(
+        &kept("one"),
+        &s,
+        Path::new("C:/Pictures"),
+        "two"
+    ));
+    s.choose(root.into());
+    assert!(super::was_others(&kept("one"), &s, root, "two"));
     // Another folder has nothing to do with it.
     assert!(!super::was_others(
         &kept("one"),

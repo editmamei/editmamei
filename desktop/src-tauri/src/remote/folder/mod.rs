@@ -81,6 +81,14 @@ impl Settings {
         }
     }
 
+    /// Whose folder it was says nothing about another one.
+    fn choose(&mut self, folder: PathBuf) {
+        if self.folder.as_ref() != Some(&folder) {
+            self.user = None;
+        }
+        self.folder = Some(folder);
+    }
+
     /// The files in it are one person's: they never go to the account of another who signed in since.
     fn is_theirs(&self, user: &str) -> Result<(), String> {
         let same = self.user.as_deref().is_none_or(|u| u == user);
@@ -842,8 +850,9 @@ fn turn_on_at(app: &AppHandle, agreed: Option<u32>, inside: bool) -> Result<(), 
     if asks.is_some() {
         if inside {
             // The answer is about this one.
-            let folder = Some(root);
-            save(app, &Settings { folder, ..was })?;
+            let mut s = was;
+            s.choose(root);
+            save(app, &s)?;
         }
         set(app, |l| l.found = asks);
         return Ok(());
@@ -930,7 +939,7 @@ pub fn choose(app: &AppHandle, picked: &Path) -> Result<(), String> {
     let home = app.path().home_dir().ok();
     let home = home.and_then(|h| crate::files::local_path(&h.to_string_lossy()).ok());
     let itself = is_itself(&real, was_ours(app, &real, &user), home.as_deref());
-    s.folder = Some(if itself { real } else { real.join(FOLDER) });
+    s.choose(if itself { real } else { real.join(FOLDER) });
     save(app, &s)?;
     set(app, |l| l.found = None);
     Ok(())
