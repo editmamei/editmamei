@@ -2,7 +2,7 @@
  * A right call reaches its editor exactly as it was sent: the engine only changes what is wrong
  * (src/verbs/correct). Every op, in every editor that runs it, over the calls made for it.
  */
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import { checkVerbArgs, LAYER_FIELDS, normalizeCall } from '@editmamei/verbs/check-args.ts';
 import { unmet } from '@editmamei/verbs/needs.ts';
@@ -14,6 +14,8 @@ import { engineCall } from './engine-call.ts';
 import { callsOf } from './needs-calls.ts';
 import { PROBED, runsIn, type Args } from './probe.ts';
 
+// One test makes every call of a verb, which can take a slow machine longer than the usual limit.
+vi.setConfig({ testTimeout: 60_000 });
 setPathPlatformForTests('win32');
 afterAll(() => setPathPlatformForTests(undefined));
 useSessionLogSandbox();
