@@ -232,6 +232,7 @@ describe('when the account is asked', () => {
     ['failed', 1],
     ['full', 1],
     ['stopped', 2],
+    ['waits', 2],
     ['already', 1],
     ['on', 1]
   ] as const)('goes on by itself only when nothing was activated (%s)', async (found, times) => {

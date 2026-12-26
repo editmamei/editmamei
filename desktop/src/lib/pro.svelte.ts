@@ -99,7 +99,7 @@ class AccountPro {
       return;
     }
     // Only an answer from before any activation is asked for again without the person: each activation can take a place.
-    if (found !== 'none' && found !== 'unchecked' && found !== 'stopped') this.buyingUntil = 0;
+    if (found !== 'none' && found !== 'unchecked' && found !== 'stopped' && found !== 'waits') this.buyingUntil = 0;
     await this.refresh();
     if (found !== 'on' && found !== 'already') return;
     await edition.refresh();

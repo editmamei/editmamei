@@ -254,6 +254,13 @@ fn see(license: &impl License) {
     }
 }
 
+/// Whether the license here is the account's. The window asks at each start, also when Pro is on and nothing else looks, so
+/// this is where a license that was pasted or activated in a terminal is seen.
+fn look(license: &impl License) -> bool {
+    see(license);
+    from_account(license)
+}
+
 /// Whether Pro waits for the person: they gave up this computer's place (here, in a terminal or in the account portal), or
 /// the last activation did not work, and each one can take a place.
 fn held(license: &impl License) -> bool {
@@ -404,6 +411,8 @@ impl ProState {
                 release(license);
                 return Found::Already;
             }
+            // The check itself may be what found out about a removal in the portal.
+            Some(false) if !at_start => overrule(license),
             Some(false) => {}
             None => return Found::Unchecked,
         }
@@ -498,7 +507,6 @@ impl ProState {
         F: Future<Output = Result<CliOutput, String>>,
     {
         let _turn = self.own_step().await;
-        see(license);
         // Settles a note that was left open, so that it does not claim what is pasted now.
         match license.activation() {
             Some(now) if from_account(license) => note(license, &now),
@@ -550,10 +558,7 @@ pub async fn pro_turn_on(
 /// Whether Pro on this computer came with the sign-in, so that signing out turns it off.
 #[tauri::command]
 pub fn pro_from_account(app: AppHandle) -> bool {
-    let license = Engine(&app);
-    // The window asks this at each start, also when Pro is on and nothing else looks.
-    see(&license);
-    from_account(&license)
+    look(&Engine(&app))
 }
 
 #[tauri::command]

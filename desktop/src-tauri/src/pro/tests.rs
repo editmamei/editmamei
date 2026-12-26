@@ -27,6 +27,8 @@ struct Fixture {
     refuses: StdMutex<Option<CliOutput>>,
     /// `activate` stores the license, and then does not end well.
     breaks: bool,
+    /// The check of the license is what finds out that this computer was taken off it.
+    finds_removal: std::sync::atomic::AtomicBool,
     /// `deactivate`: the service does not hear of it, or nothing happens at all.
     unheard: bool,
     stuck: bool,
@@ -50,6 +52,7 @@ impl Fixture {
             first: StdMutex::default(),
             refuses: StdMutex::default(),
             breaks: false,
+            finds_removal: std::sync::atomic::AtomicBool::new(false),
             unheard: false,
             stuck: false,
             deactivated: AtomicU32::new(0),
@@ -82,6 +85,12 @@ impl Drop for Fixture {
 
 impl License for Fixture {
     async fn works(&self) -> Option<bool> {
+        if self.finds_removal.swap(false, Ordering::SeqCst) {
+            let id = self.activation().unwrap();
+            let rec = json!({ "activation_id": id, "activation_removed": true });
+            std::fs::write(self.dir.join("license.json"), rec.to_string()).unwrap();
+            *self.works.lock().unwrap() = Some(false);
+        }
         let first = self.first.lock().unwrap().pop();
         first.unwrap_or(*self.works.lock().unwrap())
     }
@@ -622,19 +631,25 @@ async fn a_start_takes_back_no_place_the_person_gave_up() {
         "terminal",
         "a pasted key, terminal",
         "a pasted key, terminal, and another one refused",
+        "a key pasted since the start, terminal",
         "portal",
         "a pasted key, portal",
     ] {
         let (pro, mut here) = (ProState::default(), Fixture::new());
-        if how.starts_with("a pasted key") {
+        if how == "a pasted key, the engine broke off" {
+            // Nothing looked before the person deactivated it.
             here.has("pasted", true);
-            // As the window has it looked at each start.
-            see(&here);
+        } else if how == "a key pasted since the start, terminal" {
+            let pasted = Key("PASTED-KEY".into());
+            pro.paste(&here, here.activate(&pasted)).await.unwrap();
+        } else if how.starts_with("a pasted key") {
+            here.has("pasted", true);
+            assert!(!look(&here), "{how}");
         } else {
             assert_eq!(pro.turn_on(&connect, &here).await, Found::On, "{how}");
         }
         match how {
-            "terminal" | "a pasted key, terminal" => {
+            "terminal" | "a pasted key, terminal" | "a key pasted since the start, terminal" => {
                 here.deactivate().await.unwrap();
             }
             "a pasted key, terminal, and another one refused" => {
@@ -724,6 +739,15 @@ async fn asking_by_hand_overrules_a_removal_in_the_portal_until_the_next_one() {
     assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::On);
     removed(&here.activation().unwrap());
     assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Waits);
+
+    // The same when nobody knew of the removal until the person asked.
+    let here = Fixture::new();
+    here.has("act-old", true);
+    look(&here);
+    here.finds_removal.store(true, Ordering::SeqCst);
+    *here.refuses.lock().unwrap() = Some(said(1, "activate failed: seat_limit_reached"));
+    assert_eq!(pro.turn_on(&connect, &here).await, Found::Full);
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::On);
 }
 
 #[tokio::test]
