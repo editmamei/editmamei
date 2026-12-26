@@ -375,8 +375,15 @@ export class RemoteGuard {
     const no = 'Remote control saves photos to its own output folder only.';
     if (typeof path !== 'string' || !path) return `${field} is needed.`;
     if (!root || localPathProblem(path)) return no;
+    let found;
+    try {
+      found = lstatSync(path, { throwIfNoEntry: false });
+    } catch {
+      // Below a file, say, or not to be looked at: no place for a folder.
+      return no;
+    }
     // One that is there is the folder itself, or one straight in it, and no link to elsewhere.
-    if (lstatSync(path, { throwIfNoEntry: false })) {
+    if (found) {
       const at = real(path);
       const there = at === root || (at !== undefined && dirname(at) === root);
       return there && real(dirname(path)) === dirname(at!) && basename(path) === basename(at!)
