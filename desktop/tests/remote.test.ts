@@ -239,6 +239,7 @@ describe('the Remote control page', () => {
     const card = folderCard({ stage: 'off', found });
     expect(card).toContain('This folder has 240 photos (3.1 GB)');
     expect(card).toContain('a photo you delete in one is deleted in the other');
+    expect(card).toContain('Here it goes to the Recycle Bin, and in your account to the trash');
     expect(button(card, 'photo-folder-on')).toContain('disabled=""');
     for (const what of ['add', 'inside', 'no'] as const) {
       expect(button(card, `photo-folder-found-${what}`)).not.toBe('');
