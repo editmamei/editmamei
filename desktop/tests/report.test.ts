@@ -14,6 +14,7 @@ import {
   type Form
 } from '../src/lib/report/report';
 import { fromDataUrl } from '../src/lib/report/screenshot';
+import { PATHS_TO_CLEAN } from '../../tests/fixtures/paths-to-clean';
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
 
@@ -100,6 +101,30 @@ describe('path folding', () => {
     expect(foldPaths('"/home/ana/work/a.xcf"')).toBe('"a.xcf"');
     expect(foldPaths('~/Pictures/Acme Corp/a.jpg')).not.toContain('Pictures');
     expect(foldPaths('file:///Users/ana/x/y.png')).toBe('y.png');
+  });
+
+  for (const [label, path] of PATHS_TO_CLEAN)
+    it(`leaves only the file name: ${label}`, () => {
+      expect(foldPaths(`failed reading ${path} while opening`)).toBe('failed reading x.psd while opening');
+      expect(foldPaths(`{"code":"ENOENT","path":"${path}"}`)).toBe('{"code":"ENOENT","path":"x.psd"}');
+    });
+
+  it('leaves no part of the name of a quoted home folder', () => {
+    for (const home of ['C:\\Users\\Jane Doe', 'C:\\\\Users\\\\Jane Doe', '/Users/Jane Doe', "/home/Jane O'Brien Doe"])
+      for (const q of ["'", '"']) {
+        const out = foldPaths(`scandir ${q}${home}${q} then "stop"`);
+        expect(out).not.toMatch(/Jane|Brien|Doe/);
+        expect(out).toMatch(/^scandir .* then "stop"$/);
+      }
+  });
+
+  it('stays quick on long text that is almost a path', () => {
+    for (const piece of ['\\', '\\\\a', "a' ", 'a ', "'", '/a', '~\\', 'C:\\a ', 'Users\\', 'home/a ', 'file://a/', '\\?']) {
+      const start = performance.now();
+      foldPaths('C:\\' + piece.repeat(4000));
+      foldPaths(piece.repeat(4000));
+      expect(performance.now() - start, JSON.stringify(piece)).toBeLessThan(2000);
+    }
   });
 
   it('drops a home folder name that survives a path with spaces', () => {

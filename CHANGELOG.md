@@ -17,6 +17,21 @@ earlier versions are preserved in the archived wiki repository's
   that computer and frees its place. Pasting a key still works, with or without an account, and Pro you turned on that way
   stays on when you sign out.
 
+### Changed
+
+- **The Desktop chat asks before it spends Adobe credits or changes the settings file a raw photo already has.** Both
+  now ask in every approval mode. For a settings file, that is once per photo and chat.
+- **Desktop updates are tied to their version.** The app installs an update only when its signature names the version it
+  was offered.
+
+### Fixed
+
+- **The Desktop chat asks before replacing a file, however the assistant words the call.** The card for closing a photo
+  also says when it is saved first, and the card for a mindset says when one is saved or deleted.
+- **Chats with a model on your own computer connect straight to it,** also when the system uses a proxy.
+- **Problem reports and diagnostics shorten more kinds of paths to the file name,** such as folders with an apostrophe or
+  parentheses in their name. The Diagnostic detail switch in Desktop now says what the error text can contain.
+
 ## [Editmamei Desktop 0.12.1] — 2026-12-25
 
 ### Changed

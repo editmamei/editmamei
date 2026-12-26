@@ -12,7 +12,7 @@
 // and the Linux packages (required: every release covers all five platforms):
 //   Editmamei Desktop_<version>_amd64.deb / _arm64.deb         linux-x86_64-deb / linux-aarch64-deb (also linux-x86_64 / linux-aarch64)
 //   Editmamei Desktop-<version>-1.x86_64.rpm / .aarch64.rpm    linux-x86_64-rpm / linux-aarch64-rpm
-// Each gets a .sig beside it, and latest.json is written to --dir. The key's password comes from
+// Each gets a .sig beside it, made for this version (the app refuses any other), and latest.json is written to --dir. The key's password comes from
 // TAURI_SIGNING_PRIVATE_KEY_PASSWORD or --password-file.
 //
 // --upload puts the update files under desktop/<version>/ in the downloads bucket, then latest.json at
@@ -23,7 +23,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { REQUIRED_PLATFORMS, buildFeed, pickUpdateFiles, withDefaultKeys } from './update-feed-lib.mjs';
+import { REQUIRED_PLATFORMS, buildFeed, pickUpdateFiles, signedVersion, withDefaultKeys } from './update-feed-lib.mjs';
 
 const BUCKET = 'editmamei-desktop-builds';
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -73,11 +73,14 @@ const files = {};
 for (const [platform, name] of Object.entries(picked)) {
   const path = join(dir, name);
   // The password goes through the environment, not the command line.
-  runNode(tauriCli, ['signer', 'sign', '-f', key, path], {
+  runNode(tauriCli, ['signer', 'sign', '-f', key, '--app-version', version, path], {
     TAURI_SIGNING_PRIVATE_KEY_PASSWORD: password,
   });
   if (!existsSync(`${path}.sig`)) throw new Error(`signing ${name} wrote no .sig`);
-  files[platform] = { name, signature: readFileSync(`${path}.sig`, 'utf8') };
+  const signature = readFileSync(`${path}.sig`, 'utf8');
+  const signedFor = signedVersion(signature);
+  if (signedFor !== version) throw new Error(`${name} is signed for ${signedFor ?? 'no version'}, not ${version}`);
+  files[platform] = { name, signature };
 }
 
 const feed = buildFeed({

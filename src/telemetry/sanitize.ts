@@ -33,7 +33,11 @@ function homedirPrefixes(): string[] {
     /* defensive */
   }
   if (process.platform === 'win32') {
-    for (const v of [...set]) set.add(v.replace(/\\/g, '/'));
+    // Also with every backslash doubled, as JSON and Python's errors write a path.
+    for (const v of [...set]) {
+      set.add(v.replace(/\\/g, '/'));
+      set.add(v.replace(/\\/g, '\\\\'));
+    }
   }
   return [...set];
 }
@@ -41,7 +45,7 @@ function homedirPrefixes(): string[] {
 /**
  * Collapse absolute path tokens to their basename so intermediate directory names (which
  * can carry PII — client names, project codenames) never ship. Matches, in order:
- *   - Windows drive paths: `C:\a\b`, `C:/a/b`
+ *   - Windows drive paths: `C:\a\b`, `C:/a/b`, also behind a `\\?\` or `\\.\` prefix
  *   - UNC paths: `\\server\share\a\b` (no drive letter — these would otherwise survive the
  *     later backslash→slash pass with their directory names intact)
  *   - `file://` URLs: `file:///Users/me/a.psd`
@@ -54,6 +58,9 @@ function homedirPrefixes(): string[] {
  * Multi-segment / drive / UNC / file matches reduce to their final segment; an anchored
  * single-segment POSIX token reduces to a `/…` redaction marker (no real basename to keep —
  * the lone segment IS the name we must drop).
+ *
+ * A run of backslashes counts as one separator: JSON and Python's errors double every backslash of
+ * a path. A run of forward slashes does not, so web addresses are treated as before.
  */
 // A directory segment may hold single spaces ("Acme Corp") as long as a separator follows it,
 // so a match always runs to the LAST separator and only the file name survives. The final
@@ -72,6 +79,7 @@ const folder = (chars: string): string => `'*${chars}+(?:'+${chars}+)*'*`;
 const WIN_CHARS = String.raw`[^\s"'\\/:]`;
 const TILDE_CHARS = String.raw`[^\s"'\\/]`;
 const POSIX_CHARS = String.raw`[^\s"'/]`;
+const SEP = String.raw`(?:\\+|\/)`;
 const DIR = String.raw`${folder(WIN_CHARS)}(?: ${folder(WIN_CHARS)})*`;
 const TILDE_WORD = name(TILDE_CHARS);
 const TILDE_DIR = String.raw`${folder(TILDE_CHARS)}(?: ${folder(TILDE_CHARS)})*`;
@@ -81,10 +89,10 @@ const POSIX_DIR = String.raw`${POSIX_FOLDER}(?: ${POSIX_FOLDER})*`;
 const SINGLE_SEG_POSIX = new RegExp(String.raw`(^|\s)\/${POSIX_FOLDER}(?=$|\s)`);
 const PATH_TOKEN = new RegExp(
   [
-    String.raw`[A-Za-z]:[\\/](?:${DIR}[\\/])*[^\s"']*`,
-    String.raw`\\\\(?:${DIR}[\\/])*[^\s"']+`,
+    String.raw`(?:\\+[?.]\\+)?[A-Za-z]:${SEP}(?:${DIR}${SEP})*[^\s"']*`,
+    String.raw`\\{2,}(?:${DIR}${SEP})*[^\s"']+`,
     String.raw`file:\/\/(?:(?:${POSIX_DIR})?\/)*(?:${POSIX_WORD})?`,
-    String.raw`(?<![\w~])~(?:[\\/]${TILDE_DIR}(?=[\\/]))*[\\/]${TILDE_WORD}[\\/]?`,
+    String.raw`(?<![\w~])~(?:${SEP}${TILDE_DIR}(?=[\\/]))*${SEP}${TILDE_WORD}[\\/]?`,
     String.raw`\/${POSIX_FOLDER}(?:\/${POSIX_DIR}(?=\/))*\/${POSIX_WORD}\/?`,
     String.raw`(?:^|\s)\/${POSIX_FOLDER}(?=$|\s)`,
   ].join('|'),
@@ -113,8 +121,8 @@ function basenamePaths(s: string): string {
  * unrelated text untouched.
  */
 const USER_NAME = folder(String.raw`[^\\/\s"']`);
-const USERS_DIR = new RegExp(String.raw`\bUsers([\\/])${USER_NAME}`, 'g');
-const HOME_DIR = new RegExp(String.raw`\bhome([\\/])${USER_NAME}`, 'g');
+const USERS_DIR = new RegExp(String.raw`\bUsers(${SEP})${USER_NAME}`, 'g');
+const HOME_DIR = new RegExp(String.raw`\bhome(${SEP})${USER_NAME}`, 'g');
 function redactGenericUserDirs(s: string): string {
   let out = s.replace(USERS_DIR, 'Users$1~');
   if (process.platform !== 'win32') {

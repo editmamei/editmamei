@@ -1,4 +1,6 @@
 // F01: turning Offline mode off brings back what it turned off, and no setting is left where the app cannot reach it.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { afterOfflineNote, onBeforeOffline, rememberBeforeOffline, takeBeforeOffline } from '../src/lib/settings/offline';
 
@@ -10,6 +12,16 @@ function memory() {
     removeItem: (k: string) => void m.delete(k)
   };
 }
+
+describe('the words beside Diagnostic detail', () => {
+  it('say what the error text can hold, with the privacy policy one click away', () => {
+    const src = readFileSync(resolve(__dirname, '../src/lib/settings/General.svelte'), 'utf8');
+    const entry = src.slice(src.indexOf("key: 'telemetry.diagnostics'"), src.indexOf("key: 'update_check'"));
+    expect(entry).toMatch(/can name a layer or repeat a value/);
+    expect(entry).not.toMatch(/taken out|removed/);
+    expect(entry).toContain('link: true');
+  });
+});
 
 describe('offline mode round trip', () => {
   it('remembers what was on, and gives it back once', () => {
