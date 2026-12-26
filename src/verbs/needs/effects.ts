@@ -205,12 +205,24 @@ export const EFFECTS: Record<string, VerbNeeds> = {
         field: 'edit',
         fix: ask('which grain layer'),
       },
-      ...(['smart', 'opacity', 'edit'] as const).map((field) => ({
-        kind: 'not_with' as const,
-        field: { field },
+      {
+        kind: 'not_with',
+        field: { field: 'on_copy', is: [true] },
+        beside: { field: 'edit' },
+        fix: LEAVE_OUT,
+      },
+      {
+        kind: 'not_with',
+        field: { field: 'smart' },
         beside: { field: 'on_copy', is: [true] },
         fix: DROP,
-      })),
+      },
+      {
+        kind: 'not_with',
+        field: { field: 'opacity' },
+        beside: { field: 'on_copy', is: [true] },
+        fix: step('put the effect on a copy of the layer, then set the copy’s opacity'),
+      },
       {
         kind: 'not_with',
         field: { field: 'smart' },
@@ -243,9 +255,16 @@ export const EFFECTS: Record<string, VerbNeeds> = {
         kind: 'lacks',
         editors: ['photoshop'],
         ops: BAKED,
-        fields: ['opacity', 'edit'],
+        fields: ['opacity'],
         values: { smart: [true] },
         fix: LEAVE_OUT,
+      },
+      {
+        kind: 'lacks',
+        editors: ['photoshop'],
+        ops: BAKED,
+        fields: ['edit'],
+        fix: ask('whether to add it again: a baked effect keeps no settings'),
       },
       {
         kind: 'lacks',
@@ -294,7 +313,7 @@ export const EFFECTS: Record<string, VerbNeeds> = {
         values: { on_copy: [true] },
         fix: step('duplicate the layer first'),
       },
-      { kind: 'lacks', editors: ['gimp'], values: { smart: [false] }, fix: step('bake it after') },
+      { kind: 'lacks', editors: ['gimp'], values: { smart: [false] }, fix: LEAVE_OUT },
       {
         kind: 'lacks',
         editors: ['gimp'],

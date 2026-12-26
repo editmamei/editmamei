@@ -250,7 +250,11 @@ function broken(
     case 'some_of':
       return !editing && !need.fields.some((f) => given(args, f)) ? need.fields : [];
     case 'one_way': {
-      const used = need.ways.filter((w) => w.some((f) => given(args, f)));
+      // A way that is all there wins over half of a pair.
+      const half = (w: readonly string[]) => w.length === 2 && !w.every((f) => given(args, f));
+      const used = need.ways
+        .filter((w) => w.some((f) => given(args, f)))
+        .sort((a, b) => Number(half(a)) - Number(half(b)));
       return used.slice(1).flatMap((w) => w.filter((f) => given(args, f)));
     }
     case 'together': {

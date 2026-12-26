@@ -1,0 +1,329 @@
+/**
+ * What the engine may do to a call (src/verbs/correct), and what it may not: the parts of a call
+ * that an app asks the person about are never decided here.
+ */
+import { afterAll, describe, expect, it } from 'vitest';
+import { REMOTE_NEVER_FIELDS, REMOTE_VERBS } from '@editmamei/core/remote-guard.ts';
+import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
+import { guardedChanges, GUARDED_FIELDS, opIsGuarded } from '@editmamei/verbs/correct/guard.ts';
+import { inForm } from '@editmamei/verbs/correct/form.ts';
+import { frameAround } from '@editmamei/verbs/correct/photo.ts';
+import { freeName } from '@editmamei/verbs/correct/read.ts';
+import { mergedStops } from '@editmamei/verbs/correct/steps.ts';
+import { VerbEngine } from '@editmamei/verbs/engine.ts';
+import { VerbError } from '@editmamei/verbs/types.ts';
+import { setPathPlatformForTests } from '@editmamei/utils/local-path.ts';
+import { PATH_ARGS, READ_BY_NAME } from '../../desktop/src/lib/chat/tools.ts';
+import { useSessionLogSandbox } from '../fixtures/session-log-sandbox.ts';
+import { engineCall, PHOTO } from './engine-call.ts';
+import { PROBED, verbNamed, type Args } from './probe.ts';
+
+setPathPlatformForTests('win32');
+afterAll(() => setPathPlatformForTests(undefined));
+useSessionLogSandbox();
+
+const [photoshop, gimp, photocraft] = PROBED as [
+  (typeof PROBED)[number],
+  (typeof PROBED)[number],
+  (typeof PROBED)[number],
+];
+const ok = (sc: Args = {}) => ({
+  content: [{ type: 'text' as const, text: 'ok' }],
+  structuredContent: sc,
+});
+const refuse =
+  (message: string, code: 'bad_input' | 'edit_failed' = 'bad_input') =>
+  () => {
+    throw new VerbError(message, code);
+  };
+
+describe('what a correction may not decide', () => {
+  /** Fields of these names that hold no file and allow nothing, by verb. */
+  const NOT_FILES: Record<string, string> = {
+    'path path': 'a path drawn in the photo, by its name',
+    'paint path': 'the same',
+    'text path': 'the same',
+    'shape path': 'the same',
+    'layer_mask path': 'the same',
+    'layer_mask source': 'what the mask is made from',
+    'apply_image source': 'a layer’s name',
+    'place_image source': 'the same',
+  };
+
+  it('covers every field an app checks as a file, or Remote control refuses', () => {
+    const checked = new Set([...PATH_ARGS, ...READ_BY_NAME, ...REMOTE_NEVER_FIELDS]);
+    const open = CORE_VERBS.flatMap((v) =>
+      Object.entries((v.input.properties ?? {}) as Record<string, { enum?: unknown[] }>)
+        .filter(([k, s]) => checked.has(k) && !GUARDED_FIELDS.has(k) && !s.enum)
+        .map(([k]) => `${v.name} ${k}`)
+    );
+    expect(open.filter((k) => !(k in NOT_FILES))).toEqual([]);
+  });
+
+  it('covers every op Remote control refuses', () => {
+    for (const [name, rule] of Object.entries(REMOTE_VERBS)) {
+      const verb = CORE_VERBS.find((v) => v.name === name);
+      for (const op of rule.never ?? []) {
+        if (verb?.ops.some((o) => o.name === op)) expect(opIsGuarded(verb, op), op).toBe(true);
+      }
+    }
+  });
+
+  it.each([
+    ['open_photo', { path: 'C:/Photos/a.jpg' }, 'file_path'],
+    ['export_photo', { file_path: 'C:/Photos/a.webp' }, 'file_path'],
+    ['export_photo', { params: { file_path: 'C:/Photos/a.jpg', overwrite: true } }, 'file_path'],
+    ['layer', { type: 'delete', layer: 'Logo' }, 'op'],
+  ])('%s %j is answered with the call to send', async (verb, args, field) => {
+    const r = await engineCall(photoshop, verb, args, { main: () => ok() });
+    expect(r.refused).toBe(true);
+    expect(r.ran).toEqual([]);
+    expect(r.code).toBe('bad_input');
+    expect(r.text).toContain(field);
+    expect(r.suggested?.verb).toBe(verb);
+    const again = await engineCall(photoshop, verb, r.suggested!.args, { main: () => ok() });
+    expect(again.refused, again.text).toBe(false);
+    expect(again.adjusted).toEqual([]);
+  });
+
+  it('sees a guarded field given another value, added, or an answer to which document lost', () => {
+    const verb = verbNamed('export_photo');
+    const at = (args: Args) => ({ op: 'default', args });
+    const a = { file_path: 'C:/a.jpg', document: 'ps:1' };
+    expect(guardedChanges(verb, at(a), at(a))).toEqual([]);
+    expect(guardedChanges(verb, at(a), at({ ...a, file_path: 'C:/b.jpg' }))).toEqual(['file_path']);
+    expect(guardedChanges(verb, at(a), at({ ...a, overwrite: true }))).toEqual(['overwrite']);
+    expect(guardedChanges(verb, at(a), at({ file_path: 'C:/a.jpg' }))).toEqual(['document']);
+    expect(guardedChanges(verb, at({ ...a, overwrite: true }), at(a))).toEqual([]);
+  });
+
+  it.each([
+    ['layer', { op: 'delete' }],
+    ['history', { op: 'delete' }],
+    ['saved_selection', { op: 'delete' }],
+  ])('%s %j never gets a name to delete', async (verb, args) => {
+    const r = await engineCall(gimp, verb, args);
+    if (!r.refused) return expect(r.main).not.toHaveProperty('name');
+    expect(r.ran).toEqual([]);
+    expect(r.suggested).toBeUndefined();
+  });
+
+  it('keeps a field that says where the edit goes, and refuses it with the rest', async () => {
+    const region = { x: 0, y: 0, width: 9, height: 9 };
+    const r = await engineCall(photoshop, 'add_adjustment', { type: 'invert', region });
+    expect(r.refused).toBe(true);
+    expect(r.ran).toEqual([]);
+  });
+});
+
+describe('calls the engine adds', () => {
+  const copied = { type: 'gaussian_blur', radius_px: 4, layer: 'Logo', on_copy: true, opacity: 40 };
+  const invert = { type: 'levels', gamma: 1.2, invert_mask: true };
+
+  it('puts the selection back, also when the call fails', async () => {
+    for (const main of [() => ok(), refuse('no', 'edit_failed')]) {
+      const r = await engineCall(gimp, 'add_adjustment', invert, { main });
+      expect(r.ran.map((x) => `${x.verb} ${x.op}`)).toEqual([
+        'select invert',
+        'add_adjustment levels',
+        'select invert',
+      ]);
+    }
+  });
+
+  it('says when something could not be put back, also of a refused call', async () => {
+    const r = await engineCall(gimp, 'add_effect', copied, {
+      main: refuse('no', 'edit_failed'),
+      fails: ['layer delete'],
+    });
+    expect(r.refused).toBe(true);
+    expect(r.notDone.join()).toContain('layer delete');
+  });
+
+  it('runs nothing when the first of them fails, and undoes nothing', async () => {
+    const r = await engineCall(gimp, 'add_adjustment', invert, { fails: ['select invert'] });
+    expect(r.refused).toBe(true);
+    expect(r.ran.map((x) => x.verb)).toEqual(['select']);
+    expect(r.text).toContain('Nothing was changed');
+  });
+
+  it('puts an effect on a copy that has a name of its own', async () => {
+    const tree = [...(PHOTO['inspect layers']!.tree as Args[]), { name: 'Logo copy' }];
+    const r = await engineCall(gimp, 'add_effect', copied, {
+      main: () => ok(),
+      photo: { 'inspect layers': { tree } },
+    });
+    expect(r.ran.map((x) => [x.op, x.args.layer, x.args.name])).toEqual([
+      ['duplicate', 'Logo', 'Logo copy 2'],
+      ['gaussian_blur', 'Logo copy 2', undefined],
+      ['set', 'Logo copy 2', undefined],
+    ]);
+    expect(r.ran[2]!.args.opacity).toBe(40);
+  });
+
+  it('deletes the copy, and only the copy, when the effect fails', async () => {
+    const r = await engineCall(gimp, 'add_effect', copied, { main: refuse('no', 'edit_failed') });
+    expect(r.refused).toBe(true);
+    expect(r.ran.at(-1)).toMatchObject({ op: 'delete', args: { layer: 'Logo copy' } });
+    expect(r.ran.filter((x) => x.op === 'delete')).toHaveLength(1);
+  });
+
+  it('says so when one that follows fails', async () => {
+    const r = await engineCall(gimp, 'add_effect', copied, {
+      main: () => ok(),
+      fails: ['layer set'],
+    });
+    expect(r.refused).toBe(false);
+    expect(r.notDone.join()).toContain('layer set');
+  });
+
+  it('adds none that the editor can’t run', async () => {
+    const heal = { op: 'heal', points: [[10, 10]] };
+    const without = {
+      ...photocraft,
+      bindings: {
+        ...photocraft.bindings,
+        retouch: { heal: photocraft.bindings.retouch!.heal },
+      },
+    } as typeof photocraft;
+    const r = await engineCall(without, 'retouch', heal, { main: () => ok() });
+    expect(r.refused).toBe(true);
+    expect(r.ran).toEqual([]);
+    expect(r.text).toContain('offset_px');
+  });
+});
+
+describe('a second try', () => {
+  it('follows a refusal the photo explains, once', async () => {
+    const call = { op: 'set', layer: 'logo', opacity: 50 };
+    const r = await engineCall(photoshop, 'layer', call, {
+      main: (a) => (a.layer === 'Logo' ? ok() : refuse('No layer is named "logo".')()),
+    });
+    expect(r.refused).toBe(false);
+    expect(r.ran.map((x) => x.args.layer)).toEqual(['logo', 'Logo']);
+    expect(r.adjusted.join()).toContain('layer Logo');
+
+    const twice = await engineCall(photoshop, 'layer', call, { main: refuse('No.') });
+    expect(twice.refused).toBe(true);
+    expect(twice.ran).toHaveLength(2);
+  });
+
+  it('is not made when the photo explains nothing', async () => {
+    const call = { op: 'set', layer: 'Logo', opacity: 50 };
+    const r = await engineCall(photoshop, 'layer', call, { main: refuse('Busy.') });
+    expect(r.ran).toHaveLength(1);
+    expect(r.text).toContain('Busy.');
+    expect(r.suggested).toBeUndefined();
+  });
+
+  it('never renames what a delete is for', async () => {
+    const r = await engineCall(
+      photoshop,
+      'layer',
+      { op: 'delete', layer: 'logo' },
+      {
+        main: refuse('No layer is named "logo".'),
+      }
+    );
+    expect(r.ran).toHaveLength(1);
+    expect(r.refused).toBe(true);
+  });
+
+  it('is not made after GIMP says it restarted', async () => {
+    const r = await engineCall(
+      gimp,
+      'layer',
+      { op: 'set', layer: 'logo', opacity: 5 },
+      {
+        main: refuse('gimp_session_restarted: reopen the file', 'edit_failed'),
+      }
+    );
+    expect(r.ran).toHaveLength(1);
+    expect(r.text).toContain('gimp_session_restarted');
+  });
+
+  it('cuts an area at the edge of the photo, never moves it', async () => {
+    const main = (a: Args) => {
+      const b = a.region as { x: number; width: number };
+      return b.x + b.width <= 1200 ? ok() : refuse('The region falls outside the photo.')();
+    };
+    const box = { x: 1000, y: 100, width: 400, height: 300 };
+    const cut = await engineCall(photoshop, 'crop', { region: box }, { main });
+    expect(cut.main?.region).toEqual({ ...box, width: 200 });
+    const away = { ...box, x: 5000 };
+    const r = await engineCall(photoshop, 'crop', { region: away }, { main });
+    expect(r.refused).toBe(true);
+    expect(r.ran).toHaveLength(1);
+  });
+});
+
+describe('a call left with nothing to do', () => {
+  it('is refused for what it asked', async () => {
+    const r = await engineCall(gimp, 'layer', { op: 'set', layer: 'Logo', blend_mode: 'dissolve' });
+    expect(r.refused).toBe(true);
+    expect(r.text).toContain('dissolve');
+  });
+});
+
+describe('where a call would go', () => {
+  const engine = () => {
+    const e = new VerbEngine({ adapters: [photoshop], invoke: async () => ok(), has: () => true });
+    e.remember({ editor: 'photoshop', id: '1' });
+    return e;
+  };
+
+  it('is told for a wrong call that would be put right', async () => {
+    const at = await engine().target(verbNamed('layer'), {
+      op: 'set',
+      layer_name: 'A',
+      opacity: 5,
+    });
+    expect(at).toEqual({ editor: 'photoshop', document: 'ps:1' });
+  });
+
+  it('is not told for one that would be answered instead', async () => {
+    expect(await engine().target(verbNamed('open_photo'), { path: 'C:/a.jpg' })).toBeUndefined();
+  });
+});
+
+describe('the parts', () => {
+  it('reads a value in another form only one way', () => {
+    const number = { type: 'number', minimum: 0, maximum: 100 } as const;
+    expect(inForm('opacity', '60%', number)).toBe(60);
+    expect(inForm('opacity', 140, number)).toBe(100);
+    expect(inForm('opacity', 'a lot', number)).toBe('a lot');
+    expect(inForm('width', 90000, { type: 'integer', maximum: 30000 })).toBe(90000);
+    const color = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' } as const;
+    expect(inForm('color', 'white', color)).toBe('#ffffff');
+    expect(inForm('color', 'whiteish', color)).toBe('whiteish');
+  });
+
+  it('merges two lists of stops', () => {
+    expect(
+      mergedStops(
+        [
+          { color: '#000000', at: 0 },
+          { color: '#ffffff', at: 100 },
+        ],
+        [
+          { at: 0, opacity: 100 },
+          { at: 50, opacity: 0 },
+        ]
+      )
+    ).toEqual([
+      { color: '#000000', at: 0, opacity: 100 },
+      { color: '#808080', at: 50, opacity: 0 },
+      { color: '#ffffff', at: 100, opacity: 0 },
+    ]);
+  });
+
+  it('frames a subject as near its middle as the photo allows', () => {
+    const size = { width: 1200, height: 800 };
+    const keep = { x: 0, y: 0, width: 200, height: 800 };
+    expect(frameAround(keep, 1, size)).toEqual({ x: 0, y: 0, width: 800, height: 800 });
+  });
+
+  it('finds a name nothing has', () => {
+    expect(freeName('Group', ['Group', 'Group 2'])).toBe('Group 3');
+  });
+});

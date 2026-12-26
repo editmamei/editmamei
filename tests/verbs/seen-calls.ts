@@ -11,7 +11,11 @@ export interface SeenCall {
   args: Args;
   /** The call it means; the fields the engine finds a value for; or what only a person can say. */
   means:
-    { call: Args; notDone?: readonly string[] } | { finds: readonly string[] } | { asks: string };
+    | { call: Args; notDone?: readonly string[] }
+    | { finds: readonly string[] }
+    /** The engine never decides this part itself (correct/guard.ts): it answers with the call. */
+    | { offers: Args }
+    | { asks: string };
 }
 
 const BOX = { x: 40, y: 30, width: 300, height: 200 };
@@ -22,13 +26,13 @@ export const SEEN: readonly SeenCall[] = [
     why: 'path for file_path',
     verb: 'open_photo',
     args: { path: 'C:/Photos/harbor.jpg' },
-    means: { call: { file_path: 'C:/Photos/harbor.jpg' } },
+    means: { offers: { file_path: 'C:/Photos/harbor.jpg' } },
   },
   {
     why: 'source for file_path',
     verb: 'place_image',
     args: { source: 'C:/Photos/logo.png', at: [40, 40] },
-    means: { call: { file_path: 'C:/Photos/logo.png', at: [40, 40] } },
+    means: { offers: { file_path: 'C:/Photos/logo.png', at: [40, 40] } },
   },
   {
     why: 'layer_name for layer',
@@ -250,7 +254,7 @@ export const SEEN: readonly SeenCall[] = [
     why: 'an export with no name',
     verb: 'export_photo',
     args: { quality: 85 },
-    means: { finds: ['file_path'] },
+    means: { asks: 'file_path' },
   },
   {
     why: 'a flip with no direction',

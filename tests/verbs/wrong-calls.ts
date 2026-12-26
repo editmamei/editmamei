@@ -90,13 +90,19 @@ export function breaking(verb: VerbSpec, op: string, need: Need): Args[] {
         return [{ ...base, [need.fields[0]]: 200, [need.fields[1]]: 20 }];
       }
       const list = sample(need.list) as Record<string, unknown>[];
-      const falling = [100, 0].map((at) => ({ ...list[0], [need.by]: at }));
+      const falling = [100, 0].map((at) =>
+        Array.isArray(list[0]) ? [at, at] : { ...list[0], [need.by]: at }
+      );
       return [{ ...base, [need.list]: falling }];
     }
     case 'same_count': {
       const of = sample(need.of) as unknown[];
       return [
-        { ...base, [need.of]: of, [need.field]: Array.from({ length: of.length + 1 }, () => ({})) },
+        {
+          ...base,
+          [need.of]: of,
+          [need.field]: Array.from({ length: Math.max(of.length - 1, 1) }, () => ({})),
+        },
       ];
     }
     case 'takes': {

@@ -1,5 +1,6 @@
 /**
  * The verb layer: every verb call goes through `VerbEngine.call`, in this order:
+ *   correct what the call clearly means is put right (correct/), and the answer says so;
  *   check   the op is one of the verb's, and every field is one that op takes, of the right
  *           type (check-args.ts);
  *   resolve the document (editor-tagged id, or the session's recent one, or the editor's active);
@@ -11,12 +12,31 @@
  */
 import { delegateApprovalTo } from '../core/call-approval.js';
 import type { ToolResult, ToolSpec } from '../core/tool-registry.js';
+import { CORE_VERBS } from './catalog.js';
 import { checkVerbArgs, LAYER_FIELDS, normalizeCall } from './check-args.js';
+import {
+  assertUnguarded,
+  correctForm,
+  correctPhoto,
+  correctRules,
+  correctStray,
+  DocReader,
+  emptied,
+  needsOf,
+  rulesEditor,
+  waitsForDocument,
+  withCorrections,
+  withReadyCall,
+  Work,
+  type Args,
+  type SideCall,
+} from './correct/index.js';
 import { formatDoc, parseDoc } from './documents.js';
 import { BUILTIN_EDITORS, type EditorSet, isBuiltinEditor } from './editors.js';
 import { guideHint } from './guide-text.js';
 import { rewriteLegacyNames } from './legacy.js';
 import { respell } from './respell.js';
+import type { SurfaceText } from './places.js';
 import { parseEditor, Router } from './router.js';
 import {
   VerbError,
@@ -55,6 +75,20 @@ export interface VerbEngineDeps {
   sessionKey?(): string | undefined;
 }
 
+/** GIMP says this only once, when a restart lost the open images, so it is always passed on. */
+const RESTARTED = 'gimp_session_restarted';
+
+/** A call after the corrections that need no document. */
+interface Corrected {
+  /** As the caller sent it: what a correction is held against (correct/guard.ts). */
+  given: { op: unknown; args: Args };
+  op: string;
+  args: Args;
+  editor: EditorId | undefined;
+  /** Only the document can tell the rest. */
+  waits: boolean;
+}
+
 /** How many conversations' last-used documents are kept; the longest unused go first. */
 export const MAX_REMEMBERED_SESSIONS = 500;
 
@@ -80,6 +114,12 @@ export class VerbEngine {
       deps.defaultEditor,
       (editor) => deps.missing?.(editor) ?? false
     );
+  }
+
+  /** Where this host's editors run: an example's values are written for one place. */
+  private get places(): SurfaceText {
+    const { editors } = this.router;
+    return { places: new Set(this.deps.adapters.map((a) => editors.get(a.editor)!.place)) };
   }
 
   /**
@@ -176,12 +216,7 @@ export class VerbEngine {
     given: Record<string, unknown>
   ): Promise<{ editor: EditorId; document?: string } | undefined> {
     try {
-      const raw = normalizeCall(verb, given);
-      const op = this.opOf(verb, raw);
-      const checked = checkVerbArgs(verb, op, raw);
-      const args = verb.prepare ? verb.prepare(op, checked) : checked;
-      const editor = parseEditor(args.editor, this.router.editors);
-      await this.looked(args);
+      const { op, args, editor } = await this.corrected(verb, new Work(given));
       let doc = parseDoc(args.document, this.router.here(), this.router.editors);
       const recent = this.recentOf(this.keyNow());
       const route = this.router.route(verb, op, {
@@ -257,35 +292,165 @@ export class VerbEngine {
   }
 
   async call(verb: VerbSpec, args: Record<string, unknown>): Promise<ToolResult> {
+    const w = new Work(args);
+    const at: { op?: string; editor?: EditorId } = {};
     try {
-      return await this.callUnsafe(verb, args);
+      return withCorrections(await this.callUnsafe(verb, w, at), w);
     } catch (e) {
-      if (e instanceof VerbError) return errorResult(teach(verb, args, e));
-      throw e;
+      if (!(e instanceof VerbError)) throw e;
+      const ready =
+        at.op === undefined ? e : withReadyCall(verb, at.op, w.args, at.editor, e, this.places);
+      const told = ready === e ? teach(verb, w.args, e) : ready;
+      return withCorrections(errorResult(told), w, true);
     }
   }
 
-  private async callUnsafe(verb: VerbSpec, given: Record<string, unknown>): Promise<ToolResult> {
-    const raw = normalizeCall(verb, given);
-    const op = this.opOf(verb, raw);
+  /**
+   * The call put right as far as the call itself shows it, and checked. What only the document can
+   * tell is left (`waits`): the caller reads it once it knows the document. An editor that can't be
+   * chosen is reported after the check, as a wrong field is the more useful thing to hear.
+   */
+  private async corrected(
+    verb: VerbSpec,
+    w: Work,
+    at: { op?: string; editor?: EditorId } = {}
+  ): Promise<Corrected> {
+    w.args = normalizeCall(verb, w.args);
+    const given = { op: verb.opField ? w.args[verb.opField] : undefined, args: w.args };
+    correctForm(verb, w);
+    if (w.changed) w.args = normalizeCall(verb, w.args);
+    let op = this.opOf(verb, w.args);
+    at.op = op;
+    const needs = needsOf(verb);
+    let editor: EditorId | undefined;
+    let problem: unknown;
+    const choose = async () => {
+      try {
+        await this.looked(w.args);
+        editor = parseEditor(w.args.editor, this.router.editors);
+        const doc = parseDoc(w.args.document, this.router.here(), this.router.editors);
+        const recent = this.recentOf(this.keyNow());
+        const route = this.router.route(verb, op, {
+          doc,
+          editor,
+          recent: recent.doc,
+          recentEditor: recent.editor,
+        });
+        at.editor = rulesEditor(route.adapter, verb.name, op);
+        problem = undefined;
+      } catch (e) {
+        problem = e;
+      }
+    };
+    await choose();
+    op = await correctRules(verb, op, needs, at.editor, w);
+    correctStray(verb, op, w);
+    op = await correctRules(verb, op, needs, at.editor, w);
+    if (emptied(op, needs, at.editor, w)) {
+      w.reset(given.args);
+      op = this.opOf(verb, w.args);
+    }
+    if (op !== at.op) {
+      at.op = op;
+      await choose();
+    }
+    assertUnguarded(verb, given, op, w);
+    const waits = problem === undefined && waitsForDocument(verb, op, needs, at.editor, w.args);
+    const args = waits ? w.args : this.checked(verb, op, w.args);
+    if (problem !== undefined) throw problem;
+    return { given, op, args, editor, waits };
+  }
+
+  /** The last check before an editor sees the call. */
+  private checked(verb: VerbSpec, op: string, args: Args): Args {
     const missing = (verb.input.required ?? []).find(
-      (k) => k !== verb.opField && (raw[k] === undefined || raw[k] === null)
+      (k) => k !== verb.opField && (args[k] === undefined || args[k] === null)
     );
     if (missing) throw new VerbError(`Missing required argument: ${missing}`, 'bad_input');
-    const checked = checkVerbArgs(verb, op, raw);
-    const args = verb.prepare ? verb.prepare(op, checked) : checked;
-    const editor = parseEditor(args.editor, this.router.editors);
+    const checked = checkVerbArgs(verb, op, args);
+    return verb.prepare ? verb.prepare(op, checked) : checked;
+  }
+
+  /** Runs another verb of the same editor on the call's document. Undefined when it can't. */
+  private async side(
+    editor: EditorId,
+    ctx: BindContext,
+    verb: string,
+    op: string,
+    args: Args
+  ): Promise<Args | undefined> {
+    const spec = CORE_VERBS.find((v) => v.name === verb);
+    const binding = this.router.available(editor, verb, op);
+    if (!spec || !binding) return undefined;
+    try {
+      const checked = this.checked(spec, op, {
+        ...args,
+        ...(spec.opField ? { [spec.opField]: op } : {}),
+      });
+      const r = await binding.run(checked, ctx);
+      if (!r.isError) return (r.structuredContent ?? {}) as Args;
+    } catch (e) {
+      if (e instanceof VerbError && e.message.includes(RESTARTED)) throw e;
+    }
+    return undefined;
+  }
+
+  private reader(editor: EditorId, ctx: BindContext): DocReader {
+    return new DocReader(
+      (verb, op, args) => this.side(editor, ctx, verb, op, args),
+      (verb, op) => this.router.available(editor, verb, op) !== undefined
+    );
+  }
+
+  /** Runs a call that a correction put before or after the call itself. */
+  private async beside(
+    s: SideCall,
+    editor: EditorId,
+    ctx: BindContext,
+    result: Args
+  ): Promise<Args | undefined> {
+    const args =
+      typeof s.args === 'function' ? await s.args(result, this.reader(editor, ctx)) : s.args;
+    return args && this.side(editor, ctx, s.verb, s.op, args);
+  }
+
+  /** Runs a call, and once more when its refusal turns out to be something `mend` can put right. */
+  private async withASecondTry(
+    attempt: () => Promise<ToolResult>,
+    mend: (code: string | undefined) => Promise<boolean>
+  ): Promise<ToolResult> {
+    try {
+      const result = await attempt();
+      if (!result.isError) return result;
+      const { code } = (result.structuredContent ?? {}) as { code?: unknown };
+      if (!(await mend(typeof code === 'string' ? code : undefined))) return result;
+    } catch (e) {
+      if (!(e instanceof VerbError) || e.message.includes(RESTARTED)) throw e;
+      if (!(await mend(e.code))) throw e;
+    }
+    return attempt();
+  }
+
+  private async callUnsafe(
+    verb: VerbSpec,
+    w: Work,
+    at: { op?: string; editor?: EditorId }
+  ): Promise<ToolResult> {
+    const first = await this.corrected(verb, w, at);
+    const { editor, given } = first;
+    let { op, args } = first;
     // Read once: the host's current conversation may change while this call awaits its editor.
     const key = this.keyNow();
-    await this.looked(args);
     let doc = parseDoc(args.document, this.router.here(), this.router.editors);
     const recent = this.recentOf(key);
-    const route = this.router.route(verb, op, {
-      doc,
-      editor,
-      recent: recent.doc,
-      recentEditor: recent.editor,
-    });
+    const routed = () =>
+      this.router.route(verb, op, {
+        doc,
+        editor,
+        recent: recent.doc,
+        recentEditor: recent.editor,
+      });
+    let route = routed();
 
     if (scopeOf(verb, op) === 'document' && !doc) {
       if (recent.doc && recent.doc.editor === route.editor) doc = recent.doc;
@@ -297,8 +462,24 @@ export class VerbEngine {
         );
       } else doc = await this.activeDocument(route.adapter);
     }
-    const inner: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(args)) if (!LAYER_FIELDS.has(k)) inner[k] = v;
+    const reader = () => {
+      const { editor: id } = route;
+      return this.reader(id, this.context(doc, id));
+    };
+    if (first.waits) {
+      // The rest of the call depends on the document, so it is looked at first.
+      if (doc && route.adapter.focus) {
+        await route.adapter.focus(doc, this.context(doc, route.editor));
+      }
+      op = await correctRules(verb, op, needsOf(verb), at.editor, w, reader());
+      assertUnguarded(verb, given, op, w);
+      args = this.checked(verb, op, w.args);
+      if (op !== first.op) {
+        at.op = op;
+        route = routed();
+        at.editor = rulesEditor(route.adapter, verb.name, op);
+      }
+    }
 
     const options = this.editorOptions(args.editor_options, route.binding, route.editor);
     const ctx = this.context(doc, route.editor);
@@ -370,18 +551,70 @@ export class VerbEngine {
           }
         : {}),
     };
-    let result: ToolResult;
-    try {
-      result = await route.binding.run(
-        await this.asDocumentSpells(verb, op, inner, doc, route.adapter),
-        runCtx
-      );
-    } finally {
-      for (const step of deferred.reverse()) {
+    const settle = async () => {
+      for (const step of deferred.splice(0).reverse()) {
         try {
           await step();
         } catch {
           // A clean-up step never fails the call.
+        }
+      }
+    };
+    const undo: SideCall[] = [];
+    let ran = 0;
+    const attempt = async (): Promise<ToolResult> => {
+      try {
+        for (; ran < w.before.length; ran++) {
+          const s = w.before[ran]!;
+          if (!(await this.beside(s, route.editor, ctx, {}))) {
+            throw new VerbError(
+              `Nothing was changed: this needs ${s.verb} ${s.op} first, and that failed.`,
+              'edit_failed'
+            );
+          }
+          if (s.undo) undo.push(s.undo);
+        }
+        const inner = Object.fromEntries(
+          Object.entries(args).filter(([k]) => !LAYER_FIELDS.has(k))
+        );
+        return await route.binding.run(
+          await this.asDocumentSpells(verb, op, inner, doc, route.adapter),
+          runCtx
+        );
+      } finally {
+        await settle();
+      }
+    };
+    let result: ToolResult;
+    let worked = false;
+    try {
+      result = await this.withASecondTry(attempt, async (code) => {
+        const { args: was } = w;
+        if (!(await correctPhoto(verb, op, needsOf(verb), at.editor, w, reader(), code))) {
+          return false;
+        }
+        assertUnguarded(verb, given, op, w);
+        if (w.args !== was) args = this.checked(verb, op, w.args);
+        return true;
+      });
+      worked = !result.isError;
+      if (worked && w.after.length) {
+        const made = (result.structuredContent ?? {}) as Args;
+        const on =
+          typeof made.document === 'string'
+            ? parseDoc(made.document, [route.editor], this.router.editors)
+            : doc;
+        for (const s of w.after) {
+          if (!(await this.beside(s, route.editor, this.context(on, route.editor), made))) {
+            w.notDone.push(`${s.verb} ${s.op} after it (it failed)`);
+          }
+        }
+      }
+    } finally {
+      for (const s of undo.reverse()) {
+        if (s.onlyIfFailed && worked) continue;
+        if (!(await this.beside(s, route.editor, ctx, {}))) {
+          w.left.push(`${s.verb} ${s.op} to put things back failed: do it yourself`);
         }
       }
       if (tracker) await tracker.after(doc!, ctx, mark);
@@ -443,7 +676,7 @@ export class VerbEngine {
         adapter.documentNames!(doc, this.context(doc, adapter.editor))
       );
     } catch (e) {
-      if (e instanceof VerbError && e.message.includes('gimp_session_restarted')) throw e;
+      if (e instanceof VerbError && e.message.includes(RESTARTED)) throw e;
       return args;
     }
   }

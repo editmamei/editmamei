@@ -89,6 +89,21 @@ export function runsIn(editor: EditorAdapter, verb: string, op: string): boolean
   return editor.bindings[verb]?.[op] !== undefined;
 }
 
+/** Puts what the call works on in PhotoCraft's stand-in; the caller takes it away again. */
+export async function setStage(
+  editor: EditorAdapter,
+  verb: string,
+  op: string,
+  ctx: BindContext
+): Promise<void> {
+  if (editor.editor !== 'photocraft') return;
+  const key = `${verb} ${op}`;
+  setPhotoCraft(fakePhotoCraft({ mode: 'headless', layers: LAYERS, ...SETUP[key] }).backend);
+  for (const [v, o, a] of BEFORE[key] ?? []) {
+    await photocraftAdapter.bindings[v]![o]!.run(checkVerbArgs(verbNamed(v), o, a), ctx);
+  }
+}
+
 /** How a call is refused, or undefined when it isn't. A plain error is a fault in the engine. */
 export async function probe(
   editor: EditorAdapter,
@@ -109,13 +124,7 @@ export async function probe(
     invoke: async () => answer(),
     executeScript: async () => ({}),
   };
-  if (editor.editor === 'photocraft') {
-    const key = `${verb.name} ${op}`;
-    setPhotoCraft(fakePhotoCraft({ mode: 'headless', layers: LAYERS, ...SETUP[key] }).backend);
-    for (const [v, o, a] of BEFORE[key] ?? []) {
-      await photocraftAdapter.bindings[v]![o]!.run(checkVerbArgs(verbNamed(v), o, a), ctx);
-    }
-  }
+  await setStage(editor, verb.name, op, ctx);
   try {
     const raw = normalizeCall(verb, verb.opField ? { [verb.opField]: op, ...given } : given);
     const checked = checkVerbArgs(verb, op, raw);

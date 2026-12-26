@@ -75,7 +75,7 @@ const PAST_THE_STAND_IN: Record<string, string> = {
   'add_adjustment gimp rises points': 'the GIMP bridge checks the order',
   'add_adjustment gimp rises in_low': 'the GIMP bridge checks the order',
   'add_adjustment gimp not_with name': 'a channel_mixer re-tune ignores the name',
-  'add_effect photocraft takes style': 'known: radial_blur passes any style on to PhotoCraft',
+  'text gimp only_with min_size_px': 'the GIMP bridge checks it',
 };
 
 const keyOf = (verb: string, editor: EditorId, u: Unmet): string =>

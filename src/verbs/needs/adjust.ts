@@ -161,7 +161,7 @@ export const ADJUST: Record<string, VerbNeeds> = {
         ops: ['channel_mixer'],
         field: { field: 'preserve_luminosity', is: [true] },
         beside: { field: 'gray', is: [undefined] },
-        fix: use({ red: 40, green: 40, blue: 20 }),
+        fix: set('gray', { red: 40, green: 40, blue: 20 }),
       },
       ...(['red', 'green', 'blue'] as const).flatMap((field): Need[] => {
         const rule = {
@@ -228,7 +228,7 @@ export const ADJUST: Record<string, VerbNeeds> = {
         kind: 'not_with' as const,
         field: { field },
         beside: { field: 'edit' },
-        fix: DROP,
+        fix: LEAVE_OUT,
       })),
       ...(['layer', 'name'] as const).map((field) => ({
         kind: 'not_with' as const,
@@ -256,7 +256,7 @@ export const ADJUST: Record<string, VerbNeeds> = {
         editors: ['gimp'],
         ops: ['black_and_white'],
         fields: ['tint'],
-        fix: step('a photo_filter in that color after it'),
+        fix: LEAVE_OUT,
       },
       { kind: 'lacks', editors: ['gimp'], ops: ['clarity'], fields: ['dehaze'], fix: LEAVE_OUT },
       {

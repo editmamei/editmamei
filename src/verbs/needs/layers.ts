@@ -193,6 +193,13 @@ export const LAYERS: Record<string, VerbNeeds> = {
 
   layer_mask: {
     rules: [
+      {
+        kind: 'needs',
+        editors: ['photocraft'],
+        ops: ['set'],
+        field: 'kind',
+        fix: use('pixel'),
+      },
       { kind: 'needs', ops: ['set'], field: 'kind', fix: fill('current', 'pixel or vector') },
       { kind: 'some_of', ops: ['set'], fields: ['enabled', 'linked'], fix: ask('on or off') },
       {
@@ -467,7 +474,7 @@ export const LAYERS: Record<string, VerbNeeds> = {
             'bottom_right',
           ],
         },
-        fix: step('turn it around its center, then move it into place'),
+        fix: LEAVE_OUT,
       },
     ],
     alone: ['region', 'cover'],

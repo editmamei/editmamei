@@ -37,7 +37,7 @@ export const DESIGN: Record<string, VerbNeeds> = {
       },
       {
         kind: 'only_with',
-        editors: ['photocraft'],
+        editors: ['gimp', 'photocraft'],
         fields: ['min_size_px'],
         beside: { field: 'fit', is: [true] },
         fix: set('fit', true),
@@ -91,7 +91,7 @@ export const DESIGN: Record<string, VerbNeeds> = {
         kind: 'lacks',
         editors: ['photoshop'],
         fields: ['fit', 'min_size_px'],
-        fix: step('measure it and set the size'),
+        fix: LEAVE_OUT,
       },
       { kind: 'lacks', editors: ['gimp'], fields: ['warp'], fix: LEAVE_OUT },
       {
