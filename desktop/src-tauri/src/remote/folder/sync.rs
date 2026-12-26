@@ -22,8 +22,9 @@ pub trait Here {
     fn create(&mut self, id: &str, at: &Place, bytes: u64, taken: i64) -> Result<u64, String>;
     /// Never over something that is there.
     fn rename(&mut self, from: &Place, to: &Place) -> Result<(), String>;
-    /// Unless it is not (bytes, written) any more.
-    fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<(), String>;
+    /// Unless it is not (bytes, written) any more. One that has its bytes goes to where the person can get it back from.
+    /// False: there is no such place for it, and it stays.
+    fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<bool, String>;
     /// The file is this photo from now on, and the same as in the account. Unless it is not (bytes, written) any more.
     /// `hash`: what its bytes have to be, looked at while nobody can write to it; false when they are others. None only when
     /// nothing of it is here.
@@ -213,7 +214,9 @@ impl Sync {
         keep: &mut impl FnMut(&Base, bool),
     ) -> Result<(), Fail> {
         // A disk that does not do one thing does not stop the others.
-        let disk = |r: Result<(), String>| r.map_err(|_| Fail::Changed);
+        fn disk<T>(r: Result<T, String>) -> Result<T, Fail> {
+            r.map_err(|_| Fail::Changed)
+        }
         let now = !matches!(
             act,
             Act::Create { .. }
@@ -270,8 +273,11 @@ impl Sync {
             }
             Act::Remove { id, at } => {
                 let was = self.last.get(&at).copied().unwrap_or_default();
-                disk(here.remove(&at, was))?;
-                self.base.photos.remove(&id);
+                if disk(here.remove(&at, was))? {
+                    self.base.photos.remove(&id);
+                } else {
+                    self.notes.refused.insert(at, (was.0, was.1, Why::NoBin));
+                }
             }
             Act::Check {
                 id,

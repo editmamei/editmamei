@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Storage::FileSystem as fs;
 
+use super::bin::{Went, recycle};
 use super::hash::Parts;
 use super::line::{READ, path_in};
 use super::plan::{Dir, Disk, File, Place, Why};
@@ -653,7 +654,7 @@ impl Here for Shell {
         move_new(&self.path(from), &self.path(to))
     }
 
-    fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<(), String> {
+    fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<bool, String> {
         let path = self.path(at);
         let m = std::fs::symlink_metadata(&path).map_err(|_| "It is gone.")?;
         if (m.file_size(), m.last_write_time()) != was {
@@ -665,11 +666,14 @@ impl Here for Shell {
             if !self.says(&path, &m, PHOTO).1 {
                 return Err("The file has changed.".into());
             }
+            // It can be the only one there is: the account may have lost it, and it may have been the person's own file.
+            return Ok(recycle(&path)? != Went::NoBin);
         }
         said(
             std::fs::remove_file(&path),
             "The file could not be removed.",
         )
+        .map(|()| true)
     }
 
     fn bind(

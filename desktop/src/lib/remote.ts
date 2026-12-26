@@ -138,7 +138,8 @@ export const LEFT = {
   too_deep: 'In a folder inside a folder. Move it up one level',
   no_room: 'Your storage is full',
   no_album: 'Its folder could not become an album. Give the folder another name',
-  refused: 'Your account did not take it'
+  refused: 'Your account did not take it',
+  no_bin: 'Deleted in your account. Windows cannot move it to the Recycle Bin, so it stays here'
 } as const;
 
 const photos = (n: number) => (n === 1 ? '1 photo' : `${n.toLocaleString()} photos`);
@@ -166,7 +167,7 @@ export function folderQuestion(q: FolderQuestion): { ask: string; yes: string; n
         no: 'Bring them back'
       }
     : {
-        ask: `${photos(q.count)} are gone from your account. Remove them from this computer too?`,
+        ask: `${photos(q.count)} are gone from your account. Remove them from this computer too? Downloaded ones go to the Recycle Bin.`,
         yes: 'Remove them here',
         no: 'Keep what is here'
       };

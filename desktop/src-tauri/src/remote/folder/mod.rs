@@ -5,6 +5,7 @@
 //! - It needs this computer to be in their account (`Identity`), and does not need remote control to be on.
 //! - `plan` says what is to be done, `sync` does it, `shell` is Windows and `line` is the account.
 
+mod bin;
 mod hash;
 mod line;
 mod plan;

@@ -79,6 +79,8 @@ pub enum Why {
     NoAlbum,
     /// The account did not take it.
     Refused,
+    /// It is gone in the account, and Windows has no Recycle Bin for it.
+    NoBin,
 }
 
 #[derive(Clone, Debug)]
@@ -159,7 +161,7 @@ pub struct Notes {
     pub missing: BTreeSet<Id>,
     /// Photos that the person agreed to lose, on either side.
     pub agreed: BTreeSet<Id>,
-    /// Files that could not go to the account, as they were then.
+    /// Files that could not go to the account, or not to the Recycle Bin, as they were then.
     pub refused: BTreeMap<Place, (u64, u64, Why)>,
     /// Folders that could not become albums.
     pub no_album: BTreeSet<String>,
@@ -567,6 +569,8 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
             } else if f.here && !says {
                 gone_there.push((id.clone(), None));
                 out.acts.push(check());
+            } else if let Some(why) = refused(f, notes).filter(|w| *w == Why::NoBin) {
+                out.left.push((f.at.clone(), why));
             } else {
                 gone_there.push((id.clone(), Some(f.at.clone())));
             }
@@ -847,8 +851,13 @@ fn home<'a>(p: &'a Photo, now: Option<&str>) -> Option<&'a str> {
 
 /// Why this file does not go to the account, as long as it is what it was when that was found.
 fn held(f: &File, notes: &Notes) -> Option<Why> {
-    f.not.or_else(|| {
-        let (bytes, written, why) = notes.refused.get(&f.at)?;
-        ((*bytes, *written) == (f.bytes, f.written)).then_some(*why)
-    })
+    // Without a bin it only stays: what is written to it goes to the account.
+    f.not
+        .or_else(|| refused(f, notes).filter(|w| *w != Why::NoBin))
+}
+
+/// What was found when it was tried, as long as it is what it was then.
+fn refused(f: &File, notes: &Notes) -> Option<Why> {
+    let (bytes, written, why) = notes.refused.get(&f.at)?;
+    ((*bytes, *written) == (f.bytes, f.written)).then_some(*why)
 }

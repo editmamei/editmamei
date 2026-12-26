@@ -37,6 +37,9 @@ struct World {
     lost: BTreeSet<Id>,
     /// Files that cannot be marked.
     stuck: BTreeSet<Place>,
+    /// What was moved to the Recycle Bin, and whether this computer has none.
+    bin: Vec<String>,
+    no_bin: bool,
     /// Put in a file right after it was sent, with its old date.
     sneak: Option<String>,
     /// The folder is switched off after so many calls.
@@ -230,14 +233,20 @@ impl Here for Pc {
         w.files.insert(to.clone(), f);
         Ok(())
     }
-    fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<(), String> {
+    fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<bool, String> {
         let mut w = self.0.borrow_mut();
         let f = w.files.get(at).ok_or("gone")?;
         if (f.text.len() as u64, f.written) != was || (f.here && !f.clean) {
             return Err("changed".into());
         }
-        w.files.remove(at);
-        Ok(())
+        if f.here && w.no_bin {
+            return Ok(false);
+        }
+        let f = w.files.remove(at).unwrap();
+        if f.here {
+            w.bin.push(f.text);
+        }
+        Ok(true)
     }
     fn bind(
         &mut self,
@@ -788,6 +797,57 @@ fn many_of_a_large_folder_gone_in_the_account_are_a_question_as_well() {
         let left = if yes { 100 - n } else { 100 };
         assert_eq!((r.show().len(), r.count().0), (left, left));
     }
+}
+
+#[test]
+fn a_downloaded_photo_that_is_gone_in_the_account_goes_to_the_bin_or_stays() {
+    for no_bin in [false, true] {
+        let mut r = Rig::new();
+        let ids = ["one", "two"].map(|t| r.w().add(&format!("{t}.jpg"), t, &[]));
+        r.settle();
+        let at = Place::new(None, "one.jpg");
+        r.w().files.get_mut(&at).unwrap().here = true;
+        r.w().no_bin = no_bin;
+        ids.iter().for_each(|id| drop(r.w().photos.remove(id)));
+        let d = r.settle();
+        // Nothing of the other one is here.
+        if !no_bin {
+            assert_eq!((r.show().len(), d.left.len()), (0, 0));
+            assert_eq!(r.w().bin, ["one"]);
+            continue;
+        }
+        let stays = |r: &Rig, d: Done| {
+            assert_eq!(d.left, [(at.clone(), Why::NoBin)]);
+            assert_eq!((r.show(), r.calls()), (vec!["one.jpg".into()], vec![]));
+        };
+        stays(&r, d);
+        // Also after a restart it does not go back to the account it was deleted in.
+        r.restart();
+        let d = r.settle();
+        stays(&r, d);
+        // Written to since, also by a program that puts the date back, it is a photo of its own.
+        {
+            let mut w = r.w();
+            let f = w.files.get_mut(&at).unwrap();
+            (f.text, f.clean) = ("own".into(), false);
+        }
+        assert_eq!(r.settle().left, []);
+        r.agrees();
+        assert_eq!(r.calls(), ["send one.jpg from false"]);
+    }
+    // With a bin again, it goes.
+    let mut r = Rig::new();
+    let id = r.w().add("one.jpg", "one", &[]);
+    r.settle();
+    r.w().files.values_mut().for_each(|f| f.here = true);
+    r.w().no_bin = true;
+    r.w().photos.remove(&id);
+    r.settle();
+    r.w().no_bin = false;
+    assert_eq!(r.settle().left.len(), 1);
+    r.s.again();
+    r.settle();
+    assert_eq!((r.show().len(), r.w().bin.len()), (0, 1));
 }
 
 #[test]

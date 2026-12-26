@@ -439,6 +439,95 @@ fn what_changes_in_the_account_changes_the_files() {
     assert_eq!(std::fs::read(r.root.join("y.jpg")).unwrap(), b"mine");
 }
 
+/// Takes a file of the tests out of the bin for good, and the note that Windows keeps of it.
+fn from_bin(at: &Path) -> Vec<u8> {
+    let b = std::fs::read(at).unwrap();
+    let name = at.file_name().unwrap().to_str().unwrap();
+    assert!(name.starts_with("$R"), "{name}");
+    std::fs::remove_file(at.with_file_name(name.replacen("$R", "$I", 1))).unwrap();
+    std::fs::remove_file(at).unwrap();
+    b
+}
+
+fn place(went: Went) -> PathBuf {
+    match went {
+        Went::In(Some(at)) => at,
+        _ => panic!("{went:?}"),
+    }
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn a_downloaded_photo_is_whole_in_the_recycle_bin_and_new_when_it_comes_back() {
+    let mut r = Rig::new("bin");
+    // As no other file in the bin.
+    let own = |n: usize| {
+        let mut b = bytes(1, n);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        b[..16].copy_from_slice(&now.unwrap().as_nanos().to_le_bytes());
+        b
+    };
+    let (a, c) = (own(300_000), own(100_000));
+    r.net.add(A, "a.jpg", a.clone(), &[]);
+    r.net.add(B, "b.jpg", bytes(2, 200_000), &[]);
+    r.net.add(C, "c.jpg", c.clone(), &[]);
+    r.settle();
+    r.other("Get-FileHash a.jpg, c.jpg | Out-Null");
+    r.settle();
+    let at = place(recycle(&r.root.join("a.jpg")).unwrap());
+    let bin = at.parent().unwrap().to_path_buf();
+    assert!(!r.root.join("a.jpg").exists());
+    // Gone in the account: the one that is here goes to the bin, and of the other there is nothing.
+    for id in [A, B, C] {
+        r.net.0.lock().unwrap().0.photos.remove(id);
+    }
+    r.settle();
+    assert!(r.shell.look().unwrap().files.is_empty());
+    let in_bin = |b: &[u8]| {
+        std::fs::read_dir(&bin)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.metadata().is_ok_and(|m| m.len() == b.len() as u64))
+            .map(|e| e.path())
+            .find(|p| std::fs::read(p).is_ok_and(|x| x == b))
+    };
+    let other = in_bin(&c).expect("the folder's own removal went to the bin");
+    // Brought back as Windows does it, it is a photo of its own.
+    std::fs::rename(&other, r.root.join("c.jpg")).unwrap();
+    let note = other.file_name().unwrap().to_str().unwrap();
+    std::fs::remove_file(bin.join(note.replacen("$R", "$I", 1))).unwrap();
+    r.settle();
+    assert_eq!(r.net.names(), ["c.jpg"]);
+    // It opens with no cloud folder there too.
+    drop(r);
+    assert!(from_bin(&at) == a);
+}
+
+#[test]
+#[ignore = "uses the Recycle Bin"]
+fn a_file_that_has_no_recycle_bin_stays() {
+    let dir = std::env::temp_dir().join(format!("editmamei-no-bin-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("a.jpg");
+    std::fs::write(&file, "one").unwrap();
+    // The same disk as another computer sees it.
+    let text = file.to_str().unwrap();
+    let far = PathBuf::from(format!(r"\\localhost\{}${}", &text[..1], &text[2..]));
+    assert!(far.exists(), "{far:?}");
+    assert_eq!(recycle(&far), Ok(Went::NoBin));
+    assert_eq!(std::fs::read(&file).unwrap(), b"one");
+    // One that a program holds stays for now.
+    let held = OpenOptions::new()
+        .read(true)
+        .share_mode(READ)
+        .open(&file)
+        .unwrap();
+    assert!(recycle(&file).is_err());
+    drop(held);
+    assert!(from_bin(&place(recycle(&file).unwrap())) == b"one");
+    std::fs::remove_dir(&dir).unwrap();
+}
+
 #[test]
 #[ignore = "registers a cloud folder with Windows"]
 fn an_edit_that_keeps_the_size_and_the_date_is_not_lost() {
