@@ -47,6 +47,12 @@ export const GUARDED_FIELDS: ReadonlySet<string> = new Set([
   'use_sidecar',
 ]);
 
+/** Fields an app holds to a rule of its own in one verb only. */
+export const GUARDED_IN: Readonly<Record<string, readonly string[]>> = {
+  // Looking at a saved selection loads it, which Remote control allows only on its own photos.
+  selection_preview: ['name'],
+};
+
 /** Ops that delete, replace or merge work, or spend something. */
 const GUARDED_OP =
   /^(remove|delete|clear|flatten|merge|apply|rasterize|bake|discard|replace|reset|restore|import|play|run|generative|render|in_place|to_selection|ungroup|undo|redo)(_|$)/;
@@ -54,9 +60,12 @@ const GUARDED_OP =
 /** Verbs whose op of such a name only adds: "render" is an effect, "apply" a blend. */
 const ADDS: ReadonlySet<string> = new Set(['add_effect', 'apply_image']);
 
+/** Verbs that throw work away unless a field says otherwise. */
+const GUARDED_VERBS: ReadonlySet<string> = new Set(['close_photo']);
+
 /** An op that deletes, replaces or spends: the engine leaves nothing out of a call to one. */
 export function opIsGuarded(verb: VerbSpec, op: string): boolean {
-  return GUARDED_OP.test(op) && !ADDS.has(verb.name);
+  return GUARDED_VERBS.has(verb.name) || (GUARDED_OP.test(op) && !ADDS.has(verb.name));
 }
 
 /**
@@ -69,9 +78,10 @@ export function guardedChanges(
   after: { op: string; args: Args }
 ): string[] {
   const props = (verb.input.properties ?? {}) as Record<string, Schema>;
+  const own = GUARDED_IN[verb.name] ?? [];
   const out: string[] = [];
   for (const [k, v] of Object.entries(after.args)) {
-    if (!GUARDED_FIELDS.has(k) || v === undefined || props[k]?.enum) continue;
+    if (!(GUARDED_FIELDS.has(k) || own.includes(k)) || v === undefined || props[k]?.enum) continue;
     if (JSON.stringify(v) !== JSON.stringify(before.args[k])) out.push(k);
   }
   for (const k of ['document', 'editor']) {

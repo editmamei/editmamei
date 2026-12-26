@@ -75,6 +75,9 @@ export interface VerbEngineDeps {
   sessionKey?(): string | undefined;
 }
 
+/** An editor that stopped answering may have done the work all the same: never run it again. */
+const UNANSWERED = /(did not|didn.t) answer|timed?[ -]?out|-1712/i;
+
 /** GIMP says this only once, when a restart lost the open images, so it is always passed on. */
 const RESTARTED = 'gimp_session_restarted';
 
@@ -428,9 +431,12 @@ export class VerbEngine {
       const result = await attempt();
       if (!result.isError) return result;
       const { code } = (result.structuredContent ?? {}) as { code?: unknown };
+      const text = result.content.map((c) => (c.type === 'text' ? c.text : '')).join(' ');
+      if (UNANSWERED.test(text)) return result;
       if (!(await mend(typeof code === 'string' ? code : undefined))) return result;
     } catch (e) {
       if (!(e instanceof VerbError) || e.message.includes(RESTARTED)) throw e;
+      if (UNANSWERED.test(e.message)) throw e;
       if (!(await mend(e.code))) throw e;
     }
     return attempt();
@@ -565,6 +571,8 @@ export class VerbEngine {
         }
       }
     };
+    // editor_options are the call's own: the calls beside it get none.
+    const plain = this.context(doc, route.editor);
     const undo: SideCall[] = [];
     let ran = 0;
     const attempt = async (): Promise<ToolResult> => {
@@ -575,7 +583,7 @@ export class VerbEngine {
           const why = (m: string) => {
             reason = ` ${m}`;
           };
-          if (!(await this.beside(s, route.editor, ctx, {}, why))) {
+          if (!(await this.beside(s, route.editor, plain, {}, why))) {
             throw new VerbError(
               `Nothing was changed: this needs ${s.verb} ${s.op} first, and that failed.${reason}`,
               'edit_failed'
@@ -620,11 +628,12 @@ export class VerbEngine {
         }
       }
     } finally {
-      for (const s of undo.reverse()) {
-        if (s.onlyIfFailed && worked) continue;
-        if (!(await this.beside(s, route.editor, ctx, {}))) {
-          w.left.push(`${s.verb} ${s.op} to put things back failed: do it yourself`);
-        }
+      const back = undo.reverse().filter((s) => !(s.onlyIfFailed && worked));
+      while (back.length && (await this.beside(back[0]!, route.editor, plain, {}))) back.shift();
+      // What comes after a step that failed may throw away what that step still needs.
+      if (back.length) {
+        const calls = back.map((s) => `${s.verb} ${s.op} ${JSON.stringify(s.args)}`);
+        w.left.push(`putting things back failed; still to do: ${calls.join(', then ')}`);
       }
       if (tracker) await tracker.after(doc!, ctx, mark);
     }

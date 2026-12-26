@@ -94,7 +94,7 @@ async function through(c: WrongCall, main?: typeof ran) {
 describe('wrong calls, by rule', () => {
   const verbs = [...new Set(wrongCalls().map((c) => c.verb))];
 
-  it.each(verbs)('%s: put right, or answered with what is missing', async (name) => {
+  it.each(verbs)('%s: one that runs breaks no rule any more', async (name) => {
     const left = new Set<string>();
     for (const c of wrongCalls()) {
       if (c.verb !== name || c.need.accepted || c.need.fix.do === 'ask') continue;
@@ -118,10 +118,20 @@ describe('wrong calls, by rule', () => {
     const bad = new Set<string>();
     for (const c of wrongCalls()) {
       if (c.need.accepted) continue;
-      const { r } = await through(c);
+      const { args: sent, r } = await through(c);
       if (!r.suggested) continue;
       offered += 1;
       const { verb, args } = r.suggested;
+      // Every part of the call that isn't in the one offered is named in the answer.
+      for (const k of Object.keys(sent)) {
+        if (!(k in args) && !r.text.includes(k)) bad.add(`${verb} ${JSON.stringify(sent)}: ${k}`);
+      }
+      const op = opOf(verb, args);
+      const open = unmet(NEEDS[verb], op, args, { editor: c.editor }).filter(
+        (u) => !u.need.accepted && u.need.fix.do !== 'step'
+      );
+      if (open.length)
+        bad.add(`${c.editor} ${verb} ${JSON.stringify(args)}: ${open[0]!.need.kind}`);
       const e = PROBED.find((x) => x.editor === c.editor)!;
       expect(JSON.stringify(args)).not.toMatch(/⟦|undefined/);
       const again = await probe(e, verbNamed(verb), opOf(verb, args), args);

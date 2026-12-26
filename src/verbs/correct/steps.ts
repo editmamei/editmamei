@@ -5,6 +5,7 @@
  */
 import type { Unmet } from '../needs.js';
 import type { VerbSpec } from '../types.js';
+import { withPathSelected } from './aside.js';
 import { freeName, pictureUnder, type DocReader } from './read.js';
 import { without, type Args, type SideCall, type Work } from './work.js';
 
@@ -142,10 +143,20 @@ async function onCopy(w: Work, read: DocReader): Promise<boolean> {
     undo: { verb: 'layer', op: 'delete', args: { layer: copy }, onlyIfFailed: true },
   });
   const faded = opacity !== undefined && opacity !== 100;
-  if (faded) w.after.push({ verb: 'layer', op: 'set', args: { layer: copy, opacity } });
+  if (faded) {
+    w.after.push({
+      verb: 'layer',
+      op: 'set',
+      args: { layer: copy, opacity },
+      told: {
+        done: `opacity ${String(opacity)} set on the copy`,
+        lost: `opacity ${String(opacity)} (the copy is at 100)`,
+      },
+    });
+  }
   w.replace(
     { ...without(w.args, ['on_copy', 'opacity']), layer: copy },
-    `the effect went on a copy of ${under === undefined ? 'the layer' : under}, "${copy}"${faded ? `, at opacity ${String(opacity)}` : ''}`
+    `the effect went on a copy of ${under === undefined ? 'the layer' : under}, "${copy}"`
   );
   return true;
 }
@@ -162,9 +173,8 @@ const STEPS: Readonly<Record<string, Step>> = {
   'layer_mask gradient fade_end': fadeAsPoints,
   'layer_mask gradient fade_extent': fadeAsPoints,
   'layer_mask create kind': (w) => w.leaveOut(['kind'], 'this editor makes a pixel mask'),
-  'layer_mask create source': (w) => {
-    if (w.args.source !== 'path') return false;
-    w.before.push({ verb: 'path', op: 'to_selection', args: {} });
+  'layer_mask create source': async (w, read) => {
+    if (w.args.source !== 'path' || !(await withPathSelected(w, read))) return false;
     w.set('source', 'selection', 'the path as a selection');
     return true;
   },
@@ -172,10 +182,14 @@ const STEPS: Readonly<Record<string, Step>> = {
     const points = w.args.points as Point[] | undefined;
     if (!points?.length) return false;
     const radius_px = Math.max(1, Number(w.args.size_px ?? 24) / 2);
+    const same = ['layer', 'in_place', 'document', 'editor'];
+    const used = [...same, 'op', 'points', 'size_px', 'offset_px'];
+    w.leaveOut(
+      Object.keys(w.args).filter((k) => !used.includes(k)),
+      'spot_heal has no such setting'
+    );
     const kept = Object.fromEntries(
-      ['layer', 'in_place', 'document', 'editor']
-        .filter((k) => w.args[k] !== undefined)
-        .map((k) => [k, w.args[k]])
+      same.filter((k) => w.args[k] !== undefined).map((k) => [k, w.args[k]])
     );
     w.replace(
       { ...kept, op: 'spot_heal', spots: points.map(([x, y]) => ({ x, y, radius_px })) },
@@ -221,19 +235,27 @@ const STEPS: Readonly<Record<string, Step>> = {
   'add_adjustment * invert_mask': async (w, read) => {
     if (w.args.invert_mask !== true || !(await read.selection())?.has) return false;
     w.before.push(INVERTED);
-    w.replace(without(w.args, ['invert_mask']), 'the selection was inverted for it and put back');
+    w.replace(without(w.args, ['invert_mask']), 'the selection was inverted for this');
     return true;
   },
   'add_adjustment exposure gamma': (w) => {
     const gamma = Number(w.args.gamma);
     if (w.args.edit !== undefined || !(gamma > 0)) return false;
-    const rest = placing(w.args);
-    w.after.push({
+    const same = round(1 / gamma, 100);
+    if (w.args.exposure === undefined && w.args.offset === undefined) {
+      const args = { ...without(w.args, ['type']), type: 'levels', gamma: same };
+      w.replace(args, `gamma done by a levels adjustment, where the same is gamma ${same}`);
+      return true;
+    }
+    w.later(without(w.args, ['gamma']), {
       verb: 'add_adjustment',
       op: 'levels',
-      args: { ...rest, gamma: round(1 / gamma, 100) },
+      args: { ...placing(w.args), gamma: same },
+      told: {
+        done: `gamma done by a levels adjustment after it, where the same is gamma ${same}`,
+        lost: `gamma ${gamma}`,
+      },
     });
-    w.replace(without(w.args, ['gamma']), 'gamma done by a levels adjustment after it');
     return true;
   },
   'add_effect * opacity': onCopy,
@@ -266,7 +288,7 @@ const STEPS: Readonly<Record<string, Step>> = {
   'transform_image rotate expand': async (w, read) => {
     const size = await read.size();
     if (!size) return false;
-    w.after.push({
+    w.later(without(w.args, ['expand']), {
       verb: 'crop',
       op: 'default',
       args: async (_r, now) => {
@@ -283,8 +305,11 @@ const STEPS: Readonly<Record<string, Step>> = {
           },
         };
       },
+      told: {
+        done: 'cropped back to the first size after the turn',
+        lost: 'expand false (the photo is larger after the turn)',
+      },
     });
-    w.replace(without(w.args, ['expand']), 'cropped back to the first size after the turn');
     return true;
   },
 };
@@ -315,7 +340,7 @@ export async function step(
     if (!own) continue;
     const back = w.mark();
     const { args } = w;
-    const first = w.before.length;
+    const first = w.before.length + w.after.length;
     if (!(await own(w, read!, broken))) return false;
     const now = verb.opField ? String(w.args[verb.opField]) : 'default';
     const runs = [
@@ -324,7 +349,7 @@ export async function step(
       ...w.after,
     ];
     if (!read || runs.every((s) => read.can(s.verb, s.op))) {
-      if (w.before.length > first) w.asked ??= args;
+      if (w.before.length + w.after.length > first) w.asked ??= args;
       return true;
     }
     back();

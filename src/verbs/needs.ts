@@ -168,7 +168,7 @@ const RAISED = /\.(\w+)$/;
 export const FORMS = {
   /** width:height, or a number. */
   aspect: (v: unknown): boolean =>
-    typeof v === 'number' ? v > 0 : /^\s*\d+(\.\d+)?\s*([:/x]\s*\d+(\.\d+)?)?\s*$/.test(String(v)),
+    typeof v === 'number' ? v > 0 : /^\d+(\.\d+)?(\s*[:/x]\s*\d+(\.\d+)?)?$/.test(String(v).trim()),
   /** A box with both sides. */
   whole_box: (v: unknown): boolean => {
     const b = v as { width?: unknown; height?: unknown } | null;

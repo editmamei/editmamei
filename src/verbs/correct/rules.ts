@@ -2,7 +2,7 @@
  * The rules a call breaks (needs/), each put right the way its `fix` says. What can't be is left
  * as it is, and the checks after this refuse it.
  */
-import { fieldsOfOp } from '../check-args.js';
+import { fieldsOfOp, LAYER_FIELDS } from '../check-args.js';
 import { unmet, type FieldIs, type Need, type Unmet, type VerbNeeds } from '../needs.js';
 import type { EditorId, VerbSpec } from '../types.js';
 import { find } from './fills.js';
@@ -229,7 +229,7 @@ export function readyCall(
   stepped = false
 ): { args: Args; from: string[]; gone: string[] } | undefined {
   const example = verb.ops.find((o) => o.name === op)?.example as Args | undefined;
-  const taken = new Set(fieldsOfOp(verb, op));
+  const taken = new Set([...fieldsOfOp(verb, op), ...LAYER_FIELDS]);
   const own = Object.fromEntries(Object.entries(args).filter(([k]) => taken.has(k)));
   /** What would settle a rule by adding to the call. */
   const wants = ({ need, fields }: Unmet): readonly string[] =>
@@ -237,7 +237,7 @@ export function readyCall(
   const open = (a: Args) =>
     openRules(verb, op, a, needs, editor).filter((u) => !stepped || u.need.fix.do !== 'step');
   const from: string[] = [];
-  const left: string[] = [];
+  const left = Object.keys(args).filter((k) => !taken.has(k) && args[k] !== undefined);
   let call = own;
   for (let i = 0; i < PASSES; i++) {
     const u = open(call)[0];

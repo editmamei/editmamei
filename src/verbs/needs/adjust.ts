@@ -243,7 +243,9 @@ export const ADJUST: Record<string, VerbNeeds> = {
         fields: ['invert_mask'],
         fix: step('invert the selection, add the adjustment, then turn the selection back'),
       },
-      { kind: 'lacks', editors: ['gimp'], fields: ['clip_to_below', 'group'], fix: LEAVE_OUT },
+      // A GIMP adjustment only ever changes the layer it is on.
+      { kind: 'lacks', editors: ['gimp'], fields: ['clip_to_below'], fix: DROP },
+      { kind: 'lacks', editors: ['gimp'], fields: ['group'], fix: LEAVE_OUT },
       {
         kind: 'lacks',
         editors: ['gimp'],

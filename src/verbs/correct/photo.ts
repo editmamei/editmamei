@@ -5,12 +5,10 @@
  */
 import { applies, type PhotoState, type VerbNeeds } from '../needs.js';
 import type { EditorId, VerbSpec } from '../types.js';
+import { withoutSelection } from './aside.js';
 import { opIsGuarded } from './guard.js';
 import { freeName, pictureUnder, type Box, type DocReader, type LayerRead } from './read.js';
 import { without, type Work } from './work.js';
-
-/** The selection's name while it is set aside. */
-export const ASIDE = 'Selection set aside';
 
 const loose = (s: string): string =>
   s
@@ -43,6 +41,15 @@ function ratioOf(aspect: unknown): number | undefined {
   const [w, h = 1] = String(aspect).split(/[:/x]/).map(Number);
   const r = w! / h;
   return Number.isFinite(r) && r > 0 ? r : undefined;
+}
+
+/** The box around all of them. */
+function around(boxes: readonly Box[]): Box {
+  const x = Math.min(...boxes.map((b) => b.x));
+  const y = Math.min(...boxes.map((b) => b.y));
+  const right = Math.max(...boxes.map((b) => b.x + b.width));
+  const bottom = Math.max(...boxes.map((b) => b.y + b.height));
+  return { x, y, width: right - x, height: bottom - y };
 }
 
 /** The largest frame of a shape inside the photo, as near the middle of `keep` as it goes. */
@@ -97,8 +104,10 @@ const LOOKS: Partial<Record<PhotoState, Look>> = {
     const { keep, aspect } = w.args;
     const ratio = aspect === undefined ? undefined : ratioOf(aspect);
     const size = await read.size();
-    if (!isBox(keep) || !ratio || !size) return false;
-    const region = frameAround(keep, ratio, size);
+    if (!Array.isArray(keep) || !keep.length || !keep.every(isBox) || !ratio || !size) return false;
+    const all = around(keep);
+    const region = frameAround(all, ratio, size);
+    if (all.width <= region.width && all.height <= region.height) return false;
     w.replace(
       { ...without(w.args, ['keep', 'aspect']), region },
       `region ${JSON.stringify(region)} (the largest ${String(aspect)} frame, which can't hold all of keep)`
@@ -120,25 +129,7 @@ const LOOKS: Partial<Record<PhotoState, Look>> = {
   },
   async no_selection(w, read) {
     if (w.before.length || !(await read.selection())?.has) return false;
-    const taken = await read.savedSelections();
-    if (!taken) return false;
-    const name = freeName(ASIDE, taken);
-    w.before.push(
-      {
-        verb: 'saved_selection',
-        op: 'save',
-        args: { name },
-        undo: { verb: 'saved_selection', op: 'delete', args: { name } },
-      },
-      {
-        verb: 'select',
-        op: 'none',
-        args: {},
-        undo: { verb: 'saved_selection', op: 'load', args: { name } },
-      }
-    );
-    w.adjusted.push('the selection was set aside for this and put back after');
-    return true;
+    return withoutSelection(w, read);
   },
   async whole_setting(w, _read, field) {
     if (field === 'opacity_stops') {
@@ -149,13 +140,17 @@ const LOOKS: Partial<Record<PhotoState, Look>> = {
     // GIMP starts an image white, black or transparent only.
     const color = w.args.fill;
     if (field !== 'fill' || typeof color !== 'string' || !color.startsWith('#')) return false;
-    w.after.push({ verb: 'fill', op: 'color', args: { color } });
-    w.replace(without(w.args, ['fill']), `filled with ${color} after it was made`);
+    w.later(without(w.args, ['fill']), {
+      verb: 'fill',
+      op: 'color',
+      args: { color },
+      told: { done: `filled with ${color} after it was made`, lost: `fill ${color}` },
+    });
     return true;
   },
   async pixel_layer(w, read) {
     // The layer is a copy made for this call: another one is not what was asked for.
-    if (w.asked) return false;
+    if (w.before.some((s) => s.verb === 'layer' && s.op === 'duplicate')) return false;
     const layers = await read.layers();
     const name = w.args.layer ?? (await read.active());
     const under = layers && pictureUnder(name, layers);
@@ -173,9 +168,13 @@ const REFUSED = /^(bad_input|unsupported_)/;
 
 /**
  * What is also worth a look after an edit that failed part way: what the call named was never
- * there, and nothing the failed call did can have made it look so.
+ * there, and nothing the failed call did can have made it look so. A crop is the exception for the
+ * area: one that did land leaves a smaller photo behind.
  */
 const AFTER_A_FAILURE = new Set<PhotoState>(['layer_exists', 'group_exists', 'area_in_photo']);
+
+/** States put right by the name's own letters, whoever has to say which one when it isn't there. */
+const BY_NAME = new Set<PhotoState>(['layer_exists', 'group_exists']);
 
 /** Puts a refused call right from what the document shows. False when nothing there explains it. */
 export async function correctPhoto(
@@ -191,8 +190,10 @@ export async function correctPhoto(
   const refused = code !== undefined && REFUSED.test(code);
   for (const state of ORDER) {
     if (!refused && !(AFTER_A_FAILURE.has(state) && !w.before.length)) continue;
+    if (!refused && state === 'area_in_photo' && verb.name === 'crop') continue;
     for (const n of needs?.rules ?? []) {
       if (n.kind !== 'photo' || n.state !== state || !applies(n, op, editor)) continue;
+      if (n.fix.do === 'ask' && !BY_NAME.has(state)) continue;
       if (await LOOKS[state]!(w, read, n.field)) return true;
     }
   }

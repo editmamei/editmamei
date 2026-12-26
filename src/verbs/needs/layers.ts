@@ -228,6 +228,7 @@ export const LAYERS: Record<string, VerbNeeds> = {
 
       {
         kind: 'not_with',
+        editors: ['photoshop'],
         ops: ['create'],
         field: { field: 'source', is: ['path'] },
         beside: { field: 'kind', is: [undefined, 'pixel'] },

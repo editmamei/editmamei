@@ -6,12 +6,13 @@
  * What a correction may never decide is in guard.ts.
  */
 import type { ToolResult } from '../../core/tool-registry.js';
-import { checkVerbArgs } from '../check-args.js';
+import { checkVerbArgs, LAYER_FIELDS } from '../check-args.js';
 import { listsOpFields } from '../define.js';
 import { NEEDS } from '../needs/index.js';
 import type { VerbNeeds } from '../needs.js';
 import { resolvePlaces, type SurfaceText } from '../places.js';
 import { VerbError, type EditorAdapter, type EditorId, type VerbSpec } from '../types.js';
+import { namesAPlace } from './form.js';
 import { guardedChanges, opIsGuarded } from './guard.js';
 import { openRules, readyCall } from './rules.js';
 import type { Args, Work } from './work.js';
@@ -51,7 +52,8 @@ export function assertUnguarded(
 ): void {
   if (!w.changed) return;
   const fields = guardedChanges(verb, given, { op, args: w.args });
-  if (!fields.length) return;
+  // One that would still be refused is not a call to send: its own refusal comes next.
+  if (!fields.length || !passes(verb, op, w.args)) return;
   throw new VerbError(
     `Nothing was run: the engine doesn't decide ${fields.join(' or ')} itself. If this is what you mean, send it: ${written(verb.name, w.args)}`,
     'bad_input',
@@ -72,22 +74,27 @@ export function withReadyCall(
   surface: SurfaceText
 ): VerbError {
   if (!ANSWERABLE.has(e.code) || e.extra.suggested_call) return e;
+  const refused = (e.extra.fields ?? []) as readonly string[];
+  if (refused.some((f) => LAYER_FIELDS.has(f))) return e;
   const needs = needsOf(verb);
   const args = w.asked ?? w.args;
   // A call that broke no rule was refused for something else: another like it would be too.
   if (passes(verb, op, w.args) && !openRules(verb, op, w.args, needs, editor).length) return e;
   const ready = readyCall(verb, op, args, needs, editor, w.asked !== undefined);
   if (!ready || !passes(verb, op, ready.args)) return e;
-  // Another's checkpoint or layer name is not one to copy into a delete, nor is a look one
-  // editor has to be another's.
-  if (ready.from.length && opIsGuarded(verb, op)) return e;
+  // A call to delete or close is offered only as it was meant: nothing lost, nothing made up.
+  if (ready.from.length + ready.gone.length > 0 && opIsGuarded(verb, op)) return e;
+  // Without the place it names, the edit would land somewhere else.
+  if (ready.gone.some((k) => namesAPlace(verb, k))) return e;
+  // A look one editor has need not be another's.
   if (ready.from.includes('lut')) return e;
   const call = {
     ...ready.args,
     ...resolvePlaces(Object.fromEntries(ready.from.map((f) => [f, ready.args[f]])), surface),
   };
+  const gone = [...new Set([...w.gone, ...ready.gone])].filter((f) => !(f in call));
   const own =
-    (ready.gone.length ? ` without ${ready.gone.join(', ')}` : '') +
+    (gone.length ? ` without ${gone.join(', ')}` : '') +
     (ready.from.length ? ` with your own ${ready.from.join(', ')}` : '');
   return new VerbError(
     `${e.message} A call that works${own}: ${written(verb.name, call)}`,

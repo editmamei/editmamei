@@ -20,13 +20,15 @@ export interface SideCall {
 export class Work {
   readonly adjusted: string[] = [];
   readonly notDone: string[] = [];
+  /** The fields no longer in the call: a call offered instead names them too. */
+  readonly gone: string[] = [];
   /** What couldn't be put back: told even when the call itself is refused. */
   readonly left: string[] = [];
   /** Calls to run first; each is run once, also when the call itself is tried again. */
   readonly before: SideCall[] = [];
   /** Calls to run once the call worked. */
   readonly after: SideCall[] = [];
-  /** The arguments before a call to run first changed them: they name nothing that call makes. */
+  /** The arguments before a call beside this one took some over: what a refusal is answered from. */
   asked?: Args;
 
   constructor(public args: Args) {}
@@ -50,12 +52,19 @@ export class Work {
     this.adjusted.push(`${from} read as ${to}`);
   }
 
+  /** Hand a setting to a call that runs once this one worked: told as done only when it is. */
+  later(args: Args, call: SideCall & { told: { done: string; lost: string } }): void {
+    this.args = args;
+    this.after.push(call);
+  }
+
   /** Remove fields that mean nothing in this call. */
   drop(fields: readonly string[], why: string): boolean {
     const own = fields.filter((f) => this.args[f] !== undefined);
     if (!own.length) return false;
     this.args = without(this.args, own);
     this.adjusted.push(`${own.join(', ')} not used (${why})`);
+    this.gone.push(...own);
     return true;
   }
 
@@ -65,13 +74,14 @@ export class Work {
     if (!own.length) return false;
     this.notDone.push(...own.map((f) => `${f} ${show(this.args[f])} (${why})`));
     this.args = without(this.args, own);
+    this.gone.push(...own);
     return true;
   }
 
   /** Remember the call as it is now: what this returns puts it back. */
   mark(): () => void {
     const { args } = this;
-    const lists = [this.adjusted, this.notDone, this.before, this.after];
+    const lists = [this.adjusted, this.notDone, this.before, this.after, this.gone];
     const lengths = lists.map((l) => l.length);
     return () => {
       this.args = args;
@@ -83,11 +93,12 @@ export class Work {
   reset(args: Args): void {
     this.args = args;
     this.asked = undefined;
-    for (const list of [this.adjusted, this.notDone, this.before, this.after]) list.length = 0;
+    for (const list of [this.adjusted, this.notDone, this.before, this.after, this.gone])
+      list.length = 0;
   }
 
   get changed(): boolean {
-    return this.adjusted.length + this.notDone.length > 0;
+    return this.adjusted.length + this.notDone.length + this.after.length > 0;
   }
 }
 

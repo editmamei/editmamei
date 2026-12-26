@@ -50,6 +50,7 @@ export const FIELD_NAMES: Readonly<Record<string, readonly string[]>> = {
   rect: ['region'],
   rectangle: ['region'],
   rotation: ['angle_degrees'],
+  // 1.5 may be a factor, so nameFields reads it as percent only where it can't be one.
   scale: ['percent', 'scale_percent'],
   size: ['size_px', 'px'],
   source: ['file_path'],

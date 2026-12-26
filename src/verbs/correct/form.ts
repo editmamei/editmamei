@@ -64,13 +64,22 @@ function nameOp(verb: VerbSpec, w: Work): void {
   }
 }
 
+/** A name's own entry: a field called "constructor" has none. */
+const own_ = <T>(of: Readonly<Record<string, T>> | undefined, k: string): T | undefined =>
+  of && Object.hasOwn(of, k) ? of[k] : undefined;
+
+/** Whether a size can only be meant in percent: "150%", or a number no one uses as a factor. */
+const isPercent = (v: unknown): boolean =>
+  typeof v === 'string' ? /^\s*\d+(\.\d+)?\s*%$/.test(v) : typeof v === 'number' && v > 10;
+
 /** Give each field the op doesn't take the name of the one it means. */
 function nameFields(verb: VerbSpec, op: string, w: Work): void {
   const taken = new Set([...fieldsOfOp(verb, op), ...LAYER_FIELDS]);
   for (const k of Object.keys(w.args)) {
     if (taken.has(k) || w.args[k] === undefined) continue;
-    const own = OWN_NAMES[`${verb.name} ${op}`]?.[k];
-    const to = [...(own ? [own] : []), ...(FIELD_NAMES[k] ?? [])].find(
+    if (k === 'scale' && !isPercent(w.args[k])) continue;
+    const own = own_(OWN_NAMES[`${verb.name} ${op}`], k);
+    const to = [...(own ? [own] : []), ...(own_(FIELD_NAMES, k) ?? [])].find(
       (f) => taken.has(f) && w.args[f] === undefined
     );
     if (to) w.rename(k, to);
@@ -82,13 +91,54 @@ const COLOR = /#\[0-9a-fA-F\]\{6\}/;
 function asColor(v: string): string | undefined {
   const s = v.trim().toLowerCase();
   if (Object.hasOwn(COLORS, s)) return COLORS[s];
-  const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6})(?:[0-9a-f]{2})?$/.exec(s)?.[1];
+  // An alpha of ff is no alpha; any other would be lost here.
+  const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6}(?=(?:ff)?$))(?:ff)?$/.exec(s)?.[1];
   if (!hex) return undefined;
   return `#${hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex}`;
 }
 
 /** Sizes the person chose: past the limit, another size is not what they asked for. */
-const EXACT = new Set(['width', 'height', 'long_edge_px', 'steps', 'width_px', 'height_px']);
+const EXACT = new Set([
+  'width',
+  'height',
+  'long_edge_px',
+  'steps',
+  'width_px',
+  'height_px',
+  'percent',
+  'scale_percent',
+  'width_percent',
+  'height_percent',
+]);
+
+/** A number written with a unit, when it is the unit the field counts in. */
+function counted(field: string, v: string, s: Schema): number | undefined {
+  const m = /^([+-]?\d+(?:\.\d+)?) ?(px|pixels?|%|percent|deg|degrees|°|k)?$/i.exec(v.trim());
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  const unit = m[2]?.toLowerCase();
+  if (!unit) return n;
+  const px = /_px$|^(px|width|height)$/.test(field);
+  if (unit.startsWith('px') || unit.startsWith('pixel')) return px ? n : undefined;
+  if (unit === '%' || unit === 'percent') {
+    const says = s.maximum === 100 || /percent|pct|opacity/.test(`${field} ${s.description ?? ''}`);
+    return says && !px ? n : undefined;
+  }
+  // 5.5k is 5500 kelvin, and so is 5500k.
+  if (unit === 'k') return /kelvin/.test(field) ? (n < 100 ? n * 1000 : n) : undefined;
+  return /degrees|angle|hue/.test(field) ? n : undefined;
+}
+
+/** An angle past its range as the same angle inside it, where the range is a whole turn. */
+function turned(field: string, v: number, s: Schema): number {
+  const { minimum: lo, maximum: hi } = s;
+  if (lo === undefined || hi === undefined || hi - lo < 360 || !/degrees|angle/.test(field)) {
+    return v;
+  }
+  if (v >= lo && v <= hi) return v;
+  const left = v % 360;
+  return left < lo ? left + 360 : left > hi ? left - 360 : left;
+}
 
 /** Pairs of keys a point is written with. */
 const PAIRS = [
@@ -130,9 +180,9 @@ export function inForm(field: string, v: unknown, s: Schema): unknown {
   const types = [s.type ?? []].flat();
   if (typeof v === 'string') {
     if (types.includes('number') || types.includes('integer')) {
-      const n = /^\s*([+-]?\d+(?:\.\d+)?)\s*(?:px|pixels?|%|percent|deg|degrees|°|k)?\s*$/i.exec(v);
-      if (n) v = Number(n[1]);
-      else return v;
+      const n = counted(field, v, s);
+      if (n === undefined) return v;
+      v = n;
     } else if (s.enum && !s.enum.includes(v)) {
       const same = s.enum.find((e) => typeof e === 'string' && plain(e) === plain(v as string));
       return same ?? v;
@@ -144,7 +194,10 @@ export function inForm(field: string, v: unknown, s: Schema): unknown {
   }
   if (typeof v === 'number') {
     if (EXACT.has(field)) return v;
-    const kept = Math.min(s.maximum ?? Infinity, Math.max(s.minimum ?? -Infinity, v));
+    const kept = Math.min(
+      s.maximum ?? Infinity,
+      Math.max(s.minimum ?? -Infinity, turned(field, v, s))
+    );
     if (types.includes('integer') && !types.includes('number')) return Math.round(kept);
     return types.includes('number') || types.includes('integer') ? kept : v;
   }
@@ -167,6 +220,10 @@ export function inForm(field: string, v: unknown, s: Schema): unknown {
   return v;
 }
 
+/** Four numbers that can be left, top, right, bottom as well as x, y, width, height. */
+const maybeCorners = (v: unknown): boolean =>
+  Array.isArray(v) && v.length === 4 && Number(v[2]) > Number(v[0]) && Number(v[3]) > Number(v[1]);
+
 function formValues(verb: VerbSpec, op: string, w: Work): void {
   const props = (verb.input.properties ?? {}) as Record<string, Schema>;
   for (const k of fieldsOfOp(verb, op)) {
@@ -174,6 +231,7 @@ function formValues(verb: VerbSpec, op: string, w: Work): void {
     const v = w.args[k];
     if (!s || v === undefined || v === null || k === verb.opField) continue;
     if (!schemaProblems(v, s, k).length) continue;
+    if (verb.name === 'crop' && maybeCorners(v)) continue;
     const to = inForm(k, v, s);
     if (JSON.stringify(to) === JSON.stringify(v) || schemaProblems(to, s, k).length) continue;
     // A number sent as text has always been read as its number: nothing to tell.
@@ -184,26 +242,46 @@ function formValues(verb: VerbSpec, op: string, w: Work): void {
 
 /** A field that says where the edit goes: without it the edit would land somewhere else. */
 const PLACES = new Set([
+  'all',
   'area',
+  'around',
+  'at',
   'channel',
   'edit',
+  'filter_id',
+  'filter_ids',
+  'from_selection',
   'group',
   'image',
   'layer',
   'layers',
   'mask',
   'mask_from_selection',
+  'object',
+  'on_object',
   'only',
+  'path',
+  'point',
+  'points',
   'region',
   'relative_to',
   'selected_only',
   'selection',
   'selection_name',
-  'target',
-  'where',
-  'preview_only',
-  'dry_run',
+  'source_layer',
+  'spots',
 ]);
+
+/** Words in a name no verb has that may say where the edit goes, or what must not happen. */
+const MAY_SAY_WHERE =
+  /layer|doc|image|photo|picture|file|mask|select|region|area|box|rect|bound|coord|point|target|where|only|channel|group|index|id$|^(x|y|left|top|right|bottom|at|to|from|on|in|apply_to)$|preview|dry|copy|keep|delete|discard|save/i;
+
+/** Whether an edit without this field could land somewhere else, or do more than was asked. */
+export const namesAPlace = (verb: VerbSpec, k: string): boolean =>
+  PLACES.has(k) || (!Object.hasOwn(verb.input.properties ?? {}, k) && MAY_SAY_WHERE.test(k));
+
+/** What an AI writes beside a call for a reader: it asks for nothing. */
+const REMARKS = new Set(['comment', 'description', 'explanation', 'note', 'notes', 'reason']);
 
 /** Ops that make a layer and take no name for it. */
 const MAKES_A_LAYER = new Set([
@@ -219,8 +297,8 @@ const MADE = ['layer_name', 'layerName', 'target_layer_name', 'layer'];
 
 /** A name given to such an op goes on the new layer afterwards, when it can be told from the rest. */
 function nameTheNew(name: string, w: Work): void {
-  w.args = without(w.args, ['name']);
-  w.after.push({
+  w.asked ??= w.args;
+  w.later(without(w.args, ['name']), {
     verb: 'layer',
     op: 'set',
     args: async (made, read) => {
@@ -235,19 +313,31 @@ function nameTheNew(name: string, w: Work): void {
   });
 }
 
-/** Leave out what the op doesn't take, and say so; what decides where the edit goes stays refused. */
+/**
+ * Leave out settings of the verb's other ops, and say so. What decides where the edit goes, and a
+ * name no op has, stays refused: nobody can tell what is lost with it.
+ */
 function strayFields(verb: VerbSpec, op: string, w: Work): void {
   const taken = new Set([...fieldsOfOp(verb, op), ...LAYER_FIELDS]);
   const stray = Object.keys(w.args).filter((k) => !taken.has(k) && w.args[k] !== undefined);
-  const empty = stray.filter((k) => w.args[k] === null || w.args[k] === '' || w.args[k] === false);
-  w.args = without(w.args, empty);
+  const props = verb.input.properties ?? {};
   const { name } = w.args;
   const named = typeof name === 'string' && MAKES_A_LAYER.has(`${verb.name} ${op}`);
-  const real = stray.filter((k) => !empty.includes(k) && !(named && k === 'name'));
-  if (real.some((k) => PLACES.has(k) || FIELD_NAMES[k])) return;
+  // A checkpoint is known by its id, so a name for one changes nothing.
+  const label = `${verb.name} ${op}` === 'history checkpoint' ? ['name', 'label'] : [];
+  const real = stray.filter((k) => !(named && k === 'name'));
+  const harmless = (k: string): boolean =>
+    REMARKS.has(k) || label.includes(k) || (Object.hasOwn(props, k) && !PLACES.has(k));
+  if (!real.every(harmless) || real.some((k) => Object.hasOwn(FIELD_NAMES, k))) return;
   if (named && stray.includes('name')) nameTheNew(name, w);
-  if (real.length)
-    w.leaveOut(real, verb.opField ? `${op} has no such setting` : `${verb.name} has none`);
+  const why = verb.opField ? `${op} has no such setting` : `${verb.name} has none`;
+  // Asking for nothing, or for something not to happen, leaves nothing undone.
+  const empty = real.filter((k) => w.args[k] === '' || w.args[k] === false);
+  w.drop(empty, why);
+  w.leaveOut(
+    real.filter((k) => !empty.includes(k)),
+    why
+  );
 }
 
 /** The first half of a correction: everything that doesn't depend on the editor. */
