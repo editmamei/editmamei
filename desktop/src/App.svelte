@@ -39,7 +39,7 @@
   onMount(() => void updates.start());
 
   onMount(() => remote.start());
-  onMount(() => void link.refresh());
+  onMount(() => void link.refresh().then(() => pro.start()));
   // Another person may have signed in, with another plan.
   $effect(() => {
     void link.linked;

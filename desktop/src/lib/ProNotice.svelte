@@ -7,7 +7,7 @@
 
   /** The two pages that say it themselves. */
   const saidThere = $derived(nav.current === 'account' || (nav.current === 'settings' && nav.section === 'plan'));
-  const full = $derived(pro.found === 'full' && !saidThere && !pro.asking);
+  const full = $derived(pro.found === 'full' && !pro.quiet && !saidThere && !pro.asking);
 
   const box = 'mx-auto mb-6 flex max-w-5xl items-center justify-between gap-4 rounded-xl border border-ochre bg-cream p-3 text-sm';
   const quiet = 'rounded-lg border border-prompt-border bg-paper px-3 py-1.5 text-xs font-semibold hover:bg-sage';

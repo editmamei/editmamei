@@ -114,6 +114,9 @@ impl License for Fixture {
     fn activation(&self) -> Option<String> {
         id_in(&self.dir.join("license.json"))
     }
+    fn removed(&self) -> bool {
+        removed_in(&self.dir.join("license.json"))
+    }
     fn mark_file(&self) -> Option<PathBuf> {
         Some(self.dir.join("config").join(MARK_FILE))
     }
@@ -310,6 +313,9 @@ async fn a_pasted_activation_that_was_only_checked_again_stays_pasted() {
         }
         fn activation(&self) -> Option<String> {
             self.0.activation()
+        }
+        fn removed(&self) -> bool {
+            self.0.removed()
         }
         fn mark_file(&self) -> Option<PathBuf> {
             self.0.mark_file()
@@ -567,6 +573,145 @@ async fn deactivating_by_hand_forgets_where_pro_came_from() {
     assert_eq!(pro.deactivate(&here).await.unwrap().code, 0);
     assert!(!here.mark_file().unwrap().exists());
     assert!(connect.status().linked);
+}
+
+#[tokio::test]
+async fn a_start_turns_pro_on_for_someone_signed_in_and_asks_again_at_the_next() {
+    let f = fake().await;
+    let (connect, _) = linked(&f).await;
+    let (pro, here) = (ProState::default(), Fixture::new());
+    answers(&f, 200, json!({ "pro": false }));
+    for _ in 0..2 {
+        assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::None);
+    }
+    has_pro(&f);
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::On);
+    assert!(from_account(&here));
+    // On by now: the account is left alone.
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Already);
+    assert_eq!((asked(&f), here.keys().len()), (3, 1));
+    // The license ended, and the account has another.
+    *here.works.lock().unwrap() = Some(false);
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::On);
+}
+
+#[tokio::test]
+async fn a_start_takes_back_no_place_the_person_gave_up() {
+    let f = fake().await;
+    has_pro(&f);
+    let (connect, _) = linked(&f).await;
+    for how in ["here", "a pasted key, here", "terminal", "portal"] {
+        let (pro, here) = (ProState::default(), Fixture::new());
+        if how == "a pasted key, here" {
+            here.has("pasted", true);
+        } else {
+            assert_eq!(pro.turn_on(&connect, &here).await, Found::On, "{how}");
+        }
+        match how {
+            "terminal" => {
+                here.deactivate().await.unwrap();
+            }
+            "portal" => {
+                let rec = json!({ "activation_id": "act-1", "activation_removed": true });
+                std::fs::write(here.dir.join("license.json"), rec.to_string()).unwrap();
+                *here.works.lock().unwrap() = Some(false);
+            }
+            _ => {
+                pro.deactivate(&here).await.unwrap();
+            }
+        }
+        let before = (asked(&f), here.keys().len());
+        for _ in 0..2 {
+            let found = pro.turn_on_at_start(&connect, &here).await;
+            assert_eq!(found, Found::Stopped, "{how}");
+        }
+        assert_eq!((asked(&f), here.keys().len()), before, "{how}");
+        // The person's own yes turns it on, and starts count again.
+        assert_eq!(pro.turn_on(&connect, &here).await, Found::On, "{how}");
+        *here.works.lock().unwrap() = Some(false);
+        let found = pro.turn_on_at_start(&connect, &here).await;
+        assert_eq!(found, Found::On, "{how}");
+    }
+}
+
+#[tokio::test]
+async fn a_key_pasted_after_a_deactivation_lets_starts_ask_again() {
+    let f = fake().await;
+    has_pro(&f);
+    let (connect, _) = linked(&f).await;
+    let (pro, here) = (ProState::default(), Fixture::new());
+    here.has("pasted", true);
+    pro.deactivate(&here).await.unwrap();
+    pro.paste(&here, async { Ok(said(1, "no")) }).await.unwrap();
+    assert!(held(&here), "a refused key changes nothing");
+    let pasted = Key("PASTED-KEY".into());
+    pro.paste(&here, here.activate(&pasted)).await.unwrap();
+    assert!(!held(&here));
+    // It ended, and the account has one that works.
+    *here.works.lock().unwrap() = Some(false);
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::On);
+}
+
+#[tokio::test]
+async fn asking_by_hand_lets_starts_ask_again_also_when_there_is_no_pro_yet() {
+    let f = fake().await;
+    let (connect, _) = linked(&f).await;
+    let (pro, here) = (ProState::default(), Fixture::new());
+    // Deactivated in a terminal: only the note is left.
+    note(&here, "gone");
+    answers(&f, 200, json!({ "pro": false }));
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Stopped);
+    assert_eq!(pro.turn_on(&connect, &here).await, Found::None);
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::None);
+}
+
+#[tokio::test]
+async fn a_start_does_not_repeat_an_activation_that_failed_and_does_repeat_a_refused_one() {
+    let f = fake().await;
+    has_pro(&f);
+    let (connect, _) = linked(&f).await;
+    let (pro, here) = (ProState::default(), Fixture::new());
+    let refuse = |why: &str| *here.refuses.lock().unwrap() = Some(said(1, why));
+    // Both places taken: the refusal took none, and one may be free next time.
+    refuse("activate failed: seat_limit_reached");
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Full);
+    refuse("Activation failed: Could not store it");
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Failed);
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Stopped);
+    assert_eq!(here.keys().len(), 2);
+    assert_eq!(pro.turn_on(&connect, &here).await, Found::On);
+}
+
+#[tokio::test]
+async fn a_start_does_not_repeat_an_activation_the_app_was_closed_in() {
+    let f = fake().await;
+    has_pro(&f);
+    let (connect, _) = linked(&f).await;
+    let mut here = Fixture::new();
+    here.slow_ms = 60_000;
+    let closed = ProState::default();
+    tokio::select! {
+        _ = closed.turn_on_at_start(&connect, &here) => panic!("the activation takes a minute"),
+        () = here.activating.notified() => {}
+    }
+    let pro = ProState::default();
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Stopped);
+    // The engine stored it after all. It works, so nothing waits for the person any more.
+    here.has("act-late", true);
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Already);
+    assert!(!held(&here));
+}
+
+#[tokio::test]
+async fn a_start_that_cannot_keep_a_failure_activates_nothing() {
+    let f = fake().await;
+    has_pro(&f);
+    let (connect, _) = linked(&f).await;
+    let (pro, here) = (ProState::default(), Fixture::new());
+    // A file where the app's folder should be.
+    std::fs::write(here.dir.join("config"), "").unwrap();
+    assert_eq!(pro.turn_on_at_start(&connect, &here).await, Found::Failed);
+    assert!(here.keys().is_empty());
 }
 
 #[test]

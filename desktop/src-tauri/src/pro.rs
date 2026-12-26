@@ -8,6 +8,8 @@
 //!   that one and no other: a pasted key stays, and so does anything activated since.
 //! - Asking, pasting a key, deactivating and signing out take turns. Two at once could take both places of a license, or turn
 //!   Pro on after a sign-out. The person's own step ends a question to the account that is still open.
+//! - The app also asks at each start (`turn_on_at_start`), but takes no place by itself where the person gave one up, or where
+//!   the last activation did not work (`held`).
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -29,6 +31,8 @@ const MAX_ANSWER: usize = 64 * 1024;
 /// The engine's own code for a license whose places are all taken (`PolarLicenseError` in src/license/polar-client.ts).
 const FULL_CODE: &str = "seat_limit_reached";
 const MARK_FILE: &str = "pro-from-account.json";
+/// Beside it while Pro waits for the person to turn it on (`held`).
+const HOLD_FILE: &str = "pro-waits-for-the-person";
 
 /// A license key on its way from the account to the engine. Never printed: no `Debug`.
 pub struct Key(String);
@@ -51,7 +55,7 @@ pub enum Found {
     Unchecked,
     /// Nobody is signed in (any more).
     SignedOut,
-    /// The person signed out, pasted a key or deactivated in the meantime.
+    /// The person signed out, pasted a key or deactivated in the meantime, or Pro waits for them to turn it on.
     Stopped,
 }
 
@@ -83,11 +87,20 @@ pub(crate) trait License {
     async fn deactivate(&self) -> Result<CliOutput, String>;
     /// The id of the activation stored here, when there is one.
     fn activation(&self) -> Option<String>;
+    /// The licensing service said that this computer was taken off the license.
+    fn removed(&self) -> bool;
     /// Where the activation that came from the account is noted.
     fn mark_file(&self) -> Option<PathBuf>;
 }
 
 struct Engine<'a>(&'a AppHandle);
+
+impl Engine<'_> {
+    fn license_file(&self) -> Option<PathBuf> {
+        let home = self.0.path().home_dir().ok()?;
+        Some(home.join(".editmamei").join("license.json"))
+    }
+}
 
 impl License for Engine<'_> {
     async fn works(&self) -> Option<bool> {
@@ -103,8 +116,10 @@ impl License for Engine<'_> {
         cli::run_launcher(self.0, vec!["deactivate".into()]).await
     }
     fn activation(&self) -> Option<String> {
-        let home = self.0.path().home_dir().ok()?;
-        id_in(&home.join(".editmamei").join("license.json"))
+        id_in(&self.license_file()?)
+    }
+    fn removed(&self) -> bool {
+        self.license_file().is_some_and(|f| removed_in(&f))
     }
     fn mark_file(&self) -> Option<PathBuf> {
         Some(self.0.path().app_config_dir().ok()?.join(MARK_FILE))
@@ -125,6 +140,14 @@ fn id_in(path: &std::path::Path) -> Option<String> {
     let v: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let id = v.get("activation_id")?.as_str()?;
     (!id.is_empty()).then(|| id.to_string())
+}
+
+/// `activation_removed` in the engine's license file (src/license/entitlement.ts).
+fn removed_in(path: &std::path::Path) -> bool {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .is_some_and(|v| v["activation_removed"] == true)
 }
 
 fn write_note(license: &impl License, what: Value) {
@@ -159,19 +182,50 @@ fn forget(license: &impl License) {
     }
 }
 
+fn noted(license: &impl License) -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(license.mark_file()?).ok()?).ok()
+}
+
 /// Whether the license on this computer is the one the account gave.
 fn from_account(license: &impl License) -> bool {
     let Some(now) = license.activation() else {
         return false;
     };
-    let noted: Option<Value> = license
-        .mark_file()
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok());
-    noted.is_some_and(|n| {
+    noted(license).is_some_and(|n| {
         n["activation_id"].as_str() == Some(&now)
             || n["replaces"].as_str().is_some_and(|before| before != now)
     })
+}
+
+fn hold_file(license: &impl License) -> Option<PathBuf> {
+    Some(license.mark_file()?.with_file_name(HOLD_FILE))
+}
+
+/// From here on only the person turns Pro on. False when that could not be kept.
+fn hold(license: &impl License) -> bool {
+    let Some(path) = hold_file(license) else {
+        return false;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    write_atomic(&path, b"").is_ok()
+}
+
+fn release(license: &impl License) {
+    if let Some(path) = hold_file(license) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Whether Pro waits for the person: they gave up this computer's place (here, in a terminal or in the account portal), or
+/// the last activation did not work, and each one can take a place.
+fn held(license: &impl License) -> bool {
+    hold_file(license).is_some_and(|p| p.exists())
+        || license.removed()
+        // The account's activation went without the app: deactivated in a terminal.
+        || (license.activation().is_none()
+            && noted(license).is_some_and(|n| n["activation_id"].is_string()))
 }
 
 enum Answer {
@@ -259,8 +313,17 @@ impl ProState {
         self.turn.lock().await
     }
 
-    /// Turns Pro on with the account's license, unless one that works is here already.
+    /// Turns Pro on with the account's license, unless one that works is here already. The person asked for it.
     async fn turn_on(&self, connect: &ConnectState, license: &impl License) -> Found {
+        self.find(connect, license, false).await
+    }
+
+    /// The same at a start of the app, unless Pro waits for the person (`held`).
+    async fn turn_on_at_start(&self, connect: &ConnectState, license: &impl License) -> Found {
+        self.find(connect, license, true).await
+    }
+
+    async fn find(&self, connect: &ConnectState, license: &impl License, at_start: bool) -> Found {
         // Before the wait for a turn: a sign-out while waiting counts.
         let mut stop = self.steps.subscribe();
         let stopped = |s: &watch::Receiver<u64>| s.has_changed().unwrap_or(true);
@@ -275,12 +338,21 @@ impl ProState {
         if let Some(now) = license.activation().filter(|_| from_account(license)) {
             note(license, &now);
         }
+        if !at_start {
+            release(license);
+            if license.activation().is_none() {
+                forget(license);
+            }
+        }
         match license.works().await {
-            Some(true) => return Found::Already,
+            Some(true) => {
+                release(license);
+                return Found::Already;
+            }
             Some(false) => {}
             None => return Found::Unchecked,
         }
-        if stopped(&stop) {
+        if stopped(&stop) || (at_start && held(license)) {
             return Found::Stopped;
         }
         let key = match ask(connect, &mut stop).await {
@@ -305,6 +377,10 @@ impl ProState {
             return Found::Stopped;
         }
         let was_accounts = from_account(license);
+        // Before the activation, so that it also holds when the app is closed during it.
+        if !hold(license) && at_start {
+            return Found::Failed;
+        }
         note_begun(license, before.as_deref(), was_accounts);
         let out = license.activate(&key).await;
         // Whatever the engine answered: a license it stored is here, and holds a place.
@@ -314,14 +390,18 @@ impl ProState {
             Some(now) if was_accounts => note(license, &now),
             _ => forget(license),
         }
+        // A refusal took no place, and one may be free at the next start.
         if matches!(&out, Ok(o) if o.code != 0 && o.stderr.contains(FULL_CODE)) {
+            release(license);
             return Found::Full;
         }
         match (license.works().await, out) {
-            (Some(true), _) => Found::On,
-            (None, Ok(o)) if o.code == 0 => Found::On,
-            _ => Found::Failed,
+            (Some(true), _) => {}
+            (None, Ok(o)) if o.code == 0 => {}
+            _ => return Found::Failed,
         }
+        release(license);
+        Found::On
     }
 
     /// Signs out, and turns off Pro when it came from the account.
@@ -366,6 +446,7 @@ impl ProState {
         let out = activate.await?;
         if out.code == 0 {
             forget(license);
+            release(license);
         }
         Ok(out)
     }
@@ -375,6 +456,7 @@ impl ProState {
         let out = license.deactivate().await?;
         if license.activation().is_none() {
             forget(license);
+            hold(license);
         }
         Ok(out)
     }
@@ -384,14 +466,20 @@ impl ProState {
 // Commands
 // ---------------------------------------------------------------------------------------------
 
-/// Asks the person's account for their Pro license and activates it here.
+/// Asks the person's account for their Pro license and activates it here. `at_start`: the app asks, not the person.
 #[tauri::command]
 pub async fn pro_turn_on(
     app: AppHandle,
     state: State<'_, ProState>,
     connect: State<'_, ConnectState>,
+    at_start: bool,
 ) -> Result<Found, AppError> {
-    Ok(state.turn_on(&connect, &Engine(&app)).await)
+    let license = Engine(&app);
+    Ok(if at_start {
+        state.turn_on_at_start(&connect, &license).await
+    } else {
+        state.turn_on(&connect, &license).await
+    })
 }
 
 /// Whether Pro on this computer came with the sign-in, so that signing out turns it off.

@@ -195,8 +195,10 @@ Direct launcher test: piping `initialize` + `tools/list` into the installed `edi
 
 Someone who is signed in does not have to paste their license key (`src-tauri/src/pro.rs`, `lib/pro.svelte.ts`).
 
-- **When it asks:** after a sign-in, when the person presses the button, and when the window comes back after they opened the
-  pricing page. It never asks by itself at start. A license that works is left alone, and the account is not asked at all.
+- **When it asks:** at each start, after a sign-in, when the person presses the button, and when the window comes back after they
+  opened the pricing page. A license that works is left alone, and the account is not asked at all.
+- **A start never takes back a place the person gave up:** after a deactivation (in the app, in a terminal or in the account portal)
+  Pro waits for the button or a new sign-in. The file `pro-waits-for-the-person` beside the note below keeps that.
 - **The key stays in Rust.** `POST /desktop/pro` answers it to the app, which hands it to the engine's environment. The window gets
   one word (`on`, `none`, `full`, `unchecked` and so on). Only a clear "no" counts as no; anything else is "could not check".
 - **Signing out** turns off Pro that came with the sign-in and frees this computer's place. The app keeps the id of that activation in
@@ -205,7 +207,8 @@ Someone who is signed in does not have to paste their license key (`src-tauri/sr
 - **One step at a time.** Asking, pasting, deactivating and signing out take turns, and the person's own step ends an open question.
 - The engine lists the Pro tools at its start, so it restarts once Pro is on: by itself when it has done nothing yet, otherwise when
   the person says so. Signing out restarts it only when it has the Pro tools, and never without asking when a photo may be open.
-- **A failed activation is not tried again by itself:** each one can take one of the license's places.
+- **A failed activation is not tried again by itself:** each one can take one of the license's places. That holds
+  across starts, and for an app that was closed during the activation.
 
 ## Chat and model providers (D3)
 

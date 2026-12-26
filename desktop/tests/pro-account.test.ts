@@ -188,7 +188,7 @@ describe('an engine in use', () => {
 });
 
 describe('when the account is asked', () => {
-  it('is after a sign-in, the button or a purchase, and never because the window came to the front', async () => {
+  it('is never because the window came to the front', async () => {
     pro.back();
     expect(asked()).toBe(0);
   });
@@ -270,6 +270,85 @@ describe('when the account is asked', () => {
     link.status = { linked: true, message: null };
     await Promise.all([pro.ask(), pro.ask()]);
     expect(asked()).toBe(1);
+  });
+});
+
+describe('at the start of the app', () => {
+  /** A window that has just opened: nothing was asked in it yet. */
+  const opened = () => ((pro as unknown as { askedAt: number }).askedAt = 0);
+  beforeEach(opened);
+
+  it('turns on the Pro of someone who is signed in, and tells Rust that nobody pressed anything', async () => {
+    here.found = 'on';
+    await pro.start();
+    expect(invoke).toHaveBeenCalledWith('pro_turn_on', { atStart: true });
+    expect(restart).toHaveBeenCalledTimes(1);
+    expect(pro.notice).toContain('Editmamei Pro is on.');
+    invoke.mockClear();
+    await pro.ask();
+    expect(invoke).toHaveBeenCalledWith('pro_turn_on', { atStart: false });
+  });
+
+  it('asks first when a photo was opened by then', async () => {
+    here.found = 'on';
+    engine.used = true;
+    await pro.start();
+    expect(restart).not.toHaveBeenCalled();
+    expect(pro.restartDue).toBe('on');
+  });
+
+  it('asks nothing with Pro on, or with nobody signed in', async () => {
+    engine.toolNames = ['status', 'make_graphic', 'make_video', 'make_sound'];
+    edition.license = PRO_LICENSE as never;
+    await pro.start();
+    engine.toolNames = ['status'];
+    link.status = { linked: false, message: null };
+    await pro.start();
+    expect(asked()).toBe(0);
+  });
+
+  it('waits for the engine, and still asks when it does not start', async () => {
+    let up: (v?: unknown) => void = () => {};
+    vi.mocked(engine.ready).mockReturnValueOnce(new Promise<void>((r) => (up = r as () => void)));
+    const starting = pro.start();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(asked()).toBe(0);
+    up();
+    await starting;
+    expect(asked()).toBe(1);
+    opened();
+    vi.mocked(engine.ready).mockRejectedValueOnce(new Error('The engine is not running.'));
+    await pro.start();
+    expect(asked()).toBe(2);
+  });
+
+  it.each(['signed in', 'signed out'])('leaves it to a person who was faster (%s)', async (what) => {
+    let up: () => void = () => {};
+    vi.mocked(engine.ready).mockReturnValueOnce(new Promise<void>((r) => (up = r)));
+    const starting = pro.start();
+    if (what === 'signed in') await pro.ask();
+    else pro.forget();
+    const before = asked();
+    up();
+    await starting;
+    expect(asked()).toBe(before);
+  });
+
+  it.each(['none', 'unchecked', 'stopped'] as const)('says nothing when there is nothing new (%s)', async (found) => {
+    here.found = found;
+    await pro.start();
+    expect(html(ProNotice)).not.toContain('data-testid');
+    expect(html(Account)).not.toContain('data-testid="pro-found"');
+    expect(html(Account)).toContain('Turn on the Pro I have');
+  });
+
+  it('says on the pages of the plan only that both computers are in use', async () => {
+    here.found = 'full';
+    await pro.start();
+    expect(html(ProNotice)).not.toContain('data-testid');
+    expect(html(Account)).toContain('already in use on two computers');
+    await pro.ask();
+    expect(html(ProNotice)).toContain('already in use on two computers');
   });
 });
 

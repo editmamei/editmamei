@@ -30,6 +30,8 @@ class AccountPro {
   private askedAt = 0;
   /** An answer that came while the person was signing out. It counts only when that sign-out fails. */
   private held: ProFound | null = null;
+  /** The last question was the app's own, at its start: how it ended is told on the plan's own pages only. */
+  quiet = $state(false);
   /** Someone signed in while a question was open. */
   private again = false;
 
@@ -48,10 +50,19 @@ class AccountPro {
   }
 
   /**
-   * Turns Pro on when the account has it. Only ever after the person signed in, pressed the button or came back from buying:
-   * the account asks the payment service about their email.
+   * The app has started. Someone who is signed in gets the Pro they have, once the engine is up: it knows whether Pro is on.
+   * Rust leaves Pro off where the person turned it off.
    */
-  async ask(): Promise<void> {
+  async start(): Promise<void> {
+    const era = this.era;
+    await engine.ready().catch(() => {});
+    // The person was faster, or there is nothing to turn on.
+    if (era !== this.era || this.askedAt || edition.isPro) return;
+    await this.ask(true);
+  }
+
+  /** Turns Pro on when the account has it. The account asks the payment service about the person's email. */
+  async ask(atStart = false): Promise<void> {
     if (!link.linked) return;
     if (this.asking) {
       this.again = true;
@@ -60,10 +71,11 @@ class AccountPro {
     const era = this.era;
     this.asking = true;
     this.again = false;
+    this.quiet = atStart;
     this.found = null;
     this.notice = '';
     this.askedAt = Date.now();
-    const found = await invoke('pro_turn_on').then(heardFound, () => 'unchecked' as const);
+    const found = await invoke('pro_turn_on', { atStart }).then(heardFound, () => 'unchecked' as const);
     if (era !== this.era) return;
     this.asking = false;
     if (link.unlinking) this.held = found;
@@ -72,7 +84,8 @@ class AccountPro {
 
   private async arrived(found: ProFound): Promise<void> {
     const era = this.era;
-    this.found = found;
+    // Nobody asked, so "no Pro" and "could not check" are not news.
+    this.found = this.quiet && (found === 'none' || found === 'unchecked') ? null : found;
     if (found === 'signed_out') {
       await link.refresh();
       // The question was the ended sign-in's; the person has signed in again since.
