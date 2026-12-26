@@ -432,10 +432,123 @@ describe('saves (D-1)', () => {
         overwrite: true
       });
     }
-    // overwrite: false, or not a true boolean, is not a replacement.
+    // A plain no is not a replacement.
     const p = placed(places, 'all', fs({}, newFiles));
     expect(await p.check(call('ps_export', { output_path: '/Users/me/Work/o.png', overwrite: false }))).toBeNull();
-    expect(await p.check(call('ps_export', { output_path: '/Users/me/Work/o.png', overwrite: 'true' }))).toBeNull();
+    expect(await p.check(call('ps_export', { output_path: '/Users/me/Work/o.png', overwrite: 'false' }))).toBeNull();
+    expect(await p.check(call('ps_export', { output_path: '/Users/me/Work/o.png', editor_options: { overwrite: false } }))).toBeNull();
+  });
+
+  it('a replacement asks however the call says it: as text, inside editor_options, or beside an empty field', async () => {
+    for (const args of [
+      { overwrite: 'true' },
+      { overwrite: 'yes' },
+      { overwrite: 1 },
+      { editor_options: { overwrite: true } },
+      { editor_options: { overwrite: 'true' } },
+      { overwrite: null, editor_options: { overwrite: true } },
+      { overwrite: false, editor_options: { overwrite: true } }
+    ])
+      for (const c of [
+        call('close_photo', { document: 'ps:12', save: true, ...args }),
+        call('export_photo', { file_path: '/Users/me/Work/a.psd', ...args })
+      ]) {
+        const p = placed(places, 'all');
+        expect(await p.check(c), JSON.stringify(c.args)).toEqual({ destructive: false, everyTime: true, overwrite: true });
+        const answer = p.ask(c, live());
+        p.allowAllPending();
+        p.decide(c.id, c.name, 'deny');
+        expect(await answer).toBe(false);
+      }
+  });
+
+  it('spending Adobe credits asks in every mode, and "allow all" never answers it', async () => {
+    for (const mode of ['all', 'risky'] as const)
+      for (const c of [
+        call('retouch', { op: 'generative_remove', confirm_adobe_credits: true }),
+        call('relight', { op: 'render', confirm_adobe_credits: 'true' }),
+        call('retouch', { op: 'generative_remove', editor_options: { confirm_adobe_credits: true } })
+      ]) {
+        const p = placed(places, mode);
+        expect(await p.check(c)).toEqual({ destructive: false, everyTime: true, credits: true });
+        const answer = p.ask(c, live());
+        p.allowAllPending();
+        p.decide(c.id, c.name, 'deny');
+        expect(await answer).toBe(false);
+      }
+    const p = placed(places, 'all');
+    expect(await p.check(call('retouch', { op: 'heal' }))).toBeNull();
+    expect(await p.check(call('retouch', { op: 'generative_remove', confirm_adobe_credits: false }))).toBeNull();
+  });
+
+  describe('the settings file beside a raw photo', () => {
+    const raw = '/Users/me/Work/a.b.dng';
+    const changes = { destructive: false, everyTime: true, sidecar: true };
+    const adjust = (file_path = raw) => call('develop', { op: 'adjust_file', file_path, exposure: 1 });
+
+    it('one that was there is asked about once per photo, until the chat is cleared', async () => {
+      for (const xmp of ['/Users/me/Work/a.b.xmp', '/Users/me/Work/a.b.XMP']) {
+        const p = placed(places, 'all', fs(), [xmp]);
+        const c = adjust();
+        expect(await p.check(c)).toEqual(changes);
+        let answer = p.ask(c, live());
+        p.allowAllPending();
+        p.decide(c.id, c.name, 'deny');
+        expect(await answer).toBe(false);
+        const again = adjust();
+        expect(await p.check(again)).toEqual(changes);
+        answer = p.ask(again, live());
+        p.decide(again.id, again.name, 'allow');
+        expect(await answer).toBe(true);
+        expect(await p.check(adjust())).toBeNull();
+        p.clear();
+        expect(await p.check(adjust())).toEqual(changes);
+      }
+    });
+
+    it('one that this chat made is not asked about', async () => {
+      for (const first of [adjust(), call('open_photo', { file_path: raw }), call('develop', { op: 'open_raw', file_path: raw })]) {
+        const entries: string[] = [];
+        const p = placed(places, 'all', fs(), entries);
+        expect(await p.check(first)).toBeNull();
+        entries.push('/Users/me/Work/a.b.xmp');
+        expect(await p.check(adjust())).toBeNull();
+      }
+    });
+
+    it('every call that writes settings counts, and none that only reads or opens', async () => {
+      const p = placed(places, 'all', fs(), ['/Users/me/Work/a.b.xmp']);
+      for (const c of [
+        call('develop', { op: 'open_raw', file_path: raw, exposure: 1 }),
+        call('develop', { op: 'open_raw', file_path: raw, editor_options: { exposure: 1 } }),
+        call('ps_develop_raw', { file_path: raw }),
+        call('ps_develop_raw', { file_path: raw, mode: 'apply' })
+      ])
+        expect(await p.check(c), JSON.stringify(c.args)).toEqual(changes);
+      for (const c of [
+        call('open_photo', { file_path: raw }),
+        call('develop', { op: 'open_raw', file_path: raw, developer: 'libraw', bit_depth: 16 }),
+        call('develop', { op: 'read_file', file_path: raw }),
+        call('develop', { op: 'list_presets' }),
+        call('develop', { op: 'adjust_layer', exposure: 1 }),
+        call('ps_develop_raw', { file_path: raw, mode: 'read' })
+      ])
+        expect(await p.check(c), JSON.stringify(c.args)).toBeNull();
+    });
+
+    it('asks for an attached photo too, and when what is there cannot be told', async () => {
+      const p = placed(places, 'all', fs(), ['/Users/me/Documents/x.xmp']);
+      p.allowFiles(['/Users/me/Documents/x.dng']);
+      expect(await p.check(adjust('/Users/me/Documents/x.dng'))).toEqual(changes);
+      const unsure = new ApprovalPolicy(
+        () => undefined,
+        () => 'all',
+        fs(),
+        async () => places,
+        () => Promise.reject(new Error('no answer'))
+      );
+      expect(await unsure.check(adjust())).toEqual(changes);
+    });
   });
 
   it('"allow all" leaves a save outside and a replacement open, and a granted folder takes saves', async () => {

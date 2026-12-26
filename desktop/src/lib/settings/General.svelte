@@ -151,7 +151,8 @@
     {
       key: 'telemetry.diagnostics',
       label: 'Diagnostic detail',
-      hint: 'Error details with your files, text and paths taken out. Sent only if you turn this on.',
+      hint: 'When a tool fails, also sends the error text, with file paths shortened to the file name. The text can name a layer or repeat a value a tool was given. Sent only if you turn this on.',
+      link: true,
       offline: true,
       get: (s) => s.telemetry.diagnostics
     },
@@ -518,7 +519,7 @@
   <div class="text-xs text-brand-light">
     The chat can open and save files in this folder, and in the folders inside it, without asking. Opening or saving a file
     anywhere else, and replacing a file that already exists, asks you first, whichever approval setting you use. Leave it
-    empty to be asked about every file you open.
+    empty to be asked about every file you open. Opening or developing a raw photo can add a settings file (.xmp) beside it.
   </div>
   <div class="mt-2 flex items-center gap-2">
     <input

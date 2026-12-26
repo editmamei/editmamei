@@ -20,23 +20,43 @@ export const SECRET_PATTERNS: ReadonlyArray<readonly [name: string, re: RegExp]>
   ['base64', /[A-Za-z0-9+/_-]{40,}={0,2}/g]
 ];
 
+// The parts of a path, by the same rules as the engine's own cleaner (src/telemetry/sanitize.ts, which needs Node and so
+// cannot run in the window). A folder name may hold single spaces and any apostrophes, because a separator must follow
+// it. A file name keeps an apostrophe only between two characters, so a closing quote is not taken for part of it.
+const folder = (c: string) => `'*${c}+(?:'+${c}+)*'*(?: '*${c}+(?:'+${c}+)*'*)*`;
+const file = (c: string) => `(?:${c}+(?:'${c}+)*)?`;
+/** One separator. JSON and Python's errors double every backslash, so a run of them counts as one. */
+const SEP = String.raw`(?:\\+|\/)`;
+const WIN = String.raw`[^\s\\/"'<>|:*?]`;
+const HOME = String.raw`[^\s\\/"'<>]`;
+const POSIX = String.raw`[^\s/"'<>]`;
+/** A file name that ends before a bracket: "(see /a/b/c.jpg)". */
+const POSIX_FILE = String.raw`[^\s/"'<>()]`;
+
+const PATHS: ReadonlyArray<readonly [RegExp, string]> = [
+  // The home folder name, even inside a path the rules below cannot fold whole.
+  [new RegExp(String.raw`\b(Users|home)(${SEP})[^\\/"<>\r\n]+?(?=[\\/])`, 'g'), '$1$2USER'],
+  [new RegExp(String.raw`\b(Users|home)(${SEP})${HOME}+(?:'${HOME}+)*`, 'g'), '$1$2USER'],
+  [new RegExp(String.raw`file:\/\/(?:(?:${folder(POSIX)})?\/)*(${file(POSIX_FILE)})`, 'gi'), '$1'],
+  [
+    new RegExp(
+      String.raw`(?:(?:\\+[?.]\\+)?\b[A-Za-z]:|\\{2,}[^\s\\/"'<>|]+)${SEP}(?:${folder(WIN)}${SEP})*(${file(WIN)})`,
+      'g'
+    ),
+    '$1'
+  ],
+  [new RegExp(String.raw`~${SEP}(?:${folder(HOME)}${SEP})*(${file(HOME)})`, 'g'), '$1'],
+  [new RegExp(String.raw`(^|[\s"'(=:[])\/(?:${folder(POSIX)}\/)+(${file(POSIX_FILE)})`, 'g'), '$1$2']
+];
+
 /**
  * Folds a file path to its last part: `C:\Users\ana\Pictures\wedding\IMG_1.jpg` becomes `IMG_1.jpg`. Covers drive
- * paths, UNC paths, file:// addresses, `~/` paths and absolute POSIX paths of two or more parts. A folder name may
- * hold single spaces ("Acme Corp") as long as a separator follows it; the file name itself takes none, so the words
- * after a path are kept. The user's own folder name is replaced first, wherever it appears.
+ * paths (also with every backslash doubled, or behind `\\?\`), UNC paths, file:// addresses, `~/` paths and absolute
+ * POSIX paths of two or more parts. The file name itself takes no spaces, so the words after a path are kept. The
+ * user's own folder name is replaced first, wherever it appears.
  */
 export function foldPaths(text: string): string {
-  return (
-    text
-      // The home folder name, even inside a path the passes below cannot fold whole.
-      .replace(/\b(Users|home)([\\/])[^\\/"'<>\r\n]*?(?=[\\/])/g, '$1$2USER')
-      .replace(/\b(Users|home)([\\/])[^\s\\/"'<>]+/g, '$1$2USER')
-      .replace(/file:\/\/\/?(?:[^\s"'<>]*\/)+([^\s"'<>/]*)/gi, '$1')
-      .replace(/(?:\b[A-Za-z]:|\\\\[^\s\\/"'<>|]+)[\\/](?:[^\s\\/"'<>|:*?]+(?: [^\s\\/"'<>|:*?]+)*[\\/])*([^\s\\/"'<>|:*?]*)/g, '$1')
-      .replace(/~[\\/](?:[^\s\\/"'<>]+(?: [^\s\\/"'<>]+)*[\\/])*([^\s\\/"'<>]*)/g, '$1')
-      .replace(/(^|[\s"'(=:[])\/(?:[^\s/"'<>()]+(?: [^\s/"'<>()]+)*\/)+([^\s/"'<>()]*)/g, '$1$2')
-  );
+  return PATHS.reduce((out, [re, to]) => out.replace(re, to), text);
 }
 
 /** Removes keys and tokens from one string, then folds paths. */

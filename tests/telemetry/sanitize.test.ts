@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -9,6 +9,7 @@ import {
   MAX_STDERR_TAIL_LEN,
 } from '@editmamei/telemetry/sanitize.ts';
 import { looksLikeAbsolutePath } from '@editmamei/telemetry/events.ts';
+import { PATHS_TO_CLEAN } from '../fixtures/paths-to-clean.js';
 
 describe('sanitizeMessage', () => {
   it('collapses an absolute Windows path to its basename', () => {
@@ -28,6 +29,26 @@ describe('sanitizeMessage', () => {
     const inside = join(homedir(), 'Desktop', 'a.psd');
     const out = sanitizeMessage(`could not write ${inside}`);
     expect(out).not.toContain(homedir());
+  });
+
+  it.runIf(process.platform === 'win32')('redacts the home directory in every spelling', () => {
+    vi.stubEnv('USERPROFILE', 'C:\\Users\\Jane Doe');
+    try {
+      for (const home of ['C:\\Users\\Jane Doe', 'C:\\\\Users\\\\Jane Doe', 'C:/Users/Jane Doe'])
+        for (const text of [`cannot open ${home}`, `cannot open "${home}"`, `cannot open '${home}'.`])
+          expect(sanitizeMessage(text), text).not.toMatch(/Jane|Doe/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('stays quick on long text that is almost a path', () => {
+    for (const piece of ['\\', '\\\\a', "a' ", 'a ', "'", '/a', '~\\', 'C:\\a ', 'Users\\', '\\?']) {
+      const start = performance.now();
+      sanitizeMessage('C:\\' + piece.repeat(4000));
+      sanitizeMessage(piece.repeat(4000));
+      expect(performance.now() - start, JSON.stringify(piece)).toBeLessThan(2000);
+    }
   });
 
   it('leaves content-free text (and "I/O") untouched in substance', () => {
@@ -124,37 +145,14 @@ describe('sanitizeMessage', () => {
     expect(out).toContain('stack: doApply');
   });
 
-  describe('paths whose folder names contain spaces', () => {
-    const cases: Array<[string, string]> = [
-      ['Windows drive', 'C:\\Projects\\Acme Corp\\Brand\\x.psd'],
-      ['Windows drive, forward slashes', 'D:/Projects/Acme Corp/Brand Kit/x.psd'],
-      ['UNC', '\\\\fileserver\\Shared Drive\\Acme Corp\\x.psd'],
-      ['macOS user dir', '/Users/a b/Acme Corp/Brand/x.psd'],
-      ['tilde home', '~/My Photos/Acme Corp/x.psd'],
-      ['macOS folder with a colon', '/Users/a/Acme:Brand/sub/x.psd'],
-      ['macOS folder with a colon and a space', '/Users/a/Acme: Brand Kit/x.psd'],
-      ['tilde folder with a colon', '~/Acme:Brand/x.psd'],
-      ['Windows folder with an apostrophe', "D:\\Clients\\O'Brien Wedding\\x.psd"],
-      ['Windows folder with an apostrophe, forward slashes', "D:/Clients/O'Brien Wedding/x.psd"],
-      ['UNC folder with an apostrophe', "\\\\nas\\Clients\\O'Brien Wedding\\x.psd"],
-      ['POSIX folder with an apostrophe', "/Volumes/Work/O'Brien Wedding/x.psd"],
-      ['tilde folder with an apostrophe', "~/O'Brien Wedding/x.psd"],
-      ['Windows folder ending in an apostrophe', "D:\\Clients\\Kids' Photos\\x.psd"],
-      ['Windows folder starting with an apostrophe', "D:\\Shoots\\'90s Party\\x.psd"],
-      ['Windows folder with a doubled apostrophe', "D:\\Clients\\O''Brien\\x.psd"],
-      ['UNC folder ending in an apostrophe', "\\\\nas\\Kids' Photos\\x.psd"],
-      ['POSIX folder ending in an apostrophe', "/Volumes/Kids' Photos/x.psd"],
-      ['POSIX first folder ending in an apostrophe', "/Kids'/sub/x.psd"],
-      ['tilde folder starting with an apostrophe', "~/'90s Party/x.psd"],
-      ['file URL folder with an apostrophe', "file:///Volumes/Work/O'Brien%20Wedding/x.psd"],
-      ['file URL folder with an apostrophe and a space', "file:///Volumes/O'Brien Wedding/x.psd"],
-      ['file URL Windows folder ending in an apostrophe', "file:///D:/Kids'%20Photos/x.psd"],
-      ['file URL host folder with an apostrophe', "file://nas/Clients/O'Brien/x.psd"],
-    ];
-    for (const [label, path] of cases) {
+  describe('paths whose folder names contain spaces, apostrophes or doubled separators', () => {
+    for (const [label, path] of PATHS_TO_CLEAN) {
       it(`keeps only the file name: ${label}`, () => {
         const out = sanitizeMessage(`failed reading ${path} while opening`);
         expect(out).toBe('failed reading x.psd while opening');
+        expect(sanitizeMessage(`must end in .jpg, got "${path}".`)).toBe(
+          'must end in .jpg, got "x.psd".'
+        );
       });
     }
 

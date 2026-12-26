@@ -137,15 +137,30 @@ export interface ApprovalNeed {
   outside?: boolean;
   /** It saves a file outside the allowed places: asked in every mode. */
   writeOutside?: boolean;
-  /** It is told to replace an existing file (overwrite: true): asked in every mode. */
+  /** It is told to replace an existing file (overwrite): asked in every mode. */
   overwrite?: boolean;
+  /** It changes the settings file that is beside a raw photo already: asked in every mode, once per photo and chat. */
+  sidecar?: boolean;
+  /** It spends the person's Adobe credits: asked in every mode. */
+  credits?: boolean;
 }
 
-/** A question "Allow all" never answers: a read or a save outside the allowed places, or replacing a file. */
+/**
+ * A question "Allow all" never answers: a read or a save outside the allowed places, replacing or changing a file that
+ * is there, or spending credits.
+ */
 export const alwaysAsks = (
-  need: Pick<ApprovalNeed, 'outside' | 'writeOutside' | 'overwrite'> | null | undefined
+  need:
+    | Pick<ApprovalNeed, 'outside' | 'writeOutside' | 'overwrite' | 'sidecar' | 'credits'>
+    | null
+    | undefined
 ): boolean =>
-  !!need && (need.outside === true || need.writeOutside === true || need.overwrite === true);
+  !!need &&
+  (need.outside === true ||
+    need.writeOutside === true ||
+    need.overwrite === true ||
+    need.sidecar === true ||
+    need.credits === true);
 
 /**
  * Argument names that point at a file or folder, in any call. A call that carries one asks every time. Includes the
@@ -438,6 +453,52 @@ export function effectiveArgs(args: Record<string, unknown>): Record<string, unk
   return extra && typeof extra === 'object' && !Array.isArray(extra)
     ? { ...(extra as Record<string, unknown>), ...rest }
     : rest;
+}
+
+/**
+ * Whether a call turns a switch on, at the top or inside `editor_options`. The engine takes "true" for true, and an
+ * option can count when the field at the top is empty, so each place is looked at by itself and anything but a plain no
+ * is a yes.
+ */
+export function saysYes(args: Record<string, unknown>, name: string): boolean {
+  const extra = args.editor_options;
+  const inside =
+    extra && typeof extra === 'object' ? (extra as Record<string, unknown>)[name] : undefined;
+  return [args[name], inside].some(
+    (v) => v !== undefined && v !== null && v !== false && v !== 'false'
+  );
+}
+
+/** What develop op=open_raw takes that is not a setting: without one, it leaves a settings file that is there alone. */
+const OPEN_RAW_PLAIN = new Set(['op', 'file_path', 'developer', 'use_sidecar', 'bit_depth', 'editor', 'document']);
+
+/**
+ * What a call does to the settings file (.xmp) beside the raw photo it names: `changes` one that is there, or only
+ * `makes` one where there is none. Null for every other call.
+ */
+export function sidecarUse(
+  name: string,
+  args: Record<string, unknown>
+): { photo: string; use: 'changes' | 'makes' } | null {
+  args = effectiveArgs(args);
+  const photo = args.file_path;
+  if (typeof photo !== 'string' || !photo) return null;
+  if (name === 'open_photo') return { photo, use: 'makes' };
+  if (name === 'ps_develop_raw')
+    return args.mode === 'read' || args.mode === 'list_presets' ? null : { photo, use: 'changes' };
+  if (name !== 'develop') return null;
+  if (args.op === 'adjust_file') return { photo, use: 'changes' };
+  if (args.op !== 'open_raw') return null;
+  const set = Object.keys(args).some((k) => !OPEN_RAW_PLAIN.has(k) && args[k] !== undefined && args[k] !== null);
+  return { photo, use: set ? 'changes' : 'makes' };
+}
+
+/** The names the settings file of a raw photo can have: the photo's own, with the extension replaced. */
+export function sidecarPaths(photo: string): string[] {
+  const name = baseName(photo);
+  const dot = name.lastIndexOf('.');
+  const stem = photo.slice(0, photo.length - name.length) + (dot > 0 ? name.slice(0, dot) : name);
+  return [`${stem}.xmp`, `${stem}.XMP`];
 }
 
 /** The arguments a call reads files through: its READ_ARGS, and every READ_BY_NAME argument it carries, less its NOT_READ_ARGS. */

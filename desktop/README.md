@@ -126,6 +126,8 @@ which is asked at each launch (`update_prefs.rs` says how it tells them apart). 
 endpoint at runtime (https, or http to a loopback address only). `dangerousInsecureTransportProtocol` is not in
 `tauri.conf.json`: `release-local.mjs` turns it on only for a build whose `--base-url` is plain http (through a throwaway
 `--config` file), so loopback feeds work in local tests; the updater still verifies every artifact's signature.
+`requireSignedVersion` is on: a signature must name the version the feed announces. `tauri build` writes it by itself,
+and `update-feed.mjs` signs with `--app-version` and stops when a signature names another version.
 On Windows the installer closes the app and starts the new version.
 
 ## The launcher
@@ -197,7 +199,8 @@ The Chat screen talks to Editmamei AI once the user is signed in, or to a model 
   and Claude Haiku, with no key. `account_chat` posts to one of two fixed addresses with the account's sign-in, which the window
   never sees; `account_credits` reads the credits. The window decides what an answer means: wait and ask again, or end the turn
   with a sentence. Signing in picks Inkling only when the chat has no model that works; a saved Editmamei AI key keeps working.
-- **Ollama**: base URL setting, loopback only (`127.0.0.1`, `localhost`, `::1`) unless "Allow another host" is on. Commands:
+- **Ollama**: base URL setting, loopback only (`127.0.0.1`, `localhost`, `::1`) unless "Allow another host" is on. A
+  request to this computer never uses a proxy (`client` in `ai.rs`, for every provider). Commands:
   `ollama_list` (`/api/tags`), `ollama_show` (`/api/show` capabilities: `vision`, `tools`, `thinking`), `ollama_chat` (streams
   `/api/chat`, each NDJSON line is emitted as an `ai://chunk` event), `ai_cancel`. The request body is rebuilt from known fields
   (`model`, `messages`, `tools`, `think`, `options.num_ctx|temperature`). Images from tool results go to the model only when it
@@ -237,7 +240,10 @@ mode and are refused if the model asks for them (`CHAT_DENIED` in `tools.ts`). T
 only run a built-in recipe and may be offered where a server lists them; the app's own gate (`gate.rs`) still refuses them.
 A tool whose MCP annotations do not say `readOnlyHint: true`
 shows an Allow / Deny card in the conversation before it runs; Deny gives the model "The user declined this action."; "Allow for this chat"
-is offered for non-destructive tools only (`destructiveHint: true` always asks). A panel's `updateModelContext` is kept as context for the
+is offered for non-destructive tools only (`destructiveHint: true` always asks). By default (`approvals: 'all'`) tools run without a card,
+except the calls that `alwaysAsks` names: a file opened or saved outside the allowed places, a file replaced, the settings file (.xmp)
+that a raw photo has already (once per photo and chat), and Adobe credits. These read the arguments as the engine does, text values and
+`editor_options` included. A panel's `updateModelContext` is kept as context for the
 next message the user sends (shown as a "From the panel" chip); only a panel's `ui/message` starts a turn.
 The conversation is kept in memory only. A tool result whose tool has `_meta.ui.resourceUri` shows that panel inline (the same
 `PanelHost`); the panel's `updateModelContext` or `ui/message` is added to the conversation as a "From the

@@ -1,6 +1,7 @@
 // The chat on the engine's verb surface (Engine 2): tool choice by family, what is never offered or run, the plan-mode and
 // approval rules for verb names (path-taking verbs ask exactly as the old tools did), and the screens' tool-name helpers.
 import { describe, expect, it } from 'vitest';
+import { MY_MINDSET_INPUT } from '../../src/verbs/pro-schemas';
 import { ApprovalPolicy } from '../src/lib/chat/approvals';
 import { describeCall } from '../src/lib/chat/describe';
 import { LastPlan, MINDSET_TOOL_SPEC_VERBS, planWithMindset, plannerOf } from '../src/lib/chat/preplan';
@@ -502,12 +503,28 @@ describe('plain-words cards for verbs', () => {
     );
     expect(describeCall('history', { op: 'undo', steps: 2 })).toBe('Undo the last 2 steps');
     expect(describeCall('close_photo', { save: false })).toMatch(/without saving/);
+    for (const args of [{ save: true }, { save: 'true' }, { editor_options: { save: true } }])
+      expect(describeCall('close_photo', args), JSON.stringify(args)).toMatch(/save it first/);
     expect(describeCall('select', { mode: 'subject' })).toMatch(/main subject/);
     expect(describeCall('transform_image', { op: 'rotate', degrees: 90 })).toMatch(/clockwise/);
     expect(describeCall('status', {})).toMatch(/editors/);
     expect(describeCall('plan_with_mindset', { op: 'review' })).toMatch(/^Review the edit/);
     expect(describeCall('plan_with_mindset', { subject: [1, 2, 3, 4] })).toMatch(/^Mark the subject/);
     expect(describeCall('plan_with_mindset', { request: 'x' })).toMatch(/^Plan an edit/);
+  });
+
+  it('names what a mindset call does, and never calls a change a look', () => {
+    expect(describeCall('my_mindset', { op: 'delete', name: 'street' })).toBe('Delete your mindset street');
+    expect(describeCall('my_mindset', { op: 'save', name: 'street' })).toMatch(/^Save your mindset street .*replaces/);
+    expect(describeCall('my_mindset', { op: 'save', name: 'street', default: true })).toMatch(/use it when you name none/);
+    expect(describeCall('my_mindset', { op: 'save', name: 'street', default: false })).not.toMatch(/name none/);
+    const ops = (MY_MINDSET_INPUT.properties?.op as { enum: string[] }).enum;
+    expect(ops).toContain('delete');
+    const lines = ops.map((op) => describeCall('my_mindset', { op, name: 'street' }));
+    expect(new Set(lines).size).toBe(ops.length);
+    expect(lines).not.toContain(null);
+    expect(describeCall('my_mindset', { op: 'something_new', name: 'street' })).toBeNull();
+    expect(describeCall('my_mindset', {})).toBeNull();
   });
 });
 

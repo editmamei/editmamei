@@ -48,6 +48,8 @@
   const outside = $derived(call.approval?.outside === true);
   const writeOutside = $derived(call.approval?.writeOutside === true);
   const overwrite = $derived(call.approval?.overwrite === true);
+  const sidecar = $derived(call.approval?.sidecar === true);
+  const credits = $derived(call.approval?.credits === true);
   /** "Allow all" never answers this card, so it is not offered. */
   const always = $derived(alwaysAsks(call.approval));
 </script>
@@ -72,6 +74,14 @@
     </p>
     {#if overwrite}
       <p class="mt-1 text-xs font-semibold text-terracotta-ink" data-testid="approval-overwrite">It replaces an existing file.</p>
+    {/if}
+    {#if sidecar}
+      <p class="mt-1 text-xs" data-testid="approval-sidecar">
+        It changes the settings file (.xmp) beside the photo. The photo itself stays as it is, and the old settings are kept in a copy.
+      </p>
+    {/if}
+    {#if credits}
+      <p class="mt-1 text-xs font-semibold text-terracotta-ink" data-testid="approval-credits">It spends your Adobe credits.</p>
     {/if}
     {#if outside || writeOutside}
       <p class="mt-1 text-xs" data-testid="approval-outside">

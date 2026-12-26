@@ -1,6 +1,7 @@
 // One plain-words line for a tool call, for approval cards and the tool cards in the chat. Unknown tools get none
 // here; their cards fall back to the tool's readable name (toolTitle).
 import { familyLabel } from './families';
+import { saysYes } from './tools';
 import type { EditorName } from './types';
 
 const ADJUSTMENTS: Record<string, string> = {
@@ -30,7 +31,7 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   layer_mask: ['op'],
   // subject and story are read for plan_with_mindset, which passes them on to plan_edit.
   plan_edit: ['op', 'mindset', 'my_mindset', 'ids', 'subject', 'story'],
-  my_mindset: ['op', 'name'],
+  my_mindset: ['op', 'name', 'default'],
   transform_canvas: ['op', 'degrees', 'orientation'],
   list_folder: ['path'],
   // The verb surface's names.
@@ -107,7 +108,7 @@ export function describeCall(
     }
     case 'close_photo':
     case 'close_document':
-      return args.save === true ? 'Close the document and save it first' : 'Close the document without saving it';
+      return saysYes(args, 'save') ? 'Close the document and save it first' : 'Close the document without saving it';
     case 'preview':
     case 'get_preview':
       return `Take a look at ${doc}`;
@@ -172,12 +173,21 @@ export function describeCall(
       if (built) return `Plan an edit for ${doc} with the ${words(built).toLowerCase()} mindset`;
       return `Look at the mindsets that could edit ${doc}`;
     }
-    case 'my_mindset':
-      return op === 'list'
-        ? 'List your mindsets'
-        : op === 'show' && str(args.name)
-          ? `Show your mindset ${str(args.name)}`
-          : 'Look at your mindsets';
+    case 'my_mindset': {
+      const mine = str(args.name);
+      const mindset = mine ? `your mindset ${mine}` : 'one of your mindsets';
+      if (op === 'list') return 'List your mindsets';
+      if (op === 'show') return `Show ${mindset}`;
+      if (op === 'delete') return `Delete ${mindset}`;
+      if (op === 'save') {
+        const use = args.default !== undefined && saysYes(args, 'default') ? ', and use it when you name none' : '';
+        return `Save ${mindset}${use} (it replaces one with the same name)`;
+      }
+      if (op === 'build') return 'Open the form that makes a mindset';
+      if (op === 'questions') return 'Read the questions that make a mindset';
+      // Not one it knows: the card shows the tool's name, never a harmless line.
+      return null;
+    }
     case 'transform_image':
     case 'transform_canvas': {
       if (op === 'flip') {

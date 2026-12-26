@@ -1220,10 +1220,9 @@ export function redactHomedirIn(s: string, homedirPrefix: string): string {
       out += s.slice(cursor);
       break;
     }
-    // Word-boundary: char after prefix must be a path separator or EOS.
+    // Word-boundary: after the prefix comes a path separator, the quote that closes it, or EOS.
     const after = idx + needle.length;
-    const nextChar = after < s.length ? s[after] : '';
-    const atBoundary = nextChar === '' || nextChar === '/' || nextChar === '\\';
+    const atBoundary = /^(?:$|[\\/"]|'(?!\w))/.test(s.slice(after, after + 2));
     if (!atBoundary) {
       // Not a real homedir hit (e.g. `amber` matched inside `amberbob`).
       // Skip past this position and keep scanning.
