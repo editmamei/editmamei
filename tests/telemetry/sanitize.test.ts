@@ -31,10 +31,15 @@ describe('sanitizeMessage', () => {
     expect(out).not.toContain(homedir());
   });
 
-  it.runIf(process.platform === 'win32')('redacts the home directory in every spelling', () => {
-    vi.stubEnv('USERPROFILE', 'C:\\Users\\Jane Doe');
+  it('redacts the home directory in every spelling', () => {
+    const [variable, homes] =
+      process.platform === 'win32'
+        ? ['USERPROFILE', ['C:\\Users\\Jane Doe', 'C:\\\\Users\\\\Jane Doe', 'C:/Users/Jane Doe']]
+        : ['HOME', ['/Users/Jane Doe']];
+    vi.stubEnv(variable, homes[0]);
     try {
-      for (const home of ['C:\\Users\\Jane Doe', 'C:\\\\Users\\\\Jane Doe', 'C:/Users/Jane Doe'])
+      expect(homedir()).toBe(homes[0]);
+      for (const home of homes)
         for (const text of [
           `cannot open ${home}`,
           `cannot open "${home}"`,
