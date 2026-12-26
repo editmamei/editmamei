@@ -23,6 +23,8 @@ interface RemoteRule {
   never?: readonly string[];
   /** What its `file_path` or `path` names. A verb without one takes neither field. */
   path?: 'read' | 'folder' | 'write';
+  /** Its `path` is a drawn path's own name in the document, and no file. */
+  pathIsName?: true;
   /** It takes a raw camera file too. */
   raw?: true;
   /** Its `photos` names open documents, one for each place in a layout. A verb without this takes no such field. */
@@ -68,6 +70,17 @@ export const REMOTE_VERBS: Readonly<Record<string, RemoteRule>> = {
   fill: { need: 'edit' },
   match_layer: { need: 'edit' },
   paint: { need: 'edit' },
+  path: { need: 'edit', look: ['list'], pathIsName: true },
+  guides: { need: 'edit' },
+  apply_image: { need: 'edit' },
+  warp_layer: { need: 'edit' },
+  read_scene: { need: 'preview' },
+  // The look of an open photo. The ops on a raw file write beside the original, or list what else is on the computer.
+  develop: {
+    need: 'edit',
+    look: ['read_layer'],
+    never: ['read_file', 'adjust_file', 'open_raw', 'list_presets'],
+  },
   make_graphic: { need: 'edit', photos: true },
   export_photo: { need: 'save', path: 'write' },
 };
@@ -283,7 +296,11 @@ export class RemoteGuard {
   private pathProblem(rule: RemoteRule, args: Record<string, unknown>): string | undefined {
     const field = rule.path === 'folder' ? 'path' : 'file_path';
     for (const f of ['path', 'file_path'])
-      if (args[f] !== undefined && !(rule.path && f === field))
+      if (
+        args[f] !== undefined &&
+        !(rule.path && f === field) &&
+        !(rule.pathIsName && f === 'path')
+      )
         return `This takes no ${f} through Remote control.`;
     if (!rule.path) return undefined;
     const value = args[field];

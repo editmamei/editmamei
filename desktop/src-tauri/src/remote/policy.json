@@ -771,6 +771,148 @@
     "document"
    ]
   },
+  "path": {
+   "needs": "edit",
+   "look_ops": [
+    "list"
+   ],
+   "fields": [
+    "op",
+    "path",
+    "name",
+    "points",
+    "handles",
+    "current_brush",
+    "closed",
+    "tolerance_px",
+    "combine",
+    "feather_px",
+    "size_px",
+    "color",
+    "opacity",
+    "blend_mode",
+    "anti_alias",
+    "tool",
+    "in_place",
+    "flatness",
+    "layer",
+    "document"
+   ],
+   "ops": [
+    "create",
+    "from_selection",
+    "to_selection",
+    "stroke",
+    "fill",
+    "clip",
+    "list",
+    "delete"
+   ]
+  },
+  "guides": {
+   "needs": "edit",
+   "fields": [
+    "op",
+    "orientation",
+    "position_px",
+    "columns",
+    "rows",
+    "document"
+   ],
+   "ops": [
+    "add",
+    "layout",
+    "clear"
+   ]
+  },
+  "apply_image": {
+   "needs": "edit",
+   "fields": [
+    "op",
+    "layer",
+    "source",
+    "channel",
+    "selection_name",
+    "source2",
+    "channel2",
+    "selection_name2",
+    "blend_mode",
+    "opacity",
+    "in_place",
+    "name",
+    "document"
+   ],
+   "ops": [
+    "apply",
+    "calculations"
+   ]
+  },
+  "warp_layer": {
+   "needs": "edit",
+   "fields": [
+    "mode",
+    "warp_style",
+    "bend",
+    "h_distort",
+    "v_distort",
+    "orientation",
+    "pin_edge",
+    "lift",
+    "bend_at",
+    "bend_sharpness",
+    "taper",
+    "cross_cells",
+    "cols_cells",
+    "rows_cells",
+    "mesh_points",
+    "cells",
+    "document"
+   ]
+  },
+  "read_scene": {
+   "needs": "preview",
+   "fields": [
+    "show_boxes",
+    "max_px",
+    "refresh",
+    "document"
+   ]
+  },
+  "develop": {
+   "needs": "edit",
+   "look_ops": [
+    "read_layer"
+   ],
+   "fields": [
+    "op",
+    "layer",
+    "temperature_shift",
+    "tint",
+    "exposure",
+    "contrast",
+    "highlights",
+    "shadows",
+    "whites",
+    "blacks",
+    "texture",
+    "clarity",
+    "dehaze",
+    "vibrance",
+    "lens",
+    "parametric_curve",
+    "sharpening",
+    "noise_reduction",
+    "color_grade",
+    "hsl",
+    "grain",
+    "vignette",
+    "document"
+   ],
+   "ops": [
+    "adjust_layer",
+    "read_layer"
+   ]
+  },
   "make_graphic": {
    "needs": "edit",
    "fields": [

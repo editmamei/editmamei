@@ -66,7 +66,7 @@ describe('the engine that serves another device', () => {
       'run_steps',
       'actions',
       'batch',
-      'develop',
+      'relight',
       'execute_script',
       'report_problem',
       'make_video',
@@ -83,6 +83,28 @@ describe('the engine that serves another device', () => {
     expect(
       guard().problem('add_effect', { type: 'displace', file_path: join(photos, 'a.jpg') })
     ).toBeDefined();
+  });
+
+  it('develops an open photo, and no file', () => {
+    expect(guard().problem('develop', { op: 'adjust_layer', exposure: 0.5 })).toBeUndefined();
+    expect(guard('look').problem('develop', { op: 'read_layer' })).toBeUndefined();
+    expect(guard('look').problem('develop', { op: 'adjust_layer' })).toBeDefined();
+    for (const op of ['read_file', 'adjust_file', 'open_raw', 'list_presets'])
+      expect(guard().problem('develop', { op }), op).toBeDefined();
+    const raw = { op: 'adjust_layer', file_path: join(photos, 'raw.NEF') };
+    expect(guard().problem('develop', raw)).toBeDefined();
+  });
+
+  it('takes the name of a drawn path for no file, in that verb alone', () => {
+    const path = join(root, 'Private');
+    expect(guard().problem('path', { op: 'fill', path: 'Sail' })).toBeUndefined();
+    expect(guard().problem('path', { op: 'fill', file_path: path })).toBeDefined();
+    expect(guard('look').problem('path', { op: 'list' })).toBeUndefined();
+    expect(guard('look').problem('path', { op: 'fill', path: 'Sail' })).toBeDefined();
+    for (const v of ['guides', 'apply_image', 'warp_layer', 'read_scene', 'layer']) {
+      expect(guard().problem(v, {}), v).toBeUndefined();
+      expect(guard().problem(v, { path }), v).toBeDefined();
+    }
   });
 
   it('holds previews, edits and saving to what the person allows', () => {

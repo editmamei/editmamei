@@ -228,6 +228,18 @@ fn new_file(raw: &str, output: &Path) -> Result<PathBuf, String> {
     new_file_of(|e| SAVE_EXTS.contains(&e), raw, output)
 }
 
+/// The name in a path straight into the output folder, which AI apps are told and often give back in front of the name.
+/// Any other path stays as it is, for `new_file` to refuse.
+fn name_in_output<'a>(raw: &'a str, output: &Path) -> &'a str {
+    let Some(at) = raw.rfind(['/', '\\']) else {
+        return raw;
+    };
+    match local_path(&raw[..at]) {
+        Ok(folder) if folder == output => &raw[at + 1..],
+        _ => raw,
+    }
+}
+
 fn new_file_of(ok: fn(&str) -> bool, raw: &str, output: &Path) -> Result<PathBuf, String> {
     let stem = raw.rsplit_once('.').map_or("", |(s, _)| s);
     let device = stem.split('.').next().unwrap_or("").trim_end();
@@ -533,7 +545,7 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
     }
     for f in &rule.write {
         let raw = text(f)?.ok_or_else(|| format!("{f} is needed."))?;
-        let at = new_file(raw, &shared.output)?;
+        let at = new_file(name_in_output(raw, &shared.output), &shared.output)?;
         about = name(&at);
         out.insert(f.clone(), at.to_string_lossy().into());
     }
@@ -668,7 +680,7 @@ mod tests {
             "run_steps",
             "actions",
             "batch",
-            "develop",
+            "relight",
             "make_video",
             "make_sound",
             "report_problem",
@@ -684,6 +696,38 @@ mod tests {
             assert!(!policy().verbs.contains_key(v), "{v}");
         }
         assert!(run(&p, "preview", json!({"max_px": 800})).is_ok());
+    }
+
+    #[test]
+    fn an_open_photo_is_developed_and_no_file_is() {
+        let p = place("develop");
+        assert!(
+            run(
+                &p,
+                "develop",
+                json!({"op": "adjust_layer", "exposure": 0.5})
+            )
+            .is_ok()
+        );
+        for a in [
+            json!({"op": "adjust_file", "file_path": at(&p, "Photos/a.jpg")}),
+            json!({"op": "open_raw", "file_path": at(&p, "Photos/a.jpg")}),
+            json!({"op": "read_file"}),
+            json!({"op": "list_presets"}),
+            json!({"op": "adjust_layer", "file_path": at(&p, "Photos/a.jpg")}),
+            json!({"op": "adjust_layer", "preset": "x"}),
+        ] {
+            assert!(run(&p, "develop", a.clone()).is_err(), "{a}");
+        }
+        assert!(run(&p, "path", json!({"op": "fill", "path": "Sail"})).is_ok());
+        assert!(
+            run(
+                &p,
+                "path",
+                json!({"op": "fill", "file_path": at(&p, "Photos/a.jpg")})
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1025,6 +1069,35 @@ mod tests {
         };
         assert_eq!(args["file_path"], json!(at(&p, "Out/Harbor (1).jpg")));
         assert_eq!(about, "Harbor (1).jpg");
+        // The output folder in front of the name is what the AI app was told.
+        for f in [
+            at(&p, "Out/new.jpg"),
+            at(&p, "Out/new.jpg").replace('\\', "/"),
+        ] {
+            let Ok(Decision::Run { args, about, .. }) =
+                run(&p, "export_photo", json!({ "file_path": f }))
+            else {
+                panic!("{f}")
+            };
+            assert_eq!(args["file_path"], json!(at(&p, "Out/new.jpg")));
+            assert_eq!(about, "new.jpg");
+        }
+        for f in [
+            "Out/done.jpg",
+            "Out/new.exe",
+            "Out/.new.jpg",
+            "Out/none/new.jpg",
+            "Out/../new.jpg",
+            "Photos/new.jpg",
+            "Private/new.jpg",
+            "new.jpg",
+        ] {
+            let f = at(&p, f);
+            assert!(
+                run(&p, "export_photo", json!({ "file_path": f })).is_err(),
+                "{f}"
+            );
+        }
         for f in [
             "done.jpg",
             "DONE.JPG",
