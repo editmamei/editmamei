@@ -559,8 +559,13 @@ fn the_bytes_of_a_photo_that_is_gone_in_the_account_stay_here() {
     r.shell.stored(&cloud);
     // And as the person asks for it in the menu.
     r.other("attrib -p +u a.jpg; attrib +u b.jpg");
-    r.shell.look().unwrap();
-    assert!(!r.shell.wishes());
+    // Another program can have the file open for a moment: then it is for the next look.
+    let done = (0..50).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        r.shell.look().unwrap();
+        !r.shell.wishes()
+    });
+    assert!(done);
     assert!(r.file(None, "a.jpg").here && !r.file(None, "b.jpg").here);
     assert!(pinned(&r, "a.jpg") && !pinned(&r, "b.jpg"));
     assert!(std::fs::read(r.root.join("a.jpg")).unwrap() == a);
