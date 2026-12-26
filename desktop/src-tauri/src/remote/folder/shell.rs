@@ -26,11 +26,13 @@ use super::hash::Parts;
 use super::line::{READ, path_in};
 use super::plan::{Dir, Disk, File, Place, Why};
 use super::sync::Here;
-use crate::remote::{photos::MAX_BYTES, policy};
+use crate::remote::{is_in, photos::MAX_BYTES, policy};
 
 /// The name Windows and the person see beside the folder.
 const NAME: &str = "Editmamei Photos";
 const PROVIDER: &str = "EditmameiPhotos";
+/// File Explorer's own list of cloud folders.
+const ROOTS: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager";
 /// Marks that Windows puts on files, beside the usual ones.
 const RECALL: u32 = fs::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
     | fs::FILE_ATTRIBUTE_RECALL_ON_OPEN
@@ -225,6 +227,88 @@ pub fn which(path: &Path) -> Option<(u32, u64)> {
     ))
 }
 
+/// Whether it goes to nobody: a link, one of the system's or a program's own.
+fn is_hidden(name: &str, m: &Meta) -> bool {
+    m.file_type().is_symlink()
+        || m.file_attributes() & HIDDEN != 0
+        || name.starts_with("~$")
+        || name.starts_with('.')
+}
+
+/// Why it cannot go to the account, by its name and size alone.
+fn not_kept(path: &Path, m: &Meta) -> Option<Why> {
+    let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase());
+    if !policy::opens(&ext.unwrap_or_default()) {
+        return Some(Why::Kind);
+    }
+    (m.file_size() > MAX_BYTES).then_some(Why::TooLarge)
+}
+
+/// The files of an ordinary folder, and of the folders in it, that would go to the account if it became the photo folder.
+/// All of them or an error: nothing goes there that the person was not asked about.
+pub fn photos_in(root: &Path) -> std::io::Result<Vec<(PathBuf, u64)>> {
+    fn read(dir: &Path, deep: bool, out: &mut Vec<(PathBuf, u64)>) -> std::io::Result<()> {
+        for e in std::fs::read_dir(dir)? {
+            let e = e?;
+            let (path, m) = (e.path(), e.metadata()?);
+            // A name that is not text cannot go to the account.
+            let Ok(name) = e.file_name().into_string() else {
+                continue;
+            };
+            if m.is_dir() && !m.file_type().is_symlink() {
+                if !deep {
+                    read(&path, true, out)?;
+                }
+            } else if !is_hidden(&name, &m) && not_kept(&path, &m).is_none() && m.file_size() > 0 {
+                out.push((path, m.file_size()));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    read(root, false, &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
+/// Another cloud program whose folder this is, or is in, or has in it: Windows gives a folder to one alone. Its name as File
+/// Explorer shows it. `who`: which registration is this app's own.
+pub fn holder(root: &Path, who: &str) -> Result<Option<String>, String> {
+    let own = root_id(who)?.to_os_string().to_string_lossy().into_owned();
+    let Some(user) = own.split('!').nth(1) else {
+        return Ok(None);
+    };
+    let Ok(all) = windows_registry::LOCAL_MACHINE.open(ROOTS) else {
+        return Ok(None);
+    };
+    for id in all.keys().into_iter().flatten().filter(|id| *id != own) {
+        let path = all
+            .open(format!(r"{id}\UserSyncRoots"))
+            .and_then(|k| k.get_string(user));
+        // One that is not there any more holds nothing.
+        let Some(path) = path.ok().and_then(|p| std::fs::canonicalize(p).ok()) else {
+            continue;
+        };
+        let Ok(real) = std::fs::canonicalize(root) else {
+            continue;
+        };
+        if !is_in(&real, &path) && !is_in(&path, &real) {
+            continue;
+        }
+        let provider = id.split('!').next().unwrap_or_default();
+        if provider == PROVIDER {
+            return Ok(Some("Another copy of Editmamei Desktop".into()));
+        }
+        let shown = all
+            .open(&id)
+            .and_then(|k| k.get_string("DisplayNameResource"));
+        // Some give the place of a text in one of their files instead of a name.
+        let shown = shown.ok().filter(|n| !n.is_empty() && !n.starts_with('@'));
+        return Ok(Some(shown.unwrap_or_else(|| provider.to_string())));
+    }
+    Ok(None)
+}
+
 /// Before this app itself reads a file: brings the photo here, when it is one of the folder's and only in the account.
 /// Whether all of it is here now.
 pub fn bring(file: &Path) -> bool {
@@ -287,8 +371,7 @@ impl Shell {
         let Some(user) = id.split('!').nth(1) else {
             return false;
         };
-        let list = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager";
-        let key = windows_registry::LOCAL_MACHINE.open(format!(r"{list}\{id}\UserSyncRoots"));
+        let key = windows_registry::LOCAL_MACHINE.open(format!(r"{ROOTS}\{id}\UserSyncRoots"));
         let path = key.and_then(|k| k.get_string(user));
         path.is_ok_and(|p| which(Path::new(&p)).is_some_and(|w| Some(w) == which(root)))
     }
@@ -420,15 +503,6 @@ impl Shell {
             } else {
                 self.says(&path, &m, PHOTO)
             };
-            let ext = path
-                .extension()
-                .map(|x| x.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            let not = if !policy::opens(&ext) {
-                Some(Why::Kind)
-            } else {
-                (m.file_size() > MAX_BYTES).then_some(Why::TooLarge)
-            };
             out.files.push(File {
                 at: Place::new(dir, &name),
                 deep: depth > 1,
@@ -438,11 +512,8 @@ impl Shell {
                 here: attrs & RECALL == 0,
                 clean,
                 steady: false,
-                not,
-                hidden: link
-                    || attrs & HIDDEN != 0
-                    || name.starts_with("~$")
-                    || name.starts_with('.'),
+                not: not_kept(&path, &m),
+                hidden: is_hidden(&name, &m),
             });
         }
         Ok(())
