@@ -62,7 +62,7 @@
       {:else if off && need}
         {need}
       {:else if off}
-        {s.linked ? '' : 'The first time, your browser opens so you can sign in to Editmamei Connect. '}{staysText(s.at_login)}
+        {s.linked ? '' : 'The first time, your browser may open so you can sign in to Editmamei Connect. '}{staysText(s.at_login)}
       {:else if s.phase === 'on'}
         Your AI apps can edit photos here now, also while this window is closed. {sleepText()}
       {:else if s.phase === 'stopping'}

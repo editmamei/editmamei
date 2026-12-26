@@ -311,11 +311,15 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   chosen folder, and the page says which.
 - **The photo folder** (`folder/`, Windows only): the photo storage of the person's account as a folder in File Explorer, made with
   Windows' own Cloud Files. It is on the Cloud photos page, off until the person turns it on, and does not need remote control to be
-  on. Turning it on signs this computer in to their account when it is in none, and starts the app with Windows from then on, without
+  on. Turning it on adds this computer to their account when it is in none: without a browser within 15 minutes of signing in to the
+  app (Connect decides, once for each sign-in), and otherwise with a sign-in in the browser. It also starts the app with Windows from then on, without
   a window: photos that are not downloaded can be opened only while it runs. The page has a switch for that, and what the person says
   there stays when the folder is turned off and on again. Each photo is there once, with its real size and date: in the folder of an album, or beside those
   folders. Its bytes come when a program opens it, and "Always keep on this device" and "Free up space" work as in other cloud
   folders. While it is on, the app goes on with its window closed, as it does for remote control.
+  - A folder with photos in it can be the photo folder: the page says how many there are, and they go to the account only with a yes to
+    those photos. The person can also have a new folder inside it. A folder that another program keeps in a cloud, or whose files came
+    from the account of someone else, is refused with the reason.
   - `plan.rs` compares the folder, the account and what was last the same in both, and does nothing itself; `sync.rs` carries it out
     one step at a time; `shell.rs` is Windows; `line.rs` is the account, each request signed with this computer's key.
   - A photo that is saved again is stored as a new version and the original stays beside it. A later save replaces only the version that

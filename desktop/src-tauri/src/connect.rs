@@ -32,8 +32,11 @@ use tauri::{AppHandle, Manager, State, Url};
 
 use crate::error::AppError;
 use crate::util::{is_loopback_host, now_secs};
+use page::Page;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+
+mod page;
 
 pub const KEY_ACCOUNT: &str = "editmamei-connect";
 const LIVE_BASE: &str = "https://connect.editmamei.com";
@@ -340,11 +343,8 @@ pub fn judge_callback(req: &CallbackRequest, port: u16, state: &str) -> Callback
     }
 }
 
-const PAGE_OK: &str = "<!doctype html><meta charset=utf-8><title>Editmamei Desktop</title><body style=\"font-family:system-ui;margin:3rem\"><h2>Back to Editmamei Desktop</h2><p>You can close this tab.</p>";
-const PAGE_DENIED: &str = "<!doctype html><meta charset=utf-8><title>Editmamei Desktop</title><body style=\"font-family:system-ui;margin:3rem\"><h2>Sign-in was not completed</h2><p>You can close this tab.</p>";
-const PAGE_BAD: &str = "<!doctype html><meta charset=utf-8><title>Editmamei Desktop</title><body style=\"font-family:system-ui;margin:3rem\"><p>This is not a valid sign-in link.</p>";
-
-async fn respond(stream: &mut TcpStream, status: u16, body: &str) {
+async fn respond(stream: &mut TcpStream, status: u16, page: Page) {
+    let body = page.html();
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
@@ -353,7 +353,7 @@ async fn respond(stream: &mut TcpStream, status: u16, body: &str) {
         _ => "Error",
     };
     let msg = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'none'\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(msg.as_bytes()).await;
@@ -384,6 +384,39 @@ async fn read_head(stream: &mut TcpStream) -> Option<String> {
         .flatten()
 }
 
+/// The browser's tab, which waits to hear whether the app could finish the sign-in. One that is told nothing hears that it
+/// could not.
+struct Tab(Option<TcpStream>);
+
+impl Tab {
+    async fn show(mut self, page: Page) {
+        if let Some(mut stream) = self.0.take() {
+            respond(&mut stream, 200, page).await;
+        }
+    }
+
+    /// The end of the sign-in, as the browser hears of it.
+    async fn ends<T>(self, done: Result<T, String>) -> Result<T, String> {
+        let page = if done.is_ok() {
+            Page::Done
+        } else {
+            Page::Failed
+        };
+        self.show(page).await;
+        done
+    }
+}
+
+impl Drop for Tab {
+    fn drop(&mut self) {
+        if let Some(mut stream) = self.0.take()
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            rt.spawn(async move { respond(&mut stream, 200, Page::Failed).await });
+        }
+    }
+}
+
 enum CallbackFailure {
     Timeout,
     Cancelled,
@@ -396,7 +429,7 @@ async fn wait_for_callback(
     state: &str,
     timeout: Duration,
     cancel: &mut tokio::sync::oneshot::Receiver<()>,
-) -> Result<String, CallbackFailure> {
+) -> Result<(String, Tab), CallbackFailure> {
     let port = listener
         .local_addr()
         .map_err(|_| CallbackFailure::Other("The sign-in listener failed.".into()))?
@@ -416,18 +449,18 @@ async fn wait_for_callback(
             Ok(Ok(c)) => c,
         };
         let Some(head) = read_head(&mut stream).await else {
-            respond(&mut stream, 400, PAGE_BAD).await;
+            respond(&mut stream, 400, Page::Bad).await;
             continue;
         };
         let Some(req) = parse_request_head(&head) else {
-            respond(&mut stream, 400, PAGE_BAD).await;
+            respond(&mut stream, 400, Page::Bad).await;
             continue;
         };
         match judge_callback(&req, port, state) {
-            CallbackVerdict::Ignore(code) => respond(&mut stream, code, PAGE_BAD).await,
-            CallbackVerdict::BadState => respond(&mut stream, 400, PAGE_BAD).await,
+            CallbackVerdict::Ignore(code) => respond(&mut stream, code, Page::Bad).await,
+            CallbackVerdict::BadState => respond(&mut stream, 400, Page::Bad).await,
             CallbackVerdict::Denied(why) => {
-                respond(&mut stream, 200, PAGE_DENIED).await;
+                respond(&mut stream, 200, Page::Denied).await;
                 let why = if why.is_empty() {
                     "access_denied".to_string()
                 } else {
@@ -438,8 +471,7 @@ async fn wait_for_callback(
                 )));
             }
             CallbackVerdict::Code(code) => {
-                respond(&mut stream, 200, PAGE_OK).await;
-                return Ok(code);
+                return Ok((code, Tab(Some(stream))));
             }
         }
     }
@@ -923,7 +955,12 @@ impl ConnectState {
     where
         F: FnOnce(&str) -> Result<(), String>,
     {
-        let reply = self.authorize(open, timeout, &self.endpoints.mcp()).await?;
+        let (reply, tab) = self.authorize(open, timeout, &self.endpoints.mcp()).await?;
+        tab.ends(self.keep(reply).await).await
+    }
+
+    /// The person is signed in with this from now on.
+    async fn keep(&self, reply: TokenReply) -> Result<Status, String> {
         let replaced = {
             // Not while a refresh or an unlink is in flight: neither may write over a fresh sign-in, or the reverse.
             let _turn = self.refresh_lock.lock().await;
@@ -949,9 +986,10 @@ impl ConnectState {
     where
         F: FnOnce(&str) -> Result<(), String>,
     {
-        let reply = self
+        let (reply, tab) = self
             .authorize(open, LINK_TIMEOUT, &self.endpoints.at(path))
             .await?;
+        tab.show(Page::Done).await;
         Ok(reply.access_token)
     }
 
@@ -998,13 +1036,13 @@ impl ConnectState {
         ))
     }
 
-    /// The browser sign-in for `resource`.
+    /// The browser sign-in for `resource`. The tab is to be told how it ended.
     async fn authorize<F>(
         &self,
         open: F,
         timeout: Duration,
         resource: &Url,
-    ) -> Result<TokenReply, String>
+    ) -> Result<(TokenReply, Tab), String>
     where
         F: FnOnce(&str) -> Result<(), String>,
     {
@@ -1048,8 +1086,8 @@ impl ConnectState {
         opened?;
         let waited = wait_for_callback(listener, &state, timeout, &mut cancel_rx).await;
         self.cancel.lock().unwrap().take();
-        let code = match waited {
-            Ok(c) => c,
+        let (code, tab) = match waited {
+            Ok(x) => x,
             Err(CallbackFailure::Timeout) => {
                 return Err("The sign-in was not finished within 5 minutes. Try again.".into());
             }
@@ -1078,7 +1116,7 @@ impl ConnectState {
                     "Editmamei could not be reached to finish the sign-in.".to_string()
                 }
             })?;
-        Ok(reply)
+        Ok((reply, tab))
     }
 
     /// Revokes what the server holds (best effort, short timeouts) and deletes the keychain entry, even when the
@@ -1370,8 +1408,14 @@ pub fn open_sign_in(url: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn connect_link(state: State<'_, ConnectState>) -> Result<Status, AppError> {
-    state.link(open_sign_in).await.map_err(AppError::from)
+pub async fn connect_link(
+    app: AppHandle,
+    state: State<'_, ConnectState>,
+) -> Result<Status, AppError> {
+    let done = state.link(open_sign_in).await?;
+    // From the browser back to the app. Where Windows does not allow that, its button in the taskbar flashes.
+    crate::show_main(&app);
+    Ok(done)
 }
 
 #[tauri::command]

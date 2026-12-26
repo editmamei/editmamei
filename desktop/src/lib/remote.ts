@@ -35,6 +35,8 @@ export interface PhotoFolder {
   message: string | null;
   photos: number;
   question: FolderQuestion | null;
+  /** Photos that are in the folder already, before it is on: they go to the account only with a yes. */
+  found: FoundPhotos | null;
   /** Files that did not go to the account: some of them by name, and how many there are. */
   left: { file: string; why: keyof typeof LEFT }[];
   left_count: number;
@@ -56,6 +58,16 @@ export interface FolderQuestion {
   /** Which photos, as a number to give back with the answer. */
   of: number;
 }
+
+export interface FoundPhotos {
+  photos: number;
+  bytes: number;
+  /** Which folder and photos, as a number to give back with the answer. */
+  of: number;
+}
+
+/** `add`: they go to the account. `inside`: they stay as they are, and a new folder beside them is used. */
+export type FolderMerge = 'add' | 'inside' | 'no';
 
 export interface RemoteStatus {
   /** False in every version without the feature. */
@@ -114,6 +126,9 @@ export const remoteSetAtLogin = (on: boolean) => invoke<RemoteStatus>('remote_se
 export const folderAnswer = (yes: boolean, question: FolderQuestion) =>
   invoke<RemoteStatus>('remote_folder_answer', { yes, question });
 
+export const folderMerge = (what: FolderMerge, found: FoundPhotos) =>
+  invoke<RemoteStatus>('remote_folder_merge', { what, of: found.of });
+
 export const folderAtLogin = (on: boolean) => invoke<RemoteStatus>('remote_folder_at_login', { on });
 
 /** Why a file is not in the account. */
@@ -133,6 +148,14 @@ export function folderText(f: Pick<PhotoFolder, 'stage' | 'photos'>): string {
   if (f.stage === 'sign_in') return 'Waiting for your browser';
   if (f.stage === 'starting') return 'Starting';
   return f.stage === 'waiting' ? 'Waiting' : `On, ${photos(f.photos)}`;
+}
+
+const size = (bytes: number) =>
+  bytes < 1e9 ? `${Math.max(1, Math.round(bytes / 1e6))} MB` : `${(bytes / 1e9).toLocaleString([], { maximumFractionDigits: 1 })} GB`;
+
+export function foundText(f: FoundPhotos): string {
+  const them = f.photos === 1 ? 'it' : 'them';
+  return `This folder has ${photos(f.photos)} (${size(f.bytes)}). Add ${them} to your Editmamei account? A folder in it becomes an album, and other files stay only on this computer.`;
 }
 
 export function folderQuestion(q: FolderQuestion): { ask: string; yes: string; no: string } {

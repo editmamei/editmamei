@@ -515,10 +515,8 @@ fn shared_now(c: &Choices) -> Result<Shared, String> {
 // Adding this computer to the account
 // ---------------------------------------------------------------------------------------------
 
-/// `token`: the person's sign-in for it, good once. Not to be dropped half way: Connect may have the computer by then.
-async fn add_computer(app: &AppHandle, token: String) -> Result<Identity, String> {
-    let state = app.state::<RemoteState>();
-    let connect = state.connect()?;
+/// Asks Connect to take this computer. None: it does not take this sign-in for that.
+async fn enroll(connect: &ConnectState, token: &str) -> Result<Option<Identity>, String> {
     let key = DeviceKey::generate()?;
     let origin = connect.origin();
     let ath = {
@@ -527,9 +525,10 @@ async fn add_computer(app: &AppHandle, token: String) -> Result<Identity, String
     };
     let proof = key.sign(jws::ENROLL, &origin, json!({ "ath": ath }), now_secs())?;
     let body = json!({ "jwk": key.jwk(), "name": computer_name(), "proof": proof });
-    let (status, answer) = connect.post_json(DEVICES_PATH, Some(&token), &body).await?;
+    let (status, answer) = connect.post_json(DEVICES_PATH, Some(token), &body).await?;
     match status {
         200 => {}
+        401 => return Ok(None),
         403 => return Err(
             "Your Editmamei plan does not include remote control. Your account shows your plan."
                 .into(),
@@ -539,22 +538,57 @@ async fn add_computer(app: &AppHandle, token: String) -> Result<Identity, String
         }
         _ => return Err("Editmamei Connect did not add this computer. Try again.".into()),
     }
-    let id = identity_from(&answer, &origin, &key)
-        .ok_or("Editmamei Connect did not answer as expected.")?;
+    identity_from(&answer, &origin, &key)
+        .map(Some)
+        .ok_or_else(|| "Editmamei Connect did not answer as expected.".into())
+}
+
+/// `token`: the person's sign-in for it, good once. Not to be dropped half way: Connect may have the computer by then.
+async fn add_computer(app: &AppHandle, token: String) -> Result<Option<Identity>, String> {
+    let state = app.state::<RemoteState>();
+    let connect = state.connect()?;
+    let Some(id) = enroll(connect, &token).await? else {
+        return Ok(None);
+    };
     let text = serde_json::to_string(&id).map_err(|_| "Could not save this computer's key.")?;
     crate::keystore::store()
-        .write(&account(&origin), &text)
+        .write(&account(&connect.origin()), &text)
         .map_err(|_| "This computer's key could not be saved to the system keychain.")?;
     state.now.lock().unwrap().linked = Some(true);
-    Ok(id)
+    Ok(Some(id))
 }
 
 /// The same, to its end even when nobody waits for it any more: the account never lists a computer without a key.
-async fn added(app: &AppHandle, token: String) -> Result<Identity, String> {
+async fn added(app: &AppHandle, token: String) -> Result<Option<Identity>, String> {
     let app = app.clone();
     tokio::spawn(async move { add_computer(&app, token).await })
         .await
         .map_err(|_| "This computer could not be added. Try again.")?
+}
+
+/// The sign-in that the app has already, where it is one to the same Connect.
+async fn own_token(account: &ConnectState, connect: &ConnectState) -> Option<String> {
+    if account.origin() != connect.origin() {
+        return None;
+    }
+    account.access_token().await.ok()
+}
+
+/// Adds this computer without a browser, when the person signed in to the app only minutes ago: Connect decides whether that
+/// is recent enough. None: they have to sign in for it.
+async fn added_by_own(app: &AppHandle) -> Result<Option<Identity>, String> {
+    let state = app.state::<RemoteState>();
+    match own_token(&app.state::<ConnectState>(), state.connect()?).await {
+        Some(token) => added(app, token).await,
+        None => Ok(None),
+    }
+}
+
+/// Adds this computer with a sign-in made for it in the browser, and brings the app back to the front.
+async fn added_by(app: &AppHandle, token: String) -> Result<Identity, String> {
+    crate::show_main(app);
+    let id = added(app, token).await?;
+    id.ok_or_else(|| "Editmamei Connect did not add this computer. Try again.".into())
 }
 
 /// The person signs in, for the photo folder alone. Nothing happens when this computer is in their account already.
@@ -564,7 +598,7 @@ async fn sign_in_for_folder(app: &AppHandle) -> Result<(), AppError> {
     let Ok(_turn) = state.turn.try_lock() else {
         return Err("Remote control is starting or stopping. Try again in a moment.".into());
     };
-    if state.identity()?.is_some() {
+    if state.identity()?.is_some() || added_by_own(app).await?.is_some() {
         return Ok(());
     }
     let (quit, mut quits) = watch::channel(false);
@@ -577,7 +611,7 @@ async fn sign_in_for_folder(app: &AppHandle) -> Result<(), AppError> {
     };
     state.signing.lock().unwrap().take();
     let done = match token {
-        Ok(t) => added(app, t).await.map(|_| ()).map_err(AppError::from),
+        Ok(t) => added_by(app, t).await.map(|_| ()).map_err(AppError::from),
         Err(e) => Err(e),
     };
     folder::signing_in(app, false);
@@ -1134,13 +1168,16 @@ async fn turn_on(app: &AppHandle, there: bool) -> Result<(), AppError> {
         let id = match state.identity()? {
             Some(id) => id,
             None if !there => return Err("Turn it on here once, so you can sign in.".into()),
-            None => {
-                show(&app, Phase::SignIn, None);
-                let token = connect.one_time_token(DEVICES_PATH, open_sign_in).await?;
-                let id = added(&app, token).await?;
-                show(&app, Phase::Starting, None);
-                id
-            }
+            None => match added_by_own(&app).await? {
+                Some(id) => id,
+                None => {
+                    show(&app, Phase::SignIn, None);
+                    let token = connect.one_time_token(DEVICES_PATH, open_sign_in).await?;
+                    let id = added_by(&app, token).await?;
+                    show(&app, Phase::Starting, None);
+                    id
+                }
+            },
         };
         let key = DeviceKey::from_text(&id.key)?;
         let ours = {
@@ -1473,7 +1510,7 @@ async fn with_folder(
 #[tauri::command]
 pub async fn remote_folder_on(app: AppHandle) -> Result<Status, AppError> {
     sign_in_for_folder(&app).await?;
-    with_folder(app, folder::turn_on).await
+    with_folder(app, |a| folder::turn_on(a, None)).await
 }
 
 #[tauri::command]
@@ -1494,6 +1531,16 @@ pub async fn remote_folder_choose(
         return remote_status(app).await;
     };
     with_folder(app, move |a| folder::choose(a, &p)).await
+}
+
+/// What becomes of the photos that are in the chosen folder already. `of`: the ones the page showed.
+#[tauri::command]
+pub async fn remote_folder_merge(
+    app: AppHandle,
+    what: folder::Merge,
+    of: u32,
+) -> Result<Status, AppError> {
+    with_folder(app, move |a| folder::merge(a, what, of)).await
 }
 
 /// The person's answer to a question the page showed them.
@@ -1657,6 +1704,33 @@ mod tests {
         }
         assert!(!goes_on(Phase::Off, false) && !goes_on(Phase::Stopping, false));
         assert!(goes_on(Phase::Off, true) && goes_on(Phase::Stopping, true));
+    }
+
+    /// Connect decides whether the sign-in of the app is recent enough; anything but a yes leads to the browser.
+    #[tokio::test]
+    async fn a_fresh_sign_in_adds_the_computer_and_an_older_one_does_not() {
+        use crate::connect::tests::{fake, linked, unlinked};
+        let f = fake().await;
+        let (app, _) = linked(&f).await;
+        let token = own_token(&app, &app).await.unwrap();
+        f.state.lock().unwrap().devices = Some((
+            200,
+            json!({
+                "device_id": "d1", "user": "u1", "issuer": app.origin(), "relay": "wss://relay.invalid/v1/connect",
+                "grant_keys": [{ "kty": "EC", "crv": "P-256", "x": "x", "y": "y", "kid": "k1" }],
+            }),
+        ));
+        assert_eq!(enroll(&app, &token).await.unwrap().unwrap().device_id, "d1");
+        f.state.lock().unwrap().devices = Some((401, json!({ "error": "invalid_token" })));
+        assert!(enroll(&app, &token).await.unwrap().is_none());
+        f.state.lock().unwrap().devices = Some((403, json!({ "error": "plan" })));
+        assert!(enroll(&app, &token).await.is_err());
+        let bearer = format!("Bearer {token}");
+        assert_eq!(f.state.lock().unwrap().devices_auth, vec![bearer; 3]);
+        // Nobody signed in, or signed in to another Connect: that one's sign-in goes nowhere else.
+        assert!(own_token(&unlinked(&f).0, &app).await.is_none());
+        let other = fake().await;
+        assert!(own_token(&app, &unlinked(&other).0).await.is_none());
     }
 
     const HOME: &str = "https://connect.invalid";

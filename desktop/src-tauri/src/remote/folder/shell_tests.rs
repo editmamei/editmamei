@@ -172,12 +172,17 @@ impl Drop for Left {
 
 impl Rig {
     fn new(name: &str) -> Self {
+        Self::over(name, |_| {})
+    }
+    /// `before` puts files in the folder while it is an ordinary one.
+    fn over(name: &str, before: impl FnOnce(&Path)) -> Self {
         let who = format!("test-{name}-{}", std::process::id());
         let root = std::env::temp_dir().join(format!("editmamei-{who}"));
         std::fs::create_dir(&root).unwrap();
         let root = crate::files::local_path(&root.to_string_lossy()).unwrap();
         assert!(!Shell::is_ours(&root, &who));
         let _left = Left(root.clone(), who.clone());
+        before(&root);
         register(&root, &who).unwrap();
         assert!(Shell::is_ours(&root, &who));
         let net = Net(Arc::default(), root.clone());
@@ -608,4 +613,54 @@ fn it_goes_on_after_a_restart_and_leaves_what_is_here_when_it_is_switched_off() 
     std::fs::remove_dir(&r.root).unwrap();
     std::fs::rename(r.root.with_extension("moved"), &r.root).unwrap();
     assert!(r.shell.look().is_ok());
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn photos_that_were_in_the_folder_go_to_the_account_once_each() {
+    let mut r = Rig::over("merge", |root| {
+        std::fs::create_dir(root.join("Trip")).unwrap();
+        std::fs::write(root.join("a.jpg"), bytes(1, 300_000)).unwrap();
+        std::fs::write(root.join("Trip").join("b.jpg"), bytes(2, 200_000)).unwrap();
+        std::fs::write(root.join("notes.txt"), b"mine").unwrap();
+    });
+    // The account has one of them already.
+    r.net.add(A, "a.jpg", bytes(1, 300_000), &[]);
+    r.settle();
+    let mut names = r.net.names();
+    names.sort();
+    assert_eq!(names, ["a.jpg", "b.jpg"]);
+    assert_eq!(r.file(None, "a.jpg").id.as_deref(), Some(A));
+    assert!(r.file(Some("Trip"), "b.jpg").id.is_some());
+    assert_eq!(r.net.0.lock().unwrap().0.albums.len(), 1);
+    assert_eq!(std::fs::read(r.root.join("notes.txt")).unwrap(), b"mine");
+    assert_eq!(
+        std::fs::read(r.root.join("Trip").join("b.jpg")).unwrap(),
+        bytes(2, 200_000)
+    );
+}
+
+#[test]
+#[ignore = "registers a cloud folder with Windows"]
+fn a_folder_that_another_program_keeps_in_a_cloud_is_told_apart() {
+    let mut r = Rig::new("holder");
+    // As in the app: nothing is connected while a folder is registered. Windows ends the process otherwise.
+    r.shell.connection = None;
+    let inside = r.root.join("Inside");
+    std::fs::create_dir(&inside).unwrap();
+    let other = format!("test-other-{}", std::process::id());
+    assert_eq!(holder(&r.root, &r.who).unwrap(), None);
+    // To another copy of the app it is taken, and so are the folders in it.
+    for root in [&r.root, &inside] {
+        let by = holder(root, &other).unwrap();
+        assert_eq!(by.as_deref(), Some("Another copy of Editmamei Desktop"));
+        assert!(register(root, &other).is_err());
+    }
+    // One beside it is free, also after those refusals.
+    let beside = r.root.with_extension("beside");
+    std::fs::create_dir(&beside).unwrap();
+    let _left = Left(beside.clone(), other.clone());
+    assert_eq!(holder(&beside, &other).unwrap(), None);
+    register(&beside, &other).unwrap();
+    assert!(Shell::is_ours(&beside, &other));
 }

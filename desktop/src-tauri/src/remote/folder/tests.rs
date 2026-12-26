@@ -1437,6 +1437,57 @@ fn the_folder_stays_one_persons_and_a_no_to_starting_with_windows_is_kept() {
 }
 
 #[test]
+fn what_is_in_a_folder_from_the_account_of_someone_else_is_not_added() {
+    use std::path::Path;
+    let root = Path::new("C:/Photos");
+    let kept = |user: &str| super::Kept {
+        user: user.into(),
+        folder: root.into(),
+        ..Default::default()
+    };
+    let set = |user: &str| super::Settings {
+        folder: Some(root.into()),
+        user: Some(user.into()),
+        ..Default::default()
+    };
+    let (no_kept, no_set) = (super::Kept::default(), super::Settings::default());
+    assert!(!super::was_others(&no_kept, &no_set, root, "two"));
+    assert!(super::was_others(&kept("one"), &no_set, root, "two"));
+    assert!(super::was_others(&no_kept, &set("one"), root, "two"));
+    assert!(!super::was_others(&kept("two"), &set("two"), root, "two"));
+    // Another folder has nothing to do with it.
+    assert!(!super::was_others(
+        &kept("one"),
+        &set("one"),
+        Path::new("C:/Else"),
+        "two"
+    ));
+}
+
+#[test]
+fn the_photos_in_a_folder_are_counted_and_a_yes_is_to_those_alone() {
+    let root = std::env::temp_dir().join(format!("editmamei-found-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("Trip/Deep")).unwrap();
+    let put = |name: &str, n: usize| std::fs::write(root.join(name), vec![1u8; n]).unwrap();
+    // None of these goes to an account.
+    put("notes.txt", 5);
+    put("empty.jpg", 0);
+    put(".hidden.jpg", 5);
+    put("Trip/Deep/c.jpg", 5);
+    assert_eq!(super::found(&root), None);
+    put("a.jpg", 100);
+    put("Trip/b.png", 20);
+    let two = super::found(&root).unwrap();
+    assert_eq!((two.photos, two.bytes), (2, 120));
+    assert_eq!(super::found(&root), Some(two));
+    put("d.jpg", 1);
+    let three = super::found(&root).unwrap();
+    assert_eq!(three.photos, 3);
+    assert_ne!(three.of, two.of);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn it_waits_for_what_counts_and_pauses_longer_after_each_failure() {
     use super::{AGAIN, Kind, Question, Word, after, listen};
     use std::time::{Duration, Instant};
