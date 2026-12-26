@@ -293,9 +293,9 @@ export const batch = defineVerb({
   replaces: ['ps_batch', 'gimp_batch'],
   guide: {
     notes: [
-      'Recipe steps: {op:"crop_to_aspect", aspect_width, aspect_height} a centered crop to that ratio (4, 5 for 4:5); {op:"resize", long_edge} the longer side scaled down to at most that many px, or {op:"resize", width, height, unit:"px"|"percent"} both sides; {op:"convert_mode", mode:"rgb"|"grayscale"|"lab"}; {op:"flip", axis:"horizontal"|"vertical"}; {op:"rotate", degrees}. {op:"save_as_jpeg", quality:0-12} is the older way to say format jpg.',
+      'Recipe steps: {op:"crop_to_aspect", aspect_width, aspect_height} a centered crop to that ratio (4, 5 for 4:5); {op:"resize", long_edge} the longer side scaled down to at most that many px, {op:"resize", width} or {op:"resize", height} one side, each photo keeping its own shape, or {op:"resize", width, height, unit:"px"|"percent"} both sides; {op:"convert_mode", mode:"rgb"|"grayscale"|"lab"}; {op:"flip", axis:"horizontal"|"vertical"}; {op:"rotate", degrees}. {op:"save_as_jpeg", quality:0-12} is the older way to say format jpg.',
       '⟦desktop|raw: white_balance "camera" or "auto"; exposure in stops, -2 to +3; highlights "clip", "blend" or "rebuild"; developer "libraw", "rawtherapee" or "darktable"; use_sidecar; lens_correction.⟧',
-      '⟦desktop|Photoshop writes jpg and png. A jpg recipe runs as an action in its own batch loop, whose action names and time budget go in editor_options (action_set_name, action_name, timeout_ms); png, a long_edge resize or raw settings run photo by photo instead.⟧',
+      '⟦desktop|Photoshop writes jpg and png. A jpg recipe runs as an action in its own batch loop, whose action names and time budget go in editor_options (action_set_name, action_name, timeout_ms); png, a resize by long_edge or one side, or raw settings run photo by photo instead.⟧',
     ],
   },
 });

@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::files::local_path;
@@ -231,6 +231,26 @@ fn within(path: &Path, folder: &Path) -> bool {
     !folder.as_os_str().is_empty() && path.starts_with(folder)
 }
 
+/// `raw` when it only names something, like "Trip" or "Trip/boat.jpg": no drive, no root, no way up.
+fn plain_place(raw: &str) -> Option<&Path> {
+    let path = Path::new(raw);
+    let mut parts = path.components().peekable();
+    let plain = parts.peek().is_some() && parts.all(|c| matches!(c, Component::Normal(_)));
+    (plain && !raw.contains(':')).then_some(path)
+}
+
+/// Where a plain name would be for `folder`: in it, or the folder itself when the name begins with its own.
+fn places_of(name: &Path, folder: &Path) -> Vec<PathBuf> {
+    let mut parts = name.components();
+    let own = parts.next().map(|c| c.as_os_str().to_ascii_lowercase())
+        == folder.file_name().map(|n| n.to_ascii_lowercase());
+    let mut places = vec![folder.join(name)];
+    if own {
+        places.push(folder.join(parts.as_path()));
+    }
+    places
+}
+
 impl Shared {
     /// Folders an AI app may read from: the shared ones and its own output. Resolved again at each use, so a folder
     /// that has since become a link to somewhere else is not followed there.
@@ -248,12 +268,26 @@ impl Shared {
             "That is not in a folder this computer shares. list_folder with no path says which are."
                 .to_string()
         };
-        let real = local_path(raw).map_err(|_| no())?;
-        self.readable()
-            .iter()
-            .any(|f| within(&real, f))
-            .then_some(real)
-            .ok_or_else(no)
+        let readable = self.readable();
+        let shared = |p: &Path| {
+            let real = local_path(&p.to_string_lossy()).ok()?;
+            readable.iter().any(|f| within(&real, f)).then_some(real)
+        };
+        if let Some(name) = plain_place(raw) {
+            let mut found: Vec<PathBuf> = readable
+                .iter()
+                .flat_map(|f| places_of(name, f))
+                .filter_map(|p| shared(&p))
+                .collect();
+            found.sort();
+            found.dedup();
+            return match found.len() {
+                0 => Err(no()),
+                1 => Ok(found.remove(0)),
+                _ => Err("More than one shared place has that name. Give the full path, as list_folder gives it.".into()),
+            };
+        }
+        shared(Path::new(raw)).ok_or_else(no)
     }
 }
 
@@ -1206,7 +1240,7 @@ mod tests {
             at(&p, "Photos/sigma.x3f"),
             at(&p, "Photos"),
             up,
-            "a.jpg".into(),
+            "d.jpg".into(),
             String::new(),
             r"\\host\share\a.jpg".into(),
             "//host/share/a.jpg".into(),
@@ -1218,6 +1252,52 @@ mod tests {
         }
         assert!(run(&p, "open_photo", json!({})).is_err());
         assert!(run(&p, "open_photo", json!({"file_path": ["x"]})).is_err());
+    }
+
+    #[test]
+    fn a_plain_name_is_looked_for_in_the_shared_folders_alone() {
+        let p = place("named");
+        let opens = |f: &str| run(&p, "open_photo", json!({ "file_path": f }));
+        let real = |f: &str| {
+            let Ok(Decision::Run { args, .. }) = opens(f) else {
+                panic!("{f}")
+            };
+            args["file_path"].clone()
+        };
+        for (f, is) in [
+            ("a.jpg", "Photos/a.jpg"),
+            ("Trip/b.PNG", "Photos/Trip/b.PNG"),
+            ("Photos/a.jpg", "Photos/a.jpg"),
+            ("photos/Trip/b.PNG", "Photos/Trip/b.PNG"),
+            ("done.jpg", "Out/done.jpg"),
+        ] {
+            assert_eq!(real(f), json!(at(&p, is)), "{f}");
+        }
+        for d in ["Trip", "Photos", "Photos/Trip"] {
+            assert!(run(&p, "list_folder", json!({ "path": d })).is_ok(), "{d}");
+        }
+        for f in [
+            "Private/d.jpg",
+            "../Private/d.jpg",
+            "Trip/../../Private/d.jpg",
+            "Photos/../../Private/d.jpg",
+            "/a.jpg",
+            "C:a.jpg",
+            "a.jpg:stream",
+            "Trip",
+            "notes.txt",
+            "..",
+            ".",
+        ] {
+            assert!(opens(f).is_err(), "{f}");
+        }
+        assert!(run(&p, "list_folder", json!({ "path": "Private" })).is_err());
+        // What is outside answers like what is nowhere.
+        assert_eq!(opens("Private/d.jpg"), opens("Nowhere/d.jpg"));
+        // A name that two shared places have is not guessed.
+        std::fs::copy(p.root.join("Photos/a.jpg"), p.root.join("Out/a.jpg")).unwrap();
+        assert!(opens("a.jpg").unwrap_err().contains("More than one"));
+        assert!(opens(&at(&p, "Photos/a.jpg")).is_ok());
     }
 
     #[test]
@@ -1303,6 +1383,8 @@ mod tests {
             .is_err()
         );
         assert!(run(&p, "list_folder", json!({"path": at(&p, "Photos/way-out")})).is_err());
+        assert!(run(&p, "list_folder", json!({"path": "way-out"})).is_err());
+        assert!(run(&p, "open_photo", json!({"file_path": "way-out/d.jpg"})).is_err());
         // The link goes first, so clearing up cannot follow it.
         #[cfg(windows)]
         std::fs::remove_dir(&link).unwrap();
