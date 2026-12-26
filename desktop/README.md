@@ -326,7 +326,11 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     one step at a time; `shell.rs` is Windows; `line.rs` is the account, each request signed with this computer's key.
   - A photo that is saved again is stored as a new version and the original stays beside it. A later save replaces only the version that
     this folder made. A photo that is deleted goes to the trash of the account. More than 10 going at once is a question
-    first, on either side.
+    first, on either side. Photos that are gone in the account are counted over 24 hours, so a few at a time are a question too. A
+    question stays one until it is answered, also after a restart and when fewer photos are left of it.
+  - The account names its photo storage with an id, and each request about the list says which one the folder is the same as. When it is
+    another one, because the first was deleted, nothing goes on either side: the folder turns itself off, the downloaded photos stay
+    as ordinary files, and they go to the account only with a yes to those photos.
   - A photo that is gone in the account goes here too: a downloaded one to the Recycle Bin (`bin.rs`), never for good. Where Windows
     has no bin for it, or not enough room left in it, the file stays, does not go back to the account, and the page says why: Windows
     would delete older things in the bin to make room. The bytes of a photo that the account does not have are never freed: not for

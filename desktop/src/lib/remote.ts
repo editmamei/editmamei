@@ -160,15 +160,21 @@ export function foundText(f: FoundPhotos): string {
 }
 
 export function folderQuestion(q: FolderQuestion): { ask: string; yes: string; no: string } {
+  const one = q.count === 1;
+  const gone = `${photos(q.count)} ${one ? 'is' : 'are'} gone`;
   return q.kind === 'trash'
     ? {
-        ask: `${photos(q.count)} are gone from the folder. Move them to the trash of your account too? They stay in the trash for 30 days.`,
+        ask: one
+          ? `${gone} from the folder. Move it to the trash of your account too? It stays in the trash for 30 days.`
+          : `${gone} from the folder. Move them to the trash of your account too? They stay in the trash for 30 days.`,
         yes: 'Move to trash',
-        no: 'Bring them back'
+        no: one ? 'Bring it back' : 'Bring them back'
       }
     : {
-        ask: `${photos(q.count)} are gone from your account. Remove them from this computer too? Downloaded ones go to the Recycle Bin, or stay if Windows cannot put them there.`,
-        yes: 'Remove them here',
+        ask: one
+          ? `${gone} from your account. Remove it from this computer too? If it is downloaded, it goes to the Recycle Bin, or stays if Windows cannot put it there.`
+          : `${gone} from your account. Remove them from this computer too? Downloaded ones go to the Recycle Bin, or stay if Windows cannot put them there.`,
+        yes: one ? 'Remove it here' : 'Remove them here',
         no: 'Keep what is here'
       };
 }

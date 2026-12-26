@@ -27,6 +27,7 @@ use super::activity::write_own;
 use super::{
     CONNECT, Identity, RemoteState, at_login, is_in, login_name, own_file, sharable, update,
 };
+use crate::util::now_secs;
 use line::Line;
 use plan::{Ask, Base, Disk, Id, Why};
 pub use shell::bring;
@@ -176,6 +177,10 @@ fn still_there(mut base: Base, disk: &Disk) -> Base {
         k.place(|a| known.get(a).map(|d| d.file.as_str()))
             .is_some_and(|at| files.contains(&at))
     });
+    if disk.files.is_empty() {
+        // Nothing can be lost or sent, so it can be the same as any storage.
+        base.library = None;
+    }
     base
 }
 
@@ -337,7 +342,7 @@ pub fn on_now(app: &AppHandle) -> (bool, bool) {
     let state = state(app);
     let live = state.folder.live.lock().unwrap();
     let on = !matches!(live.stage, Stage::Off | Stage::SignIn);
-    (on, live.question.is_some())
+    (on, live.question.is_some() || live.found.is_some())
 }
 
 /// Where this photo of the account is in the folder, and the folder of its album.
@@ -436,6 +441,10 @@ struct Open {
     keeper: Keeper,
 }
 
+const OTHER_STORAGE: &str =
+    "Your account has a new photo storage, so the photo folder was turned off.";
+const STILL_IN: &str = "The photos that were downloaded are still in it.";
+
 const GONE: &str =
     "The photo folder is not where it was. Put it back, or switch it off and on again.";
 
@@ -479,6 +488,7 @@ fn open(
         root: root.into(),
         quit: quit.clone(),
         known: None,
+        library: None,
     };
     let from = line.clone();
     let fetch: shell::Fetch = Arc::new(move |id, size, take| from.read(id, size, take).is_ok());
@@ -596,10 +606,14 @@ fn work(
         match open(&app, &root, &say, &quit) {
             Ok(o) => {
                 fails = 0;
-                if go_on(&app, o, &words) {
-                    return;
+                match go_on(&app, o, &words) {
+                    End::Stop => return,
+                    End::Gone => waiting(&app, GONE.into()),
+                    End::Other => match let_go(&app, &root) {
+                        Ok(()) => return,
+                        Err(why) => waiting(&app, why),
+                    },
                 }
-                waiting(&app, GONE.into());
             }
             Err(why) => waiting(&app, why),
         }
@@ -610,8 +624,16 @@ fn work(
     }
 }
 
-/// Looks at both sides again and again. False: the folder is not there any more.
-fn go_on(app: &AppHandle, o: Open, words: &Receiver<Word>) -> bool {
+enum End {
+    Stop,
+    /// The folder is not there any more.
+    Gone,
+    /// The account has another storage now.
+    Other,
+}
+
+/// Looks at both sides again and again.
+fn go_on(app: &AppHandle, o: Open, words: &Receiver<Word>) -> End {
     let Open {
         mut shell,
         mut line,
@@ -619,21 +641,26 @@ fn go_on(app: &AppHandle, o: Open, words: &Receiver<Word>) -> bool {
         mut keeper,
     } = o;
     let (mut fails, mut polled) = (0, None::<Instant>);
-    let (mut asked, mut changed) = (None, Instant::now());
+    let mut changed = Instant::now();
     loop {
         let began = Instant::now();
         // Looked at again at each turn, so that it is asked at once when the person comes back to the computer.
         let pace = pace(idle().min(changed.elapsed()));
         let poll = polled.is_none_or(|t| t.elapsed() >= pace);
         let rev = line.known;
-        let r = sync.round(&mut shell, &mut line, poll, &mut |b, now| {
+        let r = sync.round(&mut shell, &mut line, poll, now_secs(), &mut |b, now| {
             keeper.keep(b, now)
         });
         keeper.save(&sync.base);
+        if r.is_err() {
+            // It can have come to another question than the page shows.
+            set(app, |l| l.question = sync.question());
+        }
         let more = shell.wishes();
         let (wait, nudges) = match r {
-            Err(Fail::Stop) => return true,
-            Err(Fail::Later(_)) if shell.is_gone() => return false,
+            Err(Fail::Stop) => return End::Stop,
+            Err(Fail::Other) => return End::Other,
+            Err(Fail::Later(_)) if shell.is_gone() => return End::Gone,
             Err(Fail::Later(why)) => {
                 waiting(app, why);
                 fails += 1;
@@ -646,7 +673,6 @@ fn go_on(app: &AppHandle, o: Open, words: &Receiver<Word>) -> bool {
                 if poll {
                     polled = Some(Instant::now());
                 }
-                asked = question(&done.ask);
                 let soon = done.soon || more;
                 if soon || line.known != rev {
                     changed = Instant::now();
@@ -658,20 +684,64 @@ fn go_on(app: &AppHandle, o: Open, words: &Receiver<Word>) -> bool {
             }
         };
         match listen(words, wait, nudges) {
-            Word::Stop => return true,
-            // An answer to what is asked now, not to what was asked before.
-            Word::Answer(yes, q) if asked == Some(q) => {
-                sync.answer(yes, &mut |b, now| keeper.keep(b, now));
+            Word::Stop => return End::Stop,
+            Word::Answer(yes, q) => {
+                sync.answer(yes, q, &mut |b, now| keeper.keep(b, now));
                 keeper.save(&sync.base);
-                asked = None;
             }
             Word::Again => {
                 sync.again();
                 polled = None;
             }
-            Word::Answer(..) | Word::Nudge => {}
+            Word::Nudge => {}
         }
     }
+}
+
+/// Switched off for good: what is known goes last. With it, another storage is found again after a crash. Without it while the
+/// folder is still on, the photos in it would go to the account as new ones, without a question.
+fn forget(
+    off: impl FnOnce() -> Result<(), String>,
+    leave: impl FnOnce() -> Option<String>,
+    known: Option<&Path>,
+) -> Result<Option<String>, String> {
+    off()?;
+    let said = leave();
+    if let Some(f) = known {
+        let _ = write_own(f, &Kept::default());
+    }
+    Ok(said)
+}
+
+/// The storage that the folder was the same as is gone, and its photos can be here alone. So nothing of the new one is taken for
+/// a change: the folder is switched off, which keeps every photo that was downloaded, and what was known of it is forgotten. From
+/// then on it is a folder with photos in it, which go to the account only with the person's yes. Called by its own thread.
+fn let_go(app: &AppHandle, root: &Path) -> Result<(), String> {
+    const BUSY: &str = "The photo folder is being changed.";
+    let state = state(app);
+    // Never waits for them: whoever has one of the two may be waiting for this thread to end.
+    let _turn = state.folder.turn.try_lock().map_err(|_| BUSY)?;
+    let mut run = state.folder.run.try_lock().map_err(|_| BUSY)?;
+    let leave = || {
+        // Nobody has to wait for the rest, however long it takes: the app can end at any point of it.
+        *run = None;
+        drop(run);
+        leave(app)
+    };
+    let known = own_file(app, KNOWN_FILE);
+    let said = forget(|| set_off(app, settings(app)), leave, known.as_deref())?;
+    let here = found(root);
+    let still = (here != Ok(None)).then(|| STILL_IN.to_string());
+    let all = [Some(OTHER_STORAGE.to_string()), still, said];
+    let message = all.into_iter().flatten().collect::<Vec<_>>().join(" ");
+    set(app, |l| {
+        *l = Live {
+            message: Some(message),
+            found: here.unwrap_or_default(),
+            ..Live::default()
+        }
+    });
+    Ok(())
 }
 
 fn start(app: &AppHandle, root: PathBuf) {
@@ -894,26 +964,36 @@ pub fn merge(app: &AppHandle, what: Merge, of: u32) -> Result<(), String> {
     }
 }
 
+fn set_off(app: &AppHandle, mut s: Settings) -> Result<(), String> {
+    s.off(at_login::switched_off(&entry_name(app)));
+    save(app, &s)
+}
+
+/// After `set_off`, once nothing works in the folder any more. What Windows said against it.
+fn leave(app: &AppHandle) -> Option<String> {
+    let state = state(app);
+    let _ = at_login::set(&entry_name(app), BACKGROUND, false);
+    state.folder.ids.lock().unwrap().clear();
+    state.folder.files.lock().unwrap().clear();
+    Shell::unregister(&who()).err()
+}
+
 /// Photos that are only in the account leave the folder. What is on this computer stays, as ordinary files.
 pub fn turn_off(app: &AppHandle) -> Result<(), String> {
     let state = state(app);
     let _turn = state.folder.turn.lock().unwrap();
-    let mut s = settings(app);
+    let s = settings(app);
     if !s.on {
         return Ok(());
     }
     if !stop(app) {
         return Err("The photo folder is still finishing something. Try again in a moment.".into());
     }
-    s.off(at_login::switched_off(&entry_name(app)));
-    save(app, &s)?;
-    let _ = at_login::set(&entry_name(app), BACKGROUND, false);
-    state.folder.ids.lock().unwrap().clear();
-    state.folder.files.lock().unwrap().clear();
-    let gone = Shell::unregister(&who());
+    set_off(app, s)?;
+    let message = leave(app);
     set(app, |l| {
         *l = Live {
-            message: gone.err(),
+            message,
             ..Live::default()
         }
     });
