@@ -210,7 +210,7 @@ export const text = defineVerb({
       fit: {
         type: 'boolean',
         description:
-          'Shrink the text to about the largest size, at most size_px (set: the current size), at which it fits inside box (which then needs height). The result says fitted false when even min_size_px overflows; in PhotoCraft it keeps words whole where a smaller size can, and the result says when none does. GIMP and PhotoCraft. Default false.',
+          'Shrink the text to about the largest size, at most size_px (left out: create starts at what the box can hold, set at the current size), at which it fits inside box (which then needs height). The result says fitted false when even min_size_px overflows; in PhotoCraft it keeps words whole where a smaller size can, and the result says when none does. GIMP and PhotoCraft. Default false.',
       },
       min_size_px: {
         type: 'number',

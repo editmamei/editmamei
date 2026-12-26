@@ -15,7 +15,7 @@ import { VerbError, type EditorAdapter, type EditorId, type VerbSpec } from '../
 import { namesAPlace } from './form.js';
 import { guardedChanges, opIsGuarded } from './guard.js';
 import { openRules, readyCall } from './rules.js';
-import type { Args, Work } from './work.js';
+import { without, type Args, type Work } from './work.js';
 
 export { correctForm, correctStray } from './form.js';
 export { correctPhoto } from './photo.js';
@@ -101,6 +101,26 @@ export function withReadyCall(
     (ready.from.length ? ` with your own ${ready.from.join(', ')}` : '');
   return new VerbError(
     `${e.message} A call that works${own}: ${written(verb.name, call)}`,
+    e.code,
+    { ...e.extra, suggested_call: { verb: verb.name, args: call } }
+  );
+}
+
+/** What the editors say of a layer that isn't there. */
+const NOT_THERE = /\bno layer (named|called)\b|\bnot found\b/i;
+
+/**
+ * A re-tune of something that isn't there, with the call that adds it instead: a name for a new
+ * adjustment is easily given to the field that picks one already there.
+ */
+export function newInstead(verb: VerbSpec, args: Args, e: VerbError): VerbError | undefined {
+  const field = verb.editField;
+  const name = field && args[field];
+  if (!field || typeof name !== 'string' || !name || !NOT_THERE.test(e.message)) return undefined;
+  if (!('name' in (verb.input.properties ?? {}))) return undefined;
+  const call = { ...without(args, [field]), name: args.name ?? name };
+  return new VerbError(
+    `${e.message} ${field} only re-tunes what is there already. To add a new one: ${written(verb.name, call)}`,
     e.code,
     { ...e.extra, suggested_call: { verb: verb.name, args: call } }
   );

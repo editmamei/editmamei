@@ -36,6 +36,13 @@ export const DESIGN: Record<string, VerbNeeds> = {
         fix: ask('what to change'),
       },
       {
+        kind: 'not_with',
+        editors: ['gimp', 'photocraft'],
+        field: { field: 'min_size_px' },
+        beside: { field: 'fit', is: [false] },
+        fix: DROP,
+      },
+      {
         kind: 'only_with',
         editors: ['gimp', 'photocraft'],
         fields: ['min_size_px'],
@@ -61,6 +68,14 @@ export const DESIGN: Record<string, VerbNeeds> = {
         kind: 'not_with',
         field: { field: 'fit', is: [true] },
         beside: { field: 'box', is: [undefined] },
+        fix: fill('completes'),
+      },
+      {
+        kind: 'not_with',
+        ops: ['create'],
+        editors: ['gimp', 'photocraft'],
+        field: { field: 'fit', is: [true] },
+        beside: { field: 'size_px', is: [undefined] },
         fix: fill('completes'),
       },
       { kind: 'photo', state: 'known_thing', field: 'on_object', fix: ask('where it goes') },

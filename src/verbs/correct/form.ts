@@ -243,14 +243,21 @@ const DRAWS = new Set(['select', 'shape', 'text']);
 const maybeCorners = (v: unknown): boolean =>
   Array.isArray(v) && v.length === 4 && Number(v[2]) > Number(v[0]) && Number(v[3]) > Number(v[1]);
 
-/** A group said to be none, for a new layer: where it goes without one. */
-const NO_GROUP = /^\s*(none|null|no group)?\s*$/i;
+/** A name that says there is none. */
+const NO_NAME = /^\s*(none|null|no group)?\s*$/i;
 
 function formValues(verb: VerbSpec, op: string, w: Work): void {
   const props = (verb.input.properties ?? {}) as Record<string, Schema>;
-  const { group } = w.args;
-  if (verb.name !== 'layer' && typeof group === 'string' && NO_GROUP.test(group))
-    w.drop(['group'], 'it names no group');
+  const names = (k: string): boolean => {
+    const v = w.args[k];
+    return typeof v !== 'string' || !NO_NAME.test(v);
+  };
+  // A new layer goes where it would without a group.
+  if (verb.name !== 'layer' && !names('group')) w.drop(['group'], 'it names no group');
+  if (verb.editField === 'edit' && !names('edit')) w.drop(['edit'], 'it names nothing to re-tune');
+  const { box, min_size_px } = w.args as { box?: { height?: number }; min_size_px?: number };
+  if (verb.name === 'text' && Number(min_size_px) >= Number(box?.height))
+    w.drop(['min_size_px'], 'no line that tall fits the box');
   for (const k of fieldsOfOp(verb, op)) {
     const s = props[k];
     const v = w.args[k];

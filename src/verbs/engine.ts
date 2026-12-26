@@ -20,6 +20,7 @@ import {
   correctPhoto,
   correctRules,
   correctStray,
+  newInstead,
   DocReader,
   emptied,
   needsOf,
@@ -31,6 +32,7 @@ import {
   type Args,
   type SideCall,
 } from './correct/index.js';
+import { withCutOff } from './correct/edges.js';
 import { formatDoc, parseDoc } from './documents.js';
 import { BUILTIN_EDITORS, type EditorSet, isBuiltinEditor } from './editors.js';
 import { guideHint } from './guide-text.js';
@@ -303,7 +305,9 @@ export class VerbEngine {
     } catch (e) {
       if (!(e instanceof VerbError)) throw e;
       const ready =
-        at.op === undefined ? e : withReadyCall(verb, at.op, w, at.editor, e, this.places);
+        at.op === undefined
+          ? e
+          : (newInstead(verb, args, e) ?? withReadyCall(verb, at.op, w, at.editor, e, this.places));
       const told = ready === e ? teach(verb, w.args, e) : ready;
       return withCorrections(errorResult(told), w, true);
     }
@@ -646,6 +650,7 @@ export class VerbEngine {
       }
       if (tracker) await tracker.after(doc!, ctx, mark);
     }
+    if (worked && verb.name === 'text') result = await withCutOff(result, reader());
     const direct = isDirect(route.binding);
     if (
       !result.isError &&

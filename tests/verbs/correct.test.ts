@@ -307,6 +307,35 @@ describe('calls the engine adds', () => {
   });
 });
 
+describe('words that run off the photo', () => {
+  const arch = { op: 'set', layer: 'Title', warp: { style: 'arc' } };
+  const answer = async (bounds: Args | number[] | undefined) =>
+    engineCall(photocraft, 'text', arch, {
+      main: () => ok({ layer: 'Title' }),
+      photo: { 'inspect layer': bounds && { bounds } },
+    });
+
+  it('are told, with the move that brings them back', async () => {
+    const r = await answer({ left: 100, top: -84, width: 900, height: 200 });
+    expect(r.text).toContain('the top edge by 84 px');
+    expect(r.text).toContain('op=move layer "Title" by [0,84]');
+    // The photo is 1200 by 800.
+    const both = await answer([400, 700, 900, 200]);
+    expect(both.text).toContain('by [-100,-100]');
+  });
+
+  it('are not said to come back when they are larger than the photo', async () => {
+    const r = await answer([-50, 10, 1400, 200]);
+    expect(r.text).toContain('make it smaller');
+    expect(r.text).not.toContain('op=move');
+  });
+
+  it('are not told of text inside it, at its very edge, or nowhere to be read', async () => {
+    for (const b of [[0, 0, 1200, 800], [-2, 5, 90, 90], undefined])
+      expect((await answer(b)).text).not.toContain('cut off');
+  });
+});
+
 describe('a second try', () => {
   it('follows a refusal the photo explains, once', async () => {
     const call = { op: 'set', layer: 'logo', opacity: 50 };
@@ -592,6 +621,50 @@ describe('a call it can’t be sure of', () => {
       { main: () => ok() }
     );
     expect(named.main).toHaveProperty('group', 'Marks');
+  });
+
+  it('starts new text that is to fit at what the box can hold, and never at the usual size', async () => {
+    const box = { width: 3600, height: 700 };
+    const words = { op: 'create', text: 'SUMMER', at: [0, 60], box, fit: true };
+    for (const e of [gimp, photocraft]) {
+      const r = await engineCall(e, 'text', words, { main: () => ok() });
+      expect(r.main, r.text).toMatchObject({ size_px: 700, fit: true });
+      const least = { ...words, min_size_px: 2000 };
+      const m = await engineCall(e, 'text', least, { main: () => ok() });
+      expect(m.main).not.toHaveProperty('min_size_px');
+      const own = await engineCall(e, 'text', { ...words, size_px: 90 }, { main: () => ok() });
+      expect(own.main).toMatchObject({ size_px: 90 });
+      // Text that is there keeps its size as the largest.
+      const set = { op: 'set', layer: 'Title', box, fit: true };
+      const s = await engineCall(e, 'text', set, { main: () => ok() });
+      expect(s.main).not.toHaveProperty('size_px');
+    }
+  });
+
+  it('keeps a fit that was turned off, and drops the smallest size beside it', async () => {
+    const set = { op: 'set', layer: 'Title', size_px: 320, fit: false, min_size_px: 8 };
+    const r = await engineCall(photocraft, 'text', set, { main: () => ok() });
+    expect(r.main, r.text).toMatchObject({ size_px: 320, fit: false });
+    expect(r.main).not.toHaveProperty('min_size_px');
+  });
+
+  it('adds a new adjustment when the one to re-tune is said to be none', async () => {
+    const args = { type: 'exposure', exposure: -1, invert_mask: true, edit: 'none', group: '' };
+    const r = await engineCall(photocraft, 'add_adjustment', args, { main: () => ok() });
+    expect(r.refused, r.text).toBe(false);
+    expect(r.main).toMatchObject({ exposure: -1, invert_mask: true });
+    expect(r.main).not.toHaveProperty('edit');
+  });
+
+  it('offers a new adjustment for a re-tune of one that is not there, with all it asked', async () => {
+    const args = { type: 'exposure', exposure: -1, invert_mask: true, edit: 'backdrop' };
+    const main = refuse('No layer named "backdrop". Layers: Photo.');
+    const r = await engineCall(photocraft, 'add_adjustment', args, { main });
+    expect(r.refused).toBe(true);
+    expect(r.suggested).toEqual({
+      verb: 'add_adjustment',
+      args: { type: 'exposure', exposure: -1, invert_mask: true, name: 'backdrop' },
+    });
   });
 
   it('says that a path needs points, whatever else came with it', async () => {
