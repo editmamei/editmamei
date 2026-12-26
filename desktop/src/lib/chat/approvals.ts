@@ -105,6 +105,8 @@ export class ApprovalPolicy {
    * ask as before.
    */
   async check(call: ToolCall): Promise<ApprovalNeed | null> {
+    // Some providers number the calls of every reply from the start, so an id can come back.
+    this.missing.delete(call.id);
     if (isChatDenied(call.name)) return this.needs(call);
     // These come first, in every mode, once per call: a file read or saved outside the allowed places, a file replaced
     // or changed, and credits spent.

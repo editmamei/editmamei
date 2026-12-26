@@ -712,7 +712,22 @@ describe('redactHomedirIn', () => {
 
   it('redacts the prefix before punctuation that ends the phrase, not before a longer name', () => {
     const home = process.platform === 'win32' ? 'C:\\Users\\Jane Doe' : '/home/Jane Doe';
-    for (const end of ['.', '. Retry', ',', ', then', ':', ': denied', ')', ');', ';'])
+    for (const end of [
+      '.',
+      '. Retry',
+      ',',
+      ', then',
+      ':',
+      ': denied',
+      ')',
+      ');',
+      ';',
+      ']',
+      '}',
+      '>',
+      '`',
+      '\nat x',
+    ])
       expect(redactHomedirIn(`cannot open ${home}${end}`, home)).toBe(`cannot open ~${end}`);
     for (const more of ['.old', 's', ' Smith', '-2'])
       expect(redactHomedirIn(`${home}${more}`, home)).toBe(`${home}${more}`);

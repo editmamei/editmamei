@@ -479,20 +479,20 @@ const OPEN_RAW_PLAIN = new Set(['op', 'file_path', 'developer', 'use_sidecar', '
 /**
  * What a call does to the settings file (.xmp) beside the raw photo it names: `changes` one that is there, or only
  * `makes` one where there is none. Null for every other call. The engine works out a develop op that is left out, so a
- * call without one, or with one this list does not know, counts as a change. `op` and `developer` are read at the top
- * only: the engine takes neither from `editor_options`.
+ * call without one, or with one this list does not know, counts as a change. `op`, `mode` and `developer` are read at
+ * the top only: the engine takes none of them from `editor_options`.
  */
 export function sidecarUse(
   name: string,
   args: Record<string, unknown>
 ): { photo: string; use: 'changes' | 'makes' } | null {
-  const { op, developer } = args;
+  const { op, mode, developer } = args;
   args = effectiveArgs(args);
   const photo = args.file_path;
   if (typeof photo !== 'string' || !photo) return null;
   if (name === 'open_photo') return { photo, use: 'makes' };
   if (name === 'ps_develop_raw')
-    return args.mode === 'read' || args.mode === 'list_presets' ? null : { photo, use: 'changes' };
+    return mode === 'read' || mode === 'list_presets' ? null : { photo, use: 'changes' };
   if (name !== 'develop') return null;
   if (typeof op === 'string' && DEVELOP_NO_SIDECAR.has(op)) return null;
   if (op !== 'open_raw') return { photo, use: 'changes' };

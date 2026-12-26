@@ -1223,7 +1223,7 @@ export function redactHomedirIn(s: string, homedirPrefix: string): string {
     // Word-boundary: after the prefix comes a path separator, a closing quote, punctuation that ends
     // the phrase (not the dot of a longer name such as `amber.old`), or EOS.
     const after = idx + needle.length;
-    const atBoundary = /^(?:$|[\\/"]|['.,:;)](?!\w))/.test(s.slice(after, after + 2));
+    const atBoundary = /^(?:$|[\\/"\r\n\t]|['.,:;)\]}>!?`](?!\w))/.test(s.slice(after, after + 2));
     if (!atBoundary) {
       // Not a real homedir hit (e.g. `amber` matched inside `amberbob`).
       // Skip past this position and keep scanning.

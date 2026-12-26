@@ -548,6 +548,23 @@ describe('saves (D-1)', () => {
       }
     });
 
+    it('a call id that comes back starts afresh', async () => {
+      const [a, b] = ['/Users/me/Work/a.dng', '/Users/me/Work/b.dng'];
+      const entries = ['/Users/me/Work/b.xmp'];
+      const p = placed(places, 'all', fs(), entries);
+      const first = { ...adjust(a), id: 'call_0' };
+      expect(await p.check(first)).toBeNull();
+      const second = { ...adjust(b), id: 'call_0' };
+      expect(await p.check(second)).toEqual(changes);
+      const answer = p.ask(second, live());
+      p.decide(second.id, second.name, 'allow');
+      expect(await answer).toBe(true);
+      entries.push('/Users/me/Work/a.xmp');
+      await p.ran(second);
+      expect(await p.check(adjust(b))).toBeNull();
+      expect(await p.check(adjust(a))).toEqual(changes);
+    });
+
     it('asks in "risky" mode too', async () => {
       const p = placed(places, 'risky', fs(), ['/Users/me/Work/a.b.xmp']);
       expect(await p.check(adjust())).toEqual(changes);
@@ -565,6 +582,7 @@ describe('saves (D-1)', () => {
         call('develop', { file_path: raw, highlights: -40, editor_options: { op: 'read_file' } }),
         call('develop', { op: 'one_the_app_does_not_know', file_path: raw }),
         call('ps_develop_raw', { file_path: raw }),
+        call('ps_develop_raw', { file_path: raw, editor_options: { mode: 'read' } }),
         call('ps_develop_raw', { file_path: raw, mode: 'apply' })
       ])
         expect(await p.check(c), JSON.stringify(c.args)).toEqual(changes);
@@ -572,6 +590,7 @@ describe('saves (D-1)', () => {
         call('open_photo', { file_path: raw }),
         call('develop', { op: 'open_raw', file_path: raw, developer: 'libraw', bit_depth: 16 }),
         call('develop', { op: 'open_raw', file_path: raw, developer: 'rawtherapee', exposure: 1 }),
+        call('develop', { op: 'open_raw', file_path: raw, developer: 'darktable', exposure: 1 }),
         call('develop', { op: 'read_file', file_path: raw }),
         call('develop', { op: 'list_presets' }),
         call('develop', { op: 'adjust_layer', exposure: 1 }),
