@@ -26,6 +26,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **A photo deleted in your account goes to the Recycle Bin on this computer.** The Desktop photo folder deleted the
+  downloaded copy for good. If there is no Recycle Bin, or no room in it, the file stays, and Cloud photos says so.
 - **The Desktop chat asks before replacing a file, however the assistant words the call.** The card for closing a photo
   also says when it is saved first, and the card for a mindset says when one is saved or deleted.
 - **Chats with a model on your own computer connect straight to it,** also when the system uses a proxy.

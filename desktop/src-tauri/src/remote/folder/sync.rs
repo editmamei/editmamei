@@ -10,6 +10,8 @@ use super::plan::{
 
 /// The folder on this computer.
 pub trait Here {
+    /// What the account has now. The bytes of any other photo are only here, and stay.
+    fn stored(&mut self, cloud: &Cloud);
     fn look(&mut self) -> Result<Disk, String>;
     /// Makes the folder of an album, or marks the ordinary one that has this name.
     fn make_dir(&mut self, album: &str, file: &str) -> Result<(), String>;
@@ -22,8 +24,9 @@ pub trait Here {
     fn create(&mut self, id: &str, at: &Place, bytes: u64, taken: i64) -> Result<u64, String>;
     /// Never over something that is there.
     fn rename(&mut self, from: &Place, to: &Place) -> Result<(), String>;
-    /// Unless it is not (bytes, written) any more.
-    fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<(), String>;
+    /// Unless it is not (bytes, written) any more. One that has its bytes goes to where the person can get it back from.
+    /// False: there is no such place for it, and it stays.
+    fn remove(&mut self, at: &Place, was: (u64, u64)) -> Result<bool, String>;
     /// The file is this photo from now on, and the same as in the account. Unless it is not (bytes, written) any more.
     /// `hash`: what its bytes have to be, looked at while nobody can write to it; false when they are others. None only when
     /// nothing of it is here.
@@ -155,6 +158,7 @@ impl Sync {
         if (poll || self.cloud.is_none())
             && let Some(c) = there.look(self.cloud.is_none())?
         {
+            here.stored(&c);
             self.cloud = Some(c);
         }
         for (id, p) in self.cloud.iter().flat_map(|c| &c.photos) {
@@ -213,7 +217,9 @@ impl Sync {
         keep: &mut impl FnMut(&Base, bool),
     ) -> Result<(), Fail> {
         // A disk that does not do one thing does not stop the others.
-        let disk = |r: Result<(), String>| r.map_err(|_| Fail::Changed);
+        fn disk<T>(r: Result<T, String>) -> Result<T, Fail> {
+            r.map_err(|_| Fail::Changed)
+        }
         let now = !matches!(
             act,
             Act::Create { .. }
@@ -255,6 +261,7 @@ impl Sync {
                     written,
                     mine: false,
                     hash: p.hash.clone(),
+                    stays: None,
                 };
                 self.base.photos.insert(id, known);
             }
@@ -270,8 +277,16 @@ impl Sync {
             }
             Act::Remove { id, at } => {
                 let was = self.last.get(&at).copied().unwrap_or_default();
-                disk(here.remove(&at, was))?;
-                self.base.photos.remove(&id);
+                if disk(here.remove(&at, was))? {
+                    self.base.photos.remove(&id);
+                } else {
+                    if let Some(k) = self.base.photos.get_mut(&id) {
+                        k.stays = Some(at.clone());
+                        // It tells the photo once the file lost its mark.
+                        k.hash = k.hash.take().or_else(|| here.hash_if_clean(&at, was));
+                    }
+                    self.notes.refused.insert(at, (was.0, was.1, Why::NoBin));
+                }
             }
             Act::Check {
                 id,
@@ -484,6 +499,7 @@ impl Sync {
             written: was.1,
             mine,
             hash: Some(hash.clone()),
+            stays: None,
         };
         let was_sent =
             |id: &Id| self.base.photos.get(id).and_then(|k| k.hash.as_ref()) == Some(&hash);

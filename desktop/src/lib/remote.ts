@@ -138,7 +138,8 @@ export const LEFT = {
   too_deep: 'In a folder inside a folder. Move it up one level',
   no_room: 'Your storage is full',
   no_album: 'Its folder could not become an album. Give the folder another name',
-  refused: 'Your account did not take it'
+  refused: 'Your account did not take it',
+  no_bin: 'Deleted in your account. Windows cannot move it to the Recycle Bin, so it stays here'
 } as const;
 
 const photos = (n: number) => (n === 1 ? '1 photo' : `${n.toLocaleString()} photos`);
@@ -155,7 +156,7 @@ const size = (bytes: number) =>
 
 export function foundText(f: FoundPhotos): string {
   const them = f.photos === 1 ? 'it' : 'them';
-  return `This folder has ${photos(f.photos)} (${size(f.bytes)}). Add ${them} to your Editmamei account? From then on the folder and your account are the same: a photo you delete in one is deleted in the other. A folder in it becomes an album, and other files stay only on this computer.`;
+  return `This folder has ${photos(f.photos)} (${size(f.bytes)}). Add ${them} to your Editmamei account? From then on the folder and your account are the same: a photo you delete in one is deleted in the other. Here it goes to the Recycle Bin, or stays if Windows cannot put it there. In your account it goes to the trash for 30 days. A folder in it becomes an album, and other files stay only on this computer.`;
 }
 
 export function folderQuestion(q: FolderQuestion): { ask: string; yes: string; no: string } {
@@ -166,7 +167,7 @@ export function folderQuestion(q: FolderQuestion): { ask: string; yes: string; n
         no: 'Bring them back'
       }
     : {
-        ask: `${photos(q.count)} are gone from your account. Remove them from this computer too?`,
+        ask: `${photos(q.count)} are gone from your account. Remove them from this computer too? Downloaded ones go to the Recycle Bin, or stay if Windows cannot put them there.`,
         yes: 'Remove them here',
         no: 'Keep what is here'
       };
