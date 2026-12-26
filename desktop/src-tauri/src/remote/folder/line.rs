@@ -13,7 +13,7 @@ use tokio::sync::watch;
 
 use super::hash::Parts;
 use super::plan::{Cloud, Id, Photo, Place};
-use super::sync::{Fail, Sending, There};
+use super::sync::{Fail, Reader, Sending, There};
 use crate::connect::ConnectState;
 use crate::remote::jws::DeviceKey;
 use crate::remote::photos::{self, Me, UNREACHED};
@@ -32,6 +32,7 @@ struct Page {
     rev: u64,
     #[serde(default)]
     room: u64,
+    library: Option<String>,
     photos: Vec<Leaf>,
     albums: Vec<Album>,
     next: Option<String>,
@@ -65,6 +66,8 @@ pub struct Line {
     /// The folder is being switched off.
     pub quit: watch::Receiver<bool>,
     pub known: Option<u64>,
+    /// Which storage the last list was of. It goes with every change, so that none is made to another one.
+    pub library: Option<Id>,
 }
 
 /// 32 hex digits: the only thing that is ever put into an address.
@@ -75,8 +78,26 @@ pub fn is_id(id: &str) -> bool {
 fn refused(status: u16) -> Fail {
     Fail::Later(match status {
         404 => "Your account does not offer the photo folder yet.".into(),
+        403 => photos::NO_STORAGE.into(),
         s => photos::refused(s),
     })
+}
+
+/// A refusal that may say more than its status does.
+async fn why(res: reqwest::Response) -> Fail {
+    let status = res.status().as_u16();
+    let said = body(res).await;
+    let said: Value = said
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    not_done(status, &said)
+}
+
+fn not_done(status: u16, said: &Value) -> Fail {
+    if status == 403 && said["error"] == "other_library" {
+        return Fail::Other;
+    }
+    refused(status)
 }
 
 /// Waits for `f` on this thread, or until the folder is switched off.
@@ -131,25 +152,37 @@ impl Line {
             .map_err(|_| Fail::Later(UNREACHED.into()))?;
         match res.status().as_u16() {
             200 => {}
-            s => return Err(refused(s)),
+            _ => return Err(why(res).await),
         }
         let page: Option<Page> = body(res)
             .await
             .and_then(|b| serde_json::from_slice(&b).ok());
-        page.ok_or_else(|| refused(200))
+        // An id that is none would be taken for a missing one, and then for the storage that is known.
+        page.filter(|p| p.library.as_deref().is_none_or(is_id))
+            .ok_or_else(|| refused(200))
     }
 
     /// The whole list, from pages that are all of one moment. None: it is still the one of `known`.
-    async fn tree(&self, known: Option<u64>) -> Result<Option<(u64, Cloud)>, Fail> {
+    async fn tree(&self, known: Option<u64>, who: &Reader) -> Result<Option<(u64, Cloud)>, Fail> {
+        let of = match who {
+            Reader::Of(id) => Some(id.as_str()),
+            Reader::New => Some("new"),
+            Reader::Silent => None,
+        };
         'again: for _ in 0..5 {
-            let query = known.map(|k| format!("?known={k}")).unwrap_or_default();
-            let mut page = self.page(&query).await?;
+            let asked = query(&[
+                ("known", known.map(|k| k.to_string()).as_deref()),
+                ("library", of),
+            ]);
+            let mut page = self.page(&asked).await?;
             if Some(page.rev) == known {
                 return Ok(None);
             }
             let (rev, room) = (page.rev, page.room);
+            let library = page.library.take();
             let mut cloud = Cloud {
                 room,
+                library: library.clone(),
                 ..Cloud::default()
             };
             cloud.albums = std::mem::take(&mut page.albums)
@@ -170,8 +203,10 @@ impl Line {
                     }
                     return Ok(Some((rev, cloud)));
                 };
-                page = self.page(&format!("?after={after}")).await?;
-                if page.rev != rev {
+                page = self
+                    .page(&query(&[("after", Some(after.as_str())), ("library", of)]))
+                    .await?;
+                if page.rev != rev || page.library != library {
                     continue 'again;
                 }
             }
@@ -185,7 +220,8 @@ impl Line {
     /// One change. What it answered.
     fn change(&self, change: Value) -> Result<Value, Fail> {
         wait(&self.quit, async {
-            let ask = self.request(reqwest::Method::POST, PATH, "")?;
+            let asked = query(&[("library", self.library.as_deref())]);
+            let ask = self.request(reqwest::Method::POST, PATH, &asked)?;
             let res = ask
                 .timeout(ASK)
                 .json(&change)
@@ -205,7 +241,7 @@ impl Line {
                 },
                 // It does not take such a request at all: asking again changes nothing.
                 (400, _) => Err(Fail::No("invalid_request".into())),
-                (s, _) => Err(refused(s)),
+                (s, _) => Err(not_done(s, &said)),
             }
         })
     }
@@ -261,6 +297,18 @@ pub fn path_in(root: &std::path::Path, at: &Place) -> PathBuf {
     }
 }
 
+/// Each value is a number, an id or a word of ours: nothing in it has to be written another way.
+fn query(all: &[(&str, Option<&str>)]) -> String {
+    let all: Vec<String> = all
+        .iter()
+        .filter_map(|(name, v)| Some(format!("{name}={}", (*v)?)))
+        .collect();
+    if all.is_empty() {
+        return String::new();
+    }
+    format!("?{}", all.join("&"))
+}
+
 fn add(photos: &mut BTreeMap<Id, Photo>, page: Vec<Leaf>) {
     for p in page.into_iter().filter(|p| is_id(&p.id)) {
         let photo = Photo {
@@ -280,13 +328,15 @@ fn text(v: &Value) -> Result<String, Fail> {
 }
 
 impl There for Line {
-    fn look(&mut self, again: bool) -> Result<Option<Cloud>, Fail> {
-        let known = self.known.filter(|_| !again);
+    fn look(&mut self, again: bool, who: &Reader) -> Result<Option<Cloud>, Fail> {
+        // The counts of two storages can be the same number.
+        let known = self.known.filter(|_| !again && *who != Reader::New);
         let quit = self.quit.clone();
-        let Some((rev, cloud)) = wait(&quit, self.tree(known))? else {
+        let Some((rev, cloud)) = wait(&quit, self.tree(known, who))? else {
             return Ok(None);
         };
         self.known = Some(rev);
+        self.library = cloud.library.clone();
         Ok(Some(cloud))
     }
 

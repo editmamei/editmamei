@@ -56,6 +56,28 @@ pub enum Fail {
     Later(String),
     /// Nothing more is to be done: the folder is being switched off.
     Stop,
+    /// The photos are in another storage than the one that is known. What is known says nothing about it.
+    Other,
+}
+
+/// Which storage the folder is the same as.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reader {
+    Of(Id),
+    /// Not known, and neither is any photo: whichever it is, nothing can be gone from it.
+    New,
+    /// Not known, but photos are. The account then gives no list of a storage that took the place of another.
+    Silent,
+}
+
+impl Reader {
+    fn of(base: &Base) -> Self {
+        match &base.library {
+            _ if base.photos.is_empty() => Self::New,
+            Some(id) => Self::Of(id.clone()),
+            None => Self::Silent,
+        }
+    }
 }
 
 pub struct Sending<'a> {
@@ -71,7 +93,7 @@ pub struct Sending<'a> {
 /// The person's photo storage.
 pub trait There {
     /// All of it, or None when it is as it was at the last answer.
-    fn look(&mut self, again: bool) -> Result<Option<Cloud>, Fail>;
+    fn look(&mut self, again: bool, who: &Reader) -> Result<Option<Cloud>, Fail>;
     /// The id the photo has now: another one when this very file is stored already.
     fn send(&mut self, s: Sending) -> Result<Id, Fail>;
     /// The name it has now.
@@ -100,6 +122,9 @@ pub struct Done {
     pub photos: usize,
 }
 
+/// How long a photo that went counts, in seconds.
+pub const DAY: u64 = 24 * 60 * 60;
+
 #[derive(Default)]
 pub struct Sync {
     pub base: Base,
@@ -111,6 +136,8 @@ pub struct Sync {
     /// The account as it is, for as long as nothing here changed it.
     cloud: Option<Cloud>,
     asked: Option<Ask>,
+    /// The time of this look, in seconds since 1970.
+    now: u64,
     /// Photos on the list that the account did not give when it was asked for their bytes.
     unread: BTreeSet<Id>,
 }
@@ -130,8 +157,13 @@ impl Sync {
             Some(Ask::Remove(ids)) => (ids, false),
             None => return,
         };
+        self.base.open.retain(|id| !ids.contains(id));
         if yes {
+            if !here {
+                self.base.gone.clear();
+            }
             self.notes.agreed.extend(ids);
+            keep(&self.base, true);
             return;
         }
         // Nothing is known of them any more. Then one that is gone here is a new photo of the account, and the other way round.
@@ -153,11 +185,25 @@ impl Sync {
         here: &mut impl Here,
         there: &mut impl There,
         poll: bool,
+        now: u64,
         keep: &mut impl FnMut(&Base, bool),
     ) -> Result<Done, Fail> {
+        self.now = now;
+        // Neither a day old, nor of a day that is still to come, as when the clock was wrong.
+        self.base.gone.retain(|_, t| t.abs_diff(now) < DAY);
+        let who = Reader::of(&self.base);
         if (poll || self.cloud.is_none())
-            && let Some(c) = there.look(self.cloud.is_none())?
+            && let Some(c) = there.look(self.cloud.is_none(), &who)?
         {
+            if let (Reader::Of(known), Some(is)) = (&who, &c.library)
+                && known != is
+            {
+                return Err(Fail::Other);
+            }
+            if c.library.is_some() && c.library != self.base.library {
+                self.base.library = c.library.clone();
+                keep(&self.base, true);
+            }
             here.stored(&c);
             self.cloud = Some(c);
         }
@@ -181,11 +227,16 @@ impl Sync {
         let Plan {
             acts,
             ask,
+            open,
             left,
             missing,
             soon,
         } = plan(&self.base, &disk, &cloud, &self.notes);
         self.notes.missing = missing;
+        if self.base.open != open {
+            self.base.open = open;
+            keep(&self.base, true);
+        }
         let mut done = Done {
             ask: ask.clone(),
             left,
@@ -277,7 +328,13 @@ impl Sync {
             }
             Act::Remove { id, at } => {
                 let was = self.last.get(&at).copied().unwrap_or_default();
-                if disk(here.remove(&at, was))? {
+                let went = disk(here.remove(&at, was))?;
+                // One that stayed was counted then, and one with a yes does not count.
+                let known = self.base.photos.get(&id);
+                if known.is_some_and(|k| k.stays.is_none()) && !self.notes.agreed.contains(&id) {
+                    self.base.gone.insert(id.clone(), self.now);
+                }
+                if went {
                     self.base.photos.remove(&id);
                 } else {
                     if let Some(k) = self.base.photos.get_mut(&id) {

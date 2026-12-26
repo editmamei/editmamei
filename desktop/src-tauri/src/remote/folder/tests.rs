@@ -42,6 +42,9 @@ struct World {
     no_bin: bool,
     /// Put in a file right after it was sent, with its old date.
     sneak: Option<String>,
+    /// Which storage the account says it is, and whether it took the place of another.
+    library: Option<Id>,
+    remade: bool,
     /// The folder is switched off after so many calls.
     stop_after: Option<usize>,
 }
@@ -312,8 +315,17 @@ impl Net {
 const NO: fn() -> Fail = || Fail::No("no".into());
 
 impl There for Net {
-    fn look(&mut self, _: bool) -> Result<Option<Cloud>, Fail> {
+    fn look(&mut self, _: bool, who: &Reader) -> Result<Option<Cloud>, Fail> {
         let w = self.0.borrow();
+        // As the account does, where it knows of storages at all.
+        let other = match who {
+            Reader::Of(id) => w.library.as_ref().is_some_and(|l| l != id),
+            Reader::New => false,
+            Reader::Silent => w.remade,
+        };
+        if other {
+            return Err(Fail::Other);
+        }
         Ok(Some(Cloud {
             photos: w
                 .photos
@@ -322,6 +334,7 @@ impl There for Net {
                 .collect(),
             albums: w.albums.clone(),
             room: w.room,
+            library: w.library.clone(),
         }))
     }
     fn send(&mut self, s: Sending) -> Result<Id, Fail> {
@@ -466,6 +479,8 @@ struct Rig {
     kept: Base,
     /// The app ends before it keeps what need not be kept at once.
     late: bool,
+    /// The time, in seconds.
+    now: u64,
 }
 
 impl Rig {
@@ -479,6 +494,7 @@ impl Rig {
             s: Sync::default(),
             kept: Base::default(),
             late: false,
+            now: 1_800_000_000,
         }
     }
     fn w(&self) -> std::cell::RefMut<'_, World> {
@@ -490,6 +506,7 @@ impl Rig {
             &mut Pc(self.w.clone()),
             &mut Net(self.w.clone()),
             true,
+            self.now,
             &mut |b, now| {
                 if now || !late {
                     *kept = b.clone();
@@ -800,6 +817,204 @@ fn many_of_a_large_folder_gone_in_the_account_are_a_question_as_well() {
         let left = if yes { 100 - n } else { 100 };
         assert_eq!((r.show().len(), r.count().0), (left, left));
     }
+}
+
+/// So many more of the photos are gone in the account.
+fn fewer(r: &mut Rig, n: usize) {
+    let mut w = r.w();
+    let ids: Vec<Id> = w.photos.keys().take(n).cloned().collect();
+    ids.iter().for_each(|id| drop(w.photos.remove(id)));
+}
+
+#[test]
+fn many_photos_gone_in_the_account_a_few_at_a_time_are_a_question_too() {
+    for restart in [false, true] {
+        for yes in [true, false] {
+            let mut r = Rig::new();
+            many(&mut r, 30);
+            r.w().files.values_mut().for_each(|f| f.here = true);
+            fewer(&mut r, MANY);
+            assert_eq!(r.settle().ask, None);
+            assert_eq!(r.w().files.len(), 20);
+            for left in [10, 0] {
+                r.now += 60;
+                fewer(&mut r, MANY);
+                if restart {
+                    r.restart();
+                }
+                let d = r.settle();
+                assert!(matches!(d.ask, Some(Ask::Remove(ids)) if ids.len() == 20 - left));
+                assert_eq!(r.w().files.len(), 20);
+            }
+            r.answer(yes);
+            assert_eq!(r.settle().ask, None);
+            r.agrees();
+            assert_eq!(r.w().files.len(), if yes { 0 } else { 20 });
+        }
+    }
+}
+
+#[test]
+fn photos_gone_in_the_account_count_for_a_day() {
+    // A clock that was set back does not keep them for longer.
+    for (later, asks) in [
+        (0, true),
+        (DAY as i64 - 1, true),
+        (DAY as i64, false),
+        (1 - DAY as i64, true),
+        (-(DAY as i64), false),
+    ] {
+        let mut r = Rig::new();
+        many(&mut r, 30);
+        fewer(&mut r, MANY);
+        assert_eq!(r.settle().ask, None);
+        r.now = r.now.checked_add_signed(later).unwrap();
+        fewer(&mut r, 1);
+        assert_eq!(r.settle().ask.is_some(), asks, "{later}");
+        assert_eq!(r.w().files.len(), if asks { 20 } else { 19 });
+    }
+}
+
+#[test]
+fn a_yes_ends_the_count_and_what_it_was_about_is_not_in_the_next() {
+    let mut r = Rig::new();
+    many(&mut r, 40);
+    fewer(&mut r, MANY);
+    r.settle();
+    fewer(&mut r, 1);
+    assert!(r.settle().ask.is_some());
+    r.answer(true);
+    assert_eq!(r.settle().ask, None);
+    assert!(r.kept.gone.is_empty() && r.kept.open.is_empty());
+    fewer(&mut r, MANY);
+    assert_eq!(r.settle().ask, None);
+    fewer(&mut r, 1);
+    assert!(r.settle().ask.is_some());
+    // With a no it goes on.
+    r.answer(false);
+    assert_eq!(r.settle().ask, None);
+    fewer(&mut r, 1);
+    assert!(r.settle().ask.is_some());
+}
+
+#[test]
+fn a_question_with_fewer_photos_left_is_still_one() {
+    for restart in [false, true] {
+        // Gone in the account, and one of them is edited here.
+        let mut r = Rig::new();
+        many(&mut r, 20);
+        r.w().files.values_mut().for_each(|f| f.here = true);
+        fewer(&mut r, MANY + 1);
+        let Some(Ask::Remove(ids)) = r.settle().ask else {
+            panic!()
+        };
+        let at = r.w().at(&ids[0]).remove(0);
+        r.w().write(Some("Coast"), &at.file, "own");
+        if restart {
+            r.restart();
+        }
+        let d = r.settle();
+        assert!(matches!(d.ask, Some(Ask::Remove(ids)) if ids.len() == MANY));
+        assert_eq!(r.w().files.len(), 20);
+        r.answer(true);
+        assert_eq!(r.settle().ask, None);
+        assert_eq!(r.w().files.len(), 20 - MANY);
+        r.agrees();
+
+        // Gone here, and one of them is back.
+        let mut r = Rig::new();
+        many(&mut r, 20);
+        let gone: Vec<(Place, F)> = {
+            let mut w = r.w();
+            let at: Vec<Place> = w.files.keys().take(MANY + 1).cloned().collect();
+            at.into_iter()
+                .map(|p| (p.clone(), w.files.remove(&p).unwrap()))
+                .collect()
+        };
+        assert!(r.settle().ask.is_some());
+        let (at, f) = gone[0].clone();
+        r.w().files.insert(at, f);
+        if restart {
+            r.restart();
+        }
+        let d = r.settle();
+        assert!(matches!(d.ask, Some(Ask::Trash(ids)) if ids.len() == MANY));
+        assert_eq!(r.count().0, 20);
+        // All of them are back: there is nothing to ask, and nothing left of the question.
+        for (at, f) in gone.into_iter().skip(1) {
+            r.w().files.insert(at, f);
+        }
+        assert_eq!(r.settle().ask, None);
+        assert!(r.kept.open.is_empty());
+        r.w().files.pop_first();
+        assert_eq!(r.settle().ask, None);
+        assert_eq!(r.count().0, 19);
+    }
+}
+
+#[test]
+fn another_storage_is_never_taken_for_one_whose_photos_are_gone() {
+    let id = |s: &str| Some(s.to_string());
+    // Whether the first storage was known by its id, before another one took its place.
+    for known in [true, false] {
+        for left in [0, 1, 12] {
+            let mut r = Rig::new();
+            r.w().library = known.then(|| "l1".into());
+            many(&mut r, 12);
+            assert_eq!(r.kept.library, known.then(|| "l1".into()));
+            r.calls();
+            {
+                let mut w = r.w();
+                (w.library, w.remade) = (id("l2"), true);
+                while w.photos.len() > left {
+                    w.photos.pop_first();
+                }
+            }
+            for _ in 0..3 {
+                assert!(matches!(r.round(), Err(Fail::Other)));
+                r.restart();
+            }
+            assert_eq!(r.calls(), Vec::<String>::new());
+            assert_eq!(r.w().files.len(), 12);
+            assert_eq!(r.kept.photos.len(), 12);
+        }
+    }
+    // Not known by its id, but still the same one: from now on it is known.
+    let mut r = Rig::new();
+    many(&mut r, 12);
+    r.w().library = id("l1");
+    r.settle();
+    assert_eq!(r.kept.library, id("l1"));
+    // Nothing is known of any photo: whichever it is, it is the one.
+    let mut r = Rig::new();
+    r.kept.library = id("l1");
+    r.restart();
+    r.w().library = id("l2");
+    r.w().remade = true;
+    r.w().add("a.jpg", "one", &[]);
+    r.settle();
+    r.agrees();
+    assert_eq!((r.kept.library.clone(), r.show().len()), (id("l2"), 1));
+    // An account that stops saying it is still the same one.
+    r.w().library = None;
+    r.settle();
+    assert_eq!(r.kept.library, id("l2"));
+}
+
+#[test]
+fn what_was_kept_before_storages_had_ids_is_still_read() {
+    let old = r#"{"photos":{},"dirs":{},"old":["a"]}"#;
+    let base: Base = serde_json::from_str(old).unwrap();
+    assert_eq!(base.old.len(), 1);
+    assert!(base.library.is_none() && base.gone.is_empty() && base.open.is_empty());
+    let new = Base {
+        library: Some("l1".into()),
+        gone: [("a".into(), 5)].into(),
+        open: ["b".into()].into(),
+        ..base
+    };
+    let text = serde_json::to_string(&new).unwrap();
+    assert_eq!(serde_json::from_str::<Base>(&text).unwrap(), new);
 }
 
 #[test]

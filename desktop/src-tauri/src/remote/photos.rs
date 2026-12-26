@@ -187,6 +187,10 @@ pub enum Kept {
     StorageFull,
 }
 
+/// The same, where it was about what is in storage.
+pub const NO_STORAGE: &str =
+    "Your Editmamei plan does not include cloud photos now. Nothing on this computer was deleted.";
+
 pub fn refused(status: u16) -> String {
     match status {
         401 => "The account did not accept this computer. Check that its clock is right.".into(),

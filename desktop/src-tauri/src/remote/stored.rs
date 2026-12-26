@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
 
-use super::photos::{Me, UNREACHED, refused};
+use super::photos::{Me, NO_STORAGE, UNREACHED, refused};
 use crate::connect::ConnectState;
 
 const PATH: &str = "/desktop/photos";
@@ -84,6 +84,7 @@ async fn get(me: &Me<'_>, path: &str, query: &str, max: usize) -> Result<Vec<u8>
         .map_err(|_| UNREACHED.to_string())?;
     match res.status().as_u16() {
         200 => body(res, max).await.ok_or_else(|| UNREACHED.into()),
+        403 => Err(NO_STORAGE.into()),
         s => Err(refused(s)),
     }
 }
