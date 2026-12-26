@@ -53,6 +53,14 @@ export const GUARDED_IN: Readonly<Record<string, readonly string[]>> = {
   selection_preview: ['name'],
 };
 
+/** Ops on a file on the disk rather than on the open photo. */
+const FILE_OPS: ReadonlySet<string> = new Set([
+  'read_file',
+  'adjust_file',
+  'open_raw',
+  'list_presets',
+]);
+
 /** Ops that delete, replace or merge work, or spend something. */
 const GUARDED_OP =
   /^(remove|delete|clear|flatten|merge|apply|rasterize|bake|discard|replace|reset|restore|import|play|run|generative|render|in_place|to_selection|ungroup|undo|redo)(_|$)/;
@@ -63,9 +71,13 @@ const ADDS: ReadonlySet<string> = new Set(['add_effect', 'apply_image']);
 /** Verbs that throw work away unless a field says otherwise. */
 const GUARDED_VERBS: ReadonlySet<string> = new Set(['close_photo']);
 
-/** An op that deletes, replaces or spends: the engine leaves nothing out of a call to one. */
+/** An op that deletes, replaces, spends or reaches a file: the engine leaves nothing out of a call to one. */
 export function opIsGuarded(verb: VerbSpec, op: string): boolean {
-  return GUARDED_VERBS.has(verb.name) || (GUARDED_OP.test(op) && !ADDS.has(verb.name));
+  return (
+    GUARDED_VERBS.has(verb.name) ||
+    FILE_OPS.has(op) ||
+    (GUARDED_OP.test(op) && !ADDS.has(verb.name))
+  );
 }
 
 /**

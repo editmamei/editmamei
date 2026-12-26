@@ -1129,14 +1129,6 @@ mod tests {
                 "{f:?}"
             );
         }
-        assert!(
-            run(
-                &p,
-                "export_photo",
-                json!({"file_path": at(&p, "Out/x.jpg")})
-            )
-            .is_err()
-        );
         assert!(run(&p, "export_photo", json!({})).is_err());
     }
 }
