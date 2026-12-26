@@ -34,6 +34,11 @@ const POSIX = String.raw`[^\s/"'<>]`;
 const POSIX_FILE = String.raw`[^\s/"'<>()]`;
 
 const PATHS: ReadonlyArray<readonly [RegExp, string]> = [
+  // A quoted path that ends at the home folder: the closing quote shows where a name with spaces ends.
+  [
+    new RegExp(String.raw`(["'])([^"'\s]*?\b(?:Users|home)${SEP})(?:[^\\/"'<>\r\n]|'(?=\w))+(?=\1(?!\w))`, 'g'),
+    '$1$2USER'
+  ],
   // The home folder name, even inside a path the rules below cannot fold whole.
   [new RegExp(String.raw`\b(Users|home)(${SEP})[^\\/"<>\r\n]+?(?=[\\/])`, 'g'), '$1$2USER'],
   [new RegExp(String.raw`\b(Users|home)(${SEP})${HOME}+(?:'${HOME}+)*`, 'g'), '$1$2USER'],

@@ -512,8 +512,45 @@ describe('saves (D-1)', () => {
         const p = placed(places, 'all', fs(), entries);
         expect(await p.check(first)).toBeNull();
         entries.push('/Users/me/Work/a.b.xmp');
+        await p.ran(first);
         expect(await p.check(adjust())).toBeNull();
+        p.clear();
+        expect(await p.check(adjust())).toEqual(changes);
       }
+    });
+
+    it('one that turns up after a call that made none is asked about', async () => {
+      const jpeg = '/Users/me/Work/a.b.jpg';
+      const entries: string[] = [];
+      const p = placed(places, 'all', fs(), entries);
+      // It ran and wrote nothing: a JPEG of the same name, or a raw opened another way.
+      for (const c of [call('open_photo', { file_path: jpeg }), call('open_photo', { file_path: raw, raw_setup: false })]) {
+        expect(await p.check(c)).toBeNull();
+        await p.ran(c);
+      }
+      // It failed, so nothing said that it ran.
+      expect(await p.check(adjust())).toBeNull();
+      entries.push('/Users/me/Work/a.b.xmp');
+      expect(await p.check(adjust())).toEqual(changes);
+    });
+
+    it('a yes or a no to another question about the call is not one for the settings file', async () => {
+      for (const reply of ['allow', 'deny'] as const) {
+        const entries: string[] = [];
+        const p = placed(places, 'all', fs(), entries);
+        const c = adjust('/Users/me/Documents/x.dng');
+        expect(await p.check(c)).toEqual(outside);
+        const answer = p.ask(c, live());
+        p.decide(c.id, c.name, reply);
+        await answer;
+        entries.push('/Users/me/Documents/x.xmp');
+        expect(await p.check(adjust('/Users/me/Documents/x.dng'))).toEqual({ ...outside, sidecar: true });
+      }
+    });
+
+    it('asks in "risky" mode too', async () => {
+      const p = placed(places, 'risky', fs(), ['/Users/me/Work/a.b.xmp']);
+      expect(await p.check(adjust())).toEqual(changes);
     });
 
     it('every call that writes settings counts, and none that only reads or opens', async () => {
@@ -521,6 +558,12 @@ describe('saves (D-1)', () => {
       for (const c of [
         call('develop', { op: 'open_raw', file_path: raw, exposure: 1 }),
         call('develop', { op: 'open_raw', file_path: raw, editor_options: { exposure: 1 } }),
+        call('develop', { op: 'open_raw', file_path: raw, exposure: 1, editor_options: { developer: 'libraw' } }),
+        // The engine works out an op that is left out.
+        call('develop', { file_path: raw, highlights: -40 }),
+        call('develop', { file_path: raw, developer: 'camera_raw', exposure: 1 }),
+        call('develop', { file_path: raw, highlights: -40, editor_options: { op: 'read_file' } }),
+        call('develop', { op: 'one_the_app_does_not_know', file_path: raw }),
         call('ps_develop_raw', { file_path: raw }),
         call('ps_develop_raw', { file_path: raw, mode: 'apply' })
       ])
@@ -528,6 +571,7 @@ describe('saves (D-1)', () => {
       for (const c of [
         call('open_photo', { file_path: raw }),
         call('develop', { op: 'open_raw', file_path: raw, developer: 'libraw', bit_depth: 16 }),
+        call('develop', { op: 'open_raw', file_path: raw, developer: 'rawtherapee', exposure: 1 }),
         call('develop', { op: 'read_file', file_path: raw }),
         call('develop', { op: 'list_presets' }),
         call('develop', { op: 'adjust_layer', exposure: 1 }),

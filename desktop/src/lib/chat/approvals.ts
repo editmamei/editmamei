@@ -75,6 +75,8 @@ export class ApprovalPolicy {
   private outside = new Set<string>();
   /** Settings files beside raw photos that this chat made, or that the person let it change. */
   private sidecars: string[] = [];
+  /** By call, the names of a settings file that was not there when the call was checked (`ran` looks again). */
+  private missing = new Map<string, string[]>();
 
   constructor(
     private lookup: (name: string) => ToolLike | undefined,
@@ -130,8 +132,8 @@ export class ApprovalPolicy {
   }
 
   /**
-   * Whether a call changes a settings file that was beside its raw photo before this chat. A call that finds none makes
-   * one, and that one is the chat's own from then on.
+   * Whether a call changes a settings file that is beside its raw photo and is not the chat's own. A file counts as the
+   * chat's own only once a call that found none has made it (`ran`).
    */
   private async changesSidecar(call: ToolCall): Promise<boolean> {
     const at = sidecarUse(call.name, call.args);
@@ -141,8 +143,18 @@ export class ApprovalPolicy {
     const epoch = this.epoch;
     const there = await Promise.all(files.map((f) => this.entryAt(f).catch(() => true)));
     if (there.includes(true)) return at.use === 'changes';
-    if (epoch === this.epoch) this.sidecars.push(files[0]);
+    if (epoch === this.epoch) this.missing.set(call.id, files);
     return false;
+  }
+
+  /** Told of a call that ran without an error: a settings file it made is the chat's own from then on. */
+  async ran(call: ToolCall): Promise<void> {
+    const files = this.missing.get(call.id);
+    if (!files) return;
+    this.missing.delete(call.id);
+    const epoch = this.epoch;
+    const there = await Promise.all(files.map((f) => this.entryAt(f).catch(() => false)));
+    if (there.includes(true) && epoch === this.epoch) this.sidecars.push(files[0]);
   }
 
   /** The folders a read needs no question for, resolved: the working folder, the temporary folder and those allowed. */
@@ -277,7 +289,8 @@ export class ApprovalPolicy {
       if ((need && !need.everyTime) || narrowed) this.allowed.add(name);
     }
     if (answer === 'allow-folder' && args) this.grantFolder(name, args);
-    const at = answer !== 'deny' && args ? sidecarUse(name, args) : null;
+    // A yes covers the settings file only when there was one to ask about.
+    const at = answer !== 'deny' && args && !this.missing.has(callId) ? sidecarUse(name, args) : null;
     if (at?.use === 'changes') this.sidecars.push(sidecarPaths(at.photo)[0]);
     resolve(answer !== 'deny');
   }
@@ -302,6 +315,7 @@ export class ApprovalPolicy {
     this.folders = [];
     this.files = [];
     this.sidecars = [];
+    this.missing.clear();
     this.epoch++;
     this.granting = Promise.resolve();
     this.narrowed.clear();

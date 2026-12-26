@@ -596,6 +596,7 @@ class ChatStore {
       ? callPlanner(call.name, call.args, send, isEditing(runMode, this.workMode))
       : send(call.name, call.args));
     const outcome = outcomeFromResult(raw);
+    if (!outcome.isError) await this.policy.ran(call);
     const panelUri = engine.tools.find((t) => t.name === call.name)?.panelUri;
     if (!panelUri || outcome.isError) return outcome;
     this.runPanels++;
@@ -649,7 +650,9 @@ class ChatStore {
     if (planRefuses(engine.tools.find((t) => t.name === params.name), this.workMode, this.workMode)) {
       return { isError: true, content: [{ type: 'text', text: `Plan mode is on, so "${params.name}" was not run: it can change the photo.` }] };
     }
-    return await engine.proxyCall({ name: params.name, arguments: params.arguments });
+    const result = await engine.proxyCall({ name: params.name, arguments: params.arguments });
+    if (!result.isError) await this.policy.ran(call);
+    return result;
   }
 
   /** The provider and model the chat is set to, as the usage counts name them. */

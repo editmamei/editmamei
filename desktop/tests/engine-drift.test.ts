@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DESCRIBED_ARGS } from '../src/lib/chat/describe';
-import { chatTools, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS, PATH_ARGS, READ_ARGS, READ_BY_NAME, WRITE_ARGS, WRITE_BY_NAME } from '../src/lib/chat/tools';
+import { chatTools, DEVELOP_NO_SIDECAR, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS, PATH_ARGS, READ_ARGS, READ_BY_NAME, sidecarUse, WRITE_ARGS, WRITE_BY_NAME } from '../src/lib/chat/tools';
 import { buildCatalog, CORE_VERBS, EDITING_PARTS, VERB_FAMILY_INFO, verbFamilies } from '../src/lib/chat/families';
 import { VERB_FAMILIES as VERB_FAMILY_LIST } from '../../src/verbs/verb-names';
 import { HIDDEN_FOR_APP_PLANNING } from '../src/lib/chat/preplan';
@@ -286,6 +286,13 @@ describe('file path arguments', () => {
       if (!props) continue;
       for (const a of args) expect(Object.keys(props), `${tool} has no "${a}"`).toContain(a);
     }
+  });
+
+  it('every develop op is known to write a settings file beside a raw photo, or not to', () => {
+    const ops = HAND_WRITTEN.find((v) => v.name === 'develop')!.ops.map((o) => o.name);
+    expect([...ops].sort()).toEqual([...DEVELOP_NO_SIDECAR, 'adjust_file', 'open_raw'].sort());
+    const use = (op: string) => sidecarUse('develop', { op, file_path: '/a/b.dng', exposure: 1 })?.use ?? null;
+    for (const op of ops) expect(use(op), op).toBe(DEVELOP_NO_SIDECAR.has(op) ? null : 'changes');
   });
 
   it('every argument that can name a file is a read, a write or listed as not a file', async () => {

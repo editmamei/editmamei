@@ -469,17 +469,24 @@ export function saysYes(args: Record<string, unknown>, name: string): boolean {
   );
 }
 
+/** The develop ops that never write a settings file. A test checks the engine's ops against this. */
+export const DEVELOP_NO_SIDECAR = new Set(['read_file', 'read_layer', 'adjust_layer', 'list_presets']);
+/** The raw developers that never write one: only Camera Raw keeps its settings there. */
+const OTHER_DEVELOPERS = new Set(['darktable', 'rawtherapee', 'libraw']);
 /** What develop op=open_raw takes that is not a setting: without one, it leaves a settings file that is there alone. */
 const OPEN_RAW_PLAIN = new Set(['op', 'file_path', 'developer', 'use_sidecar', 'bit_depth', 'editor', 'document']);
 
 /**
  * What a call does to the settings file (.xmp) beside the raw photo it names: `changes` one that is there, or only
- * `makes` one where there is none. Null for every other call.
+ * `makes` one where there is none. Null for every other call. The engine works out a develop op that is left out, so a
+ * call without one, or with one this list does not know, counts as a change. `op` and `developer` are read at the top
+ * only: the engine takes neither from `editor_options`.
  */
 export function sidecarUse(
   name: string,
   args: Record<string, unknown>
 ): { photo: string; use: 'changes' | 'makes' } | null {
+  const { op, developer } = args;
   args = effectiveArgs(args);
   const photo = args.file_path;
   if (typeof photo !== 'string' || !photo) return null;
@@ -487,8 +494,9 @@ export function sidecarUse(
   if (name === 'ps_develop_raw')
     return args.mode === 'read' || args.mode === 'list_presets' ? null : { photo, use: 'changes' };
   if (name !== 'develop') return null;
-  if (args.op === 'adjust_file') return { photo, use: 'changes' };
-  if (args.op !== 'open_raw') return null;
+  if (typeof op === 'string' && DEVELOP_NO_SIDECAR.has(op)) return null;
+  if (op !== 'open_raw') return { photo, use: 'changes' };
+  if (typeof developer === 'string' && OTHER_DEVELOPERS.has(developer)) return null;
   const set = Object.keys(args).some((k) => !OPEN_RAW_PLAIN.has(k) && args[k] !== undefined && args[k] !== null);
   return { photo, use: set ? 'changes' : 'makes' };
 }

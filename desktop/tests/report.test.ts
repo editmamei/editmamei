@@ -109,6 +109,15 @@ describe('path folding', () => {
       expect(foldPaths(`{"code":"ENOENT","path":"${path}"}`)).toBe('{"code":"ENOENT","path":"x.psd"}');
     });
 
+  it('leaves no part of the name of a quoted home folder', () => {
+    for (const home of ['C:\\Users\\Jane Doe', 'C:\\\\Users\\\\Jane Doe', '/Users/Jane Doe', "/home/Jane O'Brien Doe"])
+      for (const q of ["'", '"']) {
+        const out = foldPaths(`scandir ${q}${home}${q} then "stop"`);
+        expect(out).not.toMatch(/Jane|Brien|Doe/);
+        expect(out).toMatch(/^scandir .* then "stop"$/);
+      }
+  });
+
   it('stays quick on long text that is almost a path', () => {
     for (const piece of ['\\', '\\\\a', "a' ", 'a ', "'", '/a', '~\\', 'C:\\a ', 'Users\\', 'home/a ', 'file://a/', '\\?']) {
       const start = performance.now();
