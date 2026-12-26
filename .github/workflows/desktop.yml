@@ -194,6 +194,13 @@ jobs:
           EDITMAMEI_REMOTE_CONNECT: https://connect.editmamei.com
         run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --features remote -- --ignored folder::shell
 
+      # Windows can delete what is in the bin for these, so they run only here, on a computer that is thrown away afterwards.
+      - name: the photo folder with the Recycle Bin
+        env:
+          EDITMAMEI_REMOTE_CONNECT: https://connect.editmamei.com
+          EDITMAMEI_THROWAWAY: 'yes'
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --features remote -- --ignored --test-threads=1 folder::bin
+
   # The same Rust checks on Linux, where the app has its own code paths (the window workaround, the package layout).
   checks-linux:
     name: clippy (linux)

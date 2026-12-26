@@ -1120,6 +1120,8 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "windows",
+ "windows-core",
  "windows-registry",
  "windows-sys 0.61.2",
  "zip",

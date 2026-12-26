@@ -5,6 +5,7 @@
 //! - It needs this computer to be in their account (`Identity`), and does not need remote control to be on.
 //! - `plan` says what is to be done, `sync` does it, `shell` is Windows and `line` is the account.
 
+mod bin;
 mod hash;
 mod line;
 mod plan;
@@ -172,14 +173,8 @@ fn still_there(mut base: Base, disk: &Disk) -> Base {
         .collect();
     let known = &base.dirs;
     base.photos.retain(|_, k| {
-        let dir = match &k.dir {
-            None => None,
-            Some(a) => match known.get(a) {
-                Some(d) => Some(low(&d.file)),
-                None => return false,
-            },
-        };
-        files.contains(&(dir, low(&k.file)))
+        k.place(|a| known.get(a).map(|d| d.file.as_str()))
+            .is_some_and(|at| files.contains(&at))
     });
     base
 }
@@ -960,7 +955,7 @@ pub fn answer(app: &AppHandle, yes: bool, to: Question) {
     });
 }
 
-/// Asks the account now, and tries again what it did not take.
+/// Asks the account now, and tries again what it did not take, and what the Recycle Bin did not.
 pub fn again(app: &AppHandle) {
     say(app, Word::Again);
 }
