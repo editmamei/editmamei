@@ -395,6 +395,7 @@ describe('createDocumentTools', () => {
       );
       // The probe runs on its own short, separately-bounded budget.
       expect(probing.executions[1].timeout).toBe(10000);
+      expect(probing.waits).toEqual([10000]);
 
       const sContent = result.structuredContent as Record<string, unknown>;
       expect(sContent.success).toBe(true);
@@ -504,6 +505,17 @@ describe('createDocumentTools', () => {
       // One execution: the open. NO probe.
       expect(probing.executions.length).toBe(1);
       expect(textOf(result)).toContain('not a valid document');
+    });
+
+    it('keeps the original timeout error, and sends no probe, while Photoshop stays busy', async () => {
+      const probing = makeConnection({ throwOnExecute: new Error(TIMEOUT_MSG), free: false });
+      const tools = createDocumentTools(probing.asConnection(), makeSnippetClient());
+
+      const result = await callTool(tools, 'ps_open_document', { file_path: 'E:/photo.DNG' });
+
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain('120000ms');
+      expect(probing.executions.length).toBe(1);
     });
 
     it('falls back to the original timeout error when the probe itself times out', async () => {
@@ -798,7 +810,6 @@ describe('ps_save_psd timeout budget and post-timeout check', () => {
     'Script execution timeout after 120000ms (editmamei-core com). The child process was ' +
     'killed, but Photoshop runs as a separate process and may have kept executing.';
   const isSave = (script: string) => script.includes('"__snippet":"savePsdAsCopy"');
-  const isProbe = (script: string) => script.includes('return { ready: true };');
 
   let dir: string;
   let out: string;
@@ -814,15 +825,15 @@ describe('ps_save_psd timeout budget and post-timeout check', () => {
     setPathPlatformForTests('win32');
   });
 
-  /** Save times out after "Photoshop" ran `writes`; the probe answers with `probe`. */
-  function timingOut(writes: () => void, probe: () => unknown = () => ({ ready: true })) {
+  /** Save times out after "Photoshop" ran `writes`; `free`: whether Photoshop answers again. */
+  function timingOut(writes: () => void, free = true) {
     return makeConnection({
+      free,
       resultFor: (script: string) => {
         if (isSave(script)) {
           writes();
           throw new Error(TIMEOUT_MSG);
         }
-        if (isProbe(script)) return probe();
         return { removed: 0 };
       },
     });
@@ -848,7 +859,7 @@ describe('ps_save_psd timeout budget and post-timeout check', () => {
     expect(textOf(res)).toContain('post-timeout check confirmed');
     const sc = res.structuredContent as Record<string, unknown>;
     expect(sc).toMatchObject({ success: true, saved_to: out, reprobed: true, bytes: 17 });
-    expect(conn.executions.find((e) => isProbe(e.script))?.timeout).toBe(30000);
+    expect(conn.waits).toEqual([30000]);
 
     // Recorded as this session's output: the same path saves again without overwrite.
     const again = await callTool(tools, 'ps_save_psd', { output_path: out });
@@ -865,7 +876,7 @@ describe('ps_save_psd timeout budget and post-timeout check', () => {
     expect(res.isError).toBe(true);
     expect(textOf(res)).toContain('Script execution timeout');
     expect(textOf(res)).toContain('may still be writing the file');
-    expect(conn.allScripts().some(isProbe)).toBe(true);
+    expect(conn.waits).toEqual([30000]);
   });
 
   it('keeps the timeout error when the file is empty', async () => {
@@ -885,7 +896,6 @@ describe('ps_save_psd timeout budget and post-timeout check', () => {
           writeFileSync(out, 'layered psd bytes');
           throw new Error(TIMEOUT_MSG);
         }
-        if (isProbe(script)) return { ready: true };
         return { removed: 3 };
       },
     });
@@ -911,13 +921,8 @@ describe('ps_save_psd timeout budget and post-timeout check', () => {
     expect(textOf(res)).toContain('Script execution timeout');
   });
 
-  it('keeps the timeout error when the probe times out too (the save is still running)', async () => {
-    const conn = timingOut(
-      () => writeFileSync(out, 'partial'),
-      () => {
-        throw new Error('Script execution timeout after 30000ms (editmamei-core com).');
-      }
-    );
+  it('keeps the timeout error when Photoshop stays busy (the save is still running)', async () => {
+    const conn = timingOut(() => writeFileSync(out, 'partial'), false);
     const res = await callTool(
       createDocumentTools(conn.asConnection(), makeSnippetClient()),
       'ps_save_psd',
@@ -941,7 +946,7 @@ describe('ps_save_psd timeout budget and post-timeout check', () => {
     );
     expect(res.isError).toBe(true);
     expect(textOf(res)).toContain('disk is full');
-    expect(conn.allScripts().some(isProbe)).toBe(false);
+    expect(conn.waits).toEqual([]);
   });
 });
 

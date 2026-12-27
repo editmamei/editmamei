@@ -7,7 +7,11 @@ import {
   RUNNING_LATCH_TTL_MS,
 } from '@editmamei/platform/connection.ts';
 import { FULL_NOTE } from '@editmamei/platform/restart-notice.ts';
-import { PHOTOSHOP_SETTLE_TIMEOUT_MS } from '@editmamei/utils/operation-timeouts.ts';
+import {
+  PHOTOSHOP_BUSY_POLL_MS,
+  PHOTOSHOP_BUSY_RETRY_MS,
+  PHOTOSHOP_SETTLE_TIMEOUT_MS,
+} from '@editmamei/utils/operation-timeouts.ts';
 import { classifyError } from '@editmamei/utils/session-log.ts';
 import type { HostPlatform } from '@editmamei/platform/host-platform.ts';
 import type { PhotoshopInfo, PlatformAdapter } from '@editmamei/platform/ports.ts';
@@ -83,10 +87,11 @@ class MockDetector {
 function makeConnection(
   adapter: MockAdapter,
   now: () => number,
-  detector: MockDetector = new MockDetector()
+  detector: MockDetector = new MockDetector(),
+  sleep?: (ms: number) => Promise<void>
 ): PhotoshopConnection {
   const host: HostPlatform = { os: 'win32', adapter, detector };
-  return new PhotoshopConnection({ now, host });
+  return new PhotoshopConnection({ now, host, sleep });
 }
 
 describe('PhotoshopConnection — running-check freshness latch', () => {
@@ -543,17 +548,44 @@ describe('PhotoshopConnection - after a script times out', () => {
     expect(scripts(ran)).toEqual(['first', READY, 'second']);
   });
 
-  it('skipSettleAfterTimeout lets a check that does its own waiting go straight through', async () => {
+  it('waitUntilFree waits for the answer itself, so the next script goes straight through', async () => {
     const { ran, conn } = recording((script) => {
       if (script === 'first') throw new Error(WINDOWS_TIMEOUT);
       return 'ok';
     });
     await expect(conn.executeScript('first')).rejects.toThrow(/timeout/);
 
-    conn.skipSettleAfterTimeout();
+    await expect(conn.waitUntilFree(10_000)).resolves.toBe(true);
     await conn.executeScript('probe');
 
-    expect(scripts(ran)).toEqual(['first', 'probe']);
+    expect(scripts(ran)).toEqual(['first', READY, 'probe']);
+    expect(ran[1].timeout).toBe(10_000);
+  });
+
+  it('waitUntilFree says no when Photoshop does not answer, and the next script still waits', async () => {
+    let busy = true;
+    const { ran, conn } = recording((script) => {
+      if (script === 'first' || busy) throw new Error(WINDOWS_TIMEOUT);
+      return 'ok';
+    });
+    await expect(conn.executeScript('first')).rejects.toThrow(/timeout/);
+
+    await expect(conn.waitUntilFree(10_000)).resolves.toBe(false);
+    busy = false;
+    await conn.executeScript('second');
+
+    expect(scripts(ran)).toEqual(['first', READY, READY, 'second']);
+    // Ten seconds is not the full wait, so the next script still gets that.
+    expect(ran[2].timeout).toBe(PHOTOSHOP_SETTLE_TIMEOUT_MS);
+  });
+
+  it('waitUntilFree says no when the check fails for another reason, such as a Photoshop that is gone', async () => {
+    const { conn } = recording((script) => {
+      if (script === 'first') throw new Error(WINDOWS_TIMEOUT);
+      throw new Error('could not attach to Photoshop over COM');
+    });
+    await expect(conn.executeScript('first')).rejects.toThrow(/timeout/);
+    await expect(conn.waitUntilFree(10_000)).resolves.toBe(false);
   });
 
   it('says Photoshop may still be working on macOS, where the runner message does not', async () => {
@@ -594,6 +626,113 @@ describe('PhotoshopConnection - after a script times out', () => {
     const stillBusy = (await conn.executeScript('second').catch((e: Error) => e)) as Error;
     expect(stillBusy.message).toMatch(/This call did not run/);
     expect(classifyError(stillBusy.message)).toBe('ps_busy_after_timeout');
+  });
+});
+
+/** Windows turns a script away at once while Photoshop has a dialog open or is working. */
+describe('PhotoshopConnection - a Photoshop that turns scripts away', () => {
+  const TIMEOUT = 'Script execution timeout after 30000ms. Photoshop may have kept executing.';
+  const REFUSED =
+    'Photoshop.Application.210 did not answer the lookup of DoJavaScript: ' +
+    'The message filter indicated that the application is busy (0x8001010A)';
+  const READY = "'ready';";
+  const START = 1_000_000;
+
+  /** Photoshop turns every script away until `freeAt` on the clock; `answer` decides after that. */
+  function refusing(freeAt: number, answer: (script: string) => unknown = () => 'ok') {
+    const ran: string[] = [];
+    const at = { now: START, freeAt };
+    const adapter = new MockAdapter();
+    adapter.run = (async (script: string) => {
+      ran.push(script);
+      if (script !== 'slow' && at.now < at.freeAt) throw new Error(REFUSED);
+      return answer(script);
+    }) as MockAdapter['run'];
+    const conn = makeConnection(
+      adapter,
+      () => at.now,
+      new MockDetector(),
+      async (ms) => {
+        at.now += ms;
+      }
+    );
+    return { ran, at, conn };
+  }
+
+  /** The same, after a script that timed out. */
+  async function afterTimeout(freeAt: number) {
+    const r = refusing(freeAt, (script) => {
+      if (script === 'slow') throw new Error(TIMEOUT);
+      return 'ok';
+    });
+    await expect(r.conn.executeScript('slow')).rejects.toThrow(/timeout/);
+    r.ran.length = 0;
+    return r;
+  }
+
+  it('after a timeout, keeps waiting through the refusals and then runs the script', async () => {
+    const { ran, conn } = await afterTimeout(START + 20_000);
+    await expect(conn.executeScript('next')).resolves.toBe('ok');
+    expect(ran.at(-1)).toBe('next');
+    expect(ran.slice(0, -1).every((s) => s === READY)).toBe(true);
+    // Answered once: the script after it doesn't ask again.
+    ran.length = 0;
+    await conn.executeScript('third');
+    expect(ran).toEqual(['third']);
+  });
+
+  it('answers at the very end of the full wait, and gives up just after it', async () => {
+    const inTime = await afterTimeout(START + PHOTOSHOP_SETTLE_TIMEOUT_MS);
+    await expect(inTime.conn.executeScript('next')).resolves.toBe('ok');
+
+    const late = await afterTimeout(START + PHOTOSHOP_SETTLE_TIMEOUT_MS + 1);
+    const error = (await late.conn.executeScript('next').catch((e: Error) => e)) as Error;
+    expect(error.message).toMatch(/did not answer within 30000ms.*This call did not run/);
+    expect(classifyError(error.message)).toBe('ps_busy_after_timeout');
+    expect(late.ran).not.toContain('next');
+    expect(late.at.now - START).toBe(PHOTOSHOP_SETTLE_TIMEOUT_MS);
+  });
+
+  it('waits only shortly once a full wait has run out, until Photoshop answers or another script times out', async () => {
+    const { ran, at, conn } = await afterTimeout(Infinity);
+    await expect(conn.executeScript('next')).rejects.toThrow(/within 30000ms/);
+    const before = at.now;
+    await expect(conn.executeScript('next')).rejects.toThrow(/within 5000ms/);
+    expect(at.now - before).toBe(PHOTOSHOP_BUSY_RETRY_MS);
+
+    at.freeAt = at.now;
+    await expect(conn.executeScript('slow')).rejects.toThrow(/timeout/);
+    at.freeAt = Infinity;
+    await expect(conn.executeScript('next')).rejects.toThrow(/within 30000ms/);
+    expect(ran).not.toContain('next');
+  });
+
+  it('without a timeout before it, tries a refused script again for a short while', async () => {
+    const { ran, conn } = refusing(START + PHOTOSHOP_BUSY_RETRY_MS);
+    await expect(conn.executeScript('edit')).resolves.toBe('ok');
+    expect(new Set(ran)).toEqual(new Set(['edit']));
+  });
+
+  it('gives up on a refused script after that, with what Windows said', async () => {
+    const { at, conn } = refusing(START + PHOTOSHOP_BUSY_RETRY_MS + 1);
+    await expect(conn.executeScript('edit')).rejects.toThrow(REFUSED);
+    expect(at.now - START).toBe(PHOTOSHOP_BUSY_RETRY_MS);
+  });
+
+  it("never tries longer than the script's own time", async () => {
+    const { at, conn } = refusing(Infinity);
+    await expect(conn.executeScript('edit', 1_200)).rejects.toThrow(REFUSED);
+    expect(at.now - START).toBe(2 * PHOTOSHOP_BUSY_POLL_MS);
+  });
+
+  it('does not send a script again that failed on its own, even when its text holds the code', async () => {
+    for (const message of ['some other failure', 'Layer "0x8001010A" not found', TIMEOUT]) {
+      const { ran, conn } = refusing(0, () => {
+        throw new Error(message);
+      });
+      await expect(conn.executeScript('edit')).rejects.toThrow();
+      expect(ran).toEqual(['edit']);
+    }
   });
 });
 

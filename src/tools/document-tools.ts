@@ -870,7 +870,7 @@ async function reprobeOpenDocument(
 ): Promise<Record<string, unknown> | null> {
   try {
     const probeScript = await snippetClient.build('probeOpenDocument', { filePath });
-    connection.skipSettleAfterTimeout();
+    if (!(await connection.waitUntilFree(OPEN_DOCUMENT_REPROBE_TIMEOUT_MS))) return null;
     const result = (await runScript(connection, probeScript, OPEN_DOCUMENT_REPROBE_TIMEOUT_MS)) as {
       success?: boolean;
     } & Record<string, unknown>;
@@ -949,13 +949,13 @@ async function openDocumentPipeline(
 /**
  * Post-timeout check for `ps_save_psd`, the save-side twin of
  * `reprobeOpenDocument`. A timeout kills the wrapper, not Photoshop, which
- * goes on writing the file. A constant readiness script waits for Photoshop
- * to finish (it runs one script at a time); the file is then checked on disk,
- * so no path is ever spliced into a script. It counts as saved only if it is
+ * goes on writing the file. Once Photoshop answers again it has finished (it
+ * runs one script at a time); the file is then checked on disk, so no path is
+ * ever spliced into a script. It counts as saved only if it is
  * non-empty and was modified after the save started, which rules out an older
  * copy at the same path (an overwrite, or an earlier save this session).
  *
- * Returns a success result, or null when the probe times out or errors, or
+ * Returns a success result, or null when Photoshop does not answer, or
  * the file is missing, empty or stale; the caller then reports the original
  * timeout error.
  */
@@ -964,12 +964,7 @@ async function reprobeSavedPsd(
   outputPath: string,
   startedAt: number
 ): Promise<ToolResult | null> {
-  connection.skipSettleAfterTimeout();
-  try {
-    await runScript(connection, 'return { ready: true };', SAVE_PSD_REPROBE_TIMEOUT_MS);
-  } catch {
-    return null;
-  }
+  if (!(await connection.waitUntilFree(SAVE_PSD_REPROBE_TIMEOUT_MS))) return null;
   let size: number;
   let modifiedMs: number;
   try {
