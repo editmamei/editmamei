@@ -10,6 +10,7 @@
       "tests/integration/build-output.test.ts": 16,
       "tests/integration/server.test.ts": 2,
       "tests/integration/tool-tiers.test.ts": 1,
+      "tests/platform/macos-process-ids.test.ts": 1,
       "tests/raw/libraw.test.ts": 1,
       "tests/unit/session-log.test.ts": 2
     },

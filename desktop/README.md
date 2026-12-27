@@ -325,7 +325,7 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   each step goes to that one, or to none, when another becomes the active one meanwhile. Photos that were open before can be seen
   and edited unless the person switches that off. They are never closed or saved over, and a checkpoint is set before the first
   edit of each. What is known of an open photo ends with the Photoshop process it is open in, because Photoshop uses its ids again.
-  That is told on Windows only, so Photoshop is offered there only. A photo with unsaved changes, by hand or not, is kept as a
+  Photoshop is offered on Windows and macOS, the systems it runs on. A photo with unsaved changes, by hand or not, is kept as a
   layered copy before an AI app closes it, or it stays open. Answers carry no path outside the shared folders. When Photoshop does
   not answer, a dialog for example, nothing is edited. A raw camera file goes through Camera Raw
   as a copy, so no settings file appears beside the original. Photoshop reads the photo files itself, without the sandbox that
