@@ -17,7 +17,7 @@ export interface ServedTool {
 
 const OP_FIELDS = ['op', 'type', 'mode', 'what'];
 /** "0-100", "-5 to 5", "-100 (cyan) to 100 (red)". */
-const RANGE = /-?\d(?:[\d.,]*\d)?\s*(?:\([^)]*\)\s*)?(?:to|-|–)\s*-?\d/;
+const RANGE = /-?\d(?:[\d.,]*\d)?\s*(?:\([^)]*\)\s*)?(?:to|-|–)\s*-?\d(?:[\d.,]*\d)?/;
 const POINT = /\[[a-z]\w*, [a-z]\w*\]/;
 const HEX = /#(?:rrggbb|[0-9a-f]{6})/i;
 /** What an op field says that its list of values doesn't. */

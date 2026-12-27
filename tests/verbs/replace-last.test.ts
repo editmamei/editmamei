@@ -195,7 +195,10 @@ describe('what replace_last goes by', () => {
       v.readOnly
         ? []
         : v.ops
-            .filter((o) => /Read-only|Changes nothing/.test(o.summary ?? '') && !o.readOnly)
+            .filter(
+              (o) =>
+                /Read-only|Changes nothing|nothing is kept/i.test(o.summary ?? '') && !o.readOnly
+            )
             .map((o) => `${v.name} ${o.name}`)
     );
     expect(said).toEqual([]);
