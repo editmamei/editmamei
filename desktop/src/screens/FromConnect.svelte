@@ -25,6 +25,9 @@
   let opening = $state<string | null>(null);
   let notice = $state('');
 
+  /** The photos of the account can be a folder on this computer. */
+  const hasFolder = $derived(!!remote.status?.photo_folder);
+
   const sentence = errorText;
 
   async function load() {
@@ -40,6 +43,12 @@
     } finally {
       loading = false;
     }
+  }
+
+  function refresh() {
+    void load();
+    // The folder says when the account has changed. Without one, nothing does.
+    if (!hasFolder && remote.shown && remote.status?.linked) void stored.load();
   }
 
   onMount(() => {
@@ -97,7 +106,7 @@
       type="button"
       data-testid="connect-refresh"
       disabled={loading}
-      onclick={load}
+      onclick={refresh}
       class="rounded-lg border border-prompt-border bg-cream px-4 py-2 text-sm font-semibold hover:bg-sage disabled:opacity-50"
     >
       {loading ? 'Loading...' : 'Refresh'}
@@ -105,7 +114,7 @@
   {/if}
 </div>
 <p class="mt-1 text-sm text-brand-light">
-  {#if remote.shown}
+  {#if remote.shown && hasFolder}
     The photos in your Editmamei account, on this computer and ready to open in {engine.editor}. Opening them here uses no credits.
   {:else}
     The photos you edited with Editmamei in the cloud, in the web chat or an AI app, ready to open in {engine.editor}.

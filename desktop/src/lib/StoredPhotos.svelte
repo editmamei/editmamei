@@ -33,7 +33,7 @@
   }
 
   const day = (at: number) => new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
-  const why = $derived(folder === null || folder.stage === 'off' ? 'Turn on the folder above to open it here' : 'It is not in your folder yet');
+  const why = $derived(folder?.stage === 'off' ? 'Turn on the folder above to open it here' : 'It is not in your folder yet');
 </script>
 
 {#if stored.storage !== false || stored.error}
@@ -47,6 +47,9 @@
       </p>
     {/if}
     {#if stored.photos.length}
+      {#if !folder}
+        <p class="mt-2 text-sm text-brand-light" data-testid="stored-export-first">To open one here, export it in Editmamei Chat first.</p>
+      {/if}
       <ul class="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4" data-testid="stored-photos">
         {#each stored.photos as p (p.id)}
           <li class="flex flex-col overflow-hidden rounded-xl border border-prompt-border bg-prompt">
@@ -66,17 +69,19 @@
                   {p.original ? 'Edited, ' : ''}{day(p.added_at)}, {sizeLabel(p.bytes)}{p.album ? `, in ${p.album}` : ''}
                 </div>
               </div>
-              <button
-                type="button"
-                data-testid="stored-open"
-                aria-label="Open {p.name} in {engine.editor}"
-                disabled={!p.here || opening !== null}
-                title={p.here ? undefined : why}
-                onclick={() => void openHere(p)}
-                class="mt-auto rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
-              >
-                {opening === p.id ? 'Opening...' : `Open in ${engine.editor}`}
-              </button>
+              {#if folder}
+                <button
+                  type="button"
+                  data-testid="stored-open"
+                  aria-label="Open {p.name} in {engine.editor}"
+                  disabled={!p.here || opening !== null}
+                  title={p.here ? undefined : why}
+                  onclick={() => void openHere(p)}
+                  class="mt-auto rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-accent hover:bg-brand-light disabled:opacity-50"
+                >
+                  {opening === p.id ? 'Opening...' : `Open in ${engine.editor}`}
+                </button>
+              {/if}
             </div>
           </li>
         {/each}
@@ -96,7 +101,7 @@
       <p class="mt-2 text-sm text-brand-light">Loading...</p>
     {:else if !stored.error}
       <p class="mt-2 text-sm text-brand-light" data-testid="stored-none">
-        No photos yet. Add some from your phone in Editmamei Chat, or put them in the folder.
+        No photos yet. Add some from your phone in Editmamei Chat{folder ? ', or put them in the folder' : ''}.
       </p>
     {/if}
   </section>

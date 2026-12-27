@@ -5,7 +5,7 @@
 //!   Nothing listens: this side opens one connection out, to the relay (`link`).
 //! - Every call carries a grant Connect signed for this computer, once (`jws::check_grant`); the relay cannot make one.
 //!   Then this computer's own list decides (`policy::decide`): which verbs, and only the folders the person shared.
-//! - Calls run one at a time in an engine of their own, held to PhotoCraft (`engine`).
+//! - Calls run one at a time in an engine of their own, held to the editor the person chose (`engine`).
 //! - The computer's private key is made here and kept in the system keychain.
 
 mod activity;
@@ -2085,10 +2085,10 @@ mod tests {
         );
     }
 
-    /// A release has no remote control: every command that would do something refuses.
+    /// Without the feature, as in the Linux releases, every command that would do something refuses.
     #[test]
     #[cfg(not(feature = "remote"))]
-    fn it_is_not_in_a_release() {
+    fn it_does_nothing_in_a_build_without_it() {
         let s = RemoteState::default();
         assert!(s.connect().is_err());
         assert!(s.identity().is_err());

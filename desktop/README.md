@@ -279,7 +279,8 @@ Model text is rendered through a small markdown tree (`markdown.ts`) with Svelte
 ## Remote control
 
 An AI app edits photos on this computer while the person is somewhere else. It is a build feature (`--features remote`) that needs
-the address of a Connect service at build time (`EDITMAMEI_REMOTE_CONNECT`). A build without the feature has no address to connect
+the address of a Connect service at build time (`EDITMAMEI_REMOTE_CONNECT`). The Windows and macOS releases have it, the Linux ones
+do not. A build without the feature has no address to connect
 to: the status says `available: false`, nothing of it is shown and it cannot be turned on. A build with it shows it to an account that
 includes it (`GET /desktop/included`, asked with the app's own sign-in), and to a computer that is in an account already, so that it
 can always be turned off. The code is in `src-tauri/src/remote/`.
@@ -309,7 +310,7 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   by their ids, and each is checked like the document of any other call. It takes no files, and the engine draws the page without network or
   scripts. It has 105 seconds, less than the call itself, so that the engine is not ended in the middle of a build; one
   that is cut short all the same may be left open there, and the page says so. A build may install the
-  fonts that the page uses, for this Windows user.
+  fonts that the page uses, for this user of the computer.
 - **Photo files** (`photos.rs`): two more switches, both off until the person sets them. With the first, a photo that the person added
   in their account is copied to `From my account` in the chosen folder when an app opens it as `upload:<id>` (kept for a day) or
   `storage:<id>` (kept for as long as they like), and is then held to the same rules as any other file. With the second, a finished
@@ -385,7 +386,8 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     `FOLDER_SEEDS=1-100000` runs more of the random histories in `tests.rs`.
 - **The photos of the account in the window** (`stored.rs`, `src/lib/StoredPhotos.svelte`): the list and the small pictures, asked for by
   this computer with its key. The window names a photo by its id and gets text and pictures, never an address or a token. "Open in"
-  opens the file in the photo folder, so what is saved over it goes to the account.
+  opens the file in the photo folder, so what is saved over it goes to the account. Where there is no photo folder there is no "Open in":
+  a photo is exported first.
 - **What was done** (`activity.rs`): a list on this computer only, which the person can clear. Open photos that could not be kept
   are on it too, so that it is still said after the app was closed.
 
@@ -409,4 +411,4 @@ unsaved work and 5 when there is none.
   - A browser-style download (simulated by adding `Zone.Identifier` with `ZoneId=3`) shows the "Open File - Security Warning" dialog on launch via ShellExecute: "The publisher could not be verified", Publisher: Unknown Publisher, Run / Cancel. The dialog was cancelled. The full SmartScreen "Windows protected your PC" page did not appear in this test (it is reputation-driven and shown by Explorer launches); it should be expected on real browser downloads of an unsigned installer.
   - Practical consequence: an in-app updater that downloads with its own code gets no MOTW, so the install step is not gated by these prompts.
 - The Photoshop-not-running state was not exercised live (Photoshop was running); the screen renders `ps_ping` rows when connected and an error pill plus the raw text otherwise.
-- macOS: only a minimum system version is configured; nothing is built or tested there.
+- macOS: the installers are built, and the Mac code is tested, on GitHub's runners. What needs an account or an editor is tried by hand.

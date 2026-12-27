@@ -26,8 +26,17 @@ describe('the release build', () => {
     const build = /(?:^|\n) {2}build:\n([\s\S]*?)(?=\n {2}[\w-]+:\n|$)/.exec(jobs)?.[1] ?? '';
     const args = /TAURI_BUILD_ARGS: (.*)/.exec(build)?.[1];
     expect(args).toBe('--config src-tauri/tauri.ci.conf.json ${{ matrix.features }}');
-    expect(build.match(/^ +features: .*$/gm)?.map((l) => l.trim())).toEqual(['features: --features remote']);
+    const features = build.split('\n          - name: ').slice(1).map((row) => [/^\S+/.exec(row)?.[0], /\n +features: (.*)/.exec(row)?.[1]]);
+    expect(features).toEqual([
+      ['macos-arm64', '--features remote'],
+      ['macos-x64', '--features remote'],
+      ['windows-x64', '--features remote'],
+      ['linux-x64', undefined],
+      ['linux-arm64', undefined]
+    ]);
     expect(build).toMatch(/\n +run: npm run tauri -- build \$\{\{ env\.TAURI_BUILD_ARGS \}\}\n/);
+    // What is tested on a Mac before the build is what is built.
+    expect(build).toContain('cargo test --manifest-path desktop/src-tauri/Cargo.toml ${{ matrix.features }}\n');
     expect(shared + build).not.toContain('TAURI_CONFIG');
   });
 
