@@ -57,7 +57,7 @@ earlier versions are preserved in the archived wiki repository's
 - **A second live effect on a layer no longer lands in the wrong place.** Photoshop and PhotoCraft give all of a layer's
   live effects one mask, so one meant for a selection went where the first had gone, or over the whole layer, and the
   answer said it had worked. It is now refused, and the answer says how to make it: `add_effect` with `on_copy`, or
-  `bake` first. The same goes for the vignette, `develop` and clarity.
+  `bake` first. The same goes for the vignette, `develop`, relight and clarity.
 - **A new adjustment in Photoshop says rightly whether it is clipped, inverted and in a group.** The answer said no to each,
   though the layer was right.
 - **An adjustment clipped to a layer in Photoshop stays clipped when that layer is copied or repaired.** Photoshop let go of

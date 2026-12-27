@@ -73,7 +73,13 @@ import {
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
 import { PC_CURVE_POINTS } from '../../../editors/curve-points.js';
-import { allThereWas, curvePoints, hexToRgb, refuseFields } from '../../adapters/util.js';
+import {
+  ANOTHER_SINCE,
+  allThereWas,
+  curvePoints,
+  hexToRgb,
+  refuseFields,
+} from '../../adapters/util.js';
 import {
   saturationSlider,
   temperatureFilter,
@@ -676,7 +682,8 @@ const addClarity = direct(async (a, ctx) => {
   }
   const on = await findEditLayer(pc, index, str(a.layer));
   await assertOwnMask(pc, on, masked, 'clarity', {
-    unmasked: ', or pass mask_from_selection false to put clarity on the whole layer',
+    unmasked:
+      ', or put clarity on the whole layer (mask_from_selection false, and no on or not_on)',
   });
   if (!Object.keys(params).length) params.clarity = 0;
   const r = await applyEffect(pc, index, on, {
@@ -1294,6 +1301,9 @@ const maskBindings: Record<string, Binding> = {
 const historyBindings: Record<string, Binding> = {
   undo: direct(async (a, ctx) => {
     const asked = Number(a.steps ?? 1);
+    if (ctx.undoableIs !== undefined && photoCraft().undoable(docIndex(ctx)) !== ctx.undoableIs) {
+      throw new VerbError(ANOTHER_SINCE, 'bad_input');
+    }
     const r = await undo(photoCraft(), docIndex(ctx), asked);
     return result(`Undid ${r.count} step(s); now at "${r.state}".${allThereWas(asked, r.count)}`, {
       undone: r.count,

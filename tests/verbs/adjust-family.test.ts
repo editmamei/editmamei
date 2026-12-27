@@ -181,6 +181,16 @@ describe('add_effect in Photoshop', () => {
       expect(tools(calls).at(-1)).toBe('ps_filter');
     });
 
+    it('doesn’t look when the effects have no mask, and never guesses when it can’t', async () => {
+      const none = harness('photoshop', {}, [{}, smart, { ...there, mask: false }]);
+      await run(fx.gaussian_blur, blur, none.ctx);
+      expect(tools(none.calls)).toEqual(['script', 'script', 'script', 'ps_filter']);
+      const unread = { result: { part: false, unread: true }, before: null, after: null };
+      const { calls, ctx } = harness('photoshop', {}, [{}, smart, there, unread]);
+      await expect(run(fx.gaussian_blur, blur, ctx)).rejects.toThrow(/could not be read/);
+      expect(tools(calls)).not.toContain('ps_filter');
+    });
+
     it('adds the first one to the selection, and a baked one or a copy anywhere', async () => {
       const first = harness('photoshop', {}, [{}, smart, { effects: 0, selected: true }]);
       await run(fx.gaussian_blur, blur, first.ctx);
@@ -194,7 +204,9 @@ describe('add_effect in Photoshop', () => {
 
     it('refuses the vignette and develop there too', async () => {
       const v = harness('photoshop', {}, [{}, { ...there, selected: true }]);
-      await expect(run(fx.vignette, { type: 'vignette' }, v.ctx)).rejects.toThrow(/the vignette/);
+      await expect(run(fx.vignette, { type: 'vignette' }, v.ctx)).rejects.toThrow(
+        /the vignette.*clear the selection first/
+      );
       const d = harness('photoshop', { 'ps_filter list': { filters: [] } }, [
         {},
         there,

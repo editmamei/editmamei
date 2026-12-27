@@ -235,7 +235,7 @@ describe('a second live effect on a layer, whose live effects share one mask', (
 
   it.each([
     ['add_effect', /pass on_copy=true/],
-    ['clarity', /pass mask_from_selection false/],
+    ['clarity', /put clarity on the whole layer \(mask_from_selection false/],
   ] as const)(
     '%s is refused with a selection when the effects there have no mask',
     async (name, way) => {

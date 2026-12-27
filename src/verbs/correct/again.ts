@@ -60,4 +60,9 @@ export class TakenBack {
   forget(document: string): void {
     this.photos.delete(document);
   }
+
+  /** Forgets the photos `gone` says are another photo now, or none. */
+  forgetWhere(gone: (document: string) => boolean): void {
+    for (const k of [...this.photos.keys()]) if (gone(k)) this.photos.delete(k);
+  }
 }

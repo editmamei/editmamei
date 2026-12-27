@@ -226,6 +226,13 @@ describe('a finder goes by plain names', () => {
     'the man on the bike',
     "the dog's bowl",
     'grass under a horse',
+    'man holding an umbrella',
+    'woman wearing backpack',
+    'girl walking the dog',
+    'barefoot girl walking dog',
+    'person who rides a horse',
+    'dog beneath the bench',
+    'man horse',
   ])('and never takes the last word of "%s"', async (on) => {
     const r = await engineCall(photoshop, 'add_adjustment', { ...brighter, on }, { main });
     expect(selected(r)?.label).toBe(on.replace(/^the /, ''));
@@ -234,13 +241,36 @@ describe('a finder goes by plain names', () => {
   it.each([
     ['the left person', { label: 'person', which: 'leftmost' }],
     ['person on the right', { label: 'person', which: 'rightmost' }],
-    ['the biggest red car', { label: 'car', which: 'largest' }],
+    ['the biggest car', { label: 'car', which: 'largest' }],
   ])('and reads which one from "%s"', async (on, args) => {
     const photo = { 'select named_object': { found: { of: 3 } } };
     const r = await engineCall(photocraft, 'add_adjustment', { ...brighter, on }, { main, photo });
     expect(r.refused, r.text).toBe(false);
     expect(selected(r)).toMatchObject(args);
   });
+
+  it.each(['the sleeping dog', 'my old brown dog', 'the orange dog'])(
+    'but takes it of "%s", where the rest only describes it',
+    async (on) => {
+      const r = await engineCall(photoshop, 'add_adjustment', { ...brighter, on }, { main });
+      expect(selected(r)).toMatchObject({ label: 'dog' });
+    }
+  );
+
+  it.each(['the biggest red car', 'the red car on the left', 'the cars on the left'])(
+    'and asks which when "%s" leaves it open',
+    async (on) => {
+      const args = { ...brighter, on };
+      const several = { 'select named_object': { found: { of: 3 } } };
+      const r = await engineCall(photocraft, 'add_adjustment', args, { main, photo: several });
+      expect(r.refused).toBe(true);
+      expect(r.main).toBeUndefined();
+      expect(r.text).toContain('There are 3');
+      // With one there, it can only be that one.
+      const one = await engineCall(photocraft, 'add_adjustment', args, { main });
+      expect(one.refused, one.text).toBe(false);
+    }
+  );
 
   it('reads everything but a thing as not that thing', async () => {
     const on = 'everything but the dog';
@@ -355,6 +385,27 @@ describe('the other edits that take a target', () => {
       expect(r.main).toEqual(brighter);
       expect(r.adjusted.join()).toContain('on left out');
     }
+  });
+
+  it('a field that is no text is never dropped, as the edit would land on everything', async () => {
+    for (const on of [true, 3, { label: 'dog' }, ['dog', 'cat'], 'this', 'that']) {
+      const fails = ['select named_object'];
+      const r = await engineCall(
+        photocraft,
+        'add_adjustment',
+        { ...brighter, on },
+        { main, fails }
+      );
+      expect(r.refused, JSON.stringify(on)).toBe(true);
+      expect(r.main).toBeUndefined();
+    }
+    const list = await engineCall(
+      photocraft,
+      'add_adjustment',
+      { ...brighter, on: ['dog'] },
+      { main }
+    );
+    expect(selected(list)).toMatchObject({ label: 'dog' });
   });
 
   it('says nothing of the old selection when it could not be put back', async () => {

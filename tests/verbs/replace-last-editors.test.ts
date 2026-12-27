@@ -38,7 +38,9 @@ const said = (r: ToolResult) => (r.structuredContent ?? {}) as Args;
 /** Photoshop's history as its scripts see it: states, snapshots of them, and which is current. */
 function photoshop(
   edit: (a: Args, add: (state: string) => void) => ToolResult | void,
-  other?: (tool: string, add: (state: string) => void) => ToolResult | void
+  other?: (tool: string, add: (state: string) => void) => ToolResult | void,
+  /** Whether a selection is there once something was selected. */
+  selects = false
 ) {
   let names = ['Open'];
   let index = 0;
@@ -74,7 +76,9 @@ function photoshop(
       const read = { names: [...names], index };
       // The look at the selection, which finds none.
       if (body.includes('return getSelectionInfo();')) {
-        return { result: { has_selection: false }, before: read, after: read };
+        const has = selects && names[index] === 'Select Subject';
+        const bounds = { left: 1, top: 2, right: 11, bottom: 22 };
+        return { result: { has_selection: has, bounds }, before: read, after: read };
       }
       return body.includes('var __fid') && body.includes('historyStates')
         ? { history: read }
@@ -178,6 +182,90 @@ describe('a targeted edit that finds nothing, in Photoshop', () => {
     expect(e.photo().at(-1)).toBe('Deselect');
     await e.call('history', { op: 'undo' });
     expect(e.photo()).toEqual(['Open']);
+  });
+});
+
+describe('a targeted edit that Photoshop refuses once its thing is selected', () => {
+  const targeted = (fail: (add: (state: string) => void) => ToolResult) =>
+    photoshop(
+      (a, add) => (JSON.stringify(a).includes('9') ? fail(add) : undefined),
+      (tool, add) => {
+        if (tool === 'ps_select_subject') add('Select Subject');
+        if (tool === 'ps_select') add('Deselect');
+        return undefined;
+      },
+      true
+    );
+  const no: ToolResult = { content: [{ type: 'text', text: 'no room' }], isError: true };
+
+  it('is no undo step of its own: the next undo takes back the edit before it', async () => {
+    const e = targeted(() => no);
+    await e.call('add_adjustment', exposure(1));
+    const r = await e.call('add_adjustment', exposure(9, { on: 'subject' }));
+    expect(r.isError).toBe(true);
+    expect(JSON.stringify(r.content)).toContain('no room');
+    expect(e.photo().length).toBeGreaterThan(2);
+    await e.call('history', { op: 'undo' });
+    expect(e.photo()).toEqual(['Open']);
+  });
+
+  it('but is one when it left part of its work behind', async () => {
+    const e = targeted((add) => {
+      add('half an edit');
+      return no;
+    });
+    await e.call('add_adjustment', exposure(1));
+    const before = e.photo();
+    await e.call('add_adjustment', exposure(9, { on: 'subject' }));
+    expect(e.photo()).toContain('half an edit');
+    await e.call('history', { op: 'undo' });
+    expect(e.photo()).toEqual(before);
+  });
+});
+
+describe('an undo meant for one edit', () => {
+  it('is kept back when another came in between', async () => {
+    const doc = { editor: 'photoshop' as const, id: '5' };
+    const e = photoshop(() => undefined);
+    await e.call('add_adjustment', exposure(1));
+    await e.call('add_adjustment', exposure(2));
+    const photo = e.photo();
+    const undo = photoshopAdapter.bindings.history!.undo!;
+    const read = { names: photo, index: photo.length - 1 };
+    const sent: string[] = [];
+    const ctx: BindContext = {
+      doc,
+      undoableIs: 1,
+      has: () => true,
+      invoke: async (tool) => (sent.push(tool), ok),
+      executeScript: async () => read,
+    };
+    await expect(undo.run({ steps: 1 }, ctx)).rejects.toThrow(/Another edit was made/);
+    expect(sent).toEqual([]);
+    expect(trackedHistory(doc)?.undo).toHaveLength(2);
+    await undo.run({ steps: 1 }, { ...ctx, undoableIs: 2 });
+    expect(sent).toEqual(['ps_undo']);
+  });
+
+  it('and in PhotoCraft', async () => {
+    const fake = fakePhotoCraft();
+    setPhotoCraft(fake.backend);
+    const engine = new VerbEngine({
+      adapters: [photocraftAdapter],
+      has: () => true,
+      previewsAllowed: () => false,
+      invoke: async () => ok,
+    });
+    const doc = { editor: 'photocraft' as const, id: '0' };
+    engine.remember(doc);
+    for (const v of [1, 2]) await caller(engine)('add_adjustment', exposure(v));
+    const at = fake.state.current;
+    const undo = photocraftAdapter.bindings.history!.undo!;
+    const ctx: BindContext = { doc, undoableIs: 1, has: () => true, invoke: async () => ok };
+    await expect(undo.run({ steps: 1 }, ctx)).rejects.toThrow(/Another edit was made/);
+    expect(fake.state.current).toBe(at);
+    await undo.run({ steps: 1 }, { ...ctx, undoableIs: 2 });
+    expect(fake.state.current).toBeLessThan(at);
   });
 });
 

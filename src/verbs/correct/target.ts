@@ -3,7 +3,7 @@
  * the person's own selection is put back after it. A thing that isn't found stops the call before
  * anything changes: the edit never lands on the main subject, or on the whole photo, instead.
  */
-import { knownObject } from '../../detection/object-labels.js';
+import { knownObject, namesObject, severalOf } from '../../detection/object-labels.js';
 import { VerbError } from '../types.js';
 import { setAside } from './aside.js';
 import type { Box, DocReader } from './read.js';
@@ -19,8 +19,18 @@ const SKY = /^(sky|skies)$/i;
 
 const other = (f: Field): Field => (f === 'on' ? 'not_on' : 'on');
 
+/** The thing itself. An article alone names nothing; "this" alone does, though nothing can be found by it. */
 const words = (v: unknown): string =>
-  typeof v === 'string' ? v.trim().replace(/^(the|a|an|my|this|that)(\s+|$)/i, '') : '';
+  typeof v === 'string'
+    ? v
+        .trim()
+        .replace(/^(the|a|an)(\s+|$)/i, '')
+        .replace(/^(my|this|that)\s+/i, '')
+    : '';
+
+/** A field that says nothing. */
+const blank = (v: unknown): boolean =>
+  v === null || v === false || (typeof v === 'string' && !words(v));
 
 /** The field a call names its target with. */
 function named(args: Args): Field | undefined {
@@ -42,7 +52,20 @@ export const aims = (args: Args): boolean => named(args) !== undefined;
  */
 export function settleTarget(w: Work): void {
   for (const f of TARGET_FIELDS) {
-    if (w.args[f] === undefined || words(w.args[f])) continue;
+    const v = w.args[f];
+    if (Array.isArray(v) && v.length === 1 && typeof v[0] === 'string') {
+      w.replace({ ...w.args, [f]: v[0] }, `${f} read as "${v[0]}"`);
+    }
+    const now = w.args[f];
+    if (now === undefined) continue;
+    if (!blank(now)) {
+      if (typeof now === 'string') continue;
+      throw new VerbError(
+        `${NOTHING}${f} takes one thing by name, like ${f}="dog", not ${JSON.stringify(now)}.`,
+        'bad_input',
+        { fields: [f] }
+      );
+    }
     w.replace(without(w.args, [f]), `${f} left out (it names nothing)`);
   }
   if (words(w.args.on) && words(w.args.not_on)) {
@@ -94,8 +117,31 @@ const WHICH: Readonly<Record<string, string>> = {
 const SIDE = /^(.+?),? (?:on|at|to) the (left|right|top|bottom)(?: side)?$/i;
 const ALL_BUT = /^(?:everything|anything|all)(?: else)? (?:but|except|besides)(?: for)? (.+)$/i;
 /** Words that tie one thing to another: the last word is then not the thing that is meant. */
-const JOINED =
-  /['’]s?\s|\b(of|on|in|at|to|by|with|without|and|or|but|except|not|from|under|over|above|below|behind|before|beside|near|next|around|between|against|inside|outside)\b/i;
+const TIES = new Set(
+  (
+    'a an the of on in at to by as with without and or but except not from under beneath underneath over above ' +
+    'below behind before beside near next around between among against inside outside into onto off across along ' +
+    'through opposite past toward towards beyond atop like for than per via who whom whose which that is are was ' +
+    'has have had does'
+  ).split(' ')
+);
+/** Known things that are said of others too: an orange cat, a glass vase. */
+const SAID_OF_OTHERS = /^(orange|glass)$/i;
+
+/** Whether the words before the last only describe it, as in "red car". */
+function onlyDescribed(label: string): boolean {
+  if (/['’]s?\s/.test(label)) return false;
+  return label
+    .split(/\s+/)
+    .slice(0, -1)
+    .every(
+      (w, i) =>
+        !TIES.has(w.toLowerCase()) &&
+        // "sleeping dog" says which dog; "man walking dog" is about the man.
+        !(i > 0 && /ing$/i.test(w)) &&
+        (SAID_OF_OTHERS.test(w) || !namesObject(w))
+    );
+}
 
 interface Finding {
   op: string;
@@ -130,7 +176,7 @@ function finding(thing: string, phrases: boolean): Finding {
   let lookedFor: string | undefined;
   const last = label.split(/\s+/).at(-1)!;
   // "red car" is looked for as "car"; "shadow of the dog" is no dog.
-  if (!phrases && !knownObject(label) && !JOINED.test(label) && knownObject(last)) {
+  if (!phrases && !knownObject(label) && onlyDescribed(label) && knownObject(last)) {
     label = lookedFor = last;
   }
   return {
@@ -200,9 +246,14 @@ export async function aim(
     refuse,
     async check(result, now) {
       const count = op === 'named_object' ? countOf(result.found) : 1;
-      if (count > 1 && args.which === undefined) {
-        const label = String(args.label);
-        return `There are ${count} (${label}), and ${field} takes one. Say which, like ${field}="left ${label}" or "largest ${label}", or select them one by one with select mode=named_object which=0, 1 and so on, combine=add.`;
+      const label = String(args.label);
+      if (count > 1 && args.which !== undefined && !lookedFor && severalOf(label)) {
+        return `There are ${count} (${label}), and ${field} takes one. Name one, like ${field}="left ${knownObject(label)}", or select them one by one with select mode=named_object which=0, 1 and so on, combine=add.`;
+      }
+      // Which of them the plainer name leaves open is not known, whatever side or size was given.
+      if (count > 1 && (args.which === undefined || lookedFor)) {
+        const open = lookedFor ? `, and which is meant by "${thing}" can't be told` : '';
+        return `There are ${count} (${label})${open}, and ${field} takes one. Say which, like ${field}="left ${label}" or "largest ${label}", or select them one by one with select mode=named_object which=0, 1 and so on, combine=add.`;
       }
       const selected = await now.selection();
       if (!selected) return "What is selected now can't be read.";

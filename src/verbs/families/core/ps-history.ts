@@ -138,6 +138,11 @@ function markBefore(doc: DocRef, now: HistoryRead | undefined): HistoryRead | un
 }
 
 export const photoshopHistory: HistoryTracker = {
+  look: (ctx) => readHistory(ctx),
+  async addedNothing(ctx, since) {
+    const now = await readHistory(ctx);
+    return !!since && !!now && statesAdded(since as HistoryRead, now) === 0;
+  },
   async before(doc, ctx) {
     return markBefore(doc, await readHistory(ctx));
   },

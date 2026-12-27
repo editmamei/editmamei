@@ -513,11 +513,15 @@ export class VerbEngine {
 
     const ctx = this.context(doc, editor);
     let reason = '';
-    const step = async (o: string, a: Args = {}): Promise<Args | undefined> => {
+    const step = async (
+      o: string,
+      a: Args = {},
+      more: Partial<BindContext> = {}
+    ): Promise<Args | undefined> => {
       reason = '';
       try {
         await adapter.focus?.(doc, ctx);
-        return await this.side(editor, ctx, 'history', o, a, (m) => {
+        return await this.side(editor, { ...ctx, ...more }, 'history', o, a, (m) => {
           reason = m;
         });
       } catch (e) {
@@ -544,7 +548,8 @@ export class VerbEngine {
       await drop();
       return refuse(inTheWay);
     }
-    if (!(await step('undo', { steps: 1 }))) {
+    // Its count is checked again where the undo runs: an edit made meanwhile must not go for this one.
+    if (!(await step('undo', { steps: 1 }, { undoableIs: last.count }))) {
       const why = reason;
       if (UNANSWERED.test(why)) {
         this.lastEdits.forget(k);
@@ -631,7 +636,11 @@ export class VerbEngine {
     try {
       return withCorrections(await this.callUnsafe(verb, w, at, look), w);
     } catch (e) {
-      if (e instanceof Found) return { content: [] };
+      if (e instanceof Found) {
+        if (!w.left.length) return { content: [] };
+        const undone = 'What was selected before could not be put back, so the edit was not made.';
+        return withCorrections(errorResult(new VerbError(undone, 'edit_failed')), w, true);
+      }
       if (!(e instanceof VerbError)) throw e;
       const offered = (v: string, op: string): boolean =>
         this.router.loaded().some((a) => !!this.router.available(a, v, op));
@@ -965,6 +974,8 @@ export class VerbEngine {
     let unsure = false;
     // Whether the call's own work began, and not only what goes before it.
     let started = false;
+    // The history once the calls before it are through, to tell what the call itself added.
+    let since: unknown;
     const attempt = async (): Promise<ToolResult> => {
       try {
         for (; ran < w.before.length; ran++) {
@@ -987,6 +998,7 @@ export class VerbEngine {
           if (s.undo) undo.push(s.undo);
         }
         if (look) throw new Found();
+        if (!started && w.before.length) since = await tracker?.look?.(ctx);
         started = true;
         const inner = Object.fromEntries(
           Object.entries(args).filter(([k]) => !LAYER_FIELDS.has(k))
@@ -1035,6 +1047,8 @@ export class VerbEngine {
           );
         }
       } finally {
+        const idle =
+          !started || (!worked && !!since && (await tracker?.addedNothing?.(ctx, since)) === true);
         const back = undo.reverse().filter((s) => !(s.onlyIfFailed && worked));
         while (!unsure && back.length && (await this.beside(back[0]!, route.editor, plain, {})))
           back.shift();
@@ -1045,7 +1059,7 @@ export class VerbEngine {
             `${unsure ? 'to put things back, if that step landed' : 'putting things back failed; still to do'}: ${calls.join(', then ')}`
           );
         }
-        if (tracker) await tracker.after(doc!, ctx, mark, !started);
+        if (tracker) await tracker.after(doc!, ctx, mark, idle);
       }
       return result;
     };
@@ -1117,9 +1131,15 @@ export class VerbEngine {
         this.lastEdits.forget(k);
         // PhotoCraft numbers its photos by their place, so the ones after this are others now.
         const others = produced.editor === 'photocraft';
-        if (others) this.lastEdits.forgetWhere((d) => d.startsWith('photocraft:'));
+        if (others) {
+          const numbered = (d: string) => d.startsWith('photocraft:');
+          this.lastEdits.forgetWhere(numbered);
+          this.takenBack.forgetWhere(numbered);
+        }
         const list = this.listed.getStore();
-        if (list?.doc?.editor === produced.editor && (others || list.doc.id === produced.id)) {
+        const at = list?.doc;
+        const gone = others ? Number(at?.id) >= Number(produced.id) : at?.id === produced.id;
+        if (list && at?.editor === produced.editor && gone) {
           list.doc = undefined;
         }
       } else this.remember(produced, key);
