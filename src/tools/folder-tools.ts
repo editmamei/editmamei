@@ -37,6 +37,15 @@ export const LIST_FOLDER_TOOL = 'list_folder';
 const FILTERS = ['all', 'image', 'font', 'video', 'audio', 'data', 'document'] as const;
 type Filter = (typeof FILTERS)[number];
 
+/** The kind meant by a word for it, such as "photos". */
+function filterOf(value: unknown): Filter | undefined {
+  if (value === undefined || value === null || value === '') return 'all';
+  if (typeof value !== 'string') return undefined;
+  const word = value.trim().toLowerCase().replace(/s$/, '');
+  if (word === 'photo' || word === 'picture') return 'image';
+  return FILTERS.find((f) => f === word);
+}
+
 /** How long the small pictures may take together. What is not drawn by then is left empty. */
 const SHEET_MS = 12_000;
 
@@ -133,7 +142,8 @@ export function createFolderTools(deps: FolderToolDeps = {}): ToolDefinition[] {
               description: 'The next part of a long list.',
             },
           },
-          required: ['path'],
+          // The server holds a call to this before the handler sees it. With shared folders, no path means all of them.
+          required: shared() ? [] : ['path'],
         },
         outputSchema: {
           type: 'object',
@@ -193,19 +203,18 @@ export function createFolderTools(deps: FolderToolDeps = {}): ToolDefinition[] {
         },
       },
       handler: async (args: Record<string, unknown>): Promise<ToolResult> => {
-        const kindArg = args.kind ?? 'all';
-        if (typeof kindArg !== 'string' || !(FILTERS as readonly string[]).includes(kindArg))
-          return errorResult(`"kind" must be one of ${FILTERS.join(', ')}.`);
-        const kind = kindArg as Filter;
+        const kind = filterOf(args.kind);
+        if (!kind) return errorResult(`"kind" must be one of ${FILTERS.join(', ')}.`);
         const find = args.find ?? '';
         if (typeof find !== 'string') return errorResult('"find" must be text.');
-        const wantsSheet = args.sheet ?? false;
-        if (typeof wantsSheet !== 'boolean') return errorResult('"sheet" must be true or false.');
-        const asked = args.page ?? 1;
-        if (typeof asked !== 'number' || !Number.isInteger(asked) || asked < 1)
-          return errorResult('"page" must be a whole number from 1.');
-        if (wantsSheet && kind !== 'all' && kind !== 'image')
-          return errorResult('"sheet" shows photos: leave "kind" out.');
+        const sheetArg = args.sheet ?? false;
+        if (!['true', 'false'].includes(String(sheetArg)))
+          return errorResult('"sheet" must be true or false.');
+        // Only photos have small pictures: of another kind the list alone is the answer.
+        const wantsSheet = String(sheetArg) === 'true' && (kind === 'all' || kind === 'image');
+        const pageArg = Math.trunc(Number(args.page ?? 1));
+        if (Number.isNaN(pageArg)) return errorResult('"page" must be a whole number from 1.');
+        const asked = Math.max(1, pageArg);
 
         const places = args.path === undefined ? shared() : undefined;
         let roots: string[];

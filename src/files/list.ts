@@ -111,6 +111,21 @@ export async function choose(walk: Walk, o: ChooseOptions): Promise<Choice> {
     nothing: unknown.length > 0,
     someUnread,
   });
+  // A whole file name is that file, also one made of words that are otherwise passed over.
+  const said = ` ${(o.find ?? '').toLowerCase().replace(/["']/g, ' ')} `;
+  const exact = wanted.filter(
+    (f) => f.name.includes('.') && said.includes(` ${f.name.toLowerCase()} `)
+  );
+  if (exact.length)
+    return {
+      files: exact.sort(
+        (a, b) => Number(o.saved(a.path)) - Number(o.saved(b.path)) || byTime(a, b)
+      ),
+      folders: [],
+      unknown: [],
+      nothing: false,
+      someUnread: false,
+    };
   if (!query.words.length) return plain([]);
 
   const facts = new Map<Listed, PhotoFacts>();
@@ -135,17 +150,23 @@ export async function choose(walk: Walk, o: ChooseOptions): Promise<Choice> {
     fits = new Map(files.map((f) => [f, fitsOf(f)]));
   }
 
-  // One that was saved here before is a copy: the photo itself goes first when both fit alike.
-  const score = (f: Listed) => average(fits.get(f)!) * (o.saved(f.path) ? 0.97 : 1);
-  const best = files.reduce((m, f) => Math.max(m, score(f)), 0);
   const wordText = query.words.map((w) => w.text);
-  const near = folders
-    .map((f) => {
-      const outer = o.inside(f.path).slice(1).flatMap(partsOf);
-      const own = wordText.map((w) => fit(w.toLowerCase(), partsOf(f.name)));
-      const all = own.map((n, i) => Math.max(n, 0.75 * fit(wordText[i].toLowerCase(), outer)));
-      return { f, score: Math.max(...own) >= 0.6 ? average(all) : 0 };
-    })
+  const folderFits = folders.map((f) => {
+    const outer = o.inside(f.path).slice(1).flatMap(partsOf);
+    const own = wordText.map((w) => fit(w.toLowerCase(), partsOf(f.name)));
+    const all = own.map((n, i) => Math.max(n, 0.75 * fit(wordText[i].toLowerCase(), outer)));
+    return { f, all, named: Math.max(...own) >= 0.6 };
+  });
+  // A word that fits nothing here is said to, and does not count against what the other words fit: a whole request may be
+  // given as it was said.
+  const everyFit = [...fits.values(), ...folderFits.map((x) => x.all)];
+  const known = wordText.map((_, i) => everyFit.some((each) => each[i] > 0));
+  const over = (each: readonly number[]) => average(each.filter((_, i) => known[i]));
+  // One that was saved here before is a copy: the photo itself goes first when both fit alike.
+  const score = (f: Listed) => over(fits.get(f)!) * (o.saved(f.path) ? 0.97 : 1);
+  const best = files.reduce((m, f) => Math.max(m, score(f)), 0);
+  const near = folderFits
+    .map(({ f, all, named }) => ({ f, score: named ? over(all) : 0 }))
     .filter((x) => x.score >= Math.max(LEAST, best * NEAR_BEST))
     .sort((a, b) => b.score - a.score || b.f.newest - a.f.newest)
     .map((x) => x.f);
@@ -154,12 +175,7 @@ export async function choose(walk: Walk, o: ChooseOptions): Promise<Choice> {
     .filter((f) => score(f) >= Math.max(LEAST, best * NEAR_BEST))
     .sort((a, b) => Math.round((score(b) - score(a)) * 50) || byTime(a, b))
     .map((f) => (facts.has(f) ? { ...f, facts: facts.get(f) } : f));
-  const fitting = [...fits.values()];
-  const unknown = wordText.filter(
-    (w, i) =>
-      !fitting.some((each) => each[i] > 0) &&
-      !near.some((f) => fit(w.toLowerCase(), partsOf(f.name)) > 0)
-  );
+  const unknown = wordText.filter((_, i) => !known[i]);
   return { files: kept, folders: near.slice(0, 5), unknown, nothing: false, someUnread };
 }
 

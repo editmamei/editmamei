@@ -205,7 +205,8 @@ export function describeCall(
       const find = str(args.find);
       const what = find ? `Look for "${find}"` : args.sheet === true ? 'Look at small pictures of the photos' : 'List the files';
       const small = find && args.sheet === true ? ', with small pictures' : '';
-      return p ? `${what} in ${p} and the folders inside it${small}` : `${what} in a folder${small}`;
+      // Only through remote control may the folder be left out: it is then about all that are shared.
+      return p ? `${what} in ${p} and the folders inside it${small}` : `${what} in the shared folders${small}`;
     }
     case 'mark_up':
       return `Open the mark-up panel so you can point at part of ${doc}`;

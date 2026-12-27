@@ -52,6 +52,12 @@ describe('the words of a search', () => {
     expect(needsFacts(readQuery('boat raw'))).toBe(false);
   });
 
+  it('takes a size for what is to be made, not for a name', () => {
+    expect(words('my Trip folder 1200 pixels wide for my website')).toEqual(['trip', 'website']);
+    expect(words('boat 1080x1350 px')).toEqual(['boat']);
+    expect(words('IMG 4032')).toEqual(['img', '4032']);
+  });
+
   it('stays small with a very long text', () => {
     expect(readQuery('boat car '.repeat(5000)).words).toHaveLength(12);
   });

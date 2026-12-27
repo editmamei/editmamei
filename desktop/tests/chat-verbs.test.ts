@@ -502,6 +502,7 @@ describe('plain-words cards for verbs', () => {
     expect(describeCall('list_folder', { path: 'C:/a' })).toBe(`List the files ${inside}`);
     expect(describeCall('list_folder', { path: 'C:/a', find: 'boat' })).toBe(`Look for "boat" ${inside}`);
     expect(describeCall('list_folder', { path: 'C:/a', find: 'boat', sheet: true })).toBe(`Look for "boat" ${inside}, with small pictures`);
+    expect(describeCall('list_folder', { find: 'boat' })).toBe('Look for "boat" in the shared folders');
     expect(describeCall('list_folder', { path: 'C:/a', sheet: true })).toBe(`Look at small pictures of the photos ${inside}`);
     expect(describeCall('export_photo', { file_path: 'C:/o/x.png' })).toBe(
       'Export the open photo to C:/o/x.png'

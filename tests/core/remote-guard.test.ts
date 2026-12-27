@@ -383,6 +383,24 @@ describe('the server under the guard', () => {
     }
   }
 
+  it('looks for a file in every shared folder when the call names none, and only for another device', async () => {
+    for (const [k, v] of Object.entries(env('preview'))) vi.stubEnv(k, v);
+    try {
+      const s = new EditmameiServer() as unknown as Inside;
+      const r = await s.handleToolCall('list_folder', { find: 'a.jpg' });
+      expect(r.isError ?? false, JSON.stringify(r.content)).toBe(false);
+      const { entries } = r.structuredContent as { entries: { path: string }[] };
+      // One of the same name in the output folder comes after it.
+      expect(entries[0].path).toBe(join(photos, 'a.jpg'));
+      expect(entries.slice(1).every((e) => e.path.startsWith(out))).toBe(true);
+      vi.stubEnv('EDITMAMEI_REMOTE_CONTROL', undefined);
+      const own = new EditmameiServer() as unknown as Inside;
+      expect((await own.handleToolCall('list_folder', { find: 'a.jpg' })).isError).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('neither lists nor runs a tool that is not for another device', async () => {
     const { s, ran } = started('preview,edit,save');
     const names = s.advertisedTools().map((t) => t.name);

@@ -112,14 +112,26 @@ describe('list_folder', () => {
     const dir = folderOf('a.png', 'b.ttf', 'more/c.png');
     expect((await answer({ path: dir, kind: 'image' })).names).toEqual(['a.png', 'c.png']);
     for (const bad of [
-      { kind: 'pictures' },
+      { kind: 'boats' },
+      { kind: 3 },
       { find: 3 },
       { sheet: 'yes' },
-      { page: 0 },
-      { page: 1.5 },
-      { sheet: true, kind: 'font' },
+      { page: 'next' },
     ])
       expect((await call({ path: dir, ...bad })).isError, JSON.stringify(bad)).toBe(true);
+  });
+
+  it('takes a setting that is only written wrong for what it means', async () => {
+    const dir = folderOf('a.png', 'b.ttf');
+    const same = async (given: Record<string, unknown>, meant: Record<string, unknown>) =>
+      expect(await call({ path: dir, ...given }), JSON.stringify(given)).toEqual(
+        await call({ path: dir, ...meant })
+      );
+    for (const page of [0, -5, 1.5, '1', null]) await same({ page }, {});
+    for (const kind of ['photos', 'Pictures', 'images']) await same({ kind }, { kind: 'image' });
+    await same({ kind: '', sheet: 'false' }, {});
+    await same({ sheet: 'true' }, { sheet: true });
+    await same({ sheet: true, kind: 'font' }, { kind: 'font' });
   });
 
   it('refuses a path that is not a plain local folder', async () => {
@@ -243,11 +255,35 @@ describe('list_folder', () => {
       expect(all.names).toEqual(['boat.jpg', 'elephant.jpg']);
     });
 
+    it('takes a whole file name for that file, whatever words it is made of', async () => {
+      const dir = folderOf('new.jpg', 'Trip/My Photo.jpg', 'Trip/IMG_1.CR2', 'Trip/IMG_1.jpg');
+      for (const [find, name] of [
+        ['new.jpg', 'new.jpg'],
+        ['open "my photo.JPG" and crop it', 'My Photo.jpg'],
+        ['IMG_1.CR2', 'IMG_1.CR2'],
+      ])
+        expect((await answer({ path: dir, find })).names, find).toEqual([name]);
+    });
+
     it('says which word fits nothing', async () => {
       const dir = folderOf('boat.jpg', 'car.jpg');
       const { names, a } = await answer({ path: dir, find: 'boat zebra' });
       expect(names).toEqual(['boat.jpg']);
       expect(a.notes).toEqual(['Nothing fits "zebra".']);
+    });
+
+    it('takes a whole request as it was said', async () => {
+      const dir = folderOf('Trip/boat.jpg', 'Trip/car.jpg', 'Shoot/boat.jpg', 'Work/plan.pdf');
+      for (const [find, folder, files] of [
+        ['Make all the photos in my Trip folder 1200 pixels wide for my website', 'Trip', 2],
+        ['Give all the photos in the Shoot folder the same warm film look', 'Shoot', 1],
+      ] as const) {
+        const { a } = await answer({ path: dir, find });
+        expect(a.folders.map((f) => f.name)).toEqual([folder]);
+        expect(a.entries.map((e) => String(e.path).includes(folder))).toEqual(
+          Array(files).fill(true)
+        );
+      }
     });
 
     it('shows what there is when nothing fits, and how to look for it by eye', async () => {

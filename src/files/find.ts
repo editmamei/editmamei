@@ -11,7 +11,9 @@ const FILLER = new Set(
   (
     'a an the my our your his her their its of from in on at to for with and or by as is it this that these those one ' +
     'ones some any all please find open show get me i we was were taken made shot shots photo photos picture pictures ' +
-    'pic pics image images file files folder folders called named newest latest recent recently last new'
+    'pic pics image images file files folder folders called named newest latest recent recently last new ' +
+    // What is to be done with it, for a whole request given as it was said.
+    'make give put edit change turn use want need can could would you same look looks like more less bit so just'
   ).split(' ')
 );
 
@@ -52,9 +54,12 @@ const SHAPES = new Map<string, (w: number, h: number) => boolean>(
     horizontal: (w: number, h: number) => w > h * 1.05,
     square: (w: number, h: number) => Math.abs(w / h - 1) <= 0.05,
     panorama: (w: number, h: number) => w >= h * 2,
-    wide: (w: number, h: number) => w >= h * 1.7,
   })
 );
+
+/** A size, as in "1200 pixels wide": what a photo is to become, not what it is called. */
+const SIZE =
+  /\b\d+\s*(?:(?:x|by)\s*\d+\s*)?(?:px|pixels?|inch(?:es)?|cm|mm)\b(?:\s+(?:wide|tall|high|long))?/gi;
 
 type Word =
   | { is: 'text'; text: string }
@@ -82,7 +87,7 @@ export function partsOf(text: string): string[] {
 
 export function readQuery(find: string): Query {
   const words: Word[] = [];
-  let rest = ` ${find.slice(0, 200)} `;
+  let rest = ` ${find.slice(0, 200).replace(SIZE, ' ')} `;
   const take = (re: RegExp, make: (m: RegExpExecArray) => Word) => {
     for (let m = re.exec(rest); m; m = re.exec(rest)) {
       words.push(make(m));
