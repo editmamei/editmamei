@@ -379,6 +379,8 @@ const (
 	ActList       = "pro10" // listActions (getContextInfo + ASet/Actn iteration)
 	ActPlay       = "pro11" // playAction (name pre-flight + app.doAction)
 	ActNameHelper = "pro13" // getDescName, shared by listActions and playAction
+	ActRecord     = "pro14" // __recordOutcome, playAction's note of how the action ended
+	ActOutcome    = "pro15" // actionOutcome (reads that note)
 
 	// camera-raw Pro family (re-editable Camera Raw Smart Filter).
 	// One fragment, three modes (apply / adjust_existing / read); the emitter

@@ -10,7 +10,10 @@ func buildActions(name string, params map[string]any) (string, bool, error) {
 		return playAction(
 			strParam(params, "actionName", ""),
 			strParam(params, "actionSetName", ""),
+			strParam(params, "callId", ""),
 		), true, nil
+	case "actionOutcome":
+		return actionOutcome(strParam(params, "callId", "")), true, nil
 	}
 	return "", false, nil
 }
