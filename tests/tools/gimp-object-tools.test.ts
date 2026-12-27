@@ -85,12 +85,12 @@ describe('gimp_select_object', () => {
     expect(h.files.filter((f) => existsSync(f))).toEqual([]);
   });
 
-  it('takes a region or a label, never both or neither', async () => {
+  it('takes one of region, label and sky, never two or none', async () => {
     const h = harness(quarter);
     const region = { x: 1, y: 1, width: 4, height: 2 };
-    for (const a of [{}, { region, label: 'dog' }]) {
+    for (const a of [{}, { sky: false }, { region, label: 'dog' }, { region, sky: true }]) {
       const r = await callTool(h.tools, 'gimp_select_object', { image: 3, name: 'Cut', ...a });
-      expect(textOf(r)).toContain('Give region or label');
+      expect(textOf(r)).toContain('Give region, label or sky');
     }
     expect(h.gimp.calls).toEqual([]);
   });

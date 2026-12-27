@@ -127,6 +127,9 @@ export const OP_TIERS: Readonly<Record<string, Tier>> = {
   retouch_spot_heal_photoshop: 'dev',
   // read_scene
   read_scene_photocraft: 'community',
+  // replace_sky
+  replace_sky_replace_gimp: 'dev',
+  replace_sky_replace_photocraft: 'dev',
   // relight
   relight_preview_photocraft: 'community',
   relight_render_photocraft: 'community',

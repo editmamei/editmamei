@@ -105,6 +105,7 @@ const SELECT_TOOL: Record<string, string> = {
   invert: 'gimp_modify_selection',
   object: 'gimp_select_object',
   named_object: 'gimp_select_object',
+  sky: 'gimp_select_object',
 };
 
 const select = (mode: string): Binding =>
@@ -116,6 +117,13 @@ const select = (mode: string): Binding =>
           `${editorLabelFor(ctx, 'GIMP')}'s selections have no anti-alias switch: leave anti_alias out.`,
           'unsupported_field',
           { editor: E, fields: ['anti_alias'] }
+        );
+      }
+      if (mode === 'sky' && a.sample_all_layers === false) {
+        throw new VerbError(
+          `${editorLabelFor(ctx, 'GIMP')} finds the sky in the photo as it looks: leave sample_all_layers out.`,
+          'unsupported_field',
+          { editor: E, fields: ['sample_all_layers'] }
         );
       }
       const img = image(ctx);
@@ -133,14 +141,17 @@ const select = (mode: string): Binding =>
       }
       const fresh = freshSelectionChannel();
       // An object comes as a channel of its own first, then meets the current selection like any shape.
-      const cut =
-        mode === 'object' || mode === 'named_object' ? freshSelectionChannel() : undefined;
+      const cut = SELECT_TOOL[mode] === 'gimp_select_object' ? freshSelectionChannel() : undefined;
       let found;
       if (cut) {
         const o = await ctx.invoke('gimp_select_object', {
           image: img,
           name: cut,
-          ...(mode === 'object' ? { region: a.region } : pick(a, 'label', 'which')),
+          ...(mode === 'object'
+            ? { region: a.region }
+            : mode === 'sky'
+              ? { sky: true }
+              : pick(a, 'label', 'which')),
         });
         if (o.isError) return o;
         found = pick(sc(o), 'found', 'mask_quality');
@@ -1102,6 +1113,7 @@ export const gimpCore: AdapterBindings = {
       'layer_pixels',
       'object',
       'named_object',
+      'sky',
     ].map((m) => [m, select(m)])
   ),
   add_adjustment: Object.fromEntries(

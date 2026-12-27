@@ -40,6 +40,8 @@ const EXPECTED_THROWS = new Set([
   'preview default',
   // The example's path is outside the stand-in's output folder.
   'export_photo default',
+  // The new sky's size is read from its file, and there is none.
+  'replace_sky replace',
   // The local AI reads a composite the fake doesn't write (and needs its models).
   'select object',
   'select named_object',

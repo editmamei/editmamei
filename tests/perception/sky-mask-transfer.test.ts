@@ -210,3 +210,22 @@ describe('encodeMaskBmp', () => {
     for (let i = w; i < rowSize; i++) expect(buf[PIXEL_OFFSET + i]).toBe(0);
   });
 });
+
+describe('a mask with a soft edge', () => {
+  it('keeps every value, where a plain mask is on or off', () => {
+    const mask = Uint8Array.from([0, 1, 128, 255]);
+    const pixels = (b: Buffer) => [...b.subarray(PIXEL_OFFSET, PIXEL_OFFSET + 4)];
+    expect(pixels(encodeMaskBmp(mask, 4, 1, true))).toEqual([0, 1, 128, 255]);
+    expect(pixels(encodeMaskBmp(mask, 4, 1))).toEqual([0, 255, 255, 255]);
+  });
+
+  it('is copied across as a channel first: a paste needs a visible active layer', async () => {
+    const conn = makeConnection({ result: { ok: true } });
+    await loadMaskAsSelection(conn.asConnection(), new Uint8Array(4), 2, 2, 4, 4);
+    const script = conn.lastScript()!;
+    expect(script.indexOf('maskDoc.channels[0].duplicate(orig)')).toBeGreaterThan(0);
+    expect(script.indexOf('maskDoc.channels[0].duplicate(orig)')).toBeLessThan(
+      script.indexOf('orig.paste(true)')
+    );
+  });
+});

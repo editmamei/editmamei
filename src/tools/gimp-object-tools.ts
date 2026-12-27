@@ -26,13 +26,14 @@ const schema: JsonSchemaObject = {
     name: { type: 'string', minLength: 1, description: 'Channel to save the selection in.' },
     region: {
       ...GIMP_REGION_PROP,
-      description: `${GIMP_REGION_PROP.description} The box around the object. This or label.`,
+      description: `${GIMP_REGION_PROP.description} The box around the object. This, label or sky.`,
     },
     label: {
       type: 'string',
       minLength: 1,
-      description: 'The object by name, like "dog". This or region.',
+      description: 'The object by name, like "dog". This, region or sky.',
     },
+    sky: { type: 'boolean', description: 'true: the sky. This, region or label.' },
     which: {
       type: 'string',
       description:
@@ -47,6 +48,7 @@ type Region = { x: number; y: number; width: number; height: number };
 function promptOf(a: Record<string, unknown>): ObjectPrompt {
   const r = a.region as Region | undefined;
   if (r) return { box: [r.x, r.y, r.x + r.width, r.y + r.height] };
+  if (a.sky) return { sky: true };
   return { label: String(a.label), ...(a.which !== undefined ? { which: String(a.which) } : {}) };
 }
 
@@ -58,8 +60,10 @@ async function selectObject(
 ): Promise<ToolResult> {
   try {
     const args = validateArgs(schema, rawArgs);
-    if ((args.region === undefined) === (args.label === undefined)) {
-      throw new Error('Give region or label, one of the two.');
+    if (
+      [args.region, args.label, args.sky || undefined].filter((v) => v !== undefined).length !== 1
+    ) {
+      throw new Error('Give region, label or sky, one of the three.');
     }
     await gimp.prepare();
     const at = gimp.tempPath(`object-${randomUUID()}.jpg`);
@@ -179,7 +183,7 @@ export function createGimpObjectTools(
         name: 'gimp_select_object',
         description:
           'Headless GIMP: save one object as a selection, cut out by a model on this computer: ' +
-          'by name, or inside a box.',
+          'by name, inside a box, or the sky.',
         inputSchema: schema,
         outputSchema: {
           type: 'object',

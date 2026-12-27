@@ -180,7 +180,7 @@ export const replaceSky = defineVerb({
         'edge_light_pct',
         'sky_name',
       ],
-      example: { op: 'replace', sky: 'Sunset Sky 003', harmonize_pct: 40 },
+      example: { op: 'replace', sky_file: '⟦desktop|C:/Photos/⟧evening-sky.jpg' },
     },
     {
       name: 'list_skies',

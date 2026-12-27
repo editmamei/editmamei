@@ -132,6 +132,8 @@ const EXPECTED_THROWS = new Set([
   'layer_mask gradient photoshop',
   // Scaling the placed image needs its layer_id from GIMP's reply.
   'place_image file gimp',
+  // The new sky's size is read from its file, and there is none.
+  'replace_sky replace gimp',
   // A select example before it leaves a selection current; gimp_match_layer can't confine to one.
   'match_layer default gimp',
   // The layer's box and the pictures it is measured from come from Photoshop's reply.

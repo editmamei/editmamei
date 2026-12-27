@@ -152,7 +152,7 @@ export function valueFor(field: string, value: string, example: unknown): string
 const BESIDE: Record<string, Record<string, unknown>> = {
   'apply_image selection_name': { channel: 'saved' },
   'apply_image selection_name2': { channel2: 'saved' },
-  'replace_sky sky_file': { sky: undefined },
+  'replace_sky sky': { sky_file: undefined },
   // A file, since the built-in skies are those of the Photoshop installed here.
   'replace_sky sky_name': { sky: undefined, sky_file: 'C:/Skies/Evening.jpg' },
 };

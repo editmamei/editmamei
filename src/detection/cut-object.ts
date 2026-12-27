@@ -7,12 +7,17 @@ import type { DecodedImage } from './runtime.js';
 import { detectObjects } from './object-detector.js';
 import { knownObject, unknownObject } from './object-labels.js';
 import type { OnnxSamSegmenter } from './sam-segmenter.js';
+import { looksLikeSky, refineSky, skyPoints } from './sky.js';
 
-/** What to cut out, in document pixels: a box, a point (with an optional one to leave out), or a label. */
+/**
+ * What to cut out, in document pixels: a box, a point (with an optional one to leave out), a label,
+ * or the sky, which no box fits and the object finder has no name for.
+ */
 export type ObjectPrompt =
   | { box: [number, number, number, number] }
   | { point: [number, number]; exclude?: [number, number] }
-  | { label: string; which?: string };
+  | { label: string; which?: string }
+  | { sky: true };
 
 type Box = [number, number, number, number];
 
@@ -26,6 +31,10 @@ export class CutObjectError extends Error {
     this.name = 'CutObjectError';
   }
 }
+
+/** Said when nothing at the top of the photo looks like a sky. */
+export const NO_SKY =
+  'No sky was found at the top of this photo. If there is one, take it with mode=magic_wand and a point on it, or mode=object and a region around it.';
 
 /** Which of several found objects: best (surest), a side, a size, or a left-to-right index. */
 export function pickObject<T extends { bbox: number[]; confidence: number }>(
@@ -59,7 +68,7 @@ export function pickObject<T extends { bbox: number[]; confidence: number }>(
 }
 
 export interface CutObject {
-  /** 255 on the object and 0 elsewhere, `width` x `height`. */
+  /** 255 on the object and 0 elsewhere, `width` x `height`; a sky's edge is in between. */
   gray: Uint8Array;
   width: number;
   height: number;
@@ -115,6 +124,57 @@ export function dropSpecks(mask: Uint8Array, width: number, height: number): voi
   }
 }
 
+/** A gray picture at the size asked for, blended between its pixels. */
+function graySized(gray: Uint8Array, w: number, h: number, width: number, height: number) {
+  if (w === width && h === height) return gray;
+  const out = new Uint8Array(width * height);
+  const along = (at: number, from: number, to: number) => {
+    const v = Math.min(from - 1, Math.max(0, ((at + 0.5) * from) / to - 0.5));
+    const low = Math.floor(v);
+    return { low, high: Math.min(from - 1, low + 1), part: v - low };
+  };
+  const cols = Array.from({ length: width }, (_, x) => along(x, w, width));
+  for (let y = 0; y < height; y++) {
+    const { low, high, part } = along(y, h, height);
+    for (let x = 0; x < width; x++) {
+      const c = cols[x];
+      const row = (r: number) => gray[r * w + c.low] * (1 - c.part) + gray[r * w + c.high] * c.part;
+      out[y * width + x] = Math.round(row(low) * (1 - part) + row(high) * part);
+    }
+  }
+  return out;
+}
+
+/** The sky of `img`: the segmenter finds it, and its edge comes from the picture's own colors. */
+async function cutSky(
+  sam: Pick<OnnxSamSegmenter, 'encodeImage' | 'segmentPointsAt'>,
+  img: DecodedImage,
+  document: { width: number; height: number }
+): Promise<CutObject> {
+  const { width: w, height: h } = img;
+  const none = () => new CutObjectError(NO_SKY, 'nothing_found');
+  const points = skyPoints(img);
+  if (!points.length) throw none();
+  const m = await sam.segmentPointsAt(
+    await sam.encodeImage(img),
+    points.map(([x, y]) => ({ x, y })),
+    [],
+    w,
+    h
+  );
+  dropSpecks(m.mask, w, h);
+  if (!looksLikeSky(m.mask, img)) throw none();
+  const soft = refineSky(m.mask, img);
+  const coverage = soft.reduce((sum, v) => sum + v, 0) / 255 / soft.length;
+  return {
+    gray: graySized(soft, w, h, document.width, document.height),
+    ...document,
+    quality: Number(m.iou.toFixed(3)),
+    coverage: Number(coverage.toFixed(4)),
+    found: { prompt: 'sky' },
+  };
+}
+
 /** Cut the prompted object out of `img`, a picture of a `document`-sized photo; the mask is that size. */
 export async function cutObject(
   sam: Pick<OnnxSamSegmenter, 'encodeImage' | 'segmentBox' | 'segmentPointsAt'>,
@@ -122,6 +182,7 @@ export async function cutObject(
   document: { width: number; height: number },
   prompt: ObjectPrompt
 ): Promise<CutObject> {
+  if ('sky' in prompt) return cutSky(sam, img, document);
   const { width: w, height: h } = document;
   const boxed = async (box: Box) => sam.segmentBox(await sam.encodeImage(img), box, w, h);
   let mask: { mask: Uint8Array; width: number; height: number; iou: number };

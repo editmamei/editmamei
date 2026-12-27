@@ -56,6 +56,10 @@ const NOT_SENT: [RegExp, string][] = [
   [/^add_adjustment \w+ edit gimp$/, "edit is a filter's number there"],
   [/^add_effect \w+ edit gimp$/, "edit is a filter's number there"],
   [/^add_effect (?!grain )\w+ edit photoshop$/, "edit is a Smart Filter's number there"],
+  [
+    /^replace_sky replace sky_(file|name) gimp$/,
+    "the file's size is read first, and it isn't there",
+  ],
   [/^develop open_raw file_path gimp$/, 'no raw developer on the stand-in machine'],
 ];
 

@@ -67,6 +67,10 @@ import {
   type PsDesc,
 } from '../../adapters/ps-descriptor.js';
 import { selectNamedObject } from './named-object.js';
+import { cutObject, CutObjectError, NO_SKY } from '../../../detection/cut-object.js';
+import { decodeJpegBuffer, ModelMissingError } from '../../../detection/runtime.js';
+import { OnnxSamSegmenter } from '../../../detection/sam-segmenter.js';
+import { loadMaskWith, type MaskSelectionType } from '../../../perception/sky-mask-transfer.js';
 import { SIDECAR_DEVELOPABLE_EXTENSIONS } from '../../../utils/xmp-crs.js';
 import { requireLocalPath } from '../../../utils/local-path.js';
 import { readRawIso } from '../../../utils/exif-reader.js';
@@ -337,6 +341,60 @@ var bd=app.activeDocument.selection.bounds;return {selected:true,bounds:{x:bd[0]
 /** Said when our own model did the cutting: its edge is a little less exact than Photoshop's. */
 export const OURS_NOTE =
   ' Photoshop’s own model isn’t loaded, so Editmamei’s was used: check the edge in the picture.';
+
+/** What Photoshop says when it has no sky model, or can't tell that from a photo without a sky. */
+const NO_SKY_MODEL = /no sky model|does not distinguish between/;
+
+/** The picture the sky is cut from: its edge is taken from the picture's own pixels. */
+const SKY_LOOK_PX = 2048;
+
+/** One for Photoshop: it remembers the last picture, so a second look at the same photo is quick. */
+let skyFinder: OnnxSamSegmenter | undefined;
+
+/** The sky of the photo as it looks, selected by our own model. */
+export async function cutSky(ctx: BindContext, combine: MaskSelectionType): Promise<BoxCut> {
+  const shown = await must(ctx, 'ps_get_preview', { max_dimension: SKY_LOOK_PX });
+  const picture = shown.content?.find((c) => c.type === 'image');
+  const { document_width: w, document_height: h } = sc(shown) as Record<string, number>;
+  if (picture?.type !== 'image' || !w || !h) {
+    throw new VerbError(
+      'Photoshop gave no picture of the photo to find the sky in.',
+      'edit_failed'
+    );
+  }
+  const img = decodeJpegBuffer(Buffer.from(picture.data, 'base64'));
+  skyFinder ??= new OnnxSamSegmenter();
+  const sky = await cutObject(skyFinder, img, img, { sky: true }).catch((e: unknown) => {
+    if (!(e instanceof CutObjectError || e instanceof ModelMissingError)) throw e;
+    throw new VerbError(e.message, 'edit_failed');
+  });
+  await loadMaskWith(
+    (body) => script(ctx, body),
+    { data: sky.gray, width: sky.width, height: sky.height, soft: true },
+    w,
+    h,
+    combine
+  );
+  const now = (await script(ctx, SELECTION_BOUNDS)) as BoxCut | undefined;
+  return { ...now, ours: true };
+}
+
+const skyByPhotoshop = selectAi('ps_select_sky');
+
+const selectSky = bind('ps_select_sky', async (a, ctx) => {
+  const r = await skyByPhotoshop.run(a, ctx);
+  const said = r.content?.find((c) => c.type === 'text');
+  if (!r.isError || said?.type !== 'text' || !NO_SKY_MODEL.test(said.text)) return r;
+  if (!ctx.has(OWN_CUT_TOOL)) return r;
+  const cut = await cutSky(ctx, (a.combine as MaskSelectionType) ?? 'replace');
+  if (!cut.selected) throw new VerbError(NO_SKY, 'edit_failed');
+  await featherAfter(ctx, a);
+  return ok(`Selected the sky.${OURS_NOTE}`, {
+    selected: true,
+    bounds: cut.bounds,
+    cut_by: 'editmamei',
+  });
+});
 
 const selectObject = bind('ps_select', async (a, ctx) => {
   const r = await cutInBox(ctx, a.region as Region, String(a.combine ?? 'replace'));
@@ -1815,7 +1873,7 @@ export const photoshopCore: AdapterBindings = {
       focus_area: selectBasic,
       out_of_gamut: selectBasic,
       subject: selectAi('ps_select_subject'),
-      sky: selectAi('ps_select_sky'),
+      sky: selectSky,
       object: selectObject,
       layer_pixels: selectLayerPixels,
       // The object finder locates the thing by label; Photoshop's Object Selection cuts it.
