@@ -27,7 +27,7 @@ export interface Outcome {
   main?: Args;
   /** Its reads of the photo. */
   read: string[];
-  /** The look at the selection a selecting call is answered with: its arguments, once per look. */
+  /** The looks a call is answered with, at the selection or the photo: the arguments of each. */
   seen: Args[];
   /** The kinds of content in the answer, in order. */
   kinds: string[];
@@ -85,6 +85,8 @@ export async function engineCall(
     silent?: readonly string[];
     /** What the look at the selection finds. */
     selection?: ToolResult;
+    /** What the look at the photo renders. */
+    picture?: ToolResult;
   } = {}
 ): Promise<Outcome> {
   const verb = verbNamed(verbName);
@@ -106,6 +108,10 @@ export async function engineCall(
         if (v === 'selection_preview') {
           seen.push(a);
           return opts.selection ?? ok({ has_selection: true });
+        }
+        if (v === 'preview') {
+          seen.push(a);
+          return opts.picture ?? ok();
         }
         if (/^(inspect|get_histogram)|list$/.test(key)) read.push(key);
         else ran.push({ verb: v, op, args: a });

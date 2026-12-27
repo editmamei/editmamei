@@ -1016,6 +1016,42 @@ describe('a selection answered with its picture', () => {
   });
 });
 
+describe('a result answered with the photo', () => {
+  const positions = 'The document is 1200x800 px and this picture shows all of it at 640x427.';
+  const picture = {
+    content: [
+      { type: 'text' as const, text: 'rendered' },
+      { type: 'image' as const, data: 'AAAA', mimeType: 'image/jpeg' },
+    ],
+    structuredContent: { positions },
+  };
+  const main = () => ok({ layer: 'Dog' });
+  const place = { op: 'cut_out', label: 'dog', file_path: 'C:/Photos/dog.jpg' };
+
+  it.each([
+    ['place_image', place],
+    ['place_image', { op: 'file', file_path: 'C:/Photos/dog.jpg' }],
+    ['layer_mask', { op: 'create', layer: 'Logo', source: 'selection' }],
+  ])('shows %s %j', async (verb, args) => {
+    const r = await engineCall(photoshop, verb, args, { main, picture });
+    expect(r.seen).toEqual([{ max_px: 640 }]);
+    expect(r.kinds.at(-1)).toBe('image');
+    expect(r.text).toContain(positions);
+  });
+
+  it('answers as before when the picture fails, in a step, or for another op', async () => {
+    const failed = { content: [], isError: true };
+    const r = await engineCall(photoshop, 'place_image', place, { main, picture: failed });
+    expect(r.refused).toBe(false);
+    expect(r.kinds).not.toContain('image');
+    const run = () => engineCall(photoshop, 'place_image', place, { main, picture });
+    const step = await runWithCallApproval({ supportsForm: false }, 'run_steps', run);
+    expect(step.result.seen).toEqual([]);
+    const set = { op: 'set', layer: 'Logo', enabled: false };
+    expect((await engineCall(photoshop, 'layer_mask', set, { main, picture })).seen).toEqual([]);
+  });
+});
+
 describe('a selection set aside', () => {
   const match = { layer: 'Logo' };
   const once = (_a: Args, times: number) =>
