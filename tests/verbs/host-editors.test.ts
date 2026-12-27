@@ -164,12 +164,16 @@ describe('a host editor list', () => {
       description: { label: editor, prefix, place: 'hosted' },
       listDocuments: async () => [{ id: '1', name: `${prefix}.jpg`, active: true }],
     });
-    const { registered } = host([adapter('cloud', 'cloud'), adapter('gimp_x', 'late')], undefined, {
-      missing: (e) => e === 'gimp_x' && missing,
-      onInvoke: (name) => {
-        if (name === 'gimp_x_ping' && installed) missing = false;
-      },
-    });
+    const { registered, m } = host(
+      [adapter('cloud', 'cloud'), adapter('gimp_x', 'late')],
+      undefined,
+      {
+        missing: (e) => e === 'gimp_x' && missing,
+        onInvoke: (name) => {
+          if (name === 'gimp_x_ping' && installed) missing = false;
+        },
+      }
+    );
     const listed = async () => {
       const r = await registered.get('status')!.handler({});
       const { documents } = r.structuredContent as { documents: { document: string }[] };
@@ -178,6 +182,7 @@ describe('a host editor list', () => {
     expect(await listed()).toEqual(['cloud:1']);
     installed = true;
     expect(await listed()).toEqual(['cloud:1', 'late:1']);
+    expect(m.available('gimp_x', 'open_photo')).toBe(m.available('cloud', 'open_photo'));
   });
 
   it('keeps status short: every tool is in tool_guide, not here', async () => {

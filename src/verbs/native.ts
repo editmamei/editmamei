@@ -96,7 +96,7 @@ export function withNativeOps(
       enum: ops.map((o) => o.name),
       description:
         `${typeof opProp.description === 'string' ? `${opProp.description} ` : ''}` +
-        'Values past the shared ones run one editor’s own tool with that tool’s fields; status shows which editor has each.',
+        'Values past the shared ones run one editor’s own tool with that tool’s fields; tool_guide says which editor has each.',
     };
   }
   return {

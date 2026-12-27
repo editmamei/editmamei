@@ -1187,7 +1187,11 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         } else if (verb.name === 'plan_edit') {
           define(
             verb,
-            async (args) => orGeneralPlan(await engine!.call(verb, args), args.op),
+            async (args) => {
+              const result = await engine!.call(verb, args);
+              const supplied = adapters.some((a) => a.bindings[verb.name]);
+              return supplied ? result : orGeneralPlan(result, args.op);
+            },
             true
           );
         } else if (verb.name === 'inspect') {

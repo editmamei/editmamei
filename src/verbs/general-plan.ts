@@ -13,9 +13,10 @@ const PLAN = [
     'leave alone. A photo that is already good needs little.',
   'Work from large to small: crop and straighten, then the light of the whole photo, then color, ' +
     'then single areas through a selection or mask, then distractions, and sharpening last. ' +
-    'Keep each change on its own layer.',
+    'Keep each change editable: its own layer, or a live filter in GIMP.',
   'Judge every change in the picture it answers with: is the photo better, or only different? ' +
-    'If it is too strong, make it again gentler with replace_last, or undo it.',
+    'If it is too strong, make it gentler or take it back with history. GIMP has no undo there: ' +
+    'keep a history checkpoint before each risky change.',
 ];
 
 const REVIEW = [

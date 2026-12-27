@@ -6,6 +6,7 @@ import { encode } from 'jpeg-js';
 import { describe, expect, it } from 'vitest';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
 import { both, moves, toneOf, ToneWatch, withTone } from '@editmamei/verbs/correct/tone.ts';
+import { SHOWS } from '@editmamei/verbs/correct/looks.ts';
 import { VerbEngine } from '@editmamei/verbs/engine.ts';
 import type { EditorAdapter } from '@editmamei/verbs/types.ts';
 import { verbNamed, type Args } from './probe.ts';
@@ -55,7 +56,7 @@ describe('what an edit did to them', () => {
   it('says it again when it was undone and came back', () => {
     const w = watch();
     expect(w.after('a', toneOf(washed)!, 'tones')).toBeTruthy();
-    expect(w.after('a', start, undefined)).toBeUndefined();
+    expect(w.after('a', start, 'anew')).toBeUndefined();
     expect(w.after('a', toneOf(washed)!, 'tones')).toBeTruthy();
   });
 
@@ -73,17 +74,54 @@ describe('what an edit did to them', () => {
     expect(w.after('a', toneOf(jpeg(5, 60))!, 'tones')).toContain('washing out');
   });
 
+  it('does not blame an edit for what an undo brought back', () => {
+    // A bright sky, cropped off, and the crop undone.
+    const w = new ToneWatch();
+    w.looked('a', toneOf(washed)!);
+    expect(w.after('a', start, 'slight')).toBeUndefined();
+    expect(w.after('a', toneOf(washed)!, 'anew')).toBeUndefined();
+    expect(w.after('a', toneOf(washed)!, 'tones')).toBeUndefined();
+  });
+
+  it('blames only the call that made it worse', () => {
+    const w = watch();
+    w.after('a', toneOf(jpeg(5, 60))!, 'tones');
+    expect(w.after('a', toneOf(jpeg(5, 50))!, 'tones')).toBeUndefined();
+  });
+
+  it('keeps a bounded number of photos', () => {
+    const w = watch();
+    for (let i = 0; i < 100; i++) w.looked(`p${i}`, start);
+    expect(w.knows('a')).toBe(false);
+    expect(w.knows('p99')).toBe(true);
+  });
+
   it('compares with nothing when the photo was never seen before the edit', () => {
     expect(new ToneWatch().after('a', toneOf(washed)!, 'tones')).toBeUndefined();
   });
 
   it('knows which calls change the tones and which bring new content', () => {
     expect(moves('add_adjustment', 'curves')).toBe('tones');
-    expect(moves('add_effect', 'gaussian_blur')).toBeUndefined();
+    const all = Object.entries(SHOWS).flatMap(([v, ops]) => ops.map((op) => [v, op] as const));
+    const that = (did: string) =>
+      new Set(all.filter(([v, op]) => moves(v, op) === did).map(([v]) => v));
+    expect([...that('tones')].sort()).toEqual([
+      'add_adjustment',
+      'add_effect',
+      'develop',
+      'match_layer',
+      'relight',
+    ]);
+    // What may take an edit back or change its reach is compared from there on.
+    for (const v of ['history', 'layer', 'layer_mask', 'manage_filters'])
+      expect(that('anew')).toContain(v);
+    expect(moves('add_adjustment', 'invert')).toBe('anew');
+    expect(moves('add_effect', 'gaussian_blur')).toBe('slight');
     expect(moves('place_image', 'default')).toBe('content');
-    expect(moves('history', 'undo')).toBeUndefined();
-    expect(both('tones', undefined)).toBe('tones');
+    expect(moves('product_shot', 'default')).toBe('content');
+    expect(both(undefined, 'tones')).toBe('tones');
     expect(both('tones', 'content')).toBe('content');
+    expect(both('tones', 'anew')).toBe('anew');
     // Cropped and brightened in one list: the brightening is still told.
     expect(both(moves('crop', 'default'), 'tones')).toBe('tones');
     expect(both('tones', moves('crop', 'default'))).toBe('tones');
@@ -98,8 +136,8 @@ describe('what an edit did to them', () => {
 });
 
 /** An editor whose photo looks as `now` says. */
-function engine() {
-  const state = { now: good };
+function engine(previewsAllowed = () => true) {
+  const state = { now: good, other: good };
   const run = (result: ToolResult) => ({ tool: 'stand_in', run: async () => result });
   const adapter: EditorAdapter = {
     editor: 'photoshop',
@@ -111,14 +149,17 @@ function engine() {
       open_photo: { default: run({ content: [], structuredContent: { document: 'ps:7' } }) },
       add_adjustment: { curves: run({ content: [] }), exposure: run({ content: [] }) },
       close_photo: { default: run({ content: [] }) },
+      place_image: { file: run({ content: [] }) },
+      history: { undo: run({ content: [] }) },
       preview: {
         default: {
           tool: 'stand_in',
-          run: async () => ({
-            content: [
-              { type: 'image', data: state.now.toString('base64'), mimeType: 'image/jpeg' },
-            ],
-          }),
+          run: async (_a, ctx) => {
+            const jpg = ctx.doc?.id === '8' ? state.other : state.now;
+            return {
+              content: [{ type: 'image', data: jpg.toString('base64'), mimeType: 'image/jpeg' }],
+            };
+          },
         },
       },
     },
@@ -127,6 +168,7 @@ function engine() {
     adapters: [adapter],
     invoke: async () => ({ content: [] }),
     has: () => true,
+    previewsAllowed,
   });
   const call = (verb: string, args: Args) => e.call(verbNamed(verb), args);
   return { e, state, call };
@@ -176,5 +218,63 @@ describe('through the engine', () => {
       return { content: [{ type: 'text', text: 'done' }] };
     });
     expect(warningOf(r)).toContain('near white now');
+  });
+
+  it('puts new content in a list down to its own photo, whichever comes last', async () => {
+    for (const last of ['ps:7', 'ps:8']) {
+      const { e, state, call } = engine();
+      await call('preview', { document: 'ps:7' });
+      await call('preview', { document: 'ps:8' });
+      const r = await e.withOnePicture(async () => {
+        const placed = await call('place_image', {
+          file_path: 'C:/Photos/page.png',
+          document: 'ps:7',
+        });
+        expect(placed.isError, JSON.stringify(placed)).toBeFalsy();
+        state.now = washed;
+        await call('add_adjustment', { ...EXPOSURE, document: 'ps:8' });
+        if (last === 'ps:7') await call('add_adjustment', EXPOSURE);
+        return { content: [] };
+      });
+      expect(warningOf(r), last).toBeUndefined();
+      expect(warningOf(await call('add_adjustment', EXPOSURE)), last).toBeUndefined();
+    }
+  });
+
+  it('starts over for a photo a list opens under a number used before', async () => {
+    const { e, state, call } = engine();
+    await call('open_photo', { file_path: 'C:/Photos/a.jpg' });
+    state.now = washed;
+    const r = await e.withOnePicture(async () => {
+      await call('open_photo', { file_path: 'C:/Photos/b.jpg' });
+      await call('add_adjustment', EXPOSURE);
+      return { content: [] };
+    });
+    expect(warningOf(r)).toBeUndefined();
+  });
+
+  it('does not blame the edit after an undo', async () => {
+    const { state, call } = engine();
+    await call('open_photo', { file_path: 'C:/Photos/a.jpg' });
+    state.now = washed;
+    await call('history', { op: 'undo', document: 'ps:7' });
+    expect(warningOf(await call('add_adjustment', EXPOSURE))).toBeUndefined();
+  });
+
+  it('forgets a photo its host gave another number', async () => {
+    const { e, state, call } = engine();
+    await call('open_photo', { file_path: 'C:/Photos/a.jpg' });
+    e.moveDocument({ editor: 'photoshop', id: '7' }, { editor: 'photoshop', id: '9' });
+    state.now = washed;
+    expect(warningOf(await call('add_adjustment', EXPOSURE))).toBeUndefined();
+  });
+
+  it('measures nothing while pictures are off', async () => {
+    let allowed = false;
+    const { state, call } = engine(() => allowed);
+    await call('preview', { document: 'ps:7' });
+    allowed = true;
+    state.now = washed;
+    expect(warningOf(await call('add_adjustment', EXPOSURE))).toBeUndefined();
   });
 });

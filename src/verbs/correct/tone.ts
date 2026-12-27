@@ -58,41 +58,51 @@ export function toneIn(result: ToolResult | undefined): Tone | undefined {
   return image?.type === 'image' ? toneOf(Buffer.from(image.data, 'base64')) : undefined;
 }
 
-/** The calls that change the tones of what is there: what they do to the photo is watched. */
-const TONAL: Readonly<Record<string, readonly string[] | true>> = {
-  add_adjustment: true,
+/**
+ * What a shown call does to the tones of the photo:
+ * - tones: it edits them, so what it did is told;
+ * - slight: it changes little of them (a crop, a repair, a blur), and hides no edit beside it;
+ * - content: it brings something into the frame with tones of its own;
+ * - anew: it may take edits back, or change how far they reach, so the photo is compared from here.
+ */
+export type Moves = 'tones' | 'slight' | 'content' | 'anew';
+
+const TONAL: Readonly<Record<string, readonly string[]>> = {
   develop: ['adjust_layer'],
-  match_layer: true,
+  match_layer: ['default'],
   relight: ['render'],
   add_effect: ['shadows_highlights', 'color_lookup', 'equalize'],
 };
-/** The calls that bring something large into the frame, or change what is in it. */
-const NEW_CONTENT = new Set([
-  'place_image',
-  'shape',
-  'fill',
-  'paint',
-  'canvas_size',
-  'replace_sky',
+/** Adjustments made for a look that has few tones: white or gray is what was asked for. */
+const DELIBERATE = new Set(['invert', 'threshold', 'posterize', 'gradient_map']);
+const SLIGHT = new Set(['crop', 'transform_image', 'retouch', 'text', 'add_effect']);
+const ANEW = new Set([
+  'open_photo',
+  'new_canvas',
+  'history',
+  'layer',
+  'layer_mask',
+  'manage_filters',
+  'smart_object',
+  'bake',
+  'convert_mode',
 ]);
 
-/** What a call does to the tones: changes them, or changes what they are the tones of (new content, or less of the photo). */
-export type Moves = 'tones' | 'content' | 'framing' | undefined;
-
+/** A call not named here counts as new content: its tones are then never put down to an edit. */
 export function moves(verb: string, op: string): Moves {
-  const ops = Object.hasOwn(TONAL, verb) ? TONAL[verb] : undefined;
-  if (ops === true || ops?.includes(op)) return 'tones';
-  if (verb === 'crop') return 'framing';
-  return NEW_CONTENT.has(verb) ? 'content' : undefined;
+  if (verb === 'add_adjustment') return DELIBERATE.has(op) ? 'anew' : 'tones';
+  if (Object.hasOwn(TONAL, verb) && TONAL[verb]!.includes(op)) return 'tones';
+  if (SLIGHT.has(verb)) return 'slight';
+  return ANEW.has(verb) ? 'anew' : 'content';
 }
 
-/**
- * What a list of calls does. New content wins, as its tones can't be told from the edit's; a crop
- * does not hide an edit of the tones beside it.
- */
-export function both(a: Moves, b: Moves): Moves {
-  return (['content', 'tones', 'framing'] as const).find((m) => a === m || b === m);
+/** What two calls did together: what can't be told apart from an edit of the tones wins over it. */
+export function both(a: Moves | undefined, b: Moves): Moves {
+  return (['anew', 'content', 'tones', 'slight'] as const).find((m) => a === m || b === m)!;
 }
+
+/** Photos remembered at once; the longest unseen goes first. */
+const MOST = 100;
 
 interface Watched {
   /** The photo before any edit of its tones. */
@@ -126,20 +136,32 @@ export class ToneWatch {
 
   /** The photo was looked at and not edited: the first look is its start. */
   looked(photo: string, now: Tone): void {
-    if (!this.photos.has(photo)) this.photos.set(photo, { start: now, last: now, said: {} });
+    if (this.photos.has(photo)) return;
+    this.photos.set(photo, { start: now, last: now, said: {} });
+    if (this.photos.size > MOST) this.photos.delete(this.photos.keys().next().value as string);
+  }
+
+  /** A call changed the photo and no picture of it was measured: its start may hold no longer. */
+  unseen(photo: string, did: Moves): void {
+    if (did === 'content' || did === 'anew') this.forget(photo);
   }
 
   /** What to say after a call that left the photo at `now`. Each thing is said once while it holds. */
   after(photo: string, now: Tone, did: Moves): string | undefined {
     const w = this.photos.get(photo);
-    if (!w) {
-      // Never seen before the edit, so there is nothing to compare it with.
+    if (!w || did === 'anew') {
+      // Nothing to compare it with: never seen before the edit, or another state of the photo now.
+      this.forget(photo);
       this.looked(photo, now);
       return undefined;
     }
-    if (did === 'content' || did === 'framing') {
+    // Used last, so forgotten last.
+    this.photos.delete(photo);
+    this.photos.set(photo, w);
+    const before = w.last;
+    if (did !== 'tones') {
       // A white page or a dark band brings its own tones: they are not the edit's doing.
-      const by = minus(now, w.last);
+      const by = minus(now, before);
       w.start = { nearWhite: w.start.nearWhite + by.nearWhite, black: w.start.black + by.black };
     }
     w.last = now;
@@ -150,13 +172,18 @@ export class ToneWatch {
     if (!hazy) delete w.said.black;
     if (did !== 'tones') return undefined;
     const say: string[] = [];
-    if (washed && (w.said.white === undefined || now.nearWhite >= w.said.white + WASHED)) {
+    // Only what this call made worse is told of it.
+    if (
+      washed &&
+      now.nearWhite > before.nearWhite &&
+      (w.said.white === undefined || now.nearWhite >= w.said.white + WASHED)
+    ) {
       w.said.white = now.nearWhite;
       say.push(
         `${Math.round(now.nearWhite)}% of the photo is near white now; before the edits of its tones it was ${Math.max(0, Math.round(w.start.nearWhite))}%. Light parts may be washing out: look whether the whites keep their texture, and if not, brighten less, or only the dark parts.`
       );
     }
-    if (hazy && !w.said.black) {
+    if (hazy && now.black > before.black && !w.said.black) {
       w.said.black = true;
       say.push(
         'The blacks have turned gray, which looks hazy: keep the curve’s first point at [0, 0] and exposure’s offset at 0, and open dark areas with levels gamma.'

@@ -157,7 +157,7 @@ Generated from the tool tables in \`src/verbs/\`. A test keeps the two identical
   field is now \`document\`.
 - Each call names its document and its layer. Nothing switches the active document or the
   selected layer first.
-- \`tool_guide tool=<name>\` shows a tool's fields. \`status\` lists every tool.
+- \`tool_guide tool=<name>\` shows a tool's fields, and \`tool_guide\` alone lists every tool.
 
 ## Tools
 

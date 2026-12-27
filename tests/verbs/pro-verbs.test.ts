@@ -10,7 +10,7 @@ import { KERNEL_ABI } from '@editmamei/kernel/host-api.ts';
 import { CORE_VERBS, GENERATED } from '@editmamei/verbs/catalog.ts';
 import { convertCall } from '@editmamei/verbs/convert.ts';
 import { coveringVerb, legacyToVerb } from '@editmamei/verbs/legacy.ts';
-import { orGeneralPlan } from '@editmamei/verbs/general-plan.ts';
+import { generalPlan, orGeneralPlan } from '@editmamei/verbs/general-plan.ts';
 import { createVerbsModule } from '@editmamei/verbs/module.ts';
 import { OpRegistry } from '@editmamei/verbs/providers.ts';
 
@@ -170,6 +170,24 @@ describe('Pro verbs in the verbs module', () => {
     expect(calls).toEqual([]);
   });
 
+  it.each([
+    [{ op: 'nope' }, 'ps_ping'],
+    [{ op: 'plan', document: 'nowhere:1' }, 'ps_ping'],
+    [{ op: 'plan', document: 'ps:7' }, 'none'],
+  ])('plan_edit still refuses a call that is wrong in itself: %j with %s', async (call, tool) => {
+    const { h, registered } = host([tool]);
+    createVerbsModule({ spec: (n) => specs.get(n), ops: new OpRegistry() }).register(h);
+    const res = (await registered.get('plan_edit')!.handler({ ...call })) as ToolResult;
+    expect(res.isError, JSON.stringify(res)).toBe(true);
+    expect(res.structuredContent!.code).not.toBe('needs_pro');
+  });
+
+  it('names nothing a GIMP session lacks', () => {
+    const said = textOf(generalPlan('plan'));
+    expect(said).not.toMatch(/replace_last|\bundo it\b/);
+    expect(said).toContain('GIMP has no undo there: keep a history checkpoint');
+  });
+
   it('leaves another refusal of plan_edit a refusal', () => {
     const other = { ...text('No.'), isError: true, structuredContent: { code: 'bad_input' } };
     expect(orGeneralPlan(other, 'plan')).toBe(other);
@@ -207,7 +225,7 @@ describe('Pro verbs in the verbs module', () => {
     const review = (await registered
       .get('plan_edit')!
       .handler({ op: 'review', document: 'ps:3' })) as ToolResult;
-    expect(review.structuredContent).toMatchObject({ needs_pro: true });
+    expect(review.structuredContent).toMatchObject({ code: 'needs_pro' });
   });
 
   it('plan_edit op=find needs no document', async () => {

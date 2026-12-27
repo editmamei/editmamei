@@ -40,7 +40,7 @@ The Community edition covers the core editing surface most photographers need da
 - **Text, including on an object:** `text` creates and edits live text layers (font, size, color, alignment, a fixed box), and in Photoshop sets text on a named object, sized to its width
 - **History:** `history` undoes and redoes in Photoshop and PhotoCraft, and keeps checkpoints in every editor
 - **Visual verification:** `preview` returns JPEGs inline; `compare` measures regions; `get_histogram` returns 256-bin per-channel histograms with mean, stdev and median
-- **Document insight:** `inspect` reads camera metadata (make, model, lens, ISO, focal length, GPS), the layer tree, history and fonts, lists the open documents, and `status` gives a capability overview
+- **Document insight:** `inspect` reads camera metadata (make, model, lens, ISO, focal length, GPS), the layer tree, history and fonts, and lists the open documents; `status` says which editors are connected, and `tool_guide` lists every tool
 - **Image placement:** `place_image` adds image files to the document
 - **Scene awareness, on your machine:** `read_scene` measures the horizon and the tonal zones, and finds objects and faces
 - **AI selections and sky replacement:** `select` with `mode=subject` or `mode=sky` (Photoshop's Sensei selections, or PhotoCraft's own), each returning the same feedback as every other selection so the AI can verify before committing, plus `replace_sky` (Photoshop) to swap a sky from a preset or your own file
