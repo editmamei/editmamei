@@ -27,6 +27,9 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **A Photoshop that is busy for a moment no longer fails your edit.** On Windows, Photoshop turns a call away while a dialog
+  is open or it is still working. Editmamei now tries again for up to 5 seconds, and for up to 30 seconds after a step that
+  took too long. It also waits before it reports a slow save or open as failed.
 - **Hidden layers and AI selections work the same when Photoshop is not in English.** Changing the opacity, or moving or
   resizing a hidden layer, now shows the layer and tries again, and a refused Select Subject, Select Sky, Focus Area or
   Sky Replacement says what to do next. Both looked for Photoshop's English error text; they now read its error number.

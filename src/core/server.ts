@@ -196,8 +196,9 @@ export const FIRST_RUN_DISCLOSURE =
  * command behind it for up to 30s. A normal pingState round trip takes ~1.2s; 3s
  * leaves generous headroom for a slow machine. Worst-case queue occupancy is this
  * value PLUS the runner's SIGTERM kill grace (killGraceMs, 2s — see run-child.ts)
- * before a timed-out probe actually releases the queue, so ~5s, not 3s — still a
- * large improvement over the 30s default. Abandoning the probe when Photoshop is
+ * before a timed-out probe actually releases the queue, and once more this value
+ * when a busy Photoshop turns it away first: ~8s, not 3s — still a large
+ * improvement over the 30s default. Abandoning the probe when Photoshop is
  * slow to answer is strictly better than making a real user wait on it — the
  * version just stays 'unknown' a while longer, which is honest, not wrong.
  */

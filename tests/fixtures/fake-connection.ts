@@ -15,6 +15,8 @@ export interface FakeConnectionOptions {
   currentlyRunning?: boolean;
   /** How full Photoshop is, from 0 to 1. Change it later with `full`. */
   full?: number;
+  /** What waitUntilFree() answers. Defaults to true: the fake has nothing to wait for. */
+  free?: boolean;
   /** What ping() answers. Defaults to `info !== null`; false models a detected install that won't answer. */
   pingReaches?: boolean;
 }
@@ -41,6 +43,8 @@ export class FakePhotoshopConnection {
   public pingCalls = 0;
   public versionCalls = 0;
   public full: number | undefined;
+  public waits: number[] = [];
+  private readonly free: boolean;
   private reminded = 0;
   private completed = 0;
 
@@ -60,6 +64,7 @@ export class FakePhotoshopConnection {
   constructor(options: FakeConnectionOptions = {}) {
     this.info = options.info === undefined ? DEFAULT_INFO : options.info;
     this.full = options.full;
+    this.free = options.free ?? true;
     this.result = options.result ?? '{ status: "ok" }';
     this.resultFor = options.resultFor;
     this.throwOnExecute = options.throwOnExecute ?? null;
@@ -119,8 +124,11 @@ export class FakePhotoshopConnection {
     return this.info;
   }
 
-  /** Mirrors PhotoshopConnection.skipSettleAfterTimeout. The fake has nothing to wait for. */
-  skipSettleAfterTimeout(): void {}
+  /** Mirrors PhotoshopConnection.waitUntilFree, and records the limit it was given. */
+  async waitUntilFree(limitMs: number): Promise<boolean> {
+    this.waits.push(limitMs);
+    return this.free;
+  }
 
   /** Mirrors PhotoshopConnection.hasReachedPhotoshop (2026-08-11). */
   hasReachedPhotoshop(): boolean {

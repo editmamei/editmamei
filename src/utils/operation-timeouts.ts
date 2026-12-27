@@ -70,6 +70,17 @@ export const PHOTOSHOP_MIN_BUDGET_MS = 30_000;
 export const PHOTOSHOP_SETTLE_TIMEOUT_MS = 30_000;
 
 /**
+ * How long a call waits for a Photoshop that turns scripts away: outside a
+ * timeout, and after a full `PHOTOSHOP_SETTLE_TIMEOUT_MS` that got no answer.
+ * Most busy spells end within it. A dialog doesn't, and shouldn't cost every
+ * call the full wait.
+ */
+export const PHOTOSHOP_BUSY_RETRY_MS = 5_000;
+
+/** The pause between two tries at a Photoshop that turns scripts away. */
+export const PHOTOSHOP_BUSY_POLL_MS = 500;
+
+/**
  * Whether a failure message is a script timeout: `run-child.ts`'s rejection, the
  * queue watchdog's plain fallback, or macOS's AppleEvent timeout (-1712).
  * Deliberately doesn't match "modal", see the `ERROR_CLASS_TABLE` ordering note
@@ -83,14 +94,24 @@ export function isScriptTimeoutMessage(message: string): boolean {
   return /Script execution timeout|AppleEvent timed out|(?:^|[\s(])-1712(?:[\s)]|$)/i.test(message);
 }
 
+/**
+ * Whether Windows turned a script away because Photoshop was busy
+ * (RPC_E_SERVERCALL_RETRYLATER, `go-core/com_windows.go`). The script never
+ * started, so it is safe to send again. Only at the end, where the core binary
+ * puts the code: the number inside a script's own error text is no refusal.
+ */
+export function isBusyRefusal(message: string): boolean {
+  return /\(0x8001010A\)\s*$/i.test(message);
+}
+
 /** `ps_open_document` — large RAW files can exceed 30s on first ACR engine init. */
 export const OPEN_DOCUMENT_TIMEOUT_MS = 120_000;
 
 /**
- * Bounded budget for the post-timeout success re-probe (3b) — deliberately
- * short. It only needs to walk `app.documents`, not wait on Photoshop; a
- * probe that itself times out means PS is still busy and we fall back to the
- * original timeout error rather than waiting indefinitely.
+ * Bounded budget for the post-timeout success re-probe (3b), deliberately
+ * short: once for the wait until Photoshop answers, and once for the script
+ * that walks `app.documents`. Running out means PS is still busy, and we fall
+ * back to the original timeout error rather than waiting indefinitely.
  */
 export const OPEN_DOCUMENT_REPROBE_TIMEOUT_MS = 10_000;
 
@@ -105,10 +126,10 @@ export const OPEN_DOCUMENT_REPROBE_TIMEOUT_MS = 10_000;
 export const SAVE_PSD_TIMEOUT_MS = 120_000;
 
 /**
- * Budget for `reprobeSavedPsd`'s readiness script. Photoshop runs one script
- * at a time, so this script only returns once the save it kept running has
- * finished; a probe that times out too means the save is still going, and the
- * caller gets the original timeout error.
+ * How long `reprobeSavedPsd` waits for Photoshop to answer. Photoshop runs one
+ * script at a time, so it only answers once the save it kept running has
+ * finished; no answer means the save is still going, and the caller gets the
+ * original timeout error.
  */
 export const SAVE_PSD_REPROBE_TIMEOUT_MS = 30_000;
 
