@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { ToolDefinition, ToolResult } from '../core/tool-registry.js';
+import type { ToolDefinition, ToolResult } from '../core/tool-registry.js';
 import { PhotoshopConnection } from '../platform/connection.js';
 import type { SnippetClient } from '../api/snippet-client.js';
 import { runScript } from '../utils/run-script.js';

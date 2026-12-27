@@ -76,7 +76,7 @@ const VERBS: ToolInfo[] = [
   verb('get_histogram', 'photos', [], { readOnlyHint: true }),
   verb('mark_up', 'photos', ['document', 'regions'], { readOnlyHint: true }),
   verb('add_effect', 'editing', ['type', 'map_path']),
-  verb('place_image', 'editing', ['file_path', 'x', 'document']),
+  verb('place_image', 'editing', ['file_path', 'at', 'document']),
   verb('develop', 'editing', ['file_path', 'preset'], { destructiveHint: true }),
   verb('replace_sky', 'editing', ['sky_file']),
   verb('retouch', 'editing', ['op', 'offset_px'], { destructiveHint: true }),
@@ -405,7 +405,7 @@ describe('path-taking verbs ask as the old tools did', () => {
       )
     ).toEqual({ destructive: false, everyTime: false });
     expect(
-      await withList.check(call('place_image', { file_path: '/Users/me/Brand/a.png', x: 10 }))
+      await withList.check(call('place_image', { file_path: '/Users/me/Brand/a.png', at: [10, 0] }))
     ).toEqual({ destructive: false, everyTime: false });
     expect(
       await withList.check(call('open_photo', { file_path: '/Users/me/Other/a.jpg' }))

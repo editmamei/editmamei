@@ -200,6 +200,12 @@ describe('the folder listing', () => {
     expect([...reads, ...other].sort()).toEqual(takes);
     expect(takes).toEqual(expect.arrayContaining(DESCRIBED_ARGS.list_folder));
   });
+
+  it('a folder grant knows every argument of place_image', () => {
+    const verb = HAND_WRITTEN.find((v) => v.name === 'place_image')!;
+    const { reads, other } = FOLDER_CALLS.place_image;
+    expect(new Set([...reads, ...other])).toEqual(new Set([...Object.keys(verb.input.properties ?? {}), 'document', 'editor']));
+  });
 });
 
 describe('the chat deny-list', () => {

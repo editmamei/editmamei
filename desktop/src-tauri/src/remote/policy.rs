@@ -44,6 +44,9 @@ struct Rule {
     /// Fields that list open photos.
     #[serde(default)]
     documents: Vec<String>,
+    /// The field that names a second open photo, which the call takes something from. With it, no file has to be read.
+    #[serde(default)]
+    from: Option<String>,
     /// The field that lists files to read.
     #[serde(default)]
     read_each: Option<String>,
@@ -611,6 +614,11 @@ pub fn document_lists(verb: &str) -> &'static [String] {
     policy().verbs.get(verb).map_or(&[], |r| &r.documents)
 }
 
+/// The field of this verb that names a second open photo.
+pub fn from_field(verb: &str) -> Option<&'static String> {
+    policy().verbs.get(verb).and_then(|r| r.from.as_ref())
+}
+
 /// Whether a call names open photos in a field of either kind.
 pub fn shows_photos(verb: &str, args: &Map<String, Value>) -> bool {
     let given = |f: &String| match args.get(f) {
@@ -783,6 +791,15 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
     if verb == STEPS {
         return steps(args).map(Decision::Steps);
     }
+    decide_by(rule, verb, args, shared)
+}
+
+fn decide_by(
+    rule: &Rule,
+    verb: &str,
+    args: &Map<String, Value>,
+    shared: &Shared,
+) -> Result<Decision, String> {
     let op = args.get("op");
     let looks = op
         .and_then(Value::as_str)
@@ -807,6 +824,14 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
         && !is_photo_id(d)
     {
         return Err("document takes an id like \"pc:0\", as open_photo gave it.".into());
+    }
+    let from = rule.from.as_ref().and_then(|f| args.get(f).map(|d| (f, d)));
+    if let Some((f, d)) = from
+        && !is_photo_id(d)
+    {
+        return Err(format!(
+            "{f} takes the id of an open photo, like \"pc:0\", as open_photo gave it."
+        ));
     }
     for f in &rule.photos {
         let good = |v: &Value| {
@@ -861,7 +886,14 @@ pub fn decide(verb: &str, args: &Map<String, Value>, shared: &Shared) -> Result<
         out.insert(f.clone(), real.to_string_lossy().into());
     }
     for f in &rule.read {
-        let raw = text(f)?.ok_or_else(|| format!("{f} is needed."))?;
+        let raw = match text(f)? {
+            Some(raw) => raw,
+            None if from.is_some() => {
+                out.remove(f);
+                continue;
+            }
+            None => return Err(format!("{f} is needed.")),
+        };
         if let Some(id) = account_photo(raw) {
             if !shared.allow.receive {
                 return Err("Getting photos from the person's account is switched off on this computer. The person can switch it on under Remote control in Editmamei Desktop.".into());
@@ -1258,6 +1290,40 @@ mod tests {
         assert_eq!(refused(Allow { save: false, ..all }), ["export_photo"]);
         assert_eq!(all.words(), "look,preview,edit,save");
         assert_eq!(Allow { edit: false, ..all }.words(), "look,preview,save");
+    }
+
+    #[test]
+    fn a_second_open_photo_stands_in_for_the_file() {
+        let p = place("second");
+        let rule: Rule = serde_json::from_value(json!({
+            "needs": "edit",
+            "fields": ["label", "file_path", "from_document", "document"],
+            "read": ["file_path"],
+            "from": "from_document",
+        }))
+        .unwrap();
+        let ask = |a: Value| decide_by(&rule, "place_image", a.as_object().unwrap(), &p.shared);
+        let Ok(Decision::Run { args, .. }) =
+            ask(json!({ "label": "dog", "from_document": "pc:7", "file_path": null }))
+        else {
+            panic!("not run")
+        };
+        assert_eq!(
+            Value::Object(args),
+            json!({ "label": "dog", "from_document": "pc:7" })
+        );
+        assert!(ask(json!({ "file_path": at(&p, "Photos/a.jpg") })).is_ok());
+        for bad in [
+            json!({ "label": "dog" }),
+            json!({ "from_document": null }),
+            json!({ "from_document": 7 }),
+            json!({ "from_document": "ps:7" }),
+            json!({ "from_document": at(&p, "Photos/a.jpg") }),
+            // A file that is named is held to the shared folders, whatever else is given.
+            json!({ "from_document": "pc:7", "file_path": at(&p, "Private/d.jpg") }),
+        ] {
+            assert!(ask(bad.clone()).is_err(), "{bad}");
+        }
     }
 
     #[test]

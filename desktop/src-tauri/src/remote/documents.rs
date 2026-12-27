@@ -145,6 +145,33 @@ impl Open {
         Ok(Some(place))
     }
 
+    /// Puts the engine's name in the field that names a second open photo, before `aim`. With no `document`, the photo
+    /// the call is about is the only other one that is open, unless the person opened that one.
+    pub fn aim_from(&self, args: &mut Map<String, Value>, field: &str) -> Result<(), String> {
+        let Some(d) = args.get(field) else {
+            return Ok(());
+        };
+        let n = d.as_str().and_then(number);
+        let from = self.photos.iter().find(|p| Some(p.id) == n).ok_or_else(|| {
+            format!("The photo in {field} is not open here any more. status lists what is; open_photo opens it again.")
+        })?;
+        if !args.contains_key("document") {
+            let others: Vec<_> = self.photos.iter().filter(|p| p.id != from.id).collect();
+            match others[..] {
+                [one] if one.ours => {
+                    args.insert("document".into(), format!("{PREFIX}{}", one.id).into());
+                }
+                _ => {
+                    return Err(format!(
+                        "Say with document which open photo it goes into; {field} is the one it comes from. status lists them."
+                    ));
+                }
+            }
+        }
+        args.insert(field.into(), from.document.clone().into());
+        Ok(())
+    }
+
     /// Puts the engine's names in a field that gives each place in a layout one of the open photos, or lists several.
     pub fn aim_each(&self, args: &mut Map<String, Value>, field: &str) -> Result<(), String> {
         let photos: Vec<(String, &mut Value)> = match args.get_mut(field) {
@@ -448,6 +475,36 @@ mod tests {
         o.is_now(&list("400", &[]), true);
         o.opened("ps:16", true, Some("400"));
         assert_eq!(aimed(&o, json!({})).unwrap(), "ps:16");
+    }
+
+    #[test]
+    fn a_second_photo_leaves_the_other_as_the_one_meant() {
+        let mut o = Open::default();
+        let a = o.opened("ps:1", true, Some("400"));
+        let b = o.opened("ps:2", true, Some("400"));
+        let from = |o: &Open, id: u32, more: Value| {
+            let mut args = more.as_object().unwrap().clone();
+            args.insert("from_document".into(), format!("pc:{id}").into());
+            o.aim_from(&mut args, "from_document")?;
+            o.aim(&mut args)?;
+            Ok::<_, String>(Value::Object(args))
+        };
+        let both = json!({ "from_document": "ps:1", "document": "ps:2" });
+        assert_eq!(from(&o, a, json!({})).unwrap(), both);
+        let said = json!({ "document": format!("pc:{b}") });
+        assert_eq!(from(&o, a, said).unwrap(), both);
+        assert!(from(&o, 0, json!({})).is_err());
+        // A third photo, or one that the person opened, has to be named.
+        o.opened("ps:3", true, Some("400"));
+        assert!(from(&o, a, json!({})).unwrap_err().contains("document"));
+        let mut o = Open::default();
+        let a = o.opened("ps:1", true, Some("400"));
+        assert!(from(&o, a, json!({})).is_err());
+        o.opened("ps:2", false, Some("400"));
+        assert!(from(&o, a, json!({})).is_err());
+        let mut none = Map::new();
+        o.aim_from(&mut none, "from_document").unwrap();
+        assert!(none.is_empty());
     }
 
     #[test]
