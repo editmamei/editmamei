@@ -563,10 +563,28 @@ impl Rig {
     }
     /// Until nothing more happens. The question it ends with, if there is one.
     fn settle(&mut self) -> Done {
+        let mut asked: Vec<(Id, Option<String>)> = Vec::new();
         for _ in 0..40 {
             match self.round() {
-                Ok(d) if !d.soon => return d,
-                Ok(_) | Err(Fail::Later(_)) => {}
+                Ok(d) => {
+                    if let Some(Ask::Trash(ids) | Ask::Remove(ids)) = &d.ask {
+                        let known = &self.s.base.photos;
+                        let of = |id: &Id| known.get(id).and_then(|k| k.hash.clone());
+                        asked = ids.iter().map(|id| (id.clone(), of(id))).collect();
+                    } else {
+                        // Without an answer it goes away only for a file that turned out to be an edit.
+                        let w = self.w();
+                        for (id, was) in asked.drain(..).filter(|(_, was)| was.is_some()) {
+                            let same =
+                                |f: &F| f.id.as_ref() == Some(&id) && was == Some(hash(&f.text));
+                            assert!(!w.files.values().any(same), "{id} is asked no more: {w:#?}");
+                        }
+                    }
+                    if !d.soon {
+                        return d;
+                    }
+                }
+                Err(Fail::Later(_)) => {}
                 Err(e) => panic!("{e:?}"),
             }
         }
@@ -1844,6 +1862,58 @@ fn a_hidden_folder_that_is_an_album_already_stays_one() {
 }
 
 #[test]
+fn the_question_about_a_hidden_album_that_is_gone_in_the_account_waits_for_an_answer() {
+    // The folder of the album is hidden, or in one that is.
+    for (dir, yes) in [
+        (".old", true),
+        (".old", false),
+        (".put\\Coast", true),
+        (".put\\Coast", false),
+    ] {
+        let mut r = Rig::new();
+        many(&mut r, 12);
+        {
+            let mut w = r.w();
+            if dir.contains('\\') {
+                w.dirs.insert(".put".into(), None);
+            }
+            w.move_dir("Coast", dir);
+        }
+        r.settle();
+        let kept = Place::new(Some(dir), "3.jpg");
+        {
+            let mut w = r.w();
+            let f = w.files.get_mut(&kept).unwrap();
+            (f.here, f.clean) = (true, true);
+            w.photos.clear();
+            w.albums.clear();
+        }
+        let asks = |d: Done| matches!(d.ask, Some(Ask::Remove(ids)) if ids.len() == 12);
+        assert!(asks(r.settle()), "{dir}");
+        // Nor does what is saved in there meanwhile go to the account.
+        r.w().write(Some(dir), "new.jpg", "mine");
+        r.calls();
+        for _ in 0..3 {
+            assert!(asks(r.settle()), "{dir}");
+        }
+        r.restart();
+        assert!(asks(r.settle()), "{dir}");
+        assert_eq!(r.w().files.len(), 13);
+        r.answer(yes);
+        assert!(r.settle().ask.is_none());
+        assert_eq!(r.calls(), Vec::<String>::new());
+        let mut left = vec![Place::new(Some(dir), "new.jpg").text()];
+        if !yes {
+            left.insert(0, kept.text());
+        }
+        assert_eq!(r.show(), left);
+        let w = r.w();
+        assert_eq!(w.bin.len(), usize::from(yes));
+        assert!(w.photos.is_empty() && r.s.base.dirs.is_empty() && r.s.base.photos.is_empty());
+    }
+}
+
+#[test]
 fn a_copy_is_a_photo_of_its_own() {
     let mut r = Rig::new();
     r.w().add("a.jpg", "one", &[]);
@@ -2163,20 +2233,28 @@ fn whatever_happens_both_sides_agree_in_the_end_and_nothing_is_lost() {
                     .values()
                     .map(|d| d.file.to_lowercase())
                     .collect();
+            let known: BTreeSet<Id> = r.s.base.dirs.keys().cloned().collect();
             let was_album = |w: &World, at: &Place| {
                 let dir = at.dir.as_deref().unwrap_or_default();
                 let mut all = dir.match_indices('\\').map(|(i, _)| &dir[..i]).chain([dir]);
                 all.any(|d| {
-                    (d == dir || is_dot(d)) && {
-                        w.dirs.get(d).is_some_and(|id| id.is_some())
-                            || albums.contains(&d.to_lowercase())
-                    }
+                    let says = w.dirs.get(d).and_then(|id| id.as_ref());
+                    (d == dir || is_dot(d))
+                        && (says.is_some_and(|a| known.contains(a) || w.albums.contains_key(a))
+                            || albums.contains(&d.to_lowercase()))
                 })
             };
+            // One that a yes was given to, or needed none, goes once there is a bin.
+            let stays: Vec<Place> =
+                r.s.base
+                    .photos
+                    .values()
+                    .filter_map(|k| k.stays.clone())
+                    .collect();
             // By name: the folder around it can get another one from the account.
             let put_away = |w: &World| -> Vec<(String, String)> {
                 let of = |(at, f): (&Place, &F)| {
-                    let away = f.here && w.put_away(at) && !was_album(w, at);
+                    let away = f.here && w.put_away(at) && !was_album(w, at) && !stays.contains(at);
                     away.then(|| (at.file.clone(), f.text.clone()))
                 };
                 w.files.iter().filter_map(of).collect()
@@ -2426,6 +2504,22 @@ fn no_photo_goes_to_an_account_without_a_yes_to_it() {
     assert!(
         !super::is_mixed(&inner, true, &documents) && !super::is_mixed(&empty, false, &documents)
     );
+    // With a yes it is that folder only while there are photos in it. To which ones, `to_ask` checks.
+    let goes = |dir: &std::path::Path, ours, agreed| {
+        super::goes_inside(dir, ours, &[home.clone(), dir.to_path_buf()], agreed)
+    };
+    assert!(goes(&inner, false, None) && !goes(&inner, false, Some(now.of)));
+    assert!(goes(&empty, false, None) && goes(&empty, false, Some(now.of)));
+    std::fs::write(empty.join("notes.txt"), "mine").unwrap();
+    assert!(goes(&empty, false, Some(now.of)));
+    assert!(goes(&root.join("None"), false, Some(now.of)));
+    assert!(!goes(&empty, true, None) && !goes(&inner, true, Some(now.of)));
+    assert!(!super::goes_inside(
+        &empty,
+        false,
+        std::slice::from_ref(&home),
+        None
+    ));
     std::fs::remove_dir_all(&root).unwrap();
     // What cannot be read is no empty folder.
     assert!(to_ask(&root, false, false, None).is_err());
@@ -2492,6 +2586,7 @@ fn an_empty_folder_can_be_the_same_as_any_storage() {
 #[test]
 #[cfg(windows)]
 fn a_folder_that_cannot_be_read_whole_is_not_taken_for_one_without_photos() {
+    use super::shell::Shell;
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     let root = std::env::temp_dir().join(format!("editmamei-shut-{}", std::process::id()));
@@ -2507,8 +2602,15 @@ fn a_folder_that_cannot_be_read_whole_is_not_taken_for_one_without_photos() {
             .open(&shut)
             .unwrap();
         let asked = super::to_ask(&root, false, false, None);
+        let look = || Shell::new(&root).unwrap().look();
+        let seen = look();
         drop(alone);
         assert!(asked.unwrap_err().contains("could not be read"), "{name}");
+        assert!(
+            seen.is_err_and(|e| e.contains("could not be read")),
+            "{name}"
+        );
+        assert!(look().is_ok_and(|d| !d.files.is_empty()), "{name}");
     }
     assert_eq!(super::found(&root).unwrap().unwrap().photos, 1);
     std::fs::remove_dir_all(&root).unwrap();

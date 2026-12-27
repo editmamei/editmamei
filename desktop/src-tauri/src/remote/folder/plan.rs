@@ -554,16 +554,22 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
     let hidden: HashSet<&str> = disk
         .dirs
         .iter()
-        .map(|d| (d.file.as_str(), d.hidden))
-        .filter(|(d, hidden)| *hidden && dir_of.get(d).copied().flatten().is_none())
-        .map(|(d, _)| d)
+        .filter(|d| d.hidden)
+        .map(|d| d.file.as_str())
         .collect();
-    // Also in a folder of such a one, unless that is an album itself.
-    let in_hidden = |f: &File| {
+    // In a hidden folder that is no album, or in a folder of such a one, unless that is an album itself.
+    let put_away = |f: &File, is_album: &dyn Fn(&str) -> bool| {
         f.at.dir.as_deref().is_some_and(|d| {
-            let mut above = d.match_indices('\\').map(|(i, _)| &d[..i]);
-            dir_of.get(d).copied().flatten().is_none()
-                && (hidden.contains(d) || above.any(|a| hidden.contains(a)))
+            let mut all = d.match_indices('\\').map(|(i, _)| &d[..i]).chain([d]);
+            !is_album(d) && all.any(|a| hidden.contains(a) && !is_album(a))
+        })
+    };
+    let album_of = |d: &str| dir_of.get(d).copied().flatten();
+    let in_hidden = |f: &File| put_away(f, &|d| album_of(d).is_some());
+    // The same once the folders of albums that the account has no more are the person's own.
+    let will_be_hidden = |f: &File| {
+        put_away(f, &|d| {
+            album_of(d).is_some_and(|a| cloud.albums.contains_key(a))
         })
     };
 
@@ -787,7 +793,7 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         if f.hidden {
             continue;
         }
-        if in_hidden(f) {
+        if will_be_hidden(f) {
             // One with nothing in it goes when nobody has its photo any more, after the file in the photo's place.
             if let Some(id) = f.id.as_ref().filter(|id| {
                 !f.here && !cloud.photos.contains_key(*id) && !base.photos.contains_key(*id)
@@ -935,6 +941,20 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
     } else if !gone_here.is_empty() {
         out.acts.push(Act::Trash { ids: gone_here });
     }
+    // A hidden folder is an album until the photos in it are gone: after that nothing in it is a photo, and nobody could be asked.
+    let waits: Vec<&str> = gone_there
+        .iter()
+        .map(|(id, _)| files[id.as_str()])
+        .filter(|f| will_be_hidden(f))
+        .filter_map(|f| f.at.dir.as_deref())
+        .collect();
+    let holds = |file: &str| {
+        waits.iter().any(|d| {
+            d.strip_prefix(file)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+        })
+    };
+    ends.retain(|a| !matches!(a, Act::RemoveDir { file, .. } if holds(file)));
     // Those that stayed for want of a bin were to go already.
     let (again, gone_there): (Vec<_>, Vec<_>) = gone_there
         .into_iter()

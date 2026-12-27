@@ -34,8 +34,9 @@ earlier versions are preserved in the archived wiki repository's
   were deleted in your account over the last 24 hours, and a question it asked stays until you answer it.
 - **The photo folder in Desktop leaves hidden folders alone.** Folders like `.thumbnails` no longer become albums in your
   account. One that is an album already stays one.
-- **Choosing Documents, Desktop or Downloads as the photo folder makes a new folder inside it.** Desktop no longer offers to
-  add everything in there to your account. One that was your photo folder before can still be it.
+- **Choosing Documents, Desktop or Downloads as the photo folder makes a new folder inside it.** So does a folder that holds
+  one of them. Desktop no longer offers to add everything in there to your account. One that was your photo folder before
+  can still be it.
 - **Photos in the Desktop photo folder stay when your account gets a new photo storage.** The folder turns itself off, keeps
   what was downloaded, and asks before those photos go to your account.
 

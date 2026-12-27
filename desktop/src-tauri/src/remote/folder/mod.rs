@@ -863,6 +863,12 @@ fn is_mixed(root: &Path, ours: bool, mixed: &[PathBuf]) -> bool {
     !ours && mixed.iter().any(|m| is_in(m, root))
 }
 
+/// Whether the photo folder is a new one in the folder that the settings have, as `choose` would make it. A yes is to photos in that
+/// very folder: with none there, it is a yes to nothing.
+fn goes_inside(root: &Path, ours: bool, mixed: &[PathBuf], agreed: Option<u32>) -> bool {
+    is_mixed(root, ours, mixed) && !(agreed.is_some() && found(root).is_ok_and(|f| f.is_some()))
+}
+
 /// Folders where everything a person has ends up, not only photos. Their folder for pictures is none of them.
 fn mixed(app: &AppHandle) -> Vec<PathBuf> {
     let p = app.path();
@@ -892,9 +898,8 @@ fn turn_on_at(app: &AppHandle, agreed: Option<u32>, inside: bool) -> Result<(), 
         .ok_or("Sign in first, so this computer is in your account.")?;
     let was = settings(app);
     let mut folder = was.folder.clone().unwrap_or_else(|| default_folder(app));
-    // The settings can still have one that `choose` takes no more. A yes is to the photos in that very folder.
     let ours = was_ours(app, &folder, &id.user);
-    let inside = inside || agreed.is_none() && is_mixed(&folder, ours, &mixed(app));
+    let inside = inside || goes_inside(&folder, ours, &mixed(app), agreed);
     if inside {
         folder.push(FOLDER);
     }
