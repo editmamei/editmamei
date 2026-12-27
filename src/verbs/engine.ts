@@ -55,7 +55,7 @@ import {
 import { withCutOff } from './correct/edges.js';
 import { without } from './correct/work.js';
 import { repairedAt, roomAround, showsLook } from './correct/looks.js';
-import { both, moves, toneIn, ToneWatch, withTone, type Moves } from './correct/tone.js';
+import { moves, together, toneIn, ToneWatch, withTone, type Moves } from './correct/tone.js';
 import type { Box } from './correct/read.js';
 import {
   changesSelection,
@@ -145,7 +145,7 @@ const DOCUMENT_KEYS = new Set(['image', 'document', 'id']);
 interface Listed {
   doc?: DocRef;
   photo?: string;
-  did: Map<string, Moves>;
+  did: Map<string, Set<Moves>>;
 }
 
 export class VerbEngine {
@@ -400,7 +400,7 @@ export class VerbEngine {
     if (list) {
       if (looks) {
         Object.assign(list, { doc, photo });
-        if (photo !== undefined) list.did.set(photo, both(list.did.get(photo), did));
+        if (photo !== undefined) list.did.set(photo, new Set(list.did.get(photo)).add(did));
       }
       return result;
     }
@@ -420,7 +420,7 @@ export class VerbEngine {
     if (!looks) return told;
     const places =
       verb.name === 'retouch' ? repairedAt(op, args, result.structuredContent ?? {}) : [];
-    return this.withLook(told, doc, places, photo, did);
+    return this.withLook(told, doc, places, photo, [did]);
   }
 
   /** The context for reading `doc`, made the one the editor acts on. Undefined when it can't be. */
@@ -453,10 +453,10 @@ export class VerbEngine {
     doc: DocRef,
     places: readonly Box[] = [],
     photo?: string,
-    did?: Moves
+    did: Iterable<Moves> = []
   ): Promise<ToolResult> {
     const unmeasured = (r: ToolResult): ToolResult => {
-      if (photo !== undefined && did) this.tones.unseen(photo, did);
+      if (photo !== undefined) this.tones.unseen(photo, did);
       return r;
     };
     if (!this.measuring()) return unmeasured(result);
@@ -478,7 +478,8 @@ export class VerbEngine {
     );
     // A part of the photo says nothing of the whole.
     const now = part || shown === result || photo === undefined ? undefined : toneIn(seen);
-    return now && did ? withTone(shown, this.tones.after(photo!, now, did)) : unmeasured(shown);
+    const all = together(did);
+    return now && all ? withTone(shown, this.tones.after(photo!, now, all)) : unmeasured(shown);
   }
 
   async call(verb: VerbSpec, args: Record<string, unknown>): Promise<ToolResult> {
@@ -629,6 +630,9 @@ export class VerbEngine {
       return refuse(`${name} could not be taken back. ${why}`);
     }
     this.lastEdits.moved(k, 'undo', 1);
+    // Compared from where an edit of the tones left it, but not from a look that is gone again.
+    const toned = this.toneKey(doc, by);
+    if (toned !== undefined) this.tones.unseen(toned, [moves(last.verb, last.op)]);
     const recount = this.takenBack.kept(k);
     const told = this.takenBack.after(k, HISTORY, 'undo', { steps: 1 });
 

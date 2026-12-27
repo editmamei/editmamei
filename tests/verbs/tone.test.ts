@@ -5,7 +5,7 @@
 import { encode } from 'jpeg-js';
 import { describe, expect, it } from 'vitest';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
-import { both, moves, toneOf, ToneWatch, withTone } from '@editmamei/verbs/correct/tone.ts';
+import { moves, together, toneOf, ToneWatch, withTone } from '@editmamei/verbs/correct/tone.ts';
 import { SHOWS } from '@editmamei/verbs/correct/looks.ts';
 import { VerbEngine } from '@editmamei/verbs/engine.ts';
 import type { EditorAdapter } from '@editmamei/verbs/types.ts';
@@ -119,12 +119,12 @@ describe('what an edit did to them', () => {
     expect(moves('add_effect', 'gaussian_blur')).toBe('slight');
     expect(moves('place_image', 'default')).toBe('content');
     expect(moves('product_shot', 'default')).toBe('content');
-    expect(both(undefined, 'tones')).toBe('tones');
-    expect(both('tones', 'content')).toBe('content');
-    expect(both('tones', 'anew')).toBe('anew');
+    expect(together([])).toBeUndefined();
+    expect(moves('crop', 'default')).toBe('framing');
+    expect(together(['tones', 'content'])).toBe('content');
+    expect(together(['tones', 'anew'])).toBe('anew');
     // Cropped and brightened in one list: the brightening is still told.
-    expect(both(moves('crop', 'default'), 'tones')).toBe('tones');
-    expect(both('tones', moves('crop', 'default'))).toBe('tones');
+    expect(together([moves('crop', 'default'), 'tones'])).toBe('tones');
   });
 
   it('puts the words before the picture and beside a warning there is', () => {
@@ -138,19 +138,29 @@ describe('what an edit did to them', () => {
 /** An editor whose photo looks as `now` says. */
 function engine(previewsAllowed = () => true) {
   const state = { now: good, other: good };
-  const run = (result: ToolResult) => ({ tool: 'stand_in', run: async () => result });
+  let edits = 0;
+  const run = (result: ToolResult, by = 0) => ({
+    tool: 'stand_in',
+    run: async () => {
+      edits += by;
+      return result;
+    },
+  });
+  const edit = run({ content: [] }, 1);
   const adapter: EditorAdapter = {
     editor: 'photoshop',
     presenceTool: 'ps_ping',
     present: () => true,
     listDocuments: async () => [{ id: '7', name: 'a', active: true }],
     focus: async () => {},
+    undoable: () => edits,
     bindings: {
       open_photo: { default: run({ content: [], structuredContent: { document: 'ps:7' } }) },
-      add_adjustment: { curves: run({ content: [] }), exposure: run({ content: [] }) },
+      add_adjustment: { curves: edit, exposure: edit, invert: edit },
       close_photo: { default: run({ content: [] }) },
       place_image: { file: run({ content: [] }) },
-      history: { undo: run({ content: [] }) },
+      history: { undo: run({ content: [], structuredContent: { undone: 1 } }, -1) },
+      crop: { default: run({ content: [] }) },
       preview: {
         default: {
           tool: 'stand_in',
@@ -239,6 +249,42 @@ describe('through the engine', () => {
       expect(warningOf(r), last).toBeUndefined();
       expect(warningOf(await call('add_adjustment', EXPOSURE)), last).toBeUndefined();
     }
+  });
+
+  it.each([false, true])(
+    'puts a crop in a list down to its own photo when another comes last (brightened too: %s)',
+    async (brightened) => {
+      const { e, state, call } = engine();
+      await call('preview', { document: 'ps:7' });
+      await e.withOnePicture(async () => {
+        const region = { x: 0, y: 0, width: 50, height: 50 };
+        const cropped = await call('crop', { region, document: 'ps:7' });
+        expect(cropped.isError, JSON.stringify(cropped)).toBeFalsy();
+        if (brightened) await call('add_adjustment', EXPOSURE);
+        state.now = washed;
+        await call('add_adjustment', { ...EXPOSURE, document: 'ps:8' });
+        return { content: [] };
+      });
+      expect(warningOf(await call('add_adjustment', EXPOSURE))).toBeUndefined();
+    }
+  );
+
+  it.each([
+    ['invert', undefined],
+    ['exposure', 'near white now'],
+  ])('compares an edit in place of %s with the right start', async (first, says) => {
+    // An inverted photo is no start to compare with; one that was brightened keeps its own.
+    const { state, call } = engine();
+    state.now = first === 'invert' ? washed : good;
+    await call('open_photo', { file_path: 'C:/Photos/a.jpg' });
+    if (first === 'invert') state.now = good;
+    const args = first === 'invert' ? { type: 'invert', document: 'ps:7' } : EXPOSURE;
+    await call('add_adjustment', args);
+    state.now = washed;
+    const r = await call('add_adjustment', { ...EXPOSURE, exposure: 2, replace_last: true });
+    expect(r.structuredContent?.replaced, JSON.stringify(r)).toBe(true);
+    if (says) expect(warningOf(r)).toContain(says);
+    else expect(warningOf(r)).toBeUndefined();
   });
 
   it('starts over for a photo a list opens under a number used before', async () => {

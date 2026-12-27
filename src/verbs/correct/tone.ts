@@ -61,11 +61,12 @@ export function toneIn(result: ToolResult | undefined): Tone | undefined {
 /**
  * What a shown call does to the tones of the photo:
  * - tones: it edits them, so what it did is told;
- * - slight: it changes little of them (a crop, a repair, a blur), and hides no edit beside it;
+ * - slight: it changes little of them (a repair, a blur), and hides no edit beside it;
+ * - framing: it leaves less of the photo, or more, and hides no edit beside it;
  * - content: it brings something into the frame with tones of its own;
  * - anew: it may take edits back, or change how far they reach, so the photo is compared from here.
  */
-export type Moves = 'tones' | 'slight' | 'content' | 'anew';
+export type Moves = 'tones' | 'slight' | 'framing' | 'content' | 'anew';
 
 const TONAL: Readonly<Record<string, readonly string[]>> = {
   develop: ['adjust_layer'],
@@ -75,7 +76,8 @@ const TONAL: Readonly<Record<string, readonly string[]>> = {
 };
 /** Adjustments made for a look that has few tones: white or gray is what was asked for. */
 const DELIBERATE = new Set(['invert', 'threshold', 'posterize', 'gradient_map']);
-const SLIGHT = new Set(['crop', 'transform_image', 'retouch', 'text', 'add_effect']);
+const SLIGHT = new Set(['retouch', 'text', 'add_effect']);
+const FRAMING = new Set(['crop', 'transform_image']);
 const ANEW = new Set([
   'open_photo',
   'new_canvas',
@@ -93,12 +95,14 @@ export function moves(verb: string, op: string): Moves {
   if (verb === 'add_adjustment') return DELIBERATE.has(op) ? 'anew' : 'tones';
   if (Object.hasOwn(TONAL, verb) && TONAL[verb]!.includes(op)) return 'tones';
   if (SLIGHT.has(verb)) return 'slight';
+  if (FRAMING.has(verb)) return 'framing';
   return ANEW.has(verb) ? 'anew' : 'content';
 }
 
-/** What two calls did together: what can't be told apart from an edit of the tones wins over it. */
-export function both(a: Moves | undefined, b: Moves): Moves {
-  return (['anew', 'content', 'tones', 'slight'] as const).find((m) => a === m || b === m)!;
+/** What calls did together: what can't be told apart from an edit of the tones wins over it. */
+export function together(did: Iterable<Moves>): Moves | undefined {
+  const all = new Set(did);
+  return (['anew', 'content', 'tones', 'framing', 'slight'] as const).find((m) => all.has(m));
 }
 
 /** Photos remembered at once; the longest unseen goes first. */
@@ -141,9 +145,9 @@ export class ToneWatch {
     if (this.photos.size > MOST) this.photos.delete(this.photos.keys().next().value as string);
   }
 
-  /** A call changed the photo and no picture of it was measured: its start may hold no longer. */
-  unseen(photo: string, did: Moves): void {
-    if (did === 'content' || did === 'anew') this.forget(photo);
+  /** Calls changed the photo and no picture of it was measured: its start may hold no longer. */
+  unseen(photo: string, did: Iterable<Moves>): void {
+    if ([...did].some((m) => m !== 'tones' && m !== 'slight')) this.forget(photo);
   }
 
   /** What to say after a call that left the photo at `now`. Each thing is said once while it holds. */
