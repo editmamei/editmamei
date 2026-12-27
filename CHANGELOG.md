@@ -30,6 +30,17 @@ earlier versions are preserved in the archived wiki repository's
   works. File names, deletes and other steps that need your say are never decided for you.
 - **A text can be changed and moved in one call.** `text` `op=set` now takes `at` with another change: the text is changed,
   then put there.
+- **An edit can name what it is for.** `on` takes a thing in the photo, like "the red car", "subject", "background" or
+  "sky", and `not_on` everything but it. Editmamei selects it, makes the edit and puts your own selection back, in one
+  call. When the thing isn't found nothing changes, and the answer says so. It works for `add_adjustment`, `add_effect`
+  and a new `layer_mask`. GIMP finds things by name, not "subject".
+- **Trying another value takes one call.** `replace_last` takes back the last edit and makes the new one in its place. It
+  only ever takes back your assistant's own last call of the same tool, and it puts that edit back when the new one
+  fails. In Photoshop and PhotoCraft; GIMP has no undo that Editmamei can use.
+- **An edit answers with a picture of the result.** Your assistant used to ask for it in a call of its own. A repair shows
+  the part it repaired, undo and redo list the layers, and a list of steps shows one picture at the end. With previews
+  turned off there are none.
+- **The tool list leaves out more that the editor in use can't do,** most of all in GIMP.
 
 ### Fixed
 
