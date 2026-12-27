@@ -10,13 +10,6 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
-### Added
-
-- **Signing in to Editmamei Desktop turns Pro on.** If you bought Pro with the email of your Editmamei account, you no longer
-  need to paste the license key. If you are signed in already, it turns on when the app starts. Signing out turns it off on
-  that computer and frees its place. Pasting a key still works, with or without an account, and Pro you turned on that way
-  stays on when you sign out.
-
 ### Changed
 
 - **Your assistant finds a photo in one step.** `list_folder` looks through a folder and the folders inside it, and
@@ -69,13 +62,25 @@ earlier versions are preserved in the archived wiki repository's
 - **Select Sky and Select Subject in Photoshop give the real reason when they find nothing.** A hidden or empty layer is
   named, where it used to say that Photoshop lacked its sky model. Both now read the lowest visible layer with a picture in
   it, and no longer show a hidden layer while they look.
-- **The photo folder in Desktop asks before many photos go, also when they go a few at a time.** It counts the photos that
-  were deleted in your account over the last 24 hours, and a question it asked stays until you answer it.
 - **The photo folder in Desktop leaves hidden folders alone.** Folders like `.thumbnails` no longer become albums in your
   account. One that is an album already stays one.
 - **Choosing Documents, Desktop or Downloads as the photo folder makes a new folder inside it.** So does a folder that holds
   one of them. Desktop no longer offers to add everything in there to your account. One that was your photo folder before
   can still be it.
+
+## [Editmamei Desktop 0.12.4] — 2026-12-27
+
+### Added
+
+- **Signing in to Editmamei Desktop turns Pro on.** If you bought Pro with the email of your Editmamei account, you no longer
+  need to paste the license key. If you are signed in already, it turns on when the app starts. Signing out turns it off on
+  that computer and frees its place. Pasting a key still works, with or without an account, and Pro you turned on that way
+  stays on when you sign out.
+
+### Fixed
+
+- **The photo folder in Desktop asks before many photos go, also when they go a few at a time.** It counts the photos that
+  were deleted in your account over the last 24 hours, and a question it asked stays until you answer it.
 - **Photos in the Desktop photo folder stay when your account gets a new photo storage.** The folder turns itself off, keeps
   what was downloaded, and asks before those photos go to your account.
 
