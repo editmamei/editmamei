@@ -42,7 +42,9 @@ function photos(fails?: string) {
       throw new Error(`${fails} failed`);
     };
   }
-  const to = { id: 1, activeLayer: { isBackgroundLayer: true }, layers: [placed] };
+  const before = { isBackgroundLayer: true };
+  const pets = { typename: 'LayerSet', name: 'Pets', layers: [] };
+  const to = { id: 1, activeLayer: before as unknown, layers: [placed, pets] };
   const from = {
     id: 2,
     layers: [1],
@@ -51,7 +53,7 @@ function photos(fails?: string) {
     crop: () => undefined,
     activeLayer: { duplicate: () => void layers.unshift('Dog') },
   };
-  return { layers, documents: [to, from] };
+  return { layers, documents: [to, from], before, to };
 }
 
 describe('placing a cut-out in Photoshop', () => {
@@ -61,16 +63,18 @@ describe('placing a cut-out in Photoshop', () => {
     expect(layers).toEqual(['Dog', 'Background']);
   });
 
-  it.each(['resize', 'translate'])('takes the layer back when it cannot be fitted: %s', (step) => {
-    const { layers, documents } = photos(step);
-    expect(() => run(putScript(2, 1, HOW), documents)).toThrow(`${step} failed`);
+  it.each(['move', 'resize', 'translate'])('takes the layer back when it fails to %s', (step) => {
+    const { layers, documents, before, to } = photos(step);
+    const how = { ...HOW, group: 'Pets' };
+    expect(() => run(putScript(2, 1, how), documents)).toThrow(`${step} failed`);
     expect(layers).toEqual(['Background']);
+    expect(to.activeLayer).toBe(before);
   });
 
   it('places nothing when the group is not there', () => {
     const { layers, documents } = photos();
-    expect(() => run(putScript(2, 1, { ...HOW, group: 'Pets' }), documents)).toThrow(
-      'No group named "Pets".'
+    expect(() => run(putScript(2, 1, { ...HOW, group: 'Cats' }), documents)).toThrow(
+      'No group named "Cats".'
     );
     expect(layers).toEqual(['Background']);
   });

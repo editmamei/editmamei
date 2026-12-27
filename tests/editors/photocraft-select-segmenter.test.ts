@@ -169,6 +169,35 @@ describe('selectSubject', () => {
     expect(ids).not.toContain('select.loadSelection');
   });
 
+  it.each([
+    ['select.refineEdge', { hair: true }],
+    ['select.modify.feather', { featherPx: 2 }],
+    ['select.inverse', { invert: true }],
+  ])('is refused when %s leaves nothing of it', async (empties, m) => {
+    const of = async (go: typeof selectSubject) => {
+      const pc = fakePhotoCraft({ empties, selected: [0, 0, 100, 80] });
+      await expect(go(pc.backend, 0, m)).rejects.toThrow('nothing stays selected');
+      return pc.commands();
+    };
+    await of((pc, i, how) => selectObject(pc, i, { label: 'dog' }, how));
+    await of(selectSubject);
+    // Too unsure for the main thing, but seen in the box PhotoCraft finds.
+    state.objects = [{ ...DOG, bbox: [0, 0, 100, 80], confidence: 0.4 }];
+    expect(await of(selectSubject)).toContain('select.subject');
+  });
+
+  it('is refused when finishing leaves nothing of what PhotoCraft found itself', async () => {
+    state.objects = [];
+    state.fills = false;
+    for (const model of [true, false]) {
+      state.model = model;
+      const pc = fakePhotoCraft({ empties: 'select.inverse' });
+      await expect(selectSubject(pc.backend, 0, { invert: true })).rejects.toThrow(
+        'nothing stays selected'
+      );
+    }
+  });
+
   it('leaves it to PhotoCraft without the model, and where a selection is added to', async () => {
     state.objects = [];
     const pc = fakePhotoCraft();

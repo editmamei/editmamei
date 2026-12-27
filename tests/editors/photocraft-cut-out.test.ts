@@ -10,10 +10,10 @@ function open(fails?: string) {
   const pc = {
     editing: async () => undefined,
     session: async () => ({ documents: [...documents], active: documents.length - 1 }),
-    command: async (id: string) => {
+    command: async (id: string, params: Record<string, unknown>) => {
       ran.push(id);
       if (id === fails) throw new Error(`${id} was refused`);
-      if (id === 'file.close') documents.pop();
+      if (id === 'file.close') documents.splice(Number(params.document), 1);
       else if (ran.length === 1) documents.push('copy');
     },
   } as unknown as PhotoCraftBackend;

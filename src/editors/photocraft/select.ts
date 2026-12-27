@@ -55,6 +55,16 @@ async function result(pc: PhotoCraftBackend, coverage?: number): Promise<Selecte
   };
 }
 
+/** The selection after its last step. Refining, feathering, inverting or taking away can empty it. */
+async function kept(pc: PhotoCraftBackend, coverage?: number): Promise<Selected> {
+  const r = await result(pc, coverage);
+  if (r.hasSelection) return r;
+  throw new PhotoCraftError(
+    'It was found, but with these settings nothing stays selected.',
+    'command_failed'
+  );
+}
+
 export async function selectAll(pc: PhotoCraftBackend, index: number): Promise<Selected> {
   await pc.editing(index);
   await pc.run('Select all', [select.all()]);
@@ -87,7 +97,7 @@ export async function selectClassical(
   }
   const after = finishing(m);
   if (after.length) await pc.run(`Refine ${which}`, after);
-  return result(pc, r.coverage);
+  return kept(pc, r.coverage);
 }
 
 export type { ObjectPrompt };
@@ -150,10 +160,8 @@ export async function selectObject(
     ...finishing(m),
   ];
   if (after.length) await pc.run('Refine object', after);
-  const r = await result(pc, cut.coverage);
-  if (!r.hasSelection) throw new PhotoCraftError(NOTHING_THERE, 'command_failed');
   return {
-    ...r,
+    ...(await kept(pc, cut.coverage)),
     found: cut.found,
     maskQuality: cut.quality,
     ...(hairPx === undefined ? {} : { hairPx }),
@@ -185,13 +193,13 @@ export async function selectSubject(
       const box: ObjectPrompt = { box: [b[0]!, b[1]!, b[0]! + b[2]!, b[1]! + b[3]!] };
       return await selectObject(pc, index, box, m);
     } catch (e) {
-      // Nothing was selected by it, so what PhotoCraft found still is.
+      // Said before anything is selected, so what PhotoCraft found still is.
       if (!(e instanceof PhotoCraftError && e.message === NOTHING_THERE)) throw e;
     }
   }
   const after = finishing(m);
   if (after.length) await pc.run('Refine subject', after);
-  return result(pc, own.coverage);
+  return kept(pc, own.coverage);
 }
 
 /** Load a mask file as `index`'s selection: open it, load its composite, close it. */

@@ -79,7 +79,7 @@ lay.resize(${b.width}/w.width*100,${b.height}/w.height*100,AnchorPosition.MIDDLE
 w=whole();lay.translate(UnitValue(${b.x}-w.x,'px'),UnitValue(${b.y}-w.y,'px'));
 ${TARGET_PIXELS_BODY}
 return {layer:lay.name,box:whole()};
-}catch(e){try{lay.remove();}catch(x){}throw e;}`;
+}catch(e){try{lay.remove();to.activeLayer=sel;}catch(x){}throw e;}`;
 }
 
 export const photoshopCutOut: CutOutKit = {

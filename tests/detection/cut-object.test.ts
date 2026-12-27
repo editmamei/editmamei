@@ -13,12 +13,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveModelPath } from '@editmamei/detection/runtime.ts';
 
-const seen = vi.hoisted(() => ({ objects: [] as unknown[] }));
+const seen = vi.hoisted(() => ({ objects: [] as unknown[], breaks: false }));
 vi.mock('@editmamei/detection/object-detector.ts', () => ({
-  detectObjects: async () => ({ objects: seen.objects }),
+  detectObjects: async () => {
+    if (seen.breaks) throw new Error('no finder');
+    return { objects: seen.objects };
+  },
 }));
 afterEach(() => {
   seen.objects = [];
+  seen.breaks = false;
 });
 
 const img = { width: 100, height: 50, data: new Uint8Array(100 * 50 * 4) };
@@ -195,6 +199,16 @@ describe('hair and fur', () => {
     // The dog's collar, not the dog.
     const part = { box: [100, 80, 160, 100] as [number, number, number, number] };
     expect((await cutObject(fake, img, PHOTO, part, { hair: true })).hair).toBeUndefined();
+  });
+
+  it('are left out, and the box still cut, when what is in it cannot be looked up', async () => {
+    seen.breaks = true;
+    const { fake, boxes } = sam();
+    const box: [number, number, number, number] = [30, 0, 250, 200];
+    const cut = await cutObject(fake, img, PHOTO, { box }, { hair: true });
+    expect(cut.hair).toBeUndefined();
+    expect(cut.coverage).toBeGreaterThan(0);
+    expect(boxes).toHaveLength(1);
   });
 });
 

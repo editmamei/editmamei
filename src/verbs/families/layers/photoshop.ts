@@ -717,6 +717,12 @@ const placeImage = bind(
       ...(s !== undefined ? { width_percent: s, height_percent: s } : {}),
     });
     const placed = sc(r);
+    let layer = typeof placed.layerName === 'string' ? placed.layerName : undefined;
+    // Named before it is fitted, so a caller can find it by its name when a later step fails.
+    if (typeof a.name === 'string') {
+      await must(ctx, 'ps_set_layer', { property: 'name', name: a.name });
+      layer = a.name;
+    }
     if (a.width_px !== undefined || a.height_px !== undefined) {
       const bounds = placed.layerBounds as { width?: unknown; height?: unknown } | undefined;
       const w = num(bounds?.width);
@@ -738,11 +744,6 @@ const placeImage = bind(
     // Photoshop places at the center of the view, which isn't always the canvas: move it.
     const [x, y] = a.at === undefined ? [0, 0] : point(a.at);
     await must(ctx, 'ps_transform_layer', { op: 'move', absolute_x: x, absolute_y: y });
-    let layer = typeof placed.layerName === 'string' ? placed.layerName : undefined;
-    if (typeof a.name === 'string') {
-      await must(ctx, 'ps_set_layer', { property: 'name', name: a.name });
-      layer = a.name;
-    }
     if (typeof a.group === 'string') {
       await run(
         ctx,

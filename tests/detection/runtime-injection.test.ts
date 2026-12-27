@@ -79,7 +79,7 @@ describe('detection runtime — injected (downloaded-module) path', () => {
     );
   });
 
-  it('finds the outline model in a module where the host has none, and in the host first', () => {
+  it('finds the outline model in a module where the host has none, or in the host', () => {
     const moduleDir = mkdtempSync(join(tmpdir(), 'em-module-'));
     const hostDir = mkdtempSync(join(tmpdir(), 'em-host-'));
     mkdirSync(join(moduleDir, 'pro'));

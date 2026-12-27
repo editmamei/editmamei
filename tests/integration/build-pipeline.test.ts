@@ -91,6 +91,11 @@ describe('build pipeline scaffolding', () => {
     }
     const notices = readFileSync(join(REPO_ROOT, 'NOTICES.md'), 'utf8');
     for (const file of loads) expect(notices, file).toContain(`\`${file}\``);
+    const mit = [...notices.matchAll(/```text\r?\n\s*(?:The )?MIT License[\s\S]*?```/g)];
+    expect(mit.length).toBeGreaterThan(1);
+    for (const [text] of mit) {
+      expect(text.replace(/\s+/g, ' ')).toMatch(/USE OR OTHER DEALINGS IN THE SOFTWARE\.? ```$/);
+    }
   });
 
   it('copyProModels stages models/pro/*.onnx into <dist>/models/pro', () => {
