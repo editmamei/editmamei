@@ -120,7 +120,7 @@ export function oldCall(
     const field = discriminatorOf(name, properties)!;
     return {
       run: false,
-      message: `${name} ${field}=${String(args[field])} is gone: ${home.retired} status lists every verb.`,
+      message: `${name} ${field}=${String(args[field])} is gone: ${home.retired} tool_guide lists every verb.`,
     };
   }
   const c = convertCall(name, args);

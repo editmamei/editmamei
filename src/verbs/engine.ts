@@ -55,6 +55,7 @@ import {
 import { withCutOff } from './correct/edges.js';
 import { without } from './correct/work.js';
 import { repairedAt, roomAround, showsLook } from './correct/looks.js';
+import { both, moves, toneIn, ToneWatch, withTone, type Moves } from './correct/tone.js';
 import type { Box } from './correct/read.js';
 import {
   changesSelection,
@@ -146,8 +147,10 @@ export class VerbEngine {
   private readonly sessions = new Map<string, Recent>();
   private readonly takenBack = new TakenBack();
   private readonly lastEdits = new LastEdits();
-  /** Set around a list of steps: the last document a step changed the look of. */
-  private readonly listed = new AsyncLocalStorage<{ doc?: DocRef }>();
+  /** Set around a list of steps: the last document a step changed the look of, and what the steps did. */
+  private readonly listed = new AsyncLocalStorage<{ doc?: DocRef; photo?: string; did?: Moves }>();
+  /** The tones each photo started with, so an edit that washes it out is told. */
+  private readonly tones = new ToneWatch();
 
   constructor(private readonly deps: VerbEngineDeps) {
     this.router = new Router(
@@ -338,10 +341,10 @@ export class VerbEngine {
    * the last document a step changed the look of.
    */
   async withOnePicture(run: () => Promise<ToolResult>): Promise<ToolResult> {
-    const last: { doc?: DocRef } = {};
+    const last: { doc?: DocRef; photo?: string; did?: Moves } = {};
     const result = await this.listed.run(last, run);
     if (!last.doc || isNestedCall('run_steps')) return result;
-    const shown = await this.withLook(result, last.doc);
+    const shown = await this.withLook(result, last.doc, [], last.photo, last.did);
     if (shown === result) return result;
     const document = formatDoc(last.doc, this.router.editors);
     return { ...shown, structuredContent: { ...shown.structuredContent, document } };
@@ -353,15 +356,28 @@ export class VerbEngine {
     verb: VerbSpec,
     op: string,
     args: Args,
-    doc: DocRef
+    doc: DocRef,
+    photo: string
   ): Promise<ToolResult> {
     const looks = showsLook(verb.name, op, args);
+    const did = moves(verb.name, op);
     const list = this.listed.getStore();
     if (list) {
-      if (looks) list.doc = doc;
+      if (looks) {
+        const before = list.photo === photo ? list.did : undefined;
+        Object.assign(list, { doc, photo, did: both(before, did) });
+      }
       return result;
     }
     if (isNestedCall(verb.name)) return result;
+    if (verb.name === 'preview') {
+      const whole = args.region === undefined && !this.tones.knows(photo);
+      const now = whole ? toneIn(result) : undefined;
+      if (now) this.tones.looked(photo, now);
+      return result;
+    }
+    // A number can come back for another photo: the one opened now starts here.
+    if (verb.name === 'open_photo') this.tones.forget(photo);
     let told = result;
     if (verb.name === 'history' && (op === 'undo' || op === 'redo')) {
       told = await this.withLayers(told, doc);
@@ -369,7 +385,7 @@ export class VerbEngine {
     if (!looks) return told;
     const places =
       verb.name === 'retouch' ? repairedAt(op, args, result.structuredContent ?? {}) : [];
-    return this.withLook(told, doc, places);
+    return this.withLook(told, doc, places, photo, did);
   }
 
   /** The context for reading `doc`, made the one the editor acts on. Undefined when it can't be. */
@@ -400,7 +416,9 @@ export class VerbEngine {
   private async withLook(
     result: ToolResult,
     doc: DocRef,
-    places: readonly Box[] = []
+    places: readonly Box[] = [],
+    photo?: string,
+    did?: Moves
   ): Promise<ToolResult> {
     if (this.deps.previewsAllowed?.() === false) return result;
     const ctx = await this.lookingAt(doc);
@@ -412,11 +430,16 @@ export class VerbEngine {
         .catch(() => undefined);
       part = size && roomAround(places, size);
     }
-    return withPhotoSeen(
+    let seen: ToolResult | undefined;
+    const shown = await withPhotoSeen(
       result,
-      async (a) => this.router.available(doc.editor, 'preview', 'default')?.run(a, ctx),
+      async (a) =>
+        (seen = await this.router.available(doc.editor, 'preview', 'default')?.run(a, ctx)),
       part
     );
+    // A part of the photo says nothing of the whole.
+    const now = part || shown === result || photo === undefined ? undefined : toneIn(seen);
+    return now ? withTone(shown, this.tones.after(photo!, now, did)) : shown;
   }
 
   async call(verb: VerbSpec, args: Record<string, unknown>): Promise<ToolResult> {
@@ -1146,12 +1169,14 @@ export class VerbEngine {
         const k = this.photoKey(produced, key);
         this.takenBack.forget(k);
         this.lastEdits.forget(k);
+        this.tones.forget(k);
         // PhotoCraft numbers its photos by their place, so the ones after this are others now.
         const others = produced.editor === 'photocraft';
         if (others) {
           const numbered = (d: string) => d.startsWith('photocraft:');
           this.lastEdits.forgetWhere(numbered);
           this.takenBack.forgetWhere(numbered);
+          this.tones.forgetWhere(numbered);
         }
         const list = this.listed.getStore();
         const at = list?.doc;
@@ -1167,7 +1192,7 @@ export class VerbEngine {
       produced &&
       (scopeOf(verb, op) === 'document' || typeof sc.document === 'string')
     ) {
-      result = await this.shown(result, verb, op, args, produced);
+      result = await this.shown(result, verb, op, args, produced, this.photoKey(produced, key));
     }
     return envelope(result, route.editor, produced, route.why, this.router.editors);
   }

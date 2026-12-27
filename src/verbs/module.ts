@@ -29,6 +29,7 @@ import type { OpImpl, OpRegistry, RegisteredProvider } from './providers.js';
 import { documentFieldFor, editorFieldFor, formatDoc } from './documents.js';
 import { EditorSet, isBuiltinEditor } from './editors.js';
 import { VerbEngine, errorResult } from './engine.js';
+import { orGeneralPlan } from './general-plan.js';
 import { buildGenerated } from './generate.js';
 import {
   renderGuide,
@@ -740,10 +741,30 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       const text = matches.length
         ? matches.map((m) => `- ${m.tool}${m.op ? ` op ${m.op}` : ''}: ${m.why}`).join('\n') +
           '\nThen: tool_guide tool=<name> for how to call it.'
-        : `Nothing matches "${args.query}". status lists every tool.`;
+        : `Nothing matches "${args.query}". tool_guide with no fields lists every tool.`;
       return { content: [{ type: 'text', text }], structuredContent: { matches } };
     }
-    return refuse('Give tool (and op) for one tool’s guide, or query to search.');
+    return toolsByFamily();
+  }
+
+  /** Every tool here by name, in its family. */
+  function toolsByFamily(): ToolResult {
+    const families = Object.values(FAMILIES)
+      .map((f) => ({
+        family: f.id,
+        title: f.title,
+        tools: [
+          ...[...verbs.values()].filter((v) => v.family === f.id).map((v) => v.name),
+          ...Object.keys(TOOL_FAMILIES).filter(
+            (name) => TOOL_FAMILIES[name] === f.id && opts.served?.(name) !== undefined
+          ),
+        ],
+      }))
+      .filter((f) => f.tools.length);
+    const text =
+      families.map((f) => `${f.title}: ${f.tools.join(', ')}`).join('\n') +
+      '\nThen: tool_guide tool=<name> for how to call it.';
+    return { content: [{ type: 'text', text }], structuredContent: { families } };
   }
 
   async function documentsEverywhere(): Promise<ToolResult> {
@@ -870,28 +891,6 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     const here = r.here();
     // The pings look for the editors again: one found only now has documents to list too.
     const docs = here.some((e) => !asked.includes(e)) ? await documentsEverywhere() : listed;
-    const families = Object.values(FAMILIES).map((f) => ({
-      family: f.id,
-      title: f.title,
-      purpose: f.purpose,
-      verbs: [...verbs.values()]
-        .filter((v) => v.family === f.id)
-        .map((v) => ({
-          verb: v.name,
-          ops: v.ops.map((o) => ({
-            op: o.name,
-            consistency: o.consistency,
-            editors: here.filter((e) => r.available(e, v.name, o.name) !== undefined),
-          })),
-        })),
-      host_only: HOST_ONLY.filter((h) => h.family === f.id).map((h) => h.name),
-      tools: Object.keys(TOOL_FAMILIES).filter(
-        (name) => TOOL_FAMILIES[name] === f.id && opts.served?.(name) !== undefined
-      ),
-    }));
-    const lines = families
-      .filter((f) => f.verbs.length || f.tools.length)
-      .map((f) => `${f.title}: ${[...f.verbs.map((v) => v.verb), ...f.tools].join(', ')}`);
     const editors = editorSet.ids.map((e) => ({
       editor: e,
       loaded: loaded.includes(e),
@@ -937,7 +936,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
             (raw.length
               ? `Raw developers: ${raw.map((d) => DEVELOPER_LABEL[d]).join(', ')} (develop op=open_raw).\n`
               : '') +
-            `${(docs.content?.[0] as { text: string }).text}\n\n${lines.join('\n')}`,
+            (docs.content?.[0] as { text: string }).text,
         },
       ],
       structuredContent: {
@@ -948,7 +947,6 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           : null,
         documents: (docs.structuredContent as { documents: unknown }).documents,
         unreachable: (docs.structuredContent as { unreachable: string[] }).unreachable,
-        families,
         raw_developers: raw,
       },
     };
@@ -1186,6 +1184,12 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
           });
         } else if (verb.name === 'tool_guide') {
           define(verb, async (args) => toolGuide(args));
+        } else if (verb.name === 'plan_edit') {
+          define(
+            verb,
+            async (args) => orGeneralPlan(await engine!.call(verb, args), args.op),
+            true
+          );
         } else if (verb.name === 'inspect') {
           define(
             verb,

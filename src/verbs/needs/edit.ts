@@ -237,12 +237,7 @@ export const EDIT: Record<string, VerbNeeds> = {
     alone: ['steps', 'on_error', 'return'],
   },
   status: { rules: [] },
-  tool_guide: {
-    rules: [
-      { kind: 'some_of', fields: ['tool', 'query'], fix: ask('which tool, or what to look for') },
-    ],
-    alone: ['op'],
-  },
+  tool_guide: { rules: [], alone: ['tool', 'op', 'query'] },
 
   plan_edit: {
     rules: [
