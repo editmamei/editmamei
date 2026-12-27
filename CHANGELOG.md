@@ -52,7 +52,8 @@ earlier versions are preserved in the archived wiki repository's
   editor lacks a setting. The answer lists each change in `adjusted`, and anything you didn't get in `not_done`.
 - **The tool list is shorter and says what each action needs.** Your assistant reads the whole list with every message.
   It now says each thing once, is about a sixth smaller, and names the fields an action can't go without. It no longer
-  mentions fields, values or tools that the editor in use doesn't have. `tool_guide` still gives every range and default.
+  mentions fields, values or tools that the editor in use doesn't have, which shortens it most in
+  GIMP. `tool_guide` still gives every range and default.
 - **A selection comes back with a picture.** `select` answers with the photo, the selected part washed red, and the share of
   the photo it covers, and it says so when that is nothing or everything. Your assistant sees a wrong selection before it
   edits with it.
@@ -66,19 +67,19 @@ earlier versions are preserved in the archived wiki repository's
   so. It works for `add_adjustment`, `add_effect` and a new `layer_mask`, in Photoshop and PhotoCraft. PhotoCraft always
   knows "subject", "background" and "sky", and other things where `select` can find them by name.
 - **Trying another value takes one call.** `replace_last` takes back the last edit and makes the new one in its place. It
-  only ever takes back your assistant's own last call of the same tool, and it puts that edit back when the new one
-  fails. In Photoshop and PhotoCraft; GIMP has no undo that Editmamei can use.
+  only ever takes back your assistant's own last call of the same tool. When the new one fails, it puts that edit back, or
+  says that it couldn't. In Photoshop and PhotoCraft; GIMP has no undo that Editmamei can use.
 - **An edit answers with a picture of the result.** Your assistant used to ask for it in a call of its own. A repair shows
   the part it repaired, undo and redo list the layers, and a list of steps shows one picture at the end. With previews
   turned off there are none.
-- **The tool list leaves out more that the editor in use can't do,** most of all in GIMP.
 
 ### Fixed
 
 - **A curve with many points no longer fails in Photoshop and PhotoCraft.** Photoshop takes 16 points and answered a longer
   curve with "a program error"; PhotoCraft takes 19. A longer curve is now thinned to that, and keeps its shape.
-- **"Background" still finds that layer after an edit unlocked it.** Photoshop and PhotoCraft call it "Layer 0" from then on,
-  and the next edit of it failed. Every edit now also finds a layer whose name is written in other letters.
+- **"Background" still finds that layer once it is unlocked.** PhotoCraft calls it "Layer 0" from then on, as Photoshop does
+  when you unlock it yourself, and the next edit of it failed. An edit now also finds a layer when only the capital letters
+  of its name differ. Steps that can't be guessed, such as deleting or merging a layer, still need its exact name.
 - **The Background can be moved in PhotoCraft.** It was refused, though it could be turned and scaled.
 - **Undo in Photoshop takes back what it can.** Asked for more steps than there were, it undid nothing.
 - **Deleting a checkpoint in Photoshop never changes the photo.** Deleted right after going back to it, it took the photo
@@ -86,8 +87,9 @@ earlier versions are preserved in the archived wiki repository's
   checkpoint can now be undone.
 - **A second live effect on a layer no longer lands in the wrong place.** Photoshop and PhotoCraft give all of a layer's
   live effects one mask, so one meant for a selection went where the first had gone, or over the whole layer, and the
-  answer said it had worked. It is now refused, and the answer says how to make it: `add_effect` with `on_copy`, or
-  `bake` first. The same goes for the vignette, `develop`, relight and clarity.
+  answer said it had worked. An effect that can't land where it was meant to is now refused, and the answer says how
+  to make it: `add_effect` with `on_copy`, or `bake` first. The same goes for the vignette and `develop`, and in PhotoCraft
+  for relight and clarity.
 - **A new adjustment in Photoshop says rightly whether it is clipped, inverted and in a group.** The answer said no to each,
   though the layer was right.
 - **An adjustment clipped to a layer in Photoshop stays clipped when that layer is copied or repaired.** Photoshop let go of
