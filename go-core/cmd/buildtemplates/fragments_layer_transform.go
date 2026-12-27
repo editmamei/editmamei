@@ -172,7 +172,9 @@ func init() {
     var __backgroundPromoted = false;
     if (layer.isBackgroundLayer) {
       try {
+        var __bgName = layer.name;
         layer.isBackgroundLayer = false;
+        layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
         throw new Error('Could not promote background layer: ' + eBg.message);
@@ -201,7 +203,9 @@ func init() {
     var __backgroundPromoted = false;
     if (layer.isBackgroundLayer) {
       try {
+        var __bgName = layer.name;
         layer.isBackgroundLayer = false;
+        layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
         throw new Error('Could not promote background layer: ' + eBg.message);
@@ -232,7 +236,9 @@ func init() {
     var __backgroundPromoted = false;
     if (layer.isBackgroundLayer) {
       try {
+        var __bgName = layer.name;
         layer.isBackgroundLayer = false;
+        layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
         throw new Error('Could not promote background layer: ' + eBg.message);
@@ -268,7 +274,9 @@ func init() {
     var __backgroundPromoted = false;
     if (layer.isBackgroundLayer) {
       try {
+        var __bgName = layer.name;
         layer.isBackgroundLayer = false;
+        layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
         throw new Error('Could not promote background layer: ' + eBg.message);
@@ -320,7 +328,9 @@ func init() {
     var __backgroundPromoted = false;
     if (layer.isBackgroundLayer) {
       try {
+        var __bgName = layer.name;
         layer.isBackgroundLayer = false;
+        layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
         throw new Error('Could not promote background layer: ' + eBg.message);
@@ -391,7 +401,9 @@ func init() {
     var __backgroundPromoted = false;
     if (layer.isBackgroundLayer) {
       try {
+        var __bgName = layer.name;
         layer.isBackgroundLayer = false;
+        layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
         throw new Error('Could not promote background layer: ' + eBg.message);
@@ -544,7 +556,9 @@ func init() {
     var __backgroundPromoted = false;
     if (layer.isBackgroundLayer) {
       try {
+        var __bgName = layer.name;
         layer.isBackgroundLayer = false;
+        layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
         throw new Error('Could not promote background layer: ' + eBg.message);
@@ -570,7 +584,9 @@ func init() {
     var __backgroundPromoted = false;
     if (layer.isBackgroundLayer) {
       try {
+        var __bgName = layer.name;
         layer.isBackgroundLayer = false;
+        layer.name = __bgName;
         __backgroundPromoted = true;
       } catch (eBg) {
         throw new Error('Could not promote background layer: ' + eBg.message);

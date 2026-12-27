@@ -352,7 +352,7 @@ const QCS: Record<string, string> = {
 };
 
 const PROMOTE = `var L=app.activeDocument.activeLayer;var promoted=false;
-if(L.isBackgroundLayer){L.isBackgroundLayer=false;promoted=true;}`;
+if(L.isBackgroundLayer){var bn=L.name;L.isBackgroundLayer=false;L.name=bn;promoted=true;}`;
 
 const RESULT_BOX = `var nb=L.boundsNoEffects!==undefined?L.boundsNoEffects:L.bounds;
 return {bounds:{x:nb[0].as('px'),y:nb[1].as('px'),width:nb[2].as('px')-nb[0].as('px'),height:nb[3].as('px')-nb[1].as('px')},background_promoted:promoted};`;

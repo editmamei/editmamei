@@ -39,7 +39,9 @@ function getMinimalContextInfo() {
     // Undoing the op is as simple as deleting the copy.
     var __opOriginal = doc.activeLayer;
     var __opOriginalName = __opOriginal.name;
+    ` + clipRunFind + `(__opOriginal);
     var __opCopy = __opOriginal.duplicate();
+    __clipRun.keep(__opCopy);
     __opCopy.name = %s + ' (' + __opOriginalName + ')';
     doc.activeLayer = __opCopy;
     var __opTargetIsCopy = true;

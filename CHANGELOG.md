@@ -35,6 +35,13 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Fixed
 
+- **An adjustment clipped to a layer in Photoshop stays clipped when that layer is copied or repaired.** Photoshop let go of
+  it, and it then changed everything below.
+- **A second repair of the same layer in Photoshop shows.** It goes on the copy the first repair made, where it used to land
+  hidden underneath it.
+- **The shape of a layer can be added to, taken from or crossed with a selection in Photoshop.** It always failed.
+- **Photoshop's Background keeps its name when an edit unlocks it.** It became "Layer 0", and the next call that named it
+  failed. Healing on a copy no longer unlocks it at all.
 - **Undo works after asking what is selected in Photoshop.** Reading the selection left steps of its own in Photoshop's
   history, and the next undo refused.
 - **Hidden layers and AI selections work the same when Photoshop is not in English.** Changing the opacity, or moving or
