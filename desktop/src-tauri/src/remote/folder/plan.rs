@@ -700,18 +700,19 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         // that album, and once it is none the file would be out of sight: it goes back first, and an edit goes on from there.
         let away = will_be_hidden(f);
         if changed {
-            if f.steady
-                && away
-                && let Some(dir) = &place
-            {
-                let file = names.free(dir.as_deref(), &f.at.file, None);
-                out.acts.push(Act::Move {
-                    id: id.clone(),
-                    from: f.at.clone(),
-                    to: Place::new(dir.as_deref(), &file),
-                    dir: want.map(str::to_string),
-                    edit: true,
-                });
+            if away && let Some(dir) = &place {
+                if f.steady {
+                    let file = names.free(dir.as_deref(), &f.at.file, None);
+                    out.acts.push(Act::Move {
+                        id: id.clone(),
+                        from: f.at.clone(),
+                        to: Place::new(dir.as_deref(), &file),
+                        dir: want.map(str::to_string),
+                        edit: true,
+                    });
+                } else {
+                    out.soon = true;
+                }
             } else if let Some(why) = held(f, notes) {
                 out.left.push((f.at.clone(), why));
             } else if f.steady {
