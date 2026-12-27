@@ -609,6 +609,21 @@ describe('a call it can’t be sure of', () => {
     expect(d.code).toBe('unsupported_field');
   });
 
+  it('drops a soft edge of nothing where none is made, and keeps a real one', async () => {
+    const fill = { op: 'color', layer: 'Shadow', color: '#000000' };
+    const r = await engineCall(
+      photocraft,
+      'fill',
+      { ...fill, feather_px: 0 },
+      { main: () => ok() }
+    );
+    expect(r.refused, r.text).toBe(false);
+    expect(r.main).not.toHaveProperty('feather_px');
+    expect(r.notDone).toEqual([]);
+    const soft = await engineCall(photocraft, 'fill', { ...fill, feather_px: 12 });
+    expect(soft.refused).toBe(true);
+  });
+
   it('places a new picture outside every group when the group is said to be none', async () => {
     const place = { file_path: 'C:/a/logo.png', group: 'none' };
     const r = await engineCall(photocraft, 'place_image', place, { main: () => ok() });

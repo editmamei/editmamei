@@ -455,7 +455,11 @@ function strayFields(verb: VerbSpec, op: string, w: Work): void {
   // A checkpoint is known by its id, so a name for one changes nothing.
   const label = `${verb.name} ${op}` === 'history checkpoint' ? ['name', 'label'] : [];
   const real = stray.filter((k) => !(named && k === 'name'));
-  const nothing = real.filter((k) => Object.hasOwn(props, k) && saysNothing(verb, op, k, w.args));
+  // An edge softened by 0 is a hard one, whichever verb it is sent to.
+  const hardEdge = (k: string): boolean => k === 'feather_px' && w.args[k] === 0;
+  const nothing = real.filter(
+    (k) => hardEdge(k) || (Object.hasOwn(props, k) && saysNothing(verb, op, k, w.args))
+  );
   const nowhere = ON_NO_LAYER[`${verb.name} ${op}`] ?? [];
   const harmless = (k: string): boolean =>
     REMARKS.has(k) ||
