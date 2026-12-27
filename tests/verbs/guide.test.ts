@@ -171,8 +171,6 @@ describe('tool_guide', () => {
     const badOp = await guide({ tool: 'select', op: 'nope' });
     expect(badOp.isError).toBe(true);
     expect(badOp.text).toContain('select has no mode nope. It has: all, none,');
-    const empty = await guide({});
-    expect(empty.isError).toBe(true);
   });
 
   it('answers for a served tool that is not a verb, from its own schema, and only for one served', async () => {
@@ -218,12 +216,17 @@ describe('tool_guide', () => {
     expect((await guide({ tool: 'select' })).text).toMatch(/^# select: /);
   });
 
-  it('lists a served own-name tool in its family in status', async () => {
+  it('lists every tool by family when asked for none, a served own-name tool included', async () => {
     const report: PlainTool = { name: 'report_problem', inputSchema: {} };
     const { registered } = surface((name) => (name === 'report_problem' ? report : undefined));
-    const r = await registered.get('status')!.handler({});
+    const r = await registered.get('tool_guide')!.handler({});
+    expect(r.isError).toBeFalsy();
     const text = r.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
     expect(text).toContain('Help: status, tool_guide, report_problem');
+    const { families } = r.structuredContent as { families: { tools: string[] }[] };
+    expect(families.flatMap((f) => f.tools)).toEqual(
+      expect.arrayContaining(['select', 'plan_edit', 'report_problem'])
+    );
     // One not served is left out of its family.
     expect(text).not.toContain('list_folder');
   });
@@ -241,7 +244,7 @@ describe('tool_guide', () => {
     const job = searchGuides(CORE_VERBS, 'remove the wires');
     expect(job.slice(0, 3).map((m) => m.tool)).toContain('retouch');
     const none = await guide({ query: 'zzzz' });
-    expect(none.text).toBe('Nothing matches "zzzz". status lists every tool.');
+    expect(none.text).toBe('Nothing matches "zzzz". tool_guide with no fields lists every tool.');
   });
 
   it('ranks by name, op and title, and drops matches far below the best', () => {

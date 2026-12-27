@@ -6,8 +6,8 @@ Editmamei 2.0 has **one set of tools for every editor**. A tool works the same w
 
 Three ways to learn a tool's fields:
 
-- `status` lists which editors are connected, the open documents, and every tool by family.
-- `tool_guide tool=<name>` shows one tool's fields, its ops, which editor runs each op, and an example call.
+- `status` lists which editors are connected and the open documents.
+- `tool_guide` lists every tool by family. `tool_guide tool=<name>` shows one tool's fields, its ops, which editor runs each op, and an example call.
 - `tools/list` returns every tool's full schema.
 
 If you used the `ps_*` or `gimp_*` names from earlier versions, [old-tool-names.md](old-tool-names.md) maps every old name to its tool and lists the fields that moved. `editmamei migrate --scan <file or folder>` finds the old names your own files still use.
@@ -18,8 +18,8 @@ In the tables, **Editors** says where an op runs. Where a note names fewer edito
 
 | Tool | What it does | Edition | Editors |
 | --- | --- | --- | --- |
-| `status` | Which editors are connected, their versions, the open documents, and the tool catalog. Call it first. | Community | All three |
-| `tool_guide` | How to call a tool: fields, ops, an example and a sample result. | Community | All three |
+| `status` | Which editors are connected, their versions, and the open documents. Call it first. | Community | All three |
+| `tool_guide` | Every tool by family, or how to call one: fields, ops, an example and a sample result. | Community | All three |
 | `report_problem` | Writes an anonymized diagnostic bundle to your Downloads folder to attach to a bug report. | Community | None needed |
 
 ## Photos
@@ -104,7 +104,7 @@ Plan and review an edit the way a chosen kind of editor would.
 
 | Tool | What it does | Edition | Editors |
 | --- | --- | --- | --- |
-| `plan_edit` | Finds the mindset that fits the photo or your words (`find`), plans the edit with it (`plan`), and reviews the result (`review`). | Pro | All three |
+| `plan_edit` | Finds the mindset that fits the photo or your words (`find`), plans the edit with it (`plan`), and reviews the result (`review`). Without Pro it gives a general plan and critique to follow. | Pro | All three |
 | `my_mindset` | Builds, saves, lists, shows and deletes your own mindsets, kept as `.mindset` files. | Pro | All three |
 | `edit_set` | Edits 2 to 20 photos as one set: a hero photo first, then the rest fitted to match. | Pro | All three |
 

@@ -9,7 +9,7 @@
  *
  * Everything a verb needs is declared here once: its schema, its family, its ops and their
  * consistency class, and the old per-editor tool names it replaces. Tiers, groups, activity
- * classes, the catalog `status` returns and the legacy-name map are all generated from it.
+ * classes, the list of tools and the legacy-name map are all generated from it.
  */
 import type { ObjectSchema, ToolResult } from '../core/tool-registry.js';
 import type { Tier } from '../core/tool-tiers.js';

@@ -15,7 +15,7 @@ Keep the disclosure short. Do not pad it with feature lists. The user opted into
 
 Before any photo-editing work, **make one tool call to see what is connected.** Do NOT infer availability from your tool list, your training, or assumptions about the user's setup — actually call it. Its result is the only source of truth.
 
-- **Call `status`.** Editmamei names each capability once, as a verb that works in every editor (`select`, `add_adjustment`, `export_photo` and so on). `status` lists the connected editors with their versions, the open documents, and every verb with the editors that run it. Work from what it says.
+- **Call `status`.** Editmamei names each capability once, as a verb that works in every editor (`select`, `add_adjustment`, `export_photo` and so on). `status` lists the connected editors with their versions and the open documents; `tool_guide` with no fields lists every verb. Work from what they say.
   - **Success** → MCP is connected. Proceed with the workflow.
   - **Error indicating the tool doesn't exist / isn't registered** (your app's runtime reports "tool not available" or similar) → THEN report the install instructions below.
   - **Any other error** (no editor running, can't detect install, etc.) → relay the actual error to the user verbatim. Do not generalize to "MCP isn't connected" when the MCP server is what reported the error.
@@ -44,7 +44,7 @@ Then stop. Do not invent edits, do not roleplay as if Photoshop is connected, do
 
 The discovery chain is two steps and must be followed in order:
 
-1. **`status`** — which editors are connected, their versions, the open documents, and every verb with the editors that run it.
+1. **`status`** — which editors are connected, their versions, and the open documents.
 2. **`tools/list`** — your authoritative inventory of what tools exist in *this* session. Before the first use of a verb, `tool_guide tool=<verb>` shows its fields.
 
 Never speculate that a tool exists. If you reference an operation that isn't in your `tools/list`, work around it or surface the gap to the user.
@@ -59,7 +59,7 @@ Headless means there's no window to watch: follow progress through `preview`'s r
 
 # PhotoCraft (third editor)
 
-If `status` lists PhotoCraft, its document ids start with `pc:` (`"pc:1"`). Work on a PhotoCraft document only when the user asked for PhotoCraft or opened the photo there. `status` shows which verbs PhotoCraft runs; read `tool_guide` for a verb before its first use there.
+If `status` lists PhotoCraft, its document ids start with `pc:` (`"pc:1"`). Work on a PhotoCraft document only when the user asked for PhotoCraft or opened the photo there. Read `tool_guide` for a verb before its first use there: it says which editors run what.
 
 When the PhotoCraft window is open and allows AI agents, edits show up live there; otherwise it runs headless and you follow the edit through `preview`. `export_photo` writes only inside PhotoCraft's output folder. Headless, that is `Pictures/Editmamei` in the home folder unless the user set another. In the window, it is the folder PhotoCraft's AI agent settings allow. A bare file name saves there, and the result gives the full path. While a dialog is open in the PhotoCraft window, edits and exports are refused, and a call that stalls for a minute is most likely waiting on one: ask the user to close it, then go on.
 
@@ -79,7 +79,7 @@ Apply to every photo-editing request, no exceptions. The loop is the discipline 
 
 # Re-orienting mid-session
 
-If you lose track of what tools exist — this skill scrolled out of context, or you're unsure which tool does a job — call `status` again. It lists every verb with the editors that run it. Use it to find the right verb, then `tool_guide tool=<verb>` for its fields.
+If you lose track of what tools exist — this skill scrolled out of context, or you're unsure which tool does a job — call `tool_guide` with no fields. It lists every verb. Then `tool_guide tool=<verb>` gives its fields and the editors that run it.
 
 # Task precision: subjective vs precision-critical
 
