@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cutObject, CutObjectError } from '@editmamei/detection/cut-object.ts';
+import { cutObject, CutObjectError, dropSpecks } from '@editmamei/detection/cut-object.ts';
 import { hostDetectionRuntime, ModelMissingError } from '@editmamei/detection/runtime.ts';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -73,6 +73,39 @@ describe('cutObject', () => {
     await expect(cutObject(fake, img, PHOTO, { label: 'dog', which: 'middle' })).rejects.toThrow(
       CutObjectError
     );
+  });
+
+  it('drops specks beside the object, and keeps its parts, its holes and what touches at a corner', () => {
+    const [w, h] = [60, 50];
+    const mask = new Uint8Array(w * h);
+    const box = (x: number, y: number, bw: number, bh: number, v = 1) => {
+      for (let r = y; r < y + bh; r++) mask.fill(v, r * w + x, r * w + x + bw);
+    };
+    box(0, 10, 40, 30);
+    box(10, 20, 5, 5, 0); // a hole
+    box(40, 40, 2, 2); // touches the big one at its corner
+    box(45, 10, 3, 3); // a part of its own, big enough
+    const want = mask.slice();
+    box(50, 0, 5, 1);
+    box(2, 5, 1, 4);
+    dropSpecks(mask, w, h);
+    expect(mask).toEqual(want);
+  });
+
+  it('joins a piece whose rows meet only further down', () => {
+    // A comb: three teeth that the last row joins, and a dot between two of them.
+    const rows = ['1000100001', '1010100001', '1000100001', '1111111111'];
+    const wide = rows.map((r) => r.replace(/./g, (c) => c.repeat(30)));
+    const mask = Uint8Array.from(wide.join('').split('').map(Number));
+    const before = mask.slice();
+    dropSpecks(mask, 300, 4);
+    // 30 px of 480: a part, not a speck.
+    expect(mask).toEqual(before);
+    mask.fill(0, 300 + 60, 300 + 90);
+    mask[300 + 75] = 1;
+    dropSpecks(mask, 300, 4);
+    expect(mask[300 + 75]).toBe(0);
+    expect(mask.reduce((n, v) => n + v, 0)).toBe(before.reduce((n, v) => n + v, 0) - 30);
   });
 
   it('never calls an empty mask a cut', async () => {

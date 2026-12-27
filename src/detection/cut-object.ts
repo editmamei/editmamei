@@ -71,6 +71,50 @@ export interface CutObject {
   found: Record<string, unknown>;
 }
 
+/** A piece apart from the object with less than this share of its biggest piece is a speck, not a part of it. */
+const SPECK = 0.005;
+
+/** Takes the specks out of a mask of 0 and 1, in place: loose bits of what is behind the object. */
+export function dropSpecks(mask: Uint8Array, width: number, height: number): void {
+  // Runs of each row, joined to those they touch in the row above, corners too.
+  const from: number[] = [];
+  const to: number[] = [];
+  const parent: number[] = [];
+  const area: number[] = [];
+  const root = (i: number) => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]!]!;
+    return i;
+  };
+  let above = 0;
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    const first = from.length;
+    let near = above;
+    for (let x = 0; x < width; x++) {
+      if (!mask[row + x]) continue;
+      const start = x;
+      while (x < width && mask[row + x]) x++;
+      const me = from.length;
+      from.push(row + start);
+      to.push(row + x);
+      parent.push(me);
+      area.push(x - start);
+      while (near < first && to[near]! + width < row + start) near++;
+      for (let i = near; i < first && from[i]! + width <= row + x; i++) {
+        const [a, b] = [root(i), root(me)];
+        if (a === b) continue;
+        parent[b] = a;
+        area[a]! += area[b]!;
+      }
+    }
+    above = first;
+  }
+  const biggest = area.reduce((most, n, i) => (parent[i] === i && n > most ? n : most), 0);
+  for (let i = 0; i < from.length; i++) {
+    if (area[root(i)]! < biggest * SPECK) mask.fill(0, from[i], to[i]);
+  }
+}
+
 /** Cut the prompted object out of `img`, a picture of a `document`-sized photo; the mask is that size. */
 export async function cutObject(
   sam: Pick<OnnxSamSegmenter, 'encodeImage' | 'segmentBox' | 'segmentPointsAt'>,
@@ -129,6 +173,7 @@ export async function cutObject(
       box: hit.bbox.map(Math.round),
     };
   }
+  dropSpecks(mask.mask, mask.width, mask.height);
   let on = 0;
   const gray = new Uint8Array(mask.width * mask.height);
   for (let i = 0; i < gray.length; i++) {
