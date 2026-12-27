@@ -851,10 +851,32 @@ fn to_ask(
     Ok(found(root)?.filter(|f| agreed != Some(f.of)))
 }
 
-/// Whether a folder that the person chose is the photo folder itself, and not one in it. Never one that holds all they have.
-fn is_itself(root: &Path, ours: bool, home: Option<&Path>) -> bool {
+/// Whether a folder that the person chose is the photo folder itself, and not one in it. Never one that holds all they have, and
+/// one that is or holds a folder of `mixed` only when it was theirs before.
+fn is_itself(root: &Path, ours: bool, home: Option<&Path>, mixed: &[PathBuf]) -> bool {
     !home.is_some_and(|h| is_in(h, root))
+        && !is_mixed(root, ours, mixed)
         && (ours || is_empty(root) || found(root).is_ok_and(|f| f.is_some()))
+}
+
+fn is_mixed(root: &Path, ours: bool, mixed: &[PathBuf]) -> bool {
+    !ours && mixed.iter().any(|m| is_in(m, root))
+}
+
+/// Whether the photo folder is a new one in the folder that the settings have, as `choose` would make it. A yes is to photos in that
+/// very folder: with none there, it is a yes to nothing.
+fn goes_inside(root: &Path, ours: bool, mixed: &[PathBuf], agreed: Option<u32>) -> bool {
+    is_mixed(root, ours, mixed) && !(agreed.is_some() && found(root).is_ok_and(|f| f.is_some()))
+}
+
+/// Folders where everything a person has ends up, not only photos. Their folder for pictures is none of them.
+fn mixed(app: &AppHandle) -> Vec<PathBuf> {
+    let p = app.path();
+    [p.document_dir(), p.desktop_dir(), p.download_dir()]
+        .into_iter()
+        .flatten()
+        .filter_map(|d| crate::files::local_path(&d.to_string_lossy()).ok())
+        .collect()
 }
 
 /// `agreed`: the photos in the folder that the person said may go to the account. With others in it, it stays off and the page asks.
@@ -876,6 +898,8 @@ fn turn_on_at(app: &AppHandle, agreed: Option<u32>, inside: bool) -> Result<(), 
         .ok_or("Sign in first, so this computer is in your account.")?;
     let was = settings(app);
     let mut folder = was.folder.clone().unwrap_or_else(|| default_folder(app));
+    let ours = was_ours(app, &folder, &id.user);
+    let inside = inside || goes_inside(&folder, ours, &mixed(app), agreed);
     if inside {
         folder.push(FOLDER);
     }
@@ -1001,7 +1025,7 @@ pub fn turn_off(app: &AppHandle) -> Result<(), String> {
 }
 
 /// `picked`: a folder the person chose. The photos get one of their own in it, unless it is empty, was theirs before, or has
-/// photos: those can go to the account too, and turning it on asks.
+/// photos: those can go to the account too, and turning it on asks. In Documents, Desktop and Downloads they always get one.
 pub fn choose(app: &AppHandle, picked: &Path) -> Result<(), String> {
     let state = state(app);
     let _turn = state.folder.turn.lock().unwrap();
@@ -1013,7 +1037,12 @@ pub fn choose(app: &AppHandle, picked: &Path) -> Result<(), String> {
     let user = state.identity()?.map(|i| i.user).unwrap_or_default();
     let home = app.path().home_dir().ok();
     let home = home.and_then(|h| crate::files::local_path(&h.to_string_lossy()).ok());
-    let itself = is_itself(&real, was_ours(app, &real, &user), home.as_deref());
+    let itself = is_itself(
+        &real,
+        was_ours(app, &real, &user),
+        home.as_deref(),
+        &mixed(app),
+    );
     s.choose(if itself { real } else { real.join(FOLDER) });
     save(app, &s)?;
     set(app, |l| l.found = None);

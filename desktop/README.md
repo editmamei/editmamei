@@ -344,8 +344,12 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   folders. While it is on, the app goes on with its window closed, as it does for remote control.
   - A folder with photos in it can be the photo folder: the page says how many there are, and they go to the account only with a yes to
     those photos. The person can also have a new folder inside it. It asks nothing about a folder that was this person's photo folder
-    last. Refused with the reason: one that another program keeps in a cloud, one that was last the photo folder of another account,
-    and one that cannot be read whole.
+    last. Documents, Desktop and Downloads hold more than photos, so there, and in a folder that holds one of them, it is a new folder
+    inside, unless it was theirs before. Hidden folders, and those whose name starts with a dot, are not counted and do not become albums.
+    One that is an album already stays one. A photo whose file is moved into a hidden folder comes back in its place. The file that was
+    moved is left alone from then on, unless there is nothing in it, as with one that was never downloaded: that one goes when the photo
+    is gone in the account. Refused with the reason: one that another program keeps in a cloud, one that was last the photo folder of
+    another account, and one that cannot be read whole.
   - `plan.rs` compares the folder, the account and what was last the same in both, and does nothing itself; `sync.rs` carries it out
     one step at a time; `shell.rs` is Windows; `line.rs` is the account, each request signed with this computer's key.
   - A photo that is saved again is stored as a new version and the original stays beside it. A later save replaces only the version that
