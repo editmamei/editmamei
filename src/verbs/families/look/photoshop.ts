@@ -4,10 +4,14 @@
  * touched: its selection, active layer and history stay as they were. Photoshop's own histogram
  * of a document reads only the active layer, and ps_compare_regions replaced the selection.
  */
+import { readFile } from 'node:fs/promises';
+import { TempDir, userOwnedTempRoot } from '../../../utils/temp.js';
 import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
 import { HAS_SELECTION, script } from '../../adapters/photoshop-lib.js';
 import { must, ok, sc } from '../../adapters/util.js';
+import { decodeJpeg } from '../../reference/image.js';
 import { ltrb } from '../core/photoshop.js';
+import { runAside } from '../core/ps-history.js';
 import { histogramResult, nothingSelected, regionsResult, selectionImages } from './results.js';
 import { CHANNELS, PHOTOSHOP_LUMINANCE, binsOf, statsOf } from './stats.js';
 
@@ -59,7 +63,9 @@ async function measure(
   regions: (Region | undefined)[],
   selectedOnly = false
 ): Promise<unknown[]> {
-  const r = (await script(ctx, measureScript(regions, selectedOnly))) as
+  const body = measureScript(regions, selectedOnly);
+  // Only a read of the selection borrows history states.
+  const r = (await (selectedOnly ? runAside(ctx, body) : script(ctx, body))) as
     { reads?: unknown[] } | undefined;
   const reads = r?.reads;
   if (!Array.isArray(reads) || reads.length !== regions.length) {
@@ -141,15 +147,62 @@ const putLiveBack = (kept: boolean) =>
       : 'd.selection.deselect();'
   }d.activeChannels=d.componentChannels;return {restored:true};`;
 
+/**
+ * The live selection drawn twice in a small merged copy: `overlay` red over the photo, `mask`
+ * black on white. The copy gets the selection as a channel, as a merged copy keeps none; stepping
+ * the photo's history back takes the channel out again, so the drawing adds nothing to undo.
+ */
+export function seeScript(overlay: string, mask: string, maxPx: number): string {
+  const save = (path: string) => `dup.saveAs(new File(${JSON.stringify(path)}),jpg,true);`;
+  return `if(!${HAS_SELECTION})return {rendered:false};
+var src=app.activeDocument,hs=src.activeHistoryState,dup=null,kept=false;
+function back(){if(!kept)return;kept=false;app.activeDocument=src;src.activeHistoryState=hs;}
+function rgb(r,g,b){var k=new SolidColor();k.rgb.red=r;k.rgb.green=g;k.rgb.blue=b;return k;}
+var jpg=new JPEGSaveOptions();jpg.quality=7;jpg.embedColorProfile=false;
+try{
+kept=true;var ch=src.channels.add();ch.name='editmamei-see';src.selection.store(ch);
+dup=src.duplicate('editmamei-see',true);back();app.activeDocument=dup;
+if(dup.bitsPerChannel!=BitsPerChannelType.EIGHT)dup.bitsPerChannel=BitsPerChannelType.EIGHT;
+if(dup.mode!=DocumentMode.RGB)dup.changeMode(ChangeMode.RGB);
+var W=dup.width.as('px'),H=dup.height.as('px'),k=${maxPx}/Math.max(W,H);
+if(k<1)dup.resizeImage(UnitValue(Math.max(1,Math.round(W*k)),'px'),UnitValue(Math.max(1,Math.round(H*k)),'px'),null,ResampleMethod.BICUBIC);
+dup.activeChannels=dup.componentChannels;
+var sel=dup.channels.getByName('editmamei-see');
+dup.artLayers.add();dup.selection.load(sel);dup.selection.fill(rgb(255,0,0),ColorBlendMode.NORMAL,50,false);
+dup.selection.deselect();${save(overlay)}
+dup.selection.selectAll();dup.selection.fill(rgb(255,255,255));
+dup.selection.load(sel);dup.selection.fill(rgb(0,0,0));
+dup.selection.deselect();${save(mask)}
+}finally{if(dup)dup.close(SaveOptions.DONOTSAVECHANGES);back();app.activeDocument=src;}
+return {rendered:true};`;
+}
+
 async function previewCurrent(a: Record<string, unknown>, ctx: Parameters<Binding['run']>[1]) {
   const view = String(a.view ?? 'overlay');
-  const r = await ctx.invoke('ps_get_selection_preview', {
-    max_dimension: a.max_px ?? 1024,
-    image: view,
-  });
-  if (r.isError) return r;
-  if (sc(r).rendered === false) return nothingSelected();
-  return selectionImages(r, view);
+  const dir = await TempDir.createWithRoot(userOwnedTempRoot(), 'editmamei-see-');
+  try {
+    const at = { overlay: dir.path('overlay.jpg'), mask: dir.path('mask.jpg') };
+    const r = (await runAside(ctx, seeScript(at.overlay, at.mask, Number(a.max_px ?? 1024)))) as
+      { rendered?: boolean } | undefined;
+    if (r?.rendered !== true) return nothingSelected();
+    const [overlay, mask] = await Promise.all([readFile(at.overlay), readFile(at.mask)]);
+    const data = (view === 'mask' ? mask : overlay).toString('base64');
+    return selectionImages(
+      { content: [{ type: 'image', data, mimeType: 'image/jpeg' }] },
+      view,
+      darkShare(mask)
+    );
+  } finally {
+    await dir.cleanup();
+  }
+}
+
+/** How dark a picture is, 0 to 1: of a mask drawn black where selected, the share selected. */
+function darkShare(jpeg: Buffer): number {
+  const { width, height, data } = decodeJpeg(jpeg);
+  let light = 0;
+  for (let i = 0; i < data.length; i += 4) light += data[i]!;
+  return 1 - light / (width * height * 255);
 }
 
 const selectionPreview = bind(

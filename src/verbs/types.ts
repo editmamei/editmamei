@@ -62,10 +62,24 @@ export interface FamilyInfo {
   purpose: string;
 }
 
+/** Other work in the same editor, for a binding that needs a second document or another verb. */
+export interface BesideCalls {
+  /** Run another verb, as this host binds it, on `doc` (made the active one) or on no document. */
+  run(verb: string, op: string, args: Record<string, unknown>, doc?: DocRef): Promise<ToolResult>;
+  /** The context for another document of this editor, which is made the active one. */
+  at(doc: DocRef): Promise<BindContext>;
+  /** Ids of the documents open now. */
+  open(): Promise<string[]>;
+  /** A document id a call gave, checked to be this editor's. */
+  parse(id: unknown): DocRef;
+}
+
 /** What a binding gets besides the verb's own arguments. */
 export interface BindContext {
   /** The target document, when the verb takes one and it was resolved. */
   doc?: DocRef;
+  /** The call named no document, so `doc` is the one last used, or the editor's active one. */
+  documentAssumed?: boolean;
   /**
    * The editor this call runs in. A binding names its documents and itself from this, not from
    * its own editor's constants, so an editor derived from another shows its own ids and label.
@@ -82,6 +96,8 @@ export interface BindContext {
    * this around each binding). Steps run last-in first-out; a failing step is ignored.
    */
   defer?(step: () => Promise<void>): void;
+  /** The engine provides this around each binding. */
+  beside?: BesideCalls;
 }
 
 /**
@@ -125,6 +141,8 @@ export interface OpSpec {
    * the verb's description (define.ts), so it never carries an example: `example` does.
    */
   summary?: string;
+  /** Said in the verb's description where this op is not offered: the other way to its result. */
+  instead?: string;
   /**
    * The verb's fields this op takes besides the verb's `common` ones. When any op of a verb lists
    * its fields, a call that passes a field its op doesn't take is refused, naming the ops that do.

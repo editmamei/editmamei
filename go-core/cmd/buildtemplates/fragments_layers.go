@@ -169,7 +169,9 @@ func init() {
     var doc = app.activeDocument;
     var layer = doc.activeLayer;
 
+    ` + clipRunFind + `(layer);
     var duplicated = layer.duplicate();
+    __clipRun.keep(duplicated);
     %s
 
     // Ensure the new duplicate is the active layer. PS's DOM duplicate()
@@ -569,7 +571,9 @@ func init() {
     var backgroundPromoted = false;
     if (layer.isBackgroundLayer) {
       try {
+        var __bgName = layer.name;
         layer.isBackgroundLayer = false;
+        layer.name = __bgName;
         backgroundPromoted = true;
       } catch (eBg) {
         throw new Error('Could not promote background layer: ' + (eBg.message || String(eBg)));

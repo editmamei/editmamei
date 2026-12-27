@@ -1,4 +1,4 @@
-import { PhotoshopAPI, PhotoshopAPIFactory } from '../api/photoshop-api.js';
+import { type PhotoshopAPI, PhotoshopAPIFactory } from '../api/photoshop-api.js';
 import type { PhotoshopConnection } from '../platform/connection.js';
 import { isScriptTimeoutMessage } from './operation-timeouts.js';
 import { currentToolBudget } from './tool-budget-context.js';

@@ -21,6 +21,13 @@ export const LAYERS: Record<string, VerbNeeds> = {
   layer: {
     rules: [
       {
+        kind: 'photo',
+        ops: ['reorder'],
+        state: 'layer_exists',
+        field: 'relative_to',
+        fix: ask('which layer'),
+      },
+      {
         kind: 'needs',
         ops: ['reorder'],
         field: 'position',
@@ -499,7 +506,15 @@ export const LAYERS: Record<string, VerbNeeds> = {
 
   place_image: {
     rules: [
-      { kind: 'needs', field: 'file_path', fix: ask('which image') },
+      { kind: 'needs', ops: ['file'], field: 'file_path', fix: ask('which image') },
+      { kind: 'needs', ops: ['cut_out'], field: 'label', fix: use('subject') },
+      {
+        kind: 'some_of',
+        ops: ['cut_out'],
+        fields: ['from_document', 'file_path'],
+        fix: ask('which photo it comes from'),
+      },
+      { kind: 'one_way', ops: ['cut_out'], ways: [['from_document'], ['file_path']], fix: DROP },
       { kind: 'photo', state: 'readable_file', field: 'file_path', fix: ask('which image') },
       { kind: 'one_way', ways: [['width_px', 'height_px'], ['scale_percent']], fix: DROP },
       {
@@ -510,7 +525,7 @@ export const LAYERS: Record<string, VerbNeeds> = {
       },
       { kind: 'photo', state: 'free_name', field: 'name', fix: fill('free_name') },
     ],
-    alone: ['at'],
+    alone: ['at', 'region', 'shadow'],
   },
 
   apply_image: {

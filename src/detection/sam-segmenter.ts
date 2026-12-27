@@ -34,8 +34,15 @@
  * REJECTED — it collapsed the TinyViT encoder to whole-frame masks. Remaining
  * ship-readiness lever: WASM SIMD-threads for encoder latency.
  */
+import { existsSync } from 'node:fs';
 import type { Tensor } from 'onnxruntime-web';
-import { loadModel, resolveModelPath, ort, type DecodedImage } from './runtime.js';
+import {
+  loadModel,
+  ModelMissingError,
+  ort,
+  resolveModelPath,
+  type DecodedImage,
+} from './runtime.js';
 import type { BBox } from './detection-client.js';
 
 const MODEL_ENCODER = 'pro/mobile_sam_encoder.onnx';
@@ -226,11 +233,26 @@ export function encoderInputOf(img: DecodedImage): {
 
 /** The real encoder call (loads + runs the encoder session). Default `runEncoder` dep. */
 async function realRunEncoder(img: DecodedImage): Promise<Tensor> {
-  const session = await loadModel(resolveModelPath(MODEL_ENCODER));
+  const file = resolveModelPath(MODEL_ENCODER);
+  if (!existsSync(file)) throw new ModelMissingError(MODEL_ENCODER);
+  const session = await loadModel(file);
   const { data, dims } = encoderInputOf(img);
   const input = new ort.Tensor('float32', data, dims);
   const out = await session.run({ input_image: input });
   return out.image_embeddings as Tensor;
+}
+
+/** The mask at the size asked for: the decoder works a side out in floats, and can end a pixel short. */
+export function maskAtSize(m: SamMaskResult, width: number, height: number): SamMaskResult {
+  if (m.width === width && m.height === height) return m;
+  const mask = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const row = Math.floor(((y + 0.5) * m.height) / height) * m.width;
+    for (let x = 0; x < width; x++) {
+      mask[y * width + x] = m.mask[row + Math.floor(((x + 0.5) * m.width) / width)]!;
+    }
+  }
+  return { ...m, mask, width, height };
 }
 
 /** The real decoder call (loads + runs the decoder session, shapes mask/iou output) for
@@ -255,12 +277,13 @@ async function realRunDecoder(
   });
   const masks = out.masks;
   const [, , mh, mw] = masks.dims as number[];
-  return {
+  const mask = {
     mask: thresholdMask(masks.data as Float32Array, mh * mw),
     width: mw,
     height: mh,
     iou: (out.iou_predictions.data as Float32Array)[0] ?? 0,
   };
+  return maskAtSize(mask, imgW, imgH);
 }
 
 /** Injectable ONNX seams (default to the real encoder/decoder sessions above) — same

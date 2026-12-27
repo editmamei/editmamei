@@ -58,6 +58,7 @@ describe('folder grant', () => {
     await grant(p, '/Users/me/Brand');
     expect(await p.check(call('list_folder', { path: '/Users/me/Brand' }))).toBeNull();
     expect(await p.check(call('list_folder', { path: '/Users/me/Brand/old' }))).toBeNull();
+    expect(await p.check(call('list_folder', { path: '/Users/me/Brand', find: 'red logo', kind: 'image', sheet: true, page: 2 }))).toBeNull();
     expect(await p.check(call('ps_open_document', { file_path: '/Users/me/Brand/logo.png' }))).toEqual({ destructive: false, everyTime: false });
     expect(
       await p.check(call('make_video', { op: 'preview', files: { logo: '/Users/me/Brand/logo.svg', font: '/Users/me/Brand/f.otf' } }))

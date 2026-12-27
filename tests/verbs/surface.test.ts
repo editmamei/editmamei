@@ -434,6 +434,7 @@ describe('verbs module', () => {
     expect(surfaceModeFromEnv({ EDITMAMEI_SURFACE: 'both' })).toBe('both');
   });
 
+  const TAKERS = /^(?:every \w+ but )?[a-z]\w*(?:, [a-z]\w*)*: /;
   it('serves every description within its cap, a guided one short and pointing at its guide', () => {
     const { h, registered } = host([]);
     createVerbsModule({ spec: () => undefined }).register(h);
@@ -448,7 +449,8 @@ describe('verbs module', () => {
       guided++;
       expect(desc.length, name).toBeLessThanOrEqual(800);
       for (const [field, s] of Object.entries(def.tool.inputSchema.properties ?? {})) {
-        const d = (s as { description?: string }).description ?? '';
+        // The list of actions a line starts with is not part of its 200.
+        const d = ((s as { description?: string }).description ?? '').replace(TAKERS, '');
         expect(d.length, `${name}.${field}`).toBeLessThanOrEqual(200);
       }
     }

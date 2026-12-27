@@ -13,6 +13,7 @@ import {
   type PsDesc,
   type PsValue,
 } from '../../adapters/ps-descriptor.js';
+import { PS_CURVE_POINTS } from '../../../editors/curve-points.js';
 import { curvePoints, hexToRgb } from '../../adapters/util.js';
 import { VerbError } from '../../types.js';
 import { BW_DEFAULTS } from '../fields.js';
@@ -136,7 +137,7 @@ const curves: AdjustmentCodec = {
   }),
   apply(s, a) {
     if (!given(a, 'points')) return s;
-    const pts = curvePoints(a.points);
+    const pts = curvePoints(a.points, PS_CURVE_POINTS);
     const channel = String(a.channel ?? 'value');
     return custom(
       withChannelEntry(s, channel, (prev) => ({

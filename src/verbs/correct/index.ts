@@ -6,7 +6,8 @@
  * What a correction may never decide is in guard.ts.
  */
 import type { ToolResult } from '../../core/tool-registry.js';
-import { checkVerbArgs, LAYER_FIELDS } from '../check-args.js';
+import { CORE_VERBS } from '../catalog.js';
+import { checkVerbArgs, fieldsOfOp, LAYER_FIELDS } from '../check-args.js';
 import { listsOpFields } from '../define.js';
 import { NEEDS } from '../needs/index.js';
 import type { VerbNeeds } from '../needs.js';
@@ -14,8 +15,9 @@ import { resolvePlaces, type SurfaceText } from '../places.js';
 import { VerbError, type EditorAdapter, type EditorId, type VerbSpec } from '../types.js';
 import { namesAPlace } from './form.js';
 import { guardedChanges, opIsGuarded } from './guard.js';
+import { OTHER_VERBS, SISTERS } from './names.js';
 import { openRules, readyCall } from './rules.js';
-import type { Args, Work } from './work.js';
+import { without, type Args, type Work } from './work.js';
 
 export { correctForm, correctStray } from './form.js';
 export { correctPhoto } from './photo.js';
@@ -105,6 +107,83 @@ export function withReadyCall(
     { ...e.extra, suggested_call: { verb: verb.name, args: call } }
   );
 }
+
+/** What the editors say of a layer that isn't there. */
+const NOT_THERE = /\bno layer (named|called)\b|\bnot found\b/i;
+
+/**
+ * A re-tune of something that isn't there, with the call that adds it instead: a name for a new
+ * adjustment is easily given to the field that picks one already there.
+ */
+export function newInstead(verb: VerbSpec, args: Args, e: VerbError): VerbError | undefined {
+  const field = verb.editField;
+  const name = field && args[field];
+  if (!field || typeof name !== 'string' || !name || !NOT_THERE.test(e.message)) return undefined;
+  if (!('name' in (verb.input.properties ?? {}))) return undefined;
+  const call = { ...without(args, [field]), name: args.name ?? name };
+  return new VerbError(
+    `${e.message} ${field} only re-tunes what is there already. To add a new one: ${written(verb.name, call)}`,
+    e.code,
+    { ...e.extra, suggested_call: { verb: verb.name, args: call } }
+  );
+}
+
+/** A place for a text that is there, and nothing else to change: moving a layer does that. */
+export function movedInstead(
+  verb: VerbSpec,
+  args: Args,
+  e: VerbError,
+  offered: (verb: string, op: string) => boolean
+): VerbError | undefined {
+  if (verb.name !== 'text' || args.op !== 'set' || args.at === undefined) return undefined;
+  const move = CORE_VERBS.find((v) => v.name === 'transform_layer')!;
+  const { at, ...rest } = without(args, ['op']);
+  const call = { op: 'move', ...rest, to: at };
+  if (!offered(move.name, 'move') || !passes(move, 'move', call)) return undefined;
+  return new VerbError(
+    `A text that is there is moved like any layer. Send: ${written(move.name, call)}`,
+    e.code,
+    { ...e.extra, suggested_call: { verb: move.name, args: call } }
+  );
+}
+
+/**
+ * An op that another verb has, with that call to send. It isn't run from here: apps ask the person about
+ * a call by its verb, before the engine sees it.
+ */
+export function otherVerb(
+  verb: VerbSpec,
+  args: Args,
+  e: VerbError,
+  offered: (verb: string, op: string) => boolean
+): VerbError {
+  const word = verb.opField && args[verb.opField];
+  if (typeof word !== 'string' || verb.ops.some((o) => o.name === word)) return e;
+  const named = (name: string | undefined): VerbSpec | undefined =>
+    CORE_VERBS.find((v) => v.name === name);
+  const sister = named(own(SISTERS, verb.name));
+  const other = sister?.ops.some((o) => o.name === word) ? sister : named(own(OTHER_VERBS, word));
+  if (!other || other === verb) return e;
+  const op = other.ops.some((o) => o.name === word) ? word : other.ops[0]!.name;
+  if (!offered(other.name, op)) return e;
+  const takes = new Set([...fieldsOfOp(other, op), ...LAYER_FIELDS]);
+  const call = {
+    ...(other === sister && other.opField ? { [other.opField]: op } : {}),
+    ...Object.fromEntries(Object.entries(args).filter(([k]) => k !== verb.opField && takes.has(k))),
+  };
+  const told =
+    other.name === word
+      ? `${word} is a tool of its own, not part of ${verb.name}.`
+      : `${word} is not in ${verb.name}: ${other.name} has it.`;
+  if (!passes(other, op, call)) return new VerbError(told, e.code, e.extra);
+  return new VerbError(`${told} Send: ${written(other.name, call)}`, e.code, {
+    ...e.extra,
+    suggested_call: { verb: other.name, args: call },
+  });
+}
+
+const own = (of: Readonly<Record<string, string>>, k: string): string | undefined =>
+  Object.hasOwn(of, k) ? of[k] : undefined;
 
 function passes(verb: VerbSpec, op: string, args: Args): boolean {
   try {

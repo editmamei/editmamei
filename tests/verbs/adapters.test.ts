@@ -53,25 +53,37 @@ async function refused(p: Promise<unknown> | (() => unknown)): Promise<string> {
 describe('curve points', () => {
   it('accepts ascending pairs in range and refuses the rest', () => {
     expect(
-      curvePoints([
-        [0, 0],
-        [128, 150],
-        [255, 255],
-      ])
+      curvePoints(
+        [
+          [0, 0],
+          [128, 150],
+          [255, 255],
+        ],
+        16
+      )
     ).toHaveLength(3);
-    expect(() => curvePoints([[0, 0]])).toThrow(VerbError);
+    expect(() => curvePoints([[0, 0]], 16)).toThrow(VerbError);
     expect(() =>
-      curvePoints([
-        [0, 0],
-        [0, 10],
-      ])
+      curvePoints(
+        [
+          [0, 0],
+          [0, 10],
+        ],
+        16
+      )
     ).toThrow(/ascending/);
     expect(() =>
-      curvePoints([
-        [0, 0],
-        [300, 10],
-      ])
+      curvePoints(
+        [
+          [0, 0],
+          [300, 10],
+        ],
+        16
+      )
     ).toThrow(/0 to 255/);
+    const long = Array.from({ length: 17 }, (_, i) => [i * 10, i * 10]);
+    expect(() => curvePoints(long, 16)).toThrow(/at most 16/);
+    expect(curvePoints(long, 19)).toHaveLength(17);
   });
 });
 

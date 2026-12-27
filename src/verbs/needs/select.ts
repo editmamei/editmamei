@@ -133,6 +133,13 @@ export const SELECT: Record<string, VerbNeeds> = {
       },
       {
         kind: 'lacks',
+        editors: ['gimp'],
+        ops: ['sky'],
+        values: { sample_all_layers: [false] },
+        fix: DROP,
+      },
+      {
+        kind: 'lacks',
         editors: ['photocraft'],
         ops: ['subject', 'sky'],
         values: { sample_all_layers: [false] },

@@ -50,13 +50,13 @@ const TIFF_FORMATS = new Set(['.tif', '.tiff', '.dng']);
 
 type TagType = 1 | 2 | 3 | 4 | 5 | 7 | 9 | 10 | 11 | 12;
 
-interface TagValue {
+export interface TagValue {
   tag: number;
   type: TagType;
   value: unknown;
 }
 
-interface TiffParseResult {
+export interface TiffParseResult {
   ifd0: Map<number, TagValue>;
   exif: Map<number, TagValue>;
   gps: Map<number, TagValue>;
@@ -187,7 +187,7 @@ function parseStandaloneTiff(buf: Buffer): ExifReaderResult {
 // TIFF directory parser (shared by JPEG APP1 EXIF and bare TIFF)
 // ---------------------------------------------------------------------------
 
-function parseTiff(buf: Buffer): TiffParseResult | null {
+export function parseTiff(buf: Buffer): TiffParseResult | null {
   if (buf.length < 8) return null;
   const byteOrder = buf.readUInt16BE(0);
   let littleEndian: boolean;
@@ -222,7 +222,7 @@ function parseTiff(buf: Buffer): TiffParseResult | null {
   return result;
 }
 
-function readIfd(buf: Buffer, offset: number, le: boolean): Map<number, TagValue> {
+export function readIfd(buf: Buffer, offset: number, le: boolean): Map<number, TagValue> {
   const out = new Map<number, TagValue>();
   if (offset + 2 > buf.length) return out;
   const entryCount = u16(buf, offset, le);

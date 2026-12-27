@@ -202,5 +202,13 @@ describe('old grain, group and reorder fields', () => {
       tool: 'ps_group',
       args: { op: 'add_layer', layer_name: 'Layer 2', group_name: 'Art' },
     });
+    const named = harness('photoshop', []);
+    await run(
+      photoshopCore.layer!.copy_selection,
+      { op: 'copy_selection', name: 'Bottle' },
+      named.ctx
+    );
+    expect(named.calls.map((c) => c.tool)).toEqual(['ps_copy_to_new_layer', 'ps_set_layer']);
+    expect(named.calls.at(-1)?.args).toEqual({ property: 'name', name: 'Bottle' });
   });
 });

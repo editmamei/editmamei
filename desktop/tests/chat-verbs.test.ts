@@ -76,7 +76,7 @@ const VERBS: ToolInfo[] = [
   verb('get_histogram', 'photos', [], { readOnlyHint: true }),
   verb('mark_up', 'photos', ['document', 'regions'], { readOnlyHint: true }),
   verb('add_effect', 'editing', ['type', 'map_path']),
-  verb('place_image', 'editing', ['file_path', 'x', 'document']),
+  verb('place_image', 'editing', ['file_path', 'at', 'document']),
   verb('develop', 'editing', ['file_path', 'preset'], { destructiveHint: true }),
   verb('replace_sky', 'editing', ['sky_file']),
   verb('retouch', 'editing', ['op', 'offset_px'], { destructiveHint: true }),
@@ -405,7 +405,7 @@ describe('path-taking verbs ask as the old tools did', () => {
       )
     ).toEqual({ destructive: false, everyTime: false });
     expect(
-      await withList.check(call('place_image', { file_path: '/Users/me/Brand/a.png', x: 10 }))
+      await withList.check(call('place_image', { file_path: '/Users/me/Brand/a.png', at: [10, 0] }))
     ).toEqual({ destructive: false, everyTime: false });
     expect(
       await withList.check(call('open_photo', { file_path: '/Users/me/Other/a.jpg' }))
@@ -498,6 +498,12 @@ describe('planning on verbs', () => {
 describe('plain-words cards for verbs', () => {
   it('describes the verbs the chat uses most', () => {
     expect(describeCall('open_photo', { file_path: 'C:/a/b.jpg' })).toBe('Open C:/a/b.jpg');
+    const inside = 'in C:/a and the folders inside it';
+    expect(describeCall('list_folder', { path: 'C:/a' })).toBe(`List the files ${inside}`);
+    expect(describeCall('list_folder', { path: 'C:/a', find: 'boat' })).toBe(`Look for "boat" ${inside}`);
+    expect(describeCall('list_folder', { path: 'C:/a', find: 'boat', sheet: true })).toBe(`Look for "boat" ${inside}, with small pictures`);
+    expect(describeCall('list_folder', { find: 'boat' })).toBe('Look for "boat" in the shared folders');
+    expect(describeCall('list_folder', { path: 'C:/a', sheet: true })).toBe(`Look at small pictures of the photos ${inside}`);
     expect(describeCall('export_photo', { file_path: 'C:/o/x.png' })).toBe(
       'Export the open photo to C:/o/x.png'
     );

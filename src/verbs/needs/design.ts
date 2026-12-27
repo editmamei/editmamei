@@ -19,6 +19,13 @@ const NOT_GIMP = [
 export const DESIGN: Record<string, VerbNeeds> = {
   text: {
     rules: [
+      {
+        kind: 'photo',
+        ops: ['set'],
+        state: 'layer_exists',
+        field: 'layer',
+        fix: fill('current', 'which layer'),
+      },
       { kind: 'needs', ops: ['create'], field: 'text', fix: ask('the words') },
       { kind: 'some_of', ops: ['create'], fields: ['at', 'on_object'], fix: ask('where it goes') },
       { kind: 'one_way', ops: ['create'], ways: [['at'], ['on_object']], fix: DROP },
@@ -34,6 +41,13 @@ export const DESIGN: Record<string, VerbNeeds> = {
         ops: ['set'],
         fields: ['text', 'font', 'size_px', 'color', 'align', 'box', 'fit', 'min_size_px', 'warp'],
         fix: ask('what to change'),
+      },
+      {
+        kind: 'not_with',
+        editors: ['gimp', 'photocraft'],
+        field: { field: 'min_size_px' },
+        beside: { field: 'fit', is: [false] },
+        fix: DROP,
       },
       {
         kind: 'only_with',
@@ -61,6 +75,14 @@ export const DESIGN: Record<string, VerbNeeds> = {
         kind: 'not_with',
         field: { field: 'fit', is: [true] },
         beside: { field: 'box', is: [undefined] },
+        fix: fill('completes'),
+      },
+      {
+        kind: 'not_with',
+        ops: ['create'],
+        editors: ['gimp', 'photocraft'],
+        field: { field: 'fit', is: [true] },
+        beside: { field: 'size_px', is: [undefined] },
         fix: fill('completes'),
       },
       { kind: 'photo', state: 'known_thing', field: 'on_object', fix: ask('where it goes') },

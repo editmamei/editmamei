@@ -138,6 +138,11 @@ export async function find(
         const rest = Array.from({ length: points.length - handles.length }, () => ({}));
         return { value: [...handles, ...rest], why: 'the points without one are sharp corners' };
       }
+      if (field === 'size_px') {
+        const box = args.box as { height?: number } | undefined;
+        const most = Math.min(box?.height ?? 0, s?.maximum ?? Infinity);
+        return got(most || undefined, 'the most the box can hold');
+      }
       if (field === 'box') {
         const size = await read.size();
         const at = args.at as [number, number] | undefined;

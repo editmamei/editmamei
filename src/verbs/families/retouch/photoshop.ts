@@ -3,14 +3,16 @@
  * the selection; a region becomes that selection first, cut down to the selection already there,
  * and the selection is put back as it was afterwards.
  * heal and clone stroke Photoshop's own Healing Brush and Clone Stamp, which the selection
- * confines natively. spot_heal has no scriptable Photoshop tool, so it isn't bound here.
+ * confines natively. Photoshop's Spot Healing Brush can't be scripted, so spot_heal fills the spots
+ * from their surroundings, all at once.
  */
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
 import { AM, script, targetLayer } from '../../adapters/photoshop-lib.js';
-import { sc, withFields } from '../../adapters/util.js';
+import { must, sc, withFields } from '../../adapters/util.js';
+import { smartNote } from './spec.js';
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { knownObject, labelKey, unknownObject } from '../../../detection/object-labels.js';
-import { ltrb, objectSelectionScript } from '../core/photoshop.js';
+import { ltrb, cutInBox } from '../core/photoshop.js';
 import {
   findNamedObject,
   type Found as NamedFound,
@@ -68,6 +70,31 @@ if(!executeActionGet(__sr).hasKey(c('fsel'))){__back();return {selected:false,co
 return {selected:true,confined:had};`;
 }
 
+/**
+ * Select round spots, only their part inside the selection when there is one. Saved and reported as
+ * areaScript does.
+ */
+export function spotsScript(spots: { x: number; y: number; radius_px: number }[]): string {
+  const at = spots.map((s) => [
+    s.x - s.radius_px,
+    s.y - s.radius_px,
+    s.x + s.radius_px,
+    s.y + s.radius_px,
+  ]);
+  return `${SET_AREA_ASIDE.replace('return {saved:true};', '')}
+var had=!!__ach,some=false,at=${JSON.stringify(at)};
+__d.selection.deselect();
+for(var i=0;i<at.length;i++){
+var d=new ActionDescriptor();var s=new ActionReference();s.putProperty(c('Chnl'),c('fsel'));d.putReference(c('null'),s);
+var b=new ActionDescriptor();b.putUnitDouble(c('Left'),c('#Pxl'),at[i][0]);b.putUnitDouble(c('Top '),c('#Pxl'),at[i][1]);
+b.putUnitDouble(c('Rght'),c('#Pxl'),at[i][2]);b.putUnitDouble(c('Btom'),c('#Pxl'),at[i][3]);
+d.putObject(c('T   '),c('Elps'),b);d.putBoolean(c('AntA'),true);
+try{executeAction(c(some?'AddT':'setd'),d,DialogModes.NO);some=executeActionGet(__sr).hasKey(c('fsel'));}catch(e){}}
+if(some&&had)try{__d.selection.load(__ach,SelectionType.INTERSECT);}catch(e){some=false;}
+if(!some||!executeActionGet(__sr).hasKey(c('fsel'))){${RESTORE_AREA.replace('return {restored:true};', '')}return {selected:false,confined:had};}
+return {selected:true,confined:had};`;
+}
+
 /** Refuse a verb that can't be confined to a selection while one exists. */
 export async function refuseWithSelection(ctx: BindContext, why: string): Promise<void> {
   const r = (await script(ctx, HAS_SELECTION)) as { has_selection?: boolean } | undefined;
@@ -102,8 +129,9 @@ async function useArea(ctx: BindContext, a: Args): Promise<boolean> {
 const SET_AREA_ASIDE = `${AM}
 ${SELECTION_PROBE}
 var __d=app.activeDocument;
+var __ach=null;
 try{__d.channels.getByName('${AREA_CHANNEL}').remove();}catch(e){}
-if(executeActionGet(__sr).hasKey(c('fsel'))){var __ach=__d.channels.add();__ach.name='${AREA_CHANNEL}';__d.selection.store(__ach);__d.activeChannels=__d.componentChannels;}
+if(executeActionGet(__sr).hasKey(c('fsel'))){__ach=__d.channels.add();__ach.name='${AREA_CHANNEL}';__d.selection.store(__ach);__d.activeChannels=__d.componentChannels;}
 return {saved:true};`;
 
 /** Select boxes: the first replaces the selection, the rest add to it. */
@@ -206,10 +234,9 @@ export async function useObject(ctx: BindContext, a: Args): Promise<ObjectTarget
     if (around === 'outline') {
       let cut = true;
       for (let i = 0; i < rs.length && cut; i++) {
-        const r = (await script(ctx, objectSelectionScript(rs[i], i === 0 ? 'replace' : 'add'))) as
-          { selected?: boolean; grew?: boolean } | undefined;
+        const r = await cutInBox(ctx, rs[i]!, i === 0 ? 'replace' : 'add');
         // After the first box the selection is there already: a box counts only if it added to it.
-        cut = r?.selected === true && (i === 0 || r.grew === true);
+        cut = r.selected === true && (i === 0 || r.grew === true);
       }
       if (!cut) {
         if (want === 'outline') {
@@ -238,8 +265,82 @@ export function namedLayer(r: ToolResult, key: string): ToolResult {
   return typeof name === 'string' ? withFields(r, { layer: name }) : r;
 }
 
-const inPlace = (a: Args) =>
-  a.in_place !== undefined ? { apply_to_active_layer: a.in_place === true } : {};
+/**
+ * Where a repair of the selected layer goes. `smart`: its name when it is a smart object. `copy`: the
+ * newest visible copy an earlier repair made of it, which this selects. That copy covers the layer,
+ * so a repair on anything below it would not show. With `inPlace`, a layer with pixels is its own.
+ */
+export const placeScript = (inPlace: boolean): string => `${AM}
+var l=app.activeDocument.activeLayer;
+function has(x,k){var r=new ActionReference();r.putIdentifier(c('Lyr '),x.id);return executeActionGet(r).hasKey(t(k));}
+function of(n){var m=/^(?:Content-Aware Fill|Patch|Content-Aware Move|Brush Stroke) \\((.*)\\)$/.exec(n);return m?m[1]:null;}
+function base(n){var o=of(n);while(o!==null){n=o;o=of(n);}return n;}
+var smart=l.typename!=='LayerSet'&&has(l,'smartObject');
+${inPlace ? 'if(!smart)return {smart:null,copy:null};' : ''}
+var ls=l.parent.layers,top=of(l.name)!==null&&!smart?l:null,i=0;
+while(i<ls.length&&ls[i].id!==l.id)i++;
+for(i--;i>=0;i--){var x=ls[i];if(x.typename==='LayerSet'||of(x.name)===null||base(x.name)!==base(l.name))break;
+if(x.visible&&!has(x,'smartObject'))top=x;}
+if(top)app.activeDocument.activeLayer=top;
+return {smart:smart?l.name:null,copy:top?top.name:null};`;
+
+/** Turn the selected layer into pixels, as it shows; its id. */
+export const AS_PIXELS = `var l=app.activeDocument.activeLayer;l.rasterize(RasterizeType.ENTIRELAYER);return {id:l.id};`;
+
+/** Take the copy `onPixels` made away again, if it is still the selected layer. */
+const dropCopy = (id: number) =>
+  `var l=app.activeDocument.activeLayer;if(l.id===${id})l.remove();return {removed:true};`;
+
+interface Place {
+  /** What the tool is told about the layer it paints. */
+  args: Args;
+  /** Said when the call asked for the layer itself and gets a copy. */
+  note: string;
+  /** The smart object that has no pixels to paint and no copy that has. */
+  smart?: string;
+}
+
+/**
+ * The layer a repair paints: the layer itself when asked, else the copy an earlier repair made, so
+ * each adds to the last, else a new copy. A smart object has no pixels of its own, and Photoshop
+ * would turn it into some without a word, so it is never painted itself.
+ */
+export async function placeOf(ctx: BindContext, a: Args): Promise<Place> {
+  const asked = a.in_place === true;
+  const at = ((await script(ctx, placeScript(asked))) ?? {}) as {
+    smart?: string | null;
+    copy?: string | null;
+  };
+  const itself = (asked && !at.smart) || !!at.copy;
+  return {
+    args: itself || a.in_place !== undefined ? { apply_to_active_layer: itself } : {},
+    note: smartNote(asked && at.smart ? at.smart : undefined),
+    ...(at.smart && !at.copy ? { smart: at.smart } : {}),
+  };
+}
+
+/** Run a brush, which paints pixels only: over a smart object, on a copy of it made of pixels. */
+export async function onPixels(
+  ctx: BindContext,
+  place: Place,
+  paint: (args: Args) => Promise<ToolResult>
+): Promise<ToolResult> {
+  if (place.smart === undefined) return paint(place.args);
+  await must(ctx, 'ps_duplicate_layer', { new_name: `Brush Stroke (${place.smart})` });
+  const { id } = (await script(ctx, AS_PIXELS)) as { id: number };
+  let r: ToolResult | undefined;
+  try {
+    r = await paint({ apply_to_active_layer: true });
+    return r;
+  } finally {
+    if (!r || r.isError) await script(ctx, dropCopy(id)).catch(() => undefined);
+  }
+}
+
+export const withNote = (r: ToolResult, note: string): ToolResult =>
+  note && !r.isError
+    ? { ...r, content: [...(r.content ?? []), { type: 'text' as const, text: note.trim() }] }
+    : r;
 
 const offset = (a: Args) => {
   const [dx, dy] = a.offset_px as number[];
@@ -293,19 +394,61 @@ const contentAware = (method: string, args: (a: Args) => Args): Binding =>
       );
     }
     await targetLayer(ctx, a);
+    const place = await placeOf(ctx, a);
     const target = a.object !== undefined ? await useObject(ctx, a) : undefined;
     const area = target ? true : await useArea(ctx, a);
     let r: ToolResult;
     try {
-      r = await ctx.invoke('ps_retouch', { method, ...args(a), ...inPlace(a) });
+      r = await ctx.invoke('ps_retouch', { method, ...args(a), ...place.args });
     } catch (e) {
       if (area) await script(ctx, RESTORE_AREA).catch(() => undefined);
       throw e;
     }
     if (area) await script(ctx, RESTORE_AREA);
     const named = namedLayer(r, 'target_layer_name');
-    return target ? removedNote(named, target) : named;
+    return withNote(target ? removedNote(named, target) : named, place.note);
   });
+
+type Spot = { x: number; y: number; radius_px: number };
+
+const spotHeal: Binding = {
+  needs: ['ps_retouch'],
+  async run(a, ctx) {
+    await targetLayer(ctx, a);
+    const place = await placeOf(ctx, a);
+    const spots = a.spots as Spot[];
+    const at = (await script(ctx, spotsScript(spots))) as
+      { selected?: boolean; confined?: boolean } | undefined;
+    if (at?.selected === false) {
+      throw new VerbError(
+        at.confined
+          ? 'The spots lie outside the selection, so nothing is left to heal. Clear it with select mode=none first.'
+          : 'The spots lie outside the photo.',
+        'bad_input',
+        { fields: ['spots'] }
+      );
+    }
+    let r: ToolResult;
+    try {
+      r = await ctx.invoke('ps_retouch', { method: 'content_aware_fill', ...place.args });
+    } catch (e) {
+      await script(ctx, RESTORE_AREA).catch(() => undefined);
+      throw e;
+    }
+    await script(ctx, RESTORE_AREA);
+    if (r.isError) return r;
+    const named = namedLayer(r, 'target_layer_name');
+    const n = `${spots.length} spot${spots.length === 1 ? '' : 's'}`;
+    return withNote(
+      {
+        ...named,
+        content: [{ type: 'text', text: `Healed ${n} on "${String(sc(named).layer)}".` }],
+        structuredContent: { layer: sc(named).layer, spots: spots.length },
+      },
+      place.note
+    );
+  },
+};
 
 /** The internal tool that asks the person and runs Photoshop's generative Remove. */
 export const GENERATIVE_REMOVE_TOOL = 'ps_generative_remove';
@@ -365,9 +508,10 @@ const stroke = (tool: 'healing_brush' | 'clone_stamp'): Binding =>
       );
     }
     await targetLayer(ctx, a);
+    const place = await placeOf(ctx, a);
     const points = a.points as number[][];
     const [dx, dy] = a.offset_px as number[];
-    const r = await ctx.invoke('ps_apply_brush_stroke', {
+    const args = {
       tool,
       path: strokePath(points),
       brush_size: Math.max(1, Math.round(Number(a.size_px ?? 20))),
@@ -376,9 +520,11 @@ const stroke = (tool: 'healing_brush' | 'clone_stamp'): Binding =>
       ...(a.flow !== undefined ? { flow_pct: a.flow } : {}),
       ...(a.brush !== undefined ? { brush_preset: a.brush } : {}),
       source_point: { x: points[0][0] + dx, y: points[0][1] + dy },
-      ...inPlace(a),
-    });
-    return namedLayer(r, 'target_layer_name');
+    };
+    const r = await onPixels(ctx, place, (on) =>
+      ctx.invoke('ps_apply_brush_stroke', { ...args, ...on })
+    );
+    return withNote(namedLayer(r, 'target_layer_name'), place.note);
   });
 
 // ── find_objects ────────────────────────────────────────────────────────────
@@ -509,6 +655,7 @@ export const photoshopRetouch: AdapterBindings = {
       ...(a.reshuffle !== undefined ? { reshuffle: a.reshuffle } : {}),
     })),
     generative_remove: generativeRemove,
+    spot_heal: spotHeal,
     heal: stroke('healing_brush'),
     clone: stroke('clone_stamp'),
   },

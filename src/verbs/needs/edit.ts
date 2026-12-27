@@ -7,6 +7,7 @@ const AREA = ['fill', 'patch', 'move'];
 export const EDIT: Record<string, VerbNeeds> = {
   retouch: {
     rules: [
+      { kind: 'photo', state: 'layer_exists', field: 'layer', fix: fill('current', 'which layer') },
       // PhotoCraft's object finder takes no max_px.
       {
         kind: 'photo',
@@ -150,6 +151,27 @@ export const EDIT: Record<string, VerbNeeds> = {
     rules: [
       { kind: 'one_way', ops: ['replace'], ways: [['sky_file'], ['sky']], fix: DROP },
       {
+        kind: 'needs',
+        editors: ['gimp', 'photocraft'],
+        ops: ['replace'],
+        field: 'sky_file',
+        fix: ask('a picture of a sky: only Photoshop has skies of its own'),
+      },
+      {
+        kind: 'lacks',
+        editors: ['gimp', 'photocraft'],
+        ops: ['replace'],
+        fields: [
+          'sky',
+          'sky_brightness',
+          'sky_warmth',
+          'harmonize_pct',
+          'foreground_light_pct',
+          'edge_light_pct',
+        ],
+        fix: DROP,
+      },
+      {
         kind: 'photo',
         ops: ['replace'],
         state: 'no_selection',
@@ -170,16 +192,7 @@ export const EDIT: Record<string, VerbNeeds> = {
         fix: ask('which file'),
       },
     ],
-    alone: [
-      'shift_edge',
-      'fade_edge',
-      'sky_brightness',
-      'sky_warmth',
-      'harmonize_pct',
-      'foreground_light_pct',
-      'edge_light_pct',
-      'sky_name',
-    ],
+    alone: ['shift_edge', 'fade_edge', 'sky_name'],
   },
   actions: {
     rules: [

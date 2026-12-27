@@ -14,6 +14,7 @@ import {
   placing,
   select,
   transform,
+  unlockBackground,
   type Interpolation,
   type Point,
   type Quad,
@@ -98,6 +99,8 @@ export async function transformLayer(
   const d = await readActive(pc);
   const p = plan(box, { width: Number(d.width), height: Number(d.height) });
   const inner: Step[] = [
+    // The Background can be turned and scaled as it is, but not moved.
+    ...(p.by && l.name === 'Background' ? [unlockBackground()] : []),
     ...(p.quad
       ? [
           transform.toQuad(

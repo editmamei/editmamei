@@ -199,6 +199,14 @@ describe('open_photo on a camera raw file in Photoshop', () => {
     }
   });
 
+  it('finds the raw that is open already with raw_setup false too', async () => {
+    await open({ file_path: 'C:/p/s.NEF' }, harness({ sidecar: true }).ctx);
+    const again = harness({ sidecar: true, open: [{ id: 812, name: 'r-1', path: null }] });
+    const r = await open({ file_path: 'C:/p/s.NEF', raw_setup: false }, again.ctx);
+    expect(r.structuredContent).toMatchObject({ document: 'ps:812', already_open: true });
+    expect(again.calls.some((c) => c.tool === 'ps_open_document')).toBe(false);
+  });
+
   it('opens a JPEG the usual way', async () => {
     const { calls, ctx } = harness();
     await open({ file_path: 'C:/p/a.jpg' }, ctx);

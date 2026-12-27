@@ -95,7 +95,7 @@ export const BLEND_MODE = {
   type: 'string',
   enum: BLEND_MODES,
   description:
-    'How the layer blends with the layers below. pass_through is for groups; grain_extract and grain_merge are GIMP\u2019s. A mode an editor lacks is refused there.',
+    'How it blends with the layers below. pass_through is for groups; grain_extract and grain_merge are only in GIMP.',
 } as const;
 
 export const OPACITY = {
@@ -107,8 +107,7 @@ export const OPACITY = {
 
 export const LAYER = {
   type: 'string',
-  description:
-    'A layer by its name. Default: the selected (active) layer. Results give the name the editor used.',
+  description: 'A layer, by name. Default: the selected layer.',
 } as const;
 
 export const FEATHER_PX = {
@@ -121,5 +120,5 @@ export const FEATHER_PX = {
 export const FILE_PATH = {
   type: 'string',
   description:
-    '⟦desktop|An absolute path on this computer.⟧⟦hosted|A photo: "upload:<id>" as request_upload or my_photos gives it, an upload’s name, or an https:// image link.⟧',
+    '⟦desktop|An absolute path on this computer.⟧⟦hosted|A photo: "upload:<id>", an upload’s name, or an https:// image link.⟧',
 } as const;

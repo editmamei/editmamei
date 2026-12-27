@@ -203,11 +203,32 @@ describe('history by verb calls', () => {
     const end = rows(fake).length;
     await verb('history', 'undo', { steps: 2 });
     expect(rows(fake).length).toBe(afterA);
+    const rest = await verb('history', 'undo', { steps: 9 });
+    expect(JSON.stringify(rest)).toContain('9 were asked for; that was all there was.');
+    await verb('history', 'redo', {});
     await verb('history', 'redo', {});
     expect(rows(fake).at(-1)).toBe('layer.new.layer');
     await verb('history', 'redo', {});
     expect(rows(fake).length).toBe(end);
     await expect(verb('history', 'redo', {})).rejects.toThrow(/Nothing to redo/);
+  });
+
+  it('names the layer it copies a selection to, inside the group asked for, as one step', async () => {
+    const fake = fakePhotoCraft({
+      hasSelection: true,
+      layers: [{ name: 'Outer', children: [{ name: 'In' }] }, { name: 'Photo' }],
+    });
+    setPhotoCraft(fake.backend);
+    const before = rows(fake).length;
+    const r = await verb('layer', 'copy_selection', {
+      layer: 'Photo',
+      name: 'Bottle',
+      group: 'Outer',
+    });
+    expect(r.structuredContent?.layer).toBe('Bottle');
+    expect(fake.commands()).toContain('layer.moveTo');
+    await verb('history', 'undo', {});
+    expect(rows(fake).length).toBe(before);
   });
 
   it('forgets redo after a new edit, and refuses when History has shifted', async () => {

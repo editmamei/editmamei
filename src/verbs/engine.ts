@@ -20,6 +20,9 @@ import {
   correctPhoto,
   correctRules,
   correctStray,
+  newInstead,
+  movedInstead,
+  otherVerb,
   DocReader,
   emptied,
   needsOf,
@@ -31,6 +34,14 @@ import {
   type Args,
   type SideCall,
 } from './correct/index.js';
+import { TakenBack } from './correct/again.js';
+import { withCutOff } from './correct/edges.js';
+import {
+  changesPicture,
+  changesSelection,
+  withPhotoSeen,
+  withSelectionSeen,
+} from './correct/seen.js';
 import { formatDoc, parseDoc } from './documents.js';
 import { BUILTIN_EDITORS, type EditorSet, isBuiltinEditor } from './editors.js';
 import { guideHint } from './guide-text.js';
@@ -40,6 +51,7 @@ import type { SurfaceText } from './places.js';
 import { parseEditor, Router } from './router.js';
 import {
   VerbError,
+  type BesideCalls,
   type BindContext,
   type Binding,
   type DocRef,
@@ -110,6 +122,7 @@ export class VerbEngine {
   readonly router: Router;
   /** Each conversation's last-used document and editor, by session key ('' on Desktop). */
   private readonly sessions = new Map<string, Recent>();
+  private readonly takenBack = new TakenBack();
 
   constructor(private readonly deps: VerbEngineDeps) {
     this.router = new Router(
@@ -302,8 +315,14 @@ export class VerbEngine {
       return withCorrections(await this.callUnsafe(verb, w, at), w);
     } catch (e) {
       if (!(e instanceof VerbError)) throw e;
+      const offered = (v: string, op: string): boolean =>
+        this.router.loaded().some((a) => !!this.router.available(a, v, op));
       const ready =
-        at.op === undefined ? e : withReadyCall(verb, at.op, w, at.editor, e, this.places);
+        at.op === undefined
+          ? otherVerb(verb, w.args, e, offered)
+          : (newInstead(verb, args, e) ??
+            movedInstead(verb, w.args, e, offered) ??
+            withReadyCall(verb, at.op, w, at.editor, e, this.places));
       const told = ready === e ? teach(verb, w.args, e) : ready;
       return withCorrections(errorResult(told), w, true);
     }
@@ -402,6 +421,43 @@ export class VerbEngine {
       if (e instanceof Error) why?.(e.message);
     }
     return undefined;
+  }
+
+  /** Other verbs and documents of the same editor, for a binding that needs them (types.ts). */
+  private besideCalls(adapter: EditorAdapter, ctx: BindContext): BesideCalls {
+    const { editor } = adapter;
+    const at = async (doc: DocRef): Promise<BindContext> => {
+      const there = { ...ctx, doc };
+      await adapter.focus?.(doc, there);
+      return there;
+    };
+    return {
+      at,
+      run: async (verb, op, args, doc) => {
+        const spec = CORE_VERBS.find((v) => v.name === verb);
+        const binding = this.router.available(editor, verb, op);
+        if (!spec || !binding) {
+          throw new VerbError(
+            `${this.router.editors.label(editor)} can't do ${verb} ${op} here.`,
+            'unsupported_op'
+          );
+        }
+        const checked = this.checked(spec, op, {
+          ...args,
+          ...(spec.opField ? { [spec.opField]: op } : {}),
+        });
+        return binding.run(checked, doc ? await at(doc) : { ...ctx, doc: undefined });
+      },
+      open: async () => (await adapter.listDocuments({ ...ctx, doc: undefined })).map((d) => d.id),
+      parse: (id) => {
+        const doc = parseDoc(id, [editor], this.router.editors);
+        if (doc?.editor === editor) return doc;
+        throw new VerbError(
+          `${String(id)} is not a photo open in ${this.router.editors.label(editor)}. Give the photo's file_path instead.`,
+          'bad_input'
+        );
+      },
+    };
   }
 
   private reader(editor: EditorId, ctx: BindContext): DocReader {
@@ -548,6 +604,7 @@ export class VerbEngine {
     const deferred: Array<() => Promise<void>> = [];
     const runCtx: BindContext = {
       ...ctx,
+      documentAssumed: args.document === undefined,
       defer: (step) => {
         deferred.push(step);
       },
@@ -564,6 +621,7 @@ export class VerbEngine {
           }
         : {}),
     };
+    runCtx.beside = this.besideCalls(route.adapter, runCtx);
     const settle = async () => {
       for (const step of deferred.splice(0).reverse()) {
         try {
@@ -633,6 +691,16 @@ export class VerbEngine {
           } else if (s.told) w.adjusted.push(s.told.done);
         }
       }
+      if (worked && changesSelection(verb.name, op, args)) {
+        // Inside the counted history: Photoshop draws it from a channel it adds and removes.
+        result = await withSelectionSeen(result, async (a) =>
+          this.router.available(route.editor, 'selection_preview', 'default')?.run(a, plain)
+        );
+      } else if (worked && changesPicture(verb.name, op)) {
+        result = await withPhotoSeen(result, async (a) =>
+          this.router.available(route.editor, 'preview', 'default')?.run(a, plain)
+        );
+      }
     } finally {
       const back = undo.reverse().filter((s) => !(s.onlyIfFailed && worked));
       while (!unsure && back.length && (await this.beside(back[0]!, route.editor, plain, {})))
@@ -645,6 +713,13 @@ export class VerbEngine {
         );
       }
       if (tracker) await tracker.after(doc!, ctx, mark);
+    }
+    if (worked && verb.name === 'text') result = await withCutOff(result, reader());
+    if (worked && doc && !verb.readOnly && scopeOf(verb, op) === 'document') {
+      const told = this.takenBack.after(`${doc.editor}:${doc.id}`, verb, op, args);
+      if (told) {
+        result = { ...result, content: [...(result.content ?? []), { type: 'text', text: told }] };
+      }
     }
     const direct = isDirect(route.binding);
     if (
@@ -681,6 +756,7 @@ export class VerbEngine {
         else if (key !== undefined) this.forget(produced, key);
         route.adapter.history?.forget(produced);
         this.spans.delete(`${produced.editor}:${produced.id}`);
+        this.takenBack.forget(`${produced.editor}:${produced.id}`);
       } else this.remember(produced, key);
     }
     return envelope(result, route.editor, produced, route.why, this.router.editors);

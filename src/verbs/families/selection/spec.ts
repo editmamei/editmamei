@@ -12,7 +12,7 @@ export const modifySelection = defineVerb({
   name: 'modify_selection',
   family: 'editing',
   title: 'Change the selection',
-  what: 'Change the current selection: soften, grow or shrink its edge, keep only a band around it, round it off, refine it around hair, or add similar colors. Every later edit is confined to the result, unless save_as keeps the result under a name and leaves the current selection alone.',
+  what: 'Change the current selection: soften, grow or shrink its edge, keep only a band around it, round it off, refine it around hair, or add similar colors.',
   when: 'After select. To start a new selection or invert it, use select.',
   opField: 'op',
   ops: [
@@ -116,8 +116,7 @@ export const modifySelection = defineVerb({
         type: 'number',
         minimum: 0.1,
         maximum: 1000,
-        description:
-          'The distance in pixels, 0.1-1000: the feather radius, how far to expand or contract, the border width, or the smoothing radius. Whole pixels except for feather.',
+        description: 'The distance in pixels, 0.1-1000. Whole pixels except for feather.',
       },
       tolerance: {
         type: 'integer',
@@ -166,7 +165,7 @@ export const modifySelection = defineVerb({
       decontaminate: {
         type: 'boolean',
         description:
-          'Replace the background color fringe along the edge. In PhotoCraft that needs new pixels, so it adds a cleaned copy above the layer with the selection as its mask. The original stays visible: hide it to see the cut-out. Default false.',
+          'Replace the background color fringe along the edge. PhotoCraft adds a cleaned copy above the layer, masked by the selection: hide the original to see it. Default false.',
       },
       width_percent: {
         type: 'number',
@@ -194,7 +193,7 @@ export const modifySelection = defineVerb({
         type: 'string',
         minLength: 1,
         description:
-          'Keep the result as a saved selection of this name, replacing one of that name, and leave the current selection as it was.',
+          'Keep the result as a saved selection of this name and leave the current selection as it was.',
       },
     },
   },
@@ -207,8 +206,8 @@ export const savedSelection = defineVerb({
   name: 'saved_selection',
   family: 'editing',
   title: 'Saved selections',
-  what: 'Keep the current selection under a name and load it again later, in this document. A saved selection survives other selections, so a hard one (hair, a sky edge) is made once.',
-  when: 'Save after a selection you will need again; load it, alone or combined with the current one, before the next edit.',
+  what: 'Keep the current selection under a name and load it again later, in this document, so a hard one (hair, a sky edge) is made once.',
+  when: '',
   opField: 'op',
   ops: [
     {
@@ -230,8 +229,7 @@ export const savedSelection = defineVerb({
     {
       name: 'duplicate',
       consistency: 'exact',
-      summary:
-        'Copy the saved selection name under new_name (default "<name> copy"), leaving the current selection alone.',
+      summary: 'Copy the saved selection name under new_name.',
       fields: ['name', 'new_name'],
       requires: ['name'],
       example: { op: 'duplicate', name: 'Sky', new_name: 'Sky backup' },
@@ -248,7 +246,7 @@ export const savedSelection = defineVerb({
       name: 'import',
       consistency: 'exact',
       summary:
-        'Keep a grayscale mask image as name (PhotoCraft): white selected, black not, gray partly. It is scaled to the document, or to layer’s box. The current selection is left alone.',
+        'Keep a grayscale mask image as name (PhotoCraft): white selected, black not. It is scaled to the document, or to layer’s box.',
       fields: ['file_path', 'name', 'layer'],
       requires: ['file_path', 'name'],
       example: { op: 'import', file_path: '⟦desktop|C:/Masks/⟧subject.png', name: 'Subject' },

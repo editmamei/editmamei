@@ -72,7 +72,8 @@ import {
 } from '../../../editors/photocraft/steps.js';
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
-import { curvePoints, hexToRgb, refuseFields } from '../../adapters/util.js';
+import { PC_CURVE_POINTS } from '../../../editors/curve-points.js';
+import { allThereWas, curvePoints, hexToRgb, refuseFields } from '../../adapters/util.js';
 import {
   saturationSlider,
   temperatureFilter,
@@ -91,6 +92,7 @@ import { readFilter, UNNAMED } from '../adjust/photocraft-effects.js';
 import { BW_DEFAULTS } from '../fields.js';
 
 import {
+  inWords,
   E,
   direct,
   docIndex,
@@ -188,7 +190,6 @@ const selectOp = (mode: SelectMode): Binding =>
     const how = m.combine;
     const t = Date.now();
     let extra: Record<string, unknown> = {};
-    let image: { data: string; mimeType: string } | undefined;
     const pc = () => photoCraft();
     let s;
     switch (mode) {
@@ -348,15 +349,18 @@ const selectOp = (mode: SelectMode): Binding =>
         const o = await selectObject(pc(), index, prompt, m);
         s = o;
         extra = { found: o.found, mask_quality: o.maskQuality, coverage: o.coverage };
-        image = { data: o.overlay, mimeType: 'image/jpeg' };
         break;
       }
     }
-    const pct = s.coverage !== undefined ? `, ${(s.coverage * 100).toFixed(1)}% of the image` : '';
+    // The share is of what was found: combined or inverted, the selection covers something else.
+    const whole = m.combine === undefined || m.combine === 'replace';
+    const pct =
+      s.coverage !== undefined && whole && !m.invert
+        ? `, ${(s.coverage * 100).toFixed(1)}% of the image`
+        : '';
     return result(
-      `Selected (${mode.replace(/_/g, ' ')}${pct}${m.invert ? ', inverted' : ''}) in ${Date.now() - t} ms. Bounds ${JSON.stringify(s.bounds)}.`,
-      { method: mode, has_selection: s.hasSelection, selection_bounds: s.bounds, ...extra },
-      image
+      `Selected (${mode.replace(/_/g, ' ')}${pct}${m.invert ? ', inverted' : ''}) in ${Date.now() - t} ms. Its box: ${inWords(s.bounds)}.`,
+      { method: mode, has_selection: s.hasSelection, selection_bounds: s.bounds, ...extra }
     );
   });
 
@@ -401,7 +405,7 @@ function adjustment(a: Args, current?: Args): { kind: AdjustmentKind; settings: 
   switch (a.type) {
     case 'curves': {
       if (retune && a.points === undefined) return { kind: 'curves', settings: {} };
-      const pts = curvePoints(a.points);
+      const pts = curvePoints(a.points, PC_CURVE_POINTS);
       const ch = String(a.channel ?? 'value');
       return { kind: 'curves', settings: ch === 'value' ? { points: pts } : { [ch]: pts } };
     }
@@ -785,7 +789,7 @@ const inspectDoc = direct(async (_a, ctx) => {
             `${l.group ? `${l.group} > ` : ''}${l.name} [${l.adjustment ?? l.kind}${l.mask && !l.adjustment ? ', mask' : ''}]`
         )
         .join(' / ') +
-      `. Selection: ${d.hasSelection ? `yes ${JSON.stringify(d.selectionBounds)}` : 'none'}.`,
+      `. Selection: ${d.hasSelection ? `yes, ${inWords(d.selectionBounds)}` : 'none'}.`,
     {
       name: d.name,
       width: d.width,
@@ -1038,7 +1042,7 @@ const inspectLayer = direct(async (a, ctx) => {
     l.visible ? 'visible' : 'hidden',
     `opacity ${String(out.opacity)}%`,
     String(out.blend_mode),
-    ...(l.bounds ? [`bounds ${JSON.stringify(l.bounds)}`] : []),
+    ...(l.bounds ? [`box ${inWords(l.bounds)}`] : []),
   ];
   return result(`${parts.join(', ')}.`, out);
 });
@@ -1204,7 +1208,7 @@ const layerBindings: Record<string, Binding> = {
     return changed(`Rasterized ${c.name}.`, c);
   }),
   copy_selection: layerOp('copy_selection', async (a, index) => {
-    const c = await copySelection(photoCraft(), index, str(a.layer), str(a.group));
+    const c = await copySelection(photoCraft(), index, str(a.layer), str(a.group), str(a.name));
     return changed(`Copied the selection to ${c.name}.`, c);
   }),
 };
@@ -1303,15 +1307,17 @@ const maskBindings: Record<string, Binding> = {
 
 const historyBindings: Record<string, Binding> = {
   undo: direct(async (a, ctx) => {
-    const r = await undo(photoCraft(), docIndex(ctx), Number(a.steps ?? 1));
-    return result(`Undid ${r.count} step(s); now at "${r.state}".`, {
+    const asked = Number(a.steps ?? 1);
+    const r = await undo(photoCraft(), docIndex(ctx), asked);
+    return result(`Undid ${r.count} step(s); now at "${r.state}".${allThereWas(asked, r.count)}`, {
       undone: r.count,
       state: r.state,
     });
   }),
   redo: direct(async (a, ctx) => {
-    const r = await redo(photoCraft(), docIndex(ctx), Number(a.steps ?? 1));
-    return result(`Redid ${r.count} step(s); now at "${r.state}".`, {
+    const asked = Number(a.steps ?? 1);
+    const r = await redo(photoCraft(), docIndex(ctx), asked);
+    return result(`Redid ${r.count} step(s); now at "${r.state}".${allThereWas(asked, r.count)}`, {
       redone: r.count,
       state: r.state,
     });

@@ -93,6 +93,50 @@ describe('a verb with nothing offered in the edition', () => {
   });
 });
 
+describe('what a shipped edition says of an op it does not offer', () => {
+  it('leaves the choice out when one op is left, and names the other way to the result', async () => {
+    const spec = async (edition: 'dev' | 'community') => {
+      const h = fakeHost();
+      (await moduleIn(edition)).createVerbsModule({ spec: anySpec }).register(h.h);
+      return h.registered.get('place_image')!.tool;
+    };
+    const { description, inputSchema } = await spec('community');
+    expect(Object.keys(inputSchema.properties!)).toEqual(
+      expect.not.arrayContaining(['op', 'label', 'from_document', 'region'])
+    );
+    expect(inputSchema.required).toEqual(['file_path']);
+    expect(description).not.toMatch(/cut_out|op=file|\nop:|"op"/);
+    expect(description).toMatch(/select mode=subject, then layer_mask op=create/);
+    expect(description).toMatch(/Example: \{"file_path"/);
+    const dev = await spec('dev');
+    expect(dev.inputSchema.properties).toHaveProperty('op');
+    expect(dev.description).toMatch(/- cut_out: /);
+    expect(dev.description).not.toMatch(/select mode=subject/);
+  });
+
+  it('never names one as op=, mode= or type=', async () => {
+    const h = fakeHost();
+    (await moduleIn('community')).createVerbsModule({ spec: anySpec }).register(h.h);
+    const { CORE_VERBS } = await import('@editmamei/verbs/catalog.ts');
+    const named: string[] = [];
+    for (const v of CORE_VERBS) {
+      const tool = h.registered.get(v.name)?.tool;
+      if (!v.opField || !tool) continue;
+      const field = tool.inputSchema.properties![v.opField] as { enum?: string[] } | undefined;
+      const offered = field?.enum ?? [v.defaultOp];
+      for (const o of v.ops.filter((x) => x.tier !== 'pro' && !offered.includes(x.name))) {
+        const says = new RegExp(`\\b${v.name} ${v.opField}=${o.name}\\b`);
+        for (const [name, t] of h.registered) {
+          const text = JSON.stringify([t.tool.description, t.tool.inputSchema]);
+          const own = name === v.name && new RegExp(`\\b${v.opField}=${o.name}\\b`).test(text);
+          if (own || says.test(text)) named.push(`${name} names ${v.name} ${o.name}`);
+        }
+      }
+    }
+    expect(named).toEqual([]);
+  });
+});
+
 describe('PhotoCraft in a shipped edition', () => {
   it('offers the ops it runs itself, where the other editors hold them at dev', async () => {
     const shipped = await moduleIn('community');

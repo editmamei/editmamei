@@ -35,8 +35,8 @@ export const addEffect = defineVerb({
   guide: {},
   family: 'editing',
   title: 'Add an effect',
-  what: 'Add one effect to a layer: a blur, sharpening, noise, a stylize, distort, pixelate or render filter, a vignette, or a one-shot tone fix. A selection confines it. Photoshop keeps it editable as a Smart Filter (smart); GIMP adds a live filter on the layer.',
-  when: 'One type per call; edit re-tunes one. For tone and color use add_adjustment; manage_filters lists, hides or removes them.',
+  what: 'Add one effect to a layer: a blur, sharpening, noise, a stylize, distort, pixelate or render filter, a vignette, or a one-shot tone fix. A selection confines it. It stays editable: a Smart Filter in Photoshop (smart), a live filter in GIMP.',
+  when: 'edit re-tunes one added earlier. For tone and color use add_adjustment; manage_filters lists, hides or removes them.',
   opField: 'type',
   common: ['layer', 'smart', 'opacity', 'edit', 'on_copy', 'name'],
   editField: 'edit',
@@ -310,8 +310,7 @@ export const addEffect = defineVerb({
     {
       name: 'vignette',
       consistency: 'intent',
-      summary:
-        'Darkens the corners by amount, 0-100. A negative amount, as Camera Raw writes it, darkens the same.',
+      summary: 'Darkens the corners by amount, 0-100.',
       fields: ['amount', 'feather', 'midpoint', 'center_percent'],
       example: { type: 'vignette', amount: 30 },
     },
@@ -359,7 +358,7 @@ export const addEffect = defineVerb({
       layer: {
         ...LAYER,
         description:
-          'The layer it applies to, by name. Default: the selected layer; when that is an adjustment layer, Photoshop uses the photo layer below it.',
+          'The layer it applies to, by name. Default: the selected layer, or in Photoshop the photo layer below a selected adjustment layer.',
       },
       edit: {
         type: 'string',
@@ -370,19 +369,18 @@ export const addEffect = defineVerb({
       smart: {
         type: 'boolean',
         description:
-          'Photoshop and PhotoCraft. true (the default) keeps it editable as a Smart Filter, making the layer a Smart Object first if it is not one. false bakes it into the pixels. In Photoshop shadows_highlights, equalize and lens_blur are always baked, grain and vignette always editable; in PhotoCraft only equalize is always baked. GIMP effects are always live filters.',
+          'Photoshop and PhotoCraft. Default true: an editable Smart Filter, on a Smart Object made from the layer. false bakes it into the pixels. In Photoshop shadows_highlights, equalize and lens_blur are always baked, grain and vignette always editable; in PhotoCraft only equalize is always baked.',
       },
       opacity: {
         ...OPACITY,
-        description:
-          'How strongly it shows, 0-100 percent. Default 100. Photoshop and PhotoCraft, on an editable effect.',
+        description: '0-100 percent. Default 100. Photoshop and PhotoCraft, on an editable effect.',
       },
       radius_px: {
         type: 'number',
         minimum: 0,
         maximum: 1000,
         description:
-          'Radius in pixels. Each effect keeps its own range: gaussian_blur and sharpen up to 250, lens_blur up to 100; GIMP takes surface_blur from 1 to 6.',
+          'Radius in pixels: gaussian_blur and sharpen up to 250, lens_blur up to 100; GIMP takes surface_blur from 1 to 6.',
       },
       length_px: {
         type: 'number',
@@ -474,12 +472,11 @@ export const addEffect = defineVerb({
       lut: {
         type: 'string',
         description:
-          'color_lookup: a .cube or .3dl LUT, by the name Photoshop lists (such as "TealOrangePlusContrast.3DL") or an absolute path. .look files are refused.',
+          'color_lookup: a .cube or .3dl LUT, by the name Photoshop lists ("TealOrangePlusContrast.3DL") or an absolute path.',
       },
       name: {
         type: 'string',
-        description:
-          'GIMP: the live filter\u2019s name in manage_filters list, made unique. Photoshop and PhotoCraft name their Smart Filters themselves.',
+        description: 'GIMP: the live filter’s name in manage_filters list.',
       },
       iris_curvature: percent(
         'lens_blur, Photoshop: how round the iris blades are, 0 polygonal to 100 circular. Default 0.'
@@ -601,7 +598,7 @@ export const addEffect = defineVerb({
         type: 'string',
         enum: ['none', 'transparency', 'layer_mask'],
         description:
-          "lens_blur: what says how far each part is, so the blur varies with depth. none blurs evenly; transparency uses the layer's own transparency, layer_mask its mask. Default none.",
+          "lens_blur: what makes the blur vary with depth: the layer's own transparency, or its layer_mask. Default none (even).",
       },
       center_percent: {
         ...POINT,
@@ -694,7 +691,7 @@ export const addEffect = defineVerb({
       on_copy: {
         type: 'boolean',
         description:
-          'Photoshop and PhotoCraft. true applies it to a duplicate of the layer and leaves the original as it is; the copy is baked, so not with smart true, opacity or edit. Default false.',
+          'Photoshop and PhotoCraft. true bakes it into a copy and leaves the original as it is; not with smart true, opacity or edit. Default false.',
       },
       render_quality: {
         type: 'string',
@@ -738,7 +735,7 @@ export const addEffect = defineVerb({
       shadows: percent('Shadow lift, 0-100. Default 35.'),
       highlights: percent('Highlight recovery, 0-100. Default 0.'),
       shadow_width: percent(
-        'shadows_highlights: how far into the midtones shadows reach, 0-100. Default 50. GIMP has one width for both: give both the same.'
+        'shadows_highlights: how far into the midtones shadows reach, 0-100. Default 50. GIMP has one width for both.'
       ),
       highlight_width: percent(
         'shadows_highlights: how far into the midtones highlights reach, 0-100. Default 50.'
@@ -748,7 +745,7 @@ export const addEffect = defineVerb({
         minimum: 0,
         maximum: 2500,
         description:
-          'shadows_highlights: the shadows\u2019 own radius in pixels, over radius_px. Default 30. GIMP has one radius: give both the same.',
+          'shadows_highlights: the shadows’ own radius in pixels. Default 30. GIMP has one radius for both.',
       },
       highlight_radius_px: {
         type: 'number',
@@ -850,14 +847,14 @@ export const manageFilters = defineVerb({
       layer: {
         ...LAYER,
         description:
-          'Photoshop and PhotoCraft: the Smart Object whose filters these are. Default: the selected layer. GIMP: list only, to show one layer; its filter ids are unique in the document.',
+          'Photoshop and PhotoCraft: the Smart Object whose filters these are. Default: the selected layer. GIMP: list only.',
       },
       filter_id: {
         type: 'integer',
         minimum: 1,
         maximum: 2147483647,
         description:
-          'The filter, as list gives it. In Photoshop and PhotoCraft it counts from 1 at the bottom of the layer\u2019s Smart Filters, so it shifts when one below is removed.',
+          'The filter, as list gives it. In Photoshop and PhotoCraft it counts from the bottom of the layer’s filters, so it shifts when one below is removed.',
       },
       filter_ids: {
         type: 'array',
@@ -883,7 +880,7 @@ export const bake = defineVerb({
   family: 'editing',
   title: 'Bake',
   what: 'Turn a layer\u2019s live effects into plain pixels.',
-  when: 'Use it when a later step needs real pixels. It can\u2019t be taken back in GIMP: history op=checkpoint first.',
+  when: 'For a later step that needs real pixels. It can’t be taken back in GIMP: history op=checkpoint first.',
   opField: 'op',
   common: ['layer'],
   ops: [
@@ -891,7 +888,7 @@ export const bake = defineVerb({
       name: 'in_place',
       consistency: 'n/a',
       summary:
-        'Into the layer itself: its live filters (GIMP; a text layer stays text), or its Smart Filters and Smart Object (Photoshop and PhotoCraft, which rasterize it). all bakes every layer that has filters (GIMP, PhotoCraft).',
+        'Into the layer itself: its live filters (GIMP), or its Smart Filters and Smart Object (Photoshop and PhotoCraft). all bakes every layer that has filters (GIMP, PhotoCraft).',
       fields: ['all'],
       example: { op: 'in_place', layer: 'Background' },
     },
@@ -899,7 +896,7 @@ export const bake = defineVerb({
       name: 'new_layer',
       consistency: 'n/a',
       summary:
-        'Photoshop and PhotoCraft: a new pixel layer with the whole look of layer, its Smart Filters, clipped adjustments and styles; the original stays.',
+        'Photoshop and PhotoCraft: a new pixel layer with layer’s Smart Filters, clipped adjustments and styles; the original stays.',
       fields: [],
       example: { op: 'new_layer', layer: 'Portrait' },
     },
@@ -926,7 +923,7 @@ export const fill = defineVerb({
   guide: {},
   family: 'design',
   title: 'Fill',
-  what: 'Paint a color into a layer\u2019s pixels, or add an editable color or gradient fill layer. A selection confines it: the pixels inside it, or the fill layer\u2019s mask.',
+  what: 'Paint a color into a layer’s pixels, or add an editable color or gradient fill layer. A selection confines it.',
   when: 'Use color_layer or gradient_layer to keep it editable; color changes a pixel layer’s pixels.',
   opField: 'op',
   common: ['layer'],
@@ -943,8 +940,7 @@ export const fill = defineVerb({
     {
       name: 'color_layer',
       consistency: 'exact',
-      summary:
-        'A new solid color fill layer above layer; name, blend_mode, opacity. The selection becomes its mask; mask_from_selection false leaves it off, invert_mask masks the rest.',
+      summary: 'A new solid color fill layer above layer, masked by the selection.',
       fields: [
         'color',
         'name',
@@ -1009,7 +1005,7 @@ export const fill = defineVerb({
       stops: {
         type: 'array',
         description:
-          'Two to eight {color, at, opacity}: at from 0 (the start) to 100 (the end), rising; opacity 0-100, default 100.',
+          'Two to eight {color, at, opacity}: at from 0 (the start) to 100 (the end), rising; opacity 0-100.',
         minItems: 2,
         maxItems: 8,
         items: {
@@ -1032,7 +1028,7 @@ export const fill = defineVerb({
         minimum: -180,
         maximum: 180,
         description:
-          'The direction from the first stop to the last, in degrees: 90 (the default) runs bottom to top, 0 left to right, -90 top to bottom.',
+          'From the first stop to the last: 90 (the default) runs bottom to top, 0 left to right, -90 top to bottom.',
       },
       group: {
         type: 'string',
@@ -1042,17 +1038,16 @@ export const fill = defineVerb({
       mask_from_selection: {
         type: 'boolean',
         description:
-          'Confine a new fill layer to the selection, as its mask (default true). false fills the whole layer.',
+          'Mask a new fill layer by the selection. Default true; false fills the whole layer.',
       },
       invert_mask: {
         type: 'boolean',
-        description:
-          'Invert the selection mask, so a selected sky leaves the sky alone and fills the rest. Needs a selection. Default false.',
+        description: 'Fill everything but the selection. Default false.',
       },
       start: {
         ...POINT,
         description:
-          'GIMP and PhotoCraft, linear: where the first stop sits, [x, y] in image pixels. With end; not with angle_degrees, scale_percent or offset_percent.',
+          'GIMP and PhotoCraft, linear: [x, y] of the first stop, in image pixels. With end, instead of angle_degrees, scale_percent and offset_percent.',
       },
       end: {
         ...POINT,
@@ -1062,14 +1057,14 @@ export const fill = defineVerb({
       center: {
         ...POINT,
         description:
-          'GIMP and PhotoCraft, radial: where the first stop sits, [x, y] in image pixels. Default the image center (GIMP; PhotoCraft takes it with radius_px).',
+          'GIMP and PhotoCraft, radial: [x, y] of the first stop, in image pixels. Default the image center. With radius_px in PhotoCraft.',
       },
       radius_px: {
         type: 'number',
         minimum: 1,
         maximum: 100000,
         description:
-          'GIMP and PhotoCraft, radial: the distance in pixels at which the last stop is reached. Default half the image diagonal (GIMP; PhotoCraft takes it with center).',
+          'GIMP and PhotoCraft, radial: the distance in pixels to the last stop. Default half the image diagonal. With center in PhotoCraft.',
       },
       style: {
         type: 'string',
@@ -1091,12 +1086,12 @@ export const fill = defineVerb({
       offset_percent: {
         ...POINT,
         description:
-          'Move the gradient’s center by [x, y] percent of the image, positive right and down, -100 to 100. Default [0, 0].',
+          'Move the gradient’s center by [x, y] percent of the image, right and down, -100 to 100.',
       },
       opacity_stops: {
         type: 'array',
         description:
-          'Photoshop and PhotoCraft. Opacity along the ramp on its own positions, instead of opacity on each stop: {at, opacity}, at 0-100 and rising, opacity 0-100. Not with stop opacity.',
+          'Photoshop and PhotoCraft. Opacity on its own positions, instead of on each stop: {at, opacity}, both 0-100, at rising.',
         minItems: 2,
         maxItems: 8,
         items: {
@@ -1119,14 +1114,13 @@ export const matchLayer = defineVerb({
   name: 'match_layer',
   family: 'editing',
   title: 'Match a layer to its scene',
-  what: 'Pull a pasted layer\u2019s color and tone toward the pixels around or below it, with editable curves (GIMP: curves filters; PhotoCraft: a Curves layer clipped to it). Calling it again replaces the earlier match.',
+  what: 'Pull a pasted layer’s color and tone toward the pixels around or below it, with editable curves (GIMP: curves filters; PhotoCraft: a Curves layer clipped to it). Calling it again replaces the earlier match.',
   when: 'Use it after placing, cutting out and moving the layer. GIMP and PhotoCraft.',
   ops: [
     {
       name: 'default',
       consistency: 'intent',
-      summary:
-        'layer is the pasted layer; reference says what it is matched to, match what moves, strength how far.',
+      summary: 'match says what moves, strength how far.',
       fields: [
         'layer',
         'reference',
@@ -1147,7 +1141,7 @@ export const matchLayer = defineVerb({
         type: 'string',
         enum: ['surround', 'below'],
         description:
-          'surround (default): a ring of the picture just outside the layer\u2019s edge. below: everything under the layer\u2019s box.',
+          'surround (default): a ring just outside the layer’s edge. below: everything under its box.',
       },
       match: {
         type: 'string',

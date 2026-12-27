@@ -31,10 +31,14 @@ interface RemoteRule {
   raw?: true;
   /** Its `photos` names open documents, one for each place in a layout. A verb without this takes no such field. */
   photos?: true;
+  /** Its `from_document` names another open document. A verb without this takes no such field. */
+  from?: true;
   /** Its `documents` lists open documents. A verb without this takes no such field. */
   documents?: true;
   /** The ops that read a list of files, the field that lists them, and the field that names the folder for what is made. */
   files?: { ops: readonly string[]; from: string; to: string };
+  /** Fields that need more allowed than the verb itself. */
+  fields?: Readonly<Record<string, RemoteNeed>>;
   /** Its answer names the folder of the app's own files, which is cut down whatever the editor. */
   ownFolder?: true;
 }
@@ -46,7 +50,8 @@ interface RemoteRule {
 export const REMOTE_VERBS: Readonly<Record<string, RemoteRule>> = {
   status: { need: 'look' },
   tool_guide: { need: 'look' },
-  list_folder: { need: 'look', path: 'folder' },
+  // With no path it is about every shared folder. A sheet shows pictures.
+  list_folder: { need: 'look', path: 'folder', fields: { sheet: 'preview' } },
   open_photo: { need: 'look', path: 'read', raw: true },
   close_photo: { need: 'look' },
   inspect: { need: 'look' },
@@ -66,7 +71,7 @@ export const REMOTE_VERBS: Readonly<Record<string, RemoteRule>> = {
   layer_style: { need: 'edit', look: ['list'] },
   smart_object: { need: 'edit' },
   transform_layer: { need: 'edit' },
-  place_image: { need: 'edit', path: 'read' },
+  place_image: { need: 'edit', path: 'read', from: true },
   modify_selection: { need: 'edit' },
   saved_selection: { need: 'edit', look: ['list'], never: ['import'] },
   new_canvas: { need: 'edit' },
@@ -210,7 +215,7 @@ function real(path: string): string | undefined {
   }
 }
 
-function within(path: string, folder: string): boolean {
+export function within(path: string, folder: string): boolean {
   const r = relative(folder, path);
   return r === '' || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r));
 }
@@ -256,6 +261,16 @@ export class RemoteGuard {
     );
   }
 
+  private fieldMissing(
+    rule: RemoteRule,
+    args: Record<string, unknown>
+  ): Exclude<RemoteNeed, 'look'> | undefined {
+    return Object.entries(rule.fields ?? {})
+      .filter(([field]) => (args[field] ?? false) !== false)
+      .map(([, need]) => this.missing({ need }, undefined))
+      .find((need) => need !== undefined);
+  }
+
   /** Why this call is refused, or undefined when it may run. */
   problem(verb: string, args: Record<string, unknown>): string | undefined {
     if (!this.offers(verb)) return 'That cannot be done through Remote control.';
@@ -267,10 +282,11 @@ export class RemoteGuard {
     if (op !== undefined && typeof op !== 'string') return 'op must be text.';
     if (op !== undefined && rule.never?.includes(op))
       return `${verb} op=${op} cannot be done through Remote control.`;
-    const missing = this.missing(rule, op);
+    const missing = this.missing(rule, op) ?? this.fieldMissing(rule, args);
     if (missing) return SWITCHED_OFF[missing];
     return (
       this.documentProblem(verb, args) ??
+      this.fromProblem(rule, args) ??
       this.photosProblem(rule, args) ??
       this.documentsProblem(rule, args) ??
       this.pathProblem(rule, args) ??
@@ -319,6 +335,13 @@ export class RemoteGuard {
     return this.documents.isOurs(id) || this.documents.all
       ? undefined
       : 'That photo is not open for Remote control.';
+  }
+
+  /** The open photo that something is taken from is held to what a `document` is. */
+  private fromProblem(rule: RemoteRule, args: Record<string, unknown>): string | undefined {
+    if (args.from_document === undefined) return undefined;
+    if (!rule.from) return 'This takes no from_document through Remote control.';
+    return this.unreachable(args.from_document);
   }
 
   /** Each open document that a layout shows is held to what a `document` is. */
@@ -427,6 +450,9 @@ export class RemoteGuard {
         return `This takes no ${f} through Remote control.`;
     if (!rule.path) return undefined;
     const value = args[field];
+    if (rule.path === 'folder' && value === undefined) return undefined;
+    // The other place it can come from, already held to its own rule.
+    if (rule.from && value === undefined && args.from_document !== undefined) return undefined;
     if (typeof value !== 'string' || !value) return `${field} is needed.`;
     if (rule.path === 'write') return this.newFileProblem(value);
     if (rule.path === 'read') return this.photoProblem(value, rule.raw === true);
@@ -478,6 +504,32 @@ export class RemoteGuard {
   }
 }
 
+/**
+ * The folders a call from another device may look in, for an engine that serves such calls. One that has become a link
+ * since it was shared is left out: what it leads to was never shared.
+ */
+export function sharedFoldersFromEnv(
+  env: Record<string, string | undefined> = process.env
+): { folders: string[]; output: string | undefined } | undefined {
+  if (!isRemote(env)) return undefined;
+  const still = (path: string) => {
+    const at = real(path);
+    return at !== undefined && relative(path, at) === '';
+  };
+  const output = env.EDITMAMEI_PHOTOCRAFT_WRITE_ROOT?.trim();
+  const own = output && still(output) ? output : undefined;
+  return {
+    folders: readRoots(env).filter((r) => still(r) && !(own && relative(own, r) === '')),
+    output: own,
+  };
+}
+
+const readRoots = (env: Record<string, string | undefined>): string[] =>
+  (env.EDITMAMEI_PHOTOCRAFT_READ_ROOTS ?? '')
+    .split(delimiter)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
 /** Whether this engine serves calls from another device. */
 export const isRemote = (env: Record<string, string | undefined> = process.env): boolean =>
   env.EDITMAMEI_REMOTE_CONTROL !== undefined;
@@ -489,10 +541,9 @@ export function remoteGuardFromEnv(
 ): RemoteGuard | undefined {
   const allowed = env.EDITMAMEI_REMOTE_CONTROL;
   if (allowed === undefined) return undefined;
-  const list = (env.EDITMAMEI_PHOTOCRAFT_READ_ROOTS ?? '').split(delimiter).map((s) => s.trim());
   return new RemoteGuard(
     allowed,
-    list.filter(Boolean),
+    readRoots(env),
     env.EDITMAMEI_PHOTOCRAFT_WRITE_ROOT?.trim() || undefined,
     documents
   );

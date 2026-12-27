@@ -1,6 +1,7 @@
 /** What add_adjustment, develop and match_layer need. */
+import { PC_CURVE_POINTS, PS_CURVE_POINTS } from '../../editors/curve-points.js';
 import type { Need, VerbNeeds } from '../needs.js';
-import { ask, DROP, fill, LEAVE_OUT, set, SORT, step, use } from './fixes.js';
+import { ask, DROP, fill, LEAVE_OUT, LIMIT, set, SORT, step, use } from './fixes.js';
 
 const CURVES = ['linear', 's_curve_light', 's_curve_medium', 's_curve_strong'];
 const TONES = ['black_to_white', 'sepia'];
@@ -85,6 +86,22 @@ export const ADJUST: Record<string, VerbNeeds> = {
         fix: ask('one of its presets'),
       },
       { kind: 'rises', ops: ['curves'], list: 'points', by: 0, strict: true, fix: SORT },
+      {
+        kind: 'at_most',
+        ops: ['curves'],
+        editors: ['photoshop'],
+        list: 'points',
+        most: PS_CURVE_POINTS,
+        fix: LIMIT,
+      },
+      {
+        kind: 'at_most',
+        ops: ['curves'],
+        editors: ['photocraft'],
+        list: 'points',
+        most: PC_CURVE_POINTS,
+        fix: LIMIT,
+      },
       { kind: 'rises', ops: ['gradient_map'], list: 'stops', by: 'at', fix: SORT, accepted: true },
       { kind: 'rises', ops: ['levels'], fields: ['in_low', 'in_high'], strict: true, fix: SORT },
       {

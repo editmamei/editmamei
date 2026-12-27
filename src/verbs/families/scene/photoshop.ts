@@ -7,6 +7,10 @@
 import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
 import { sc } from '../../adapters/util.js';
 import type { ToolResult } from '../../../core/tool-registry.js';
+import { defaultSkyPreset, loadSkyPresets, matchSkyPreset } from '../../../utils/sky-presets.js';
+import { cutSky, OWN_CUT_TOOL } from '../core/photoshop.js';
+import { photoshopCutOut } from '../layers/cut-out-photoshop.js';
+import { placeOwnSky, type NewSky, type OwnSkyKit } from './own-sky.js';
 import { boxOf, namedLayer, refuseWithSelection, tally } from '../retouch/photoshop.js';
 
 type Args = Record<string, unknown>;
@@ -181,11 +185,36 @@ export function replaceSkyArgs(a: Args): Args {
   return out;
 }
 
+/** What Sky Replacement says when Photoshop has no sky model, or finds no sky. */
+const NO_SKY_MODEL = /Sky Replacement returned no result/;
+
+const ownSky: OwnSkyKit = {
+  measure: photoshopCutOut.measure,
+  placingDeselects: true,
+  pick: async (ctx) => {
+    await cutSky(ctx, 'replace');
+  },
+};
+
+/** The file ps_replace_sky would have used: it has checked by now that the sky asked for exists. */
+function skyFileOf(a: Args): NewSky | undefined {
+  if (typeof a.sky_file === 'string') return { file: a.sky_file };
+  const skies = loadSkyPresets();
+  const sky = typeof a.sky === 'string' ? matchSkyPreset(skies, a.sky) : defaultSkyPreset(skies);
+  return sky && { file: sky.file, onlySky: true };
+}
+
 const replaceSkyOps: Record<string, Binding> = {
   replace: bind('ps_replace_sky', async (a, ctx) => {
     const args = replaceSkyArgs(a);
     await refuseWithSelection(ctx, 'Sky Replacement finds the sky in the whole image');
-    return namedLayer(await ctx.invoke('ps_replace_sky', args), 'group_name');
+    const r = await ctx.invoke('ps_replace_sky', args);
+    const said = r.content?.find((c) => c.type === 'text');
+    if (r.isError && said?.type === 'text' && NO_SKY_MODEL.test(said.text)) {
+      const sky = ctx.has(OWN_CUT_TOOL) ? skyFileOf(a) : undefined;
+      if (sky) return placeOwnSky(a, ctx, ownSky, sky);
+    }
+    return namedLayer(r, 'group_name');
   }),
   list_skies: bind('ps_replace_sky', (_a, ctx) => ctx.invoke('ps_replace_sky', { sky: 'list' })),
 };

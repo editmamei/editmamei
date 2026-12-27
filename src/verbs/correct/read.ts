@@ -65,6 +65,16 @@ export class DocReader {
     return width && height ? { width, height } : undefined;
   }
 
+  /** Where a layer is, in document pixels. */
+  async placeOf(layer: string): Promise<Box | undefined> {
+    const { bounds } = (await this.get('inspect', 'layer', { layer })) ?? {};
+    const [x, y, width, height] = Array.isArray(bounds)
+      ? (bounds as unknown[]).map(num)
+      : [obj(bounds).left, obj(bounds).top, obj(bounds).width, obj(bounds).height].map(num);
+    if (x === undefined || y === undefined || !width || !height) return undefined;
+    return { x, y, width, height };
+  }
+
   /** Whether something is selected, and its box where the editor tells it. */
   async selection(): Promise<{ has: boolean; box?: Box } | undefined> {
     const r = await this.get('inspect', 'selection');

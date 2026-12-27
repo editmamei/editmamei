@@ -23,6 +23,7 @@ import {
   type Plan,
 } from '../../../editors/photocraft/transform.js';
 import {
+  inWords,
   direct,
   docIndex,
   refuseUnsupported,
@@ -41,6 +42,8 @@ import {
   type Style,
 } from '../../../editors/photocraft/styles.js';
 import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
+import { placeCutOut } from './cut-out.js';
+import { photocraftCutOut } from './cut-out-photocraft.js';
 import { anchorFraction, freeParts, scalePercents } from './fields.js';
 import { checkStyleFields, STYLE_DEFAULTS } from './photoshop.js';
 import { STYLE_FIELDS } from './spec.js';
@@ -172,10 +175,10 @@ const transformOp = (op: string): Binding =>
       planOf(op, a),
       interp
     );
-    return result(
-      `${LABEL[op]} "${r.name}". Its box is now ${JSON.stringify(r.bounds)} (x, y, width, height).`,
-      { layer: r.name, bounds: r.bounds }
-    );
+    return result(`${LABEL[op]} "${r.name}". Its box now: ${inWords(r.bounds)}.`, {
+      layer: r.name,
+      bounds: r.bounds,
+    });
   });
 
 /** place_image's size, from width_px, height_px or scale_percent. */
@@ -301,7 +304,8 @@ export const photocraftLayers: AdapterBindings = {
   },
   transform_layer: Object.fromEntries(Object.keys(LABEL).map((op) => [op, transformOp(op)])),
   place_image: {
-    default: direct(async (a, ctx) => {
+    cut_out: { run: (a, ctx) => placeCutOut(a, ctx, photocraftCutOut) },
+    file: direct(async (a, ctx) => {
       const at = a.at as number[] | undefined;
       const r = await placeImage(
         photoCraft(),
@@ -315,7 +319,7 @@ export const photocraftLayers: AdapterBindings = {
         }
       );
       return result(
-        `Placed "${r.name}" as a smart object. The part that shows is at ${JSON.stringify(r.bounds)} (x, y, width, height).`,
+        `Placed "${r.name}" as a smart object. The part that shows: ${inWords(r.bounds)}.`,
         { layer: r.name, bounds: r.bounds }
       );
     }),

@@ -1937,7 +1937,7 @@ def _retouch_make_layer(img, layer):
     if ledgered:
         raise ValueError(
             'cannot retouch %r on a copy: it carries Editmamei filter(s) %s, which a copy cannot '
-            "take along safely. Bake it first (gimp_bake) or use target 'in_place'."
+            "take along safely. Bake it first (gimp_bake) or paint the layer itself with in_place: true."
             % (layer.get_name(), ', '.join(repr(n) for n in sorted(set(ledgered))))
         )
     copy = layer.copy()
@@ -2073,13 +2073,13 @@ def op_retouch(args):
         if layer.get_opacity() < 100.0 or layer.get_mode() not in normal:
             raise ValueError(
                 "layer %r is not Normal mode at 100%% opacity, so a Retouch copy above it would "
-                "change the picture outside the painted areas: use target 'in_place'"
+                "change the picture outside the painted areas: paint the layer itself with in_place: true"
                 % layer.get_name()
             )
         if layer.get_mask() is not None:
             raise ValueError(
-                "layer %r has a layer mask, which a Retouch copy cannot take along: use target "
-                "'in_place'" % layer.get_name()
+                "layer %r has a layer mask, which a Retouch copy cannot take along: paint the "
+                "layer itself with in_place: true" % layer.get_name()
             )
     cw, ch = img.get_width(), img.get_height()
 
@@ -6751,6 +6751,87 @@ def op_render_layer(args):
         tmp.delete()
 
 
+def _cut_box(img, args, key):
+    """`args[key]`, [x, y, width, height] in whole pixels, inside `img`."""
+    x, y, w, h = [int(v) for v in lib.require(args, key)]
+    if w < 1 or h < 1 or x < 0 or y < 0 or x + w > img.get_width() or y + h > img.get_height():
+        raise ValueError('%s must lie inside the %dx%d image' % (key, img.get_width(), img.get_height()))
+    return x, y, w, h
+
+
+def op_cut_out(args):
+    """The steps that carry a selected thing from one image into another as a masked layer.
+
+    copy: `image` as it looks, merged into a new image of its own, so selecting in it leaves the
+    person's image alone. measure: the image's size and the box around what `channel` selects,
+    or around the part of that inside `keep`.
+    place: the `keep` box of `from_image`, scaled to the `to` box of `image` and masked by
+    `channel`, as a new layer on top (or in `parent_group`). `keep` is wider than what is selected,
+    so the mask can be widened later."""
+    how = lib.require(args, 'op')
+    img = _image(args)
+    if how == 'copy':
+        copy, _layer_made = _baked_flat(img, keep_alpha=True)
+        copy.undo_enable()
+        return {'image': copy.get_id(), 'width': copy.get_width(), 'height': copy.get_height()}
+    if how == 'measure':
+        non_empty = False
+        if args.get('channel') is not None:
+            img.select_item(Gimp.ChannelOps.REPLACE, _require_channel(img, args['channel']))
+            if args.get('keep') is not None:
+                img.select_rectangle(Gimp.ChannelOps.INTERSECT, *_cut_box(img, args, 'keep'))
+            _ok, non_empty, x1, y1, x2, y2 = Gimp.Selection.bounds(img)
+            Gimp.Selection.none(img)
+        return {'width': img.get_width(), 'height': img.get_height(),
+                'box': [x1, y1, x2 - x1, y2 - y1] if non_empty else None}
+    if how != 'place':
+        raise ValueError('unknown op %r' % how)
+    src = _image({'image': lib.require(args, 'from_image')})
+    channel = _require_channel(src, lib.require(args, 'channel')).get_name()
+    keep = _cut_box(src, args, 'keep')
+    x, y, width, height = [int(v) for v in lib.require(args, 'to')]
+    width, height = lib.validate_resize_dims(width, height)
+    _validated_move_offset(img, x, y)
+    parent = _resolve_parent_group(img, args)
+    name = _unique_layer_name(img, args.get('name') or 'Cut out')
+    selected = img.get_selected_layers()
+    flat, merged = _baked_flat(src, keep, keep_alpha=True)
+    layer = None
+    try:
+        # The image is scaled, not the layer: its channel follows, so the mask still fits.
+        if (width, height) != (flat.get_width(), flat.get_height()):
+            flat.scale(width, height)
+        layer = Gimp.Layer.new_from_drawable(merged, img)
+        layer.set_name(name)
+        img.insert_layer(layer, parent, 0)
+        _assert_layer_attached(img, layer, 'the cut-out')
+        layer.set_offsets(x, y)
+        layer.set_visible(True)
+        layer.set_opacity(100.0)
+        layer.set_mode(Gimp.LayerMode.NORMAL)
+        _blend_like_photoshop(layer)
+        mask = layer.create_mask(Gimp.AddMaskType.BLACK)
+        if not layer.add_mask(mask):
+            raise lib.OpError('gimp_op_failed', 'GIMP could not attach the mask to the cut-out')
+        box = Gegl.Rectangle.new(0, 0, width, height)
+        data = _require_channel(flat, channel).get_buffer().get(box, 1.0, 'Y float', Gegl.AbyssPolicy.NONE)
+        buf = mask.get_buffer()
+        buf.set(box, 'Y float', data)
+        buf.flush()
+        mask.update(0, 0, width, height)
+    except Exception:
+        img.set_selected_layers(selected)
+        if layer is not None:
+            _discard_layer(img, layer)
+        raise
+    finally:
+        flat.delete()
+        _drop_proxies(img.get_id())
+    img.set_selected_layers([layer])
+    return {'layer': layer.get_name(), 'layer_id': layer.get_id(), 'x': x, 'y': y,
+            'width': layer.get_width(), 'height': layer.get_height()}
+
+
 def op_close(args):
     img = _image(args)
     _drop_proxies(img.get_id())
@@ -6767,7 +6848,7 @@ OPS = {
     'create_mask': op_create_mask, 'describe_operation': op_describe_operation,
     'select_none': op_select_none, 'layer': op_layer, 'bake': op_bake,
     'create_document': op_create_document, 'place_image': op_place_image,
-    'canvas': op_canvas, 'convert_image_mode': op_convert_image_mode,
+    'cut_out': op_cut_out, 'canvas': op_canvas, 'convert_image_mode': op_convert_image_mode,
     'text': op_text, 'fonts': op_fonts,
     'select': op_select, 'modify_mask': op_modify_mask, 'layer_mask': op_layer_mask,
     'mask_preview': op_mask_preview, 'load_mask': op_load_mask, 'render_layer': op_render_layer,

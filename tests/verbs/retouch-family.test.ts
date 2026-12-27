@@ -13,6 +13,9 @@ import { schemaProblems, type Schema } from '@editmamei/verbs/schema-check.ts';
 import {
   AREA_CHANNEL,
   areaScript,
+  AS_PIXELS,
+  placeScript,
+  spotsScript,
   boxOf,
   RESTORE_AREA,
   strokePath,
@@ -60,9 +63,10 @@ describe('retouch in Photoshop', () => {
       r.ctx(ps)
     );
     expect(r.calls.map((c) => c.tool)).toEqual(['ps_select_layer', 'ps_retouch']);
-    // The area, then the selection put back as it was.
-    expect(r.scripts).toHaveLength(2);
-    expect(r.scripts[1]).toBe(RESTORE_AREA);
+    // Which layer to paint, the area, then the selection put back as it was.
+    expect(r.scripts).toHaveLength(3);
+    expect(r.scripts[0]).toBe(placeScript(false));
+    expect(r.scripts[2]).toBe(RESTORE_AREA);
     expect(r.calls[1].args).toEqual({ method: 'content_aware_fill', mirror: true });
     expect(res.structuredContent).toMatchObject({ layer: 'Fill (Bg)' });
   });
@@ -108,7 +112,8 @@ describe('retouch in Photoshop', () => {
       { op: 'move', offset_px: [240, -10], structure: 3, color_amount: 7, in_place: true },
       r.ctx(ps)
     );
-    expect(r.scripts).toEqual([]);
+    // Nothing about an area: only whether the layer can be painted in place.
+    expect(r.scripts).toEqual([placeScript(true)]);
     expect(r.calls[0]).toEqual({
       tool: 'ps_retouch',
       args: {
@@ -121,6 +126,92 @@ describe('retouch in Photoshop', () => {
       },
     });
     expect(problems('ps_retouch', r.calls[0].args)).toEqual([]);
+  });
+
+  it('paints a copy of a smart object, which in place would turn into pixels', async () => {
+    const smart = { smart: 'Car' };
+    for (const [op, args] of [
+      ['fill', {}],
+      ['heal', { points: [[5, 5]], offset_px: [10, 0] }],
+    ] as const) {
+      const r = recorder();
+      const res = await bind(photoshopAdapter, 'retouch', op).run(
+        { op, ...args, in_place: true },
+        scripted(smart, r)
+      );
+      // The brushes paint pixels only, so theirs is a copy made of pixels beforehand.
+      const copied = r.calls.some((c) => c.tool === 'ps_duplicate_layer');
+      expect(copied).toBe(op === 'heal');
+      expect(r.calls.at(-1)!.args).toMatchObject({ apply_to_active_layer: copied });
+      expect(JSON.stringify(res.content)).toMatch(/Car.*is a smart object.*under the copy/);
+    }
+  });
+
+  it('adds a repair to the copy the last one made, which covers the layer', async () => {
+    for (const [op, args] of [
+      ['fill', {}],
+      ['heal', { points: [[5, 5]], offset_px: [10, 0] }],
+      ['spot_heal', { spots: [{ x: 5, y: 5, radius_px: 3 }] }],
+    ] as const) {
+      const r = recorder();
+      await bind(photoshopAdapter, 'retouch', op).run(
+        { op, ...args },
+        scripted({ smart: 'Car', copy: 'Patch (Car)' }, r)
+      );
+      expect(r.calls).toHaveLength(1);
+      expect(r.calls[0]!.args).toMatchObject({ apply_to_active_layer: true });
+    }
+  });
+
+  it('takes the pixel copy away again when the brush fails', async () => {
+    const r = recorder({
+      ps_apply_brush_stroke: () => {
+        throw new Error('boom');
+      },
+    });
+    const ran: string[] = [];
+    const ctx = {
+      ...r.ctx(ps),
+      executeScript: async (body: string) => {
+        ran.push(body);
+        return body === AS_PIXELS ? { id: 42 } : { smart: 'Car' };
+      },
+    };
+    await expect(
+      bind(photoshopAdapter, 'retouch', 'heal').run(
+        { op: 'heal', points: [[5, 5]], offset_px: [10, 0] },
+        ctx
+      )
+    ).rejects.toThrow('boom');
+    expect(ran.at(-1)).toContain('if(l.id===42)l.remove()');
+  });
+
+  it('heals spots by filling them together, inside the selection when there is one', async () => {
+    const r = recorder({
+      ps_retouch: () => ({ content: [], structuredContent: { target_layer_name: 'Fill (Bg)' } }),
+    });
+    const spots = [
+      { x: 50, y: 60, radius_px: 10 },
+      { x: 90, y: 60, radius_px: 5 },
+    ];
+    const res = await bind(photoshopAdapter, 'retouch', 'spot_heal').run(
+      { op: 'spot_heal', spots },
+      r.ctx(ps)
+    );
+    expect(r.calls).toEqual([{ tool: 'ps_retouch', args: { method: 'content_aware_fill' } }]);
+    expect(r.scripts[1]).toBe(spotsScript(spots));
+    expect(r.scripts[1]).toContain('[[40,50,60,70],[85,55,95,65]]');
+    expect(r.scripts[1]).toContain('SelectionType.INTERSECT');
+    expect(r.scripts.at(-1)).toBe(RESTORE_AREA);
+    expect(res.structuredContent).toEqual({ layer: 'Fill (Bg)', spots: 2 });
+    expect(
+      await refused(
+        bind(photoshopAdapter, 'retouch', 'spot_heal').run(
+          { op: 'spot_heal', spots },
+          scripted({ selected: false, confined: true })
+        )
+      )
+    ).toBe('bad_input');
   });
 
   it('patches from offset_px', async () => {
@@ -167,8 +258,7 @@ describe('retouch in Photoshop', () => {
     ]);
   });
 
-  it('has no spot_heal: Photoshop has no scriptable Spot Healing Brush', () => {
-    expect(photoshopAdapter.bindings.retouch?.spot_heal).toBeUndefined();
+  it('is not in GIMP for an area: it heals along strokes and in spots', () => {
     expect(gimpAdapter.bindings.retouch?.fill).toBeUndefined();
   });
 });

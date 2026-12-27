@@ -127,7 +127,7 @@ describe('two conversations, one process', () => {
       expect(rb.structuredContent?.name).toMatch(/light/);
 
       await Promise.all([
-        call(a, 'place_image', 'default', { file_path: files.mark, name: 'Only A' }, 'pc:0'),
+        call(a, 'place_image', 'file', { file_path: files.mark, name: 'Only A' }, 'pc:0'),
         call(b, 'inspect', 'layers', {}, 'pc:0'),
       ]);
       const [la, lb] = await Promise.all([

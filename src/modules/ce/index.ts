@@ -78,7 +78,7 @@ export const ceFactories = [
   // report_problem — writes an anonymized diagnostic bundle to Downloads
   // for bug reports. Meta tool; does not touch Photoshop.
   createDiagnosticsTools,
-  // list_folder — names what is inside one folder; reads no editor and no file contents.
+  // list_folder — finds files in a folder and the ones inside it, and says what each photo is; no editor.
   (_connection: unknown, _snippet: unknown) => createFolderTools(),
   createRetouchTools,
   createBrushTools,

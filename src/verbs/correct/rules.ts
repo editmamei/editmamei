@@ -2,6 +2,7 @@
  * The rules a call breaks (needs/), each put right the way its `fix` says. What can't be is left
  * as it is, and the checks after this refuse it.
  */
+import { thinned } from '../../editors/curve-points.js';
 import { fieldsOfOp, LAYER_FIELDS } from '../check-args.js';
 import { unmet, type FieldIs, type Need, type Unmet, type VerbNeeds } from '../needs.js';
 import type { EditorId, VerbSpec } from '../types.js';
@@ -18,8 +19,24 @@ const PASSES = 8;
 const said = (c: FieldIs): string =>
   c.is?.length === 1 && c.is[0] !== undefined ? `${c.field} ${String(c.is[0])}` : c.field;
 
+/** The values of a field this editor has no way to do: the reason for a drop never offers one. */
+function lackedValues(field: string, needs: VerbNeeds | undefined, editor: EditorId | undefined) {
+  return new Set(
+    (needs?.rules ?? []).flatMap((n) =>
+      n.kind === 'lacks' && !n.when && n.editors.includes(editor as never)
+        ? (n.values?.[field] ?? [])
+        : []
+    )
+  );
+}
+
 /** Why a field was dropped, from the rule that says it means nothing here. */
-function because({ need, fields: lost }: Unmet, args: Args): string {
+function because(
+  { need, fields: lost }: Unmet,
+  args: Args,
+  needs: VerbNeeds | undefined,
+  editor: EditorId | undefined
+): string {
   switch (need.kind) {
     case 'one_way': {
       const used = need.ways.find(
@@ -27,10 +44,12 @@ function because({ need, fields: lost }: Unmet, args: Args): string {
       );
       return `${(used ?? []).filter((f) => args[f] !== undefined).join(' and ')} says it already`;
     }
-    case 'only_with':
-      return need.beside.field === '.ext'
-        ? 'not for this file type'
-        : `only with ${need.beside.field}${need.beside.is ? ` ${need.beside.is.join(' or ')}` : ''}`;
+    case 'only_with': {
+      if (need.beside.field === '.ext') return 'not for this file type';
+      const lacked = lackedValues(need.beside.field, needs, editor);
+      const values = need.beside.is?.filter((v) => !lacked.has(v));
+      return `only with ${need.beside.field}${values?.length ? ` ${values.join(' or ')}` : ''}`;
+    }
     case 'not_with':
       return `not beside ${said(need.beside)}`;
     default:
@@ -79,6 +98,8 @@ async function put(
   verb: VerbSpec,
   op: string,
   u: Unmet,
+  needs: VerbNeeds | undefined,
+  editor: EditorId | undefined,
   w: Work,
   read: DocReader | undefined
 ): Promise<boolean> {
@@ -91,7 +112,7 @@ async function put(
       return false;
     case 'drop':
       if (guarded || u.fields.some((f) => required.includes(f))) return false;
-      return w.drop(u.fields, because(u, w.args));
+      return w.drop(u.fields, because(u, w.args, needs, editor));
     case 'leave_out':
       if (guarded || u.fields.some((f) => required.includes(f))) return false;
       return w.leaveOut(u.fields, 'this editor has no control for it');
@@ -105,6 +126,15 @@ async function put(
       return true;
     }
     case 'limit': {
+      if (need.kind === 'at_most') {
+        const list = w.args[need.list] as [number, number][];
+        if (guarded || !list.every((p) => Array.isArray(p) && p.length === 2)) return false;
+        w.replace(
+          { ...w.args, [need.list]: thinned(list, need.most) },
+          `${need.list} thinned from ${list.length} to ${need.most}, the most this editor takes; the curve keeps its shape`
+        );
+        return true;
+      }
       if (guarded || need.kind !== 'takes' || !need.range) return false;
       const v = Number(w.args[need.field]);
       const [lo, hi] = need.range;
@@ -133,8 +163,15 @@ async function put(
 
 /** Another op that the fields given can only mean. */
 function otherOp(verb: VerbSpec, op: string, w: Work): string {
-  if (verb.name !== 'select' || !verb.opField) return op;
+  if (!verb.opField) return op;
   const { label, region } = w.args;
+  if (verb.name === 'place_image' && op === 'file') {
+    if (label === undefined && region === undefined && w.args.from_document === undefined)
+      return op;
+    w.replace({ ...w.args, [verb.opField]: 'cut_out' }, `${verb.opField} file read as cut_out`);
+    return 'cut_out';
+  }
+  if (verb.name !== 'select') return op;
   const to =
     op === 'object' && region === undefined && label !== undefined
       ? 'named_object'
@@ -168,7 +205,7 @@ export async function correctRules(
     );
     let changed = false;
     for (const u of broken) {
-      if (await put(verb, now, u, w, read)) {
+      if (await put(verb, now, u, needs, editor, w, read)) {
         changed = true;
         break;
       }

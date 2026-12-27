@@ -130,6 +130,8 @@ export type Need = Scope &
         fix: Fix;
       }
     | { kind: 'rises'; list: string; by: number | string; strict?: boolean; fix: Fix }
+    /** The most entries the editor takes in a list of points along a line. */
+    | { kind: 'at_most'; list: string; most: number; fix: Fix }
     /** One entry in `field` for each in `of`. */
     | { kind: 'same_count'; field: string; of: string; fix: Fix }
     /** The values this op takes, where the field's own list is wider; `when` narrows it further. */
@@ -280,6 +282,10 @@ function broken(
         ? [need.list]
         : [];
     }
+    case 'at_most': {
+      const list = args[need.list];
+      return Array.isArray(list) && list.length > need.most ? [need.list] : [];
+    }
     case 'same_count': {
       const [a, b] = [args[need.field], args[need.of]];
       return Array.isArray(a) && Array.isArray(b) && a.length !== b.length ? [need.field] : [];
@@ -340,6 +346,9 @@ export function fieldsNamed(need: Need): string[] {
     case 'rises':
       if ('fields' in need) add(...need.fields);
       else add(need.list);
+      break;
+    case 'at_most':
+      add(need.list);
       break;
     case 'same_count':
       add(need.field, need.of);

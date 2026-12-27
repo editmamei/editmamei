@@ -16,6 +16,7 @@ import {
 import { hexToRgb, must, ok, pick, sc, withFields } from '../../adapters/util.js';
 import { PAINT_TOOLS } from './spec.js';
 import { findNamedObject } from '../core/named-object.js';
+import { namedLayer, onPixels, placeOf, withNote } from '../retouch/photoshop.js';
 
 type Args = Record<string, unknown>;
 type Region = { x: number; y: number; width: number; height: number };
@@ -528,10 +529,11 @@ export function paintArgs(tool: string, a: Args): Args {
 const paintTool = (tool: string): Binding =>
   bind('ps_apply_brush_stroke', async (a, ctx: BindContext) => {
     await targetLayer(ctx, a);
-    const r = await ctx.invoke('ps_apply_brush_stroke', paintArgs(tool, a));
-    if (r.isError) return r;
-    const painted = sc(r).target_layer_name;
-    return typeof painted === 'string' ? withFields(r, { layer: painted }) : r;
+    const place = await placeOf(ctx, a);
+    const r = await onPixels(ctx, place, (on) =>
+      ctx.invoke('ps_apply_brush_stroke', { ...paintArgs(tool, a), ...on })
+    );
+    return withNote(namedLayer(r, 'target_layer_name'), place.note);
   });
 
 export const photoshopText: AdapterBindings = {
