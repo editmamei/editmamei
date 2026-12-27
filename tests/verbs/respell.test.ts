@@ -138,6 +138,8 @@ describe('a layer whose accents are stored the other way', () => {
       },
       executeScript: async (body) =>
         body === accentedNamesScript(1) ? { ...none, layers: [NFD] } : {},
+      // The names sent are what this is about, not the picture after them.
+      previewsAllowed: () => false,
     });
     return { verbs, sent };
   }

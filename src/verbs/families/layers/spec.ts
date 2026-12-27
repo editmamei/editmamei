@@ -258,7 +258,7 @@ export const transformLayer = defineVerb({
       name: 'distort',
       consistency: 'exact',
       summary:
-        'Pull layer’s corners to corners (top-left, top-right, bottom-right, bottom-left), to pin a picture onto a sign or a wall. Check a preview and nudge them.',
+        'Pull layer’s corners to corners (top-left, top-right, bottom-right, bottom-left), to pin a picture onto a sign or a wall. Nudge them as the picture shows.',
       fields: ['corners', 'from_selection', 'interpolation'],
       example: {
         op: 'distort',

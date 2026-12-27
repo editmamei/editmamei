@@ -360,7 +360,7 @@ export const preview = defineVerb({
   family: 'photos',
   title: 'Preview',
   what: 'See the document as it looks now: a JPEG of the whole image, or of one region of it.',
-  when: 'Use it after each edit to check the result by eye. Read-only.',
+  when: 'An edit answers with its result: use this for a closer look at a region, or a larger size. Read-only.',
   ops: [
     {
       name: 'default',

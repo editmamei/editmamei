@@ -8,9 +8,11 @@
  *   focus   the document, for editors whose own tools act on the active one;
  *   respell names the document stores with their accents spelled the other way (respell.ts);
  *   run     the binding;
+ *   show    a picture of the photo, where the call changed how it looks (correct/looks.ts);
  *   wrap    the result in one envelope: the editor, the document, and why that editor.
  */
-import { delegateApprovalTo } from '../core/call-approval.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { delegateApprovalTo, isNestedCall } from '../core/call-approval.js';
 import type { ToolResult, ToolSpec } from '../core/tool-registry.js';
 import { CORE_VERBS } from './catalog.js';
 import { checkVerbArgs, LAYER_FIELDS, normalizeCall } from './check-args.js';
@@ -50,9 +52,11 @@ import {
 } from './correct/last.js';
 import { withCutOff } from './correct/edges.js';
 import { without } from './correct/work.js';
+import { repairedAt, roomAround, showsLook } from './correct/looks.js';
+import type { Box } from './correct/read.js';
 import {
-  changesPicture,
   changesSelection,
+  withLayersListed,
   withPhotoSeen,
   withSelectionSeen,
 } from './correct/seen.js';
@@ -99,6 +103,8 @@ export interface VerbEngineDeps {
    * lands on another chat's photo. Absent: one conversation, as on Desktop.
    */
   sessionKey?(): string | undefined;
+  /** Whether pictures may go to the AI. Absent: they may. */
+  previewsAllowed?(): boolean;
 }
 
 /** An editor that stopped answering may have done the work all the same: never run it again. */
@@ -138,6 +144,8 @@ export class VerbEngine {
   private readonly sessions = new Map<string, Recent>();
   private readonly takenBack = new TakenBack();
   private readonly lastEdits = new LastEdits();
+  /** Set around a list of steps: the last document a step changed the look of. */
+  private readonly listed = new AsyncLocalStorage<{ doc?: DocRef }>();
 
   constructor(private readonly deps: VerbEngineDeps) {
     this.router = new Router(
@@ -321,6 +329,92 @@ export class VerbEngine {
       if (e instanceof VerbError) return undefined;
       throw e;
     }
+  }
+
+  /**
+   * Run a list of steps, whose calls show no picture of their own, and answer with one picture of
+   * the last document a step changed the look of.
+   */
+  async withOnePicture(run: () => Promise<ToolResult>): Promise<ToolResult> {
+    const last: { doc?: DocRef } = {};
+    const result = await this.listed.run(last, run);
+    if (!last.doc || isNestedCall('run_steps')) return result;
+    const shown = await this.withLook(result, last.doc);
+    if (shown === result) return result;
+    const document = formatDoc(last.doc, this.router.editors);
+    return { ...shown, structuredContent: { ...shown.structuredContent, document } };
+  }
+
+  /** What a successful call's answer shows of `doc`: the photo, and after undo or redo its layers. */
+  private async shown(
+    result: ToolResult,
+    verb: VerbSpec,
+    op: string,
+    args: Args,
+    doc: DocRef
+  ): Promise<ToolResult> {
+    const looks = showsLook(verb.name, op, args);
+    const list = this.listed.getStore();
+    if (list) {
+      if (looks) list.doc = doc;
+      return result;
+    }
+    if (isNestedCall(verb.name)) return result;
+    let told = result;
+    if (verb.name === 'history' && (op === 'undo' || op === 'redo')) {
+      told = await this.withLayers(told, doc);
+    }
+    if (!looks) return told;
+    const places =
+      verb.name === 'retouch' ? repairedAt(op, args, result.structuredContent ?? {}) : [];
+    return this.withLook(told, doc, places);
+  }
+
+  /** The context for reading `doc`, made the one the editor acts on. Undefined when it can't be. */
+  private async lookingAt(doc: DocRef): Promise<BindContext | undefined> {
+    const ctx = this.context(doc, doc.editor);
+    try {
+      await this.deps.adapters.find((a) => a.editor === doc.editor)?.focus?.(doc, ctx);
+      return ctx;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async withLayers(result: ToolResult, doc: DocRef): Promise<ToolResult> {
+    const ctx = await this.lookingAt(doc);
+    if (!ctx) return result;
+    try {
+      return withLayersListed(result, await this.reader(doc.editor, ctx).layers());
+    } catch {
+      return result;
+    }
+  }
+
+  /**
+   * The result with a picture of `doc` as it stands, of the part around `places` when there are
+   * some. As it was when pictures are off, or there is none to show: the call itself went well.
+   */
+  private async withLook(
+    result: ToolResult,
+    doc: DocRef,
+    places: readonly Box[] = []
+  ): Promise<ToolResult> {
+    if (this.deps.previewsAllowed?.() === false) return result;
+    const ctx = await this.lookingAt(doc);
+    if (!ctx) return result;
+    let part: Box | undefined;
+    if (places.length) {
+      const size = await this.reader(doc.editor, ctx)
+        .size()
+        .catch(() => undefined);
+      part = size && roomAround(places, size);
+    }
+    return withPhotoSeen(
+      result,
+      async (a) => this.router.available(doc.editor, 'preview', 'default')?.run(a, ctx),
+      part
+    );
   }
 
   async call(verb: VerbSpec, args: Record<string, unknown>): Promise<ToolResult> {
@@ -854,12 +948,11 @@ export class VerbEngine {
         }
         if (worked && changesSelection(verb.name, op, args)) {
           // Inside the counted history: Photoshop draws it from a channel it adds and removes.
-          result = await withSelectionSeen(result, async (a) =>
-            this.router.available(route.editor, 'selection_preview', 'default')?.run(a, plain)
-          );
-        } else if (worked && changesPicture(verb.name, op)) {
-          result = await withPhotoSeen(result, async (a) =>
-            this.router.available(route.editor, 'preview', 'default')?.run(a, plain)
+          result = await withSelectionSeen(
+            result,
+            async (a) =>
+              this.router.available(route.editor, 'selection_preview', 'default')?.run(a, plain),
+            this.deps.previewsAllowed?.() !== false
           );
         }
       } finally {
@@ -937,7 +1030,19 @@ export class VerbEngine {
         this.spans.delete(`${produced.editor}:${produced.id}`);
         this.takenBack.forget(`${produced.editor}:${produced.id}`);
         this.lastEdits.forget(`${produced.editor}:${produced.id}`);
+        const list = this.listed.getStore();
+        if (list?.doc?.editor === produced.editor && list.doc.id === produced.id) {
+          list.doc = undefined;
+        }
       } else this.remember(produced, key);
+    }
+    // A call that acts on no open document has one to show only when its result names it.
+    if (
+      !result.isError &&
+      produced &&
+      (scopeOf(verb, op) === 'document' || typeof sc.document === 'string')
+    ) {
+      result = await this.shown(result, verb, op, args, produced);
     }
     return envelope(result, route.editor, produced, route.why, this.router.editors);
   }

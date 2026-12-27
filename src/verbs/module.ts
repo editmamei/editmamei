@@ -161,6 +161,8 @@ export interface VerbsModuleOptions {
   missing?(editor: EditorId): boolean;
   /** See VerbEngineDeps.lookedForEditors. */
   lookedForEditors?(): Promise<void>;
+  /** See VerbEngineDeps.previewsAllowed. */
+  previewsAllowed?(): boolean;
   /** A tool tools/list shows that isn't a verb, so tool_guide can answer for it. */
   served?(name: string): PlainTool | undefined;
   /**
@@ -1098,6 +1100,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         ...(opts.missing ? { missing: opts.missing } : {}),
         ...(opts.lookedForEditors ? { lookedForEditors: opts.lookedForEditors } : {}),
         ...(opts.sessionKey ? { sessionKey: opts.sessionKey } : {}),
+        ...(opts.previewsAllowed ? { previewsAllowed: opts.previewsAllowed } : {}),
       });
       for (const base of CORE_VERBS) {
         if (!isToolAllowedInEdition(base.name, EDITION)) continue;
@@ -1123,20 +1126,22 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         } else if (verb.name === 'run_steps') {
           define(verb, async (args) => {
             try {
-              return await runSteps(
-                {
-                  invoke: (name, a) => h.invokeTool(name, a),
-                  has,
-                  loadedEditors: () => engine!.router.loaded(),
-                  ...(opts.stepsServedOnly
-                    ? {
-                        served: (name: string) => registered.has(name) && has(name),
-                        oldNames: editorSet.builtinOnly,
-                      }
-                    : {}),
-                  ...(opts.stepsRefused?.length ? { refused: new Set(opts.stepsRefused) } : {}),
-                },
-                args
+              return await engine!.withOnePicture(() =>
+                runSteps(
+                  {
+                    invoke: (name, a) => h.invokeTool(name, a),
+                    has,
+                    loadedEditors: () => engine!.router.loaded(),
+                    ...(opts.stepsServedOnly
+                      ? {
+                          served: (name: string) => registered.has(name) && has(name),
+                          oldNames: editorSet.builtinOnly,
+                        }
+                      : {}),
+                    ...(opts.stepsRefused?.length ? { refused: new Set(opts.stepsRefused) } : {}),
+                  },
+                  args
+                )
               );
             } catch (e) {
               if (e instanceof VerbError) return errorResult(e);
