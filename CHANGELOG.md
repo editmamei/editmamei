@@ -14,9 +14,10 @@ earlier versions are preserved in the archived wiki repository's
 
 - **Remote control in Editmamei Desktop works on a Mac.** Ask for an edit on your phone or another computer, and your Mac
   makes it, on the photos in the folders you share. Choose Photoshop on the Remote control page to have it done in the
-  Photoshop you have open; otherwise PhotoCraft does it. It goes on with the window closed, and it can start by itself when
-  you sign in to your Mac. macOS may ask whether Editmamei may control Photoshop: allow it. As on Windows, it is there for
-  accounts whose plan includes it. The photo folder is on Windows only.
+  Photoshop you have open, also on the photos that are open there unless you switch that off; otherwise PhotoCraft does it.
+  It goes on with the window closed, and it can start by itself when you sign in to your Mac. macOS may ask whether
+  Editmamei may control Photoshop: allow it. As on Windows, it is there for accounts whose plan includes it. The photo
+  folder is on Windows only.
 
 ### Changed
 
