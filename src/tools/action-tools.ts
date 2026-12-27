@@ -7,6 +7,7 @@
  * read on every call so `editmamei config set` applies without a restart. No
  * tool can change it. Listing only reads the palette and stays available.
  */
+import { randomUUID } from 'node:crypto';
 import { ToolDefinition, ToolResult } from '../core/tool-registry.js';
 import { PhotoshopConnection } from '../platform/connection.js';
 import type { SnippetClient } from '../api/snippet-client.js';
@@ -14,7 +15,14 @@ import { runScript } from '../utils/run-script.js';
 import { validateArgs, type JsonSchemaObject } from '../utils/validate.js';
 import { toolErrorResult, runSnippetTool } from '../utils/tool-helpers.js';
 import { loadSettings } from '../core/settings.js';
-import { PLAY_ACTION_TIMEOUT_MS, getToolTimeoutMs } from '../utils/operation-timeouts.js';
+import { FULL_NOTE } from '../platform/restart-notice.js';
+import {
+  ACTION_OUTCOME_TIMEOUT_MS,
+  PHOTOSHOP_SETTLE_TIMEOUT_MS,
+  PLAY_ACTION_TIMEOUT_MS,
+  getToolTimeoutMs,
+  isScriptTimeoutMessage,
+} from '../utils/operation-timeouts.js';
 
 const playActionSchema: JsonSchemaObject = {
   type: 'object',
@@ -110,6 +118,7 @@ export function createActionTools(
             success: { type: 'boolean' },
             action_name: { type: 'string' },
             action_set_name: { type: 'string' },
+            message: { type: 'string' },
           },
           required: ['success'],
         },
@@ -164,6 +173,13 @@ async function listActions(
   });
 }
 
+interface PlayedAction {
+  actionName: string;
+  actionSetName: string;
+  /** Marks the record the script leaves in Photoshop as this call's own. */
+  callId: string;
+}
+
 async function playAction(
   connection: PhotoshopConnection,
   snippetClient: SnippetClient,
@@ -171,28 +187,92 @@ async function playAction(
 ): Promise<ToolResult> {
   try {
     const args = validateArgs(playActionSchema, rawArgs);
-    const actionName = args.action_name as string;
-    const actionSetName = args.action_set_name as string;
+    const played: PlayedAction = {
+      actionName: args.action_name as string,
+      actionSetName: args.action_set_name as string,
+      callId: randomUUID(),
+    };
 
-    const script = await snippetClient.build('playAction', { actionName, actionSetName });
+    const script = await snippetClient.build('playAction', { ...played });
     // Explicit, not just the table's budget: an action's length can't be known,
     // and an explicit timeout always wins at runScript.
-    await runScript(connection, script, getToolTimeoutMs('ps_play_action', PLAY_ACTION_TIMEOUT_MS));
-
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: `Action played: "${actionName}" from set "${actionSetName}"`,
-        },
-      ],
-      structuredContent: {
-        success: true,
-        action_name: actionName,
-        action_set_name: actionSetName,
-      },
-    };
+    const limitMs = getToolTimeoutMs('ps_play_action', PLAY_ACTION_TIMEOUT_MS);
+    try {
+      await runScript(connection, script, limitMs);
+    } catch (error) {
+      if (!(error instanceof Error) || !isScriptTimeoutMessage(error.message)) throw error;
+      return await afterTimeout(connection, snippetClient, played, limitMs, error);
+    }
+    return playedResult(played);
   } catch (error) {
     return toolErrorResult('Error playing action', error);
   }
+}
+
+function playedResult({ actionName, actionSetName }: PlayedAction, note?: string): ToolResult {
+  const text = `Action played: "${actionName}" from set "${actionSetName}"`;
+  return {
+    content: [{ type: 'text' as const, text: note ? `${text}. ${note}` : text }],
+    structuredContent: {
+      success: true,
+      action_name: actionName,
+      action_set_name: actionSetName,
+      ...(note ? { message: note } : {}),
+    },
+  };
+}
+
+/**
+ * What became of an action that outlasted its call. The timeout stopped the
+ * wait, not Photoshop, so playing it again could run it twice. Once Photoshop
+ * answers, the action has ended, and the record its script left says how.
+ */
+async function afterTimeout(
+  connection: PhotoshopConnection,
+  snippetClient: SnippetClient,
+  played: PlayedAction,
+  limitMs: number,
+  timeout: Error
+): Promise<ToolResult> {
+  const { actionName, actionSetName, callId } = played;
+  const name = `"${actionName}" from set "${actionSetName}"`;
+  const seconds = (ms: number): string => `${Math.round(ms / 1000)} seconds`;
+  const fail = (text: string): never => {
+    const full = timeout.message.includes(FULL_NOTE) ? ` ${FULL_NOTE}` : '';
+    throw new Error(text + full, { cause: timeout });
+  };
+
+  if (!(await connection.waitUntilFree(PHOTOSHOP_SETTLE_TIMEOUT_MS))) {
+    return fail(
+      `${name} timed out after ${seconds(limitMs)}, and Photoshop did not answer in the ` +
+        `${seconds(PHOTOSHOP_SETTLE_TIMEOUT_MS)} after that. The action may still be playing, or waiting ` +
+        'for someone to answer a dialog in Photoshop. Do not play it again: look at Photoshop first, and ' +
+        'check the document once it is free.'
+    );
+  }
+
+  let outcome: { known?: boolean; finished?: boolean; reason?: string } = {};
+  try {
+    const script = await snippetClient.build('actionOutcome', { callId });
+    outcome = (await runScript(connection, script, ACTION_OUTCOME_TIMEOUT_MS)) as typeof outcome;
+  } catch {
+    // Not known, then: said below.
+  }
+  if (outcome.known !== true) {
+    return fail(
+      `${name} timed out after ${seconds(limitMs)}, and how it ended is not known. Check the document ` +
+        'before playing it again: some or all of its steps may have run.'
+    );
+  }
+  if (outcome.finished !== true) {
+    const reason = outcome.reason?.trim() || 'Photoshop gave no reason';
+    return fail(
+      `${name} stopped before its end: ${reason.replace(/([^.!?])$/, '$1.')} The steps before that may have ` +
+        'run, so check the document before playing it again.'
+    );
+  }
+  return playedResult(
+    played,
+    `It took longer than ${seconds(limitMs)}, and Photoshop has finished it.`
+  );
 }

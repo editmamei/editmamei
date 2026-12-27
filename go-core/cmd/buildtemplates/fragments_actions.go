@@ -2,7 +2,8 @@ package main
 
 import "editmamei-core/internal/vault"
 
-// The Actions palette: list every set and its actions, and play one by name.
+// The Actions palette: list every set and its actions, play one by name, and
+// read how that ended.
 // Slot orders are documented at each emitter in go-core/actions.go.
 func init() {
 	addFragments(map[string]string{
@@ -59,54 +60,93 @@ func init() {
     var __targetAction = %s;
     var __targetSet = %s;
 
-    var __foundSetIdx = -1;
-    var __setNames = [];
-    var __setIdx = 1;
-    while (true) {
-      var __setRef = new ActionReference();
-      __setRef.putIndex(charIDToTypeID('ASet'), __setIdx);
-      var __setDesc = null;
-      try { __setDesc = executeActionGet(__setRef); } catch (e) { break; }
-      var __setName = getDescName(__setDesc);
-      __setNames.push(__setName || '(unnamed set)');
-      if (__setName === __targetSet) { __foundSetIdx = __setIdx; break; }
-      __setIdx++;
-      if (__setIdx > 256) break; // defense-in-depth ceiling
-    }
-    if (__foundSetIdx === -1) {
-      throw new Error(
-        'Unknown action set: "' + __targetSet + '". Available action sets: ' +
-        (__setNames.length ? __setNames.join(', ') : '(none)') + '.'
-      );
-    }
+    %s
 
-    var __foundAction = false;
-    var __actionNames = [];
-    var __actIdx = 1;
-    while (true) {
-      var __actRef = new ActionReference();
-      __actRef.putIndex(charIDToTypeID('Actn'), __actIdx);
-      __actRef.putIndex(charIDToTypeID('ASet'), __foundSetIdx);
-      var __actDesc = null;
-      try { __actDesc = executeActionGet(__actRef); } catch (e) { break; }
-      var __actName = getDescName(__actDesc);
-      __actionNames.push(__actName || '(unnamed action)');
-      if (__actName === __targetAction) { __foundAction = true; break; }
-      __actIdx++;
-      if (__actIdx > 1024) break; // defense-in-depth ceiling
-    }
-    if (!__foundAction) {
-      throw new Error(
-        'Unknown action: "' + __targetAction + '" in set "' + __targetSet + '". Available actions in that set: ' +
-        (__actionNames.length ? __actionNames.join(', ') : '(none)') + '.'
-      );
-    }
+    // Playing can outlast the call that asked for it, so how it ended is also
+    // recorded in Photoshop, for a later script to read.
+    try {
+      var __foundSetIdx = -1;
+      var __setNames = [];
+      var __setIdx = 1;
+      while (true) {
+        var __setRef = new ActionReference();
+        __setRef.putIndex(charIDToTypeID('ASet'), __setIdx);
+        var __setDesc = null;
+        try { __setDesc = executeActionGet(__setRef); } catch (e) { break; }
+        var __setName = getDescName(__setDesc);
+        __setNames.push(__setName || '(unnamed set)');
+        if (__setName === __targetSet) { __foundSetIdx = __setIdx; break; }
+        __setIdx++;
+        if (__setIdx > 256) break; // defense-in-depth ceiling
+      }
+      if (__foundSetIdx === -1) {
+        throw new Error(
+          'Unknown action set: "' + __targetSet + '". Available action sets: ' +
+          (__setNames.length ? __setNames.join(', ') : '(none)') + '.'
+        );
+      }
 
-    app.doAction(%s, %s);
+      var __foundAction = false;
+      var __actionNames = [];
+      var __actIdx = 1;
+      while (true) {
+        var __actRef = new ActionReference();
+        __actRef.putIndex(charIDToTypeID('Actn'), __actIdx);
+        __actRef.putIndex(charIDToTypeID('ASet'), __foundSetIdx);
+        var __actDesc = null;
+        try { __actDesc = executeActionGet(__actRef); } catch (e) { break; }
+        var __actName = getDescName(__actDesc);
+        __actionNames.push(__actName || '(unnamed action)');
+        if (__actName === __targetAction) { __foundAction = true; break; }
+        __actIdx++;
+        if (__actIdx > 1024) break; // defense-in-depth ceiling
+      }
+      if (!__foundAction) {
+        throw new Error(
+          'Unknown action: "' + __targetAction + '" in set "' + __targetSet + '". Available actions in that set: ' +
+          (__actionNames.length ? __actionNames.join(', ') : '(none)') + '.'
+        );
+      }
+
+      app.doAction(%s, %s);
+    } catch (__playError) {
+      __recordOutcome(false, String(__playError.message || ''));
+      throw __playError;
+    }
+    __recordOutcome(true, '');
 
     return {
       action: %s,
       set: %s
+    };
+  `,
+
+		// vault.ActRecord: writes how an action ended to Photoshop's custom
+		// options, which later scripts can read ($.global does not outlive a
+		// script). Not persistent, so nothing is left after Photoshop quits. A
+		// failure to record must not fail the action.
+		vault.ActRecord: `function __recordOutcome(finished, reason) {
+      try {
+        var __outcome = new ActionDescriptor();
+        __outcome.putString(stringIDToTypeID('editmameiCall'), %s);
+        __outcome.putBoolean(stringIDToTypeID('editmameiFinished'), finished);
+        __outcome.putString(stringIDToTypeID('editmameiReason'), reason);
+        app.putCustomOptions('com.editmamei.action', __outcome, false);
+      } catch (e) {}
+    }`,
+
+		// vault.ActOutcome: how the action of one call ended. Known only when the
+		// record is that call's own, not one an earlier action left.
+		vault.ActOutcome: `
+    var __outcome = null;
+    try { __outcome = app.getCustomOptions('com.editmamei.action'); } catch (e) {}
+    if (!__outcome || __outcome.getString(stringIDToTypeID('editmameiCall')) !== %s) {
+      return { known: false };
+    }
+    return {
+      known: true,
+      finished: __outcome.getBoolean(stringIDToTypeID('editmameiFinished')),
+      reason: __outcome.getString(stringIDToTypeID('editmameiReason'))
     };
   `,
 

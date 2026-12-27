@@ -3,7 +3,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createActionTools } from '@editmamei/tools/action-tools.ts';
-import { PLAY_ACTION_TIMEOUT_MS } from '@editmamei/utils/operation-timeouts.ts';
+import {
+  ACTION_OUTCOME_TIMEOUT_MS,
+  PHOTOSHOP_SETTLE_TIMEOUT_MS,
+  PLAY_ACTION_TIMEOUT_MS,
+} from '@editmamei/utils/operation-timeouts.ts';
+import { FULL_NOTE } from '@editmamei/platform/restart-notice.ts';
+import { classifyError } from '@editmamei/utils/session-log.ts';
 import { GoSnippetClient, coreBinaryName } from '@editmamei/api/snippet-client.ts';
 import { makeConnection, FakePhotoshopConnection } from '../fixtures/fake-connection.ts';
 import { makeSnippetClient, FakeSnippetClient } from '../fixtures/fake-snippet-client.ts';
@@ -163,6 +169,125 @@ describe('createActionTools', () => {
     });
     await callTool(tools, 'ps_list_actions', {});
     expect(sc.lastBuild().name).toBe('listActions');
+  });
+
+  // ===========================================================================
+  // play_action — after a timeout
+  // ===========================================================================
+  describe('play_action after a timeout', () => {
+    const TIMEOUT = `Script execution timeout after ${PLAY_ACTION_TIMEOUT_MS}ms (editmamei-core com).`;
+    const args = { action_name: 'Sharpen', action_set_name: 'My Set' };
+    const snippetOf = (script: string): string | undefined =>
+      /"__snippet":"(\w+)"/.exec(script)?.[1];
+
+    /** Plays an action that times out, with what the record then says. */
+    async function play(
+      record: () => unknown,
+      { free = true, error = TIMEOUT }: { free?: boolean; error?: string } = {}
+    ) {
+      const c = makeConnection({
+        free,
+        resultFor: (script) => {
+          if (snippetOf(script) === 'actionOutcome') return record();
+          throw new Error(error);
+        },
+      });
+      const tools = createActionTools(c.asConnection(), sc, { executeScriptAllowed: () => true });
+      const result = await callTool(tools, 'ps_play_action', args);
+      const played = c.allScripts().map(snippetOf);
+      return { c, result, text: textOf(result), played };
+    }
+
+    it('says it was played when Photoshop finished it after the limit', async () => {
+      const { c, result, text, played } = await play(() => ({ known: true, finished: true }));
+      expect(result.isError).toBeUndefined();
+      expect(text).toBe(
+        'Action played: "Sharpen" from set "My Set". It took longer than 120 seconds, and Photoshop has finished it.'
+      );
+      expect(result.structuredContent).toEqual({
+        success: true,
+        ...args,
+        message: 'It took longer than 120 seconds, and Photoshop has finished it.',
+      });
+      expect(c.waits).toEqual([PHOTOSHOP_SETTLE_TIMEOUT_MS]);
+      expect(c.lastTimeout()).toBe(ACTION_OUTCOME_TIMEOUT_MS);
+      expect(played).toEqual(['playAction', 'actionOutcome']);
+    });
+
+    it('asks for the record of its own call, with a new id each time', async () => {
+      await play(() => ({ known: true, finished: true }));
+      await play(() => ({ known: true, finished: true }));
+      const ids = sc.allBuilds().map((b) => b.params.callId);
+      expect(ids).toHaveLength(4);
+      expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+      expect(ids[1]).toBe(ids[0]);
+      expect(ids[3]).toBe(ids[2]);
+      expect(ids[2]).not.toBe(ids[0]);
+    });
+
+    it('says why it stopped', async () => {
+      const { result, text } = await play(() => ({
+        known: true,
+        finished: false,
+        reason: 'The command "Fade" is not currently available.',
+      }));
+      expect(result.isError).toBe(true);
+      expect(text).toBe(
+        'Error playing action: "Sharpen" from set "My Set" stopped before its end: The command "Fade" is not ' +
+          'currently available. The steps before that may have run, so check the document before playing it again.'
+      );
+    });
+
+    it.each(['', '  ', undefined])('says so when Photoshop gave no reason (%j)', async (reason) => {
+      const { text } = await play(() => ({ known: true, finished: false, reason }));
+      expect(text).toContain('stopped before its end: Photoshop gave no reason. The steps');
+    });
+
+    it('says not to play it again while Photoshop does not answer, and asks it nothing', async () => {
+      const { result, text, played } = await play(() => ({ known: true, finished: true }), {
+        free: false,
+      });
+      expect(result.isError).toBe(true);
+      expect(text).toContain('timed out after 120 seconds');
+      expect(text).toContain('did not answer in the 30 seconds after that');
+      expect(text).toContain('Do not play it again');
+      // One message: neither the runner's own text nor the hint about a pending edit.
+      expect(text).not.toContain('Script execution timeout');
+      expect(text).not.toContain('Commit or cancel it');
+      expect(classifyError(text)).toBe('timeout');
+      expect(played).toEqual(['playAction']);
+    });
+
+    it.each([
+      ['there is no record of this call', () => ({ known: false })],
+      [
+        'the record cannot be read',
+        () => {
+          throw new Error('General Photoshop error occurred.');
+        },
+      ],
+    ])('never says it finished when %s', async (_label, record) => {
+      const { result, text } = await play(record);
+      expect(result.isError).toBe(true);
+      expect(text).toContain('how it ended is not known');
+      expect(text).toContain('Check the document before playing it again');
+      expect(classifyError(text)).toBe('timeout');
+    });
+
+    it('keeps the note about a Photoshop that has to be started again', async () => {
+      const { text } = await play(() => ({ known: false }), { error: `${TIMEOUT} ${FULL_NOTE}` });
+      expect(text).toContain(FULL_NOTE);
+    });
+
+    it.each([
+      'Unknown action: "Sharpen" in set "My Set". Available actions in that set: Blur.',
+      'Photoshop did not answer within 30000ms: an earlier script timed out and may still be working, or a dialog may be open. This call did not run. Try again once Photoshop is free.',
+    ])('passes on any other failure without waiting: %s', async (error) => {
+      const { c, text, played } = await play(() => ({ known: true, finished: true }), { error });
+      expect(text).toContain(error);
+      expect(c.waits).toEqual([]);
+      expect(played).toEqual(['playAction']);
+    });
   });
 
   // play_action validates the names itself, so it doesn't tell the model to
