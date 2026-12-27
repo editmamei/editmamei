@@ -59,6 +59,8 @@ const CONFIG_FILE: &str = "remote.json";
 const ACTIVITY_FILE: &str = "remote-activity.json";
 const USED_FILE: &str = "remote-used.json";
 const ORIGINS_FILE: &str = "remote-photos.json";
+/// The version of the app that ran last.
+const VERSION_FILE: &str = "last-version.txt";
 const STATUS_EVENT: &str = "remote://status";
 /// Calls that may wait while one runs.
 const MAX_WAITING: usize = 5;
@@ -1271,12 +1273,37 @@ pub use at_login::FLAG as BACKGROUND;
 pub use at_login::remember_the_start;
 pub use folder::bring;
 
-/// The system started the app because the person chose that here. The word alone is not enough.
+/// Whether this version starts here for the first time. `file` names the version that ran last. One that cannot be kept
+/// is a no: with a yes, the app would never start without a window again.
+fn first_start(file: &Path, version: &str) -> bool {
+    if std::fs::read_to_string(file).is_ok_and(|v| v == version) {
+        return false;
+    }
+    file.parent()
+        .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+        && crate::chats::write_atomic(file, version.as_bytes()).is_ok()
+}
+
+/// Whether no window opens. Never at the first start of a version: that may be the one after an update, where the person
+/// is there. It is told by the version, because the app that was replaced may be one that leaves no sign.
+fn without_window(file: Option<&Path>, version: &str, asked: impl FnOnce() -> bool) -> bool {
+    // Before the words are looked at: a start with a window counts as a start too.
+    let first = file.is_some_and(|f| first_start(f, version));
+    !first && asked()
+}
+
+/// The system started the app because the person chose that here. The word alone is not enough: the installer of an
+/// update on Windows starts the new version with the words the old one had.
 pub fn starts_in_background(app: &AppHandle) -> bool {
-    let told = |flag: &str| std::env::args().any(|a| a == flag);
-    let by_system = at_login::is_by_the_system(&login_name(app), BACKGROUND);
-    told(BACKGROUND) && by_system && turns_on_at_login(app)
-        || told(folder::BACKGROUND) && folder::starts_at_login(app)
+    let has_it = app.state::<RemoteState>().connect.is_some();
+    let file = own_file(app, VERSION_FILE).filter(|_| cfg!(windows) && has_it);
+    let version = app.package_info().version.to_string();
+    without_window(file.as_deref(), &version, || {
+        let told = |flag: &str| std::env::args().any(|a| a == flag);
+        let by_system = at_login::is_by_the_system(&login_name(app), BACKGROUND);
+        told(BACKGROUND) && by_system && turns_on_at_login(app)
+            || told(folder::BACKGROUND) && folder::starts_at_login(app)
+    })
 }
 
 fn turns_on_at_login(app: &AppHandle) -> bool {
@@ -1802,6 +1829,57 @@ mod tests {
             name("wss://relay.invalid:8443/v1/connect"),
             "https://relay.invalid:8443"
         );
+    }
+
+    #[test]
+    fn only_the_first_start_of_a_version_is_one_after_an_update() {
+        let root =
+            std::env::temp_dir().join(format!("editmamei-remote-version-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // The folder and the file are not there yet: the version before this one may not have kept its name.
+        let file = root.join("app").join(VERSION_FILE);
+        assert!(first_start(&file, "0.13.0"));
+        assert!(!first_start(&file, "0.13.0"));
+        assert!(!first_start(&file, "0.13.0"));
+        assert!(first_start(&file, "0.13.1"));
+        assert!(!first_start(&file, "0.13.1"));
+        // An older one that is put back is another version too.
+        assert!(first_start(&file, "0.13.0"));
+        // Where nothing can be kept, a start by Windows still counts as one.
+        std::fs::write(root.join("not-a-folder"), "").unwrap();
+        let nowhere = root.join("not-a-folder").join(VERSION_FILE);
+        assert!(!first_start(&nowhere, "0.13.0"));
+        assert!(without_window(Some(&nowhere), "0.13.0", || true));
+        let taken = root.join("taken").join(VERSION_FILE);
+        std::fs::create_dir_all(&taken).unwrap();
+        assert!(!first_start(&taken, "0.13.0"));
+        // A damaged one names no version, and is written again.
+        for damaged in [&b""[..], &b"\xff\xfe"[..]] {
+            std::fs::write(&file, damaged).unwrap();
+            assert!(first_start(&file, "0.13.0"));
+            assert!(!first_start(&file, "0.13.0"));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_start_after_an_update_has_a_window_and_the_next_sign_in_has_none() {
+        let root =
+            std::env::temp_dir().join(format!("editmamei-remote-window-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let file = root.join(VERSION_FILE);
+        let hidden = |version: &str, asked: bool| without_window(Some(&file), version, || asked);
+        // The installer starts the new version with the words of the old one.
+        assert!(!hidden("0.13.0", true));
+        assert!(hidden("0.13.0", true));
+        assert!(!hidden("0.13.0", false));
+        // Opened by hand after an update: the next sign-in is a start by Windows all the same.
+        assert!(!hidden("0.13.1", false));
+        assert!(hidden("0.13.1", true));
+        // Where the system says by itself what it started, no version is kept.
+        assert!(without_window(None, "0.13.2", || true));
+        assert!(!without_window(None, "0.13.2", || false));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
