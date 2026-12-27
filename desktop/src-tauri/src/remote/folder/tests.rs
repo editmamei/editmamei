@@ -1913,6 +1913,132 @@ fn the_question_about_a_hidden_album_that_is_gone_in_the_account_waits_for_an_an
     }
 }
 
+/// The album "Coast" is gone in the account with its 12 photos, and the question about them is open. Its folder is `dir` now. The
+/// photo is still in the account, in the album "Zoo".
+fn open_question(dir: &str) -> (Rig, Id) {
+    let mut r = Rig::new();
+    many(&mut r, 12);
+    let zoo = r.w().id();
+    r.w().albums.insert(zoo.clone(), "Zoo".into());
+    let id = r.w().add("live.jpg", "live", &[&zoo]);
+    r.settle();
+    {
+        let mut w = r.w();
+        if let Some((above, _)) = dir.split_once('\\') {
+            w.dirs.insert(above.into(), None);
+        }
+        w.move_dir("Coast", dir);
+    }
+    r.settle();
+    {
+        let mut w = r.w();
+        w.files.values_mut().for_each(|f| f.here = true);
+        w.photos.retain(|i, _| *i == id);
+        w.albums.retain(|a, _| *a == zoo);
+    }
+    r.settle();
+    assert!(r.s.question().is_some());
+    r.calls();
+    (r, id)
+}
+
+/// Moves a file as Windows does.
+fn shift(r: &Rig, from: &Place, to: &Place) {
+    let mut w = r.w();
+    let mut f = w.files.remove(from).unwrap();
+    f.clean = false;
+    w.files.insert(to.clone(), f);
+}
+
+#[test]
+fn a_photo_moved_into_a_hidden_album_that_a_question_is_about_goes_back_to_its_place() {
+    // As it was, with another name, or saved again since.
+    for (name, edit) in [("live.jpg", false), ("new.jpg", false), ("live.jpg", true)] {
+        let (mut r, id) = open_question(".old");
+        let away = Place::new(Some(".old"), name);
+        shift(&r, &Place::new(Some("Zoo"), "live.jpg"), &away);
+        if edit {
+            let mut w = r.w();
+            let written = w.tick();
+            let f = w.files.get_mut(&away).unwrap();
+            (f.text, f.written) = ("edited".into(), written);
+        }
+        // It comes to rest, and the question is still the same one.
+        let asks = |d: Done| matches!(d.ask, Some(Ask::Remove(ids)) if ids.len() == 12);
+        assert!(asks(r.settle()));
+        let want: &[&str] = match (name, edit) {
+            (_, true) => &["send Zoo\\live.jpg from true"],
+            ("new.jpg", _) => &["rename new.jpg"],
+            _ => &[],
+        };
+        assert_eq!(r.calls(), want);
+        assert!(asks(r.settle()));
+        assert_eq!(r.calls(), Vec::<String>::new());
+        {
+            let w = r.w();
+            assert!(!w.files.contains_key(&away));
+            let f = &w.files[&Place::new(Some("Zoo"), name)];
+            assert_eq!(f.id.as_ref() == Some(&id), !edit);
+            // An edit is in the album of the photo that it was made from.
+            assert!(w.photos.values().all(|(p, _)| p.albums.len() == 1));
+            assert_eq!(w.photos.len(), if edit { 2 } else { 1 });
+        }
+        r.answer(true);
+        r.settle();
+        r.agrees();
+        assert!(r.w().trash.is_empty() && r.w().photos.contains_key(&id));
+    }
+}
+
+#[test]
+fn a_copy_in_a_hidden_album_that_a_question_is_about_is_not_the_photo() {
+    let (mut r, id) = open_question(".old");
+    let (place, copy) = (
+        Place::new(Some("Zoo"), "live.jpg"),
+        Place::new(Some(".old"), "live.jpg"),
+    );
+    // It says too that it is the photo, and comes first in the order of the folder.
+    let f = r.w().files[&place].clone();
+    r.w().files.insert(copy.clone(), f);
+    assert!(r.settle().ask.is_some());
+    assert_eq!(r.calls(), Vec::<String>::new());
+    let w = r.w();
+    assert_eq!(w.files[&place].id.as_ref(), Some(&id));
+    assert!(w.files.contains_key(&copy) && w.photos.len() == 1);
+}
+
+#[test]
+fn a_photo_moved_into_an_album_that_waits_for_a_hidden_one_in_it_is_asked_for_once() {
+    // "Trip" is an album too, gone as well, and stays one until the question about the hidden folder in it has its answer.
+    let mut r = Rig::new();
+    many(&mut r, 12);
+    r.w().dirs.insert("Trip".into(), None);
+    r.w().write(Some("Trip"), "t.jpg", "trip");
+    let id = r.w().add("live.jpg", "live", &[]);
+    r.settle();
+    r.w().move_dir("Coast", "Trip\\.old");
+    r.settle();
+    {
+        let mut w = r.w();
+        w.files.values_mut().for_each(|f| f.here = true);
+        w.photos.retain(|i, _| *i == id);
+        w.albums.clear();
+    }
+    assert!(r.settle().ask.is_some());
+    r.calls();
+    let to = Place::new(Some("Trip"), "live.jpg");
+    shift(&r, &Place::new(None, "live.jpg"), &to);
+    assert!(r.settle().ask.is_some());
+    assert_eq!(r.calls(), Vec::<String>::new());
+    assert!(r.w().files.contains_key(&to));
+    r.answer(true);
+    r.settle();
+    r.agrees();
+    let w = r.w();
+    assert_eq!(w.albums.values().collect::<Vec<_>>(), ["Trip"]);
+    assert!(w.photos.contains_key(&id) && w.trash.is_empty());
+}
+
 #[test]
 fn a_copy_is_a_photo_of_its_own() {
     let mut r = Rig::new();

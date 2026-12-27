@@ -348,7 +348,8 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     inside, unless it was theirs before. Hidden folders, and those whose name starts with a dot, are not counted and do not become albums.
     One that is an album already stays one. A photo whose file is moved into a hidden folder comes back in its place. The file that was
     moved is left alone from then on, unless there is nothing in it, as with one that was never downloaded: that one goes when the photo
-    is gone in the account. Refused with the reason: one that another program keeps in a cloud, one that was last the photo folder of
+    is gone in the account. A photo moved into a hidden album while a question about that album is open goes back to its place, and
+    an edit of it goes to the account from there. Refused with the reason: one that another program keeps in a cloud, one that was last the photo folder of
     another account, and one that cannot be read whole.
   - `plan.rs` compares the folder, the account and what was last the same in both, and does nothing itself; `sync.rs` carries it out
     one step at a time; `shell.rs` is Windows; `line.rs` is the account, each request signed with this computer's key.
