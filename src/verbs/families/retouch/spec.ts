@@ -189,7 +189,7 @@ export const retouch = defineVerb({
       in_place: {
         type: 'boolean',
         description:
-          'Paint the layer itself instead of a copy above it. Default false. GIMP needs it for a layer below 100% opacity, not in normal mode, or with a mask.',
+          'Paint the layer itself instead of a copy above it; a smart object gets a copy all the same. Default false. GIMP needs it for a layer below 100% opacity, not in normal mode, or with a mask.',
       },
       region: {
         ...REGION,
@@ -454,3 +454,9 @@ export const findObjects = defineVerb({
 });
 
 export const RETOUCH_FAMILY_VERBS: VerbSpec[] = [retouch, findObjects];
+
+/** Why a copy was painted when the call said in_place. */
+export const smartNote = (name: string | undefined): string =>
+  name === undefined
+    ? ''
+    : ` "${name}" is a smart object, which has no pixels of its own to paint on: it is as it was, under the copy.`;

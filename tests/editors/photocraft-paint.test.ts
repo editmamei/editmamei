@@ -216,6 +216,16 @@ describe('PhotoCraft retouch', () => {
     expect(order.lastIndexOf('select.loadSelection')).toBeGreaterThan(order.indexOf('paint.patch'));
   });
 
+  it('paints a copy of a smart object, also when in place was asked for', async () => {
+    const { run, sent } = setup({ layers: [{ name: 'Car', kind: 'Smart Object' }] });
+    const spots = [{ x: 5, y: 5, radius_px: 3 }];
+    const args = { op: 'spot_heal', layer: 'Car', spots, in_place: true };
+    const r = await run('retouch', 'spot_heal', args);
+    expect(sent('layer.duplicate')).toHaveLength(1);
+    expect(r.structuredContent).toEqual({ layer: 'Car (retouch)' });
+    expect(JSON.stringify(r.content)).toMatch(/Car.*is a smart object.*under the copy/);
+  });
+
   it('refuses an area it hasn’t got before making a copy', async () => {
     const { run, sent } = setup();
     expect(await refusal(run('retouch', 'move', { op: 'move', offset_px: [5, 0] }))).toMatch(

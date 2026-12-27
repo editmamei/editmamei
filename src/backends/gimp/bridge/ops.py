@@ -1937,7 +1937,7 @@ def _retouch_make_layer(img, layer):
     if ledgered:
         raise ValueError(
             'cannot retouch %r on a copy: it carries Editmamei filter(s) %s, which a copy cannot '
-            "take along safely. Bake it first (gimp_bake) or use target 'in_place'."
+            "take along safely. Bake it first (gimp_bake) or paint the layer itself with in_place: true."
             % (layer.get_name(), ', '.join(repr(n) for n in sorted(set(ledgered))))
         )
     copy = layer.copy()
@@ -2073,13 +2073,13 @@ def op_retouch(args):
         if layer.get_opacity() < 100.0 or layer.get_mode() not in normal:
             raise ValueError(
                 "layer %r is not Normal mode at 100%% opacity, so a Retouch copy above it would "
-                "change the picture outside the painted areas: use target 'in_place'"
+                "change the picture outside the painted areas: paint the layer itself with in_place: true"
                 % layer.get_name()
             )
         if layer.get_mask() is not None:
             raise ValueError(
-                "layer %r has a layer mask, which a Retouch copy cannot take along: use target "
-                "'in_place'" % layer.get_name()
+                "layer %r has a layer mask, which a Retouch copy cannot take along: paint the "
+                "layer itself with in_place: true" % layer.get_name()
             )
     cw, ch = img.get_width(), img.get_height()
 

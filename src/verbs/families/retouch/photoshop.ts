@@ -8,6 +8,7 @@
 import { VerbError, type AdapterBindings, type BindContext, type Binding } from '../../types.js';
 import { AM, script, targetLayer } from '../../adapters/photoshop-lib.js';
 import { sc, withFields } from '../../adapters/util.js';
+import { smartNote } from './spec.js';
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { knownObject, labelKey, unknownObject } from '../../../detection/object-labels.js';
 import { ltrb, cutInBox } from '../core/photoshop.js';
@@ -237,8 +238,31 @@ export function namedLayer(r: ToolResult, key: string): ToolResult {
   return typeof name === 'string' ? withFields(r, { layer: name }) : r;
 }
 
-const inPlace = (a: Args) =>
-  a.in_place !== undefined ? { apply_to_active_layer: a.in_place === true } : {};
+/** The selected layer's name when it is a smart object. */
+export const IS_SMART = `${AM}
+var __lr=new ActionReference();__lr.putEnumerated(c('Lyr '),c('Ordn'),c('Trgt'));var __ld=executeActionGet(__lr);
+return {smart:__ld.hasKey(t('smartObject'))?__ld.getString(c('Nm  ')):null};`;
+
+/**
+ * Whether the target layer itself is painted. A smart object has no pixels of its own, and Photoshop
+ * would turn it into some without a word, so a copy is painted instead and `note` says so.
+ */
+async function placeOf(ctx: BindContext, a: Args) {
+  if (a.in_place === undefined) return { args: {}, note: '' };
+  const smart =
+    a.in_place === true
+      ? ((await script(ctx, IS_SMART)) as { smart?: string | null })?.smart
+      : null;
+  return {
+    args: { apply_to_active_layer: a.in_place === true && !smart },
+    note: smartNote(smart ?? undefined),
+  };
+}
+
+const withNote = (r: ToolResult, note: string): ToolResult =>
+  note && !r.isError
+    ? { ...r, content: [...(r.content ?? []), { type: 'text' as const, text: note.trim() }] }
+    : r;
 
 const offset = (a: Args) => {
   const [dx, dy] = a.offset_px as number[];
@@ -292,18 +316,19 @@ const contentAware = (method: string, args: (a: Args) => Args): Binding =>
       );
     }
     await targetLayer(ctx, a);
+    const place = await placeOf(ctx, a);
     const target = a.object !== undefined ? await useObject(ctx, a) : undefined;
     const area = target ? true : await useArea(ctx, a);
     let r: ToolResult;
     try {
-      r = await ctx.invoke('ps_retouch', { method, ...args(a), ...inPlace(a) });
+      r = await ctx.invoke('ps_retouch', { method, ...args(a), ...place.args });
     } catch (e) {
       if (area) await script(ctx, RESTORE_AREA).catch(() => undefined);
       throw e;
     }
     if (area) await script(ctx, RESTORE_AREA);
     const named = namedLayer(r, 'target_layer_name');
-    return target ? removedNote(named, target) : named;
+    return withNote(target ? removedNote(named, target) : named, place.note);
   });
 
 /** The internal tool that asks the person and runs Photoshop's generative Remove. */
@@ -364,6 +389,7 @@ const stroke = (tool: 'healing_brush' | 'clone_stamp'): Binding =>
       );
     }
     await targetLayer(ctx, a);
+    const place = await placeOf(ctx, a);
     const points = a.points as number[][];
     const [dx, dy] = a.offset_px as number[];
     const r = await ctx.invoke('ps_apply_brush_stroke', {
@@ -375,9 +401,9 @@ const stroke = (tool: 'healing_brush' | 'clone_stamp'): Binding =>
       ...(a.flow !== undefined ? { flow_pct: a.flow } : {}),
       ...(a.brush !== undefined ? { brush_preset: a.brush } : {}),
       source_point: { x: points[0][0] + dx, y: points[0][1] + dy },
-      ...inPlace(a),
+      ...place.args,
     });
-    return namedLayer(r, 'target_layer_name');
+    return withNote(namedLayer(r, 'target_layer_name'), place.note);
   });
 
 // ── find_objects ────────────────────────────────────────────────────────────
