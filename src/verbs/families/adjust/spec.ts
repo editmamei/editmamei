@@ -598,7 +598,7 @@ export const addEffect = defineVerb({
         type: 'string',
         enum: ['none', 'transparency', 'layer_mask'],
         description:
-          "lens_blur: what makes the blur vary with depth: the layer's own transparency, or its layer_mask. Default none (even).",
+          "lens_blur: what makes the blur vary with depth. Default none (even). transparency is the layer's own. layer_mask takes its mask.",
       },
       center_percent: {
         ...POINT,

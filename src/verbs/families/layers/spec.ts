@@ -99,12 +99,11 @@ export const layerStyle = defineVerb({
       },
       color: {
         ...COLOR,
-        description:
-          'The style\u2019s color, "#rrggbb". Default black, white for outer_glow and inner_glow.',
+        description: 'The style\u2019s color, "#rrggbb". Default black (white for a glow).',
       },
       opacity: {
         ...OPACITY,
-        description: 'Opacity in percent, 0-100. Default 50, 100 for stroke and color_overlay.',
+        description: 'Opacity in percent, 0-100. Default 50 (100 for a stroke or an overlay).',
       },
       size_px: {
         type: 'number',

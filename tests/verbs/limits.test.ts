@@ -1,7 +1,7 @@
 /** Fields and values no editor here can do leave the list; one any of them can do stays. */
 import { describe, expect, it } from 'vitest';
 import { exportPhoto, layer, layerMask, select } from '@editmamei/verbs/families/core/spec.ts';
-import { withLimits, withoutUnsupported } from '@editmamei/verbs/limits.ts';
+import { withLimits, withoutUnsupported, withRuled } from '@editmamei/verbs/limits.ts';
 import { checkVerbArgs } from '@editmamei/verbs/check-args.ts';
 import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
@@ -14,7 +14,7 @@ const here = (verb: VerbSpec, ...editors: EditorAdapter[]) =>
   withoutUnsupported(verb, (op) =>
     editors.flatMap((e) => {
       const b = e.bindings[verb.name]?.[op];
-      return b ? [b] : [];
+      return b ? [withRuled(b, verb.name, op, e.editor)] : [];
     })
   );
 const prop = (v: VerbSpec, field: string) =>
@@ -73,7 +73,10 @@ describe('withoutUnsupported', () => {
   });
 
   it('leaves the verb as it is when nothing is lacking or no editor is here', () => {
-    expect(here(layerMask, photoshopAdapter)).toBe(layerMask);
+    const crop = CORE_VERBS.find((v) => v.name === 'crop')!;
+    expect(here(crop, photoshopAdapter)).toBe(crop);
+    // One op lacks a value the others take: nothing to leave out.
+    expect(here(layerMask, photoshopAdapter)).toStrictEqual(layerMask);
     expect(here(layerMask)).toBe(layerMask);
   });
 

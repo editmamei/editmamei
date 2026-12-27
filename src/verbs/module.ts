@@ -40,7 +40,8 @@ import {
 import { listsOpFields, opsTaking } from './define.js';
 import { leanTool, namesIn, toolWithoutNames } from './lean.js';
 import { withNeeds } from './needs-line.js';
-import { withoutMentions, withoutUnsupported } from './limits.js';
+import { withoutMentions, withoutUnsupported, withRuled } from './limits.js';
+import { rulesEditor } from './correct/index.js';
 import { withNativeOps } from './native.js';
 import { normalizeCall } from './check-args.js';
 import { runSteps } from './steps.js';
@@ -426,7 +427,9 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         .filter((a) => (a.present ? a.present() : has(a.presenceTool)))
         .flatMap((a) => {
           const b = a.bindings[verb.name]?.[op];
-          return b && (allowed(a.editor, verb.name, op, b) || has(b.tool ?? '')) ? [b] : [];
+          return b && (allowed(a.editor, verb.name, op, b) || has(b.tool ?? ''))
+            ? [withRuled(b, verb.name, op, rulesEditor(a, verb.name, op))]
+            : [];
         })
     );
     return marks || surface.renames!.length

@@ -1,6 +1,6 @@
 /**
- * What PhotoCraft is said to lack (src/verbs/adapters/photocraft-limits.ts) against what its
- * bindings refuse: every field and listed value of every op is tried, on its own, on top of the
+ * What PhotoCraft is said to lack (the rules, and src/verbs/adapters/photocraft-limits.ts)
+ * against what its bindings refuse: every field and listed value of every op is tried, on its own, on top of the
  * op's example. A refusal nobody declared stays on offer and fails each time it is asked for; a
  * declared one the binding takes hides a setting that works.
  */
@@ -9,7 +9,7 @@ import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { CODECS } from '@editmamei/verbs/families/adjust/photocraft-effects.ts';
-import { withoutUnsupported } from '@editmamei/verbs/limits.ts';
+import { withoutUnsupported, withRuled } from '@editmamei/verbs/limits.ts';
 import { resolvePlaces } from '@editmamei/verbs/places.ts';
 import { setRawMachine } from '@editmamei/verbs/raw-develop.ts';
 import { setPathPlatformForTests } from '@editmamei/utils/local-path.ts';
@@ -101,16 +101,27 @@ async function refused(verb: string, op: string, args: Args, field: string): Pro
     return false;
   } catch (e) {
     if (!(e instanceof VerbError)) return false;
-    if (e.code !== 'unsupported_field') return e.message.includes(`has no ${String(args[field])} `);
+    if (e.code !== 'unsupported_field') {
+      // A group's own mode: fill and manage_filters work on layers only, while layer takes it.
+      if (verb !== 'layer' && e.message.startsWith('pass_through is for groups')) {
+        return args[field] === 'pass_through';
+      }
+      return e.message.includes(`has no ${String(args[field])} `);
+    }
     const named = (e.extra as { fields?: string[] } | undefined)?.fields;
     return named ? named.includes(field) : new RegExp(`\\b${field}\\b`).test(e.message);
   }
 }
 
+const ruled = (v: VerbSpec, op: string) => {
+  const b = photocraftAdapter.bindings[v.name]?.[op];
+  return b ? withRuled(b, v.name, op, 'photocraft') : undefined;
+};
+
 const served = (v: VerbSpec) =>
   resolvePlaces(
     withoutUnsupported(v, (op) => {
-      const b = photocraftAdapter.bindings[v.name]?.[op];
+      const b = ruled(v, op);
       return b ? [b] : [];
     }),
     { places: new Set(['desktop'] as const) }
@@ -122,7 +133,7 @@ describe('what PhotoCraft is said to lack', () => {
     const own = served(verb);
     const wrong: string[] = [];
     for (const { name: op, fields } of verb.ops) {
-      const b = photocraftAdapter.bindings[verb.name]![op];
+      const b = ruled(verb, op);
       if (!b) continue;
       const example = own.ops.find((o) => o.name === op)!.example ?? {};
       const all = [...(fields ?? Object.keys(verb.input.properties ?? {})), ...(verb.common ?? [])];
