@@ -625,6 +625,9 @@ an activation ID to that device. About once a day, revalidation sends the licens
 ID (plus the store's organization ID) to the same service, without the hashed device identifier.
 Neither request carries document, image, or path data.
 
+If you sign in to your Editmamei account in the Desktop app, the app also asks that account whether
+you have Pro. The [privacy policy](https://editmamei.com/privacy) says what is sent.
+
 Two Pro tools download files the first time they need them, and not while [offline mode](#what-you-control) is on:
 
 - **Fonts.** Pro's graphics download each pinned Google Font the first time a page names it, from `raw.githubusercontent.com` (the `google/fonts` repository, at a fixed commit).
