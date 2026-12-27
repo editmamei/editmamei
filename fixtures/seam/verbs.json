@@ -850,8 +850,11 @@
       "kind": "tool",
       "family": "photos",
       "fields": [
+        "find",
         "kind",
-        "path"
+        "page",
+        "path",
+        "sheet"
       ],
       "required": [
         "path"

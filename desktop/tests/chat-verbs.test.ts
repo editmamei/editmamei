@@ -498,6 +498,11 @@ describe('planning on verbs', () => {
 describe('plain-words cards for verbs', () => {
   it('describes the verbs the chat uses most', () => {
     expect(describeCall('open_photo', { file_path: 'C:/a/b.jpg' })).toBe('Open C:/a/b.jpg');
+    const inside = 'in C:/a and the folders inside it';
+    expect(describeCall('list_folder', { path: 'C:/a' })).toBe(`List the files ${inside}`);
+    expect(describeCall('list_folder', { path: 'C:/a', find: 'boat' })).toBe(`Look for "boat" ${inside}`);
+    expect(describeCall('list_folder', { path: 'C:/a', find: 'boat', sheet: true })).toBe(`Look for "boat" ${inside}, with small pictures`);
+    expect(describeCall('list_folder', { path: 'C:/a', sheet: true })).toBe(`Look at small pictures of the photos ${inside}`);
     expect(describeCall('export_photo', { file_path: 'C:/o/x.png' })).toBe(
       'Export the open photo to C:/o/x.png'
     );

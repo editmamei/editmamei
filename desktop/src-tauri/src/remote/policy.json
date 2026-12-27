@@ -14,11 +14,17 @@
   "list_folder": {
    "fields": [
     "path",
-    "kind"
+    "find",
+    "kind",
+    "sheet",
+    "page"
    ],
    "folder": [
     "path"
-   ]
+   ],
+   "field_needs": {
+    "sheet": "preview"
+   }
   },
   "open_photo": {
    "fields": [

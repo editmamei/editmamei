@@ -469,7 +469,7 @@ export const TOOL_TIMEOUT_BUDGETS_MS: Record<string, number> = {
 export const TOOLS_WITHOUT_A_BUDGET: Record<string, string> = {
   report_problem: 'n=3 measured calls',
   ps_calculations: 'n=8 measured calls',
-  list_folder: 'no measured calls yet; reads one folder listing, no editor call',
+  list_folder: 'no measured calls yet; it stops by itself after its own set times, no editor call',
 };
 
 /**

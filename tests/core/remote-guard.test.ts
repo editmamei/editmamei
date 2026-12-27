@@ -16,6 +16,7 @@ import {
   REMOTE_VERBS,
   remoteGuardFromEnv,
   RemoteGuard,
+  sharedFoldersFromEnv,
 } from '@editmamei/core/remote-guard.ts';
 import { RemoteDocuments, setRemoteDocuments } from '@editmamei/core/remote-documents.ts';
 import { holdDocument, leftActive } from '@editmamei/core/steady-document.ts';
@@ -241,10 +242,39 @@ describe('the engine that serves another device', () => {
       expect(open(f), String(f)).toBeDefined();
     expect(guard().problem('list_folder', { path: photos })).toBeUndefined();
     expect(guard().problem('list_folder', { path: root })).toBeDefined();
+    // With no path it is about every shared folder. An empty one, or one that is no text, is still a mistake.
+    expect(guard().problem('list_folder', { find: 'boat', page: 2 })).toBeUndefined();
+    for (const path of ['', null, 3, ['x']])
+      expect(guard().problem('list_folder', { path }), String(path)).toBeDefined();
     // With no folders named, there are none: never the whole home folder.
     const bare = remoteGuardFromEnv({ EDITMAMEI_REMOTE_CONTROL: 'preview,edit,save' })!;
     expect(bare.problem('open_photo', { file_path: join(photos, 'a.jpg') })).toBeDefined();
     expect(bare.problem('export_photo', { file_path: join(out, 'new.jpg') })).toBeDefined();
+  });
+
+  it('shows small pictures only when previews are allowed', () => {
+    const only = (allowed: string) =>
+      new RemoteGuard(allowed, [photos], out).problem('list_folder', { sheet: true });
+    expect(only('preview')).toBeUndefined();
+    expect(only('look,edit,save')).toContain('Previews are switched off');
+    expect(new RemoteGuard('look', [photos], out).problem('list_folder', { sheet: false })).toBe(
+      undefined
+    );
+  });
+
+  it('leaves out a shared folder that has become a link', () => {
+    const env = (...roots: string[]) => ({
+      EDITMAMEI_REMOTE_CONTROL: 'look',
+      EDITMAMEI_PHOTOCRAFT_READ_ROOTS: roots.join(delimiter),
+      EDITMAMEI_PHOTOCRAFT_WRITE_ROOT: out,
+    });
+    const at = (p: string) => realpathSync.native(p);
+    expect(sharedFoldersFromEnv({})).toBeUndefined();
+    expect(sharedFoldersFromEnv({ ...env(at(photos), at(out)) })).toEqual({
+      folders: [at(photos)],
+      output: at(out) === out ? out : undefined,
+    });
+    expect(sharedFoldersFromEnv(env(join(at(photos), 'way-out')))!.folders).toEqual([]);
   });
 
   it('saves only a new photo, straight in the output folder', () => {
@@ -278,6 +308,7 @@ describe('the engine that serves another device', () => {
           look_ops?: string[];
           ops?: string[];
           fields: string[];
+          field_needs?: Record<string, string>;
           read?: string[];
           raw?: boolean;
           folder?: string[];
@@ -300,6 +331,7 @@ describe('the engine that serves another device', () => {
       const mine = REMOTE_VERBS[name];
       expect(v.needs ?? 'look', name).toBe(mine.need);
       expect(v.look_ops ?? [], name).toEqual(mine.look ?? []);
+      expect(v.field_needs ?? {}, name).toEqual(mine.fields ?? {});
       expect(
         (v.ops ?? []).filter((o) => mine.never?.includes(o)),
         name
