@@ -61,8 +61,8 @@ const STATUS_EVENT: &str = "remote://status";
 /// Calls that may wait while one runs.
 const MAX_WAITING: usize = 5;
 const MAX_FOLDERS: usize = 20;
-/// On a Mac there is no telling yet whether Photoshop was started again, and with that whose the open photos are.
-const HAS_PHOTOSHOP: bool = cfg!(windows);
+/// Where the engine can tell one run of Photoshop from the next, and with that whose the open photos are.
+const HAS_PHOTOSHOP: bool = cfg!(any(windows, target_os = "macos"));
 /// How long the app may take to close while photos are being kept.
 const EXIT: Duration = Duration::from_secs(20);
 /// How often it tries to turn itself on after Windows started the app, and how long it waits in between: a folder on

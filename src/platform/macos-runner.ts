@@ -1,4 +1,4 @@
-import { exec, spawn } from 'child_process';
+import { exec, execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { Logger } from '../utils/logger.js';
 import { TempDir } from '../utils/temp.js';
@@ -11,6 +11,7 @@ import { decodeScriptResult } from './script-result.js';
 import { waitForLaunchReady } from './launch-readiness.js';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 /**
  * Per-attempt cap for the launch readiness probe — a real script round trip
@@ -29,6 +30,28 @@ const IS_RUNNING_EXEC_TIMEOUT_MS = 3_000;
  * separators in one AppleScript context or another.
  */
 const UNSAFE_IN_APPLESCRIPT_LITERAL = /["\\\r\n\t]/;
+
+const PHOTOSHOP = String.raw`Adobe Photoshop(?! (?:Elements|Lightroom))[^/\n]*$`;
+const PHOTOSHOP_ITSELF = new RegExp(
+  String.raw`^[ \t]*(\d+)[ \t]+/.*\.app/Contents/MacOS/${PHOTOSHOP}`,
+  'gm'
+);
+/** Its name without a whole path before it: "(Adobe Photoshop 2026)" while it starts or ends. */
+const PHOTOSHOP_UNCLEAR = new RegExp(
+  String.raw`^[ \t]*\d+[ \t]+(?![/\s])(?:.*/)?\(?${PHOTOSHOP}`,
+  'm'
+);
+
+/**
+ * The ids of Photoshop itself in `ps -ww -xo pid=,comm=`, where each line is an id and the path of the program. Its
+ * helpers lie in the same bundle under other folders, and come and go while it runs. Photoshop Elements and the first
+ * Lightrooms have its name too, and are other programs. Undefined when there is only a line that leaves it open: that is
+ * not "closed".
+ */
+export const processIdsInPs = (list: string): number[] | undefined => {
+  const ids = [...list.matchAll(PHOTOSHOP_ITSELF)].map((m) => Number(m[1]));
+  return ids.length || !PHOTOSHOP_UNCLEAR.test(list) ? ids : undefined;
+};
 
 /**
  * Drives Photoshop on macOS through AppleScript.
@@ -194,6 +217,21 @@ end timeout`;
       // pgrep exits non-zero when nothing matches, or the check itself
       // exceeded its own timeout; both read as "cannot confirm".
       return false;
+    }
+  }
+
+  /** Of this person's own programs only: another one signed in to this Mac can have a Photoshop too. */
+  async processIds(): Promise<number[] | undefined> {
+    try {
+      // -ww: without it a long path may be cut short, and a Photoshop that runs would count as closed.
+      const { stdout } = await execFileAsync('/bin/ps', ['-ww', '-xo', 'pid=,comm='], {
+        timeout: IS_RUNNING_EXEC_TIMEOUT_MS,
+        maxBuffer: 8 * 1024 * 1024,
+      });
+      // This process is in every real list, so an empty one says nothing.
+      return stdout.trim() ? processIdsInPs(stdout) : undefined;
+    } catch {
+      return undefined;
     }
   }
 
