@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { EditmameiServer } from '@editmamei/core/server.ts';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
 
-type Recorded = { tool: string; via?: string; fields?: string; error_class: string | null };
+type Recorded = {
+  tool: string;
+  via?: string;
+  fields?: string;
+  editor?: string;
+  error_class: string | null;
+};
 
 type Harness = {
   sessionLog: { append: (...a: unknown[]) => Promise<void> };
@@ -76,6 +82,20 @@ describe('usage events: via and refused fields', () => {
     await s.handleToolCall('crop', {});
     expect(calls.find((c) => c.tool === 'ps_test_inner')?.via).toBe('crop');
     expect(calls.find((c) => c.tool === 'crop')?.via).toBeUndefined();
+  });
+
+  it('records the editor a verb says it ran in', async () => {
+    const { s, calls } = harness();
+    // Stands in for the fill verb under its own name, with the result PhotoCraft gives.
+    s.toolRegistry.register('fill', {
+      tool: { name: 'fill', description: 'x', inputSchema: schema() },
+      handler: async () => ({
+        content: [],
+        structuredContent: { ok: true, verb: 'fill', editor: 'photocraft' },
+      }),
+    });
+    await s.handleToolCall('fill', {});
+    expect(calls.find((c) => c.tool === 'fill')?.editor).toBe('photocraft');
   });
 
   it("sends a verb's refused field names only when some schema declares them", async () => {

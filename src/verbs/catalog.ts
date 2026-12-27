@@ -520,9 +520,20 @@ export function verbFamilies(): [string, FamilyId][] {
   ];
 }
 
-/** Verbs that only hand work to other tools (counted through their inner calls, not twice). */
+/** Verbs, which in Photoshop and GIMP hand their work to other tools (counted through those calls, not twice). */
 export function wrapperVerbs(): string[] {
   return [...ALL_VERB_NAMES];
+}
+
+/** Verbs that change photos only through calls of their own, each recorded by itself. */
+const RUNS_OTHER_CALLS: ReadonlySet<string> = new Set(['batch', 'edit_set']);
+
+/** Verbs that change the open document or save it, where the editor does the work inside the verb (PhotoCraft). */
+export function changingVerbs(): string[] {
+  return [...CORE_VERBS, ...GENERATED]
+    .filter((v) => v.activity === 'mutate' || v.activity === 'kept_work')
+    .map((v) => v.name)
+    .filter((name) => !RUNS_OTHER_CALLS.has(name));
 }
 
 export { documentField };

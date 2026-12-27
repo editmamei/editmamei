@@ -769,6 +769,30 @@ describe('session_summary accumulators', () => {
     expect(summary?.kept_work).toBe(1);
   });
 
+  it('edits_ok / kept_work count a verb PhotoCraft ran, and not one that ran a tool', async () => {
+    const rec = recorder();
+    const { client: c, dir } = makeClientD(makeSettings(), rec);
+    const call = (tool: string, editor: 'photocraft' | 'photoshop', success = true) =>
+      c.recordCall({
+        tool,
+        editor,
+        success,
+        duration_ms: 1,
+        error_class: success ? null : 'other',
+      });
+    call('fill', 'photocraft');
+    call('export_photo', 'photocraft');
+    call('preview', 'photocraft');
+    call('fill', 'photocraft', false);
+    // Photoshop's verb ran ps_fill_layer, which is recorded on its own.
+    call('fill', 'photoshop');
+    await c.shutdown();
+    const summary = readOutbox({ dir }).find((e) => e.type === 'session_summary') as
+      { edits_ok: number; kept_work: number } | undefined;
+    expect(summary?.edits_ok).toBe(2);
+    expect(summary?.kept_work).toBe(1);
+  });
+
   it('dropped_events reflects the in-memory MAX_QUEUE_SIZE trim', async () => {
     const rec = recorder();
     // Huge batch size disables auto-flush so the queue actually accumulates and trims.
