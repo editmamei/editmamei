@@ -812,15 +812,14 @@ describe('PhotoshopConnection - several calls and a busy Photoshop', () => {
   };
 
   it('waitUntilFree says no when another call found the check broken, not that Photoshop answered', async () => {
-    const { conn } = shared((script) => {
+    const { ran, conn } = shared((script) => {
       if (script === READY) throw new Error('The remote procedure call failed (0x800706BE)');
       return 'ok';
     });
     await expect(conn.executeScript('slow')).rejects.toThrow(/timeout/);
-    const other = conn.executeScript('other');
-    const free = conn.waitUntilFree(30_000);
-    await other;
-    await expect(free).resolves.toBe(false);
+    await conn.executeScript('other');
+    await expect(conn.waitUntilFree(30_000)).resolves.toBe(false);
+    expect(ran).toEqual(['slow', READY, 'other']);
   });
 
   it('one answer is enough for every call that waits', async () => {
@@ -829,7 +828,8 @@ describe('PhotoshopConnection - several calls and a busy Photoshop', () => {
     const free = conn.waitUntilFree(30_000);
     await Promise.all([conn.executeScript('a'), conn.executeScript('b')]);
     await expect(free).resolves.toBe(true);
-    expect(ran.slice(ran.lastIndexOf(READY) + 1)).toEqual(['a', 'b']);
+    // Refused at 0 to 2.5 s and answered at 3 s: seven checks for the three of them.
+    expect(ran).toEqual(['slow', ...Array(7).fill(READY), 'a', 'b']);
   });
 
   it('a call already in line when another times out gets the full wait', async () => {
@@ -843,9 +843,43 @@ describe('PhotoshopConnection - several calls and a busy Photoshop', () => {
 
   it('a script that is tried again keeps its place before the ones sent after it', async () => {
     const done: string[] = [];
-    const { conn } = shared((script, elapsed) => (elapsed < 2_000 ? refuse() : done.push(script)));
+    let first = true;
+    const { conn } = shared((script) => {
+      if (!first) return done.push(script);
+      first = false;
+      return refuse();
+    });
     await Promise.all([conn.executeScript('crop'), conn.executeScript('export')]);
     expect(done).toEqual(['crop', 'export']);
+  });
+
+  it('a call behind one that gives up sooner still gets the rest of its own time', async () => {
+    const { conn } = shared((_script, elapsed) => (elapsed < 4_500 ? refuse() : 'ok'));
+    const probe = conn.executeScript('probe', 3_000);
+    const edit = conn.executeScript('edit');
+    await expect(probe).rejects.toThrow(REFUSED);
+    await expect(edit).resolves.toBe('ok');
+  });
+
+  it('a wait behind a shorter one goes on to its own limit', async () => {
+    const { conn, elapsed } = shared((_script, t) => (t < 25_000 ? refuse() : 'ok'));
+    await expect(conn.executeScript('slow')).rejects.toThrow(/timeout/);
+    const open = conn.waitUntilFree(10_000);
+    const save = conn.waitUntilFree(30_000);
+    await expect(open).resolves.toBe(false);
+    await expect(save).resolves.toBe(true);
+    expect(elapsed()).toBe(25_000);
+  });
+
+  it('a new busy spell gets its full time, whatever another call gave up on before it', async () => {
+    const { conn, elapsed } = shared((_script, t) => (t < 20_000 ? refuse() : 'ok'));
+    const a = conn.executeScript('a');
+    const slow = conn.executeScript('slow');
+    const c = conn.executeScript('c');
+    await expect(a).rejects.toThrow(REFUSED);
+    await expect(slow).rejects.toThrow(/timeout/);
+    await expect(c).resolves.toBe('ok');
+    expect(elapsed()).toBe(20_000);
   });
 
   it('calls that stood in line while another gave up ask once, so together they wait no longer', async () => {
