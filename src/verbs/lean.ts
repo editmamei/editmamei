@@ -48,7 +48,7 @@ const wordsOf = (text: string): string[] =>
 function saidAround(name: string, text: string, told: string): boolean {
   if (!RANGE.test(text)) return false;
   const around = new Set([...wordsOf(told), ...wordsOf(name.replace(/_/g, ' ')), name]);
-  const ranges = new Set(wordsOf(told).filter((w) => /^-?\d.*-/.test(w)));
+  const ranges = new Set(told.match(new RegExp(RANGE, 'g')));
   const which = ranges.size === 1 || new RegExp(`\\b${name}\\b`).test(told);
   return which && wordsOf(text).every((w) => around.has(w));
 }

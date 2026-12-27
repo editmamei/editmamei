@@ -474,7 +474,7 @@ export class VerbEngine {
     const label = this.router.editors.label(editor);
     if (!adapter || !canReplace(adapter)) {
       return refuse(
-        `${label} has no undo here, so ${REPLACE_LAST} can't take the last edit back. Remove or re-tune that edit, or send this without ${REPLACE_LAST} to add another.`
+        `${REPLACE_LAST} can't take the last edit back in ${label} here. Remove or re-tune that edit, or send this without ${REPLACE_LAST} to add another.`
       );
     }
     // The same photo from here on, whatever other calls make the current one meanwhile.
@@ -511,7 +511,8 @@ export class VerbEngine {
       if (looked.isError) return kept(looked, `${name} is still there.`);
     }
 
-    const ctx = this.context(doc, editor);
+    // Some editors restore a checkpoint as another document.
+    let at: DocRef = doc;
     let reason = '';
     const step = async (
       o: string,
@@ -519,8 +520,9 @@ export class VerbEngine {
       more: Partial<BindContext> = {}
     ): Promise<Args | undefined> => {
       reason = '';
+      const ctx = this.context(at, editor);
       try {
-        await adapter.focus?.(doc, ctx);
+        await adapter.focus?.(at, ctx);
         return await this.side(editor, { ...ctx, ...more }, 'history', o, a, (m) => {
           reason = m;
         });
@@ -608,16 +610,29 @@ export class VerbEngine {
         { replaced: false, last_edit: 'taken_back', ...keeps }
       );
     }
-    const again = undoableIn(adapter, doc) === last.count;
+    const restored =
+      typeof back.document === 'string'
+        ? parseDoc(back.document, [editor], this.router.editors)
+        : undefined;
+    const moved = restored !== undefined && restored.id !== doc.id;
+    const again = !moved && undoableIn(adapter, doc) === last.count;
     if (again) delete last.undone;
     else this.lastEdits.forget(k);
+    if (moved) {
+      this.takenBack.forget(k);
+      at = restored;
+      this.moveDocument(doc, at, adapter.documentsPerConversation?.() === true ? by : undefined);
+    }
     await drop();
     const now = again
       ? ''
       : " Undo can't step back past this any more: to change that edit, delete or re-tune it.";
-    return withNote(result, `The photo is as it was, with ${name} still there.${now}`, {
+    const document = formatDoc(at, this.router.editors);
+    const where = moved ? ` It is ${document} now: use that from here on.` : '';
+    return withNote(result, `The photo is as it was, with ${name} still there.${where}${now}`, {
       replaced: false,
       last_edit: 'kept',
+      ...(moved ? { document } : {}),
     });
   }
 
@@ -1077,8 +1092,10 @@ export class VerbEngine {
     if (worked && doc && !verb.readOnly && scopeOf(verb, op) === 'document') {
       const k = this.photoKey(doc, key);
       const count = undoableIn(route.adapter, doc);
+      // One that looks or saves is no edit, unless the editor's history says it did something.
+      const looked = verb.ops.find((o) => o.name === op)?.readOnly === true && count === couldUndo;
       if (verb.name === 'history') this.lastEdits.moved(k, op, args.steps);
-      else if (count !== undefined && !verb.ops.find((o) => o.name === op)?.readOnly) {
+      else if (count !== undefined && !looked) {
         const thing = aimed?.thing;
         this.lastEdits.made(
           k,
@@ -1086,7 +1103,7 @@ export class VerbEngine {
           couldUndo
         );
       }
-      const told = this.takenBack.after(k, verb, op, args);
+      const told = looked ? undefined : this.takenBack.after(k, verb, op, args);
       if (told) {
         result = { ...result, content: [...(result.content ?? []), { type: 'text', text: told }] };
       }

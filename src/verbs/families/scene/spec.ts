@@ -93,6 +93,7 @@ export const relight = defineVerb({
   ops: [
     {
       name: 'preview',
+      readOnly: true,
       consistency: 'intent',
       summary:
         'A free, low-resolution look at lights; nothing is kept. Photoshop takes it from its own Relight panel (Windows only); PhotoCraft renders it in a copy of the document.',
@@ -182,6 +183,7 @@ export const replaceSky = defineVerb({
     },
     {
       name: 'list_skies',
+      readOnly: true,
       consistency: 'n/a',
       scope: 'none',
       summary: 'The names of the built-in skies installed with Photoshop. Changes nothing.',

@@ -72,7 +72,8 @@ export const documentField = {
 
 /**
  * The `document` field for an instance's editors: the built-in wording when it has only those,
- * with the ids of the editors that are `here` when any is known to be. Where the host keeps conversations apart there is no fallback to the editor's active document.
+ * with the ids of the editors that are `here` when any is known to be. Where the host keeps
+ * conversations apart there is no fallback to the editor's active document.
  */
 export function documentFieldFor(
   editors: EditorSet,

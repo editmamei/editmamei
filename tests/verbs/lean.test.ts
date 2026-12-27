@@ -110,6 +110,10 @@ describe('leanTool', () => {
       detail: n('How fine, 0-100.'),
       masking: n('0-100.'),
     });
+    // Two ranges with words in them are two.
+    expect(inside('-100 (dark) to 100 (light), or 0-50.', { a: n('0-50.') })).toEqual({
+      a: n('0-50.'),
+    });
     expect(inside('Each 0-100.', { a: n('0-50.'), b: n('Percent.') })).toEqual({
       a: n('0-50.'),
       b: n('Percent.'),

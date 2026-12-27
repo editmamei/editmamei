@@ -1262,6 +1262,7 @@ export const develop = defineVerb({
     },
     {
       name: 'read_layer',
+      readOnly: true,
       consistency: 'n/a',
       summary: 'The settings of the Camera Raw filter on layer. Read-only.',
       fields: ['layer'],
@@ -1269,6 +1270,7 @@ export const develop = defineVerb({
     },
     {
       name: 'read_file',
+      readOnly: true,
       consistency: 'n/a',
       scope: 'none',
       summary: 'The settings on the raw file at file_path. Read-only.',
@@ -1320,6 +1322,7 @@ export const develop = defineVerb({
     },
     {
       name: 'list_presets',
+      readOnly: true,
       consistency: 'n/a',
       scope: 'none',
       summary: 'The user\u2019s Camera Raw presets. Read-only.',

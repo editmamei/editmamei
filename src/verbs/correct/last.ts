@@ -26,7 +26,7 @@ export const SAME_OP_ONLY: ReadonlySet<string> = new Set(['text', 'layer_mask'])
 export const REPLACE_LAST = 'replace_last';
 
 /** The verbs whose edits move what is in the photo, so that a place in it is another one after. */
-const MOVES: ReadonlySet<string> = new Set(['crop', 'transform_layer']);
+const MOVES: ReadonlySet<string> = new Set(['crop', 'retouch', 'transform_layer']);
 
 export const replaceLastField = (verb: string) => ({
   type: 'boolean',

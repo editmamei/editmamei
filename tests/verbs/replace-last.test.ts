@@ -5,6 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ToolResult } from '@editmamei/core/tool-registry.ts';
 import { VerbEngine } from '@editmamei/verbs/engine.ts';
+import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
+import { REPLACING, replaceLastField } from '@editmamei/verbs/correct/last.ts';
 import { VerbError, type Binding, type EditorAdapter } from '@editmamei/verbs/types.ts';
 import { useSessionLogSandbox } from '../fixtures/session-log-sandbox.ts';
 import { verbNamed, type Args } from './probe.ts';
@@ -25,19 +27,28 @@ interface Setup {
   edit?: (args: Args, photo: string[]) => ToolResult | undefined;
   /** History ops that fail, with the text. */
   history?: Record<string, string>;
+  /** What a restore answers. */
+  restored?: Args;
   noUndo?: boolean;
   session?: () => string;
 }
 
-function editor({ edit, history = {}, noUndo, session }: Setup = {}) {
+function editor({ edit, history = {}, restored, noUndo, session }: Setup = {}) {
   let photo: string[] = [];
   let redo: string[] = [];
   const kept = new Map<string, string[]>();
   const did: string[] = [];
+  /** The document each of them ran on. */
+  const on: (string | undefined)[] = [];
+  /** What an export does to the photo's history. */
+  let onExport: (() => void) | undefined;
+  /** Whether the history is counted at all: until something is done, it may not be. */
+  let counted = true;
   const bind = (run: Binding['run']): Binding => ({ tool: 'photoshop_any', run });
   const step = (op: string, run: (a: Args) => ToolResult) =>
-    bind(async (a) => {
+    bind(async (a, ctx) => {
       did.push(op);
+      on.push(ctx.doc?.id);
       return history[op] ? failed(history[op]) : run(a);
     });
   const editing = (verb: string, op: string) =>
@@ -54,13 +65,18 @@ function editor({ edit, history = {}, noUndo, session }: Setup = {}) {
     editor: 'photoshop',
     presenceTool: 'photoshop_ping',
     listDocuments: async () => [{ id: '1', name: 'a.jpg', active: true }],
-    ...(noUndo ? {} : { undoable: () => photo.length }),
+    ...(noUndo ? {} : { undoable: () => (counted ? photo.length : 0) }),
     bindings: {
       add_adjustment: ops('add_adjustment', ['exposure', 'curves']),
       crop: ops('crop', ['default']),
       text: ops('text', ['create', 'set']),
       manage_filters: { list: bind(async () => ok()) },
-      export_photo: { default: bind(async () => ok()) },
+      export_photo: {
+        default: bind(async () => {
+          onExport?.();
+          return ok();
+        }),
+      },
       history: noUndo
         ? {}
         : {
@@ -80,7 +96,7 @@ function editor({ edit, history = {}, noUndo, session }: Setup = {}) {
             }),
             restore: step('restore', () => {
               photo = [...kept.get('cp')!];
-              return ok();
+              return ok(restored);
             }),
             delete: step('delete', () => {
               kept.delete('cp');
@@ -108,9 +124,12 @@ function editor({ edit, history = {}, noUndo, session }: Setup = {}) {
     call,
     engine,
     did,
+    on,
     kept,
     photo: () => photo,
     byHand: (name: string) => photo.push(name),
+    exporting: (does: () => void) => (onExport = does),
+    count: (is: boolean) => (counted = is),
     loseRedo: () => (redo = []),
   };
 }
@@ -119,6 +138,16 @@ const exposure = (v: number, more: Args = {}) => ({ type: 'exposure', exposure: 
 const again = { replace_last: true };
 
 describe('replace_last', () => {
+  it('still knows the last edit after a call that only looks or saves', async () => {
+    const e = editor();
+    await e.call('add_adjustment', exposure(1));
+    await e.call('manage_filters', { op: 'list' });
+    await e.call('export_photo', { file_path: 'C:/out/a.jpg' });
+    const r = await e.call('add_adjustment', exposure(2, again));
+    expect([r.error, r.sc.replaced], r.text).toEqual([false, true]);
+    expect(e.photo()).toEqual(['add_adjustment exposure 2']);
+  });
+
   it('takes the last edit back and makes this one in its place', async () => {
     const e = editor();
     await e.call('add_adjustment', exposure(1));
@@ -160,6 +189,24 @@ describe('replace_last', () => {
   });
 });
 
+describe('what replace_last goes by', () => {
+  it('is every op that says it only reads, as one that is no edit', () => {
+    const said = CORE_VERBS.flatMap((v) =>
+      v.readOnly
+        ? []
+        : v.ops
+            .filter((o) => /Read-only|Changes nothing/.test(o.summary ?? '') && !o.readOnly)
+            .map((o) => `${v.name} ${o.name}`)
+    );
+    expect(said).toEqual([]);
+  });
+
+  it('is the photo before that edit, said only where an edit moves what is in it', () => {
+    const says = [...REPLACING].filter((v) => /Positions/.test(replaceLastField(v).description));
+    expect(says).toEqual(['crop', 'retouch', 'transform_layer']);
+  });
+});
+
 describe('replace_last never takes back anything else', () => {
   const refusesFor = async (e: ReturnType<typeof editor>, args: Args, verb = 'add_adjustment') => {
     const before = [...e.photo()];
@@ -189,14 +236,21 @@ describe('replace_last never takes back anything else', () => {
     await refusesFor(e, exposure(2, again));
   });
 
-  it('not after a call that only looks or saves', async () => {
+  it('when a save did something the photo’s history has', async () => {
     const e = editor();
     await e.call('add_adjustment', exposure(1));
-    await e.call('manage_filters', { op: 'list' });
-    await e.call('export_photo', { file_path: 'C:/out/a.jpg' });
-    const r = await e.call('add_adjustment', exposure(2, again));
-    expect([r.error, r.sc.replaced], r.text).toEqual([false, true]);
-    expect(e.photo()).toHaveLength(1);
+    e.exporting(() => e.photo().push('channels removed'));
+    await e.call('export_photo', { file_path: 'C:/out/a.psd' });
+    await refusesFor(e, exposure(2, again));
+  });
+
+  it('when a save made the history count from nothing, and it has as many steps again', async () => {
+    const e = editor();
+    await e.call('add_adjustment', exposure(1));
+    e.exporting(() => e.count(false));
+    await e.call('export_photo', { file_path: 'C:/out/a.psd' });
+    e.count(true);
+    await refusesFor(e, exposure(2, again));
   });
 
   it('when the last call left nothing to undo', async () => {
@@ -229,7 +283,7 @@ describe('replace_last never takes back anything else', () => {
   it('in an editor without undo', async () => {
     const e = editor({ noUndo: true });
     await e.call('add_adjustment', exposure(1));
-    expect(await refusesFor(e, exposure(2, again))).toContain('has no undo here');
+    expect(await refusesFor(e, exposure(2, again))).toContain("can't take the last edit back");
   });
 
   it('when what it says is neither yes nor no', async () => {
@@ -289,6 +343,11 @@ describe('replace_last where there is nothing to replace', () => {
 });
 
 describe('replace_last when the new edit fails', () => {
+  const refusesIn = async (e: ReturnType<typeof editor>) => {
+    const r = await e.call('add_adjustment', exposure(2, again));
+    expect([r.error, r.sc.replaced]).toEqual([true, false]);
+  };
+
   const fails = (a: Args) => (a.exposure === 9 ? failed('that went wrong') : undefined);
 
   it('puts the old one back, which can still be replaced', async () => {
@@ -315,6 +374,25 @@ describe('replace_last when the new edit fails', () => {
     expect(e.photo()).toEqual(['add_adjustment exposure 1']);
     expect(e.did).toEqual(['checkpoint', 'undo', 'redo', 'restore', 'delete']);
     expect(r.sc.last_edit).toBe('kept');
+  });
+
+  it('says so when that is another document, and goes on with it', async () => {
+    const e: ReturnType<typeof editor> = editor({
+      restored: { document: 'ps:7' },
+      edit: (a) => {
+        if (a.exposure === 9) e.loseRedo();
+        return a.exposure === 9 ? failed('no') : undefined;
+      },
+    });
+    await e.call('add_adjustment', exposure(1));
+    const r = await e.call('add_adjustment', exposure(9, again));
+    expect(r.error).toBe(true);
+    expect(r.sc).toMatchObject({ replaced: false, last_edit: 'kept', document: 'ps:7' });
+    expect(r.text).toContain('It is ps:7 now');
+    expect(e.engine.recentDocument).toEqual({ editor: 'photoshop', id: '7' });
+    // What is left to do is done there: the one it was may be closed.
+    expect([e.did.at(-1), e.on.at(-1), e.kept.size]).toEqual(['delete', '7', 0]);
+    await refusesIn(e);
   });
 
   it('keeps the checkpoint and names it when neither works', async () => {
