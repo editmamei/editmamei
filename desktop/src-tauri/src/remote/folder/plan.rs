@@ -112,6 +112,8 @@ pub struct Dir {
     pub file: String,
     pub deep: bool,
     pub id: Option<Id>,
+    /// By its own name or mark, whatever it is in: what is in it goes to nobody, unless it is an album already.
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -442,8 +444,24 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         .iter()
         .filter(|d| !d.deep && !bound.contains(d.file.as_str()))
         .collect();
-    let mut take = |name: &str| -> Option<&Dir> {
-        let i = plain.iter().position(|d| low(&d.file) == low(name))?;
+    // `known`: it was the folder of that album before. A hidden one that was not never becomes it, unless nothing is in it: nobody
+    // was asked about what is in there.
+    let has_any = |d: &Dir| {
+        let inside = format!("{}\\", d.file);
+        disk.files
+            .iter()
+            .filter_map(|f| f.at.dir.as_deref())
+            .chain(disk.dirs.iter().map(|d| d.file.as_str()))
+            .any(|x| x.starts_with(&inside))
+            || disk
+                .files
+                .iter()
+                .any(|f| f.at.dir.as_ref() == Some(&d.file))
+    };
+    let mut take = |name: &str, known: bool| -> Option<&Dir> {
+        let i = plain
+            .iter()
+            .position(|d| low(&d.file) == low(name) && (known || !d.hidden || !has_any(d)))?;
         Some(plain.remove(i))
     };
     let mut acts = Vec::new();
@@ -452,7 +470,7 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         let there = cloud.albums.get(album);
         let mut here = folder.get(album.as_str()).copied();
         if here.is_none()
-            && let Some(d) = take(&known.file)
+            && let Some(d) = take(&known.file, true)
         {
             // It lost its mark, as when the folder was switched off for a while.
             if there.is_some() {
@@ -514,7 +532,7 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         let file = match folder.get(album.as_str()) {
             Some(d) if d.deep => continue,
             Some(d) => d.file.clone(),
-            None => match take(&fit(name)) {
+            None => match take(&fit(name), false) {
                 Some(d) => d.file.clone(),
                 None => names.free(None, &fit(name), None),
             },
@@ -533,12 +551,39 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
     for (album, d) in &folder {
         dir_of.insert(&d.file, Some(album));
     }
+    let hidden: HashSet<&str> = disk
+        .dirs
+        .iter()
+        .map(|d| (d.file.as_str(), d.hidden))
+        .filter(|(d, hidden)| *hidden && dir_of.get(d).copied().flatten().is_none())
+        .map(|(d, _)| d)
+        .collect();
+    // Also in a folder of such a one, unless that is an album itself.
+    let in_hidden = |f: &File| {
+        f.at.dir.as_deref().is_some_and(|d| {
+            let mut above = d.match_indices('\\').map(|(i, _)| &d[..i]);
+            dir_of.get(d).copied().flatten().is_none()
+                && (hidden.contains(d) || above.any(|a| hidden.contains(a)))
+        })
+    };
 
     // Which file is which photo: by what it says it is, else by where it was.
     let mut files: HashMap<&str, &File> = HashMap::new();
     let mut loose: Vec<&File> = Vec::new();
-    for f in &disk.files {
+    // Photos whose file was put in a hidden folder. That file is the person's own from then on, and the photo comes back to its
+    // place: a file in there that says no more what it is must not look like a photo that was deleted.
+    let mut taken_out: HashSet<&str> = HashSet::new();
+    // Of two that say they are the same photo, the one that is not too deep is it.
+    let (deep, flat): (Vec<&File>, Vec<&File>) = disk.files.iter().partition(|f| f.deep);
+    for f in flat.into_iter().chain(deep) {
         match f.id.as_deref() {
+            // Never the photo itself, also when the account has it no more: then the file in its place is the one that goes.
+            Some(id) if in_hidden(f) => {
+                if cloud.photos.contains_key(id) {
+                    taken_out.insert(id);
+                }
+                loose.push(f);
+            }
             Some(id)
                 if (base.photos.contains_key(id) || cloud.photos.contains_key(id))
                     && !files.contains_key(id) =>
@@ -549,7 +594,7 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         }
     }
     for (id, known) in &base.photos {
-        if files.contains_key(id.as_str()) {
+        if files.contains_key(id.as_str()) || taken_out.contains(id.as_str()) {
             continue;
         }
         let of_album = |a: &Id| folder.get(a.as_str()).map(|d| d.file.as_str());
@@ -572,6 +617,11 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
     for (id, known) in &base.photos {
         let there = cloud.photos.get(id);
         let Some(&f) = files.get(id.as_str()) else {
+            if taken_out.contains(id.as_str()) {
+                out.acts.push(Act::Forget { id: id.clone() });
+                out.soon = true;
+                continue;
+            }
             // One that only stayed was gone in the account: if it is there again, it is new.
             if there.is_none() || known.stays.is_some() {
                 out.acts.push(Act::Forget { id: id.clone() });
@@ -735,6 +785,19 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
     let mut maybe: HashSet<u64> = HashSet::new();
     for f in loose {
         if f.hidden {
+            continue;
+        }
+        if in_hidden(f) {
+            // One with nothing in it goes when nobody has its photo any more, after the file in the photo's place.
+            if let Some(id) = f.id.as_ref().filter(|id| {
+                !f.here && !cloud.photos.contains_key(*id) && !base.photos.contains_key(*id)
+            }) && refused(f, notes).is_none()
+            {
+                out.acts.push(Act::Remove {
+                    id: id.clone(),
+                    at: f.at.clone(),
+                });
+            }
             continue;
         }
         let why = if f.deep {

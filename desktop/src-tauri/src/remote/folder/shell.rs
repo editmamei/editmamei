@@ -260,6 +260,12 @@ fn is_hidden(name: &str, m: &Meta) -> bool {
         || name.starts_with('.')
 }
 
+/// The same for a folder and what is in it. The system's mark alone hides none: Windows also gives it to folders with an icon of
+/// their own.
+fn is_hidden_dir(name: &str, m: &Meta) -> bool {
+    m.file_attributes() & fs::FILE_ATTRIBUTE_HIDDEN != 0 || name.starts_with('.')
+}
+
 /// Why it cannot go to the account, by its name and size alone.
 fn not_kept(path: &Path, m: &Meta) -> Option<Why> {
     let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase());
@@ -281,7 +287,10 @@ pub fn photos_in(root: &Path) -> std::io::Result<Vec<(PathBuf, u64)>> {
                 continue;
             };
             if m.is_dir() && !m.file_type().is_symlink() {
-                if !deep {
+                if !deep && is_hidden_dir(&name, &m) {
+                    // Nothing of it goes, and it has to be readable all the same: the sync looks into it.
+                    read(&path, true, &mut Vec::new())?;
+                } else if !deep {
                     read(&path, true, out)?;
                 }
             } else if !is_hidden(&name, &m) && not_kept(&path, &m).is_none() && m.file_size() > 0 {
@@ -520,6 +529,7 @@ impl Shell {
             if m.is_dir() && !link {
                 let file = dir.map_or(name.clone(), |d| format!("{d}\\{name}"));
                 let id = self.says(&path, &m, ALBUM).0;
+                let hidden = is_hidden_dir(&name, &m);
                 if depth < DEEPEST {
                     self.read_dir(Some(&file), depth + 1, out, paths)?;
                 }
@@ -527,6 +537,7 @@ impl Shell {
                     file,
                     deep: depth > 0,
                     id,
+                    hidden,
                 });
                 continue;
             }

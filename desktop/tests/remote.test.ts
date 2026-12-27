@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
 
@@ -254,6 +255,12 @@ describe('the Remote control page', () => {
       await remote.mergeFolder(what, found);
       expect(invoke).toHaveBeenLastCalledWith('remote_folder_merge', { what, of: 7 });
     }
+    // Each button does what it says, and for the photos that the page showed.
+    const source = readFileSync(new URL('../src/lib/PhotoFolder.svelte', import.meta.url), 'utf8');
+    const buttons = [...source.matchAll(/<button\b[^]*?<\/button>/g)].map(([b]) => b).filter((b) => b.includes('photo-folder-found-'));
+    const does = buttons.map((b) => [/data-testid="photo-folder-found-(\w+)"/.exec(b)?.[1], /onclick=\{\(\) => void remote\.mergeFolder\('(\w+)', found\)\}/.exec(b)?.[1]]);
+    expect(does).toEqual([['add', 'add'], ['inside', 'inside'], ['no', 'no']]);
+    ['Add them', 'Use a new folder inside it', 'Cancel'].forEach((text, i) => expect(buttons[i]).toContain(text));
     expect(folderCard({ stage: 'off' })).not.toContain('photo-folder-found');
     expect(foundText({ photos: 1, bytes: 20, of: 1 })).toContain('1 photo (1 MB). Add it');
     expect(foundText({ photos: 2, bytes: 999_900_000, of: 1 })).toContain('(1 GB)');

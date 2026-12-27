@@ -755,16 +755,28 @@ fn photos_that_were_in_the_folder_go_to_the_account_once_each() {
         std::fs::write(root.join("a.jpg"), bytes(1, 300_000)).unwrap();
         std::fs::write(root.join("Trip").join("b.jpg"), bytes(2, 200_000)).unwrap();
         std::fs::write(root.join("notes.txt"), b"mine").unwrap();
+        for (dir, sign) in [("Hidden", "+h"), ("Icon", "+s"), (".thumbnails", "-h")] {
+            let dir = root.join(dir);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("small.jpg"), bytes(3, 1000)).unwrap();
+            let done = Command::new("attrib").arg(sign).arg(&dir).status();
+            assert!(done.unwrap().success());
+        }
     });
     // The account has one of them already.
     r.net.add(A, "a.jpg", bytes(1, 300_000), &[]);
     r.settle();
     let mut names = r.net.names();
     names.sort();
-    assert_eq!(names, ["a.jpg", "b.jpg"]);
+    // Nothing of a hidden folder. The mark of the system alone hides none.
+    assert_eq!(names, ["a.jpg", "b.jpg", "small.jpg"]);
     assert_eq!(r.file(None, "a.jpg").id.as_deref(), Some(A));
     assert!(r.file(Some("Trip"), "b.jpg").id.is_some());
-    assert_eq!(r.net.0.lock().unwrap().0.albums.len(), 1);
+    assert!(r.file(Some("Icon"), "small.jpg").id.is_some());
+    for dir in ["Hidden", ".thumbnails"] {
+        assert_eq!(r.file(Some(dir), "small.jpg").id, None);
+    }
+    assert_eq!(r.net.0.lock().unwrap().0.albums.len(), 2);
     assert_eq!(std::fs::read(r.root.join("notes.txt")).unwrap(), b"mine");
     assert_eq!(
         std::fs::read(r.root.join("Trip").join("b.jpg")).unwrap(),
