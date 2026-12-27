@@ -127,6 +127,11 @@ export interface Binding {
   /** The same for single values of a field that has a list of them. */
   unsupportedValues?: Record<string, readonly unknown[]>;
   /**
+   * For a host's editor whose binding runs a built-in one: the editor whose limits hold for the op,
+   * so a call is corrected and listed as it is there (correct/index.ts, rulesEditor).
+   */
+  rulesOf?: BuiltinEditorId;
+  /**
    * How long the op may take, when that is longer than its tools' own budgets (a raw develop runs
    * a program before the editor opens the result). The verb's budget is the longest of its ops.
    */
@@ -162,6 +167,8 @@ export interface OpSpec {
    * contract test runs it through every editor's binding, and the first one is shown to the AI.
    */
   example?: Record<string, unknown>;
+  /** Leaves the photo as it is, in a verb whose other ops change it: the last edit stays the last. */
+  readOnly?: true;
   /** This op's scope, when it differs from the verb's (actions: list needs no document). */
   scope?: VerbSpec['scope'];
   /** Runs an editor's own tool with that tool's fields: no shared meaning across editors. */

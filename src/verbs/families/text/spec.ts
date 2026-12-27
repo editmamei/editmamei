@@ -407,6 +407,7 @@ export const path = defineVerb({
     },
     {
       name: 'list',
+      readOnly: true,
       consistency: 'n/a',
       summary: 'Every path in the document, with its kind and point counts. Changes nothing.',
       fields: [],
