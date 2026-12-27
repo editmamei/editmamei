@@ -1,7 +1,7 @@
 {
-  "version": "0.12.3",
+  "version": "0.12.4",
   "hashes": {
-    "amd64": "sha256-gr/gUFxli8Oj973bdm1Scgj5yTKOfFb8yTgepfdkRdg=",
-    "arm64": "sha256-ZoBWMbstdekLcJMDZA+yVnK91oeDJsEWAQa1eAVZpfo="
+    "amd64": "sha256-JntBJANJG5y3/UHcQqWt0ARdtCiH4+iVkFI/PDlwPQw=",
+    "arm64": "sha256-y1WYkXRDyukGz9fNSC63/qPX0u8Zp1qjIsH/j5YazyM="
   }
 }
