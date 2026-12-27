@@ -354,21 +354,34 @@ const selectObject = bind('ps_select', async (a, ctx) => {
   });
 });
 
+/** A layer's transparency can only replace a selection: to join one, both go by way of channels. */
+const LOAD_AS: Record<string, string> = {
+  add: 'EXTEND',
+  subtract: 'DIMINISH',
+  intersect: 'INTERSECT',
+};
+
 /**
- * The layer's transparency as the selection (Ctrl-click on its thumbnail). Replace sets the
- * selection to the layer's transparency channel; the other combines run their own event with the
- * channel as the source and the selection as the target.
+ * The layer's transparency as the selection (Ctrl-click on its thumbnail).
  */
 export function layerPixelsScript(layer: string, combine: string): string {
   const ch = `var ch=new ActionReference();ch.putEnumerated(c('Chnl'),c('Chnl'),c('Trsp'));ch.putName(c('Lyr '),${JSON.stringify(layer)});`;
   const sel = `var fs=new ActionReference();fs.putProperty(c('Chnl'),c('fsel'));`;
-  const body =
-    combine === 'replace'
-      ? `d.putReference(c('null'),fs);d.putReference(c('T   '),ch);`
-      : `d.putReference(c('null'),ch);d.putReference(c('T   '),fs);`;
+  const load = `var d=new ActionDescriptor();d.putReference(c('null'),fs);d.putReference(c('T   '),ch);executeAction(c('setd'),d,DialogModes.NO);`;
+  const how = LOAD_AS[combine];
   return `${AM}
-${ch}${sel}var d=new ActionDescriptor();${body}
-executeAction(c('${COMBINE_EVENT[combine] ?? 'setd'}'),d,DialogModes.NO);
+${ch}${sel}
+${
+  how
+    ? `var __d=app.activeDocument;
+if(!${HAS_SELECTION}){${combine === 'add' ? load : 'return {selected:false};'}}
+else{var had=__d.channels.add(),got=null;try{__d.selection.store(had);__d.activeChannels=__d.componentChannels;
+${load}
+got=__d.channels.add();__d.selection.store(got);__d.activeChannels=__d.componentChannels;
+}finally{__d.selection.load(had);had.remove();}
+try{__d.selection.load(got,SelectionType.${how});}finally{got.remove();__d.activeChannels=__d.componentChannels;}}`
+    : load
+}
 if(!${HAS_SELECTION})return {selected:false};
 try{var bd=app.activeDocument.selection.bounds;return {selected:true,bounds:{x:bd[0].as('px'),y:bd[1].as('px'),width:bd[2].as('px')-bd[0].as('px'),height:bd[3].as('px')-bd[1].as('px')}};}
 catch(e){return {selected:false};}`;
