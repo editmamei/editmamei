@@ -35,6 +35,7 @@ import {
 } from './correct/index.js';
 import { TakenBack } from './correct/again.js';
 import { withCutOff } from './correct/edges.js';
+import { changesSelection, withSelectionSeen } from './correct/seen.js';
 import { formatDoc, parseDoc } from './documents.js';
 import { BUILTIN_EDITORS, type EditorSet, isBuiltinEditor } from './editors.js';
 import { guideHint } from './guide-text.js';
@@ -641,6 +642,12 @@ export class VerbEngine {
             w.notDone.push(s.told?.lost ?? `${s.verb} ${s.op} after it (it failed)`);
           } else if (s.told) w.adjusted.push(s.told.done);
         }
+      }
+      if (worked && changesSelection(verb.name, op, args)) {
+        // Inside the counted history: Photoshop draws it from a channel it adds and removes.
+        result = await withSelectionSeen(result, async (a) =>
+          this.router.available(route.editor, 'selection_preview', 'default')?.run(a, plain)
+        );
       }
     } finally {
       const back = undo.reverse().filter((s) => !(s.onlyIfFailed && worked));

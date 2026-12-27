@@ -190,7 +190,7 @@ describe('get_histogram selected_only', () => {
     expect(s).toContain('var SEL=true');
     expect(s).toContain('SEL?SelectionType.INTERSECT');
     expect(s).toContain('Nothing is selected');
-    const h = harness('photoshop', '1', { script: { reads: [READ] } });
+    const h = harness('photoshop', '1', { script: { result: { reads: [READ] } } });
     await ops(photoshopLook, 'get_histogram').default.run({ selected_only: true }, h.ctx);
     expect(h.scripts[0]).toContain('var SEL=true');
   });

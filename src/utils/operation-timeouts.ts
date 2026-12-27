@@ -413,6 +413,9 @@ export const TOOL_TIMEOUT_BUDGETS_MS: Record<string, number> = {
   // machine and combine != 'replace''s extra scratch-channel round trip, still a fraction of the
   // heavier gimp_* budgets below.
   gimp_select: 20_000,
+  // gimp_select_object: the picture out (~2 s at 24 MP), the segmentation model on one thread
+  // (~5 s, several times that on a slow machine or for its first load) and the mask back in.
+  gimp_select_object: 90_000,
   // gimp_modify_selection: feather is flat ~0.5-0.6s regardless of radius (a GEGL blur); expand/
   // contract/border are morphological ops whose cost scales with BOTH the radius and the
   // document's own megapixels, so the cap itself shrinks on a large document

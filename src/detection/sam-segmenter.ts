@@ -34,8 +34,15 @@
  * REJECTED — it collapsed the TinyViT encoder to whole-frame masks. Remaining
  * ship-readiness lever: WASM SIMD-threads for encoder latency.
  */
+import { existsSync } from 'node:fs';
 import type { Tensor } from 'onnxruntime-web';
-import { loadModel, resolveModelPath, ort, type DecodedImage } from './runtime.js';
+import {
+  loadModel,
+  ModelMissingError,
+  ort,
+  resolveModelPath,
+  type DecodedImage,
+} from './runtime.js';
 import type { BBox } from './detection-client.js';
 
 const MODEL_ENCODER = 'pro/mobile_sam_encoder.onnx';
@@ -226,7 +233,9 @@ export function encoderInputOf(img: DecodedImage): {
 
 /** The real encoder call (loads + runs the encoder session). Default `runEncoder` dep. */
 async function realRunEncoder(img: DecodedImage): Promise<Tensor> {
-  const session = await loadModel(resolveModelPath(MODEL_ENCODER));
+  const file = resolveModelPath(MODEL_ENCODER);
+  if (!existsSync(file)) throw new ModelMissingError(MODEL_ENCODER);
+  const session = await loadModel(file);
   const { data, dims } = encoderInputOf(img);
   const input = new ort.Tensor('float32', data, dims);
   const out = await session.run({ input_image: input });

@@ -188,7 +188,6 @@ const selectOp = (mode: SelectMode): Binding =>
     const how = m.combine;
     const t = Date.now();
     let extra: Record<string, unknown> = {};
-    let image: { data: string; mimeType: string } | undefined;
     const pc = () => photoCraft();
     let s;
     switch (mode) {
@@ -348,15 +347,18 @@ const selectOp = (mode: SelectMode): Binding =>
         const o = await selectObject(pc(), index, prompt, m);
         s = o;
         extra = { found: o.found, mask_quality: o.maskQuality, coverage: o.coverage };
-        image = { data: o.overlay, mimeType: 'image/jpeg' };
         break;
       }
     }
-    const pct = s.coverage !== undefined ? `, ${(s.coverage * 100).toFixed(1)}% of the image` : '';
+    // The share is of what was found: combined or inverted, the selection covers something else.
+    const whole = m.combine === undefined || m.combine === 'replace';
+    const pct =
+      s.coverage !== undefined && whole && !m.invert
+        ? `, ${(s.coverage * 100).toFixed(1)}% of the image`
+        : '';
     return result(
       `Selected (${mode.replace(/_/g, ' ')}${pct}${m.invert ? ', inverted' : ''}) in ${Date.now() - t} ms. Bounds ${JSON.stringify(s.bounds)}.`,
-      { method: mode, has_selection: s.hasSelection, selection_bounds: s.bounds, ...extra },
-      image
+      { method: mode, has_selection: s.hasSelection, selection_bounds: s.bounds, ...extra }
     );
   });
 

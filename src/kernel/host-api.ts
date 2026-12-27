@@ -75,6 +75,11 @@ export interface HostDetection {
   readonly ort: typeof ort;
   /** Absolute dir of the CE detection weights in the host install (`dist/models`). */
   readonly ceModelsDir: string;
+  /**
+   * Name a folder of the module's own that holds more models, for the host's code to use too (an
+   * editor's object selection runs in the host). Additive-optional: does not raise `KERNEL_ABI`.
+   */
+  offerModels?(dir: string): void;
 }
 
 /** One top-level tool call as an interceptor sees it. */

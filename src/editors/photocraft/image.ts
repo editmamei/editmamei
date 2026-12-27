@@ -181,16 +181,3 @@ export async function exactComposite(pc: PhotoCraftBackend): Promise<DecodedImag
     rmSync(tmp, { force: true });
   }
 }
-
-/** A small JPEG of the image with the mask (its size) tinted red: what was selected, at a glance. */
-export function maskOverlay(img: DecodedImage, mask: Uint8Array, maxSide = 640): string {
-  const tinted = new Uint8Array(img.data);
-  for (let i = 0, p = 0; i < mask.length; i++, p += 4) {
-    if (mask[i]) {
-      tinted[p] = Math.min(255, tinted[p] * 0.45 + 255 * 0.55);
-      tinted[p + 1] = tinted[p + 1] * 0.45;
-      tinted[p + 2] = tinted[p + 2] * 0.45;
-    }
-  }
-  return jpegBase64(downscale({ width: img.width, height: img.height, data: tinted }, maxSide), 80);
-}

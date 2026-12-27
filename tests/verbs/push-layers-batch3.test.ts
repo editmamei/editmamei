@@ -20,12 +20,15 @@ import {
   setGimpSelection,
 } from '@editmamei/verbs/adapters/gimp-state.ts';
 import type { AdapterBindings, BindContext, Binding, EditorId } from '@editmamei/verbs/types.ts';
+import { answerSee, maskJpeg } from '../fixtures/ps-see.ts';
 
 type Args = Record<string, unknown>;
 
 const ops = (b: AdapterBindings, verb: string) => b[verb] as Record<string, Binding>;
 const conv = (tool: string, a: Args) =>
   convertCall(tool, a) as unknown as { exact: boolean; verb?: string; args: Args };
+
+const SEEN = { overlay: maskJpeg(0.25), mask: maskJpeg(0.25) };
 
 function harness(
   editor: EditorId,
@@ -46,7 +49,7 @@ function harness(
     executeScript: async (body) => {
       scripts.push(body);
       log.push('script');
-      return replies.script ?? {};
+      return answerSee(body, SEEN) ?? replies.script ?? {};
     },
   };
   return { calls, scripts, log, ctx };
@@ -58,14 +61,12 @@ afterEach(() => resetGimpSelections());
 
 describe('selection_preview name', () => {
   it('Photoshop loads the saved selection, previews it, then puts the live one back', async () => {
-    const h = harness('photoshop', '1', {
-      script: { kept: true },
-      tool: (t) => (t === 'ps_get_selection_preview' ? { content: [IMAGE] } : undefined),
-    });
+    const h = harness('photoshop', '1', { script: { kept: true } });
     await ops(photoshopLook, 'selection_preview').default.run({ name: 'Sky' }, h.ctx);
-    expect(h.log).toEqual(['script', 'ps_selection_channel', 'ps_get_selection_preview', 'script']);
+    expect(h.log).toEqual(['script', 'ps_selection_channel', 'script', 'script']);
     expect(h.calls[0].args).toEqual({ op: 'load', channel_name: 'Sky' });
-    expect(h.scripts[1]).toContain('d.selection.load(ch)');
+    expect(h.scripts[1]).toContain("src.duplicate('editmamei-see',true)");
+    expect(h.scripts[2]).toContain('d.selection.load(ch)');
   });
 
   it('Photoshop clears the selection afterwards when there was none, and restores on a failed load', async () => {
@@ -94,12 +95,7 @@ describe('selection_preview name', () => {
 
   it('says which area is washed, in the verb and in the result', async () => {
     expect(JSON.stringify(selectionPreview)).toContain('SELECTED');
-    const h = harness('photoshop', '1', {
-      tool: (t) =>
-        t === 'ps_get_selection_preview'
-          ? { content: [IMAGE], structuredContent: { rendered: true } }
-          : undefined,
-    });
+    const h = harness('photoshop');
     const r = await ops(photoshopLook, 'selection_preview').default.run({}, h.ctx);
     expect(JSON.stringify(r.content)).toContain('SELECTED area is washed red');
   });

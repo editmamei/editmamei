@@ -148,7 +148,11 @@ describe('the look family in PhotoCraft', () => {
     expect(none.structuredContent).toEqual({ has_selection: false });
     const { run, fake } = setup({ savedSelections: ['Sky'] });
     const r = await run('selection_preview', 'default', { name: 'Sky', view: 'mask' });
-    expect(r.structuredContent).toEqual({ has_selection: true, view: 'mask' });
+    expect(r.structuredContent).toEqual({
+      has_selection: true,
+      view: 'mask',
+      selected_percent: expect.any(Number),
+    });
     expect(r.content?.map((c) => c.type)).toEqual(['text', 'image']);
     const calc = fake.sent.find((c) => c.id === 'image.calculations');
     expect(calc?.params.source1).toEqual({ channel: { name: 'Sky' } });

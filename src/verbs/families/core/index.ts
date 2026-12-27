@@ -113,6 +113,11 @@ export const coreFamily: Family = {
       field: 'name',
       note: 'select makes the selection; saved_selection op=save keeps it under a name.',
     },
+    'gimp_select_object.name': {
+      verb: 'saved_selection',
+      field: 'name',
+      note: 'select mode=object or named_object makes the selection; saved_selection op=save keeps it under a name.',
+    },
     'gimp_select.source': {
       verb: 'saved_selection',
       field: 'name',

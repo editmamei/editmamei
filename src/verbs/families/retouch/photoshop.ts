@@ -10,7 +10,7 @@ import { AM, script, targetLayer } from '../../adapters/photoshop-lib.js';
 import { sc, withFields } from '../../adapters/util.js';
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { knownObject, labelKey, unknownObject } from '../../../detection/object-labels.js';
-import { ltrb, objectSelectionScript } from '../core/photoshop.js';
+import { ltrb, cutInBox } from '../core/photoshop.js';
 import {
   findNamedObject,
   type Found as NamedFound,
@@ -206,10 +206,9 @@ export async function useObject(ctx: BindContext, a: Args): Promise<ObjectTarget
     if (around === 'outline') {
       let cut = true;
       for (let i = 0; i < rs.length && cut; i++) {
-        const r = (await script(ctx, objectSelectionScript(rs[i], i === 0 ? 'replace' : 'add'))) as
-          { selected?: boolean; grew?: boolean } | undefined;
+        const r = await cutInBox(ctx, rs[i]!, i === 0 ? 'replace' : 'add');
         // After the first box the selection is there already: a box counts only if it added to it.
-        cut = r?.selected === true && (i === 0 || r.grew === true);
+        cut = r.selected === true && (i === 0 || r.grew === true);
       }
       if (!cut) {
         if (want === 'outline') {

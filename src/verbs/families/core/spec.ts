@@ -524,7 +524,7 @@ export const select = defineVerb({
       name: 'object',
       consistency: 'intent',
       summary:
-        'The object inside region, cut out by Photoshop\u2019s Object Selection. The box may be loose: look at a preview and draw it around the thing.',
+        'The object inside region, cut out by AI. The box may be loose: look at a preview and draw it around the thing.',
       fields: ['region', ...SHAPE],
       requires: ['region'],
       example: { mode: 'object', region: { x: 420, y: 300, width: 500, height: 900 } },
@@ -533,7 +533,7 @@ export const select = defineVerb({
       name: 'named_object',
       consistency: 'intent',
       summary:
-        'One thing by label, with no box to draw: the object finder locates it, then Photoshop’s Object Selection cuts it. which picks one of several.',
+        'One thing by label, with no box to draw: the object finder locates it, then AI cuts it out. which picks one of several.',
       fields: ['label', 'which', ...SHAPE],
       requires: ['label'],
       example: { mode: 'named_object', label: 'dog', which: 'largest' },
@@ -661,6 +661,7 @@ export const select = defineVerb({
     'ps_select_sky',
     'gimp_select',
     'ps_select_object',
+    'gimp_select_object',
     'ps_select_subject_instance',
     'ps_select_by_reference',
     'ps_select_face_feature',

@@ -86,13 +86,24 @@ export const VIEW_TEXT: Record<string, string> = {
 export const nothingSelected = (): ToolResult =>
   ok('Nothing is selected: edits apply to the whole layer.', { has_selection: false });
 
-/** The selection images an editor rendered, under the shared text. */
-export function selectionImages(result: ToolResult, view: string): ToolResult {
+/** A share of the photo as a percentage, with enough digits to tell a speck from nothing. */
+export function percentOf(share: number): number {
+  const p = Math.min(1, Math.max(0, share)) * 100;
+  return Number(p.toFixed(p < 1 ? 3 : 1));
+}
+
+/**
+ * The selection images an editor rendered, under the shared text. `share` is how much of the
+ * photo is selected, 0 to 1. GIMP counts pixels selected at half or more; the others weigh soft edges.
+ */
+export function selectionImages(result: ToolResult, view: string, share?: number): ToolResult {
   const images = (result.content ?? []).filter((c) => c.type === 'image');
-  // No image (previews withheld by a privacy setting): keep the editor's own explanation.
-  if (!images.length) return { ...result, structuredContent: { has_selection: true, view } };
-  return {
-    content: [{ type: 'text', text: VIEW_TEXT[view] }, ...images],
-    structuredContent: { has_selection: true, view },
+  const structuredContent = {
+    has_selection: true,
+    view,
+    ...(share !== undefined ? { selected_percent: percentOf(share) } : {}),
   };
+  // No image (previews withheld by a privacy setting): keep the editor's own explanation.
+  if (!images.length) return { ...result, structuredContent };
+  return { content: [{ type: 'text', text: VIEW_TEXT[view] }, ...images], structuredContent };
 }

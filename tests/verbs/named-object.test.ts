@@ -17,6 +17,7 @@ import {
   pickObject,
   selectNamedObject,
 } from '@editmamei/verbs/families/core/named-object.ts';
+import { cutInBox } from '@editmamei/verbs/families/core/photoshop.ts';
 import { VerbError, type BindContext } from '@editmamei/verbs/types.ts';
 
 const text = (t: string): ToolResult => ({ content: [{ type: 'text', text: t }] });
@@ -129,6 +130,34 @@ describe('select mode=named_object', () => {
   it('fails plainly when Object Selection finds no edge', async () => {
     const { ctx } = fakeCtx(DOGS, false);
     await expect(selectNamedObject({ label: 'cat' }, ctx)).rejects.toThrow(/no edge/);
+  });
+
+  it('uses our own cut-out only when Photoshop says its model is not loaded', async () => {
+    const region = { x: 10, y: 20, width: 100, height: 50 };
+    const missing = 'Photoshop’s Object Selection model isn’t loaded on this computer';
+    const run = async (error: string, installed = true) => {
+      const { ctx, calls } = fakeCtx(DOGS);
+      const own = ctx.executeScript!;
+      let first = true;
+      ctx.executeScript = async (body, ...rest) => {
+        if (first) {
+          first = false;
+          throw new Error(error);
+        }
+        return own(body, ...rest);
+      };
+      ctx.has = (n) => installed || n !== 'ps_select_object';
+      return { r: await cutInBox(ctx, region, 'add').catch((e: Error) => e), calls };
+    };
+    const ours = await run(missing);
+    expect(ours.r).toMatchObject({ selected: true, ours: true });
+    expect(ours.calls).toEqual([
+      { name: 'ps_select_object', args: { box: [10, 20, 110, 70], selection_type: 'add' } },
+    ]);
+    for (const { r, calls } of [await run('Photoshop is busy'), await run(missing, false)]) {
+      expect(r).toBeInstanceOf(Error);
+      expect(calls).toEqual([]);
+    }
   });
 
   it('matches a label written with a space or underscore to the finder’s run-together one', async () => {

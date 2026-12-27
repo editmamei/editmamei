@@ -171,6 +171,29 @@ export const photoshopHistory: HistoryTracker = {
   },
 };
 
+/**
+ * Run a script that only reads the photo but has to borrow history states for it, stepping back
+ * over them itself. They stay behind as undone states, which would read as someone else's work and
+ * end the record: the record moves on to them. What could be redone is gone, as Photoshop drops it.
+ */
+export async function runAside(ctx: BindContext, body: string): Promise<unknown> {
+  const read = `(function(){${READ_HISTORY}})()`;
+  const r = (await script(
+    ctx,
+    `var __h0=${read};var __r=(function(){${body}})();return {result:__r,before:__h0,after:${read}};`
+  )) as { result?: unknown; before?: unknown; after?: unknown } | undefined;
+  const h = ctx.doc && docs.get(key(ctx.doc));
+  const after = asHistory(r?.after);
+  if (h?.last && after && sameHistory(h.last, asHistory(r?.before))) {
+    docs.set(key(ctx.doc!), {
+      undo: h.undo,
+      redo: sameHistory(h.last, after) ? h.redo : [],
+      last: after,
+    });
+  }
+  return r?.result;
+}
+
 /** The verb calls that can be undone and redone in `doc`, as the tracker knows them. */
 export function trackedHistory(doc: DocRef): DocHistory | undefined {
   return docs.get(key(doc));

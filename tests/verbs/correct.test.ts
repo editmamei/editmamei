@@ -3,6 +3,7 @@
  * that an app asks the person about are never decided here.
  */
 import { afterAll, describe, expect, it } from 'vitest';
+import { runWithCallApproval } from '@editmamei/core/call-approval.ts';
 import { REMOTE_NEVER_FIELDS, REMOTE_VERBS, RemoteGuard } from '@editmamei/core/remote-guard.ts';
 import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import {
@@ -921,6 +922,95 @@ describe('another way to the same', () => {
     const r = await engineCall(gimp, 'retouch', args, { main: () => ok() });
     expect(r.main).toMatchObject({ spots: [{ x: 90, y: 90, radius_px: 10 }] });
     expect(r.notDone.join()).toContain('hardness_pct 40');
+  });
+});
+
+describe('a selection answered with its picture', () => {
+  const RECT = { mode: 'rectangle', region: { x: 0, y: 0, width: 100, height: 100 } };
+  const found = (percent: number, has = true) => ({
+    content: [
+      { type: 'text' as const, text: 'overlay' },
+      { type: 'image' as const, data: 'AAAA', mimeType: 'image/jpeg' },
+    ],
+    structuredContent: { has_selection: has, selected_percent: percent },
+  });
+  const main = () => ok({ has_selection: true });
+
+  it.each(PROBED.map((e) => [e.editor, e] as const))(
+    'shows what was selected in %s',
+    async (_n, e) => {
+      const r = await engineCall(e, 'select', RECT, { main, selection: found(12.5) });
+      expect(r.seen).toEqual([{ view: 'overlay', max_px: 640 }]);
+      expect(r.kinds.at(-1)).toBe('image');
+      expect(r.text).toContain('12.5% of the photo is selected');
+      expect(r.warning).toBeUndefined();
+      expect(r.adjusted).toEqual([]);
+    }
+  );
+
+  it.each([
+    [0.01, /Next to nothing is selected/],
+    [99, /Nearly the whole photo/],
+  ])('warns when %s%% is selected', async (percent, says) => {
+    const r = await engineCall(photoshop, 'select', RECT, { main, selection: found(percent) });
+    expect(r.warning).toMatch(says);
+    expect(r.text).toMatch(says);
+  });
+
+  it.each([0.05, 97.9])('says nothing more at %s%%', async (percent) => {
+    const r = await engineCall(photoshop, 'select', RECT, { main, selection: found(percent) });
+    expect(r.warning).toBeUndefined();
+  });
+
+  it('says so when the call left nothing selected', async () => {
+    const r = await engineCall(photoshop, 'select', RECT, { main, selection: found(0, false) });
+    expect(r.warning).toMatch(/Nothing is selected now/);
+    expect(r.kinds).not.toContain('image');
+    // Also when the editor's own answer says so: the next edit would change everything.
+    const known = await engineCall(photocraft, 'select', RECT, {
+      main: () => ok({ has_selection: false }),
+      selection: found(0, false),
+    });
+    expect(known.warning).toMatch(/Nothing is selected now/);
+  });
+
+  it('keeps the picture the editor drew itself', async () => {
+    const drawn = { type: 'image' as const, data: 'BBBB', mimeType: 'image/jpeg' };
+    const r = await engineCall(
+      photocraft,
+      'select',
+      { mode: 'object', region: RECT.region },
+      {
+        main: () => ({ ...main(), content: [drawn] }),
+        selection: found(12.5),
+      }
+    );
+    expect(r.kinds.filter((k) => k === 'image')).toHaveLength(1);
+    expect(r.text).toContain('12.5% of the photo is selected');
+  });
+
+  it('answers as before when the picture fails, and looks only after a selecting call', async () => {
+    const failed = { content: [{ type: 'text' as const, text: 'no' }], isError: true };
+    const r = await engineCall(photoshop, 'select', RECT, { main, selection: failed });
+    expect(r.refused).toBe(false);
+    expect(r.kinds).not.toContain('image');
+    for (const [verb, args] of [
+      ['select', { mode: 'all' }],
+      ['select', { mode: 'none' }],
+      ['modify_selection', { op: 'feather', px: 4, save_as: 'Soft' }],
+      ['saved_selection', { op: 'save', name: 'Soft' }],
+      ['layer', { op: 'hide', layer: 'Logo' }],
+    ] as const) {
+      expect((await engineCall(photoshop, verb, args, { main })).seen, verb).toEqual([]);
+    }
+  });
+
+  it('draws nothing for a step of run_steps', async () => {
+    const run = () => engineCall(photoshop, 'select', RECT, { main, selection: found(12.5) });
+    const step = await runWithCallApproval({ supportsForm: false }, 'run_steps', run);
+    expect(step.result.seen).toEqual([]);
+    const own = await runWithCallApproval({ supportsForm: false }, 'select', run);
+    expect(own.result.seen).toHaveLength(1);
   });
 });
 

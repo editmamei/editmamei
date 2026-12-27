@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   photoshopHistory,
+  runAside,
   resetPhotoshopHistory,
   statesAdded,
   setTrackedHistory,
@@ -55,6 +56,22 @@ describe('the Photoshop history tracker', () => {
       executeScript: async () => reads.shift(),
     };
   }
+
+  it('a read that borrowed history states keeps undo; one after a hand edit does not', async () => {
+    const before = { names: ['Open', 'Select', 'Old'], index: 1, next: 7 };
+    const after = { ...before, next: 9 };
+    const painted = { names: ['Open', 'Select', 'Brush'], index: 2 };
+    for (const [found, kept] of [
+      [before, true],
+      [painted, false],
+    ] as const) {
+      setTrackedHistory(doc, { undo: [1], redo: [1], last: before });
+      const c = ctx([{ result: 'drawn', before: found, after }, after] as never);
+      expect(await runAside(c, 'return 1;')).toBe('drawn');
+      await photoshopHistory.before(doc, c);
+      expect(trackedHistory(doc)).toEqual(kept ? { undo: [1], redo: [], last: after } : undefined);
+    }
+  });
 
   it('records each call, and drops the record when the history changed in between', async () => {
     const c = ctx([

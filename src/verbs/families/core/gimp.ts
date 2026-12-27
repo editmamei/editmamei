@@ -100,59 +100,89 @@ function shapeArgs(a: Args, ctx: BindContext): Args {
   });
 }
 
+/** The tool a mode is offered through, where it is not gimp_select. */
+const SELECT_TOOL: Record<string, string> = {
+  invert: 'gimp_modify_selection',
+  object: 'gimp_select_object',
+  named_object: 'gimp_select_object',
+};
+
 const select = (mode: string): Binding =>
-  bind(mode === 'invert' ? 'gimp_modify_selection' : 'gimp_select', async (a, ctx) => {
-    if (a.anti_alias !== undefined) {
-      throw new VerbError(
-        `${editorLabelFor(ctx, 'GIMP')}'s selections have no anti-alias switch: leave anti_alias out.`,
-        'unsupported_field',
-        { editor: E, fields: ['anti_alias'] }
-      );
-    }
-    const img = image(ctx);
-    const key = String(img);
-    const prev = gimpSelection(key);
-    if (mode === 'none') {
-      setGimpSelection(key, undefined);
-      await dropChannel(ctx, img, prev);
-      return ok('Selection cleared: later edits apply to the whole layer.', {
-        has_selection: false,
-      });
-    }
-    if (mode === 'invert' && !prev) {
-      throw new VerbError('Nothing is selected to invert.', 'bad_input');
-    }
-    const fresh = freshSelectionChannel();
-    let r;
-    if (mode === 'invert') {
-      r = await ctx.invoke('gimp_modify_selection', {
-        image: img,
-        channel: prev,
-        op: 'invert',
-        output: fresh,
-      });
-    } else {
-      const combine = String(a.combine ?? 'replace');
-      // The new shape meets a copy of the current selection, never the channel a filter may use.
-      if (combine !== 'replace' && prev) {
-        await must(ctx, 'gimp_select', { image: img, mode: 'channel', source: prev, name: fresh });
+  bind(
+    SELECT_TOOL[mode] ?? 'gimp_select',
+    async (a, ctx) => {
+      if (a.anti_alias !== undefined) {
+        throw new VerbError(
+          `${editorLabelFor(ctx, 'GIMP')}'s selections have no anti-alias switch: leave anti_alias out.`,
+          'unsupported_field',
+          { editor: E, fields: ['anti_alias'] }
+        );
       }
-      r = await ctx.invoke('gimp_select', {
-        image: img,
-        name: fresh,
-        ...shapeArgs(a, ctx),
-        ...(combine !== 'replace' ? { combine } : {}),
-        ...pick(a, 'feather_px', 'invert'),
-      });
-    }
-    if (r.isError) {
-      await dropChannel(ctx, img, fresh);
-      return r;
-    }
-    setGimpSelection(key, fresh);
-    await dropChannel(ctx, img, prev);
-    return withFields(r, { has_selection: true });
-  });
+      const img = image(ctx);
+      const key = String(img);
+      const prev = gimpSelection(key);
+      if (mode === 'none') {
+        setGimpSelection(key, undefined);
+        await dropChannel(ctx, img, prev);
+        return ok('Selection cleared: later edits apply to the whole layer.', {
+          has_selection: false,
+        });
+      }
+      if (mode === 'invert' && !prev) {
+        throw new VerbError('Nothing is selected to invert.', 'bad_input');
+      }
+      const fresh = freshSelectionChannel();
+      // An object comes as a channel of its own first, then meets the current selection like any shape.
+      const cut =
+        mode === 'object' || mode === 'named_object' ? freshSelectionChannel() : undefined;
+      let found;
+      if (cut) {
+        const o = await ctx.invoke('gimp_select_object', {
+          image: img,
+          name: cut,
+          ...(mode === 'object' ? { region: a.region } : pick(a, 'label', 'which')),
+        });
+        if (o.isError) return o;
+        found = pick(sc(o), 'found', 'mask_quality');
+      }
+      let r;
+      if (mode === 'invert') {
+        r = await ctx.invoke('gimp_modify_selection', {
+          image: img,
+          channel: prev,
+          op: 'invert',
+          output: fresh,
+        });
+      } else {
+        const combine = String(a.combine ?? 'replace');
+        // The new shape meets a copy of the current selection, never the channel a filter may use.
+        if (combine !== 'replace' && prev) {
+          await must(ctx, 'gimp_select', {
+            image: img,
+            mode: 'channel',
+            source: prev,
+            name: fresh,
+          });
+        }
+        r = await ctx.invoke('gimp_select', {
+          image: img,
+          name: fresh,
+          ...(cut ? { mode: 'channel', source: cut } : shapeArgs(a, ctx)),
+          ...(combine !== 'replace' ? { combine } : {}),
+          ...pick(a, 'feather_px', 'invert'),
+        });
+      }
+      await dropChannel(ctx, img, cut);
+      if (r.isError) {
+        await dropChannel(ctx, img, fresh);
+        return r;
+      }
+      setGimpSelection(key, fresh);
+      await dropChannel(ctx, img, prev);
+      return withFields(r, { has_selection: true, ...found });
+    },
+    mode in SELECT_TOOL ? { needs: ['gimp_select', 'gimp_modify_selection'] } : {}
+  );
 
 // ── add_adjustment ──────────────────────────────────────────────────────────
 
@@ -1070,6 +1100,8 @@ export const gimpCore: AdapterBindings = {
       'color_range',
       'magic_wand',
       'layer_pixels',
+      'object',
+      'named_object',
     ].map((m) => [m, select(m)])
   ),
   add_adjustment: Object.fromEntries(

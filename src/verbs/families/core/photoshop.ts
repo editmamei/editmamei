@@ -288,14 +288,43 @@ try{var bd=app.activeDocument.selection.bounds;return {selected:true,grew:__grew
 catch(e2){return {selected:false};}`;
 }
 
+/** Our own object cut-out, where it is installed: for a Photoshop without its selection model. */
+export const OWN_CUT_TOOL = 'ps_select_object';
+
+/** What objectSelectionScript throws when Photoshop's own model is missing. */
+const NO_MODEL = /Object Selection model isn.t loaded/;
+
+export interface BoxCut {
+  selected?: boolean;
+  bounds?: Region;
+  /** With combine=add: whether the box added anything. */
+  grew?: boolean;
+  /** Our own model did it, as Photoshop's wasn't loaded. */
+  ours?: boolean;
+}
+
+/** The object inside the box, selected: by Photoshop, or by our own model when its own is missing. */
+export async function cutInBox(ctx: BindContext, region: Region, combine: string): Promise<BoxCut> {
+  try {
+    return ((await script(ctx, objectSelectionScript(region, combine))) ?? {}) as BoxCut;
+  } catch (e) {
+    if (!(e instanceof Error) || !NO_MODEL.test(e.message) || !ctx.has(OWN_CUT_TOOL)) throw e;
+  }
+  const { left, top, right, bottom } = ltrb(region);
+  await must(ctx, OWN_CUT_TOOL, { box: [left, top, right, bottom], selection_type: combine });
+  const now = (await script(ctx, SELECTION_BOUNDS)) as BoxCut | undefined;
+  return { ...now, grew: true, ours: true };
+}
+
+const SELECTION_BOUNDS = `if(!${HAS_SELECTION})return {selected:false};
+var bd=app.activeDocument.selection.bounds;return {selected:true,bounds:{x:bd[0].as('px'),y:bd[1].as('px'),width:bd[2].as('px')-bd[0].as('px'),height:bd[3].as('px')-bd[1].as('px')}};`;
+
+/** Said when our own model did the cutting: its edge is a little less exact than Photoshop's. */
+export const OURS_NOTE =
+  ' Photoshop’s own model isn’t loaded, so Editmamei’s was used: check the edge in the picture.';
+
 const selectObject = bind('ps_select', async (a, ctx) => {
-  const r = (await script(
-    ctx,
-    objectSelectionScript(a.region as Region, String(a.combine ?? 'replace'))
-  )) as {
-    selected?: boolean;
-    bounds?: Region;
-  };
+  const r = await cutInBox(ctx, a.region as Region, String(a.combine ?? 'replace'));
   if (!r?.selected) {
     throw new VerbError(
       'Object Selection found nothing in that box. Look at a preview and draw the box around the whole thing.',
@@ -303,7 +332,11 @@ const selectObject = bind('ps_select', async (a, ctx) => {
     );
   }
   await featherAfter(ctx, a);
-  return ok('Selected the object in the box.', { selected: true, bounds: r.bounds });
+  return ok(`Selected the object in the box.${r.ours ? OURS_NOTE : ''}`, {
+    selected: true,
+    bounds: r.bounds,
+    ...(r.ours ? { cut_by: 'editmamei' } : {}),
+  });
 });
 
 /**
