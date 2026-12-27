@@ -41,6 +41,9 @@ export const NO_SKY =
 export const NO_MAIN =
   'The object finder knows nothing in this photo. Give a point or region on the thing instead.';
 
+/** Said when the segmenter outlines nothing at the box or point it was given. */
+export const NOTHING_THERE = 'The AI found nothing there. Nothing is selected.';
+
 /** What has hair or fur, which the segmenter gives a smooth outline. */
 const HAIRY = new Set(['person', 'cat', 'dog', 'horse', 'sheep', 'cow', 'bear']);
 /**
@@ -68,7 +71,8 @@ function shared(a: readonly number[], b: readonly number[]): number {
 
 /** The most of one kind that a photo is mainly of: past that they are a crowd. */
 const MOST_MAIN = 6;
-/** A thing with less than this share of the photo has to be surer than this to be its subject. */
+/** How sure the finder has to be of the subject, and surer of one with less than this share of the photo. */
+const SURE = 0.5;
 const SMALL = { share: 0.05, confidence: 0.8 };
 /** A person counts for more than a thing of the same size. */
 const PERSON = 1.5;
@@ -85,15 +89,12 @@ export function pickMain<T extends Found>(hits: T[], photo: { width: number; hei
   };
   const small = SMALL.share * photo.width * photo.height;
   const [main, ...rest] = hits
-    .filter((h) => areaOf(h.bbox) >= small || h.confidence >= SMALL.confidence)
+    .filter((h) => h.confidence >= (areaOf(h.bbox) >= small ? SURE : SMALL.confidence))
     .sort((a, b) => weight(b) - weight(a));
   if (!main) return [];
   return [
     main,
-    ...rest.filter(
-      (h) =>
-        h.label === main.label && h.confidence >= 0.5 && areaOf(h.bbox) >= areaOf(main.bbox) / 2
-    ),
+    ...rest.filter((h) => h.label === main.label && areaOf(h.bbox) >= areaOf(main.bbox) / 2),
   ].slice(0, MOST_MAIN);
 }
 
@@ -263,7 +264,8 @@ export async function cutObject(
     mask = await boxed(prompt.box);
     found = { prompt: 'box', box: prompt.box };
     if (opts.hair) {
-      const [in_] = (await seen())
+      // Only for a finer edge: the box alone is enough to select by.
+      const [in_] = (await seen().catch(() => []))
         .filter((o) => shared(o.bbox, prompt.box) >= 0.5)
         .sort((a, b) => shared(b.bbox, prompt.box) - shared(a.bbox, prompt.box));
       if (in_) hair = hairReach(in_.label, in_.bbox);
@@ -334,7 +336,7 @@ export async function cutObject(
     on += mask.mask[i]!;
   }
   if (on === 0) {
-    throw new CutObjectError('The AI found nothing there. Nothing is selected.', 'nothing_found');
+    throw new CutObjectError(NOTHING_THERE, 'nothing_found');
   }
   return {
     gray,

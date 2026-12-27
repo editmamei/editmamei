@@ -12,6 +12,7 @@ import {
   cutObject,
   CutObjectError,
   NO_MAIN,
+  NOTHING_THERE,
   type ObjectPrompt,
 } from '../../detection/cut-object.js';
 import { ModelMissingError } from '../../detection/runtime.js';
@@ -149,8 +150,10 @@ export async function selectObject(
     ...finishing(m),
   ];
   if (after.length) await pc.run('Refine object', after);
+  const r = await result(pc, cut.coverage);
+  if (!r.hasSelection) throw new PhotoCraftError(NOTHING_THERE, 'command_failed');
   return {
-    ...(await result(pc, cut.coverage)),
+    ...r,
     found: cut.found,
     maskQuality: cut.quality,
     ...(hairPx === undefined ? {} : { hairPx }),
@@ -177,8 +180,18 @@ export async function selectSubject(
   if (!alone) return selectClassical(pc, index, 'subject', m);
   const own = await selectClassical(pc, index, 'subject');
   const b = own.bounds;
-  if (!b) return own;
-  return selectObject(pc, index, { box: [b[0]!, b[1]!, b[0]! + b[2]!, b[1]! + b[3]!] }, m);
+  if (b) {
+    try {
+      const box: ObjectPrompt = { box: [b[0]!, b[1]!, b[0]! + b[2]!, b[1]! + b[3]!] };
+      return await selectObject(pc, index, box, m);
+    } catch (e) {
+      // Nothing was selected by it, so what PhotoCraft found still is.
+      if (!(e instanceof PhotoCraftError && e.message === NOTHING_THERE)) throw e;
+    }
+  }
+  const after = finishing(m);
+  if (after.length) await pc.run('Refine subject', after);
+  return result(pc, own.coverage);
 }
 
 /** Load a mask file as `index`'s selection: open it, load its composite, close it. */

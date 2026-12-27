@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const points: Array<{ on: object[]; off: object[] }> = [];
 const made: Array<{ calls: number }> = [];
-const state = vi.hoisted(() => ({ model: true, objects: [] as object[] }));
+const state = vi.hoisted(() => ({ model: true, fills: true, objects: [] as object[] }));
 const DOG = { label: 'dog', bbox: [10, 20, 60, 70], confidence: 0.9 };
 const asked: Array<{ seen: number[]; box: number[]; width: number; height: number }> = [];
 
@@ -30,6 +30,7 @@ vi.mock('@editmamei/detection/sam-segmenter.ts', () => ({
     async segmentBox(_embedding: unknown, box: number[], width: number, height: number) {
       asked.push({ seen: this.seen, box, width, height });
       const mask = new Uint8Array(width * height);
+      if (!state.fills) return { mask, width, height, iou: 0.1 };
       // A block in the middle, so the selection is neither empty nor everything.
       for (let y = Math.floor(height / 4); y < Math.floor((3 * height) / 4); y++) {
         for (let x = Math.floor(width / 4); x < Math.floor((3 * width) / 4); x++) {
@@ -55,6 +56,7 @@ const { fakePhotoCraft } = await import('../fixtures/photocraft-fake.ts');
 
 beforeEach(() => {
   state.model = true;
+  state.fills = true;
   state.objects = [DOG];
 });
 
@@ -153,6 +155,18 @@ describe('selectSubject', () => {
     expect(pc.commands()).toContain('select.subject');
     expect(r.found).toMatchObject({ prompt: 'box' });
     expect(asked).toHaveLength(1);
+  });
+
+  it('keeps what PhotoCraft found, finished as asked, when the AI outlines nothing there', async () => {
+    state.objects = [];
+    state.fills = false;
+    const pc = fakePhotoCraft();
+    const r = await selectSubject(pc.backend, 0, { featherPx: 2, invert: true });
+    expect(r).toMatchObject({ hasSelection: true, coverage: 0.25 });
+    const ids = pc.commands();
+    expect(ids.indexOf('select.modify.feather')).toBeGreaterThan(ids.indexOf('select.subject'));
+    expect(ids).toContain('select.inverse');
+    expect(ids).not.toContain('select.loadSelection');
   });
 
   it('leaves it to PhotoCraft without the model, and where a selection is added to', async () => {

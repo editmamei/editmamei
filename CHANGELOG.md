@@ -22,8 +22,9 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Changed
 
-- **Selections in PhotoCraft follow hair and fur, and `mode=subject` takes the whole subject.** The subject used to be found
-  by color and contrast, which left parts out and took in what was behind it.
+- **`select` with `mode=subject` takes the whole subject in PhotoCraft.** It used to be found by color and contrast, which
+  left parts out and took in what was behind it.
+- **A new selection of a person or a furry animal in PhotoCraft follows hair and fur,** by name, by a box or as the subject.
 
 ### Fixed
 

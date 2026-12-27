@@ -136,7 +136,8 @@ describe('what the photo is mainly of', () => {
     const box = [170, 70, 230, 130];
     expect(pickMain([at('zebra', box, 0.79)], PHOTO)).toEqual([]);
     expect(pickMain([at('person', box, 0.8)], PHOTO)).toHaveLength(1);
-    expect(pickMain([at('zebra', [170, 60, 230, 130], 0.4)], PHOTO)).toHaveLength(1);
+    expect(pickMain([at('zebra', [170, 60, 230, 130], 0.5)], PHOTO)).toHaveLength(1);
+    expect(pickMain([at('bench', [0, 60, 400, 200], 0.49)], PHOTO)).toEqual([]);
   });
 
   it('is the person rather than a somewhat bigger thing beside them, but not than a big one', () => {
@@ -150,9 +151,9 @@ describe('what the photo is mainly of', () => {
     const [a, b] = [at('person', [100, 20, 180, 200]), at('person', [200, 20, 280, 200])];
     const far = at('person', [350, 20, 370, 60]);
     const unsure = at('person', [20, 20, 100, 200], 0.4);
-    expect(pickMain([far, b, a, unsure, at('dog', [180, 20, 260, 200], 0.6)], PHOTO)).toHaveLength(
-      2
-    );
+    const picked = pickMain([far, b, a, unsure, at('dog', [180, 20, 260, 200], 0.6)], PHOTO);
+    expect(picked).toHaveLength(2);
+    expect(picked).toEqual(expect.arrayContaining([a, b]));
   });
 
   it('takes every one of the group into the mask, and says which kind and how many', async () => {

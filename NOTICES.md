@@ -205,7 +205,7 @@ bundled npm dependency covered by the section above.
 
 - **Upstream:** Ultra-Light-Fast-Generic-Face-Detector-1MB (version-RFB-320), by
   Linzaer (Fei Yu); distributed via the ONNX Model Zoo.
-- **License:** MIT.
+- **License:** MIT, in full below.
 - Used to locate forward-facing faces. Returns bounding boxes only.
 
 ### D-FINE-S (`dfine-s-coco-quant.onnx`) — object detection
@@ -227,9 +227,10 @@ bundled npm dependency covered by the section above.
   keeps, and TinyViT by Microsoft Corporation (https://github.com/microsoft/Cream),
   whose design its image encoder uses. ONNX export by Acly
   (https://huggingface.co/Acly/MobileSAM).
-- **License:** MobileSAM and Segment Anything: Apache-2.0, in full below. TinyViT
-  and the ONNX export: MIT, in full below. Neither Apache-2.0 repository
-  publishes a `NOTICE` file.
+- **License:** MobileSAM and Segment Anything: Apache-2.0, in full below. TinyViT:
+  MIT, in full below. The ONNX export is published as MIT, with no copyright line
+  or license file of its own. Neither Apache-2.0 repository publishes a `NOTICE`
+  file.
 - **Changes:** both files were converted from 32-bit to 16-bit floating-point
   weights. Nothing else was changed.
 - Used to turn a box or a point into the outline of the thing there.
@@ -440,6 +441,31 @@ Apache License 2.0 (D-FINE, MobileSAM, Segment Anything):
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+```
+
+MIT License (Ultraface):
+
+```text
+MIT License
+
+Copyright (c) 2019 linzai
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
 ```
 
 MIT License (TinyViT):

@@ -100,6 +100,7 @@ Most tools and ops run the same as in Photoshop. The [tools list](tools.md) mark
 - An adjustment that names a `layer` changes that layer alone: it is clipped to it. Without `layer`, it changes everything below it. A layer that is clipped to another shares its adjustments with that one, and the result says so.
 - Clarity is a Camera Raw Smart Filter, because PhotoCraft has no Clarity adjustment layer. It keeps to the selection, but only as the layer's first live effect: PhotoCraft gives all of a layer's live effects one mask. Clarity is refused where that mask would put it in the wrong place.
 - `retouch` puts its repairs on one copy of the layer, "Name (retouch)", so the next repair adds to the last. Hide the copy to see the original. A `fill` with `opacity` or `blend_mode` gets a layer of its own.
+- `select` finds things (`mode=subject`, `object`, `named_object`) with a model that comes with Editmamei and runs on your computer. PhotoCraft's own finder is used for the sky, and to locate a subject the model has no name for.
 - `modify_selection op=refine_edge` with `decontaminate` adds a masked copy of the layer with clean edge colors. The original stays visible: hide it to see the cut-out.
 - Settings PhotoCraft has no control for are left out of the tool list when it is the only editor Editmamei runs. Where Editmamei also offers Photoshop or GIMP, the list keeps them, and PhotoCraft refuses them by name.
 - `relight` adds one light, kept as an editable filter.

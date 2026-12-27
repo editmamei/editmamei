@@ -6,7 +6,7 @@
  * A MASK from a detection box, for the editors with no object selection of their own.
  * The CE detectors return boxes; SAM turns a box into a clean object cutout.
  *
- * Contract (verified live, 2026-07-04; spike scratch-smoke/sam/):
+ * Contract:
  *   ENCODER  in  `input_image`      [H,W,3]      float32 raw RGB 0-255, long edge 1024
  *                                                (`toSamFrame`; Acly's wrapper normalizes
  *                                                and pads, but doesn't scale it up)
@@ -19,19 +19,12 @@
  *            in  `orig_im_size`     [2]          (H,W) — decoder upsamples to this
  *            out `masks`            [1,1,H,W]    >0 = object; iou_predictions [1,1]
  *
- * Encoder ~4.3s + decoder ~0.2s on single-threaded WASM. The encoder is the cost and
- * runs once per image; a caller segmenting several boxes on one image should reuse the
- * embedding (encodeImage → segmentBox). `OnnxSamSegmenter` also memoizes the most
- * recent embedding internally (single-entry, keyed on cheap image identity — see
- * `computeImageKey`), so repeat `segment`/`segmentPoints` single-shot calls on an
- * unchanged image (the only production caller's pattern, `ps_select_object`) skip the
- * encoder too, without the caller having to thread embeddings through manually. The
- * shipped weights are **FP16** (encoder
- * 13.7MB + decoder 8.0MB ≈ 21.8MB, converted from the 42.6MB FP32 export via ort's
- * float16 converter with keep_io_types — I/O stays float32, WASM up-casts compute, so
- * quality is lossless vs FP32; verified live). INT8 dynamic quant was tried and
- * REJECTED — it collapsed the TinyViT encoder to whole-frame masks. Remaining
- * ship-readiness lever: WASM SIMD-threads for encoder latency.
+ * The encoder is the cost, about 5 s on single-threaded WASM against 0.2 s for the decoder, and runs
+ * once per image: `OnnxSamSegmenter` keeps the most recent embedding (single entry, keyed on a cheap
+ * image identity, see `computeImageKey`), so several prompts on an unchanged image share it.
+ *
+ * The weights are FP16 with float32 inputs and outputs (13.7 MB + 8.0 MB). INT8 dynamic quantization
+ * is no way to shrink them further: it makes the encoder return whole-frame masks.
  */
 import { existsSync } from 'node:fs';
 import type { Tensor } from 'onnxruntime-web';
@@ -230,13 +223,24 @@ export function encoderInputOf(img: DecodedImage): {
   return { data: toEncoderInput(framed), dims: [framed.height, framed.width, 3] };
 }
 
+/**
+ * Where a file of the model is. This package has it, but a module can run in a host whose own copy
+ * is missing, and then brings one in its `pro` folder.
+ */
+function modelAt(file: string): string {
+  const own = resolveModelPath(file);
+  if (existsSync(own)) return own;
+  const brought = resolveModelPath(`pro/${file}`);
+  return existsSync(brought) ? brought : own;
+}
+
 /** Whether this install has the model's files. Looked up each time: a module may bring them later. */
 export const hasSegmenter = (): boolean =>
-  [MODEL_ENCODER, MODEL_DECODER].every((file) => existsSync(resolveModelPath(file)));
+  [MODEL_ENCODER, MODEL_DECODER].every((file) => existsSync(modelAt(file)));
 
 /** The real encoder call (loads + runs the encoder session). Default `runEncoder` dep. */
 async function realRunEncoder(img: DecodedImage): Promise<Tensor> {
-  const file = resolveModelPath(MODEL_ENCODER);
+  const file = modelAt(MODEL_ENCODER);
   if (!existsSync(file)) throw new ModelMissingError(MODEL_ENCODER);
   const session = await loadModel(file);
   const { data, dims } = encoderInputOf(img);
@@ -268,7 +272,7 @@ async function realRunDecoder(
   imgW: number,
   imgH: number
 ): Promise<SamMaskResult> {
-  const session = await loadModel(resolveModelPath(MODEL_DECODER));
+  const session = await loadModel(modelAt(MODEL_DECODER));
   const nPts = labels.length;
   const out = await session.run({
     image_embeddings: embedding,
