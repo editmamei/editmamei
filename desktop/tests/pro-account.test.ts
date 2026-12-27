@@ -22,7 +22,13 @@ import { PRO_STUB_DESCRIPTION } from '../src/lib/tool-names';
 
 const PRO_LICENSE = { activated: true, entitled: true, reason: 'granted', display_key: '****-A1B2C3' };
 const NO_LICENSE = { activated: false, entitled: false, reason: 'no-license' };
-const html = (c: unknown): string => render(c as typeof Account).body.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ');
+/** The page's HTML without Svelte's marker comments. */
+const html = (c: unknown): string =>
+  render(c as typeof Account)
+    .body.split('<!--')
+    .map((part, i) => (i ? part.slice(part.indexOf('-->') + 3) : part))
+    .join('')
+    .replace(/\s+/g, ' ');
 const asked = () => invoke.mock.calls.filter((c) => c[0] === 'pro_turn_on').length;
 
 /** This computer, as Rust and the engine describe it. */
