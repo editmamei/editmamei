@@ -1985,9 +1985,12 @@ fn a_photo_moved_into_a_hidden_album_that_a_question_is_about_goes_back_to_its_p
             }
             if restart {
                 // The app ends right after the file went back.
-                while r.w().files.contains_key(&away) {
-                    r.round().unwrap();
+                for _ in 0..5 {
+                    if r.w().files.contains_key(&away) {
+                        r.round().unwrap();
+                    }
                 }
+                assert!(!r.w().files.contains_key(&away), "{seen}");
                 r.restart();
             }
             assert!(asks(&r.settle()), "{seen}");
@@ -2048,7 +2051,7 @@ fn a_photo_that_goes_back_from_a_hidden_album_is_put_over_nothing() {
 }
 
 #[test]
-fn a_photo_in_a_hidden_album_that_has_no_place_to_go_back_to_waits_there() {
+fn a_photo_in_a_hidden_album_that_has_no_place_to_go_back_to_waits_and_an_edit_of_it_is_kept() {
     for edit in [false, true] {
         let (mut r, id) = open_question(true);
         // The folder of its album is in another one, until it is back.
@@ -2061,12 +2064,23 @@ fn a_photo_in_a_hidden_album_that_has_no_place_to_go_back_to_waits_there() {
         }
         assert!(asks(&r.settle()));
         // An edit is kept in the account all the same.
-        assert_eq!(r.calls().len(), usize::from(edit));
+        let sent: &[&str] = if edit {
+            &["send .old\\live.jpg from true"]
+        } else {
+            &[]
+        };
+        assert_eq!(r.calls(), sent);
         assert!(asks(&r.settle()));
         assert_eq!(r.calls(), Vec::<String>::new());
         let w = r.w();
         assert!(w.photos.contains_key(&id) && w.trash.is_empty());
-        assert_eq!(w.files.contains_key(&away), !edit);
+        let at = if edit {
+            Place::new(None, "live.jpg")
+        } else {
+            away
+        };
+        assert_eq!(w.files[&at].text, if edit { "edited" } else { "live" });
+        assert_eq!(w.photos.len(), if edit { 2 } else { 1 });
     }
 }
 
