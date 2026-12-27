@@ -14,6 +14,8 @@ import {
   FEATHER_PX,
   FILE_PATH,
   LAYER,
+  TARGET,
+  TARGET_WORDS,
   OPACITY,
   POINT,
   POINTS,
@@ -358,7 +360,7 @@ export const preview = defineVerb({
   family: 'photos',
   title: 'Preview',
   what: 'See the document as it looks now: a JPEG of the whole image, or of one region of it.',
-  when: 'Use it after each edit to check the result by eye. Read-only.',
+  when: 'An edit answers with its result: use this for a closer look at a region, or a larger size. Read-only.',
   ops: [
     {
       name: 'default',
@@ -801,10 +803,20 @@ export const addAdjustment = defineVerb({
   guide: {},
   family: 'editing',
   title: 'Add an adjustment',
-  what: 'Add one editable tonal or color adjustment, confined to the selection if there is one, or re-tune one added earlier (edit). Photoshop and PhotoCraft add an adjustment layer; GIMP a live filter on layer.',
+  what: 'Add one editable tonal or color adjustment, confined to a selection or to a thing you name, or re-tune one added earlier (edit). Photoshop and PhotoCraft add an adjustment layer; GIMP a live filter on layer.',
   when: 'White balance, haze or a color cast over the whole photo: develop op=adjust_layer sets Camera Raw’s sliders in one editable call (Photoshop, PhotoCraft), instead of a stack of these.',
   opField: 'type',
-  common: ['layer', 'name', 'edit', 'mask_from_selection', 'invert_mask', 'clip_to_below', 'group'],
+  common: [
+    'layer',
+    'name',
+    'on',
+    'not_on',
+    'edit',
+    'mask_from_selection',
+    'invert_mask',
+    'clip_to_below',
+    'group',
+  ],
   editField: 'edit',
   ops: [
     {
@@ -983,6 +995,7 @@ export const addAdjustment = defineVerb({
         description:
           'A name for the new adjustment; with edit, renames it (Photoshop, PhotoCraft).',
       },
+      ...TARGET,
       mask_from_selection: {
         type: 'boolean',
         description:
@@ -1316,7 +1329,7 @@ export const layer = defineVerb({
       name: 'flatten',
       consistency: 'exact',
       summary:
-        'Merge everything into one layer; hidden layers are discarded (discard_hidden false refuses instead, in GIMP).',
+        'Merge everything into one layer; hidden layers are discarded. discard_hidden false refuses instead, in GIMP.',
       fields: ['discard_hidden'],
       example: { op: 'flatten' },
     },
@@ -1474,7 +1487,7 @@ export const layerMask = defineVerb({
       consistency: 'exact',
       summary:
         'A new mask on layer, replacing any it had. source: selection shows only the selection, reveal_all everything, hide_all nothing. Default: selection if there is one, else reveal_all.',
-      fields: ['layer', 'source', 'kind'],
+      fields: ['layer', 'on', 'not_on', 'source', 'kind'],
       example: { op: 'create', layer: 'Curves 1', source: 'selection' },
     },
     {
@@ -1531,6 +1544,8 @@ export const layerMask = defineVerb({
     properties: {
       op: { type: 'string', description: 'What to do. One per call.' },
       layer: LAYER,
+      on: { ...TARGET.on, description: `What the mask shows: ${TARGET_WORDS}` },
+      not_on: { ...TARGET.not_on, description: 'What the mask hides, named as in on.' },
       source: {
         type: 'string',
         enum: ['selection', 'reveal_all', 'hide_all', 'path'],
@@ -1601,6 +1616,7 @@ export const exportPhoto = defineVerb({
   ops: [
     {
       name: 'default',
+      readOnly: true,
       consistency: 'n/a',
       summary:
         'long_edge_px downsizes the copy; overwrite replaces a file this session did not write.',

@@ -103,6 +103,8 @@ export const NOT_USER_TEXT: Record<string, string> = {
   'object.label': "one of the object finder's names",
   'object.which': 'a choice',
   'on_object.label': "one of the object finder's names",
+  on: "one of the object finder's names",
+  not_on: "one of the object finder's names",
   'on_object.which': 'a choice',
   op: "a tool's op",
   query: 'searched in the engine, sent to no editor',

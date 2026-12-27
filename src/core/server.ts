@@ -1080,6 +1080,7 @@ export class EditmameiServer {
         onScriptWork: (editor) => this.recordVerbScriptWork(editor),
         missing: (editor) => this.isEditorMissing(editor),
         lookedForEditors: () => this.lookedForEditors(),
+        previewsAllowed: () => this.previewsAllowed(),
         // Only what tools/list shows, so the guide never describes a tool the surface hides.
         served: (name) => this.advertisedTools().find((t) => t.name === name),
       });

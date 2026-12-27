@@ -383,11 +383,17 @@ if(!there)throw new Error('Photoshop made no checkpoint.');
 return {checkpoint_id: ${JSON.stringify(name)}};`;
 }
 
+/**
+ * Go back to a snapshot, then add one history state that changes nothing. While a snapshot is
+ * current, the next edit has no state under it to step back to, and deleting the snapshot sends
+ * the document to its first one, how it was opened.
+ */
 export function restoreScript(name: string): string {
   return `${AM}
 var r=new ActionReference();r.putName(c('SnpS'),${JSON.stringify(name)});
 var d=new ActionDescriptor();d.putReference(c('null'),r);
 try{executeAction(c('slct'),d,DialogModes.NO);}catch(e){return {missing: true};}
+try{app.activeDocument.suspendHistory('Restore Checkpoint',"var g=app.activeDocument.guides.add(Direction.HORIZONTAL,new UnitValue(0,'px'));g.remove();");}catch(e){}
 return {restored: ${JSON.stringify(name)}};`;
 }
 
@@ -395,6 +401,8 @@ export function deleteSnapshotScript(name: string): string {
   return `${AM}
 var r=new ActionReference();r.putName(c('SnpS'),${JSON.stringify(name)});
 var d=new ActionDescriptor();d.putReference(c('null'),r);
+var now=app.activeDocument.activeHistoryState;
+if(now.snapshot&&String(now.name)===${JSON.stringify(name)})return {current: true};
 try{executeAction(c('Dlt '),d,DialogModes.NO);}catch(e){return {missing: true};}
 return {deleted: ${JSON.stringify(name)}};`;
 }

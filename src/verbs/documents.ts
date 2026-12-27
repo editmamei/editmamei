@@ -4,7 +4,7 @@
  * accepted only when exactly one editor is loaded, where it can't be ambiguous.
  */
 import { BUILTIN_EDITORS, type EditorSet } from './editors.js';
-import { VerbError, type DocRef, type EditorId } from './types.js';
+import { VerbError, type BuiltinEditorId, type DocRef, type EditorId } from './types.js';
 
 export function formatDoc(doc: DocRef, editors: EditorSet = BUILTIN_EDITORS): string {
   return `${editors.prefix(doc.editor)}:${doc.id}`;
@@ -56,30 +56,41 @@ function bareId(id: string, loaded: readonly EditorId[], editors: EditorSet): Do
   );
 }
 
+/** How the built-in editors' ids look in a list. */
+const BUILTIN_IDS: Readonly<Record<BuiltinEditorId, string>> = {
+  photoshop: '"ps:<id>"',
+  gimp: '"gimp:<id>"',
+  photocraft: '"pc:<index>"',
+};
+const LAST_USED = 'Default: the last one used, else the active one.';
+
 /** The `document` field every document verb takes. */
 export const documentField = {
   type: 'string',
-  description:
-    'The open document: "ps:<id>", "gimp:<id>" or "pc:<index>". Default: the last one used, else the active one.',
+  description: `The open document: "ps:<id>", "gimp:<id>" or "pc:<index>". ${LAST_USED}`,
 } as const;
 
 /**
- * The `document` field for an instance's editors: the built-in wording when it has only those.
- * Where the host keeps conversations apart there is no fallback to the editor's active document.
+ * The `document` field for an instance's editors: the built-in wording when it has only those,
+ * with the ids of the editors that are `here` when any is known to be. Where the host keeps
+ * conversations apart there is no fallback to the editor's active document.
  */
 export function documentFieldFor(
   editors: EditorSet,
-  perConversation = false
+  perConversation = false,
+  here: readonly EditorId[] = []
 ): Record<string, unknown> {
-  if (editors.builtinOnly && !perConversation) return documentField;
+  if (editors.builtinOnly && !perConversation) {
+    if (!here.length) return documentField;
+    const ids = here.map((e) => BUILTIN_IDS[e as BuiltinEditorId]).join(' or ');
+    return { type: 'string', description: `The open document: ${ids}. ${LAST_USED}` };
+  }
   const ids = editors.all.map((d) => `"${d.prefix}:<id>"`).join(' or ');
   return {
     type: 'string',
     description:
       `The open document: ${ids}. ` +
-      (perConversation
-        ? 'Left out: the one this conversation last used.'
-        : 'Default: the last one used, else the active one.'),
+      (perConversation ? 'Left out: the one this conversation last used.' : LAST_USED),
   };
 }
 

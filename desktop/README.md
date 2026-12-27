@@ -368,7 +368,8 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
     as ordinary files, and they go to the account only with a yes to those photos.
   - A photo that is gone in the account goes here too: a downloaded one to the Recycle Bin (`bin.rs`), never for good. Where Windows
     has no bin for it, or not enough room left in it, the file stays, does not go back to the account, and the page says why: Windows
-    would delete older things in the bin to make room. The bytes of a photo that the account does not have are never freed: not for
+    would delete older things in the bin to make room. One that stayed in a hidden folder is the person's own once the account has the
+    photo again, and the photo comes back in its place. The bytes of a photo that the account does not have are never freed: not for
     "Free up space", nor when Windows wants room. Such a file gets the mark of "Always keep on this device", which Windows also heeds
     while the app does not run.
   - Some programs write to a file and put its date back. So a file that Windows does not say is unchanged is read, and only one with the

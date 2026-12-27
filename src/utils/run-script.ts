@@ -82,7 +82,8 @@ export async function runScript(
         `Tool '${budget.toolName}' exceeded its ${budget.budgetMs}ms budget before this script could run.`
       );
     }
-    effectiveTimeoutMs = remaining;
+    // A call without a limit of its own (a list of steps) leaves the runner's: no timer takes Infinity.
+    if (Number.isFinite(remaining)) effectiveTimeoutMs = remaining;
   }
 
   try {

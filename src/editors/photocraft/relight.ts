@@ -5,7 +5,7 @@
  */
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
 import type { DecodedImage } from '../../detection/runtime.js';
-import { applyEffect, filtersOf, retuneEffect, sf } from './effects.js';
+import { applyEffect, assertOwnMask, filtersOf, retuneEffect, sf } from './effects.js';
 import { downscale, exactComposite } from './image.js';
 import { readActive } from './inspect.js';
 import { findEditLayer, flatten, layerState, type FoundLayer, type RawLayer } from './layers.js';
@@ -55,6 +55,7 @@ export async function relightLayer(
     const r = await retuneEffect(pc, index, found.on, found.filterId, () => params);
     return { layer: r.layer, filterId: found.filterId, added: false };
   }
+  await assertOwnMask(pc, found.on, false, 'relight');
   const r = await applyEffect(pc, index, found.on, { command: RELIGHT, params, smart: true });
   return { layer: r.layer, filterId: r.filterId ?? 1, added: true };
 }

@@ -76,7 +76,8 @@ async function verbSchemas(): Promise<Map<string, Schema & { _meta?: Record<stri
     registerTools: (defs: { tool: { name: string; inputSchema: Schema; _meta?: Record<string, unknown> } }[]) => {
       for (const d of defs) out.set(d.tool.name, { ...d.tool.inputSchema, _meta: d.tool._meta });
     },
-    hasTool: (n: string) => specs.has(n),
+    // The list holds what the editors that are here can do. Photoshop's sign that it is comes from the server itself.
+    hasTool: (n: string) => n === 'ps_ping' || specs.has(n),
     invokeTool: async () => ({ content: [] }),
     executeScript: async () => ({})
   };

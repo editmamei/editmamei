@@ -6,7 +6,13 @@ import { randomUUID } from 'node:crypto';
 import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { PhotoCraftError, type PhotoCraftBackend } from '../../backends/photocraft/backend.js';
-import { applyEffect, filtersOf, retuneEffect, type SmartFilter } from './effects.js';
+import {
+  applyEffect,
+  assertOwnMask,
+  filtersOf,
+  retuneEffect,
+  type SmartFilter,
+} from './effects.js';
 import { findEditLayer, layerState, type FoundLayer } from './layers.js';
 import { openPhoto, type Opened } from './open-photo.js';
 
@@ -41,6 +47,7 @@ export async function developLayer(
     );
   }
   if (found.filterId === undefined) {
+    await assertOwnMask(pc, found.on, false, 'develop');
     const r = await applyEffect(pc, index, found.on, {
       command: CAMERA_RAW,
       params: params({}),

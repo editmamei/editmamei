@@ -27,6 +27,8 @@ export const photocraftAdapter: EditorAdapter = {
   presenceTool: 'pc_ping',
   present: photoCraftPresent,
   documentsPerConversation: inPhotoCraftScope,
+  together: asOneCall,
+  undoable: (doc) => photoCraft().undoable(Number(doc.id)),
   async ping() {
     try {
       const pc = photoCraft();

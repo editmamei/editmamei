@@ -94,6 +94,8 @@
     "type",
     "layer",
     "name",
+    "on",
+    "not_on",
     "mask_from_selection",
     "invert_mask",
     "clip_to_below",
@@ -141,7 +143,28 @@
     "method",
     "weights",
     "tint",
-    "document"
+    "document",
+    "replace_last"
+   ],
+   "ops": [
+    "curves",
+    "levels",
+    "exposure",
+    "brightness_contrast",
+    "hue_saturation",
+    "color_balance",
+    "vibrance",
+    "saturation",
+    "color_temperature",
+    "black_and_white",
+    "photo_filter",
+    "invert",
+    "clarity",
+    "posterize",
+    "threshold",
+    "gradient_map",
+    "channel_mixer",
+    "selective_color"
    ]
   },
   "layer": {
@@ -151,12 +174,9 @@
     "layer",
     "name",
     "fill",
-    "width_px",
-    "height_px",
     "opacity",
     "fill_opacity",
     "blend_mode",
-    "blend_space",
     "visible",
     "discard_hidden",
     "locked",
@@ -188,6 +208,8 @@
    "fields": [
     "op",
     "layer",
+    "on",
+    "not_on",
     "source",
     "kind",
     "enabled",
@@ -200,7 +222,8 @@
     "fade_start",
     "fade_end",
     "fade_extent",
-    "document"
+    "document",
+    "replace_last"
    ],
    "ops": [
     "create",
@@ -276,7 +299,8 @@
     "source_layer",
     "hardness_pct",
     "spots",
-    "document"
+    "document",
+    "replace_last"
    ],
    "ops": [
     "fill",
@@ -316,7 +340,8 @@
     "box",
     "fit",
     "min_size_px",
-    "document"
+    "document",
+    "replace_last"
    ],
    "ops": [
     "create",
@@ -334,7 +359,8 @@
     "stroke_px",
     "corner_radius_px",
     "group",
-    "document"
+    "document",
+    "replace_last"
    ],
    "ops": [
     "rectangle",
@@ -400,7 +426,8 @@
     "corners",
     "from_selection",
     "interpolation",
-    "document"
+    "document",
+    "replace_last"
    ],
    "ops": [
     "move",
@@ -423,7 +450,8 @@
     "scale_percent",
     "name",
     "group",
-    "document"
+    "document",
+    "replace_last"
    ],
    "read": [
     "file_path"
@@ -511,7 +539,8 @@
     "aspect",
     "keep",
     "platform",
-    "document"
+    "document",
+    "replace_last"
    ]
   },
   "resize": {
@@ -633,7 +662,6 @@
     "light_direction_degrees",
     "shine",
     "lighting",
-    "alpha_noise",
     "feather",
     "midpoint",
     "iris_shape",
@@ -653,6 +681,8 @@
     "tile_count",
     "contour_edge",
     "tile_offset_percent",
+    "on",
+    "not_on",
     "on_copy",
     "render_quality",
     "ripple_size",
@@ -667,14 +697,42 @@
     "shadow_radius_px",
     "highlight_radius_px",
     "color_correction",
-    "highlight_color_correction",
     "midtone_contrast",
     "black_clip_percent",
     "white_clip_percent",
-    "white_point_shift",
     "grain_size",
     "roughness",
-    "document"
+    "document",
+    "replace_last"
+   ],
+   "ops": [
+    "gaussian_blur",
+    "motion_blur",
+    "lens_blur",
+    "radial_blur",
+    "surface_blur",
+    "box_blur",
+    "average",
+    "sharpen",
+    "smart_sharpen",
+    "high_pass",
+    "add_noise",
+    "grain",
+    "noise_reduction",
+    "median",
+    "dust_and_scratches",
+    "despeckle",
+    "pixelate",
+    "distort",
+    "stylize",
+    "render",
+    "maximum",
+    "minimum",
+    "offset",
+    "oil_paint",
+    "vignette",
+    "shadows_highlights",
+    "equalize"
    ]
   },
   "manage_filters": {
@@ -736,7 +794,8 @@
     "dither",
     "offset_percent",
     "opacity_stops",
-    "document"
+    "document",
+    "replace_last"
    ],
    "ops": [
     "color",
@@ -926,7 +985,6 @@
     "clarity",
     "dehaze",
     "vibrance",
-    "lens",
     "parametric_curve",
     "sharpening",
     "noise_reduction",

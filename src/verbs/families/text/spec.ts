@@ -230,7 +230,7 @@ export const shape = defineVerb({
   family: 'design',
   title: 'Shapes',
   what: 'Draw a vector shape layer: a rectangle (optionally with rounded corners), an ellipse, or a straight line. It stays sharp and editable in Photoshop.',
-  when: 'Coordinates are document pixels. Check the result with preview.',
+  when: 'Coordinates are document pixels. The answer shows the result.',
   opField: 'op',
   ops: [
     {
@@ -407,6 +407,7 @@ export const path = defineVerb({
     },
     {
       name: 'list',
+      readOnly: true,
       consistency: 'n/a',
       summary: 'Every path in the document, with its kind and point counts. Changes nothing.',
       fields: [],

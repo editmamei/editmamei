@@ -122,3 +122,17 @@ export const FILE_PATH = {
   description:
     '⟦desktop|An absolute path on this computer.⟧⟦hosted|A photo: "upload:<id>", an upload’s name, or an https:// image link.⟧',
 } as const;
+
+/** How a target is named, for the fields that take one. */
+export const TARGET_WORDS =
+  '"subject", "sky", or one thing by name ("dog"). It is selected for this call only; the selection there was is put back.';
+
+/** The thing an edit is for, named instead of selected first (correct/target.ts). */
+export const TARGET = {
+  on: { type: 'string', minLength: 1, description: `Change only this: ${TARGET_WORDS}` },
+  not_on: {
+    type: 'string',
+    minLength: 1,
+    description: 'Change everything but this, named as in on.',
+  },
+} as const;

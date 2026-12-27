@@ -80,6 +80,7 @@ export const layerStyle = defineVerb({
     },
     {
       name: 'list',
+      readOnly: true,
       consistency: 'n/a',
       summary: 'The styles on layer and their settings. Read-only.',
       fields: [],
@@ -99,12 +100,11 @@ export const layerStyle = defineVerb({
       },
       color: {
         ...COLOR,
-        description:
-          'The style\u2019s color, "#rrggbb". Default black, white for outer_glow and inner_glow.',
+        description: 'The style\u2019s color, "#rrggbb". Default black (white for a glow).',
       },
       opacity: {
         ...OPACITY,
-        description: 'Opacity in percent, 0-100. Default 50, 100 for stroke and color_overlay.',
+        description: 'Opacity in percent, 0-100. Default 50 (100 for a stroke or an overlay).',
       },
       size_px: {
         type: 'number',
@@ -258,7 +258,7 @@ export const transformLayer = defineVerb({
       name: 'distort',
       consistency: 'exact',
       summary:
-        'Pull layer’s corners to corners (top-left, top-right, bottom-right, bottom-left), to pin a picture onto a sign or a wall. Check a preview and nudge them.',
+        'Pull layer’s corners to corners (top-left, top-right, bottom-right, bottom-left), to pin a picture onto a sign or a wall. Nudge them as the picture shows.',
       fields: ['corners', 'from_selection', 'interpolation'],
       example: {
         op: 'distort',

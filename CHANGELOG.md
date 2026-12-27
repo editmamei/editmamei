@@ -30,6 +30,18 @@ earlier versions are preserved in the archived wiki repository's
   works. File names, deletes and other steps that need your say are never decided for you.
 - **A text can be changed and moved in one call.** `text` `op=set` now takes `at` with another change: the text is changed,
   then put there.
+- **An edit can name what it is for.** `on` takes a thing in the photo, like "the red car", "subject", "background" or
+  "sky", and `not_on` everything but it. Editmamei selects it, makes the edit and puts your own selection back, in one
+  call. When the thing isn't found, or several fit and the call doesn't say which, nothing changes and the answer says
+  so. It works for `add_adjustment`, `add_effect` and a new `layer_mask`, in Photoshop and PhotoCraft. PhotoCraft always
+  knows "subject", "background" and "sky", and other things where `select` can find them by name.
+- **Trying another value takes one call.** `replace_last` takes back the last edit and makes the new one in its place. It
+  only ever takes back your assistant's own last call of the same tool, and it puts that edit back when the new one
+  fails. In Photoshop and PhotoCraft; GIMP has no undo that Editmamei can use.
+- **An edit answers with a picture of the result.** Your assistant used to ask for it in a call of its own. A repair shows
+  the part it repaired, undo and redo list the layers, and a list of steps shows one picture at the end. With previews
+  turned off there are none.
+- **The tool list leaves out more that the editor in use can't do,** most of all in GIMP.
 
 ### Fixed
 
@@ -39,6 +51,13 @@ earlier versions are preserved in the archived wiki repository's
   and the next edit of it failed. Every edit now also finds a layer whose name is written in other letters.
 - **The Background can be moved in PhotoCraft.** It was refused, though it could be turned and scaled.
 - **Undo in Photoshop takes back what it can.** Asked for more steps than there were, it undid nothing.
+- **Deleting a checkpoint in Photoshop never changes the photo.** Deleted right after going back to it, it took the photo
+  back to how it was opened. That checkpoint is now kept until the photo is edited. The first edit after going back to a
+  checkpoint can now be undone.
+- **A second live effect on a layer no longer lands in the wrong place.** Photoshop and PhotoCraft give all of a layer's
+  live effects one mask, so one meant for a selection went where the first had gone, or over the whole layer, and the
+  answer said it had worked. It is now refused, and the answer says how to make it: `add_effect` with `on_copy`, or
+  `bake` first. The same goes for the vignette, `develop`, relight and clarity.
 - **A new adjustment in Photoshop says rightly whether it is clipped, inverted and in a group.** The answer said no to each,
   though the layer was right.
 - **An adjustment clipped to a layer in Photoshop stays clipped when that layer is copied or repaired.** Photoshop let go of

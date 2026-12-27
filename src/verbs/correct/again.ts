@@ -47,7 +47,22 @@ export class TakenBack {
     );
   }
 
+  /** What is known of a photo now, to go back to when the undo counted next is itself undone. */
+  kept(document: string): () => void {
+    const p = this.photos.get(document);
+    const was = p && { edits: [...p.edits], ...(p.back ? { back: { ...p.back } } : {}) };
+    return () => {
+      if (was) this.photos.set(document, was);
+      else this.photos.delete(document);
+    };
+  }
+
   forget(document: string): void {
     this.photos.delete(document);
+  }
+
+  /** Forgets the photos `gone` says are another photo now, or none. */
+  forgetWhere(gone: (document: string) => boolean): void {
+    for (const k of [...this.photos.keys()]) if (gone(k)) this.photos.delete(k);
   }
 }

@@ -640,6 +640,11 @@ export class PhotoCraftBackend {
     return { changed: true };
   }
 
+  /** How many verb calls can be undone in document `index`, from the record alone. */
+  undoable(index: number): number {
+    return this.calls.get(index)?.done.length ?? 0;
+  }
+
   /** Drop every document's record: closing a document renumbers the ones after it. */
   forgetHistory(): void {
     this.calls.clear();
@@ -674,17 +679,21 @@ export class PhotoCraftBackend {
       if (this.activeIndex !== p.index) await this.activate(p.index);
       let now = await this.readHistory();
       let added = rowsAdded(p.before, now);
+      let steppedBack = false;
       if (failed && added !== undefined && added > 0) {
         const back = history.selectState(now.names.length - 1 - added);
         await this.command(back.id, back.params);
         now = await this.readHistory();
         added = 0;
+        steppedBack = true;
       }
       if (added === undefined) {
         this.calls.set(p.index, { done: [], undone: [], last: now, lost: true });
         return;
       }
       const h = this.calls.get(p.index) ?? { done: [], undone: [] };
+      // The rows of a failed call took the place of the undone ones: redo would bring those back.
+      if (steppedBack) h.undone = [];
       if (added > 0) {
         h.done.push(added);
         h.undone = [];
