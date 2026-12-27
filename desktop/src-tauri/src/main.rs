@@ -65,6 +65,8 @@ fn make_main(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn main() {
+    #[cfg(all(target_os = "macos", feature = "remote"))]
+    remote::remember_the_start();
     // A PDF or Word file read in its own process, so a damaged file cannot take the app down (documents.rs).
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some(documents::CHILD_FLAG) {

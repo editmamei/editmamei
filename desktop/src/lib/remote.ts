@@ -228,17 +228,26 @@ export const OUTCOMES: Record<RemoteEntry['outcome'], string> = {
   stopped: 'Stopped'
 };
 
-/** When the computer may go to sleep. Only Windows is kept awake during an edit (session.rs). */
-export function sleepText(userAgent: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): string {
-  return /windows/i.test(userAgent)
+const thisBrowser = (): string => (typeof navigator === 'undefined' ? '' : navigator.userAgent);
+const isMac = (userAgent: string): boolean => /macintosh/i.test(userAgent);
+
+/** What the person signs in to, and where the app's icon is. */
+export function placeNames(userAgent: string = thisBrowser()): { system: string; icon: string } {
+  return isMac(userAgent) ? { system: 'your Mac', icon: 'in the menu bar' } : { system: 'Windows', icon: 'by the clock' };
+}
+
+/** When the computer may go to sleep. Windows and macOS are kept awake during an edit (awake.rs). */
+export function sleepText(userAgent: string = thisBrowser()): string {
+  return /windows/i.test(userAgent) || isMac(userAgent)
     ? 'The computer stays awake while an edit runs, but it can go to sleep between edits.'
     : 'Nothing can be edited while the computer sleeps, so keep it awake for as long as you need it.';
 }
 
 /** What becomes of it when the window is closed or the app is opened again. */
-export function staysText(atLogin: boolean | null): string {
-  const next = atLogin ? 'it turns on again when you sign in to Windows.' : 'it is off when the app opens again.';
-  return `It stays on with this window closed, until you turn it off or quit the app from its icon by the clock. After that, ${next}`;
+export function staysText(atLogin: boolean | null, userAgent: string = thisBrowser()): string {
+  const { system, icon } = placeNames(userAgent);
+  const next = atLogin ? `it turns on again when you sign in to ${system}.` : 'it is off when the app opens again.';
+  return `It stays on with this window closed, until you turn it off or quit the app from its icon ${icon}. After that, ${next}`;
 }
 
 /** For someone who shares far more than photos. */
