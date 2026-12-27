@@ -2,7 +2,8 @@
 //! computer. Off until they switch it on. On Windows the entry has the product's name, which is the one the uninstaller
 //! removes. On a Mac it is a file in their LaunchAgents folder, named after the app's identifier.
 
-/// The start is the system's own: no window opens, and remote control turns itself on.
+/// The start is the system's own: no window opens, and remote control turns itself on. `starts_in_background` decides
+/// whether to believe it.
 pub const FLAG: &str = "--background";
 /// The same for the photo folder alone, which has an entry of its own.
 pub const PHOTOS_FLAG: &str = "--cloud-photos";
@@ -481,7 +482,7 @@ mod imp {
     }
 }
 
-/// Elsewhere the word alone says it.
+/// Elsewhere the system leaves no sign of its own.
 #[cfg(not(all(target_os = "macos", feature = "remote")))]
 pub fn is_by_the_system(_: &str, _: &str) -> bool {
     true

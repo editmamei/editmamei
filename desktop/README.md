@@ -294,7 +294,8 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   runs without a window; where it may not be drawn (Linux, or the system refused it), the window is minimized instead. "Start with Windows" is a switch that is off until the person sets it: an entry in their own list of
   startup programs, gone after an uninstall. On a Mac the entry is `<identifier>.background.plist` in their LaunchAgents folder, which
   macOS shows under Login Items; it stays when the app is dragged to the Trash, and then starts nothing. A start by the system opens no
-  window and no browser. A restart after an update is not one, so on a Mac the window is back then and remote control is off. On Linux the page has no such switch. While an edit runs, Windows and macOS do not go to sleep by
+  window and no browser. A restart after an update is not one: the window is back then, and remote control is off. On Windows the first start of
+  each version counts as that. On Linux the page has no such switch. While an edit runs, Windows and macOS do not go to sleep by
   themselves, and while remote control is on, macOS does not slow the app down for having no window (App Nap).
 - **Who may ask** (`jws.rs`, `policy.rs`): each call carries a short-lived grant signed for this computer, this verb and these
   arguments, and is used once, also after the app was started again. The computer proves itself with a key that stays in the OS keychain,
@@ -342,7 +343,7 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   Windows' own Cloud Files. It is on the Cloud photos page, off until the person turns it on, and does not need remote control to be
   on. Turning it on adds this computer to their account when it is in none: without a browser within 15 minutes of signing in to the
   app (Connect decides, once for each sign-in), and otherwise with a sign-in in the browser. It also starts the app with Windows from then on, without
-  a window: photos that are not downloaded can be opened only while it runs. The page has a switch for that, and what the person says
+  a window, except the first time after an update: photos that are not downloaded can be opened only while it runs. The page has a switch for that, and what the person says
   there stays when the folder is turned off and on again. Each photo is there once, with its real size and date: in the folder of an album, or beside those
   folders. Its bytes come when a program opens it, and "Always keep on this device" and "Free up space" work as in other cloud
   folders. While it is on, the app goes on with its window closed, as it does for remote control.
