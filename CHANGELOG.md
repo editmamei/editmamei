@@ -10,6 +10,8 @@ earlier versions are preserved in the archived wiki repository's
 
 ## [Unreleased]
 
+## [Editmamei Desktop 0.12.5] — 2026-12-27
+
 ### Added
 
 - **Remote control in Editmamei Desktop works on a Mac.** Ask for an edit on your phone or another computer, and your Mac
@@ -18,6 +20,25 @@ earlier versions are preserved in the archived wiki repository's
   It goes on with the window closed, and it can start by itself when you sign in to your Mac. macOS may ask whether
   Editmamei may control Photoshop: allow it. As on Windows, it is there for accounts whose plan includes it. The photo
   folder is on Windows only.
+
+### Changed
+
+- **Editmamei Desktop runs Editmamei Engine 2.1.6.** The changes of that version, below, are in the app too.
+
+### Fixed
+
+- **The photo folder in Desktop leaves hidden folders alone.** Folders like `.thumbnails` no longer become albums in your
+  account. One that is an album already stays one.
+- **Choosing Documents, Desktop or Downloads as the photo folder makes a new folder inside it.** So does a folder that holds
+  one of them. Desktop no longer offers to add everything in there to your account. One that was your photo folder before
+  can still be it.
+- **Desktop opens its window again after an update.** When Windows had started the app, it came back out of sight after an
+  update. Remote control, if you had set it to start with Windows, turned itself on again even if you had just turned it
+  off. Now the window is there, and Remote control waits for you.
+- **A switch in Desktop goes back when your choice was not saved.** On the Remote control page and for the photo folder it
+  stayed as you had clicked it, so it could look on while it was off.
+
+## [2.1.6] — 2026-12-27
 
 ### Changed
 
@@ -90,16 +111,6 @@ earlier versions are preserved in the archived wiki repository's
 - **Select Sky and Select Subject in Photoshop give the real reason when they find nothing.** A hidden or empty layer is
   named, where it used to say that Photoshop lacked its sky model. Both now read the lowest visible layer with a picture in
   it, and no longer show a hidden layer while they look.
-- **The photo folder in Desktop leaves hidden folders alone.** Folders like `.thumbnails` no longer become albums in your
-  account. One that is an album already stays one.
-- **Choosing Documents, Desktop or Downloads as the photo folder makes a new folder inside it.** So does a folder that holds
-  one of them. Desktop no longer offers to add everything in there to your account. One that was your photo folder before
-  can still be it.
-- **Desktop opens its window again after an update.** When Windows had started the app, it came back out of sight after an
-  update. Remote control, if you had set it to start with Windows, turned itself on again even if you had just turned it
-  off. Now the window is there, and Remote control waits for you.
-- **A switch in Desktop goes back when your choice was not saved.** On the Remote control page and for the photo folder it
-  stayed as you had clicked it, so it could look on while it was off.
 - **On a Mac, Photoshop is started when it is closed but something with its name still runs.** Photoshop Elements, a leftover
   helper, or the Photoshop of another person signed in to the same Mac used to count as yours.
 
