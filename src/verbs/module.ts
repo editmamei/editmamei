@@ -721,7 +721,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
         withTimeout(
           engine!.router.adapter(editor)!.listDocuments(engine!.context(undefined, editor)),
           LIST_TIMEOUT_MS,
-          'did not answer in time (it may still be starting)'
+          'did not answer in time (it may still be starting, or be busy or have a dialog open)'
         )
       )
     );

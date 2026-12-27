@@ -28,7 +28,7 @@ earlier versions are preserved in the archived wiki repository's
   fills in what the photo itself can tell (a size, a free name, the newest checkpoint), and takes another route where an
   editor lacks a setting. The answer lists each change in `adjusted`, and anything you didn't get in `not_done`.
 - **The tool list is shorter and says what each action needs.** Your assistant reads the whole list with every message.
-  It now says each thing once, is about a fifth smaller, and names the fields an action can't go without. It no longer
+  It now says each thing once, is about a sixth smaller, and names the fields an action can't go without. It no longer
   mentions fields, values or tools that the editor in use doesn't have. `tool_guide` still gives every range and default.
 - **A selection comes back with a picture.** `select` answers with the photo, the selected part washed red, and the share of
   the photo it covers, and it says so when that is nothing or everything. Your assistant sees a wrong selection before it
@@ -57,6 +57,9 @@ earlier versions are preserved in the archived wiki repository's
   failed. Healing on a copy no longer unlocks it at all.
 - **Undo works after asking what is selected in Photoshop.** Reading the selection left steps of its own in Photoshop's
   history, and the next undo refused.
+- **A Photoshop that is busy for a moment no longer fails your edit.** On Windows, Photoshop turns a call away while a dialog
+  is open or it is still working. Editmamei now tries again for up to 5 seconds, and for up to 30 seconds after a step that
+  took too long. It also waits before it reports a slow save or open as failed.
 - **Hidden layers and AI selections work the same when Photoshop is not in English.** Changing the opacity, or moving or
   resizing a hidden layer, now shows the layer and tries again, and a refused Select Subject, Select Sky, Focus Area or
   Sky Replacement says what to do next. Both looked for Photoshop's English error text; they now read its error number.

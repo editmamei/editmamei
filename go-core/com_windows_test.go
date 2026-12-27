@@ -119,3 +119,11 @@ func TestInvokeCOMReportsAnUnregisteredProgIDAsAttachFailure(t *testing.T) {
 		t.Fatalf("attach=%v err=%v", attach, err)
 	}
 }
+
+func TestHresultErrorEndsWithTheCode(t *testing.T) {
+	// The runner tells a busy Photoshop by the code at the very end of the text:
+	// the words before it are in the language of Windows.
+	if got := hresultError(0x8001010A).Error(); !strings.HasSuffix(got, "(0x8001010A)") {
+		t.Fatalf("got %q", got)
+	}
+}
