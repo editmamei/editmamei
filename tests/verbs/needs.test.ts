@@ -4,7 +4,8 @@
  *   - a call an editor runs breaks none, so putting calls right never changes one that works;
  *   - a call made to break a rule is refused by an editor the rule is about.
  */
-import { afterAll, describe, expect, it } from 'vitest';
+import { tmpdir } from 'node:os';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import { fieldsOfOp } from '@editmamei/verbs/check-args.ts';
 import { listsOpFields } from '@editmamei/verbs/define.ts';
@@ -24,6 +25,22 @@ import { useSessionLogSandbox } from '../fixtures/session-log-sandbox.ts';
 import { callsOf, LONGER_KEYS } from './needs-calls.ts';
 import { probe, PROBED, runsIn, verbNamed, type Args, type Refusal } from './probe.ts';
 import { wrongCalls, type WrongCall } from './wrong-calls.ts';
+
+// The calls here name Windows files on every machine, while a file an editor makes on its way (the
+// shadow under a cut-out) is a real one in this machine's temporary folder, held to its own rules.
+vi.mock('@editmamei/utils/local-path.ts', async (original) => {
+  const real = await original<typeof import('@editmamei/utils/local-path.ts')>();
+  const own = (v: unknown) => typeof v === 'string' && v.startsWith(tmpdir());
+  return {
+    ...real,
+    requireLocalPath: (field: string, value: unknown, opts = {}) =>
+      real.requireLocalPath(
+        field,
+        value,
+        own(value) ? { platform: process.platform, ...opts } : opts
+      ),
+  };
+});
 
 // What raw developers this machine has, and its path rules, must not change the result.
 setRawMachine(() => ({
