@@ -133,8 +133,15 @@ async function put(
 
 /** Another op that the fields given can only mean. */
 function otherOp(verb: VerbSpec, op: string, w: Work): string {
-  if (verb.name !== 'select' || !verb.opField) return op;
+  if (!verb.opField) return op;
   const { label, region } = w.args;
+  if (verb.name === 'place_image' && op === 'file') {
+    if (label === undefined && region === undefined && w.args.from_document === undefined)
+      return op;
+    w.replace({ ...w.args, [verb.opField]: 'cut_out' }, `${verb.opField} file read as cut_out`);
+    return 'cut_out';
+  }
+  if (verb.name !== 'select') return op;
   const to =
     op === 'object' && region === undefined && label !== undefined
       ? 'named_object'

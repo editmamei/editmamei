@@ -40,7 +40,7 @@ describe('PhotoCraft file paths', () => {
 
   const fields: Array<[string, string, (path: string) => Record<string, unknown>]> = [
     ['open_photo', 'default', (p) => ({ file_path: `${p}/photo.jpg` })],
-    ['place_image', 'default', (p) => ({ file_path: `${p}/logo.png` })],
+    ['place_image', 'file', (p) => ({ file_path: `${p}/logo.png` })],
     ['export_photo', 'default', (p) => ({ file_path: `${p}/out.jpg` })],
     ['add_effect', 'displace', (p) => ({ type: 'displace', file_path: `${p}/map.psd` })],
     ['add_effect', 'color_lookup', (p) => ({ type: 'color_lookup', lut: `${p}/film.cube` })],

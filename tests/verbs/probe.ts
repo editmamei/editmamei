@@ -20,6 +20,7 @@ import {
 import { resolvePlaces } from '@editmamei/verbs/places.ts';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { looksLikePath } from '@editmamei/utils/local-path.ts';
+import { withBeside, withPhotoCraftBeside } from '../fixtures/beside.ts';
 import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 import { BEFORE, LAYERS, SETUP } from '../fixtures/photocraft-examples.ts';
 
@@ -83,6 +84,7 @@ function fromSchema(s: Schema, field: string): unknown {
   }
   if (s.pattern?.includes('#')) return '#336699';
   if (/color/.test(field)) return '#336699';
+  if (/document$/.test(field)) return 'pc:1';
   if (/file|path$|lut/.test(field)) return 'C:/Photos/a.png';
   return 'Photo';
 }
@@ -148,10 +150,14 @@ export async function probe(
     executeScript: async () => ({}),
   };
   await setStage(editor, verb.name, op, ctx);
+  const runs =
+    op === 'cut_out'
+      ? (editor === photocraftAdapter ? withPhotoCraftBeside : withBeside)(ctx)
+      : ctx;
   try {
     const raw = normalizeCall(verb, verb.opField ? { [verb.opField]: op, ...given } : given);
     const checked = checkVerbArgs(verb, op, raw);
-    await binding.run(verb.prepare ? verb.prepare(op, checked) : checked, ctx);
+    await binding.run(verb.prepare ? verb.prepare(op, checked) : checked, runs);
     return undefined;
   } catch (e) {
     if (e instanceof VerbError) {

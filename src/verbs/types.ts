@@ -62,6 +62,18 @@ export interface FamilyInfo {
   purpose: string;
 }
 
+/** Other work in the same editor, for a binding that needs a second document or another verb. */
+export interface BesideCalls {
+  /** Run another verb, as this host binds it, on `doc` (made the active one) or on no document. */
+  run(verb: string, op: string, args: Record<string, unknown>, doc?: DocRef): Promise<ToolResult>;
+  /** The context for another document of this editor, which is made the active one. */
+  at(doc: DocRef): Promise<BindContext>;
+  /** Ids of the documents open now. */
+  open(): Promise<string[]>;
+  /** A document id a call gave, checked to be this editor's. */
+  parse(id: unknown): DocRef;
+}
+
 /** What a binding gets besides the verb's own arguments. */
 export interface BindContext {
   /** The target document, when the verb takes one and it was resolved. */
@@ -82,6 +94,8 @@ export interface BindContext {
    * this around each binding). Steps run last-in first-out; a failing step is ignored.
    */
   defer?(step: () => Promise<void>): void;
+  /** The engine provides this around each binding. */
+  beside?: BesideCalls;
 }
 
 /**

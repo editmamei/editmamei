@@ -218,6 +218,20 @@ describe('the engine that serves another device', () => {
     ).toBeUndefined();
   });
 
+  it('takes a cut-out from a shared file, or from an open photo it may see', () => {
+    const cut = (from: object, verb = 'place_image') =>
+      guard().problem(verb, { op: 'cut_out', label: 'dog', ...from });
+    expect(cut({ file_path: join(photos, 'a.jpg') })).toBeUndefined();
+    expect(cut({ from_document: 'gimp:2' })).toBeUndefined();
+    expect(cut({})).toBeDefined();
+    expect(cut({ file_path: join(root, 'Private', 'd.jpg') })).toBeDefined();
+    // One allowed source never excuses the other.
+    const both = { from_document: 'gimp:2', file_path: join(root, 'Private', 'd.jpg') };
+    expect(cut(both)).toBeDefined();
+    expect(cut({ from_document: 'gimp:2' }, 'layer')).toBeDefined();
+    expect(guard().problem('place_image', { op: 'file' })).toBeDefined();
+  });
+
   it('opens photos in the shared folders only', () => {
     const open = (file_path: unknown) => guard().problem('open_photo', { file_path });
     expect(open(join(photos, 'a.jpg'))).toBeUndefined();

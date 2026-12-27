@@ -96,6 +96,7 @@ export const USER_PATHS = new Set([
 
 /** Free-text fields that never hold the user's own words, and why. */
 export const NOT_USER_TEXT: Record<string, string> = {
+  from_document: 'a document id',
   'annotations[].color': 'a color',
   aspect: 'a ratio',
   label: "one of the object finder's names",

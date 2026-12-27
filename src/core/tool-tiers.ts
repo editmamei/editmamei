@@ -379,6 +379,8 @@ export const TOOL_TIERS: Record<string, Tier> = {
   gimp_modify_selection: 'community',
   // One object by name or box, cut out by the local segmentation model.
   gimp_select_object: 'dev',
+  // One selected thing, carried into another image as a masked layer.
+  gimp_cut_out: 'dev',
   gimp_layer_mask: 'community',
   gimp_get_selection_preview: 'community',
   gimp_match_layer: 'community',

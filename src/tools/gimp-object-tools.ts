@@ -8,7 +8,7 @@ import { OnnxSamSegmenter } from '../detection/sam-segmenter.js';
 import { encodeGrayPng } from '../editors/photocraft/image.js';
 import { validateArgs, type JsonSchemaObject } from '../utils/validate.js';
 import { toolGimpErrorResult } from '../utils/tool-helpers.js';
-import { GIMP_IMAGE_PROP, GIMP_REGION_PROP, readRender } from './gimp-shared.js';
+import { GIMP_IMAGE_PROP, GIMP_REGION_PROP, readRender, runGimpTool } from './gimp-shared.js';
 
 /**
  * One object as a saved selection. GIMP has no object selection of its own, so the picture is read
@@ -99,6 +99,71 @@ async function selectObject(
   }
 }
 
+const BOX_ITEMS = { type: 'array', items: { type: 'integer' }, minItems: 4, maxItems: 4 } as const;
+
+const cutOutSchema: JsonSchemaObject = {
+  type: 'object',
+  properties: {
+    op: {
+      type: 'string',
+      enum: ['copy', 'measure', 'place'],
+      description:
+        'copy: the image as it looks, merged into a new image. measure: its size, and the box around what channel selects. place: a part of from_image as a new layer here, masked by channel.',
+    },
+    image: GIMP_IMAGE_PROP,
+    from_image: { ...GIMP_IMAGE_PROP, description: 'place: the image the part comes from.' },
+    channel: {
+      type: 'string',
+      minLength: 1,
+      description: 'The saved selection: of image to measure, of from_image to place.',
+    },
+    keep: { ...BOX_ITEMS, description: 'place: the part of from_image, [x, y, width, height].' },
+    to: { ...BOX_ITEMS, description: 'place: where it goes in image, [x, y, width, height].' },
+    name: { type: 'string', description: 'place: the new layer.' },
+    parent_group: { type: 'integer', minimum: 1, description: 'place: a group layer’s id.' },
+  },
+  required: ['op', 'image'],
+};
+
+const cutOutTool = (gimp: GimpBackend): ToolDefinition => ({
+  tool: {
+    name: 'gimp_cut_out',
+    description: 'Headless GIMP: carry a selected thing from one image into another, masked.',
+    inputSchema: cutOutSchema,
+    outputSchema: {
+      type: 'object',
+      properties: {
+        image: { type: 'integer' },
+        width: { type: 'integer' },
+        height: { type: 'integer' },
+        layer: { type: 'string' },
+        layer_id: { type: 'integer' },
+        x: { type: 'integer' },
+        y: { type: 'integer' },
+      },
+    },
+    annotations: {
+      title: 'Cut Out (GIMP)',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  handler: (rawArgs) =>
+    runGimpTool({
+      gimp,
+      schema: cutOutSchema,
+      rawArgs,
+      op: 'cut_out',
+      successText: (r) => {
+        const { layer } = r as { layer?: string };
+        return layer ? `Placed "${layer}".` : 'Done.';
+      },
+      errorPrefix: 'Error cutting out',
+    }),
+});
+
 export function createGimpObjectTools(
   gimp: GimpBackend,
   deps: { segmenter?: OnnxSamSegmenter; cut?: typeof cutObject } = {}
@@ -134,5 +199,6 @@ export function createGimpObjectTools(
       handler: (args) =>
         selectObject(gimp, (sam ??= new OnnxSamSegmenter()), deps.cut ?? cutObject, args),
     },
+    cutOutTool(gimp),
   ];
 }

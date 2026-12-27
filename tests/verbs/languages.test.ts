@@ -9,12 +9,13 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
-import { isDirect, type BindContext, type EditorAdapter } from '@editmamei/verbs/types.ts';
+import { type BindContext, type EditorAdapter } from '@editmamei/verbs/types.ts';
 import { photoshopAdapter } from '@editmamei/verbs/adapters/photoshop.ts';
 import { gimpAdapter, resetGimpSelections } from '@editmamei/verbs/adapters/gimp.ts';
 import { setGimpSelection } from '@editmamei/verbs/adapters/gimp-state.ts';
 import { setRawMachine } from '@editmamei/verbs/raw-develop.ts';
 import { setPathPlatformForTests } from '@editmamei/utils/local-path.ts';
+import { withBeside } from '../fixtures/beside.ts';
 import { NOT_YET_IN_NEW_FORM } from './pending.ts';
 import {
   ABSENT,
@@ -98,7 +99,7 @@ for (const verb of VERBS) {
   for (const { name: op, example } of verb.ops) {
     for (const adapter of [photoshopAdapter, gimpAdapter]) {
       const binding = adapter.bindings[verb.name]?.[op];
-      if (!example || !binding || isDirect(binding)) continue;
+      if (!example || !binding) continue;
       for (const field of sweptFields(verb, op)) cases.push({ verb, op, adapter, field });
     }
   }
@@ -134,7 +135,7 @@ function run(c: (typeof cases)[number], value: string, name = value): Promise<Ou
     () =>
       adapter.bindings[verb.name]![op]!.run(
         callWith(verb, op, field, value, INSTEAD[keyOf(c)]),
-        ctx
+        op === 'cut_out' ? withBeside(ctx, sent) : ctx
       )
   );
 }
@@ -159,17 +160,6 @@ describe('fields that take text', () => {
       [photoshopAdapter, gimpAdapter].some((a) => a.bindings[v.name])
     );
     expect(unswept.filter((f) => bound.some((v) => freeTextFields(v).includes(f)))).toEqual([]);
-  });
-
-  it('go through bindings this sweep can run', () => {
-    const direct = VERBS.flatMap((v) =>
-      [photoshopAdapter, gimpAdapter].flatMap((a) =>
-        Object.entries(a.bindings[v.name] ?? {})
-          .filter(([, b]) => b && isDirect(b))
-          .map(([op]) => `${v.name} ${op} ${a.editor}`)
-      )
-    );
-    expect(direct).toEqual([]);
   });
 });
 

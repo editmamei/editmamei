@@ -41,6 +41,8 @@ import {
   type Style,
 } from '../../../editors/photocraft/styles.js';
 import { VerbError, type AdapterBindings, type Binding } from '../../types.js';
+import { placeCutOut } from './cut-out.js';
+import { photocraftCutOut } from './cut-out-photocraft.js';
 import { anchorFraction, freeParts, scalePercents } from './fields.js';
 import { checkStyleFields, STYLE_DEFAULTS } from './photoshop.js';
 import { STYLE_FIELDS } from './spec.js';
@@ -301,7 +303,8 @@ export const photocraftLayers: AdapterBindings = {
   },
   transform_layer: Object.fromEntries(Object.keys(LABEL).map((op) => [op, transformOp(op)])),
   place_image: {
-    default: direct(async (a, ctx) => {
+    cut_out: { run: (a, ctx) => placeCutOut(a, ctx, photocraftCutOut) },
+    file: direct(async (a, ctx) => {
       const at = a.at as number[] | undefined;
       const r = await placeImage(
         photoCraft(),

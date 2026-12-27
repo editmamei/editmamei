@@ -379,6 +379,8 @@ export type ColorMode = 'rgb' | 'grayscale' | 'cmyk' | 'lab';
 
 /** Whole-document commands (the Image menu). Sizes are in pixels. */
 export const image = {
+  /** The document as it looks, as a new document of one layer. */
+  mergedCopy: (name: string) => step('image.duplicate', { name, mergedOnly: true }),
   crop: (r: { x: number; y: number; width: number; height: number }) => step('image.crop', r),
   /** Crop, keeping the layers' pixels past the frame: shadows and strokes at its edge stay right. */
   frame: (r: { x: number; y: number; width: number; height: number }) =>

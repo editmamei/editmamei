@@ -193,10 +193,7 @@ describe('place_image group', () => {
           ? { content: [], structuredContent: tree }
           : { content: [], structuredContent: { name: 'L', layer_id: 5 } },
     });
-    await ops(gimpLayers, 'place_image').default.run(
-      { file_path: 'C:/a.png', group: 'Edits' },
-      h.ctx
-    );
+    await ops(gimpLayers, 'place_image').file.run({ file_path: 'C:/a.png', group: 'Edits' }, h.ctx);
     expect(h.calls.find((c) => c.tool === 'gimp_place_image')!.args).toMatchObject({
       parent_group: 9,
       position: 0,
@@ -206,7 +203,7 @@ describe('place_image group', () => {
   it('GIMP refuses a group that is not there, before placing', async () => {
     const h = harness('gimp', '3', { tool: () => ({ content: [], structuredContent: tree }) });
     await expect(
-      ops(gimpLayers, 'place_image').default.run({ file_path: 'C:/a.png', group: 'Top' }, h.ctx)
+      ops(gimpLayers, 'place_image').file.run({ file_path: 'C:/a.png', group: 'Top' }, h.ctx)
     ).rejects.toMatchObject({ code: 'bad_input' });
     expect(h.calls.map((c) => c.tool)).toEqual(['gimp_inspect']);
   });
@@ -218,7 +215,7 @@ describe('place_image group', () => {
           ? { content: [], structuredContent: { layerBounds: { width: 4, height: 4 } } }
           : undefined,
     });
-    await ops(photoshopLayers, 'place_image').default.run(
+    await ops(photoshopLayers, 'place_image').file.run(
       { file_path: 'C:/a.png', group: 'Edits' },
       h.ctx
     );

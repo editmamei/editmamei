@@ -172,7 +172,8 @@ export function normalizeCall(
 /**
  * The op a call without one means: the verb's defaultOp when it gives no field of its own, else
  * the one op that takes every field given and has what it requires, unless that op deletes or
- * flattens (or the verb is destructive). Undefined when that's not one.
+ * flattens (or the verb is destructive); with none like that, the defaultOp if it takes them all.
+ * Undefined when that's not one.
  */
 function inferOp(
   verb: VerbSpec,
@@ -191,7 +192,12 @@ function inferOp(
       given.every((k) => (o.fields ?? []).includes(k)) &&
       (o.requires ?? []).every((r) => args[r] !== undefined)
   );
-  return fits.length === 1 && !DESTRUCTIVE_OP.test(fits[0].name) ? fits[0].name : undefined;
+  if (fits.length) {
+    return fits.length === 1 && !DESTRUCTIVE_OP.test(fits[0].name) ? fits[0].name : undefined;
+  }
+  // The default op, when what it lacks may only have another name.
+  const usual = verb.ops.find((o) => o.name === verb.defaultOp);
+  return usual && given.every((k) => (usual.fields ?? []).includes(k)) ? usual.name : undefined;
 }
 
 /** Ops never guessed from the fields alone: each deletes, merges or replaces something. */

@@ -14,6 +14,7 @@ import { photocraftAdapter } from '@editmamei/verbs/adapters/photocraft.ts';
 import { setPhotoCraft } from '@editmamei/editors/photocraft/connection.ts';
 import { PINNED_COMMANDS } from '@editmamei/backends/photocraft/backend.ts';
 import { CATALOGUE, fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
+import { withPhotoCraftBeside } from '../fixtures/beside.ts';
 import { BEFORE, LAYERS, SETUP, type Call } from '../fixtures/photocraft-examples.ts';
 import { setRawMachine } from '@editmamei/verbs/raw-develop.ts';
 import { setPathPlatformForTests } from '@editmamei/utils/local-path.ts';
@@ -72,7 +73,10 @@ const CTX = {
 
 async function call([verbName, op, args]: Call): Promise<void> {
   const verb = CORE_VERBS.find((v) => v.name === verbName)!;
-  await photocraftAdapter.bindings[verbName]![op]!.run(checkVerbArgs(verb, op, args), CTX);
+  await photocraftAdapter.bindings[verbName]![op]!.run(
+    checkVerbArgs(verb, op, args),
+    withPhotoCraftBeside(CTX)
+  );
 }
 
 /** Parameters a command takes that its documentation names in prose, not as "name": keys. */
@@ -260,7 +264,7 @@ describe('PhotoCraft binding contract', () => {
       const key = `${verbName} ${op}`;
       let threw: unknown;
       try {
-        await binding.run(checkVerbArgs(verb, op, example!), CTX);
+        await binding.run(checkVerbArgs(verb, op, example!), withPhotoCraftBeside(CTX));
       } catch (e) {
         threw = e;
       }

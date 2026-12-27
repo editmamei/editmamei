@@ -15,6 +15,8 @@ import {
 } from '../../adapters/photoshop-lib.js';
 import { hexToRgb, must, ok, pick, sc, withFields } from '../../adapters/util.js';
 import { anchorFraction, scalePercents, freeParts } from './fields.js';
+import { placeCutOut } from './cut-out.js';
+import { photoshopCutOut } from './cut-out-photoshop.js';
 import { STYLE_FIELDS } from './spec.js';
 import {
   READ_SELECTION_OUTLINE,
@@ -755,6 +757,12 @@ const placeImage = bind(
   { needs: ['ps_transform_layer', 'ps_set_layer'] }
 );
 
+const cutOut: Binding = {
+  // The tool behind each mode of select; without them there is nothing to cut with.
+  needs: ['ps_select'],
+  run: (a, ctx) => placeCutOut(a, ctx, photoshopCutOut),
+};
+
 // ── apply_image ─────────────────────────────────────────────────────────────
 
 /** One channel of a source, in Photoshop's Apply Image and Calculations terms. */
@@ -847,6 +855,6 @@ export const photoshopLayers: AdapterBindings = {
     }),
   },
   transform_layer: transformOps,
-  place_image: { default: placeImage },
+  place_image: { file: placeImage, cut_out: cutOut },
   apply_image: applyOps,
 };

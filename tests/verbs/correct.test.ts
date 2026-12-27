@@ -505,6 +505,8 @@ describe('a call it can’t be sure of', () => {
     relight: 'new_layer',
     replace_sky:
       'edge_light_pct fade_edge foreground_light_pct harmonize_pct shift_edge sky sky_brightness sky_name sky_warmth',
+    // Never left out: with either, op=file is read as cut_out (correct/rules.ts).
+    place_image: 'from_document label',
     shape: 'corner_radius_px fill',
     path: 'anti_alias closed color current_brush feather_px flatness handles size_px tolerance_px tool',
     guides: 'columns orientation position_px rows',

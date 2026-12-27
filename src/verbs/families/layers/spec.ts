@@ -367,27 +367,67 @@ export const placeImage = defineVerb({
   name: 'place_image',
   family: 'editing',
   title: 'Place an image',
-  what: 'Add an image file to the document as a new layer above the selected one: a smart object in Photoshop, so it scales without losing detail.',
-  when: 'For a logo, a texture or a second photo. To cut a subject onto a new background, place the photo, select mode=subject, then layer_mask op=create: no exported cutout needed. Use open_photo to edit the file on its own.',
+  what: 'Add an image to the document as a new layer above the selected one: a whole file, or one thing cut out of another photo.',
+  when: 'For a logo, a texture or a second photo, and for "put this person in that photo": op=cut_out does that in one call, on the photo it goes into. Use open_photo to edit the file on its own.',
+  opField: 'op',
+  defaultOp: 'file',
   ops: [
     {
-      name: 'default',
+      name: 'file',
       consistency: 'exact',
       summary:
         'file_path is required; at is where its top-left corner goes (default [0, 0]); width_px or height_px alone sizes it evenly, both together stretch it to that box, scale_percent sizes it evenly by percent; name names the new layer; group puts it inside that group, at its top.',
       fields: ['file_path', 'at', 'width_px', 'height_px', 'scale_percent', 'name', 'group'],
       requires: ['file_path'],
       example: {
+        op: 'file',
         file_path: '⟦desktop|C:/Photos/⟧logo.png',
         at: [40, 40],
         scale_percent: 50,
         name: 'Logo',
       },
     },
+    {
+      name: 'cut_out',
+      consistency: 'intent',
+      summary:
+        'One thing out of another photo, on this one: label names it ("person", "dog"), or region is a box around it. The photo comes from from_document (open) or file_path, and is left as it is. Left out, size and place are worked out, and a side its own photo cuts off goes to the same edge here. at, width_px and height_px are for the visible thing. It keeps a mask that can be changed later.',
+      fields: [
+        'label',
+        'from_document',
+        'file_path',
+        'region',
+        'at',
+        'width_px',
+        'height_px',
+        'scale_percent',
+        'name',
+        'group',
+      ],
+      requires: ['label'],
+      example: { op: 'cut_out', label: 'dog', file_path: '⟦desktop|C:/Photos/⟧beach.jpg' },
+    },
   ],
   input: {
     type: 'object',
     properties: {
+      op: { type: 'string', description: 'What to add. Default: file.' },
+      label: {
+        type: 'string',
+        minLength: 1,
+        description:
+          'cut_out: the thing in plain words, like "person" or "dog"; "subject" is the main subject of that photo.',
+      },
+      from_document: {
+        type: 'string',
+        description:
+          'cut_out: the open photo to take it from, by its document id. Give this or file_path.',
+      },
+      region: {
+        ...REGION,
+        description:
+          'cut_out: a box around the thing, in pixels of the photo it comes from: which one of several, or something with no common name.',
+      },
       file_path: {
         ...FILE_PATH,
         description:
@@ -429,7 +469,7 @@ export const placeImage = defineVerb({
   },
   scope: 'document',
   activity: 'mutate',
-  replaces: ['ps_place_image', 'gimp_place_image'],
+  replaces: ['ps_place_image', 'gimp_place_image', 'gimp_cut_out'],
 });
 
 /** Photoshop's Apply Image and Calculations modes, in the shared blend mode names. */

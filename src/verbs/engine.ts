@@ -45,6 +45,7 @@ import type { SurfaceText } from './places.js';
 import { parseEditor, Router } from './router.js';
 import {
   VerbError,
+  type BesideCalls,
   type BindContext,
   type Binding,
   type DocRef,
@@ -414,6 +415,43 @@ export class VerbEngine {
     return undefined;
   }
 
+  /** Other verbs and documents of the same editor, for a binding that needs them (types.ts). */
+  private besideCalls(adapter: EditorAdapter, ctx: BindContext): BesideCalls {
+    const { editor } = adapter;
+    const at = async (doc: DocRef): Promise<BindContext> => {
+      const there = { ...ctx, doc };
+      await adapter.focus?.(doc, there);
+      return there;
+    };
+    return {
+      at,
+      run: async (verb, op, args, doc) => {
+        const spec = CORE_VERBS.find((v) => v.name === verb);
+        const binding = this.router.available(editor, verb, op);
+        if (!spec || !binding) {
+          throw new VerbError(
+            `${this.router.editors.label(editor)} can't do ${verb} ${op} here.`,
+            'unsupported_op'
+          );
+        }
+        const checked = this.checked(spec, op, {
+          ...args,
+          ...(spec.opField ? { [spec.opField]: op } : {}),
+        });
+        return binding.run(checked, doc ? await at(doc) : { ...ctx, doc: undefined });
+      },
+      open: async () => (await adapter.listDocuments({ ...ctx, doc: undefined })).map((d) => d.id),
+      parse: (id) => {
+        const doc = parseDoc(id, [editor], this.router.editors);
+        if (doc?.editor === editor) return doc;
+        throw new VerbError(
+          `${String(id)} is not a photo open in ${this.router.editors.label(editor)}. Give the photo's file_path instead.`,
+          'bad_input'
+        );
+      },
+    };
+  }
+
   private reader(editor: EditorId, ctx: BindContext): DocReader {
     return new DocReader(
       (verb, op, args) => this.side(editor, ctx, verb, op, args),
@@ -574,6 +612,7 @@ export class VerbEngine {
           }
         : {}),
     };
+    runCtx.beside = this.besideCalls(route.adapter, runCtx);
     const settle = async () => {
       for (const step of deferred.splice(0).reverse()) {
         try {

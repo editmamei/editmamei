@@ -57,7 +57,7 @@ describe('place_image height_px', () => {
         tool: (t) =>
           t === 'ps_place_image' ? { content: [], structuredContent: placed } : undefined,
       });
-      await ops(photoshopLayers, 'place_image').default.run({ file_path: 'C:/a.png', ...a }, h.ctx);
+      await ops(photoshopLayers, 'place_image').file.run({ file_path: 'C:/a.png', ...a }, h.ctx);
       return h.calls.filter((c) => c.tool === 'ps_transform_layer' && c.args.op === 'scale')[0]
         .args;
     };
@@ -73,7 +73,7 @@ describe('place_image height_px', () => {
     const h = harness('gimp', '3', {
       tool: () => ({ content: [], structuredContent: { name: 'L', layer_id: 5 } }),
     });
-    await ops(gimpLayers, 'place_image').default.run(
+    await ops(gimpLayers, 'place_image').file.run(
       { file_path: 'C:/a.png', width_px: 300, height_px: 120 },
       h.ctx
     );
@@ -83,7 +83,7 @@ describe('place_image height_px', () => {
       [photoshopLayers, 'photoshop'],
     ] as const) {
       await expect(
-        ops(b, 'place_image').default.run(
+        ops(b, 'place_image').file.run(
           { file_path: 'C:/a.png', height_px: 5, scale_percent: 50 },
           harness(e).ctx
         )

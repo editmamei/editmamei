@@ -46,6 +46,7 @@ import {
 import {
   forgetTrackedHistory,
   readHistory,
+  runAside,
   sameHistory,
   setTrackedHistory,
   trackedHistory,
@@ -75,6 +76,8 @@ import { isRemote } from '../../../core/remote-guard.js';
 import { remoteDocuments } from '../../../core/remote-documents.js';
 import { resolveSidecarPath } from '../../../raw/sidecar-path.js';
 import { js } from '../text/photoshop.js';
+import { getSelectionInfo } from '../../../api/extendscript/_helpers.js';
+import { selectionInfoResult } from '../../../tools/selection-tools.js';
 import { withCameraRawReport } from '../../raw-develop.js';
 import { describePsLayer, readLayerScript, type PsLayerRead } from './ps-layer.js';
 
@@ -243,6 +246,18 @@ const selectAi = (tool: string) =>
     await featherAfter(ctx, a);
     return r;
   });
+
+/** What is selected, measured on a temporary channel; the history steps back over that channel. */
+const READ_SELECTION_INFO = `if(!app.documents.length)return {has_selection:false};
+${getSelectionInfo}
+var dh=app.activeDocument;var h0=dh.activeHistoryState;
+try{return getSelectionInfo();}finally{if(dh.activeHistoryState!==h0)dh.activeHistoryState=h0;}`;
+
+async function readSelection(ctx: BindContext): Promise<ToolResult> {
+  const info = await runAside(ctx, READ_SELECTION_INFO);
+  if (!info) throw new VerbError('Photoshop did not say what is selected.', 'edit_failed');
+  return selectionInfoResult(info);
+}
 
 /** The Action Manager event for each way a new selection meets the old one. */
 const COMBINE_EVENT: Record<string, string> = {
@@ -1742,7 +1757,7 @@ export const photoshopCore: AdapterBindings = {
     layers: bind('ps_inspect', (_a, ctx) => ctx.invoke('ps_inspect', { what: 'layer_tree' })),
     history: bind('ps_inspect', (_a, ctx) => ctx.invoke('ps_inspect', { what: 'history' })),
     selection: bind('ps_inspect', (_a, ctx) =>
-      ctx.invoke('ps_inspect', { what: 'selection_info' })
+      ctx.executeScript ? readSelection(ctx) : ctx.invoke('ps_inspect', { what: 'selection_info' })
     ),
     metadata: bind('ps_inspect', (a, ctx) =>
       ctx.invoke('ps_inspect', { what: 'metadata', ...pick(a, 'sections') })

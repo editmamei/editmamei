@@ -60,7 +60,7 @@ const quarter: Cut = async (_sam, _img, { width, height }) => ({
 describe('gimp_select_object', () => {
   it('is one well-formed dev-tier tool with a time budget', () => {
     const { tools } = harness(quarter);
-    expect(tools.map((t) => t.tool.name)).toEqual(['gimp_select_object']);
+    expect(tools.map((t) => t.tool.name)).toEqual(['gimp_select_object', 'gimp_cut_out']);
     assertToolShape(tools);
     expect(TOOL_TIERS['gimp_select_object']).toBe('dev');
     expect(TOOL_TIMEOUT_BUDGETS_MS['gimp_select_object']).toBeGreaterThanOrEqual(60_000);

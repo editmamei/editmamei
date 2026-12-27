@@ -27,11 +27,16 @@ earlier versions are preserved in the archived wiki repository's
 - **A call that is slightly wrong now runs instead of failing.** Editmamei reads a field given under another name,
   fills in what the photo itself can tell (a size, a free name, the newest checkpoint), and takes another route where an
   editor lacks a setting. The answer lists each change in `adjusted`, and anything you didn't get in `not_done`.
+- **A selection comes back with a picture.** `select` answers with the photo, the selected part washed red, and the share of
+  the photo it covers, and it says so when that is nothing or everything. Your assistant sees a wrong selection before it
+  edits with it.
 - **A call that can't run says what to send.** Where the engine can work it out, the refusal ends with a whole call that
   works. File names, deletes and other steps that need your say are never decided for you.
 
 ### Fixed
 
+- **Undo works after asking what is selected in Photoshop.** Reading the selection left steps of its own in Photoshop's
+  history, and the next undo refused.
 - **Hidden layers and AI selections work the same when Photoshop is not in English.** Changing the opacity, or moving or
   resizing a hidden layer, now shows the layer and tries again, and a refused Select Subject, Select Sky, Focus Area or
   Sky Replacement says what to do next. Both looked for Photoshop's English error text; they now read its error number.

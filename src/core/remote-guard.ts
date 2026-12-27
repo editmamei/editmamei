@@ -31,6 +31,8 @@ interface RemoteRule {
   raw?: true;
   /** Its `photos` names open documents, one for each place in a layout. A verb without this takes no such field. */
   photos?: true;
+  /** Its `from_document` names another open document. A verb without this takes no such field. */
+  from?: true;
   /** Its `documents` lists open documents. A verb without this takes no such field. */
   documents?: true;
   /** The ops that read a list of files, the field that lists them, and the field that names the folder for what is made. */
@@ -69,7 +71,7 @@ export const REMOTE_VERBS: Readonly<Record<string, RemoteRule>> = {
   layer_style: { need: 'edit', look: ['list'] },
   smart_object: { need: 'edit' },
   transform_layer: { need: 'edit' },
-  place_image: { need: 'edit', path: 'read' },
+  place_image: { need: 'edit', path: 'read', from: true },
   modify_selection: { need: 'edit' },
   saved_selection: { need: 'edit', look: ['list'], never: ['import'] },
   new_canvas: { need: 'edit' },
@@ -284,6 +286,7 @@ export class RemoteGuard {
     if (missing) return SWITCHED_OFF[missing];
     return (
       this.documentProblem(verb, args) ??
+      this.fromProblem(rule, args) ??
       this.photosProblem(rule, args) ??
       this.documentsProblem(rule, args) ??
       this.pathProblem(rule, args) ??
@@ -332,6 +335,13 @@ export class RemoteGuard {
     return this.documents.isOurs(id) || this.documents.all
       ? undefined
       : 'That photo is not open for Remote control.';
+  }
+
+  /** The open photo that something is taken from is held to what a `document` is. */
+  private fromProblem(rule: RemoteRule, args: Record<string, unknown>): string | undefined {
+    if (args.from_document === undefined) return undefined;
+    if (!rule.from) return 'This takes no from_document through Remote control.';
+    return this.unreachable(args.from_document);
   }
 
   /** Each open document that a layout shows is held to what a `document` is. */
@@ -441,6 +451,8 @@ export class RemoteGuard {
     if (!rule.path) return undefined;
     const value = args[field];
     if (rule.path === 'folder' && value === undefined) return undefined;
+    // The other place it can come from, already held to its own rule.
+    if (rule.from && value === undefined && args.from_document !== undefined) return undefined;
     if (typeof value !== 'string' || !value) return `${field} is needed.`;
     if (rule.path === 'write') return this.newFileProblem(value);
     if (rule.path === 'read') return this.photoProblem(value, rule.raw === true);

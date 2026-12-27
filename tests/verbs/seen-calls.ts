@@ -32,7 +32,7 @@ export const SEEN: readonly SeenCall[] = [
     why: 'source for file_path',
     verb: 'place_image',
     args: { source: 'C:/Photos/logo.png', at: [40, 40] },
-    means: { offers: { file_path: 'C:/Photos/logo.png', at: [40, 40] } },
+    means: { offers: { op: 'file', file_path: 'C:/Photos/logo.png', at: [40, 40] } },
   },
   {
     why: 'layer_name for layer',

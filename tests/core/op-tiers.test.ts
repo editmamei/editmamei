@@ -39,7 +39,7 @@ describe('op tiers', () => {
     // A new op starts at dev until it is promoted: its row says so, and it is listed below.
     const blocked = pcKeys.filter((k) => OP_TIERS[k] !== 'community' && OP_TIERS[k] !== 'dev');
     expect(blocked).toEqual([]);
-    expect(pcKeys.filter((k) => OP_TIERS[k] === 'dev')).toEqual([]);
+    expect(pcKeys.filter((k) => OP_TIERS[k] === 'dev')).toEqual(['place_image_cut_out_photocraft']);
     expect(isOpAllowedInEdition('select', 'subject', 'photocraft', 'community')).toBe(true);
     expect(isOpAllowedInEdition('open_photo', 'default', 'photocraft', 'pro')).toBe(true);
   });
