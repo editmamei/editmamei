@@ -19,14 +19,44 @@ earlier versions are preserved in the archived wiki repository's
 
 ### Changed
 
+- **Your assistant finds a photo in one step.** `list_folder` looks through a folder and the folders inside it, and
+  `find` takes your own words: part of a name, a date, a type, a keyword. It says what each photo is: pixel size, date
+  taken, camera, stars and keywords. With `sheet` it shows up to 20 photos small in one numbered picture. For this it
+  now reads the photos themselves, where it used to read names and sizes only. It never gives a photo's GPS
+  position, and it doesn't download photos that are only in the cloud.
 - **A call that is slightly wrong now runs instead of failing.** Editmamei reads a field given under another name,
   fills in what the photo itself can tell (a size, a free name, the newest checkpoint), and takes another route where an
   editor lacks a setting. The answer lists each change in `adjusted`, and anything you didn't get in `not_done`.
+- **The tool list is shorter and says what each action needs.** Your assistant reads the whole list with every message.
+  It now says each thing once, is about a sixth smaller, and names the fields an action can't go without. It no longer
+  mentions fields, values or tools that the editor in use doesn't have. `tool_guide` still gives every range and default.
+- **A selection comes back with a picture.** `select` answers with the photo, the selected part washed red, and the share of
+  the photo it covers, and it says so when that is nothing or everything. Your assistant sees a wrong selection before it
+  edits with it.
 - **A call that can't run says what to send.** Where the engine can work it out, the refusal ends with a whole call that
   works. File names, deletes and other steps that need your say are never decided for you.
+- **A text can be changed and moved in one call.** `text` `op=set` now takes `at` with another change: the text is changed,
+  then put there.
 
 ### Fixed
 
+- **A curve with many points no longer fails in Photoshop and PhotoCraft.** Photoshop takes 16 points and answered a longer
+  curve with "a program error"; PhotoCraft takes 19. A longer curve is now thinned to that, and keeps its shape.
+- **"Background" still finds that layer after an edit unlocked it.** Photoshop and PhotoCraft call it "Layer 0" from then on,
+  and the next edit of it failed. Every edit now also finds a layer whose name is written in other letters.
+- **The Background can be moved in PhotoCraft.** It was refused, though it could be turned and scaled.
+- **Undo in Photoshop takes back what it can.** Asked for more steps than there were, it undid nothing.
+- **A new adjustment in Photoshop says rightly whether it is clipped, inverted and in a group.** The answer said no to each,
+  though the layer was right.
+- **An adjustment clipped to a layer in Photoshop stays clipped when that layer is copied or repaired.** Photoshop let go of
+  it, and it then changed everything below.
+- **A second repair of the same layer in Photoshop shows.** It goes on the copy the first repair made, where it used to land
+  hidden underneath it.
+- **The shape of a layer can be added to, taken from or crossed with a selection in Photoshop.** It always failed.
+- **Photoshop's Background keeps its name when an edit unlocks it.** It became "Layer 0", and the next call that named it
+  failed. Healing on a copy no longer unlocks it at all.
+- **Undo works after asking what is selected in Photoshop.** Reading the selection left steps of its own in Photoshop's
+  history, and the next undo refused.
 - **A Photoshop that is busy for a moment no longer fails your edit.** On Windows, Photoshop turns a call away while a dialog
   is open or it is still working. Editmamei now tries again for up to 5 seconds, and for up to 30 seconds after a step that
   took too long. It also waits before it reports a slow save or open as failed.
@@ -36,6 +66,9 @@ earlier versions are preserved in the archived wiki repository's
 - **Hidden layers and AI selections work the same when Photoshop is not in English.** Changing the opacity, or moving or
   resizing a hidden layer, now shows the layer and tries again, and a refused Select Subject, Select Sky, Focus Area or
   Sky Replacement says what to do next. Both looked for Photoshop's English error text; they now read its error number.
+- **Select Sky and Select Subject in Photoshop give the real reason when they find nothing.** A hidden or empty layer is
+  named, where it used to say that Photoshop lacked its sky model. Both now read the lowest visible layer with a picture in
+  it, and no longer show a hidden layer while they look.
 - **The photo folder in Desktop asks before many photos go, also when they go a few at a time.** It counts the photos that
   were deleted in your account over the last 24 hours, and a question it asked stays until you answer it.
 - **The photo folder in Desktop leaves hidden folders alone.** Folders like `.thumbnails` no longer become albums in your

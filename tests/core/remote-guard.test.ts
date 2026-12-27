@@ -16,6 +16,7 @@ import {
   REMOTE_VERBS,
   remoteGuardFromEnv,
   RemoteGuard,
+  sharedFoldersFromEnv,
 } from '@editmamei/core/remote-guard.ts';
 import { RemoteDocuments, setRemoteDocuments } from '@editmamei/core/remote-documents.ts';
 import { holdDocument, leftActive } from '@editmamei/core/steady-document.ts';
@@ -217,6 +218,20 @@ describe('the engine that serves another device', () => {
     ).toBeUndefined();
   });
 
+  it('takes a cut-out from a shared file, or from an open photo it may see', () => {
+    const cut = (from: object, verb = 'place_image') =>
+      guard().problem(verb, { op: 'cut_out', label: 'dog', ...from });
+    expect(cut({ file_path: join(photos, 'a.jpg') })).toBeUndefined();
+    expect(cut({ from_document: 'gimp:2' })).toBeUndefined();
+    expect(cut({})).toBeDefined();
+    expect(cut({ file_path: join(root, 'Private', 'd.jpg') })).toBeDefined();
+    // One allowed source never excuses the other.
+    const both = { from_document: 'gimp:2', file_path: join(root, 'Private', 'd.jpg') };
+    expect(cut(both)).toBeDefined();
+    expect(cut({ from_document: 'gimp:2' }, 'layer')).toBeDefined();
+    expect(guard().problem('place_image', { op: 'file' })).toBeDefined();
+  });
+
   it('opens photos in the shared folders only', () => {
     const open = (file_path: unknown) => guard().problem('open_photo', { file_path });
     expect(open(join(photos, 'a.jpg'))).toBeUndefined();
@@ -241,10 +256,39 @@ describe('the engine that serves another device', () => {
       expect(open(f), String(f)).toBeDefined();
     expect(guard().problem('list_folder', { path: photos })).toBeUndefined();
     expect(guard().problem('list_folder', { path: root })).toBeDefined();
+    // With no path it is about every shared folder. An empty one, or one that is no text, is still a mistake.
+    expect(guard().problem('list_folder', { find: 'boat', page: 2 })).toBeUndefined();
+    for (const path of ['', null, 3, ['x']])
+      expect(guard().problem('list_folder', { path }), String(path)).toBeDefined();
     // With no folders named, there are none: never the whole home folder.
     const bare = remoteGuardFromEnv({ EDITMAMEI_REMOTE_CONTROL: 'preview,edit,save' })!;
     expect(bare.problem('open_photo', { file_path: join(photos, 'a.jpg') })).toBeDefined();
     expect(bare.problem('export_photo', { file_path: join(out, 'new.jpg') })).toBeDefined();
+  });
+
+  it('shows small pictures only when previews are allowed', () => {
+    const only = (allowed: string) =>
+      new RemoteGuard(allowed, [photos], out).problem('list_folder', { sheet: true });
+    expect(only('preview')).toBeUndefined();
+    expect(only('look,edit,save')).toContain('Previews are switched off');
+    expect(new RemoteGuard('look', [photos], out).problem('list_folder', { sheet: false })).toBe(
+      undefined
+    );
+  });
+
+  it('leaves out a shared folder that has become a link', () => {
+    const env = (...roots: string[]) => ({
+      EDITMAMEI_REMOTE_CONTROL: 'look',
+      EDITMAMEI_PHOTOCRAFT_READ_ROOTS: roots.join(delimiter),
+      EDITMAMEI_PHOTOCRAFT_WRITE_ROOT: out,
+    });
+    const at = (p: string) => realpathSync.native(p);
+    expect(sharedFoldersFromEnv({})).toBeUndefined();
+    expect(sharedFoldersFromEnv({ ...env(at(photos), at(out)) })).toEqual({
+      folders: [at(photos)],
+      output: at(out) === out ? out : undefined,
+    });
+    expect(sharedFoldersFromEnv(env(join(at(photos), 'way-out')))!.folders).toEqual([]);
   });
 
   it('saves only a new photo, straight in the output folder', () => {
@@ -278,6 +322,7 @@ describe('the engine that serves another device', () => {
           look_ops?: string[];
           ops?: string[];
           fields: string[];
+          field_needs?: Record<string, string>;
           read?: string[];
           raw?: boolean;
           folder?: string[];
@@ -300,6 +345,7 @@ describe('the engine that serves another device', () => {
       const mine = REMOTE_VERBS[name];
       expect(v.needs ?? 'look', name).toBe(mine.need);
       expect(v.look_ops ?? [], name).toEqual(mine.look ?? []);
+      expect(v.field_needs ?? {}, name).toEqual(mine.fields ?? {});
       expect(
         (v.ops ?? []).filter((o) => mine.never?.includes(o)),
         name
@@ -350,6 +396,22 @@ describe('the server under the guard', () => {
       vi.unstubAllEnvs();
     }
   }
+
+  it('looks for a file in every shared folder when the call names none, and only for another device', async () => {
+    for (const [k, v] of Object.entries(env('preview'))) vi.stubEnv(k, v);
+    try {
+      const s = new EditmameiServer() as unknown as Inside;
+      const r = await s.handleToolCall('list_folder', { find: 'a.jpg' });
+      expect(r.isError ?? false, JSON.stringify(r.content)).toBe(false);
+      const { entries } = r.structuredContent as { entries: { path: string }[] };
+      expect(entries.map((e) => e.path)).toEqual([join(photos, 'a.jpg')]);
+      vi.stubEnv('EDITMAMEI_REMOTE_CONTROL', undefined);
+      const own = new EditmameiServer() as unknown as Inside;
+      expect((await own.handleToolCall('list_folder', { find: 'a.jpg' })).isError).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('neither lists nor runs a tool that is not for another device', async () => {
     const { s, ran } = started('preview,edit,save');

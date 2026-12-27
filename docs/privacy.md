@@ -77,7 +77,7 @@ run. These are the keys:
 | `telemetry.features` | boolean | `true` (on) for a new install | The names of editing features and tool options used: values a tool's schema declares, and script operations from a [published list](feature-names.md), with no install ID. Only sent while `telemetry.usage` is on. On an install from before this setting existed, it is absent, which means off, until you answer. |
 | `telemetry.diagnostics` | boolean | `false` (off) | Extra sanitized error detail for bug-hunting. The opt-in tier. |
 | `telemetry.install_id` | string | random | A random ID, minted once, so installs can be counted without knowing who you are. It is not derived from anything about you, but it is stable, so it is still personal data and you have rights over it — see [Your rights, and the legal basis](#your-rights-and-the-legal-basis). **Read-only**: you can see it, but it isn't something you set. |
-| `privacy.send_previews_to_llm` | boolean | `true` | A control over sending images to your AI assistant. When `false`, no tool returns image bytes to the model: previews from `preview`, `selection_preview`, `find_objects` and `read_scene` (annotated images), and `compare` (before/after images; see [docs/gimp.md](gimp.md) for GIMP) come back as text only, with dimensions, numbers and a note that the image was withheld. This includes an image inside another tool's result, such as the last step of `run_steps`. GIMP's `latest-preview.jpg`, written on your own disk, is unaffected. |
+| `privacy.send_previews_to_llm` | boolean | `true` | A control over sending images to your AI assistant. When `false`, no tool returns image bytes to the model: previews from `preview`, `selection_preview`, `find_objects` and `read_scene` (annotated images), `compare` (before/after images; see [docs/gimp.md](gimp.md) for GIMP), and the small pictures of `list_folder` come back as text only, with dimensions, numbers and a note that the image was withheld. This includes an image inside another tool's result, such as the last step of `run_steps`. GIMP's `latest-preview.jpg`, written on your own disk, is unaffected. |
 | `update_check` | boolean | `true` (on) | Check the public npm registry at startup for a newer version (see "Update check" below). The opt-out tier. |
 | `offline` | boolean | absent (off) | Offline mode. While it is on, `telemetry.usage`, `telemetry.features`, `telemetry.diagnostics` and `update_check` are off, and turning one of them on is refused until offline mode is off again. Turning it off leaves them off, to turn back on one by one. A Claude Desktop extension switch moved to on while it is on is overridden instead, and stays off until it is moved again. A value other than `false` reads as on. It also turns off the Editmamei Desktop app's own events and its [check for app updates at launch](#app-updates), which comes back by itself if it was on. An engine that is already running follows it from its next start. It also stops the downloads described under [Render helper](#render-helper-the-windows-runtime-download) and [Pro](#pro). Anything you set up yourself, such as an online AI model, Connect or a Pro license, still connects. |
 | `editor` | string | `"auto"` | Pin which editor(s) register at boot: `auto`, `photoshop`, or `gimp`. The `EDITMAMEI_EDITOR` env var still wins if set. See [docs/gimp.md](gimp.md#pinning-the-editor). |
@@ -607,8 +607,11 @@ the visual-verification preview), Editmamei hands a preview JPEG to **that AI pr
 your behalf, exactly as if you'd dropped the file into a chat with it. Previews are 1024 pixels on
 the long edge by default, and your AI assistant can ask for up to 8192, so a smaller photo can go at
 full size. Tool results go to the same provider, and they can include file paths, layer names,
-measurements, and document metadata. That's a property of
-using a cloud AI, and a function of which assistant you choose, not a hop Editmamei adds.
+measurements, and document metadata. When it looks for a photo in a folder you name, they also
+include the date, camera, stars, title and keywords of the photos there. A photo's GPS position and
+place fields are not included. A title or keyword is passed on, shortened, even when it names a place.
+That's a property of using a cloud AI, and a function of which assistant you choose, not a hop
+Editmamei adds.
 
 **Editmamei AI.** One exception: if you choose Editmamei AI in the Desktop app, Editmamei runs that
 AI service, and your Editmamei account's credits pay for it. The

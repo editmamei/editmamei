@@ -160,7 +160,9 @@ const selectionPreview = direct(async (a, ctx) => {
     const mask = resizeMask(sel, width, height);
     shown = selectionView(img, { mask, width, height }, view, maxSide);
   } else shown = selectionView(undefined, sel, view, maxSide);
-  return selectionImages(result('', {}, shown), view);
+  let sum = 0;
+  for (const v of sel.mask) sum += v;
+  return selectionImages(result('', {}, shown), view, sum / (sel.mask.length * 255));
 });
 
 export const photocraftLook: AdapterBindings = {

@@ -33,7 +33,7 @@ export const DESCRIBED_ARGS: Record<string, string[]> = {
   plan_edit: ['op', 'mindset', 'my_mindset', 'ids', 'subject', 'story'],
   my_mindset: ['op', 'name', 'default'],
   transform_canvas: ['op', 'degrees', 'orientation'],
-  list_folder: ['path'],
+  list_folder: ['path', 'find', 'sheet'],
   // The verb surface's names.
   status: [],
   open_photo: ['file_path'],
@@ -202,7 +202,11 @@ export function describeCall(
     }
     case 'list_folder': {
       const p = str(args.path);
-      return p ? `List the files in ${p}` : 'List a folder';
+      const find = str(args.find);
+      const what = find ? `Look for "${find}"` : args.sheet === true ? 'Look at small pictures of the photos' : 'List the files';
+      const small = find && args.sheet === true ? ', with small pictures' : '';
+      // Only through remote control may the folder be left out: it is then about all that are shared.
+      return p ? `${what} in ${p} and the folders inside it${small}` : `${what} in the shared folders${small}`;
     }
     case 'mark_up':
       return `Open the mark-up panel so you can point at part of ${doc}`;

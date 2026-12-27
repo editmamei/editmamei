@@ -124,8 +124,12 @@ export const OP_TIERS: Readonly<Record<string, Tier>> = {
   retouch_heal_photocraft: 'community',
   retouch_clone_photocraft: 'community',
   retouch_spot_heal_photocraft: 'community',
+  retouch_spot_heal_photoshop: 'dev',
   // read_scene
   read_scene_photocraft: 'community',
+  // replace_sky
+  replace_sky_replace_gimp: 'dev',
+  replace_sky_replace_photocraft: 'dev',
   // relight
   relight_preview_photocraft: 'community',
   relight_render_photocraft: 'community',
@@ -178,7 +182,9 @@ export const OP_TIERS: Readonly<Record<string, Tier>> = {
   transform_layer_free_photocraft: 'community',
   transform_layer_distort_photocraft: 'community',
   // place_image
-  place_image_photocraft: 'community',
+  place_image_file_photocraft: 'community',
+  place_image_cut_out_photocraft: 'dev',
+  place_image_cut_out_photoshop: 'dev',
   // apply_image
   apply_image_apply_photocraft: 'community',
   apply_image_calculations_photocraft: 'community',
@@ -227,6 +233,7 @@ export const OP_TIERS: Readonly<Record<string, Tier>> = {
   develop_open_raw_photocraft: 'community',
   // match_layer
   match_layer_photocraft: 'community',
+  match_layer_photoshop: 'dev',
   // add_effect
   add_effect_gaussian_blur_photocraft: 'community',
   add_effect_motion_blur_photocraft: 'community',

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { ToolDefinition, ToolResult } from '../core/tool-registry.js';
+import type { ToolDefinition, ToolResult } from '../core/tool-registry.js';
 import { PhotoshopConnection } from '../platform/connection.js';
 import type { SnippetClient } from '../api/snippet-client.js';
 import { runScript } from '../utils/run-script.js';
@@ -1869,27 +1869,30 @@ async function magicWand(
   }
 }
 
+/** What is selected, in one line and as fields: for the tool and for the verb that reads it. */
+export function selectionInfoResult(info: unknown): ToolResult {
+  const result = info as {
+    has_selection: boolean;
+    area_percent?: number;
+    pixel_count?: number;
+    bounds_fill_ratio?: number;
+    edge_complexity?: number;
+  };
+  const summary = result.has_selection
+    ? `Active selection: ${(result.area_percent ?? 0).toFixed(1)}% of canvas (${(result.pixel_count ?? 0).toLocaleString()} px), bounds-fill ratio ${(result.bounds_fill_ratio ?? 0).toFixed(2)}, edge complexity ${(result.edge_complexity ?? 0).toFixed(2)}`
+    : 'No active selection.';
+  return {
+    content: [{ type: 'text' as const, text: summary }],
+    structuredContent: { selection_info: result } as Record<string, unknown>,
+  };
+}
+
 export async function getSelectionInfoHandler(
   connection: PhotoshopConnection,
   snippetClient: SnippetClient
 ): Promise<ToolResult> {
   try {
-    const result = (await readSelectionInfo(connection, snippetClient)) as {
-      has_selection: boolean;
-      area_percent?: number;
-      pixel_count?: number;
-      bounds_fill_ratio?: number;
-      edge_complexity?: number;
-    };
-
-    const summary = result.has_selection
-      ? `Active selection: ${(result.area_percent ?? 0).toFixed(1)}% of canvas (${(result.pixel_count ?? 0).toLocaleString()} px), bounds-fill ratio ${(result.bounds_fill_ratio ?? 0).toFixed(2)}, edge complexity ${(result.edge_complexity ?? 0).toFixed(2)}`
-      : 'No active selection.';
-
-    return {
-      content: [{ type: 'text' as const, text: summary }],
-      structuredContent: { selection_info: result } as Record<string, unknown>,
-    };
+    return selectionInfoResult(await readSelectionInfo(connection, snippetClient));
   } catch (error) {
     return toolErrorResult('Error reading selection state', error);
   }

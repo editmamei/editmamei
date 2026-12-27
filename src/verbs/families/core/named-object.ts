@@ -7,10 +7,9 @@
  */
 import type { ToolResult } from '../../../core/tool-registry.js';
 import { knownObject, labelKey, unknownObject } from '../../../detection/object-labels.js';
-import { script } from '../../adapters/photoshop-lib.js';
 import { must, ok, sc } from '../../adapters/util.js';
 import { VerbError, type BindContext } from '../../types.js';
-import { objectSelectionScript } from './photoshop.js';
+import { cutInBox, OURS_NOTE } from './photoshop.js';
 
 export type Box = [number, number, number, number];
 export interface Found {
@@ -179,9 +178,8 @@ export async function selectNamedObject(
     'label',
     'look at a preview and use mode=object with a region around it'
   );
-  const cut = (await script(ctx, objectSelectionScript(region, String(a.combine ?? 'replace')))) as
-    { selected?: boolean; bounds?: Region } | undefined;
-  if (!cut?.selected) {
+  const cut = await cutInBox(ctx, region, String(a.combine ?? 'replace'));
+  if (!cut.selected) {
     throw new VerbError(
       `Object Selection found no edge in the ${label}’s box. Look at a preview and try mode=object with a region drawn around it.`,
       'edit_failed'
@@ -190,7 +188,14 @@ export async function selectNamedObject(
   const px = Number(a.feather_px ?? 0);
   if (px > 0) await must(ctx, 'ps_modify_selection', { op: 'feather', radius_px: px });
   return ok(
-    `Selected the ${which === 'best' ? '' : `${which} `}${label} (${found.length} found).`,
-    { selected: true, bounds: cut.bounds, label, found: found.length, box: region }
+    `Selected the ${which === 'best' ? '' : `${which} `}${label} (${found.length} found).${cut.ours ? OURS_NOTE : ''}`,
+    {
+      selected: true,
+      bounds: cut.bounds,
+      label,
+      found: found.length,
+      box: region,
+      ...(cut.ours ? { cut_by: 'editmamei' } : {}),
+    }
   );
 }

@@ -19,6 +19,14 @@ export const LAYERS_OLD_VALUES: Record<string, OldValueHome> = {
 
   // ── transform_layer ──
 
+  // ── place_image: one verb call runs the three steps ──
+  ...Object.fromEntries(
+    ['copy', 'measure', 'place'].map((op) => [
+      `gimp_cut_out.op=${op}`,
+      { verb: 'place_image', op: 'cut_out' } as OldValueHome,
+    ])
+  ),
+
   // ── warp_layer: the placement-driven modes went with the placement resolver ──
   ...Object.fromEntries(
     ['ps_warp_layer_along', 'ps_warp_layer_region', 'ps_warp_layer_to'].map((t) => [

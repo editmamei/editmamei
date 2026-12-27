@@ -200,22 +200,25 @@ export const LIST_FOLDER_TOOL = 'list_folder';
  */
 export const FOLDER_CALLS: Record<string, { reads: readonly string[]; other: readonly string[] }> =
   {
-    [LIST_FOLDER_TOOL]: { reads: ['path'], other: ['kind'] },
+    [LIST_FOLDER_TOOL]: { reads: ['path'], other: ['find', 'kind', 'sheet', 'page'] },
     // The verb surface's names. `editor_options` is in none of these: a call that carries it asks.
     open_photo: { reads: ['file_path'], other: ['bit_depth', 'editor'] },
     place_image: {
       reads: ['file_path'],
       other: [
-        'x',
-        'y',
-        'width',
-        'height',
-        'width_percent',
-        'height_percent',
+        'op',
+        'label',
+        'from_document',
+        'region',
+        'at',
+        'width_px',
+        'height_px',
+        'scale_percent',
+        'shadow',
         'name',
-        'parent_group',
-        'position',
+        'group',
         'document',
+        'editor',
       ],
     },
     ps_open_document: { reads: ['file_path'], other: ['suppress_dialogs', 'bit_depth'] },

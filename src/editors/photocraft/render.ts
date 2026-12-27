@@ -30,9 +30,17 @@ export function onWhite(img: DecodedImage): DecodedImage {
 /** The active document on white, long side at most `maxSide`; never enlarged. */
 export async function pictureOf(pc: PhotoCraftBackend, maxSide: number): Promise<DecodedImage> {
   const max = Math.min(MAX_PICTURE_PX, Math.max(1, Math.round(maxSide)));
+  const fromPixels = async () => downscale(onWhite(await exactComposite(pc)), max);
   // In the window PhotoCraft's preview is a screenshot of the window.
-  if (!(await pc.isHeadless())) return downscale(onWhite(await exactComposite(pc)), max);
-  const shot = (await pc.call('render_preview', { max_side: max })).images[0];
+  if (!(await pc.isHeadless())) return fromPixels();
+  let shot;
+  try {
+    shot = (await pc.call('render_preview', { max_side: max })).images[0];
+  } catch (e) {
+    // PhotoCraft's preview has a limit in bytes, which a photo with much detail passes.
+    if (e instanceof PhotoCraftError && /PNG exceeds/i.test(e.message)) return fromPixels();
+    throw e;
+  }
   if (!shot) throw new PhotoCraftError('PhotoCraft returned no picture.', 'command_failed');
   try {
     return onWhite(decodePng(Buffer.from(shot.data, 'base64')));

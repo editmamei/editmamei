@@ -17,6 +17,7 @@ import {
 } from '../../../editors/photocraft/selection.js';
 import { select, type Combine, type Step } from '../../../editors/photocraft/steps.js';
 import {
+  inWords,
   direct,
   docIndex,
   refuseUnsupported,
@@ -137,7 +138,7 @@ const modify = (op: Op): Binding =>
     return result(
       s.savedAs !== undefined
         ? `Saved the ${op.replace('_', ' ')} result as "${s.savedAs}"; the current selection is as it was.`
-        : `Selection changed (${op.replace('_', ' ')}). Bounds ${JSON.stringify(s.bounds)}.`,
+        : `Selection changed (${op.replace('_', ' ')}). Its box: ${inWords(s.bounds)}.`,
       {
         has_selection: s.hasSelection,
         selection_bounds: s.bounds,
@@ -176,7 +177,7 @@ export const photocraftSelection: AdapterBindings = {
         String(a.name),
         a.combine as Combine | undefined
       );
-      return result(`Loaded "${String(a.name)}". Bounds ${JSON.stringify(s.bounds)}.`, {
+      return result(`Loaded "${String(a.name)}". Its box: ${inWords(s.bounds)}.`, {
         has_selection: s.hasSelection,
         selection_bounds: s.bounds,
       });

@@ -850,8 +850,11 @@
       "kind": "tool",
       "family": "photos",
       "fields": [
+        "find",
         "kind",
-        "path"
+        "page",
+        "path",
+        "sheet"
       ],
       "required": [
         "path"
@@ -1132,7 +1135,9 @@
         "scale_percent",
         "width_px"
       ],
-      "required": [],
+      "required": [
+        "file_path"
+      ],
       "read_only": false,
       "destructive": true,
       "open_world": false

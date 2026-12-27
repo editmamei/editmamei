@@ -68,6 +68,18 @@ describe('PhotoCraft transform math', () => {
 });
 
 describe('PhotoCraft transform_layer', () => {
+  it('makes the Background a normal layer before it moves it, and no other layer', async () => {
+    const { fake, verb } = setup({ layers: [{ name: 'Logo' }, { name: 'Background' }] });
+    await verb('transform_layer', 'move', { layer: 'Logo', by: [5, 0] });
+    expect(fake.commands()).not.toContain('layer.new.layerFromBackground');
+    await verb('transform_layer', 'move', { layer: 'Background', by: [5, 0] });
+    const ids = fake.commands();
+    expect(ids).toContain('layer.new.layerFromBackground');
+    expect(ids.indexOf('layer.new.layerFromBackground')).toBeLessThan(
+      ids.lastIndexOf('layer.translate')
+    );
+  });
+
   it('scales about the anchor, mapping the layer’s box onto corners', async () => {
     const { verb, sent } = setup();
     await verb('transform_layer', 'scale', { layer: 'Logo', percent: 50, anchor: 'top_left' });
@@ -156,7 +168,7 @@ describe('PhotoCraft place_image', () => {
   it('opens the file, makes it a smart object, copies it in at `at` and closes it', async () => {
     // The fake's documents share one layer list: none but the Background, as a flat file has.
     const { fake, verb, sent } = setup({ layers: [] });
-    const r = await verb('place_image', 'default', {
+    const r = await verb('place_image', 'file', {
       file_path: 'C:/in/logo.png',
       at: [40, 30],
       width_px: 32,
@@ -182,7 +194,7 @@ describe('PhotoCraft place_image', () => {
   it('sizes the whole picture, see-through edges included, not the part that shows', async () => {
     // A 64 x 48 file with something only in its middle.
     const { verb, sent } = setup({ layers: [], placedBox: [16, 12, 32, 24] });
-    await verb('place_image', 'default', {
+    await verb('place_image', 'file', {
       file_path: 'C:/in/cut.png',
       at: [40, 30],
       width_px: 32,
@@ -193,7 +205,7 @@ describe('PhotoCraft place_image', () => {
   it('refuses a file that is already open, and leaves that document alone', async () => {
     const { fake, verb, sent } = setup({ layers: [], reopenShowsOpen: true });
     fake.state.documents[1]!.path = 'C:/in/other.jpg';
-    expect(await refusal(verb('place_image', 'default', { file_path: 'C:/in/other.jpg' }))).toMatch(
+    expect(await refusal(verb('place_image', 'file', { file_path: 'C:/in/other.jpg' }))).toMatch(
       /already open/
     );
     expect(sent('file.close')).toHaveLength(0);
@@ -205,11 +217,11 @@ describe('PhotoCraft place_image', () => {
     const { verb } = setup();
     expect(
       await refusal(
-        verb('place_image', 'default', { file_path: 'C:/a.png', scale_percent: 50, width_px: 9 })
+        verb('place_image', 'file', { file_path: 'C:/a.png', scale_percent: 50, width_px: 9 })
       )
     ).toMatch(/not both/);
     expect(
-      await refusal(verb('place_image', 'default', { file_path: 'C:/a.png', group: 'Logo' }))
+      await refusal(verb('place_image', 'file', { file_path: 'C:/a.png', group: 'Logo' }))
     ).toMatch(/not a group/);
   });
 });

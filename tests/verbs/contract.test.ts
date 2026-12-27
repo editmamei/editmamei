@@ -26,6 +26,7 @@ import {
   type VerbSpec,
 } from '@editmamei/verbs/types.ts';
 import { useSessionLogSandbox } from '../fixtures/session-log-sandbox.ts';
+import { withBeside } from '../fixtures/beside.ts';
 import { NOT_YET_IN_NEW_FORM } from './pending.ts';
 import { realSpecs } from './real-specs.ts';
 import { setRawMachine } from '@editmamei/verbs/raw-develop.ts';
@@ -85,7 +86,7 @@ async function runChecked(
     },
   };
   try {
-    await run(args, ctx);
+    await run(args, withBeside(ctx));
     return { sent };
   } catch (e) {
     return {
@@ -120,6 +121,8 @@ const EXPECTED_THROWS = new Set([
   // Reading one layer needs the editor's own reply: the layer itself.
   'inspect layer gimp',
   'inspect layer photoshop',
+  // What is selected comes from Photoshop's reply.
+  'inspect selection photoshop',
   'manage_filters list photoshop',
   // A GIMP style is a filter found in the editor's own list: with none there, there is nothing to change.
   'layer_style set gimp',
@@ -128,9 +131,13 @@ const EXPECTED_THROWS = new Set([
   'layer reorder gimp',
   'layer_mask gradient photoshop',
   // Scaling the placed image needs its layer_id from GIMP's reply.
-  'place_image default gimp',
+  'place_image file gimp',
+  // The new sky's size is read from its file, and there is none.
+  'replace_sky replace gimp',
   // A select example before it leaves a selection current; gimp_match_layer can't confine to one.
   'match_layer default gimp',
+  // The layer's box and the pictures it is measured from come from Photoshop's reply.
+  'match_layer default photoshop',
   // GIMP's retouch can't be confined to a selection, so it refuses while one exists, and the
   // select examples above leave one on this document. retouch-family.test.ts checks the fields.
   'retouch clone gimp',
@@ -182,7 +189,7 @@ describe('binding contract', () => {
     for (const o of v.ops) {
       for (const a of ADAPTERS) {
         const b = a.bindings[v.name]?.[o.name];
-        if (b && !isDirect(b)) cases.push([v.name, o.name, a.editor]);
+        if (b && (a !== photocraftAdapter || !isDirect(b))) cases.push([v.name, o.name, a.editor]);
       }
     }
   }

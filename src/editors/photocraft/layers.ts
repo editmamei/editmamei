@@ -391,7 +391,8 @@ export async function copySelection(
   pc: PhotoCraftBackend,
   index: number,
   layer?: string,
-  into?: string
+  into?: string,
+  name?: string
 ): Promise<Changed> {
   await pc.editing(index);
   const s = await layerState(pc);
@@ -407,6 +408,7 @@ export async function copySelection(
     const id = newLayerOf(results[1]);
     if (id === undefined) throw new PhotoCraftError('PhotoCraft made no layer.', 'command_failed');
     if (parent) await pc.run('Move layer', [layers.moveTo(id, parent.id, 'into')]);
+    if (name) await pc.run('Layer properties', [layers.set(id, { name })]);
     return named(pc, id);
   });
 }

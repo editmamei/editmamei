@@ -86,6 +86,37 @@ describe('add_adjustment placement and mask flags', () => {
     expect(sent(x.r, 'ps_clipping_mask')).toEqual([{ op: 'create' }]);
   });
 
+  it('Photoshop answers with where the layer is after those steps, not before them', async () => {
+    const r = recorder();
+    const ctx = ctxWith(r, ps);
+    const before = { layerName: 'Curves 1', clipped: false, mask_inverted: false, parent_path: [] };
+    const out = await bind(photoshopAdapter, 'add_adjustment', 'vibrance').run(
+      {
+        type: 'vibrance',
+        vibrance: 20,
+        invert_mask: true,
+        group: 'Sky edits',
+        clip_to_below: true,
+      },
+      {
+        ...ctx,
+        invoke: async (tool, args) => {
+          if (tool !== 'ps_add_adjustment_layer') return ctx.invoke(tool, args);
+          const text = `Adjustment layer added:\n${JSON.stringify(before, null, 2)}`;
+          return { content: [{ type: 'text', text }], structuredContent: before };
+        },
+        executeScript: async (body: string) =>
+          body.includes('l.grouped===true')
+            ? { clipped: true, parent_path: ['Sky edits'] }
+            : ctx.executeScript!(body),
+      }
+    );
+    const after = { clipped: true, mask_inverted: true, parent_path: ['Sky edits'] };
+    expect(out.structuredContent).toMatchObject(after);
+    const text = (out.content![0] as { text: string }).text;
+    expect(JSON.parse(text.slice(text.indexOf('{')))).toMatchObject(after);
+  });
+
   it('Photoshop refuses a group that does not exist before making the layer', async () => {
     const x = run(photoshopAdapter, 'add_adjustment', 'vibrance', ps, {
       type: 'vibrance',

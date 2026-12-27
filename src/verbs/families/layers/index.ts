@@ -61,6 +61,31 @@ export const layersFamily: Family = {
       field: 'position',
       note: 'place_image puts the layer at the top (index 0). For another index, place it, then layer op=reorder.',
     },
+    'gimp_cut_out.from_image': {
+      verb: 'place_image',
+      field: 'from_document',
+      note: 'op=cut_out: the photo the thing comes from.',
+    },
+    'gimp_cut_out.channel': {
+      verb: 'place_image',
+      field: 'label',
+      note: 'op=cut_out selects the thing itself, by label or inside region.',
+    },
+    'gimp_cut_out.keep': {
+      verb: 'place_image',
+      field: 'region',
+      note: 'op=cut_out: a box around the thing; how much of the photo comes along is worked out.',
+    },
+    'gimp_cut_out.to': {
+      verb: 'place_image',
+      field: 'at',
+      note: 'op=cut_out: at, with width_px or height_px, for the visible thing.',
+    },
+    'gimp_cut_out.parent_group': {
+      verb: 'place_image',
+      field: 'group',
+      note: 'The group is named, not given by layer id; the layer lands at its top.',
+    },
     'ps_transform_layer.mode': {
       verb: 'transform_layer',
       field: 'cover',

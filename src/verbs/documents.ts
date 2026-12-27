@@ -60,8 +60,7 @@ function bareId(id: string, loaded: readonly EditorId[], editors: EditorSet): Do
 export const documentField = {
   type: 'string',
   description:
-    'Which open document, as open_photo or inspect returned it: "ps:<id>", "gimp:<id>" or "pc:<index>". ' +
-    'Left out: the one this session last used in that editor, else its active one.',
+    'The open document: "ps:<id>", "gimp:<id>" or "pc:<index>". Default: the last one used, else the active one.',
 } as const;
 
 /**
@@ -77,10 +76,10 @@ export function documentFieldFor(
   return {
     type: 'string',
     description:
-      `Which open document, as open_photo or inspect returned it: ${ids}. ` +
+      `The open document: ${ids}. ` +
       (perConversation
         ? 'Left out: the one this conversation last used.'
-        : 'Left out: the one this session last used, else the active one.'),
+        : 'Default: the last one used, else the active one.'),
   };
 }
 
@@ -89,7 +88,7 @@ export const editorField = {
   type: 'string',
   enum: ['photoshop', 'gimp', 'photocraft'],
   description:
-    'Which editor to use. Default: the one the document is in, then your default editor, then the best one installed.',
+    'Default: the one the document is in, then the default editor, then the best one installed.',
 } as const;
 
 /** The `editor` field for an instance's editors: its enum is that instance's ids only. */

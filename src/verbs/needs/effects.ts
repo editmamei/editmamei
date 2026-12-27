@@ -79,6 +79,7 @@ const BY_RADIUS = [
 export const EFFECTS: Record<string, VerbNeeds> = {
   add_effect: {
     rules: [
+      { kind: 'photo', state: 'layer_exists', field: 'layer', fix: fill('current', 'which layer') },
       { kind: 'needs', ops: BY_RADIUS, field: 'radius_px', fix: fill('photo_size') },
       { kind: 'needs', ops: ['maximum', 'minimum'], field: 'radius_px', fix: use(1) },
       { kind: 'needs', ops: ['motion_blur'], field: 'length_px', fix: fill('photo_size') },
@@ -438,6 +439,7 @@ export const EFFECTS: Record<string, VerbNeeds> = {
 
   manage_filters: {
     rules: [
+      { kind: 'photo', state: 'layer_exists', field: 'layer', fix: fill('current', 'which layer') },
       {
         kind: 'needs',
         ops: ['show', 'hide', 'set_blend'],
@@ -496,6 +498,7 @@ export const EFFECTS: Record<string, VerbNeeds> = {
 
   bake: {
     rules: [
+      { kind: 'photo', state: 'layer_exists', field: 'layer', fix: fill('current', 'which layer') },
       {
         kind: 'not_with',
         ops: ['in_place'],

@@ -62,7 +62,27 @@ export function useHostRuntime(host: HostDetection, proModelsDir: string): void 
  * instead of resolving one from their relocated bundle.
  */
 export function hostDetectionRuntime(): HostDetection {
-  return { loadModel: hostLoadModel, ort: staticOrt, ceModelsDir: hostModelsDir() };
+  return {
+    loadModel: hostLoadModel,
+    ort: staticOrt,
+    ceModelsDir: hostModelsDir(),
+    offerModels: (dir) => {
+      if (!offeredModelDirs.includes(dir)) offeredModelDirs.push(dir);
+    },
+  };
+}
+
+/** Folders a loaded module keeps models in, for the host's own code to use. */
+const offeredModelDirs: string[] = [];
+
+/** A model this install has no file for: said in words, never as a file error. */
+export class ModelMissingError extends Error {
+  constructor(readonly file: string) {
+    super(
+      'This install doesn’t have the model that cuts out an object. Select it another way: mode=polygon with points around it, or mode=color_range.'
+    );
+    this.name = 'ModelMissingError';
+  }
 }
 
 let configured = false;
@@ -150,7 +170,9 @@ export function resolveModelPath(filename: string): string {
     }
     return join(injectedModelDirs[injectedModelDirs.length - 1], filename);
   }
-  return join(hostModelsDir(), filename);
+  const own = join(hostModelsDir(), filename);
+  if (existsSync(own)) return own;
+  return offeredModelDirs.map((dir) => join(dir, filename)).find((f) => existsSync(f)) ?? own;
 }
 
 export interface DecodedImage {

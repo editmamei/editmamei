@@ -4,7 +4,8 @@
  *   - a call an editor runs breaks none, so putting calls right never changes one that works;
  *   - a call made to break a rule is refused by an editor the rule is about.
  */
-import { afterAll, describe, expect, it } from 'vitest';
+import { tmpdir } from 'node:os';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { CORE_VERBS } from '@editmamei/verbs/catalog.ts';
 import { fieldsOfOp } from '@editmamei/verbs/check-args.ts';
 import { listsOpFields } from '@editmamei/verbs/define.ts';
@@ -24,6 +25,22 @@ import { useSessionLogSandbox } from '../fixtures/session-log-sandbox.ts';
 import { callsOf, LONGER_KEYS } from './needs-calls.ts';
 import { probe, PROBED, runsIn, verbNamed, type Args, type Refusal } from './probe.ts';
 import { wrongCalls, type WrongCall } from './wrong-calls.ts';
+
+// The calls here name Windows files on every machine, while a file an editor makes on its way (the
+// shadow under a cut-out) is a real one in this machine's temporary folder, held to its own rules.
+vi.mock('@editmamei/utils/local-path.ts', async (original) => {
+  const real = await original<typeof import('@editmamei/utils/local-path.ts')>();
+  const own = (v: unknown) => typeof v === 'string' && v.startsWith(tmpdir());
+  return {
+    ...real,
+    requireLocalPath: (field: string, value: unknown, opts = {}) =>
+      real.requireLocalPath(
+        field,
+        value,
+        own(value) ? { platform: process.platform, ...opts } : opts
+      ),
+  };
+});
 
 // What raw developers this machine has, and its path rules, must not change the result.
 setRawMachine(() => ({
@@ -100,6 +117,30 @@ function photoRule(verb: string, op: string, editor: EditorId, r: Refusal): bool
 const forItsForm = (r: Refusal): boolean => r.code !== 'edit_failed' && r.code !== 'fault';
 
 describe('the rules name what the verbs have', () => {
+  it('look for every layer a call can name, so another spelling of it is understood', () => {
+    const missing = CORE_VERBS.flatMap((v) =>
+      v.ops.flatMap((o) =>
+        ['layer', 'layers', 'relative_to', 'source_layer']
+          .filter(
+            (f) =>
+              v.input.properties?.[f] && (!listsOpFields(v) || fieldsOfOp(v, o.name).includes(f))
+          )
+          .filter(
+            (f) =>
+              !NEEDS[v.name]!.rules.some(
+                (r) =>
+                  r.kind === 'photo' &&
+                  r.state === 'layer_exists' &&
+                  r.field === f &&
+                  (!r.ops || r.ops.includes(o.name))
+              )
+          )
+          .map((f) => `${v.name} ${o.name} ${f}`)
+      )
+    );
+    expect(missing).toEqual([]);
+  });
+
   it('cover every verb, and no other', () => {
     expect(Object.keys(NEEDS).sort()).toEqual(CORE_VERBS.map((v) => v.name).sort());
   });

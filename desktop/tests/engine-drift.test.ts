@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DESCRIBED_ARGS } from '../src/lib/chat/describe';
-import { chatTools, DEVELOP_NO_SIDECAR, isChatDenied, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS, PATH_ARGS, READ_ARGS, READ_BY_NAME, sidecarUse, WRITE_ARGS, WRITE_BY_NAME } from '../src/lib/chat/tools';
+import { chatTools, DEVELOP_NO_SIDECAR, FOLDER_CALLS, isChatDenied, LIST_FOLDER_TOOL, LOCAL_LIGHT_VIEWS, lightSchema, NOT_READ_ARGS, PATH_ARGS, READ_ARGS, READ_BY_NAME, sidecarUse, WRITE_ARGS, WRITE_BY_NAME } from '../src/lib/chat/tools';
 import { buildCatalog, CORE_VERBS, EDITING_PARTS, VERB_FAMILY_INFO, verbFamilies } from '../src/lib/chat/families';
 import { VERB_FAMILIES as VERB_FAMILY_LIST } from '../../src/verbs/verb-names';
 import { HIDDEN_FOR_APP_PLANNING } from '../src/lib/chat/preplan';
@@ -15,6 +15,7 @@ import { TOOL_GROUPS } from '../../src/core/tool-groups';
 import { TOOL_TIERS } from '../../src/core/tool-tiers';
 import { ALL_VERB_NAMES, CORE_VERBS as HAND_WRITTEN, FAMILIES } from '../../src/verbs/catalog';
 import { createVerbsModule } from '../../src/verbs/module';
+import { createFolderTools } from '../../src/tools/folder-tools';
 import { SMALL_TOOLS, toVerbCall } from '../src/lib/chat/small-tools';
 
 const root = resolve(__dirname, '../..');
@@ -188,6 +189,22 @@ describe('plain-words card arguments', () => {
       for (const a of args) expect(Object.keys(schema.properties ?? {}), `ps_${base} has no "${a}"`).toContain(a);
     }
     expect(checked).toBeGreaterThan(8);
+  });
+});
+
+describe('the folder listing', () => {
+  it('a folder grant knows every argument it takes, and the card reads only ones it takes', () => {
+    const [def] = createFolderTools();
+    const takes = Object.keys(def.tool.inputSchema.properties ?? {}).sort();
+    const { reads, other } = FOLDER_CALLS[LIST_FOLDER_TOOL];
+    expect([...reads, ...other].sort()).toEqual(takes);
+    expect(takes).toEqual(expect.arrayContaining(DESCRIBED_ARGS.list_folder));
+  });
+
+  it('a folder grant knows every argument of place_image', () => {
+    const verb = HAND_WRITTEN.find((v) => v.name === 'place_image')!;
+    const { reads, other } = FOLDER_CALLS.place_image;
+    expect(new Set([...reads, ...other])).toEqual(new Set([...Object.keys(verb.input.properties ?? {}), 'document', 'editor']));
   });
 });
 

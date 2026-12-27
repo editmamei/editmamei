@@ -38,10 +38,11 @@ describe('required arguments', () => {
       );
       const result = await toolRegistry.execute(tool.name, {});
       expect(result.isError, tool.name).toBe(true);
-      // A verb adds the ops there are, and a pointer to its guide, after the field name.
+      // A verb adds the ops there are, and a pointer to its guide, after the field name. With a default
+      // op, what that op lacks is named instead.
       expect(result.content[0]?.text, tool.name).toMatch(
         new RegExp(
-          `^Missing required argument: ${first}(, one of: [\\w, ]+\\.)?( How to call it: tool_guide tool=.+)?$`
+          `^(Missing required argument: ${first}(, one of: [\\w, ]+\\.)?|${first}=\\w+ needs \\w+\\..*)( How to call it: tool_guide tool=.+)?$`
         )
       );
     }

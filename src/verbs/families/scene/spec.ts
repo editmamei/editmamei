@@ -43,13 +43,12 @@ export const readScene = defineVerb({
   family: 'editing',
   title: 'Read the scene',
   what: 'Measure the photo: the boxes of its objects and faces, where the horizon is, and how its tones split into shadows, midtones and highlights.',
-  when: 'Use it before an edit that depends on where things are or how dark the photo is. Read-only; computed ⟦desktop|on this computer⟧⟦hosted|on the server⟧, in document pixels. The horizon is found only where sky meets ground in a clear step in brightness; otherwise the result says why it is missing. For boxes alone, find_objects is quicker.',
+  when: 'Read-only; computed ⟦desktop|on this computer⟧⟦hosted|on the server⟧, in document pixels. The horizon is found only where sky meets ground in a clear step in brightness; otherwise the result says why it is missing. For boxes alone, find_objects is quicker.',
   ops: [
     {
       name: 'default',
       consistency: 'n/a',
-      summary:
-        'show_boxes adds a preview with the boxes and the horizon drawn; max_px sizes the image it measures; refresh measures again even when this exact image was read before.',
+      summary: 'show_boxes draws what it found.',
       fields: ['show_boxes', 'max_px', 'refresh'],
       example: {},
     },
@@ -67,12 +66,11 @@ export const readScene = defineVerb({
         minimum: 256,
         maximum: 4096,
         description:
-          'The long edge, in pixels, of the image it measures, 256-4096. Boxes and the horizon come back in full document pixels. Default 1024.',
+          'The long edge it measures, 256-4096 pixels; boxes come back in document pixels. Default 1024.',
       },
       refresh: {
         type: 'boolean',
-        description:
-          'Measure again even if this exact image was read before. A read is normally kept per image state. Default false.',
+        description: 'Measure again even if this exact image was read before. Default false.',
       },
     },
   },
@@ -167,7 +165,7 @@ export const replaceSky = defineVerb({
       name: 'replace',
       consistency: 'intent',
       summary:
-        'sky names a built-in sky (default Blue Sky 001), or sky_file is any image; the other fields tune the edge and the blend.',
+        'sky names a built-in sky (default Blue Sky 001); sky_file is any image instead; the other fields tune the edge and the blend.',
       fields: [
         'sky',
         'sky_file',
@@ -180,7 +178,7 @@ export const replaceSky = defineVerb({
         'edge_light_pct',
         'sky_name',
       ],
-      example: { op: 'replace', sky: 'Sunset Sky 003', harmonize_pct: 40 },
+      example: { op: 'replace', sky_file: '⟦desktop|C:/Photos/⟧evening-sky.jpg' },
     },
     {
       name: 'list_skies',
@@ -207,7 +205,7 @@ export const replaceSky = defineVerb({
       sky_name: {
         type: 'string',
         description:
-          'A label Photoshop records on the replacement. It does not choose the sky. Default the built-in sky\u2019s name, or "Custom Sky" for sky_file.',
+          'A label Photoshop records on the replacement. It does not choose the sky. Default the built-in sky\u2019s name; for sky_file it is "Custom Sky".',
       },
       shift_edge: {
         type: 'number',

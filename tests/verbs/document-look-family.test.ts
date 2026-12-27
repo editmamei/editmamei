@@ -17,6 +17,7 @@ import {
 } from '@editmamei/verbs/families/look/stats.ts';
 import { resetGimpSelections, setGimpSelection } from '@editmamei/verbs/adapters/gimp-state.ts';
 import type { BindContext, EditorId } from '@editmamei/verbs/types.ts';
+import { answerSee, maskJpeg } from '../fixtures/ps-see.ts';
 
 type Call = { tool: string; args: Record<string, unknown> };
 
@@ -252,13 +253,40 @@ describe('selection_preview', () => {
     expect(sc(r)).toEqual({ has_selection: true, view: 'mask' });
   });
 
-  it("asks Photoshop for one view at the verb's size", async () => {
-    const { calls, ctx } = harness('photoshop', '1', () => ({
-      content: [image],
-      structuredContent: { rendered: true },
-    }));
-    await photoshopLook.selection_preview!.default!.run({ view: 'overlay' }, ctx);
-    expect(calls[0].args).toEqual({ max_dimension: 1024, image: 'overlay' });
+  it('draws the Photoshop selection both ways, gives the view asked for, and reads the share from the mask', async () => {
+    const drawn = { overlay: maskJpeg(0.5), mask: maskJpeg(0.25) };
+    const bodies: string[] = [];
+    const { calls, ctx } = harness('photoshop', '1');
+    ctx.executeScript = async (body) => {
+      bodies.push(body);
+      return answerSee(body, drawn);
+    };
+    const run = photoshopLook.selection_preview!.default!.run;
+    const seen = async (view: string) => {
+      const r = await run({ view, max_px: 640 }, ctx);
+      const pictures = r.content?.filter((c) => c.type === 'image') as { data: string }[];
+      expect(pictures).toHaveLength(1);
+      return { picture: pictures[0]!.data, share: sc(r).selected_percent };
+    };
+    const overlay = await seen('overlay');
+    expect(overlay.picture).toBe(drawn.overlay.toString('base64'));
+    expect(overlay.share).toBeCloseTo(25, 0);
+    expect((await seen('mask')).picture).toBe(drawn.mask.toString('base64'));
+    // Drawn in a merged copy: no tool that adds steps to the photo's history is called.
+    expect(calls).toEqual([]);
+    expect(bodies[0]).toContain("src.duplicate('editmamei-see',true)");
+    expect(bodies[0]).toContain('k=640/Math.max(W,H)');
+  });
+
+  it('counts the share GIMP selected from its inverted copy', async () => {
+    setGimpSelection('4', 'editmamei-selection-earlier-9');
+    const { ctx } = harness('gimp', '4', (tool) =>
+      tool === 'gimp_get_selection_preview'
+        ? { content: [image] }
+        : { content: [], structuredContent: { fraction: 0.9996 } }
+    );
+    const r = await gimpLook.selection_preview!.default!.run({}, ctx);
+    expect(sc(r)).toEqual({ has_selection: true, view: 'overlay', selected_percent: 0.04 });
   });
 });
 

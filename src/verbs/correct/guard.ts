@@ -19,11 +19,13 @@ export const GUARDED_FIELDS: ReadonlySet<string> = new Set([
   'destination_folder',
   'discard_hidden',
   'document',
+  'documents',
   'editor',
   'editor_options',
   'file',
   'file_path',
   'files',
+  'from_document',
   'input_files',
   'lut',
   'map_path',
@@ -32,6 +34,7 @@ export const GUARDED_FIELDS: ReadonlySet<string> = new Set([
   'output_folder',
   'output_path',
   'overwrite',
+  'photos',
   'preset',
   'raw',
   'raw_setup',
@@ -52,7 +55,6 @@ export const GUARDED_FIELDS: ReadonlySet<string> = new Set([
 export const GUARDED_IN: Readonly<Record<string, readonly string[]>> = {
   // Looking at a saved selection loads it, which Remote control allows only on its own photos.
   selection_preview: ['name'],
-  plan_edit: ['documents'],
 };
 
 /** Ops on a file on the disk rather than on the open photo. */

@@ -38,6 +38,10 @@ export function result(
   };
 }
 
+/** [x, y, width, height] in words: four bare numbers read as two corners just as well. */
+export const inWords = (b: readonly number[] | null | undefined): string =>
+  b ? `x ${b[0]}, y ${b[1]}, ${b[2]} x ${b[3]} px` : 'empty';
+
 export function docIndex(ctx: BindContext): number {
   if (!ctx.doc) throw new VerbError('No PhotoCraft document.', 'no_document');
   return Number(ctx.doc.id);

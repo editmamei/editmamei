@@ -13,6 +13,7 @@ export const FIELD_NAMES: Readonly<Record<string, readonly string[]>> = {
   coordinates: ['at', 'to', 'point'],
   colour: ['color'],
   content: ['text'],
+  cut_out: ['label'],
   degrees: ['angle_degrees'],
   distance: ['distance_px'],
   doc_id: ['document'],
@@ -21,6 +22,7 @@ export const FIELD_NAMES: Readonly<Record<string, readonly string[]>> = {
   file: ['file_path'],
   filename: ['file_path'],
   fill_color: ['fill', 'color'],
+  from_photo: ['from_document'],
   font_family: ['font'],
   font_name: ['font'],
   font_size: ['size_px'],
@@ -54,7 +56,10 @@ export const FIELD_NAMES: Readonly<Record<string, readonly string[]>> = {
   scale: ['percent', 'scale_percent'],
   size: ['size_px', 'px'],
   source: ['file_path'],
+  source_document: ['from_document'],
+  source_photo: ['from_document'],
   strength: ['amount'],
+  subject: ['label'],
   string: ['text'],
   stroke_color: ['stroke'],
   stroke_width: ['stroke_px'],
@@ -128,6 +133,21 @@ export const OP_NAMES: Readonly<Record<string, Readonly<Record<string, string>>>
   },
   text: { add: 'create', edit: 'set', update: 'set' },
   transform_layer: { resize: 'scale', translate: 'move', perspective: 'distort' },
+};
+
+/** Words given as an op of one verb that are another verb of their own. */
+export const OTHER_VERBS: Readonly<Record<string, string>> = {
+  detect_objects: 'find_objects',
+  find: 'find_objects',
+  find_objects: 'find_objects',
+  histogram: 'get_histogram',
+  selection_preview: 'selection_preview',
+};
+
+/** Verbs that share one way to be called, so an op of one is easily given to the other. */
+export const SISTERS: Readonly<Record<string, string>> = {
+  add_adjustment: 'add_effect',
+  add_effect: 'add_adjustment',
 };
 
 /** Plain color names, as CSS has them. */

@@ -194,7 +194,7 @@ export function canvasSizeScript(a: Args): string {
   return `var d=app.activeDocument;var fill=${JSON.stringify(fill)};
 var bg=null;try{bg=d.backgroundLayer;}catch(e){bg=null;}
 var unlocked=false,added=null;
-if(bg&&fill==='transparent'){bg.isBackgroundLayer=false;unlocked=true;bg=null;}
+if(bg&&fill==='transparent'){var bn=bg.name;bg.isBackgroundLayer=false;bg.name=bn;unlocked=true;bg=null;}
 var keepBg=app.backgroundColor;
 if(bg){var ext=new SolidColor();ext.rgb.hexValue=(fill&&fill!=='transparent')?fill.slice(1):'ffffff';app.backgroundColor=ext;}
 try{d.resizeCanvas(UnitValue(${Number(a.width)},'px'),UnitValue(${Number(a.height)},'px'),AnchorPosition.${ANCHOR[String(a.anchor ?? 'center')]});}

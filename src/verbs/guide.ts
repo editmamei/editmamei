@@ -7,7 +7,7 @@
  */
 import { namesReplacedBy, legacyToVerb } from './legacy.js';
 import { listsOpFields, opsTaking } from './define.js';
-import { guidePointer, leadSentences } from './guide-text.js';
+import { guidePointer, leadSentences, takersIn } from './guide-text.js';
 export * from './guide-text.js';
 import type { Schema } from './schema-check.js';
 import { labelOf } from './editors.js';
@@ -27,17 +27,27 @@ function shortenDeep(s: Schema, top?: string): Schema {
   return out as Schema;
 }
 
+/** A field's line, which the list of actions it starts with takes no room from. */
+function shortLine(text: string, ops: readonly string[]): string {
+  const takers = takersIn(text, ops);
+  const lead = takers.length ? `${takers.join(', ')}: ` : '';
+  return lead + leadSentences(text.slice(lead.length));
+}
+
 /** The properties as served: a guided verb's descriptions cut to one short line each. */
 export function servedProperties(
-  verb: Pick<VerbSpec, 'guide'>,
+  verb: Pick<VerbSpec, 'guide'> & { ops?: readonly { name: string }[] },
   properties: Record<string, unknown>
 ): Record<string, unknown> {
   if (!verb.guide) return properties;
+  const ops = (verb.ops ?? []).map((o) => o.name);
   return Object.fromEntries(
-    Object.entries(properties).map(([k, v]) => [
-      k,
-      shortenDeep(v as Schema, verb.guide?.short?.[k]),
-    ])
+    Object.entries(properties).map(([k, v]) => {
+      const text = (v as Schema).description;
+      const short =
+        verb.guide?.short?.[k] ?? (typeof text === 'string' ? shortLine(text, ops) : undefined);
+      return [k, shortenDeep(v as Schema, short)];
+    })
   );
 }
 
