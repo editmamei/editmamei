@@ -233,6 +233,19 @@ async function realRunEncoder(img: DecodedImage): Promise<Tensor> {
   return out.image_embeddings as Tensor;
 }
 
+/** The mask at the size asked for: the decoder works a side out in floats, and can end a pixel short. */
+export function maskAtSize(m: SamMaskResult, width: number, height: number): SamMaskResult {
+  if (m.width === width && m.height === height) return m;
+  const mask = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const row = Math.floor(((y + 0.5) * m.height) / height) * m.width;
+    for (let x = 0; x < width; x++) {
+      mask[y * width + x] = m.mask[row + Math.floor(((x + 0.5) * m.width) / width)]!;
+    }
+  }
+  return { ...m, mask, width, height };
+}
+
 /** The real decoder call (loads + runs the decoder session, shapes mask/iou output) for
  *  pre-scaled (1024-frame) coords/labels of ANY point count (box = 2 corner points; a
  *  point prompt = fg/bg + a padding point). Default `runDecoder` dep. */
@@ -255,12 +268,13 @@ async function realRunDecoder(
   });
   const masks = out.masks;
   const [, , mh, mw] = masks.dims as number[];
-  return {
+  const mask = {
     mask: thresholdMask(masks.data as Float32Array, mh * mw),
     width: mw,
     height: mh,
     iou: (out.iou_predictions.data as Float32Array)[0] ?? 0,
   };
+  return maskAtSize(mask, imgW, imgH);
 }
 
 /** Injectable ONNX seams (default to the real encoder/decoder sessions above) — same

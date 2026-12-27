@@ -4,6 +4,7 @@ import {
   boxToPromptCoords,
   pointsToPromptCoords,
   encoderInputOf,
+  maskAtSize,
   toEncoderInput,
   toSamFrame,
   thresholdMask,
@@ -22,6 +23,18 @@ import type { DecodedImage } from '@editmamei/detection/runtime.ts';
  */
 
 describe('sam-segmenter helpers', () => {
+  it('maskAtSize gives a mask that ends a pixel short the size of the photo', () => {
+    const m = { mask: Uint8Array.from([1, 0, 0, 1]), width: 2, height: 2, iou: 0.9 };
+    expect(maskAtSize(m, 2, 2)).toBe(m);
+    expect(maskAtSize(m, 2, 3)).toEqual({
+      mask: Uint8Array.from([1, 0, 0, 1, 0, 1]),
+      width: 2,
+      height: 3,
+      iou: 0.9,
+    });
+    expect(maskAtSize(m, 1, 1).mask).toHaveLength(1);
+  });
+
   it('boxToPromptCoords scales the box into the 1024 long-edge frame (apply_coords)', () => {
     // square-long-edge: max(768,1024)=1024 → scale 1, coords unchanged
     const a = boxToPromptCoords([100, 200, 300, 400], 768, 1024);
