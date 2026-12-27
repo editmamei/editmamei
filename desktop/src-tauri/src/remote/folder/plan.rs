@@ -614,9 +614,12 @@ pub fn plan(base: &Base, disk: &Disk, cloud: &Cloud, notes: &Notes) -> Plan {
         let Some((dir, file)) = known.place(of_album) else {
             continue;
         };
-        // One with nothing in it stands for another photo, whatever its name.
-        let same =
-            |f: &&File| f.here && f.at.dir.as_deref().map(low) == dir && low(&f.at.file) == file;
+        // One with nothing in it stands for another photo, whatever its name. One that stayed in a folder that is hidden and no
+        // album is the person's own once the account has the photo again: as that photo it would make an album of the folder.
+        let own = |f: &File| cloud.photos.contains_key(id) && in_hidden(f);
+        let same = |f: &&File| {
+            f.here && f.at.dir.as_deref().map(low) == dir && low(&f.at.file) == file && !own(f)
+        };
         if let Some(i) = loose.iter().position(same) {
             files.insert(id, loose.remove(i));
         }

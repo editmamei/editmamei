@@ -1862,6 +1862,53 @@ fn a_hidden_folder_that_is_an_album_already_stays_one() {
 }
 
 #[test]
+fn what_stayed_in_a_hidden_folder_makes_no_album_of_it_when_the_account_has_the_photo_again() {
+    // The folder of the album is hidden, or in one that is. The file lost its mark, and was written over or not.
+    for (dir, edit) in [
+        (".old", true),
+        (".old", false),
+        (".put\\Coast", true),
+        (".put\\Coast", false),
+    ] {
+        let mut r = Rig::new();
+        r.w().no_bin = true;
+        r.w().albums.insert("a1".into(), "Coast".into());
+        let id = r.w().add("one.jpg", "one", &[&"a1".into()]);
+        r.settle();
+        {
+            let mut w = r.w();
+            w.files.values_mut().for_each(|f| f.here = true);
+            if dir.contains('\\') {
+                w.dirs.insert(".put".into(), None);
+            }
+            w.move_dir("Coast", dir);
+        }
+        r.settle();
+        // The photo goes in the account, and then its album. The folder is the person's own after that.
+        let (mut photo, text) = r.w().photos.remove(&id).unwrap();
+        assert_eq!(r.settle().left.len(), 1, "{dir}");
+        r.w().albums.clear();
+        r.w().write(Some(dir), "mine.jpg", "mine");
+        r.settle();
+        assert!(r.s.base.dirs.is_empty() && r.s.base.photos[&id].stays.is_some());
+        r.calls();
+        let at = Place::new(Some(dir), "one.jpg");
+        let now = if edit { "changed" } else { "one" };
+        if edit {
+            save(&r, &at, now);
+        }
+        r.w().files.get_mut(&at).unwrap().id = None;
+        photo.albums.clear();
+        r.w().photos.insert(id.clone(), (photo, text));
+        is_whole(&mut r, &id, &["one.jpg"]);
+        let w = r.w();
+        assert_eq!(w.photos.len(), 1, "{dir}");
+        assert_eq!(w.files[&at].text, now);
+        assert!(w.files.contains_key(&Place::new(Some(dir), "mine.jpg")));
+    }
+}
+
+#[test]
 fn the_question_about_a_hidden_album_that_is_gone_in_the_account_waits_for_an_answer() {
     // The folder of the album is hidden, or in one that is.
     for (dir, yes) in [
@@ -2431,6 +2478,18 @@ fn something(w: &mut World, d: &mut Dice) {
     }
 }
 
+/// Until nothing is asked any more.
+fn answer_all(r: &mut Rig, d: &mut Dice, seed: u64) {
+    for _ in 0..20 {
+        if r.settle().ask.is_none() {
+            return;
+        }
+        let yes = d.to(2) == 0;
+        r.answer(yes);
+    }
+    panic!("seed {seed}: it never stops asking");
+}
+
 /// Everything the account has, its trash included.
 fn texts(w: &World) -> BTreeSet<String> {
     w.photos
@@ -2541,13 +2600,10 @@ fn whatever_happens_both_sides_agree_in_the_end_and_nothing_is_lost() {
                 may_go.extend(w.files.iter().filter_map(in_one));
             }
             let away = put_away(&r.w());
-            while r.settle().ask.is_some() {
-                let yes = d.to(2) == 0;
-                r.answer(yes);
-            }
-            // A file that could not go is tried again when it is asked for.
+            answer_all(&mut r, &mut d, seed);
+            // A file that could not go is tried again when it is asked for, which can be a question too.
             r.s.again();
-            r.settle();
+            answer_all(&mut r, &mut d, seed);
             let seen = format!(
                 "seed {seed} {:?}
 {:?}
@@ -2593,7 +2649,7 @@ fn whatever_happens_both_sides_agree_in_the_end_and_nothing_is_lost() {
             drop(w);
             // Nothing is done over and over.
             r.calls();
-            r.settle();
+            assert!(r.settle().ask.is_none(), "seed {seed}");
             assert_eq!(r.calls(), Vec::<String>::new(), "seed {seed}");
         }
     }
