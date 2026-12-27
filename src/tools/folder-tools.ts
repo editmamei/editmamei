@@ -319,7 +319,7 @@ export function createFolderTools(deps: FolderToolDeps = {}): ToolDefinition[] {
             })),
             entries: [
               ...shown.map((f, i) => entryOf(f, wantsSheet ? i + 1 : undefined)),
-              ...linksShown(seen, chosen, kind, page).map((l) => ({ ...l, kind: 'link' })),
+              ...linksShown(seen, find, kind, page).map((l) => ({ ...l, kind: 'link' })),
             ],
             total: chosen.files.length,
             page,
@@ -353,8 +353,9 @@ function foldersShown(chosen: Choice, page: number) {
   return { folders, more: page === 1 ? chosen.folders.length - folders.length : 0 };
 }
 
-const linksShown = (seen: Walk, chosen: Choice, kind: 'all' | EntryKind, page: number) =>
-  kind === 'all' && page === 1 && !chosen.unknown.length ? seen.links.slice(0, 10) : [];
+/** Links are named in a plain list only: one that is not followed answers no search. */
+const linksShown = (seen: Walk, find: string, kind: 'all' | EntryKind, page: number) =>
+  kind === 'all' && page === 1 && !find.trim() ? seen.links.slice(0, 10) : [];
 
 interface Told {
   roots: string[];
@@ -414,7 +415,7 @@ function told(o: Told): { text: string; notes: string[] } {
       `${o.wantsSheet ? `${i + 1}. ` : ''}[${f.kind}] ${line(f.path)} | ${detailsOf(f, { camera })}`
     )
   );
-  for (const l of linksShown(seen, chosen, o.kind, page))
+  for (const l of linksShown(seen, o.find, o.kind, page))
     out.push(`[link] ${line(l.path)} | not followed`);
 
   if (pages > 1)

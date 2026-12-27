@@ -390,9 +390,7 @@ describe('the server under the guard', () => {
       const r = await s.handleToolCall('list_folder', { find: 'a.jpg' });
       expect(r.isError ?? false, JSON.stringify(r.content)).toBe(false);
       const { entries } = r.structuredContent as { entries: { path: string }[] };
-      // One of the same name in the output folder comes after it.
-      expect(entries[0].path).toBe(join(photos, 'a.jpg'));
-      expect(entries.slice(1).every((e) => e.path.startsWith(out))).toBe(true);
+      expect(entries.map((e) => e.path)).toEqual([join(photos, 'a.jpg')]);
       vi.stubEnv('EDITMAMEI_REMOTE_CONTROL', undefined);
       const own = new EditmameiServer() as unknown as Inside;
       expect((await own.handleToolCall('list_folder', { find: 'a.jpg' })).isError).toBe(true);
