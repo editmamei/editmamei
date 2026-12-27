@@ -40,6 +40,10 @@ pub fn overlaps(_: &AppHandle, _: &Path) -> bool {
     false
 }
 
+/// Whether this build has a photo folder at all.
+#[cfg(feature = "remote")]
+pub const HERE: bool = false;
+
 #[cfg(feature = "remote")]
 pub fn on_now(_: &AppHandle) -> (bool, bool) {
     (false, false)

@@ -89,6 +89,10 @@ earlier versions are preserved in the archived wiki repository's
 - **Desktop opens its window again after an update.** When Windows had started the app, it came back out of sight after an
   update. Remote control, if you had set it to start with Windows, turned itself on again even if you had just turned it
   off. Now the window is there, and Remote control waits for you.
+- **A switch in Desktop goes back when your choice was not saved.** On the Remote control page and for the photo folder it
+  stayed as you had clicked it, so it could look on while it was off.
+- **On a Mac, Photoshop is started when it is closed but something with its name still runs.** Photoshop Elements, a leftover
+  helper, or the Photoshop of another person signed in to the same Mac used to count as yours.
 
 ## [Editmamei Desktop 0.12.4] — 2026-12-27
 

@@ -337,6 +337,9 @@ pub fn shown(app: &AppHandle) -> Option<Shown> {
     })
 }
 
+/// Whether this build has a photo folder at all.
+pub const HERE: bool = true;
+
 /// Whether it is on now, and whether it asks something.
 pub fn on_now(app: &AppHandle) -> (bool, bool) {
     let state = state(app);

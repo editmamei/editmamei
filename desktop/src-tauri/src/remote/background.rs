@@ -2,7 +2,7 @@
 //! The icon is there whenever remote control is on or the window is closed, so the app never runs unseen.
 
 use super::{Phase, RemoteState, turn_off};
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
@@ -80,19 +80,20 @@ fn draw(app: &AppHandle) {
 
 fn put(app: &AppHandle, l: &Look) -> tauri::Result<()> {
     let item = |id: &str, text: &str, on: bool| MenuItem::with_id(app, id, text, on, None::<&str>);
-    let menu = Menu::with_items(
-        app,
-        &[
-            &item("line", l.line, false)?,
-            &PredefinedMenuItem::separator(app)?,
-            &item("open", &format!("Open {NAME}"), true)?,
-            &item("folder", "Open the photo folder", l.folder)?,
-            &item("stop", "Stop this edit", l.working)?,
-            &item("off", "Turn off Remote control", l.can_turn_off)?,
-            &PredefinedMenuItem::separator(app)?,
-            &item("quit", "Quit", true)?,
-        ],
-    )?;
+    let line = item("line", l.line, false)?;
+    let open = item("open", &format!("Open {NAME}"), true)?;
+    let folder = item("folder", "Open the photo folder", l.folder)?;
+    let stop = item("stop", "Stop this edit", l.working)?;
+    let off = item("off", "Turn off Remote control", l.can_turn_off)?;
+    let quit = item("quit", "Quit", true)?;
+    let rule = PredefinedMenuItem::separator(app)?;
+    let mut items: Vec<&dyn IsMenuItem<_>> = vec![&line, &rule, &open];
+    if super::folder::HERE {
+        items.push(&folder);
+    }
+    let rule = PredefinedMenuItem::separator(app)?;
+    items.extend([&stop as &dyn IsMenuItem<_>, &off, &rule, &quit]);
+    let menu = Menu::with_items(app, &items)?;
     let tip = format!("{NAME}: {}", l.line);
     if let Some(t) = app.tray_by_id(TRAY) {
         t.set_menu(Some(menu))?;
@@ -115,7 +116,10 @@ fn put(app: &AppHandle, l: &Look) -> tauri::Result<()> {
                 crate::show_main(tray.app_handle());
             }
         });
-    if let Some(i) = app.default_window_icon() {
+    if cfg!(target_os = "macos") {
+        // Its shape alone: macOS draws it dark or light, as the menu bar needs.
+        tray = tray.icon_templated(tauri::include_image!("menu-bar-icon.png"));
+    } else if let Some(i) = app.default_window_icon() {
         tray = tray.icon(i.clone());
     }
     tray.build(app).map(|_| ())

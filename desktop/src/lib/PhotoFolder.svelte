@@ -1,6 +1,6 @@
 <script lang="ts">
   import { folderQuestion, folderText, foundText, LEFT } from './remote';
-  import { remote } from './remote-state.svelte';
+  import { remote, settle } from './remote-state.svelte';
 
   const f = $derived(remote.status?.photo_folder ?? null);
   const asks = $derived(f?.question ? folderQuestion(f.question) : null);
@@ -113,7 +113,8 @@
           data-testid="photo-folder-at-login"
           checked={f.at_login}
           disabled={!!remote.busy}
-          onchange={(e) => void remote.setFolderAtLogin(e.currentTarget.checked)}
+          onchange={(e) =>
+            void settle(e.currentTarget, remote.setFolderAtLogin(e.currentTarget.checked), () => remote.status?.photo_folder?.at_login)}
         />
         <span
           >Start when you sign in to Windows<span class="block text-xs text-brand-light"

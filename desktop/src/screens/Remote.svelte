@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { remote } from '../lib/remote-state.svelte';
+  import { remote, settle, settleOne } from '../lib/remote-state.svelte';
   import { EDITORS, entryText, homeText, missing, OPEN_TOO, OUTCOMES, phaseText, placeNames, sleepText, staysText, SWITCHES, when } from '../lib/remote';
 
   const s = $derived(remote.status);
@@ -98,7 +98,12 @@
               value={e.key}
               checked={s.editor === e.key}
               disabled={!off || !!remote.busy}
-              onchange={() => void remote.setEditor(e.key, s.open_too)}
+              onchange={(c) =>
+                void settleOne(
+                  document.querySelectorAll<HTMLInputElement>(`input[name="${c.currentTarget.name}"]`),
+                  remote.setEditor(e.key, s.open_too),
+                  () => remote.status?.editor
+                )}
             />
             <span>{e.label}<span class="block text-xs text-brand-light">{e.hint}</span></span>
           </label>
@@ -112,7 +117,7 @@
             data-testid="remote-open-too"
             checked={s.open_too}
             disabled={!off || !!remote.busy}
-            onchange={(e) => void remote.setEditor(s.editor, e.currentTarget.checked)}
+            onchange={(e) => void settle(e.currentTarget, remote.setEditor(s.editor, e.currentTarget.checked), () => remote.status?.open_too)}
           />
           <span>{OPEN_TOO.label}<span class="block text-xs text-brand-light">{OPEN_TOO.hint}</span></span>
         </label>
@@ -132,7 +137,8 @@
             data-testid="remote-allow-{w.key}"
             checked={s.allow[w.key]}
             disabled={!off || !!remote.busy}
-            onchange={(e) => void remote.setAllow({ ...s.allow, [w.key]: e.currentTarget.checked })}
+            onchange={(e) =>
+              void settle(e.currentTarget, remote.setAllow({ ...s.allow, [w.key]: e.currentTarget.checked }), () => remote.status?.allow[w.key])}
           />
           <span>{w.label}<span class="block text-xs text-brand-light">{w.hint}</span></span>
         </label>
@@ -151,12 +157,7 @@
           data-testid="remote-at-login"
           checked={s.at_login}
           disabled={(!s.linked && !s.at_login) || !!remote.busy}
-          onchange={async (e) => {
-            const box = e.currentTarget;
-            await remote.setAtLogin(box.checked);
-            // It may have been refused: the box shows what is so.
-            box.checked = remote.status?.at_login ?? false;
-          }}
+          onchange={(e) => void settle(e.currentTarget, remote.setAtLogin(e.currentTarget.checked), () => remote.status?.at_login)}
         />
         <span
           >Start Editmamei Desktop with Remote control on<span class="block text-xs text-brand-light"
