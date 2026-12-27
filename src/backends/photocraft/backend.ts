@@ -640,6 +640,11 @@ export class PhotoCraftBackend {
     return { changed: true };
   }
 
+  /** How many verb calls can be undone in document `index`, from the record alone. */
+  undoable(index: number): number {
+    return this.calls.get(index)?.done.length ?? 0;
+  }
+
   /** Drop every document's record: closing a document renumbers the ones after it. */
   forgetHistory(): void {
     this.calls.clear();

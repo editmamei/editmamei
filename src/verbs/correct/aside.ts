@@ -1,6 +1,7 @@
 /** The person's selection set aside for a call that needs none, or another one, and put back after. */
+import { VerbError } from '../types.js';
 import { freeName, type DocReader } from './read.js';
-import type { Work } from './work.js';
+import type { SideCall, Work } from './work.js';
 
 /** The selection's name while it is set aside. */
 export const ASIDE = 'Selection set aside';
@@ -17,6 +18,23 @@ async function save(w: Work, read: DocReader): Promise<{ load: { name: string } 
     undo: { verb: 'saved_selection', op: 'delete', args: { name } },
   });
   return { load: { name } };
+}
+
+/**
+ * Sets the person's selection aside when there is one: what loads it again, or undefined when
+ * nothing was selected. Throws when it can't be told, as a call could then lose the selection.
+ */
+export async function setAside(w: Work, read: DocReader): Promise<SideCall | undefined> {
+  const selected = await read.selection();
+  if (selected && !selected.has) return undefined;
+  const saved = selected && (await save(w, read));
+  if (!saved) {
+    throw new VerbError(
+      "Nothing was changed: what is selected now can't be read, so it could be lost.",
+      'edit_failed'
+    );
+  }
+  return { verb: 'saved_selection', op: 'load', args: saved.load };
 }
 
 /** Runs the call with nothing selected. */

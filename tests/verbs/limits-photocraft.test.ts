@@ -16,6 +16,7 @@ import { setPathPlatformForTests } from '@editmamei/utils/local-path.ts';
 import { VerbError, type VerbSpec } from '@editmamei/verbs/types.ts';
 import { fakePhotoCraft } from '../fixtures/photocraft-fake.ts';
 import { BEFORE, LAYERS, SETUP } from '../fixtures/photocraft-examples.ts';
+import { isTarget } from './needs-calls.ts';
 
 setRawMachine(() => ({
   discover: { platform: 'linux', env: {}, isFile: () => false, readDir: () => [] },
@@ -127,7 +128,7 @@ describe('what PhotoCraft is said to lack', () => {
       const example = own.ops.find((o) => o.name === op)!.example ?? {};
       const all = [...(fields ?? Object.keys(verb.input.properties ?? {})), ...(verb.common ?? [])];
       for (const field of new Set(all)) {
-        if (field === verb.opField) continue;
+        if (field === verb.opField || isTarget(field)) continue;
         const schema = (verb.input.properties as Record<string, Args>)[field];
         if (!schema) continue;
         if (NOT_LIMITS.has(`${op}.${field}`)) continue;

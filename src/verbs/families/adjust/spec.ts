@@ -5,7 +5,7 @@
  */
 import { defineVerb } from '../../define.js';
 import type { VerbSpec } from '../../types.js';
-import { BLEND_MODE, COLOR, FILE_PATH, LAYER, OPACITY, POINT } from '../fields.js';
+import { BLEND_MODE, COLOR, FILE_PATH, LAYER, OPACITY, POINT, TARGET } from '../fields.js';
 
 /** The variants of the effects that have several (radial_blur, pixelate, distort, stylize, render). */
 export const EFFECT_STYLES: Record<string, readonly string[]> = {
@@ -35,10 +35,10 @@ export const addEffect = defineVerb({
   guide: {},
   family: 'editing',
   title: 'Add an effect',
-  what: 'Add one effect to a layer: a blur, sharpening, noise, a stylize, distort, pixelate or render filter, a vignette, or a one-shot tone fix. A selection confines it. It stays editable: a Smart Filter in Photoshop (smart), a live filter in GIMP.',
+  what: 'Add one effect to a layer: a blur, sharpening, noise, a stylize, distort, pixelate or render filter, a vignette, or a one-shot tone fix. A thing you name (on) or a selection confines it. It stays editable: a Smart Filter in Photoshop (smart), a live filter in GIMP.',
   when: 'edit re-tunes one added earlier. For tone and color use add_adjustment; manage_filters lists, hides or removes them.',
   opField: 'type',
-  common: ['layer', 'smart', 'opacity', 'edit', 'on_copy', 'name'],
+  common: ['layer', 'on', 'not_on', 'smart', 'opacity', 'edit', 'on_copy', 'name'],
   editField: 'edit',
   // Camera Raw writes a darkening vignette as a negative amount; the AI often sends it that way.
   prepare: (op, a) =>
@@ -688,6 +688,7 @@ export const addEffect = defineVerb({
         maximum: 99,
         description: 'tiles: the most a tile may shift, 1-99 percent. Default 10.',
       },
+      ...TARGET,
       on_copy: {
         type: 'boolean',
         description:

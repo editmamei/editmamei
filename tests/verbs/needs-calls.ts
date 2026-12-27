@@ -2,6 +2,7 @@
  * The calls needs.test.ts tries: each op bare, with each field, with each allowed value of a field
  * and with each pair of fields, in every editor that runs it.
  */
+import { TARGET_FIELDS } from '@editmamei/verbs/correct/target.ts';
 import type { Schema } from '@editmamei/verbs/schema-check.ts';
 import { fieldsOfOp } from '@editmamei/verbs/check-args.ts';
 import type { VerbSpec } from '@editmamei/verbs/types.ts';
@@ -18,6 +19,10 @@ const STOPS = [
   { color: '#f2e9d8', at: 100 },
 ];
 const NO_WEIGHT = { red: 0, green: 0, blue: 0 };
+
+/** A field the engine answers itself, before an editor sees the call (target.test.ts). */
+export const isTarget = (field: string): boolean =>
+  (TARGET_FIELDS as readonly string[]).includes(field);
 
 /** Calls that only go wrong with three fields or more, or with one part of a value. */
 const LONGER: Record<string, readonly Args[]> = {
@@ -83,7 +88,7 @@ export function callsOf(verb: VerbSpec, op: string): TriedCall[] {
   if (verb.opField) delete example[verb.opField];
   const requires = verb.ops.find((o) => o.name === op)?.requires ?? [];
   const need = Object.fromEntries(requires.map((r) => [r, sampleOf(verb, op, r)]));
-  const fields = fieldsOfOp(verb, op).filter((f) => f !== verb.opField);
+  const fields = fieldsOfOp(verb, op).filter((f) => f !== verb.opField && !isTarget(f));
   const free = fields.filter((f) => !(f in need));
   const props = verb.input.properties as Record<string, Schema>;
   const out: TriedCall[] = [

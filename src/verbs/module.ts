@@ -40,6 +40,7 @@ import {
 import { listsOpFields, opsTaking } from './define.js';
 import { leanTool, namesIn, toolWithoutNames } from './lean.js';
 import { withNeeds } from './needs-line.js';
+import { canReplace, REPLACE_LAST, replaceLastField, REPLACING } from './correct/last.js';
 import { withoutMentions, withoutUnsupported } from './limits.js';
 import { withNativeOps } from './native.js';
 import { normalizeCall } from './check-args.js';
@@ -412,6 +413,9 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   };
   const marked = new WeakMap<VerbSpec, boolean>();
 
+  const editorsHere = (): EditorAdapter[] =>
+    adapters.filter((a) => (a.present ? a.present() : has(a.presenceTool)));
+
   /**
    * The verb as this edition serves it. An op no editor here may run, and that is not tiered
    * pro, is left out: its description line, its guide section and the fields only it takes.
@@ -422,12 +426,10 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     let marks = marked.get(verb);
     if (marks === undefined) marked.set(verb, (marks = hasPlaceMarks(verb)));
     const trimmed = withoutUnsupported(withoutUnoffered(verb), (op) =>
-      adapters
-        .filter((a) => (a.present ? a.present() : has(a.presenceTool)))
-        .flatMap((a) => {
-          const b = a.bindings[verb.name]?.[op];
-          return b && (allowed(a.editor, verb.name, op, b) || has(b.tool ?? '')) ? [b] : [];
-        })
+      editorsHere().flatMap((a) => {
+        const b = a.bindings[verb.name]?.[op];
+        return b && (allowed(a.editor, verb.name, op, b) || has(b.tool ?? '')) ? [b] : [];
+      })
     );
     return marks || surface.renames!.length
       ? withoutEmptied(resolvePlaces(trimmed, surface))
@@ -586,6 +588,9 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     if (scopes.has('document'))
       properties.document = documentFieldFor(editorSet, !!opts.sessionKey);
     if ([...scopes].some((sc) => sc !== 'document')) properties.editor = editorFieldFor(editorSet);
+    if (REPLACING.has(verb.name) && editorsHere().some(canReplace)) {
+      properties[REPLACE_LAST] = replaceLastField;
+    }
     // A host's own editor takes the verb's fields only, never the fields of the tool underneath.
     if (verb.name !== 'status' && verb.name !== 'run_steps' && editorSet.builtinOnly) {
       properties.editor_options = editorOptionsField;

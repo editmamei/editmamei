@@ -1,5 +1,5 @@
 /** What the layer verbs need: layers, masks, styles, transforms, placed images. */
-import type { VerbNeeds } from '../needs.js';
+import type { Need, VerbNeeds } from '../needs.js';
 import { ask, DROP, fill, LEAVE_OUT, set, SORT, step, use } from './fixes.js';
 
 /** Blend modes only GIMP has, and the ones GIMP lacks. */
@@ -207,6 +207,20 @@ export const LAYERS: Record<string, VerbNeeds> = {
 
   layer_mask: {
     rules: [
+      { kind: 'one_way', ops: ['create'], ways: [['on'], ['not_on']], fix: DROP },
+      // The mask is drawn from the thing named.
+      ...['on', 'not_on'].flatMap((field) =>
+        [
+          { field: 'source', is: ['reveal_all', 'hide_all', 'path'] },
+          { field: 'kind', is: ['vector'] },
+        ].map((lost): Need => ({
+          kind: 'not_with',
+          ops: ['create'],
+          field: lost,
+          beside: { field },
+          fix: DROP,
+        }))
+      ),
       {
         kind: 'needs',
         editors: ['photocraft'],

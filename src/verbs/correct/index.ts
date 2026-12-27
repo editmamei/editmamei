@@ -22,6 +22,7 @@ import { without, type Args, type Work } from './work.js';
 export { correctForm, correctStray } from './form.js';
 export { correctPhoto } from './photo.js';
 export { DocReader } from './read.js';
+export { aim, aims, settleTarget, toldOf, type Aimed } from './target.js';
 export { correctRules, emptied, waitsForDocument } from './rules.js';
 export { Work, type Args, type SideCall } from './work.js';
 

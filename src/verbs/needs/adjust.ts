@@ -33,6 +33,20 @@ const PLACING = ['mask_from_selection', 'invert_mask', 'clip_to_below', 'group']
 export const ADJUST: Record<string, VerbNeeds> = {
   add_adjustment: {
     rules: [
+      { kind: 'one_way', ways: [['on'], ['not_on']], fix: DROP },
+      ...['on', 'not_on'].map((field): Need => ({
+        kind: 'not_with',
+        field: { field },
+        beside: { field: 'edit' },
+        fix: DROP,
+      })),
+      // The thing named is what the adjustment is confined to.
+      ...['on', 'not_on'].map((field): Need => ({
+        kind: 'not_with',
+        field: { field: 'mask_from_selection', is: [false] },
+        beside: { field },
+        fix: DROP,
+      })),
       { kind: 'needs', ops: ['saturation'], field: 'scale', fix: ask('more or less color') },
       {
         kind: 'needs',

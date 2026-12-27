@@ -3,7 +3,7 @@
  * the target first. Every verb binds in its family folder (verbs/families).
  */
 import { familyBindings } from '../families/index.js';
-import { focusDocument, photoshopHistory } from '../families/core/ps-history.js';
+import { focusDocument, photoshopHistory, trackedHistory } from '../families/core/ps-history.js';
 import { remoteDocuments } from '../../core/remote-documents.js';
 import type { DocumentNames, EditorAdapter } from '../types.js';
 import { accentedNamesScript, script } from './photoshop-lib.js';
@@ -20,6 +20,7 @@ export const photoshopAdapter: EditorAdapter = {
   presenceTool: 'ps_ping',
   bindings: familyBindings(E),
   history: photoshopHistory,
+  undoable: (doc) => trackedHistory(doc)?.undo.length ?? 0,
   async listDocuments(ctx) {
     const open = async () =>
       (sc(await must(ctx, 'ps_document', { op: 'list' })).documents as Listed[]) ?? [];

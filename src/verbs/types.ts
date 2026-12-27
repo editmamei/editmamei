@@ -306,6 +306,16 @@ export interface EditorAdapter {
    * ASCII. Read after `focus` (see respell.ts), and never changes the document.
    */
   documentNames?(doc: DocRef, ctx: BindContext): Promise<DocumentNames>;
+  /**
+   * Runs a call and the calls put before it as one step of the editor's own undo, where each would
+   * be a step of its own.
+   */
+  together?<T>(run: () => Promise<T>): Promise<T>;
+  /**
+   * How many calls on a document can be undone now, as the editor's record has them. Undefined:
+   * not known. Absent: this editor has no undo to count.
+   */
+  undoable?(doc: DocRef): number | undefined;
   /** Counts the editor's history in verb calls, so `history op=undo` undoes whole calls. */
   history?: HistoryTracker;
   /**

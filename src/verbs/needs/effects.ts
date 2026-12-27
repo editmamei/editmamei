@@ -79,6 +79,13 @@ const BY_RADIUS = [
 export const EFFECTS: Record<string, VerbNeeds> = {
   add_effect: {
     rules: [
+      { kind: 'one_way', ways: [['on'], ['not_on']], fix: DROP },
+      ...['on', 'not_on'].map((field): Need => ({
+        kind: 'not_with',
+        field: { field },
+        beside: { field: 'edit' },
+        fix: DROP,
+      })),
       { kind: 'photo', state: 'layer_exists', field: 'layer', fix: fill('current', 'which layer') },
       { kind: 'needs', ops: BY_RADIUS, field: 'radius_px', fix: fill('photo_size') },
       { kind: 'needs', ops: ['maximum', 'minimum'], field: 'radius_px', fix: use(1) },
