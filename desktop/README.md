@@ -343,7 +343,7 @@ identifier `com.editmamei.desktop`. A trial needs an identifier of its own (as i
   Windows' own Cloud Files. It is on the Cloud photos page, off until the person turns it on, and does not need remote control to be
   on. Turning it on adds this computer to their account when it is in none: without a browser within 15 minutes of signing in to the
   app (Connect decides, once for each sign-in), and otherwise with a sign-in in the browser. It also starts the app with Windows from then on, without
-  a window, except the first time after an update: photos that are not downloaded can be opened only while it runs. The page has a switch for that, and what the person says
+  a window (the first start of each version has one): photos that are not downloaded can be opened only while it runs. The page has a switch for that, and what the person says
   there stays when the folder is turned off and on again. Each photo is there once, with its real size and date: in the folder of an album, or beside those
   folders. Its bytes come when a program opens it, and "Always keep on this device" and "Free up space" work as in other cloud
   folders. While it is on, the app goes on with its window closed, as it does for remote control.

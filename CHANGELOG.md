@@ -87,8 +87,8 @@ earlier versions are preserved in the archived wiki repository's
   one of them. Desktop no longer offers to add everything in there to your account. One that was your photo folder before
   can still be it.
 - **Desktop opens its window again after an update.** When Windows had started the app, it came back out of sight after an
-  update, and Remote control turned itself on even if you had just turned it off. Now the window is there, and Remote
-  control waits for you.
+  update. Remote control, if you had set it to start with Windows, turned itself on again even if you had just turned it
+  off. Now the window is there, and Remote control waits for you.
 
 ## [Editmamei Desktop 0.12.4] — 2026-12-27
 

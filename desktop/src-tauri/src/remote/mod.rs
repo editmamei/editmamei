@@ -1849,6 +1849,16 @@ mod tests {
         std::fs::write(root.join("not-a-folder"), "").unwrap();
         let nowhere = root.join("not-a-folder").join(VERSION_FILE);
         assert!(!first_start(&nowhere, "0.13.0"));
+        assert!(without_window(Some(&nowhere), "0.13.0", || true));
+        let taken = root.join("taken").join(VERSION_FILE);
+        std::fs::create_dir_all(&taken).unwrap();
+        assert!(!first_start(&taken, "0.13.0"));
+        // A damaged one names no version, and is written again.
+        for damaged in [&b""[..], &b"\xff\xfe"[..]] {
+            std::fs::write(&file, damaged).unwrap();
+            assert!(first_start(&file, "0.13.0"));
+            assert!(!first_start(&file, "0.13.0"));
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
