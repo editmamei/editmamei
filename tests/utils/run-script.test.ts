@@ -147,6 +147,15 @@ describe('runScript — deadline fallback and timeout enrichment', () => {
     expect(conn.lastTimeout()).toBeUndefined();
   });
 
+  it('hands the platform no timeout for a budget without a limit: no timer takes Infinity', async () => {
+    const conn = makeConnection();
+    await runWithToolBudget(budgetContextFor('run_steps', Number.POSITIVE_INFINITY), () =>
+      runScript(conn.asConnection(), 'return 1;')
+    );
+    expect(conn.executions).toHaveLength(1);
+    expect(conn.lastTimeout()).toBeUndefined();
+  });
+
   it('fails immediately, without touching the connection, when the deadline has already passed', async () => {
     const conn = makeConnection();
     const pastContext = { toolName: 'ps_fake_tool', budgetMs: 4242, deadline: Date.now() - 1000 };

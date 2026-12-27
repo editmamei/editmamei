@@ -311,6 +311,8 @@ export interface EditorAdapter {
    * be a step of its own.
    */
   together?<T>(run: () => Promise<T>): Promise<T>;
+  /** Its object finder takes any words ("the red car"), not only the names of common objects. */
+  findsPhrases?: boolean;
   /**
    * How many calls on a document can be undone now, as the editor's record has them. Undefined:
    * not known. Absent: this editor has no undo to count.
@@ -337,7 +339,8 @@ export interface HistoryTracker {
    * engine then skips `focus`. Fails only as focus does (the document isn't open).
    */
   focusAndBefore?(doc: DocRef, ctx: BindContext): Promise<unknown>;
-  after(doc: DocRef, ctx: BindContext, mark: unknown): Promise<void>;
+  /** `refused`: the call stopped before its own work, so what it added is no edit to undo. */
+  after(doc: DocRef, ctx: BindContext, mark: unknown, refused?: boolean): Promise<void>;
   forget(doc: DocRef): void;
 }
 

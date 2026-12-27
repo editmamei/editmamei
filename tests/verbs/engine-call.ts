@@ -76,11 +76,13 @@ export async function engineCall(
   verbName: string,
   args: Args,
   opts: {
-    photo?: Readonly<Record<string, Args | undefined>>;
+    photo?: Readonly<Record<string, Args | (() => Args) | undefined>>;
     /** Stands in for the main call's own binding. */
     main?: (args: Args, times: number) => ToolResult | Promise<ToolResult>;
     /** Of the added calls, the ones that fail. */
     fails?: readonly string[];
+    /** What a failing one says. */
+    because?: string;
     /** Of the added calls, the ones the editor stops answering. */
     silent?: readonly string[];
     /** What the look at the selection finds. */
@@ -123,9 +125,11 @@ export async function engineCall(
           return { content: [{ type: 'text', text }], isError: true };
         }
         if (opts.fails?.includes(key) || (key in photo && !photo[key])) {
-          return { ...ok(), isError: true };
+          const text = opts.because ?? 'ok';
+          return { content: [{ type: 'text', text }], isError: true };
         }
-        return ok(photo[key]);
+        const says = photo[key];
+        return ok(typeof says === 'function' ? says() : says);
       }
       ran.push({ verb: v, op, args: a });
       mains.push(a);

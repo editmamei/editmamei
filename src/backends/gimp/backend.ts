@@ -230,7 +230,8 @@ export class GimpBackend {
             `Tool '${budget.toolName}' exceeded its ${budget.budgetMs}ms budget before ${op} could run.`
           );
         }
-        effectiveTimeoutMs = remaining;
+        // A call without a limit of its own (a list of steps) leaves the session's own.
+        if (Number.isFinite(remaining)) effectiveTimeoutMs = remaining;
       }
     }
     return this.ensureSession().call<T>(op, args, {

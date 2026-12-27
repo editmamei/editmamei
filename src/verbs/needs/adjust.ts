@@ -38,7 +38,7 @@ export const ADJUST: Record<string, VerbNeeds> = {
         kind: 'not_with',
         field: { field },
         beside: { field: 'edit' },
-        fix: DROP,
+        fix: LEAVE_OUT,
       })),
       // The thing named is what the adjustment is confined to.
       ...['on', 'not_on'].map((field): Need => ({

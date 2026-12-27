@@ -35,7 +35,7 @@ export const addEffect = defineVerb({
   guide: {},
   family: 'editing',
   title: 'Add an effect',
-  what: 'Add one effect to a layer: a blur, sharpening, noise, a stylize, distort, pixelate or render filter, a vignette, or a one-shot tone fix. A thing you name (on) or a selection confines it. It stays editable: a Smart Filter in Photoshop (smart), a live filter in GIMP.',
+  what: 'Add one effect to a layer: a blur, sharpening, noise, a stylize, distort, pixelate or render filter, a vignette, or a one-shot tone fix. It is confined to a selection, or to a thing you name. It stays editable: a Smart Filter in Photoshop, a live filter in GIMP.',
   when: 'edit re-tunes one added earlier. For tone and color use add_adjustment; manage_filters lists, hides or removes them.',
   opField: 'type',
   common: ['layer', 'on', 'not_on', 'smart', 'opacity', 'edit', 'on_copy', 'name'],

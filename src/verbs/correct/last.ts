@@ -28,7 +28,7 @@ export const REPLACE_LAST = 'replace_last';
 export const replaceLastField = {
   type: 'boolean',
   description:
-    'true takes back the last edit, when it was this same tool, and makes this one in its place: one call instead of history op=undo and another. Give every field; positions are in the photo as it was before that edit. Default false.',
+    'true takes back the last edit, when this same tool made it, and makes this one in its place: one call instead of history op=undo and another. Give every field, not edit; positions are in the photo as it was before that edit. Default false.',
 } as const;
 
 /** Whether an editor has an undo the engine can count, which replacing needs. */
@@ -43,6 +43,8 @@ export interface LastEdit {
   by: string | undefined;
   verb: string;
   op: string;
+  /** The thing it was confined to, which the editor has found once. */
+  thing?: string;
   /** How many calls could be undone once it was made. */
   count: number;
   /** An undo has taken it back since. */
@@ -77,6 +79,17 @@ export class LastEdits {
   forget(document: string): void {
     this.photos.delete(document);
   }
+
+  /** Forgets the photos `gone` says are another photo now, or none. */
+  forgetWhere(gone: (document: string) => boolean): void {
+    for (const k of [...this.photos.keys()]) if (gone(k)) this.photos.delete(k);
+  }
+}
+
+/** What a caller wrote in `replace_last`: undefined when it says neither yes nor no. */
+export function saysReplace(v: unknown): boolean | undefined {
+  if (v === null || /^(false|0|no|n|off|)$/i.test(String(v).trim())) return false;
+  return /^(true|1|yes|y|on)$/i.test(String(v).trim()) ? true : undefined;
 }
 
 /** "add_adjustment type=curves", as the caller wrote it. */

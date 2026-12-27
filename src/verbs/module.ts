@@ -43,6 +43,7 @@ import { withNeeds } from './needs-line.js';
 import { canReplace, REPLACE_LAST, replaceLastField, REPLACING } from './correct/last.js';
 import { withoutMentions, withoutUnsupported, withRuled } from './limits.js';
 import { rulesEditor } from './correct/index.js';
+import { TARGET_FIELDS } from './correct/target.js';
 import { withNativeOps } from './native.js';
 import { normalizeCall } from './check-args.js';
 import { runSteps } from './steps.js';
@@ -419,6 +420,16 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   const editorsHere = (): EditorAdapter[] =>
     adapters.filter((a) => (a.present ? a.present() : has(a.presenceTool)));
 
+  /** Whether an editor can select a thing by what it is, which naming one in a call needs. */
+  const findsThings = (a: EditorAdapter): boolean =>
+    ['subject', 'named_object', 'sky'].some((op) => {
+      const b = a.bindings.select?.[op];
+      return b !== undefined && (allowed(a.editor, 'select', op, b) || has(b.tool ?? ''));
+    });
+
+  const replaces = (verb: VerbSpec): boolean =>
+    REPLACING.has(verb.name) && editorsHere().some(canReplace);
+
   /**
    * The verb as this edition serves it. An op no editor here may run, and that is not tiered
    * pro, is left out: its description line, its guide section and the fields only it takes.
@@ -431,9 +442,15 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     const trimmed = withoutUnsupported(withoutUnoffered(verb), (op) =>
       editorsHere().flatMap((a) => {
         const b = a.bindings[verb.name]?.[op];
-        return b && (allowed(a.editor, verb.name, op, b) || has(b.tool ?? ''))
-          ? [withRuled(b, verb.name, op, rulesEditor(a, verb.name, op))]
-          : [];
+        if (!b || !(allowed(a.editor, verb.name, op, b) || has(b.tool ?? ''))) return [];
+        const ruled = withRuled(b, verb.name, op, rulesEditor(a, verb.name, op));
+        if (findsThings(a)) return [ruled];
+        return [
+          {
+            ...ruled,
+            unsupportedFields: [...(ruled.unsupportedFields ?? []), ...TARGET_FIELDS],
+          },
+        ];
       })
     );
     return marks || surface.renames!.length
@@ -593,7 +610,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
     if (scopes.has('document'))
       properties.document = documentFieldFor(editorSet, !!opts.sessionKey);
     if ([...scopes].some((sc) => sc !== 'document')) properties.editor = editorFieldFor(editorSet);
-    if (REPLACING.has(verb.name) && editorsHere().some(canReplace)) {
+    if (replaces(verb)) {
       properties[REPLACE_LAST] = replaceLastField;
     }
     // A host's own editor takes the verb's fields only, never the fields of the tool underneath.
@@ -654,6 +671,19 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
   // ── engine-level verbs ────────────────────────────────────────────────────
 
   /** tool_guide: one verb's guide in full, or the verbs and ops a query points at. */
+  /** The verb with the field that every one of its ops takes from the engine itself. */
+  const guided = (verb: VerbSpec): VerbSpec =>
+    replaces(verb)
+      ? {
+          ...verb,
+          common: [...(verb.common ?? []), REPLACE_LAST],
+          input: {
+            ...verb.input,
+            properties: { ...verb.input.properties, [REPLACE_LAST]: replaceLastField },
+          },
+        }
+      : verb;
+
   async function toolGuide(args: Record<string, unknown>): Promise<ToolResult> {
     const editorsFor = (verb: string, op: string) =>
       adapters
@@ -666,7 +696,7 @@ export function createVerbsModule(opts: VerbsModuleOptions): VerbsModule {
       errorResult(new VerbError(message, code as VerbError['code']));
     if (typeof args.tool === 'string') {
       const found = verbs.get(args.tool);
-      const verb = found && served(found);
+      const verb = found && guided(served(found));
       const plain = found ? undefined : opts.served?.(args.tool);
       if (plain) {
         if (typeof args.op === 'string') return refuse(`${plain.name} has no ops.`);

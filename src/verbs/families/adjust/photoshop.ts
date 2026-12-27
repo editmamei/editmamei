@@ -16,6 +16,7 @@ import {
   targetEffectLayer,
   targetLayer,
   SELECTION_NOW,
+  HAS_SELECTION,
 } from '../../adapters/photoshop-lib.js';
 import { hexToRgb, must, ok, pick, refuseFields, sc, withFields } from '../../adapters/util.js';
 import { sameSettings } from '../../adapters/ps-descriptor.js';
@@ -32,6 +33,7 @@ import { developAndOpen, givenSettings } from '../../raw-develop.js';
 import { RAW_DEVELOP_CALL_BUDGET_MS } from '../../../utils/operation-timeouts.js';
 import { js } from '../text/photoshop.js';
 import { describeFilter } from '../core/ps-layer.js';
+import { runAside } from '../core/ps-history.js';
 import { photoshopMatch } from './ps-match.js';
 import { EFFECT_STYLES } from './spec.js';
 import {
@@ -400,6 +402,49 @@ export const PS_FILTER_EFFECTS = [
 
 const IS_SMART_OBJECT = `return {smart:__kindOf(app.activeDocument.activeLayer)===LayerKind.SMARTOBJECT};`;
 
+/** The selected layer's live effects, and whether something is selected for the next one. */
+const EFFECTS_THERE = `${AM}
+var n=0;try{var r=new ActionReference();r.putEnumerated(c('Lyr '),c('Ordn'),c('Trgt'));
+var o=executeActionGet(r).getObjectValue(t('smartObject'));if(o.hasKey(t('filterFX')))n=o.getList(t('filterFX')).count;}catch(e){}
+return {name:app.activeDocument.activeLayer.name,effects:n,selected:${HAS_SELECTION}};`;
+
+/**
+ * Whether the live effects' mask on the selected layer leaves part of it out: taken as a selection
+ * and inverted, a mask that covers everything leaves nothing. Photoshop reports the mask even when
+ * it is all white, and gives no histogram of it. A layer without one: false.
+ */
+export const EFFECTS_MASKED = `${AM}
+var d=app.activeDocument,at=d.activeHistoryState,part=false;
+try{var a=new ActionDescriptor(),x=new ActionReference(),y=new ActionReference();
+x.putProperty(c('Chnl'),c('fsel'));a.putReference(c('null'),x);
+y.putEnumerated(c('Chnl'),c('Chnl'),t('filterMask'));a.putReference(c('T   '),y);
+executeAction(c('setd'),a,DialogModes.NO);
+part=!${HAS_SELECTION};
+if(!part){executeAction(c('Invs'),undefined,DialogModes.NO);part=${HAS_SELECTION};}
+}catch(e){}finally{d.activeHistoryState=at;}
+return {part:part};`;
+
+/**
+ * Refuses a live effect that would not land where the call says: a layer's Smart Filters share one
+ * mask, made for the first of them. `what` names the effect, `instead` another way than baking.
+ */
+async function assertOwnMask(ctx: BindContext, what: string, instead = ''): Promise<void> {
+  const on = (await script(ctx, EFFECTS_THERE)) as
+    { name?: unknown; effects?: unknown; selected?: unknown } | undefined;
+  if (!on?.effects) return;
+  const masked = on.selected !== true;
+  if (masked) {
+    const r = (await runAside(ctx, EFFECTS_MASKED)) as { part?: unknown } | undefined;
+    if (r?.part !== true) return;
+  }
+  const have = masked ? 'live effects kept to an earlier selection' : 'live effects';
+  const so = masked ? 'would be kept to that one too' : "can't be kept to the selection there";
+  throw new VerbError(
+    `"${String(on.name)}" has ${have}, and Photoshop gives all of a layer's live effects one mask, so ${what} ${so}. Bake them first (bake op=in_place)${instead}. Nothing was changed.`,
+    'bad_input'
+  );
+}
+
 const DOC_SIZE = `return {width:app.activeDocument.width.as('px'),height:app.activeDocument.height.as('px')};`;
 
 /** The selected layer's id, to select it again after a read that had to target another. */
@@ -686,6 +731,7 @@ const filterEffect = bind(
       args.center_y = Math.min(1, Math.max(0, y / size.height));
     }
     const converted = smart ? await ensureSmartObject(ctx) : false;
+    if (smart && !converted) await assertOwnMask(ctx, String(a.type), ', or pass on_copy=true');
     const r = await ctx.invoke('ps_filter', {
       op: 'apply',
       ...args,
@@ -754,6 +800,7 @@ const vignette = bind(
     }
     inRange(a, 'amount', 0, 100, 'vignette');
     const moved = await targetEffectLayer(ctx, a);
+    await assertOwnMask(ctx, 'the vignette');
     const r = await ctx.invoke('ps_apply_camera_raw', {
       mode: 'apply',
       post_crop_vignette: { amount: -num(a.amount ?? 25), ...pick(a, 'feather', 'midpoint') },
@@ -1581,6 +1628,7 @@ const developOps: Record<string, Binding> = {
       const args = developLayerArgs(a);
       const moved = await targetEffectLayer(ctx, a);
       const mode = await cameraRawMode(ctx);
+      if (mode === 'apply') await assertOwnMask(ctx, 'develop');
       const r = await ctx.invoke('ps_apply_camera_raw', { mode, ...args });
       if (r.isError) return r;
       return withFields(r, { layer: layerOf(r), ...movedNote(moved, layerOf(r)) });

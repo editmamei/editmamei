@@ -220,6 +220,31 @@ describe('replace_last never takes back anything else', () => {
     expect(await refusesFor(e, exposure(2, again))).toContain('has no undo here');
   });
 
+  it('when what it says is neither yes nor no', async () => {
+    const e = editor();
+    await e.call('add_adjustment', exposure(1));
+    const r = await e.call('add_adjustment', exposure(2, { replace_last: 'maybe' }));
+    expect(r.error).toBe(true);
+    expect(e.photo()).toHaveLength(1);
+  });
+
+  it('when the photo can’t be kept safe first', async () => {
+    const e = editor({ history: { checkpoint: 'the scratch disk is full' } });
+    await e.call('add_adjustment', exposure(1));
+    expect(await refusesFor(e, exposure(2, again))).toContain('the scratch disk is full');
+  });
+
+  it('when another call edits the photo while it is being kept', async () => {
+    const e = editor();
+    await e.call('add_adjustment', exposure(1));
+    const [r] = await Promise.all([
+      e.call('add_adjustment', exposure(2, again)),
+      e.call('crop', { region: { x: 0, y: 0, width: 9, height: 9 } }),
+    ]);
+    expect(e.photo()).toContain('add_adjustment exposure 1');
+    expect(r.sc.replaced).toBe(false);
+  });
+
   it('when the call itself is wrong', async () => {
     const e = editor();
     await e.call('add_adjustment', exposure(1));
@@ -297,7 +322,12 @@ describe('replace_last when the new edit fails', () => {
     const r = await e.call('add_adjustment', exposure(9, again));
     expect(e.did).not.toContain('redo');
     expect(r.sc).toMatchObject({ replaced: false, last_edit: 'taken_back' });
-    expect(r.text).toContain('Look at the photo');
+    expect(r.text).toContain('look at the photo');
+    expect(r.sc.checkpoint_id).toBe('cp');
+    // Sent again, it would come on top of one that may be there.
+    const count = e.photo().length;
+    expect((await e.call('add_adjustment', exposure(2, again))).error).toBe(true);
+    expect(e.photo()).toHaveLength(count);
   });
 
   it('makes no edit when the undo fails or is not answered', async () => {

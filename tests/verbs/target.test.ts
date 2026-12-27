@@ -49,21 +49,26 @@ describe('an edit on a thing', () => {
   );
 
   it('leaves nothing selected when nothing was', async () => {
-    let looks = 0;
-    const photo = {
-      get 'inspect selection'() {
-        return { has_selection: looks++ > 0, bounds: { left: 1, top: 2, right: 11, bottom: 22 } };
-      },
-    };
-    // The helper copies its photo once, so the first look is what every look finds.
-    const none = await engineCall(
-      photocraft,
-      'add_adjustment',
-      { ...brighter, on: 'dog' },
-      { main, photo: { ...photo } }
-    );
-    expect(none.refused).toBe(true);
-    expect(names(none)).toEqual(['select named_object', 'select none']);
+    for (const fails of [[], ['select named_object']]) {
+      let looks = 0;
+      const box = { left: 1, top: 2, right: 11, bottom: 22 };
+      const r = await engineCall(
+        photocraft,
+        'add_adjustment',
+        { ...brighter, on: 'dog' },
+        {
+          main,
+          fails,
+          photo: { 'inspect selection': () => ({ has_selection: looks++ > 0, bounds: box }) },
+        }
+      );
+      expect(r.refused).toBe(fails.length > 0);
+      expect(names(r)).toEqual([
+        'select named_object',
+        ...(fails.length ? [] : ['add_adjustment exposure']),
+        'select none',
+      ]);
+    }
   });
 
   it('takes the subject and the sky by their own words', async () => {
@@ -73,10 +78,7 @@ describe('an edit on a thing', () => {
       );
     expect(await of('the main subject')).toMatchObject({ op: 'subject' });
     expect(await of('Sky')).toMatchObject({ op: 'sky' });
-    expect(await of('the red car')).toMatchObject({
-      op: 'named_object',
-      args: { label: 'red car' },
-    });
+    expect(await of('the red car')).toMatchObject({ op: 'named_object', args: { label: 'car' } });
   });
 
   it('turns around for not_on, for the background and for invert_mask', async () => {
@@ -168,6 +170,21 @@ describe('the calls around a targeted edit', () => {
   });
 });
 
+describe('an install without the model that cuts things out', () => {
+  it('says the ways the editor names, not one that needs the same model', async () => {
+    const r = await engineCall(
+      photocraft,
+      'add_adjustment',
+      { ...brighter, on: 'dog' },
+      { main, fails: ['select named_object'], because: 'No model here. Use mode=polygon.' }
+    );
+    expect(r.refused).toBe(true);
+    expect(r.main).toBeUndefined();
+    expect(r.text).toContain('Use mode=polygon. Then send this call without on.');
+    expect(r.text).not.toContain('mode=object');
+  });
+});
+
 describe('a target the action can’t take', () => {
   it('is never left out, as the mask would land on everything', async () => {
     const r = await engineCall(
@@ -181,7 +198,7 @@ describe('a target the action can’t take', () => {
   });
 });
 
-describe('Photoshop’s finder goes by plain names', () => {
+describe('a finder goes by plain names', () => {
   it('looks for a red car as a car', async () => {
     const r = await engineCall(
       photoshop,
@@ -191,6 +208,61 @@ describe('Photoshop’s finder goes by plain names', () => {
     );
     expect(r.refused, r.text).toBe(false);
     expect(selected(r)).toMatchObject({ label: 'car' });
+    expect(r.text).toContain('Only on: red car (looked for as "car")');
+  });
+
+  it('unless the editor says its own takes any words', async () => {
+    const r = await engineCall(
+      { ...photocraft, findsPhrases: true },
+      'add_adjustment',
+      { ...brighter, on: 'the red car' },
+      { main }
+    );
+    expect(selected(r)).toMatchObject({ label: 'red car' });
+  });
+
+  it.each([
+    'the shadow of the dog',
+    'the man on the bike',
+    "the dog's bowl",
+    'grass under a horse',
+  ])('and never takes the last word of "%s"', async (on) => {
+    const r = await engineCall(photoshop, 'add_adjustment', { ...brighter, on }, { main });
+    expect(selected(r)?.label).toBe(on.replace(/^the /, ''));
+  });
+
+  it.each([
+    ['the left person', { label: 'person', which: 'leftmost' }],
+    ['person on the right', { label: 'person', which: 'rightmost' }],
+    ['the biggest red car', { label: 'car', which: 'largest' }],
+  ])('and reads which one from "%s"', async (on, args) => {
+    const photo = { 'select named_object': { found: { of: 3 } } };
+    const r = await engineCall(photocraft, 'add_adjustment', { ...brighter, on }, { main, photo });
+    expect(r.refused, r.text).toBe(false);
+    expect(selected(r)).toMatchObject(args);
+  });
+
+  it('reads everything but a thing as not that thing', async () => {
+    const on = 'everything but the dog';
+    const r = await engineCall(photoshop, 'add_adjustment', { ...brighter, on }, { main });
+    expect(selected(r)).toMatchObject({ label: 'dog', invert: true });
+  });
+
+  it.each([
+    ['photoshop', photoshop, { found: 3 }],
+    ['photocraft', photocraft, { found: { label: 'dog', of: 3 } }],
+  ])('%s: one of several is never picked in silence', async (_n, editor, found) => {
+    for (const args of [{ on: 'dogs' }, { on: 'dog' }, { not_on: 'dog' }]) {
+      const r = await engineCall(
+        editor,
+        'add_adjustment',
+        { ...brighter, ...args },
+        { main, photo: { 'select named_object': found } }
+      );
+      expect(r.refused).toBe(true);
+      expect(r.main).toBeUndefined();
+      expect(r.text).toContain('There are 3');
+    }
   });
 
   it('but not when there are several, as it can’t tell which is red', async () => {
@@ -202,7 +274,7 @@ describe('Photoshop’s finder goes by plain names', () => {
     );
     expect(r.refused).toBe(true);
     expect(r.main).toBeUndefined();
-    expect(r.text).toContain('There are 3 of them (car)');
+    expect(r.text).toContain('There are 3 (car)');
     expect(names(r).slice(-2)).toEqual(['saved_selection load', 'saved_selection delete']);
   });
 });
@@ -243,19 +315,59 @@ describe('the other edits that take a target', () => {
       { main }
     );
     expect(names(r)).toEqual(['add_adjustment exposure']);
-    expect(r.adjusted.join()).toContain('on not used');
+    expect(r.notDone.join()).toContain('on');
   });
 
-  it('on wins over not_on, and over mask_from_selection false', async () => {
+  it('on wins over mask_from_selection false', async () => {
     const r = await engineCall(
       photocraft,
       'add_adjustment',
-      { ...brighter, on: 'dog', not_on: 'sky', mask_from_selection: false },
+      { ...brighter, on: 'dog', mask_from_selection: false },
       { main }
     );
     expect(selected(r)).toMatchObject({ label: 'dog' });
     expect(r.main).toEqual(brighter);
-    expect(r.adjusted.join()).toMatch(/not_on not used.*mask_from_selection not used/);
+    expect(r.adjusted.join()).toMatch(/mask_from_selection not used/);
+  });
+
+  it('on beside not_on is asked about, as neither may be dropped', async () => {
+    for (const more of [{}, { invert_mask: true }]) {
+      const r = await engineCall(
+        photocraft,
+        'add_adjustment',
+        { ...brighter, on: 'car', not_on: 'person', ...more },
+        { main }
+      );
+      expect(r.refused).toBe(true);
+      expect(r.ran).toEqual([]);
+    }
+  });
+
+  it('a field that names nothing is left out, and the answer says so', async () => {
+    for (const on of ['', ' ', 'the ']) {
+      const r = await engineCall(
+        photocraft,
+        'add_adjustment',
+        { ...brighter, on, not_on: 'dog' },
+        { main }
+      );
+      expect(selected(r)).toMatchObject({ label: 'dog', invert: true });
+      expect(r.main).toEqual(brighter);
+      expect(r.adjusted.join()).toContain('on left out');
+    }
+  });
+
+  it('says nothing of the old selection when it could not be put back', async () => {
+    const r = await engineCall(
+      photocraft,
+      'add_adjustment',
+      { ...brighter, on: 'dog' },
+      { main, fails: ['saved_selection load'] }
+    );
+    expect(r.refused).toBe(false);
+    expect(r.text).toContain('Only on: dog');
+    expect(r.text).not.toContain('as it was');
+    expect(r.notDone.join()).toContain('saved_selection load');
   });
 
   it('GIMP has no subject finder, and says so before anything changes', async () => {

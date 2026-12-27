@@ -81,7 +81,7 @@ import {
 } from '../../adapters/photoshop-lib.js';
 import {
   applyEffect,
-  filtersMasked,
+  assertOwnMask,
   listEffects,
   retuneEffect,
   verbBlend,
@@ -675,23 +675,9 @@ const addClarity = direct(async (a, ctx) => {
     throw new VerbError('invert_mask needs a selection to mask from.', 'bad_input');
   }
   const on = await findEditLayer(pc, index, str(a.layer));
-  // A layer's Smart Filters share one mask, which the first of them makes.
-  if (Array.isArray(on.raw.smartFilters) && on.raw.smartFilters.length) {
-    const shared = `and PhotoCraft gives all of a layer's live effects one mask, so clarity`;
-    if (await filtersMasked(pc, on.id)) {
-      throw new VerbError(
-        `"${on.name}" has live effects kept to an earlier selection, ${shared} would be kept to that one too. Bake them first (bake op=in_place). Nothing was changed.`,
-        'bad_input'
-      );
-    }
-    if (masked) {
-      throw new VerbError(
-        `"${on.name}" has live effects, ${shared} can't be kept to the selection there. Bake them first (bake op=in_place), or pass mask_from_selection false to put clarity on the whole layer. Nothing was changed.`,
-        'unsupported_field',
-        { editor: E, fields: ['mask_from_selection'] }
-      );
-    }
-  }
+  await assertOwnMask(pc, on, masked, 'clarity', {
+    unmasked: ', or pass mask_from_selection false to put clarity on the whole layer',
+  });
   if (!Object.keys(params).length) params.clarity = 0;
   const r = await applyEffect(pc, index, on, {
     command: 'filter.cameraRaw',

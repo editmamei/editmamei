@@ -221,3 +221,84 @@ describe('clarity on a layer whose live effects are kept to a selection', () => 
     expect(state.current).toBe(start);
   });
 });
+
+describe('a second live effect on a layer, whose live effects share one mask', () => {
+  const blur = { type: 'gaussian_blur', radius_px: 4, layer: 'Photo' };
+  // add_effect's op is its type, so its binding takes no op field.
+  const soften = (more: object = {}) =>
+    photocraftAdapter.bindings.add_effect!.gaussian_blur!.run({ ...blur, ...more }, ctx);
+  const effects = {
+    add_effect: (_run: ReturnType<typeof setup>['run']) => soften(),
+    clarity: (run: ReturnType<typeof setup>['run'], more: object = {}) =>
+      run('add_adjustment', 'clarity', { type: 'clarity', layer: 'Photo', clarity: 20, ...more }),
+  };
+
+  it.each([
+    ['add_effect', /pass on_copy=true/],
+    ['clarity', /pass mask_from_selection false/],
+  ] as const)(
+    '%s is refused with a selection when the effects there have no mask',
+    async (name, way) => {
+      const { run, state } = setup([{ name: 'Photo' }]);
+      await soften();
+      state.hasSelection = true;
+      const at = state.current;
+      await expect(effects[name](run)).rejects.toThrow(way);
+      expect(state.current).toBe(at);
+      expect(state.layers[0]!.smartFilters).toHaveLength(1);
+    }
+  );
+
+  it.each(['add_effect', 'clarity'] as const)(
+    '%s is refused when the effects there already have a mask',
+    async (name) => {
+      const { run, state } = setup([{ name: 'Photo' }], { hasSelection: true });
+      await soften();
+      await expect(effects[name](run)).rejects.toThrow(/kept to an earlier selection.*Bake them/);
+      expect(state.layers[0]!.smartFilters).toHaveLength(1);
+    }
+  );
+
+  it.each(['add_effect', 'clarity'] as const)(
+    '%s goes through where neither has a mask',
+    async (name) => {
+      const { run, state } = setup([{ name: 'Photo' }]);
+      await soften();
+      await effects[name](run);
+      expect(state.layers[0]!.smartFilters).toHaveLength(2);
+    }
+  );
+
+  it.each(['add_effect', 'clarity'] as const)(
+    '%s goes through as the first, kept to the selection',
+    async (name) => {
+      const { run, state } = setup([{ name: 'Photo' }], { hasSelection: true });
+      await effects[name](run);
+      expect(state.layers[0]!.smartFilters).toHaveLength(1);
+      expect(state.layers[0]!.filterMask).toBe(true);
+    }
+  );
+
+  it('develop is refused where the effects there have a mask, and goes through where not', async () => {
+    const develop = (run: ReturnType<typeof setup>['run']) =>
+      run('develop', 'adjust_layer', { op: 'adjust_layer', layer: 'Photo', exposure: 1 });
+    const kept = setup([{ name: 'Photo' }], { hasSelection: true });
+    await soften();
+    kept.state.hasSelection = false;
+    await expect(develop(kept.run)).rejects.toThrow(/so develop would be kept/);
+    expect(kept.state.layers[0]!.smartFilters).toHaveLength(1);
+    const whole = setup([{ name: 'Photo' }]);
+    await soften();
+    await develop(whole.run);
+    expect(whole.state.layers[0]!.smartFilters).toHaveLength(2);
+  });
+
+  it('on_copy goes through, as the copy bakes it', async () => {
+    const { run, state } = setup([{ name: 'Photo' }]);
+    await soften();
+    state.hasSelection = true;
+    const layers = state.layers.length;
+    await soften({ on_copy: true });
+    expect(state.layers).toHaveLength(layers + 1);
+  });
+});

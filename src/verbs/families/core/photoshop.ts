@@ -1515,7 +1515,14 @@ const historyOps: Record<string, Binding> = {
     return ok(`Restored checkpoint ${String(a.checkpoint_id)}.`, { restored: a.checkpoint_id });
   }),
   delete: bind('ps_undo', async (a, ctx) => {
-    noCheckpoint(await script(ctx, deleteSnapshotScript(String(a.checkpoint_id))), a.checkpoint_id);
+    const gone = await script(ctx, deleteSnapshotScript(String(a.checkpoint_id)));
+    noCheckpoint(gone, a.checkpoint_id);
+    if ((gone as { current?: boolean } | null)?.current) {
+      throw new VerbError(
+        `The photo stands at checkpoint ${String(a.checkpoint_id)} now, and deleting it would throw the work away. Delete it after the next edit, or leave it: it goes when the document is closed.`,
+        'bad_input'
+      );
+    }
     return ok(`Deleted checkpoint ${String(a.checkpoint_id)}.`, { deleted: a.checkpoint_id });
   }),
 };

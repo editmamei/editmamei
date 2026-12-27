@@ -144,7 +144,7 @@ export const photoshopHistory: HistoryTracker = {
   async focusAndBefore(doc, ctx) {
     return markBefore(doc, await focusDocument(doc, ctx, true));
   },
-  async after(doc, ctx, mark) {
+  async after(doc, ctx, mark, refused = false) {
     const before = mark as HistoryRead | undefined;
     const now = await readHistory(ctx);
     const added = before && now ? statesAdded(before, now) : undefined;
@@ -155,7 +155,12 @@ export const photoshopHistory: HistoryTracker = {
     const h = docs.get(key(doc)) ?? { undo: [], redo: [] };
     // A call that added no state (refused, or nothing to change) has nothing to undo: recording it
     // would make the next undo take back nothing instead of the call before it.
-    if (added > 0) {
+    if (added > 0 && refused) {
+      // Setting the selection aside and putting it back leaves states, but nothing to undo: they go
+      // back with the call before, which an undo is meant for.
+      if (h.undo.length) h.undo[h.undo.length - 1]! += added;
+      h.redo = [];
+    } else if (added > 0) {
       h.undo.push(added);
       h.redo = [];
     } else if (!sameHistory(before, now)) {

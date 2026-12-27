@@ -99,6 +99,34 @@ export async function filtersMasked(pc: PhotoCraftBackend, layer: number): Promi
   }
 }
 
+/**
+ * Refuses a live effect that would not land where the call says: a layer's live effects share one
+ * mask, so a later one goes wherever the first went. `what` names the effect. `instead` is another way
+ * than baking them, `unmasked` one that only helps where the effects there cover the whole layer.
+ */
+export async function assertOwnMask(
+  pc: PhotoCraftBackend,
+  on: FoundLayer,
+  masked: boolean,
+  what: string,
+  { instead = '', unmasked = '' }: { instead?: string; unmasked?: string } = {}
+): Promise<void> {
+  if (!Array.isArray(on.raw.smartFilters) || !on.raw.smartFilters.length) return;
+  const shared = `and PhotoCraft gives all of a layer's live effects one mask, so ${what}`;
+  if (await filtersMasked(pc, on.id)) {
+    throw new PhotoCraftError(
+      `"${on.name}" has live effects kept to an earlier selection, ${shared} would be kept to that one too. Bake them first (bake op=in_place)${instead}. Nothing was changed.`,
+      'bad_input'
+    );
+  }
+  if (masked) {
+    throw new PhotoCraftError(
+      `"${on.name}" has live effects, ${shared} can't be kept to the selection there. Bake them first (bake op=in_place)${instead}${unmasked}. Nothing was changed.`,
+      'bad_input'
+    );
+  }
+}
+
 export async function applyEffect(
   pc: PhotoCraftBackend,
   index: number,

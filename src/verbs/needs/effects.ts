@@ -84,7 +84,7 @@ export const EFFECTS: Record<string, VerbNeeds> = {
         kind: 'not_with',
         field: { field },
         beside: { field: 'edit' },
-        fix: DROP,
+        fix: LEAVE_OUT,
       })),
       { kind: 'photo', state: 'layer_exists', field: 'layer', fix: fill('current', 'which layer') },
       { kind: 'needs', ops: BY_RADIUS, field: 'radius_px', fix: fill('photo_size') },

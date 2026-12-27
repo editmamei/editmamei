@@ -4,7 +4,7 @@
  * anything changes: the edit never lands on the main subject, or on the whole photo, instead.
  */
 import { knownObject } from '../../detection/object-labels.js';
-import { VerbError, type EditorId } from '../types.js';
+import { VerbError } from '../types.js';
 import { setAside } from './aside.js';
 import type { Box, DocReader } from './read.js';
 import { without, type Args, type SideCall, type Work } from './work.js';
@@ -20,23 +20,43 @@ const SKY = /^(sky|skies)$/i;
 const other = (f: Field): Field => (f === 'on' ? 'not_on' : 'on');
 
 const words = (v: unknown): string =>
-  typeof v === 'string' ? v.trim().replace(/^(the|a|an|my|this|that)\s+/i, '') : '';
+  typeof v === 'string' ? v.trim().replace(/^(the|a|an|my|this|that)(\s+|$)/i, '') : '';
 
 /** The field a call names its target with. */
 function named(args: Args): Field | undefined {
   return TARGET_FIELDS.find((f) => words(args[f]) !== '');
 }
 
+/** What the call names, and which way: the same words for the same target. */
+export function thingIn(args: Args): string | undefined {
+  const field = named(args);
+  return field && words(args[field]);
+}
+
 /** Whether the call names what it is for, so its document has to be looked at first. */
 export const aims = (args: Args): boolean => named(args) !== undefined;
 
-/** `invert_mask` beside a target turns the target around: said with the other field instead. */
+/**
+ * Puts right what a call says of its target before the rules see it. A field naming nothing is left
+ * out, and `invert_mask` turns the target around: said with the other field instead.
+ */
 export function settleTarget(w: Work): void {
+  for (const f of TARGET_FIELDS) {
+    if (w.args[f] === undefined || words(w.args[f])) continue;
+    w.replace(without(w.args, [f]), `${f} left out (it names nothing)`);
+  }
+  if (words(w.args.on) && words(w.args.not_on)) {
+    throw new VerbError(
+      `${NOTHING}on and not_on together say two things. Give one of them, or select the part with select (combine=subtract takes a thing out) and send this call without either.`,
+      'bad_input',
+      { fields: [...TARGET_FIELDS] }
+    );
+  }
   const field = named(w.args);
   if (!field || w.args.invert_mask !== true) return;
   const to = other(field);
   w.replace(
-    { ...without(w.args, [field, to, 'invert_mask']), [to]: w.args[field] },
+    { ...without(w.args, [field, 'invert_mask']), [to]: w.args[field] },
     `${field} with invert_mask read as ${to}`
   );
 }
@@ -45,6 +65,8 @@ export function settleTarget(w: Work): void {
 export interface Aimed {
   field: Field;
   thing: string;
+  /** The plainer name the finder was asked for. */
+  lookedFor?: string;
   box?: Box;
 }
 
@@ -54,20 +76,74 @@ const NOTHING = 'Nothing was changed: ';
 const elsewise = (field: Field): string =>
   ` Look at a preview, box it with select mode=object region={x, y, width, height}${field === 'not_on' ? ' invert=true' : ''}, then send this call without ${field}.`;
 
-/** The selecting call for a thing; `asked` is what the finder is asked for when it isn't the thing itself. */
-function finding(
-  thing: string,
-  editor: EditorId | undefined
-): { op: string; args: Args; asked?: string; turned?: true } {
+const WHICH: Readonly<Record<string, string>> = {
+  left: 'leftmost',
+  leftmost: 'leftmost',
+  right: 'rightmost',
+  rightmost: 'rightmost',
+  top: 'topmost',
+  topmost: 'topmost',
+  upper: 'topmost',
+  bottom: 'bottommost',
+  bottommost: 'bottommost',
+  lower: 'bottommost',
+  biggest: 'largest',
+  largest: 'largest',
+  smallest: 'smallest',
+};
+const SIDE = /^(.+?),? (?:on|at|to) the (left|right|top|bottom)(?: side)?$/i;
+const ALL_BUT = /^(?:everything|anything|all)(?: else)? (?:but|except|besides)(?: for)? (.+)$/i;
+/** Words that tie one thing to another: the last word is then not the thing that is meant. */
+const JOINED =
+  /['’]s?\s|\b(of|on|in|at|to|by|with|without|and|or|but|except|not|from|under|over|above|below|behind|before|beside|near|next|around|between|against|inside|outside)\b/i;
+
+interface Finding {
+  op: string;
+  args: Args;
+  /** Everything but what the finder finds is meant. */
+  turned?: true;
+  lookedFor?: string;
+}
+
+/** The selecting call for a thing. `phrases`: the editor's finder takes any words, not only names it knows. */
+function finding(thing: string, phrases: boolean): Finding {
+  const but = ALL_BUT.exec(thing);
+  if (but) {
+    const f = finding(words(but[1]), phrases);
+    const { turned, ...rest } = f;
+    return turned ? rest : { ...rest, turned: true };
+  }
   if (SUBJECT.test(thing)) return { op: 'subject', args: {} };
   if (BACKGROUND.test(thing)) return { op: 'subject', args: {}, turned: true };
   if (SKY.test(thing)) return { op: 'sky', args: {} };
-  // Photoshop's finder goes by plain names, so "red car" is looked for as "car".
-  const last = thing.split(/\s+/).at(-1) ?? '';
-  if (editor === 'photoshop' && !knownObject(thing) && knownObject(last)) {
-    return { op: 'named_object', args: { label: last }, asked: last };
+  let label = thing;
+  let which: string | undefined;
+  const side = SIDE.exec(thing);
+  const first = /^(\S+)\s+(.+)$/.exec(thing);
+  if (side) {
+    label = side[1]!;
+    which = WHICH[side[2]!.toLowerCase()];
+  } else if (first && Object.hasOwn(WHICH, first[1]!.toLowerCase())) {
+    label = first[2]!;
+    which = WHICH[first[1]!.toLowerCase()];
   }
-  return { op: 'named_object', args: { label: thing } };
+  let lookedFor: string | undefined;
+  const last = label.split(/\s+/).at(-1)!;
+  // "red car" is looked for as "car"; "shadow of the dog" is no dog.
+  if (!phrases && !knownObject(label) && !JOINED.test(label) && knownObject(last)) {
+    label = lookedFor = last;
+  }
+  return {
+    op: 'named_object',
+    args: { label, ...(which ? { which } : {}) },
+    ...(lookedFor ? { lookedFor } : {}),
+  };
+}
+
+/** How many of the thing the finder saw: editors say it as a number, or beside the one they took. */
+function countOf(found: unknown): number {
+  const n = Number(typeof found === 'object' && found ? (found as Args).of : found);
+  return Number.isFinite(n) ? n : 1;
 }
 
 /**
@@ -78,24 +154,29 @@ export async function aim(
   verb: string,
   w: Work,
   read: DocReader,
-  editor: EditorId | undefined
+  phrases = false
 ): Promise<Aimed | undefined> {
   const field = named(w.args);
   if (!field) return undefined;
   const thing = words(w.args[field]);
-  const aimed: Aimed = { field, thing };
-  const { op, args, asked, turned } = finding(thing, editor);
+  const { op, args, lookedFor, turned } = finding(thing, phrases);
+  const aimed: Aimed = { field, thing, ...(lookedFor ? { lookedFor } : {}) };
   const invert = (field === 'not_on') !== (turned === true);
   if (!read.can('select', op)) {
-    const other = op === 'subject' ? `Name the thing instead, like "dog" or "person".` : '';
+    const instead = op === 'subject' ? `Name the thing instead, like "dog" or "person".` : '';
     throw new VerbError(
-      `${NOTHING}this editor can't find ${op === 'named_object' ? 'things by name' : `the ${op}`} itself. ${other}${elsewise(field)}`,
+      `${NOTHING}this editor can't find ${op === 'named_object' ? 'things by name' : `the ${op}`} itself. ${instead}${elsewise(field)}`,
       'unsupported_field',
       { fields: [field] }
     );
   }
+  // A reason that names another way to select knows more than the general advice does.
   const refuse = (why: string): string =>
-    `${NOTHING}${thing} could not be selected.${why ? ` ${why.trim()}` : ''}${elsewise(field)}`;
+    `${NOTHING}${thing} could not be selected.${why ? ` ${why.trim()}` : ''}${
+      why.includes('mode=')
+        ? ` Then send this call without ${field}${field === 'not_on' ? ', with the thing left out of the selection' : ''}.`
+        : elsewise(field)
+    }`;
 
   w.asked ??= w.args;
   w.args = {
@@ -118,13 +199,15 @@ export async function aim(
     undoAlways: true,
     refuse,
     async check(result, now) {
-      const found = Number(result.found);
-      if (asked && found > 1) {
-        return `There are ${found} of them (${asked}), and which one is ${thing} can't be told here.`;
+      const count = op === 'named_object' ? countOf(result.found) : 1;
+      if (count > 1 && args.which === undefined) {
+        const label = String(args.label);
+        return `There are ${count} (${label}), and ${field} takes one. Say which, like ${field}="left ${label}" or "largest ${label}", or select them one by one with select mode=named_object which=0, 1 and so on, combine=add.`;
       }
       const selected = await now.selection();
-      if (selected && !selected.has) return 'Nothing was found.';
-      if (!invert && selected?.box) aimed.box = selected.box;
+      if (!selected) return "What is selected now can't be read.";
+      if (!selected.has) return 'Nothing was found.';
+      if (!invert && selected.box) aimed.box = selected.box;
       return undefined;
     },
   };
@@ -132,14 +215,23 @@ export async function aim(
   return aimed;
 }
 
-/** What the answer says of the target: the words, and where it was found. */
-export function toldOf({ field, thing, box }: Aimed): { text: string; target: Args } {
+/** What the answer says of the target. `restored`: the selection there was is back. */
+export function toldOf(
+  { field, thing, lookedFor, box }: Aimed,
+  restored: boolean
+): { text: string; target: Args } {
+  const as = lookedFor ? ` (looked for as "${lookedFor}")` : '';
   const where = box ? `, found at x ${box.x}, y ${box.y}, ${box.width} x ${box.height} px` : '';
+  const back = restored ? ' What was selected before is as it was.' : '';
   return {
     text:
       field === 'on'
-        ? `Only on: ${thing}${where}. What was selected before is as it was.`
-        : `On everything but: ${thing}. What was selected before is as it was.`,
-    target: { [field]: thing, ...(box ? { box } : {}) },
+        ? `Only on: ${thing}${as}${where}.${back}`
+        : `On everything but: ${thing}${as}.${back}`,
+    target: {
+      [field]: thing,
+      ...(lookedFor ? { looked_for: lookedFor } : {}),
+      ...(box ? { box } : {}),
+    },
   };
 }

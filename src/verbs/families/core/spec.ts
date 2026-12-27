@@ -803,7 +803,7 @@ export const addAdjustment = defineVerb({
   guide: {},
   family: 'editing',
   title: 'Add an adjustment',
-  what: 'Add one editable tonal or color adjustment, confined to what on names or to a selection, or re-tune one added earlier (edit). Photoshop and PhotoCraft add an adjustment layer; GIMP a live filter on layer.',
+  what: 'Add one editable tonal or color adjustment, confined to a selection or to a thing you name, or re-tune one added earlier (edit). Photoshop and PhotoCraft add an adjustment layer; GIMP a live filter on layer.',
   when: 'White balance, haze or a color cast over the whole photo: develop op=adjust_layer sets Camera Raw’s sliders in one editable call (Photoshop, PhotoCraft), instead of a stack of these.',
   opField: 'type',
   common: [
